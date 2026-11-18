@@ -10,6 +10,7 @@ engine/
 logic-md/
 engine-ci/
 releases/
+__pycache__/
 
 # Private project notes, plans and prompts. Only reviewed public docs are tracked.
 /*.[mM][dD]
