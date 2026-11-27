@@ -47,14 +47,6 @@ Token token_of(uint8_t first)
 	return out;
 }
 
-bool join(Node& host, Node& c, uint16_t port)
-{
-	std::string err;
-	if (!c.connect(port, &err))
-		return false;
-	return t::pump_until({&host.s, &c.s}, 5000, [&] { return c.welcomed || c.rejected; }) && c.welcomed;
-}
-
 // What a host sends a player all the time, as the game does: its clock (TimeSync, unreliable) and something reliable.
 void send_round(Session& host, PeerId to)
 {
@@ -151,10 +143,10 @@ struct World
 		SessionSrv(world.s).issue_bridge(2, token);
 		ms.cfg.hello_role = kHelloRoleMapServer;
 		std::memcpy(ms.cfg.hello_token.data(), token.data(), token.size());
-		REQUIRE(join(world, ms, world.cfg.port));
+		REQUIRE(t::join(world, ms, world.cfg.port));
 		ms.cfg.mode = SessionMode::Server;
 		REQUIRE(SessionSrv(level).host_virtual(ms.cfg, ms.s, &err));
-		REQUIRE(join(world, pl, world.cfg.port));
+		REQUIRE(t::join(world, pl, world.cfg.port));
 		id = pl.s.self();
 		bool came = false;
 		level.on_peer_joined = [&came](const PeerInfo&) { came = true; };
@@ -177,7 +169,7 @@ TEST(link_stall_coop_client_that_stops_pumping_is_dropped_at_the_hosts_timeout_a
 	listen_clock(cl, clock);
 	std::string err;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, cl, port));
+	REQUIRE(t::join(host, cl, port));
 	const PeerId id = cl.s.self();
 	REQUIRE(t::pump_until({&host.s, &cl.s}, 3000, [&] {
 		send_round(host.s, id);
@@ -203,7 +195,7 @@ TEST(link_stall_coop_host_that_stops_pumping_freezes_its_client_and_the_session_
 	cl.cfg.peer_timeout_ms = 15000; // the client's own limit is longer than the stall (the game's is 30 s)
 	std::string err;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, cl, port));
+	REQUIRE(t::join(host, cl, port));
 	t::pump_for({&host.s, &cl.s}, 300);
 
 	// The host player's main thread blocks (his alt-tab): his client hears nothing past the freeze threshold.
@@ -230,7 +222,7 @@ TEST(link_stall_coop_host_stall_past_the_clients_timeout_is_a_timeout_on_the_cli
 	cl.cfg.peer_timeout_ms = kHostTimeoutMs; // the client's transport lets a silent host go at once (the game waits 30 s)
 	std::string err;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, cl, port));
+	REQUIRE(t::join(host, cl, port));
 	t::pump_for({&host.s, &cl.s}, 300);
 	REQUIRE(t::pump_until({&cl.s}, 15000, [&] { return cl.disconnected; })); // only the client pumps: the host is blocked
 	CHECK_EQ(cl.disc_reason, std::string("connection to host lost"));
@@ -245,7 +237,7 @@ TEST(link_stall_coop_a_client_that_lets_its_host_go_is_a_goodbye_on_the_host)
 	host.cfg.mode = SessionMode::Coop;
 	std::string err;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, cl, port));
+	REQUIRE(t::join(host, cl, port));
 	t::pump_for({&host.s, &cl.s}, 200);
 	cl.s.drop_silent_host(); // the game stopped waiting: the client closes its transport connection
 	CHECK(cl.logged("client: the host has acknowledged nothing for"));
@@ -263,7 +255,7 @@ TEST(link_stall_coop_held_stall_of_a_client_writes_no_stall_line)
 	host.cfg.peer_timeout_ms = kHostTimeoutMs;
 	std::string err;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, cl, port));
+	REQUIRE(t::join(host, cl, port));
 	t::pump_for({&host.s, &cl.s}, 200);
 	cl.s.hold_connection(10000); // a load: the helper keeps the link
 	t::pump_for({&host.s}, 2500);

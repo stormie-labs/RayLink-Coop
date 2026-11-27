@@ -1,0 +1,519 @@
+-- tools/stand/hits_group.ps1 and tools/stand/hits_server.ps1 install and remove this probe: the hits a player's rifle needs
+-- to kill a pseudodog, counted where hits apply, against the same count in single player. The rifle, its ammo and the dog come
+-- from a debug spawn (the session's F7 commands; in single player the calls the registry's spawn_item / spawn_object run); the
+-- shots are the game's own (the rifle slot, the fire key, aimed at the dog's chest); nothing writes the dog's health.
+-- Roles, by the process's keys:
+--   -coop_probe hitsp   the shooter: the Co-op client, the Server player
+--   -coop_probe hitsh   the playing Co-op host: the hits of the client apply here
+--   -coop_mapserver     a map server: the hits of the Server player on its level apply here
+--   -zz_hits sp         single player (no -coop_ key): the shooter, and the hits apply here
+-- Before the dog comes the shooter moves away from where he starts, among the NPCs of his map, to a spot with no living stalker
+-- or monster within CLEAR_M and no anomaly near (the debug's tp; in single player the stock teleport): the same way in every run.
+-- The process where hits apply holds the dog still once it is near the shooter: a script capture, as the stock mob schemes do,
+-- and an enemy callback that judges nobody its enemy, since the stock monster binder releases a capture while the monster has
+-- one. It counts the hits of the shooter's character on the dog and of anybody else, and at its death writes
+--   [hits-stand] dead after <n> hit(s) by the shooter, <m> by others, at <d> m, difficulty <k>
+-- the line the scenario compares between single player and the mode. The shooter writes its steps and "FAIL <step>: ...".
+
+local DOG = "pseudodog_normal"
+local RIFLE = "wpn_ak74"
+local AMMO = "ammo_5.45x39_fmj" -- the rifle's first ammo type: the one its magazine holds
+local AMMO_BOXES = 2
+local NICK = "hits_tester" -- the shooter's nick in a session (the scenarios start him with it)
+local RIFLE_SLOT = 3 -- inventory_space.h INV_SLOT_3
+local DIST_M = 15
+local FOUND_M = 3 -- the dog is looked for this close to the point it was asked at
+local HOLD_NEAR_M = 40 -- the process where hits apply holds a dog this close to the shooter
+local CLEAR_M = 100 -- the spot he shoots from: no living stalker or monster this close but him (nobody else hits the dog)
+local ANOMALY_M = 25 -- and no anomaly this close to him or to the dog's point
+local SPOT_RINGS_M = { 150, 200, 250, 300 } -- the spots looked at, around where he stands when the move starts
+local SPOT_HEADINGS = 16
+local SPOT_TRIES = 6
+local ARRIVED_M = 3
+local MOVE_MS = 15000 -- an asked move has come by then
+local LOOK_AFTER_MS = 5000 -- after he arrives: the objects around the spot are online by then
+local START_MS = 20000 -- after live (single player: the first update): the online set of his map is here by then
+local STEP_MS = { arm = 30000, ready = 20000, clear = 90000, place = 30000, settle = 20000, fire = 90000, rest = 3000 }
+local SHOT_MS = 1200 -- between two shots: the rifle's recoil is over
+local HOLD_MS = 40
+local MAX_SHOTS = 40
+local STILL_M, STILL_MS = 0.3, 2000
+local POLL_MS = 50
+local NO_VERTEX = 4294967295
+
+local shooter, authority, single = false, false, false
+
+local function out(fmt, ...)
+	local ok, line = pcall(string.format, fmt, ...)
+	printf("%s", "[hits-stand] " .. (ok and line or tostring(fmt)))
+	pcall(function() get_console():execute("flush") end)
+end
+
+-- The real clock of the process: the game clock stands still whenever something freezes the game.
+local function now()
+	local ok, t = pcall(function() return device():time_continual() end)
+	return ok and type(t) == "number" and t or time_global()
+end
+
+local function key(action)
+	return bind_to_dik(action, -1)
+end
+
+-------------------------------------------------------------------------------
+-- Where hits apply: the dog held still, the hits counted
+-------------------------------------------------------------------------------
+local held -- { id, dist, difficulty, hits, others }
+
+-- the shooter's character here: the actor in single player, else the player with the shooter's nick on this level
+local function shooter_body()
+	if single then return db.actor end
+	for _, p in ipairs(coop.players()) do
+		if not p.is_self and p.nick == NICK and p.avatar_id and coop_mode.where(p.id) == "here" then
+			return level.object_by_id(p.avatar_id)
+		end
+	end
+end
+
+-- The stock monster binder releases a script capture on each of its updates while the monster has an enemy
+-- (bind_monster.script generic_object_binder:update), and a dog this close to the shooter has him. The held dog's enemy
+-- callback (the one the stock combat_ignore scheme sets) judges nobody its enemy, so the binder keeps the capture; it is put
+-- back at each update of the binder, before the binder looks at the enemy, in case a scheme reset set the stock one again.
+local function no_enemy()
+	return false
+end
+
+local function hold_still(dog)
+	dog:set_enemy_callback(no_enemy)
+	if not dog:get_script() then xr_logic.mob_capture(dog, true) end
+	if not dog:action() then action(dog, anim(anim.stand_idle), cond(cond.time_end, 2000)) end
+end
+
+local function take(dog, body)
+	local ok, difficulty = pcall(level.get_game_difficulty)
+	held = { id = dog:id(), dist = dog:position():distance_to(body:position()), difficulty = ok and difficulty or -1, hits = 0, others = 0 }
+	hold_still(dog)
+	out("authority holds the dog %d at %.1f m from the shooter, difficulty %s", held.id, held.dist, tostring(held.difficulty))
+end
+
+local function near_shooter(o, body)
+	return o:section() == DOG and o:alive() and o:position():distance_to(body:position()) <= HOLD_NEAR_M
+end
+
+-- A dog of the map held while the shooter was still at his start is given back to its own AI once he is away from it (or it is
+-- gone), as long as nobody has hit it: the dog he shoots is the one that comes near him later.
+local function let_go(dog, why)
+	out("authority lets the dog %d go: %s", held.id, why)
+	held = nil
+	if dog then
+		dog:set_enemy_callback()
+		xr_logic.mob_release(dog)
+	end
+end
+
+local function authority_update()
+	local body = shooter_body()
+	if held then
+		local dog = level.object_by_id(held.id)
+		if dog and not dog:alive() then return end
+		if held.hits + held.others == 0 then
+			if not dog then return let_go(nil, "it is gone") end
+			local d = body and dog:position():distance_to(body:position())
+			if d and d > HOLD_NEAR_M then return let_go(dog, string.format("%.0f m from the shooter", d)) end
+		end
+		if dog then hold_still(dog) end
+		return
+	end
+	if not body then return end
+	level.iterate_nearest(body:position(), HOLD_NEAR_M, function(o)
+		if held or not near_shooter(o, body) then return false end
+		take(o, body)
+		return true
+	end)
+end
+
+-- An error of the probe inside a game callback is its own line (once), not a script error of the callback's other users.
+local guard_failed = false
+local function guarded(what, fn, obj)
+	local ok, err = pcall(fn, obj)
+	if not ok and not guard_failed then
+		guard_failed = true
+		out("FAIL %s: %s", what, tostring(err))
+	end
+end
+
+local function spawned(obj)
+	local body = shooter_body()
+	if body and near_shooter(obj, body) then take(obj, body) end
+end
+
+-- a dog that comes online near the shooter is held before its first update
+local function on_monster_spawn(obj)
+	if held or not obj then return end
+	guarded("hold", spawned, obj)
+end
+
+-- each update of the held dog's binder, before the binder looks at its enemy
+local function on_monster_update(obj)
+	if not (held and obj and obj:id() == held.id and obj:alive()) then return end
+	guarded("hold", hold_still, obj)
+end
+
+local function on_hit(obj, amount, _, who, bone)
+	if not (held and obj and obj:id() == held.id) then return end
+	local body = shooter_body()
+	if who and body and who:id() == body:id() then
+		held.hits = held.hits + 1
+		out("hit %d by the shooter: %.4f off, bone %s, health %.4f", held.hits, amount or -1, tostring(bone), obj.health)
+	else
+		held.others = held.others + 1
+		out("hit by another: %s, %.4f off", who and (who:name() .. " " .. who:id()) or "nobody", amount or -1)
+	end
+end
+
+local function on_death(victim, who)
+	if not (held and victim and victim:id() == held.id) then return end
+	out("dead after %d hit(s) by the shooter, %d by others, at %.1f m, difficulty %s", held.hits, held.others, held.dist,
+		tostring(held.difficulty))
+end
+
+-------------------------------------------------------------------------------
+-- The shooter
+-------------------------------------------------------------------------------
+local t0, next_poll, finished = nil, 0, false
+local step, step_until, asked
+local rifle_id, point, point_lv, dog_id, still_pos, still_at, shots, shot_at, pressed, reloads
+local spot_list, spot_i, tries, spot, moved_at, arrived_at, last_why
+local before = {}
+
+local function fail(why)
+	finished = true
+	out("FAIL %s: %s", tostring(step), why)
+end
+
+local function go(name)
+	step, step_until, asked = name, now() + STEP_MS[name], false
+end
+
+local function debug_on()
+	local ok, st = pcall(function() return coop.debug.state() end)
+	return ok and (st == true or (type(st) == "table" and st.on == true))
+end
+
+-- an item into the shooter's own inventory: the debug's spawn_item in a session, its stock call in single player
+local function give(sec, n)
+	if single then
+		for _ = 1, n do alife_create_item(sec, db.actor) end
+		out("%s x%d made (single player)", sec, n)
+		return
+	end
+	local ok, sent, code = pcall(coop_debug_client.run, "spawn_item", { sec = sec, n = n, at = "inv" })
+	out("%s x%d asked from the debug: %s %s %s", sec, n, tostring(ok), tostring(sent), tostring(code))
+end
+
+-- the dog at the point: the debug's spawn_object in a session, its stock call in single player
+local function make_dog(v, lv)
+	if single then
+		alife_create(DOG, v, lv, db.actor:game_vertex_id())
+		out("%s made at %.1f %.1f %.1f (single player)", DOG, v.x, v.y, v.z)
+		return
+	end
+	local args = { v = coop_debug_client.SCHEMA, cmd = "spawn_object", sec = DOG, at = "point", x = v.x, y = v.y, z = v.z, lv = lv }
+	local ok, sent, err = pcall(coop.sync.request, "coop.dbg.spawn", args, function(ok2, res)
+		out("spawn answer: %s %s", tostring(ok2), tostring(type(res) == "table" and (res.msg or res.code) or res))
+	end)
+	out("%s asked at %.1f %.1f %.1f: %s %s %s", DOG, v.x, v.y, v.z, tostring(ok), tostring(sent), tostring(err))
+end
+
+-- A walkable point DIST_M from the shooter at p on his level and its vertex (the debug checks the point against it), looked
+-- for around him starting where he looks; level ground only, so every run shoots across the same distance.
+local function point_away(p)
+	local d = device().cam_dir
+	local heading = math.atan2(d.x, d.z)
+	for i = 0, 15 do
+		local a = heading + i * math.pi / 8
+		local x, z = p.x + DIST_M * math.sin(a), p.z + DIST_M * math.cos(a)
+		local lv = level.vertex_id(vector():set(x, p.y, z))
+		if lv and lv < NO_VERTEX then
+			local v = level.vertex_position(lv)
+			if math.abs(v.y - p.y) < 1 and math.abs(v.x - x) < 1 and math.abs(v.z - z) < 1 then return v, lv end
+		end
+	end
+end
+
+local function dogs_near(pos)
+	local found = {}
+	level.iterate_nearest(pos, FOUND_M, function(o)
+		if o:section() == DOG then found[#found + 1] = o end
+		return false
+	end)
+	return found
+end
+
+local function dist_xz(a, b)
+	return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
+end
+
+-- What keeps the spot at pos from being his: a living stalker or monster within CLEAR_M of it but himself, or an anomaly
+-- within ANOMALY_M of it or of also (the dog's point); nil when there is none.
+local function crowd(pos, also)
+	local me, why = db.actor:id(), nil
+	level.iterate_nearest(pos, CLEAR_M, function(o)
+		if o:id() == me then return false end
+		local d = o:position():distance_to(pos)
+		if IsAnomaly(o) then
+			if also then d = math.min(d, o:position():distance_to(also)) end
+			if d <= ANOMALY_M then why = string.format("the anomaly %s %d at %.0f m", o:section(), o:id(), d) end
+		elseif (IsStalker(o) or IsMonster(o)) and o:alive() then
+			why = string.format("%s %d at %.0f m", o:section(), o:id(), d)
+		end
+		return why ~= nil
+	end)
+	return why
+end
+
+-- The walkable spots around origin, the nearest ring first and each ring from +z around: the same order in every run.
+local function spots_around(origin)
+	local list = {}
+	for _, r in ipairs(SPOT_RINGS_M) do
+		for i = 0, SPOT_HEADINGS - 1 do
+			local a = i * 2 * math.pi / SPOT_HEADINGS
+			local x, z = origin.x + r * math.sin(a), origin.z + r * math.cos(a)
+			local lv = level.vertex_id(vector():set(x, origin.y, z))
+			if lv and lv < NO_VERTEX then
+				local v = level.vertex_position(lv)
+				if math.abs(v.x - x) < 1 and math.abs(v.z - z) < 1 then list[#list + 1] = v end
+			end
+		end
+	end
+	return list
+end
+
+-- the shooter to the spot: the debug's tp in a session, the stock teleport (what the debug's tp runs) in single player
+local function move_to(v)
+	local x, y, z = v.x, v.y + 0.3, v.z
+	moved_at, arrived_at = now(), nil
+	if single then
+		db.actor:set_actor_position(vector():set(x, y, z))
+		out("moved to %.1f %.1f %.1f (single player)", x, y, z)
+		return
+	end
+	local args = { v = coop_debug_client.SCHEMA, cmd = "tp", x = x, y = y, z = z }
+	local ok, sent, err = pcall(coop.sync.request, "coop.dbg.self", args, function(ok2, res)
+		out("tp answer: %s %s", tostring(ok2), tostring(type(res) == "table" and (res.msg or res.code) or res))
+	end)
+	out("tp asked to %.1f %.1f %.1f: %s %s %s", x, y, z, tostring(ok), tostring(sent), tostring(err))
+end
+
+local steps = {}
+
+function steps.arm()
+	if not asked then
+		asked = true
+		give(RIFLE, 1)
+		give(AMMO, AMMO_BOXES)
+		return
+	end
+	local rifle = db.actor:object(RIFLE)
+	if rifle and db.actor:object(AMMO) then
+		rifle_id = rifle:id()
+		out("%s %d and %s here", RIFLE, rifle_id, AMMO)
+		return go("ready")
+	end
+end
+
+function steps.ready()
+	local a, rifle = db.actor, level.object_by_id(rifle_id)
+	if not rifle then return fail("the rifle " .. rifle_id .. " is gone") end
+	if not asked then
+		asked = true
+		a:move_to_slot(rifle, RIFLE_SLOT)
+		a:activate_slot(RIFLE_SLOT)
+		return
+	end
+	local active = a:active_item()
+	if not (active and active:id() == rifle_id) then
+		a:activate_slot(RIFLE_SLOT)
+		return
+	end
+	if rifle:get_ammo_in_magazine() < 5 then
+		if not reloads then
+			reloads = 1
+			level.press_action(key(key_bindings.kWPN_RELOAD))
+			level.release_action(key(key_bindings.kWPN_RELOAD))
+			out("reload pressed (%d round(s) in the magazine)", rifle:get_ammo_in_magazine())
+		end
+		return
+	end
+	local kind = rifle:get_ammo_type()
+	if kind ~= 0 then return fail(string.format("the magazine holds ammo type %s, not %s", tostring(kind), AMMO)) end
+	out("%s in hand, %d round(s) of %s", RIFLE, rifle:get_ammo_in_magazine(), AMMO)
+	return go("clear")
+end
+
+-- He moves to an empty spot before the dog comes: at his start the NPCs of his map would shoot the dog too, and a dog among
+-- them is never still. A spot is judged LOOK_AFTER_MS after he is there, when what is around it is online; one with somebody
+-- or an anomaly near it is left for the next.
+function steps.clear(t)
+	if not asked then
+		asked = true
+		spot_list, spot_i, tries, spot = spots_around(db.actor:position()), 0, 0, nil
+	end
+	if spot then
+		local here = db.actor:position()
+		if not arrived_at then
+			if dist_xz(here, spot) <= ARRIVED_M then
+				arrived_at = t
+			elseif t - moved_at >= MOVE_MS then
+				return fail(string.format("the move to %.1f %.1f %.1f did not come in %d s (he is at %.1f %.1f %.1f)", spot.x,
+					spot.y + 0.3, spot.z, MOVE_MS / 1000, here.x, here.y, here.z))
+			end
+			return
+		end
+		if t - arrived_at < LOOK_AFTER_MS then return end
+		local v, lv = point_away(here)
+		local why
+		if v then why = crowd(here, v) else why = "no level point " .. DIST_M .. " m from it" end
+		if not why then
+			point, point_lv = v, lv
+			out("the spot %.1f %.1f %.1f is empty: nobody within %d m, no anomaly within %d m", spot.x, spot.y + 0.3, spot.z,
+				CLEAR_M, ANOMALY_M)
+			return go("place")
+		end
+		out("the spot %.1f %.1f %.1f is not empty: %s", spot.x, spot.y + 0.3, spot.z, why)
+		last_why, spot = why, nil
+	end
+	if tries >= SPOT_TRIES then
+		return fail(string.format("no empty spot: %d tried, the last one: %s", tries, tostring(last_why)))
+	end
+	while not spot and spot_i < #spot_list do
+		spot_i = spot_i + 1
+		if not crowd(spot_list[spot_i]) then spot = spot_list[spot_i] end
+	end
+	if not spot then
+		return fail(string.format("no empty spot among the %d around his start (%d tried, the last one: %s)", #spot_list, tries,
+			tostring(last_why)))
+	end
+	tries = tries + 1
+	move_to(spot)
+end
+
+function steps.place()
+	if not asked then
+		asked = true
+		for _, o in ipairs(dogs_near(point)) do before[o:id()] = true end
+		make_dog(point, point_lv)
+		return
+	end
+	for _, o in ipairs(dogs_near(point)) do
+		if not before[o:id()] and o:alive() then
+			dog_id = o:id()
+			still_pos, still_at = vector():set(o:position()), now()
+			out("the dog %d is here", dog_id)
+			return go("settle")
+		end
+	end
+end
+
+-- the dog stands still (held where hits apply) before the first shot
+function steps.settle(t)
+	local dog = level.object_by_id(dog_id)
+	if not (dog and dog:alive()) then return fail("the dog " .. dog_id .. " is gone or dead before the first shot") end
+	if dog:position():distance_to(still_pos) > STILL_M then
+		still_pos, still_at = vector():set(dog:position()), t
+		return
+	end
+	if t - still_at < STILL_MS then return end
+	out("the dog %d stands at %.1f m", dog_id, dog:position():distance_to(db.actor:position()))
+	shots, shot_at = 0, 0
+	return go("fire")
+end
+
+function steps.fire(t)
+	local dog, rifle = level.object_by_id(dog_id), level.object_by_id(rifle_id)
+	if pressed then
+		if t - pressed >= HOLD_MS then
+			level.release_action(key(key_bindings.kWPN_FIRE))
+			pressed = nil
+		end
+		return
+	end
+	if not (dog and dog:alive()) then
+		out("the dog is dead on the shooter's machine after %d shot(s)", shots)
+		return go("rest")
+	end
+	if not rifle then return fail("the rifle " .. rifle_id .. " is gone") end
+	if shots >= MAX_SHOTS then return fail(string.format("the dog is alive after %d shots", shots)) end
+	if t - shot_at < SHOT_MS then return end
+	if rifle:get_ammo_in_magazine() == 0 then
+		level.press_action(key(key_bindings.kWPN_RELOAD))
+		level.release_action(key(key_bindings.kWPN_RELOAD))
+		shot_at = t + 3000 -- the reload
+		return
+	end
+	db.actor:actor_look_at_point(dog:bone_position("bip01_spine1"))
+	shots, shot_at, pressed = shots + 1, t, t
+	level.press_action(key(key_bindings.kWPN_FIRE))
+end
+
+function steps.rest(t)
+	if t < step_until then return true end
+	finished = true
+	out("shooter done: %d shot(s)", shots)
+end
+
+local function shooter_update(t)
+	if not t0 then
+		if not (single or (coop.is_live() and debug_on())) then return end
+		t0 = t
+		out("shooter ready map=%s", tostring(level.name()))
+		return
+	end
+	if not step then
+		if t - t0 >= START_MS then go("arm") end
+		return
+	end
+	local running = step
+	if steps[running](t) then return end
+	if not finished and step == running and now() >= step_until then
+		fail(string.format("not done in %d s", STEP_MS[running] / 1000))
+	end
+end
+
+local function update()
+	if not db.actor then return end
+	local t = now()
+	if t < next_poll then return end
+	next_poll = t + POLL_MS
+	local ok, err = pcall(function()
+		if authority then authority_update() end
+		if shooter and not finished then shooter_update(t) end
+	end)
+	if not ok and not finished then
+		finished = true
+		out("FAIL %s: %s", tostring(step), tostring(err))
+	end
+end
+
+function on_game_start()
+	local ok, line = pcall(command_line)
+	if not (ok and type(line) == "string") then return end
+	single = line:match("%-zz_hits%s+sp%f[%W]") ~= nil
+	shooter = single or line:match("%-coop_probe%s+hitsp%f[%W]") ~= nil
+	authority = single or line:match("%-coop_probe%s+hitsh%f[%W]") ~= nil or line:match("%-coop_mapserver%s") ~= nil
+	if not (shooter or authority) then return end
+	if single then
+		-- Nobody clicks on the stand: G.A.M.M.A.'s tutorials would hold the single-player game frozen (tools/stand/coop_zz_sp.script).
+		pcall(function()
+			axr_main.config:w_value("mcm", "npe/general/enable", false)
+			axr_main.config:save()
+		end)
+	end
+	if authority then
+		RegisterScriptCallback("monster_on_net_spawn", on_monster_spawn)
+		RegisterScriptCallback("monster_on_update", on_monster_update)
+		RegisterScriptCallback("monster_on_hit_callback", on_hit)
+		RegisterScriptCallback("monster_on_death_callback", on_death)
+	end
+	RegisterScriptCallback("actor_on_update", update)
+	out("armed: %s%s", shooter and "shooter " or "", authority and "where hits apply" or "")
+end

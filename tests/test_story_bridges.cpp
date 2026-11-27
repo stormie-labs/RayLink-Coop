@@ -42,14 +42,6 @@ Token token_of(uint8_t first)
 		out[i] = uint8_t(first + 3 * i + 2);
 	return out;
 }
-
-bool join(Node& host, Node& c, uint16_t port)
-{
-	std::string err;
-	if (!c.connect(port, &err))
-		return false;
-	return t::pump_until({&host.s, &c.s}, 5000, [&] { return c.welcomed || c.rejected; }) && c.welcomed;
-}
 } // namespace
 
 // Server: the world server's session has a map server's bridge and a player; only the bridge is a connection that is no player.
@@ -64,8 +56,8 @@ TEST(story_bridges_a_bridge_is_the_world_servers_connection_that_is_no_player)
 	ms.cfg.hello_role = kHelloRoleMapServer;
 	const Token tok = token_of(11);
 	std::memcpy(ms.cfg.hello_token.data(), tok.data(), tok.size());
-	REQUIRE(join(world, ms, t::port(38771)));
-	REQUIRE(join(world, player, t::port(38771)));
+	REQUIRE(t::join(world, ms, t::port(38771)));
+	REQUIRE(t::join(world, player, t::port(38771)));
 	REQUIRE(t::pump_until({&world.s, &ms.s, &player.s}, 5000,
 	    [&] { return world.s.joined(mapserver::bridge_peer(2)) && world.s.peer(player.s.self()) != nullptr; }));
 	const PeerId bridge = mapserver::bridge_peer(2);
@@ -92,7 +84,7 @@ TEST(story_bridges_a_coop_host_has_no_connection_that_is_no_player)
 	std::string err;
 	host.cfg.mode = SessionMode::Coop;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, ann, t::port(38772)));
+	REQUIRE(t::join(host, ann, t::port(38772)));
 	const PeerId slot = ann.s.self();
 	REQUIRE(t::pump_until({&host.s, &ann.s}, 5000, [&] { return host.s.peer(slot) != nullptr; }));
 	for (uint32_t id = 0; id <= 0x1ffu; ++id)

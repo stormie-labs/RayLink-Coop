@@ -137,6 +137,20 @@ struct Node
 	bool logged(const std::string& needle) const;
 };
 
+// Connects c to the host on 127.0.0.1:port and updates both sessions until the host welcomes or rejects c (5 s at most).
+// True when c was welcomed. alongside: one more session updated meanwhile, an earlier client of the host that keeps up
+// with the join.
+inline bool join(Node& host, Node& c, uint16_t port, coop::Session* alongside = nullptr)
+{
+	std::string err;
+	if (!c.connect(port, &err))
+		return false;
+	const auto settled = [&] { return c.welcomed || c.rejected; };
+	const bool answered = alongside ? pump_until({&host.s, &c.s, alongside}, 5000, settled)
+		: pump_until({&host.s, &c.s}, 5000, settled);
+	return answered && c.welcomed;
+}
+
 std::vector<uint8_t> random_bytes(size_t size, uint64_t seed);
 } // namespace t
 
