@@ -1,9 +1,14 @@
 """The stand runs HEAD (docs/MODES.md section 10; the second and third reviews of the layer guard, B12, B13, S1-S3, C12).
 
-  python -I tools/stand/stand_head.py deploy  --stand DIR [--backup DIR] [--ci DIR]
-  python -I tools/stand/stand_head.py check   --stand DIR [--ci DIR]
+  python -I tools/stand/stand_head.py deploy  --stand DIR [--kind gamma|anomaly] [--backup DIR] [--ci DIR]
+  python -I tools/stand/stand_head.py check   --stand DIR [--kind gamma|anomaly] [--ci DIR]
   python -I tools/stand/stand_head.py profile --stand DIR [--backup DIR]
-  python -I tools/stand/stand_head.py links   --stand DIR [--backup DIR]
+  python -I tools/stand/stand_head.py links   --stand DIR [--kind gamma|anomaly] [--backup DIR]
+
+--kind (default gamma) is the build the stand runs. gamma: the launcher's G.A.M.M.A. stand, all three layers. anomaly: a
+plain Anomaly install that tools/anomaly_stand.py made (its sign .raylink-anomaly-stand.json), the Engine and Core layers
+only, its own backup folder (head_backup_anomaly); a plain install gets no G.A.M.M.A. part. deploy, check and
+links refuse a stand of the other kind. deploy and check print stand_kind= too.
 
 Hard links (TZ.md R21, round 5 of the layer guard): the launcher builds the stand from hard links to the mods' own
 files (E:\\RayLinkGames\\GAMMA\\mo2\\mods: about 60,700 of 61,800 stand files). No command here ever writes into an existing
@@ -89,6 +94,18 @@ import mo2_stand  # noqa: E402  (replace_file / remove_file: the stand's files a
 ROOT = TOOLS.parent
 LAYER_ORDER = ("engine/gamedata/", "gamedata/", "gamedata_gamma/")  # the later layer wins
 OURS = ("Anomaly Coop - Engine/", "Anomaly Coop - Core/", "Anomaly Coop - GAMMA/")
+# The build a stand runs (--kind): "gamma" is the launcher's G.A.M.M.A. stand (every layer); "anomaly" is a plain Anomaly
+# install that tools/anomaly_stand.py made (the Engine and Core layers only: a plain install gets no G.A.M.M.A. part). The
+# kind is a parameter, never guessed from the folder's name: tools/anomaly_stand.py signs the stand it makes (ANOMALY_SIGN),
+# and a deploy, check or links of one kind refuses the other's stand (kind_refusal), so the layers of one build never land
+# on the other's stand and a G.A.M.M.A. run is never counted for the plain one or the reverse.
+KIND_LAYERS = {"gamma": LAYER_ORDER, "anomaly": LAYER_ORDER[:2]}
+DEFAULT_KIND = "gamma"
+ANOMALY_SIGN = ".raylink-anomaly-stand.json"  # tools/anomaly_stand.py writes it into the stand it makes
+LAUNCHER_SIGN = ".raylink-stand.json"         # the launcher's manifest of a G.A.M.M.A. stand
+# each kind's own backup folder (the run history): a deploy restores a mod's file from its backup, so one kind's history
+# must never be read for the other's stand
+KIND_BACKUP = {"gamma": "head_backup", "anomaly": "head_backup_anomaly"}
 PROBE = re.compile(r"^gamedata/scripts/coop_zz_[^/]*\.script$", re.I)
 # the console variables that decide a process's mode (docs/MODES.md section 1): profile removes each of these lines from
 # a stand profile, then writes the template's. Step S2 (docs/plans/2026-11-18-two-modes.md) removed four of them from the
@@ -250,16 +267,34 @@ def stand_rel(path: str) -> str:
     raise ValueError(path)
 
 
-def plan(root: pathlib.Path, engine: Optional[pathlib.Path], stand: pathlib.Path) -> tuple[
+def kind_refusal(stand: pathlib.Path, kind: str) -> Optional[str]:
+    """Why a deploy, check or links of this kind may not touch this stand, or None. An anomaly stand has the sign
+    tools/anomaly_stand.py wrote and no launcher manifest; a gamma stand has no anomaly sign."""
+    anomaly = (stand / ANOMALY_SIGN).is_file()
+    if kind == "anomaly":
+        if not anomaly:
+            return (f"{stand} is no anomaly stand (no {ANOMALY_SIGN}): make one with tools/anomaly_stand.py make, never "
+                    "deploy into a plain install itself")
+        if (stand / LAUNCHER_SIGN).is_file():
+            return f"{stand} has the launcher's {LAUNCHER_SIGN}: a G.A.M.M.A. stand, not a plain Anomaly one"
+    elif anomaly:
+        return f"{stand} is an anomaly stand ({ANOMALY_SIGN}): run it with --kind anomaly"
+    return None
+
+
+def plan(root: pathlib.Path, engine: Optional[pathlib.Path], stand: pathlib.Path, kind: str = DEFAULT_KIND) -> tuple[
         dict[str, str], dict[str, str], int, str, str, Optional[dict[str, str]]]:
-    """(stand path -> winning project path, project path -> blob, kept by mods, mod HEAD, engine HEAD, manifest)."""
+    """(stand path -> winning project path, project path -> blob, kept by mods, mod HEAD, engine HEAD, manifest) of the
+    layers this kind of stand runs."""
+    layers = KIND_LAYERS[kind]
     mod_head = check_gates.head(root)
     engine_head = check_gates.head(engine) if engine is not None else ""
-    entries = dict(check_gates.gamedata_entries(root, engine, mod_head, engine_head or None))
+    entries = {path: blob for path, blob in check_gates.gamedata_entries(root, engine, mod_head, engine_head or None)
+               if path.startswith(layers)}
     sources = manifest_sources(stand)
     winner: dict[str, str] = {}
     kept = 0
-    for layer in LAYER_ORDER:
+    for layer in layers:
         for path in sorted(p for p in entries if p.startswith(layer)):
             rel = stand_rel(path)
             if layer == "engine/gamedata/" and sources is not None and rel.lower() in sources \
@@ -458,14 +493,16 @@ def verify(stand: pathlib.Path, winner: dict[str, str], entries: dict[str, str])
 
 
 def values(root: pathlib.Path, engine: Optional[pathlib.Path], stand: pathlib.Path, ci: pathlib.Path, mod_head: str,
-           engine_head: str, entries: dict[str, str], extra: list[str], foreign: list[str]) -> list[str]:
+           engine_head: str, entries: dict[str, str], extra: list[str], foreign: list[str],
+           kind: str = DEFAULT_KIND) -> list[str]:
     exe = check_gates.stand_exe(stand)
     source, why = check_gates.exe_source(engine, exe, ci)
     lines = [f"mod_head={mod_head}", f"engine_head={engine_head}", f"scenarios_sha256={scenarios_on_disk(root)}",
              f"gamedata_sha256={check_gates.digest(list(entries.items()))}",
              f"exe_sha256={check_gates.sha256_of(exe) or 'none'}", f"exe_source={source or 'none'}",
              f"stand_fingerprint={check_gates.stand_fingerprint(stand)}", f"stand_extra={len(extra)}",
-             f"stand_foreign={','.join(foreign)}", f"profile_sha256={on_disk_digest(root, [check_gates.PROFILE])}"]
+             f"stand_foreign={','.join(foreign)}", f"profile_sha256={on_disk_digest(root, [check_gates.PROFILE])}",
+             f"stand_kind={kind}"]
     lines += [f"stand_head: exe_source: {w}" for w in why]
     lines += [f"stand_head: kept {rel}: a GAMMA mod ships it, not our HEAD (it runs in every process; "
               "stand_fingerprint binds its bytes)" for rel in foreign]
@@ -555,8 +592,9 @@ class Steps:
     """What a deploy does to the stand, worked out before it writes anything."""
 
     def __init__(self, root: pathlib.Path, engine: Optional[pathlib.Path], stand: pathlib.Path,
-                 backup: pathlib.Path) -> None:
-        self.winner, self.entries, self.kept, self.mod_head, self.engine_head, self.sources = plan(root, engine, stand)
+                 backup: pathlib.Path, kind: str = DEFAULT_KIND) -> None:
+        self.winner, self.entries, self.kept, self.mod_head, self.engine_head, self.sources = plan(root, engine, stand,
+                                                                                                    kind)
         files = head_files(root, ["gamedata", "gamedata_gamma"], "")
         if engine is not None:
             files.update(head_files(engine, ["gamedata"], "engine/"))
@@ -598,12 +636,19 @@ class Steps:
         return out
 
 
-def links(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path) -> list[str]:
+def refuse_other_kind(stand: pathlib.Path, kind: str) -> None:
+    why = kind_refusal(stand, kind)
+    if why:
+        raise Refused(why)
+
+
+def links(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, kind: str = DEFAULT_KIND) -> list[str]:
     """What a deploy would do now, and how many of the files it replaces are hard links; writes nothing (R21)."""
     engine = root / "engine" if (root / "engine" / ".git").exists() else None
     if not (stand / "gamedata").is_dir():
         raise Refused(f"not a game root: {stand}")
-    steps = Steps(root, engine, stand, backup)
+    refuse_other_kind(stand, kind)
+    steps = Steps(root, engine, stand, backup, kind)
     replace = [rel for rel, _ in steps.writes if (stand / rel).is_file()]
     linked = [rel for rel in replace if mo2_stand.link_count(stand / rel) > 1]
     on_stand = [rel for rel in steps.winner if (stand / rel).is_file()]
@@ -624,7 +669,8 @@ def links(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path) -> list
     return lines
 
 
-def deploy(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pathlib.Path) -> list[str]:
+def deploy(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pathlib.Path,
+           kind: str = DEFAULT_KIND) -> list[str]:
     engine = root / "engine" if (root / "engine" / ".git").exists() else None
     left = dirty(root, engine)
     if left:
@@ -632,7 +678,8 @@ def deploy(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pa
                       + "; ".join(l.strip() for l in left[:10]) + (" ..." if len(left) > 10 else ""))
     if not (stand / "gamedata").is_dir() or not (stand / "bin").is_dir():
         raise Refused(f"not a game root: {stand}")
-    steps = Steps(root, engine, stand, backup)
+    refuse_other_kind(stand, kind)
+    steps = Steps(root, engine, stand, backup, kind)
     winner, sources = steps.winner, steps.sources
     if steps.link_dirs:
         raise Refused(link_refusal(steps.link_dirs))
@@ -703,7 +750,8 @@ def deploy(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pa
     if still:
         raise Refused(f"the stand still holds {len(still)} dropped override(s) of a mod's file: " + ", ".join(still[:10]))
     prof = profile(root, stand, backup)
-    return values(root, engine, stand, ci, steps.mod_head, steps.engine_head, steps.entries, left_over, foreign) + [
+    return values(root, engine, stand, ci, steps.mod_head, steps.engine_head, steps.entries, left_over, foreign,
+                  kind) + [
         f"deployed={len(winner)}", f"replaced={len(replaced)}", f"replaced_links={len(linked)}",
         f"added={len(created)}", f"listed={len(listed_new)}", f"removed={len(ours)}",
         f"restored={len(restored)}", f"kept_by_mods={steps.kept}"] + \
@@ -728,13 +776,15 @@ def not_restored(root: pathlib.Path, stand: pathlib.Path, winner: dict[str, str]
     return out
 
 
-def check(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pathlib.Path) -> list[str]:
+def check(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pathlib.Path,
+          kind: str = DEFAULT_KIND) -> list[str]:
     engine = root / "engine" if (root / "engine" / ".git").exists() else None
     left = dirty(root, engine)
     if left:
         raise Refused(f"{len(left)} uncommitted product or scenario file(s) appeared during the run: "
                       + "; ".join(l.strip() for l in left[:10]))
-    winner, entries, kept, mod_head, engine_head, sources = plan(root, engine, stand)
+    refuse_other_kind(stand, kind)
+    winner, entries, kept, mod_head, engine_head, sources = plan(root, engine, stand, kind)
     files, link_dirs = stand_files(stand)
     if link_dirs:
         print(f"stand_head: {link_refusal(link_dirs)}")
@@ -756,7 +806,7 @@ def check(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pat
         print(f"stand_head: the stand holds {len(still)} dropped override(s) of a mod's file, not the mod's file "
               "(deploy restores them): " + ", ".join(still[:10]))
         raise SystemExit(1)
-    return values(root, engine, stand, ci, mod_head, engine_head, entries, ours, foreign) + [
+    return values(root, engine, stand, ci, mod_head, engine_head, entries, ours, foreign, kind) + [
         f"deployed={len(winner)}", f"kept_by_mods={kept}"]
 
 
@@ -764,21 +814,24 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("command", choices=["deploy", "check", "profile", "links"])
     ap.add_argument("--stand", required=True, help="the stand's game root (E:\\RayLinkGames\\GAMMA\\game-dev)")
-    ap.add_argument("--backup", help="where replaced and removed files go (default temp/stand/head_backup)")
+    ap.add_argument("--kind", choices=sorted(KIND_LAYERS), default=DEFAULT_KIND,
+                    help="the build the stand runs: gamma (the launcher's stand) or anomaly (tools/anomaly_stand.py)")
+    ap.add_argument("--backup", help="where replaced and removed files go (default temp/stand/head_backup, "
+                                     "head_backup_anomaly for --kind anomaly)")
     ap.add_argument("--root", default=str(ROOT), help="repository root (default: this repository)")
     ap.add_argument("--ci", help="the engine-ci worktree the stand's exe comes from (default <root>/engine-ci)")
     args = ap.parse_args(argv)
     root = pathlib.Path(args.root).resolve()
     stand = pathlib.Path(args.stand)
-    backup = pathlib.Path(args.backup) if args.backup else root / "temp" / "stand" / "head_backup"
+    backup = pathlib.Path(args.backup) if args.backup else root / "temp" / "stand" / KIND_BACKUP[args.kind]
     ci = pathlib.Path(args.ci) if args.ci else root / "engine-ci"
     try:
         if args.command == "deploy":
-            lines = deploy(root, stand, backup, ci)
+            lines = deploy(root, stand, backup, ci, args.kind)
         elif args.command == "check":
-            lines = check(root, stand, backup, ci)
+            lines = check(root, stand, backup, ci, args.kind)
         elif args.command == "links":
-            lines = links(root, stand, backup)
+            lines = links(root, stand, backup, args.kind)
         else:
             lines = profile(root, stand, backup)
     except (Refused, check_gates.GateError) as error:

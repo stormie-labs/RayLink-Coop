@@ -94,14 +94,14 @@ else
 end
 
 -- the stock window must still honour bool_to_num, otherwise the flag above means nothing
-local stock = io.open(REF .. "scripts/ui_options.script", "rb")
-if stock then
+-- (the window as each script variant runs it: a build's replacement must honour it too)
+do
+	local path = game_script("ui_options")
+	local stock = assert(io.open(path, "rb"), path)
 	local src = stock:read("*a")
 	stock:close()
 	check(src:find("if v.bool_to_num then", 1, true) ~= nil and src:find('cmd_value and "1" or "0"', 1, true) ~= nil,
-		"stock ui_options.script still maps bool_to_num to 1/0")
-else
-	print("  note: " .. REF .. "scripts/ui_options.script not found, stock behaviour not cross-checked")
+		"ui_options.script (" .. path .. ") still maps bool_to_num to 1/0")
 end
 
 -- check boxes without a console variable live in axr_options.ltx as booleans and must stay untouched

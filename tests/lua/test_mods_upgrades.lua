@@ -3,9 +3,10 @@
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
-local stock_path = "temp/stock_scripts/scripts/inventory_upgrades.script"
-local fh = assert(io.open(stock_path, "rb"))
+local stock_path = game_script("inventory_upgrades")
+local fh = assert(io.open(stock_path, "rb"), stock_path)
 local source = fh:read("*a"):gsub("\r\n", "\n")
 fh:close()
 local first = assert(source:find("local RepairItemList = {}", 1, true))

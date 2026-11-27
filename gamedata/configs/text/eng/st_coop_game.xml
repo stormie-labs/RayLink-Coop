@@ -496,12 +496,6 @@
 	<string id="st_coop_game_on">
 		<text>On</text>
 	</string>
-	<string id="st_coop_game_other_counts">
-		<text>Other options of the game: %s, mod settings (MCM): %s, taken from this machine %s.</text>
-	</string>
-	<string id="st_coop_game_other_how">
-		<text>They are changed in the main menu: Options and Mod settings, then the button above.</text>
-	</string>
 	<string id="st_coop_game_party_fast_travel">
 		<text>Fast travel by the group</text>
 	</string>

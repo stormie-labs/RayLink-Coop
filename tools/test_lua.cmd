@@ -16,8 +16,13 @@ rem   shared exe free replaces it.
 rem   LUA51_LIB   path to the engine's static lua51.lib (default: engine-ci\_build, Release-AVX, the build of the
 rem               current engine sources; there is no older fallback)
 rem   VCVARS      path to vcvars64.bat (default: the one vswhere names; check_gates.py --vcvars)
-rem GAMMA_SCRIPTS: the real G.A.M.M.A. scripts the tests read (default: the stand's, check_gates.py --gamma-scripts, the
-rem one place that names it); without them the G.A.M.M.A.-based tests stop and name GAMMA_SCRIPTS.
+rem Script inputs (check_gates.py --script-inputs, the one place that names them; a set variable wins):
+rem   STOCK_SCRIPTS     the stock Anomaly scripts (default ..\anomaly-ref\unpacked\scripts)
+rem   <BUILD>_SCRIPTS   the scripts of each build of tools\sets.txt (GAMMA_SCRIPTS: default the stand's)
+rem   A test that loads a stock-named script through tests\lua\support\script_sets.lua (game_script) runs once per
+rem   variant: "anomaly" (a plain install) and each build; its row is <name>@<variant>. A missing input fails the test
+rem   that needs it, naming the variable. COOP_LUA_VARIANTS=<names> runs only those variants (such a run never counts
+rem   for tests.ok: tools\check_gates.py reads the record COOP_LUA_RECORD names).
 rem Per-file output: temp\lua\out\<name>.txt (COOP_LUA_OUT=<dir> moves it: tests\lua\run_all.lua reads the variable).
 rem First step: tools\check_layers.py (the layer border, docs/MODES.md section 5); a refusal stops the run with exit 254
 rem and its lines. COOP_SKIP_LAYERS=1 skips it: the lead's emergency only. tools\run_all_tests.cmd runs
@@ -63,21 +68,19 @@ set "BDIR="
 if not exist "%OUT%\out" mkdir "%OUT%\out"
 
 rem --- is the shared runner up to date? check_gates names the lib it links, the stamp of both, vcvars64.bat and the
-rem G.A.M.M.A. scripts
+rem script inputs of the suite
 set "STAMP="
 set "VCVARS_BAT="
-set "GAMMA_FOUND="
-for /f "tokens=1,* delims==" %%A in ('python -I "%ROOT%\tools\check_gates.py" --root "%ROOT%" --lua-stamp --vcvars --gamma-scripts') do (
+for /f "tokens=1,2,* delims==" %%A in ('python -I "%ROOT%\tools\check_gates.py" --root "%ROOT%" --lua-stamp --vcvars --script-inputs') do (
 	if "%%A"=="lib" set "LUA51_LIB=%%B"
 	if "%%A"=="stamp" set "STAMP=%%B"
 	if "%%A"=="vcvars" set "VCVARS_BAT=%%B"
-	if "%%A"=="gamma" set "GAMMA_FOUND=%%B"
+	if "%%A"=="input" set "%%B=%%C"
 )
 if not defined STAMP (
 	echo [test_lua] python -I tools\check_gates.py --lua-stamp gave no stamp ^(lines above^): no runner, no tests
 	exit /b 255
 )
-if not defined GAMMA_SCRIPTS if defined GAMMA_FOUND set "GAMMA_SCRIPTS=%GAMMA_FOUND%"
 set "HAVE=none"
 if exist "%OUT%\runlua.exe" for /f "tokens=1" %%S in ('call "%OUT%\runlua.exe" -stamp') do set "HAVE=%%S"
 if defined LUA_REBUILD goto build

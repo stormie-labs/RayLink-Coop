@@ -949,36 +949,38 @@ do
 		"coop_trade_window: the trader's view is not closed and opened again after a refusal for its price")
 end
 
--- what the adapter reads of G.A.M.M.A.'s real window (the stand's scripts, read only; tools\test_lua.cmd sets GAMMA_SCRIPTS)
+-- what the adapter reads of the real window as each script variant runs it (script_sets.lua game_script: a build's
+-- replacement, else the stock one)
+dofile("tests/lua/support/script_sets.lua")
 do
-	local dir = os.getenv("GAMMA_SCRIPTS")
+	local WHO = script_variant()
 	local function read(name)
-		local fh = dir and io.open(dir .. "/" .. name, "r")
-		if not fh then return "" end
+		local path = game_script(name)
+		local fh = assert(io.open(path, "r"), path)
 		local text = fh:read("*a")
 		fh:close()
 		return text
 	end
-	local inv, cells = read("ui_inventory.script"), read("utils_ui.script")
+	local inv, cells = read("ui_inventory"), read("utils_ui")
 	local function has(text, what) return text:find(what, 1, true) ~= nil end
 	check(has(inv, "function UIInventory:TMode_Sell()") and has(inv, "function UIInventory:TMode_Buy()")
 		and has(inv, "function UIInventory:Action_Donate(obj, bag)") and has(inv, "function UIInventory:On_Item_Exchange(npc_from, npc_to, obj)"),
-		"G.A.M.M.A. ui_inventory: the four functions the adapter takes")
+		WHO .. " ui_inventory: the four functions the adapter takes")
 	check(has(inv, 'self.CC["actor_trade"]') and has(inv, 'self.CC["npc_trade"]') and has(inv, "cc:GetCellCost(ci)")
 		and has(inv, "for id,idx in pairs(cc.indx_id) do") and has(inv, 'self.message_box:InitMessageBox("message_box_ok")'),
-		"G.A.M.M.A. ui_inventory: the trade lists, their sums and the message box as the adapter reads them")
+		WHO .. " ui_inventory: the trade lists, their sums and the message box as the adapter reads them")
 	check(has(inv, "function UIInventory:TMode_InitProfile(npc)") and has(inv, "function UIInventory:TMode_ResetInventories(only_bags)")
 		and has(inv, "function UIInventory:UpdateInfo(go)") and has(inv, "function is_enabled()"),
-		"G.A.M.M.A. ui_inventory: profile, lists and refresh")
+		WHO .. " ui_inventory: profile, lists and refresh")
 	check(has(inv, 'discount      = trade_manager.get_buy_discount(id)') and has(inv, 'discount        = trade_manager.get_sell_discount(id)')
 		and has(inv, '"current_buy_item_condition_factor"') and has(inv, '"current_sell_item_exponent"'),
-		"G.A.M.M.A. ui_inventory: the profile host_price rebuilds (TMode_InitProfile)")
+		WHO .. " ui_inventory: the profile host_price rebuilds (TMode_InitProfile)")
 	check(has(cells, "function UICellContainer:GetCellCost(ci)") and has(cells, "function UICellContainer:GetCell_ID(id, only_indx)")
-		and has(cells, "self.indx_id[id] = indx"), "G.A.M.M.A. utils_ui: the cell container the adapter reads")
+		and has(cells, "self.indx_id[id] = indx"), WHO .. " utils_ui: the cell container the adapter reads")
 	-- The window binds the buttons at creation; ready() binds them again.
 	check(has(inv, 'self:AddCallback("sell", ui_events.BUTTON_CLICKED, self.TMode_Sell, self)')
 		and has(inv, 'self:AddCallback("buy"  , ui_events.BUTTON_CLICKED, self.TMode_Buy, self)'),
-		"G.A.M.M.A. ui_inventory: Sell and Buy are bound in InitCallbacks")
+		WHO .. " ui_inventory: Sell and Buy are bound in InitCallbacks")
 	-- the defence in depth leans on how both stock bodies begin: Print, then the partner, and nothing before a missing one returns
 	local function body(text, head)
 		local at = text:find(head, 1, true)
@@ -994,25 +996,28 @@ do
 		local x = b:find("self:On_Item_Exchange(", 1, true)
 		local m = b:find("give_money(", 1, true)
 		check(p and g and r and x and m and p < g and g < r and r < x and x < m and not b:sub(1, g):find("[%w_]+%(", (p or 1) + 30),
-			"G.A.M.M.A. ui_inventory: " .. f .. " prints, then takes its partner and returns without one, before items and money")
+			WHO .. " ui_inventory: " .. f .. " prints, then takes its partner and returns without one, before items and money")
 	end
 	-- on_profile copies the stock's clean-up after a reset of the bags
 	check(has(inv, "self:TMode_ResetInventories(true)") and has(inv, "cc_a2:RemoveItem(obj)") and has(inv, "cc_b2:RemoveItem(obj)"),
-		"G.A.M.M.A. ui_inventory: the bags lose what the trade lists hold after TMode_ResetInventories(true)")
+		WHO .. " ui_inventory: the bags lose what the trade lists hold after TMode_ResetInventories(true)")
 	-- the sum a deal carries is TMode_UpdatePrice's (every cell's GetCellCost, one floor), which UpdateInfo calls by name
 	check(has(inv, "function UIInventory:TMode_UpdatePrice(ele_txt, ele_btn, bag)")
 		and has(inv, 'self:TMode_UpdatePrice(self.player_trade_price, self.player_trade_sell, "actor_trade")')
 		and has(inv, 'self:TMode_UpdatePrice(self.npc_trade_price, self.npc_trade_buy, "npc_trade")')
 		and has(inv, 'ele_txt:SetText(tot_cost .. " RU")') and has(inv, "ele_btn:Enable( tot_cost > 0 )"),
-		"G.A.M.M.A. ui_inventory: both prices are set by TMode_UpdatePrice from UpdateInfo")
+		WHO .. " ui_inventory: both prices are set by TMode_UpdatePrice from UpdateInfo")
 	-- host_price and the deal use the same utils_item functions captured by utils_ui's window formula.
 	check(has(cells, "local get_item_trade_status = utils_item.get_item_trade_status")
 		and has(cells, "local get_item_cost         = utils_item.get_item_cost")
 		and has(cells, "if obj and (get_item_trade_status(obj, self.trade_profile) == 4) then")
 		and has(cells, "tot_cost = tot_cost + get_item_cost(obj, self.trade_profile)"),
-		"G.A.M.M.A. utils_ui: GetCellCost sums with its file locals get_item_cost / get_item_trade_status")
+		WHO .. " utils_ui: GetCellCost sums with its file locals get_item_cost / get_item_trade_status")
 	-- and Weapon Parts Overhaul looks at the id of the item's owner (coop_mods_wpo_holder: any player's hands are the actor's)
-	local wpo = read("a_wpo_parts.script")
+	local wpo_path = build_script("gamma", "a_wpo_parts") -- WPO is a G.A.M.M.A. mod: its file as that build runs it
+	local wpo_fh = assert(io.open(wpo_path, "r"), wpo_path)
+	local wpo = wpo_fh:read("*a")
+	wpo_fh:close()
 	check(has(wpo, "obj:parent() and obj:parent():id() ~= 0 then") and has(wpo, "local cost_final = discount * parts_list[sec]")
 		and has(wpo, "(obj:parent() and obj:parent():id() ~= 0) then return GetStatus(obj, profile) end")
 		and has(wpo, "GetCost = utils_item.get_item_cost") and has(wpo, "GetStatus = utils_item.get_item_trade_status")

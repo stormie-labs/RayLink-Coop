@@ -1,8 +1,8 @@
 // R32 WP4 (W9): one generator per slice. A map server's pool is its slice and the blocks the world gave it; it hands out its own free
 // ids and nothing else (an empty pool answers kNoObject, never a stock id); a refused id stays reserved; below the low-water mark it
 // asks for another block, once per kIdAskAgainMs. The world gives blocks of its own free ids below the slices, never one twice, and
-// takes a Spawn under a block it gave that bridge (review WP4 #4). Not tested here, open (review WP4 #5): the engine's PerformIDgen
-// still hands an empty pool's kNoObject to the stock generator (xrServer.h), so the create is not refused yet.
+// takes a Spawn under a block it gave that bridge (review WP4 #4). Not tested here (review WP4 #5): an empty pool's create is refused
+// at its start under coop_writer_gate = enforce and otherwise takes a logged stock id (srv/coop_id_pool).
 #include "test_util.h"
 
 #include "coop_writer_rules.h"

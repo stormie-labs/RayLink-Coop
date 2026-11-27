@@ -1,18 +1,14 @@
 -- G12-2: exercise the actual Useful Idiots callbacks with game objects and its Lua libraries stubbed.
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 local function stock(name)
-	local sources = { "temp/review/corpus/merged", os.getenv("GAMMA_SCRIPTS") }
-	for _, path in ipairs(sources) do
-		local chunk = loadfile(path .. "/" .. name .. ".script")
-		if chunk then
-			local env = setmetatable({}, { __index = _G })
-			setfenv(chunk, env)()
-			return env
-		end
-	end
-	error("Useful Idiots script missing from corpus and GAMMA_SCRIPTS: " .. name)
+	local path = build_script("gamma", name) -- Useful Idiots is a G.A.M.M.A. mod
+	local chunk = assert(loadfile(path))
+	local env = setmetatable({}, { __index = _G })
+	setfenv(chunk, env)()
+	return env
 end
 
 local function copy(t)

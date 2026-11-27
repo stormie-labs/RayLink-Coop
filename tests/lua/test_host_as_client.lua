@@ -589,7 +589,7 @@ case("core_hud: the HUD state is a player's", function()
 end)
 
 -- =================================================================== coop_menu_char (hardcore: the host's own new character)
--- The harness of tests/lua/test_menu_char.lua in miniature (real loadouts of anomaly-ref, UI stand-ins); the earlier sections
+-- The harness of tests/lua/test_menu_char.lua in miniature (real stock loadouts, UI stand-ins); the earlier sections
 -- are done, so the globals the script reads are replaced here.
 XML_FILES["ui_mm_faction_select.xml"] = xml_paths(REF .. "configs/ui/ui_mm_faction_select_16.xml")
 XML_FILES["ui_coop_menu_char.xml"] = xml_paths(ROOT .. "configs/ui/ui_coop_menu_char_16.xml")

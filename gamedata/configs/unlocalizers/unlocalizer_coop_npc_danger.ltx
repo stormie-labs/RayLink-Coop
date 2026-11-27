@@ -1,0 +1,9 @@
+; Anomaly Coop - the corpse action of xr_danger.script as a module field (the engine's unlocalizer, see
+; unlocalizer_coop_economy.ltx). action_danger:execute then calls it through the module, so coop_npc_adapters attaches to it
+; with one coop_mods_core.wrap. The stock script and a build's version (G.A.M.M.A. AI Rework) both declare it as a
+; column-0 local function; the script behaves as before.
+
+; scripts\coop_npc_adapters.script (corpse): an NPC at the body of his squad mate judges a player's kill as the running
+; corpse rule judges the local actor's.
+[xr_danger]
+script_action_danger_corpse

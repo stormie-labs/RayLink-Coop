@@ -1,12 +1,15 @@
 -- G11-3. Exercise the winning GAMMA callbacks through the real mod/event helpers.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 local ORDER, WOUND = "mods.voice_fx_order", "mods.voice_fx_wound"
 
--- A script's chunk, or only its top-level function `extract`, run in `env`. `dir`: the script's folder, the mod corpus by default.
+-- A script's chunk, or only its top-level function `extract`, run in `env`. `dir`: the script's folder; by default the
+-- script as G.A.M.M.A. runs it.
 local function corpus(name, env, extract, dir)
-    local file = assert(io.open((dir or "temp/review/corpus/merged/") .. name .. ".script", "r"))
+    local path = dir and (dir .. name .. ".script") or build_script("gamma", name)
+    local file = assert(io.open(path, "r"), path)
     local source = file:read("*a")
     file:close()
     if extract then

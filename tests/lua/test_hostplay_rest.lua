@@ -13,6 +13,7 @@ dofile("tests/lua/support/stubs_mods.lua")
 load_script("coop_mode")
 load_script("coop_hostplay_mode").on_game_start()
 dofile("tests/lua/support/menu_stubs.lua") -- UI stand-ins (class, CUIScriptWnd, CScriptXmlInit, click)
+dofile("tests/lua/support/script_sets.lua")
 
 -- menu_stubs.lua prints every log line; keep them quiet (VERBOSE=1 shows them)
 function printf(fmt, ...)
@@ -1070,13 +1071,11 @@ case("invite_closes_when_rest_ends", function()
 	end
 end)
 
--- Task 1 of 2026-11-07: every stock sleep entry of VANILLA Anomaly (the real ui_sleep_dialog.script of anomaly-ref) in a session
--- goes to coop.rest.lie_down, never to the stock sleep and its level.change_game_time
+-- Every stock sleep entry of a plain install (the real stock ui_sleep_dialog.script) in a session goes to
+-- coop.rest.lie_down, never to the stock sleep and its level.change_game_time. A build that replaces the dialog (its
+-- TestAndShow asks the build's needs first) is a scenario of its own, not this one.
 local function real_stock_sleep()
-	local path = REF .. "scripts/ui_sleep_dialog.script"
-	local fh = io.open(path, "r")
-	if not fh then return nil end
-	fh:close()
+	local path = stock_script("ui_sleep_dialog")
 	XML_FILES["ui_sleep_dialog.xml"] = xml_paths(REF .. "configs/ui/ui_sleep_dialog.xml")
 	if not REAL_XML then
 		REAL_XML = CScriptXmlInit
@@ -1106,7 +1105,7 @@ local function real_stock_sleep()
 	ui_load_dialog = { saved_game_extension = ".scop" }
 	ui_options = { get = function() return 3 end }
 	ui_sleep_dialog = nil
-	local m = load_module("ui_sleep_dialog", REF .. "scripts/")
+	local m = load_module("ui_sleep_dialog", path:match("^(.*[/\\])"))
 	coop_rest.on_game_start() -- the wrappers on the real module (the stand-in of fresh() is gone)
 	return m
 end
@@ -1130,10 +1129,7 @@ end
 
 case("vanilla_sleep_entries", function()
 	fresh("client")
-	if not real_stock_sleep() then
-		check(false, "the stock ui_sleep_dialog.script is in " .. REF .. "scripts (anomaly-ref)")
-		return
-	end
+	real_stock_sleep()
 	-- control: outside a session the real stock sleep runs and skips the time (the harness sees it)
 	MODE = "sp"
 	EVENTS.current_safe_cover = true -- the stock shelter check passes

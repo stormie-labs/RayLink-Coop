@@ -9,7 +9,9 @@
 --                to the first line that is exactly "end" (column 0), as these files are written
 --       module   module table name (created when missing); tail: Lua appended to the chunk ("return f")
 --   GAMMA_DIR    the GAMMA scripts folder: GAMMA_SCRIPTS (tools\test_lua.cmd sets it from tools\check_gates.py
---                --gamma-scripts). Unset, it names the variable, so a test that reads a GAMMA script fails saying so.
+--                --script-inputs). Unset, it names the variable, so a test that reads a GAMMA script fails saying so.
+--                A stock-named script is asked of tests\lua\support\script_sets.lua instead (the build's provider map
+--                decides whose file it is).
 --   ENGINE_DIR   engine\gamedata\scripts (the modded exes' script layer, in this repository)
 --   have_file(path) -> bool
 local BS = string.char(92)

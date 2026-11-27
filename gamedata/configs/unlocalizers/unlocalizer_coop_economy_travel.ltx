@@ -1,0 +1,15 @@
+; Anomaly Coop - the stock fast travel's click handler and its settings as module fields (the engine's unlocalizer, see
+; unlocalizer_coop_economy.ltx). coop_economy_travel_stock runs the stock handler's steps with the trip event the fast
+; travel mods send (on_before_fast_travel) and reads the player's fast travel settings here. Only the stock
+; game_fast_travel.script declares these names as file locals; a build that replaces the script keeps its own file,
+; where a name that is no column-0 local is left as it is.
+
+[game_fast_travel]
+map_spot_menu_property_clicked
+bbp_extra_weight
+combattravel
+weighttravel
+damagetravel
+stormtravel
+longnames
+notime

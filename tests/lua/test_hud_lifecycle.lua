@@ -10,23 +10,15 @@
 -- contract checks below compare every relied-on line and every window field with the real files.
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/harness_npc.lua")
-dofile("tests/lua/support/mod_source.lua") -- GAMMA_DIR
+dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local HUD = dofile("tests/lua/support/hud_fake.lua")
 local BS = string.char(92)
 
-local function gamma(name) return GAMMA_DIR .. BS .. name .. ".script" end
-local function first_file(...)
-	for i = 1, select("#", ...) do
-		local p = select(i, ...)
-		if p and have_file(p) then return p end
-	end
-end
-local SR_TIMER = first_file(os.getenv("STOCK_SCRIPTS") and (os.getenv("STOCK_SCRIPTS") .. BS .. "sr_timer.script"),
-	".." .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS .. "scripts" .. BS .. "sr_timer.script",
-	"temp" .. BS .. "stock_scripts" .. BS .. "scripts" .. BS .. "sr_timer.script")
-local G_SCRIPT = first_file(os.getenv("STOCK_SCRIPTS") and (os.getenv("STOCK_SCRIPTS") .. BS .. "_g.script"),
-	".." .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS .. "scripts" .. BS .. "_g.script",
-	"temp" .. BS .. "stock_scripts" .. BS .. "scripts" .. BS .. "_g.script")
+-- the addons are G.A.M.M.A.'s: every real file is the one that build runs (its mods, else the engine's or the stock)
+local function gamma(name) return (build_script("gamma", name)) end
+local SR_TIMER = build_script("gamma", "sr_timer")
+local G_SCRIPT = build_script("gamma", "_g")
 local REAL = {
 	g = G_SCRIPT and HUD.read(G_SCRIPT),
 	dotmarks = HUD.read(gamma("ui_hud_dotmarks")),

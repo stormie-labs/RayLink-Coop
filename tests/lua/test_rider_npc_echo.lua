@@ -12,12 +12,12 @@ dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 local CAMO = "coop_weapon_camo"
 
+-- a G.A.M.M.A. mod's script as that build runs it
+dofile("tests/lua/support/script_sets.lua")
 local function corpus(w, name)
 	local file = name .. ".script"
-	local f = io.open("temp/review/corpus/merged/" .. file, "r")
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	if not f and gamma then f = io.open(gamma .. "/" .. file, "r") end
-	assert(f, "real GAMMA script required: " .. file .. " (corpus or GAMMA_SCRIPTS)")
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "r"), path)
 	local src = f:read("*a") f:close()
 	local module = setmetatable({}, { __index = w })
 	w[name] = module

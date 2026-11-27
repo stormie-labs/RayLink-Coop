@@ -4,6 +4,7 @@
 -- dialogs_lostzone_*.xml), the players outside the owner's faction get one news line per world-changing step.
 -- Not shipped. Run: tools\test_lua.cmd srv_storyline_lttz
 dofile("tests/lua/support/harness_storyline.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local LL1, LL2, MS1 = "lttz_ll_find_doctor", "lttz_ll_turn_off_brain_scorcher", "lttz_ms_greh_envoy"
 local FACTIONS_OF = { [501] = "dolg", [502] = "bandit" }
@@ -64,7 +65,7 @@ do
 	local cb = Hm.callbacks.on_xml_read[1]
 	local gated = {}
 	for _, k in ipairs({ "ll", "ms", "oa" }) do
-		local path = "temp/stock_configs/configs/gameplay/dialogs_lostzone_" .. k .. ".xml"
+		local path = stock_data_dir() .. "configs/gameplay/dialogs_lostzone_" .. k .. ".xml"
 		local xo = dxml_over(path)
 		cb("gameplay\\dialogs_lostzone_" .. k .. ".xml", xo)
 		local n, wrong, faction_gated = 0, 0, 0

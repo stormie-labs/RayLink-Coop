@@ -12,44 +12,13 @@
 -- NPC's hit and single player are the stock game; the global IsStalker is not changed.
 dofile("tests/lua/support/harness_npc.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local BS = string.char(92)
 
-local function first_file(...)
-	for i = 1, select("#", ...) do
-		local p = select(i, ...)
-		if p and have_file(p) then return p end
-	end
-end
--- The stock _g.script (Anomaly 1.5.3 db, the G.A.M.M.A. stand has no loose copy and _g_patches does not touch the function).
-local STOCK_G = first_file(os.getenv("STOCK_SCRIPTS") and (os.getenv("STOCK_SCRIPTS") .. BS .. "_g.script"),
-	".." .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS .. "scripts" .. BS .. "_g.script",
-	"temp" .. BS .. "stock_scripts" .. BS .. "scripts" .. BS .. "_g.script",
-	"temp" .. BS .. "anomaly_unpack" .. BS .. "scripts_out" .. BS .. "scripts" .. BS .. "_g.script")
+-- _g.script as each script variant runs it (no build replaces it; _g_patches does not touch the function)
+local STOCK_G = game_script("_g")
 local HEADER = "function CActor__BeforeHitCallback(actor,shit,bone_id)"
--- Used only when no stock file is readable: the function as _g.script has it (its lines 1221-1239), same chunk name.
-local REPLICA = [[
-function CActor__BeforeHitCallback(actor,shit,bone_id)
-	if (shit.type ~= hit.strike) then
-		if (bind_stalker_ext.invulnerable_time and time_global() < bind_stalker_ext.invulnerable_time) then
-			bind_stalker_ext.invulnerable_time = bind_stalker_ext.invulnerable_time - 500
-			return false
-		end
-	end
-
-	if (shit.power > 0) then
-		if (shit.draftsman and shit.draftsman:id() ~= 0 and IsStalker(shit.draftsman) and shit.draftsman:relation(db.actor) == game_object.friend) then
-			return false
-		end
-	end
-
-	flags.ret_value = true
-	SendScriptCallback("actor_on_before_hit",shit,bone_id,flags)
-	return flags.ret_value
-end]]
-
 local function stock_text()
-	if not STOCK_G then return REPLICA, "_g.script" end
 	local fh = assert(io.open(STOCK_G, "rb"))
 	local src = fh:read("*a")
 	fh:close()
@@ -68,7 +37,7 @@ local function stock_text()
 end
 
 local TEXT, CHUNK = stock_text()
-print("  stock CActor__BeforeHitCallback from " .. (STOCK_G or "the replica in this test"))
+print("  stock CActor__BeforeHitCallback from " .. STOCK_G)
 
 local FRIEND, NEUTRAL, ENEMY = 0, 1, 2
 local HIT = { burn = 0, wound = 5, fire_wound = 6, strike = 7, explosion = 8 }

@@ -10,12 +10,13 @@
 --   srv_map    a server player's machine (the map server of his map removes the part)
 --   srv_world  a server player's machine (the same, the players on another map)
 --   none       single player: the mod's own behaviour
--- The mod's file: GAMMA_SCRIPTS (the stand, read only), else temp\review\corpus\merged, else the stand-in below.
+-- The mod's file: as G.A.M.M.A. runs it (script_sets.lua build_script); a missing one fails the test.
 -- Not shipped. Run: tools\test_lua.cmd mods_xchg_repair
 local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or (name == "hostplay" and "host" or "client")
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 print("== Keep Crafting Window repair guard, answer set " .. name)
 
 local MOD = "zz_item_repair_keep_crafting_window_open"
@@ -180,63 +181,19 @@ function UIRepair:IsShown() return self.shown == true end
 local STOCK_ONREPAIR = UIRepair.OnRepair
 
 -------------------------------------------------------------------------------
--- the mod (its real file when there is one) and the sounds patch that wraps its OnRepair later
+-- the mod and the sounds patch that wraps its OnRepair later
 -------------------------------------------------------------------------------
--- Stand-in of the mod's OnRepair / UpdateUi (only when no real file is found): repair, spend the part and one kit use,
--- disable the button, refresh from the local inventory after 0.1 s and select the last weapon and part again.
-local STAND_IN = [[
-item_repair.UIRepair.OnRepair = function(self)
-	local obj_1, obj_2 = self.CC[1]:GetCell_Selected(true), self.CC[2]:GetCell_Selected(true)
-	if not (obj_1 and self.con_val[4]) then return end
-	obj_1:set_condition(self.con_val[4] / 100)
-	if obj_2 then utils_item.discharge(obj_2) end
-	utils_item.discharge(self.obj)
-	self.last_cont, self.last_idx, self.cont_1_last_idx = 2, 1, 1
-	self.cont_2_last_idx = obj_2 and 1 or nil
-	self.btn_repair:Enable(false)
-	CreateTimeEvent("e" .. random_number(1, 1000000), "u" .. random_number(1, 1000000), 0.1, self.UpdateUi, self)
-end
-item_repair.UIRepair.UpdateUi = function(self)
-	if self.obj:get_remaining_uses() <= 1 then self:OnCancel() return true end
-	self:InitInventory(1)
-	if not self.CC[1]:GetObj(self.cont_1_last_idx) then self:OnCancel() return true end
-	self.CC[1]:On_Select(self.cont_1_last_idx)
-	self:On_CC_Mouse1(1, self.cont_1_last_idx)
-	if self.cont_2_last_idx and self.CC[2]:GetObj(self.cont_2_last_idx) then
-		self.CC[2]:On_Select(self.cont_2_last_idx)
-		self:On_CC_Mouse1(2, self.cont_2_last_idx)
-	end
-	return true
-end
-]]
-local STAND_IN_SOUNDS = [[
-OnRepair = item_repair.UIRepair.OnRepair
-item_repair.UIRepair.OnRepair = function(self)
-	OnRepair(self)
-	if itms_manager.play_use_sound and not ui_options.get("video/player/animations") then itms_manager.play_use_sound(self.obj) end
-end
-]]
-local function load_mod(module, file, stand_in)
-	local src, from = nil, nil
-	local dirs = {}
-	local stand = os.getenv("GAMMA_SCRIPTS")
-	if stand and stand ~= "" then dirs[#dirs + 1] = stand end
-	dirs[#dirs + 1] = "temp/review/corpus/merged"
-	for _, dir in ipairs(dirs) do
-		local fh = io.open(dir .. "/" .. file, "r")
-		if fh then
-			src, from = fh:read("*a"), dir
-			fh:close()
-			break
-		end
-	end
-	src, from = src or stand_in, from or "the test's stand-in"
+local function load_mod(module)
+	local path = build_script("gamma", module) -- the mod is a G.A.M.M.A. one: its file as that build runs it
+	local fh = assert(io.open(path, "r"), path)
+	local src = fh:read("*a")
+	fh:close()
 	local env = setmetatable({}, { __index = _G })
 	rawset(_G, module, env)
-	local f = assert(loadstring(src, "@" .. file))
+	local f = assert(loadstring(src, "@" .. module .. ".script"))
 	setfenv(f, env)
 	f()
-	print("  (" .. module .. " from " .. from .. ")")
+	print("  (" .. module .. " from " .. path .. ")")
 	return env
 end
 
@@ -318,7 +275,7 @@ local function stat(k) return G and G.stats and G.stats[k] or 0 end
 
 frame(1100)
 check(UIRepair.OnRepair == STOCK_ONREPAIR, "nothing is wrapped while the mod is not installed")
-load_mod(MOD, MOD .. ".script", STAND_IN)
+load_mod(MOD)
 frame(1100)
 local function listed(label)
 	for _, l in ipairs(coop_mods_core.wrapped) do if l == label then return true end end
@@ -327,7 +284,7 @@ end
 check(G ~= nil and UIRepair.OnRepair ~= STOCK_ONREPAIR and listed("item_repair.UIRepair.OnRepair")
 	and listed("item_repair.UIRepair.UpdateUi"), "the guard wraps the mod's OnRepair and UpdateUi once the mod is there (coop_status)")
 -- the sounds patch (zz_item_repair_sounds_oleh) wraps OnRepair after the mod: the guard is outermost again within a second
-load_mod(SOUNDS, SOUNDS .. ".script", STAND_IN_SOUNDS)
+load_mod(SOUNDS)
 frame(1100)
 
 -- A double repair: click, click at once, the mod's refresh, the same weapon and part again, click.

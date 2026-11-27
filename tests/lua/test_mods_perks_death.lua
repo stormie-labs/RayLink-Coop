@@ -1,7 +1,10 @@
 -- Dev 57 G7-1: real PBA/Momopate death bodies, on each S4 answer set. No live-game reads.
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
+-- a G.A.M.M.A. mod's script as that build runs it
 local function source(name)
-	local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "rb"))
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s
@@ -23,7 +26,7 @@ for _, mode in ipairs(modes.names()) do
 	local fs = getFS
 	function getFS()
 		local f = fs()
-		f.update_path = function(_, _, name) return "temp/review/corpus/merged/" .. name end
+		f.update_path = function(_, _, name) return (build_script("gamma", (name:gsub("%.script$", "")))) end
 		return f
 	end
 	local timer_calls, errors, lucifer_spent = 0, 0, 0

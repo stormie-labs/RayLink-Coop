@@ -68,9 +68,11 @@ def archive_members(lib: Path) -> list[str]:
 
 
 def fake_lua_tree(root: Path, check_gates_text: str) -> None:
-    """A repository of one fake runner source and one coop header, with test_lua.cmd and the given check_gates.py."""
+    """A repository of one fake runner source and one coop header, with test_lua.cmd and the given check_gates.py (and
+    check_sets.py with a sets.txt of no build: check_gates names the script inputs from them)."""
     (root / "tools").mkdir(parents=True)
-    for name in ("test_lua.cmd", "check_layers.py"):
+    (root / "tools" / "sets.txt").write_text("common common gamedata\n", encoding="utf-8")
+    for name in ("test_lua.cmd", "check_layers.py", "check_sets.py"):
         shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
     (root / "tools" / "check_gates.py").write_text(check_gates_text, encoding="utf-8", newline="\n")
     files = {

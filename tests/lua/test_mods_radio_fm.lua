@@ -1,12 +1,13 @@
 -- Anomaly Coop test (coop_mods_radio.script, Zone FM over the stock PDA radio ui_pda_radio_tab): the channel clock of
--- the world's decider reaches the players. The tab is the file the game loads (a G.A.M.M.A. override from GAMMA_SCRIPTS
--- or the review corpus, else the stock script), compiled after every unlocalizer section the game applies to it
--- (gamedata\configs\unlocalizers\*.ltx and the stand's configs\unlocalizers\*.ltx), as script_storage.cpp does.
+-- the world's decider reaches the players. The tab is the file each script variant loads (a build's override, else the
+-- stock script), compiled after every unlocalizer section the game applies to it (gamedata\configs\unlocalizers\*.ltx
+-- and, for a build, its configs\unlocalizers\*.ltx), as script_storage.cpp does.
 -- Regression (sweep wf_unloc 2026-11-21, coop_mods_radio.script:535): the tab's path_radio_ch / path_radio_session are
 -- main-chunk locals that no function captures and no unlocalizer lists, so find_local found nothing, install_fm logged
 -- "Zone FM clock not reachable" and every machine played its own Zone FM, in both modes.
 -- Not shipped. Run: tools\test_lua.cmd mods_radio_fm
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 local unloc = dofile("tests/lua/support/unlocalize.lua")
 local BS = string.char(92)
 local total_passed, total_failed = 0, 0
@@ -19,25 +20,16 @@ local function read_all(path)
 	return s
 end
 
--- The tab as the stand loads it: G.A.M.M.A.'s loose scripts first, then the review corpus, then stock Anomaly.
-local TAB_PATH, TAB_SRC
-do
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	for _, p in ipairs({ gamma and gamma ~= "" and (gamma .. BS .. "ui_pda_radio_tab.script") or false,
-		"temp/review/corpus/merged/ui_pda_radio_tab.script", "../anomaly-ref/unpacked/scripts/ui_pda_radio_tab.script",
-		"temp/stock_scripts/scripts/ui_pda_radio_tab.script" }) do
-		local src = p and read_all(p)
-		if src then TAB_PATH, TAB_SRC = p, src break end
-	end
-	assert(TAB_SRC, "ui_pda_radio_tab.script required (GAMMA_SCRIPTS, temp/review/corpus/merged or temp/stock_scripts/scripts)")
-end
+-- The tab as each script variant loads it (script_sets.lua game_script: a build's override, else the stock one).
+local TAB_PATH = game_script("ui_pda_radio_tab")
+local TAB_SRC = assert(read_all(TAB_PATH), TAB_PATH)
 
 -- What every unlocalizer file the game reads lists for a script (section names compare lower case, as the engine's).
 local function unlocalizer_names(script)
 	local names, files = {}, 0
 	local dirs = { "gamedata" .. BS .. "configs" .. BS .. "unlocalizers" }
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	if gamma and gamma ~= "" then dirs[#dirs + 1] = gamma .. BS .. ".." .. BS .. "configs" .. BS .. "unlocalizers" end
+	local built = variant_input_dir() -- a build's configs lie beside its scripts; a plain install has only ours
+	if built then dirs[#dirs + 1] = built .. BS .. ".." .. BS .. "configs" .. BS .. "unlocalizers" end
 	for _, dir in ipairs(dirs) do
 		local pipe = io.popen('dir /b "' .. dir .. BS .. '*.ltx" 2>nul')
 		if pipe then

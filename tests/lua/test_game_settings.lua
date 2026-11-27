@@ -1111,7 +1111,7 @@ local need = sc.text_ids()
 for _, id in ipairs({ "st_coop_opt_game_note", "st_coop_opt_machine_note", "st_coop_opt_locked_note", "st_coop_game_migrated",
 	"st_coop_game_title", "st_coop_game_created_only", "st_coop_game_applies_on_load", "st_coop_game_applies_next_weather",
 	"st_coop_game_saved", "st_coop_game_running", "st_coop_game_old_save", "st_coop_game_take_machine",
-	"st_coop_game_take_machine_confirm", "st_coop_game_other_counts" }) do
+	"st_coop_game_take_machine_confirm" }) do
 	need[#need + 1] = id
 end
 for _, lang in ipairs({ "eng", "rus" }) do

@@ -3,7 +3,8 @@
 -- HUD v2 (variant B) replaced W6's party panel: its rows are checked here briefly, in depth in test_hud_v2.lua.
 -- Run: tools\test_lua.cmd allies   (VERBOSE=1 for logs)
 local ROOT = "gamedata/"
-local REF = "../anomaly-ref/unpacked/configs/ui/"
+dofile("tests/lua/support/script_sets.lua")
+local REF = stock_data_dir() .. "configs/ui/" -- the stock UI configs, beside the stock scripts
 local OUT = dofile("tests/lua/support/scratch.lua") -- scratch dumps
 
 FAILS, PASSES = 0, 0

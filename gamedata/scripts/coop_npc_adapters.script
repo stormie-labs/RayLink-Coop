@@ -38,54 +38,72 @@ end
 
 local corpse_said = 0 -- log lines of the rule below
 
--- xr_danger's corpse action is a file local that only the method action_danger:execute captures. action_danger is a
--- luabind class, a userdata: find_local cannot list its methods (pairs() fails on it), so in the game it finds nothing.
--- The class gives a method by name (luabind class_rep::static_class_gettable; a name it lacks raises, so C.fn reads it
--- under pcall).
-local function corpse_local(C, m)
-	local old, holder, index = C.find_local(m, "script_action_danger_corpse")
-	if holder then return old, holder, index end
-	local cls = type(m) == "table" and rawget(m, "action_danger")
-	return C.upvalue(C.fn(cls, "execute"), "script_action_danger_corpse")
+-- G.A.M.M.A. AI Rework's corpse rule (its xr_danger.script:629) for a player's kill: that version recognises the local
+-- actor's kill by the literal id 0, which no scope reaches, so its adapter states the rule. It runs only where the build
+-- declares xr_danger replaced; the stock action is judged by its own rule (below).
+local function mod_rule(npc, st, killer, body, dependent)
+	if not killer:alive() then return end
+	if st.stage >= 2 and npc:relation(killer) >= game_object.neutral and npc:see(killer) then
+		corpse_said = corpse_said + 1
+		if corpse_said <= 20 then
+			printf("[coop-npc:adapters] corpse: %s (%d) at the body %s sees player character %d, named its killer (%s): "
+				.. "the squad is hostile to him now", npc:name(), npc:id(), tostring(body and body:id()), killer:id(),
+				dependent and "the danger's dependent object" or "death_by_id")
+		end
+		local squad = get_object_squad(npc)
+		if squad then
+			for member in squad:squad_members() do
+				local entry = db.storage[member.id]
+				local obj = entry and entry.object or level.object_by_id(member.id)
+				if obj then obj:force_set_goodwill(-1000, killer) end
+			end
+		else
+			npc:force_set_goodwill(-1000, killer)
+		end
+	elseif npc:relation(killer) < game_object.neutral then
+		npc:make_object_visible_somewhen(killer)
+	end
 end
 
+local function restore_actor_id(m, saved, ok, ...)
+	rawset(m, "AC_ID", saved)
+	if not ok then error((...), 0) end
+	return ...
+end
+
+-- The stock action recognises the local actor's kill by AC_ID, a global it reads through its module. For one call the
+-- module's AC_ID is the killer's id: the stock rule itself (stage, relation, sight, life) then judges a player's kill
+-- exactly as it judges the local actor's, and the action's steps run once, as for any kill.
+local function as_actor_kill(m, killer, old, ...)
+	local saved = rawget(m, "AC_ID")
+	rawset(m, "AC_ID", killer:id())
+	return restore_actor_id(m, saved, pcall(old, ...))
+end
+
+-- xr_danger's corpse action is a module field by our declaration (configs\unlocalizers\unlocalizer_coop_npc_danger.ltx):
+-- action_danger:execute calls it through the module, in the stock script and in a build's version alike.
 local function corpse(C, P)
-	local old, holder, index = corpse_local(C, C.mod("xr_danger"))
-	if type(old) ~= "function" or not holder then return false end
-	debug.setupvalue(holder, index, function(npc, st, danger, object, dependent, kind, ...)
-		if P.host_on() and npc and st then
-			local body = object or dependent
-			local storage = body and db.storage[body:id()]
-			local killer_storage = storage and storage.death_by_id and db.storage[storage.death_by_id]
-			local killer = dependent or (killer_storage and killer_storage.object)
-			-- Only extend the upstream actor branch. Host/NPC killers still take that branch
-			-- in old(), with the original stage, path, sound and random-choice behaviour.
-			if killer and P.is_proxy(killer) and killer:alive() then
-				if st.stage >= 2 and npc:relation(killer) >= game_object.neutral and npc:see(killer) then
-					corpse_said = corpse_said + 1
-					if corpse_said <= 20 then
-						printf("[coop-npc:adapters] corpse: %s (%d) at the body %s sees player character %d, named its killer (%s): "
-							.. "the squad is hostile to him now", npc:name(), npc:id(), tostring(body and body:id()), killer:id(),
-							dependent and "the danger's dependent object" or "death_by_id")
+	local m = C.mod("xr_danger")
+	local mod_version = C.replaces_stock("xr_danger")
+	return (C.wrap(m, "script_action_danger_corpse", "xr_danger.script_action_danger_corpse", function(old)
+		return function(npc, st, danger, object, dependent, kind, ...)
+			if P.host_on() and npc and st then
+				local body = object or dependent
+				local storage = body and db.storage[body:id()]
+				local killer_storage = storage and storage.death_by_id and db.storage[storage.death_by_id]
+				local killer = dependent or (killer_storage and killer_storage.object)
+				if killer and P.is_proxy(killer) then
+					if not mod_version then
+						return as_actor_kill(m, killer, old, npc, st, danger, object, dependent, kind, ...)
 					end
-					local squad = get_object_squad(npc)
-					if squad then
-						for member in squad:squad_members() do
-							local entry = db.storage[member.id]
-							local obj = entry and entry.object or level.object_by_id(member.id)
-							if obj then obj:force_set_goodwill(-1000, killer) end
-						end
-					else
-						npc:force_set_goodwill(-1000, killer)
-					end
-				elseif npc:relation(killer) < game_object.neutral then
-					npc:make_object_visible_somewhen(killer)
+					-- Host/NPC killers still take the actor branch in old(), with the original stage, path, sound and
+					-- random-choice behaviour.
+					mod_rule(npc, st, killer, body, dependent)
 				end
 			end
+			return old(npc, st, danger, object, dependent, kind, ...)
 		end
-		return old(npc, st, danger, object, dependent, kind, ...)
-	end)
-	return true
+	end))
 end
 
 local function stealth(C, P)

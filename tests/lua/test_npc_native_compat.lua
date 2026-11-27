@@ -228,16 +228,23 @@ do
 	local M, E, proxy = boot()
 	E.game_object = { neutral = 1 }
 	local count, host_count = 0, 0
-	local function script_action_danger_corpse(npc, st, _, corpse, dependent)
+	E.xr_danger = {}
+	function E.xr_danger.script_action_danger_corpse(npc, st, _, corpse, dependent)
 		count = count + 1
 		local killer = dependent or E.db.storage[E.db.storage[corpse:id()].death_by_id].object
 		if st.stage >= 2 and killer:id() == 0 then host_count = host_count + 1 end
 		st.ran = true
 		return "action", nil, 4
 	end
-	E.xr_danger = { action_danger = { execute = function(self, ...)
-		return script_action_danger_corpse(self.object, self.a, nil, self.corpse, self.killer, ...)
-	end } }
+	-- the corpse action is a module field (our unlocalizer_coop_npc_danger.ltx); this stand-in has G.A.M.M.A.'s literal actor
+	-- id, and the build declares xr_danger replaced
+	E.xr_danger.action_danger = { execute = function(self, ...)
+		return E.xr_danger.script_action_danger_corpse(self.object, self.a, nil, self.corpse, self.killer, ...)
+	end }
+	E.ini_sys = {
+		section_exist = function(_, s) return s == "coop_stock_replaced" end,
+		line_exist = function(_, s, k) return s == "coop_stock_replaced" and k == "xr_danger" end,
+	}
 	local npc, member, corpse = M.add(make_obj(20, 100, 0, 0)), M.add(make_obj(21, 100, 0, 0)), M.add(make_obj(30, 100, 0, 0))
 	local aggro, visible = {}, 0
 	for _, obj in ipairs({ npc, member }) do

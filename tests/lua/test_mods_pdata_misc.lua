@@ -5,16 +5,17 @@ local function read(path)
 	f:close()
 	return s
 end
-local corpus = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
+local function gamma(name) return (build_script("gamma", name)) end
 local function func(src, name)
 	return assert(src:match("(function " .. name:gsub("([%.:])", "%%%1") .. "%b().-\nend)"), name)
 end
-local helmet_src = read(corpus .. "liz_fdda_redone_headgear_animations_hotkey.script")
-local outfit_src = read(corpus .. "liz_fdda_redone_outfit.script")
-local nvg_src = read(corpus .. "z_beefs_nvgs.script")
-local exo_src = read(corpus .. "exo_powers.script")
-local wheel_src = read(corpus .. "haru_quick_action_wheel_mcm.script")
-local rain_src = read("temp/stock_scripts/scripts/level_environment.script")
+local helmet_src = read(gamma("liz_fdda_redone_headgear_animations_hotkey"))
+local outfit_src = read(gamma("liz_fdda_redone_outfit"))
+local nvg_src = read(gamma("z_beefs_nvgs"))
+local exo_src = read(gamma("exo_powers"))
+local wheel_src = read(gamma("haru_quick_action_wheel_mcm"))
+local rain_src = read(gamma("level_environment"))
 local modes = dofile("tests/lua/support/modes.lua")
 
 local function scenario(seat, restart, transition, peer, same_map)

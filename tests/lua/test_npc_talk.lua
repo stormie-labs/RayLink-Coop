@@ -7,7 +7,8 @@
 -- Run: tools\test_lua.cmd npc_talk
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local REF_STOCK = "../anomaly-ref/unpacked/scripts/xr_meet.script"
+dofile("tests/lua/support/script_sets.lua")
+local REF_STOCK = stock_script("xr_meet")
 local FIXTURE_GAMMA = "tests/lua/fixtures/gamma_usability.lua"
 
 local function pair()
@@ -56,9 +57,9 @@ local function common(M)
 	E.dialogs = { who_is_npc = function(a, b) return a:id() == 0 and b or a end }
 end
 
--- The real stock function, cut out of anomaly-ref's xr_meet.script.
+-- The real stock function, cut out of the stock xr_meet.script.
 local function stock_usability(env)
-	local fh = assert(io.open(REF_STOCK, "r"), "anomaly-ref is missing: " .. REF_STOCK)
+	local fh = assert(io.open(REF_STOCK, "r"), REF_STOCK)
 	local src = fh:read("*a")
 	fh:close()
 	local body = assert(src:match("(function process_npc_usability%(npc%).-)\nfunction on_game_start"), "stock function not found")

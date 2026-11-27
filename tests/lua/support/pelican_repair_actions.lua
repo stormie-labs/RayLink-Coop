@@ -1,8 +1,10 @@
 -- Stock repair entry points and the active GAMMA OnRepair override.
 return function(setup, load_source, read_gamma)
-	local stock = os.getenv("ANOMALY_STOCK_SCRIPTS") or "../anomaly-ref/unpacked/scripts"
+	dofile("tests/lua/support/script_sets.lua")
+	-- the stock repair scripts as G.A.M.M.A. runs them (it ships no replacement today)
 	local function read_stock(name)
-		local f = assert(io.open(stock .. "/" .. name .. ".script", "r"))
+		local path = build_script("gamma", name)
+		local f = assert(io.open(path, "r"), path)
 		local source = f:read("*a")
 		f:close()
 		return source

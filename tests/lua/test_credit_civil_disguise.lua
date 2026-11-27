@@ -1,14 +1,16 @@
 -- Dev 57 G9-4: personal ZCP reputation and observed disguise time.
 dofile("tests/lua/support/harness_npc.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local merged = "temp/review/corpus/merged/"
+-- ZCP's smr_civil_war is a G.A.M.M.A. mod: the scripts are the ones that build runs
+local function gamma_path(file) return (build_script("gamma", (file:gsub("%.script$", "")))) end
 local avatars = { [1] = 500, [2] = 501 }
 local bridge = 0x101
 
 local function load_mod(E, name)
 	local mod = setmetatable({}, { __index = E })
 	E[name] = mod
-	setfenv(assert(loadfile(merged .. name .. ".script")), mod)()
+	setfenv(assert(loadfile(gamma_path(name))), mod)()
 	return mod
 end
 
@@ -57,7 +59,7 @@ local function boot(set, peer, occupant)
 	}
 	E.getFS = function() return {
 		exist = function(_, _, f) return f == "smr_civil_war.script" or f == "gameplay_disguise.script" end,
-		update_path = function(_, _, f) return merged .. f end,
+		update_path = function(_, _, f) return gamma_path(f) end,
 	} end
 	E.smr_amain_mcm = { get_config = function() return M.zcp_enabled ~= false end }
 	E.smr_stalkers_mcm = { get_config = function() return "civilwar_stalkers" end }

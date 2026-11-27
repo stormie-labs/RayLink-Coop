@@ -1,7 +1,10 @@
 -- Anomaly Coop temp test (economy, travel): the smart terrains a client has visited. The host's smart_terrain.script sends
 -- actor_on_interaction("smarts", smart, name) when the actor is within 50 m of a smart; a client's ALife is frozen, its
 -- smarts never update, so game_statistics and Fair Fast Travel (state 1: only the places visited) saw nothing there.
--- coop_economy_travel counts it on the client, once a second, for the fast travel points of its map. Not shipped.
+-- coop_economy_travel counts it on the client, once a second. Where the build replaces game_fast_travel with Fair Fast
+-- Travel (coop_mods_core.replaces_stock), for the points that version keeps (game_fast_travel.tsmarts); where the stock
+-- game_fast_travel runs (its tsmarts is a file local), for every smart of his map, as smart_terrain.script tells them.
+-- The Co-op client and the Server's player machine run the same loop: both are a player's mirror. Not shipped.
 dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/luabind_like.lua")
@@ -44,7 +47,15 @@ local function stubs(W, opts)
 	end
 	W.alife = function() return sim end
 	W.game_fast_travel = { tsmarts = { esc_smart_terrain_2_12 = true, gar_smart_terrain_3_7 = true } }
+	-- the build's declaration: REPLACED lists the stock scripts its mods replace (the sections below the stock one: Fair
+	-- Fast Travel's build)
+	W.ASKED = 0
+	W.coop_mods_core = { replaces_stock = function(script)
+		W.ASKED = W.ASKED + 1
+		return REPLACED[script] == true
+	end }
 end
+REPLACED = { game_fast_travel = true }
 
 local function setup(opts)
 	PLAYERS = { [0] = { nick = "host", proxy = 0 }, [1] = { nick = "anna", proxy = 501 } }
@@ -194,7 +205,7 @@ do
 	local H2, A2 = setup()
 	A2.game_fast_travel = nil
 	tick(A2, 1000)
-	check(#A2.CALLS == 0 and A2.HANDLER_ERRORS == nil, "no Fair Fast Travel: nothing, no error")
+	check(#A2.CALLS == 0 and A2.HANDLER_ERRORS == nil, "a build that replaces game_fast_travel, its script absent: nothing, no error")
 	local H3, A3 = setup()
 	A3.ACTIVE = false
 	tick(A3, 1000)
@@ -213,6 +224,52 @@ do
 	check(#A5.CALLS == 0, "a failing engine call does not break the update")
 	check(has(A5.LOG, "visit") , "and it is logged")
 end
+
+-------------------------------------------------------------------------------
+-- The stock game_fast_travel (a plain Anomaly install): its tsmarts is a file local, so the module has no such field.
+-- Co-op: the client's machine decides its own visit (its position and the smarts of its copy of the world); Server:
+-- the player's machine of a split session, the same.
+local function stock_build(server)
+	REPLACED = {}
+	local H, A = setup()
+	A.game_fast_travel = { update_settings = function() end } -- the stock module: no tsmarts field
+	if server then A.coop.levels = { split = function() return true end } end
+	return H, A
+end
+
+for _, kind in ipairs({ "Co-op client", "Server player" }) do
+	section(kind .. ", plain Anomaly: every smart of his map within 50 m is visited")
+	do
+		local H, A = stock_build(kind == "Server player")
+		check(A.coop_mode.is_player_mirror(), kind .. ": the machine is a player's mirror")
+		A.SIMBOARD = luabind_object({ smarts_by_names = {} })
+		for _, id in ipairs({ 900, 901, 902, 903 }) do A.SIMBOARD.smarts_by_names[A.SE[id]:name()] = A.SE[id] end
+		tick(A, 1000)
+		check(same(told(A), "esc_smart_terrain_2_12", "esc_smart_terrain_5_5"),
+			kind .. ": both smarts within reach on his map are told, the one on another map and the far one are not")
+		check(A.ITER.all == 0 and A.ITER.level == 0, kind .. ": from the board")
+		tick(A, 1000)
+		tick(A, 1000)
+		check(A.ASKED == 1, kind .. ": the build is asked once")
+	end
+
+	section(kind .. ", plain Anomaly, no board: the smarts of his map from the ALife copy")
+	do
+		local H, A = stock_build(kind == "Server player")
+		A.SIMBOARD = nil
+		tick(A, 1000)
+		check(same(told(A), "esc_smart_terrain_2_12", "esc_smart_terrain_5_5") and A.ITER.level == 1,
+			kind .. ": found by the level objects of the smart clsid")
+	end
+end
+
+section("plain Anomaly: the host's own smarts tell it themselves")
+do
+	local H, A = stock_build(false)
+	tick(H, 1000)
+	check(#H.CALLS == 0, "the host sends nothing")
+end
+REPLACED = { game_fast_travel = true }
 
 print(string.format("%d passed, %d failed", CHECKS - FAILS, FAILS))
 if FAILS > 0 then os.exit(1) end

@@ -189,10 +189,10 @@ std::vector<std::string> srv_entries()
 
 const char* const kStockHooks[] = {"/xrGame/alife_switch_manager.cpp", "/xrGame/alife_update_manager.cpp", "/xrGame/GameObject.cpp",
     "/xrGame/xrServer.h"};
-const char* const kHooks[] = {"online_elsewhere", "binder_may_update", "held_update", "switched_offline", "takes_own_ids",
-    "own_free_id"};
+const char* const kHooks[] = {"online_elsewhere", "binder_may_update", "held_update", "switched_offline", "new_id",
+    "may_create"};
 // A mode without a map server's transfers: the answers of xrCoop/coop_mode.h NoneMode.
-const char* const kEmpty[] = {"return false;", "return true;", "", "", "return false;", "return kNoId;"};
+const char* const kEmpty[] = {"return false;", "return true;", "", "", "return stock.take(id);", "return true;"};
 } // namespace
 
 // Rule 7 (critique H5): no stock hook reaches a server function; each asks the session's mode.
@@ -232,8 +232,7 @@ TEST(mode_hooks_stock_files_ask_the_mode)
 
 	const std::string server = code_of(read_text(src + kStockHooks[3]));
 	CHECK(has(collapse(body_of(server, R"(IC\s+u16\s+PerformIDgen)")),
-	    "if (ID == 0xffff && coop::mode().takes_own_ids()) { ID = coop::mode().own_free_id(); if (ID == 0xffff) { ID = "
-	    "m_tID_Generator.tfGetID(0xffff); CoopTookStockId(ID); return ID; } } return (m_tID_Generator.tfGetID(ID));"));
+	    "return coop::mode().new_id(ID, *this);"));
 }
 
 // g_dedicated_server is the one flag of a server's windowless process: the key reader of a server's process
@@ -294,7 +293,7 @@ TEST(mode_hooks_server_functions_ask_no_mode)
 			if (has(body, word))
 				t::report_failure(__FILE__, __LINE__, std::string(fn) + " asks " + word);
 	}
-	CHECK(!calls(xfer, "leader_takes_ids")); // a map server's mode answers takes_own_ids itself
+	CHECK(!calls(xfer, "leader_takes_ids")); // a map server's mode answers new_id itself (srv/coop_id_pool)
 	const std::string levels = code_of(read_text(src + "/xrGame/coop/coop_levels.cpp"));
 	CHECK(!has(body_of(levels, R"(void\s+frame)"), "split()"));
 	// coop.levels.online_at_server asks the hook the switch manager asks, not the world server's function
@@ -324,10 +323,10 @@ TEST(mode_hooks_each_mode_answers_its_own)
 	REQUIRE(!srv.empty() && !coop.empty());
 	const std::map<std::string, std::vector<std::string>> want = {
 		{"WorldServerMode",
-		    {"return levels::online_at_server(id);", "return true;", "", "", "return false;", "return kNoId;"}},
+		    {"return levels::online_at_server(id);", "return true;", "", "", "return stock.take(id);", "return true;"}},
 		{"MapServerMode",
 		    {"return false;", "return levels::logic_may_update(object);", "levels::xfer_scheduled();",
-		        "levels::xfer_on_switched_offline(id);", "return true;", "return levels::leader_free_id();"}},
+		        "levels::xfer_on_switched_offline(id);", "return id_pool::take(id, stock);", "return id_pool::may_create(what);"}},
 		{"ServerClientMode", std::vector<std::string>(std::begin(kEmpty), std::end(kEmpty))},
 		{"CoopHostMode", std::vector<std::string>(std::begin(kEmpty), std::end(kEmpty))},
 		{"CoopClientMode", std::vector<std::string>(std::begin(kEmpty), std::end(kEmpty))},

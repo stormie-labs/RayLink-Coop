@@ -2,7 +2,8 @@
 -- (separate Lua environments, events routed like the engine: client -> host -> relay). Not shipped.
 -- Run: tools\test_lua.cmd core
 local ROOT = os.getenv("COOP_ROOT") or "gamedata/"
-local REF = "../anomaly-ref/unpacked/configs/ui/"
+dofile("tests/lua/support/script_sets.lua")
+local REF = stock_data_dir() .. "configs/ui/" -- the stock UI configs, beside the stock scripts
 
 FAILS, PASSES = 0, 0
 local function check(cond, what)

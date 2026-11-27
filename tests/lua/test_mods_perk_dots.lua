@@ -1,5 +1,5 @@
 -- Dev 57 G7-3: PBA bleeding, heal and weaken on the decider (review m08:5 Thistle / Chain / Ball, m24:2 Momopate's Thistle).
--- The real merged PBA functions (temp\review\corpus\merged\perk_based_artefacts.script, identical to the stand's copy), loaded
+-- The real PBA functions (perk_based_artefacts.script as G.A.M.M.A. runs it), loaded
 -- by slices at their own line numbers, and the real merged momopate_pba_tweaks.script (G.A.M.M.A. Actor Damage Balancer) as a
 -- module; every S4 answer set. No game, no network, no live-game reads. One Lua state plays both machines: the player's (a
 -- co-op client / a server player: MODE "client", peer 1, his character is local id 0 = host id 500) and the decider (co-op
@@ -7,9 +7,12 @@
 -- another's creature are refused (coop_calls.h:308,738: class Owner), and a hit waits for the frame's end, where the client's
 -- before-hit chain may cancel it (coop_requests.cpp client_hit_perks).
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
+-- a G.A.M.M.A. mod's script as that build runs it
 local function source(name)
-	local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "rb"))
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s

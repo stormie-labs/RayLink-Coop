@@ -2,7 +2,7 @@
 -- gamedata\scripts\coop_srv_scorcher.script (coop_scorcher before step S4), its stock answers in gamedata\scripts\coop_conditions_stock.script,
 -- gamedata\scripts\modxml_coop_scorcher.script, gamedata\configs\misc\task\tm_coop_scorcher.ltx
 -- and the DLTX files gamedata\configs\scripts\**\mod_*_coop_scorcher.ltx merged over the stock logic files
--- (temp\stock_configs\configs\scripts\...) the way engine\src\xrCore\Xr_ini.cpp merges them (an ![section] overrides keys,
+-- (the stock configs\scripts\..., beside the stock scripts) the way engine\src\xrCore\Xr_ini.cpp merges them (an ![section] overrides keys,
 -- a [section] is new and must not exist in the base). Condlists are parsed and picked by the stock xr_logic code, copied below.
 -- Machines: a world server, the map server of X10 and a player, each its own sealed copy of the script and of the Core's
 -- coop_conditions_stock; the transport (the shares up/down, events) is played by the test. Step S4: the script starts
@@ -38,14 +38,14 @@ local FLAG = "bar_deactivate_radar_done"
 -- The stock condlist parser and picker
 -------------------------------------------------------------------------------
 local STOCK_XR_LOGIC = [==[
--- temp/stock_scripts/scripts/xr_logic.script:6-10
+-- stock xr_logic.script:6-10
 local sign_add = "+" -- 1
 local sign_sub = "-" -- 2
 local sign_equ = "=" -- 3
 local sign_neg = "!" -- 4
 local sign_prb = "~" -- 5
 
--- temp/stock_scripts/scripts/xr_logic.script:365-499
+-- stock xr_logic.script:365-499
 function pick_section_from_condlist(obj, npc, condlist) -- New
 	if not (condlist) then
 		return ""
@@ -182,13 +182,13 @@ function pick_section_from_condlist(obj, npc, condlist) -- New
 	return
 end
 
--- temp/stock_scripts/scripts/xr_logic.script:629-632
+-- stock xr_logic.script:629-632
 function abort_syntax_error_in_cond(section,field,c)
 	callstack()
 	abort("section '%s': field '%s': syntax error in switch condition [%s]",section,field,c)
 end
 
--- temp/stock_scripts/scripts/xr_logic.script:733-812
+-- stock xr_logic.script:733-812
 function extract_conditions(c,lst,n,index) -- New
 	for sign,infop in c:gmatch("([=%-%+!~]+)([^=%-%+!~%s]+)") do
 		if not (lst[n][index]) then
@@ -809,8 +809,10 @@ check(E.env.ending_ok("monolith") == true and E.env.ending_ok("freedom") == fals
 -------------------------------------------------------------------------------
 section("the logic files: stock vs merged with the DLTX file")
 -------------------------------------------------------------------------------
-local STOCKDIR = "temp/stock_configs/configs/scripts/"
-local GAMMADIR = "temp/gamma_ref/configs/scripts/"
+dofile("tests/lua/support/script_sets.lua")
+-- the stock logic files (beside the stock scripts) and G.A.M.M.A.'s (beside its scripts: the build's file when it ships one)
+local STOCKDIR = stock_data_dir() .. "configs/scripts/"
+local GAMMADIR = build_input_dir("gamma") .. "/../configs/scripts/"
 local FILES = {
 	"radar/rad_psy_zone_1.ltx", "radar/rad_psy_zone_2.ltx", "radar/rad_psy_zone_3.ltx", "radar/rad_psy_zone_8.ltx",
 	"pripyat/pri_psy_zone_1.ltx", "stancia_1/aes1_psy_zone_1.ltx", "stancia_2/aes2_psy_zone_1.ltx", "bunker/bun_psi_radiotion_75.ltx",
@@ -951,7 +953,7 @@ local strings_rus = read_file("gamedata/configs/text/rus/st_coop_news.xml") or "
 local strings_eng = read_file("gamedata/configs/text/eng/st_coop_news.xml") or ""
 local function has_string(id) return strings_rus:find('id="' .. id .. '"', 1, true) ~= nil and strings_eng:find('id="' .. id .. '"', 1, true) ~= nil end
 check(has_string(t.title) and has_string(t.descr), "title and descr are in st_coop_news, both languages")
-local radar = read_file("temp/stock_configs/configs/misc/task/tm_radar.ltx")
+local radar = read_file(stock_data_dir() .. "configs/misc/task/tm_radar.ltx")
 local rs = merged(radar, TM:gsub("%[coop_scorcher_on_task%].-\n\n", "", 1))
 local off = rs.turn_off_brain_scorcher
 check(off and off.condlist_0 == "{+" .. FLAG .. "} complete" and off.condlist_1 == "{!coop_scorcher_locked}, fail" and off.on_complete == "%=stalker_ceasefire()%",
@@ -1003,7 +1005,7 @@ setfenv(xf, xenv)
 xf()
 xenv.on_xml_read()
 check(xcbs.on_xml_read ~= nil and xcbs.on_specific_character_dialog_list ~= nil, "co-op exe: both callbacks are registered")
-local DLG = read_file("temp/stock_configs/configs/gameplay/dialogs.xml")
+local DLG = read_file(stock_data_dir() .. "configs/gameplay/dialogs.xml")
 local dx = fake_xml(DLG)
 xcbs.on_xml_read([[gameplay\dialogs.xml]], dx)
 check(#dx.inserted == 1 and dx.text:find('<dialog id="coop_scorcher_on_dialog">', 1, true) ~= nil, "the dialog is added to the real dialogs.xml")
@@ -1020,7 +1022,7 @@ for fn in d:gmatch("<precondition>coop_conditions_stock%.([%w_]+)</precondition>
 for fn in d:gmatch("<action>coop_conditions_stock%.([%w_]+)</action>") do fns_ok = fns_ok and type(pcs[fn]) == "function" end
 check(fns_ok and d:find("coop_conditions_stock.dlg_can_offer_on", 1, true) and not d:find("coop_srv_", 1, true),
 	"its precondition and action are coop_conditions_stock's (the Core names no server script)")
-local YAN = read_file("temp/stock_configs/configs/gameplay/dialogs_yantar.xml")
+local YAN = read_file(stock_data_dir() .. "configs/gameplay/dialogs_yantar.xml")
 local yx = fake_xml(YAN)
 xcbs.on_xml_read([[gameplay\dialogs_yantar.xml]], yx)
 local gated = 0
@@ -1038,7 +1040,7 @@ xcbs.on_specific_character_dialog_list("lider_monolith_haron", list)
 xcbs.on_specific_character_dialog_list("lider_monolith_haron", list)
 xcbs.on_specific_character_dialog_list("yan_stalker_sakharov", list)
 check(#list.items == 1 and list.items[1] == "coop_scorcher_on_dialog", "only Charon gets it, once")
-local CH = read_file("temp/stock_configs/configs/gameplay/character_desc_pripyat.xml") or ""
+local CH = read_file(stock_data_dir() .. "configs/gameplay/character_desc_pripyat.xml") or ""
 check(CH:find('<specific_character id="lider_monolith_haron"', 1, true) ~= nil, "Charon's id is the real one (character_desc_pripyat.xml)")
 local xenv2 = { rawget = function() return nil end, RegisterScriptCallback = function(n) xcbs["sp_" .. n] = true end }
 xenv2._G = xenv2

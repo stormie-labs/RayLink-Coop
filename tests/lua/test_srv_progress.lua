@@ -3,6 +3,8 @@ local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or (mode == "srv_map" and "client" or "host")
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/stock_statistics.lua")
+game_statistics = { actor_statistics = stock_actor_statistics() } -- the keeper reads its rewards (a plain install's)
 
 local A, B, UNRELATED = 0x101, 0x102, 0x103
 local CHARACTER, OTHER, LOCAL_BODY = PROXY, PROXY + 1, PROXY + 100

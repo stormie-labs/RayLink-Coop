@@ -3,14 +3,11 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local function load_mod(mod)
-	local file = "temp/review/corpus/merged/" .. mod .. ".script"
-	local chunk = loadfile(file)
-	if not chunk then
-		file = "E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts/" .. mod .. ".script"
-		chunk = assert(loadfile(file))
-	end
+	local file = build_script("gamma", mod)
+	local chunk = assert(loadfile(file))
 	local env = setmetatable({}, { __index = _G })
 	_G[mod] = env
 	setfenv(chunk, env)()

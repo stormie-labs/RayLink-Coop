@@ -20,6 +20,9 @@
 	           A named probe (make = nil) resolves a function or the module at <script> without installing a wrapper.
 	           An explicit policy marks a point as required or optional, pending, or inactive. Pass present for a point
 	           that the caller has already resolved, reason for its failure, and logged if install has reported it.
+	           policy.stock = "<stock script>" marks a joint with a stock Anomaly script: where the build replaces that
+	           script the point is not attached and is a neutral status row (counted in the startup summary, never "! ").
+	           replaces_stock(script) -> true when this build replaces the stock script with a mod's version
 	           upvalue(f, name) / find_local(module, name) -> value, holder, index (file locals of a script)
 	Ids:       object_id(v, allow_zero, coerce) -> id | nil   a whole number 1..65534 (0..65534 with allow_zero; with
 	           coerce a string is read as a number first)
@@ -53,7 +56,7 @@
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
 
 local tostring, tonumber, type, pairs, ipairs, pcall, select = tostring, tonumber, type, pairs, ipairs, pcall, select
-local string_format, string_sub, string_find = string.format, string.sub, string.find
+local string_format, string_sub, string_find, string_lower = string.format, string.sub, string.find, string.lower
 local table_concat, table_remove, math_floor, math_huge = table.concat, table.remove, math.floor, math.huge
 
 local PREFIX = "mods."
@@ -161,6 +164,37 @@ function mod(name)
 	return type(m) == "table" and m or nil
 end
 
+-- A build of mods declares the stock Anomaly scripts it replaces with a mod's version: section [coop_stock_replaced] of
+-- system.ltx, from the configs\mod_system_coop_stock_<build>.ltx of its set (tools/build_scan.py --declare writes it from
+-- the build's provider map). A plain install has no such section: nothing is replaced. A declaration that cannot be read
+-- counts as "every stock script replaced": a joint that stays off is loud and harmless, a joint attached over a mod's
+-- version would replace the mod.
+local REPLACED_SECTION = "coop_stock_replaced"
+local replaced_stock = {} -- lower-case script -> its answer; the installed configs do not change while the game runs
+local unreadable_told = false
+
+local function declared_replaced(name)
+	if not ini_sys:section_exist(REPLACED_SECTION) then return false end
+	return ini_sys:line_exist(REPLACED_SECTION, name) == true
+end
+
+function replaces_stock(script)
+	if type(script) ~= "string" then return false end
+	local name = string_lower(script)
+	local known = replaced_stock[name]
+	if known ~= nil then return known end
+	local ok, r = pcall(declared_replaced, name)
+	if not ok then
+		if not unreadable_told then
+			unreadable_told = true
+			log("core", "! the declaration of replaced stock scripts cannot be read, no stock joint attaches: %s", tostring(r))
+		end
+		r = true
+	end
+	replaced_stock[name] = r
+	return r
+end
+
 function fn(tbl, key)
 	if type(tbl) ~= "table" and type(tbl) ~= "userdata" then return nil end
 	local ok, v = pcall(function() return tbl[key] end)
@@ -187,6 +221,7 @@ end
 
 local MISSED = "! mod %s changed: %s, the adapter did not attach (%s)"
 local INACTIVE = "mod %s optional in this build: %s, adapter inactive (%s/%s)"
+local REPLACED = "stock %s replaced in this build: joint not attached (%s/%s)"
 
 -- Keep one final message per point even when its adapter tries again from a timer.
 local function not_attached(tbl, key, label, script, policy, reason)
@@ -198,10 +233,12 @@ local function not_attached(tbl, key, label, script, policy, reason)
 
 	local tt = type(tbl)
 	local has_table = tt == "table" or tt == "userdata"
-	local waits, inactive
+	local waits, inactive, replaced
 	if policy then
 		reason = reason or policy.reason
-		if policy.pending then
+		if policy.stock and replaces_stock(policy.stock) then
+			replaced = policy.stock
+		elseif policy.pending then
 			waits = script
 		elseif policy.inactive then
 			inactive = reason or "unsupported variant"
@@ -238,7 +275,9 @@ local function not_attached(tbl, key, label, script, policy, reason)
 		unattached[#unattached + 1] = e
 	end
 	if waits then return end
-	if inactive then
+	if replaced then
+		e.message = string_format(REPLACED, replaced, label, tostring(key))
+	elseif inactive then
 		e.message = string_format(INACTIVE, e.mod, tostring(inactive), label, tostring(key))
 	elseif e.mod then
 		local missing = reason and (tostring(reason) .. " for " .. tostring(key)) or ("no function " .. tostring(key))
@@ -246,7 +285,7 @@ local function not_attached(tbl, key, label, script, policy, reason)
 	else
 		e.message = string_format("! %s, the adapter did not attach (%s)", tostring(reason), label)
 	end
-	if not inactive and not (policy and policy.logged) then log("core", "%s", e.message) end
+	if not (inactive or replaced) and not (policy and policy.logged) then log("core", "%s", e.message) end
 end
 
 -- A try that attaches clears the entry and reports recovery from a final miss.
@@ -273,7 +312,7 @@ end
 function wrap(tbl, key, label, make, script, policy)
 	local probe = make == nil and script ~= nil
 	local orig, present
-	if not (policy and policy.inactive) then
+	if not (policy and (policy.inactive or (policy.stock and replaces_stock(policy.stock)))) then
 		if probe and policy and policy.present ~= nil then
 			present = policy.present
 		elseif probe and key == "<script>" then
@@ -1005,7 +1044,7 @@ function finish_startup()
 		if e.message and string_sub(e.message, 1, 2) ~= "! " then inactive = inactive + 1 end
 	end
 	if inactive > 0 then
-		log("core", "%d adapter point(s) inactive: their mods are not in this build (coop_status lists them)", inactive)
+		log("core", "%d adapter point(s) inactive: their mods or stock scripts are not in this build (coop_status lists them)", inactive)
 	end
 end
 

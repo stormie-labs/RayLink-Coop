@@ -1,6 +1,6 @@
 -- R89 (2026-11-24, the owner: "у типа артефакт цепь пропал", "из тайника!!!", "в коопе обычном"). Core test under every
 -- answer set (hostplay, srv_world, srv_map, none) with the real G.A.M.M.A. script of Perk Based Artefacts, "less artefacts
--- in stashes" (zz_treasure_manager_pba_less_artys.script: GAMMA_SCRIPTS, else the review corpus), under the real
+-- in stashes" (zz_treasure_manager_pba_less_artys.script as that build runs it), under the real
 -- coop_mods_items listener and the real coop_mods_xchg_meat wrapper. PBA releases every junk artefact (kind i_arty_junk,
 -- af_chelust = "Цепь") of a box at its first opening with a chance (treasure_chance 0 here: always).
 --   (A) a client's first opening reaches the decider (the co-op host, a map server in the Server mode) as container_opened,
@@ -15,21 +15,10 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local PBA = "zz_treasure_manager_pba_less_artys"
-local function pba_path()
-	for _, dir in ipairs({ os.getenv("GAMMA_SCRIPTS") or false, "temp/review/corpus/merged" }) do
-		if dir then
-			local p = dir .. "/" .. PBA .. ".script"
-			local fh = io.open(p, "r")
-			if fh then
-				fh:close()
-				return p
-			end
-		end
-	end
-	error("real GAMMA " .. PBA .. ".script required (GAMMA_SCRIPTS or temp/review/corpus/merged)")
-end
+local function pba_path() return (build_script("gamma", PBA)) end
 
 -- What PBA reads of the game: the kind of a section (a container is read as its artefact), its MCM defaults.
 local JUNK = { af_chelust = true, af_ball = true }

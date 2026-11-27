@@ -1,6 +1,6 @@
 -- Anomaly Coop F3 test: the stock item_tent on a co-op client and on the host (scripts\coop_tent_guard.script; the claims and
 -- the tips are scripts\coop_checkpoints.script, tested in test_hostplay_checkpoints.lua). Not shipped.
--- Stock facts (anomaly-ref item_tent.script): on a client alife_create without a parent returns nil, so itm_tent_func (a
+-- Stock facts (the stock item_tent.script): on a client alife_create without a parent returns nil, so itm_tent_func (a
 -- level.add_call functor, no pcall) indexes nil -> FATAL; the sleeping bag branch of the local actor_on_item_use fails the
 -- same way; func_use_tent / func_use_bag free the used item themselves (CreateTimeEvent 0) about 4 s BEFORE a tent would be put
 -- up. Since F3 T13 a client asks the host (coop.checkpoint.claim_tent) and never touches the item: the host takes it (and

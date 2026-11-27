@@ -25,6 +25,7 @@
 MODE = "host"
 dofile("tests/lua/support/stubs.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 local BS = string.char(92)
@@ -243,13 +244,8 @@ xr_sound = { get_safe_sound_object = function(path)
 	SOUNDS[path] = SOUNDS[path] or sound_object(path)
 	return SOUNDS[path]
 end }
-local function stock_sound_script(name)
-	local path = GAMMA_DIR .. BS .. name .. ".script"
-	if have_file(path) then return path end
-	path = "../anomaly-ref/unpacked/scripts/" .. name .. ".script"
-	if have_file(path) then return path end
-	return "temp/stock_scripts/scripts/" .. name .. ".script"
-end
+-- the sound scripts as G.A.M.M.A. runs them (its mods, else the engine's or the stock file)
+local function stock_sound_script(name) return (build_script("gamma", name)) end
 local ZERO = vec(0, 0, 0)
 local CAPTION_OWNER
 sound_theme = {

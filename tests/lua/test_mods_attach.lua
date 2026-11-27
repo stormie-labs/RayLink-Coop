@@ -51,7 +51,7 @@ end
 local LOUD = "[coop-mods] [core] ! "
 local NEUTRAL = " optional in this build:"
 local SUMMARY = " adapter point(s) inactive:"
-local summary = "[coop-mods] [core] %d adapter point(s) inactive: their mods are not in this build (coop_status lists them)"
+local summary = "[coop-mods] [core] %d adapter point(s) inactive: their mods or stock scripts are not in this build (coop_status lists them)"
 local startup_log = LOG
 local startup_summary = lines(SUMMARY)
 local startup_neutral = lines(NEUTRAL)

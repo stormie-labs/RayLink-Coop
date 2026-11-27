@@ -2,6 +2,7 @@
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 local CAT, PIANO = 701, 702
 local sound_log = {}
 local function sound(path)
@@ -51,8 +52,7 @@ cat.class = function(name)
 		end })
 	end
 end
-local cat_chunk = loadfile("temp/review/corpus/merged/bind_hideout_cat.script") or
-	assert(loadfile("E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts/bind_hideout_cat.script"))
+local cat_chunk = assert(loadfile((build_script("gamma", "bind_hideout_cat"))))
 setfenv(cat_chunk, cat)()
 bind_hideout_cat = cat
 

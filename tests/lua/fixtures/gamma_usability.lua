@@ -2,7 +2,7 @@
 -- E:\AnomalyCoopGamma\gamedata\scripts\xr_meet.script has it on 2026-10-24 (B8). The lines that GAMMA comments out
 -- (the stock "use" rules and the task-giver check) are dropped; the code that runs is verbatim.
 -- GAMMA ends the function with "Override": every living NPC that is neither a zombie nor wounded talks, whatever the
--- meet section's "use" says. The stock function (anomaly-ref xr_meet.script) switches talk off for "use = false".
+-- meet section's "use" says. The stock function (the stock xr_meet.script) switches talk off for "use = false".
 -- The chunk returns the function; the test sets its environment (db, character_community, IsWounded, AC_ID ...).
 return function(npc)
 	if (character_community(npc) == "zombied") then

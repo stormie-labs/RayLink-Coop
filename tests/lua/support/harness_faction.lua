@@ -20,7 +20,7 @@ STRINGS = {
 -------------------------------------------------------------------------------
 -- Stock code, copied as it is
 -------------------------------------------------------------------------------
--- temp/stock_scripts/scripts/_g.script:2425-2453
+-- stock _g.script:2425-2453
 local STOCK_G = [[
 function character_community(obj)
 	if not (obj) then
@@ -53,7 +53,7 @@ function set_actor_true_community(new_comm, now) -- no "actor_"
 end
 ]]
 
--- temp/gamma_ref/scripts/xr_effects.script:781-821 (the commented companion block left out)
+-- G.A.M.M.A.'s xr_effects.script:781-821 (the commented companion block left out)
 local STOCK_XR = [[
 function drx_sl_change_factions( actor, npc, p ) -- Change actor faction:
 	if ( p and p[1] ~= nil and p[1] ~= ("actor_" .. character_community( db.actor )) ) then
@@ -72,7 +72,7 @@ function drx_sl_change_factions( actor, npc, p ) -- Change actor faction:
 end
 ]]
 
--- temp/gamma_ref/scripts/gameplay_disguise.script:38, 181-193, 259, 262-265, possible_factions of 166-179
+-- G.A.M.M.A.'s gameplay_disguise.script:38, 181-193, 259, 262-265, possible_factions of 166-179
 local STOCK_DISGUISE = [[
 local default_comm
 local is_disguised = false
@@ -113,7 +113,7 @@ end
 function _test_load(comm) default_comm = comm end -- the test's stand-in for actor_on_first_update (1012-1014)
 ]]
 
--- temp/gamma_ref/scripts/dialogs.script:80, 142-153, 206-213, 237-244, 297-303
+-- G.A.M.M.A.'s dialogs.script:80, 142-153, 206-213, 237-244, 297-303
 local STOCK_DIALOGS = [[
 last_task_id = nil
 function drx_sl_actor_has_finished_cf_task( a, b )
@@ -153,7 +153,7 @@ function drx_sl_set_finished_cf_task_complete( a, b )
 end
 ]]
 
--- temp/stock_scripts/scripts/dialog_manager.script:43-104, 138-171, 225-240 (utils_data.findfunction: utils_data.script:731-747)
+-- stock dialog_manager.script:43-104, 138-171, 225-240 (utils_data.findfunction: utils_data.script:731-747)
 local STOCK_DM = [[
 local saved_dialog
 function add_dialog(p_id,id,phrase_id,cond,act)

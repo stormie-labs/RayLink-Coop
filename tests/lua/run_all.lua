@@ -10,7 +10,9 @@
 -- <out>, never judges another run's output. The outputs are then moved to <out>\<row>.txt and the run folder is removed.
 -- Environment: COOP_LUA_RUNLUA (runner exe, default temp\lua\runlua.exe), COOP_LUA_FILTER (space-separated substrings
 -- of the file name without "test_" / ".lua"; empty = everything), COOP_LUA_OUT (per-file output folder, default
--- temp\lua\out), COOP_LUA_JOBS (lanes, default the number of processors, at most 8: other agents' runs share the machine).
+-- temp\lua\out), COOP_LUA_JOBS (lanes, default the number of processors, at most 8: other agents' runs share the machine),
+-- COOP_LUA_VARIANTS (space-separated script variants to run; empty = every variant), COOP_LUA_RECORD (a file this run
+-- writes its variants, filter and failed count into: tools\check_gates.py --tests-mark write reads it).
 local BS = string.char(92)
 local RUNLUA = os.getenv("COOP_LUA_RUNLUA") or ("temp" .. BS .. "lua" .. BS .. "runlua.exe")
 local OUT_DIR = os.getenv("COOP_LUA_OUT") or ("temp" .. BS .. "lua" .. BS .. "out")
@@ -82,18 +84,85 @@ end
 -- A Core test that loops over the answer sets (modes.names( / modes.each(, tests/lua/support/modes.lua) runs once per set of the facade coop_mode
 -- (docs/MODES.md section 10, COOP_LUA_MODE), its row named <stem>@<set>. Every other test runs once, without the variable.
 local SETS = { "hostplay", "srv_world", "srv_map", "none" }
-local function runs_of(list)
+
+-- The script variants (tests/lua/support/script_sets.lua): a plain install and every build of tools/sets.txt. A test that
+-- asks for its variant (game_script( and the other VARIANT_CALLS) itself, or loads a support file that does, runs once per
+-- variant with COOP_LUA_VARIANT set, its row named <stem>@<variant> (after the answer set when it has one). Every other
+-- test runs once, without the variable.
+local PLAIN_VARIANT = "anomaly"
+local function declared_variants()
+	local out = { PLAIN_VARIANT }
+	local text = assert(read_all("tools" .. BS .. "sets.txt"), "cannot read tools\\sets.txt")
+	for line in text:gmatch("[^\r\n]+") do
+		local name, kind = line:gsub("#.*$", ""):match("^%s*(%S+)%s+(%S+)")
+		if kind == "build" then out[#out + 1] = name end
+	end
+	return out
+end
+
+local function chosen_variants(all)
+	local want = os.getenv("COOP_LUA_VARIANTS") or ""
+	if want:match("^%s*$") then return all end
+	local out, known = {}, {}
+	for _, v in ipairs(all) do known[v] = true end
+	for word in want:gmatch("%S+") do
+		if not known[word] then error("COOP_LUA_VARIANTS: no variant '" .. word .. "' (" .. table.concat(all, " ") .. ")") end
+		out[#out + 1] = word
+	end
+	return out
+end
+
+-- the calls of script_sets.lua that need the run's variant
+local VARIANT_CALLS = { "game_script(", "game_script_names(", "script_variant(", "variant_input_dir(", "variant_set_scripts(" }
+local function asks_variant(text)
+	for _, call in ipairs(VARIANT_CALLS) do
+		if text:find(call, 1, true) then return true end
+	end
+	return false
+end
+
+local support_text = {}
+local function loads_game_script(text)
+	if asks_variant(text) then return true end
+	for rel in text:gmatch("support[/\\]([%w_]+)%.lua") do
+		if rel ~= "script_sets" then
+			if support_text[rel] == nil then
+				support_text[rel] = read_all(TEST_DIR .. BS .. "support" .. BS .. rel .. ".lua") or ""
+			end
+			if asks_variant(support_text[rel]) then return true end
+		end
+	end
+	return false
+end
+
+local function runs_of(list, variants)
 	local out = {}
 	for _, t in ipairs(list) do
 		local text = read_all(TEST_DIR .. BS .. t.name) or ""
+		local sets = { { stem = t.stem } }
 		if text:find("modes.names(", 1, true) or text:find("modes.each(", 1, true) then
-			for _, set in ipairs(SETS) do out[#out + 1] = { name = t.name, stem = t.stem .. "@" .. set, set = set } end
-		else
-			out[#out + 1] = t
+			sets = {}
+			for _, set in ipairs(SETS) do sets[#sets + 1] = { stem = t.stem .. "@" .. set, set = set } end
+		end
+		local per_variant = loads_game_script(text)
+		for _, s in ipairs(sets) do
+			if per_variant then
+				for _, v in ipairs(variants) do
+					out[#out + 1] = { name = t.name, stem = s.stem .. "@" .. v, set = s.set, variant = v }
+				end
+			else
+				out[#out + 1] = { name = t.name, stem = s.stem, set = s.set }
+			end
 		end
 	end
 	return out
 end
+
+-- Known failures: tests/lua/support/known_failures.lua lists runs (row name -> reason) that fail on a variant because of
+-- a defect the suite has found and nobody has fixed yet. Such a run that fails is shown as "known" with its reason and is
+-- not a failed file; such a run that passes is a failure (the row must go), so every run proves a listed failure still
+-- fails.
+local KNOWN = dofile(TEST_DIR .. BS .. "support" .. BS .. "known_failures.lua")
 
 -- This run's own folder: mkdir fails when it exists, so two runs never share one.
 local function run_folder()
@@ -112,9 +181,9 @@ local function lane_script(runs, dir)
 	for i, t in ipairs(runs) do
 		local o = dir .. BS .. "o" .. BS .. t.stem
 		lines[#lines + 1] = string.format(
-			'mkdir "%s\\c\\%d" 2>nul && (set "COOP_LUA_MODE=%s"& set "COOP_LUA_SCRATCH=%s\\s\\%s"& ' ..
-			'%s %s\\%s > "%s.txt" 2>&1 & >"%s.rc" echo !errorlevel!)',
-			dir, i, t.set or "", dir, t.stem, RUNLUA, TEST_DIR, t.name, o, o)
+			'mkdir "%s\\c\\%d" 2>nul && (set "COOP_LUA_MODE=%s"& set "COOP_LUA_VARIANT=%s"& ' ..
+			'set "COOP_LUA_SCRATCH=%s\\s\\%s"& %s %s\\%s > "%s.txt" 2>&1 & >"%s.rc" echo !errorlevel!)',
+			dir, i, t.set or "", t.variant or "", dir, t.stem, RUNLUA, TEST_DIR, t.name, o, o)
 	end
 	local path = dir .. BS .. "lane.cmd"
 	local fh = assert(io.open(path, "wb"))
@@ -140,7 +209,9 @@ if #tests == 0 then
 	os.exit(1)
 end
 
-local runs = runs_of(tests)
+local variants = chosen_variants(declared_variants())
+local runs = runs_of(tests, variants)
+for _, t in ipairs(runs) do width = math.max(width, #t.stem) end
 local dir = run_folder()
 os.execute('mkdir "' .. dir .. BS .. 'c" "' .. dir .. BS .. 'o" "' .. dir .. BS .. 's" 2>nul')
 local lane = lane_script(runs, dir)
@@ -153,31 +224,69 @@ for _, pipe in ipairs(pipes) do -- a lane's pipe ends when the lane has no run l
 	pipe:close()
 end
 
+-- per variant ("once" for the tests that run once): runs, failed runs, known failures
+local by_variant = {}
+local function tally(t, failed_run, known_run)
+	local key = t.variant or "once"
+	local v = by_variant[key] or { runs = 0, failed = 0, known = 0 }
+	by_variant[key] = v
+	v.runs = v.runs + 1
+	if failed_run then v.failed = v.failed + 1 end
+	if known_run then v.known = v.known + 1 end
+end
+
+local files_known = 0
 for _, t in ipairs(runs) do
 	local o = dir .. BS .. "o" .. BS .. t.stem
 	local out = OUT_DIR .. BS .. t.stem .. ".txt"
 	local text = read_all(o .. ".txt") or ""
 	local rc = tonumber((read_all(o .. ".rc") or ""):match("%-?%d+"))
 	local passed, failed, problems, fail_lines = judge(text, rc)
+	local known = KNOWN[t.stem]
 	files_run = files_run + 1
+	total_passed = total_passed + (passed or 0)
+	total_failed = total_failed + (failed or 0)
 	local counts = passed and string.format("%4d passed, %d failed", passed, failed) or "   - no result"
-	if #problems == 0 then
-		total_passed = total_passed + passed
-		total_failed = total_failed + failed
+	local variant = t.variant and (" [variant " .. t.variant .. "]") or ""
+	if #problems == 0 and not known then
 		print(string.format("  ok    %-" .. width .. "s  %s", t.stem, counts))
+		tally(t, false, false)
+	elseif #problems > 0 and known then
+		files_known = files_known + 1
+		print(string.format("  known %-" .. width .. "s  %s%s", t.stem, counts, variant))
+		print("          known failure: " .. known)
+		for i = 1, math.min(#fail_lines, 3) do print("          " .. fail_lines[i]:gsub("^%s+", "")) end
+		tally(t, false, true)
 	else
 		files_failed = files_failed + 1
-		total_passed = total_passed + (passed or 0)
-		total_failed = total_failed + (failed or 0)
-		print(string.format("  FAIL  %-" .. width .. "s  %s", t.stem, counts))
+		print(string.format("  FAIL  %-" .. width .. "s  %s%s", t.stem, counts, variant))
+		if known then
+			print("          listed in tests\\lua\\support\\known_failures.lua (" .. known .. ") but passed: remove the row")
+		end
 		for _, p in ipairs(problems) do print("          " .. p) end
 		for i = 1, math.min(#fail_lines, 10) do print("          " .. fail_lines[i]:gsub("^%s+", "")) end
 		if #fail_lines > 10 then print("          ... " .. (#fail_lines - 10) .. " more FAIL lines") end
 		print("          full output: " .. out)
+		tally(t, true, false)
 	end
 end
 os.execute('move /y "' .. dir .. BS .. 'o' .. BS .. '*.txt" "' .. OUT_DIR .. '" >nul 2>nul')
 os.execute('rd /s /q "' .. dir .. '" 2>nul')
 
-print(string.format("[test_lua] %d files, %d failed; %d checks passed, %d failed", files_run, files_failed, total_passed, total_failed))
+for _, key in ipairs({ "once", unpack(variants) }) do
+	local v = by_variant[key]
+	if v then
+		print(string.format("[test_lua] %s: %d runs, %d failed, %d known failures", key == "once" and "run once" or
+			("variant " .. key), v.runs, v.failed, v.known))
+	end
+end
+local record = os.getenv("COOP_LUA_RECORD")
+if record and record ~= "" then
+	local fh = assert(io.open(record, "wb"))
+	fh:write("variants=", table.concat(variants, " "), "\n", "filter=", FILTER, "\n", "failed=", files_failed, "\n",
+		"known=", files_known, "\n")
+	fh:close()
+end
+print(string.format("[test_lua] %d files, %d failed, %d known failures; %d checks passed, %d failed", files_run,
+	files_failed, files_known, total_passed, total_failed))
 os.exit(files_failed)

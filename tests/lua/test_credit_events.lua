@@ -1,7 +1,6 @@
 -- Dev 57 G9-2. Real adapters, mod handlers and map judge. The test transports events between isolated Lua roles.
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local merged = "temp/review/corpus/merged/"
-local stock = "temp/stock_scripts/scripts/"
 local npe_event = "mods.credit_npe_kill"
 local silent_event = "mods.credit_silent_kill"
 local hit_event = "mods.credit_enemy_hit"
@@ -10,10 +9,11 @@ local loot_event = "mods.credit_zcp_loot"
 local total_pass, total_fail = 0, 0
 local function nop() end
 
-local function mod_file(dir, name)
+-- NPE and ZCP are G.A.M.M.A. mods: every script is the one that build runs
+local function mod_file(name)
 	local env = setmetatable({}, { __index = _G })
 	_G[name] = env
-	setfenv(assert(loadfile(dir .. name .. ".script")), env)()
+	setfenv(assert(loadfile((build_script("gamma", name)))), env)()
 	return env
 end
 
@@ -113,12 +113,12 @@ local function fresh(set, self, map, other_here)
 		"monster_on_hit_callback", "heli_on_hit_callback", "npc_on_update", "monster_on_update",
 		"physic_object_on_use_callback", "npe_on_log_init", "actor_on_net_destroy", "actor_on_before_death",
 		"npe_execution_manager_started" }) do AddScriptCallback(name) end
-	mod_file(merged, "npe")
-	mod_file(merged, "npe_director")
-	mod_file(stock, "gameplay_silent_kills")
-	mod_file(merged, "stealth_kill_detection")
-	mod_file(merged, "smr_loot")
-	mod_file(stock, "ui_enemy_health")
+	mod_file("npe")
+	mod_file("npe_director")
+	mod_file("gameplay_silent_kills")
+	mod_file("stealth_kill_detection")
+	mod_file("smr_loot")
+	mod_file("ui_enemy_health")
 	load_script("coop_main")
 	local hbar = ui_enemy_health.hbar
 	local timer = CreateTimeEvent

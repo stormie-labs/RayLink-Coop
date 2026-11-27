@@ -5,6 +5,7 @@
   python -I tools/check_gates.py --exe-source [--exe PATH] [--ci DIR]
   python -I tools/check_gates.py --tests-mark begin | write --state FILE --native N --lua N
   python -I tools/check_gates.py --lua-stamp [--root DIR]
+  python -I tools/check_gates.py --script-inputs [--root DIR]
 
 RANGE is a git range of this repository (`dev-57..HEAD`), --engine-range one of engine/ (its own repository; the
 default is RANGE: release tags exist in both repositories; when the engine does not know them, pass --engine-range).
@@ -130,22 +131,26 @@ GATE_FILES = frozenset([f"tools/{name}" for name in (
     "layers.txt", "layers_allow.txt", "srv_entry.txt", "persisted_keys.txt", "stock_files.txt", "check_layers.py",
     "mod_names.txt", "gen_mod_names.py",
     "check_gates.py", "release.py", "stand_common.ps1", "stand_hostplay.ps1", "stand_srv.ps1", "ded_check.ps1",
-    "mo2_stand.py", "test_lua.cmd", "build_tests.cmd", "run_all_tests.cmd")] + ["tests/lua/run_all.lua"])
+    "mo2_stand.py", "anomaly_stand.py", "test_lua.cmd", "build_tests.cmd", "run_all_tests.cmd")] + ["tests/lua/run_all.lua"])
 GATE_DIRS = ("tools/stand/",)
 # the facade and its two layers: they decide in which process when_srv code runs (review 3, C5)
 MODE_FILES = frozenset({"gamedata/scripts/coop_mode.script", "gamedata/scripts/coop_srv_mode.script",
                         "gamedata/scripts/coop_hostplay_mode.script"})
 # what a stand mark certifies: the scenario files that ran (tools/stand is tracked; temp/stand keeps the run history),
 # the runners, the two checkers the runner imports for the dirty check and the digests (review 3, S3) and the file
-# helpers it writes into the stand with (tools/mo2_stand.py: replace_file never writes through a hard link, R21)
+# helpers it writes into the stand with (tools/mo2_stand.py: replace_file never writes through a hard link, R21);
+# tools/anomaly_stand.py makes the plain Anomaly stand, and an anomaly run trusts its check of the install
 SCENARIO_PATHS = ("tools/stand", "tools/stand_common.ps1", "tools/stand_hostplay.ps1", "tools/stand_srv.ps1",
-                  "tools/ded_check.ps1", "tools/check_gates.py", "tools/check_layers.py", "tools/mo2_stand.py")
+                  "tools/ded_check.ps1", "tools/check_gates.py", "tools/check_layers.py", "tools/mo2_stand.py",
+                  "tools/anomaly_stand.py")
 # the mode cvars every stand profile runs with (tools/stand/stand_head.py writes them before each scenario; S2)
 PROFILE = "tools/stand/stand_profile.ltx"
 # the co-op tests and their runners: a srv-only change may add or edit only test_srv_* files there (B10)
 TEST_PATHS = ("tests", "tools/test_lua.cmd", "tools/build_tests.cmd", "tools/run_all_tests.cmd")
-# what tests.ok certifies: N and L ran on these, committed (both repositories)
-TESTS_DIRTY = (("mod", ("gamedata", "gamedata_gamma") + TEST_PATHS), ("engine", ("src", "gamedata")))
+# what tests.ok certifies: N and L ran on these, committed (both repositories); tools/sets.txt and the provider maps
+# decide the Lua suite's script variants and which file each variant loads
+TESTS_DIRTY = (("mod", ("gamedata", "gamedata_gamma") + TEST_PATHS + ("tools/sets.txt", "tools/builds")),
+               ("engine", ("src", "gamedata")))
 # what tools/stand/stand_head.py deploys to the stand: HEAD's gamedata of the three layers, without the files the game
 # writes itself (axr_options.ltx) and without leftovers (as tools/stand_overlay.py)
 GAMEDATA_SOURCES = (("mod", "gamedata"), ("mod", "gamedata_gamma"), ("engine", "gamedata"))
@@ -162,6 +167,17 @@ SCENARIOS = {
         "allymark_server", "companions_server", "weather_server", "cover_server",
         "ms_crash_server", "save_handover_server", "creator10_server", "feed_server", "vehicle_server", "progress_server",
     ),
+}
+# The build kinds of a stand (tools/stand_<mode>.ps1 -Kind, tools/stand/stand_head.py --kind): the G.A.M.M.A. stand runs
+# every scenario of SCENARIOS and writes <mode>.ok; the plain Anomaly stand (tools/anomaly_stand.py) runs the scenarios
+# below, those that need no G.A.M.M.A. content, in the runner's order (tests/tools/test_stand_kinds.py keeps the runners'
+# Kinds in step), and writes <mode>_anomaly.ok, a mark the gate does not read.
+STAND_KINDS = ("gamma", "anomaly")
+KIND_SCENARIOS = {
+    "anomaly": {
+        "hostplay": ("carry_group", "sp_smoke"),
+        "srv": ("ded_check", "base_server"),
+    },
 }
 
 
@@ -821,6 +837,73 @@ def gamma_scripts() -> Optional[pathlib.Path]:
     return scripts if scripts.is_dir() else None
 
 
+# The Lua suite's script inputs. A test that loads a stock-named script runs once per variant: "anomaly" (a plain install:
+# the stock scripts under the engine's script layer) and every build of tools/sets.txt (its mods' scripts as its provider
+# map says, over the same two). tests/lua/support/script_sets.lua resolves the files; this is the one place naming
+# where each input lies.
+PLAIN_VARIANT = "anomaly"
+# the unpacked stock Anomaly scripts, a sibling of the repository
+STOCK_SCRIPTS = ("..", "anomaly-ref", "unpacked", "scripts")
+# a build's scripts default to its stand's merged gamedata; a build without a stand has no default and names its variable
+BUILD_STANDS = {"gamma": DEFAULT_STAND}
+
+
+def script_builds(root: pathlib.Path) -> list[tuple[str, str]]:
+    """(name, provider map path relative to the root) of every build set of tools/sets.txt, in file order."""
+    import check_sets
+    text = (root / "tools" / "sets.txt").read_text(encoding="utf-8")
+    return [(s.name, s.map_path) for s in check_sets.parse_sets(text) if s.kind == "build"]
+
+
+def lua_variants(root: pathlib.Path) -> list[str]:
+    """The variants a full Lua run covers: the plain install, then every declared build."""
+    return [PLAIN_VARIANT] + [name for name, _ in script_builds(root)]
+
+
+def build_scripts_variable(build: str) -> str:
+    return f"{build.upper()}_SCRIPTS"
+
+
+def script_inputs(root: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
+    """(variable, folder) of every script input of the Lua suite: STOCK_SCRIPTS, then <BUILD>_SCRIPTS per build. A set
+    variable wins; else the default place. The folder is named even when it is missing, so the test that needs it fails
+    naming the variable and the path."""
+    named = os.environ.get("STOCK_SCRIPTS")
+    out = [("STOCK_SCRIPTS", pathlib.Path(named).absolute() if named
+            else pathlib.Path(os.path.normpath(root.joinpath(*STOCK_SCRIPTS))))]
+    for build, _ in script_builds(root):
+        variable = build_scripts_variable(build)
+        named = os.environ.get(variable)
+        stand = BUILD_STANDS.get(build)
+        if named:
+            out.append((variable, pathlib.Path(named).absolute()))
+        elif stand is not None:
+            out.append((variable, stand / "gamedata" / "scripts"))
+    return out
+
+
+# The record a Lua run leaves in the marks folder for the tests gate (tools/run_all_tests.cmd sets COOP_LUA_RECORD to it):
+# which variants ran, under which filter, and how many files failed. tests.ok needs every declared variant, no filter, no
+# failed file.
+LUA_RECORD = "lua.record"
+
+
+def lua_record_problem(root: pathlib.Path, record: Optional[pathlib.Path]) -> Optional[str]:
+    """Why the Lua run behind --lua 0 does not cover every variant of a full run, or None."""
+    values = read_mark(record) if record is not None else None
+    if values is None:
+        return "the Lua run left no record of its variants (COOP_LUA_RECORD)"
+    want = lua_variants(root)
+    ran = values.get("variants", "").split()
+    if ran != want:
+        return f"the Lua run covered the variants [{' '.join(ran)}], a full run covers [{' '.join(want)}]"
+    if values.get("filter", "").strip():
+        return f"the Lua run was filtered ({values['filter'].strip()})"
+    if values.get("failed") != "0":
+        return f"the Lua run recorded {values.get('failed', '?')} failed file(s)"
+    return None
+
+
 def lua_stamp(root: pathlib.Path) -> str:
     """The stamp tools/test_lua.cmd builds temp/lua/runlua.exe with (RUNLUA_STAMP; the cmd takes it from --lua-stamp):
     the first 8 hex digits of the SHA-1 of tests/lua/runlua.c, tests/lua/native_coop.cpp, every engine/src header the
@@ -893,11 +976,14 @@ def tests_mark(root: pathlib.Path, marks: pathlib.Path, command: str, state_file
                native: Optional[int], lua: Optional[int]) -> int:
     """begin: drop the old tests.ok, print the state (both HEADs, dirty) for `write`. write: tests.ok when the native
     tests (tools/build_tests.cmd, tools/test_luajit.cmd and the engine slices) and the Lua tests passed on a fresh Lua
-    runner, the tree was clean and neither HEAD moved. The gate reads exit codes only; it runs no test itself."""
+    runner over every variant (the record the Lua run left, lua_record_problem), the tree was clean and neither HEAD
+    moved. The gate reads exit codes and that record only; it runs no test itself."""
     mark = marks / f"{TESTS}.ok"
+    record = marks / LUA_RECORD
     if command == "begin":
-        if mark.exists():
-            mark.unlink()
+        for old in (mark, record):  # neither a verdict nor a Lua record outlives a new run
+            if old.exists():
+                old.unlink()
         state = tests_state(root)
         for key, value in state.items():
             print(f"{key}={value}")
@@ -919,6 +1005,9 @@ def tests_mark(root: pathlib.Path, marks: pathlib.Path, command: str, state_file
         stale = lua_runner_stale(root)
         if stale:
             why.append(stale)
+        partial = lua_record_problem(root, record)
+        if partial:
+            why.append(partial)
     if before.get("dirty") != "0" or now["dirty"] != "0":
         why.append(f"the tree was not clean (dirty {before.get('dirty', '?')} before, {now['dirty']} after"
                    + (f": {now['first_dirty']}" if now["first_dirty"] else "") + ")")
@@ -930,7 +1019,8 @@ def tests_mark(root: pathlib.Path, marks: pathlib.Path, command: str, state_file
         return 1
     marks.mkdir(parents=True, exist_ok=True)
     lines = [f"mode={TESTS}", f"mod_head={now['mod_head']}", f"engine_head={now['engine_head']}",
-             f"time={time.strftime('%Y-%m-%dT%H:%M:%S%z')}", "dirty=0", "native=0", "lua=0"]
+             f"time={time.strftime('%Y-%m-%dT%H:%M:%S%z')}", "dirty=0", "native=0", "lua=0",
+             f"lua_variants={' '.join(lua_variants(root))}"]
     mark.write_text("\n".join(lines) + "\n", encoding="ascii")
     print(f"gates: tests.ok written (mod {short(now['mod_head'])}, engine {short(now['engine_head'])})")
     return 0
@@ -1148,12 +1238,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help="print vcvars=<the vcvars64.bat the native tests build with> (empty when there is none)")
     ap.add_argument("--gamma-scripts", action="store_true",
                     help="print gamma=<the G.A.M.M.A. scripts the Lua tests read> (empty when there are none)")
+    ap.add_argument("--script-inputs", action="store_true",
+                    help="print input=<VARIABLE>=<folder> per script input of the Lua suite (STOCK_SCRIPTS, "
+                         "<BUILD>_SCRIPTS) and variants=<the variants a full Lua run covers>")
     args = ap.parse_args(argv)
     root = pathlib.Path(args.root).resolve()
     marks = pathlib.Path(args.marks) if args.marks else root / "temp" / "gates"
     ci = pathlib.Path(args.ci) if args.ci else root / "engine-ci"
     # the runners' inputs, printed as name=value lines for a cmd "for /f"; several may be asked at once
-    if args.lua_stamp or args.lj_vm or args.luajit_stamp or args.vcvars or args.gamma_scripts:
+    if args.lua_stamp or args.lj_vm or args.luajit_stamp or args.vcvars or args.gamma_scripts or args.script_inputs:
         if args.lua_stamp:
             print(f"lib={lua51_lib(root)}")
             print(f"stamp={lua_stamp(root)}")
@@ -1165,6 +1258,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"vcvars={vcvars() or ''}")
         if args.gamma_scripts:
             print(f"gamma={gamma_scripts() or ''}")
+        if args.script_inputs:
+            for variable, folder in script_inputs(root):
+                print(f"input={variable}={folder}")
+            print(f"variants={' '.join(lua_variants(root))}")
         return 0
     try:
         if args.tests_mark:

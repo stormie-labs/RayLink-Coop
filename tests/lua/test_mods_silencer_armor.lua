@@ -3,14 +3,11 @@ local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or mode == "hostplay" and "host" or "client"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local function corpus(name)
-	local path = "temp/review/corpus/merged/" .. name .. ".script"
-	local file = io.open(path, "rb")
-	if not file then
-		path = assert(os.getenv("GAMMA_SCRIPTS"), name .. ": GAMMA scripts required") .. "/" .. name .. ".script"
-		file = assert(io.open(path, "rb"))
-	end
+	local path = build_script("gamma", name)
+	local file = assert(io.open(path, "rb"), path)
 	local source = file:read("*a"):gsub("^\239\187\191", "")
 	file:close()
 	local mod = setmetatable({}, { __index = _G })

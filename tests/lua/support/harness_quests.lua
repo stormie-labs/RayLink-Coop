@@ -33,7 +33,7 @@ function VecMT:distance_to_sqr(o) local dx, dy, dz = self.x - o.x, self.y - o.y,
 function VecMT:distance_to(o) return math.sqrt(self:distance_to_sqr(o)) end
 
 -- ------------------------------------------------------------------ condlists of the stock's shape
--- What the stock xr_logic.parse_condlist (Anomaly 1.5, temp\anomaly_unpack\scripts_out\scripts\xr_logic.script :733-812) makes of
+-- What the stock xr_logic.parse_condlist (Anomaly 1.5, xr_logic.script :733-812) makes of
 -- a condlist text: { {section, checks, effects}, ... }; an info is {name, 1 (+) | 2 (-), npcx}, a function {name, 3 (=) | 4 (!),
 -- params}. "{-a} %+a =reward_item(medkit)% done, other". The harness's own parse_condlist keeps { src = text } for older tests;
 -- a map server's story reward goes through this shape (coop_srv_quests_story names it by its condlist, R32 W7).

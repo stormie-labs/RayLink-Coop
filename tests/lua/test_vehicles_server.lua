@@ -2,6 +2,7 @@
 -- The player's machine gets the seat and runs the GAMMA callbacks for his own actor.
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local before_change = "on_before_level_changing"
 local attach = "actor_on_attach_vehicle"
@@ -9,8 +10,8 @@ local detach = "actor_on_detach_vehicle"
 for _, name in ipairs({ before_change, attach, detach }) do AddScriptCallback(name) end
 
 local function load_mod(name)
-	local file = io.open("temp/review/corpus/merged/" .. name .. ".script", "r")
-		or assert(io.open(assert(os.getenv("GAMMA_SCRIPTS")) .. "/" .. name .. ".script", "r"))
+	local path = build_script("gamma", name) -- G.A.M.M.A.'s mods, as that build runs them
+	local file = assert(io.open(path, "r"), path)
 	local mod = setmetatable({}, { __index = _G })
 	_G[name] = mod
 	setfenv(assert(loadstring(file:read("*a"), "@gamedata/scripts/" .. name .. ".script")), mod)()

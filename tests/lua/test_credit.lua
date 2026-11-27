@@ -3,11 +3,11 @@
 --   u01:1  a mutant's death on a player's MIRROR does not count killed_monsters a second time (the decider's credit of
 --          his kill already reaches him): exactly one credit per kill in the host, client and map-server roles
 --   s34:1  the decider drops a helicopter's black box for a player's lethal hit too, once per helicopter
--- The stock bodies are the real ones, read from the corpus copies (not the live game): bind_monster.script
--- (temp/review/corpus/merged: the file GAMMA loads), bind_heli.script, mlr_utils.script
--- (temp/stock_scripts/scripts: GAMMA does not override them).
+-- The stock bodies are the real ones as each script variant runs them (script_sets.lua game_script, not the live game):
+-- bind_monster.script, bind_heli.script, mlr_utils.script.
 -- Roles per answer set: hostplay = the co-op host and a co-op client (a mirror); srv_world = the world server; srv_map =
 -- a map server and a server player's machine (a mirror); none = single player (must stay the stock game).
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 local TOTAL_PASS, TOTAL_FAIL = 0, 0
@@ -33,14 +33,14 @@ local function real_function(path, header, env)
 	local rest = body:gsub("^function%s+[%w_%.:]+%s*%b()", "", 1)
 	local _, lines = text:sub(1, at - 1):gsub("\n", "")
 	local chunk = assert(loadstring(string.rep("\n", lines) .. "return function(" .. args .. ")" .. rest,
-		"@" .. path:match("[^/]+$")))
+		"@" .. path:match("[^/\\]+$")))
 	setfenv(chunk, env)
 	return chunk()
 end
 
-local MONSTER = "temp/review/corpus/merged/bind_monster.script"
-local HELI = "temp/stock_scripts/scripts/bind_heli.script"
-local MLR = "temp/stock_scripts/scripts/mlr_utils.script"
+local MONSTER = game_script("bind_monster")
+local HELI = game_script("bind_heli")
+local MLR = game_script("mlr_utils")
 
 -- The roles of each answer set: coop.* stubs (MODE of stubs_mods.lua, self peer, the seats), and the facade's answers.
 local function client_answers(set)

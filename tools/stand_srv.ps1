@@ -6,20 +6,30 @@
 # time, the digests of the scenario files and of the deployed gamedata) that tools\check_gates.py demands for server /
 # Core changes.
 #   powershell -ExecutionPolicy Bypass -File tools\stand_srv.ps1 [-Tag b57] [-Only ded_check,base_server] [-NoMark]
-# -Only runs a part and never writes the mark. Exit code 0 = PASS. About 20-30 minutes.
+#     [-Kind anomaly -Stand <a stand of tools\anomaly_stand.py>] [-DryRun]
+# -Only runs a part and never writes the mark. -Kind anomaly runs the scenarios whose Kinds name it on a plain Anomaly
+# stand and writes temp\gates\srv_anomaly.ok instead (check_gates.KIND_SCENARIOS).
+# Exit code 0 = PASS. About 20-30 minutes.
 param(
     [string]$Tag = 'b57',
     [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
     [string[]]$Only,
-    [switch]$NoMark
+    [switch]$NoMark,
+    # the stand's build: gamma (the launcher's G.A.M.M.A. stand, the default) or anomaly (a plain install that
+    # tools\anomaly_stand.py made; -Stand is required, its scenarios are those whose Kinds name it)
+    [ValidateSet('gamma', 'anomaly')][string]$Kind = 'gamma',
+    # print the commands and paths of the run (deploy, each scenario, check, mark) and touch nothing
+    [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
+$env:RAYLINK_STAND_KIND = $Kind  # read by stand_common.ps1 below and inherited by every scenario process
 . (Join-Path $PSScriptRoot 'stand_common.ps1')
+Assert-StandRootGiven $PSBoundParameters.ContainsKey('Stand')
 
 $alive = 'server alive \d+ s after the request: True'
 $scenarios = @(
-    @{ Name = 'ded_check'; Script = '..\ded_check.ps1'; Args = '-World new'; TagArg = $false; StandArg = '-GameDir'; Pass = @('(?m)^PASS\s*$'); Bad = @() },
-    @{ Name = 'base_server'; Script = 'base_server.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('the client is in the world', $alive); Bad = @("^! the client's steps did not end", '^! the server did not quit') },
+    @{ Name = 'ded_check'; Script = '..\ded_check.ps1'; Args = '-World new'; TagArg = $false; StandArg = '-GameDir'; Pass = @('(?m)^PASS\s*$'); Bad = @(); Kinds = @('gamma', 'anomaly') },
+    @{ Name = 'base_server'; Script = 'base_server.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('the client is in the world', $alive); Bad = @("^! the client's steps did not end", '^! the server did not quit'); Kinds = @('gamma', 'anomaly') },
     @{ Name = 'carry_server'; Script = 'carry_server.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('the client is in the world', $alive); Bad = @("^! the client's steps did not end", '^! the server did not quit') },
     @{ Name = 'taskboard_ws'; Script = 'taskboard_ws.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('the client is in the world', $alive, '(?m)^taskboard_ws: PASS$'); Bad = @('^! the board answer did not come', '^! the server did not quit') },
     @{ Name = 'phantoms_server'; Script = 'phantoms_server.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('the client is in the world', $alive, 'phantoms: PASS'); Bad = @("^! the client's steps did not end", '^! the server did not quit', 'phantoms: FAIL') },
@@ -37,5 +47,5 @@ $scenarios = @(
         '\[progress-stand\] keeper facts .*step_m=(?:[1-9]\d*\.\d|0\.[1-9]) corpse_search=[1-9]\d* rank=veteran', '(?m)^progress_server: PASS$'
     ) }
 )
-$code = Invoke-Stand -Mode 'srv' -Scenarios $scenarios -Tag $Tag -Stand $Stand -Only $Only -NoMark:$NoMark
+$code = Invoke-Stand -Mode 'srv' -Scenarios $scenarios -Tag $Tag -Stand $Stand -Only $Only -NoMark:$NoMark -DryRun:$DryRun
 exit $code

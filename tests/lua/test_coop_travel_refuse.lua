@@ -5,12 +5,9 @@ local name = modes.names()[1]
 local refusal = "Localized group move refusal"
 local fare = 500
 
-local filename = "temp/review/corpus/merged/game_fast_travel.script"
-local file = io.open(filename, "r")
-if not file then
-	filename = "E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts/game_fast_travel.script"
-	file = assert(io.open(filename, "r"))
-end
+dofile("tests/lua/support/script_sets.lua")
+local filename = build_script("gamma", "game_fast_travel")
+local file = assert(io.open(filename, "r"))
 local source = file:read("*a")
 file:close()
 local first = assert(source:find("function map_spot_menu_property_clicked(", 1, true))

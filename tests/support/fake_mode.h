@@ -127,6 +127,20 @@ inline const ModeCase& mode_case(const char* name)
 }
 
 // A map server's side of its level as the fake has it (A-S6-IF): what the Core told it, and a book of balances as the real one keeps.
+// The stock generator of server ids as a mode sees it (coop::StockIds): every take is recorded; take(id) gives id, take(kNoId)
+// gives `next` and moves it on, as the stock generator hands out its next free id.
+class FakeStockIds final : public coop::StockIds
+{
+public:
+	std::vector<uint16_t> asked;
+	uint16_t next = 0x0400;
+	uint16_t take(uint16_t id) override
+	{
+		asked.push_back(id);
+		return id == coop::kNoId ? next++ : id;
+	}
+};
+
 class FakeLevelSide final : public coop::LevelSide
 {
 public:
@@ -303,8 +317,8 @@ public:
 	bool binder_may_update(CGameObject*) override { return true; }
 	void held_update() override {}
 	void switched_offline(uint16_t) override {}
-	bool takes_own_ids() const override { return false; }
-	uint16_t own_free_id() override { return 0xffff; }
+	uint16_t new_id(uint16_t id, coop::StockIds& stock) override { return stock.take(id); }
+	bool may_create(const char*) override { return true; }
 
 	// A-S6-IF (S6), as the real modes answer (srv/coop_srv_mode.cpp, hostplay/coop_hostplay_mode.cpp, Mode's defaults for none)
 	coop::LevelSide* level() override { return m_case.has_level_side ? &m_side : nullptr; }

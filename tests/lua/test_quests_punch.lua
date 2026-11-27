@@ -10,10 +10,11 @@
 --   srv_world  no map: a punch is nothing here
 --   none       single player: the stock function on db.actor
 -- plus the player's own machine (the order) in every run.
--- The real actor_punch of the merged GAMMA file, the real stock animation list and process_special_action are used when the
--- review corpus and temp\stock_scripts are there, else shapes of them.
+-- The real actor_punch of xr_effects, the real animation list and process_special_action, as each script variant runs
+-- them (a plain install and every build).
 -- Run: tools\test_lua.cmd quests_punch
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local PROXY, OTHER = 500, 501 -- the characters of peer 1 and peer 2 in host numbering
 
@@ -33,39 +34,15 @@ local function cut(text, header)
 	return text:sub(a, b + 3)
 end
 
-local PUNCH_SHAPE = [[
-function actor_punch(npc)
-	if db.actor:position():distance_to_sqr(npc:position()) > 4 then return end
-	set_inactivate_input_time(30)
-	level.add_cam_effector("camera_effects\\fusker.anm", 999, false, "")
-	local slot = db.actor:active_slot()
-	if slot ~= 2 and slot ~= 3 then return end
-	local item = db.actor:active_item()
-	if item and string.find(item:section(), "wpn_") then db.actor:drop_item(item) end
+-- the scripts as each script variant runs them (script_sets.lua game_script: a build's replacement, else the stock one)
+local function real(name)
+	local path = game_script(name)
+	return assert(read(path), path), path
 end
-]]
-local LIST_SHAPE = [[
-animations = {
-	punch = { prop = { maxidle = 5, sumidle = 2, rnd = 100 },
-		into = { [0] = { "norm_facer_0_0", {f=xr_effects.actor_punch}, "norm_facer_0_1", {f=xr_effects.clearAbuse} },
-			[2] = { "norm_facer_2_0", {f=xr_effects.actor_punch}, "norm_facer_2_1", {f=xr_effects.clearAbuse} } },
-		out = nil, idle = nil, rnd = nil },
-}
-]]
-local SPECIAL_SHAPE = [[
-function animation:process_special_action(action_table)
-	if action_table.f ~= nil then
-		action_table.f(self.npc)
-	end
-end
-]]
-local PUNCH_SRC = cut(read("temp/review/corpus/merged/xr_effects.script"), "function actor_punch(") or PUNCH_SHAPE
-local LIST_SRC = read("temp/stock_scripts/scripts/state_mgr_animation_list.script") or LIST_SHAPE
-local SPECIAL_SRC = cut(read("temp/stock_scripts/scripts/state_mgr_animation.script"), "function animation:process_special_action(")
-	or SPECIAL_SHAPE
-print(string.format("== sources: actor_punch %s, animation list %s, process_special_action %s",
-	PUNCH_SRC == PUNCH_SHAPE and "shape" or "merged GAMMA", LIST_SRC == LIST_SHAPE and "shape" or "stock",
-	SPECIAL_SRC == SPECIAL_SHAPE and "shape" or "stock"))
+local PUNCH_SRC = assert(cut(real("xr_effects"), "function actor_punch("), "xr_effects.actor_punch")
+local LIST_SRC = real("state_mgr_animation_list")
+local SPECIAL_SRC = assert(cut(real("state_mgr_animation"), "function animation:process_special_action("),
+	"state_mgr_animation: animation:process_special_action")
 
 -------------------------------------------------------------------------------
 -- One process. kind: an S4 set name, or "client" (a player's machine)

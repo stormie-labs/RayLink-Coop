@@ -2,50 +2,15 @@
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
--- The active GAMMA script is available in the review checkout. This fixture keeps
--- the same inputs and private state for checkouts without the review corpus.
-local visual_fixture = [[
-local jacketmult, get_camo_k, pewpewmult = 1, 0, 0
-local vision_memory, marked, actor_marked = {}, {}, 0
-function get_visible_value(npc, who, dt, q, lum, vf, velocity, distance, object_distance)
-	local camo = get_camo_k > 0 and velocity == 0 and object_distance >= 30
-		and clamp(get_camo_k / 20 * (1 - object_distance * 0.01), 0.02, 1) or 1
-	local cr, acc = IsMoveState("mcCrouch"), IsMoveState("mcAccel")
-	local crouch = cr and stealth_mcm.get_config(acc and "low_crouch" or "crouch") or 1
-	local weight = math.max(1, math.exp(db.actor:get_total_weight() / 100) * jacketmult
-		* math.max(0.01, 1.1 - 0.02 * object_distance))
-	actor_marked = marked[npc:id()] and 50000 or 0
-	if npc:see(who) then vision_memory[npc:id()] = who:id() end
-	return (33 * who:get_luminocity() * (distance - object_distance / 1.35) / distance + pewpewmult)
-		* (1 + vf * velocity) * (distance - object_distance / 1.15) / distance * weight * crouch * camo * q * 2
-		+ actor_marked
-end
-function slot_in_out()
-	local item = db.actor:item_in_slot(7)
-	local kind = item and ini_sys:r_string_ex(item:section(), "kind")
-	jacketmult = ({ o_medium = 2, o_light = 1.35, o_heavy = 4.5, o_sci = 2 })[kind] or 1
-	get_camo_k = item and ini_sys:r_float(item:section(), "npc_blindness_koeff") or 0
-end
-function npc_on_before_hit(npc, hit)
-	if hit.draftsman:id() == db.actor:id() then marked[npc:id()] = true end
-end
-function actor_on_weapon_fired()
-	local w = db.actor:active_item()
-	if not w or not IsWeapon(w) or IsMelee(w) or w:weapon_is_silencer() then return end
-	pewpewmult = 7
-	CreateTimeEvent("xcvb", "wpn_fired_stop", 0.16, function() pewpewmult = 0 return true end)
-end
-function on_game_start()
-	RegisterScriptCallback("actor_on_weapon_fired", actor_on_weapon_fired)
-	RegisterScriptCallback("npc_on_before_hit", npc_on_before_hit)
-end
-]]
-
-local visual_source = visual_fixture
-local visual_corpus = io.open("temp/review/corpus/merged/visual_memory_manager.script", "r")
-if visual_corpus then
-	visual_source = visual_corpus:read("*a")
-	visual_corpus:close()
+dofile("tests/lua/support/script_sets.lua")
+-- Stealth Overhaul's visual_memory_manager (a G.A.M.M.A. mod that replaces the stock file; the adapter waits for its
+-- stealth_mcm), as that build runs it
+local visual_path = build_script("gamma", "visual_memory_manager")
+local visual_source
+do
+	local fh = assert(io.open(visual_path, "r"), visual_path)
+	visual_source = fh:read("*a")
+	fh:close()
 end
 
 local function model(M, id, section)

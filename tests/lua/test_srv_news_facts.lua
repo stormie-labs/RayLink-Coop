@@ -6,19 +6,14 @@ local function check(ok, title)
 	print((ok and "  ok   " or "  FAIL ") .. title)
 end
 
+-- the news generator as each script variant runs it (script_sets.lua game_script: a build's replacement, else stock)
+dofile("tests/lua/support/script_sets.lua")
 local function gamma_manager()
-	for _, dir in ipairs({ "temp/review/corpus/merged", os.getenv("GAMMA_SCRIPTS") or false }) do
-		if dir then
-			local path = dir .. "/dynamic_news_manager.script"
-			local file = io.open(path, "rb")
-			if file then
-				local body = file:read("*a")
-				file:close()
-				return body, path
-			end
-		end
-	end
-	error("active G.A.M.M.A. dynamic_news_manager.script required")
+	local path = game_script("dynamic_news_manager")
+	local file = assert(io.open(path, "rb"), path)
+	local body = file:read("*a")
+	file:close()
+	return body, path
 end
 
 local function machine(role, map, name)

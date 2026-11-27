@@ -5,9 +5,14 @@ local server = ...
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
+dofile("tests/lua/support/set_ini.lua")
 print("== deploy (authority)")
 local BS = string.char(92)
-local GAMMA = have_file(GAMMA_DIR .. BS .. "campfire_placeable.script")
+-- G.A.M.M.A.'s scripts are an input of the suite: a missing one fails the run (script_sets.lua)
+local GAMMA = have_file((build_script("gamma", "campfire_placeable")))
+-- system.ltx as G.A.M.M.A. has it: the stash spot type of its item_backpack ([coop_backpack_stash] of its set)
+INI.coop_backpack_stash = set_ini("gamma").sections.coop_backpack_stash
 
 make_actor(vec3(0, 0, 0))
 local _, avatar = spawn("coop_player_avatar", vec3(20, 0, 0), nil, { id = 500 })
@@ -44,7 +49,7 @@ if GAMMA then
 	campfire_placeable_mcm = { get_config = function() return false end }
 	ui_inventory = { UIInventory = { Name_Custom = function() end, Action_Custom = function() end } }
 	trader_autoinject = { update = function() end }
-	local path = GAMMA_DIR .. BS .. "campfire_placeable.script"
+	local path = build_script("gamma", "campfire_placeable")
 	local fh = assert(io.open(path, "rb"))
 	local src = fh:read("*a")
 	fh:close()

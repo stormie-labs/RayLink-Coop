@@ -496,12 +496,6 @@
 	<string id="st_coop_game_on">
 		<text>Вкл</text>
 	</string>
-	<string id="st_coop_game_other_counts">
-		<text>Прочие опции игры: %s, настройки модов (MCM): %s, сняты с этой машины %s.</text>
-	</string>
-	<string id="st_coop_game_other_how">
-		<text>Меняются в главном меню: «Опции» и «Настройки модов», затем кнопка выше.</text>
-	</string>
 	<string id="st_coop_game_party_fast_travel">
 		<text>Перемещение всей группой</text>
 	</string>

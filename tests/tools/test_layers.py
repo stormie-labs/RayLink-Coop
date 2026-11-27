@@ -969,7 +969,7 @@ F2_NET = ("// Ядро\n#include \"xrCoop/coop_mode.h\"\nnamespace coop\n{\nvoid
           "\tif (mode().roles() & 16) return;\n"                                              # 10 H4
           "\tif (&mode() == mode_for(Entry::MapServer, SessionMode::Server)) return;\n"       # 11 H5
           "\tswitch (mgr().session().session_mode()) { case SessionMode::Server: return; default: break; }\n"  # 12 H9
-          "\tif (mode().takes_own_ids()) return;\n"                                           # 13 H10: an answer
+          "\tif (mode().may_create(nullptr)) return;\n"                                       # 13 H10: an answer
           "\t::Msg(\"[coop] mode %s\", mode().name());\n"                                     # 14 printed, not compared
           "\tif (mgr().roles() == 19) return;\n"                                              # 15 Manager's roles
           "\tif (roles_of(Phase::Live) & 16) return;\n"                                       # 16 roles_of outside set_phase

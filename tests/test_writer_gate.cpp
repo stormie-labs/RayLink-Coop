@@ -8,8 +8,9 @@
 //   counts, enforce refuses (an ask and an order have no path in the engine yet: today's code, counted);
 // - the router domain -> code scope map, the writer of a create's new root, the census (one line per call and script);
 // - W9: what a map server does with no id of its pool left (refused at the start of a create under enforce, a stock id only
-//   inside a stock chain that is already running), and the engine sources that take ids (xrServer.h PerformIDgen,
-//   xrServer_process_spawn.cpp, alife_simulator_script.cpp, level_script.cpp) read as text.
+//   inside a stock chain that is already running), and the engine sources that take ids (the map server's pool
+//   srv/coop_id_pool.cpp, xrServer.h PerformIDgen, xrServer_process_spawn.cpp, alife_simulator_script.cpp, level_script.cpp) read
+//   as text.
 #include "test_util.h"
 #include "coop_calls.h"
 #include "coop_writer_rules.h"
@@ -709,18 +710,47 @@ TEST(writer_gate_no_id_left_decision)
 	CHECK(c::no_id(c::WriterGate::Log, c::IdStep::Chain) == c::NoId::StockId);
 }
 
-TEST(writer_gate_perform_idgen_never_hands_out_a_silent_stock_id)
+TEST(writer_gate_map_server_pool_never_hands_out_a_silent_stock_id)
 {
+	// the policy is a map server's mode's (srv/coop_id_pool.cpp, Mode::new_id); the stock PerformIDgen only asks the mode
+	const std::string pool = read_engine("xrGame/coop/srv/coop_id_pool.cpp");
+	CHECK(!pool.empty());
+	const std::string take = body_of(pool, "u16 take(u16 id, StockIds& stock)");
+	CHECK(!take.empty());
+	// its own pool first (the pure order: srv/coop_id_pool.h take_new, tests/test_id_pool.cpp); an empty pool goes through the logged
+	// W9 step, never straight to the stock generator
+	CHECK(before(take, "take_new(", "leader_free_id()"));
+	CHECK(take.find("took_stock_id") != std::string::npos);
+	const std::string took = body_of(pool, "void took_stock_id(u16 id)");
+	CHECK(!took.empty());
+	CHECK(took.find("calls::no_id(") != std::string::npos);
+	CHECK(took.find("IdStep::Start") != std::string::npos);
+	CHECK(took.find("Msg(") != std::string::npos);
+	// verifier E finding 5: under enforce a stock id is not only a stock chain's: a create that never asked CoopMayCreate (coop's own
+	// C++ creates) takes one the same way, and the line must not name a cause it cannot know
+	CHECK(took.find("did not ask CoopMayCreate") != std::string::npos);
+	CHECK(took.find("? \"a stock chain that already runs (the supplies of an object being made)\"") == std::string::npos);
+	CHECK(took.find("\"! [coop] W9: no id of this map server's pool was free for %s: the stock generator gave %u, outside the pool (the "
+	                "world \"") != std::string::npos);
+	CHECK(took.find("\"refuses its Spawn, IdRange, and the repair releases it; #%u, coop_writer_gate %s)\"") != std::string::npos);
+	// the start of a create (Process_spawn, the script paths) asks the mode, which asks the pool: refused under enforce, logged under log
+	const std::string may = body_of(pool, "bool may_create(const char* what)");
+	CHECK(!may.empty());
+	CHECK(before(may, "leader_free_id()", "writer_gate()"));
+	CHECK(may.find("calls::no_id(") != std::string::npos);
+	CHECK(may.find("IdStep::Start") != std::string::npos);
+	CHECK(may.find("\"! [coop] W9: no id of this map server's pool is free for %s (#%u, coop_writer_gate %s): %s; a block of ids is asked "
+	               "for\"") != std::string::npos);
+	CHECK(may.find("\"refused, nothing is created\"") != std::string::npos);
+	CHECK(may.find("\"it goes on with a stock id, which the world refuses (IdRange) and the repair releases\"") != std::string::npos);
+	// both lines: the first ten, then every 100th
+	const std::string line = body_of(pool, "bool w9_line(std::atomic<u32>& count, u32& n)");
+	CHECK(line.find("return n <= 10 || n % 100 == 0;") != std::string::npos);
+	// the stock header asks the mode for both and declares no policy of its own
 	const std::string h = read_engine("xrGame/xrServer.h");
-	CHECK(!h.empty());
-	const std::string gen = body_of(h, "IC u16 PerformIDgen(u16 ID)");
-	CHECK(!gen.empty());
-	// a map server asks its own pool first; an empty pool goes through the logged W9 step, never straight to the stock generator
-	CHECK(before(gen, "own_free_id()", "CoopTookStockId("));
-	CHECK(gen.find("if (ID == 0xffff)") != std::string::npos);
-	// the start of a create is asked before (Process_spawn, the script paths): declared next to it
-	CHECK(h.find("bool CoopMayCreate(const char* what);") != std::string::npos);
-	CHECK(h.find("void CoopTookStockId(u16 id);") != std::string::npos);
+	CHECK(body_of(h, "IC u16 PerformIDgen(u16 ID)").find("coop::mode().new_id(ID, *this);") != std::string::npos);
+	CHECK(body_of(h, "bool CoopMayCreate(const char* what)").find("coop::mode().may_create(what);") != std::string::npos);
+	CHECK(h.find("CoopTookStockId") == std::string::npos);
 }
 
 TEST(writer_gate_process_spawn_refuses_before_any_id)
@@ -738,19 +768,6 @@ TEST(writer_gate_process_spawn_refuses_before_any_id)
 	CHECK(destroy != std::string::npos && destroy < first_id);
 	CHECK(null_back != std::string::npos && destroy < null_back && null_back < first_id);
 	CHECK(spawn.find("!tpExistedEntity") != std::string::npos); // a switch online keeps its id: never asked
-	const std::string may = body_of(s, "bool xrServer::CoopMayCreate(const char* what)");
-	CHECK(!may.empty());
-	CHECK(may.find("own_free_id()") != std::string::npos);
-	CHECK(may.find("calls::no_id(") != std::string::npos);
-	CHECK(may.find("IdStep::Start") != std::string::npos);
-	const std::string took = body_of(s, "void xrServer::CoopTookStockId(u16 id)");
-	CHECK(!took.empty());
-	CHECK(took.find("calls::no_id(") != std::string::npos);
-	CHECK(took.find("Msg(") != std::string::npos);
-	// verifier E finding 5: under enforce a stock id is not only a stock chain's: a create that never asked CoopMayCreate (coop's own
-	// C++ creates) takes one the same way, and the line must not name a cause it cannot know
-	CHECK(took.find("did not ask CoopMayCreate") != std::string::npos);
-	CHECK(took.find("? \"a stock chain that already runs (the supplies of an object being made)\"") == std::string::npos);
 }
 
 // Verifier E finding 4: alife():register(nil) is the stock "nothing" back, never a C++ access violation (under enforce create(..., false)

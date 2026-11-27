@@ -2,6 +2,7 @@
 -- Owner 2026-11-16 (build 51): the list showed on a client only after the HOST opened its PDA, and his own row had a stale
 -- faction. Run: tools\test_lua.cmd pda_rankings
 dofile("tests/lua/support/harness_quests.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local SIZE = 3
 local OWN = SIZE + 1
@@ -193,9 +194,8 @@ check(shown(w) == OWN, "peer 7's 'answer' neither clears the rows nor replaces t
 
 do
 	local modes = dofile("tests/lua/support/modes.lua")
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	local stock_pda = loadfile("temp/review/corpus/merged/pda.script") or (gamma and loadfile(gamma .. "/pda.script"))
-	assert(stock_pda, "the active GAMMA pda.script is required")
+	-- pda.script as each script variant runs it (script_sets.lua game_script: a build's replacement, else the stock one)
+	local stock_pda = assert(loadfile((game_script("pda"))))
 	for _, answer in ipairs(modes.names()) do
 		if answer ~= "none" then
 			print("== " .. answer .. ": the stock ranking list contains a reused id")

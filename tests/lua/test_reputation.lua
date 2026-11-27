@@ -1,6 +1,7 @@
 -- Execute the installed GAMMA handler through RayLink's actual rewrite and recipient scope.
 dofile("tests/lua/support/harness_quests.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 local M = machine("host", 0)
 local E = M.env
 E.coop.is_host = function() return M.role == "host" end
@@ -70,10 +71,9 @@ E.xr_conditions = {
 }
 E.news_manager.send_tip = function() end
 local K = load_script(M, "coop_npc_compat")
--- the mod's script: GAMMA_KILL_SCRIPT, else a mods folder in GAMMA_MODS, else the review corpus copy (never the owner's MO2)
-local KILL_SCRIPT = "G.A.M.M.A. Killing Friends Reduces Goodwill/gamedata/scripts/grok_killing_friends_reduces_goodwill.script"
-local file = io.open(os.getenv("GAMMA_KILL_SCRIPT") or (os.getenv("GAMMA_MODS") and os.getenv("GAMMA_MODS") .. "/" .. KILL_SCRIPT)
- or "temp/review/corpus/mods/G.A.M.M.A. Killing Friends Reduces Goodwill/grok_killing_friends_reduces_goodwill.script", "rb")
+-- the mod's script as G.A.M.M.A. runs it (script_sets.lua build_script; a missing one fails the run)
+local KILL_SCRIPT = build_script("gamma", "grok_killing_friends_reduces_goodwill")
+local file = assert(io.open(KILL_SCRIPT, "rb"), KILL_SCRIPT)
 load_script(M, "coop_reputation")
 companion.has_info = function(_, name) return name == "npcx_is_companion" end
 if file then
@@ -88,8 +88,6 @@ if file then
  check(goodwill[0] == -10 and not deltas[0], "host's different faction is evaluated independently")
  mod.relation_kill_check(victim, companion)
  check(goodwill[502] == -140 and deltas[2] == -300, "companion kill belongs to its leader")
-else
- print("SKIP: installed GAMMA kill handler unavailable; set GAMMA_KILL_SCRIPT to run its 4 source checks")
 end
 if E.coop_reputation then
  local R = E.coop_reputation

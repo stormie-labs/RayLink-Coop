@@ -1,4 +1,4 @@
--- G1-3: real corpus save/load functions, shared pdata transport, isolated mode cases.
+-- G1-3: real G.A.M.M.A. save/load functions, shared pdata transport, isolated mode cases.
 local native_loadstring, native_loadfile = loadstring, loadfile
 local total_passed, total_failed = 0, 0
 
@@ -7,6 +7,7 @@ local function scenario(which)
 	if which == "none" then MODE = "sp" end
 	dofile("tests/lua/support/stubs_mods.lua")
 	dofile("tests/lua/support/mod_source.lua")
+	dofile("tests/lua/support/script_sets.lua")
 	if which == "srv_map" then coop.is_map_server = function() return true end end
 	if which == "srv_world" then coop.is_dedicated = function() return true end end
 	make_actor()
@@ -48,24 +49,23 @@ local function scenario(which)
 		obj.name = function() return name end
 		return obj
 	end
-	local corpus = "temp/review/corpus/merged/"
 	dotmarks_main = { cfg = { write_to_save = true, invboxes = {}, dropped_items = {} } }
 	setmetatable(dotmarks_main, { __index = _G })
 	ui_hud_dotmarks = {}
 	setmetatable(ui_hud_dotmarks, { __index = dotmarks_main })
-	mod_chunk(corpus .. "dotmarks_main.script", {
+	mod_chunk(build_script("gamma", "dotmarks_main"), {
 		"function is_invbox_found(", "function is_invbox_searched(", "function is_concealed_stash_marker(",
 	}, "dotmarks_main")
-	mod_chunk(corpus .. "ui_hud_dotmarks.script", {
+	mod_chunk(build_script("gamma", "ui_hud_dotmarks"), {
 		"function get_inventory_table(", "function validate_object_tables(", "function load_state(", "function save_state(",
 	}, "ui_hud_dotmarks")
 	item_milpda = { fd = { army = { req = 4, progress = 0 } }, found_npc_pda = {}, on_option_change = function() end }
 	ish_kill_tracker = { tracked_bodies = {} }
-	mod_chunk(corpus .. "item_milpda.script", {
+	mod_chunk(build_script("gamma", "item_milpda"), {
 		"function get_faction_data(", "function validated_faction(", "function check_for_pda_progress(",
 		"function actor_on_item_take(", "function actor_on_first_update(", "function load_state(", "function save_state(",
 	}, "item_milpda")
-	mod_chunk(corpus .. "ish_kill_tracker.script", {
+	mod_chunk(build_script("gamma", "ish_kill_tracker"), {
 		"function is_empty_mutant_corpse(", "function invalid_body_record(", "function load_state(", "function save_state(",
 	}, "ish_kill_tracker")
 	RegisterScriptCallback("load_state", ui_hud_dotmarks.load_state)

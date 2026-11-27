@@ -1,7 +1,7 @@
 -- Small per-player keys of G.A.M.M.A. mods (coop_mods_misc -> coop_mods_pdata). Build 56 (live 2026-11-18, review F8):
 -- a client loads the host's save at every world load, so the belt memory, the voice cooldown, the last helmet, the
 -- sorting favourites, the scope FOVs, the NVG scope flag and the DOF reload times were the host's after each load.
--- Each fake below has the shape of the real mod (temp\review\corpus\merged): where its save_state is local, the data
+-- Each fake below has the shape of the real mod (as G.A.M.M.A. runs it): where its save_state is local, the data
 -- is a file local too, reachable only as an upvalue.
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")

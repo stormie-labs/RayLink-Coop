@@ -2,9 +2,11 @@
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
+-- ours from gamedata/scripts, the mods' as G.A.M.M.A. runs them
 local function source(name)
-	local base = name:match("^coop_") and "gamedata/scripts/" or "temp/review/corpus/merged/"
-	local f = assert(io.open(base .. name .. ".script", "rb"))
+	local path = name:match("^coop_") and ("gamedata/scripts/" .. name .. ".script") or build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a") f:close() return s
 end
 local function module(name, src)
@@ -179,7 +181,7 @@ local test_fs = getFS
 function getFS()
 	local fs = test_fs()
 	fs.update_path = function(_, _, file)
-		if file == "grok_bo.script" then return "temp/review/corpus/merged/" .. file end
+		if file == "grok_bo.script" then return (build_script("gamma", "grok_bo")) end
 	end
 	return fs
 end

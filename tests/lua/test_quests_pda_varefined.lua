@@ -3,9 +3,9 @@ dofile("tests/lua/support/harness_quests.lua")
 dofile("tests/lua/support/mod_source.lua")
 
 local name = "ui_pda_encyclopedia_tab_varefined"
-local path = os.getenv("GAMMA_SCRIPTS") and (GAMMA_DIR .. "/" .. name .. ".script")
-	 or ("E:/GAMMA/mods/479- Voiced Actor Refined - SaloEater/gamedata/scripts/" .. name .. ".script")
-local source = assert(io.open(path, "rb"), "real GAMMA Voiced Actor Refined script required")
+dofile("tests/lua/support/script_sets.lua")
+local path = build_script("gamma", name) -- Voiced Actor Refined, as G.A.M.M.A. runs it
+local source = assert(io.open(path, "rb"), path)
 local text = source:read("*a")
 source:close()
 

@@ -1,6 +1,7 @@
 -- Dev 57 G1-4. Real PBA closure slices; no live-game reads.
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local function source(path)
 	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
@@ -62,7 +63,7 @@ actor.object = function(self, ...)
 	return o and get_object_by_id(o:id())
 end
 actor.get_current_outfit_protection = function() return 0 end
-local pba_src = source("temp/review/corpus/merged/perk_based_artefacts.script")
+local pba_src = source(build_script("gamma", "perk_based_artefacts"))
 local pba = module("perk_based_artefacts", [[
 local has_alife_info = has_alife_info
 local virtual_artefacts = {}
@@ -93,7 +94,7 @@ function bind_stalker.actor_binder:load_state(m)
 	self.character_icon = m.foreign_icon
 end
 function bind_stalker.actor_binder:load(m) self:load_state(m) end
-local stock_ext = source("temp/stock_scripts/scripts/bind_stalker_ext.script")
+local stock_ext = source(game_script("bind_stalker_ext"))
 local ext = module("bind_stalker_ext", [[
 function actor_on_reinit() end
 ]] .. slice(stock_ext, "function actor_on_first_update(", "function actor_on_update(") ..
@@ -106,7 +107,7 @@ actor.item_in_slot = function(_, slot) return slot == 7 and equipped_outfit or n
 function IsOutfit(o) return o and o:section() == "rv_outfit" end
 INI.rv_outfit = { character_portrait = "outfit_override" }
 local outfit = { id = function() return 901 end, section = function() return "rv_outfit" end }
-local surge_src = source("temp/stock_scripts/scripts/surge_manager.script")
+local surge_src = source(game_script("surge_manager"))
 surge_manager = module("surge_manager", "CSurgeManager = {}\n" ..
 	slice(surge_src, "function CSurgeManager:hit_power(", "function CSurgeManager:start_wave("))
 local protection = setmetatable({}, { __index = surge_manager.CSurgeManager })

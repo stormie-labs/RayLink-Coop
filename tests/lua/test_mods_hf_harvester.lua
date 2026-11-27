@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local bridge = 0x101
 if name == "srv_map" then
@@ -91,7 +92,7 @@ local function load_mod(module)
 			env[key] = cls
 		end
 	end
-	local path = "temp/review/corpus/merged/" .. module .. ".script"
+	local path = build_script("gamma", module)
 	local script = assert(loadfile(path))
 	setfenv(script, env)()
 	_G[module] = env
@@ -102,7 +103,7 @@ local bh = load_mod("bind_artifact_harvester")
 local stove = load_mod("ui_stove_furniture")
 dofile("tests/lua/support/mod_source.lua")
 ui_inventory = { UIInventory = { Print = function() end, On_Item_Update = function() end } }
-assert(mod_chunk("temp/review/corpus/merged/ui_inventory.script", {
+assert(mod_chunk(build_script("gamma", "ui_inventory"), {
 	"function UIInventory:CheckItem(", "function UIInventory:Action_Move(", "function UIInventory:On_Item_Exchange(",
 }, "ui_inventory", "return true"))
 local cooked = 0

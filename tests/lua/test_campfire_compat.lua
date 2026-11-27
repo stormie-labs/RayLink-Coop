@@ -6,13 +6,13 @@
 -- dead object: "you are trying to use a destroyed object [id]" + BusyHandsDebug (reports b40-b43, #438 #117 #334).
 -- coop_campfire_compat takes a binder out of campfires_all in its net_destroy.
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 FAILS, PASSES = 0, 0
 local function check(c, what)
 	if c then PASSES = PASSES + 1 print("  ok   " .. what) else FAILS = FAILS + 1 print("  FAIL " .. what) end
 end
 
-local path = GAMMA_DIR .. "/bind_campfire.script"
-assert(have_file(path), "real GAMMA bind_campfire.script required (GAMMA_SCRIPTS)")
+local path = game_script("bind_campfire")
 
 local DESTROYED = {}
 local function vec(x) return { x = x, distance_to_sqr = function(a, b) return (a.x - b.x) ^ 2 end } end

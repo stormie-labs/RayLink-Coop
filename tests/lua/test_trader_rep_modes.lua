@@ -7,6 +7,7 @@
 dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local catalog_file = dofile("tests/lua/support/scratch.lua") .. "catalog.lua"
 assert(os.execute("python -B tests/lua/support/trader_catalog.py " .. catalog_file) == 0, "trader VFS catalog failed")
 local catalog = dofile(catalog_file)
@@ -64,12 +65,12 @@ local function boot()
 			string.trim = string.trim or function(s) return s:match("^%s*(.-)%s*$") end
 			TRADER_MODES_LOGIC = setmetatable({ memoize_condlist = {}, sign_add = "+", sign_sub = "-", sign_equ = "=",
 				sign_neg = "!", sign_prb = "~" }, { __index = W })
-			mod_chunk("../anomaly-ref/unpacked/scripts/xr_logic.script", {
+			mod_chunk(game_script("xr_logic"), {
 				"function pick_section_from_condlist(", "function extract_conditions(", "function parse_condlist(" },
 				"TRADER_MODES_LOGIC")
 			W.xr_logic = TRADER_MODES_LOGIC
 			TRADER_MODES_CONDITIONS = setmetatable({}, { __index = W })
-			mod_chunk("../anomaly-ref/unpacked/scripts/xr_conditions.script", {
+			mod_chunk(game_script("xr_conditions"), {
 				"function actor_goodwill_ge(", "function heavy_pockets_functor(" }, "TRADER_MODES_CONDITIONS")
 			W.xr_conditions = TRADER_MODES_CONDITIONS
 		else

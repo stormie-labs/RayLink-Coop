@@ -32,7 +32,12 @@ ranks = { get_obj_rank_name = function() return "professional" end }
 function IsItem(kind, section) return kind == "fake_ammo_wpn" and section == "knife_test" end
 local reward_peer
 coop_tasks = { reward_peer = function() return reward_peer end }
-game_statistics = { increment_rank = function(value, marker) return value, marker end }
+-- A G.A.M.M.A.-shaped game_statistics: its rewards, and the divisors and kill points that build declares (its set's
+-- [coop_progress_rewards], its game_relations.ltx [rank_kill_points]).
+game_statistics = { increment_rank = function(value, marker) return value, marker end,
+	actor_statistics = { killed_monsters = { count = 0, rank = 50, rept = 0 } } }
+INI.coop_progress_rewards = { rank_divisor = "4", statistic_divisor = "4" }
+INI.rank_kill_points = { professional = 60 }
 
 for _, name in ipairs({ "npc_on_death_callback", "monster_on_death_callback" }) do axr_main.callback_add(name) end
 make_actor()

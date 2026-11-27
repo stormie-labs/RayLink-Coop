@@ -1,13 +1,15 @@
 -- Anomaly Coop test (stage 3 of docs/plans/2026-11-16-storylines-per-faction.md): with split levels and story mode a player
 -- talks "storyline business" only with a leader his own faction's chain holds; the readers of the chain keys read the
 -- talker's faction's keys; the change-faction lock is the player's own. The DXML gates (modxml_coop_storyline.script) are
--- checked against the REAL dialog files (temp/gamma_ref, temp/stock_configs) through a stand-in of the documented DXML API
+-- checked against the REAL dialog files (G.A.M.M.A.'s and the stock one) through a stand-in of the documented DXML API
 -- (tests/lua/support/harness_storyline.lua). Not shipped. Run: tools\test_lua.cmd srv_storyline_dialogs
 dofile("tests/lua/support/harness_storyline.lua")
 
 local SULTAN, SID, PETRENKO, NOAH = "zat_b7_bandit_boss_sultan", "esc_m_trader", "bar_dolg_general_petrenko_stalker", "zat_b18_noah"
-local GAMMA_DIALOGS = "temp/gamma_ref/configs/gameplay/dialogs.xml"
-local STOCK_DIALOGS_XML = "temp/stock_configs/configs/gameplay/dialogs.xml"
+dofile("tests/lua/support/script_sets.lua")
+-- the dialogs beside each script input: G.A.M.M.A.'s configs lie beside its scripts, the stock ones beside the stock scripts
+local GAMMA_DIALOGS = build_input_dir("gamma") .. "/../configs/gameplay/dialogs.xml"
+local STOCK_DIALOGS_XML = stock_data_dir() .. "configs/gameplay/dialogs.xml"
 local CF = "drx_sl_" .. PETRENKO .. "_cf_task_1"
 local CF2 = "drx_sl_" .. SULTAN .. "_cf_task_1"
 local CF3 = "drx_sl_" .. SID .. "_cf_task_1"

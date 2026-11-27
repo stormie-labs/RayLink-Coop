@@ -1,11 +1,11 @@
--- Split levels: the far view works on what the task scripts read while they run. This reads the scripts of the GAMMA profile
--- (the winners of the merged game: temp\review\corpus\merged, made by temp/review/make_corpus.py; the stock
--- under it; tests never read the owner's MO2 folder or game) and fails on what would slip past it:
+-- Split levels: the far view works on what the task scripts read while they run. This reads the scripts each script variant
+-- runs (script_sets.lua: a plain install, and every build with its mods' winners over the stock; tests never read the
+-- owner's MO2 folder or game) and fails on what would slip past it:
 --   a script that keeps level.object_by_id, level.name and the like in a file-scope local before coop_quests_core wraps them;
 --   a file-scope local of db.anomaly_by_name (the far view swaps that table for one call) or of alife (the same);
 --   `.online` of a smart in a task script that no rewrite of coop_npc_compat covers: it is a field of a C++ class;
 --   a rewrite of coop_npc_compat that does not fit the profile's version.
--- Without the corpus the test says so and passes. Run: tools\test_lua.cmd far_scan
+-- A missing script input fails the run, naming its variable. Run: tools\test_lua.cmd far_scan
 PASSES, FAILS = 0, 0
 local function check(cond, what)
 	if cond then
@@ -17,9 +17,7 @@ local function check(cond, what)
 end
 
 local BS = string.char(92)
--- the winners of the profile's merged game (a copy made by the lead: tests never read the owner's MO2 folder or game)
-local MERGED = "temp" .. BS .. "review" .. BS .. "corpus" .. BS .. "merged"
-local STOCK = ".." .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS .. "scripts"
+dofile("tests/lua/support/script_sets.lua")
 
 local function read(path)
 	local fh = io.open(path, "rb")
@@ -29,36 +27,16 @@ local function read(path)
 	return s
 end
 
-local function corpus_here()
-	local pipe = io.popen('dir /b "' .. MERGED .. BS .. '*.script" 2>nul')
-	local first = pipe and pipe:read("*l")
-	if pipe then pipe:close() end
-	return first ~= nil and first ~= ""
-end
-if not corpus_here() then
-	print("  (" .. MERGED .. " not found: the scan is skipped)")
-	print("0 passed, 0 failed")
-	return
-end
-
+-- the scripts of this variant: a name it does not have reads as nil
+local present = {}
+for _, n in ipairs(game_script_names("")) do present[n] = true end
 local function winner(name)
-	return read(MERGED .. BS .. name .. ".script") or read(STOCK .. BS .. name .. ".script")
+	return present[name:lower()] and read((game_script(name))) or nil
 end
 
--- every tasks_*.script any mod or the stock has
+-- every tasks_*.script the variant has, and the task helpers some builds add
 local names = { task_functor = true, task_status_functor = true, nta_utils = true, new_tasks_addon_tasks_utils = true }
-local function add_names(cmd)
-	local pipe = io.popen(cmd)
-	if not pipe then return end
-	for line in pipe:lines() do
-		local n = line:match("([%w_]+)%.script%s*$")
-		if n then names[n] = true end
-	end
-	pipe:close()
-end
-add_names('dir /b "' .. STOCK .. BS .. 'tasks_*.script" 2>nul')
-add_names('dir /b "' .. MERGED .. BS .. 'tasks_*.script" 2>nul')
-add_names('dir /b "E:' .. BS .. 'RayLinkGames' .. BS .. 'GAMMA' .. BS .. 'game-dev' .. BS .. 'gamedata' .. BS .. 'scripts' .. BS .. 'tasks_*.script" 2>nul')
+for _, n in ipairs(game_script_names("tasks_")) do names[n] = true end
 
 local sources = {}
 local count = 0

@@ -18,6 +18,7 @@ $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $script:StandDir = Join-Path $script:Root 'temp\stand'
 $script:ScenarioDir = Join-Path $script:Root 'tools\stand'
 $script:HeadTool = Join-Path $script:ScenarioDir 'stand_head.py'
+$script:AnomalyStandTool = Join-Path $script:Root 'tools\anomaly_stand.py'
 $script:MarkDir = Join-Path $script:Root 'temp\gates'
 
 $script:ErrorPattern = @(
@@ -43,6 +44,20 @@ $script:StandGammaSource = '(?<source>(?:(?:[A-Z]:)?[^:\r\n]*[\\/])?(?:' + (@(
 ) -join '|') + '))\s*$'
 $script:StandGammaDetail = $script:StandBang + '\[LUA\] ' + $script:StandGammaSource
 $script:StandGammaReport = $script:StandBang + '\[SCRIPT ERROR\]: ' + $script:StandGammaSource
+
+# The build kind of the stand this process works on (check_gates.STAND_KINDS): gamma, the launcher's G.A.M.M.A. stand (the
+# default), or anomaly, a plain Anomaly install made by tools\anomaly_stand.py. The runners take it as -Kind and set
+# RAYLINK_STAND_KIND before they load this file, so every scenario process they start inherits it. The known load errors
+# of G.A.M.M.A.'s mods are noise on the gamma stand only: on the anomaly stand the same line is an error.
+$script:StandKinds = @('gamma', 'anomaly')
+$script:StandKind = if ($env:RAYLINK_STAND_KIND) { $env:RAYLINK_STAND_KIND } else { 'gamma' }
+if ($script:StandKinds -cnotcontains $script:StandKind) { throw "unknown stand kind '$($script:StandKind)' (RAYLINK_STAND_KIND)" }
+if ($script:StandKind -ne 'gamma') {
+    $script:StandGammaDetail = '(?!)'
+    $script:StandGammaReport = '(?!)'
+}
+# Each kind keeps its own backup of what stand_head.py replaced: a deploy restores a mod's file from it.
+$script:HeadBackup = Join-Path $script:StandDir $(if ($script:StandKind -eq 'gamma') { 'head_backup' } else { "head_backup_$($script:StandKind)" })
 
 # A regex for `$Literal` cut anywhere (any prefix of it, the empty one too), then `$Inner` after the whole of it: a game or
 # a map server stopped while writing a line leaves it cut at any character.
@@ -82,6 +97,7 @@ $script:StandAxrReAdd = '^\s*!\s*(?:\[[0-9:.]+\] +)?\[axr_main callback_add\] ca
 $script:StandStackLine = '^\s*(?:(?:\.\.\. |[A-Za-z]:[\\/]|\[C\]: )[^\r\n]*\bin (?:function|main chunk)\b.*|(?:\[[0-9:.]+\] *)?|~ (?:\[[0-9:.]+\] +)?STACK TRACEBACK:\s*)$'
 $script:StandStackRule = '^~ (?:\[[0-9:.]+\] +)?-{20,}\s*$'
 $script:StandNpeReAdd = '\bnpe_director\.script \(line: \d+\) in function ''Register_npe_callbacks''\s*$'
+if ($script:StandKind -ne 'gamma') { $script:StandNpeReAdd = '(?!)' } # npe_director is G.A.M.M.A.'s
 $script:StandStackContext = 40
 
 function Test-StandNpeReAddFrame([Microsoft.PowerShell.Commands.MatchInfo]$Hit) {
@@ -838,6 +854,24 @@ function Invoke-GroupScenario([hashtable]$Spec) {
     return $run
 }
 
+function Get-ScenarioRun {
+    # where one scenario's output goes and the arguments of the powershell.exe that runs it under tools\stand\run_guarded.ps1
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Scenario,
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [Parameter(Mandatory = $true)][string]$Stand
+    )
+    $out = "${Tag}_stand_$($Scenario.Name).out"
+    $scArgs = $Scenario.Args
+    if ($Scenario.TagArg) { $scArgs = "$scArgs -Tag $Tag" }
+    if ($Scenario.StandArg) { $scArgs = "$scArgs $($Scenario.StandArg) `"$Stand`"" }
+    $guard = Join-Path $script:ScenarioDir 'run_guarded.ps1'
+    $guardArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $guard, '-Script', $Scenario.Script, '-Out', $out,
+        '-Stand', $Stand, '-OutDir', $script:StandDir)
+    if ($scArgs.Trim()) { $guardArgs += @('-ScriptArgs', $scArgs.Trim()) }  # an empty argument would vanish on the way
+    return [pscustomobject]@{ Out = $out; OutPath = (Join-Path $script:StandDir $out); ScriptArgs = $scArgs; GuardArgs = $guardArgs }
+}
+
 function Invoke-Scenario {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Scenario,
@@ -845,15 +879,12 @@ function Invoke-Scenario {
         [Parameter(Mandatory = $true)][string]$Stand
     )
     $name = $Scenario.Name
-    $out = "${Tag}_stand_$name.out"
-    $outPath = Join-Path $script:StandDir $out
-    $scArgs = $Scenario.Args
-    if ($Scenario.TagArg) { $scArgs = "$scArgs -Tag $Tag" }
-    if ($Scenario.StandArg) { $scArgs = "$scArgs $($Scenario.StandArg) `"$Stand`"" }
-    Write-Host ("=== {0} ({1:HH:mm:ss}): {2} {3}" -f $name, (Get-Date), $Scenario.Script, $scArgs)
+    $planned = Get-ScenarioRun -Scenario $Scenario -Tag $Tag -Stand $Stand
+    $out = $planned.Out
+    $outPath = $planned.OutPath
+    Write-Host ("=== {0} ({1:HH:mm:ss}): {2} {3}" -f $name, (Get-Date), $Scenario.Script, $planned.ScriptArgs)
     # the mode of every stand process comes from HEAD: the profiles' mode cvars, which the last run wrote back (S2)
     Invoke-HeadProfile -Stand $Stand
-    $guard = Join-Path $script:ScenarioDir 'run_guarded.ps1'
     $problems = [System.Collections.Generic.List[string]]::new()
     # review 4, B1: only this run's output is judged. The tag stays the same all cycle, so the output of an older run
     # of the same tag goes first; if it cannot (an orphaned scenario still holds it), this run is not judged at all.
@@ -868,9 +899,7 @@ function Invoke-Scenario {
         Write-Host "  FAIL $name"; foreach ($p in $problems) { Write-Host "    $p" }
         return [pscustomobject]@{ Name = $name; Ok = $false; Problems = $problems; Out = $outPath }
     }
-    $guardArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $guard, '-Script', $Scenario.Script, '-Out', $out,
-        '-Stand', $Stand, '-OutDir', $script:StandDir)
-    if ($scArgs.Trim()) { $guardArgs += @('-ScriptArgs', $scArgs.Trim()) }  # an empty argument would vanish on the way
+    $guardArgs = $planned.GuardArgs
     # The guard's stderr is this scenario's problem and never reaches the runner's own stderr: a caller that redirects the
     # runner's streams under $ErrorActionPreference Stop (Windows PowerShell 5.1 turns each stderr line into an error record)
     # ends at the first such line, and the scenarios after this one would never run.
@@ -933,11 +962,21 @@ function Get-DirtyProductCount {
     return $n
 }
 
+function Get-HeadToolArgs {
+    # python's arguments for tools\stand\stand_head.py <Command> on this process's stand kind. deploy and check name a kind
+    # other than the default; profile writes the same cvars on every kind and only takes the kind's backup folder.
+    param([Parameter(Mandatory = $true)][string]$Command, [Parameter(Mandatory = $true)][string]$Stand, [string]$Backup)
+    $toolArgs = @('-I', $script:HeadTool, $Command, '--stand', $Stand)
+    if ($Command -ne 'profile' -and $script:StandKind -ne 'gamma') { $toolArgs += @('--kind', $script:StandKind) }
+    $toolArgs += @('--root', $script:Root)
+    if ($Backup) { $toolArgs += @('--backup', $Backup) }
+    return , $toolArgs
+}
+
 function Invoke-HeadTool {
     # tools\stand\stand_head.py deploy|check: its key=value lines as a hashtable; a refusal throws
     param([string]$Command, [string]$Stand, [string]$Backup)
-    $toolArgs = @('-I', $script:HeadTool, $Command, '--stand', $Stand, '--root', $script:Root)
-    if ($Backup) { $toolArgs += @('--backup', $Backup) }
+    $toolArgs = Get-HeadToolArgs -Command $Command -Stand $Stand -Backup $Backup
     $out = @(& python @toolArgs)
     $code = $LASTEXITCODE
     foreach ($l in $out) { Write-Host "  $l" }
@@ -952,18 +991,19 @@ function Invoke-HeadTool {
 
 # what stand_head deploy / check print and the mark carries; none may change between the deploy and the check
 $script:MarkKeys = @('mod_head', 'engine_head', 'scenarios_sha256', 'gamedata_sha256', 'exe_sha256', 'exe_source',
-    'stand_fingerprint', 'stand_extra', 'stand_foreign', 'profile_sha256')
+    'stand_fingerprint', 'stand_extra', 'stand_foreign', 'profile_sha256', 'stand_kind')
 
 function Invoke-HeadProfile {
     # the mode cvars of tools\stand\stand_profile.ltx into the stand's profiles; a refusal throws
     param([Parameter(Mandatory = $true)][string]$Stand)
-    $out = @(& python -I $script:HeadTool 'profile' '--stand' $Stand '--root' $script:Root '--backup' (Join-Path $script:StandDir 'head_backup'))
+    $toolArgs = Get-HeadToolArgs -Command 'profile' -Stand $Stand -Backup $script:HeadBackup
+    $out = @(& python @toolArgs)
     if ($LASTEXITCODE -ne 0) { throw "stand_head profile refused: $($out -join ' ')" }
 }
 
 function Invoke-HeadDeploy {
     # refuses a dirty tree (product or scenario files); deploys HEAD's gamedata to the stand before any scenario
-    param([Parameter(Mandatory = $true)][string]$Stand, [string]$Backup = (Join-Path $script:StandDir 'head_backup'))
+    param([Parameter(Mandatory = $true)][string]$Stand, [string]$Backup = $script:HeadBackup)
     return Invoke-HeadTool -Command 'deploy' -Stand $Stand -Backup $Backup
 }
 
@@ -973,11 +1013,26 @@ function Invoke-HeadCheck {
     return Invoke-HeadTool -Command 'check' -Stand $Stand
 }
 
+function Get-StandMarkPath([string]$Mode) {
+    # the gamma stand's marks are the ones tools\check_gates.py counts (<mode>.ok); another kind's go beside them
+    # (<mode>_<kind>.ok), so a run of one kind never removes or stands in for the other's
+    $name = if ($script:StandKind -eq 'gamma') { "$Mode.ok" } else { "${Mode}_$($script:StandKind).ok" }
+    return Join-Path $script:MarkDir $name
+}
+
+function Invoke-AnomalyStandCheck {
+    # tools\anomaly_stand.py check: every archive of the plain stand is still a link to the install's own, untouched file
+    param([Parameter(Mandatory = $true)][string]$Stand)
+    $out = @(& python -I $script:AnomalyStandTool 'check' '--stand' $Stand)
+    foreach ($l in $out) { Write-Host "  $l" }
+    if ($LASTEXITCODE -ne 0) { throw "anomaly_stand check refused: $($out -join ' ')" }
+}
+
 function Write-GateMark {
     # $Head: what Invoke-HeadDeploy deployed (both HEAD ids and the two digests)
     param([string]$Mode, [string]$Exe, [string[]]$Names, [Parameter(Mandatory = $true)][hashtable]$Head)
     New-Item -ItemType Directory -Force -Path $script:MarkDir | Out-Null
-    $mark = Join-Path $script:MarkDir "$Mode.ok"
+    $mark = Get-StandMarkPath $Mode
     $lines = @(
         "mode=$Mode",
         "mod_head=$($Head['mod_head'])",
@@ -995,18 +1050,66 @@ function Write-GateMark {
         "stand_foreign=$($Head['stand_foreign'])",
         "profile_sha256=$($Head['profile_sha256'])"
     )
+    if ($script:StandKind -ne 'gamma') { $lines += "stand_kind=$($Head['stand_kind'])" }
     [System.IO.File]::WriteAllLines($mark, $lines, [System.Text.Encoding]::ASCII)
     Write-Host "mark written: $mark"
 }
 
+function Assert-StandRootGiven([bool]$Given) {
+    # only the gamma stand has a default root; a stand of another kind is wherever tools\anomaly_stand.py made it
+    if ($script:StandKind -ne 'gamma' -and -not $Given) {
+        throw "the $($script:StandKind) stand has no default root: pass -Stand (the folder tools\anomaly_stand.py made)"
+    }
+}
+
+function Format-StandCommand([string]$Exe, [string[]]$Arguments) {
+    # one command of a dry run: every argument in brackets, so its bounds survive the spaces inside it
+    return (@($Exe) + @($Arguments | ForEach-Object { "[$_]" })) -join ' '
+}
+
+function Show-StandPlan {
+    # -DryRun: what Invoke-Stand would run, from the same functions it runs them with; nothing is read or written
+    param([string]$Mode, [object[]]$Picked, [string]$Tag, [string]$Stand, [string]$Exe, [switch]$NoMark)
+    Write-Host "dry run: stand_${Mode}, kind $($script:StandKind), stand $Stand"
+    Write-Host "dry run: exe $Exe"
+    if ($script:StandKind -eq 'anomaly') {
+        Write-Host ('dry run: links: ' + (Format-StandCommand 'python' @('-I', $script:AnomalyStandTool, 'check', '--stand', $Stand)))
+    }
+    Write-Host ('dry run: deploy: ' + (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'deploy' -Stand $Stand -Backup $script:HeadBackup)))
+    foreach ($s in $Picked) {
+        $planned = Get-ScenarioRun -Scenario $s -Tag $Tag -Stand $Stand
+        Write-Host ("dry run: scenario $($s.Name) profile: " +
+            (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'profile' -Stand $Stand -Backup $script:HeadBackup)))
+        Write-Host ("dry run: scenario $($s.Name) run: " + (Format-StandCommand 'powershell.exe' $planned.GuardArgs))
+        Write-Host "dry run: scenario $($s.Name) output: $($planned.OutPath)"
+    }
+    if ($script:StandKind -eq 'anomaly') {
+        Write-Host ('dry run: links: ' + (Format-StandCommand 'python' @('-I', $script:AnomalyStandTool, 'check', '--stand', $Stand)))
+    }
+    if ($NoMark) { Write-Host 'dry run: no mark (a part of the stand)'; return }
+    Write-Host ('dry run: check: ' + (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'check' -Stand $Stand)))
+    Write-Host "dry run: mark $(Get-StandMarkPath $Mode)"
+}
+
 function Invoke-Stand {
-    param([string]$Mode, [object[]]$Scenarios, [string]$Tag, [string]$Stand, [string[]]$Only, [switch]$NoMark)
+    # The scenarios of this process's stand kind: every scenario on the gamma stand, on another kind those whose Kinds
+    # name it (check_gates.KIND_SCENARIOS). -DryRun prints the commands and paths of the run and touches nothing.
+    param([string]$Mode, [object[]]$Scenarios, [string]$Tag, [string]$Stand, [string[]]$Only, [switch]$NoMark,
+        [switch]$DryRun)
     $exe = Join-Path $Stand 'bin\AnomalyCoopDX11AVX.exe'
+    $mark = Get-StandMarkPath $Mode
+    $ofKind = @($Scenarios | Where-Object { $script:StandKind -eq 'gamma' -or @($_.Kinds) -contains $script:StandKind })
+    $picked = @($ofKind | Where-Object { -not $Only -or $Only -contains $_.Name })
+    if ($picked.Count -eq 0) { throw "no scenario picked for the $($script:StandKind) stand (-Only $($Only -join ','))" }
+    $partial = $Only -or $NoMark
+    if ($DryRun) {
+        Show-StandPlan -Mode $Mode -Picked $picked -Tag $Tag -Stand $Stand -Exe $exe -NoMark:$partial
+        return 0
+    }
     if (-not (Test-Path -LiteralPath $exe)) { throw "no stand exe: $exe" }
-    $mark = Join-Path $script:MarkDir "$Mode.ok"
     if (Test-Path -LiteralPath $mark) { Remove-Item -LiteralPath $mark -Force } # an old mark never outlives a new run
-    $picked = @($Scenarios | Where-Object { -not $Only -or $Only -contains $_.Name })
-    if ($picked.Count -eq 0) { throw "no scenario picked (-Only $($Only -join ','))" }
+    # a plain stand's archives are links to the install's own files: proven untouched before and after the run
+    if ($script:StandKind -eq 'anomaly') { Invoke-AnomalyStandCheck -Stand $Stand }
     # the stand runs HEAD: refused while either working tree has a product change or a scenario differs from HEAD
     Write-Host "=== deploy HEAD's gamedata to $Stand"
     $head = Invoke-HeadDeploy -Stand $Stand
@@ -1029,11 +1132,18 @@ function Invoke-Stand {
     $failed = @($results | Where-Object { -not $_.Ok })
     Write-Host ''
     foreach ($r in $results) { Write-Host ("{0,-14} {1}" -f $r.Name, $(if ($r.Ok) { 'PASS' } else { 'FAIL' })) }
+    if ($script:StandKind -eq 'anomaly') {
+        try { Invoke-AnomalyStandCheck -Stand $Stand }
+        catch {
+            Write-Host "stand_${Mode}: FAIL ($(Hide-Hex "$_"))"
+            return 1
+        }
+    }
     if ($failed.Count -gt 0) {
         Write-Host "stand_${Mode}: FAIL ($($failed.Count) of $($results.Count))"
         return 1
     }
-    if ($Only -or $NoMark) {
+    if ($partial) {
         Write-Host "stand_${Mode}: PASS (part of the stand: no mark written)"
         return 0
     }

@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local map_mode = name == "srv_map"
 local world_mode = name == "srv_world"
@@ -43,15 +44,10 @@ local second_record, second = player(2, 0)
 local third_record
 if map_mode or world_mode then third_record = player(3, 100) end
 
+-- the scripts as G.A.M.M.A. runs them (its mods, else the engine's or the stock file)
 local function load_mod(mod)
-	local path = "temp/review/corpus/merged/" .. mod .. ".script"
-	local file = io.open(path, "rb")
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	if not file and gamma then
-		path = gamma .. "/" .. mod .. ".script"
-		file = io.open(path, "rb")
-	end
-	assert(file, "active GAMMA script required: " .. path)
+	local path = build_script("gamma", mod)
+	local file = assert(io.open(path, "rb"), path)
 	local src = file:read("*a")
 	file:close()
 	local env = setmetatable({}, { __index = _G })

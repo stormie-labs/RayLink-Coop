@@ -1,4 +1,4 @@
--- Anomaly Coop test support: the stock item_tent.script (anomaly-ref/unpacked/scripts/item_tent.script) as the tests run it,
+-- Anomaly Coop test support: the stock item_tent.script as the tests run it,
 -- shared by test_tent_guard.lua and test_checkpoints.lua. Not shipped. The function bodies are the stock ones (F3 T13 round 1,
 -- review M-8: the earlier miniature simplified get_nearby_tent, which hid review I-2); what differs is marked "TEST:".
 -- Same names, same globals, same file locals, same local actor_on_item_use / physic_object_on_use_callback that on_game_start

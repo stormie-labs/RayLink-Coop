@@ -4,7 +4,9 @@ dofile("tests/lua/support/stubs.lua")
 load_coop_main()
 local ENCODE, DECODE = coop_main.encode, coop_main.decode
 local modes = dofile("tests/lua/support/modes.lua")
-local CORPUS = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
+-- the scripts as G.A.M.M.A. runs them (its mods, else the engine's or the stock file)
+local function gamma(name) return (build_script("gamma", name)) end
 
 local function read(path)
 	local f = assert(io.open(path, "rb"), path)
@@ -27,13 +29,13 @@ local function module(W, name, src)
 	return W[name]
 end
 
-local SMR = read(CORPUS .. "smr_config.script")
-local DAO = read(CORPUS .. "drx_da_main.script")
-local MTOP = read(CORPUS .. "ui_mod_elements.script")
-local UIO = read(CORPUS .. "ui_options.script")
-local NPE_MCM = read(CORPUS .. "npe_mcm.script")
-local NPE = read(CORPUS .. "npe_director.script")
-local OPTIONS_BUILDER = read(CORPUS .. "options_builder.script")
+local SMR = read(gamma("smr_config"))
+local DAO = read(gamma("drx_da_main"))
+local MTOP = read(gamma("ui_mod_elements"))
+local UIO = read(gamma("ui_options"))
+local NPE_MCM = read(gamma("npe_mcm"))
+local NPE = read(gamma("npe_director"))
+local OPTIONS_BUILDER = read(gamma("options_builder"))
 local EXES_PAGES = {
 	{ "visual/", "3d_scopes", "sds_speed_enable", true },
 	{ "visual/", "graphics", "r__ssa_discard_exp", 1.4 },
@@ -490,7 +492,7 @@ local function modded_exes_menu(W)
 	for _, spec in ipairs(EXES_PAGES) do
 		local group, page_id, id, value = unpack(spec)
 		local file = "options_modded_exes_" .. page_id
-		local page = module(W, file, read(CORPUS .. file .. ".script")).PAGE
+		local page = module(W, file, read(gamma(file))).PAGE
 		local target = group == "" and exes or visual
 		table.insert(target.gr, page)
 		local path = "modded_exes/" .. group .. page.id

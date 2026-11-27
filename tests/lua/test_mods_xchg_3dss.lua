@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local thermal_key = "3dss_thermal_battery"
 local silencer_key = "3dss_silencer_condition"
@@ -81,14 +82,8 @@ scripted_canted_irons = {
 }
 
 local function corpus(name)
-	local path = "temp/review/corpus/merged/" .. name .. ".script"
-	local fh = io.open(path, "rb")
-	if not fh then
-		local dir = os.getenv("GAMMA_SCRIPTS")
-		assert(dir, "3DSS GAMMA script fixture required: " .. path)
-		path = dir .. "/" .. name .. ".script"
-		fh = assert(io.open(path, "rb"))
-	end
+	local path = build_script("gamma", name)
+	local fh = assert(io.open(path, "rb"), path)
 	local source = fh:read("*a"):gsub("^\239\187\191", "")
 	fh:close()
 	local fn = assert(loadstring(source, "@" .. path))

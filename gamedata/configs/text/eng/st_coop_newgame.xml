@@ -28,6 +28,9 @@
 	<string id="st_coop_newgame_other">
 		<text>Other game options: %s, mod settings (MCM): %s. Taken from this machine on %s and kept with the game. Change them in the main menu (Options, Mod settings) before the start.</text>
 	</string>
+	<string id="st_coop_newgame_other_plain">
+		<text>Other game options: %s. Taken from this machine on %s and kept with the game. Change them in the main menu (Options) before the start.</text>
+	</string>
 	<string id="st_coop_newgame_saves_note">
 		<text>Nothing is saved by hand in a session. Roll back: Co-op > Restore an autosave.</text>
 	</string>

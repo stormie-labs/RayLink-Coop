@@ -7,9 +7,10 @@
 --          world server the map is chosen from the target's record, never from the ghost at fake_start.
 -- Runs once per answer set (COOP_LUA_MODE): hostplay = the co-op host (and a co-op client's mirror), srv_world = the world
 -- server (players on one map, then on two maps), srv_map = a map server, none = single player (the stock as it is).
--- The stock body is the real file (../anomaly-ref/unpacked or temp/stock_scripts), never the live game.
+-- The stock body is the real file as each variant runs it (script_sets.lua game_script), never the live game.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 load_script("coop_main")
@@ -29,19 +30,15 @@ local function snapshot(g, entries)
 end
 
 -------------------------------------------------------------------------------
--- The stock script, read from a corpus copy
+-- The stock script as the variant runs it
 -------------------------------------------------------------------------------
-local STOCK_PATHS = { "../anomaly-ref/unpacked/scripts/sim_squad_bounty.script", "temp/stock_scripts/scripts/sim_squad_bounty.script" }
+local STOCK_PATH = game_script("sim_squad_bounty")
 local STOCK_SRC
-for _, p in ipairs(STOCK_PATHS) do
-	local fh = io.open(p, "rb")
-	if fh then
-		STOCK_SRC = fh:read("*a")
-		fh:close()
-		break
-	end
+do
+	local fh = assert(io.open(STOCK_PATH, "rb"), STOCK_PATH)
+	STOCK_SRC = fh:read("*a")
+	fh:close()
 end
-assert(STOCK_SRC, "stock copy of sim_squad_bounty.script missing (" .. table.concat(STOCK_PATHS, ", ") .. ")")
 
 local function load_stock()
 	local this = setmetatable({}, { __index = _G })

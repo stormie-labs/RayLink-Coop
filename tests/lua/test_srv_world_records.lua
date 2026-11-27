@@ -1,12 +1,11 @@
 -- Dev 57 G16-4: two map authorities and a world save, using the real share transport.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
+-- the script as each script variant runs it (script_sets.lua game_script: a build's replacement, else the stock one)
 local function stock(M, name)
-	local file = name .. ".script"
-	local path = "temp/review/corpus/merged/" .. file
-	local f = loadfile(path)
-	if not f then f = assert(loadfile("../anomaly-ref/unpacked/scripts/" .. file)) end
+	local f = assert(loadfile((game_script(name))))
 	local mod = setmetatable({}, { __index = M.env })
 	M.env[name] = mod
 	setfenv(f, mod)()
