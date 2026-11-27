@@ -1,0 +1,2 @@
+-- Common code that calls a stock script a build replaces: a call, not a joint.
+function tick() return xr_stock.value() end

@@ -10,7 +10,11 @@ local installed = false
 local function install()
 	if installed then return end
 	local mod = core.mod("inventory_upgrades")
-	if not (mod and core.fn(mod, "save_state")) then return end
+	local policy = { required = true }
+	if not core.wrap(mod, "save_state", "inventory_upgrades.save_state", nil, "inventory_upgrades", policy) then
+		core.wrap(mod, "has_repair_info", "inventory_upgrades.has_repair_info", nil, "inventory_upgrades", policy)
+		return
+	end
 	installed = core.wrap(mod, "has_repair_info", "inventory_upgrades.has_repair_info", function(orig)
 		return function(a, b, ...)
 			if not core.active() then return orig(a, b, ...) end
@@ -26,7 +30,7 @@ local function install()
 			local queue = queues[npc:section()]
 			return type(queue) == "table" and next(queue) ~= nil
 		end
-	end)
+	end, "inventory_upgrades", policy)
 end
 
 function on_game_start()

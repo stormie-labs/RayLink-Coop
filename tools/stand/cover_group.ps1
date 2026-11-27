@@ -44,7 +44,7 @@ function Set-CoverStep([string]$Step) {
 
 function Wait-CoverLine([string]$File, [string]$Pattern, [int]$Seconds, [int]$After = 0) {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
+    $hit = Wait-StandLogLine $File $Pattern $until -PollMs 500 -CheckOnce -After $After -Check {
         foreach ($proc in @($hostGame, $client)) {
             if ($proc -and $proc.HasExited) { throw "stand process $($proc.Id) exited ($($proc.ExitCode))" }
         }
@@ -54,47 +54,12 @@ function Wait-CoverLine([string]$File, [string]$Pattern, [int]$Seconds, [int]$Af
                 if ($bad) { throw (Hide-Hex $bad.Line) }
             }
         }
-        if (Test-Path -LiteralPath $File -PathType Leaf) {
-            $hit = Select-String -LiteralPath $File -Pattern $Pattern | Where-Object LineNumber -gt $After | Select-Object -First 1
-            if ($hit) { return $hit }
-        }
-        Start-Sleep -Milliseconds 500
-    } while ([DateTime]::UtcNow -lt $until)
+    }
+    if ($hit) { return $hit }
     throw "timed out waiting for '$Pattern' in $File"
 }
 
 # The carry_group new-game setup uses the faction's free kit and starting money.
-function Get-StalkerKit([string]$File) {
-    $sections = @{}
-    $section = $null
-    foreach ($raw in [IO.File]::ReadAllLines($File, $encoding)) {
-        $line = ($raw -replace ';.*$', '').Trim()
-        if ($line -match '^\[([^\]]+)\]\s*(?::\s*(.+))?$') {
-            $section = @{ Values = [ordered]@{}; Parents = @() }
-            $sections[$Matches[1]] = $section
-            if ($Matches[2]) { $section.Parents = @($Matches[2].Split(',') | ForEach-Object { $_.Trim() }) }
-        } elseif ($section -and $line -match '^([^=\s]+)\s*=\s*(.*)$') {
-            $section.Values[$Matches[1]] = $Matches[2].Trim()
-        }
-    }
-    $resolve = {
-        param($name)
-        $result = [ordered]@{}
-        foreach ($parent in $sections[$name].Parents) {
-            foreach ($entry in (& $resolve $parent).GetEnumerator()) { $result[$entry.Key] = $entry.Value }
-        }
-        foreach ($entry in $sections[$name].Values.GetEnumerator()) { $result[$entry.Key] = $entry.Value }
-        $result
-    }
-    $items = foreach ($entry in (& $resolve 'stalker_loadout').GetEnumerator()) {
-        $parts = $entry.Value.Split(',')
-        if ($parts[0].Trim() -eq 'false') {
-            for ($i = 0; $i -lt [int]$parts[1]; $i++) { $entry.Key }
-        }
-    }
-    if (-not $items) { throw 'no free kit for stalker' }
-    return @{ Items = $items -join ','; Money = (& $resolve 'stalker_money')['money'] }
-}
 
 try {
     if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
@@ -105,21 +70,11 @@ try {
     }
 
     Copy-StandTree -From (Join-Path $Stand 'bin') -To (Join-Path $Stand 'bin_b')
-    $fsText = [IO.File]::ReadAllText((Join-Path $Stand 'fsgame.ltx'), $encoding)
-    $fsPattern = '(?m)^(\$app_data_root\$\s*=.*\|\s*)appdata\\'
-    if ($fsText -notmatch $fsPattern) { throw 'fsgame.ltx format unexpected' }
-    $replacement = '$' + '{1}appdata_cover_h\'
-    Write-StandText -Path $hostFs -Text ($fsText -replace $fsPattern, $replacement) -Encoding $encoding
-    $profile = @{
-        From = Join-Path $Stand 'appdata_t'
-        To = $hostData
-        ExcludeFiles = @('coop_player.key', 'axr_options.ltx')
-        ExcludeDirs = @('savedgames', 'logs', 'raylink', 'screenshots')
-    }
-    Copy-StandTree @profile
+    $null = New-StandTestProfile $Stand 'fsgame.ltx' 'appdata_t' 'fsgame_cover_h.ltx' 'appdata_cover_h' -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
     foreach ($log in $logs) { Remove-StandFile -Path $log }
 
-    $kit = Get-StalkerKit (Join-Path $Stand 'gamedata\configs\items\settings\new_game_loadouts.ltx')
+    $kit = Get-StandStartKit (Join-Path $Stand 'gamedata\configs\items\settings\new_game_loadouts.ltx')
+    if (-not $kit.Loadout) { throw 'no free kit for stalker' }
     Copy-StandFile -From $options -To $optionsBackup
     $backedUpOptions = $true
     $optionsText = [IO.File]::ReadAllText($optionsBackup, $encoding)
@@ -127,7 +82,7 @@ try {
     $creation = @(
         '[character_creation]', 'new_game_difficulty = 1', 'new_game_economy = 1', 'new_game_economy_treasure = 1',
         'new_game_story_mode = true', 'new_game_character_name = CoverHost', 'new_game_faction = stalker',
-        "new_game_loadout = $($kit.Items)", 'new_game_map = rookie_village'
+        "new_game_loadout = $($kit.Loadout)", 'new_game_map = rookie_village'
     )
     if ($kit.Money) { $creation += "new_game_money = $($kit.Money)" }
     Write-StandLines -Path $options -Lines (@($prefix, '') + $creation) -Encoding $encoding
@@ -137,14 +92,10 @@ try {
     $installedStep = $true
 
     $hostArgs = "-fsltx fsgame_cover_h.ltx -coop_nick cover_host -coop_host $Port -coop_probe coverhost -dbg -silent_error_mode -start server(all/single/alife/new) client(localhost)"
-    $hostGame = Start-Process -FilePath $exe -WorkingDirectory $Stand -PassThru -ArgumentList $hostArgs
-    $null = $hostGame.Handle
+    $hostGame = Start-StandServer -Stand $Stand -Exe $exe -Arguments $hostArgs
     $started = $true
     $until = [DateTime]::UtcNow.AddSeconds($UpTimeoutS)
-    while (-not (Get-NetUDPEndpoint -LocalPort $Port -OwningProcess $hostGame.Id -ErrorAction SilentlyContinue)) {
-        if ($hostGame.HasExited -or [DateTime]::UtcNow -ge $until) { throw 'the host did not open its session' }
-        Start-Sleep -Seconds 1
-    }
+    if (-not (Wait-StandHostPort $hostGame $Port $until -PollMs 1000 -RequireOwner)) { throw 'the host did not open its session' }
     $clientArgs = "-fsltx fsgame_t.ltx -coop_nick cover_tester -coop_autochoose stalker -coop_connect 127.0.0.1:$Port -coop_probe coverclient -silent_error_mode"
     $client = Start-Process -FilePath $clientExe -WorkingDirectory $Stand -PassThru -ArgumentList $clientArgs
     $null = $client.Handle
@@ -177,12 +128,8 @@ catch {
 }
 finally {
     try {
-        foreach ($proc in @($client, $hostGame)) {
-            if ($proc -and -not $proc.HasExited) {
-                Stop-Process -Id $proc.Id -Force
-                $null = $proc.WaitForExit(5000)
-            }
-        }
+        $stuck = @(Stop-StandClients @($client, $hostGame) -WaitMs 5000)
+        if ($stuck) { Write-Host "! stand process $($stuck -join ', ') did not stop in 5 s" }
         if ($started) {
             foreach ($pair in @(@($hostLog, 'host'), @($clientLog, 'client'))) {
                 if (Test-Path -LiteralPath $pair[0] -PathType Leaf) {

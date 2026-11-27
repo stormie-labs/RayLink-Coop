@@ -160,7 +160,7 @@ else
 		coop.is_host = function() return false end
 		coop.is_map_server = function() return true end
 	end
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	local first = #CREATED + 1
 	local busy = make_box(player:position())
 	spawn("charcoal", player:position(), busy:id())

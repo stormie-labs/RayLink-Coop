@@ -284,7 +284,7 @@ function ops.stage(tm, id, t, from)
 	-- the NPC the task points to now, and at most one step per talk (host.stage_talk). The same stage again changes nothing and
 	-- needs none.
 	local cur = tonumber(tsk.stage) or 0
-	local bridge = (tonumber(host.req_from) or 0) >= 0x100
+	local bridge = coop_mode.from_level(host.req_from)
 	local ok, why, talk = st == cur, "a stage goes only up, one step at a time", nil
 	if st == cur + 1 and not bridge then ok, why, talk = host.stage_talk(id, tsk, from, t.sp) end
 	-- a step that reaches the task's stage_complete turns it in; the host takes it
@@ -355,7 +355,7 @@ end
 -- "talk"): judged the same; an engine that does not name him says only "in some dialog" (talk_vague): that is enough. A map
 -- server's turn-in is its level's logic: not judged.
 function host.complete_talk(tm, id, t, from)
-	if (tonumber(host.req_from) or 0) >= 0x100 then return true end
+	if coop_mode.from_level(host.req_from) then return true end
 	local tsk = tm.task_info[id]
 	local sp = type(t) == "table" and tonumber(t.sp) or nil
 	local ok, why = false, "no talk named"
@@ -405,7 +405,7 @@ end
 -- a bounty), and a task of host.DIALOG_TURN_INS asks its own dialog's condition (host.dialog_turn_in), not any stage. `t`: the
 -- request (the NPC of his talk, t.sp).
 function host.complete_state(tm, id, from, t)
-	if (tonumber(host.req_from) or 0) >= 0x100 then return true end
+	if coop_mode.from_level(host.req_from) then return true end
 	local tsk = tm.task_info[id]
 	if not is_task(tsk) or host.items_judged(tsk, id) then return true end
 	local ok, why = host.still_running(tm, id) == nil, nil
@@ -646,7 +646,7 @@ end
 -- They carry shared prefixes ("warfare_escort_", "task_target_anomaly"): a client's coop_tvd writes them into the host's pstor, and
 -- no check judged them. Their honest writers are the host's own logic (axr_companions.setup_companion_task,
 -- xr_effects.setup_task_target_anomaly / reset_task_target_anomaly / reset_warfare_escort_task: on_init, on_complete, the companion's
--- logic, beh_companion) and, in a server, that logic on a map server (its coop_tvd, a peer >= 0x100). The host keeps the value those
+-- logic, beh_companion) and, in a server, that logic on a map server (through its coop_tvd). The host keeps the value those
 -- wrote last (host.var_own, host_on_var); the values a load brought are taken as its own before the first client write lands.
 host.ESC_KEYS = { warfare_escort_task_smart = true, task_target_anomaly = true, task_target_anomaly_analyzed = true }
 
@@ -970,7 +970,7 @@ end
 function host.give_offer(id, from, vars, t, bt)
 	local own, put, drop = {}, {}, {}
 	for k, v in pairs(vars) do own[k], put[k] = true, v end
-	if (tonumber(host.req_from) or 0) >= 0x100 then return own, put, bt, drop end
+	if coop_mode.from_level(host.req_from) then return own, put, bt, drop end
 	t = type(t) == "table" and t or {}
 	local qo, qt = rawget(_G, "coop_quests_offer"), rawget(_G, "coop_quests_trust")
 	local giver = tonumber(t.g)
@@ -1187,7 +1187,7 @@ end
 -- the line and the turn-in reads the live pstor; "refuse" writes it and the turn-in reads the host's record
 -- (host.fact_of). A map server's turn-in is its level's logic: not judged.
 function host.fact_line(tm, id, who)
-	if (tonumber(host.req_from) or 0) >= 0x100 then return end
+	if coop_mode.from_level(host.req_from) then return end
 	local qt = rawget(_G, "coop_quests_trust")
 	if type(qt) ~= "table" or type(qt.record_of) ~= "function" then return end
 	local tsk = tm.task_info[id]
@@ -1265,18 +1265,17 @@ end
 -- The refused player's news line "only <taker> can cancel this task" (the text is his machine's: the nick goes
 -- only as an argument, never as the format).
 function host.tell_only_taker(peer, id)
-	if type(peer) ~= "number" or peer <= 0 or peer >= 0x100 then return end
+	if peer == 0 or not api.is_player_peer(peer) then return end
 	local tp = host.taker[id]
 	local nick = tp ~= nil and host.nick(tp) or nil
 	send(EV_REWARD, pack({ k = "only", n = nick ~= "?" and nick or nil, t = id }), peer)
 end
 
--- Fail / cancel of a running task only by the player who took it. `from` is the transport's sender; one of a map server
--- (>= 0x100) is its level's logic (a timer, a target that died there), no player: ok. `t`: the request (Lua path), with the
--- NPC of his talk (sp).
+-- Only the taker can fail or cancel a running task. A registered map server can report its level's logic.
+-- `from` is the transport sender. `t` is the Lua request, including the NPC of the sender's talk (sp).
 function host.may_end(op, id, from, why, t)
 	local ok, want = true, nil
-	if from < 0x100 then ok, want = host.is_taker(id, from) end
+	if not coop_mode.from_level(from) then ok, want = host.is_taker(id, from) end
 	-- his choice in a dialog with the task's giver, a moment ago (dialogs.npc_cancel_task, a story fail phrase)
 	if not ok and type(t) == "table" and host.talked_for(id, from, t.sp) then ok = true end
 	if not ok and host.auto_end(id) then
@@ -1318,6 +1317,12 @@ end
 function host_on_request(payload, from)
 	if not world_active() or type(from) ~= "number" or from == 0 then return end
 	stats.req_in = stats.req_in + 1
+	local player = api.is_player_peer(from)
+	if not player and not coop_mode.from_level(from) then
+		coop_trust.guard("task_request_sender", false, "task request from unexpected peer %s", tostring(from))
+		stats.refused = stats.refused + 1
+		return
+	end
 	local t = unpack_payload(payload)
 	-- every object id his request names (the giver, the NPC of his talk, a bounty target) is a
 	-- whole number 1..65534 or none, before any use (level.object_by_id, alife_object, give_task, host_make)
@@ -1335,7 +1340,7 @@ function host_on_request(payload, from)
 	-- a player out of the task's audience can neither take, turn in, cancel nor stage it; for him it is not there. A map server's
 	-- logic is no player: not gated (what it causes is cut at the rewards). A finished task keeps its record (the engine keeps
 	-- it in the journal): a give of an id that is not running is a new task, judged anew by its give (as the engine's give).
-	if from < 0x100 and not host.aud_sees(id, from) and not (op == "give" and tm.task_info[id] == nil) then
+	if player and not host.aud_sees(id, from) and not (op == "give" and tm.task_info[id] == nil) then
 		stats.refused = stats.refused + 1
 		log("#%s: %s '%s' refused: not his task", tostring(from), tostring(op), id)
 		send(EV_STATE, pack(op == "give" and { i = id, d = true, r = 1 } or { i = id, d = true }), from)

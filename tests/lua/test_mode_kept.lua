@@ -206,11 +206,55 @@ end
 
 for _, name in ipairs(modes.names()) do run(name) end
 
+print("== follows_world: session changes and faults")
+local function follows_in_session(name)
+	local F = load_facade(stamp)
+	local active, active_calls = false, 0
+	local original_active = coop.is_active
+	coop.is_active = function()
+		active_calls = active_calls + 1
+		return active
+	end
+	local set = modes.install(F, name)
+	set.decides_world = function() return false end
+	local n = counted(set)
+	STAMP = STAMP + 1
+	check(not F.follows_world() and not F.follows_world(), name .. ": no session")
+	check(active_calls == 1 and n.decides_world == 0, name .. ": inactive answers are kept without asking the layer")
+	active = true
+	STAMP = STAMP + 1
+	stamp_calls = 0
+	check(F.follows_world() and F.follows_world(), name .. ": session starts within the frame")
+	check(stamp_calls == 2 and active_calls == 2 and n.decides_world == 1,
+		name .. ": follows_world and its dependency share the stamp")
+	check(not F.decides_world() and n.decides_world == 1, name .. ": decides_world reuses the answer")
+	active = false
+	STAMP = STAMP + 1
+	check(not F.follows_world(), name .. ": session ends within the frame")
+	active = true
+	STAMP = STAMP + 1
+	local working_active = coop.is_active
+	coop.is_active = function() error("active query failed", 0) end
+	check(not F.follows_world(), name .. ": fault returns the inactive answer")
+	coop.is_active = working_active
+	check(F.follows_world(), name .. ": a fault leaves the same stamp retryable")
+	set.decides_world = function() return true end
+	F.when_srv(function() end)
+	check(not F.follows_world(), name .. ": a layer registration invalidates the answer")
+	F.uninstall(set.name)
+	check(F.follows_world(), name .. ": an active session with no layer follows the world")
+	F.install(set)
+	check(not F.follows_world(), name .. ": installing an owning layer clears the startup answer")
+	coop.is_active = original_active
+end
+follows_in_session("hostplay")
+follows_in_session("srv_map")
+
 print("== timing_sites: coop_route's timing covers every question")
 local F = load_facade(stamp)
 local sites = F.timing_sites
 local keys = type(sites) == "table" and sites[F]
-local want = { "where", "decider", "actor_is_player", "decides_world", "leads_here", "is_player_mirror", "seat_plays",
+local want = { "where", "decider", "actor_is_player", "decides_world", "follows_world", "leads_here", "is_player_mirror", "seat_plays",
 	"group_travels", "leads_for_world_elsewhere", "writes", "presence", "op_done", "from_level", "facts_of", "hook", "far" }
 local all = type(keys) == "table"
 for _, k in ipairs(want) do all = all and keys[k] == k and type(F[k]) == "function" end

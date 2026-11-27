@@ -118,8 +118,15 @@ end
 local function install_cat()
 	local mod = core.mod("bind_hideout_cat")
 	local cls = mod and mod.hideout_cat_wrapper
-	if not (core.fn(mod, "toggle_hideout_cat") and core.fn(cls, "update") and core.fn(cls, "_enter_state")
-		and core.fn(cls, "_play_random_miau")) then return end
+	local cat_policy = { required = mod ~= nil }
+	local can_toggle = core.wrap(mod, "toggle_hideout_cat", "bind_hideout_cat.toggle_hideout_cat", nil, "bind_hideout_cat", cat_policy)
+	local can_update = core.wrap(cls, cls and "update" or "hideout_cat_wrapper.update",
+		"bind_hideout_cat.hideout_cat_wrapper.update", nil, "bind_hideout_cat", cat_policy)
+	local can_enter = core.wrap(cls, cls and "_enter_state" or "hideout_cat_wrapper._enter_state",
+		"bind_hideout_cat.hideout_cat_wrapper._enter_state", nil, "bind_hideout_cat", cat_policy)
+	local can_meow = core.wrap(cls, cls and "_play_random_miau" or "hideout_cat_wrapper._play_random_miau",
+		"bind_hideout_cat.hideout_cat_wrapper._play_random_miau", nil, "bind_hideout_cat", cat_policy)
+	if not (can_toggle and can_update and can_enter and can_meow) then return end
 	core.wrap(mod, "toggle_hideout_cat", "bind_hideout_cat.toggle_hideout_cat", function(orig)
 		return function(id, ...)
 			if not core.active() then return orig(id, ...) end
@@ -177,8 +184,9 @@ end
 
 local function install_piano()
 	local mod = core.mod("ui_furniture_piano")
-	local play = core.fn(mod, "PlaySound")
-	local get_sound = core.fn(mod, "get_safe_sound_object")
+	local _, play = core.wrap(mod, "PlaySound", "ui_furniture_piano.PlaySound", nil, "ui_furniture_piano", { required = false })
+	local _, get_sound = core.wrap(mod, "get_safe_sound_object", "ui_furniture_piano.get_safe_sound_object",
+		nil, "ui_furniture_piano", { required = false })
 	if not (play and get_sound) then return end
 	-- Use the installed mod's catalog and the exact transposition/instrument it uses for local playback.
 	local instruments = core.upvalue(core.fn(mod.UIFurniturePiano, "OnInstrumentSelect"), "instruments")
@@ -188,6 +196,18 @@ local function install_piano()
 	local _, _, volume = core.upvalue(play, "volume")
 	local _, _, selection = core.upvalue(play, "note2snd")
 	if not (instruments and notes and note_indices and piano_id and transpose and volume and selection) then
+		for name, present in pairs({
+			instruments = not not instruments,
+			notes = not not notes,
+			note2i = not not note_indices,
+			playing_piano_id = piano_id ~= nil,
+			transpose = transpose ~= nil,
+			volume = volume ~= nil,
+			note2snd = selection ~= nil,
+		}) do
+			core.wrap(nil, name, "ui_furniture_piano", nil, "ui_furniture_piano",
+				{ required = true, present = present, reason = "upvalue unavailable" })
+		end
 		return core.log("hf_sounds", "piano catalog or playback settings not found")
 	end
 	local instrument_ids = {}

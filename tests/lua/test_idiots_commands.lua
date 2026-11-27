@@ -366,7 +366,7 @@ for _, mode in ipairs(modes.names()) do
 	local adapter = load_script("coop_npc_idiots")
 	adapter.on_game_start()
 	alife_storage_manager.CALifeStorageManager_load({})
-	coop_trust.reset_for_test(nil)
+	coop_trust._test.reset(nil)
 
 	if mode == "hostplay" then
 		-- the co-op host decides for a client's command
@@ -392,14 +392,14 @@ for _, mode in ipairs(modes.names()) do
 		hit("idiots_cmd", { c = "s,301,movement,wait,1" }, 1)
 		check(trust("idiots_cmd_owner") == 1 and INFO[301].npcx_beh_wait,
 			"m21:2 a far foreign companion: the new check logs 'would refuse' and lets it through")
-		coop_trust.reset_for_test({ default = "log", idiots_cmd_owner = "refuse" })
+		coop_trust._test.reset({ default = "log", idiots_cmd_owner = "refuse" })
 		INFO[301].npcx_beh_wait = nil
 		SENT = {}
 		hit("idiots_cmd", { c = "s,301,movement,wait,1" }, 1)
 		t = sent("mods.idiots_state")
 		check(not INFO[301].npcx_beh_wait and trust("idiots_cmd_owner", "refused") == 1 and t and t.s == "301:" .. bits(301),
 			"m21:2 refused (refuse mode): the companion is untouched and its true state goes back to the sender")
-		coop_trust.reset_for_test(nil)
+		coop_trust._test.reset(nil)
 		calls = {}
 		INFO[101].npcx_is_companion = nil
 		hit("idiots_cmd", { c = "s,101,movement,wait,1|s,999,movement,wait,1" }, 1)

@@ -26,7 +26,7 @@ local function qc() return coop_quests_core end
 local function levels() return api and api.levels end
 local split, world_server, map_server = coop_srv_roles.split, coop_srv_roles.world_server, coop_srv_roles.map_server
 
-local function mod(name) return qc().mod(name) end
+local function mod(name) return coop_util.module(name) end
 
 -------------------------------------------------------------------------------
 -- Traders

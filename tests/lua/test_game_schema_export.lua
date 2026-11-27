@@ -155,6 +155,8 @@ local function load_mod(name)
 end
 load_mod("coop_game_schema")
 load_mod("coop_game_record")
+load_mod("coop_util")
+load_mod("coop_srv_roles")
 local ded = load_mod("coop_srv_dedicated")
 local bad_keys = {}
 local n_pairs = 0

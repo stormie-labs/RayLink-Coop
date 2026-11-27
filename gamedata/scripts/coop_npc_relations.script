@@ -452,14 +452,13 @@ local function install_defense()
 	end)
 end
 
--- These verbs carry authority facts. The transport reserves 0x101..0x107 for
--- map-process connections (coop_mapserver_rules.h); player seats can disappear from the roster.
+-- The world can publish these facts to its mirrors. It accepts facts from registered map authorities.
 local function authority_sender(from)
-	return from == 0 or (coop_mode.decides_world() and number(from, 0x101, 0x107) ~= nil)
+	return from == 0 or (coop_mode.decides_world() and coop_mode.from_level(from))
 end
 local function wire_policy(t, from)
 	local authorized = authority_sender(from)
-	if not coop_trust.pass("npcrel_policy_sender", authorized, "sender %s published squad relations", tostring(from)) or not authorized then return end
+	if not coop_trust.guard("npcrel_policy_sender", authorized, "sender %s published squad relations", tostring(from)) then return end
 	local sid, cid = number(t.s, 1, 65534), number(t.c, -1, 65534)
 	local shape = sid ~= nil and (t.x == true or (cid ~= nil and REL[t.r] ~= nil))
 	if not coop_trust.pass("npcrel_policy_shape", shape, "invalid squad relation fields") then return end
@@ -476,7 +475,7 @@ local function wire_policy(t, from)
 end
 local function wire_reset(t, from)
 	local authorized = authority_sender(from)
-	if not coop_trust.pass("npcrel_reset_sender", authorized, "sender %s published a war reset", tostring(from)) or not authorized then return end
+	if not coop_trust.guard("npcrel_reset_sender", authorized, "sender %s published a war reset", tostring(from)) then return end
 	local a, b = coop_util.bare_faction(t.a), coop_util.bare_faction(t.b)
 	local shape = FACTIONS[a] == true and FACTIONS[b] == true and type(t.o) == "string" and #t.o > 0 and #t.o <= 96
 	if not coop_trust.pass("npcrel_reset_shape", shape, "invalid war reset fields") then return end

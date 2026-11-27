@@ -7,6 +7,7 @@
 
 local api = rawget(_G, "coop")
 local MEAT, PBA = "meat_spoiling", "zz_treasure_manager_pba_less_artys"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
 local KIND, DONE, ROTTEN = "meat", "xchg_meat_done", "rotten_meat"
 local TICK_MS, WAIT_MS = 10000, 10000
 local RETRY_MS, RECEIPT_MS = 1000, 30000
@@ -270,7 +271,11 @@ end
 
 local function install_meat()
 	meat = core.mod(MEAT)
-	if not (meat and type(meat.expiration_table) == "table" and core.fn(meat, "get_meat_is_frozen")) then
+	if not core.wrap(meat, "<script>", MEAT, nil, MEAT, OPTIONAL) then return end
+	local has_expiration = core.wrap(meat, "expiration_table", MEAT, nil, MEAT,
+		{ required = true, present = type(meat.expiration_table) == "table" })
+	local has_get_frozen = core.wrap(meat, "get_meat_is_frozen", MEAT, nil, MEAT, REQUIRED)
+	if not (has_expiration and has_get_frozen) then
 		meat = nil
 		return
 	end
@@ -406,8 +411,8 @@ end
 local function install_boxes()
 	if installed_boxes then return end
 	local mod = core.mod(PBA)
-	local clean = core.fn(mod, "clean_artys")
-	if not clean then return end
+	local ok, clean = core.wrap(mod, "clean_artys", PBA .. ".clean_artys", nil, PBA, OPTIONAL)
+	if not ok then return end
 	local sequence = 0
 	local pending = setmetatable({}, { __mode = "k" })
 	installed_boxes = core.wrap(mod, "physic_object_on_use_callback", PBA .. ".physic_object_on_use_callback", function(orig)
@@ -453,7 +458,7 @@ local function install_boxes()
 			if queued[id] then boxes[id] = nil end
 			if not ok then core.report("xchg_meat", "queue treasure box", err) end
 		end
-	end)
+	end, PBA, REQUIRED)
 end
 
 -- axr_main loads every script before it starts any of them. Install the PBA

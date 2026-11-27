@@ -11,7 +11,7 @@ coop.reserve_world_event = function(name) reservations[name] = true; return true
 level.name = function() return "fake_start" end
 modes.live(load_script_file("coop_mode"))
 load_coop_main()
-load_script_file("coop_trust").reset_for_test({ default = "log" })
+load_script_file("coop_trust")._test.reset({ default = "log" })
 load_script_file("coop_core_world_news").on_game_start()
 coop_main.on_game_start()
 SendScriptCallback("actor_on_update")

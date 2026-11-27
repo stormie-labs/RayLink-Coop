@@ -36,7 +36,7 @@ local function install(name, step)
     if installed[name] then return end
     local ok, why = pcall(function()
         local module = core.mod(name)
-        if not module then return end
+        if not core.wrap(module, "<script>", "pdata_gamma." .. name, nil, name, { required = false }) then return end
         step(module)
         installed[name] = true
     end)
@@ -109,6 +109,9 @@ local function dao(module)
 end
 
 local function lasers(module)
+    local saved = core.find_local(module, "saved_lasers")
+    core.wrap(module, "saved_lasers", "pdata_gamma.saved_lasers", nil, "zzz_bas_laser_control",
+        { required = true, present = type(saved) == "table", reason = "private table unavailable" })
     pdata.register("saved_lasers_id", { get = function()
         local live = core.find_local(module, "saved_lasers")
         return type(live) == "table" and live or {}
@@ -122,16 +125,22 @@ local function lasers(module)
             or (type(m.saved_lasers) == "table" and m.saved_lasers or {})
         m.saved_lasers_id, m.saved_lasers = live, nil
         local _, holder, index = core.find_local(module, "saved_lasers")
+        core.wrap(module, "saved_lasers", "pdata_gamma.saved_lasers", nil, "zzz_bas_laser_control",
+            { required = true, present = holder ~= nil, reason = "private binding unavailable" })
         if holder then debug.setupvalue(holder, index, live) end
     end)
 end
 
 local function campfires(module)
-    pdata.register("visited_campfires", { get = function()
-        local scratch = {}
-        module.save_state(scratch)
-        return scratch.visited_campfires or {}
-    end })
+    local get
+    if core.wrap(module, "save_state", "pdata_gamma.campfires.save_state", nil, "campfires_on_map_mcm", { required = true }) then
+        get = function()
+            local scratch = {}
+            module.save_state(scratch)
+            return scratch.visited_campfires or {}
+        end
+    end
+    pdata.register("visited_campfires", { get = get })
 end
 
 -- player_active(), first taking up the choices of a save loaded before the

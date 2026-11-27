@@ -31,25 +31,14 @@ local NEW_WORLD = {
 -- A test map from the debug key, a start map from an earlier run: their stock meaning is the opposite of this world's.
 local NEVER = { "new_game_map", "new_game_test", "new_game_money", "new_game_loadout" }
 
-local function on()
-	return api ~= nil and type(api.is_dedicated) == "function" and api.is_dedicated() == true
-end
-
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
+local function print_dedicated(head, line)
 	local pf = rawget(_G, "printf")
-	if pf then pcall(pf, "%s", "[coop] dedicated: " .. (ok and line or tostring(fmt))) end
+	if pf then pcall(pf, "%s", head .. " " .. line) end
 end
 
--- A script module by name, or nil (loaded by _G.__index on the first use).
-local function mod(name)
-	local m = rawget(_G, name)
-	if m == nil then
-		local ok, r = pcall(function() return _G[name] end)
-		m = ok and r or nil
-	end
-	return type(m) == "table" and m or nil
-end
+local log = coop_util.logger("[coop] dedicated:", print_dedicated)
+
+local mod, on = coop_util.module, coop_srv_roles.dedicated
 
 -- The record of the world in force (coop_game_settings): a world staged from coop_new_world.ltx has one, a plain new world none.
 local function record()

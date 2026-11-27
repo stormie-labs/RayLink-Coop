@@ -41,7 +41,7 @@ std::string digest(uint32_t n)
 Value sized_string(size_t encoded)
 {
 	const size_t len = encoded - 3;
-	REQUIRE(ss::varu_size(len) == 2);
+	REQUIRE(coop::Writer::varu_size(len) == 2);
 	Value v = ss::make_string(std::string(len, 's'));
 	REQUIRE(ss::encoded_size(v) == encoded);
 	return v;

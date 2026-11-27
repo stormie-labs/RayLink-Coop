@@ -19,6 +19,8 @@ coop = {
 	is_host = function() return MODE == "host" end,
 	is_client = function() return MODE == "client" end,
 	is_live = function() return true end,
+	is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+	is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 	self_id = function() return MODE == "host" and 0 or 1 end,
 	players = function()
 		return {

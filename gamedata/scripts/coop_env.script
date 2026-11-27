@@ -584,7 +584,7 @@ end
 local in_range = coop_util.in_range
 
 local function on_phase(payload)
-	if not coop_util.follows_world() then return end
+	if not coop_mode.follows_world() then return end
 	if not coop_trust.guard("env_phase_size", type(payload) == "string" and #payload <= 256,
 		"invalid environment phase packet size") then return end
 	local t = coop_main.decode(payload)
@@ -727,7 +727,7 @@ local function apply_cover(t, from)
 end
 
 local function on_kill(payload, from)
-	if from ~= 0 or not coop_util.follows_world() then return end
+	if from ~= 0 or not coop_mode.follows_world() then return end
 	local actor = db.actor
 	if not (actor and actor:alive()) then return end
 	if load_var and load_var(actor, "surge_immuned", false) == true then return end

@@ -61,7 +61,7 @@ if mode == "srv_map" then spawn("coop_player_avatar", vec3(0, 0, 0), nil, { id =
 start_all()
 local C, P, T = coop_mods_core, coop_progress_check, coop_trust
 P.on_game_start()
-T.reset_for_test({ default = "refuse" })
+T._test.reset({ default = "refuse" })
 local observe, skill_of, check_record = P.observe, P.skill_of, P.check
 local updates = axr_main.count("actor_on_update")
 local module = load_script("coop_srv_progress")
@@ -104,7 +104,7 @@ if mode == "srv_world" then
 	active = true
 	tick()
 	-- b57b ms_crash_server: the keeper's word on a player who still loaded onto a running map server found no body there
-	-- (ms1: "[coop-trust] ! progress_skills_route: invalid progress event from peer 0 (refused, ...)")
+	-- (ms1: "[coop-trust] ! progress_skills_route: invalid progress event from peer 0 (dropped, ...)")
 	check(sent_count(SKILLS) == 0,
 		"the keeper tells a map nothing of a character before that map asks for him (his body may still load there)")
 	event(TALLY, { c = CHARACTER, e = epoch }, A) -- each map asks once his body is in its world
@@ -199,7 +199,7 @@ if mode == "srv_world" then
 	local sender = T.status().progress_tally_sender
 	check(P.rank_budget(CHARACTER) == before and sender.guard == true and sender.failed == 1,
 		"a payload peer cannot override the non-bridge transport sender")
-	T.reset_for_test({ default = "log" })
+	T._test.reset({ default = "log" })
 	tally(UNRELATED, CHARACTER, 4, { kill_monster = 999 })
 	check(P.rank_budget(CHARACTER) == before and trust_failures("progress_tally_route") == 1,
 		"an unrelated bridge cannot write a character's ledger")
@@ -311,7 +311,7 @@ if mode == "srv_world" then
 		"replacing the world rejects old fight facts and resets deduplication for the new world")
 
 	-- INTEG-C (rv_F5-PRG-4 blocker 3): a disputed Haru report waits for the flush of the player's map, then is checked once
-	T.reset_for_test({ default = "refuse" })
+	T._test.reset({ default = "refuse" })
 	tick()
 	event(TALLY, { c = OTHER, e = epoch }, UNRELATED) -- the map of OTHER holds his body
 	local function pdata_of(peer, key, xp, level, survival, endurance)
@@ -368,7 +368,7 @@ if mode == "srv_world" then
 		and C.deser(renewed.s).scavenging == 1 and trust_lines() == lines_before_return,
 		"the map's request gets the new assignment and checked skills without a trust line")
 
-	T.reset_for_test({ default = "log" })
+	T._test.reset({ default = "log" })
 	haru_skills.options.exp_multiplier_survival = 2
 	local log_lines = trust_lines()
 	pdata_of(2, "survival-before-tally", 130, 1, 100 * haru_skills.options.exp_multiplier_survival)

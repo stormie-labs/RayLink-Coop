@@ -73,7 +73,6 @@ local type, pairs, ipairs, pcall, tostring, tonumber, next, setmetatable, rawget
 local math_floor, math_min, math_sqrt, math_huge, math_random = math.floor, math.min, math.sqrt, math.huge, math.random
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("perk_dots", fmt, ...) end
 local function PBA() return core.mod("perk_based_artefacts") end
 
 local TICK_MS = 100 -- PBA's actor_on_update runs its effects every 100 ms (perk_based_artefacts.script:120,4522-4531)
@@ -670,26 +669,29 @@ function on_game_start()
 	if started or not api then return end
 	started = true
 	local pba = core.mod("perk_based_artefacts")
-	if not pba then return end
+	if not core.wrap(pba, "<script>", "perk_dots", nil, "perk_based_artefacts", { required = false }) then return end
 	local ab = core.mod("coop_mods_perk_abilities")
-	if not (ab and core.fn(ab, "cmd") and core.fn(ab, "serve")) then
-		log("! no ability commands (coop_mods_perk_abilities): bleeding, heal and kick stay the mod's own")
-		return
-	end
+	local ability_policy = { required = true, reason = "no ability commands: bleeding, heal and kick stay the mod's own" }
+	local has_cmd = core.wrap(ab, "cmd", "perk_dots", nil, "coop_mods_perk_abilities", ability_policy)
+	local has_serve = core.wrap(ab, "serve", "perk_dots", nil, "coop_mods_perk_abilities", ability_policy)
+	if not (has_cmd and has_serve) then return end
 	abil = ab
 	core.install("perk_dots", "bleed", function()
 		for _, name in ipairs({ "artefact_on_monster_before_hit_functions", "artefact_on_npc_before_hit_functions" }) do
-			core.wrap(pba[name], "af_repei", "perk_based_artefacts." .. name .. ".af_repei:coop_bleed", thistle)
+			core.wrap(pba[name], "af_repei", "perk_based_artefacts." .. name .. ".af_repei:coop_bleed", thistle,
+				"perk_based_artefacts", { required = true })
 		end
 		ab.serve("bleed", { items = { af_repei = true }, target = true, range = BLEED_RANGE, every = BLEED_MIN_MS,
 			apply = bleed_apply })
 	end)
 	core.install("perk_dots", "chain", function()
-		core.wrap(pba.artefact_on_update_functions, "af_chelust", "perk_based_artefacts.af_chelust:coop_heal", chain)
+		core.wrap(pba.artefact_on_update_functions, "af_chelust", "perk_based_artefacts.af_chelust:coop_heal", chain,
+			"perk_based_artefacts", { required = true })
 		ab.serve("chain", { items = { af_chelust = true }, floor = 500, every = CHAIN_MS - 500, apply = chain_apply })
 	end)
 	core.install("perk_dots", "ball", function()
-		core.wrap(pba.artefact_on_key_press_functions, "af_ball", "perk_based_artefacts.af_ball:coop_kick", ball)
+		core.wrap(pba.artefact_on_key_press_functions, "af_ball", "perk_based_artefacts.af_ball:coop_kick", ball,
+			"perk_based_artefacts", { required = true })
 		ab.serve("ball", { items = { af_ball = true }, target = true, range = BALL_RANGE, floor = 1500, every = 1500,
 			apply = ball_apply })
 	end)

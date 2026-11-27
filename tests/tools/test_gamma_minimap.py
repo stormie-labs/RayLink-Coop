@@ -8,7 +8,10 @@ UI units (alignment "c"), stretched to the screen: px = x * 768 * W / 1024 = 0.7
 The round map has a diameter of height * H (CUIMiniMap::Draw scales its x by kx), the background a side of 0.38 * H:
 everything that is seen scales with the screen height, so the frame centre must keep its margins in screen heights.
 """
+import os
 import xml.etree.ElementTree as ET
+
+import pytest
 
 import check_gates
 from conftest import ROOT
@@ -70,20 +73,28 @@ def test_21_9_file_matches_16_9_margins():
         assert 0.75 * x > 0.9, aspect  # the centre is in the right tenth of the UI width
 
 
-def test_overrides_are_gammas_16_file_but_x():
+def without_x(root):
+    root.find("minimap/level_frame").set("x", "X")
+    return ET.tostring(root)
+
+
+def test_overrides_match_except_for_x():
     a, _, _ = frame("zone_map.xml")
     b, _, _ = frame("zone_map_21.xml")
-    for root in (a, b):
-        root.find("minimap/level_frame").set("x", "X")
-    assert ET.tostring(a) == ET.tostring(b)
-    # G.A.M.M.A.'s own 16:9 file, in the tree check_gates names (GAMMA_SCRIPTS, else the stand's)
+    assert without_x(a) == without_x(b)
+
+
+@pytest.mark.external_input
+def test_overrides_are_gammas_16_file_but_x():
+    assert os.environ.get("GAMMA_SCRIPTS"), "set GAMMA_SCRIPTS to the unpacked script directory for this comparison"
     scripts = check_gates.gamma_scripts()
-    assert scripts, "the G.A.M.M.A. scripts are required (GAMMA_SCRIPTS)"
-    g = parse((scripts.parent / "configs" / "ui" / "zone_map_16.xml").read_bytes())
+    assert scripts, "GAMMA_SCRIPTS must name an existing scripts directory"
+    reference = scripts.parent / "configs" / "ui" / "zone_map_16.xml"
+    assert reference.is_file(), f"missing 16:9 minimap in the GAMMA_SCRIPTS tree: {reference}"
+    g = parse(reference.read_bytes())
     assert float(g.find("minimap/level_frame").get("x")) == REF_X
     assert float(g.find("minimap/level_frame").get("y")) == REF_Y
-    g.find("minimap/level_frame").set("x", "X")
-    assert ET.tostring(g) == ET.tostring(a)
+    assert without_x(g) == without_x(frame("zone_map.xml")[0])
 
 
 def test_overrides_keep_crlf_and_ascii():

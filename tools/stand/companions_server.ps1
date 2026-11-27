@@ -82,49 +82,39 @@ $client = $null
 $installed = $false
 $restarting = $false
 
-function Find-Line([string[]]$Paths, [string]$Pattern, [switch]$Errors) {
-    foreach ($path in $Paths) {
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            $line = if ($Errors) { Select-StandLogLine $path $Pattern -Live | Select-Object -Last 1 }
-            else { Select-String -LiteralPath $path -Pattern $Pattern | Select-Object -Last 1 }
-            if ($line) { return $line }
-        }
-    }
-}
 
 function Wait-Evidence([string[]]$Paths, [string]$Pattern, [DateTime]$Deadline) {
-    do {
+    $hit = Wait-StandLogLine $Paths $Pattern $Deadline -Last -CheckOnce -Check {
         foreach ($process in @($server, $client)) {
             if ($process -and $process.HasExited) { throw "process $($process.Id) exited before '$Pattern' ($($process.ExitCode))" }
         }
-        $failed = Find-Line $logs '\[cmp-srv\] FAIL\b' -Errors
-        if ($failed) { throw (Hide-Hex $failed.Line) }
-        $hit = Find-Line $Paths $Pattern
-        if ($hit) { return $hit }
-        Start-Sleep -Milliseconds 500
-    } while ([DateTime]::UtcNow -lt $Deadline)
+        foreach ($path in $logs) {
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $failed = Select-StandLogLine $path '\[cmp-srv\] FAIL\b' -Live | Select-Object -Last 1
+                if ($failed) { throw (Hide-Hex $failed.Line) }
+            }
+        }
+    }
+    if ($hit) { return $hit }
     throw "timed out waiting for '$Pattern'"
 }
 
 function Start-World([string]$WorldArgs) {
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $exe
-    $psi.WorkingDirectory = $Stand
-    $psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port $WorldArgs -silent_error_mode -dbg"
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    return [Diagnostics.Process]::Start($psi)
+    $argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port $WorldArgs -silent_error_mode -dbg"
+    return Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
 }
 
 function Stop-World([Diagnostics.Process]$World) {
-    if ($World -and -not $World.HasExited) {
+    if (-not $World) { return }
+    $role = if ($restarting) { 'after' } else { 'before' }
+    $shutdown = Stop-StandServer -Process $World -DumpName "$($Tag)_companions_server_world_$($role)_hung" -Log $serverLog -RequestQuit {
         $stdin = [IO.StreamWriter]::new($World.StandardInput.BaseStream, [Text.UTF8Encoding]::new($false))
         $stdin.NewLine = "`n"
-        try { $stdin.WriteLine('quit') } finally { $stdin.Dispose() }
-        if (-not $World.WaitForExit(150000)) { throw 'world server did not shut down in 150 s' }
+        try { $stdin.WriteLine('quit'); $stdin.Flush() } finally { $stdin.Dispose() }
     }
-    if ($World -and $World.ExitCode -ne 0) { throw "world server exited with $($World.ExitCode)" }
+    if ($shutdown.Outcome -eq 'TimedOut') { throw 'world server did not shut down in 150 s' }
+    if ($shutdown.InputError) { throw $shutdown.InputError }
+    if ($shutdown.ExitCode -ne 0) { throw "world server exited with $($shutdown.ExitCode)" }
 }
 
 function Keep-Log([string]$Path, [string]$Role) {
@@ -175,13 +165,14 @@ try {
 
     # An exact save written by this process. A stale 'last' cannot satisfy the restart.
     Stop-World $server
-    $saved = Find-Line $serverLog $savePattern
+    $saved = Find-StandLogLine $serverLog $savePattern -Last
     if (-not $saved) { throw 'world server did not write its shutdown save' }
     $save = $saved.Matches[0].Groups['name'].Value
     if (-not (Test-Path -LiteralPath (Join-Path $Stand "appdata_server\savedgames\$save.scop") -PathType Leaf)) {
         throw "no companion world sidecar for $save"
     }
-    if (-not $client.HasExited) { Stop-Process -Id $client.Id -Force }
+    $stuck = @(Stop-StandClients $client)
+    if ($stuck) { throw "stand process $stuck did not stop in 15 s" }
     $client = $null
     # The client went with the first world: its 'disconnected: the server is shutting down' (that Stop-World, b57 stand)
     # is no error of the restart, whose waits read the world and map logs only.
@@ -201,9 +192,10 @@ try {
 } finally {
     if ($installed) {
         try {
-            if ($client -and -not $client.HasExited) { Stop-Process -Id $client.Id -Force }
+            $stuck = @(Stop-StandClients $client)
+            if ($stuck) { Write-Host "! stand process $stuck did not stop in 15 s" }
             if ($server -and -not $server.HasExited) {
-                try { Stop-World $server } catch { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+                try { Stop-World $server } catch { Write-Host "! $_" }
             }
             Keep-Log $serverLog $(if ($restarting) { 'world_after' } else { 'world_before' })
             Keep-Log $clientLog 'client'

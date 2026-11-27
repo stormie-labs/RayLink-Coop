@@ -388,8 +388,8 @@ function send(name, t, target)
 end
 
 local function request_sender(name, from)
-	local valid = type(from) == "number" and from > 0 and from < 0x100 and from % 1 == 0
-	return coop_trust.pass("npc_level_sender", valid, "%s: invalid player sender %s", name, tostring(from)) and valid
+	local valid = from ~= 0 and api ~= nil and api.is_player_peer(from)
+	return coop_trust.guard("npc_level_sender", valid, "%s: invalid player sender %s", name, tostring(from))
 end
 
 -- who: "host" = handled on the process that leads the sender's level, sender must be a client; "client" = handled on a client, sender

@@ -93,7 +93,7 @@ end
 local function install()
 	if state.installed then return end
 	state.installed = true
-	local p = qc.mod("pda")
+	local p = coop_util.module("pda")
 	if not (p and type(p.coc_rankings_can_show) == "function") then
 		qc.log(TAG, "! pda.coc_rankings_can_show not found: the ranking list of a client is not asked for")
 		return

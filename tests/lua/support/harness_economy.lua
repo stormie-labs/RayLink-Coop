@@ -12,8 +12,8 @@ do
 	local src = fh:read("*a")
 	fh:close()
 	local env = setmetatable({ printf = function() end }, { __index = _G })
-	-- coop_main names coop_util (its logger) and coop_route (it declares its callbacks) when it loads
-	for _, name in ipairs({ "coop_util", "coop_route" }) do
+	-- coop_main uses the common codec, logger and callback router at load time.
+	for _, name in ipairs({ "coop_codec", "coop_util", "coop_route" }) do
 		local mh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
 		local module = setmetatable({}, { __index = env })
 		setfenv(assert(loadstring(mh:read("*a"), "@" .. name .. ".script")), module)()
@@ -161,7 +161,7 @@ function make_world(peer)
 	local W
 	-- the engine loads a script on the first use of its name: the Core's helper module comes that way here, into this world
 	W = setmetatable({}, { __index = function(_, k)
-		if k == "coop_util" then return load_script(W, k) end
+		if k == "coop_util" or k == "coop_codec" then return load_script(W, k) end
 		return _G[k]
 	end })
 	W._G = W

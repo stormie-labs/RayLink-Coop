@@ -16,7 +16,7 @@
 local api = rawget(_G, "coop") -- engine namespace (nil on an exe without co-op)
 
 local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
-local string_format, string_char, table_concat, table_sort = string.format, string.char, table.concat, table.sort
+local string_format = string.format
 local active = coop_util.active
 
 EV_REQ = "coop_tq" -- client -> host: task operation
@@ -96,108 +96,10 @@ end
 
 function now() return time_global() end
 
--------------------------------------------------------------------------------
--- Payloads: "k=v;k=v" of scalars, values may be one level of flat table ("t" + "k:v,k:v").
--- No code is ever loaded from the network.
--------------------------------------------------------------------------------
-function esc(s)
-	return (tostring(s):gsub("[%%;=,:]", function(c) return string_format("%%%02X", c:byte()) end))
-end
-function unesc(s)
-	return (s:gsub("%%(%x%x)", function(h) return string_char(tonumber(h, 16)) end))
-end
-
-local function enc_scalar(v)
-	local tv = type(v)
-	if tv == "number" then
-		if v ~= v or v == math.huge or v == -math.huge then return nil end
-		return "n" .. string_format("%.17g", v)
-	elseif tv == "boolean" then
-		return v and "b1" or "b0"
-	elseif tv == "string" then
-		return "s" .. v
-	end
-	return nil
-end
-
-local function dec_scalar(v)
-	local tag, body = v:sub(1, 1), v:sub(2)
-	if tag == "n" then return tonumber(body) end
-	if tag == "b" then return body == "1" end
-	if tag == "s" then return body end
-	return nil
-end
-
--- flat table of scalars -> "k:v,..." (keys typed: "$" string, "#" number); nil if it holds anything else
-local function enc_flat(t)
-	local out = {}
-	for k, v in pairs(t) do
-		local ek
-		if type(k) == "string" then
-			ek = "$" .. k
-		elseif type(k) == "number" then
-			ek = "#" .. string_format("%.17g", k)
-		end
-		local ev = enc_scalar(v)
-		if not (ek and ev) then return nil end
-		out[#out + 1] = esc(ek) .. ":" .. esc(ev)
-	end
-	table_sort(out)
-	return table_concat(out, ",")
-end
-
-local function dec_flat(s)
-	local t = {}
-	for pair in s:gmatch("[^,]+") do
-		local k, v = pair:match("^([^:]*):(.*)$")
-		if k then
-			k = unesc(k)
-			local tag, body = k:sub(1, 1), k:sub(2)
-			local key = (tag == "#" and tonumber(body)) or (tag == "$" and body) or nil
-			local val = dec_scalar(unesc(v))
-			if key ~= nil and val ~= nil then t[key] = val end
-		end
-	end
-	return t
-end
-
-function pack(t, allow_tables)
-	local out = {}
-	for k, v in pairs(t) do
-		if type(k) == "string" then
-			local ev
-			if type(v) == "table" then
-				if allow_tables then
-					local f = enc_flat(v)
-					ev = f and ("t" .. f) or nil
-				end
-			else
-				ev = enc_scalar(v)
-			end
-			if ev then out[#out + 1] = esc(k) .. "=" .. esc(ev) end
-		end
-	end
-	table_sort(out)
-	return table_concat(out, ";")
-end
-
-function unpack_payload(s)
-	local t = {}
-	if type(s) ~= "string" then return t end
-	for pair in s:gmatch("[^;]+") do
-		local k, v = pair:match("^([^=]*)=(.*)$")
-		if k then
-			k, v = unesc(k), unesc(v)
-			if v:sub(1, 1) == "t" then
-				t[k] = dec_flat(v:sub(2))
-			else
-				local val = dec_scalar(v)
-				if val ~= nil then t[k] = val end
-			end
-		end
-	end
-	return t
-end
+local codec = coop_codec
+pack, unpack_payload = codec.pack_task, codec.unpack_task
+esc, unesc = codec.escape_task, codec.unescape
+var_value_ok = codec.task_value_ok
 
 function digest(s)
 	local h = 5381
@@ -207,12 +109,6 @@ end
 
 -- Task vars a dialog or a task script keeps in the actor's pstor: keys that start with the task id
 -- (fetch item "<id>_fetch", counts, stash/delivery tables saved under "<id>").
-function var_value_ok(v)
-	local tv = type(v)
-	if tv == "number" or tv == "string" or tv == "boolean" then return true end
-	return tv == "table" and enc_flat(v) ~= nil
-end
-
 function actor_pstor(create)
 	local actor = db and db.actor
 	local st = actor and db.storage and db.storage[actor:id()]

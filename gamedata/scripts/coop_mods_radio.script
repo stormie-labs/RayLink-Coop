@@ -7,7 +7,7 @@
 	  loads them with the world's save; afterwards the world owner compares both tables every 2 s and sends changes
 	  (mods.rf { a adds "id:freq:dist,..", r removals "id,..", s stash adds "lvl:id:freq,..", x stash removals,
 	    d serialized sound descriptions, full a complete snapshot every 30 s }). Large snapshots
-	  use mods.rf_big. A target waits for its streamed object. Both mods.rf and quests.rf retain the target's sound.
+	  use mods.rf_big. A target waits for its streamed object. The RF snapshot retains the target's sound.
 	  Only the world owner assigns a missing PDA frequency (mods.rf_freq / mods.rf_freq_r); a player's scanner waits
 	  for that answer. The owner retires released NPC frequencies on mirrors even if a name and object id are reused.
 	  Where the map is led, confirmed player inventory removes ordinary targets; mods.rf_taken carries a map's
@@ -192,7 +192,7 @@ end
 local function rf_remove(id)
 	rf.IR.clear_target(id)
 	local hid = core.hid(id)
-	-- A quest event may have reached players before this source appeared in an RF snapshot.
+	-- An explicit removal also clears a source restored by a mirror from its save.
 	if rf.sent_t[hid] == nil then rf.sent_t[hid] = false end
 end
 
@@ -415,47 +415,6 @@ local function rf_receive(t, from)
 		and (coop_mode.is_player_mirror() or coop_mode.leads_here()) then rf_client_apply(t) end
 end
 
--- quests.rf predates mods.rf. Decorate its producer and the final event dispatch so load order cannot let its
--- legacy receiver overwrite snd again. Both wrappers are inert outside a session and leave other events alone.
-local function install_rf_quests()
-	local qc = core.mod("coop_quests_core")
-	if qc then
-		core.wrap(qc, "send", "radio.quests.rf.send", function(orig)
-			return function(verb, t, ...)
-				if not (core.active() and verb == "rf" and type(t) == "table") then return orig(verb, t, ...) end
-				local out = {}
-				for k, v in pairs(t) do out[k] = v end
-				local id = rf_number(t.i, 1, 65534)
-				if not id then return orig(verb, t, ...) end
-				out.i = core.hid(id)
-				local target = rf_target((rf.IR.RF_targets or {})[id])
-				out.s = core.ser(target and target.snd or false)
-				rf_queue_map_target(id, out, target)
-				return orig(verb, out, ...)
-			end
-		end)
-	end
-	core.wrap(coop_main, "on_event", "radio.quests.rf.receive", function(orig)
-		return function(verb, payload, from, ...)
-			local result = orig(verb, payload, from, ...)
-			if core.active() and verb == "quests.rf" and from == 0 and coop_mode.is_player_mirror() then
-				local t = coop_main.decode(payload)
-				local hid = rf_number(t.i, 1, 65534)
-				local id = hid and core.lid(hid)
-				if id then
-					rf.IR.RF_targets[id] = nil -- the legacy receiver installed its incomplete copy
-					if t.x then rf.pending[id] = nil
-					else
-						rf.pending[id] = rf_target({ freq = t.f, dist = t.d, snd = core.deser(t.s or "") })
-					end
-					rf_client_reconcile()
-				end
-			end
-			return result
-		end
-	end)
-end
-
 -- A target quest code adds or clears goes out from here: the deciding process sends its diff at once, a map's leader
 -- queues the change for the world server (rf_publish_changes). The mod's payload is the stock one: freq and dist as the
 -- mod stored them, the sound serialized.
@@ -477,17 +436,19 @@ end
 
 local function install_rf()
 	local IR = core.mod("item_radio")
-	if not (IR and core.fn(IR, "add_target")) then return end
-	rf.IR = IR
+	local policy = { required = true }
+	if not core.wrap(IR, "add_target", "item_radio.add_target", nil, "item_radio", policy) then return end
 	for _, key in ipairs({ "add_target", "clear_target" }) do
-		core.wrap(IR, key, "item_radio." .. key, function(orig)
+		local wrapped = core.wrap(IR, key, "item_radio." .. key, function(orig)
 			return function(id, ...)
 				local r = orig(id, ...)
 				rf_target_changed(id, key == "clear_target")
 				return r
 			end
-		end)
+		end, "item_radio", policy)
+		if key == "add_target" and not wrapped then return end
 	end
+	rf.IR = IR
 	installed[#installed + 1] = "item_radio"
 	core.on("rf", rf_receive)
 	core.on_big("rf_big", function(blob, from) local t = core.deser(blob) if type(t) == "table" then rf_receive(t, from) end end, "client")
@@ -500,12 +461,12 @@ local function install_rf()
 	core.on("rf_freq_r", rf_frequency_reply)
 	core.wrap(IR, "init_or_get_stalker_pda_freq", "radio.pda_frequency", function(orig)
 		return function(id, defs) return rf_pda_frequency(orig, id, defs) end
-	end)
+	end, "item_radio", { required = false, inactive = not core.fn(IR, "init_or_get_stalker_pda_freq"),
+		reason = "item_radio has no init_or_get_stalker_pda_freq" })
 	RegisterScriptCallback("server_entity_on_unregister", rf_unregister)
 	RegisterScriptCallback("load_state", rf_load)
 	RegisterScriptCallback("actor_on_item_take", rf_actor_take)
 	RegisterScriptCallback("npc_on_item_take", rf_npc_take)
-	install_rf_quests()
 end
 
 local function rf_tick()
@@ -567,7 +528,13 @@ end
 -- The tab lists the same folders; listing them again maps a track index back to its file name.
 local function fm_build()
 	local ch_t, ses_t = fm_local("radio_ch"), fm_local("radio_session")
-	if not (type(ch_t) == "table" and type(ses_t) == "table") then return false end
+	local has_channels = core.wrap(fm.R, "radio_ch", "radio.zone_fm", nil, "ui_pda_radio_tab", {
+		required = true, present = type(ch_t) == "table", reason = "private binding is not a table",
+	})
+	local has_sessions = core.wrap(fm.R, "radio_session", "radio.zone_fm", nil, "ui_pda_radio_tab", {
+		required = true, present = type(ses_t) == "table", reason = "private binding is not a table",
+	})
+	if not (has_channels and has_sessions) then return false end
 	for ch = 1, #ch_t do
 		local track_dir, session_dir = fm_folders(ch)
 		local tracks, sessions = fm_list(track_dir), fm_list(session_dir)
@@ -648,13 +615,10 @@ end
 
 local function install_fm()
 	local R = core.mod("ui_pda_radio_tab")
-	if not R then return end
+	if not core.wrap(R, "<script>", "radio.zone_fm", nil, "ui_pda_radio_tab", { required = true }) then return end
 	fm.R = R
-	local ok, built = pcall(fm_build)
-	if not (ok and built) then
-		log("Zone FM clock not reachable, channels not synced")
-		return
-	end
+	local ok, built = core.install("radio", "resolve Zone FM clock", fm_build)
+	if not (ok and built) then return end
 	installed[#installed + 1] = "zone_fm"
 	core.on("fm", fm_client_apply, "client")
 end
@@ -862,7 +826,10 @@ end
 
 local function install_packages()
 	local tb = core.mod("tb_rf_receiver_packages")
-	if not (tb and rf.IR) then return end
+	if not core.wrap(tb, "<script>", "radio.rf_packages", nil, "tb_rf_receiver_packages", { required = false }) then return end
+	if not core.wrap(rf.IR, "add_target", "item_radio.add_target", nil, "item_radio", {
+		required = true, present = rf.IR ~= nil, reason = "RF receiver setup unavailable",
+	}) then return end
 	pkg.TB = tb
 	for faction, info in pairs(tb.tb_relations or {}) do pkg.baseline[faction] = info[1] end
 	installed[#installed + 1] = "rf_packages"

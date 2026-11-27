@@ -206,23 +206,11 @@ TEST(gate_fold)
 
 TEST(gate_names)
 {
-	// The words of configs/coop_levels_together.ltx.
+	// The spellings gate_name gives for diagnostics; an unknown value has none.
 	CHECK_EQ(std::string(gate_name(Gate::Free)), std::string("free"));
 	CHECK_EQ(std::string(gate_name(Gate::BetterTogether)), std::string("suggest"));
 	CHECK_EQ(std::string(gate_name(Gate::Together)), std::string("together"));
 	CHECK_EQ(std::string(gate_name(static_cast<Gate>(9))), std::string());
-
-	Gate g = Gate::Free;
-	CHECK(parse_gate("together", g) && g == Gate::Together);
-	CHECK(parse_gate("suggest", g) && g == Gate::BetterTogether);
-	CHECK(parse_gate("free", g) && g == Gate::Free);
-
-	// Anything else is refused and the output stays as it was.
-	g = Gate::Together;
-	CHECK(!parse_gate("", g) && g == Gate::Together);
-	CHECK(!parse_gate("Together", g) && g == Gate::Together);
-	CHECK(!parse_gate("together ", g) && g == Gate::Together);
-	CHECK(!parse_gate("nil", g) && g == Gate::Together);
 }
 
 // ---------------------------------------------------------------- the verdict on a move

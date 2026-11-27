@@ -153,10 +153,11 @@ end
 function guard_options()
 	local uo = core.mod("ui_options")
 	local stock = uo and rawget(uo, "cont_vid_mode")
-	if type(stock) ~= "function" or vid_wrapped[stock] then return false end
+	if vid_wrapped[stock] then return false end
 	-- init_opt_base reads the global when it builds the table; a table built already (ui_options.get) holds the stock one
-	if not core.wrap(uo, "cont_vid_mode", "ui_options.cont_vid_mode", safe_vid_mode) then return false end
-	swap_content(rawget(uo, "options"), stock, uo.cont_vid_mode, {}, 0)
+	local ok, orig = core.wrap(uo, "cont_vid_mode", "ui_options.cont_vid_mode", safe_vid_mode, "ui_options", { required = true })
+	if not ok then return false end
+	swap_content(rawget(uo, "options"), orig, uo.cont_vid_mode, {}, 0)
 	installed[#installed + 1] = "vid_modes"
 	return true
 end
@@ -232,12 +233,22 @@ end
 
 function guard_ssfx()
 	if installed.ssfx then return false end
-	if not core.mod("ssfx_weapons_dof") then return false end
-	local src = read_script("ssfx_weapons_dof")
-	if not src then return false end
-	if not src:find(SSFX_LINE, 1, true) then return false end -- another version: nothing to guard
+	local script = "ssfx_weapons_dof"
+	local mod = core.mod(script)
+	if not core.wrap(mod, "<script>", "fixes.ssfx", nil, script, { required = false }) then return false end
+	local src = read_script(script)
+	if not core.wrap(mod, "source", "fixes.ssfx", nil, script, {
+		required = true, present = src ~= nil, reason = "script source unavailable",
+	}) then return false end
+	local unsafe = src:find(SSFX_LINE, 1, true) ~= nil
+	if not core.wrap(mod, "unsafe stock line", "fixes.ssfx", nil, script, {
+		required = false, present = unsafe, inactive = not unsafe,
+		reason = "SSFX workaround inactive: unsafe stock line absent",
+	}) then return false end
 	local line = line_of(src, SSFX_HEADER)
-	if not line then return false end
+	if not core.wrap(mod, "actor_on_update", "fixes.ssfx.header", nil, script, {
+		required = true, present = line ~= nil, reason = "source header missing: " .. SSFX_HEADER,
+	}) then return false end
 	local function is_target(f)
 		local info = debug.getinfo(f, "S")
 		if not (info and info.linedefined == line and type(info.source) == "string") then return false end
@@ -245,7 +256,10 @@ function guard_ssfx()
 		return s:sub(-#"ssfx_weapons_dof.script") == "ssfx_weapons_dof.script"
 	end
 	local n = swap_handler("actor_on_update", is_target, ssfx_guard)
-	if n > 0 then
+	if core.wrap(mod, "actor_on_update", "fixes.ssfx.callback", nil, script, {
+		required = true, present = n > 0,
+		reason = "no registered callback matching " .. SSFX_HEADER .. " with " .. SSFX_LINE,
+	}) then
 		installed.ssfx = true
 		installed[#installed + 1] = "ssfx_dof"
 	end
@@ -276,8 +290,12 @@ function guard_spairs()
 	if installed.spairs then return false end
 	local n = 0
 	for _, name in ipairs({ "spairs", "hspairs", "mspairs" }) do
-		-- a mod set without one of them leaves it out: only those there are wrapped
-		if type(rawget(_G, name)) == "function" and core.wrap(_G, name, name, function(f) return spairs_guard(name, f) end) then
+		local stock = name == "spairs"
+		local script = stock and "_g" or "_g_patches"
+		local required = stock or rawget(_G, script) ~= nil
+		if type(rawget(_G, name)) ~= "function" then
+			core.wrap(_G, name, name, nil, script, { required = required, present = false })
+		elseif core.wrap(_G, name, name, function(f) return spairs_guard(name, f) end, script, { required = required }) then
 			n = n + 1
 		end
 	end
@@ -316,21 +334,25 @@ end
 function guard_guide()
 	if installed.guide then return false end
 	local m = core.mod("tasks_guide")
-	if not (m and core.fn(m, "is_guider_companion")) then return false end
+	local policy = { required = true }
+	if not core.wrap(m, "is_guider_companion", "tasks_guide.is_guider_companion", nil, "tasks_guide", policy) then
+		core.wrap(m, "is_not_guider_companion", "tasks_guide.is_not_guider_companion", nil, "tasks_guide", policy)
+		return false
+	end
 	if not core.wrap(m, "is_not_guider_companion", "tasks_guide.is_not_guider_companion", function(is_not)
 		return function(actor, npc)
 			local member = guide_member_without_squad(m, actor, npc)
 			if member == nil then return is_not(actor, npc) end
 			return not member
 		end
-	end) then return false end
+	end, "tasks_guide", policy) then return false end
 	core.wrap(m, "is_guider_companion", "tasks_guide.is_guider_companion", function(is)
 		return function(actor, npc)
 			local member = guide_member_without_squad(m, actor, npc)
 			if member == nil then return is(actor, npc) end
 			return member
 		end
-	end)
+	end, "tasks_guide", policy)
 	installed.guide = true
 	installed[#installed + 1] = "tasks_guide"
 	return true
@@ -379,7 +401,7 @@ end
 function guard_relations()
 	if installed.relations then return false end
 	local m = core.mod("game_relations")
-	if not (m and core.wrap(m, "reset_all_relations", "game_relations.reset_all_relations", function(stock)
+	if not core.wrap(m, "reset_all_relations", "game_relations.reset_all_relations", function(stock)
 		return function()
 			if core.is_client() then
 				once("relations client", "game_relations.reset_all_relations: nothing is written on a client, the table is the host's")
@@ -395,7 +417,7 @@ function guard_relations()
 			core.log("fixes", "! game_relations: the relations could not be reset by name (%s): the stock reset runs", tostring(n))
 			return stock()
 		end
-	end)) then return false end
+	end, "game_relations", { required = true }) then return false end
 	installed.relations = true
 	installed[#installed + 1] = "game_relations"
 	return true

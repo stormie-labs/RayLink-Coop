@@ -370,12 +370,6 @@ function start_for(faction, opts)
 	return nil
 end
 
-local function level_of(gvid)
-	local gg = game_graph and game_graph()
-	if not (gg and type(gvid) == "number" and gg:valid_vertex_id(gvid)) then return nil end
-	return gg:vertex(gvid):level_id()
-end
-
 -- Host: the nearest smart terrain of the level that is a base of the faction (misc\simulation_objects_props.ltx
 -- base = 1 and <faction> = 1: squads of the faction live there), or nil.
 function faction_camp(faction, level, from)
@@ -386,7 +380,7 @@ function faction_camp(faction, level, from)
 		local smart = type(s) == "table" and s.smrt
 		local props = smart and smart.props
 		if props and (tonumber(props.base) or 0) > 0 and (tonumber(props[faction]) or 0) > 0
-			and level_of(smart.m_game_vertex_id) == level then
+			and coop_util.level_of_gvid(smart.m_game_vertex_id) == level then
 			local p = smart.position
 			local d = 0
 			if from then d = (p.x - from.x) ^ 2 + (p.y - from.y) ^ 2 + (p.z - from.z) ^ 2 end
@@ -407,12 +401,12 @@ end
 function host_start(faction)
 	local own_levels = not coop_mode.actor_is_player()
 	local actor = not own_levels and db and db.actor
-	local level = actor and level_of(actor:game_vertex_id())
+	local level = actor and coop_util.level_of_gvid(actor:game_vertex_id())
 	if level == nil and not own_levels then return nil end
 	local from = actor and actor:position()
 	return start_for(faction, {
 		level = (not own_levels) and level or nil,
-		level_of = level_of,
+		level_of = coop_util.level_of_gvid,
 		story = story_mode(),
 		camp = function(f) return faction_camp(f, level, from) end,
 		pick = function(n) return math.random(n) end,

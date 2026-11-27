@@ -268,8 +268,23 @@ TEST(mode_net_engine_receivers_keep_phase_and_authority_checks)
 	const auto manager = game_source("coop_manager.cpp");
 	const auto left = section(manager, "m_session.on_peer_left =", "install_world_callbacks(m_session)");
 	asks(left, "net::host()");
+}
+
+// The stock "press any key" screen after a load (keypress_on_start) in a session: the group's screens come off together
+// (LoadWait Enter), so no player's screen waits for a key, whoever decides the world. A gate of "not the decider"
+// (net::client) leaves the co-op host waiting while his clients play; the player's own option is not rewritten.
+TEST(mode_net_no_key_after_a_load_in_a_session)
+{
+	// Co-op: the host decides the world, net::client is no on his process, so it cannot be the gate
+	CHECK(!net::client(true, t::FakeMode(t::mode_case("coop_host"))));
+	CHECK(net::client(true, t::FakeMode(t::mode_case("coop_client"))));
+	// Server: the player's process is a client of the world server
+	CHECK(net::client(true, t::FakeMode(t::mode_case("server_client"))));
+	const auto manager = game_source("coop_manager.cpp");
 	const auto keypress = section(manager, "bool skip_keypress_on_load()", "\n}");
-	asks(keypress, "net::client()");
+	asks(keypress, "mgr().active()");
+	CHECK(keypress.find("net::client()") == std::string_view::npos);
+	CHECK(keypress.find("psDeviceFlags2") == std::string_view::npos); // the player's option is read, never written
 }
 
 TEST(mode_net_level_map_production_receiver_uses_transport_and_trust)

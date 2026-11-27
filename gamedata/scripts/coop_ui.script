@@ -40,18 +40,14 @@ end
 -- Translated text with %s filled in order; the English fallback when the string table has no such id.
 local T = coop_util.trs
 
-local function argb(a, r, g, b)
-	return GetARGB(a, r, g, b)
-end
-
 local CLR = {}
 local function colors()
 	if CLR.head then return CLR end
-	CLR.head = argb(255, 240, 170, 90)
-	CLR.item = argb(255, 205, 205, 205)
-	CLR.dim = argb(255, 150, 150, 150)
-	CLR.good = argb(255, 150, 210, 150)
-	CLR.warn = argb(255, 240, 120, 100)
+	CLR.head = GetARGB(255, 240, 170, 90)
+	CLR.item = GetARGB(255, 205, 205, 205)
+	CLR.dim = GetARGB(255, 150, 150, 150)
+	CLR.good = GetARGB(255, 150, 210, 150)
+	CLR.warn = GetARGB(255, 240, 120, 100)
 	return CLR
 end
 
@@ -358,13 +354,6 @@ end
 -- coop.money_give); this is only the way in, besides the item context menu "Give money to ...". Shown in the plain inventory mode
 -- of a live session with somebody else in it and money transfers allowed by the host (economy/money_transfer).
 -------------------------------------------------------------------------------
-local function session_live()
-	local api = rawget(_G, "coop")
-	if not api then return false end
-	local ok, v = pcall(function() return api.is_active() and (coop_mode.decides_world() or api.is_live()) end)
-	return ok and v == true
-end
-
 local function other_players()
 	local out = {}
 	for _, p in ipairs(coop_util.players_by_id()) do
@@ -412,8 +401,13 @@ local function on_money_button(ui)
 end
 
 local function money_button(ui)
-	local want = session_live() and ui.mode == "inventory" and money_allowed() and #other_players() > 0
-		and coop_util.module("coop_economy_money") ~= nil
+	local want = false
+	-- The kit binds its peer helpers to the engine when loaded.
+	if rawget(_G, "coop") then
+		local ok, live = pcall(coop_hud_kit.live)
+		want = ok and live and ui.mode == "inventory" and money_allowed() and #other_players() > 0
+			and coop_util.module("coop_economy_money") ~= nil
+	end
 	local btn = ui.coop_ui_money_btn
 	if not btn then
 		if not want then return end

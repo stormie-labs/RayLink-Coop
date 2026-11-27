@@ -328,10 +328,10 @@ function register_faction_change_flow(flow)
 	registered_flow = flow
 	if coop_mode.set_faction_change_flow then coop_mode.set_faction_change_flow(flow) end
 	return {
-		call = coop_util.call, mod = coop_util.module, log = log, request_ok = request_ok, known = known,
+		log = log, request_ok = request_ok, known = known,
 		encode = encode, decode = decode, send_word = function(t, peer) return send(EV_SET, encode(t), peer) end,
 		actor_faction = actor_faction, true_faction = true_faction, char_of = char_of, reset_sync = reset_sync,
-		cut = cut, tip = tip, text = text, tr = coop_util.tr, nick_of = nick_of, faction_name = faction_name, stats = stats,
+		cut = cut, tip = tip, text = text, nick_of = nick_of, faction_name = faction_name, stats = stats,
 	}
 end
 

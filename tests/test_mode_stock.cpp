@@ -3,6 +3,7 @@
 #include "support/fake_mode.h"
 
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <string_view>
 
@@ -32,6 +33,20 @@ std::string_view block(std::string_view src, std::string_view start, std::string
 	const auto last = src.find(end, first + start.size());
 	REQUIRE(last != std::string_view::npos);
 	return src.substr(first, last - first);
+}
+
+void check_order(std::string_view source, std::initializer_list<std::string_view> steps)
+{
+	for (const auto step : steps)
+	{
+		const auto at = source.find(step);
+		if (at == std::string_view::npos)
+		{
+			t::report_failure(__FILE__, __LINE__, std::string("missing or out of order: ") + std::string(step));
+			return;
+		}
+		source.remove_prefix(at + step.size());
+	}
 }
 
 void check_spawn_routes()
@@ -86,12 +101,82 @@ MODE_CASES(STOCK_MODE_TEST)
 TEST(mode_stock_render_uses_the_flag_set_before_the_session)
 {
 	const std::string boot = stock_source("xrEngine/x_ray.cpp");
-	CHECK(contains(boot, "g_dedicated_server = true;"));
+	const auto winmain = block(boot, "int APIENTRY WinMain_impl(", "\n}");
+	check_order(winmain, {"coop_headless_read_key(lpCmdLine);", "#ifndef DEDICATED_SERVER", "if (!g_dedicated_server)",
+	                         "CreateMutex(", "#else // DEDICATED_SERVER", "g_dedicated_server = true;", "#endif",
+	                         "if (!g_dedicated_server)", "logoWindow = CreateDialog("});
 	CHECK(contains(boot, "use_reshade = !g_dedicated_server && init_reshade();"));
+	// one flag: a server's process sets g_dedicated_server at its key, and every reader asks that flag
+	for (const char* path : {"xrEngine/x_ray.cpp", "xrEngine/device.h", "xrEngine/IGame_Persistent.h", "xrEngine/Rain.cpp",
+	         "xrEngine/imgui_base.cpp", "xrEngine/xr_object_list.cpp", "Layers/xrRenderDX10/dx10BufferUtils.cpp",
+	         "Layers/xrRenderDX10/dx10HW.cpp", "Layers/xrRenderDX10/dx10SH_Texture.cpp", "xrGame/coop/srv/coop_mapserver_stats.cpp"})
+	{
+		if (contains(stock_source(path), "g_coop_headless"))
+			t::report_failure(__FILE__, __LINE__, std::string(path) + " still reads g_coop_headless");
+	}
 	const std::string device = stock_source("xrEngine/device.cpp");
 	CHECK(contains(device, "if (!m_hWnd || g_dedicated_server)"));
+	const std::string window = stock_source("xrEngine/Device_Initialize.cpp");
+	CHECK(contains(window, "g_dedicated_server ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) : WS_EX_TOPMOST"));
+	const std::string renderer = stock_source("xrEngine/EngineAPI.cpp");
+	CHECK(contains(renderer, "if (g_dedicated_server)"));
 	const std::string level = stock_source("xrGame/Level.cpp");
 	CHECK(contains(level, "if (spawn_antifreeze && g_bootComplete && (!g_dedicated_server || g_actor))"));
+}
+
+TEST(mode_stock_coop_pump_joins_before_engine_teardown)
+{
+	const std::string boot = stock_source("xrEngine/x_ray.cpp");
+	const auto winmain = block(boot, "int APIENTRY WinMain_impl(", "\n}");
+	check_order(winmain, {"renderdoc_initialize();", "coop_process_configure_sound();", "if (!g_dedicated_server)",
+	                         "coop_steam_overlay_start();", "InitSettings();"});
+	CHECK(!contains(boot, "coop_steam_pump"));
+	check_order(block(boot, "void destroyEngine()", "\n}"), {"coop_steam_overlay_stop();", "Device.Destroy();", "Engine.Destroy();"});
+	const std::string steam = stock_source("xrEngine/hostplay/coop_steam_process.cpp");
+	check_order(block(steam, "DWORD WINAPI coop_steam_pump(", "\n}"),
+	    {"(overlay.run_callbacks)();", "while (WaitForSingleObject(overlay.stop, 100) == WAIT_TIMEOUT);"});
+	check_order(block(steam, "void coop_steam_overlay_start()", "\n}"),
+	    {"overlay.stop = CreateEventW(", "overlay.pump = CreateThread("});
+	check_order(block(steam, "void coop_steam_overlay_stop()", "\n}"),
+	    {"if (!overlay.pump)", "SetEvent(overlay.stop);", "WaitForSingleObject(overlay.pump, INFINITE);",
+	        "CloseHandle(overlay.pump);", "CloseHandle(overlay.stop);"});
+	const std::string project = stock_source("xrEngine/xrEngine.vcxproj");
+	CHECK(contains(project, "<ClCompile Include=\"hostplay\\coop_steam_process.cpp\" />"));
+}
+
+TEST(mode_stock_world_server_opens_console_before_registering_its_logger)
+{
+	const std::string boot = stock_source("xrEngine/x_ray.cpp");
+	const auto winmain = block(boot, "int APIENTRY WinMain_impl(", "\n}");
+	check_order(winmain, {"Debug._initialize(false);", "coop_headless_read_key(lpCmdLine);", "compute_build_id();",
+	                         "Core._initialize(\"xray\", coop_process_log_callback(), TRUE,", "renderdoc_initialize();",
+	                         "coop_process_configure_sound();"});
+	CHECK(!contains(boot, "coop_console::"));
+	const std::string server = stock_source("xrEngine/srv/coop_server_process.cpp");
+	const auto keys = block(server, "void coop_headless_read_key(", "\n}");
+	check_order(keys, {"g_coop_dedicated = !map_server && coop::dedicated::has_key(command_line);",
+	                      "g_dedicated_server = true;", "g_svDedicateServerUpdateReate = 30;", "Debug.set_silent_fatal();",
+	                      "if (g_coop_dedicated)", "coop_console::open();", "SetProcessInformation"});
+	CHECK(contains(server, "return g_coop_dedicated ? coop_console::log_line : nullptr;"));
+	check_order(block(server, "void coop_process_configure_sound()", "\n}"),
+	    {"if (g_coop_dedicated)", "Core.ParamsData.set(ECoreParams::nosound);"});
+	const std::string project = stock_source("xrEngine/xrEngine.vcxproj");
+	CHECK(contains(project, "<ClCompile Include=\"srv\\coop_host_console.cpp\" />"));
+	CHECK(contains(project, "<ClCompile Include=\"srv\\coop_server_process.cpp\" />"));
+	CHECK(!contains(project, "..\\xrGame\\coop\\srv\\coop_host_console"));
+}
+
+TEST(mode_stock_map_server_is_headless_without_a_console)
+{
+	const std::string server = stock_source("xrEngine/srv/coop_server_process.cpp");
+	const auto keys = block(server, "void coop_headless_read_key(", "\n}");
+	check_order(keys, {"key[] = \"-coop_mapserver\";", "found == command_line || found[-1] == ' '",
+	                      "after == ' ' || after == '\\0'", "g_coop_dedicated = !map_server &&",
+	                      "if (!map_server && !g_coop_dedicated)", "return;", "g_dedicated_server = true;",
+	                      "if (g_coop_dedicated)", "coop_console::open();"});
+	CHECK(!contains(keys, "g_coop_headless"));
+	check_order(block(server, "void coop_process_configure_sound()", "\n}"),
+	    {"if (g_coop_dedicated)", "else if (g_dedicated_server)", "psSoundSilent = true;"});
 }
 
 TEST(mode_stock_ai_and_scripts_run_in_windowless_processes)

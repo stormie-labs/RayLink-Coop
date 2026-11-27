@@ -17,6 +17,11 @@
 	   changer's exit (the engine tests it every frame, transition_step), the group's board waits for everybody, and the
 	   group's level change is the changer's own (the darkening comes at the go, scripts\coop_hud_transition.script). No answer
 	   (alone, single player, a route inside the level, a restrictor without a drop point): the stock OnMsgOk.
+	   The hook of msg_box_ui:InitControls (stock Anomaly asks "go to <level>?" there before OnMsgOk; a copy that goes straight
+	   on never calls it): one prompt for one decision. Where the engine takes the route the group's rule decides the trip:
+	   standing in the route is the player's yes, stepping out is his no, the transition HUD names the level and who is waited
+	   for (scripts\coop_hud_transition.script), and a player alone at a free exit goes by himself. A yes / no box there would
+	   change nothing, so it is not shown. Where the engine does not take it, the stock question is the only rule and stays.
 	2. The player's own entry. The restrictor's logic runs for the group (coop_npc_logic evaluates on_actor_inside against
 	   every player): once one player stands in it, it stays in @run and a second player's entry fires nothing. So every
 	   SCAN_MS this machine looks whether its actor is inside a route restrictor of the level (db.zone_by_name, listed again
@@ -47,11 +52,12 @@ LIST_MS = 5000 -- the route restrictors of the level, listed again (they come on
 local ini -- the route sections, read once
 local orig_ok -- ui_sr_teleport.msg_box_ui.OnMsgOk as it was
 local orig_change -- _g.ChangeLevel as it was
+local orig_controls -- ui_sr_teleport.msg_box_ui.InitControls as it was (nil: the copy has no question)
 local routes = {} -- restrictor id -> its name, on the level now. No objects: see scan
 local inside = {} -- restrictor id -> true: the actor was in it at the last scan
 local listed_at, scanned_at = nil, nil
 local listed_on = nil -- the level of that list
-local stats = { taken = 0, stock = 0, entries = 0, unknown = 0, errors = 0, listed = 0, zones = 0 }
+local stats = { taken = 0, stock = 0, entries = 0, unknown = 0, errors = 0, listed = 0, zones = 0, unasked = 0 }
 
 local log = coop_util.logger("[coop-route]")
 
@@ -143,6 +149,22 @@ local function patched_ok(self, ...)
 	return orig_ok(self, ...)
 end
 
+-- The stock question, asked only where it is the rule (see the header, 1). disable_msg: the stock goes on to OnMsgOk itself.
+local function patched_controls(self, ...)
+	if not self.disable_msg then
+		local ok, taken = pcall(take, self.obj, self.name)
+		if ok and taken then
+			stats.unasked = stats.unasked + 1
+			return -- no box: he stands at the exit, the group's rule and its HUD have him
+		end
+		if not ok then
+			stats.errors = stats.errors + 1
+			log("! route %s: %s (the stock question goes on)", tostring(self.name), tostring(taken))
+		end
+	end
+	return orig_controls(self, ...)
+end
+
 local function install()
 	local ok, m = pcall(function() return ui_sr_teleport end)
 	local cls = ok and type(m) == "table" and m.msg_box_ui or nil
@@ -153,6 +175,12 @@ local function install()
 	end
 	orig_ok = f
 	cls.OnMsgOk = patched_ok
+	if type(cls.InitControls) == "function" then
+		orig_controls = cls.InitControls
+		cls.InitControls = patched_controls
+	else
+		log("ui_sr_teleport.msg_box_ui has no InitControls: this copy asks no question, nothing to leave out")
+	end
 	return true
 end
 
@@ -251,8 +279,8 @@ local function actor_on_update()
 end
 
 function print_status()
-	log("route exits: %d of the level (%d level exits for the engine, TZ P50), %d taken (no fade, no teleport), %d left to the stock, %d entries, %d unknown, %d errors",
-		stats.listed, stats.zones, stats.taken, stats.stock, stats.entries, stats.unknown, stats.errors)
+	log("route exits: %d of the level (%d level exits for the engine, TZ P50), %d taken (no fade, no teleport), %d stock questions left out, %d left to the stock, %d entries, %d unknown, %d errors",
+		stats.listed, stats.zones, stats.taken, stats.unasked, stats.stock, stats.entries, stats.unknown, stats.errors)
 end
 
 -- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.

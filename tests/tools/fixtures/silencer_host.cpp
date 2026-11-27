@@ -42,10 +42,13 @@ struct CWeaponMagazined {
         return true;
     }
 } weapon;
-CWeaponMagazined* find_go(u16) { return mode == "offline" ? nullptr : &weapon; }
+using CGameObject = CWeaponMagazined;
+namespace coop::world {
+CGameObject* object_here(u16) { return mode == "offline" ? nullptr : &weapon; }
+CSE_Abstract* server_entity(u16) { return mode == "missing-result" ? nullptr : &result; }
+}
 namespace events {
 u16 root_of(u16) { return mode == "foreign" ? 999 : 500; }
-CSE_Abstract* find_entity(u16) { return mode == "missing-result" ? nullptr : &result; }
 }
 namespace spawn {
 struct ClassRule {} rule;

@@ -1,6 +1,6 @@
 -- coop_client_binders is a Core file: it asks the mode facade who this process is, never the engine's role predicates
 -- (docs\CODE_RULES.md LAYER-1). Each of its role tests gives what the engine's predicate gave for the same process:
---   "a client" (install, the guards, the status line)   coop_util.follows_world()     was coop.is_client()
+--   "a client" (install, the guards, the status line)   coop_mode.follows_world()     was coop.is_client()
 --   "a player's machine" (the skipped methods, fixes)   coop_mode.is_player_mirror()  was coop.is_client() and is_mirror()
 --   "the host" (the status line)                        a session, the world decided here   was coop.is_host()
 -- The oracle below is the old expressions over the engine's roles of the process each answer set stands for

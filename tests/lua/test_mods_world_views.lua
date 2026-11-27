@@ -1,6 +1,6 @@
 -- Dev 57 G10-4. Run the adapter through mod entry points and the real Lua event and world-data handlers.
 local modes = dofile("tests/lua/support/modes.lua")
-local CORPUS = "temp/review/corpus/merged/"
+dofile("tests/lua/support/mod_source.lua")
 local FFT_EVENT = "mods.wv_fft"
 local FFT_REQUEST = "mods.wv_fft_req"
 local PARTS_EVENT = "mods.wv_workshop"
@@ -21,9 +21,9 @@ local function fixture(name, source, env)
 	return env
 end
 
-local function use_corpus(name, headers, preamble)
-	local file = io.open(CORPUS .. name .. ".script", "r")
-	if not file then return end -- the review corpus is absent from a clean checkout
+local function use_mod_source(name, headers, preamble)
+	local file = io.open(GAMMA_DIR .. "/" .. name .. ".script", "r")
+	if not file then return end -- the local fixtures cover the case without the external scripts
 	local source = "\n" .. file:read("*a"):gsub("\r\n", "\n") .. "\n"
 	file:close()
 	local parts = { preamble or "" }
@@ -134,7 +134,7 @@ local function setup(name, mirror)
 		get_space_restrictor_data = function() return {} end,
 		set_space_restrictor_data = function() end,
 	}
-	use_corpus("game_fast_travel", { "spawn_fast_travel_zones", "actor_on_first_update", "save_state", "load_state",
+	use_mod_source("game_fast_travel", { "spawn_fast_travel_zones", "actor_on_first_update", "save_state", "load_state",
 		"actor_in_travel_zone" }, "local zone_spawn_version")
 	db.actor_inside_zones = {}
 	RegisterScriptCallback("actor_on_first_update", fft.actor_on_first_update)
@@ -158,7 +158,7 @@ local function setup(name, mirror)
 		local se = id and alife_object(id)
 		return not not (se and se:name() == name and se.position:distance_to(db.actor:position()) < (distance or 50))
 	end }, { __index = _G })
-	use_corpus("npe_events", { "on_near_smart_terrain" }, "local default_limit_distance = 50")
+	use_mod_source("npe_events", { "on_near_smart_terrain" }, "local default_limit_distance = 50")
 
 	local stash, box = spawn("workshop_stash", vec3(10, 0, 0), nil, { id = 800 })
 	stash.name = se_name
@@ -181,18 +181,18 @@ local function setup(name, mirror)
 		data[PARTS][id] = items
 	end, delete_store = function() data[PARTS] = {} end, printdebug = function() end }, { __index = _G })
 	box.name = function(self) return self:section() .. "_" .. self:id() end
-	use_corpus("zone_keeper", { "LogItems", "delete_store" })
+	use_mod_source("zone_keeper", { "LogItems", "delete_store" })
 	utils_ui = setmetatable({ UIInfoItem = {
 		Pass = function(self, obj) return obj ~= nil end,
 		Update = function(self, obj)
 			if not self:Pass(obj) or self.id == obj:id() then return end
 			self.id = obj:id()
-			local items = data[PARTS][800]
+			local items = data[PARTS] and data[PARTS][800] or {}
 			self.workshop_count = #items
 			self.refreshes = (self.refreshes or 0) + 1
 		end,
 	}, get_time = time_global }, { __index = _G })
-	use_corpus("utils_ui", { "UIInfoItem:Pass" })
+	use_mod_source("utils_ui", { "UIInfoItem:Pass" })
 
 	local reads = 0
 	local invbox = { items = { [810] = "bearing" } }
@@ -205,7 +205,7 @@ local function setup(name, mirror)
 		gts = function(key) return key end,
 	}, { __index = _G })
 	dotmarks_main.init_inventory_box = function() return invbox end
-	use_corpus("dotmarks_main", { "init_inventory_box", "is_invbox_found" })
+	use_mod_source("dotmarks_main", { "init_inventory_box", "is_invbox_found" })
 	axr_companions = { get_inventory_weight = function(items)
 		local weight = 0
 		for _ in pairs(items) do weight = weight + 1 end
@@ -238,7 +238,7 @@ local function setup(name, mirror)
 		mark.weight_string_set = true
 		mark.update_weight_now = nil
 	end
-	use_corpus("ui_hud_dotmarks", { "marker_loop_container_updates", "update_prompt_weight_string", "get_inventory_table" })
+	use_mod_source("ui_hud_dotmarks", { "marker_loop_container_updates", "update_prompt_weight_string", "get_inventory_table" })
 	hud.marker_loop_container_updates = function(mark, obj)
 		mark.body_claimed = hud.is_body_claimed(mark)
 		if not mark.body_claimed then
@@ -396,6 +396,20 @@ local function workshop_same_index(name)
 	tooltip:Update(displayed)
 	tooltip:Update(displayed)
 	check(tooltip.workshop_count == 1 and tooltip.refreshes == 2, "m31:7 the open part tooltip rebuilds once for the new workshop index")
+	local index = player.data[PARTS]
+	local get_state = alife_storage_manager.get_state
+	local replacement = { [PARTS] = index }
+	alife_storage_manager.get_state = function() return replacement end
+	tooltip:Update(displayed)
+	check(tooltip.refreshes == 2, "a new save table with the same parts index leaves the tooltip cached")
+	alife_storage_manager.get_state = get_state
+	player.data[PARTS] = nil
+	tooltip:Update(displayed)
+	tooltip:Update(displayed)
+	check(tooltip.workshop_count == 0 and tooltip.refreshes == 3, "an absent parts index invalidates the tooltip once")
+	player.data[PARTS] = index
+	tooltip:Update(displayed)
+	check(tooltip.workshop_count == 1 and tooltip.refreshes == 4, "returning to the earlier parts index invalidates the tooltip again")
 	zone_keeper.LogItems(800, { "i_part" })
 	zone_keeper.delete_store()
 	check(rows(player)[1] and rows(player)[1].section == "bearing",

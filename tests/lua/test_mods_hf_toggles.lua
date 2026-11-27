@@ -170,7 +170,7 @@ local function authority_test(name)
 	end
 
 	furniture, SENT = data_copy(), {}
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	local function from_player(event, payload, peer)
 		NOW = NOW + 1000
 		if name == "srv_map" then
@@ -204,7 +204,7 @@ local function authority_test(name)
 		OBJ[ALARM] = obj
 	end
 
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	from_player(FAN_EVENT, { o = FAN }, 3)
 	local logged = false
 	for _, row in pairs(coop_trust.status()) do

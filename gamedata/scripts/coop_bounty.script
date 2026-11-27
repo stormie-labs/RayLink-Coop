@@ -11,7 +11,7 @@
 	In a session, on the process that decides the world (coop_mode.decides_world: the co-op host, the world server), the spawn
 	timer runs per character instead:
 	  - every player's character in the session is judged by its own rank and reputation (the object here, else its ALife record:
-	    the engine puts a player's progress on both, coop_story.cpp apply_progress), with the stock's danger tables;
+	    the engine puts a player's progress on both, coop_story_progress.cpp apply_progress), with the stock's danger tables;
 	  - each character has its own cooldown (the stock's delay from his first due tick, then from his last squad) and his own
 	    squads (at most the stock's number for him);
 	  - the faction is coop_faction.faction_of_character's (the group's in the co-op, his own in the server mode), its enemies

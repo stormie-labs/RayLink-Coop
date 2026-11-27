@@ -160,7 +160,7 @@ smr_zombies_mcm = { get_config = function(k)
 end }
 LEVEL_OF = { [8] = 1, [21] = 1, [22] = 2, [23] = 1, [31] = 1 } -- game vertex -> level
 function game_graph()
-	return { vertex = function(_, gv) return { level_id = function() return LEVEL_OF[gv] end } end }
+	return { valid_vertex_id = function(_, gv) return LEVEL_OF[gv] ~= nil end, vertex = function(_, gv) return { level_id = function() return LEVEL_OF[gv] end } end }
 end
 
 local SMART = { id = 3000, locked = true }

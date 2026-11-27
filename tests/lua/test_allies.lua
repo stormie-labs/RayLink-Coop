@@ -110,17 +110,21 @@ end
 local CUIScriptWnd = { Update = function() end }
 
 -- minimal ltx reader for mod_system_coop.ltx (sections, k = v, ; comments)
-local function ltx(path)
-	local data, sec = {}, nil
-	for line in readfile(path):gmatch("[^\r\n]+") do
-		line = line:gsub(";.*$", "")
-		local s = line:match("^%s*%[([%w_]+)%]")
-		if s then
-			sec = s
-			data[sec] = data[sec] or {}
-		elseif sec then
-			local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
-			if k then data[sec][k] = v end
+-- a list of files is read in order, a later file's ![section] overriding keys as DLTX does
+local function ltx(paths)
+	local data = {}
+	for _, path in ipairs(type(paths) == "table" and paths or { paths }) do
+		local sec
+		for line in readfile(path):gmatch("[^\r\n]+") do
+			line = line:gsub(";.*$", "")
+			local s = line:match("^%s*!?%[([%w_]+)%]")
+			if s then
+				sec = s
+				data[sec] = data[sec] or {}
+			elseif sec then
+				local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
+				if k then data[sec][k] = v end
+			end
 		end
 	end
 	return {
@@ -130,7 +134,8 @@ local function ltx(path)
 		data = data,
 	}
 end
-local INI = ltx(ROOT .. "configs/mod_system_coop.ltx")
+-- the Visor panel at the top left is the G.A.M.M.A. layer's declaration (the common default: test_hud_party_skin)
+local INI = ltx({ ROOT .. "configs/mod_system_coop.ltx", ROOT .. "../gamedata_gamma/configs/mod_system_coop_hud_gamma.ltx" })
 STR = {}
 for id, text in readfile(ROOT .. "configs/text/eng/st_coop_allies.xml"):gmatch('<string id="([%w_]+)">%s*<text>(.-)</text>') do STR[id] = text end
 
@@ -646,6 +651,30 @@ local chud = { dialog = window("comp", { x = 949, y = 47 }), companion_info = {}
 M.env.axr_companions = { HUD = chud }
 run(M, 600)
 check(chud.dialog.x == 949, "companion column stays where it is")
+
+local function load_hud_before_engine(peer, split)
+	local env = machine(peer).env
+	local engine = env.coop
+	engine.levels = { split = function() return split end }
+	engine.is_live = function() return false end
+	env.coop = nil
+	local kit = setmetatable({}, { __index = env })
+	local load_kit = assert(loadfile(ROOT .. "scripts/coop_hud_kit.script"))
+	setfenv(load_kit, kit)()
+	check(not kit.live(), "the HUD waits for the engine")
+	env.coop = engine
+	return kit, engine
+end
+
+print("== Co-op: the playing host supplies the world and its local session state")
+local host_kit = load_hud_before_engine(0, false)
+check(host_kit.live(), "the active Co-op host can show the HUD after the engine appears")
+
+print("== Server: the player uses load readiness reported by the local engine")
+local player_kit, player_engine = load_hud_before_engine(3, true)
+check(not player_kit.live(), "the Server player waits for the world")
+player_engine.is_live = function() return true end
+check(player_kit.live(), "the Server player can show the HUD once the world is loaded")
 
 local unk = {}
 for k in pairs(UNKNOWN) do unk[#unk + 1] = tostring(k) end

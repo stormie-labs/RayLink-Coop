@@ -5,6 +5,8 @@
 -- The engine replicates the resulting ALife changes. No saved state or additional wire verbs.
 
 local api = rawget(_G, "coop")
+local DOTMARKS, ITEMS = "ui_hud_dotmarks", "itms_manager"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
 local BOMB, PLACE = "dm_bomb", "item_place"
 local GROUND = 65535
 local DEFUSE_RANGE_SQ = 3.5 ^ 2 -- dotmarks_main, the Explosive preset
@@ -79,7 +81,10 @@ local function release(id, on_stuck)
 end
 
 local function install_mines(dm)
-	if not (core.fn(dm, "remove_bomb") and core.fn(dm, "unregister_scanned_entity")) then return end
+	local has_remove = core.wrap(dm, "remove_bomb", "xchg_world.remove_bomb", nil, DOTMARKS, REQUIRED)
+	local has_unregister = core.wrap(dm, "unregister_scanned_entity", "xchg_world.unregister_scanned_entity",
+		nil, DOTMARKS, REQUIRED)
+	if not (has_remove and has_unregister) then return end
 	xchg.serve(BOMB, {
 		check = function(t, from, who)
 			local token, why = mine_target(dm, t, from, who)
@@ -159,7 +164,7 @@ local function undo_place(token)
 end
 
 local function install_placement(items)
-	if not core.fn(items, "use_place") then return end
+	if not core.wrap(items, "use_place", "xchg_world.use_place", nil, ITEMS, REQUIRED) then return end
 	xchg.serve(PLACE, {
 		check = function(t, from, who)
 			local token, why = place_target(t, from, who)
@@ -203,19 +208,19 @@ local function install_placement(items)
 end
 
 local installed = {}
-local function install_into(module, install)
+local function install_into(module, install, policy)
 	local m = core.mod(module)
-	if not m then return end
+	if not core.wrap(m, "<script>", "xchg_world." .. module, nil, module, policy) then return end
 	install(m)
 	installed[module] = true
 end
 
-local function start_step(module, install)
-	if not installed[module] then core.install("xchg_world", module, install_into, module, install) end
+local function start_step(module, install, policy)
+	if not installed[module] then core.install("xchg_world", module, install_into, module, install, policy) end
 end
 
 function on_game_start()
 	if not api then return end
-	start_step("ui_hud_dotmarks", install_mines)
-	start_step("itms_manager", install_placement)
+	start_step(DOTMARKS, install_mines, OPTIONAL)
+	start_step(ITEMS, install_placement, REQUIRED)
 end

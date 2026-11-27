@@ -65,7 +65,6 @@
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
 
 local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
-local string_format = string.format
 
 local TAG = "[coop-storyline]"
 local EV_REQ = "coop_sl_req" -- client -> authority: advance my faction's chain (k = start | fin | end | give, h = leader, t = task)
@@ -100,10 +99,7 @@ local next_tick = nil
 local fin_depth = 0 -- > 0 while a client dialog wrapper runs the stock (its inner xr_effects calls are part of it)
 local stats = { scoped = 0, requests = 0, refused = 0, advanced = 0, setups = 0, migrated = 0, dropped = 0, errors = 0 }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("%s %s", TAG, ok and line or tostring(fmt))
-end
+local log = coop_util.logger(TAG)
 
 local mod, call = coop_util.module, coop_util.call
 local function known(f) return type(f) == "string" and FACTIONS[f] == true end

@@ -125,14 +125,19 @@ local function wrap_menu(mod, name, handler)
 			if not core.active() then return original(...) end
 			return handler(mod)
 		end
-	end)
+	end, TAG, { required = true })
 	if wrapped then core.swap_callback(name, old, mod[name]) end
 end
 
 function on_game_start()
 	if installed then return end
 	local mod = core.mod("mob_trade")
-	if not (mod and type(mod.GetTalkingNpc) == "function") then return end
+	local policy = { required = true }
+	if not core.wrap(mod, "GetTalkingNpc", TAG .. ".GetTalkingNpc", nil, TAG, policy) then
+		core.wrap(mod, OPEN, TAG .. "." .. OPEN, nil, TAG, policy)
+		core.wrap(mod, CLOSE, TAG .. "." .. CLOSE, nil, TAG, policy)
+		return
+	end
 	installed = true
 	core.install(TAG, "begin event", function()
 		core.set_limit(BEGIN, 12, 6)

@@ -9,7 +9,7 @@ local function load_modes(M)
 	modes.live(facade, function(name) return load_script(M, name) end)
 	load_script(M, "coop_trust")
 	-- Faction tests exercise the real handlers with the Dev 57 trust default.
-	M.env.coop_trust.reset_for_test({ default = "log" })
+	M.env.coop_trust._test.reset({ default = "log" })
 end
 SETUP_HOOK = load_modes
 

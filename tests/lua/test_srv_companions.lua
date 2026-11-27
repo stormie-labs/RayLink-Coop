@@ -62,7 +62,7 @@ local function start(M, W, role, map)
 		share_down = function(key, get, set) M.share_down_key, M.share_down, M.give = key, get, set end,
 	}
 	load_script(M, "coop_npc_players")
-	load_script(M, "coop_trust").reset_for_test({ default = "log" })
+	load_script(M, "coop_trust")._test.reset({ default = "log" })
 	local mode = load_script(M, "coop_mode")
 	mode.on_game_start()
 	load_script(M, "coop_hostplay_mode").on_game_start()

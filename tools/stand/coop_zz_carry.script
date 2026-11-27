@@ -1,5 +1,5 @@
--- Stand only (temp/stand/carry_group.ps1 puts it into the stand's gamedata and takes it away). 2026-11-18, build 56: a client's
--- state through a group transition, and a silencer given through the debug to a client that holds the gun it fits.
+-- tools/stand/carry_group.ps1 installs and removes this probe for player state through a group transition
+-- and for a silencer given through the debug to the client holding the matching gun.
 -- A process started with `-coop_probe <role>` runs the steps of its role and writes "[carry] <role> <step>: <result>".
 --   h  = the host (plays, runs the debug): takes boosters and alcohol, then jumps to another level (the group follows)
 --   ag = the client: takes his own boosters, asks for the gun and its silencer, says yes to the trip, reports his state

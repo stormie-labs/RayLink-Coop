@@ -1,7 +1,7 @@
 -- Anomaly Coop: who keeps coop.sync in its save (gamedata\scripts\coop_sync.script). The process that decides the world,
 -- and a game without a session, save it, load it and clear it for a new world; a client of the world (a player's machine,
--- a map server) keeps only what the decider sends. The script asks the session and the facade (coop_util.active,
--- coop_mode.decides_world). Each row below is one process in one phase with the engine's own answer for it:
+-- a map server) keeps only what the decider sends. The script asks coop_mode.follows_world(). Each row below describes
+-- one process in one phase with the engine's own answer for it:
 -- coop.is_client() is the role WorldClient, which client_roles() and map_server_roles() have and host_roles() and
 -- dedicated_roles() have not (xrCoop\coop_roles.h); a process has its roles from the start of its session to its end and
 -- none outside it (Manager::set_phase). The script must skip exactly where the engine says "a client of the world".

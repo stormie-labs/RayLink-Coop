@@ -123,6 +123,70 @@ def run_powershell(command: str, lines: tuple[str, ...] = ()) -> list[str]:
     return result.stdout.splitlines()
 
 
+@pytest.mark.parametrize(
+    ("ready", "done", "passed", "failed"),
+    [
+        (r"\[coop\] phase loading-world -> live", r"\[squads\] ag done", r"\[squads\] ag PASS", r"\[companions\] ag FAIL"),
+        (r"\[coop\] dedicated: the session is up on port 27960", r"\[ph\] ph done", r"\[ph\] ph PASS", r"\[cmp-srv\] FAIL"),
+    ],
+    ids=["coop", "server"],
+)
+def test_live_evidence_uses_complete_lines_and_preserves_the_verdict(tmp_path, ready, done, passed, failed):
+    first, second = tmp_path / "first.log", tmp_path / "second.log"
+
+    def line(pattern):
+        return pattern.replace(r"\[", "[").replace(r"\]", "]")
+
+    first.write_bytes(f"{line(ready)}\r\n{line(done)}".encode("ascii"))
+    second.write_bytes(f"{line(failed)}\n{line(done)} 1\n{line(done)} 2\n{line(passed)}\n".encode("ascii"))
+    results = run_powershell(
+        "$fixture = ConvertFrom-Json ([Console]::In.ReadToEnd()); "
+        "$a,$b,$ready,$done,$passed,$failed = $fixture; "
+        "$now = [datetime]::UtcNow; "
+        "$start = Wait-StandLogLine $a $ready ($now.AddSeconds(2)); "
+        '"ready=$($start.LineNumber)"; '
+        "$hit = Wait-StandLogLine @($a,$b) $done ($now.AddSeconds(2)) -After 1 -Last; "
+        '"last=$($hit.Path -eq $b):$($hit.LineNumber):$($hit.Line)"; '
+        "'pass=' + [bool](Find-StandLogLine $b $passed); "
+        "$partial = Wait-StandLogLine $a $done ([datetime]::UtcNow.AddMilliseconds(100)) -PollMs 10; "
+        '"partial=$([bool]$partial)"; '
+        "try { $null = Wait-StandLogLine $b $done ($now.AddSeconds(2)) -Check { "
+        "if (Find-StandLogLine $b $failed) { throw 'scenario failure' } } } "
+        'catch { "failure=$_" }',
+        (str(first), str(second), ready, done, passed, failed),
+    )
+    assert results == ["ready=1", f"last=True:3:{line(done)} 2", "pass=True", "partial=False", "failure=scenario failure"]
+
+
+def test_log_wait_checks_exit_after_evidence_and_allows_post_quit_reads(tmp_path):
+    log = tmp_path / "quit.log"
+    log.write_text("quit\n")
+    output = run_powershell(
+        "$log = (ConvertFrom-Json ([Console]::In.ReadToEnd()))[0]; "
+        "$p = Start-Process $env:ComSpec -ArgumentList '/c exit 0' -PassThru -WindowStyle Hidden; "
+        "$null = $p.WaitForExit(10000); "
+        "$end = [datetime]::UtcNow.AddSeconds(2); "
+        "'present=' + [bool](Wait-StandLogLine $log quit $end -Processes $p); "
+        "$watch = [Diagnostics.Stopwatch]::StartNew(); "
+        "'ended=' + [bool](Wait-StandLogLine $log absent $end -Processes $p -PollMs 2000); "
+        "'early=' + ($watch.ElapsedMilliseconds -lt 1500); "
+        "'postquit=' + [bool](Wait-StandLogLine $log quit $end)",
+        (str(log),),
+    )
+    assert output == ["present=True", "ended=False", "early=True", "postquit=True"]
+
+
+def test_excerpt_keeps_the_following_line_and_redacts_before_truncation(tmp_path):
+    log = tmp_path / "transcript.log"
+    log.write_text("marker previous\nprevious context\nmarker " + "a" * 40 + "\n" + "x" * 440 + "\nignored\n")
+    lines = run_powershell(
+        "$log = (ConvertFrom-Json ([Console]::In.ReadToEnd()))[0]; "
+        "Show-StandLogLines $log marker 1 -ContextAfter 1 -MaxChars 420",
+        (str(log),),
+    )
+    assert lines == ["  marker <hidden>", "  " + "x" * 420]
+
+
 @pytest.fixture(scope="module")
 def classifications() -> dict[str, bool]:
     output = run_powershell(

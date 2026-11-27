@@ -12,8 +12,7 @@ end
 function on_game_start()
 	coop_mode.when_srv(function()
 		if not (coop_mode.decides_world() or coop_mode.leads_here()) then return end
-		local share = coop_quests_core.share()
-		share.up("idiots_state", gather, receive, SNAPSHOT_MS)
-		share.down("idiots_templates", coop_npc_idiots.saved_templates, coop_npc_idiots.receive_templates)
+		coop_mode.share_up("idiots_state", gather, receive, SNAPSHOT_MS)
+		coop_mode.share_down("idiots_templates", coop_npc_idiots.saved_templates, coop_npc_idiots.receive_templates)
 	end)
 end

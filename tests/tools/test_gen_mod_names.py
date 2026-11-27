@@ -1,5 +1,5 @@
 """The P106 inventory generator, including the import's grep filters."""
-import shutil
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from conftest import ROOT
+from gate_support import commit, init
 
 SCRIPT = ROOT / "tools/gen_mod_names.py"
 
@@ -18,21 +19,22 @@ def write(root: Path, path: str, data: bytes = b"") -> None:
 
 
 @pytest.fixture
-def inventory(tmp_path: Path) -> Path:
-    (tmp_path / "stand scripts").mkdir()
-    (tmp_path / "stock scripts").mkdir()
-    write(tmp_path, "import.txt")
-    write(tmp_path, "tools/layers.txt", b"stock-list tools/stock_files.txt\nstock engine/src/**\n")
-    write(tmp_path, "tools/stock_files.txt", b"engine/src/stock.cpp\n")
-    return tmp_path
+def inventory(work: Path) -> Path:
+    (work / "stand scripts").mkdir()
+    (work / "stock scripts").mkdir()
+    write(work, "import.txt")
+    write(work, "tools/layers.txt", b"stock-list tools/stock_files.txt\nstock engine/src/**\n")
+    write(work, "tools/stock_files.txt", b"engine/src/stock.cpp\n")
+    return work
 
 
-def generate(root: Path) -> subprocess.CompletedProcess[str]:
+def generate(root: Path, import_ref: str | None = None) -> subprocess.CompletedProcess[str]:
+    import_args = ["--import", import_ref] if import_ref else ["--import-words", str(root / "import.txt")]
     return subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--root", str(root),
          "--stand-scripts", str(root / "stand scripts"), "--stock-scripts", str(root / "stock scripts"),
-         "--build", "fixture-b2", "--import-words", str(root / "import.txt")],
-        capture_output=True, text=True, encoding="utf-8",
+         "--build", "fixture-b2", *import_args],
+        env=dict(os.environ, TEMP=str(root), TMP=str(root)), capture_output=True, text=True, encoding="utf-8", timeout=60,
     )
 
 
@@ -48,10 +50,13 @@ def test_generator_filters_and_merges_idempotently(inventory: Path):
     for stem in ("stock_only", "Case_Only", "fork_mod", "coop_fixture", "gamma_patch", "engine_word",
                  "new_mod", "beta_mod", "hyphen-mod", "3starts_with_digit"):
         write(inventory, f"stand scripts/{stem}.script")
-    write(inventory, "import.txt", b"engine_word\n")
+    write(inventory, "engine/src/stock.cpp", b"void engine_word(); // DAO\n")
+    engine = inventory / "engine"
+    init(engine)
+    imported = commit(engine, "imported sources")
     write(inventory, "engine/src/coop.cpp", b"beta_mod();\n// new_mod\n")
     write(inventory, "engine/src/stock.cpp", b"new_mod();\n")
-    result = generate(inventory)
+    result = generate(inventory, imported)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "engine_word" in result.stdout and "earlier_mod" in result.stdout
     path = inventory / "tools/mod_names.txt"
@@ -62,7 +67,7 @@ def test_generator_filters_and_merges_idempotently(inventory: Path):
     assert [line for line in first.splitlines() if line.startswith(b"script ")] == [
         b"script beta_mod fixture-b2", b"script earlier_mod fixture-b1", b"script new_mod fixture-b2",
     ]
-    result = generate(inventory)
+    result = generate(inventory, imported)
     assert result.returncode == 0 and path.read_bytes() == first, result.stdout + result.stderr
 
 
@@ -94,16 +99,19 @@ def test_generator_accepts_scoped_debt_for_an_import_word(inventory: Path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.skipif(not shutil.which("git") or not (ROOT / "engine/.git").exists(),
-                    reason="the engine Git checkout is unavailable")
-def test_generator_queries_real_gsc_import():
+@pytest.mark.external_input
+def test_generator_queries_real_gsc_import(work, monkeypatch):
+    import tempfile
+
     from gen_mod_names import read_import_code_words, read_import_words
 
     engine = ROOT / "engine"
-    commit = "ad9d8416"
-    if subprocess.run(["git", "-C", str(engine), "cat-file", "-e", f"{commit}^{{commit}}"],
-                      capture_output=True).returncode:
-        pytest.skip("the GSC import is unavailable")
+    ref = "ad9d8416"
+    assert (engine / ".git").exists(), f"engine Git checkout is required: {engine}"
+    probe = subprocess.run(["git", "-C", str(engine), "cat-file", "-e", f"{ref}^{{commit}}"],
+                           capture_output=True, text=True, timeout=30)
+    assert probe.returncode == 0, f"the engine checkout must contain import {ref}: {probe.stderr}"
+    monkeypatch.setattr(tempfile, "tempdir", str(work))
     names = {"3DSS", "script_zone", "drx_da_main"}
-    assert read_import_words(engine, commit, names) == {"3DSS", "script_zone"}
-    assert read_import_code_words(engine, commit, {"3DSS", "script_zone"}) == {"script_zone"}
+    assert read_import_words(engine, ref, names) == {"3DSS", "script_zone"}
+    assert read_import_code_words(engine, ref, {"3DSS", "script_zone"}) == {"script_zone"}

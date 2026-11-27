@@ -48,6 +48,8 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 
 local core = coop_mods_core
 local pdata = coop_mods_pdata
+local OPTIONAL = { required = false }
+local REQUIRED = { required = true }
 
 local installed = {}
 
@@ -145,11 +147,13 @@ local function personal_state(key, get, restore)
 end
 
 local function install_helmet_prefs()
-	local M = core.mod("liz_fdda_redone_headgear_animations_hotkey")
-	if not M then return end
+	local script = "liz_fdda_redone_headgear_animations_hotkey"
+	local M = core.mod(script)
+	if not core.wrap(M, "<script>", "misc.helmet_hotkey", nil, script, OPTIONAL) then return end
 	-- Older/partial versions keep the previous ownership-only behaviour.
-	local setter = core.fn(M, "set_last_helmet")
-	if not (setter and core.fn(M, "toggle_helmet")) then pdata.register("lastHelmetId", {}); return end
+	local has_setter, setter = core.wrap(M, "set_last_helmet", "misc.helmet_choice", nil, script, REQUIRED)
+	local has_toggle = core.wrap(M, "toggle_helmet", "misc.helmet_hotkey", nil, script, REQUIRED)
+	if not (has_setter and has_toggle) then pdata.register("lastHelmetId", {}); return end
 	local chosen, pending = 0, false -- host numbering; zero explicitly clears an older choice
 	local function own_helmet()
 		local found
@@ -206,7 +210,7 @@ end
 
 local function install_live_prefs()
 	local N = core.mod("z_beefs_nvgs")
-	if N then
+	if core.wrap(N, "<script>", "misc.nvg_state", nil, "z_beefs_nvgs", OPTIONAL) then
 		personal_state("coop_misc_nvg_state", function()
 			return { gain = bounded_number(mod_local(N, "nvg_gain_current"), 0.1, 3, 1),
 				direction = mod_local(N, "gain_directionality") ~= false }
@@ -217,7 +221,7 @@ local function install_live_prefs()
 		end)
 	end
 	local O = core.mod("liz_fdda_redone_outfit")
-	if O then
+	if core.wrap(O, "<script>", "misc.outfit_history", nil, "liz_fdda_redone_outfit", OPTIONAL) then
 		local function limit()
 			local mcm = core.mod("liz_fdda_redone_mcm")
 			local max = mcm and core.fn(mcm, "get_config") and mcm.get_config("outfit_anm/memory_size")
@@ -249,18 +253,18 @@ local function install_live_prefs()
 		end)
 	end
 	local X = core.mod("exo_powers")
-	if X then
+	if core.wrap(X, "<script>", "misc.exo_cooldown", nil, "exo_powers", OPTIONAL) then
 		local deadline = 0
 		core.wrap(X, "deactivate_powers", "misc.exo_cooldown", function(orig) return function(seconds, ...)
 			if not core.active() then return orig(seconds, ...) end
 			local r = orig(seconds, ...)
 			deadline = time_global() + bounded_number(seconds, 0, 86400, 0) * 1000
 			return r
-		end end)
+		end end, "exo_powers", REQUIRED)
 		core.wrap(X, "reset_cooldown", "misc.exo_reset", function(orig) return function(...)
 			if core.active() then deadline = 0 end
 			return orig(...)
-		end end)
+		end end, "exo_powers", REQUIRED)
 		personal_state("coop_misc_exo_cooldown_ms", function()
 			return bounded_number(deadline - time_global(), 0, 86400000, 0)
 		end, function(v)
@@ -272,7 +276,7 @@ local function install_live_prefs()
 		end)
 	end
 	local R = core.mod("level_environment")
-	if R then
+	if core.wrap(R, "<script>", "misc.level_environment", nil, "level_environment", REQUIRED) then
 		-- Stock on_game_load reads this key after pdata; refresh from live locals,
 		-- not its possibly stale m_data copy. No console text comes from the wire.
 		personal_state("r2_drops_control", function()
@@ -293,7 +297,8 @@ local function install_prefs()
 		local M = core.mod(spec[1])
 		local save = M and (core.fn(M, spec[2]) or core.find_local(M, spec[2]))
 		-- no save function found: the current value cannot be read, and a key that is never reported is better left alone
-		if type(save) == "function" then
+		if core.wrap(M, spec[2], "misc.prefs." .. spec[1] .. "." .. spec[2], nil, spec[1],
+			{ required = false, present = type(save) == "function" }) then
 			for _, key in ipairs(spec[3]) do
 				pdata.register(key, { get = function()
 					local t = {}
@@ -308,7 +313,7 @@ local function install_prefs()
 	install_live_prefs()
 	-- its save_state is a global (agdd_voiced_actor.script:1481): the remaining ms of the long shout cooldown
 	local voiced = core.mod("agdd_voiced_actor")
-	if voiced and core.fn(voiced, "save_state") then
+	if core.wrap(voiced, "save_state", "misc.voiced_actor.save_state", nil, "agdd_voiced_actor", OPTIONAL) then
 		pdata.register("varefined_random_long_cd", { prime = { "agdd_voiced_actor" } })
 		n = n + 1
 	end
@@ -377,7 +382,7 @@ end
 
 local function install_pdata()
 	local inspect = core.mod("grok_doom_weapons_inspect")
-	if inspect then
+	if core.wrap(inspect, "<script>", "misc.weapon_inspection", nil, "grok_doom_weapons_inspect", OPTIONAL) then
 		-- Its save_state is local: collect the live table directly. Otherwise every
 		-- world load gives the client the host's history and repeats first-equip animations.
 		pdata.register("inspected_weapons", { get = function() return inspect.inspected_weapons end })
@@ -388,7 +393,7 @@ local function install_pdata()
 		installed[#installed + 1] = "experience_framework"
 	end
 	local wheel = core.mod("haru_quick_action_wheel_mcm")
-	if wheel then
+	if core.wrap(wheel, "<script>", "misc.wheel_load", nil, "haru_quick_action_wheel_mcm", OPTIONAL) then
 		pdata.register("haru_qaw", { get = function()
 			local tm = wheel.TAB_MANAGER -- created by the mod's later on_game_start
 			if tm then return { tabs = tm.tabs, current_tab = tm.current_tab } end
@@ -399,20 +404,20 @@ local function install_pdata()
 				m.haru_qaw = wheel_load_data(tm, m.haru_qaw)
 			end
 			return orig(tm, m, ...)
-		end end)
+		end end, "haru_quick_action_wheel_mcm", REQUIRED)
 		installed[#installed + 1] = "quick_action_wheel"
 	end
-	if core.mod("ish_kill_tracker") then
+	if core.wrap(core.mod("ish_kill_tracker"), "<script>", "misc.kill_tracker", nil, "ish_kill_tracker", OPTIONAL) then
 		local n = pdata.register_module("ish_kill_tracker")
 		installed[#installed + 1] = "kill_tracker(" .. n .. " keys)"
 	end
 	local npe = core.mod("npe_director")
-	if npe and core.fn(npe, "get_state") then
+	if core.wrap(npe, "get_state", "misc.npe.get_state", nil, "npe_director", OPTIONAL) then
 		-- its save_state writes a line and the whole table to the log each time: the state is asked for directly
 		pdata.register("npe", { get = function() return { npe_state = npe.get_state() } end })
 		installed[#installed + 1] = "tutorials"
 	end
-	if core.mod("game_fast_travel") then
+	if core.wrap(core.mod("game_fast_travel"), "<script>", "misc.fast_travel_state", nil, "game_fast_travel", REQUIRED) then
 		pdata.register("fast_travel_system", { subs = FFT_SUBS, prime = { "game_fast_travel" } })
 		installed[#installed + 1] = "fast_travel"
 	end
@@ -530,7 +535,7 @@ local function install_guitar()
 	guitar_done = true
 	for _, spec in ipairs({ { "guitar_anim", "guitar", 1 }, { "harmonica_anim", "harmonica", 2 } }) do
 		local mod, name, kind = core.mod(spec[1]), spec[2], spec[3]
-		core.wrap(mod, "play_" .. name, spec[1] .. ".play", announcing(kind))
+		core.wrap(mod, "play_" .. name, spec[1] .. ".play", announcing(kind), spec[1], OPTIONAL)
 		for _, action in ipairs({ { "draw_" .. name, 1 }, { "holster_guitar", 3 }, { "restore", 0 } }) do
 			local phase = action[2]
 			core.wrap(mod, action[1], spec[1] .. "." .. action[1], function(orig)
@@ -538,7 +543,7 @@ local function install_guitar()
 					native_instrument(kind, phase)
 					return orig(...)
 				end
-			end)
+			end, spec[1], OPTIONAL)
 		end
 	end
 end
@@ -610,21 +615,38 @@ end
 
 local function install_sleep()
 	local dlg, ass = core.mod("ui_sleep_dialog"), core.mod("actor_status_sleep")
-	if not (dlg and core.fn(dlg, "get_immersive_sleep_hours") and ass and core.fn(ass, "get_last_sleep")) then return end
+	local hours = core.fn(dlg, "get_immersive_sleep_hours")
+	local last_sleep = core.fn(ass, "get_last_sleep")
+	if dlg and ass and not (hours or last_sleep) then
+		core.wrap(dlg, "get_immersive_sleep_hours", "misc.immersive_sleep", nil, "ui_sleep_dialog",
+			{ required = false, inactive = true,
+				reason = "unsupported stock sleep variant without get_immersive_sleep_hours and actor_status_sleep.get_last_sleep" })
+		return
+	end
+	local has_hours = core.wrap(dlg, "get_immersive_sleep_hours", "misc.immersive_sleep", nil, "ui_sleep_dialog",
+		{ required = true, present = hours ~= nil })
+	local has_last_sleep = core.wrap(ass, "get_last_sleep", "misc.immersive_sleep", nil, "actor_status_sleep",
+		{ required = true, present = last_sleep ~= nil })
+	if not (has_hours and has_last_sleep) then return end
 	local cls = dlg.UISleep
-	if not cls then return end
+	if not cls then
+		local policy = { required = true, reason = "UISleep class unavailable" }
+		core.wrap(cls, "UISleep.TestAndShow", "ui_sleep_dialog.UISleep.TestAndShow", nil, "ui_sleep_dialog", policy)
+		core.wrap(cls, "UISleep.OnButtonSleep", "ui_sleep_dialog.UISleep.OnButtonSleep", nil, "ui_sleep_dialog", policy)
+		return
+	end
 	core.wrap(cls, "TestAndShow", "ui_sleep_dialog.UISleep.TestAndShow", function(orig)
 		return function(self, ...)
 			if not core.active() then return orig(self, ...) end
 			with_sleepiness(party_view(), orig, self, ...)
 		end
-	end)
+	end, "ui_sleep_dialog", REQUIRED)
 	core.wrap(cls, "OnButtonSleep", "ui_sleep_dialog.UISleep.OnButtonSleep", function(orig)
 		return function(self, ...)
 			if not core.active() then return orig(self, ...) end
 			with_sleepiness(party_view(), orig, self, ...)
 		end
-	end)
+	end, "ui_sleep_dialog", REQUIRED)
 	core.on("sleepy", function(t, from)
 		local v = tonumber(t.v)
 		if v then sleep.peers[from] = math.max(0, math.min(10000, v)) end
@@ -643,7 +665,7 @@ end
 -------------------------------------------------------------------------------
 local function install_zcp()
 	local smr = core.mod("smr_loot")
-	if not smr then return end
+	if not core.wrap(smr, "<script>", "misc.zcp", nil, "smr_loot", OPTIONAL) then return end
 	local function enabled()
 		local get_config = core.fn(core.mod("smr_amain_mcm"), "get_config")
 		return not get_config or get_config("smr_enabled")
@@ -657,14 +679,17 @@ local function install_zcp()
 			return orig(box, ...)
 		end
 	end
-	local ok = core.wrap(smr, "try_spawn", "smr_loot.try_spawn", writer_roll)
-	core.wrap(smr, "try_spawn_mag", "smr_loot.try_spawn_mag", writer_roll)
+	local ok = core.wrap(smr, "try_spawn", "smr_loot.try_spawn", writer_roll, "smr_loot", REQUIRED)
+	core.wrap(smr, "try_spawn_mag", "smr_loot.try_spawn_mag", writer_roll, "smr_loot", REQUIRED)
 
 	-- Stock registers this callback from its host-routed first update. Keep its single-player registration
 	-- and run the same roll on the corpse writer in a session, including a map server.
 	local death, holder, index = core.find_local(smr, "npc_on_death_callback")
-	local loot_config = core.fn(core.mod("smr_loot_mcm"), "get_config")
-	if holder and type(death) == "function" and loot_config then
+	local has_death = core.wrap(smr, "npc_on_death_callback", "smr_loot.npc_on_death_callback", nil, "smr_loot",
+		{ required = true, present = holder ~= nil and type(death) == "function" })
+	local has_config, loot_config = core.wrap(core.mod("smr_loot_mcm"), "get_config", "smr_loot_mcm.get_config", nil,
+		"smr_loot_mcm", REQUIRED)
+	if has_death and has_config then
 		debug.setupvalue(holder, index, function(...)
 			if not core.active() then return death(...) end
 		end)
@@ -693,7 +718,8 @@ end
 -- Personal Adjustable Waypoint
 -------------------------------------------------------------------------------
 local function install_paw()
-	if not core.mod("tasks_placeable_waypoints") then return end
+	if not core.wrap(core.mod("tasks_placeable_waypoints"), "<script>", "misc.paw", nil,
+		"tasks_placeable_waypoints", OPTIONAL) then return end
 	-- Personal task: given, checked and finished on this machine only (quests group, coop_tasks).
 	local ct = core.mod("coop_tasks")
 	local ok = ct and type(ct.set_local_task) == "function" and ct.set_local_task("task_placeable_waypoint")
@@ -710,7 +736,7 @@ local function install_paw()
 			end
 			return orig(self, obj, ...)
 		end
-	end)
+	end, "ui_paw_reticle", REQUIRED)
 	installed[#installed + 1] = "paw"
 end
 
@@ -1076,14 +1102,23 @@ function _fresh_count() return fresh.count end
 
 local function install_bhs()
 	local b = core.mod("zzz_player_injuries")
-	if not bhs_tables(b) then return end
+	if not core.wrap(b, "<script>", "misc.bhs", nil, "zzz_player_injuries", OPTIONAL) then return end
+	local tables_present = true
+	for _, key in ipairs({ "health", "maxhp", "timedhp" }) do
+		if not core.wrap(b, key, "misc.bhs", nil, "zzz_player_injuries",
+			{ required = true, present = type(b[key]) == "table", reason = "expected a table" }) then
+			tables_present = false
+		end
+	end
+	if not tables_present then return end
 	pdata.register("head_tbl", { prime = { "zzz_player_injuries" } })
 	pdata.register(BHS_KEY, { get = bhs_snapshot })
 	RegisterScriptCallback("load_state", bhs_on_load)
 	RegisterScriptCallback("actor_on_first_update", bhs_apply_own)
 	RegisterScriptCallback("actor_on_update", bhs_tick)
 	local concussion = b.bhs_concussion
-	if type(concussion) == "function" then
+	if core.wrap(b, "bhs_concussion", "misc.bhs", nil, "zzz_player_injuries",
+		{ required = true, present = type(concussion) == "function" }) then
 		b.bhs_concussion = function(...)
 			if not coop_npc_players.standing(0) then return end
 			return concussion(...)
@@ -1109,9 +1144,14 @@ local function weapon_of_hit(shit)
 end
 
 local function install_adb()
-	local m = core.mod("grok_actor_damage_balancer")
+	local script = "grok_actor_damage_balancer"
+	local m = core.mod(script)
 	local before, booster = m and m.actor_on_before_hit, m and m.shit_booster
-	if type(before) ~= "function" or type(booster) ~= "function" then return end
+	local has_before = core.wrap(m, "actor_on_before_hit", "misc.damage_balancer", nil, script,
+		{ required = false, present = type(before) == "function" })
+	local has_booster = core.wrap(m, "shit_booster", "misc.damage_balancer", nil, script,
+		{ required = false, present = type(booster) == "function" })
+	if not (has_before and has_booster) then return end
 	local wrapped = function(shit, bone_id, flags)
 		if not coop_npc_players.active() then return before(shit, bone_id, flags) end
 		local bullet = shit.type == hit.fire_wound
@@ -1135,7 +1175,8 @@ end
 local function install_voiced()
 	local v = core.mod("agdd_voiced_actor")
 	local speak = v and v.actor_speak_base
-	if type(speak) ~= "function" then return end
+	if not core.wrap(v, "actor_speak_base", "misc.voiced_actor", nil, "agdd_voiced_actor",
+		{ required = false, present = type(speak) == "function" }) then return end
 	v.actor_speak_base = function(...)
 		if not coop_npc_players.standing(0) then return false end
 		return speak(...)
@@ -1169,8 +1210,11 @@ local function on_avatar_step(avatar_id, material, power, move_state)
 end
 
 local function install_oleh()
-	if not (core.mod("footstep_sounds") and (core.mod("oleh_sound_utils") or core.mod("extended_movement_sounds")
-		or core.mod("extended_movement_sounds_mcm"))) then return end
+	local footsteps = core.wrap(core.mod("footstep_sounds"), "<script>", "misc.oleh_movement", nil, "footstep_sounds", OPTIONAL)
+	local provider = core.mod("oleh_sound_utils") or core.mod("extended_movement_sounds") or core.mod("extended_movement_sounds_mcm")
+	local has_provider = core.wrap(provider, "<provider>", "misc.oleh_movement", nil, "oleh_sound_utils",
+		{ required = false, present = provider ~= nil, reason = "no movement sound provider" })
+	if not (footsteps and has_provider) then return end
 	core.listen("avatar_step", on_avatar_step)
 	installed[#installed + 1] = "oleh_movement"
 end
@@ -1201,7 +1245,10 @@ function on_game_start()
 	core.install("misc", "install_adb", install_adb)
 	core.install("misc", "install_voiced", install_voiced)
 	core.install("misc", "install_oleh", install_oleh)
-	if core.mod("haru_quick_action_wheel_mcm") then RegisterScriptCallback("actor_on_first_update", actor_on_first_update) end
+	if core.wrap(core.mod("haru_quick_action_wheel_mcm"), "<script>", "misc.wheel_load", nil,
+		"haru_quick_action_wheel_mcm", OPTIONAL) then
+		RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	end
 	core.status_line("misc", function()
 		return "installed: " .. (#installed > 0 and table.concat(installed, ", ") or "none (mods absent)")
 	end)

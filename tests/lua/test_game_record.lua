@@ -90,12 +90,12 @@ end
 local EXPECT_TABS = { "death", "party", "world", "difficulty", "saves", "other" }
 check(deep_equal(schema.TABS, EXPECT_TABS), "TABS are death, party, world, difficulty, saves, other")
 
-local EXPECT_COUNT = { death = 13, party = 19, world = 23, difficulty = 2, saves = 2, other = 0 }
+local EXPECT_COUNT = { death = 14, party = 19, world = 23, difficulty = 2, saves = 2, other = 0 }
 for _, tab in ipairs(EXPECT_TABS) do
 	check(#schema.items(tab) == EXPECT_COUNT[tab], "tab " .. tab .. " has " .. EXPECT_COUNT[tab] .. " items (docs 3.6)")
 end
 check(#schema.items("nope") == 0, "an unknown tab has no items")
-check(#schema.keys() == 59, "59 catalog keys in all (+2 ZCP population factors, TZ Р68)")
+check(#schema.keys() == 60, "60 catalog keys in all (+2 ZCP population factors, TZ Р68; + wipe_tasks)")
 check(schema.item("c|nope") == nil and schema.item(nil) == nil, "an unknown key has no item")
 
 do
@@ -350,9 +350,9 @@ do
 		local extra = {}
 		for _, k in ipairs(schema.keys()) do
 			local id = k:match("^o|coop/coop_session/(.+)$")
-			if id and core.RULES[id] == nil and id ~= "join_spawn" and id ~= "loot_claim" then extra[#extra + 1] = id end
+			if id and core.RULES[id] == nil and id ~= "join_spawn" and id ~= "loot_claim" and id ~= "wipe_tasks" then extra[#extra + 1] = id end
 		end
-		check(#extra == 0, "no other session rule in the catalog than RULES, join_spawn and loot_claim (" .. table.concat(extra, ",") .. ")")
+		check(#extra == 0, "no other session rule in the catalog than RULES, join_spawn, loot_claim and wipe_tasks (" .. table.concat(extra, ",") .. ")")
 		check(schema.item("o|coop/coop_session/join_spawn").def == "faction_start", "join_spawn is at the faction's base by default (F3a, docs 8.2)")
 	end
 end

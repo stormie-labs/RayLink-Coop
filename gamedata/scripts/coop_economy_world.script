@@ -290,7 +290,7 @@ local function register_events()
 		world_item_taken(peer, id, section, true)
 	end)
 	core.on("loot_roll", function(t, from)
-		local sender = from == 0 and core.follows_world()
+		local sender = from == 0 and coop_mode.follows_world()
 		if not core.event_ok("economy_loot_roll_sender", sender, "world loot roll from unexpected peer %s", tostring(from)) then return end
 		local gs = gs_ready()
 		local id, section = core.int(t.id, 1, 65534), core.word(t.s, 128)

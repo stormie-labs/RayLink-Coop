@@ -8,7 +8,7 @@ coop.is_dedicated = function() return dedicated end
 coop.levels = { map_servers = function()
 	return connected and { { bridge = bridge, level = 2 } } or {}
 end }
-coop_trust.reset_for_test({ default = "log" })
+coop_trust._test.reset({ default = "log" })
 
 local furniture, death_dropped, magazines_data = {}, {}, {}
 hf_obj_manager = {

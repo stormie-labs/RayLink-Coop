@@ -495,10 +495,14 @@ check(picks[1] == 4 and #picks == 1 and s5.id == "construction_site", "one of th
 print("== host: plan and make a character before the world")
 MODE = "host"
 ECO = 1
+local vertex_reads = 0
 function game_graph()
 	return {
 		valid_vertex_id = function(_, gv) return GV_LEVEL[gv] ~= nil end,
-		vertex = function(_, gv) return { level_id = function() return GV_LEVEL[gv] end } end,
+		vertex = function(_, gv)
+			vertex_reads = vertex_reads + 1
+			return { level_id = function() return GV_LEVEL[gv] end }
+		end,
 	}
 end
 INFOS = { story_mode_disabled = true }
@@ -510,6 +514,24 @@ local host_actor = {
 }
 db.actor = host_actor
 math.random = function(n) return n and 1 or 0.5 end
+
+do
+	-- The Co-op host chooses the start using its own actor's map and the engine's graph.
+	local graph, actor_vertex = game_graph, host_actor.game_vertex_id
+	game_graph = nil
+	check(mc.host_start("bandit") == nil, "Co-op: no graph binding gives no start")
+	game_graph = function() return nil end
+	check(mc.host_start("bandit") == nil, "Co-op: an unavailable graph gives no start")
+	game_graph = function() error("graph unavailable") end
+	local ok, start = pcall(mc.host_start, "bandit")
+	check(ok and start == nil, "Co-op: a graph lookup error gives no start")
+	game_graph = graph
+	host_actor.game_vertex_id = function() return 65535 end
+	local reads_before = vertex_reads
+	check(mc.host_start("bandit") == nil and vertex_reads == reads_before,
+		"Co-op: an invalid game vertex gives no start without reading the vertex")
+	host_actor.game_vertex_id = actor_vertex
+end
 
 JOIN_SPAWN = "faction_start" -- the starts of the faction, as before join_spawn (the default is the host)
 local plan = mc.host_plan_character(1, "bandit", "wpn_ak74_old")

@@ -6,11 +6,15 @@ local core = coop_mods_core
 
 local function install(module, method, verb)
 	local binder = core.mod(module)
-	if not core.fn(binder, method) then return end
+	local label = module .. "." .. method
+	if not core.wrap(binder, method, label, nil, module, { required = false }) then return end
 	local manager = core.mod("hf_obj_manager")
 	local hf = core.mod("coop_mods_hf")
-	if not (core.fn(manager, "get_data") and core.fn(manager, "set_data")
-		and core.fn(hf, "publish") and core.fn(hf, "near_ok")) then return end
+	local can_read = core.wrap(manager, "get_data", "hf_obj_manager.get_data", nil, "hf_obj_manager", { required = true })
+	local can_write = core.wrap(manager, "set_data", "hf_obj_manager.set_data", nil, "hf_obj_manager", { required = true })
+	local can_publish = core.wrap(hf, "publish", "coop_mods_hf.publish", nil, "coop_mods_hf", { required = true })
+	local can_check_range = core.wrap(hf, "near_ok", "coop_mods_hf.near_ok", nil, "coop_mods_hf", { required = true })
+	if not (can_read and can_write and can_publish and can_check_range) then return end
 
 	local binding = module .. ".init"
 	local function toggle(t, from)
@@ -34,9 +38,11 @@ local function install(module, method, verb)
 	end
 
 	core.set_limit(verb, 5, 2)
-	if not core.on(verb, toggle, "host") then return end
+	local registered = core.on(verb, toggle, "host")
+	if not core.wrap(nil, "handler", label, nil, module,
+		{ required = true, present = not not registered, reason = "could not register " .. verb }) then return end
 	-- Dot Marks keeps the function by value when its markers are built.
-	core.wrap(binder, method, module .. "." .. method, function(orig)
+	core.wrap(binder, method, label, function(orig)
 		return function(id, ...)
 			if not core.active() then return orig(id, ...) end
 			local wire_id = core.object_id(id) and core.object_id(core.hid(id))

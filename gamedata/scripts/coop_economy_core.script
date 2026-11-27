@@ -77,8 +77,6 @@ function in_session() return api ~= nil and api.is_active() end
 function is_host() return api ~= nil and api.is_active() and api.is_host() end
 -- The dedicated world already answers the facade while it loads its save. Economy work needs the session too.
 function owns_world() return in_session() and coop_mode.decides_world() end
--- Both a player's mirror and a map authority receive world state from the keeper.
-function follows_world() return in_session() and not coop_mode.decides_world() end
 -- Host, or a client that finished loading the host's world.
 function live() return api ~= nil and api.is_active() and api.is_live() end
 function self_id() return api and api.self_id() or -1 end

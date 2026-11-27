@@ -706,6 +706,8 @@ function machine(role, peer, opts)
 			is_host = function() return M.session and role == "host" end,
 			is_client = function() return M.session and role == "client" end,
 			is_live = function() return M.session end,
+			is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+			is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 			self_id = function() return M.peer end,
 			players = function()
 				if not M.session then return {} end

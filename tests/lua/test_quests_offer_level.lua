@@ -59,11 +59,11 @@ end
 local function guards()
 	local host = boot(machine("host", 0), "hostplay")
 	local trust = load_script(host, "coop_trust")
-	local pass = trust.pass
+	local guard = trust.guard
 	local audits = {}
-	trust.pass = function(name, ok, fmt, peer, npc, seq, reason)
+	trust.guard = function(name, ok, fmt, peer, npc, seq, reason)
 		audits[#audits + 1] = { ok = ok, fmt = fmt, peer = peer, reason = reason, at = #host.sent }
-		return pass(name, ok, fmt, peer, npc, seq, reason)
+		return guard(name, ok, fmt, peer, npc, seq, reason)
 	end
 	local function ask(fields)
 		local before = #host.sent
@@ -71,7 +71,7 @@ local function guards()
 		return before
 	end
 	for _, mode in ipairs({ "log", "off" }) do
-		trust.reset_for_test({ default = mode })
+		trust._test.reset({ default = mode })
 		local before = ask({ n = 65535, q = 1e9 + 1, b = true, _peer = 42 })
 		expect_refusal(host, "npc", 0, 0, mode .. ": invalid object and sequence are bounded")
 		local audit = audits[#audits]
@@ -105,16 +105,16 @@ local function guards()
 	ask({ n = NPC, q = 23, b = true })
 	expect_list(host, "stock_task", "a boolean board request can use the 200 m radius")
 
-	-- Review A-REV-E-2 finding 3: an offer request is refused in every trust mode, so with the shipped settings its line says
-	-- "refused", never "would be refused: let through" (honest board batches hit "rate", dead NPCs "npc")
+	-- An offer request the host cannot serve is dropped in every trust mode: coop_trust guards it, so no policy row names it
+	-- and its line says "dropped", never "would be refused: let through" (honest board batches hit "rate", dead NPCs "npc")
 	local shipped = { default = "log" }
 	local fh = io.open("gamedata/configs/mod_system_coop_trust.ltx", "r")
 	local text = fh and fh:read("*a") or ""
 	if fh then fh:close() end
 	local section = text:match("%[coop_trust%]([^%[]*)") or ""
 	for key, value in section:gmatch("\n([%w_]+)%s*=%s*(%w+)") do shipped[key] = value end
-	check(shipped.default == "log" and shipped.offer_request == "refuse", "the shipped policy refuses offer_request (default stays log)")
-	trust.reset_for_test(shipped)
+	check(shipped.default == "log" and shipped.offer_request == nil, "the shipped policy has no offer_request row (default stays log)")
+	trust._test.reset(shipped)
 	local lines = #host.log
 	ask({ n = NPC, q = 24, b = true })
 	expect_refusal(host, "rate", NPC, 24, "shipped policy: the honest batch's rate refusal answers the player as before")
@@ -123,11 +123,12 @@ local function guards()
 	local refused, let = 0, 0
 	for i = lines + 1, #host.log do
 		local l = host.log[i]
-		if l:find("offer_request", 1, true) and l:find("(refused,", 1, true) then refused = refused + 1 end
+		if l:find("offer_request", 1, true) and l:find("(dropped,", 1, true) then refused = refused + 1 end
 		if l:find("let through", 1, true) then let = let + 1 end
 	end
-	check(refused == 2 and let == 0, "both refusals are logged as refused, none as let through (" .. refused .. ", " .. let .. ")")
-	check(trust.status().offer_request.refused == 2, "the refusals are counted as refused")
+	check(refused == 2 and let == 0, "both refusals are logged as dropped, none as let through (" .. refused .. ", " .. let .. ")")
+	local st = trust.status().offer_request
+	check(st and st.guard == true and st.failed == 2, "the refusals are counted by the guard")
 end
 
 local function repeat_offer(M, from, label)
@@ -163,7 +164,7 @@ local function generator_error()
 	end
 	host.env.axr_task_manager.generate_available_tasks = function() error("sfind bad argument #2 (nil)") end
 	local trust = load_script(host, "coop_trust")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	request(host, PLAYER)
 	expect_refusal(host, "error", NPC, 12, "the client receives an error reply when the generator throws")
 	check(not trust.status().offer_request and not has_log(host, "[coop-trust]"),
@@ -291,7 +292,7 @@ local function map_server()
 		"an empty authoritative list completes the batch without a client fallback")
 
 	local trust = load_script(map, "coop_trust")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	NOW = NOW + 2000
 	map.objects[500] = nil
 	map.npc_tasks[NPC] = { "map_task" }

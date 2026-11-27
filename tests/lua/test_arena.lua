@@ -1667,7 +1667,7 @@ end
 -- info, the host's copy synced). Stock takes bar_arena_fight off when Arnie's prize is collected
 -- (dialogs_bar.new_arena_give_reward), in single player always after the fight; in a session anybody may collect a waiting
 -- prize while another player fights. The host's NPC branch for the client's character (increment_npc_reputation on the
--- proxy) never reaches the client: coop_story.cpp progress_frame puts the client's own value back on the proxy.
+-- proxy) never reaches the client: coop_story_progress.cpp progress_frame puts the client's own value back on the proxy.
 -- game_statistics.script:194-219, 284-345, dialogs.script:1823, dialogs_bar.script:48-120, 166-199 of Anomaly 1.5.3, ported
 -- (the faction pick of a kill fixed to neutral: actor_stalker -> arena_enemy is 0 in game_relations.ltx; the elseif chains
 -- of the prizes as loops).

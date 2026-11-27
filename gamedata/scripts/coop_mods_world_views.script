@@ -138,10 +138,19 @@ local function fft_request(t, from)
 end
 
 local function install_fft()
-	local mod = core.mod("game_fast_travel")
-	local _, fn, idx = core.upvalue(core.fn(mod, "spawn_fast_travel_zones"), "zone_spawn_version")
-	if not fn then return end
-	local ok, spawn_zones = core.wrap(mod, "spawn_fast_travel_zones", "game_fast_travel.spawn_fast_travel_zones", function(orig)
+	local script, key = "game_fast_travel", "spawn_fast_travel_zones"
+	local mod = core.mod(script)
+	local label = script .. "." .. key
+	local stock = mod and core.fn(mod, "update_settings") and rawget(mod, "release_date") == nil
+		and rawget(mod, "fast_travel_restrictors") == nil and rawget(mod, "spawned_travel_zones") == nil and not core.fn(mod, key)
+	local found, spawn = core.wrap(mod, key, label, nil, script,
+		{ required = false, inactive = stock, reason = stock and "stock Anomaly fast travel has no travel zones" or nil })
+	if not found then return end
+	local _, fn, idx = core.upvalue(spawn, "zone_spawn_version")
+	local has_version = core.wrap(mod, "zone_spawn_version", label, nil, script,
+		{ required = true, present = fn ~= nil, reason = "no upvalue in spawn_fast_travel_zones" })
+	if not has_version then return end
+	local ok, spawn_zones = core.wrap(mod, key, label, function(orig)
 		return function(...)
 			if not core.active() then return orig(...) end
 		end
@@ -170,7 +179,7 @@ local function install_npe()
 			if graph:vertex(target):level_id() ~= graph:vertex(here):level_id() then return false end
 			return smart.position:distance_to(actor:position()) < (distance or 50)
 		end
-	end)
+	end, "npe_events", { required = false })
 end
 
 -------------------------------------------------------------------------------
@@ -326,12 +335,15 @@ local function install_workshop_tooltip()
 			end
 			return show
 		end
-	end)
+	end, "utils_ui", { required = true })
 end
 
 local function install_workshop()
 	local mod = core.mod("zone_keeper")
-	if not core.fn(mod, "LogItems") then return end
+	if not core.wrap(mod, "LogItems", "zone_keeper.LogItems", nil, "zone_keeper", { required = false }) then
+		if mod then core.wrap(mod, "delete_store", "zone_keeper.delete_store", nil, "zone_keeper", { required = true }) end
+		return
+	end
 	local function leave_to_authority(orig)
 		return function(...)
 			if not core.active() then return orig(...) end
@@ -353,8 +365,13 @@ end
 local function install_dotmarks()
 	local dots = core.mod("dotmarks_main")
 	local hud = core.mod("ui_hud_dotmarks")
-	local read_items = core.fn(hud, "get_inventory_table")
-	if not (dots and read_items and core.fn(hud, "marker_loop_container_updates")) then return end
+	local has_dots = core.wrap(dots, "<script>", "dotmarks_main", nil, "dotmarks_main", { required = false })
+	local hud_policy = { required = has_dots }
+	local has_reader, read_items = core.wrap(hud, "get_inventory_table", "ui_hud_dotmarks.get_inventory_table", nil,
+		"ui_hud_dotmarks", hud_policy)
+	local has_loop = core.wrap(hud, "marker_loop_container_updates", "ui_hud_dotmarks.marker_loop_container_updates", nil,
+		"ui_hud_dotmarks", hud_policy)
+	if not (has_dots and has_reader and has_loop) then return end
 	local scanned = setmetatable({}, { __mode = "k" })
 	local reading
 	-- The mod reads unsearched empty stashes again whenever its cache is nil. Reuse the same

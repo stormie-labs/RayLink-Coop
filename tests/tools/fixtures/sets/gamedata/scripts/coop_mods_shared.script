@@ -1,0 +1,5 @@
+-- Serves Shared Mod, which both builds have. alpha_only is named only in this comment.
+local core = coop_mods_core
+function on_game_start()
+	core.wrap(core.mod("both_mod"), "f", "both_mod.f", function(orig) return orig end, "both_mod", { required = true })
+end

@@ -218,7 +218,7 @@ LUA_PART_TEST_BEFORE = re.compile(r"(?:\b(?:if|elseif|while|until|not)|==|~=)\s*
 # ---- rule patterns ------------------------------------------------------------------------------------------------
 
 CPP_MODE = re.compile(
-    r"\bis_map_server\b|\bis_world_server\b|\bdedicated\s*::|\bg_coop_dedicated\b|\bg_coop_headless\b"
+    r"\bis_map_server\b|\bis_world_server\b|\bdedicated\s*::|\bg_coop_dedicated\b"
     r"|\bg_coop_(?:split_levels|world_server|story_together|soft_host_move|max_map_servers|map_servers_rev"
     r"|mapserver_\w+)\b"
     r"|\bsplit\s*\(\s*\)|\blevels\s*::\s*split\b|(?<![A-Za-z0-9])story_together\b|\bghost_actor\b|\bon_host_level\b"
@@ -285,7 +285,7 @@ LUA_KEYWORDS = frozenset({"if", "elseif", "while", "until", "return", "and", "or
 # pure lookups a srv script may make at load: they change nothing in the process
 LUA_PURE = frozenset({"rawget", "rawequal", "rawlen", "type", "pairs", "ipairs", "next", "select", "tostring", "tonumber",
                       "unpack", "getmetatable", "class", "table.concat", "table.unpack", "table.getn",
-                      "table.maxn", "coop_mode.when_srv", "printf", "print"})
+                      "table.maxn", "coop_mode.when_srv", "printf", "print", "coop_util.logger"})
 # pcall / xpcall run their first argument: pure only when that is a pure function (`pcall(string.format, ...)`)
 LUA_PROTECTED = frozenset({"pcall", "xpcall"})
 # calls that change their first argument: allowed at load only on a table of the script's own (setmetatable also on a

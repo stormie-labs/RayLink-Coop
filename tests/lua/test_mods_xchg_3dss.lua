@@ -106,7 +106,7 @@ if name == "srv_map" then
 	coop.is_host = function() return false end
 	coop.is_map_server = function() return true end
 end
-coop_trust.reset_for_test({ default = "refuse" })
+coop_trust._test.reset({ default = "refuse" })
 local thermal = corpus("z_3dss_thermal_battery")
 local silencer = corpus("z_3dss_silencer_condition")
 AddScriptCallback("actor_on_weapon_fired")

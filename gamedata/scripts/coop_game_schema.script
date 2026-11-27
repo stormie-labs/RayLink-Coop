@@ -208,6 +208,10 @@ c_item("death", "coop_bleedout", "list", { v = { 30, 60, 90, 120, 180, 300 }, un
 c_item("death", "coop_revive_health", "list", { v = { 0.1, 0.2, 0.3, 0.5, 0.75, 1 }, unit = "frac" })
 c_item("death", "coop_checkpoints_group", "check")
 c_item("death", "coop_npc_finish_downed", "check")
+-- The group's tasks when every player is down for good (coop_wipe): cancelled as the stock cancel, or all kept. A rollback
+-- world has no wipe.
+add("death", RULE .. "wipe_tasks", "list", { v = { "cancel", "keep" }, def = "cancel",
+	shown_if = { key = "c|coop_death_mode", any = { "checkpoint", "hardcore" } } })
 
 -- Tab 2. Group and economy
 c_item("party", "coop_friendly_fire", "check")

@@ -101,7 +101,7 @@ local function stand()
 	H.env.coop_mode = load_script(H, "coop_mode")
 	modes.install(H.env.coop_mode, "hostplay")
 	H.env.coop_trust = load_script(H, "coop_trust")
-	H.env.coop_trust.reset_for_test({ default = "refuse" })
+	H.env.coop_trust._test.reset({ default = "refuse" })
 	local locks = {}
 	H.env.coop.talk_recent = function(peer, npc_id, max_age)
 		local lock = locks[npc_id]

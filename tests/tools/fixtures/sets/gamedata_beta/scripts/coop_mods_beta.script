@@ -1,0 +1,2 @@
+-- Serves Beta Mod of the beta build.
+local m = coop_mods_core.mod("beta_only")

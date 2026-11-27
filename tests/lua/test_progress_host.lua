@@ -58,7 +58,7 @@ modes.install(coop_mode, mode)
 local P = coop_progress_check
 local T = coop_trust
 local C = coop_mods_core
-T.reset_for_test({ default = "refuse" })
+T._test.reset({ default = "refuse" })
 coop_mods_pdata.register("skills_levels", { prime = { "haru_skills" } })
 SendScriptCallback("actor_on_first_update") -- let the other adapters install first
 local release_item = death_manager.create_release_item
@@ -145,7 +145,7 @@ local function progress_lines()
 	end
 	return n
 end
-T.reset_for_test({ default = "log" })
+T._test.reset({ default = "log" })
 record = report({ skills_levels = inflated }, "inflated-log")
 check(record and record.d.skills_levels.endurance.experience == 10000
 	and log_has("would be refused") and sent_count("mods.pd_fix") == 0,
@@ -180,7 +180,7 @@ P.clear()
 alife_storage_manager.CALifeStorageManager_load(save)
 check(select(2, P.skill_of(PROXY, "endurance")), "world reload restores the confirmed snapshot")
 
-T.reset_for_test({ default = "refuse" })
+T._test.reset({ default = "refuse" })
 record = report({ skills_levels = increased }, "inflated-refuse")
 local fix, wire = sent("mods.pd_fix")
 check(record and record.d.skills_levels.endurance.experience < 10000

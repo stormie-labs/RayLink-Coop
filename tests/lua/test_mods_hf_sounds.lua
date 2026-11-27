@@ -175,7 +175,7 @@ for _, name in ipairs(modes.names()) do
 		check(not capture("hf_cat_sleep", 3), "cat state stays on the cat's map")
 
 		-- m29:4 the same handler runs on the decider for a remote player and the local playing host.
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		use_on_decider(name, "hf_cat_use", { o = crate:id() })
 		player._pos = vec3(40, 0, 0)
 		use_on_decider(name, "hf_cat_use", { o = CAT })
@@ -220,7 +220,7 @@ for _, name in ipairs(modes.names()) do
 				"co-op host's key plays immediately and is sent only to listeners")
 		end
 		SENT = {}
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		use_on_decider(name, "hf_piano_play", { o = PIANO, i = 2, n = 2, v = 3 })
 		local bounded = capture("hf_piano_note", 2)
 		local gain_check = coop_trust.status().hf_piano_play_volume

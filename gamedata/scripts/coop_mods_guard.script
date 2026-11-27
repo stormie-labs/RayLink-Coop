@@ -674,8 +674,7 @@ local function module_of(name) return function() return core.mod(name) end end
 local function class_of(name, cls)
 	return function()
 		local m = core.mod(name)
-		local ok, c = pcall(function() return m and m[cls] end)
-		return ok and c or nil
+		return m and m[cls]
 	end
 end
 
@@ -688,28 +687,32 @@ local function pending_mutation(orig)
 end
 
 local GUARDS = {
-	{ label = "zzzz_arti_jamming_repairs.replace_part", tbl = module_of("zzzz_arti_jamming_repairs"), key = "replace_part", make = pending_mutation },
-	{ label = "zzzz_arti_jamming_repairs.act_fieldstrip", tbl = module_of("zzzz_arti_jamming_repairs"), key = "act_fieldstrip", make = pending_mutation },
-	{ label = "item_parts.func_disassembly", tbl = module_of("item_parts"), key = "func_disassembly", make = pending_mutation },
-	{ label = "item_parts.disassembly_weapon", tbl = module_of("item_parts"), key = "disassembly_weapon", make = pending_mutation },
-	{ label = "_G.alife_clone_weapon", tbl = function() return _G end, key = "alife_clone_weapon",
+	{ label = "zzzz_arti_jamming_repairs.replace_part", tbl = module_of("zzzz_arti_jamming_repairs"), key = "replace_part",
+		script = "zzzz_arti_jamming_repairs", optional = true, make = pending_mutation },
+	{ label = "zzzz_arti_jamming_repairs.act_fieldstrip", tbl = module_of("zzzz_arti_jamming_repairs"), key = "act_fieldstrip",
+		script = "zzzz_arti_jamming_repairs", optional = true, make = pending_mutation },
+	{ label = "item_parts.func_disassembly", tbl = module_of("item_parts"), key = "func_disassembly",
+		script = "item_parts", make = pending_mutation },
+	{ label = "item_parts.disassembly_weapon", tbl = module_of("item_parts"), key = "disassembly_weapon",
+		script = "item_parts", make = pending_mutation },
+	{ label = "_G.alife_clone_weapon", tbl = function() return _G end, key = "alife_clone_weapon", script = "_g",
 		make = swap_guard(function(se, section, parent_id) return se, parent_id end) },
-	{ label = "item_weapon.attach_scope", tbl = module_of("item_weapon"), key = "attach_scope",
+	{ label = "item_weapon.attach_scope", tbl = module_of("item_weapon"), key = "attach_scope", script = "item_weapon",
 		make = function(orig)
 			return fit_after_answer(swap_guard(function(item, weapon)
 				if item ~= nil and weapon ~= nil and variant_weapon(weapon) then return weapon end
 			end)(orig))
 		end },
-	{ label = "item_weapon.detach_scope", tbl = module_of("item_weapon"), key = "detach_scope",
+	{ label = "item_weapon.detach_scope", tbl = module_of("item_weapon"), key = "detach_scope", script = "item_weapon",
 		make = swap_guard(function(weapon)
 			if weapon ~= nil and scoped_variant(weapon) then return weapon end
 		end) },
-	{ label = "utils_item.attach_addon", tbl = module_of("utils_item"), key = "attach_addon",
+	{ label = "utils_item.attach_addon", tbl = module_of("utils_item"), key = "attach_addon", script = "utils_item",
 		make = swap_guard(function(wpn, addon, typ)
 			local ws, as = section_of(wpn), section_of(addon)
 			if typ == "scope" and ws ~= nil and as ~= nil and section_exists(ws .. "_" .. as) then return wpn end
 		end) },
-	{ label = "utils_item.detach_addon", tbl = module_of("utils_item"), key = "detach_addon",
+	{ label = "utils_item.detach_addon", tbl = module_of("utils_item"), key = "detach_addon", script = "utils_item",
 		make = swap_guard(function(wpn, addon, typ)
 			if typ == "scope" and wpn ~= nil and scoped_variant(wpn) then
 				-- a gun in a box or a body: coop_mods_items takes it into the bag first and runs the detach there, through
@@ -721,30 +724,33 @@ local GUARDS = {
 			end
 		end) },
 	{ label = "QScopeWheelOption.Attach", tbl = class_of("haru_quick_action_wheel_mcm", "QScopeWheelOption"),
-		key = "Attach",
+		key = "Attach", point = "QScopeWheelOption.Attach", script = "haru_quick_action_wheel_mcm", optional = true,
 		make = swap_guard(function(self, obj, wpn)
 			if wpn ~= nil and not engine_scope(wpn) and variant_weapon(wpn) then return wpn end
 		end) },
 	{ label = "QScopeWheelOption.Detach", tbl = class_of("haru_quick_action_wheel_mcm", "QScopeWheelOption"),
-		key = "Detach",
+		key = "Detach", point = "QScopeWheelOption.Detach", script = "haru_quick_action_wheel_mcm", optional = true,
 		make = swap_guard(function(self, wpn)
 			if wpn ~= nil and not engine_scope(wpn) and scoped_variant(wpn) then return wpn end
 		end) },
-	{ label = "itms_manager.create_item", tbl = module_of("itms_manager"), key = "create_item", make = cond_create },
-	{ label = "itms_manager.dropdrop_ArtyContainer", tbl = module_of("itms_manager"), key = "dropdrop_ArtyContainer",
+	{ label = "itms_manager.create_item", tbl = module_of("itms_manager"), key = "create_item",
+		script = "itms_manager", make = cond_create },
+	{ label = "itms_manager.dropdrop_ArtyContainer", tbl = module_of("itms_manager"), key = "dropdrop_ArtyContainer", script = "itms_manager",
 		make = deferred("artefact into a container") },
-	{ label = "itms_manager.use_arty_container", tbl = module_of("itms_manager"), key = "use_arty_container",
+	{ label = "itms_manager.use_arty_container", tbl = module_of("itms_manager"), key = "use_arty_container", script = "itms_manager",
 		make = deferred("artefact out of a container") },
 	{ label = "item_cooking.UICook.OnCook", tbl = class_of("item_cooking", "UICook"), key = "OnCook",
-		make = settle_after(the_window) },
+		point = "UICook.OnCook", script = "item_cooking", make = settle_after(the_window) },
 	{ label = "ui_workshop.UIWorkshopCraft.Craft", tbl = class_of("ui_workshop", "UIWorkshopCraft"), key = "Craft",
-		make = settle_after(its_owner) },
+		point = "UIWorkshopCraft.Craft", script = "ui_workshop", make = settle_after(its_owner) },
 	{ label = "ui_workshop.UIWorkshopRepair.Repair", tbl = class_of("ui_workshop", "UIWorkshopRepair"), key = "Repair",
-		make = settle_after(its_owner) },
+		point = "UIWorkshopRepair.Repair", script = "ui_workshop", make = settle_after(its_owner) },
 	{ label = "ui_workshop.UIWorkshopUpgrade.Upgrade", tbl = class_of("ui_workshop", "UIWorkshopUpgrade"),
-		key = "Upgrade", make = settle_after(its_owner) },
-	{ label = "af_inspect.inspect", tbl = module_of("af_inspect"), key = "inspect", make = inspect_guard },
-	{ label = "item_weapon.ammo_aggregation", tbl = module_of("item_weapon"), key = "ammo_aggregation", make = own_ammo_only },
+		key = "Upgrade", point = "UIWorkshopUpgrade.Upgrade", script = "ui_workshop", make = settle_after(its_owner) },
+	{ label = "af_inspect.inspect", tbl = module_of("af_inspect"), key = "inspect",
+		script = "af_inspect", optional = true, make = inspect_guard },
+	{ label = "item_weapon.ammo_aggregation", tbl = module_of("item_weapon"), key = "ammo_aggregation",
+		script = "item_weapon", make = own_ammo_only },
 }
 for _, g in ipairs(GUARDS) do g.n = 0 end
 
@@ -799,13 +805,14 @@ local function no_stash_arg(index)
 end
 
 local STASH_GUARDS = {
-	{ label = "_G.GetStashesInRange", tbl = function() return _G end, key = "GetStashesInRange", make = no_stashes },
+	{ label = "_G.GetStashesInRange", tbl = function() return _G end, key = "GetStashesInRange",
+		script = "zzzzzz_ui_workshop_nearby_stashes", optional = true, make = no_stashes },
 	{ label = "_G.collect_amount_in_range", tbl = function() return _G end, key = "collect_amount_in_range",
-		make = no_stash_arg(3) },
+		script = "zzzzzz_ui_workshop_nearby_stashes", optional = true, make = no_stash_arg(3) },
 	{ label = "ui_furniture_workshop.OpenWorkshop", tbl = module_of("ui_furniture_workshop"), key = "OpenWorkshop",
-		make = no_stash_arg(1) },
+		script = "ui_furniture_workshop", optional = true, make = no_stash_arg(1) },
 	{ label = "ui_workshop.get_workshop_ui", tbl = module_of("ui_workshop"), key = "get_workshop_ui",
-		make = no_stash_arg(5) },
+		script = "ui_workshop", make = no_stash_arg(5) },
 }
 for _, g in ipairs(STASH_GUARDS) do
 	g.n = 0
@@ -820,11 +827,24 @@ local function current(tbl, key)
 	return core.fn(tbl, key)
 end
 
+local GUARD_RESOLVED = { present = true }
 local function ensure(g)
-	local ok, tbl = pcall(g.tbl)
-	if not (ok and tbl) then return end
+	local ok, tbl = core.install("guard", "resolve " .. g.label, g.tbl)
+	if not (ok and tbl) then
+		core.wrap(nil, g.point or g.key, g.label, nil, g.script, {
+			required = not g.optional, present = false, logged = not ok,
+			reason = ok and "guard table unavailable" or tostring(tbl),
+		})
+		return
+	end
 	local cur = current(tbl, g.key)
-	if not cur or cur == g.fn then return end
+	if not cur then
+		core.wrap(tbl, g.point or g.key, g.label, nil, g.script, {
+			required = not g.optional, present = false, reason = "function unavailable",
+		})
+		return
+	end
+	if cur == g.fn then return end
 	if g.n >= MAX_REWRAPS then
 		if not g.gave_up then
 			g.gave_up = true
@@ -840,6 +860,7 @@ local function ensure(g)
 	end
 	g.fn = w
 	g.n = g.n + 1
+	core.wrap(tbl, g.point or g.key, g.label, nil, g.script, GUARD_RESOLVED)
 	if g.n == 1 then
 		local list = core.wrapped
 		if type(list) == "table" then list[#list + 1] = g.label end
@@ -858,29 +879,50 @@ end
 -- the very files its on_game_start opens, once, when they are still nil; its on_game_start later assigns its own (the
 -- same files).
 local CRAFT_TIP_MOD = "zzz_craft_use_in_tooltip_mcm"
+local CRAFT_TIP_LABEL = "guard.craft_tooltip"
 local CRAFT_TIP_INI = {
-	{ fn = "getCraftableItems", up = "ini_craft", file = "items\\settings\\craft.ltx" },
-	{ fn = "getCookableItems", up = "ini_cook", file = "items\\settings\\cook.ltx" },
+	{ fn = "getCraftableItems", up = "ini_craft", file = "items\\settings\\craft.ltx", label = CRAFT_TIP_LABEL .. ".getCraftableItems" },
+	{ fn = "getCookableItems", up = "ini_cook", file = "items\\settings\\cook.ltx", label = CRAFT_TIP_LABEL .. ".getCookableItems" },
 }
+local CRAFT_TIP_OPTIONAL = { required = false }
+local CRAFT_TIP_PENDING = { required = false, pending = true }
+local CRAFT_TIP_NO_FUNCTION = { required = true, present = false, reason = "function unavailable" }
+local CRAFT_TIP_NO_INI = { required = true, present = false, reason = "private INI binding unavailable" }
+local craft_tip_expected, craft_tip_started, craft_tip_module
 
 local function fill_ini_upvalue(f, name, file)
 	for i = 1, 255 do
 		local n, v = debug.getupvalue(f, i)
-		if n == nil then return end
+		if n == nil then return false end
 		if n == name then
 			if v == nil then debug.setupvalue(f, i, ini_file(file)) end
-			return
+			return true
 		end
 	end
+	return false
 end
 
 function craft_tooltip_ready()
 	local m = rawget(_G, CRAFT_TIP_MOD)
-	if type(m) ~= "table" then return end
+	if type(m) ~= "table" then
+		if craft_tip_expected and not craft_tip_started then
+			local policy = m == nil and CRAFT_TIP_PENDING or CRAFT_TIP_OPTIONAL
+			core.wrap(m, "<script>", CRAFT_TIP_LABEL, nil, CRAFT_TIP_MOD, policy)
+		end
+		return
+	end
+	if m ~= craft_tip_module then
+		core.wrap(m, "<script>", CRAFT_TIP_LABEL, nil, CRAFT_TIP_MOD, CRAFT_TIP_OPTIONAL)
+		craft_tip_module = m
+	end
 	for _, u in ipairs(CRAFT_TIP_INI) do
 		local f = rawget(m, u.fn)
-		if type(f) == "function" then
-			core.install("guard", "craft tooltip " .. u.up, fill_ini_upvalue, f, u.up, u.file)
+		local callable = type(f) == "function" and GUARD_RESOLVED or CRAFT_TIP_NO_FUNCTION
+		if core.wrap(m, u.fn, u.label, nil, CRAFT_TIP_MOD, callable) then
+			local ok, found = core.install("guard", "craft tooltip " .. u.up, fill_ini_upvalue, f, u.up, u.file)
+			local policy = ok and (found and GUARD_RESOLVED or CRAFT_TIP_NO_INI)
+				or { required = true, present = false, logged = true, reason = tostring(found) }
+			core.wrap(m, u.up, u.label, nil, CRAFT_TIP_MOD, policy)
 		end
 	end
 end
@@ -890,9 +932,24 @@ end
 local craft_tip_wrapper = nil
 local function install_craft_tooltip()
 	if craft_tip_wrapper then return end
-	local ok, ui = pcall(function() return utils_ui end)
-	local cls = ok and type(ui) == "table" and ui.UIInfoItem
-	local prev = type(cls) == "table" and cls.Update
+	craft_tip_expected = type(rawget(_G, CRAFT_TIP_MOD)) == "table"
+		or not not getFS():exist("$game_scripts$", CRAFT_TIP_MOD .. ".script")
+	local label = CRAFT_TIP_LABEL .. ".Update"
+	local prev, cls
+	local function resolve_class()
+		local ui = utils_ui
+		cls = type(ui) == "table" and ui.UIInfoItem
+		prev = type(cls) == "table" and cls.Update
+	end
+	if craft_tip_expected then
+		local ok, err = core.install("guard", "resolve " .. label, resolve_class)
+		core.wrap(cls, "Update", label, nil, "utils_ui", {
+			required = true, present = type(prev) == "function", logged = not ok,
+			reason = ok and "UIInfoItem.Update unavailable" or tostring(err),
+		})
+	else
+		pcall(resolve_class)
+	end
 	if type(prev) ~= "function" then return end
 	craft_tip_wrapper = function(self, ...)
 		craft_tooltip_ready()
@@ -936,6 +993,8 @@ end
 function on_game_start()
 	if not api then return end
 	core.install("guard", "start", function()
+		craft_tip_started = true
+		core.wrap(rawget(_G, CRAFT_TIP_MOD), "<script>", CRAFT_TIP_LABEL, nil, CRAFT_TIP_MOD, CRAFT_TIP_OPTIONAL)
 		install_craft_tooltip()
 		RegisterScriptCallback("actor_on_update", actor_on_update)
 		RegisterScriptCallback("actor_on_item_take", function() takes = takes + 1 end) -- the product of a craft came
@@ -944,4 +1003,4 @@ function on_game_start()
 end
 
 -- at load as well: a window before the world (main menu) gets no on_game_start
-if api then pcall(install_craft_tooltip) end
+if api then core.install("guard", "craft tooltip before menu", install_craft_tooltip) end

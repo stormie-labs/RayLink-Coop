@@ -41,15 +41,20 @@
 		</line>
 	</chat_feed>
 
-	<!-- Team panel ("Visor", TZ 6.13 / R61: the owner's v1 frame; scripts\coop_core_hud.script UICoopParty): one row per
-	     other player, top left, rows straight under each other (58 px at 1080), the whole panel one root on the near depth
-	     layer (coop_hud_depth). These nodes give the textures and fonts; the script places and sizes everything (its own
-	     constants V, px at 1080) and sets colours (player colours: [coop_player_colors]) and the Visor textures / fonts
-	     (ui_coop_hud3 atlas coop_h3_*, coop_hud3_fonts) when they exist, else the HUD v2 ones named here.
-	     bracket: the "[" in his colour; bar: the health segments and the sweep cursor; pulse: one beat of a dying player's
-	     heart (coop_h3_pulse_0..7); label: nick, distance, timer (with their shadows; not named `text`: InitStatic("team_row")
-	     would read it as the row's own font node and FATAL on pTmpFont); icon: host star and the state badge; arrow turns
-	     (heading="1": the box stays square, the engine applies the aspect).
+	<!-- Team panel (scripts\coop_core_hud.script UICoopParty): one row per other player, in the place and the look the build
+	     declares ([coop_hud_layout] team_corner, team_skin; the looks: scripts\coop_hud_layout.script SKINS). These nodes give
+	     the textures and fonts; the script places and sizes everything and sets the colours (player colours:
+	     [coop_player_colors]).
+	     The companion look (a plain install): a row is the stock companion slot of Anomaly (ui_hud.xml companion_list:slot),
+	     sized by the script in screen px as the stock's: plate (the slot's background), face (his portrait), danger (the stock
+	     danger indicator), role (the stock team_role mark and its shadow), line (the stock distance text: right / bottom,
+	     letterica16, 200), nick (the same box, left / top), hp (the stock health bar: its texture, its 62,74,74 background,
+	     red -> yellow -> green; a progress bar cuts its items to the bar, so they keep the stock 80 x 4).
+	     The Visor look (a build's layer): bracket: the "[" in his colour; bar: the health segments and the sweep cursor;
+	     pulse: one beat of a dying player's heart (coop_h3_pulse_0..7); label: nick, distance, timer (with their shadows);
+	     icon: host star and the state badge; arrow turns (heading="1": the box stays square, the engine applies the aspect);
+	     the Visor textures / fonts (ui_coop_hud3 atlas coop_h3_*, coop_hud3_fonts) when they exist, else the HUD v2 ones.
+	     No child is named `text`: InitStatic("team_row") would read it as the row's own font node and FATAL on pTmpFont.
 	     Textures: configs\ui\textures_descr\ui_coop_hud.xml (tools\make_hud_atlas.py), ui_coop_hud3.xml. -->
 	<team_row x="0" y="0" width="1" height="1">
 		<bar x="0" y="0" width="30" height="5" stretch="1">
@@ -70,5 +75,30 @@
 		<pulse x="0" y="0" width="16" height="15" stretch="1">
 			<texture>coop_hud_white</texture>
 		</pulse>
+		<plate x="0" y="0" width="90" height="67" stretch="1">
+			<texture a="150">ui_inGame2_companion_hud_slot</texture>
+		</plate>
+		<face x="5" y="4" width="80" height="51" stretch="1"/>
+		<danger x="5" y="4" width="80" height="51" stretch="1">
+			<texture a="100">ui_inGame2_companion_danger_indicator</texture>
+		</danger>
+		<role x="74" y="4" width="11" height="11" stretch="1"/>
+		<line x="5" y="4" width="80" height="51" stretch="1">
+			<text complex_mode="0" r="200" g="200" b="200" align="r" vert_align="b" font="letterica16"/>
+		</line>
+		<nick x="5" y="4" width="66" height="51" stretch="1">
+			<text complex_mode="0" r="200" g="200" b="200" align="l" vert_align="t" font="letterica16"/>
+		</nick>
+		<hp x="5" y="57" width="80" height="4" stretch="1" horz="1" min="0" max="1" pos="0" snap_no_delay="1">
+			<background x="0" y="0" width="80" height="4" stretch="1">
+				<texture r="62" g="74" b="74">ui_inGame2_companion_health_bar</texture>
+			</background>
+			<progress x="0" y="0" width="80" height="4" stretch="1">
+				<texture>ui_inGame2_companion_health_bar</texture>
+			</progress>
+			<min_color r="255" g="50" b="50"/>
+			<middle_color r="255" g="255" b="80"/>
+			<max_color r="70" g="255" b="120"/>
+		</hp>
 	</team_row>
 </w>

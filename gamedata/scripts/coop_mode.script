@@ -16,6 +16,7 @@
 		decider(peer)        "this" | "other" | "nobody": who decides for that player's character
 		actor_is_player()    this process's own actor is a player (false: a server's ghost)
 		decides_world()      this process decides the world (offline, time, story, money, the save)
+		follows_world()      a session runs and this process does not decide its world
 		leads_here()         this process leads the map it has loaded (objects, AI, physics)
 		is_player_mirror()   this process is a player's machine: its objects are copies
 		seat_plays(peer)     the seat of that peer plays a character (seat 0: is the host's seat a player)
@@ -30,7 +31,7 @@
 		far()                the far view (the server's coop_srv_quests_far, which looks at the maps of other processes),
 		                     or the stub of the co-op and single player: no scope, everything runs here. Always a table
 		                     with in_scope level_of_id order fallback with_level_of with_target at_home object note_fail
-		                     print_status add_death_listener (a function the layer's view lacks is the stub's)
+		                     print_status (a function the layer's view lacks is the stub's)
 		writes(id)           this process writes the object (creates under it, releases it, changes it): the co-op host
 		                     and single player always; a player's machine never; a world server or a map server by the writer
 		                     rule (who leads the object's map, who holds its unit). A process that does not write it asks.
@@ -40,6 +41,7 @@
 		share_up(name, get, set[, every])    a table a map server tells the world server (F-SHARE): kept by
 		share_down(name, get, set[, every])  coop_quests_core in every process, carried by the server's share
 		                     (coop_srv_levels_share) only; nothing carries it in the co-op. True when kept
+		add_death_listener(callback, f)  keeps a handler for a death reported by the process that leads the map
 	Delivery:
 		on_level_request(name, fn[, door])  a player's request to the logic of the map he stands on, event `name`:
 		                     fn(payload, from, relayed) runs on the process that leads that map, `from` = the player;
@@ -136,6 +138,11 @@ local function core_quests()
 	return type(q) == "table" and q or nil
 end
 
+function add_death_listener(callback, f)
+	local q = core_quests()
+	if q and type(q.add_death_listener) == "function" then q.add_death_listener(callback, f) end
+end
+
 local FAR_STUB = {
 	in_scope = function() return nil end, -- no other map is looked at
 	level_of_id = function() return nil end,
@@ -147,12 +154,6 @@ local FAR_STUB = {
 	object = function() return nil end,
 	note_fail = function() end,
 	print_status = function() end,
-	-- the Core keeps the handlers (coop_quests_core.add_death_listener) in every process: a server's death relay reads them
-	-- whenever its layer comes to answer; the caller registers its stock callback itself
-	add_death_listener = function(callback, f)
-		local q = core_quests()
-		if q and type(q.add_death_listener) == "function" then q.add_death_listener(callback, f) end
-	end,
 }
 
 -------------------------------------------------------------------------------
@@ -165,7 +166,7 @@ local flushing = false
 -- under, and the answer. NOT_KEPT is a value no stamp call returns, not even a failing one, so it never matches.
 -- `generation` counts every forget().
 local NOT_KEPT = {}
-local kept_stamp = { actor_is_player = NOT_KEPT, decides_world = NOT_KEPT, leads_here = NOT_KEPT,
+local kept_stamp = { actor_is_player = NOT_KEPT, decides_world = NOT_KEPT, follows_world = NOT_KEPT, leads_here = NOT_KEPT,
 	is_player_mirror = NOT_KEPT, group_travels = NOT_KEPT }
 local kept_value = {}
 local generation = 0
@@ -296,28 +297,44 @@ end
 local stamp_of = api and api.mode_stamp
 if type(stamp_of) ~= "function" then stamp_of = nil end
 
-local answer = ask
+local kept_at
 
-local function kept(k)
-	local ok, stamp = pcall(stamp_of)
+local function read_answer(k, stamp)
+	if k ~= "follows_world" then return ask(k), true end
+	local active, ok = coop_util.active()
+	if not active then return false, ok end
+	-- An active session can precede layer installation. The default answer then follows the world.
+	if type(stamp) == "number" then return kept_at("decides_world", stamp) ~= true, true end
+	return ask("decides_world") ~= true, true
+end
+
+local answer = read_answer
+
+kept_at = function(k, stamp)
 	if kept_stamp[k] == stamp then return kept_value[k] end
-	if not ok then
-		log("! coop.mode_stamp failed, the answers are asked every time from now on: %s", tostring(stamp))
-		answer = ask
-		return ask(k)
-	end
 	local gen, faults_before = generation, fault_count
-	local v = ask(k)
-	if type(stamp) == "number" and gen == generation and faults_before == fault_count then
+	local v, cacheable = read_answer(k, stamp)
+	if cacheable and type(stamp) == "number" and gen == generation and faults_before == fault_count then
 		kept_stamp[k], kept_value[k] = stamp, v
 	end
 	return v
+end
+
+local function kept(k)
+	local ok, stamp = pcall(stamp_of)
+	if not ok then
+		log("! coop.mode_stamp failed, the answers are asked every time from now on: %s", tostring(stamp))
+		answer = read_answer
+		return read_answer(k)
+	end
+	return kept_at(k, stamp)
 end
 
 if stamp_of then answer = kept end
 
 function actor_is_player() return answer("actor_is_player") == true end
 function decides_world() return answer("decides_world") == true end
+function follows_world() return answer("follows_world") == true end
 function leads_here() return answer("leads_here") == true end
 function is_player_mirror() return answer("is_player_mirror") == true end
 function group_travels() return answer("group_travels") == true end
@@ -431,7 +448,7 @@ function share_down(name, get, set, every) return share("share_down", name, get,
 -- (the environment this file runs in), where callers find coop_mode.x.
 timing_sites = { [getfenv(1)] = {
 	where = "where", decider = "decider", actor_is_player = "actor_is_player", decides_world = "decides_world",
-	leads_here = "leads_here", is_player_mirror = "is_player_mirror", seat_plays = "seat_plays",
+	follows_world = "follows_world", leads_here = "leads_here", is_player_mirror = "is_player_mirror", seat_plays = "seat_plays",
 	group_travels = "group_travels", leads_for_world_elsewhere = "leads_for_world_elsewhere", writes = "writes",
 	presence = "presence", op_done = "op_done", from_level = "from_level", facts_of = "facts_of", hook = "hook",
 	far = "far",
@@ -532,7 +549,7 @@ local function actor_on_update()
 end
 
 function on_game_start()
-	coop_util.add_status("coop_mode")
+	coop_util.add_status("coop_mode", 260)
 	if not api then return end -- an exe without co-op: no layer ever answers
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 end

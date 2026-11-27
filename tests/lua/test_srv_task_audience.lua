@@ -614,7 +614,7 @@ do
 		asked[#asked + 1] = { id = id, peer = peer }
 		return not (id == "t_eng" and peer == 1)
 	end }
-	-- coop_story.cpp host_on_task_give: lua_note("taker", id, from), then tm:give_task(id, giver) on the host
+	-- coop_story_tasks.cpp host_on_task_give: lua_note("taker", id, from), then tm:give_task(id, giver) on the host
 	CT.host_note("t_eng", "taker", 1)
 	local ok, err = pcall(function() Hm.tm:give_task("t_eng", 700) end)
 	check(ok, "a refused give raises no error (" .. tostring(err) .. ")")

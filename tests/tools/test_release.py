@@ -128,7 +128,7 @@ def test_dev_names():
     n = release.names_for("dev", "57")
     assert (n.tag, n.version, n.asset) == ("dev-57", "0.57.0-dev", "anomaly-coop-0.57.0-dev.zip")
     assert n.prerelease and not n.moves_main
-    assert "RayLink Engine dev" in n.exe_labels and n.work == "temp/dev-57"
+    assert n.exe_labels == ("RayLink Engine b57",) and n.work == "temp/dev-57"
 
 
 def test_dev_point_build_matches_dev_42_1():
@@ -159,12 +159,15 @@ def test_last_release_tag_is_by_build_number_per_channel():
 
 # --- notes -----------------------------------------------------------------------------------------------------------
 
-def test_published_b56_notes_pass():
-    for name in ("notes-coop.md", "notes-engine.md"):
-        path = ROOT / "temp" / "b56" / name
-        if not path.is_file():
-            pytest.skip("temp/b56 notes are not here")
-        assert release.notes_problems(path.read_text(encoding="utf-8")) == [], name
+@pytest.mark.parametrize("name", ["notes-coop.md", "notes-engine.md"])
+def test_representative_release_notes_pass(name):
+    path = Path(__file__).parent / "fixtures" / "release" / name
+    notes = path.read_text(encoding="utf-8")
+    assert release.notes_problems(notes) == []
+    summary = "Проверки: пройдены проверки обоих режимов и комплекта."
+    assert release.notes_problems(notes + "\n" + summary) == [
+        f"line {len(notes.splitlines()) + 2}: a line about checks: {summary}"
+    ]
 
 
 @pytest.mark.parametrize("line", [
@@ -325,15 +328,14 @@ class Tree:
         return done(args, "".join(f"100644 blob {sha}\t{path}\0" for path, sha in tree.items()))
 
 
-def package(tmp_path, files: dict) -> tuple[Path, release.Names, str]:
-    n = release.names_for("dev", "57")
-    exe = b"MZ RayLink Engine dev"
+def package(tmp_path, files: dict, n=None, exe=b"MZ RayLink Engine b57\0", engine_label=None) -> tuple[Path, release.Names, str]:
+    n = n or release.names_for("dev", "57")
     exe_hash = hashlib.sha256(exe).hexdigest()
     archive = tmp_path / n.asset
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr(f"Anomaly Coop - Engine/bin/{release.EXE_NAME}", exe)
-        z.writestr("anomaly-coop-release.txt", f"Anomaly Coop {n.version}\n{PROJECT[:7]} {ENGINE[:7]}\n{exe_hash}\n"
-                                               "RayLink Engine dev\n")
+        z.writestr("anomaly-coop-release.txt", f"Anomaly Coop {n.version}\n{PROJECT[:7]} {exe_hash}\n"
+                                               f"engine        {engine_label or n.exe_labels[0]}, commit {ENGINE[:7]}\n")
         z.writestr("fomod/info.xml", f"<fomod><Version>{n.version}</Version></fomod>")
         z.writestr("fomod/ModuleConfig.xml", "<config/>")
         for name, data in files.items():
@@ -370,6 +372,12 @@ def test_engine_gamedata_entries_are_the_engine_repositorys_blobs(tmp_path):
     assert got["compared"] == 1
 
 
+def test_release_package_metadata_names_the_exact_engine_stamp(work):
+    n = release.names_for("stable", "57")
+    archive, _, exe_hash = package(work, {}, n=n, exe=b"MZ RayLink Engine b57\0", engine_label="RayLink Engine b570")
+    with pytest.raises(release.Refused, match="no engine label of this build"):
+        release.check_package(work, n, archive, exe_hash, PROJECT, ENGINE, None)
+
 
 # --- review 6 (round 7), residual (a): the exe the gate judged is the exe that ships -------------------------------------
 # verify used to hand check_gates the exe's own path and then read that path again for the label, the hash, the package
@@ -398,8 +406,8 @@ class SwapFake(Fake):
         return super().__call__(args, cwd)
 
 
-def whole_verify(tmp_path, exe: bytes, packaged: bytes, swap: bytes, target: str):
-    n = release.names_for("dev", "57")
+def whole_verify(tmp_path, exe: bytes, packaged: bytes, swap: bytes, target: str, *, channel="dev", build="57"):
+    n = release.names_for(channel, build)
     original = tmp_path / "engine-ci" / "AnomalyDX11AVX.exe"
     original.parent.mkdir(parents=True)
     original.write_bytes(exe)
@@ -407,17 +415,94 @@ def whole_verify(tmp_path, exe: bytes, packaged: bytes, swap: bytes, target: str
     work.mkdir(parents=True)
     for name in release.NOTES:
         (work / name).write_text("Что нового: торговля у костра.\n", encoding="utf-8")
-    archive = tmp_path / "releases" / n.asset
-    archive.parent.mkdir()
-    packaged_hash = hashlib.sha256(packaged).hexdigest()
-    with zipfile.ZipFile(archive, "w") as z:
-        z.writestr(f"Anomaly Coop - Engine/bin/{release.EXE_NAME}", packaged)
-        z.writestr("anomaly-coop-release.txt", f"Anomaly Coop {n.version}\n{PROJECT[:7]} {ENGINE[:7]}\n{packaged_hash}\n"
-                                               "RayLink Engine dev\n")
-        z.writestr("fomod/info.xml", f"<fomod><Version>{n.version}</Version></fomod>")
-        z.writestr("fomod/ModuleConfig.xml", "<config/>")
-    fake = SwapFake(original, swap, target, root=tmp_path)
-    return n, original, fake, lambda: release.verify(n, tmp_path, "dev-42.1", original, fake)
+    packages = tmp_path / "releases"
+    packages.mkdir()
+    package(packages, {}, n=n, exe=packaged)
+    fake = SwapFake(original, swap, target, root=tmp_path, points_at=(f"dev-{build}",))
+    return n, original, fake, lambda: release.verify(n, tmp_path, None, original, fake)
+
+
+@pytest.mark.parametrize(("channel", "build", "stamp", "diagnostic"), [
+    ("dev", "56", b"b56\0", "minimum"),
+    ("stable", "56", b"b56\0", "minimum"),
+    ("dev", "57", b"dev\0", "labels"),
+    ("stable", "57", b"b570\0", "labels"),
+    ("dev", "57", b"b57 - Fatal Error\0", "labels"),
+    ("stable", "57", b"b57\0RayLink Engine b58\0", "more than one"),
+])
+def test_release_verify_requires_an_exact_supported_engine_stamp(work, channel, build, stamp, diagnostic):
+    exe = b"MZ RayLink Engine " + stamp
+    n, _, _, run = whole_verify(work, exe, exe, exe, "original", channel=channel, build=build)
+    with pytest.raises(release.Refused, match=diagnostic):
+        run()
+    assert not (work / n.work / "verified.json").exists()
+
+
+@pytest.fixture
+def packaging_tree(work):
+    root = work / "project"
+    inputs = {
+        "gamedata/scripts/coop_main.script": "-- Package fixture.\n",
+        "engine/gamedata/scripts/axr_main.script": "-- Engine package fixture.\n",
+        "engine/src/xrCoop/coop_protocol.h": "constexpr auto kProtocolVersion = 33;\n",
+        "fomod/ModuleConfig.xml": "<config/>\n",
+        "fomod/info.xml": "<fomod><Version>0.0.0</Version></fomod>\n",
+        "packaging/readme_gamma.txt": "The package fixture includes three parts.\n",
+    }
+    for name, body in inputs.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    (root / "tools").mkdir()
+    shutil.copy2(ROOT / "tools" / "package.ps1", root / "tools")
+    return root
+
+
+def pack_fixture(root, version, stamp, *extra):
+    exe = root / "input.exe"
+    exe.write_bytes(b"MZ\0" + stamp + b"\0RayLink Engine b999 - Fatal Error\0")
+    powershell = shutil.which("powershell")
+    return subprocess.run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                           str(root / "tools" / "package.ps1"), "-Version", version, "-BuiltExe", str(exe),
+                           "-Force", *extra], cwd=root, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=60, env=dict(os.environ, PATH=str(Path(powershell).parent)))
+
+
+needs_powershell = pytest.mark.skipif(shutil.which("powershell") is None, reason="needs Windows PowerShell")
+
+
+@needs_powershell
+@pytest.mark.parametrize(("version", "stamp", "extra", "diagnostic"), [
+    ("0.57.0", b"RayLink Engine b58", [], "needs RayLink Engine b57"),
+    ("0.57.0", b"", [], "no RayLink Engine build stamp"),
+])
+def test_packaging_refuses_unsupported_engine_stamps_before_staging(packaging_tree, version, stamp, extra, diagnostic):
+    result = pack_fixture(packaging_tree, version, stamp, *extra)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert diagnostic in result.stdout + result.stderr
+    assert not (packaging_tree / "releases").exists()
+
+
+@needs_powershell
+@pytest.mark.parametrize(("version", "extra"), [("0.57.0", []), ("0.58.0", ["-EngineBuild", "57"])])
+def test_packaging_accepts_the_minimum_stamp(packaging_tree, version, extra):
+    result = pack_fixture(packaging_tree, version, b"RayLink Engine b57", *extra)
+    assert result.returncode == 0, result.stdout + result.stderr
+    with zipfile.ZipFile(packaging_tree / "releases" / f"anomaly-coop-{version}.zip") as archive:
+        assert "engine        RayLink Engine b57, commit " in archive.read("anomaly-coop-release.txt").decode("utf-8")
+
+
+@needs_powershell
+def test_packaging_keeps_output_in_the_callers_contained_directory(packaging_tree):
+    version = "0.57.0"
+    stamp = b"RayLink Engine b57"
+    escaped = pack_fixture(packaging_tree, version, stamp, "-OutDir", "../outside")
+    assert escaped.returncode != 0 and "outside the project" in escaped.stdout + escaped.stderr
+    assert not (packaging_tree.parent / "outside").exists()
+    scoped = pack_fixture(packaging_tree, version, stamp, "-OutDir", "scoped")
+    assert scoped.returncode == 0, scoped.stdout + scoped.stderr
+    assert (packaging_tree / "scoped" / f"anomaly-coop-{version}.zip").is_file()
+    assert not (packaging_tree / "releases").exists()
 
 
 
@@ -454,7 +539,7 @@ def test_verify_owner_waiver_covers_the_marks_only(tmp_path):
 
 
 def test_verify_owner_waiver_goes_past_the_marks_and_is_recorded(tmp_path, capsys):
-    exe = b"MZ RayLink Engine dev: the build"
+    exe = b"MZ RayLink Engine b57\0the build"
     n, original, fake, _ = whole_verify(tmp_path, exe, exe, exe, "original")
     fake.gates = 1
     fake.out = "gates:   mod b2bd2971: core     gamedata/scripts/coop_mods_items.script (core)\n"
@@ -470,7 +555,7 @@ def test_verify_owner_waiver_goes_past_the_marks_and_is_recorded(tmp_path, capsy
 
 
 def test_verify_without_a_waiver_records_none(tmp_path, capsys):
-    exe = b"MZ RayLink Engine dev: the build"
+    exe = b"MZ RayLink Engine b57\0the build"
     n, original, fake, run = whole_verify(tmp_path, exe, exe, exe, "original")
     result = run()
     assert result["owner_waiver"] is None and result["waived"] == ""
@@ -484,7 +569,7 @@ def test_main_passes_the_owner_waiver(tmp_path, capsys):
     assert code == 1 and "Р24" in capsys.readouterr().out
 
 def test_verify_judges_one_copy_of_the_exe(tmp_path, capsys):
-    exe = b"MZ RayLink Engine dev: the build"
+    exe = b"MZ RayLink Engine b57\0the build"
     n, original, fake, run = whole_verify(tmp_path, exe, exe, exe, "original")
     result = run()
     copy = tmp_path / n.work / release.EXE_NAME
@@ -496,7 +581,7 @@ def test_verify_judges_one_copy_of_the_exe(tmp_path, capsys):
 
 def test_verify_never_ships_an_exe_swapped_in_after_the_gate(tmp_path, capsys):
     # attacks6 A1: the package already holds the swapped-in exe; the gate judged the one before it
-    judged, swapped = b"MZ RayLink Engine dev: judged", b"MZ RayLink Engine dev: swapped in"
+    judged, swapped = b"MZ RayLink Engine b57\0judged", b"MZ RayLink Engine b57\0swapped in"
     n, original, fake, run = whole_verify(tmp_path, judged, swapped, swapped, "original")
     with pytest.raises(release.Refused, match="the package's exe is not the exe being released"):
         run()
@@ -506,7 +591,7 @@ def test_verify_never_ships_an_exe_swapped_in_after_the_gate(tmp_path, capsys):
 
 
 def test_verify_refuses_a_copy_that_changed_during_the_gate(tmp_path, capsys):
-    exe, other = b"MZ RayLink Engine dev: judged", b"MZ RayLink Engine dev: changed"
+    exe, other = b"MZ RayLink Engine b57\0judged", b"MZ RayLink Engine b57\0changed"
     n, original, fake, run = whole_verify(tmp_path, exe, other, other, "given")
     with pytest.raises(release.Refused, match="changed while verify ran"):
         run()
@@ -650,7 +735,7 @@ def test_stable_draft_needs_a_published_dev_tag_on_the_project_commit(tmp_path, 
     fake = Fake(tmp_path, remote={"b56": "c" * 40, "dev-57": "d" * 40})
     with pytest.raises(release.Refused, match="no published dev-57 tag on the project commit"):
         release.draft(n, tmp_path, fake, dry_run=False)
-    fake = Fake(tmp_path, remote={"b56": "c" * 40, "dev-57": PROJECT}, releases=drafts(n))
+    fake = StableRunner(tmp_path, n, EXE_SHA, ZIP_SHA)
     release.draft(n, tmp_path, fake, dry_run=False)
     assert any(c[:2] == ["git", "push"] for c in fake.calls)
     capsys.readouterr()
@@ -713,6 +798,157 @@ def test_prepare_writes_the_plan(tmp_path, capsys):
     assert plan["tag"] == "dev-57" and plan["prerelease"] is True
     assert (tmp_path / "temp/dev-57/notes-coop.md").exists()
     capsys.readouterr()
+
+
+class StableRunner(Fake):
+    """Fake GitHub, command-line tools and git reads used during Stable promotion."""
+
+    def __init__(self, root, n, exe_digest, zip_digest, *, proof="ancestor", auth=0,
+                 source_visibilities=("PRIVATE",), **kw):
+        super().__init__(root, tags=("b56", "dev-57"), points_at=("dev-57",),
+                         remote={"b56": "c" * 40, "dev-57": PROJECT},
+                         releases=drafts(n, digest_engine=exe_digest, digest_coop=zip_digest),
+                         ancestors={(("5" * 40), "HEAD")} if proof == "ancestor" else (), **kw)
+        self.proof = proof
+        self.auth = auth
+        self.source_visibilities = iter(source_visibilities)
+
+    def __call__(self, args, cwd):
+        if args[:3] == ["gh", "release", "edit"]:
+            self.latest[args[args.index("--repo") + 1].split("/")[1]] = {"id": 2, "tag_name": args[3]}
+        if args[:3] == ["gh", "api", "--hostname"]:
+            if args[4].endswith("/RayLink-Launcher-Source"):
+                visibility = next(self.source_visibilities)
+            else:
+                assert args[4].endswith("/RayLink-Launcher"), args
+                visibility = "PUBLIC"
+            self.calls.append(args)
+            if visibility is None:
+                return subprocess.CompletedProcess(args, 1, "", "gh: Not Found (HTTP 404)")
+            return done(args, visibility)
+        if args[:3] == ["gh", "auth", "status"]:
+            self.calls.append(args)
+            return done(args, code=self.auth)
+        if args[:3] == ["git", "rev-parse", "--show-toplevel"]:
+            self.calls.append(args)
+            return done(args, cwd.as_posix())
+        if args[:3] == ["git", "rev-parse", "--verify"] and args[-1] == "refs/heads/publish":
+            self.calls.append(args)
+            return done(args, "5" * 40 if self.proof == "publish" else "", 0 if self.proof == "publish" else 1)
+        if args[:2] == ["git", "tag"] and args[-2:] == ["--points-at", "5" * 40]:
+            self.calls.append(args)
+            return done(args, "b56" if self.proof == "tag" else "")
+        if (args[:2] in (["gh", "auth"], ["git", "fetch"], ["git", "ls-tree"], ["git", "diff"])
+                or args[:3] == ["gh", "repo", "create"] or args[0] in ("npm", "npm.cmd", "powershell.exe")):
+            self.calls.append(args)
+            return done(args)
+        return super().__call__(args, cwd)
+
+
+def stable_inputs(work, **kw):
+    n = release.names_for("stable", "57")
+    exe = work / "input.exe"
+    exe.write_bytes(b"MZ RayLink Engine b57\0")
+    archive, _, exe_digest = package(work, {}, n=n, exe=exe.read_bytes())
+    notes = work / n.work
+    notes.mkdir(parents=True)
+    for name in release.NOTES:
+        (notes / name).write_text("Исправления.\n", encoding="utf-8")
+    run = StableRunner(work, n, exe_digest, hashlib.sha256(archive.read_bytes()).hexdigest(), **kw)
+    args = ["--channel", "stable", "--build", "57", "--exe", str(exe), "--archive", str(archive)]
+    return args, run
+
+
+@pytest.mark.parametrize("proof", ["publish", "tag", "ancestor"])
+def test_stable_release_verifies_authenticates_guards_drafts_and_publishes(work, capsys, proof):
+    args, run = stable_inputs(work, proof=proof)
+    assert release.main([*args, "stable-release"], run, work) == 0, capsys.readouterr().out
+    calls = run.calls
+    gate = next(i for i, c in enumerate(calls) if "--release" in c)
+    auth = next(i for i, c in enumerate(calls) if c[:3] == ["gh", "auth", "status"])
+    main = next(i for i, c in enumerate(calls) if c[:2] == ["git", "ls-remote"] and c[-1] == "refs/heads/main")
+    plan = next(i for i, c in enumerate(calls) if c[:2] == ["git", "commit-tree"])
+    push = next(i for i, c in enumerate(calls) if c[:2] == ["git", "push"])
+    create = [i for i, c in enumerate(calls) if c[:3] == ["gh", "release", "create"]]
+    publish = [i for i, c in enumerate(calls) if c[:3] == ["gh", "release", "edit"]]
+    assert gate < auth < main < plan < push < min(create) <= max(create) < min(publish)
+    assert len(create) == len(publish) == 2
+    assert sum(c[-1] == "refs/heads/main" for c in calls if c[:2] == ["git", "ls-remote"]) == 1
+    assert calls[plan][calls[plan].index("-p") + 1] == "5" * 40
+    assert all(c[0] in ("git", "gh") for c in calls[auth:]), calls
+    assert not any("Launcher" in " ".join(c) for c in calls)
+
+
+@pytest.mark.parametrize(("setup", "diagnostic"), [
+    ({"gates": 1}, "check_gates refused"),
+    ({"auth": 1}, "gh auth login"),
+    ({"proof": "elsewhere"}, "outside"),
+])
+def test_stable_release_refuses_before_publication(work, capsys, setup, diagnostic):
+    args, run = stable_inputs(work, **setup)
+    assert release.main([*args, "stable-release"], run, work) != 0
+    assert diagnostic in capsys.readouterr().out
+    assert not any(c[:2] == ["git", "push"] or c[:2] == ["gh", "release"] for c in run.calls)
+    if "gates" in setup:
+        assert not any(c[:2] in (["git", "ls-remote"], ["git", "fetch"]) or c[0] == "gh" for c in run.calls)
+    if "auth" in setup:
+        assert not any(c[:2] in (["git", "ls-remote"], ["git", "fetch"]) for c in run.calls)
+
+
+def test_stable_draft_alone_refuses_an_engine_main_from_elsewhere(work):
+    n = release.names_for("stable", "57")
+    verified(work, n, since="b56", last_release="b56")
+    run = StableRunner(work, n, EXE_SHA, ZIP_SHA, proof="elsewhere")
+    with pytest.raises(release.Refused, match="outside"):
+        release.draft(n, work, run, dry_run=False)
+    assert not any(c[:2] == ["git", "push"] for c in run.calls)
+
+
+@pytest.mark.parametrize("args", [
+    ["--channel", "dev", "--build", "57", "stable-release"],
+    ["--channel", "stable", "--build", "57.1", "stable-release"],
+    ["--channel", "stable", "--build", "57", "stable-release", "--dry-run"],
+    ["--channel", "dev", "--build", "57", "draft", "--launcher-root", "."],
+])
+def test_stable_release_rejects_invalid_cli_before_running_commands(work, args):
+    run = Fake(work, network=False)
+    assert release.main(args, run, work) != 0
+    assert run.calls == []
+
+
+@pytest.mark.parametrize(("visibilities", "expected_push", "expected_create"), [
+    (("PRIVATE", "PRIVATE"), True, False),
+    ((None, "PRIVATE", "PRIVATE"), True, True),
+    ((None, "PUBLIC"), False, True),
+    (("PUBLIC",), False, False),
+    (("PRIVATE", "PUBLIC"), False, False),
+])
+def test_stable_release_launcher_requires_opt_in_and_a_private_destination(
+        work, capsys, visibilities, expected_push, expected_create):
+    launcher = work / "launcher"
+    (launcher / "scripts").mkdir(parents=True)
+    (launcher / "scripts" / "build-release.ps1").touch()
+    args, run = stable_inputs(work, source_visibilities=visibilities)
+    code = release.main([*args, "stable-release", "--launcher-root", str(launcher)], run, work)
+    assert (code == 0) == expected_push, capsys.readouterr().out
+    launcher_push = [i for i, c in enumerate(run.calls) if c[:2] == ["git", "push"] and
+                     any("RayLink-Launcher-Source.git" in arg for arg in c)]
+    assert bool(launcher_push) == expected_push
+    creates = [c for c in run.calls if c[:3] == ["gh", "repo", "create"]]
+    assert bool(creates) == expected_create
+    if expected_create:
+        assert creates == [["gh", "repo", "create", "stormie-labs/RayLink-Launcher-Source", "--private",
+                            "--description", "Private source for RayLink Launcher"]]
+    if visibilities in (("PUBLIC",), (None, "PUBLIC")):
+        assert not any(c[:2] == ["git", "push"] or c[:2] == ["gh", "release"] for c in run.calls)
+    if expected_push:
+        assert launcher_push[0] > max(i for i, c in enumerate(run.calls) if c[:3] == ["gh", "release", "edit"])
+        assert "RayLink-Launcher-Source" in " ".join(run.calls[launcher_push[0] - 1])
+        if expected_create:
+            first_push = next(i for i, c in enumerate(run.calls) if c[:2] == ["git", "push"])
+            checked = run.calls[run.calls.index(creates[0]) + 1]
+            assert checked[:3] == ["gh", "api", "--hostname"] and checked[4].endswith("/RayLink-Launcher-Source")
+            assert run.calls.index(creates[0]) + 1 < first_push
 
 
 # --- review 5, B2: no way to publish around release.py ----------------------------------------------------------------

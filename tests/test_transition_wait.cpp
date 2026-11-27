@@ -1718,6 +1718,33 @@ TEST(transition_the_go_darkens_before_the_load)
 	CHECK(body_of(join, "void transition_world_replaced(").find("g_board.going = false") != std::string::npos);
 }
 
+TEST(transition_world_replacement_fans_out_once_in_order)
+{
+	const std::string join = coop_source("coop_join.cpp");
+	const std::string frame = body_of(join, "void frame(");
+	REQUIRE(frame.find("if (mode().decides_world())") < frame.find("host_watch_world();"));
+	REQUIRE(frame.find("host_watch_world();") != std::string::npos);
+
+	const std::string watch = body_of(join, "void host_watch_world(");
+	const size_t held = watch.find("g_load.held.clear();");
+	const size_t notify = watch.find("sync::on_world_replaced();");
+	const size_t gate = watch.find("g_join.gate.world_replaced();");
+	const size_t board = watch.find("transition_world_replaced();");
+	REQUIRE(board != std::string::npos);
+	CHECK(held < notify && notify < gate && gate < board);
+	CHECK_EQ(watch.find("sync::on_world_replaced();"), watch.rfind("sync::on_world_replaced();"));
+	CHECK(watch.find("objects::reset();") == std::string::npos);
+	CHECK(watch.find("levels::host_world_replaced();") == std::string::npos);
+
+	const std::string fanout = body_of(coop_source("coop_sync.cpp"), "void on_world_replaced(");
+	const size_t objects = fanout.find("objects::reset();");
+	const size_t levels = fanout.find("levels::host_world_replaced();");
+	REQUIRE(levels != std::string::npos);
+	CHECK(objects < levels);
+	CHECK_EQ(objects, fanout.rfind("objects::reset();"));
+	CHECK_EQ(levels, fanout.rfind("levels::host_world_replaced();"));
+}
+
 // A route restrictor whose drop point lies in a level changer is that changer's exit while the actor is inside it (the
 // engine tests it every frame: the restrictor's own logic fires once per entry of ANY player, coop_npc_logic).
 TEST(transition_route_restrictors_are_exits_in_the_source)

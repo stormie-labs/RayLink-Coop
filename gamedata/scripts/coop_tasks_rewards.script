@@ -431,6 +431,14 @@ local function stat_peer()
 	return reward_peer()
 end
 
+-- The statistic tasks_cancelled of a task cancelled because the whole group died (coop_wipe) costs nobody rank or
+-- reputation: no player chose that cancel. It still counts; a cancel a player chose keeps the stock price.
+local function wipe_cancel_now()
+	local ctx, wipe = host.ctx, rawget(_G, "coop_wipe")
+	return ctx ~= nil and ctx.cancelled == true and type(wipe) == "table" and type(wipe.wipe_cancel_running) == "function"
+		and wipe.wipe_cancel_running(ctx.task) == true
+end
+
 -- Stock effects read the actor of the machine they run on: statistics, rank and reputation of a task (the counters of
 -- task_manager.task_callback, increase_rank and the like in on_complete, tasks_guide) would all land on the host's actor.
 function patch_statistics()
@@ -444,6 +452,7 @@ function patch_statistics()
 	local count = gs.increment_statistic
 	if type(count) == "function" then
 		gs.increment_statistic = function(name, custom_rank, custom_rept)
+			if name == "tasks_cancelled" and wipe_cancel_now() then custom_rank, custom_rept = 0, 0 end
 			if TASK_STATS[name] and each_personal(gs.increment_statistic, name, custom_rank, custom_rept) then return end
 			local peer = stat_peer()
 			if not peer and not coop_mode.actor_is_player() then return end

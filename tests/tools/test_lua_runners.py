@@ -14,11 +14,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import check_gates as gates
 from conftest import ROOT
 
 import native_slice
 import test_trader_identity_api as identity
+
+pytestmark = [pytest.mark.native, pytest.mark.skipif(sys.platform != "win32", reason="needs Windows cmd and MSVC")]
 
 RUNLUA = """#include <stdio.h>
 #include <string.h>
@@ -82,29 +86,59 @@ def fake_lua_tree(root: Path, check_gates_text: str) -> None:
 
 def run_test_lua(root: Path, **env: str) -> str:
     """Runs the tree's test_lua.cmd (layer check off) and returns the stamp its runner says."""
+    scripts = root / "gamedata" / "scripts"
+    scripts.mkdir(parents=True)
     done = subprocess.run(["cmd", "/d", "/c", str(root / "tools" / "test_lua.cmd")], cwd=root, capture_output=True,
-                          text=True, errors="replace", timeout=600, env=cmd_env(COOP_SKIP_LAYERS="1", **env))
+                          text=True, errors="replace", timeout=600, env=cmd_env(
+                              COOP_SKIP_LAYERS="1", GAMMA_SCRIPTS=str(scripts),
+                              COOP_LUA_OUT=str(root / "lua-results"), **env))
     assert done.returncode == 0, done.stdout + done.stderr
     exe = root.joinpath(*gates.LUA_RUNNER)
-    return subprocess.run([str(exe), "-stamp"], capture_output=True, text=True, timeout=30).stdout.strip()
+    stamp = subprocess.run([str(exe), "-stamp"], capture_output=True, text=True, timeout=30)
+    assert stamp.returncode == 0, stamp.stdout + stamp.stderr
+    return stamp.stdout.strip()
 
 
-def test_lua_cmd_builds_the_runner_with_the_stamp_check_gates_wants(work, monkeypatch):
+def required_lua51_lib() -> Path:
     lib = gates.lua51_lib(ROOT)
     assert lib.is_file(), f"the engine's lua51.lib is required (LUA51_LIB): {lib}"
-    root = work / "mod"
+    return lib
+
+
+@pytest.fixture(scope="module")
+def stamped_lua_runner(module_work: Path) -> tuple[Path, Path, str]:
+    lib = required_lua51_lib()
+    root = module_work / "mod"
     fake_lua_tree(root, (ROOT / "tools" / "check_gates.py").read_text(encoding="utf-8"))
-    said = run_test_lua(root, LUA51_LIB=str(lib))
+    return root, lib, run_test_lua(root, LUA51_LIB=str(lib))
+
+
+@pytest.mark.slow
+def test_lua_cmd_builds_the_runner_with_the_stamp_check_gates_wants(stamped_lua_runner, monkeypatch):
+    root, lib, said = stamped_lua_runner
     monkeypatch.setenv("LUA51_LIB", str(lib))
     assert said == gates.lua_stamp(root), f"the runner says {said}, check_gates wants {gates.lua_stamp(root)}"
     assert gates.lua_runner_stale(root) is None
 
 
+@pytest.mark.slow
+def test_lua_runner_of_this_repository_counts_exactly_when_it_says_the_stamp_of_check_gates(stamped_lua_runner, work,
+                                                                                          monkeypatch):
+    root, lib, said = stamped_lua_runner
+    changed_lib = work / "lua51.lib"
+    changed_lib.write_bytes(b"another library")
+    for candidate, fresh in ((lib, True), (changed_lib, False)):
+        monkeypatch.setenv("LUA51_LIB", str(candidate))
+        want = gates.lua_stamp(root)
+        assert (said == want) == fresh, f"the runner says {said}, check_gates wants {want}"
+        assert (gates.lua_runner_stale(root) is None) == fresh
+
+
+@pytest.mark.slow
 def test_lua_cmd_takes_the_stamp_and_the_lib_from_check_gates(work):
     # check_gates of this tree answers a stamp and a lib no other computation gives: LUA51_LIB names no file and the stamp
     # is planted. A runner built at all, saying the planted stamp, took both from check_gates --lua-stamp.
-    lib = gates.lua51_lib(ROOT)
-    assert lib.is_file(), f"the engine's lua51.lib is required (LUA51_LIB): {lib}"
+    lib = required_lua51_lib()
     text = (ROOT / "tools" / "check_gates.py").read_text(encoding="utf-8")
     main_guard = '\nif __name__ == "__main__":'
     assert text.count(main_guard) == 1
@@ -116,6 +150,7 @@ def test_lua_cmd_takes_the_stamp_and_the_lib_from_check_gates(work):
     assert said == "planted0", f"the runner says {said}: test_lua.cmd did not build with check_gates' stamp"
 
 
+@pytest.mark.slow
 def test_luajit_cmd_packs_only_the_luajit_objects(work):
     # a LuaJIT of three sources and an empty lj_vm.obj (an x64 COFF header without sections): what the runner packs
     # into lua51_test.lib, not what LuaJIT does. This tree has no engine-ci: check_gates --lj-vm names engine's lj_vm.obj.
@@ -167,9 +202,9 @@ def test_luajit_cmd_stops_and_names_a_missing_lj_vm_obj(work, monkeypatch):
 
 def test_identity_api_slice_links_the_lib_check_gates_resolves(work, monkeypatch):
     # the slice's build step, recorded instead of run: it must link the one lua51.lib check_gates resolves
-    monkeypatch.delenv("LUA51_LIB", raising=False)
-    lib = gates.lua51_lib(ROOT)
-    assert lib.is_file(), f"the engine's lua51.lib is required (LUA51_LIB): {lib}"
+    lib = work / "lua51.lib"
+    lib.write_bytes(b"the library named by the test")
+    monkeypatch.setenv("LUA51_LIB", str(lib))
     builds: list[list[Path]] = []
 
     def record(build_work, command, sources, exe, includes=(), libs=()):

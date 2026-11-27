@@ -54,10 +54,7 @@ local LOST_GIVES = {
 
 local state = { started = false, healed = false, retry_at = 0, errors = 0 }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
-	printf("[coop-tasks] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-tasks]")
 
 local function report(what, err)
 	state.errors = state.errors + 1
@@ -242,16 +239,19 @@ end
 -- a player's machine runs), f its name, e the map server's epoch, q its number, i the character; the rest as coop_tasks sends it.
 local function on_map_effect(payload, from)
 	local sender = coop_mode.from_level(from)
-	if not coop_trust.pass("task_map_effect_sender", sender, "task effect from unexpected peer %s", tostring(from))
-		or not sender then return end
+	if not coop_trust.guard("task_map_effect_sender", not not sender, "task effect from unexpected peer %s", tostring(from)) then
+		return
+	end
 	local size = type(payload) == "string" and #payload > 0 and #payload <= MAX_PAYLOAD
-	if not coop_trust.pass("task_map_effect_size", size, "invalid task effect size from peer %s", tostring(from))
-		or not size then return end
+	if not coop_trust.guard("task_map_effect_size", not not size, "invalid task effect size from peer %s", tostring(from)) then
+		return
+	end
 	local ct = tasks()
 	local effect = coop_tasks_base.unpack_payload(payload)
 	local valid = valid_effect(effect)
-	if not coop_trust.pass("task_map_effect_payload", valid, "invalid task effect from peer %s", tostring(from))
-		or not valid then return end
+	if not coop_trust.guard("task_map_effect_payload", not not valid, "invalid task effect from peer %s", tostring(from)) then
+		return
+	end
 	local q = effect.q
 	local key = tostring(from) .. ":" .. effect.e .. ":" .. tostring(q)
 	local seen = coop_tasks_rewards.map_seen()
@@ -269,12 +269,14 @@ end
 -- Map server: the world server's answer; that effect is off the list.
 local function on_map_effect_ack(payload, from)
 	local sender = from == 0
-	if not coop_trust.pass("task_map_ack_sender", sender, "task effect ACK from unexpected peer %s", tostring(from))
-		or not sender then return end
+	if not coop_trust.guard("task_map_ack_sender", not not sender, "task effect ACK from unexpected peer %s", tostring(from)) then
+		return
+	end
 	local q = type(payload) == "string" and #payload <= 10 and tonumber(payload) or nil
 	local valid = whole(q, 1, 2 ^ 31)
-	if not coop_trust.pass("task_map_ack_payload", valid, "invalid task effect ACK from peer %s", tostring(from))
-		or not valid then return end
+	if not coop_trust.guard("task_map_ack_payload", not not valid, "invalid task effect ACK from peer %s", tostring(from)) then
+		return
+	end
 	for _, wait in pairs(coop_tasks_rewards.fx_pending()) do
 		for i, e in ipairs(wait) do
 			if e.q == q then
@@ -318,8 +320,9 @@ end
 -- World server: a map server's word of a new talk. The sender is the transport's; only the bridge of that player's map counts.
 local function on_talk_new(payload, from)
 	local sender = coop_mode.from_level(from)
-	if not coop_trust.pass("task_talk_new_sender", sender, "talk report from unexpected peer %s", tostring(from))
-		or not sender then return end
+	if not coop_trust.guard("task_talk_new_sender", not not sender, "talk report from unexpected peer %s", tostring(from)) then
+		return
+	end
 	local peer, npc
 	if type(payload) == "string" and #payload <= 12 then
 		local p, n = payload:match("^(%d+):(%d+)$")
@@ -328,8 +331,9 @@ local function on_talk_new(payload, from)
 	local levels = api.levels
 	local okb, bridge = pcall(function() return whole(peer, 1, MAX_PEER) and levels.bridge_of_player(peer) end)
 	local valid = whole(peer, 1, MAX_PEER) and whole(npc, 1, 65534) and okb and bridge == from
-	if not coop_trust.pass("task_talk_new_payload", valid, "invalid talk report from peer %s", tostring(from))
-		or not valid then return end
+	if not coop_trust.guard("task_talk_new_payload", not not valid, "invalid talk report from peer %s", tostring(from)) then
+		return
+	end
 	coop_tasks_requests.far_talk_new(peer, npc)
 end
 
@@ -375,8 +379,9 @@ end
 -- World server: a map server's offer record. The sender is the transport's; only the bridge of that player's map counts.
 local function on_offer_up(t, from)
 	local sender = coop_mode.from_level(from)
-	if not coop_trust.pass("task_offer_up_sender", sender, "offer record from unexpected peer %s", tostring(from))
-		or not sender then return end
+	if not coop_trust.guard("task_offer_up_sender", not not sender, "offer record from unexpected peer %s", tostring(from)) then
+		return
+	end
 	t = type(t) == "table" and t or {}
 	local peer, npc, forget = t.p, t.n, t.f == 1
 	local levels = api.levels
@@ -392,8 +397,9 @@ local function on_offer_up(t, from)
 			valid = type(vars) == "table"
 		end
 	end
-	if not coop_trust.pass("task_offer_up_payload", valid, "invalid offer record from peer %s", tostring(from))
-		or not valid then return end
+	if not coop_trust.guard("task_offer_up_payload", not not valid, "invalid offer record from peer %s", tostring(from)) then
+		return
+	end
 	local qo = coop_quests_offer
 	if forget then qo.forget_offers(peer, npc) else qo.note_offer(peer, npc, t.i, vars, t.bt) end
 end

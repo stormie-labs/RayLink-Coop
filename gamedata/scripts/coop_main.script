@@ -81,56 +81,8 @@ end
 -------------------------------------------------------------------------------
 -- Codec
 -------------------------------------------------------------------------------
-local function esc(s)
-	return (tostring(s):gsub("[%%;=]", function(c) return string_format("%%%02X", c:byte()) end))
-end
-
-local function unesc(s)
-	return (s:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
-end
-
--- Flat table of string/number/boolean values -> "k=v;k=v". No code, no nesting: safe for network input.
-function encode(t)
-	local keys = {}
-	for k in pairs(t) do keys[#keys + 1] = tostring(k) end
-	table.sort(keys)
-	local out = {}
-	for i = 1, #keys do
-		local k = keys[i]
-		local v = t[k]
-		local tv = type(v)
-		local s
-		if tv == "number" then
-			s = "n" .. tostring(v)
-		elseif tv == "boolean" then
-			s = v and "b1" or "b0"
-		else
-			s = "s" .. tostring(v)
-		end
-		out[#out + 1] = esc(k) .. "=" .. esc(s)
-	end
-	return table.concat(out, ";")
-end
-
-function decode(str)
-	local t = {}
-	if type(str) ~= "string" then return t end
-	for pair in str:gmatch("[^;]+") do
-		local k, v = pair:match("^([^=]*)=(.*)$")
-		if k and v then
-			k, v = unesc(k), unesc(v)
-			local tag, body = v:sub(1, 1), v:sub(2)
-			if tag == "n" then
-				t[k] = tonumber(body)
-			elseif tag == "b" then
-				t[k] = (body == "1")
-			else
-				t[k] = body
-			end
-		end
-	end
-	return t
-end
+local codec = coop_codec
+encode, decode = codec.encode, codec.decode
 
 -------------------------------------------------------------------------------
 -- Messages on screen
@@ -325,7 +277,7 @@ local function debug_gate_tick()
 	end
 end
 
--- For a process whose world another process decides (coop_util.follows_world).
+-- For a process whose world another process decides (coop_mode.follows_world).
 local function install_client_patches()
 	if client_patched then return end
 	client_patched = true
@@ -389,7 +341,7 @@ local function actor_on_update()
 	next_tick = tg + 250
 	debug_gate_tick()
 	-- All scripts have registered their answers by the first live tick.
-	if not client_patched and coop_util.follows_world() and api.is_live() then install_client_patches() end
+	if not client_patched and coop_mode.follows_world() and api.is_live() then install_client_patches() end
 end
 
 -------------------------------------------------------------------------------
@@ -413,8 +365,8 @@ function on_game_start()
 	if not api then return end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	-- Now, before the level's objects exist: a binder must find its patch at its first update. A world server asked here in
-	-- its session, before its layer is in the facade, gets them too (coop_util.follows_world): each asks again when called.
-	if coop_util.follows_world() then install_client_patches() end
+	-- its session, before its layer is in the facade, gets them too (coop_mode.follows_world): each asks again when called.
+	if coop_mode.follows_world() then install_client_patches() end
 	-- every machine: the stubs check the session when they are called (single player keeps the stock tools)
 	try("debug tools patch", stub_blocked_functions)
 end

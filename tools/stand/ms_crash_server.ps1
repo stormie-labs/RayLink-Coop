@@ -10,7 +10,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
-. (Join-Path $PSScriptRoot 'stand_dump.ps1')
 
 $s7Live = '\[coop\] phase loading-world -> live\b'
 $s7Load = 'host replaced the world|phase .* -> (?:receiving-world|loading-world)\b|\[coop\] load: the group moves to '
@@ -26,6 +25,7 @@ $s7GodLost = '\[coop\] debug: (?:my flags from the server:.* on,(?: \w+)* god(?:
 $s7From = 'l01_escape'
 $s7To = 'l02_garbage'
 
+
 function Find-S7Line([string[]]$Paths, [string]$Pattern, [int]$After = 0) {
     foreach ($file in $Paths) {
         if (Test-Path -LiteralPath $file -PathType Leaf) {
@@ -40,7 +40,7 @@ function Assert-S7Logs($Context) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
         $expected = $null
         if ($file -eq $Context.Logs.world -and $Context.ExpectedMapLoss) {
-            $expected = Find-S7Line $file $Context.ExpectedMapLoss.Pattern $Context.ExpectedMapLoss.After
+            $expected = Find-StandLogLine $file $Context.ExpectedMapLoss.Pattern $Context.ExpectedMapLoss.After
         }
         $bad = Select-StandLogLine $file $s7Bad -Live | Where-Object { -not $expected -or $_.LineNumber -ne $expected.LineNumber } |
             Select-Object -First 1
@@ -83,13 +83,10 @@ function Assert-S7Running($Context) {
 }
 
 function Wait-S7Line($Context, [string]$Log, [string]$Pattern, [int]$Seconds, [int]$After = 0) {
-    $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
+    $hit = Wait-StandLogLine $Log $Pattern ([DateTime]::UtcNow.AddSeconds($Seconds)) -After $After -PollMs 250 -CheckOnce -Check {
         Assert-S7Running $Context
-        $hit = Find-S7Line $Log $Pattern $After
-        if ($hit) { return $hit }
-        Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $until)
+    }
+    if ($hit) { return $hit }
     throw "timed out waiting for '$Pattern' in $Log after line $After"
 }
 
@@ -99,35 +96,13 @@ function Get-S7LineCount([string]$Log) {
 }
 
 function New-S7Fs($Context, [string]$Profile, [string]$Template) {
-    $source = Join-Path $Context.Stand $Template
-    $encoding = [Text.Encoding]::GetEncoding(1251)
-    $text = [IO.File]::ReadAllText($source, $encoding)
     $seedName = if ($Profile -eq 'world') { 'appdata_server' } else { 'appdata_t' }
-    $pattern = '(?im)^([ \t]*\$app_data_root\$[ \t]*=[^\r\n]*\|[ \t]*\$fs_root\$[ \t]*\|[ \t]*)' +
-        $seedName + '\\[ \t]*\r?$'
-    if ([regex]::Matches($text, $pattern).Count -ne 1 -or
-        $text -match '(?im)^\s*\$fs_root\$\s*=' -or
-        $text -notmatch '(?im)^\$logs\$\s*=.*\|\s*\$app_data_root\$\s*\|\s*logs\\' -or
-        $text -notmatch '(?im)^\$game_saves\$\s*=.*\|\s*\$app_data_root\$\s*\|\s*savedgames\\') {
-        throw "unexpected appdata, log or save paths in $Template"
+    $result = New-StandTestProfile $Context.Stand $Template $seedName "$($Context.Leaf)\fsgame_$Profile.ltx" (
+        "$($Context.Leaf)\$Profile") -ExplicitFsRoot -SeedConfigOnly -EditUser {
+        param([string[]]$SeedLines)
+        @($SeedLines | Where-Object { $_ -notmatch '^\s*g_always_active\s' }) + 'g_always_active on'
     }
-    $root = $Context.Leaf + '\' + $Profile
-    $fsName = "fsgame_$Profile.ltx"
-    # A nested fsgame would otherwise make LocatorAPI use its folder as the game root.
-    $base = '$fs_root$ = false | false | ' + $Context.Stand + '\' + "`r`n"
-    $text = $text -replace $pattern, ('${1}' + $root + '\')
-    Write-StandText -Path (Join-Path $Context.Run $fsName) -Text ($base + $text) -Encoding $encoding
-    $seed = Join-Path $Context.Stand $seedName
-    Assert-NoJunction -Dir $seed
-    $dest = Join-Path $Context.Run $Profile
-    $user = Join-Path $seed 'user.ltx'
-    $lines = @([IO.File]::ReadAllLines($user, $encoding) | Where-Object { $_ -notmatch '^\s*g_always_active\s' })
-    Write-StandLines -Path (Join-Path $dest 'user.ltx') -Lines ($lines + 'g_always_active on') -Encoding $encoding
-    $options = Join-Path $seed 'axr_options.ltx'
-    if (Test-Path -LiteralPath $options -PathType Leaf) {
-        Copy-StandFile -From $options -To (Join-Path $dest 'axr_options.ltx')
-    }
-    return "$($Context.Leaf)\$fsName"
+    return $result.FsRelative
 }
 
 function Send-S7World($Context, [string]$Command) {
@@ -142,14 +117,8 @@ function Start-S7World($Context, [string]$Load = '') {
         if ($Load -notmatch '^coop_auto_[a-z0-9_-]+$') { throw 'invalid save name' }
         $worldArgs = "-coop_load $Load"
     }
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $Context.Exe
-    $psi.WorkingDirectory = $Context.Stand
-    $psi.Arguments = "-fsltx $($Context.Fs.world) -coop_dedicated $($Context.Port) $worldArgs -coop_operator $($Context.Token) -coop_probe s7world -silent_error_mode -dbg"
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $Context.World = [Diagnostics.Process]::Start($psi)
+    $argsLine = "-fsltx $($Context.Fs.world) -coop_dedicated $($Context.Port) $worldArgs -coop_operator $($Context.Token) -coop_probe s7world -silent_error_mode -dbg"
+    $Context.World = Start-StandServer -Stand $Context.Stand -Exe $Context.Exe -Arguments $argsLine -Dedicated
     $null = Wait-S7Line $Context $Context.Logs.world ("\[coop\] dedicated: the session is up on port $($Context.Port)\b") $UpTimeoutS
     if ($Load) {
         $null = Wait-S7Line $Context $Context.Logs.world ("\[coop\] dedicated: the world of the save " + [regex]::Escape($Load) + '\s*$') 15
@@ -210,19 +179,13 @@ function Stop-S7World($Context) {
     $world = $Context.World
     if (-not $world) { return }
     try {
-        if (-not $world.HasExited) {
+        $shutdown = Stop-StandServer -Process $world -DumpName "$($Context.Tag)_$($Context.Name)_world_hung" -Log $Context.Logs.world -RequestQuit {
             Send-S7World $Context 'quit'
-            if (-not $world.WaitForExit(150000)) { throw 'world server did not quit in 150 s' }
         }
-        if ($world.ExitCode -ne 0) { throw "world server exited with $($world.ExitCode)" }
+        if ($shutdown.Outcome -eq 'TimedOut') { throw 'world server did not quit in 150 s' }
+        if ($shutdown.InputError) { throw $shutdown.InputError }
+        if ($shutdown.ExitCode -ne 0) { throw "world server exited with $($shutdown.ExitCode)" }
     } finally {
-        if (-not $world.HasExited) {
-            # A world that does not quit hangs: its threads' stacks before the kill (stand_dump.ps1), and how long its log was silent.
-            Write-Host "world server $($world.Id) is still up: $(Get-StandLogAge $Context.Logs.world)"
-            $null = Save-StandDump -Process $world -Name "$($Context.Tag)_$($Context.Name)_world_hung"
-            $world.Kill()
-            $null = $world.WaitForExit(15000)
-        }
         $world.Dispose()
         $Context.World = $null
     }
@@ -711,7 +674,7 @@ Invoke-S7Scenario 'ms_crash_server' {
     $loss = "$script:StandBang\[coop\] map server of level $($mover.Level) is gone: its objects are at their last confirmed state, 1 failure\(s\) in a row\s*$"
     $ctx.ExpectedMapLoss = @{ Pattern = $loss; After = $worldLine }
     $lost = Wait-S7Line $ctx $ctx.Logs.world $loss 60 $worldLine
-    $cameHome = Find-S7Line $ctx.Logs.world "\[coop\] levels: map server $($victim.Slot) leads no level now, (?<count>[1-9]\d*) object\(s\) came home\s*$" $worldLine
+    $cameHome = Find-StandLogLine $ctx.Logs.world "\[coop\] levels: map server $($victim.Slot) leads no level now, (?<count>[1-9]\d*) object\(s\) came home\s*$" $worldLine
     $victimCount = @($fixtures.Values | Where-Object Owner -eq $mover.Level).Count
     if (-not $cameHome -or $cameHome.LineNumber -ge $lost.LineNumber -or
         [int]$cameHome.Matches[0].Groups['count'].Value -lt $victimCount) {

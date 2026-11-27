@@ -127,7 +127,7 @@ local function qc() return rawget(_G, "coop_quests_core") or coop_quests_core en
 
 local function nick(peer)
 	local core = qc()
-	local ok, n = pcall(function() return core.nick_of(peer) end)
+	local ok, n = pcall(function() return coop_util.nick_or_peer(peer) end)
 	return ok and n or ("#" .. tostring(peer))
 end
 
@@ -323,7 +323,7 @@ end
 
 local function on_update()
 	local core = qc()
-	if not (core and core.active() and coop_mode.decides_world()) then return end
+	if not (core and coop_util.active() and coop_mode.decides_world()) then return end
 	local now = now_ms()
 	if now < next_look then return end
 	next_look = now + LOOK_MS
@@ -414,7 +414,7 @@ end
 -- carries over. Not in the save: a load starts it anew (as before).
 local function taker_key(id)
 	local core = qc()
-	local ct = core and core.mod("coop_tasks")
+	local ct = core and coop_util.module("coop_tasks")
 	local ok, c = pcall(function() return ct.taker_character(id) end)
 	return (ok and c ~= nil) and ("c" .. tostring(c)) or "?"
 end
@@ -481,7 +481,7 @@ end
 -- Whose dialog takes these are: the player's character (the same in every session of this world), else his peer.
 local function player_key(peer)
 	local core = qc()
-	local ct = core and core.mod("coop_tasks")
+	local ct = core and coop_util.module("coop_tasks")
 	local ok, c = pcall(function() return ct.character_of(peer) end)
 	if ok and type(c) == "number" then return "c" .. tostring(c) end
 	return "p" .. tostring(peer)
@@ -685,7 +685,7 @@ end
 local function save_state(m)
 	if type(m) ~= "table" then return end
 	local core = qc()
-	if not (core and core.active() and coop_mode.decides_world()) then return end
+	if not (core and coop_util.active() and coop_mode.decides_world()) then return end
 	-- the keys whose value is the host's own (an empty list too: it says no other value is)
 	own_init()
 	local facts = {}

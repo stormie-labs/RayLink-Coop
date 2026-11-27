@@ -314,8 +314,12 @@ local function declare_keys()
 end
 
 local function install_dot()
-	if installed.dot or not (core.mod("dotmarks_main") and core.mod("ui_hud_dotmarks")) then return end
-	core.wrap(core.mod("ui_hud_dotmarks"), "validate_object_tables", "pda.dotmarks.validate_object_tables", function(orig)
+	if installed.dot then return end
+	local dm, hud = core.mod("dotmarks_main"), core.mod("ui_hud_dotmarks")
+	local main_ok = core.wrap(dm, "<script>", "pda.dotmarks.main", nil, "dotmarks_main", { required = hud ~= nil })
+	local hud_ok = core.wrap(hud, "<script>", "pda.dotmarks.hud", nil, "ui_hud_dotmarks", { required = dm ~= nil })
+	if not (main_ok and hud_ok) then return end
+	core.wrap(hud, "validate_object_tables", "pda.dotmarks.validate_object_tables", function(orig)
 		return function(...)
 			if not core.active() then return orig(...) end
 			local cfg = config()
@@ -329,7 +333,6 @@ local function install_dot()
 			end
 		end
 	end)
-	local dm = core.mod("dotmarks_main")
 	for _, key in ipairs({ "is_invbox_found", "is_invbox_searched", "is_concealed_stash_marker" }) do
 		core.wrap(dm, key, "pda.dotmarks." .. key, function(orig)
 			return function(id, ...)
@@ -350,11 +353,15 @@ local function install_dot()
 end
 
 local function install_mil()
+	if installed.mil then return end
 	local item, tracker = core.mod("item_milpda"), core.mod("ish_kill_tracker")
-	if installed.mil or not (item or tracker) then return end
+	local item_ok = core.wrap(item, "<script>", "pda.item_milpda", nil, "item_milpda", { required = false })
+	local tracker_ok = core.wrap(tracker, "<script>", "pda.ish_kill_tracker", nil, "ish_kill_tracker", { required = false })
+	if not (item_ok or tracker_ok) then return end
 	defaults = copy(item and item.fd or {})
-	for _, module in ipairs({ item or false, tracker or false }) do
-		core.wrap(module, "save_state", module == item and "pda.item_milpda.save_state" or "pda.ish_kill_tracker.save_state", function(orig)
+	for i, module in ipairs({ item or false, tracker or false }) do
+		local name = i == 1 and "item_milpda" or "ish_kill_tracker"
+		core.wrap(module, "save_state", "pda." .. name .. ".save_state", function(orig)
 			return function(data, ...)
 				if not core.active() then return orig(data, ...) end
 				data.milpda = type(data.milpda) == "table" and data.milpda or {}
@@ -363,7 +370,7 @@ local function install_mil()
 				data.milpda.tracked_bodies = tracker and tracker.tracked_bodies or {}
 				return result
 			end
-		end)
+		end, name)
 	end
 	core.wrap(item, "check_for_pda_progress", "pda.item_milpda.check_for_pda_progress", function(orig)
 		return function(obj, ...)
@@ -380,7 +387,7 @@ local function install_mil()
 			names.pda[id] = found[id] and name or nil
 			return result
 		end
-	end)
+	end, "item_milpda")
 	core.wrap(tracker, "invalid_body_record", "pda.ish_kill_tracker.invalid_body_record", function(orig)
 		return function(id, row, ...)
 			if not core.active() then return orig(id, row, ...) end
@@ -391,7 +398,7 @@ local function install_mil()
 			end
 			return orig(id, row, ...)
 		end
-	end)
+	end, "ish_kill_tracker")
 	local old_first = item and core.fn(item, "actor_on_first_update")
 	if core.wrap(item, "actor_on_first_update", "pda.item_milpda.actor_on_first_update", function(orig)
 		return function(...)
@@ -406,7 +413,7 @@ local function install_mil()
 			if not ok then error(result, 0) end
 			return result
 		end
-	end) then core.swap_callback("actor_on_first_update", old_first, item.actor_on_first_update) end
+	end, "item_milpda") then core.swap_callback("actor_on_first_update", old_first, item.actor_on_first_update) end
 	-- misc's discovery may also register milpda. Keep this explicit provider in either startup order.
 	core.wrap(pdata, "register_module", "pda.register_module", function(orig)
 		return function(name, ...)

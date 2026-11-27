@@ -418,7 +418,7 @@ end
 -- with split levels a whole rejoin. While the click runs, a level change to his own map is what the stock does for an online point.
 local function with_trip_on_map(f, ...)
 	local change = rawget(_G, "ChangeLevel")
-	if not (core.follows_world() and type(change) == "function") then return f(...) end
+	if not (coop_mode.follows_world() and type(change) == "function") then return f(...) end
 	_G.ChangeLevel = function(pos, lvid, gvid, dir, anim)
 		if on_this_map({ m_game_vertex_id = gvid }, level_name()) then return db.actor:set_actor_position(pos) end
 		return change(pos, lvid, gvid, dir, anim)
@@ -484,7 +484,7 @@ end
 local function routed_by_npc_group(npc)
 	local nl = rawget(_G, "coop_npc_logic")
 	if not (nl and type(nl.deliver) == "function") then return false end
-	if core.follows_world() then return true end
+	if coop_mode.follows_world() then return true end
 	local ok, r = pcall(function() return npc ~= nil and nl.is_replicated(npc:id()) == true end)
 	return ok and r == true
 end
@@ -679,7 +679,7 @@ local function before_fast_travel(trip)
 		trip.ret_value = false
 		return
 	end
-	if not (core.follows_world() or core.others_count() > 0) then return end
+	if not (coop_mode.follows_world() or core.others_count() > 0) then return end
 	if group.travel_takes_time() then return end
 	trip.notime = true
 end

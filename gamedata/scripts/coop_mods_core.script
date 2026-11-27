@@ -10,13 +10,16 @@
 	           and logged by report (axr_main runs every on_game_start in one unprotected loop)
 	Modules:   mod(name) -> module table or nil (a missing addon is not an error; the file is checked first)
 	           fn(tbl, key) -> function or nil
-	           wrap(tbl, key, label, make[, script]) -> true, orig   (tbl[key] = make(orig); listed in coop_status).
-	           No function there: without tbl the mod is not installed, which is no news; a mod that is there without the
+	           wrap(tbl, key, label, make, script?, policy?) -> true, orig   (tbl[key] = make(orig); listed in coop_status).
+	           Without a policy, a missing table is treated as an uninstalled mod; a mod that is there without the
 	           function has changed, and the adapter says so once per label and function, in the log and in coop_status,
 	           however often it tries. script names the mod's script when the function is one that script adds to another
 	           script's table (xr_effects, task_status_functor): without that script the mod is not installed; while the
 	           script is not loaded the adapter waits (coop_status says for what) and tries again; a try without script is
 	           its last word. A later try that attaches removes the entry and takes the line back.
+	           A named probe (make = nil) resolves a function or the module at <script> without installing a wrapper.
+	           An explicit policy marks a point as required or optional, pending, or inactive. Pass present for a point
+	           that the caller has already resolved, reason for its failure, and logged if install has reported it.
 	           upvalue(f, name) / find_local(module, name) -> value, holder, index (file locals of a script)
 	Ids:       object_id(v, allow_zero, coerce) -> id | nil   a whole number 1..65534 (0..65534 with allow_zero; with
 	           coerce a string is read as a number first)
@@ -165,9 +168,9 @@ function fn(tbl, key)
 end
 
 wrapped = {} -- labels of everything wrapped, for the report and coop_status
--- Attachment points an adapter did not get, in the order they were found: { label, key, mod, waits }, one per label and
+-- Attachment points an adapter did not get, in the order they were found: { label, key, mod, waits, message }, one per label and
 -- function however often and with whatever table the adapter tries, so the list is as long as the points the adapters
--- have. waits: the script the adapter waits for (nothing was said aloud); nil: the miss was said in the log.
+-- have. A waiting point names its script; a final point keeps its message for coop_status.
 unattached = {}
 local point = {} -- label -> key -> its entry of unattached
 -- tbl -> { key -> label } of everything wrapped (weak: a wrapped object can go); coop_route's timing swaps them for timed
@@ -182,27 +185,48 @@ local function module_name(tbl)
 	return "?"
 end
 
-local MISSED = "! mod %s changed: no function %s, the adapter did not attach (%s)"
+local MISSED = "! mod %s changed: %s, the adapter did not attach (%s)"
+local INACTIVE = "mod %s optional in this build: %s, adapter inactive (%s/%s)"
 
--- wrap found no function. An adapter may try from a timer: a point that is listed costs two lookups and says nothing more.
-local function not_attached(tbl, key, label, script)
-	local tt = type(tbl)
-	if tt ~= "table" and tt ~= "userdata" then return end -- no table to look in: the mod is not installed
-	local waits = nil
-	if script ~= nil and rawget(_G, script) == nil then
-		if not on_disk(script) then return end -- the mod that adds the function is not installed
-		waits = script
-	end
+-- Keep one final message per point even when its adapter tries again from a timer.
+local function not_attached(tbl, key, label, script, policy, reason)
 	label = tostring(label)
 	if key == nil then key = "?" end
 	local keys = point[label]
 	local e = keys and keys[key]
+	if e and not e.waits then return end
+
+	local tt = type(tbl)
+	local has_table = tt == "table" or tt == "userdata"
+	local waits, inactive
+	if policy then
+		reason = reason or policy.reason
+		if policy.pending then
+			waits = script
+		elseif policy.inactive then
+			inactive = reason or "unsupported variant"
+		elseif script and rawget(_G, script) == nil and not on_disk(script) then
+			if policy.required == false then inactive = "script absent" end
+			reason = reason or "script absent"
+		elseif not has_table and policy.present == nil then
+			reason = reason or "script table unavailable"
+		elseif policy.present == false then
+			reason = reason or "point unavailable"
+		end
+	else
+		if not has_table then return end
+		if script ~= nil and rawget(_G, script) == nil then
+			if not on_disk(script) then return end
+			waits = script
+		end
+	end
+
 	if e then
-		if waits or not e.waits then return end
+		if waits then return end
 		e.waits = nil -- the script came without the function, or the adapter stopped waiting for it
 	else
 		e = { label = label, key = key, mod = script, waits = waits }
-		if not script then
+		if not script and has_table then
 			local ok, name = pcall(module_name, tbl)
 			e.mod = ok and name or "?"
 		end
@@ -212,12 +236,20 @@ local function not_attached(tbl, key, label, script)
 		end
 		keys[key] = e
 		unattached[#unattached + 1] = e
-		if waits then return end
 	end
-	log("core", MISSED, e.mod, tostring(key), label)
+	if waits then return end
+	if inactive then
+		e.message = string_format(INACTIVE, e.mod, tostring(inactive), label, tostring(key))
+	elseif e.mod then
+		local missing = reason and (tostring(reason) .. " for " .. tostring(key)) or ("no function " .. tostring(key))
+		e.message = string_format(MISSED, e.mod, missing, label)
+	else
+		e.message = string_format("! %s, the adapter did not attach (%s)", tostring(reason), label)
+	end
+	if not inactive and not (policy and policy.logged) then log("core", "%s", e.message) end
 end
 
--- A try attached a point that was listed: the entry goes, and a line that was said aloud is taken back.
+-- A try that attaches clears the entry and reports recovery from a final miss.
 local function attached(keys, key, label)
 	local e = keys[key]
 	if not e then return end
@@ -229,40 +261,72 @@ local function attached(keys, key, label)
 			break
 		end
 	end
-	if not e.waits then log("core", "mod %s: function %s is there now, the adapter attached (%s)", e.mod, tostring(key), label) end
+	if e.waits then return end
+	if e.mod then
+		log("core", "mod %s: function %s is there now, the adapter attached (%s)", e.mod, tostring(key), label)
+	else
+		log("core", "%s succeeded, the adapter attached (%s)", tostring(key), label)
+	end
 end
 
--- tbl[key] = make(orig). Returns true, orig; false when there is nothing to wrap, and not_attached tells which case it is.
-function wrap(tbl, key, label, make, script)
-	local orig = fn(tbl, key)
-	if not orig then
-		not_attached(tbl, key, label, script)
+-- Probes share the wrapper's ledger without changing the function or its timing site.
+function wrap(tbl, key, label, make, script, policy)
+	local probe = make == nil and script ~= nil
+	local orig, present
+	if not (policy and policy.inactive) then
+		if probe and policy and policy.present ~= nil then
+			present = policy.present
+		elseif probe and key == "<script>" then
+			present = type(tbl) == "table"
+			if present then orig = tbl end
+		else
+			orig = fn(tbl, key)
+			present = orig ~= nil
+		end
+	end
+	if not present then
+		not_attached(tbl, key, label, script, policy)
 		return false
 	end
-	local w = make(orig)
-	if type(w) ~= "function" then return false end
-	tbl[key] = w
-	wrapped[#wrapped + 1] = label
+	if not probe then
+		local w = make(orig)
+		if type(w) ~= "function" then
+			if policy then not_attached(tbl, key, label, script, policy, "wrapper factory did not return a function") end
+			return false
+		end
+		tbl[key] = w
+		wrapped[#wrapped + 1] = label
+	end
 	local listed = point[label]
 	if listed then attached(listed, key, label) end
-	local keys = timing_sites[tbl]
-	if not keys then
-		keys = {}
-		timing_sites[tbl] = keys
+	if not probe then
+		local keys = timing_sites[tbl]
+		if not keys then
+			keys = {}
+			timing_sites[tbl] = keys
+		end
+		keys[key] = label
 	end
-	keys[key] = label
 	return true, orig
 end
 
--- A callback the mod registered by value: register the wrapper instead. Only where the mod's own one is
--- registered now (an MCM toggle may have left it off; single player must stay as the mod set it).
-function swap_callback(name, old, new)
+-- A callback the mod registered by value: replace its registered slot so the mod's configuration stays in effect.
+-- A supplied label keeps a failed unregister visible in coop_status until the swap succeeds.
+function swap_callback(name, old, new, label)
 	if type(old) ~= "function" or type(new) ~= "function" then return end
 	local cm = rawget(_G, "coop_main")
 	local reg = cm and cm.callback_registered and cm.callback_registered(name, old)
 	if reg == false then return end
-	pcall(UnregisterScriptCallback, name, old)
+	local ok, err = pcall(UnregisterScriptCallback, name, old)
+	local step = "unregister " .. name
+	if not ok then
+		report(label or "core", step, err)
+		if label then not_attached(nil, step, label, nil, { logged = true }, step .. " failed: " .. tostring(err)) end
+		return
+	end
 	RegisterScriptCallback(name, new)
+	local listed = label and point[label]
+	if listed then attached(listed, step, label) end
 end
 
 function upvalue(f, name)
@@ -930,6 +994,21 @@ end
 -------------------------------------------------------------------------------
 -- Status (appended to coop_status) and receivers that every machine needs
 -------------------------------------------------------------------------------
+local startup_finished = false
+
+-- Count inactive points once at the end of startup. Individual entries stay visible in coop_status.
+function finish_startup()
+	if startup_finished then return end
+	startup_finished = true
+	local inactive = 0
+	for _, e in ipairs(unattached) do
+		if e.message and string_sub(e.message, 1, 2) ~= "! " then inactive = inactive + 1 end
+	end
+	if inactive > 0 then
+		log("core", "%d adapter point(s) inactive: their mods are not in this build (coop_status lists them)", inactive)
+	end
+end
+
 function print_status()
 	log("core", "role %s | events sent %d (failed %d), received %d (rejected %d, rate-limited %d), big %d (dropped %d), errors %d",
 		(coop_mode.decides_world() or coop_mode.leads_here()) and "host" or is_client() and "client" or "off", stats.sent, stats.send_failed, stats.received,
@@ -947,7 +1026,7 @@ function print_status()
 		if e.waits then
 			log("core", "waiting for script %s: function %s (%s)", e.waits, tostring(e.key), e.label)
 		else
-			log("core", MISSED, e.mod, tostring(e.key), e.label)
+			log("core", "%s", e.message)
 		end
 	end
 end
@@ -978,6 +1057,9 @@ local function on_tp(t, from)
 end
 
 local function actor_on_update()
+	-- Every script's on_game_start has run by the first update: the inactive points are summed up once, here, and not
+	-- from a hook in a stock script that a build of mods may replace.
+	if not startup_finished then finish_startup() end
 	if active() then respawn_poll() end
 end
 

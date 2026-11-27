@@ -948,7 +948,7 @@ case("marker_session_end", function()
 end)
 
 -- ------------------------------------------------------------------ the marks are the host's (round 1, M-2 and M-3)
--- The host replicates its PDA spots to every client (coop_story.cpp: on_spot_added -> MapSpot, the whole list for a player who
+-- The host replicates its PDA spots to every client (coop_story_spots.cpp: on_spot_added -> MapSpot, the whole list for a player who
 -- joins or loads a world; the types it keeps local are "coop_*" and a few stock ones, not secondary_task_location). A spot a
 -- client sets goes to the host as a request: one that comes after the host's mark is gone makes a stale spot of the client's
 -- that nothing removes, and the host refuses a client's removal of its spot: so only the host sets, removes and restores them.

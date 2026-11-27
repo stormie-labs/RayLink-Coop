@@ -140,7 +140,7 @@ local MODES = { { default = "log" }, { default = "refuse" } }
 -------------------------------------------------------------------------------
 print("== R7 P-S3b, Server: an older offer of the giver, then an empty list over the far view")
 for _, modes in ipairs(MODES) do
-	trust.reset_for_test(modes)
+	trust._test.reset(modes)
 	local id = "s3b_t_" .. modes.default
 	task(id, { fetch_descr = id .. "_descr", fetch_func = "%=setup_fetch_task(" .. id .. "_fetch:supplies:1:1)%",
 		job_descr = id .. "_job", status_functor = "actor_has_fetch_item" })
@@ -166,7 +166,7 @@ end
 
 print("== R7 P-S3b: his dialog made its pick before the host's answer came (Co-op too)")
 for _, modes in ipairs(MODES) do
-	trust.reset_for_test(modes)
+	trust._test.reset(modes)
 	local id = "early_t_" .. modes.default
 	task(id, { fetch_descr = id .. "_descr", fetch_func = "%=setup_fetch_task(" .. id .. "_fetch:supplies:1:1)%",
 		job_descr = id .. "_job", status_functor = "actor_has_fetch_item" })
@@ -192,7 +192,7 @@ end
 -------------------------------------------------------------------------------
 print("== R7 honest noise: a DRX money task given while his pstor keeps the last run's price")
 for _, modes in ipairs(MODES) do
-	trust.reset_for_test(modes)
+	trust._test.reset(modes)
 	local id = "drx_sl_money_n"
 	task(id, { status_functor = "drx_sl_money_task_status", on_init = "%=pstor_set(" .. id .. "_fetch:12000) +drx_sl_on_cf_task%" })
 	cps()[id .. "_fetch"] = 12000 -- the last run's price, still in his pstor
@@ -231,7 +231,7 @@ for _, modes in ipairs(MODES) do
 	local id = "bty_stale_" .. modes.default
 	task(id, { status_functor = "bounty_task", stage_complete = "1",
 		on_job_descr = "%=setup_bounty_task(" .. id .. ":true:false:monolith)%" })
-	trust.reset_for_test(modes)
+	trust._test.reset(modes)
 	-- run 1, honest: his dialog's setup picks 4242, he kills it, turns it in
 	SE[4242] = { alive = true, comm = "stalker" }
 	cb()[id] = 4242
@@ -262,7 +262,7 @@ end
 -------------------------------------------------------------------------------
 print("== R7: in refuse the host's own pick goes to his machine with its lines")
 do
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	local id = "made_f_t"
 	task(id, { fetch_descr = id .. "_descr", fetch_func = "%=setup_fetch_task(" .. id .. "_fetch:artefacts:1:1)%",
 		status_functor = "actor_has_fetch_item" })
@@ -303,13 +303,13 @@ do
 	check(#(Cm.talk_msgs or {}) == before, "the same message from another peer is dropped")
 	drop(bid)
 	Cm.talking = false
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 -------------------------------------------------------------------------------
 print("== R7 quest_take: a failed run's take count carries over until the task's repeat_timeout passed")
 do
-	trust.reset_for_test({ default = "log", quest_take = "refuse" })
+	trust._test.reset({ default = "log", quest_take = "refuse" })
 	local GAME = 0
 	local function ctime(t) return { t = t, diffSec = function(self, o) return self.t - o.t end } end
 	Hm.env.game.get_game_time = function() return ctime(GAME) end
@@ -341,7 +341,7 @@ do
 	check(Hm.count(Hm.actor, "medkit") == 6, "after its repeat timeout: a new run takes its 2 again (6 left)")
 	-- a task without a repeat_timeout keeps the 10 minutes of round 6
 	Hm.env.game.get_game_time = function() return NOW end
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 print(string.format("== %d passed, %d failed", PASSES, FAILS))

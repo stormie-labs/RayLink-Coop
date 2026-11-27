@@ -4,7 +4,7 @@ dofile("tests/lua/support/stubs.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_script_file("coop_mode"))
 load_coop_main()
-load_script_file("coop_trust").reset_for_test({ default = "log" })
+load_script_file("coop_trust")._test.reset({ default = "log" })
 load_script_file("coop_core_world_news").on_game_start()
 
 local news = coop_main.encode({ k = "tip", id = "st_test_news" })

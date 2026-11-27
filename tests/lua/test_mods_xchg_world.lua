@@ -114,7 +114,7 @@ local function place_data(x)
 end
 
 if role == "hostplay" or role == "srv_map" then
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	local id, mark = mine()
 	local release = alife_release_id
 	local attempts = 0
@@ -150,13 +150,13 @@ if role == "hostplay" or role == "srv_map" then
 	local far = mine(23.6)
 	local too_far = request("dm_bomb", far, 1)
 	check(answer(too_far).ok == false and SE[far], "distance beyond Dot Marks' 3.5 m is refused in refuse mode")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	local logged = request("dm_bomb", far, 1)
 	tick()
 	local count = coop_trust.status().xchg_dm_bomb or {}
 	check(count.checked == 1 and count.failed == 1 and count.refused == 0 and answer(logged).ok == true,
 		"far mine request counts and proceeds in log mode")
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 
 	local item = spawn(PLACE, actor:position(), 500).id
 	local other = spawn(PLACE, actor:position(), 0).id

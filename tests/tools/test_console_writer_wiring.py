@@ -1,4 +1,4 @@
-"""No game thread of the dedicated host writes to its console window or to its pipe (engine/src/xrGame/coop/srv/coop_host_console.cpp).
+"""No game thread of the dedicated host writes to its console window or to its pipe (engine/src/xrEngine/srv/coop_host_console.cpp).
 
 A write to either can wait without end: Windows holds WriteConsoleW while the window's output is paused (a selection, Pause or Ctrl+S,
 a held scroll bar), and WriteFile blocks on a pipe its parent does not read. log_line() runs on the logger's thread under the logger's
@@ -24,7 +24,7 @@ CALL = re.compile(r"\b(\w+)\s*\(")
 
 
 def code() -> str:
-    path = Path(os.environ.get("COOP_HOST_CONSOLE_CPP") or ROOT / "engine/src/xrGame/coop/srv/coop_host_console.cpp")
+    path = Path(os.environ.get("COOP_HOST_CONSOLE_CPP") or ROOT / "engine/src/xrEngine/srv/coop_host_console.cpp")
     source = path.read_text(encoding="utf-8-sig")
     # comments go (a line break stays, so line-based heads still match); strings and braces stay as they are
     return TOKENS.sub(lambda m: re.sub(r"[^\n]", " ", m.group()) if m.group().startswith(("//", "/*")) else m.group(), source)

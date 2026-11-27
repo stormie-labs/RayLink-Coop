@@ -243,12 +243,12 @@ end
 
 print("== quest_take: refuse mode stops the take")
 do
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse" })
 	Hm.actor._inv = {}
 	Hm.give_item(Hm.actor, "wpn_gauss")
 	ask("take", { s = "wpn_gauss", n = 1 })
 	check(Hm.count(Hm.actor, "wpn_gauss") == 1, "refuse: the rifle stays with the group")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 -------------------------------------------------------------------------------
@@ -350,7 +350,7 @@ local npc_c = Cm.new_obj(750, "sim_stalker_barman", vec(2, 0, 0), { _stalker = t
 local function give_npc(sec, c) ask("give_npc", { s = sec, n = 750, c = c or 1 }) end
 -- each section counts its own lines and checks
 local function fresh()
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 	Hm.log = {}
 end
 
@@ -382,11 +382,11 @@ do
 	check(trust_lines(Hm, "quest_give_npc") == 2 and line:find("anna", 1, true) and line:find("wpn_gauss", 1, true)
 		and line:find("would be refused", 1, true), "a rifle no task asks for: logged, the line names the player, the item, the mode")
 	check(Hm.count(npc_h, "wpn_gauss") == 1, "log mode: handed over as before")
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_give_npc = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_give_npc = "refuse" })
 	Hm.give_item(Hm.actor, "wpn_gauss")
 	give_npc("wpn_gauss")
 	check(Hm.count(Hm.actor, "wpn_gauss") == 1 and Hm.count(npc_h, "wpn_gauss") == 1, "refuse: the rifle stays with the group")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 	Hm.tm.task_info.give_t = nil
 end
 
@@ -585,7 +585,7 @@ print("== quest_spawn_once: asks for sections spawn_item_at_pos cannot make fill
 do
 	fresh()
 	fire(Hm, "load_state", {})
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_spawn_once = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_spawn_once = "refuse" })
 	local n0 = #Hm.spawned
 	for i = 1, 200 do ask("fx", { f = "spawn_item_at_pos", p1 = "junk_section_" .. i }) end
 	check(#Hm.spawned == n0 and counted("quest_spawn_once") == 0 and trust_lines(Hm, "quest_spawn_once") == 0,
@@ -606,7 +606,7 @@ do
 	local list = {}
 	for i = 1, 192 do list[#list + 1] = "mlr_spawn_item:filler_" .. i end
 	fire(Hm, "load_state", { coop_quest_spawns = list })
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_spawn_once = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_spawn_once = "refuse" })
 	local n0 = #Hm.spawned
 	ask("fx", { f = "spawn_item_at_pos", p1 = "drx_x16_documents" })
 	check(#Hm.spawned == n0 and trust_lines(Hm, "quest_spawn_once") == 1
@@ -616,7 +616,7 @@ do
 	check(#Hm.spawned == n0 and trust_lines(Hm, "quest_spawn_once") == 2, "an mlr set's name as well")
 	ask("fx", { f = "spawn_x8_documents" })
 	check(#Hm.spawned == n0 + 1 and trust_lines(Hm, "quest_spawn_once") == 2, "a fixed key has its own room: made")
-	Hm.env.coop_trust.reset_for_test({ default = "log" })
+	Hm.env.coop_trust._test.reset({ default = "log" })
 	ask("fx", { f = "spawn_item_at_pos", p1 = "drx_x16_documents" })
 	ask("fx", { f = "spawn_item_at_pos", p1 = "drx_x16_documents" })
 	check(#Hm.spawned == n0 + 3 and trust_lines(Hm, "quest_spawn_once") == 4,
@@ -629,7 +629,7 @@ do
 	local list = {}
 	for i = 1, 1024 do list[#list + 1] = "dialog_take|filler|c9|" .. i end
 	fire(Hm, "load_state", { coop_quest_spawns = list })
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_spawn_once = "refuse", quest_effect_once = "refuse",
+	Hm.env.coop_trust._test.reset({ default = "log", quest_spawn_once = "refuse", quest_effect_once = "refuse",
 		quest_take = "refuse" })
 	local n0 = #Hm.spawned
 	ask("fx", { f = "spawn_x8_documents" })
@@ -645,7 +645,7 @@ do
 	check(Hm.count(Hm.actor, "drug_psy_blockade") == 1 and last_trust(Hm, "quest_take"):find("full", 1, true) ~= nil,
 		"a stock dialog's take: refused, the list is full (its count could not be kept)")
 	fire(Hm, "load_state", {})
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 print("== quest_give_npc: a dialog relocating uses its speaker holds asks the group for nothing (the honest flow at risk)")
@@ -692,7 +692,7 @@ local function hps() return Hm.env.db.storage[0].pstor end
 print("== B3: a running DRX task's fetch written by a client does not make it ask for rifles (the review's probe)")
 do
 	fresh()
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse" })
 	Hm.tm.task_info.drx_sl_probe_task = { id = "drx_sl_probe_task", stage = 0 } -- any running DRX task he sees
 	Hm.actor._inv = {}
 	for _ = 1, 5 do Hm.give_item(Hm.actor, "wpn_gauss") end
@@ -722,13 +722,13 @@ do
 	check(trust_lines(Hm, "task_var_write") == 1 and line:find("anna", 1, true) and line:find("drx_sl_host_t_fetch", 1, true)
 		and line:find("would be refused", 1, true), "logged under task_var_write, names the player and the key: " .. line)
 	check(hps().drx_sl_host_t_fetch == "wpn_gauss", "log mode: written as before")
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse" })
 	Hm.actor._inv = {}
 	Hm.give_item(Hm.actor, "wpn_gauss")
 	ask("take", { s = "wpn_gauss", n = 1 })
 	check(Hm.count(Hm.actor, "wpn_gauss") == 1, "quest_take refuse: the rifle it wrote is no fact of the task")
 	Hm.env.save_var(Hm.actor, "drx_sl_host_t_fetch", "bread")
-	Hm.env.coop_trust.reset_for_test({ default = "log", task_var_write = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", task_var_write = "refuse" })
 	var_from_client("drx_sl_host_t_fetch", "wpn_gauss")
 	var_from_client("drx_sl_host_t_fetch_count", 50)
 	check(hps().drx_sl_host_t_fetch == "bread" and hps().drx_sl_host_t_fetch_count == 1,
@@ -740,14 +740,14 @@ do
 	var_from_client("drx_sl_task_giver_750", 2)
 	check(counted("task_var_write") == before and hps().drx_sl_other_task_fetch == "salt" and hps().drx_sl_host_t_note == 1,
 		"another key of the task, a task that does not run, a giver counter: not judged, written")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 	Hm.tm.task_info.drx_sl_host_t = nil
 end
 
 print("== B3: the honest writers keep their facts (a client's give with its vars, DRX local offers)")
 do
 	fresh()
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse", task_var_write = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse", task_var_write = "refuse" })
 	-- a client's give carries the vars his dialog prepared (the host's offer, or the stock local generation): the host's give writes them
 	for _, id in ipairs({ "fetch_c", "drx_sl_local_t", "drx_sl_nofetch_t" }) do
 		Hm.ini[id] = {}
@@ -792,7 +792,7 @@ do
 		"the host's save lists its own facts (m_data.coop_task_facts), not the client's")
 	load_script(Hm, "coop_quests_trust").on_game_start()
 	fire(Hm, "load_state", m)
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse" })
 	ask("take", { s = "wpn_gauss", n = 1 })
 	check(Hm.count(Hm.actor, "wpn_gauss") == 1, "after the host's load: the client's fetch is still no fact")
 	Hm.actor._inv = {} -- (the harness's alife_release_id compares items with ==: the item taken is the first one)
@@ -805,14 +805,14 @@ do
 	fire(Hm, "load_state", {})
 	ask("take", { s = "wpn_gauss", n = 1 })
 	check(Hm.count(Hm.actor, "wpn_gauss") == 0, "an old save without the list: its values count (no refusal for lack of knowledge)")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 	for _, id in ipairs({ "fetch_c", "drx_sl_local_t", "drx_sl_nofetch_t" }) do Hm.tm.task_info[id] = nil end
 end
 
 print("== B3: a delivery's target written by a client is no target")
 do
 	fresh()
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_delivery_place = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_delivery_place = "refuse" })
 	Hm.tm.task_info.drx_sl_dlv_t = { id = "drx_sl_dlv_t", stage = 1, status_functor = "delivery_task" }
 	Hm.env.save_var(Hm.actor, "drx_sl_dlv_t", { item_1_sec = "parcel_x", target_id = 760 })
 	var_from_client("drx_sl_dlv_t", { item_1_sec = "parcel_x", target_id = 740 })
@@ -821,7 +821,7 @@ do
 	ask("delivery", { n = 740 })
 	check(Hm.env.sim_offline_combat.task_squads[741] == true and trust_lines(Hm, "quest_delivery_place") == 1,
 		"refuse: a hand-over to the NPC a client wrote in as the target is refused")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 	Hm.tm.task_info.drx_sl_dlv_t = nil
 end
 
@@ -833,7 +833,7 @@ print("== S2: what the host's own logic made counts once per world")
 do
 	fresh()
 	fire(Hm, "load_state", {})
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_spawn_once = "refuse", quest_effect_once = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_spawn_once = "refuse", quest_effect_once = "refuse" })
 	local n0 = #Hm.spawned
 	Hm.env.xr_effects.spawn_item_at_pos(Hm.actor, nil, { "wpn_gauss_quest" }) -- the host's own condlist runs it
 	check(#Hm.spawned == n0 + 1, "(the host's own logic made the Gauss rifle)")
@@ -864,7 +864,7 @@ do
 	check(listed["spawn_item_at_pos:wpn_gauss_quest"] and listed["mlr_spawn_item:spawn_host_set"] and listed.ht_add_mine
 		and not listed["spawn_item_at_pos:junk_of_the_host"], "the host's save lists what its own logic made, not a section it cannot make")
 	fire(Hm, "load_state", {})
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 -------------------------------------------------------------------------------
@@ -897,12 +897,12 @@ do
 		"a second ask in the same Lua state: the hard guard, no squad and no 'let through' line")
 	story_anew()
 	fire(Hm, "load_state", { coop_quest_spawns = { "isg_companion_squad" } })
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_effect_once = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_effect_once = "refuse" })
 	Cm.env.dialogs_lostzone.spawn_pass_hall_isg_companion_squad()
 	pump()
 	check((Hm.made_fx.isg_companion_squad or 0) == n0 + 1 and trust_lines(Hm, "quest_effect_once") == 2
 		and last_trust(Hm, "quest_effect_once"):find("refused", 1, true) ~= nil, "refuse: after the load, refused by the check")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 print("== S3: an error after the squad exists still closes the guard and notes it")
@@ -967,7 +967,7 @@ do
 	proxy._pos = vec(4, 0, 0)
 	NOW = NOW + 11000 -- (the tasks the sections above ended are out of their window)
 	tick(Hm)
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse", task_give_offer = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse", task_give_offer = "refuse" })
 	offered_at(npc_c)
 	check(cps().offer_f_fetch == "bread", "(the host's offer is in his pstor: one bread)")
 	give_it("offer_f", 750)
@@ -999,7 +999,7 @@ do
 	check(trust_lines(Hm, "task_give_offer") == 2 and last_trust(Hm, "task_give_offer"):find("no offer", 1, true) ~= nil,
 		"an offer is spent by its give: a second give of it is no offer's")
 	drop_task("offer_f")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 print("== R5 B1, the review's probe A1: a forged fetch carried in the give of a task the host offered")
@@ -1013,7 +1013,7 @@ do
 		and line:find("would be refused", 1, true), "log: the line names the player and the var: " .. line)
 	check(hps().offer_f_fetch == "wpn_gauss" and hps().offer_f_fetch_count == 1000, "log: written as before")
 	drop_task("offer_f")
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse", task_give_offer = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse", task_give_offer = "refuse" })
 	offered_at(npc_c)
 	cps().offer_f_fetch, cps().offer_f_fetch_count = "wpn_gauss", 1000
 	give_it("offer_f", 750)
@@ -1033,7 +1033,7 @@ do
 		"refuse: a fact var the giver's offer has not is not written, and writes no line")
 	cps().offer_f_target_id = nil
 	drop_task("offer_f")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 print("== R5 B1, the review's probe A2: no offer of the host (a DRX id), forged rifles handed to an NPC")
@@ -1052,11 +1052,11 @@ do
 	Hm.actor._inv = {}
 	for _ = 1, 3 do Hm.give_item(Hm.actor, "wpn_gauss") end
 	local before = Hm.count(npc_h, "wpn_gauss")
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_give_npc = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_give_npc = "refuse" })
 	give_npc("wpn_gauss", 3)
 	check(Hm.count(npc_h, "wpn_gauss") == before + 3, "log: his vars are facts as before (quest_give_npc lets them go)")
 	drop_task("drx_sl_forge_t")
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_give_npc = "refuse", quest_take = "refuse", task_give_offer = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_give_npc = "refuse", quest_take = "refuse", task_give_offer = "refuse" })
 	give_it("drx_sl_forge_t", 750)
 	check(Hm.tm.task_info.drx_sl_forge_t ~= nil and hps().drx_sl_forge_t_fetch == nil,
 		"refuse, round 6: given; a fetch no generator of the task makes (it has no fetch_func) is not written")
@@ -1076,13 +1076,13 @@ do
 	give_it("plain_t", 750)
 	check(Hm.tm.task_info.plain_t ~= nil and counted("task_give_offer") == n0, "a give with no fact var: not judged")
 	drop_task("plain_t")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 print("== R5 B1, the review's probe A6: give -> take -> cancel -> give again does not ask the group again")
 do
 	fresh()
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_take = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_take = "refuse" })
 	Hm.ini.cyc_t = {}
 	Cm.ini.cyc_t = {}
 	Hm.actor._inv = {}
@@ -1114,7 +1114,7 @@ do
 		engine_end("rep2_t", Hm.env.task.completed)
 		drop_task("rep2_t")
 	end
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 -------------------------------------------------------------------------------
@@ -1126,7 +1126,7 @@ do
 	fresh()
 	story_anew()
 	fire(Hm, "load_state", {})
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_effect_once = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_effect_once = "refuse" })
 	local n0 = Hm.made_fx.isg_companion_squad or 0
 	Hm.fx_raise = "isg_companion_squad"
 	check(not pcall(Hm.env.dialogs_lostzone.spawn_pass_hall_isg_companion_squad), "(the host's own run raised after the squad)")
@@ -1136,13 +1136,13 @@ do
 	check((Hm.made_fx.isg_companion_squad or 0) == n0 + 1 and trust_lines(Hm, "quest_effect_once") == 1,
 		"a client's ask after it: refused, no second squad")
 	-- any other effect of the host's own logic that raised is still not noted (a failed spawn can be made later)
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_spawn_once = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_spawn_once = "refuse" })
 	Hm.spawn_raise = true
 	check(not pcall(Hm.env.xr_effects.spawn_item_at_pos, Hm.actor, nil, { "drx_x18_documents" }), "(a spawn of the host raised)")
 	ask("fx", { f = "spawn_item_at_pos", p1 = "drx_x18_documents" })
 	check(Hm.spawned[#Hm.spawned] == "drx_x18_documents", "that one is not noted: a client's ask makes it")
 	fire(Hm, "load_state", {})
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 -------------------------------------------------------------------------------

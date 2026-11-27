@@ -54,7 +54,7 @@ local SUPPRESS_ON_CLIENT = {
 }
 
 local function eco()
-	local gd = qc.mod("game_difficulties")
+	local gd = coop_util.module("game_difficulties")
 	local ok, v = pcall(function() return gd.get_eco_factor("rewards") end)
 	return ok and tonumber(v) or 1
 end
@@ -121,7 +121,7 @@ local stats = { suppressed = 0, shared = 0, forwarded = 0, fx_run = 0, guards = 
 	isg_again = 0 }
 
 local function ct() return rawget(_G, "coop_tasks") or coop_tasks end
-local function party() return qc.mod("coop_quests_party") end
+local function party() return coop_util.module("coop_quests_party") end
 
 -- Host: not inside a task's reward / check (those belong to one player, see coop_tasks).
 local function story_scope()
@@ -134,7 +134,7 @@ end
 
 local function clients()
 	local out = {}
-	for _, p in ipairs(qc.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if not p.is_self and p.avatar_id then out[#out + 1] = p.id end
 	end
 	return out
@@ -187,13 +187,13 @@ local function share_reward(name, p)
 end
 
 local function patch_condlist_effects()
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	if not xe then return end
 	for _, name in ipairs(SUPPRESS_ON_CLIENT) do
 		local orig = xe[name]
 		if type(orig) == "function" then
 			xe[name] = function(actor, npc, p, ...)
-				if not qc.active() then return orig(actor, npc, p, ...) end
+				if not coop_util.active() then return orig(actor, npc, p, ...) end
 				if qc.is_client() then
 					if qc.in_condlist() then
 						stats.suppressed = stats.suppressed + 1
@@ -242,7 +242,7 @@ end
 -- The story effects the authority can apply for the group.
 function shared_effect(name)
 	if type(name) ~= "string" or (SHARE[name] == nil and not PERSONAL_STORY[name]) then return nil end
-	local effects = qc.mod("xr_effects")
+	local effects = coop_util.module("xr_effects")
 	local f = effects and effects[name]
 	return type(f) == "function" and f or nil
 end
@@ -276,7 +276,7 @@ local fx_orig = {} -- name -> original function (host runs these for clients)
 local function npc_host_id(actor, npc)
 	for _, o in ipairs({ npc, actor }) do
 		local ok, id = pcall(function() return o:id() end)
-		if ok and type(id) == "number" and db.actor and id ~= db.actor:id() then return qc.to_host_id(id) end
+		if ok and type(id) == "number" and db.actor and id ~= db.actor:id() then return coop_util.to_host_id(id) end
 	end
 	return nil
 end
@@ -289,7 +289,7 @@ end
 local NOTE_ON_ERROR = { isg_companion_squad = true }
 local function noted_run(name, fn)
 	local function note(p)
-		local qt = qc.mod("coop_quests_trust")
+		local qt = coop_util.module("coop_quests_trust")
 		if qt and type(qt.note_run) == "function" then
 			local ok, err = pcall(qt.note_run, name, params_flat(p))
 			if not ok then qc.report(TAG, "note " .. name, err) end
@@ -311,7 +311,7 @@ local function noted_run(name, fn)
 end
 
 local function patch_host_effects()
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	if not xe then return end
 	for _, name in ipairs(HOST_EFFECTS) do
 		local raw = xe[name]
@@ -329,7 +329,7 @@ local function patch_host_effects()
 		end
 	end
 
-	local mu = qc.mod("mlr_utils")
+	local mu = coop_util.module("mlr_utils")
 	if type(mu) == "table" and type(mu.spawn_item) == "function" then
 		local raw = mu.spawn_item
 		fx_orig.mlr_spawn_item = function(_, _, p) return raw(p[1]) end
@@ -345,7 +345,7 @@ local function patch_host_effects()
 		end
 	end
 
-	local dm = qc.mod("dialogs_mlr")
+	local dm = coop_util.module("dialogs_mlr")
 	if type(dm) == "table" and type(dm.give_task_fanat_training_2) == "function" then
 		local raw = dm.give_task_fanat_training_2
 		fx_orig.fanat_training_2 = function() return raw() end
@@ -359,7 +359,7 @@ local function patch_host_effects()
 		end
 	end
 
-	local dl = qc.mod("dialogs_lostzone")
+	local dl = coop_util.module("dialogs_lostzone")
 	if type(dl) == "table" and type(dl.spawn_pass_hall_isg_companion_squad) == "function" then
 		local raw = dl.spawn_pass_hall_isg_companion_squad
 		fx_orig.isg_companion_squad = function() return raw() end
@@ -388,7 +388,7 @@ local function host_fx(from, t)
 	local npc = nid and level.object_by_id(nid) or nil
 	-- a quest item of the white list is made once per world, the other things it makes once per world or per run
 	-- of their task (coop_quests_trust; the host's save keeps the list). Noted after the effect returned without an error.
-	local qt = qc.mod("coop_quests_trust")
+	local qt = coop_util.module("coop_quests_trust")
 	local isg = t.f == "isg_companion_squad"
 	-- nothing on the host stops a repeat of this client's dialog action: never twice in this Lua state, also while the check only
 	-- logs. Asked before the check, so the check writes no "let through" line for what is refused here anyway. After a load
@@ -398,7 +398,7 @@ local function host_fx(from, t)
 		stats.isg_again = stats.isg_again + 1
 		if stats.isg_again <= 8 or stats.isg_again % 64 == 0 then
 			qc.log(TAG, "! isg_companion_squad (Crossfire's companions) asked again by %s (#%s): made once already, refused (%d)",
-				tostring(qc.nick_of and qc.nick_of(from)), tostring(from), stats.isg_again)
+				tostring(coop_util.nick_or_peer(from)), tostring(from), stats.isg_again)
 		end
 		return
 	end
@@ -410,7 +410,7 @@ local function host_fx(from, t)
 	-- effect raises: an error after the squad exists (add_task_companion after create_squad) must not leave it open. Any other
 	-- effect is noted only when it returned without an error (a failed spawn can be asked again).
 	if isg then isg_squad_made = true end
-	local tasks = isg and qc.mod("coop_tasks") -- a companion follows the one who talked
+	local tasks = isg and coop_util.module("coop_tasks") -- a companion follows the one who talked
 	local ok, err = pcall(function()
 		if tasks then
 			tasks.with_recipient(from, f, db.actor, npc, params_of(t))
@@ -426,7 +426,7 @@ end
 -- Client guards
 -------------------------------------------------------------------------------
 local function patch_client_guards()
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	local xc = rawget(_G, "xr_conditions") or xr_conditions
 	if xe then
 		for name, ret in pairs(CLIENT_NOOP_EFFECTS) do
@@ -471,14 +471,14 @@ local function host_share_helmet(kind, except)
 	if not sec then return end
 	for _, c in ipairs(qc.bodies()) do
 		if c.peer ~= except and not has_helmet(c.obj, sec) then
-			coop_tasks_items.give_to_peer(c.peer == qc.self_peer() and 0 or c.peer, 0, { sec })
+			coop_tasks_items.give_to_peer(c.peer == coop_util.self_peer() and 0 or c.peer, 0, { sec })
 			stats.helmets = stats.helmets + 1
 		end
 	end
 end
 
 local function patch_helmets()
-	local dy = qc.mod("dialogs_yantar")
+	local dy = coop_util.module("dialogs_yantar")
 	if type(dy) ~= "table" then return end
 	for kind, fname in pairs({ bad = "give_player_bad_psi_helmet", good = "give_player_good_psi_helmet" }) do
 		local orig = dy[fname]
@@ -488,7 +488,7 @@ local function patch_helmets()
 				if qc.client_live() then
 					qc.request_host_action("helmet", { k = kind })
 				elseif qc.host_party() then
-					host_share_helmet(kind, qc.self_peer())
+					host_share_helmet(kind, coop_util.self_peer())
 				end
 				return r
 			end
@@ -504,7 +504,7 @@ end
 -- Place an ambush mine beside the player nearest to the restrictor.
 -------------------------------------------------------------------------------
 local function patch_new_storylines()
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	if not (xe and fx_orig.ht_add_mine) then return end
 	local orig = fx_orig.ht_add_mine
 	local function mine(actor, npc, p)
@@ -623,7 +623,7 @@ local function patch_dao()
 	dao_hits = hits
 	local orig = hits.zone_mine_flash
 	hits.zone_mine_flash = function(s_hit, bone_id, flags, actor, ...)
-		if not qc.active() then return orig(s_hit, bone_id, flags, actor, ...) end
+		if not coop_util.active() then return orig(s_hit, bone_id, flags, actor, ...) end
 		local zone = s_hit and s_hit.draftsman and s_hit.draftsman:id()
 		if qc.is_client() then
 			-- its delayed health / thirst / sleep part is a time event of a host-domain script: re-wrap
@@ -637,7 +637,7 @@ local function patch_dao()
 				return real_cte(ev, act, timer, f, ...)
 			end
 			local res = { pcall(with_time_jump, function(d, h, m)
-				qc.request_host_action("flash", { z = zone and qc.to_host_id(zone), h = h, m = m })
+				qc.request_host_action("flash", { z = zone and coop_util.to_host_id(zone), h = h, m = m })
 			end, orig, s_hit, bone_id, flags, actor, ...) }
 			_G.CreateTimeEvent = real_cte
 			if not res[1] then error(res[2], 0) end
@@ -698,7 +698,7 @@ end
 -- A map server's actor is its ghost: goodwill said of "the actor" lies on the players of the level (coop_story, ghost_said), and what logic
 -- asks of the actor is theirs. An enemy of one is an enemy; friend and neutral are the word of the player nearest to the NPC.
 local function patch_ghost_relations()
-	local xc = qc.mod("xr_conditions")
+	local xc = coop_util.module("xr_conditions")
 	if not xc then return end
 	local function of_ghost(actor)
 		return actor ~= nil and not coop_mode.actor_is_player() and coop_mode.leads_here() and actor:id() == 0

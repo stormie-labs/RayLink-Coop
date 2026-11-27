@@ -1,5 +1,5 @@
--- Stand only (temp/stand/sil_group.ps1). 2026-11-18: who takes away a silencer the debug gives to a client that holds the gun it
--- fits. Roles: h = the host (debug on), ag = the client. On both machines, from the moment the silencer comes to the player (or to
+-- tools/stand/sil_group.ps1 installs this probe to identify who removes the silencer given through the debug.
+-- Roles: h = the host (debug on), ag = the client. On both machines, from the moment the silencer comes to the player (or to
 -- his character on the host) and for 5 s: every call of a function named like a removal, an attach, a drop or a move is written
 -- with the scripts on the stack, and the item is looked for every frame, so the frame it goes is in the log.
 

@@ -107,7 +107,7 @@ end
 
 -------------------------------------------------------------------------------
 print("== a lamp lit with his own matches (a plain item): the host removes them and says so")
-T.reset_for_test({ default = "log" })
+T._test.reset({ default = "log" })
 local l1 = lamp()
 local m1 = held("matches")
 light(l1, m1)
@@ -161,7 +161,7 @@ light(l1, { id = function() return 4321 end })
 check(counter("hf_lamp_tool").failed == 3, "an item the host does not know: logged")
 
 print("== refuse mode: nothing lit, nothing spent")
-T.reset_for_test({ default = "log", hf_lamp_tool = "refuse" })
+T._test.reset({ default = "log", hf_lamp_tool = "refuse" })
 off(l1)
 light(l1, foreign)
 check(HF_DATA[l1:id()].is_on == false and last_answer() == "no" and not released(foreign:id()), "refused: not lit, answered 'no'")
@@ -189,7 +189,7 @@ check(released(le:id()) and last_answer() == "took", "at 0.01 the host removes t
 -- fails (as hf_refuel_item_id and mine_item_id): "log" lights it as today, "refuse" lights nothing. Mixed builds cannot connect
 -- (the content manifest), so no honest client sends one; the build 56 branch passed hf_lamp_tool and spent nothing anywhere.
 print("== a light without the tool's id (a client of build 56): its own check hf_lamp_tool_id")
-T.reset_for_test({ default = "log" })
+T._test.reset({ default = "log" })
 off(l1)
 local before = answers()
 local m3 = held("matches")
@@ -209,7 +209,7 @@ from_client("hf_lamp", { o = l1:id(), on = true, i = "a match" })
 check(counter("hf_lamp_tool_id").failed == 3 and counter("hf_lamp_tool").checked == 0 and HF_DATA[l1:id()].is_on == true,
 	"an id that is no number: the same check, log mode lights it")
 -- the review's probe: one box of matches with 2 uses, ten lights without the id, refuse
-T.reset_for_test({ default = "log", hf_lamp_tool_id = "refuse" })
+T._test.reset({ default = "log", hf_lamp_tool_id = "refuse" })
 local bm2 = held("box_matches", 500, { _uses = 2 })
 local lit = 0
 for _ = 1, 10 do
@@ -227,7 +227,7 @@ check(HF_DATA[l1:id()].is_on == true and last_answer() == "spent" and bm2._uses 
 release_id(bm2:id())
 
 print("== a lamp that needs no tool, a far lamp")
-T.reset_for_test({ default = "log" })
+T._test.reset({ default = "log" })
 local l3 = lamp("hf_lamp_free")
 light(l3, nil)
 check(HF_DATA[l3:id()].is_on == true and counter("hf_lamp_tool").checked == 0, "no tool needed: no check")
@@ -239,7 +239,7 @@ check(last_answer() == "no" and not released(m4:id()) and not (HF_DATA[far:id()]
 
 -------------------------------------------------------------------------------
 print("== refuel with his charcoal (3 uses): refuelled, the host spends the use itself (R32 W8.1)")
-T.reset_for_test({ default = "log" })
+T._test.reset({ default = "log" })
 local l4 = lamp()
 local c1 = held("charcoal", 500, { _uses = 3 })
 refuel(l4, c1)
@@ -260,7 +260,7 @@ local b2 = held("bread")
 refuel(l4, b2)
 check(counter("hf_refuel_item").failed == 1 and WRAPPERS[l4:id()].fuel == 1.0 and last_answer() == "left"
 	and not released(b2:id()), "bread: logged, refuelled as today, his machine spends its own copy")
-T.reset_for_test({ default = "log", hf_refuel_item = "refuse" })
+T._test.reset({ default = "log", hf_refuel_item = "refuse" })
 WRAPPERS[l4:id()].fuel = 0.1
 local c2 = held("charcoal", 600, { _uses = 3 })
 refuel(l4, c2)
@@ -270,13 +270,13 @@ refuel(l4, c3)
 check(WRAPPERS[l4:id()].fuel == 1.0 and released(c3:id()), "refuse mode: an honest refuel still goes")
 
 print("== a client of build 56: no fuel id")
-T.reset_for_test({ default = "log" })
+T._test.reset({ default = "log" })
 WRAPPERS[l4:id()].fuel = 0.1
 before = answers()
 refuel(l4, nil)
 check(WRAPPERS[l4:id()].fuel == 1.0 and counter("hf_refuel_item_id").failed == 1 and answers() == before,
 	"let through as today, logged as a refuel without the fuel's id")
-T.reset_for_test({ default = "log", hf_refuel_item_id = "refuse" })
+T._test.reset({ default = "log", hf_refuel_item_id = "refuse" })
 WRAPPERS[l4:id()].fuel = 0.1
 refuel(l4, nil)
 check(WRAPPERS[l4:id()].fuel == 0.1, "refuse mode: an id-less refuel is dropped")
@@ -286,7 +286,7 @@ check(WRAPPERS[l4:id()].fuel == 0.1, "refuse mode: an id-less refuel is dropped"
 -- data.is_world_obj as endless fuel and data.is_on as lit: a modified client that picks its lamp up and places it again with
 -- forged data would get a lit lamp with endless fuel, past hf_lamp_tool and hf_refuel_item.
 print("== a lamp placed again with forged data: the data is the host's (R2-B3)")
-T.reset_for_test({ default = "log", hf_lamp_tool = "refuse", hf_refuel_item = "refuse" })
+T._test.reset({ default = "log", hf_lamp_tool = "refuse", hf_refuel_item = "refuse" })
 local li = held("hf_lamp_item", 500, { _cond = 0.2 }) -- picked up with a fifth of its fuel (the mod: cond = fuel)
 HF_DATA[li:id()] = { note = "the mod's own data of the item" }
 local n0 = #CREATED
@@ -316,7 +316,7 @@ check(pl ~= nil and (HF_DATA[pl.id] or {}).condition == nil, "item not online he
 -------------------------------------------------------------------------------
 print("== R32 W8.1: a lighter gives the mod's number of lights, whatever his machine reports")
 do
-	T.reset_for_test({ default = "log", hf_lamp_tool = "refuse" })
+	T._test.reset({ default = "log", hf_lamp_tool = "refuse" })
 	local lp = lamp("hf_lamp_tools")
 	local honest = held("hf_lighter", 500, { _cond = 0.9 })
 	local lights = 0
@@ -333,7 +333,7 @@ end
 
 print("== R32 W8.1: a multi-use tool goes down by one use a light, on the host")
 do
-	T.reset_for_test({ default = "log", hf_lamp_tool = "refuse" })
+	T._test.reset({ default = "log", hf_lamp_tool = "refuse" })
 	local lq = lamp()
 	local box = held("box_matches", 500, { _uses = 5 })
 	local before_spent = #HOST_SPENT
@@ -343,12 +343,12 @@ do
 	off(lq)
 	light(lq, box)
 	check(released(box:id()) and last_answer() == "took" and counter("hf_lamp_tool").refused == 0, "the fifth: the host removes it")
-	T.reset_for_test({ default = "log" })
+	T._test.reset({ default = "log" })
 end
 
 print("== a request over the rate limit is answered 'no' (never silence: the player's item is not left waiting)")
 do
-	T.reset_for_test({ default = "log" })
+	T._test.reset({ default = "log" })
 	local lr = lamp()
 	local boxes = {}
 	for k = 1, 10 do boxes[k] = held("box_matches", 500, { _uses = 5 }) end
@@ -371,7 +371,7 @@ do
 end
 
 print("== a network text never becomes a format")
-T.reset_for_test({ default = "log" })
+T._test.reset({ default = "log" })
 INI["%s%n"] = {}
 local odd = held("%s%n")
 WRAPPERS[l4:id()].fuel = 0.1

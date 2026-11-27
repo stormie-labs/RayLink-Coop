@@ -228,7 +228,7 @@ end
 -- Host: the audience of some task changed for player `peer` (coop_srv_task_audience: a faction change): his Lua tasks and the
 -- engine's task list again, as he may see them now.
 function audience_resync(peer)
-	if not world_active() or type(peer) ~= "number" or peer <= 0 or peer >= 0x100 then return false end
+	if not world_active() or type(peer) ~= "number" or peer == 0 or not api.is_player_peer(peer) then return false end
 	host_full_sync(peer)
 	local resend = api.story_resend_tasks
 	if type(resend) == "function" then pcall(resend, peer) end
@@ -256,7 +256,7 @@ function host_on_var(payload, from)
 		return
 	end
 	host.esc_init() -- the escort keys are the host's before a client's write lands
-	local esc = host.ESC_KEYS[k] and from >= 0x100 -- a map server's logic (the companion's): its write is the host's record
+	local esc = host.ESC_KEYS[k] and coop_mode.from_level(from) -- a map server's logic (the companion's): its write is the host's record
 	-- a counter's delta is a whole number of a few steps (a giver's task count moves by one)
 	if t.op == "add" and type(t.d) == "number" and t.d == math_floor(t.d) and t.d >= -1000 and t.d <= 1000 then
 		ps[k] = (tonumber(ps[k]) or 0) + t.d

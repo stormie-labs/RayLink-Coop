@@ -93,7 +93,7 @@ local function fresh(mode)
 	game_statistics = { actor_statistics = clone(stat_defs) }
 	ini_sys = { r_float_ex = function(_, s, k) return s == "rank_kill_points" and rank_points[k] end }
 	coop_mode = load_module("coop_mode"); modes.install(coop_mode, mode)
-	T = load_module("coop_trust"); coop_trust = T; T.reset_for_test({ default = "refuse" })
+	T = load_module("coop_trust"); coop_trust = T; T._test.reset({ default = "refuse" })
 	P = load_module("coop_progress_check")
 end
 local function reason(reasons, expected)
@@ -201,7 +201,7 @@ for _, mode in ipairs(modes.names()) do
 		suspicious(initial(), false, "skills shape")
 	end)
 	case("log_preserves_report_but_not_unchecked_skill", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		P.check("alice", 7, "skills_levels", initial(), initial())
 		local report = initial(); report.endurance.current_level = 30; report.endurance.experience = 1e8
 		local accepted, reasons = P.check("alice", 7, "skills_levels", initial(), report)
@@ -292,7 +292,7 @@ for _, mode in ipairs(modes.names()) do
 		suspicious(initial(), report, "strength: budget")
 	end)
 	case("log_followup_cannot_launder_skill", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local report = initial(); report.scavenging.experience = 100000
 		P.check("alice", 7, "skills_levels", initial(), report)
 		local _, why = P.check("alice", 7, "skills_levels", report, report)
@@ -300,7 +300,7 @@ for _, mode in ipairs(modes.names()) do
 		local level, checked = P.skill_of("alice", "scavenging"); eq(level, 0); eq(checked, false)
 	end)
 	case("restart_without_checkpoint_does_not_trust_raw_pdata", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local report = initial()
 		H.increase_skill("endurance", 5000)
 		H.level_up_skill("endurance")
@@ -319,7 +319,7 @@ for _, mode in ipairs(modes.names()) do
 		eq(level, 0); eq(checked, false)
 	end)
 	case("save_load_restores_only_confirmed_skills_and_counters", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local old = initial()
 		P.note("alice", "step_m", 3500)
 		H.increase_skill("endurance", 5000)
@@ -365,7 +365,7 @@ for _, mode in ipairs(modes.names()) do
 		local _, honest_skill = P.check("alice", 7, "skills_levels", disk.d.skills_levels, verified); eq(#honest_skill, 0)
 	end)
 	case("late_report_can_use_unspent_facts_after_a_log_warning", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		P.note("alice", "corpse_search", 1, { rank = "legend" })
 		local report = initial(); report.scavenging.experience = 200
 		local _, why = P.check("alice", 7, "skills_levels", initial(), report); reason(why, "scavenging: budget")
@@ -436,14 +436,14 @@ for _, mode in ipairs(modes.names()) do
 		P.clear(); local _, empty = P.skill_of("bob", "endurance"); eq(empty, false)
 	end)
 	case("log_followup_cannot_launder_counters", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local report = { actor_statistics = { killed_monsters = 1000 } }
 		P.check("alice", 7, "game_statistics", {}, report)
 		local _, why = P.check("alice", 7, "game_statistics", report, report)
 		reason(why, "killed_monsters: budget")
 	end)
 	case("malformed_first_log_report_cannot_become_the_baseline", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local skill = initial(); skill.scavenging.experience = 5000
 		skill.bad = -1
 		P.check("alice", 7, "skills_levels", initial(), skill)
@@ -461,7 +461,7 @@ for _, mode in ipairs(modes.names()) do
 		reason(stat_why, "killed_monsters: budget")
 	end)
 	case("missing_rules_cannot_promote_a_log_report_to_checked", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local ini = H.skills_ini; H.skills_ini = nil
 		local report = initial(); report.scavenging.experience = 5000
 		P.check("alice", 7, "skills_levels", initial(), report)
@@ -470,11 +470,11 @@ for _, mode in ipairs(modes.names()) do
 		reason(why, "scavenging: budget")
 	end)
 	case("malformed_report_returns_the_last_checked_record_in_refuse", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local old = initial(); P.check("alice", 7, "skills_levels", old, old)
 		local unchecked = initial(); unchecked.scavenging.experience = 5000
 		P.check("alice", 7, "skills_levels", old, unchecked)
-		T.reset_for_test({ default = "refuse" })
+		T._test.reset({ default = "refuse" })
 		local new = initial(); new.scavenging.experience = math.huge
 		local accepted = P.check("alice", 7, "skills_levels", unchecked, new)
 		eq(accepted.scavenging.experience, 0)
@@ -484,7 +484,7 @@ for _, mode in ipairs(modes.names()) do
 		reason(why, "statistics shape")
 	end)
 	case("unknown_key_and_nil_key_are_audited_in_log", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local _, why = P.check("alice", 7, nil, {}, {})
 		reason(why, "progress unknown key")
 	end)

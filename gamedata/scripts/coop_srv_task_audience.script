@@ -43,7 +43,7 @@
 local api = rawget(_G, "coop") -- engine namespace (nil on an exe without co-op)
 
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
-local string_format, table_sort = string.format, table.sort
+local table_sort = table.sort
 
 local TAG = "[coop-audience]"
 local STORE = "coop_task_audience" -- m_data key
@@ -65,10 +65,7 @@ local said_off = false
 local listening = false
 local stats = { made = 0, none = 0, finished = 0, dropped = 0, pushed = 0, refused = 0, late = 0, moved = 0 }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("%s %s", TAG, ok and line or tostring(fmt))
-end
+local log = coop_util.logger(TAG)
 
 local mod, call = coop_util.module, coop_util.call
 local world_server = coop_srv_roles.world_server
@@ -436,7 +433,7 @@ function on_game_start()
 	if not api then return end
 	if not engine_ok() then
 		said_off = true
-		log("the engine has no coop.story_task_audience: every task is shown to everybody")
+		printf("%s %s", TAG, "the engine has no coop.story_task_audience: every task is shown to everybody")
 	end
 	coop_mode.when_srv(function()
 		local function listen()

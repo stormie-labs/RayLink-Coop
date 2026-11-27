@@ -36,7 +36,7 @@
 
 	2. Death marks, coop_death_marker(player_local_id, marker_local_id, "drop" | "corpse") - fired by the engine on every
 	   machine, the host's too (T9), but only the HOST sets, removes and restores the spots (R1 M-2, M-3): the host replicates
-	   its PDA spots to every client (coop_story.cpp on_spot_added -> MapSpot, and the whole list for a player who joins or
+	   its PDA spots to every client (coop_story_spots.cpp on_spot_added -> MapSpot, and the whole list for a player who joins or
 	   loads a world), secondary_task_location is not one of the local types. A spot a client sets goes to the host as a
 	   request: when the host has the spot already it is ignored, but when the host's mark is gone by then (picked up, emptied)
 	   the host creates the client's spot as its own, with the client's name on the hint, and nothing here would ever remove

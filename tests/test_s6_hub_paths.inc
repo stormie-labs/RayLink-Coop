@@ -11,6 +11,7 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <string_view>
 
 using u8 = uint8_t;

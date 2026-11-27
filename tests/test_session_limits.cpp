@@ -1676,7 +1676,7 @@ BURST_TEST(LoadReady, t::port(37353))
 
 TEST(limits_honest_task_update)
 {
-	// coop_story.cpp:2552 (on_give_task) and :2588 (on_task_state) -> push_out -> flush_outbox, which goes by the client
+	// coop_story_tasks.cpp on_give_task and on_task_state -> push_out -> flush_outbox (coop_story.cpp), which goes by the client
 	// pacer. A quest step gives a few tasks at once (estimate: at most 8) and completes some, then about one a second. Here
 	// 96, three times the host's burst, are wanted at once, and the pacer must hold them back, not the host drop them.
 	Sends want;
@@ -1686,7 +1686,7 @@ TEST(limits_honest_task_update)
 
 TEST(limits_honest_relation)
 {
-	// coop_story.cpp:1349 (client_relation_request) -> push_out -> flush_outbox (paced). A fight: each kill changes a few
+	// coop_story_relations.cpp client_relation_request -> push_out -> flush_outbox (paced). A fight: each kill changes a few
 	// relations (estimate: 3 a second for 20 s, a grenade that kills five at once: 15). 192 wanted at once, three times
 	// the host's burst, must come out paced.
 	Sends want;
@@ -1696,7 +1696,7 @@ TEST(limits_honest_relation)
 
 TEST(limits_honest_progress)
 {
-	// coop_story.cpp:1841 (progress_frame): at most once per kProgressIntervalMs = 1000 (:47, :1833), only on a change.
+	// coop_story_progress.cpp progress_frame: at most once per kProgressIntervalMs = 1000 (coop_story_impl.h), only on a change.
 	// One a second for a minute, and a lag spike of 3 s in which three of them arrive together.
 	Sends s;
 	s.steady(0, 60000, 1);
@@ -1800,7 +1800,7 @@ TEST(limits_drops_are_logged_first_and_every_hundredth)
 
 TEST(limits_honest_trade_op)
 {
-	// coop_trade.cpp:645 (client_send_deal): one per press of the Sell or Buy button or of the donate key
+	// coop_trade.cpp client_send_deal: one per press of the Sell or Buy button or of the donate key
 	// (UIActorMenuTrade.cpp:681, :733). A human: eight presses in the first second (estimate), then five a second for
 	// 20 s. A lag spike of 1 s.
 	Sends s;
@@ -1821,62 +1821,62 @@ TEST(limits_honest_entity_event)
 
 TEST(limits_honest_req_spawn)
 {
-	// coop_requests.cpp:446 (send_action Spawn). The host's own bucket for spawns (:772-773) is 40 in a row, then 20 a
+	// coop_requests.cpp send_action (Spawn). The host's own bucket for spawns (kRate / kBurst in coop_requests.cpp) is 40 in a row, then 20 a
 	// second; what it refuses it answers (ReqResult RateLimited), so the session must never drop before it.
 	check_honest(Msg::ReqSpawn, t::port(37327), over_the_network(at_the_host_bucket(40, 20, 12000), 6000, 6500));
 }
 
 TEST(limits_honest_req_destroy)
 {
-	// coop_requests.cpp:457 (Destroy). The host's bucket for destroys (shared with ReqUse, :772-773): 60 in a row, then 30
+	// coop_requests.cpp send_action (Destroy). The host's bucket for destroys (shared with ReqUse, kRate / kBurst in coop_requests.cpp): 60 in a row, then 30
 	// a second.
 	check_honest(Msg::ReqDestroy, t::port(37328), over_the_network(at_the_host_bucket(60, 30, 12000), 6000, 6500));
 }
 
 TEST(limits_honest_req_use)
 {
-	// coop_requests.cpp:457 (Use): the destroy bucket, as ReqDestroy.
+	// coop_requests.cpp send_action (Use): the destroy bucket, as ReqDestroy.
 	check_honest(Msg::ReqUse, t::port(37329), over_the_network(at_the_host_bucket(60, 30, 12000), 6000, 6500));
 }
 
 TEST(limits_honest_req_take)
 {
-	// coop_requests.cpp:480 (Move, a take from the ground): the host's bucket for moves (shared with ReqDrop and
+	// coop_requests.cpp send_action (Move, a take from the ground): the host's bucket for moves (shared with ReqDrop and
 	// ReqTransfer): 60 in a row (a stash taken in one go), then 30 a second.
 	check_honest(Msg::ReqTake, t::port(37330), over_the_network(at_the_host_bucket(60, 30, 12000), 6000, 6500));
 }
 
 TEST(limits_honest_req_drop)
 {
-	// coop_requests.cpp:480 (Move, a drop): the moves bucket, as ReqTake.
+	// coop_requests.cpp send_action (Move, a drop): the moves bucket, as ReqTake.
 	check_honest(Msg::ReqDrop, t::port(37331), over_the_network(at_the_host_bucket(60, 30, 12000), 6000, 6500));
 }
 
 TEST(limits_honest_req_transfer)
 {
-	// coop_requests.cpp:480 (Move between holders: loot, trade moves): the moves bucket, as ReqTake.
+	// coop_requests.cpp send_action (Move between holders: loot, trade moves): the moves bucket, as ReqTake.
 	check_honest(Msg::ReqTransfer, t::port(37332), over_the_network(at_the_host_bucket(60, 30, 12000), 6000, 6500));
 }
 
 TEST(limits_honest_req_hit)
 {
-	// coop_requests.cpp:496 (Hit), one per bullet or blow of the player on a host creature or object (coop_events.cpp:295).
-	// The host's bucket for hits: 160 in a row, then 80 a second (:772-773); an automatic shotgun does 40 a second
+	// coop_requests.cpp send_action (Hit), one per bullet or blow of the player on a host creature or object (coop_events.cpp:295).
+	// The host's bucket for hits: 160 in a row, then 80 a second (kRate / kBurst in coop_requests.cpp); an automatic shotgun does 40 a second
 	// (estimate).
 	check_honest(Msg::ReqHit, t::port(37333), over_the_network(at_the_host_bucket(160, 80, 8000), 4000, 4300));
 }
 
 TEST(limits_honest_req_item_event)
 {
-	// coop_requests.cpp:512 (ItemEvent: an upgrade installed). The host's bucket for the rest (:772-773): 40 in a row,
+	// coop_requests.cpp send_action (ItemEvent: an upgrade installed). The host's bucket for the rest (kRate / kBurst in coop_requests.cpp): 40 in a row,
 	// then 20 a second.
 	check_honest(Msg::ReqItemEvent, t::port(37334), over_the_network(at_the_host_bucket(40, 20, 12000), 6000, 6500));
 }
 
 TEST(limits_honest_req_launch)
 {
-	// coop_requests.cpp:1903 (client_flush_launches). The host takes one launch per kLaunchIntervalMs = 100 from a player
-	// (:1863, :1934) and answers the rest, so the most an honest client can send is 10 a second (a double launch at
+	// coop_requests_rockets.cpp client_flush_launches. The host takes one launch per kLaunchIntervalMs = 100 from a player
+	// (coop_requests_rockets.cpp) and answers the rest, so the most an honest client can send is 10 a second (a double launch at
 	// the start).
 	Sends s;
 	s.burst(0, 2).steady(0, 12000, 10);
@@ -1930,7 +1930,7 @@ TEST(limits_honest_player_revive)
 
 TEST(limits_honest_player_died)
 {
-	// coop_events.cpp:312 (filter_event, GE_DIE of the own actor) -> coop_requests.cpp:2416 -> :518: one per death. A death
+	// coop_events.cpp filter_event (GE_DIE of the own actor) -> coop_requests.cpp send_action (Act::Died, Msg::PlayerDied): one per death. A death
 	// is followed by a respawn or a spectator's wait (seconds); estimate: two at once at the start, then one a second, four
 	// times the likely rate. A lag spike of 3 s.
 	Sends s;

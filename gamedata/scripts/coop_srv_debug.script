@@ -25,9 +25,7 @@ local function bounded_int(value, lo, hi)
 	if n and n >= lo and n <= hi and n % 1 == 0 then return n end
 end
 
-local function log(fmt, ...)
-	printf("[coop-dbg] %s", string.format(fmt, ...))
-end
+local log = coop_util.logger("[coop-dbg]", nil, string.format)
 
 local function levels()
 	local l = api.levels

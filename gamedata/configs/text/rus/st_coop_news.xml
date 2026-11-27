@@ -13,6 +13,9 @@
 	<string id="st_coop_news_task_cancel_by">
 		<text>%s отменил задание</text>
 	</string>
+	<string id="st_coop_news_task_wipe_cancel">
+		<text>Задание отменено: отряд погиб</text>
+	</string>
 	<string id="st_coop_news_article_caption">
 		<text>Энциклопедия</text>
 	</string>

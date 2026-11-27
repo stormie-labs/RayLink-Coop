@@ -2,7 +2,7 @@
 --[[
 	Anomaly Coop - object binders on a co-op CLIENT, Lua half (gamedata\scripts\coop_client_binders.script)
 
-	"A client" here is a process of a session whose world another process decides (coop_util.follows_world): a player's
+	"A client" here is a process of a session whose world another process decides (coop_mode.follows_world): a player's
 	machine, or a map server. A map server computes its level, so what "a client does not do" holds only on a player's
 	machine (coop_mode.is_player_mirror); the guards hold on both.
 
@@ -29,7 +29,7 @@
 
 	What this script reads: the Lua sections of the same configs\coop_route_binders.ltx, `script.class = method, method`
 	(for a client; nothing in single player or on an exe without co-op. coop_main installs the patches where
-	coop_util.follows_world() holds when it asks, and every wrapper asks the role again when it is called: on a process that
+	coop_mode.follows_world() holds when it asks, and every wrapper asks the role again when it is called: on a process that
 	decides the world a patch is the stock method):
 		[binder_lua_skip]   the method returns at once on a player's machine: methods other Lua code calls
 		                    (anomaly_zone_binder:spawn_artefact_randomly / turn_off - artefact spawn and release;
@@ -139,7 +139,7 @@ end
 local function make_guard(label)
 	return function(orig)
 		return function(self, ...)
-			if not coop_util.follows_world() then return orig(self, ...) end
+			if not coop_mode.follows_world() then return orig(self, ...) end
 			local ok, err = pcall(orig, self, ...)
 			if not ok then note_error(label, err) end
 		end
@@ -263,7 +263,7 @@ end
 -- Status (coop_status)
 -------------------------------------------------------------------------------
 function print_status()
-	local role = not api and "no engine API" or coop_util.follows_world() and "client" or coop_util.active() and "host" or "off"
+	local role = not api and "no engine API" or coop_mode.follows_world() and "client" or coop_util.active() and "host" or "off"
 	local counts = {}
 	for _, a in ipairs(applied) do counts[a.kind] = (counts[a.kind] or 0) + 1 end
 	local total_skipped = 0
@@ -310,7 +310,7 @@ end
 -------------------------------------------------------------------------------
 function install()
 	if installed then return #applied end
-	if not coop_util.follows_world() then return 0 end -- host, single player, exe without co-op: stock behaviour
+	if not coop_mode.follows_world() then return 0 end -- host, single player, exe without co-op: stock behaviour
 	installed = true
 
 	local ok_st, err_st = pcall(patch_smart_terrain_binder)

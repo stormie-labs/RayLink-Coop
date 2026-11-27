@@ -1,5 +1,6 @@
 COOP_FILES = {
 	"coop_client_binders", -- object binders on a client
+	"coop_codec",
 	"coop_core_chat",
 	"coop_core_hud",
 	"coop_core_player",

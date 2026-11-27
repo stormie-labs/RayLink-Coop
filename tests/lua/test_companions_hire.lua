@@ -412,7 +412,7 @@ end
 
 local function start(M)
 	M.env.coop_npc_players = load_script(M, "coop_npc_players")
-	load_script(M, "coop_trust").reset_for_test({ default = W.trust or "refuse" })
+	load_script(M, "coop_trust")._test.reset({ default = W.trust or "refuse" })
 	load_script(M, "coop_mods_core")
 	local mode = load_script(M, "coop_mode")
 	mode.on_game_start()
@@ -702,7 +702,7 @@ do
 	pump()
 	check(H.clones == 1, "a companion of the group, and A at the limit: nothing cloned")
 	check(room_refused(H) == 1, "the limit counted by coop_trust")
-	W.CH.print_status()
+	H.env.coop_util.print_statuses(H.env.printf)
 	check(has_line(H, "hire: counts sent") and has_line(H, "individual recruits 1, done 1"), "coop_status: the hire line")
 	check(errors(H) == 0 and errors(B) == 0, "no error")
 end

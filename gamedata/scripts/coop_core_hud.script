@@ -1,6 +1,6 @@
 --[[
 	Anomaly Coop - core group: who is where (gamedata\scripts\coop_core_hud.script); the team panel is described in
-	docs\HUD_V2.md. Layout configs\ui\ui_coop_core.xml (party_card), textures
+	docs\HUD_V2.md. Layout configs\ui\ui_coop_core.xml (team_row), textures
 	configs\ui\textures_descr\ui_coop_hud.xml. Colours and state rules: coop_allies.script. Map markers:
 	coop_allies_map.script (+ modxml_coop_allies.script). The compass bar, its marker data and the ping: coop_hud_*.script.
 
@@ -8,11 +8,24 @@
 	   ("core.status", about once a second, more often on a change). Proxies are not harmed on the other machines,
 	   so their engine health tells nothing; this is the only source of a teammate's health. The engine's
 	   survival state (coop.life_of) wins over the reported state when it exists.
-	2. Team panel on the HUD ("Visor"): one row per other
-	   player, top left (coop_hud_layout team_x / team_top), sorted by peer id (host on top), rows straight under each other
-	   58 px apart at 1080 (no stair), the whole panel one root moved by coop_hud_depth.offset("near") (rows never move
-	   against each other). A row for every other player of the session (the co-op 7, a server 15); more than 7
-	   rows close up (row_pitch). Own sizes: the constants V (px at 1080). Full brightness always. A row: a "[" in his
+	2. Team panel on the HUD: one row per other player of the session (the co-op 7, a server 15), sorted by peer id (host
+	   first). Its place and its look are the build's declaration ([coop_hud_layout] team_corner, team_skin; read when the
+	   panel is made; the looks: coop_hud_layout.SKINS). Full brightness always; never over the minimap.
+	   The default (a plain Anomaly install): a row IS the stock companion slot of Anomaly (ui_hud.xml companion_list:slot,
+	   axr_companions.script UICompanionList) built of its own parts at its sizes in screen px - the plate, his portrait (the
+	   stock ui\ui_noise when he has none, while he loads, while no status comes; darkened while he is dead), the stock
+	   team_role mark in his colour with its black shadow (the squad leader's star for the host, the minimap's point for the
+	   others), one text line in the stock distance box (the metres; the map he is on; the bleed-out timer while he is down;
+	   the return timer while he is dead; "loading"; "no signal"), his nick in the same box at the top left (the one part the
+	   stock slot lacks), the stock health bar (empty while he is dead) and the stock danger indicator, steady while he is
+	   down. Nothing else: no state badges, no arrows, nothing pulses. The rows stand in the stock companion column
+	   (team_corner column, coop_hud_layout.column_slots): from its top slot down, above the stock NPC companions' cards (the
+	   stock list axr_companions.list_actor_squad_by_id, its living stalkers, fill it from the bottom up); more players in
+	   columns further left on the same grid.
+	   A build's layer may stand the rows in a top corner instead (team_corner left / right: team_x / team_right and team_top,
+	   UICoopParty:Spot; a skin closes more rows up, full_rows / row_pitch, or stands them in columns, col_rows).
+	   The Visor look (a build's layer): the whole panel one root moved by coop_hud_depth.offset("near") (rows never move
+	   against each other), rows 58 px apart at 1080 (no stair), more than 7 close up. A row: a "[" in his
 	   colour (coop_h3_bracket_l), nick white (coop_hud3_fonts "nick") with a 1 px shadow, host star, the metres ("small",
 	   tabular digits) ending at 222 px and an arrow to him turned relative to the camera (every frame); under the nick his
 	   health in 4 segments of 25 % (white, red under 30 %, the empty part white at 0.18). No state words - badge and colour;
@@ -39,7 +52,8 @@
 		coop_core_hud.distance_text(peer) -> the panel's metres from me to him ("29 m"), nil when it shows none (the
 			transition board's rows show exactly this)
 		coop_core_hud.set_party_enabled(bool) / set_spots_enabled(bool)
-		coop_core_hud.set_revive(peer, frac | nil, by_peer)   his red segments fill in the reviver's colour
+		coop_core_hud.set_revive(peer, frac | nil, by_peer)   his red segments fill in the reviver's colour (the Visor)
+		coop_core_hud.npc_cards() -> the stock companion slot of the highest NPC card the stock HUD shows (1..8), 0: none
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -58,9 +72,8 @@ local STATUS_MS = 1000 -- check own status this often
 local STATUS_KEEPALIVE_MS = 5000 -- resend an unchanged status
 local PANEL_MS = 500 -- party panel refresh (2 Hz)
 local SPOTS_MS = 200 -- map markers (5 Hz)
--- The panel has a row for every other player the session can have (coop_allies.others_max: the co-op 7, a server 15). Up
--- to ROWS_FULL rows keep the pitch of team_row; more rows close up to the height of one row (compact_pitch).
-local ROWS_FULL = 7
+-- The panel has a row for every other player the session can have (coop_allies.others_max: the co-op 7, a server 15); how
+-- many fit one column at the full pitch is the skin's (coop_hud_layout.SKINS full_rows / col_rows).
 local XML_FILE = "ui_coop_core.xml"
 
 local log = coop_util.logger("[coop-hud]")
@@ -370,43 +383,23 @@ local function hidden_why()
 	return #why > 0 and table.concat(why, ", ") or "?"
 end
 
--- "Visor" panel: only a dying row moves. Sizes: px at 1080 high, units = px * U down and px * U * kx across. Own numbers,
--- not coop_hud_layout: that table gives only where the panel stands (team_x, team_top / team_bottom).
+-- The panel's look is a skin (coop_hud_layout.SKINS): sizes in px at 1080 high, units = px * U down and px * U * kx across,
+-- or screen px (px = true: the stock companion slot's).
 local U = 768 / 1080
-local V = {
-	pitch = 58, -- row to row, straight down (no stair)
-	pitch_compact = 46, -- more than ROWS_FULL rows (a server's 8..15): one row's own height (the bracket) and a gap
-	brk_w = 8, brk_h = 42, brk_line = 2, -- the "[" in his colour; brk_line: a plain bar while the Visor atlas is missing
-	nick_x = 14, nick_y = 1, nick_h = 18, nick_max = 130,
-	star_gap = 5, star = 12, star_y = 4,
-	dist_r = 222, dist_y = 2, dist_h = 16, dist_gap = 8, -- the metres end at 222 px
-	arrow_cx = 236, arrow_cy = 10, arrow = 14,
-	seg_x = 14, seg_y = 33, seg_w = 38, seg_gap = 4, seg_h = 3, -- 4 x 38 px, 4 apart: 164 px
-	pulse_w = 23, pulse_h = 21, pulse_base = 15, lane = 0.5, -- a beat frame: its baseline 15 px from the top, 0.5 px over the segments
-	head_w = 2, -- the white cursor running ahead of the beats
-	timer_x = 190, timer_y = 26, timer_h = 16,
-	icon_cx = 240, icon_cy = 31, icon = 16,
-	right = 248, -- the row's right edge (bounds)
-}
+-- Units per skin px down: U, or 768 / H for a skin in screen px. Set by the panel's Relayout (one panel per Lua state)
+-- before anything is sized.
+local SU = U
+local EMPTY = {}
+local function skin_of(L)
+	return coop_hud_layout.party_skin(L)
+end
 local SWEEP_MS = 2600 -- the dying heart's beats run over the segments in 2.6 s
 local PULSES = 8 -- beat statics per row (an uneven beat every 0.32..1.27 s, each fades over one sweep)
 local PULSE_FRAMES = 8 -- coop_h3_pulse_0..7: the beat drawn from 1/8 to whole
 local PULSE_TEX = {} -- frame -> its texture id
 for i = 0, PULSE_FRAMES - 1 do PULSE_TEX[i] = "coop_h3_pulse_" .. i end
-local EMPTY_A = 0.18 -- the empty part of the segments
-
-local CLR = {
-	white = { 244, 245, 246 }, -- segments
-	nick = { 247, 244, 236 }, -- #F7F4EC
-	ink = { 241, 236, 223 }, -- #F1ECDF: the metres, the arrow
-	dim = { 168, 163, 152 }, -- #A8A398: the nick of a dead / spectating / silent player
-	dim_text = { 185, 180, 168 }, -- #B9B4A8: his returning timer, the spectator's eye
-	brk_dim = { 142, 138, 128 }, -- #8E8A80: bracket and badge of a dead / spectating / silent player
-	amber = { 224, 164, 60 }, -- #E0A43C: no signal, "loading"
-	grey = { 120, 120, 120 }, -- segments of a dead / spectating player
-	camp = { 146, 190, 154 }, -- sage #92BE9A: sleeping, a new checkpoint
-}
 local A_SHADOW = 0.75
+local CLR_WHITE = { 255, 255, 255 }
 local LOW_HP = 0.3
 local SEGS = 4 -- 4 segments of 25 %
 local GREYED = { dead = true, spec = true, respawn = true }
@@ -441,9 +434,12 @@ function set_atlas3(on)
 	h3_present = on
 end
 
-local function tex3(name)
-	if atlas3() then return "coop_h3_" .. name end
-	return TEX_OLD[name]
+-- The stock health bar of a companion row (team_row:hp): its position, set only when it changes.
+local function pb_pos(t, p)
+	if t.pos ~= p then
+		t.pos = p
+		t.e:SetProgressPos(p)
+	end
 end
 
 -- The Visor font of a role ("nick" | "small"), nil: keep the xml's font.
@@ -506,8 +502,8 @@ local function set_tex(t, tex)
 	end
 end
 
-local function ux(m, v) return v * U * m.kx end
-local function uy(v) return v * U end
+local function ux(m, v) return v * SU * m.kx end
+local function uy(v) return v * SU end
 
 local function set_font(w, f)
 	if f then pcall(function() w:SetFont(f) end) end
@@ -525,8 +521,11 @@ function UICoopParty:__init() super()
 	self.team_panel = true -- how status lines and tests tell this window from the chat feed (which has rows too)
 	self.next_at = 0
 	self.rows = {}
-	self.shown = {} -- rows in use since the last refresh
+	self.shown = {} -- rows in use since the last refresh (refilled in place)
+	self.seen = {} -- peers shown at the last refresh (refilled in place)
 	self.track = {} -- peer -> what the row remembers between refreshes (the down / respawn totals)
+	self.slots = {} -- team_corner column: the rows' places (coop_hud_layout.column_slots fills it in place)
+	self.avoid = {} -- team_corner column: { the minimap's rect } while there is one
 	self.width_cache = {}
 	self:InitControls()
 end
@@ -538,6 +537,7 @@ function UICoopParty:InitControls()
 	local xml = CScriptXmlInit()
 	xml:ParseFile(XML_FILE)
 	self.xml = xml
+	self.S = skin_of(coop_hud_layout.get()) -- the build's look, once per panel: its rows are made for it
 	-- one root for the whole panel; the depth spring moves only it, the rows never move against each other
 	self.root = el(xml:InitStatic("team_row", self), 0, 0, 0, 0) -- where the xml puts it
 	self:AddRows(allies().others_max())
@@ -547,8 +547,16 @@ end
 -- Rows up to `want` (the session's other players); a row made later is laid out at once. Every static of a row is
 -- made here (a pool): nothing is created in a frame.
 function UICoopParty:AddRows(want)
-	local xml = self.xml
+	local xml, S = self.xml, self.S
 	local root = self.root.e
+	if S.companion then
+		for i = #self.rows + 1, want do
+			local r = self:AddCompanionRow(root)
+			self.rows[i] = r
+			if self.m then self:LayoutCompanion(r) end
+		end
+		return
+	end
 	for i = #self.rows + 1, want do
 		local r = {}
 		r.base = el(xml:InitStatic("team_row", root))
@@ -562,9 +570,11 @@ function UICoopParty:AddRows(want)
 				over = el(xml:InitStatic("team_row:bar", b)), -- revive / respawn fill over the base fill
 			}
 		end
-		r.pulses = {}
-		for k = 1, PULSES do r.pulses[k] = el(xml:InitStatic("team_row:pulse", b)) end
-		r.head = el(xml:InitStatic("team_row:bar", b))
+		if S.beats then
+			r.pulses = {}
+			for k = 1, PULSES do r.pulses[k] = el(xml:InitStatic("team_row:pulse", b)) end
+			r.head = el(xml:InitStatic("team_row:bar", b))
+		end
 		r.name_sh = el(xml:InitTextWnd("team_row:label", b))
 		r.name = el(xml:InitTextWnd("team_row:label", b))
 		r.host = el(xml:InitStatic("team_row:icon", b))
@@ -578,8 +588,8 @@ function UICoopParty:AddRows(want)
 		r.measure_s = xml:InitTextWnd("team_row:label", b) -- widths in the small font
 		r.measure:Show(false)
 		r.measure_s:Show(false)
-		for _, p in ipairs(r.pulses) do p.e:Show(false) end
-		r.head.e:Show(false)
+		for _, p in ipairs(r.pulses or EMPTY) do p.e:Show(false) end
+		if r.head then r.head.e:Show(false) end
 		r.beats = {}
 		pcall(function() r.arrow.e:EnableHeading(true) end)
 		pcall(function() r.name.e:SetEllipsis(true) end)
@@ -593,46 +603,61 @@ end
 -- Sizes of everything that does not depend on the texts; the atlas and the fonts are looked up here.
 function UICoopParty:Relayout()
 	self.m, self.L = metrics(), coop_hud_layout.get()
+	SU = self.S.px and self.m.py or U
 	self.width_cache = {}
-	self.h3 = atlas3()
-	self.fonts = { nick = font3("nick"), small = font3("small") }
-	self.fonts_wait = rawget(_G, "coop_hud3_fonts") == nil -- the fonts module may come later: look again at a refresh
-	for _, r in ipairs(self.rows) do self:LayoutRow(r) end
+	self.mm_gen = nil -- a new screen: the minimap's rect is read again
+	local S = self.S
+	self.h3 = S.atlas and atlas3() or false
+	self.fonts = S.fonts and { nick = font3("nick"), small = font3("small") } or EMPTY
+	-- the fonts module may come later: look again at a refresh
+	self.fonts_wait = S.fonts and rawget(_G, "coop_hud3_fonts") == nil
+	for _, r in ipairs(self.rows) do
+		if S.companion then self:LayoutCompanion(r) else self:LayoutRow(r) end
+	end
 end
 
 local function forget(t)
 	t.x, t.y, t.w, t.h = nil, nil, nil, nil
 end
 
+-- The texture of a role in this skin: its own id, else the Visor atlas's, else the older ui_coop_hud one (nil: none).
+function UICoopParty:Tex(name)
+	local own = self.S.tex[name]
+	if own then return own end
+	if self.h3 then return "coop_h3_" .. name end
+	return TEX_OLD[name]
+end
+
 function UICoopParty:LayoutRow(r)
-	local m = self.m
+	local m, S = self.m, self.S
 	for _, t in pairs(r) do
 		if type(t) == "table" and t.e then forget(t) end
 	end
-	for _, s in ipairs(r.segs) do for _, t in pairs(s) do forget(t) end end
-	for _, t in ipairs(r.pulses) do forget(t) end
+	for _, sg in ipairs(r.segs or EMPTY) do for _, t in pairs(sg) do forget(t) end end
+	for _, t in ipairs(r.pulses or EMPTY) do forget(t) end
 	put(r.base, 0, 0, 1, 1)
-	local brk = tex3("bracket_l")
+	local brk = self:Tex("bracket_l")
 	set_tex(r.bracket, brk)
 	show(r.bracket, brk ~= nil)
-	put(r.bracket, 0, 0, ux(m, self.h3 and V.brk_w or V.brk_line), uy(V.brk_h))
-	local sw = ux(m, V.seg_w)
+	local mw = (S.atlas and not self.h3) and S.mark_line or S.mark_w
+	put(r.bracket, ux(m, S.mark_x), uy(S.mark_y), ux(m, mw), uy(S.mark_h))
+	local sw = ux(m, S.seg_w)
 	for k = 1, SEGS do
-		local s = r.segs[k]
-		local x = ux(m, V.seg_x + (k - 1) * (V.seg_w + V.seg_gap))
-		put(s.bg, x, uy(V.seg_y), sw, uy(V.seg_h))
-		put(s.fill, x, uy(V.seg_y), sw, uy(V.seg_h))
-		put(s.over, x, uy(V.seg_y), sw, uy(V.seg_h))
-		color(s.bg, argb(255 * EMPTY_A, CLR.white))
+		local sg = r.segs[k]
+		local x = ux(m, S.seg_x + (k - 1) * (S.seg_w + S.seg_gap))
+		put(sg.bg, x, uy(S.seg_y), sw, uy(S.seg_h))
+		put(sg.fill, x, uy(S.seg_y), sw, uy(S.seg_h))
+		put(sg.over, x, uy(S.seg_y), sw, uy(S.seg_h))
+		color(sg.bg, argb(255 * S.empty_a, S.clr.white))
 	end
-	r.seg_x0 = ux(m, V.seg_x)
-	r.seg_span = ux(m, SEGS * V.seg_w + (SEGS - 1) * V.seg_gap)
-	put(r.head, r.seg_x0, uy(V.seg_y - 1.5), ux(m, V.head_w), uy(V.seg_h + 3))
-	put(r.icon, ux(m, V.icon_cx - V.icon / 2), uy(V.icon_cy - V.icon / 2), ux(m, V.icon), uy(V.icon))
+	r.seg_x0 = ux(m, S.seg_x)
+	r.seg_span = ux(m, SEGS * S.seg_w + (SEGS - 1) * S.seg_gap)
+	if r.head then put(r.head, r.seg_x0, uy(S.seg_y - 1.5), ux(m, S.head_w), uy(S.seg_h + 3)) end
+	put(r.icon, ux(m, S.icon_cx - S.icon / 2), uy(S.icon_cy - S.icon / 2), ux(m, S.icon), uy(S.icon))
 	-- turned (heading): the box stays square in units, the engine squeezes it across
-	put(r.arrow, 0, 0, uy(V.arrow), uy(V.arrow))
-	put(r.host, 0, uy(V.star_y), ux(m, V.star), uy(V.star))
-	local star, needle = tex3("host_star"), tex3("needle")
+	put(r.arrow, 0, 0, uy(S.arrow), uy(S.arrow))
+	put(r.host, 0, uy(S.star_y), ux(m, S.star), uy(S.star))
+	local star, needle = self:Tex("host_star"), self:Tex("needle")
 	if star then set_tex(r.host, star) end
 	if needle then set_tex(r.arrow, needle) end
 	local F = self.fonts
@@ -655,37 +680,199 @@ function UICoopParty:TextWidth(r, text, small)
 	return w
 end
 
--- The compact pitch, for more than ROWS_FULL rows (a server's 8..15 other players): one row's own height (the
--- bracket, 42 px) and a gap. 15 rows from team_top end well above the own HUD.
+-- From one row to the next, straight down (no stair), in skin S for n rows: its pitch, or its compact pitch when it closes
+-- more than full_rows rows up.
+local function pitch_of(S, n)
+	if S.full_rows and n > S.full_rows then return S.pitch_compact * SU end
+	return S.pitch * SU
+end
+
+-- The compact pitch of the layout's skin (the Visor: one row's own height, 42 px, and a gap, for a server's 8..15 other
+-- players; a skin that does not close up: its pitch).
 function compact_pitch(L)
-	return V.pitch_compact * U
+	local S = skin_of(L)
+	return (S.pitch_compact or S.pitch) * SU
 end
 
--- From one row to the next, straight down (no stair): 58 px at 1080 for up to ROWS_FULL rows, else the compact pitch.
+-- The pitch of the layout's skin for n rows (the Visor: 58 px at 1080 for up to 7 rows, else the compact pitch).
 function row_pitch(L, n)
-	if n > ROWS_FULL then return compact_pitch(L) end
-	return V.pitch * U
+	return pitch_of(skin_of(L), n)
 end
 
--- Top of row i of n, the host on top: down from team_top, or (team_top < 0) hanging from team_bottom upwards.
-local function row_top(L, i, n)
-	local pitch = row_pitch(L, n)
-	if L.team_top >= 0 then return L.team_top + (i - 1) * pitch end
-	return L.team_bottom - uy(V.brk_h) - (n - i) * pitch
+-- The shape of the panel of n rows in skin S on the screen m at the pitch: rows per column, columns, one column's
+-- width, the gap between columns, the whole block's width and height. Columns of col_rows when the skin has them.
+function shape(S, m, n, pitch)
+	local per, cols = n, 1
+	if S.col_rows and n > S.col_rows then
+		per, cols = S.col_rows, math.ceil(n / S.col_rows)
+	end
+	local w, gap = ux(m, S.right), ux(m, S.col_gap or 0)
+	return per, cols, w, gap, cols * w + (cols - 1) * gap, math_max(0, per - 1) * pitch + uy(S.row_h)
 end
 
-function UICoopParty:Place(r, i, n)
-	local L = self.L
-	local top = row_top(L, i, n)
-	put(r.base, L.team_x * self.m.kx, top)
+-- The top left of a block bw x h in the layout's corner, before the minimap is avoided. Left: team_x * kx from the left
+-- edge; right: its right edge team_right (units of 1024, not times kx) from the right edge. team_top >= 0 is its top;
+-- below 0 the block hangs from team_bottom upwards.
+function corner_place(L, m, bw, h)
+	local x = L.team_corner == "right" and (1024 - L.team_right - bw) or (L.team_x * m.kx)
+	local y = L.team_top >= 0 and L.team_top or (L.team_bottom - h)
+	return x, y
+end
+
+-- The minimap of the game's HUD: the stock zone map of the main window, nil while it is off (the option
+-- video/hud/show_minimap, or a mod's key that sets `disabled`) or there is no main window. Globals by rawget: an exe or a
+-- menu without them has no minimap.
+local function zone_map()
+	local am = rawget(_G, "ActorMenu")
+	local main = am and am.get_maingame and am.get_maingame()
+	local zm = main and main.UIZoneMap
+	if not zm or zm.disabled then return nil end
+	return zm
+end
+
+-- Its rect on the screen (units of 1024x768): the round map and its frame (background, compass, clock) together, as the
+-- XML of the running build of mods put them (CUIZoneMap::Init). Both are top-level windows of the zone map, so the
+-- absolute rect is the window rect with its alignment. nil: nothing drawn.
+function minimap_rect(zm)
+	local rect = rawget(_G, "Frect")
+	if not (zm and rect) then return nil end
+	local out
+	for _, part in ipairs({ zm:Background(), zm:MapFrame() }) do
+		local r = rect():set(0, 0, 0, 0)
+		part:GetAbsoluteRect(r)
+		if r.x2 > r.x1 and r.y2 > r.y1 then
+			if not out then
+				out = { l = r.x1, t = r.y1, r = r.x2, b = r.y2 }
+			else
+				out.l, out.t = math_min(out.l, r.x1), math_min(out.t, r.y1)
+				out.r, out.b = math_max(out.r, r.x2), math_max(out.b, r.y2)
+			end
+		end
+	end
+	return out
+end
+
+-- Bumped when the game UI may have moved the minimap: a resolution change rebuilds the main window, an option change
+-- may switch it. The panel reads the rect again on its next refresh, never in a frame.
+local minimap_gen = 0
+
+-- The minimap's rect the panel avoids, read again only when minimap_gen moved, the screen changed (Relayout) or the
+-- minimap was switched on or off (one field read at the 2 Hz refresh: a mod's key toggles `disabled` without a callback).
+function UICoopParty:Minimap()
+	local ok, zm = pcall(zone_map)
+	if not ok then zm = nil end
+	local on = zm ~= nil
+	if self.mm_gen ~= minimap_gen or self.mm_on ~= on then
+		self.mm_gen, self.mm_on, self.mm = minimap_gen, on, nil
+		if on then
+			local fine, rect = pcall(minimap_rect, zm)
+			if fine then
+				self.mm = rect
+			else
+				log("! the minimap's rect: %s", tostring(rect))
+			end
+		end
+	end
+	return self.mm
+end
+
+-- Where the panel of n rows stands now: its top left and the row pitch (its shape goes to self.spot_*). It never covers
+-- the minimap (coop_hud_layout.avoid_minimap); at the top left it keeps left of the compass arc; it stays above
+-- team_bottom and closes its rows up when the place it gets is too short for them (no closer than one row's height).
+function UICoopParty:Spot(n)
+	local L, m, S = self.L, self.m, self.S
+	local pitch = pitch_of(S, n)
+	local per, cols, w, gap, bw, h = shape(S, m, n, pitch)
+	self.spot_per, self.spot_cols, self.spot_w, self.spot_gap, self.spot_bw = math_max(1, per), cols, w, gap, bw
+	local x, y = corner_place(L, m, bw, h)
+	local mm = self:Minimap()
+	if not mm or n == 0 then return x, y, pitch end
+	local row_h = uy(S.row_h)
+	local area = L.team_corner == "right" and { l = 0, t = 0, r = 1024, b = L.team_bottom }
+		or { l = 0, t = 0, r = 512 - L.arc_r * m.kx, b = L.team_bottom }
+	local got
+	x, y, got = coop_hud_layout.avoid_minimap({ x = x, y = y, w = bw, h = h, min_h = per * row_h }, mm, area,
+		L.team_minimap_gap)
+	if per > 1 and got < h then pitch = math_max(row_h, (got - row_h) / (per - 1)) end
+	return x, y, pitch
+end
+
+-- The stock HUD's NPC companion cards (axr_companions.script UICompanionList:Update): slot i shows the i-th id of the stock
+-- list axr_companions.list_actor_squad_by_id when its ALife record is a living stalker. Returns the highest slot shown (its
+-- card is the column's highest one: the cards fill it from the bottom up), 0 for none. The script or its function may be
+-- missing or different in a build of mods: looked up by name with a type check, anything else means "no NPC cards".
+local STOCK_SLOTS = 8 -- UICompanionList makes 8 slots
+local function highest_card(list, se_of, is_stalker)
+	local top = 0
+	for i = 1, STOCK_SLOTS do
+		local id = list[i]
+		local se = id and se_of(id)
+		if se and is_stalker(nil, se:clsid()) and se:alive() then top = i end
+	end
+	return top
+end
+
+function npc_cards()
+	local ax = coop_util.module("axr_companions")
+	local list_of = ax and ax.list_actor_squad_by_id
+	local se_of, is_stalker = rawget(_G, "alife_object"), rawget(_G, "IsStalker")
+	if type(list_of) ~= "function" or type(se_of) ~= "function" or type(is_stalker) ~= "function" then return 0 end
+	local ok, list = pcall(list_of)
+	if not (ok and type(list) == "table") then return 0 end
+	local fine, top = pcall(highest_card, list, se_of, is_stalker)
+	return fine and top or 0
+end
+
+-- team_corner column: the places of up to n rows in the stock companion column (self.slots, refilled in place), above
+-- the stock NPC companions' cards and off the minimap. Returns how many rows have a place.
+function UICoopParty:ColumnSpot(n)
+	local L, m = self.L, self.m
+	local mm = self:Minimap()
+	local avoid = self.avoid
+	avoid[1] = mm
+	local slots = coop_hud_layout.column_slots(L, self.S, m, n, coop_hud_layout.npc_top(L, m, npc_cards()),
+		mm and avoid or nil, self.slots)
+	return #slots
+end
+
+-- Row i in its column: the first column at the panel's corner, the next ones away from it; in the stock companion column
+-- (team_corner column) its slot.
+function UICoopParty:Place(r, i)
+	if self.L.team_corner == "column" then
+		local s = self.slots[i]
+		put(r.base, s.x, s.y)
+		r.top = s.y
+		return
+	end
+	local per = self.spot_per
+	local c, k = math_floor((i - 1) / per), (i - 1) % per
+	if self.L.team_corner == "right" then c = self.spot_cols - 1 - c end
+	local top = self.spot_y + k * self.spot_pitch
+	put(r.base, self.spot_x + c * (self.spot_w + self.spot_gap), top)
 	r.top = top
 end
 
+-- The rect the panel's n rows cover (one table per panel, refilled), nil for none.
 function UICoopParty:Bounds(n)
 	if n == 0 then return nil end
-	local L, m = self.L, self.m
-	local l = L.team_x * m.kx
-	return { l = l, r = l + ux(m, V.right), t = row_top(L, 1, n), b = row_top(L, n, n) + uy(V.brk_h) }
+	local b = self.bounds_t
+	if not b then
+		b = {}
+		self.bounds_t = b
+	end
+	if self.L.team_corner == "column" then
+		local s = self.slots
+		local w, h = ux(self.m, self.S.right), uy(self.S.row_h)
+		b.l, b.t, b.r, b.b = s[1].x, s[1].y, s[1].x + w, s[1].y + h
+		for i = 2, n do
+			b.l, b.t = math_min(b.l, s[i].x), math_min(b.t, s[i].y)
+			b.r, b.b = math_max(b.r, s[i].x + w), math_max(b.b, s[i].y + h)
+		end
+		return b
+	end
+	local l, t = self.spot_x, self.spot_y
+	b.l, b.r, b.t, b.b = l, l + self.spot_bw, t, t + (self.spot_per - 1) * self.spot_pitch + uy(self.S.row_h)
+	return b
 end
 
 local function set_text(t, text, field_owner, field)
@@ -698,7 +885,7 @@ end
 -- Texts and their places (2 Hz): nick, host star, distance, arrow place.
 function UICoopParty:Fill(r, v, tg)
 	local A = allies()
-	local m = self.m
+	local m, S = self.m, self.S
 	local tr_ = self.track[v.peer]
 	if not tr_ then
 		tr_ = {}
@@ -718,11 +905,13 @@ function UICoopParty:Fill(r, v, tg)
 	-- lying down for the shared sleep; his checkpoint changed < 10 s ago
 	r.rest = v.state == "alive" and RESTING[rest_state(v.avatar) or ""] or false
 	r.camp = v.state == "alive" and A.checkpoint_mark(v.avatar) ~= nil
-	r.color = { A.color(v.peer) }
-	r.red = { A.state_color("down") } -- the bleed-out segments, a low health, the beats
+	local c, red = r.color or {}, r.red or {} -- his colour; the bleed-out segments, a low health, the beats (kept per row)
+	c[1], c[2], c[3] = A.color(v.peer)
+	red[1], red[2], red[3] = A.state_color("down")
+	r.color, r.red = c, red
 	-- nick (white, shadow), host star
-	local nx, ny, nh = ux(m, V.nick_x), uy(V.nick_y), uy(V.nick_h)
-	local nw = math_min(self:TextWidth(r, v.nick), ux(m, V.nick_max))
+	local nx, ny, nh = ux(m, S.nick_x), uy(S.nick_y), uy(S.nick_h)
+	local nw = math_min(self:TextWidth(r, v.nick), ux(m, S.nick_max))
 	set_text(r.name, v.nick, r, "_nick")
 	set_text(r.name_sh, v.nick, r, "_nick_sh")
 	put(r.name, nx, ny, nw, nh)
@@ -730,8 +919,8 @@ function UICoopParty:Fill(r, v, tg)
 	local x = nx + nw
 	show(r.host, v.host and r.host.tex ~= nil)
 	if v.host then
-		put(r.host, x + ux(m, V.star_gap), uy(V.star_y))
-		x = x + ux(m, V.star_gap + V.star)
+		put(r.host, x + ux(m, S.star_gap), uy(S.star_y))
+		x = x + ux(m, S.star_gap + S.star)
 	end
 	-- the metres end at 222 px (tabular digits), never over the nick; a long text (a map, "loading") pushes the arrow on
 	local dist = place_text(v) or ""
@@ -741,14 +930,14 @@ function UICoopParty:Fill(r, v, tg)
 		r.dist.e:SetText(dist)
 		r.dist_sh.e:SetText(dist)
 	end
-	local dx = math_max(ux(m, V.dist_r) - dw, x + ux(m, V.dist_gap))
-	local dy, dh = uy(V.dist_y), uy(V.dist_h)
+	local dx = math_max(ux(m, S.dist_r) - dw, x + ux(m, S.dist_gap))
+	local dy, dh = uy(S.dist_y), uy(S.dist_h)
 	put(r.dist, dx, dy, dw, dh)
 	put(r.dist_sh, dx + m.px, dy + m.py, dw, dh)
 	show(r.dist, dist ~= "")
 	show(r.dist_sh, dist ~= "")
-	local acx = math_max(ux(m, V.arrow_cx), dx + dw + ux(m, V.arrow / 2 + 2))
-	put(r.arrow, acx - uy(V.arrow) / 2, uy(V.arrow_cy - V.arrow / 2))
+	local acx = math_max(ux(m, S.arrow_cx), dx + dw + ux(m, S.arrow / 2 + 2))
+	put(r.arrow, acx - uy(S.arrow) / 2, uy(S.arrow_cy - S.arrow / 2))
 	r.pos = v.pos
 end
 
@@ -762,6 +951,8 @@ end
 -- a white cursor runs ahead. No Visor atlas: no beats (the statics stay hidden).
 function UICoopParty:Beat(r, tg, on)
 	local ps = r.pulses
+	if not ps then return end -- a skin without beats
+	local S = self.S
 	if not (on and self.h3) then
 		if r.beating ~= false then
 			r.beating = false
@@ -779,7 +970,7 @@ function UICoopParty:Beat(r, tg, on)
 		r.rng = ((r.view and r.view.peer or 0) + 1) * 7919 + 17
 	end
 	if tg - r.next_beat > SWEEP_MS then r.next_beat = tg end -- a long pause (menu): no burst of old beats
-	local pw = ux(m, V.pulse_w)
+	local pw = ux(m, S.pulse_w)
 	while r.next_beat <= tg do
 		local at = r.next_beat
 		local per, amp = 320 + rnd(r) * 950, 0.35 + rnd(r) * 0.75
@@ -789,7 +980,7 @@ function UICoopParty:Beat(r, tg, on)
 			local i = r.beat_i % PULSES + 1
 			r.beat_i = i
 			r.beats[i] = { at = at, x = bx, a = amp }
-			put(ps[i], x0 + bx, uy(V.seg_y - V.lane - V.pulse_base * amp), pw, uy(V.pulse_h * amp))
+			put(ps[i], x0 + bx, uy(S.seg_y - S.lane - S.pulse_base * amp), pw, uy(S.pulse_h * amp))
 		end
 	end
 	local red = r.red
@@ -807,8 +998,8 @@ function UICoopParty:Beat(r, tg, on)
 		end
 	end
 	local head = ((tg % SWEEP_MS) / SWEEP_MS) * span
-	put(r.head, x0 + head - ux(m, V.head_w) / 2, r.head.y)
-	color(r.head, argb(230, CLR.white))
+	put(r.head, x0 + head - ux(m, S.head_w) / 2, r.head.y)
+	color(r.head, argb(230, S.clr.white))
 	show(r.head, true)
 end
 
@@ -817,8 +1008,8 @@ end
 function UICoopParty:Animate(r, tg, heading, cam)
 	local v, tr_ = r.view, r.track
 	local A, M = allies(), amap()
-	local m = self.m
-	local seg_w = ux(m, V.seg_w)
+	local m, S = self.m, self.S
+	local CLR = S.clr
 	local nick_c, nick_a, brk_c = CLR.nick, 1, r.color
 	local fill_frac, fill_c = 0, CLR.white
 	local over_frac, over_c = 0, nil
@@ -878,23 +1069,23 @@ function UICoopParty:Animate(r, tg, heading, cam)
 	text_color(r.dist, argb(255, v.loading and CLR.amber or CLR.ink))
 	text_color(r.dist_sh, GetARGB(math_floor(255 * A_SHADOW), 0, 0, 0))
 	if v.host then color(r.host, argb(255, GREYED[v.state] and CLR.brk_dim or r.color)) end -- the host's star in his colour
-	-- segments
+	local seg_w = ux(m, S.seg_w)
 	for k = 1, SEGS do
-		local s = r.segs[k]
+		local sg = r.segs[k]
 		local f = seg_share(fill_frac, k)
-		put(s.fill, s.fill.x, s.fill.y, seg_w * f, s.fill.h)
-		color(s.fill, argb(255, fill_c))
-		show(s.fill, f > 0)
+		put(sg.fill, sg.fill.x, sg.fill.y, seg_w * f, sg.fill.h)
+		color(sg.fill, argb(255, fill_c))
+		show(sg.fill, f > 0)
 		local o = over_c and seg_share(over_frac, k) or 0
-		show(s.over, o > 0)
+		show(sg.over, o > 0)
 		if o > 0 then
-			put(s.over, s.over.x, s.over.y, seg_w * o, s.over.h)
-			color(s.over, argb(255, over_c))
+			put(sg.over, sg.over.x, sg.over.y, seg_w * o, sg.over.h)
+			color(sg.over, argb(255, over_c))
 		end
 	end
 	self:Beat(r, tg, dying)
 	-- state badge, timer
-	local itex = icon and tex3(icon)
+	local itex = icon and self:Tex(icon)
 	show(r.icon, itex ~= nil)
 	if itex then
 		set_tex(r.icon, itex)
@@ -904,7 +1095,7 @@ function UICoopParty:Animate(r, tg, heading, cam)
 	show(r.timer_sh, timer ~= nil)
 	if timer then
 		local tw = self:TextWidth(r, timer, true)
-		local tx, ty, th = ux(m, V.timer_x), uy(V.timer_y), uy(V.timer_h)
+		local tx, ty, th = ux(m, S.timer_x), uy(S.timer_y), uy(S.timer_h)
 		if r._timer ~= timer then
 			r._timer = timer
 			r.timer.e:SetText(timer)
@@ -929,10 +1120,171 @@ function UICoopParty:Animate(r, tg, heading, cam)
 	show(r.arrow, on)
 end
 
--- The whole panel on the near depth layer (coop_hud_depth, units of 1024x768), in whole screen pixels; no module: 0.
+-------------------------------------------------------------------------------
+-- The companion row: the stock companion slot (ui_hud.xml companion_list:slot, axr_companions.script UICompanionList)
+-------------------------------------------------------------------------------
+-- The parts in the stock slot's order (each drawn over the one before): the plate, his portrait, the danger indicator, the
+-- mark's shadow and the mark, the text line, the health bar; then his nick, the one part the stock slot lacks. Nothing else
+-- is made for this row.
+function UICoopParty:AddCompanionRow(root)
+	local xml = self.xml
+	local r = {}
+	r.base = el(xml:InitStatic("team_row", root))
+	local b = r.base.e
+	r.plate = el(xml:InitStatic("team_row:plate", b))
+	r.face = el(xml:InitStatic("team_row:face", b))
+	r.danger = el(xml:InitStatic("team_row:danger", b))
+	r.role_sh = el(xml:InitStatic("team_row:role", b))
+	r.role = el(xml:InitStatic("team_row:role", b))
+	r.line = el(xml:InitTextWnd("team_row:line", b))
+	r.hp = el(xml:InitProgressBar("team_row:hp", b))
+	r.nick = el(xml:InitTextWnd("team_row:nick", b))
+	r.measure = xml:InitTextWnd("team_row:nick", b) -- the nick's width
+	r.measure:Show(false)
+	-- The stock list draws its text in the engine's small font (UICompanionList sets it over the font of the XML), so a
+	-- player's slot reads like an NPC's beside it; the nick is measured in the font it is drawn in.
+	local small = type(GetFontSmall) == "function" and GetFontSmall() or nil
+	set_font(r.line.e, small)
+	set_font(r.nick.e, small)
+	set_font(r.measure, small)
+	pcall(function() r.nick.e:SetEllipsis(true) end)
+	pcall(function() r.line.e:SetEllipsis(true) end) -- a map's name longer than the box is cut at the box, not spread left
+	b:Show(false)
+	return r
+end
+
+local function box(t, m, b, dx, dy)
+	put(t, ux(m, b[1]) + (dx or 0), uy(b[2]) + (dy or 0), ux(m, b[3]), uy(b[4]))
+end
+
+-- The stock slot's sizes are screen px (SU = 768 / H); the mark's shadow is offset in units, as UICompanionList sets it
+-- after correct_ratio.
+function UICoopParty:LayoutCompanion(r)
+	local m, S = self.m, self.S
+	for _, t in pairs(r) do
+		if type(t) == "table" and t.e then forget(t) end
+	end
+	put(r.base, 0, 0, 1, 1)
+	set_tex(r.plate, S.plate)
+	put(r.plate, 0, 0, ux(m, S.right), uy(S.row_h))
+	color(r.plate, argb(S.plate_a, CLR_WHITE))
+	box(r.face, m, S.face)
+	set_tex(r.danger, S.danger)
+	box(r.danger, m, S.face) -- over the portrait, as the stock's
+	color(r.danger, argb(S.danger_a, CLR_WHITE))
+	box(r.role, m, S.role)
+	box(r.role_sh, m, S.role, S.role_shadow[1], S.role_shadow[2])
+	color(r.role_sh, GetARGB(255, 0, 0, 0))
+	box(r.line, m, S.text)
+	local ink = argb(255, S.text_clr)
+	text_color(r.line, ink)
+	text_color(r.nick, ink)
+	box(r.hp, m, S.hp)
+	r.hp.pos = nil
+	pb_pos(r.hp, 0)
+	show(r.danger, false)
+	r.white, r.dark = argb(255, CLR_WHITE), argb(255, S.face_dead)
+	r._nick, r._host, r._lk, r._lv, r.tick = nil, nil, nil, nil, nil
+end
+
+-- The text line's kinds (r._lk): the value r._lv of a kind is compared before its text is made, so a string is built only
+-- when what it says changes.
+local LINE_LOADING, LINE_SILENT, LINE_MAP, LINE_METRES, LINE_NONE, LINE_TIMER = 1, 2, 3, 4, 5, 6
+
+-- The metres in the steps format_distance writes them (1 m under 100 m, 10 m under 1 km, 0.1 km beyond): the line's text is
+-- made again only when the step changes.
+local function metres_step(d)
+	if d < 100 then return math_floor(d + 0.5) end
+	if d < 1000 then return 1000 + math_floor(d / 10 + 0.5) end
+	return 100000 + math_floor(d / 100 + 0.5)
+end
+
+-- The name of the map player `peer` stands on (the mode layer's levels module), nil when it gives none: the line shows the
+-- map's name, not the panel's sentence around it, so that the box of 80 px keeps the part that tells where he is.
+local function map_name(peer)
+	local read = coop_mode.hook("levels.module")
+	if not read then return nil end
+	local ok, L = pcall(read)
+	if not (ok and type(L) == "table" and type(L.map_of) == "function") then return nil end
+	local ok2, name = pcall(L.map_of, peer)
+	return ok2 and type(name) == "string" and name ~= "" and name or nil
+end
+
+local function line_set(r, kind, value, text)
+	r._lk, r._lv = kind, value
+	r.line.e:SetText(text)
+end
+
+-- Everything of a companion row that changes between refreshes (2 Hz); only the timers run between them (AnimateCompanion).
+function UICoopParty:FillCompanion(r, v, tg)
+	local A, M, S = allies(), amap(), self.S
+	r.view, r.at = v, tg
+	-- the nick, cut by the ellipsis to the room left of the mark
+	local nick = v.nick
+	if r._nick ~= nick then
+		r._nick = nick
+		r.nick.e:SetText(nick)
+		local m = self.m
+		put(r.nick, ux(m, S.text[1]), uy(S.text[2]), math_min(self:TextWidth(r, nick), ux(m, S.nick_max)), uy(S.text[4]))
+	end
+	-- the mark: the squad leader's star for the host, the minimap's point for the others, in his colour
+	local host = v.host and true or false
+	if r._host ~= host then
+		r._host = host
+		local t = host and S.host_tex or S.role_tex
+		set_tex(r.role, t)
+		set_tex(r.role_sh, t)
+	end
+	color(r.role, GetARGB(255, A.color(v.peer)))
+	-- the portrait: the one his status carries (his character's icon is not a portrait he sent), the stock noise while there
+	-- is none to show; darkened while he is dead
+	local state = v.state
+	local greyed = GREYED[state]
+	local silent = state == "unknown"
+	local st = status[v.peer]
+	local face = st and st.i ~= "" and st.i or nil
+	local noise = v.loading or silent or not face
+	set_tex(r.face, noise and S.noise or face)
+	color(r.face, (greyed and not noise) and r.dark or r.white)
+	show(r.danger, state == "down")
+	pb_pos(r.hp, greyed and 0 or (v.hp or 0))
+	-- the text line
+	r.tick = nil
+	local back = greyed and respawn_left(v.avatar) or nil
+	if v.loading then
+		if r._lk ~= LINE_LOADING then line_set(r, LINE_LOADING, nil, loading_text()) end
+	elseif silent then
+		if r._lk ~= LINE_SILENT then line_set(r, LINE_SILENT, nil, M.state_text("unknown") or "") end
+	elseif state == "down" and v.bleed then
+		r.tick = v.bleed
+	elseif greyed and back then
+		r.tick = back
+	elseif v.elsewhere then
+		if r._lk ~= LINE_MAP or r._lv ~= v.elsewhere then
+			line_set(r, LINE_MAP, v.elsewhere, map_name(v.peer) or v.elsewhere)
+		end
+	elseif v.dist then
+		local step = metres_step(v.dist)
+		if r._lk ~= LINE_METRES or r._lv ~= step then line_set(r, LINE_METRES, step, M.format_distance(v.dist) or "") end
+	elseif r._lk ~= LINE_NONE then
+		line_set(r, LINE_NONE, nil, "")
+	end
+	if r.tick then self:AnimateCompanion(r, tg) end
+end
+
+-- Every frame: the bleed-out or the return timer counts down; its text is made only when the second changes.
+function UICoopParty:AnimateCompanion(r, tg)
+	local left = r.tick
+	if not left then return end
+	local sec = math.ceil(math_max(0, left - (tg - r.at) / 1000))
+	if r._lk ~= LINE_TIMER or r._lv ~= sec then line_set(r, LINE_TIMER, sec, amap().format_time(sec)) end
+end
+
+-- The whole panel on the near depth layer (coop_hud_depth, units of 1024x768), in whole screen pixels; no module or a
+-- skin that stands still: 0.
 function UICoopParty:Depth()
 	local dx, dy = 0, 0
-	local D = rawget(_G, "coop_hud_depth")
+	local D = self.S.depth and rawget(_G, "coop_hud_depth")
 	if D and type(D.offset) == "function" then
 		local ok, x, y = pcall(D.offset, "near")
 		if ok then dx, dy = tonumber(x) or 0, tonumber(y) or 0 end
@@ -946,7 +1298,7 @@ function UICoopParty:Depth()
 end
 
 function UICoopParty:Refresh(tg)
-	local list = {}
+	local list = EMPTY
 	self.vis = party_enabled and hud_visible()
 	if self.vis and live() then
 		list = shared_views(tg, true) -- the list the transition board reads too
@@ -959,15 +1311,21 @@ function UICoopParty:Refresh(tg)
 	local most = allies().others_max() -- the session's other players (a Welcome after the panel was made can say more)
 	if most > #self.rows then self:AddRows(most) end
 	local n = math_min(#list, most)
-	self.shown = {}
-	local seen = {}
+	if self.L.team_corner == "column" then
+		n = math_min(n, self:ColumnSpot(n)) -- a player without a slot has no row shown
+	else
+		self.spot_x, self.spot_y, self.spot_pitch = self:Spot(n)
+	end
+	local shown, seen, companion = self.shown, self.seen, self.S.companion
+	for k = #shown, 1, -1 do shown[k] = nil end
+	for peer in pairs(seen) do seen[peer] = nil end
 	for i = 1, #self.rows do
 		local r, v = self.rows[i], list[i]
 		if v and i <= n then
-			self:Fill(r, v, tg)
-			self:Place(r, i, n)
+			if companion then self:FillCompanion(r, v, tg) else self:Fill(r, v, tg) end
+			self:Place(r, i)
 			show(r.base, true)
-			self.shown[#self.shown + 1] = r
+			shown[#shown + 1] = r
 			seen[v.peer] = true
 		else
 			show(r.base, false)
@@ -981,6 +1339,11 @@ function UICoopParty:Refresh(tg)
 end
 
 function UICoopParty:Frame(tg)
+	if self.S.companion then
+		local shown = self.shown
+		for i = 1, #shown do self:AnimateCompanion(shown[i], tg) end
+		return
+	end
 	self:Depth()
 	local C = compass()
 	local dev = device()
@@ -1135,6 +1498,7 @@ end
 -- rebuilds the game UI then (CHUDManager::OnScreenResolutionChanged: UnLoad + Load), the new main window shows the
 -- minimap, and the game applies the option on the first update only (actor_effects.actor_on_first_update).
 local function on_screen_resolution_changed()
+	minimap_gen = minimap_gen + 1
 	local ok, err = pcall(function()
 		local main = ActorMenu and ActorMenu.get_maingame()
 		if not (main and main.UIZoneMap and ui_options) then return end
@@ -1145,12 +1509,18 @@ local function on_screen_resolution_changed()
 	if not ok then log("! the minimap option after a resolution change: %s", tostring(err)) end
 end
 
+-- The options were applied: the minimap may have been switched (the panel reads it again on its next refresh).
+local function on_option_change()
+	minimap_gen = minimap_gen + 1
+end
+
 function on_game_start()
 	coop_util.add_status("coop_core_hud", 50)
 	if not api then return end -- an exe without co-op: nothing of this runs
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
 	RegisterScriptCallback("on_screen_resolution_changed", on_screen_resolution_changed)
+	RegisterScriptCallback("on_option_change", on_option_change)
 	local cm = codec()
 	if cm and cm.add_event_handler then cm.add_event_handler(EV_STATUS, on_status) end
 end

@@ -53,7 +53,7 @@ local function server(mode, peer)
 		end,
 	})
 	load_script(M, "coop_mods_core")
-	load_script(M, "coop_trust").reset_for_test({ default = "log" })
+	load_script(M, "coop_trust")._test.reset({ default = "log" })
 	stock(M)
 	local file = io.open("gamedata/scripts/coop_quests_freeplay.script", "r")
 	if file then

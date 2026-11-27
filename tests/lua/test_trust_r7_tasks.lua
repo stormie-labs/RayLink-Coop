@@ -115,7 +115,9 @@ local function server(on, talking)
 	Hm.env.coop.is_dedicated = on and function() return true end or nil
 	if on then
 		Hm.env.coop_quests_core.is_far_peer = function(p) return p == 1 end
-		Hm.env.coop.levels = { talking = function(p) return p == 1 and (talking == nil or talking()) end }
+		-- 0x101 is the registered route of the map server whose logic writes escort keys: only a registered route is one
+		Hm.env.coop.levels = { talking = function(p) return p == 1 and (talking == nil or talking()) end,
+			map_servers = function() return { { bridge = 0x101 } } end }
 	else
 		Hm.env.coop_quests_core.is_far_peer = function() return false end
 		Hm.env.coop.levels = nil
@@ -150,7 +152,7 @@ end
 -------------------------------------------------------------------------------
 print("== R7 P1: a fetch turn-in whose item the host has no record of (a load whose list lacks the key)")
 for _, mode in ipairs(MODES) do
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	server(mode == "server")
 	local id = "drx_sl_nr_" .. mode
 	task(id, { fetch_func = "%=setup_fetch_task(" .. id .. "_fetch:artefacts:1:1)%", status_functor = "actor_has_fetch_item" })
@@ -172,7 +174,7 @@ for _, mode in ipairs(MODES) do
 	check(Hm.env.coop_tasks.host_state_verdict(id, 2, 1, false, false, true) == true and lines("task_complete") == n0,
 		mode .. ", log: the engine path takes it with no task_complete line")
 	tsk.last_check_task = nil
-	trust.reset_for_test({ default = "log", task_var_write = "refuse" })
+	trust._test.reset({ default = "log", task_var_write = "refuse" })
 	req("complete", id, ";sp=n777")
 	check(not turned(tsk) and failed("task_var_write") == 1, mode .. ", task_var_write refuse: the item is a client's word: refused, a line")
 	take_all("af_gold_fish")
@@ -183,7 +185,7 @@ server(false)
 
 print("== R7 P1: a DRX money task whose price the host has no record of")
 for _, mode in ipairs(MODES) do
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	server(mode == "server")
 	local id = "drx_sl_mn_" .. mode
 	task(id, { status_functor = "drx_sl_money_task_status", on_init = "%=pstor_set(" .. id .. "_fetch:5000)%" })
@@ -201,7 +203,7 @@ for _, mode in ipairs(MODES) do
 	req("complete", id, ";sp=n777")
 	check(not turned(tsk), mode .. ", log: 100 against the live price 5000: refused as in build 56")
 	balance = 6000
-	trust.reset_for_test({ default = "log", task_var_write = "refuse" })
+	trust._test.reset({ default = "log", task_var_write = "refuse" })
 	req("complete", id, ";sp=n777")
 	check(not turned(tsk), mode .. ", task_var_write refuse: a price that is a client's word: refused")
 	drop(id)
@@ -209,12 +211,12 @@ for _, mode in ipairs(MODES) do
 	Hm.env.coop.money_of = nil
 end
 server(false)
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 
 -------------------------------------------------------------------------------
 print("== R7 P-SEC: an id a client names is a whole number 1..65534 before any engine lookup")
 do
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	local id = "sec_g_t"
 	task(id, { fetch_func = "%=setup_fetch_task(" .. id .. "_fetch:artefacts:1:1)%", status_functor = "actor_has_fetch_item",
 		on_job_descr = "%=setup_bounty_task(" .. id .. ":true:false:monolith)%" })
@@ -254,13 +256,13 @@ do
 	pump()
 	check(hps().drx_sl_task_giver_x == 3, "a delta of one step goes as before")
 	hps().drx_sl_task_giver_x = nil
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 -------------------------------------------------------------------------------
 print("== R7 P-ESC: the escort's end as the host's own logic wrote it")
 for _, mode in ipairs(MODES) do
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	server(mode == "server")
 	local id = "jup_b6_scientist_tech_task_1"
 	task(id, {})
@@ -321,14 +323,14 @@ for _, mode in ipairs(MODES) do
 	req("complete", id, ";sp=n" .. member)
 	check(turned(tsk), mode .. ": the companion's logic reset it: ok")
 	-- the companions dead: no escort to turn in
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	SE[member].alive = false
 	req("complete", id, ";sp=n" .. member)
 	check(not turned(tsk) and last_line("task_complete_state"):find("dead", 1, true) ~= nil,
 		mode .. ": at the end with the companion dead: refused, " .. last_line("task_complete_state"))
 	SE[member].alive = true
 	-- "log" (build 57): every one of these goes through, with a line
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	proxy._pos = vec(400, 0, 0)
 	req("complete", id, ";sp=n" .. member)
 	check(turned(tsk) and lines("task_complete_state") >= 1, mode .. ", log: 300 m away: through as before, logged")
@@ -336,12 +338,12 @@ for _, mode in ipairs(MODES) do
 	drop(id)
 end
 server(false)
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 
 -------------------------------------------------------------------------------
 print("== R7 P-PSI: the psi helmet upgrade at Sakharov")
 for _, mode in ipairs(MODES) do
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	server(mode == "server")
 	local id = "yan_stalker_sakharov_psi_helmet_upgrade"
 	local sak = story_obj("yan_stalker_sakharov")
@@ -360,14 +362,14 @@ for _, mode in ipairs(MODES) do
 	drop(id)
 end
 server(false)
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 
 -------------------------------------------------------------------------------
 print("== R7 P-INFO: the barrier asks the host's own record of its attackers")
 local ATTACKERS_DEAD = false
 Hm.env.xr_conditions.all_attackers_dead = function(a, b, c) return c and c[1] and ATTACKERS_DEAD end
 for _, mode in ipairs(MODES) do
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	server(mode == "server")
 	local id = "barrier_defense_zombie"
 	task(id, {})
@@ -386,12 +388,12 @@ for _, mode in ipairs(MODES) do
 end
 Hm.env.xr_conditions.all_attackers_dead = nil
 server(false)
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 
 -------------------------------------------------------------------------------
 print("== R7 task_complete_talk: a turn-in outside any dialog (bind_heli, a client's condlist)")
 for _, mode in ipairs(MODES) do
-	trust.reset_for_test({ default = "log", task_complete_talk = "refuse" })
+	trust._test.reset({ default = "log", task_complete_talk = "refuse" })
 	server(mode == "server", function() return false end)
 	local id = "mar_base_owl_stalker_trader_task_2"
 	task(id, {})
@@ -407,12 +409,12 @@ for _, mode in ipairs(MODES) do
 	drop(id)
 end
 server(false)
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 
 -------------------------------------------------------------------------------
 print("== R7 Server limits that stay open (recorded in TZ 6.4): P-OWL, P-BANDIT")
 do
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	server(true)
 	local id = "mar_base_owl_stalker_trader_task_1"
 	task(id, {})
@@ -442,8 +444,53 @@ do
 	check(turned(tsk), "Server, known limit: the bandit escort's loot is not seen (its companions are on a map server)")
 	drop(id)
 	server(false)
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
+
+
+local function task_sender_bounds(dedicated)
+	local world = machine("host", 0)
+	setup(world)
+	local api = world.env.coop
+	if dedicated then
+		api.is_dedicated = function() return true end
+		api.levels = { map_servers = function() return { { bridge = 0x101 } } end }
+	end
+	world.players = { { id = dedicated and 16 or 1, avatar_id = 500 } }
+	boot(world)
+	local id = "sender_bounds"
+	world.ini[id] = {}
+	world.tm.task_info[id] = { stage = 0 }
+
+	local function stage(from, value)
+		world.handlers.coop_tq("op=sstage;i=s" .. id .. ";st=n" .. value, from)
+		return world.tm.task_info[id].stage
+	end
+
+	-- The ordinary slot follows the diagnostic task policy. Only a registered map may take the level-logic path.
+	local label = dedicated and "Server world" or "Co-op host"
+	check(api.is_player_peer(0) and api.is_player_peer(16) and not api.is_player_peer(17)
+		and api.is_map_link(17) and api.is_map_link(0xfffffffe) and not api.is_map_link(0xffffffff)
+		and not api.is_map_link(257.5) and not api.is_map_link("257"),
+		label .. " harness uses the native player and map classifier boundaries")
+	local player = dedicated and 16 or 1
+	check(stage(player, 1) == 1, label .. " accepts a task request from a player slot")
+	local invalid = { 17, 255, 256, 258, 263, 264, 0xfffffffe, 0xffffffff, -1, 1.5 }
+	if not dedicated then invalid[#invalid + 1] = 257 end
+	for _, from in ipairs(invalid) do
+		world.tm.task_info[id].stage = 1
+		check(stage(from, 2) == 1, label .. " drops out-of-range task sender " .. tostring(from))
+	end
+	world.tm.task_info[id].stage = 1
+	local sender = world.env.coop_trust.status().task_request_sender
+	check(sender and sender.guard and sender.failed == #invalid and has_log(world, "task_request_sender: task request from unexpected peer 17 (dropped,"),
+		label .. " logs the sender rejections as drops")
+	check(stage(0, 2) == 1 and stage("16", 2) == 1, label .. " excludes seat zero and numeric strings")
+	if dedicated then check(stage(257, 3) == 3, label .. " keeps the registered bridge's level-logic path") end
+end
+
+task_sender_bounds(false)
+task_sender_bounds(true)
 
 print(string.format("== %d passed, %d failed", PASSES, FAILS))
 if FAILS > 0 then error("failures") end

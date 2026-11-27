@@ -10,7 +10,7 @@ local function start(role)
 	PASSES, FAILS = old_passes, old_fails
 	coop_mode = load_script_file("coop_mode")
 	coop_trust = load_script_file("coop_trust")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	coop.is_map_server = function() return role == "srv_map" end
 	coop.is_dedicated = function() return role == "srv_world" end
 	coop.is_mirror = function() return role == "srv_player" end

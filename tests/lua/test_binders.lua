@@ -161,9 +161,9 @@ local function new_world(role, opts)
 		add_status = function(name) W.statuses[#W.statuses + 1] = name end,
 		-- the session roles as this world's role has them: "client" is a player's machine, with W.map_server a map server
 		active = function() return api ~= nil and W.role ~= "single" end,
-		follows_world = function() return api ~= nil and W.role == "client" end,
 	}
 	MODS.coop_mode = {
+		follows_world = function() return api ~= nil and W.role == "client" end,
 		is_player_mirror = function() return api ~= nil and W.role == "client" and not W.map_server end,
 		leads_for_world_elsewhere = function() return false end,
 	}
@@ -350,10 +350,8 @@ print("== 1b. smart terrains: a player's mirror runs the base update only, a map
 do
 	local W = new_world("client")
 	local answers = { mirror = true, elsewhere = false }
-	W.MODS.coop_mode = {
-		is_player_mirror = function() return answers.mirror end,
-		leads_for_world_elsewhere = function() return answers.elsewhere end,
-	}
+	W.MODS.coop_mode.is_player_mirror = function() return answers.mirror end
+	W.MODS.coop_mode.leads_for_world_elsewhere = function() return answers.elsewhere end
 	local smart = W.class({ update = function(self, d) W.count("smart.update") end })
 	W.MODS.bind_smart_terrain = { smart_terrain_binder = smart }
 	local se = W.class({ try_respawn = function(self) W.count("smart.respawn") return "respawned" end })

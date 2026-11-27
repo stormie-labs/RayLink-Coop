@@ -86,6 +86,7 @@ local function new_machine(role, set)
 	load("coop_util") -- the engine loads it on the first use of its name
 	load("coop_route") -- coop_main takes the router when it loads
 	load("coop_world_events") -- and asks the world-only event list on every event
+	load("coop_codec")
 	load("coop_main")
 	load("coop_mode")
 	local answers = mirror and {

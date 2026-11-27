@@ -192,12 +192,21 @@ end
 local function install()
 	if st.installed then return end
 	local da = core.mod("drx_da_main")
-	if not da then return end
+	if not core.wrap(da, "<script>", TAG, nil, "drx_da_main", { required = false }) then return end
 	local spawns, destroys = da.anomalies_spawn_functions, da.anomalies_destroy_functions
-	if type(spawns) ~= "table" or type(destroys) ~= "table" then return end
-	local ok_s = core.wrap(spawns, SECTION, "drx_da_main.anomalies_spawn_functions." .. SECTION, make_spawn)
-	if not ok_s then return end
-	core.wrap(destroys, SECTION, "drx_da_main.anomalies_destroy_functions." .. SECTION, make_destroy)
+	local has_spawns = core.wrap(da, "anomalies_spawn_functions", TAG, nil, "drx_da_main",
+		{ required = true, present = type(spawns) == "table", reason = "no table" })
+	local has_destroys = core.wrap(da, "anomalies_destroy_functions", TAG, nil, "drx_da_main",
+		{ required = true, present = type(destroys) == "table", reason = "no table" })
+	if not (has_spawns and has_destroys) then return end
+	local destroy_label = "drx_da_main.anomalies_destroy_functions." .. SECTION
+	local ok_s = core.wrap(spawns, SECTION, "drx_da_main.anomalies_spawn_functions." .. SECTION, make_spawn,
+		"drx_da_main", { required = true })
+	if not ok_s then
+		core.wrap(destroys, SECTION, destroy_label, nil, "drx_da_main", { required = true })
+		return
+	end
+	core.wrap(destroys, SECTION, destroy_label, make_destroy, "drx_da_main", { required = true })
 	dao = da
 	st.installed = true
 	RegisterScriptCallback("actor_on_update", actor_on_update)

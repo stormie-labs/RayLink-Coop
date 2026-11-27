@@ -35,6 +35,7 @@ local type, pairs, pcall, error, tostring = type, pairs, pcall, error, tostring
 
 local TAG = "emission_cover"
 local LABEL = "emission_cover.pos_in_cover"
+local INSTALL_LABEL = "emission_cover.install"
 local FRESH_MS = 3000 -- coop_main's COVER_FRESH_MS, coop_env_cover's mirror verdict: an older decision is no fact
 local installed = false
 local stats = { judged = 0, protected = 0 }
@@ -118,11 +119,12 @@ local function make(prev)
 end
 
 local function install()
-	if installed or not core.mod("dynamic_emission_cover_mcm") then return end
+	if installed then return end
+	local dyn = core.mod("dynamic_emission_cover_mcm")
+	if not core.wrap(dyn, "<script>", INSTALL_LABEL, nil, "dynamic_emission_cover_mcm", { required = false }) then return end
 	local sm = core.mod("surge_manager")
 	local cls = sm and sm.CSurgeManager
-	if not cls then return end
-	installed = core.wrap(cls, "pos_in_cover", LABEL, make) == true
+	installed = core.wrap(cls, "pos_in_cover", LABEL, make, "surge_manager", { required = true }) == true
 	if installed then core.log(TAG, "%s: a companion is covered by its own player's shelter", LABEL) end
 end
 
@@ -138,7 +140,8 @@ end
 
 function on_game_start()
 	core.install(TAG, "start", function()
-		if not core.mod("dynamic_emission_cover_mcm") then return end
+		local dyn = core.mod("dynamic_emission_cover_mcm")
+		if not core.wrap(dyn, "<script>", INSTALL_LABEL, nil, "dynamic_emission_cover_mcm", { required = false }) then return end
 		RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
 		core.status_line(TAG, status)
 	end)

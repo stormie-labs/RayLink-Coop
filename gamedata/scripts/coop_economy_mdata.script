@@ -94,7 +94,8 @@ local function m_data()
 end
 
 local clone_busy, clone_transactions, clone_retired = {}, {}, {}
-local clone_storage = nil
+local storage_epoch = coop_util.storage_epoch
+local clone_storage_epoch = 0
 
 local function item_instance(id)
 	if core.avatar_peer(id) ~= nil then return "player/" .. tostring(core.host_id(id)) end
@@ -315,7 +316,7 @@ local se_heard
 
 -- A player's machine keeps recently sent values in case a load starts before they reach the world.
 -- A map server never loads another world of this session: its process ends with its world.
-local function carries() return core.follows_world() and coop_mode.is_player_mirror() end
+local function carries() return coop_mode.follows_world() and coop_mode.is_player_mirror() end
 
 local function not_sent(var)
 	return type(var) ~= "string" or var == "_coop_instance" or var:sub(1, 9) == "pathpoint"
@@ -324,7 +325,7 @@ end
 -- A host with no other players has nobody to tell. A client always has a host: the world server's seat plays
 -- no character and has no row in coop.players(), even though it needs the client's parts, riders and player data.
 local function nobody_to_tell()
-	return not core.follows_world() and core.others_count() == 0
+	return not coop_mode.follows_world() and core.others_count() == 0
 end
 
 local function parts_held_by(id, holder)
@@ -343,7 +344,7 @@ end
 local function se_queue(id, varname, val)
 	if applying or type(id) ~= "number" or not_sent(varname) then return end
 	if not core.live() then
-		if not core.follows_world() then return end
+		if not coop_mode.follows_world() then return end
 		local key = tostring(id) .. "\0" .. varname
 		if se_early[key] == nil then
 			if se_early_n >= SE_EARLY_MAX then return end
@@ -371,7 +372,7 @@ local function se_wrapper(id, name, varname, val, ...)
 		local m = m_data()
 		if m and m.se_object and m.se_object[id] and m.se_object[id].parts ~= nil then return end
 	end
-	if varname == "parts" and not applying and core.follows_world() and coop_mode.is_player_mirror() then
+	if varname == "parts" and not applying and coop_mode.follows_world() and coop_mode.is_player_mirror() then
 		local actor = db and db.actor
 		if not actor or not parts_held_by(id, actor:id()) then
 			-- Registration and clone cleanup can clear storage of an entity
@@ -505,7 +506,7 @@ local function on_se(t, from)
 	local host = core.owns_world()
 	if host and from <= 0 then return end
 	if not host and from ~= 0 then return end
-	if clone_storage ~= m_data() then clone_reset() end
+	if clone_storage_epoch ~= storage_epoch(m_data()) then clone_reset() end
 	local relay = {}
 	for _, e in ipairs(read_batch(t)) do
 		local lid = host and e.id or core.local_id(e.id)
@@ -1028,7 +1029,7 @@ end
 
 local function keep_for_load(epoch)
 	epoch = tonumber(epoch)
-	if not (epoch and epoch >= 0 and epoch == math.floor(epoch)) or not core.follows_world() or not core.live() then return end
+	if not (epoch and epoch >= 0 and epoch == math.floor(epoch)) or not coop_mode.follows_world() or not core.live() then return end
 	local api = core.engine()
 	local m = m_data()
 	if not (api and api.stash_set and m) then return end
@@ -1255,7 +1256,7 @@ local function patch_load_state()
 	local orig = asm.on_before_load_state
 	asm.on_before_load_state = function(...)
 		local r = orig(...)
-		if core.follows_world() then
+		if coop_mode.follows_world() then
 			local ok, err = pcall(apply_surrogate, m_data())
 			if not ok then core.log("! player data: %s", tostring(err)) end
 		end
@@ -1497,7 +1498,7 @@ function clone_stage(source, target, name, packed, trust, token)
 	local snapshot = clone_decode(packed)
 	local m = m_data()
 	if not snapshot or not m or type(name) ~= "string" or type(token) ~= "string" then return false end
-	if clone_storage ~= m then clone_reset() end
+	if clone_storage_epoch ~= storage_epoch(m) then clone_reset() end
 	if clone_transactions[target] then
 		local tx = clone_transactions[target]
 		if trust == 2 and snapshot.se._coop_instance == tx.token then
@@ -1685,7 +1686,7 @@ function clone_reset()
 	clone_busy, clone_transactions, clone_retired = {}, {}, {}
 	item_retry = {}
 	se_parts_wait = {}
-	clone_storage = m_data()
+	clone_storage_epoch = storage_epoch(m_data())
 end
 -- GAMMA's alife_clone_weapon (_g.script) copies m_data.se_object[old] to the clone directly; only item_parts.copy_parts_con
 -- goes through se_save_var. Every var of the clone the others do not have yet goes out with the next flush.
@@ -1794,9 +1795,9 @@ end
 
 local function actor_on_update()
 	if not core.live() then return end
-	if clone_storage ~= m_data() then clone_reset() end
+	if clone_storage_epoch ~= storage_epoch(m_data()) then clone_reset() end
 	local t = core.now()
-	if bolts_hold and core.follows_world() then
+	if bolts_hold and coop_mode.follows_world() then
 		local ok, err = pcall(bolts_make, t)
 		if not ok then
 			core.log("! own bolts: %s", tostring(err))
@@ -1831,7 +1832,7 @@ local function actor_on_update()
 			if not ok then core.log("! held riders: %s", tostring(err)) end
 		end
 	end
-	if core.follows_world() and t >= pmd_next_poll then
+	if coop_mode.follows_world() and t >= pmd_next_poll then
 		pmd_next_poll = t + PLAYER_POLL_MS
 		local ok, err = pcall(pmd_poll)
 		if not ok then core.log("! player data: %s", tostring(err)) end
@@ -1879,7 +1880,7 @@ function on_game_start()
 	RegisterScriptCallback("server_entity_on_unregister", server_entity_on_unregister)
 	for _, name in ipairs({ "actor_on_item_take", "actor_on_item_drop" }) do
 		RegisterScriptCallback(name, function(obj)
-			if not core.follows_world() then return end
+			if not coop_mode.follows_world() then return end
 			local ok, sec = pcall(function() return obj:section() end)
 			-- a second, not at once: a pack of bolts is thirty takes, one word of them is enough
 			if ok and TOLD_SOON[sec] then pmd_next_poll = math.min(pmd_next_poll, core.now() + 1000) end

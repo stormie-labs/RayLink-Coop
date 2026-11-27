@@ -1639,8 +1639,6 @@ function print_status()
 	log("installed %s | squads led by clients %d | orders out %d in %d refused %d, recruits without a talk %d | flags out %d in %d | follow ticks %d, recalls %d | control changed %d refused %d | go-to %d | brought after a trip %d | errors %d",
 		tostring(installed), n, stats.cmd_out, stats.cmd_in, stats.refused, stats.refused_talk, stats.info_out, stats.info_in,
 		stats.follow, stats.recall, stats.lead, stats.lead_refused, stats.go, stats.bring, P.error_count(TAG))
-	local hire = _G["coop_npc_companions_hire"]
-	if hire then hire.print_status() end -- counts per player, individual recruits
 end
 
 function on_game_start()

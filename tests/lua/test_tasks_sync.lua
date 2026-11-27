@@ -18,7 +18,7 @@ local function setup_world(M)
 	end
 	M.ObjMT.money = function(self) return self._money or 0 end
 	M.on_complete = {}
-	for _, id in ipairs({ "t_a", "t_b", "t_c", "t_d", "t_e", "t_f", "t_fs", "t_g", "a", "a_b", "a0", "t_mf", "t_story" }) do M.ini[id] = {} end
+	for _, id in ipairs({ "t_a", "t_b", "t_c", "t_d", "t_e", "t_f", "t_fs", "t_g", "a", "a_b", "a0", "t_mf", "t_story", "t_wc", "t_wh", "t_oh" }) do M.ini[id] = {} end
 	M.ini.t_story.storyline = true
 	M.ini.t_mf = { status_functor = "multifetch_status_functor", required_item_1 = "bread", required_item_2 = "vodka",
 		optional_item_1 = "medkit" }
@@ -32,9 +32,12 @@ local function setup_world(M)
 	e.alife_storage_manager = { get_state = function() return M.storage_state end }
 
 	-- what the stock task callback and the stock effects do to the statistics
-	M.stats, M.rank, M.rept = {}, 0, 0
+	M.stats, M.rank, M.rept, M.stat_price = {}, 0, 0, {}
 	e.game_statistics = {
-		increment_statistic = function(name) M.stats[#M.stats + 1] = name end,
+		increment_statistic = function(name, r, p)
+			M.stats[#M.stats + 1] = name
+			M.stat_price[#M.stats] = { r = r, p = p } -- nil: the stock price of the statistic
+		end,
 		increment_rank = function(v) M.rank = M.rank + v end,
 		increment_reputation = function(v) M.rept = M.rept + v end,
 	}
@@ -296,6 +299,41 @@ do
 	engine_check(Hm)
 	pump()
 	check(Cm.stats[#Cm.stats] == "tasks_cancelled", "a cancelled task counts on the finisher's machine")
+	check(Cm.stat_price[#Cm.stats].r == nil and Cm.stat_price[#Cm.stats].p == nil, "a player's own cancel keeps the stock price")
+
+	-- a task cancelled because the whole group died (coop_wipe) costs nobody rank or reputation; it still counts
+	local wiped = {}
+	Hm.env.coop_wipe = { wipe_cancel_running = function(id) return wiped[id] == true end }
+	local function wipe_cancel(id)
+		wiped[id] = true
+		Hm.tm:set_task_cancelled(id)
+		Hm.tm.task_info[id].cancelled_by_actor = true
+		engine_check(Hm)
+		pump()
+		wiped[id] = nil
+	end
+	Cm.tm:give_task("t_wc", 9)
+	pump()
+	local hs = #Hm.stats
+	wipe_cancel("t_wc")
+	check(#Hm.stats == hs and Cm.stats[#Cm.stats] == "tasks_cancelled", "a wipe-cancelled task of a client counts on his machine")
+	check(Cm.stat_price[#Cm.stats].r == 0 and Cm.stat_price[#Cm.stats].p == 0, "with no rank and no reputation (got "
+		.. tostring(Cm.stat_price[#Cm.stats].r) .. ", " .. tostring(Cm.stat_price[#Cm.stats].p) .. ")")
+	Hm.tm:give_task("t_wh", 9)
+	pump()
+	local cs = #Cm.stats
+	wipe_cancel("t_wh")
+	check(#Cm.stats == cs and Hm.stats[#Hm.stats] == "tasks_cancelled", "a wipe-cancelled task of the host's player counts on the host")
+	check(Hm.stat_price[#Hm.stats].r == 0 and Hm.stat_price[#Hm.stats].p == 0, "the host's player pays no rank and no reputation either")
+	Hm.tm:give_task("t_oh", 9)
+	pump()
+	Hm.tm:set_task_cancelled("t_oh")
+	Hm.tm.task_info.t_oh.cancelled_by_actor = true
+	engine_check(Hm)
+	pump()
+	check(Hm.stats[#Hm.stats] == "tasks_cancelled" and Hm.stat_price[#Hm.stats].p == nil,
+		"the host player's own cancel keeps the stock price")
+	Hm.env.coop_wipe = nil
 
 	-- rank and reputation effects of the task's on_complete
 	Cm.tm:give_task("t_d", 9)

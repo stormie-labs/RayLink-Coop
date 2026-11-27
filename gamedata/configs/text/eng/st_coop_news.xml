@@ -13,6 +13,9 @@
 	<string id="st_coop_news_task_cancel_by">
 		<text>%s cancelled a task</text>
 	</string>
+	<string id="st_coop_news_task_wipe_cancel">
+		<text>Task cancelled: the squad died</text>
+	</string>
 	<string id="st_coop_news_article_caption">
 		<text>Encyclopedia</text>
 	</string>

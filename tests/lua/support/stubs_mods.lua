@@ -143,7 +143,7 @@ function alife()
 		level_name = function() return "l01_escape" end,
 	}
 end
-function game_graph() return { vertex = function() return { level_id = function() return 1 end } end } end
+function game_graph() return { valid_vertex_id = function(_, id) return type(id) == "number" end, vertex = function() return { level_id = function() return 1 end } end } end
 CREATED = {}
 function alife_create(sec, pos, lv, gv, parent)
 	local p = pos
@@ -320,6 +320,8 @@ coop = {
 	is_host = function() return MODE == "host" end,
 	is_client = function() return MODE == "client" end,
 	is_live = function() return true end,
+	is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+	is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 	self_id = function() return MODE == "sp" and -1 or SELF end,
 	players = function()
 		if MODE == "sp" then return {} end
@@ -413,13 +415,23 @@ local function file_exists(p)
 	return false
 end
 
+local mods_script_dir = rawget(_G, "MODS_SCRIPT_DIR")
+local function script_path(file)
+	local path = ROOT .. "scripts/" .. file
+	if file_exists(path) then return path end
+	if mods_script_dir then
+		path = mods_script_dir .. "/" .. file
+		if file_exists(path) then return path end
+	end
+end
+
 SOUND_DIRS = {} -- path -> { "a.ogg", ... }
 function getFS()
 	return {
 		exist = function(_, alias, file)
 			if alias == "$game_scripts$" then
 				local name = file:gsub("%.script$", "")
-				return (rawget(_G, name) ~= nil or file_exists(ROOT .. "scripts/" .. file)) and {} or nil
+				return (rawget(_G, name) ~= nil or script_path(file)) and {} or nil
 			end
 			return nil
 		end,
@@ -452,12 +464,13 @@ end
 
 -- file_header_old: module = table with __index = _G
 LOADING = {}
-function load_script(name)
-	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"), name)
+function load_script(name, path)
+	local fh = assert(io.open(path or assert(script_path(name .. ".script"), name), "r"), name)
 	local src = fh:read("*a")
 	fh:close()
 	local header = 'local this = {} ' .. name .. ' = this setmetatable(this, {__index = _G}) setfenv(1, this) '
-	local f = assert(loadstring(header .. src, "@D:\\Games\\Anomaly\\gamedata\\scripts\\" .. name .. ".script"))
+	local f = assert(loadstring(header .. src, "@gamedata/scripts/" .. name .. ".script"))
+	setfenv(f, _G)
 	LOADING[name] = true
 	f()
 	LOADING[name] = nil
@@ -465,9 +478,12 @@ function load_script(name)
 end
 LAZY_LOADED = {} -- name -> true: loaded on its first use (the engine's way), not by a test's load_script
 setmetatable(_G, { __index = function(t, k)
-	if type(k) == "string" and not LOADING[k] and k:match("^[%w_]+$") and file_exists(ROOT .. "scripts/" .. k .. ".script") then
-		LAZY_LOADED[k] = true
-		return load_script(k)
+	if type(k) == "string" and not LOADING[k] and k:match("^[%w_]+$") then
+		local path = script_path(k .. ".script")
+		if path then
+			LAZY_LOADED[k] = true
+			return load_script(k, path)
+		end
 	end
 	return nil
 end })
@@ -483,7 +499,7 @@ MODS_FILES = { "coop_mods_core", "coop_mods_guard", "coop_mods_hf", "coop_mods_i
 	"coop_mods_nta", "coop_mods_pdata", "coop_mods_perks", "coop_mods_radio" }
 -- the mode facade and its layers (docs\MODES.md section 4), loaded and started as axr_main does in the game
 MODE_FILES = { "coop_hostplay_mode", "coop_mode", "coop_srv_mode" }
-function start_all()
+function start_all(install_mode)
 	load_script("coop_main")
 	for _, n in ipairs(MODE_FILES) do load_script(n) end
 	-- a file another one already loaded on its first use is that one instance, as in the game (a script binds its
@@ -494,7 +510,10 @@ function start_all()
 	end
 	coop_main.on_game_start()
 	for _, n in ipairs(MODE_FILES) do _G[n].on_game_start() end
+	if install_mode then install_mode(coop_mode) end
 	for _, n in ipairs(MODS_FILES) do _G[n].on_game_start() end
+	local core = rawget(_G, "coop_mods_core")
+	if core and core.finish_startup then core.finish_startup() end
 end
 
 function done(tag)
