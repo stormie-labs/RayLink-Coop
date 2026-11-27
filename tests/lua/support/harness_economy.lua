@@ -5,16 +5,23 @@
 ROOT = os.getenv("ECO_ROOT") or "gamedata/"
 VERBOSE = os.getenv("VERBOSE") ~= nil
 dofile("tests/lua/support/stubs.d/money.lua") -- install_money_stubs provides coop.money_* for the host ledger
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
+
+-- ECO_ROOT, when set, is the only root of the scripts; otherwise they are ours, found by their script sets
+local function script_file(name)
+	if os.getenv("ECO_ROOT") then return ROOT .. "scripts/" .. name .. ".script" end
+	return assert(our_file("scripts", name .. ".script"), name)
+end
 
 -- real coop_main encode/decode (loaded once, outside the worlds)
 do
-	local fh = assert(io.open(ROOT .. "scripts/coop_main.script", "r"))
+	local fh = assert(io.open(script_file("coop_main"), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local env = setmetatable({ printf = function() end }, { __index = _G })
 	-- coop_main uses the common codec, logger and callback router at load time.
 	for _, name in ipairs({ "coop_codec", "coop_util", "coop_route" }) do
-		local mh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
+		local mh = assert(io.open(script_file(name), "r"))
 		local module = setmetatable({}, { __index = env })
 		setfenv(assert(loadstring(mh:read("*a"), "@" .. name .. ".script")), module)()
 		mh:close()
@@ -381,9 +388,9 @@ function add_item(W, id, section, parent_local)
 	return o
 end
 
--- loads gamedata\scripts\<name>.script into a world like CScriptStorage (module table, __index = _G)
+-- loads scripts\<name>.script (script_file) into a world like CScriptStorage (module table, __index = _G)
 function load_script(W, name)
-	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
+	local fh = assert(io.open(script_file(name), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local f = assert(loadstring(src, "@" .. name .. ".script"))

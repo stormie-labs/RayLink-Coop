@@ -1,6 +1,6 @@
 -- Anomaly Coop W4 "quests" temp test harness: host + client machines with stubbed Anomaly/engine APIs,
 -- coop_tasks.script and coop_quests_*.script loaded like CScriptStorage modules. Not shipped.
-local SCRIPTS = "gamedata/scripts/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 dofile("tests/lua/support/stubs.d/money.lua") -- install_money_stubs: coop.money_* of the host ledger (F2 T1)
 dofile("tests/lua/support/luabind_like.lua")
 
@@ -587,9 +587,9 @@ function machine(role, self_peer)
 	return M
 end
 
--- loads gamedata\scripts\<name>.script into machine M as module <name>
+-- loads our scripts\<name>.script (our_file) into machine M as module <name>
 function load_script(M, name)
-	local fh = assert(io.open(SCRIPTS .. name .. ".script", "r"))
+	local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local f = assert(loadstring(src, "@" .. name .. ".script"))

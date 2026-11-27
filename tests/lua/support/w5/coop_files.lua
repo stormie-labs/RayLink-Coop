@@ -65,6 +65,7 @@ COOP_FILES = {
 	"coop_tasks_news",
 	"coop_tasks_requests",
 	"coop_tasks_rewards",
+	"coop_trade_window", -- the trade window's pricing step an adapter attaches to, loaded on the first use of its name
 	"coop_util", -- the Core's helpers: the engine loads it on the first use of its name
 	"coop_world_events", -- the world-only event list the bus asks on every event, loaded the same way
 	"coop_env", -- the emission and the psi storm
@@ -73,3 +74,12 @@ COOP_FILES = {
 	"coop_ui",
 	"modxml_coop_menu",
 }
+-- Only a listed adapter or coop_npc_idiots may be gone (packages rename them); any other missing name fails loudly.
+COOP_FILES = listed_present(COOP_FILES)
+-- The world of the role machines: these scripts with every adapter of the run's set folders, found on disk, so a
+-- package that adds, splits or moves one changes no list (the world sorts all names before it loads them).
+ROLE_FILES = {}
+for _, n in ipairs(COOP_FILES) do
+	if n:sub(1, 10) ~= "coop_mods_" then ROLE_FILES[#ROLE_FILES + 1] = n end
+end
+for _, n in ipairs(our_scripts("coop_mods_")) do ROLE_FILES[#ROLE_FILES + 1] = n end
