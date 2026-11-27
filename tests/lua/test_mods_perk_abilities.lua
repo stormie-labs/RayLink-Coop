@@ -1,12 +1,15 @@
 -- Dev 57 G7-2: PBA active abilities as verified commands (review m08:4 ability state, m08:6 Tapeworm stun, m08:7 the death
--- lamp's reaction). The real merged PBA functions (temp\review\corpus\merged\perk_based_artefacts.script, identical to the
--- stand's copy), loaded by slices at their own line numbers; every S4 answer set. No game, no network, no live-game reads.
+-- lamp's reaction). The real PBA functions (perk_based_artefacts.script as G.A.M.M.A. runs it), loaded by slices at
+-- their own line numbers; every S4 answer set. No game, no network, no live-game reads.
 -- One Lua state plays both machines: the player's (a co-op client / a server player: MODE "client", peer 1, his character
 -- is local id 0 = host id 500) and the decider (co-op host / the map server of his level: MODE "host").
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
+-- a G.A.M.M.A. mod's script as that build runs it
 local function source(name)
-	local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "rb"))
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s

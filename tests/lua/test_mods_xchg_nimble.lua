@@ -9,13 +9,14 @@
 --   srv_world  the world server (holds, results, timeouts, two maps) and a server player's machine (lost answers)
 --   srv_map    a map server (the gun step of a player of its map, the result to the world server)
 --   none       single player: the mod's own three relocations
--- The mod's file: GAMMA_SCRIPTS (the stand, read only), else temp\review\corpus\merged, else the stand-in below
--- (NIMBLE_STAND_IN=1 takes the stand-in on purpose).
+-- The mod's file: as G.A.M.M.A. runs it (script_sets.lua build_script; a missing one fails the test), or the stand-in
+-- below when NIMBLE_STAND_IN=1 asks for it on purpose.
 -- Not shipped. Run: tools\test_lua.cmd mods_xchg_nimble
 local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 print("== NimbleTrade upgrades as one exchange, answer set " .. name)
 
 local BRIDGE, BRIDGE2 = 0x101, 0x102
@@ -136,22 +137,14 @@ end
 ]]
 local function read_mod()
 	if os.getenv("NIMBLE_STAND_IN") == "1" then return STAND_IN, nil end -- the stand-in on purpose
-	local dirs = {}
-	local stand = os.getenv("GAMMA_SCRIPTS")
-	if stand and stand ~= "" then dirs[#dirs + 1] = stand end
-	dirs[#dirs + 1] = "temp/review/corpus/merged"
-	for _, dir in ipairs(dirs) do
-		local fh = io.open(dir .. "/NimbleTrade.script", "r")
-		if fh then
-			local src = fh:read("*a")
-			fh:close()
-			return src, dir
-		end
-	end
-	return STAND_IN, nil
+	local path = build_script("gamma", "NimbleTrade")
+	local fh = assert(io.open(path, "r"), path)
+	local src = fh:read("*a")
+	fh:close()
+	return src, path
 end
 local MOD_SRC, MOD_FROM = read_mod()
-print("   the mod: " .. (MOD_FROM and (MOD_FROM .. "\\NimbleTrade.script") or "the stand-in of this test"))
+print("   the mod: " .. (MOD_FROM or "the stand-in of this test"))
 do
 	local header = "local this = {} NimbleTrade = this setmetatable(this, {__index = _G}) setfenv(1, this) "
 	local f = assert(loadstring(header .. MOD_SRC, "@NimbleTrade.script"))

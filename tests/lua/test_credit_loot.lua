@@ -5,11 +5,9 @@ MODE = mode == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
 
-local corpus = "temp/review/corpus/merged/"
-local function mod_path(name)
-	local path = corpus .. name .. ".script"
-	return have_file(path) and path or GAMMA_DIR .. "/" .. name .. ".script"
-end
+dofile("tests/lua/support/script_sets.lua")
+-- the scripts G.A.M.M.A. runs (its mods, else the engine's or the stock file)
+local function mod_path(name) return (build_script("gamma", name)) end
 local distributed = mode == "srv_map" or mode == "srv_world"
 local on_map = mode == "hostplay" or mode == "srv_map"
 local fdda = mode ~= "srv_map"

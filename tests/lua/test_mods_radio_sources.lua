@@ -2,37 +2,8 @@
 -- A world's report sender is a transport peer without a playing seat; its world has no inventory to inspect.
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local total_passed, total_failed = 0, 0
-local function install_stock_fixture(ir)
-	function ir.add_target(id, freq, dist, snd)
-		ir.RF_targets[id] = { freq = freq or ir.get_random_freq(), dist = dist or 200, snd = snd }
-	end
-	function ir.clear_target(id)
-		if id then ir.RF_targets[id] = nil end
-	end
-	function ir.init_or_get_stalker_pda_freq(id, defs)
-		local se = alife_object(id)
-		if not se then return nil end
-		local old = ir.stalker_pda_frequencies[id]
-		if old then return old.freq end
-		defs = defs or ir.get_signal_source(clsid.script_stalker)
-		local f = defs.freq[math.random(#defs.freq)] + math.random(1, defs.variance) * (math.random(2) == 1 and 1 or -1)
-		f = math.max(1, math.min(999, f))
-		ir.stalker_pda_frequencies[id] = { id = id, name = se:name(), freq = f }
-		return f
-	end
-	function ir.load_state(data)
-		ir.RF_targets = data.RF_targets or {}
-		ir.RF_stashes = data.RF_stashes or {}
-		ir.stalker_pda_frequencies = data.stalker_pda_frequencies or {}
-	end
-	function ir.save_state(data)
-		data.RF_targets = ir.RF_targets
-		data.RF_stashes = ir.RF_stashes
-		data.stalker_pda_frequencies = ir.stalker_pda_frequencies
-	end
-end
-
 local function setup(name)
 	MODE = name == "none" and "sp" or "host"
 	dofile("tests/lua/support/stubs_mods.lua")
@@ -57,18 +28,25 @@ local function setup(name)
 		get_signal_source = function() return { freq = { 915 }, variance = 15 } end,
 		snd_path_table = {},
 	}, { __index = _G })
-	local path = GAMMA_DIR .. "/item_radio.script"
-	if have_file(path) then
-		local loaded, err = mod_chunk(path, {
-			"function add_target(", "function clear_target(", "function get_rnd_freq_from_tbl(",
-			"function get_random_pda_freq(", "function init_or_get_stalker_pda_freq(",
-			"local function load_state(", "local function save_state(",
-		}, "item_radio", "item_radio.load_state = load_state\nitem_radio.save_state = save_state\nreturn true")
-		assert(loaded, err)
-	else
-		install_stock_fixture(item_radio)
+	-- item_radio as each script variant runs it: the functions of the list that file has (a plain install's lacks the
+	-- PDA frequency helpers of G.A.M.M.A.'s RF sources mod)
+	local path = game_script("item_radio")
+	local fh = assert(io.open(path, "rb"), path)
+	local text = "\n" .. fh:read("*a")
+	fh:close()
+	local headers = {}
+	for _, h in ipairs({ "function add_target(", "function clear_target(", "function get_rnd_freq_from_tbl(",
+		"function get_random_pda_freq(", "function init_or_get_stalker_pda_freq(",
+		"local function load_state(", "local function save_state(" }) do
+		if text:find("\n" .. h, 1, true) then headers[#headers + 1] = h end
 	end
+	local loaded, err = mod_chunk(path, headers, "item_radio",
+		"item_radio.load_state = load_state\nitem_radio.save_state = save_state\nreturn true")
+	assert(loaded, err)
 	item_radio.validate_RF_targets = function() end
+	item_radio.add_target(65000, 150, 200, "radio\\probe")
+	KEEPS_SOUND = item_radio.RF_targets[65000].snd ~= nil
+	item_radio.RF_targets[65000] = nil
 	local add, clear = item_radio.add_target, item_radio.clear_target
 	local quest_send, dispatch = coop_quests_core.send, coop_main.on_event
 	load_script("coop_mods_radio").on_game_start()
@@ -103,56 +81,108 @@ local function authority(name)
 		{ seat_plays = function(peer) return peer == 0 or peer == 1 or peer == 2 end })
 end
 
+-- The adapter's status entry of a point (coop_mods_core.unattached), or nil when the point attached.
+local function point_row(label)
+	for _, e in ipairs(coop_mods_core.unattached) do
+		if e.label == label then return e end
+	end
+end
+
+-- A plain install: its item_radio assigns no PDA frequencies (G.A.M.M.A.'s RF sources mod adds them). The adapter's
+-- point is a neutral status row; the world answers a peer's frequency request "none here" without an error; the
+-- requester takes that answer and asks no more.
+local function plain_frequencies(name, ir)
+	local row = point_row("radio.pda_frequency")
+	check(row and row.message and row.message:sub(1, 1) ~= "!" and row.message:find("optional in this build", 1, true) ~= nil,
+		name .. ": plain install: the PDA frequency point is a neutral status row, not an error")
+	if name == "none" then
+		check(rawget(ir, "init_or_get_stalker_pda_freq") == nil, "SP: plain install: no PDA frequency function is added")
+		return
+	end
+	authority(name)
+	SENT = {}
+	local errors = coop_mods_core.stats.errors
+	coop_main.on_event("mods.rf_freq", coop_main.encode({ i = 1200 }), 1)
+	check(coop_mods_core.stats.errors == errors, name .. ": plain install: a peer's frequency request raises nothing on the world")
+	local answer, wire = sent("mods.rf_freq_r")
+	check(answer and answer.u and answer.i == 1200 and answer.f == nil and wire.target == 1,
+		name .. ": plain install: the world answers the requester that it has no frequency to give")
+	check(next(ir.stalker_pda_frequencies) == nil, name .. ": plain install: the world invents no frequency")
+	mirror(name)
+	SENT = {}
+	if wire then deliver(wire, 0) end
+	check(coop_mods_core.stats.errors == errors and #SENT == 0,
+		name .. ": plain install: the requester takes the answer without an error and sends nothing back")
+	authority(name)
+	SENT = {}
+	coop_trust._test.reset({ default = "log" })
+	source(1211)
+	coop_main.on_event("mods.rf_freq", coop_main.encode({ i = 1211 }), 1)
+	check(sent("mods.rf_freq_r") == nil, name .. ": plain install: the request is still checked by coop_trust (a non-stalker gets no answer)")
+	MODE = "host"
+	modes.install(coop_mode, name, name == "srv_world" and { seat_plays = function(peer) return peer == 1 or peer == 2 end } or nil)
+end
+
 for _, name in ipairs(modes.names()) do
 	local ir = setup(name)
 	print("== RF sources " .. name)
 	local npc = source(1200, "stalker_lifetime_one", "stalker")
 	local defs = { freq = { 915, 945 }, variance = 15 }
+	-- the running item_radio assigns PDA frequencies (a build with G.A.M.M.A.'s RF sources mod)
+	local assigns = type(rawget(ir, "init_or_get_stalker_pda_freq")) == "function"
+	-- the running add_target keeps a target's sound (the same mod adds the argument; the stock one takes id, freq, dist)
+	local keeps_sound = KEEPS_SOUND
+	local function sound(v) if keeps_sound then return v end end
+	if not assigns then plain_frequencies(name, ir) end
 	if name == "none" then
-		math.randomseed(1)
-		local f1 = ir.init_or_get_stalker_pda_freq(1200, defs)
-		ir.stalker_pda_frequencies = {}
-		math.randomseed(987)
-		local f2 = ir.init_or_get_stalker_pda_freq(1200, defs)
-		check(f1 ~= f2, "SP: stock random frequency assignment unchanged")
+		if assigns then
+			math.randomseed(1)
+			local f1 = ir.init_or_get_stalker_pda_freq(1200, defs)
+			ir.stalker_pda_frequencies = {}
+			math.randomseed(987)
+			local f2 = ir.init_or_get_stalker_pda_freq(1200, defs)
+			check(f1 ~= f2, "SP: stock random frequency assignment unchanged")
+		end
 		local target = source(1210)
 		ir.add_target(1210, 155, 200, "radio\\custom")
 		target.parent_id = 0 tick()
 		check(ir.RF_targets[1210] ~= nil and #SENT == 0, "SP: adapter does not remove targets or send events")
 	else
-		authority(name)
-		ir.stalker_pda_frequencies[1200] = { id = 1200, name = npc:name(), freq = 899 }
-		check(ir.init_or_get_stalker_pda_freq(1200, defs) == 899, "m21:8 matching saved frequency retained")
-		axr_main.callback_add("server_entity_on_unregister")
-		-- Names generated by the engine are section+id: both can be reused, so name alone is not a lifetime token.
-		SendScriptCallback("server_entity_on_unregister", npc)
-		check(ir.stalker_pda_frequencies[1200] == nil, "m21:8 unregister clears frequency even when next object reuses name and id")
-		math.randomseed(1)
-		local f1 = ir.init_or_get_stalker_pda_freq(1200, defs)
-		check(f1 and f1 >= 1 and f1 <= 999, "m21:8 owner assigns a receiver-range frequency")
-		mirror(name) ir.stalker_pda_frequencies = {} SENT = {}
-		math.randomseed(987)
-		check(ir.init_or_get_stalker_pda_freq(1200, defs) == nil, "m21:8 mirror waits for owner instead of rolling a frequency")
-		local _, request = sent("mods.rf_freq")
-		check(request and request.target == 0, "m21:8 missing PDA frequency requested from world owner")
-		authority(name)
-		ir.stalker_pda_frequencies[1200] = { id = 1200, name = npc:name(), freq = f1 }
-		if request then deliver(request, 1) end
-		local _, reply = sent("mods.rf_freq_r")
-		mirror(name) ir.stalker_pda_frequencies = {}
-		if reply then deliver(reply, 0) end
-		check(ir.init_or_get_stalker_pda_freq(1200, defs) == f1, "m21:8 both machines use owner's frequency despite different RNG")
-		local mirror_frequencies = ir.stalker_pda_frequencies
-		authority(name)
-		ir.stalker_pda_frequencies = { [1200] = { id = 1200, name = npc:name(), freq = f1 } }
-		SENT = {}
-		SendScriptCallback("server_entity_on_unregister", npc)
-		local _, invalidation = sent("mods.rf_freq_r")
-		mirror(name)
-		-- This mirror never received a local unregister, and the replacement has the same id, section and name.
-		ir.stalker_pda_frequencies = mirror_frequencies
-		if invalidation then deliver(invalidation, 0) end
-		check(ir.init_or_get_stalker_pda_freq(1200, defs) == nil, "m21:8 the world retires a cached frequency before same-name ID reuse on a mirror")
+		if assigns then
+			authority(name)
+			ir.stalker_pda_frequencies[1200] = { id = 1200, name = npc:name(), freq = 899 }
+			check(ir.init_or_get_stalker_pda_freq(1200, defs) == 899, "m21:8 matching saved frequency retained")
+			axr_main.callback_add("server_entity_on_unregister")
+			-- Names generated by the engine are section+id: both can be reused, so name alone is not a lifetime token.
+			SendScriptCallback("server_entity_on_unregister", npc)
+			check(ir.stalker_pda_frequencies[1200] == nil, "m21:8 unregister clears frequency even when next object reuses name and id")
+			math.randomseed(1)
+			local f1 = ir.init_or_get_stalker_pda_freq(1200, defs)
+			check(f1 and f1 >= 1 and f1 <= 999, "m21:8 owner assigns a receiver-range frequency")
+			mirror(name) ir.stalker_pda_frequencies = {} SENT = {}
+			math.randomseed(987)
+			check(ir.init_or_get_stalker_pda_freq(1200, defs) == nil, "m21:8 mirror waits for owner instead of rolling a frequency")
+			local _, request = sent("mods.rf_freq")
+			check(request and request.target == 0, "m21:8 missing PDA frequency requested from world owner")
+			authority(name)
+			ir.stalker_pda_frequencies[1200] = { id = 1200, name = npc:name(), freq = f1 }
+			if request then deliver(request, 1) end
+			local _, reply = sent("mods.rf_freq_r")
+			mirror(name) ir.stalker_pda_frequencies = {}
+			if reply then deliver(reply, 0) end
+			check(ir.init_or_get_stalker_pda_freq(1200, defs) == f1, "m21:8 both machines use owner's frequency despite different RNG")
+			local mirror_frequencies = ir.stalker_pda_frequencies
+			authority(name)
+			ir.stalker_pda_frequencies = { [1200] = { id = 1200, name = npc:name(), freq = f1 } }
+			SENT = {}
+			SendScriptCallback("server_entity_on_unregister", npc)
+			local _, invalidation = sent("mods.rf_freq_r")
+			mirror(name)
+			-- This mirror never received a local unregister, and the replacement has the same id, section and name.
+			ir.stalker_pda_frequencies = mirror_frequencies
+			if invalidation then deliver(invalidation, 0) end
+			check(ir.init_or_get_stalker_pda_freq(1200, defs) == nil, "m21:8 the world retires a cached frequency before same-name ID reuse on a mirror")
+		end
 		MODE = "host"
 		modes.install(coop_mode, name, name == "srv_world" and { seat_plays = function(peer) return peer == 1 or peer == 2 end } or nil)
 
@@ -171,9 +201,11 @@ for _, name in ipairs(modes.names()) do
 		local snap, wire = sent("mods.rf")
 		if name ~= "srv_map" then
 			check(snap and snap.d ~= nil, "m21:9 RF diff includes sound description, sent at once")
-			ir.RF_targets[1210].snd[2] = "radio\\changed"
-			SENT = {} tick()
-			check(sent("mods.rf") ~= nil, "m21:9 sound-only change is broadcast")
+			if keeps_sound then
+				ir.RF_targets[1210].snd[2] = "radio\\changed"
+				SENT = {} tick()
+				check(sent("mods.rf") ~= nil, "m21:9 sound-only change is broadcast")
+			end
 		end
 
 		if name == "hostplay" then
@@ -182,8 +214,8 @@ for _, name in ipairs(modes.names()) do
 			ir.RF_targets = {}
 			if wire then deliver(wire, 0) end
 			local copied = ir.RF_targets[1210]
-			check(copied and copied.freq == 155 and copied.dist == 200 and type(copied.snd) == "table"
-				and copied.snd[1] == "radio\\custom_a" and copied.snd[2] == "radio\\custom_b",
+			check(copied and copied.freq == 155 and copied.dist == 200 and (not keeps_sound and copied.snd == nil
+				or type(copied.snd) == "table" and copied.snd[1] == "radio\\custom_a" and copied.snd[2] == "radio\\custom_b"),
 				"Co-op: stock add_target reaches the mirror with frequency, distance and ordered sound")
 			local mirror_targets = ir.RF_targets
 			authority(name)
@@ -273,7 +305,7 @@ for _, name in ipairs(modes.names()) do
 			tick(31000)
 			local _, across_maps = sent("mods.rf")
 			local registered = ir.RF_targets[1260]
-			check(registered and registered.freq == 271 and registered.dist == 240 and registered.snd == "radio\\map_quest",
+			check(registered and registered.freq == 271 and registered.dist == 240 and registered.snd == sound("radio\\map_quest"),
 				"Server: world keeps the stock target's frequency, distance and sound")
 			local world_targets = ir.RF_targets
 			local map_entity = SE[1260]
@@ -285,7 +317,7 @@ for _, name in ipairs(modes.names()) do
 			SE[1260] = map_entity
 			tick()
 			local copied = ir.RF_targets[1260]
-			check(copied and copied.freq == 271 and copied.dist == 240 and copied.snd == "radio\\map_quest",
+			check(copied and copied.freq == 271 and copied.dist == 240 and copied.snd == sound("radio\\map_quest"),
 				"Server: map-created target reaches a mirror with frequency, distance and sound")
 			local mirror_targets = ir.RF_targets
 			MODE = "host"
@@ -321,7 +353,7 @@ for _, name in ipairs(modes.names()) do
 			ir.RF_targets = { [1210] = { freq = 155 } }
 			if fullwire then deliver(fullwire, 0) end
 			check(ir.RF_targets[1210] == nil, "m21:7 full snapshot clears stale picked-up source on another map")
-			check(ir.RF_targets[1212] and ir.RF_targets[1212].snd == "radio\\late_join", "m21:9 late join restores RF sound")
+			check(ir.RF_targets[1212] and ir.RF_targets[1212].snd == sound("radio\\late_join"), "m21:9 late join restores RF sound")
 		end
 		mirror(name)
 		ir.RF_targets = {}
@@ -338,16 +370,28 @@ for _, name in ipairs(modes.names()) do
 		check(ir.RF_targets[1240] and ir.RF_targets[1240].snd == nil, "sound reset restores default without retaining old sound")
 		from_world("rf", { a = "1240:150:200", d = coop_mods_core.ser({ [1240] = "..\\outside" }) })
 		check(ir.RF_targets[1240] and ir.RF_targets[1240].snd == nil, "invalid sound path cannot be restored")
-		-- A saved owner's frequency can arrive before the NPC streams in.
-		from_world("rf_freq_r", { i = 1241, n = "late_npc", c = "stalker", f = 877 })
-		source(1241, "late_npc", "stalker")
-		check(ir.init_or_get_stalker_pda_freq(1241, defs) == 877, "m21:8 saved owner frequency survives delayed NPC streaming")
-		local before = sent_count("mods.rf_freq")
-		ir.init_or_get_stalker_pda_freq(1241, defs)
-		check(sent_count("mods.rf_freq") == before, "known owner frequency causes no extra request")
-		SendScriptCallback("load_state", { RF_freq = 150,
-			stalker_pda_frequencies = { [1241] = { id = 1241, name = "late_npc", freq = 888 } } })
-		check(ir.init_or_get_stalker_pda_freq(1241, defs) == 888, "load drops older wire frequency cache in favor of loaded owner data")
+		if assigns then
+			-- A saved owner's frequency can arrive before the NPC streams in.
+			from_world("rf_freq_r", { i = 1241, n = "late_npc", c = "stalker", f = 877 })
+			source(1241, "late_npc", "stalker")
+			check(ir.init_or_get_stalker_pda_freq(1241, defs) == 877, "m21:8 saved owner frequency survives delayed NPC streaming")
+			local before = sent_count("mods.rf_freq")
+			ir.init_or_get_stalker_pda_freq(1241, defs)
+			check(sent_count("mods.rf_freq") == before, "known owner frequency causes no extra request")
+			-- A world whose item_radio assigns no frequencies answers "none here": the requester stops asking until the
+			-- next world load.
+			source(1242, "unasked_npc", "stalker")
+			SENT = {}
+			from_world("rf_freq_r", { i = 1242, u = true })
+			NOW = NOW + 5000
+			check(ir.init_or_get_stalker_pda_freq(1242, defs) == nil and sent_count("mods.rf_freq") == 0,
+				"a world without PDA frequencies: the requester takes its answer and asks no more")
+			SendScriptCallback("load_state", { RF_freq = 150,
+				stalker_pda_frequencies = { [1241] = { id = 1241, name = "late_npc", freq = 888 } } })
+			check(ir.init_or_get_stalker_pda_freq(1241, defs) == 888, "load drops older wire frequency cache in favor of loaded owner data")
+			ir.init_or_get_stalker_pda_freq(1242, defs)
+			check(sent_count("mods.rf_freq") == 1, "a new world load forgets that answer: the requester asks its world again")
+		end
 		if name ~= "srv_map" then
 			authority(name)
 			ir.RF_targets = {}

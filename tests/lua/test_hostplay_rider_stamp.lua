@@ -15,12 +15,12 @@ local CAMO, JAM = "coop_weapon_camo", "coop_weapon_jam"
 -- imd_release_held take is seen on its own here, not through the se lane's copy of the jam
 local TEST_RIDER = "coop_test_rider"
 
+-- a G.A.M.M.A. mod's script as that build runs it
+dofile("tests/lua/support/script_sets.lua")
 local function corpus(w, name)
 	local file = name .. ".script"
-	local f = io.open("temp/review/corpus/merged/" .. file, "r")
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	if not f and gamma then f = io.open(gamma .. "/" .. file, "r") end
-	assert(f, "real GAMMA script required: " .. file .. " (corpus or GAMMA_SCRIPTS)")
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "r"), path)
 	local src = f:read("*a") f:close()
 	local module = setmetatable({}, { __index = w })
 	w[name] = module

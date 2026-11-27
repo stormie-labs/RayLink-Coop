@@ -4,6 +4,7 @@
 -- This adapter only restores personal mod state; neither needs new world facts.
 local total_pass, total_fail = 0, 0
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 local roles = {
     hostplay = { "hostplay_client", "hostplay_owner", "hostplay_reconnect", "fixture_client", "absent", "broken_install" },
     srv_world = { "srv_client", "srv_world", "srv_reconnect" },
@@ -11,8 +12,8 @@ local roles = {
     none = { "none" },
 }
 
--- Exact save/load/accessor fixtures from the reviewed merged corpus. Keep the
--- test runnable in a clean checkout; when the corpus is present, exercise it.
+-- Exact save/load/accessor fixtures copied from G.A.M.M.A.'s scripts: the fixture_client role runs these, every other
+-- role the build's real files (script_sets.lua build_script).
 local fixtures = {
     z_3dss_gamma_camo_system = [=[
 function save_state(mdata)
@@ -203,11 +204,14 @@ local function run_role(mode, role, transfer)
     env.coop_mods_pdata.on_game_start()
     local C, P = env.coop_mods_core, env.coop_mods_pdata
 
-    -- Compile WHOLE save/load/accessor functions from the merged corpus; only
+    -- Compile WHOLE save/load/accessor functions from the build's scripts; only
     -- their unrelated engine/UI dependencies are stubbed. No installed game reads.
     local function corpus(name, prelude, headers, tail)
         local fh
-        if role ~= "fixture_client" then fh = io.open("temp/review/corpus/merged/" .. name .. ".script", "rb") end
+        if role ~= "fixture_client" then
+            local path = build_script("gamma", name)
+            fh = assert(io.open(path, "rb"), path)
+        end
         local text = fh and fh:read("*a") or assert(fixtures[name], name)
         if fh then fh:close() end
         text = text:gsub("\r\n", "\n")

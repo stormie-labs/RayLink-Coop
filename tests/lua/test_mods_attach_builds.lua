@@ -103,7 +103,7 @@ local function check_vanilla_status(env)
 	env.check(status[radio] == 1 and all_listed and status_total == ledger_total,
 		"vanilla: coop_status lists every inactive point once, including radio.pda_frequency (" .. status_total .. " lines)")
 
-	local expected = CORE .. status_total .. SUMMARY .. " their mods are not in this build (coop_status lists them)"
+	local expected = CORE .. status_total .. SUMMARY .. " their mods or stock scripts are not in this build (coop_status lists them)"
 	env.check(summaries == 1 and summary == expected and status_total > 0 and individual == 0,
 		"vanilla: one startup summary for all inactive status entries (" .. summaries .. " summaries, "
 		.. status_total .. " status entries, " .. individual .. " individual startup lines)")

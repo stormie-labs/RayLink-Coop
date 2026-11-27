@@ -1,7 +1,8 @@
 -- Anomaly Coop temp test harness for the W4 menu scripts: engine UI stand-ins, a CInifile stand-in with
 -- [section]:parent inheritance, module loader with the engine's script header. Not shipped.
 ROOT = "gamedata/"
-REF = "../anomaly-ref/unpacked/"
+dofile("tests/lua/support/script_sets.lua")
+REF = stock_data_dir() -- the stock configs, beside the stock scripts (STOCK_SCRIPTS)
 FAILS, PASSES = 0, 0
 function check(cond, what)
 	print((cond and "  ok   " or "  FAIL ") .. what)

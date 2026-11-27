@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local MEAT = "meat_raw"
 local DONE = "mods.xchg_meat_done"
@@ -61,7 +62,7 @@ function alife_create_item(sec, parent, ...)
 end
 
 local function load_addon(n)
-	local path = "temp/review/corpus/merged/" .. n .. ".script"
+	local path = build_script("gamma", n)
 	local env = setmetatable({}, { __index = _G })
 	rawset(_G, n, env)
 	setfenv(assert(loadfile(path)), env)()

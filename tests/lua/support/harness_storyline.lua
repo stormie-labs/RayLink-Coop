@@ -10,7 +10,7 @@ STORY = true
 ALIVE = nil -- story id -> true: the leaders alive (nil: everybody)
 REL = {} -- REL[a .. "|" .. b] = relation (default 0)
 
--- temp/stock_scripts/scripts/_g.script:971-973, 2537-2552, 2561-2566, 2568-2610
+-- stock _g.script:971-973, 2537-2552, 2561-2566, 2568-2610
 local STOCK_G = [[
 function starts_with(str, start_txt)
    return str:sub(1, #start_txt) == start_txt
@@ -87,7 +87,7 @@ function load_var(obj, varname, defval)
 end
 ]]
 
--- temp/gamma_ref/scripts/xr_effects.script:700-779, 823-900, 918-930, 1228-1248
+-- G.A.M.M.A.'s xr_effects.script:700-779, 823-900, 918-930, 1228-1248
 local STOCK_XR = [[
 function drx_sl_meet_random_honcho( actor, npc, p ) -- Give actor meet honcho task:
 	local drx_sl_honchos_table = axr_task_manager.drx_sl_honchos_table
@@ -227,7 +227,7 @@ function drx_sl_decrease_sl_tasks_count( actor, npc, p ) -- Decrease number of c
 end
 ]]
 
--- temp/gamma_ref/scripts/dialogs.script:273-294, 429-456, 1869-1871
+-- G.A.M.M.A.'s dialogs.script:273-294, 429-456, 1869-1871
 local STOCK_DIALOGS = [[
 function drx_sl_set_finished_task_complete( a, b )
 	local npc = who_is_npc( a, b )
@@ -268,7 +268,7 @@ function who_is_npc(first_speaker, second_speaker)
 end
 ]]
 
--- temp/stock_scripts/scripts/axr_task_manager.script:23-85, 200-201, 223-286 (old code left out), 560-614 (old code left
+-- stock axr_task_manager.script:23-85, 200-201, 223-286 (old code left out), 560-614 (old code left
 -- out), 668-679
 local STOCK_ATM = [[
 drx_sl_main_honcho_table = {
@@ -554,7 +554,7 @@ end
 -------------------------------------------------------------------------------
 -- Stages 3 and 4: the stock dialog functions the gates and readers wrap, and a DXML stand-in over the real XML files
 -------------------------------------------------------------------------------
--- temp/gamma_ref/scripts/dialogs.script:128-139, 156-169, 247-270
+-- G.A.M.M.A.'s dialogs.script:128-139, 156-169, 247-270
 STOCK_DIALOGS_34 = [[
 function drx_sl_actor_has_finished_task( a, b )
 

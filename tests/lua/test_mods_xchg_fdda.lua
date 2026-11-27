@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local actor = make_actor(vec3(0, 0, 0))
 local _, remote = spawn("coop_player_avatar", vec3(0, 0, 0), nil, { id = 500 })
@@ -153,7 +154,7 @@ local function unlocal_names(ltx, script)
 	return names
 end
 local function corpus(name, unlocal)
-	local path = "temp/review/corpus/merged/" .. name .. ".script"
+	local path = build_script("gamma", name)
 	local file
 	if unlocal then
 		local fh = assert(io.open(path, "rb"))

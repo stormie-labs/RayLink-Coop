@@ -1,5 +1,6 @@
 -- F5-PRG-1: pure progress rules, real GAMMA formulas, every S4 answer set.
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/set_ini.lua")
 local passed, failed = 0, 0
 local function test(name, fn)
 	local ok, why = pcall(fn)
@@ -17,9 +18,11 @@ local function load_module(name)
 	local env = setmetatable({}, { __index = _G })
 	setfenv(assert(loadstring(s, "@" .. name)), env)(); return env
 end
-local script_dir = (os.getenv("GAMMA_SCRIPTS") or "temp/review/corpus/merged"):gsub("\\", "/")
--- Only the stand's configs, never the owner's game. The base includes skill_*.ltx.
-local config_dir = "E:/RayLinkGames/GAMMA/game-dev/gamedata/configs/"
+dofile("tests/lua/support/script_sets.lua")
+-- G.A.M.M.A.'s skills and statistics as that build runs them; its configs lie beside its scripts (the build's input,
+-- never the owner's game). The base includes skill_*.ltx.
+local function gamma(name) return (build_script("gamma", name)) end
+local config_dir = build_input_dir("gamma") .. "/../configs/"
 local base = read(config_dir .. "plugins/skills/skills_base.ltx")
 assert(base:find('skill_%*%.ltx'), "real base must include the skill definitions")
 local configs, section = {}, nil
@@ -28,9 +31,9 @@ for line in read(config_dir .. "plugins/skills/skill_haruka.ltx"):gmatch("[^\n]+
 	local k, v = line:match("^([%w_]+)%s*=%s*([%d%.]+)")
 	if section then configs[section] = configs[section] or {}; if k then configs[section][k] = tonumber(v) end end
 end
-local haru_source = read(script_dir .. "/haru_skills.script")
-local stats_source = read(script_dir .. "/game_statistics.script")
-local tracker_source = read("temp/review/corpus/merged/ish_kill_tracker.script")
+local haru_source = read(gamma("haru_skills"))
+local stats_source = read(gamma("game_statistics"))
+local tracker_source = read(gamma("ish_kill_tracker"))
 local function real_function(source, name, env)
 	local body = assert(source:match("\n(function " .. name:gsub("%.", "%%.") .. "%b().-\nend)"), name)
 	setfenv(assert(loadstring(body)), env)()
@@ -91,7 +94,9 @@ function time_global() return now end
 local function fresh(mode)
 	now, lines = 0, {}; H = real_haru(); haru_skills = H
 	game_statistics = { actor_statistics = clone(stat_defs) }
-	ini_sys = { r_float_ex = function(_, s, k) return s == "rank_kill_points" and rank_points[k] end }
+	-- system.ltx as G.A.M.M.A. has it (its set's [coop_progress_rewards]) and its [rank_kill_points]
+	ini_sys = set_ini("gamma")
+	ini_sys.r_float_ex = function(_, s, k) return s == "rank_kill_points" and rank_points[k] end
 	coop_mode = load_module("coop_mode"); modes.install(coop_mode, mode)
 	T = load_module("coop_trust"); coop_trust = T; T._test.reset({ default = "refuse" })
 	P = load_module("coop_progress_check")

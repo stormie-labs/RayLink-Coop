@@ -6,7 +6,9 @@ dofile("tests/lua/support/stubs_mods.lua")
 if role == "srv_map" then coop.is_map_server = function() return true end end
 if role == "srv_world" then coop.is_dedicated = function() return true end end
 
-local merged = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
+-- the military PDA is a G.A.M.M.A. mod: every script is the one that build runs (its mods, else the stock)
+local function gamma(name) return (build_script("gamma", name)) end
 local function source(name, path)
 	local env = setmetatable({}, { __index = _G })
 	_G[name] = env
@@ -64,7 +66,7 @@ local squad_class = {
 	on_unregister = function(self) SE[self.id] = nil end,
 }
 sim_squad_scripted = { sim_squad_scripted = squad_class }
-local mil = source("zzz_sim_squad_scripted_milpda", merged .. "zzz_sim_squad_scripted_milpda.script")
+local mil = source("zzz_sim_squad_scripted_milpda", gamma("zzz_sim_squad_scripted_milpda"))
 mil.show_squadmate_mapspots = true
 local function make_squad(id, commander, map_name)
 	local squad = setmetatable({ id = id, player_id = "bandit", map = map_name,
@@ -89,10 +91,7 @@ local function make_npc(id, map_name)
 		visible_for_map = function(self, value) self.map_visible = value end }
 	return npc
 end
-local stock = "temp/stock_scripts/scripts/stalker_generic.script"
-local f = io.open(stock, "r")
-if f then f:close() else stock = "D:/Projects/ForEverything/anomaly-ref/unpacked/scripts/stalker_generic.script" end
-source("stalker_generic", stock)
+source("stalker_generic", gamma("stalker_generic"))
 xr_logic = { pick_section_from_condlist = function(_, _, list) return list end }
 local function assign(npc, name)
 	local st = { section_logic = "logic", ini = { r_string_to_condlist = function(_, section, key)
@@ -112,7 +111,7 @@ function ini_file(path)
 	if path == [[items\settings\mutant_loot.ltx]] then return { r_float_ex = function() return 7200 end } end
 	return open_ini(path)
 end
-local tracker = source("ish_kill_tracker", merged .. "ish_kill_tracker.script")
+local tracker = source("ish_kill_tracker", gamma("ish_kill_tracker"))
 
 load_script("coop_main")
 load_script("coop_mods_core")

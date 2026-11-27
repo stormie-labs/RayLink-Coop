@@ -5,14 +5,13 @@ local WARNING = "mods.npc_player_checks_bribe_warning"
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 coop.is_map_server = function() return mode == "srv_map" end
 coop.is_dedicated = function() return mode == "srv_world" end
 
+-- the scripts as each script variant runs them (script_sets.lua game_script)
 local function stock_chunk(name)
-	local file = name .. ".script"
-	return assert(loadfile("temp/review/corpus/merged/" .. file)
-		or loadfile("temp/stock_scripts/scripts/" .. file)
-		or loadfile("../anomaly-ref/unpacked/scripts/" .. file), file)
+	return assert(loadfile((game_script(name))))
 end
 
 local function stock(name, f)
@@ -50,16 +49,11 @@ end
 
 -- A stock script compiled as the game compiles it: the names of its unlocalizer section become module fields.
 local function unlocalized_chunk(name, names)
-	local file = name .. ".script"
-	for _, dir in ipairs({ "temp/review/corpus/merged/", "temp/stock_scripts/scripts/", "../anomaly-ref/unpacked/scripts/" }) do
-		local fh = io.open(dir .. file, "rb")
-		if fh then
-			local src = fh:read("*a")
-			fh:close()
-			return assert(loadstring(unlocalize(src, names), "@" .. file))
-		end
-	end
-	error(file)
+	local path = game_script(name)
+	local fh = assert(io.open(path, "rb"), path)
+	local src = fh:read("*a")
+	fh:close()
+	return assert(loadstring(unlocalize(src, names), "@" .. name .. ".script"))
 end
 
 function class(name)
@@ -135,6 +129,20 @@ actor.clsid = function() return clsid.script_actor end
 actor.hit = function(self, h) self.hit_power = h.power end
 actor.comm = "stalker"
 db.storage[0] = { object = actor }
+-- The actor's hands as the stock punch reads them (xrs_facer action_facer:execute): the item, its slot and the drop.
+local _, rifle = spawn("wpn_ak74", vec3(30, 0, 0), 0, { id = 700 })
+actor.dropped = {}
+actor.active_item = function() return rifle end
+actor.active_slot = function() return 2 end
+actor.drop_item = function(self, item) self.dropped[#self.dropped + 1] = item:id() end
+-- The running Facer's own setting: the stock script drops the punched actor's weapon (enable_drop_item = true), G.A.M.M.A.'s
+-- "Remove dropping weapons from damage" turns that off.
+local DROPS
+do
+	local fh = assert(io.open(game_script("xrs_facer"), "rb"))
+	DROPS = fh:read("*a"):match("\nlocal enable_drop_item = (%a+)") == "true"
+	fh:close()
+end
 local client = object(500, 8, clsid.script_stalker)
 local other = object(501, 25, clsid.script_stalker)
 local npc = object(600, 0, clsid.script_stalker, "army")
@@ -182,7 +190,8 @@ xr_logic = {
 function get_story_object_id() return db.actor:id() end
 
 -- Use the actual active surrender action without booting the rest of the dialogue library.
-local f = assert(io.open("temp/review/corpus/merged/dialogs.script", "r"))
+local dialogs_path = game_script("dialogs")
+local f = assert(io.open(dialogs_path, "r"), dialogs_path)
 local dialog = f:read("*a"):gsub("\r\n", "\n")
 f:close()
 local surrender = assert(dialog:match("(function surrender_victim_answers_2%b()[%s%S]-\nend)"))
@@ -331,6 +340,8 @@ elseif mode == "none" then
 		"single-player facer keeps stock eligibility")
 	check(math.abs(punch(actor) - 2.5) < 1e-8 and math.abs(punch(client) - 100 * 2 / 120) < 1e-8,
 		"single-player melee keeps the stock coefficients")
+	check(#actor.dropped == (DROPS and 1 or 0) and (not DROPS or actor.dropped[1] == rifle:id()),
+		"single-player punch drops the actor's weapon in hands once where the running Facer says so, else keeps it")
 	dialogs.surrender_victim_answers_2(actor, npc)
 	check(panic(actor) and not panic(client) and panic(mutant), "single-player panic is unchanged")
 	actor._pos.x = 8

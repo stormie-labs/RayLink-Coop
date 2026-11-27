@@ -9,7 +9,7 @@ import pytest
 import check_gates as gates
 from conftest import ROOT
 from gate_support import (
-    ci_exe, ci_sync, commit, fake_lua_runner, mark, run, sh,
+    ci_exe, ci_sync, commit, fake_lua_record, fake_lua_runner, mark, run, sh,
     write, write_tests_mark,
 )
 
@@ -187,6 +187,7 @@ def run_tests_mark(root: Path, capsys) -> tuple[int, str]:
     assert gates.main(["--root", str(root), "--tests-mark", "begin"]) == 0
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text(capsys.readouterr().out, encoding="utf-8")
+    fake_lua_record(state.parent, root)  # the Lua run of every variant, after begin dropped the old record
     code = gates.main(["--root", str(root), "--tests-mark", "write", "--state", str(state), "--native", "0",
                        "--lua", "0"])
     return code, capsys.readouterr().out

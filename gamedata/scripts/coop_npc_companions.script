@@ -76,10 +76,10 @@
 	A trip on one's own map (Fair Fast Travel, backpack travel, a guide, a "yes" to another player's trip; coop_economy_travel calls
 	  bring_mine): the squads the traveller leads that may follow (may_follow: not told to wait, not a hostage), less a member that waits,
 	  come to him, as FFT's bring_companions_to_actor does in single player, and only while FFT's switch (companions_travel_with_actor) is
-	  on. The authority moves them: the host's own at once; a client's from his word, which carries nothing it trusts: the squads are those
-	  the sender's character leads, the place is that character as the authority sees it, once its view of him moved (it lags a snapshot)
-	  or after BRING_WAIT_MS. FFT's own walk over the stock table runs on the host for the squads he leads only (wrap_fft), on a client for
-	  none (his table is no truth).
+	  on; a game_fast_travel without that switch (the stock one) brings nobody on such a trip. The authority moves them: the host's own
+	  at once; a client's from his word, which carries nothing it trusts: the squads are those the sender's character leads, the place
+	  is that character as the authority sees it, once its view of him moved (it lags a snapshot) or after BRING_WAIT_MS. FFT's own
+	  walk over the stock table runs on the host for the squads he leads only (wrap_fft), on a client for none (his table is no truth).
 	Stock functions wrapped: dialogs_axr_companion.<the actions below>, is_not_actor_companion,
 	dm_init_is_actor_companion, dialogs_lostzone and dialogs_agr_u companion setters (if present),
 	axr_beh.action_beh.execute, sim_squad_scripted:get_current_task, axr_companions.cycle_state, move_to_point,
@@ -1286,15 +1286,16 @@ end
 -------------------------------------------------------------------------------
 -- A trip on one's own map: the squads he leads come to him (bring_mine, npc.comp_bring)
 -------------------------------------------------------------------------------
--- FFT's switch on this machine (squad_local_travel, a trip's nosquad): its own answer, falsy is "no" as in bring_companions_to_actor.
--- Without FFT the companions come along.
+-- Do the companions travel with him on a trip on his map? The running game_fast_travel decides: a script that offers
+-- companions_travel_with_actor answers (its switch, a trip's nosquad; falsy is "no", as in its bring_companions_to_actor).
+-- The stock script offers none: on a same-map trip it moves only the actor (a level change takes the companions along,
+-- axr_companions), so without that answer nobody is brought, and a failing answer is "no" too.
 local function fft_allows()
 	local fft = rawget(_G, "game_fast_travel")
 	local f = type(fft) == "table" and fft.companions_travel_with_actor
-	if type(f) ~= "function" then return true end
+	if type(f) ~= "function" then return false end
 	local ok, v = pcall(f)
-	if not ok then return true end
-	return v and true or false
+	return ok and v and true or false
 end
 
 -- The squads character `who` leads here; nil who: the squads of this process's player (own_of: no client leads them).

@@ -1,19 +1,19 @@
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 function clone_register_cleanup(w, id)
 	actual_clone_cleanup = setmetatable({
 		bind_item = {item_uses = {}, item_condition = {}},
 		item_parts = {clear_parts_con = function(item) w.se_save_var(item, nil, "parts", nil) end},
 	}, {__index = w})
-	assert(mod_chunk(GAMMA_DIR .. "/aaaa_script_fixes_mp.script",
+	assert(mod_chunk(build_script("gamma", "aaaa_script_fixes_mp"),
 		{"function server_object_on_register_remove_stale_data(se_obj)"}, "actual_clone_cleanup",
 		"return server_object_on_register_remove_stale_data"))
 	actual_clone_cleanup.server_object_on_register_remove_stale_data({id = id})
 end
 
 function clone_evaluate_parts(w, id)
-	local path = GAMMA_DIR .. "/item_parts.script"
-	assert(have_file(path), "actual GAMMA item_parts.script is required (GAMMA_SCRIPTS)")
+	local path = build_script("gamma", "item_parts")
 	w.RANDOM_CALLS = w.RANDOM_CALLS or 0
 	local counted_math = {}
 	for key, value in pairs(math) do counted_math[key] = value end
@@ -39,8 +39,7 @@ function clone_evaluate_parts(w, id)
 	assert(mod_chunk(path, { "function evaluate_parts(obj)" }, "actual_clone_parts", "return evaluate_parts"))
 	-- GAMMA replaces the stock evaluator at module load. Exercise that implementation too:
 	-- the user's inventory never calls the stock function directly when WPO is installed.
-	local wpo_path = GAMMA_DIR .. "/zzzz_arti_jamming_repairs.script"
-	assert(have_file(wpo_path), "actual GAMMA WPO evaluator is required")
+	local wpo_path = build_script("gamma", "zzzz_arti_jamming_repairs")
 	env.item_parts = { evaluate_parts = env.evaluate_parts }
 	env.EvaluateParts = env.evaluate_parts
 	env.good_breakpoint = 60

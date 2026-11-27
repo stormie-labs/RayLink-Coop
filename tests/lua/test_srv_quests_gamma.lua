@@ -1,6 +1,7 @@
 -- Dev 57 G14-5: exercise the installed GAMMA callbacks and the real offer entry point.
 dofile("tests/lua/support/harness_quests.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 local DAY = 86400
 local DEFENSE = "barrier_defense_monolith"
 local STARTED = "lttz_hb_task_1_1_dushman_intel_started"
@@ -8,13 +9,7 @@ local BREAKTHROUGH = "lttz_hb_isg_breakthrough"
 local CROSSFIRE = "lttz_hb_task_4_1_crossfire_done"
 
 local function vendor(M, name)
-	local path = "temp/review/corpus/merged/" .. name .. ".script"
-	local file = io.open(path, "r")
-	if file then
-		file:close()
-	else
-		path = assert(os.getenv("GAMMA_SCRIPTS"), "GAMMA scripts required") .. "/" .. name .. ".script"
-	end
+	local path = build_script("gamma", name) -- G.A.M.M.A.'s task scripts, as that build runs them
 	local mod = setmetatable({}, { __index = M.env })
 	M.env[name] = mod
 	-- The game's way: G.A.M.M.A.'s emission_fix_task_defense_mdata.ltx makes tasks_defense's MDATA a module field.

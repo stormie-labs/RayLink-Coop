@@ -9,7 +9,9 @@
 	    d serialized sound descriptions, full a complete snapshot every 30 s }). Large snapshots
 	  use mods.rf_big. A target waits for its streamed object. The RF snapshot retains the target's sound.
 	  Only the world owner assigns a missing PDA frequency (mods.rf_freq / mods.rf_freq_r); a player's scanner waits
-	  for that answer. The owner retires released NPC frequencies on mirrors even if a name and object id are reused.
+	  for that answer. A world whose item_radio assigns none (no RF sources mod) answers { u } ("none here"), and the
+	  scanner asks no more until the next load. The owner retires released NPC frequencies on mirrors even if a name and
+	  object id are reused.
 	  Where the map is led, confirmed player inventory removes ordinary targets; mods.rf_taken carries a map's
 	  confirmation to the world owner without asking that owner to inspect a player's map or inventory.
 	  mods.rf_target carries ordinary quest sources registered or cleared on a map to the world owner.
@@ -40,7 +42,9 @@ local st = { rf_out = 0, rf_in = 0, fm_out = 0, fm_in = 0, fm_missing = 0, pkg_c
 -- RF sources (item_radio)
 -------------------------------------------------------------------------------
 local rf = { sent_t = {}, sent_s = {}, pending = {}, frequencies = {}, requested = {}, next_tick = 0, next_full = 0,
-	taken = {}, changes = {}, IR = nil }
+	taken = {}, changes = {}, IR = nil,
+	assigns = false, -- this build's item_radio assigns PDA frequencies (init_or_get_stalker_pda_freq)
+	unavailable = false } -- the world answered that its item_radio assigns none
 
 local function rf_number(v, lo, hi)
 	v = tonumber(v)
@@ -109,7 +113,7 @@ local function rf_pda_frequency(orig, id, defs)
 		if type(value) == "table" then value.section = section end
 		return freq
 	end
-	if time_global() >= (rf.requested[id] or 0) then
+	if not rf.unavailable and time_global() >= (rf.requested[id] or 0) then
 		if core.to_host("rf_freq", { i = core.hid(id) }) then rf.requested[id] = time_global() + 3000 end
 	end
 	return nil -- the scan can retry; a mirror never invents a frequency
@@ -138,9 +142,17 @@ local function rf_frequency_request(t, from)
 	local stalker = class and (class == clsid.script_stalker or class == clsid.stalker)
 	if not coop_trust.pass("rf_frequency_object", stalker, "peer %s requested frequency for unavailable stalker %s", tostring(from), tostring(hid)) then return end
 	if not stalker then return end
-	local freq = rf.IR.init_or_get_stalker_pda_freq(id)
-	local v = (rf.IR.stalker_pda_frequencies or {})[id]
-	if freq and v then core.to_peer(from, "rf_freq_r", { i = hid, f = freq, n = v.name, c = v.section }) end
+	-- Only a build whose item_radio assigns PDA frequencies (the RF sources mod) has one to give; elsewhere the point is
+	-- inactive and the answer says "none here", so the requester stops asking instead of waiting.
+	local answer
+	if not rf.assigns then
+		answer = { i = hid, u = true }
+	else
+		local freq = rf.IR.init_or_get_stalker_pda_freq(id)
+		local v = (rf.IR.stalker_pda_frequencies or {})[id]
+		if freq and v then answer = { i = hid, f = freq, n = v.name, c = v.section } end
+	end
+	if answer then core.to_peer(from, "rf_freq_r", answer) end
 end
 
 local function rf_forget_frequency(id, hid)
@@ -153,7 +165,12 @@ local function rf_frequency_reply(t, from)
 	if not (from == 0 and core.active() and not coop_mode.decides_world()) then return end
 	local hid = rf_number(t.i, 1, 65534)
 	if not hid then return end
-	if t.x then
+	if t.u then
+		-- the world's item_radio assigns no PDA frequencies: no frequency will come, for this NPC or any other
+		rf.unavailable = true
+		local id = core.lid(hid)
+		if id then rf.requested[id] = nil end
+	elseif t.x then
 		local id = core.lid(hid)
 		if id then rf_forget_frequency(id, hid) end
 	else
@@ -178,7 +195,7 @@ local function rf_load()
 	if not core.active() then return end
 	rf.sent_t, rf.sent_s = {}, {}
 	rf.pending, rf.frequencies, rf.requested, rf.taken, rf.changes = {}, {}, {}, {}, {}
-	rf.next_tick, rf.next_full = 0, 0
+	rf.next_tick, rf.next_full, rf.unavailable = 0, 0, false
 end
 
 local function rf_level(se)
@@ -459,10 +476,10 @@ local function install_rf()
 	core.set_limit("rf_freq", 128, 64)
 	core.on("rf_freq", rf_frequency_request, "world")
 	core.on("rf_freq_r", rf_frequency_reply)
-	core.wrap(IR, "init_or_get_stalker_pda_freq", "radio.pda_frequency", function(orig)
+	rf.assigns = core.wrap(IR, "init_or_get_stalker_pda_freq", "radio.pda_frequency", function(orig)
 		return function(id, defs) return rf_pda_frequency(orig, id, defs) end
 	end, "item_radio", { required = false, inactive = not core.fn(IR, "init_or_get_stalker_pda_freq"),
-		reason = "item_radio has no init_or_get_stalker_pda_freq" })
+		reason = "item_radio has no init_or_get_stalker_pda_freq" }) == true
 	RegisterScriptCallback("server_entity_on_unregister", rf_unregister)
 	RegisterScriptCallback("load_state", rf_load)
 	RegisterScriptCallback("actor_on_item_take", rf_actor_take)

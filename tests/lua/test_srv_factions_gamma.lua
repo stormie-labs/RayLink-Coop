@@ -7,14 +7,11 @@ local MAPS = { CORDON, GARBAGE, NORTH }
 local BRIDGES = { { bridge = 256, level = 1 }, { bridge = 257, level = 2 }, { bridge = 258, level = 3 } }
 local EXOS, NORTH_NPCS = "grok_nes", "grok_no_north_faction_in_south"
 local MODULE = "coop_srv_factions_gamma"
-local PROFILE = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
 
 local function gamma_source(name)
-	local file = io.open(PROFILE .. name .. ".script", "rb")
-	if not file then
-		local stand = "E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts/"
-		file = assert(io.open(stand .. name .. ".script", "rb"), "active GAMMA script required: " .. name)
-	end
+	local path = build_script("gamma", name) -- G.A.M.M.A.'s scripts, as that build runs them
+	local file = assert(io.open(path, "rb"), path)
 	local source = file:read("*a"):gsub("\r\n", "\n")
 	file:close()
 	return source

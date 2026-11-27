@@ -8,8 +8,8 @@
 --   m21:6          Fair Fast Travel's companion key (on_key_release -> bring_companions_to_actor(true)) on a player's machine
 --                  asks the authority of his map (npc.comp_bring f = true), which brings his squads at once, past FFT's switch,
 --                  with the stock's limits (a squad told to wait, one that may not teleport)
--- The mods' functions are the real ones (GAMMA_DIR of tests\lua\support\mod_source.lua: the stand's scripts, else the review
--- corpus): individually_recruitable_companions (become_*_individually, is_room_for_one_in_actor_squad),
+-- The mods' functions are the real ones (build_script of tests\lua\support\script_sets.lua: the build's scripts by its
+-- provider map): individually_recruitable_companions (become_*_individually, is_room_for_one_in_actor_squad),
 -- custom_companion_squad_size (its dialogs_axr_companion.is_room_in_actor_squad), game_fast_travel (companions_travel_with_actor,
 -- bring_companions_to_actor, on_key_release). Stock axr_companions / dialogs_axr_companion / txr_paid_companions: stubs with the
 -- stock's bodies (axr_companions.script:310 get_companion_count, :393 add_to_actor_squad; dialogs_axr_companion.script:311;
@@ -21,6 +21,7 @@
 dofile("tests/lua/support/harness_npc.lua")
 dofile("tests/lua/support/luabind_like.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 local BS = string.char(92)
@@ -47,8 +48,8 @@ end
 
 local REAL = {}
 local function function_text(script, header)
-	REAL[script] = REAL[script] or read_lines(GAMMA_DIR .. BS .. script .. ".script")
-		or error("real GAMMA script required: " .. script .. ".script (GAMMA_SCRIPTS or temp\\review\\corpus\\merged)")
+	REAL[script] = REAL[script] or read_lines((build_script("gamma", script)))
+		or error("real GAMMA script required: " .. script .. ".script")
 	local lines = REAL[script]
 	for i, line in ipairs(lines) do
 		if line:sub(1, #header) == header then

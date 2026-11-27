@@ -1,0 +1,142 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - the stock fast travel tells the scripts before a trip (gamedata\scripts\coop_economy_travel_stock.script).
+
+	A joint with the stock game_fast_travel.script. Its click handler (map_spot_menu_property_clicked) checks the
+	player's state, moves the game time and moves him, and asks nobody first: a script cannot refuse a trip or take its
+	time away. The fast travel mods send on_before_fast_travel(trip) right before they act, and coop_economy_travel
+	listens to that (a client does not move the group in the co-op, a trip in a session takes no time). Here the stock
+	handler's own steps run, in its order, with that one addition right before the time and the move:
+		trip = { maploc = "loc" (the point is online, on this map) | "map", notime = the stock setting, ret_value = true }
+		SendScriptCallback("on_before_fast_travel", trip); ret_value false stops the trip; trip.notime replaces the setting.
+	Nobody changes the trip outside a session, so single player travels as the stock does.
+
+	configs\unlocalizers\unlocalizer_coop_economy_travel.ltx makes the stock handler and the settings it reads module
+	fields. The joint attaches only where the build runs the stock script: not where the build declares game_fast_travel
+	replaced (coop_mods_core.replaces_stock), and not where the running file lacks the stock settings (a mod's version
+	in a build that declares nothing). A mod's version keeps its own handler, which sends the event itself. The stock
+	on_game_start registers the handler by value: the module field is replaced before it runs, or the handler it
+	registered is swapped after it, whichever the load order gives.
+--]]
+
+local core = coop_mods_core
+
+local SCRIPT = "game_fast_travel"
+local HANDLER = "map_spot_menu_property_clicked" -- the stock handler's name and the callback it is registered for
+local LABEL = "economy_travel_stock.clicked"
+
+local gft -- the stock module the joint is attached to
+
+-- The stock handler's steps; the settings and the weight helper are the stock module's (unlocalized).
+local function clicked(property_ui, id, level_name, prop)
+	local se_obj = alife_object(id)
+	if not (se_obj) then
+		return
+	end
+
+	if (gft.longnames) then
+		if (prop ~= (game.translate_string("st_pda_fast_travel_to") .. " " .. game.translate_string(level_name) .. " " .. game.translate_string(se_obj:name()))) then
+			return
+		end
+	else
+		if (prop ~= (game.translate_string("st_pda_fast_travel_to") .. " " .. game.translate_string(se_obj:name()))) then
+			return
+		end
+	end
+
+	-- Prevent fast travel if in combat.
+	if not (gft.combattravel) then
+		if not (is_empty(xr_combat_ignore.fighting_with_actor_npcs)) then
+			hide_hud_pda()
+			actor_menu.set_msg(1, game.translate_string("st_travel_event"), 4)
+			return
+		end
+	end
+
+	-- Prevent fast travel while overloaded.
+	if not (gft.weighttravel) then
+		local suit = db.actor:item_in_slot(7)
+		local diff = db.actor:get_total_weight() - db.actor:get_actor_max_walk_weight() - (suit and suit:get_additional_max_weight() or 0) - gft.bbp_extra_weight()
+		if diff > 0 then
+			hide_hud_pda()
+			actor_menu.set_msg(1, game.translate_string("st_travel_overloaded"), 4)
+			return
+		end
+	end
+
+	-- Prevent fast travel if bleeding and/or iradiated.
+	if not (gft.damagetravel) then
+		local bleeding = db.actor.bleeding > 0
+		local radiation = db.actor.radiation > 0
+		if (bleeding or radiation) then
+			if (bleeding and radiation) then
+				actor_menu.set_msg(1, game.translate_string("st_sleep_bleeding_irradiated"), 5)
+			elseif (bleeding) then
+				actor_menu.set_msg(1, game.translate_string("st_sleep_bleeding"), 4)
+			elseif (radiation) then
+				actor_menu.set_msg(1, game.translate_string("st_sleep_irradiated"), 4)
+			end
+			hide_hud_pda()
+			return
+		end
+	end
+
+	-- Prevent fast travel if an emission or psi-storm currently ongoing.
+	if not (gft.stormtravel) then
+		if (xr_conditions.surge_started() or psi_storm_manager.is_started()) then
+			actor_menu.set_msg(1, game.translate_string("st_travel_event"), 4)
+			hide_hud_pda()
+			return
+		end
+	end
+
+	-- The trip event of the fast travel mods: a listener may stop the trip or take its time away.
+	local trip = { maploc = se_obj.online and "loc" or "map", notime = gft.notime, ret_value = true }
+	SendScriptCallback("on_before_fast_travel", trip)
+	if trip.ret_value == false then
+		return
+	end
+
+	-- forward time when traveling
+	if not (trip.notime) then
+		local dist = db.actor:position():distance_to(se_obj.position)
+		level.change_game_time(0, math.floor(dist / 1000) + math.random(0, 2), math.random(1, 59))
+		surge_manager.get_surge_manager().time_forwarded = true
+		psi_storm_manager.get_psi_storm_manager().time_forwarded = true
+		level_weathers.get_weather_manager():forced_weather_change()
+	end
+
+	if (se_obj.online) then
+		db.actor:set_actor_position(se_obj.position)
+		hide_hud_pda()
+	else
+		ChangeLevel(se_obj.position, se_obj.m_level_vertex_id, se_obj.m_game_vertex_id, VEC_ZERO, true)
+	end
+end
+
+-- The running game_fast_travel is the stock script when the stock settings and the weight helper are module fields:
+-- our declaration makes them so in the stock file only. A mod's version that defines its own handler as a global of
+-- the file lacks the stock settings; a build that declares nothing (a plain install with a fast travel mod, or a
+-- build installed without its set) must keep that mod's handler, whose menu rows the stock steps do not match.
+local function stock_shape(m)
+	return type(m) ~= "table" or (rawget(m, "combattravel") ~= nil and rawget(m, "stormtravel") ~= nil
+		and type(rawget(m, "bbp_extra_weight")) == "function")
+end
+
+local function attach()
+	local m = core.mod("game_fast_travel")
+	local policy = { stock = SCRIPT }
+	if not stock_shape(m) then
+		policy.inactive, policy.reason = true, "game_fast_travel is not the stock script"
+	end
+	local ok, orig = core.wrap(m, HANDLER, LABEL, function() return clicked end, nil, policy)
+	if not ok then return end
+	gft = m
+	core.swap_callback(HANDLER, orig, clicked, LABEL)
+end
+
+function on_game_start()
+	-- an exe without co-op declares no trip event and nobody listens to it: the stock handler stays
+	if not rawget(_G, "coop") then return end
+	coop_util.start_step("coop_economy_travel_stock", "attach", attach)
+end

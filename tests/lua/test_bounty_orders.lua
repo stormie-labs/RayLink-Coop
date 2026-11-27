@@ -1,21 +1,19 @@
 -- G18-4 (s38:5): stock timer and movement under the S4 answer sets, with real G18-3 target records.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
-local function load_fixture(name, paths, fields)
-	for _, dir in ipairs(paths) do
-		local file = io.open(dir .. name .. ".script", "rb")
-		if file then
-			local src = file:read("*a")
-			file:close()
-			local m = setmetatable(fields or {}, { __index = _G })
-			_G[name] = m
-			setfenv(assert(loadstring(src, "@gamedata/scripts/" .. name .. ".script")), m)()
-			return m
-		end
-	end
-	error("fixture missing: " .. name)
+-- the script as the variant runs it (script_sets.lua game_script)
+local function load_fixture(name, fields)
+	local path = game_script(name)
+	local file = assert(io.open(path, "rb"), path)
+	local src = file:read("*a")
+	file:close()
+	local m = setmetatable(fields or {}, { __index = _G })
+	_G[name] = m
+	setfenv(assert(loadstring(src, "@gamedata/scripts/" .. name .. ".script")), m)()
+	return m
 end
 
 local function run(mode)
@@ -134,13 +132,11 @@ local function run(mode)
 	local old_id = 205
 	se[old_id] = { section_name = function() return "replacement" end }
 
-	local stock = load_fixture("sim_squad_bounty", {
-		"temp/review/corpus/merged/", "../anomaly-ref/unpacked/scripts/", "temp/stock_scripts/scripts/",
-	})
+	local stock = load_fixture("sim_squad_bounty")
 	local reach = {}
 	reach.class = function(name) return function() reach[name] = {} end end
 	reach.vector = function() return { set = function(_, x, y, z) return vec3(x, y, z) end } end
-	load_fixture("xr_reach_task", { "temp/review/corpus/merged/", "../anomaly-ref/unpacked/scripts/" }, reach)
+	load_fixture("xr_reach_task", reach)
 	move = { stand = "stand", walk = "walk", run = "run" }
 	look = { path_dir = "path" }
 	anim = { free = "free", danger = "danger" }

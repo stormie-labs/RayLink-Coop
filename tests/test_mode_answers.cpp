@@ -253,8 +253,8 @@ public:
 	bool binder_may_update(CGameObject*) override { return true; }
 	void held_update() override {}
 	void switched_offline(uint16_t) override {}
-	bool takes_own_ids() const override { return false; }
-	uint16_t own_free_id() override { return 0xffff; }
+	uint16_t new_id(uint16_t id, StockIds& stock) override { return stock.take(id); }
+	bool may_create(const char*) override { return true; }
 };
 } // namespace
 
@@ -273,8 +273,15 @@ TEST(mode_none_answers_single_player)
 	CHECK_EQ(int(none.roles()), 0);
 	CHECK(!none.online_elsewhere(5));
 	CHECK(none.binder_may_update(nullptr));
-	CHECK(!none.takes_own_ids());
-	CHECK_EQ(int(none.own_free_id()), 0xffff);
+	// no id pool of its own: a new id is the stock generator's, one call with the id asked; every create may start
+	t::FakeStockIds stock;
+	CHECK_EQ(int(none.new_id(0x0123, stock)), 0x0123);
+	CHECK_EQ(int(none.new_id(kNoId, stock)), 0x0400);
+	CHECK_EQ(stock.asked.size(), size_t(2));
+	CHECK_EQ(int(stock.asked[0]), 0x0123);
+	CHECK_EQ(int(stock.asked[1]), int(kNoId));
+	CHECK(none.may_create("a spawn packet"));
+	CHECK(none.may_create(nullptr));
 }
 
 TEST(mode_with_answers_gives_its_row)

@@ -36,7 +36,9 @@
 	Visited places (a client): smart_terrain.script tells actor_on_interaction("smarts", smart, name) while the actor is
 	within 50 m of an online smart; game_statistics (the places visited) and Fair Fast Travel (state 1: only the points
 	visited) listen. A client's ALife is frozen and its smarts never update, so the stock visit callback does not fire. The
-	client counts it here: once a second, the fast travel points of his map (game_fast_travel.tsmarts) within 50 m.
+	client counts it here: once a second, the smarts of his map within 50 m. Where the stock game_fast_travel runs, every
+	smart, as smart_terrain.script tells them (the listeners filter by their own lists); where the build replaces it with
+	a mod's version (coop_mods_core.replaces_stock), the fast travel points that version keeps in game_fast_travel.tsmarts.
 
 	Events:
 		economy.tp     mover -> host -> others   { x, y, z, h (optional), ox, oy, oz, r, l = level, k = kind, n = nick,
@@ -594,7 +596,9 @@ end
 local VISIT_RADIUS = 50 -- m, smart_terrain.script
 local VISIT_EVERY_MS = 1000
 local VISIT_RESCAN_MS = 30000 -- a map with no point found is looked at again after this
-local visits = { next_at = 0, level = nil, tsmarts = nil, list = nil, scan_at = 0, errors = 0, tried = false }
+local visits = { next_at = 0, level = nil, tsmarts = nil, list = nil, scan_at = 0, errors = 0, tried = false, stock = nil }
+-- The stock smart_terrain.script tells a visit of every smart: any name is one to tell.
+local EVERY_SMART = setmetatable({}, { __index = function() return true end })
 
 -- { { name, id }, ... }: the points of `tsmarts` on map `here`. The simulation board first (a script class: a userdata; the smarts of
 -- every map register there when their server object does): with anything on it its answer is final, a map with no point would be walked
@@ -604,7 +608,7 @@ local function find_smarts(tsmarts, here)
 	local board = rawget(_G, "SIMBOARD")
 	local by_name = board and type(board.smarts_by_names) == "table" and board.smarts_by_names or nil
 	if by_name and next(by_name) ~= nil then
-		for name in pairs(tsmarts) do
+		for name in pairs(tsmarts == EVERY_SMART and by_name or tsmarts) do
 			local se = by_name[name]
 			if se and on_this_map(se, here) then found[#found + 1] = { name = name, id = se.id } end
 		end
@@ -633,13 +637,18 @@ local function visit_tick()
 	local now = core.now()
 	if now < visits.next_at then return end
 	visits.next_at = now + VISIT_EVERY_MS
-	local fft = rawget(_G, "game_fast_travel")
-	if fft == nil and not visits.tried then
-		visits.tried = true
-		fft = coop_util.module("game_fast_travel")
+	-- the installed scripts do not change while the game runs: the build is asked once
+	if visits.stock == nil then visits.stock = not coop_mods_core.replaces_stock("game_fast_travel") end
+	local tsmarts = EVERY_SMART
+	if not visits.stock then
+		local fft = rawget(_G, "game_fast_travel")
+		if fft == nil and not visits.tried then
+			visits.tried = true
+			fft = coop_util.module("game_fast_travel")
+		end
+		tsmarts = fft and fft.tsmarts
+		if type(tsmarts) ~= "table" then return end
 	end
-	local tsmarts = fft and fft.tsmarts
-	if type(tsmarts) ~= "table" then return end
 	local here = level_name()
 	if visits.list == nil or visits.level ~= here or visits.tsmarts ~= tsmarts
 		or (#visits.list == 0 and now >= visits.scan_at) then
@@ -671,8 +680,9 @@ function allow_cross_map_travel()
 	return not cross_map_guard or cross_map_guard()
 end
 
--- game_fast_travel sends on_before_fast_travel(trip) right before it acts; with trip.notime it calls no advance_trip_time. A
--- player alone on his own machine travels as in single player (the host with nobody else in the session).
+-- The fast travel handler sends on_before_fast_travel(trip) right before it acts (a mod's game_fast_travel itself, the stock
+-- one through coop_economy_travel_stock); with trip.notime it moves no time. A player alone on his own machine travels as
+-- in single player (the host with nobody else in the session).
 local function before_fast_travel(trip)
 	if type(trip) ~= "table" or not core.live() then return end
 	if trip.maploc == "map" and not allow_cross_map_travel() then
@@ -711,7 +721,7 @@ function on_game_start()
 	register_events()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	-- this script starts before game_fast_travel: a callback nobody has declared yet takes no listener (axr_main), so it is
-	-- declared here as well; without Fair Fast Travel nobody ever sends it
+	-- declared here as well; the fast travel handler sends it (see before_fast_travel)
 	coop_util.start_step("coop_economy_travel", "fair fast travel", function()
 		-- If game_fast_travel loads first, coop_route.declare already knows the event.
 		local okr, route = pcall(function() return coop_route end)

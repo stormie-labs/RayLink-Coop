@@ -1,8 +1,8 @@
 -- R37: use the real camp and sound managers, with engine objects and sound playback stubbed.
 dofile("tests/lua/support/harness_npc.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local stock = "temp/stock_scripts/scripts/"
 
 local function load_engine_script(env, path)
 	local module = setmetatable({}, { __index = env })
@@ -60,8 +60,7 @@ local function verify(mode, label, path, packed)
 			base_action = "sit", description = "sit", approved_actions = { { name = "sit" } },
 		} }
 	end
-	local sound_path = GAMMA_DIR .. "/sound_manager.script"
-	env.sound_manager = load_engine_script(env, have_file(sound_path) and sound_path or stock .. "sound_manager.script")
+	env.sound_manager = load_engine_script(env, (game_script("sound_manager")))
 	env.sr_camp = load_engine_script(env, path)
 	local vfs_path = "temp/r37_packed_scripts/sr_camp.script"
 	env.getFS = function() return { update_path = function(_, _, file)
@@ -145,10 +144,9 @@ for _, mode in ipairs(modes.names()) do
 		modes.install(facade, mode)
 		check(not facade.leads_here(), "server world delegates camp simulation to the map server")
 	else
-		verify(mode, "GAMMA", GAMMA_DIR .. "/sr_camp.script", false)
-		if have_file(stock .. "sr_camp.script") then
-			verify(mode, "Anomaly", stock .. "sr_camp.script", true)
-		end
+		-- the stock file lies packed in the game's archives; a build's mod ships it loose
+		local path, layer = game_script("sr_camp")
+		verify(mode, script_variant(), path, layer == "stock")
 	end
 end
 

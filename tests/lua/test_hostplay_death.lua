@@ -11,12 +11,13 @@
 -- Roles: "host", "client" and "sp" (no session); the script asks coop.is_active() at every call.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 load_script("coop_mode")
 load_script("coop_hostplay_mode").on_game_start()
 
 local SPOT = "secondary_task_location" -- the stock spot that has a PDA map entry (see marker_spot_type_is_stock)
 local BS = string.char(92)
-local REF = "../anomaly-ref/unpacked/" -- the stock configs (as menu_stubs.lua)
+local REF = stock_data_dir() -- the stock configs (as menu_stubs.lua)
 
 -- ------------------------------------------------------------------ files
 local function read(path)

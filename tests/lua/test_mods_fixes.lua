@@ -1,5 +1,5 @@
 -- Anomaly Coop test (coop_mods_fixes.script): four FATAL Lua errors of G.A.M.M.A. scripts in a co-op build, each first
--- reproduced on the real GAMMA file (GAMMA_SCRIPTS, e.g. E:\RayLinkGames\GAMMA\game-dev\gamedata\scripts), then guarded.
+-- reproduced on the real GAMMA file (GAMMA_SCRIPTS), then guarded.
 --   V1 ui_options.cont_vid_mode   RL-MSYY-7HAC ...   V2 ssfx_weapons_dof:269   RL-8ARK-RYS6
 --   V3 _g_patches:817 spairs      RL-K5WA-XMZZ       V4 tasks_guide:447        RL-WZND-SWZJ
 -- Not shipped. Run: tools\test_lua.cmd mods_fixes
@@ -17,7 +17,8 @@ end
 
 local BS = string.char(92)
 local function gamma(name) return GAMMA_DIR .. BS .. name .. ".script" end
-local STOCK_G = "D:" .. BS .. "Projects" .. BS .. "ForEverything" .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS .. "scripts" .. BS .. "_g.script"
+dofile("tests/lua/support/script_sets.lua")
+local STOCK_G = stock_script("_g")
 
 local function read_all(path)
 	local fh = io.open(path, "rb")
@@ -345,7 +346,7 @@ print("== V5 game_relations.reset_all_relations: the table is written by positio
 -- of the columns ("actor, bandit, dolg, ..." against "actor, monster, trader, army_npc, greh_npc, bandit, ..."): csky gets
 -- monolith's value for itself, -2000. A single player's new game leaves fake_start at once and the table is read from
 -- the config again; a world server stays there and hands the table to every map server and client.
-local REF = "D:" .. BS .. "Projects" .. BS .. "ForEverything" .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS
+local REF = stock_data_dir()
 local function read_ltx(path)
 	local src = assert(read_all(path), "no " .. path)
 	local sections, cur = {}, nil
@@ -392,7 +393,8 @@ relation_registry = { set_community_relation = function(a, b, v)
 	REL[a] = REL[a] or {}
 	REL[a][b] = v
 end }
-local gr_src = assert(read_all(REF .. "scripts" .. BS .. "game_relations.script"), "the stock game_relations.script is required")
+local gr_path = stock_script("game_relations")
+local gr_src = assert(read_all(gr_path), gr_path)
 local gr = setmetatable({}, { __index = _G })
 game_relations = gr
 setfenv(assert(loadstring(gr_src, "@game_relations.script")), gr)()

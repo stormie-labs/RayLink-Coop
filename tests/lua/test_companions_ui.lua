@@ -1,9 +1,10 @@
 -- G12-3: real VAR functions, local HUD callbacks, level-owned recovery/inventories.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 local function corpus(name)
-    local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "r"))
+    local f = assert(io.open((build_script("gamma", name)), "r"))
     local s = f:read("*a"); f:close(); return s
 end
 local function real_function(src, name, env)

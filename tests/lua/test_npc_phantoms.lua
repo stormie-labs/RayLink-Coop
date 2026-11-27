@@ -2,6 +2,7 @@
 -- xcv_phantoms.script: a private callback registered by value, module globals, file locals reassigned at load_state.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local function boot(role, peer)
 	reset_world()
@@ -309,7 +310,6 @@ end
 -- Regression (build 57): on the stand G.A.M.M.A.'s configs\unlocalizers\xcv_phantoms_fix_unlocalizer.ltx has the engine
 -- (script_storage.cpp) turn xcv's spawned_phantoms into a module field before compiling. The contact and squad hooks
 -- must find it there too, or a phantom the rotation spawns at a client runs to the host (id 0) and never touches him.
-local gamma = "temp/review/corpus/merged/"
 local XCV_UNLOCAL = { enable_psi_hit = true, tmr = true, phantom_frequency = true, phantoms_appear_at = true,
 	spawned_phantoms = true }
 local function unlocalize(src)
@@ -339,7 +339,8 @@ end
 local function load_xcv(E)
 	local module = setmetatable({}, { __index = E })
 	E.xcv_phantoms = module
-	local fh = assert(io.open(gamma .. "xcv_phantoms.script", "rb"))
+	local path = build_script("gamma", "xcv_phantoms") -- a G.A.M.M.A. mod, as that build runs it
+	local fh = assert(io.open(path, "rb"), path)
 	local src = fh:read("*a")
 	fh:close()
 	setfenv(assert(loadstring(unlocalize(src), "@xcv_phantoms.script")), module)()

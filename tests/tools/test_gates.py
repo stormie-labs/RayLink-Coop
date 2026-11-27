@@ -14,7 +14,7 @@ import pytest
 import check_gates as gates
 from conftest import ROOT
 from gate_support import (
-    LAYERS, ci_build, commit, fake_lua_runner, mark, required, run, sh,
+    LAYERS, ci_build, commit, fake_lua_record, fake_lua_runner, mark, required, run, sh,
     write, write_tests_mark,
 )
 
@@ -758,6 +758,7 @@ def test_tests_mark_is_written_only_after_a_clean_green_run_of_both_heads(repos,
         return code
 
     def finish(native: int, lua: int) -> tuple[int, str]:
+        fake_lua_record(marks, root)  # the Lua run of every variant, after begin dropped the old record
         code = gates.main(["--root", str(root), "--tests-mark", "write", "--state", str(state), "--native", str(native),
                            "--lua", str(lua)])
         return code, capsys.readouterr().out
@@ -789,10 +790,13 @@ def test_tests_mark_is_written_only_after_a_clean_green_run_of_both_heads(repos,
 @pytest.fixture
 def acceptance_runner(repos):
     root, engine, _ = repos
-    for name in ("check_gates.py", "check_layers.py", "run_all_tests.cmd"):
+    for name in ("check_gates.py", "check_layers.py", "check_sets.py", "run_all_tests.cmd"):
         shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
     write(root, "tools/build_tests.cmd", '@echo built > "%~dp0..\\temp\\native-ready"\n@exit /b 0\n')
-    write(root, "tools/test_lua.cmd", '@echo built > "%~dp0..\\temp\\lua-ready"\n@exit /b %STUB_LUA%\n')
+    # the stub Lua suite leaves the record a full run of every variant leaves where run_all_tests.cmd asks for it
+    write(root, "tools/test_lua.cmd", '@echo built > "%~dp0..\\temp\\lua-ready"\n'
+                                      '@if defined COOP_LUA_RECORD (echo variants=anomaly& echo filter=& '
+                                      'echo failed=%STUB_LUA%& echo known=0) > "%COOP_LUA_RECORD%"\n@exit /b %STUB_LUA%\n')
     write(root, "tools/test_luajit.cmd", "@exit /b %STUB_LUAJIT%\n")
     write(root, "tools/persisted_keys.txt", "# no saved names in this tree\n")
     write(root, "tools/mod_names.txt", "# no mod names in this fixture\n")

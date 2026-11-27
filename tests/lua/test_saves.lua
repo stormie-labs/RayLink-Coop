@@ -157,7 +157,7 @@ OPT = { ["other/autosave_timer_new"] = 1 }
 ui_options = { get = function(k) return OPT[k] end }
 function user_name() return "Strelok" end
 
--- game_autosave_new.script of the stock Anomaly 1.5.3 (anomaly-ref\unpacked\scripts), verbatim
+-- game_autosave_new.script of the stock Anomaly 1.5.3, verbatim
 local STOCK_AUTOSAVE = [[
 function on_game_start()
 	RegisterScriptCallback("actor_on_first_update",actor_on_first_update)

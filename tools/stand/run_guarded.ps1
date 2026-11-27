@@ -6,10 +6,15 @@ param(
     [string]$ScriptArgs = '',
     [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
     # outputs (the scenario's .out and .err): the repository's temp\stand, the run history (ignored)
-    [string]$OutDir = (Join-Path $PSScriptRoot '..\..\temp\stand')
+    [string]$OutDir = (Join-Path $PSScriptRoot '..\..\temp\stand'),
+    # the stand's build when run by hand (the runners set RAYLINK_STAND_KIND, which this process and the scenario inherit);
+    # anomaly needs -Stand: only the gamma stand has a default root
+    [ValidateSet('', 'gamma', 'anomaly')][string]$Kind = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($Kind) { $env:RAYLINK_STAND_KIND = $Kind }
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
+Assert-StandRootGiven $PSBoundParameters.ContainsKey('Stand')
 
 function Initialize-GuardJob {
     if ('RayLinkStand.GuardJob' -as [type]) { return }

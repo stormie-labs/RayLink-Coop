@@ -1,5 +1,5 @@
 -- Anomaly Coop temp test (W4 menu): coop_menu_char.script - new character offer, choice window, host check and
--- kit. Real configs\items\settings\new_game_loadouts.ltx from anomaly-ref, engine/UI stand-ins. Not shipped.
+-- kit. Real configs\items\settings\new_game_loadouts.ltx of the stock configs, engine/UI stand-ins. Not shipped.
 -- Game settings patch T7 (docs/GAME_SETTINGS.md section 8): the faction is the world's, the client does not choose it;
 -- the kit is bought from that faction's list only; join_spawn says where the new player appears.
 dofile("tests/lua/support/menu_stubs.lua")

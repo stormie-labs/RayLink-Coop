@@ -114,6 +114,7 @@ def prepare_repos(work: Path) -> None:
     write(root, "tools/layers_allow.txt", ALLOW)
     write(root, "tools/srv_entry.txt", "online_at_server\n")
     write(root, "tools/stock_files.txt", "engine/src/xrGame/Level.cpp\n")
+    write(root, "tools/sets.txt", "common  common  gamedata\n")  # no build: a full Lua run is the plain variant
     for rel, text in MOD_FILES.items():
         write(root, rel, text)
     for rel, text in FILES.items():
@@ -312,6 +313,16 @@ def untouched(original: Path, data: bytes, readonly: bool = True) -> bool:
 
 MOD_ITEMS = b"-- the mod's own coop_items: GAMMA's, not ours\n"
 MOD_USER = b"coop_world_server 1\r\ncoop_nick tester\r\n"
+
+
+def fake_lua_record(marks: Path, root: Path, **override: str) -> Path:
+    """The record a full green Lua run leaves for --tests-mark write (tests/lua/run_all.lua, COOP_LUA_RECORD)."""
+    values = {"variants": " ".join(gates.lua_variants(root)), "filter": "", "failed": "0", "known": "0"}
+    values.update(override)
+    record = marks / gates.LUA_RECORD
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
+    return record
 
 
 def fake_lua_runner(root: Path, stamp: str = "") -> Path:

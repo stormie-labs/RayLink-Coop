@@ -9,9 +9,11 @@
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local function source(name)
-	local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "rb"))
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a")
 	f:close()
 	return s

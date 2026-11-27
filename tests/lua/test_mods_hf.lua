@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 make_actor()
 spawn("coop_player_avatar", vec3(1, 0, 0), nil, { id = 500 })
@@ -83,8 +84,7 @@ local function load_harvester()
 			end })
 		end
 	end
-	local dir = os.getenv("GAMMA_SCRIPTS") or "E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts"
-	setfenv(assert(loadfile(dir .. "/bind_artifact_harvester.script")), env)()
+	setfenv(assert(loadfile((build_script("gamma", "bind_artifact_harvester")))), env)()
 	return env
 end
 bind_artifact_harvester = load_harvester()

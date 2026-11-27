@@ -3,22 +3,23 @@
 -- that. coop_mods_misc restored its personal records (personal_state: the last helmet, the NVG gain and direction, the
 -- FDDA outfit memory, the exo-powers cooldown, the rain drops) only at a load_state with a session: on a Co-op host none
 -- came back, the helmet hotkey forgot the helmet taken off before the save, and the next save in the session wrote the
--- mods' defaults over the records. Real mod functions (the review corpus), as in test_mods_pdata_misc.
+-- mods' defaults over the records. Real mod functions (as G.A.M.M.A. runs them), as in test_mods_pdata_misc.
 local function read(path)
 	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s
 end
-local corpus = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
+local function gamma(name) return (build_script("gamma", name)) end
 local function func(src, name)
 	return assert(src:match("(function " .. name:gsub("([%.:])", "%%%1") .. "%b().-\nend)"), name)
 end
-local helmet_src = read(corpus .. "liz_fdda_redone_headgear_animations_hotkey.script")
-local outfit_src = read(corpus .. "liz_fdda_redone_outfit.script")
-local nvg_src = read(corpus .. "z_beefs_nvgs.script")
-local exo_src = read(corpus .. "exo_powers.script")
-local rain_src = read("temp/stock_scripts/scripts/level_environment.script")
+local helmet_src = read(gamma("liz_fdda_redone_headgear_animations_hotkey"))
+local outfit_src = read(gamma("liz_fdda_redone_outfit"))
+local nvg_src = read(gamma("z_beefs_nvgs"))
+local exo_src = read(gamma("exo_powers"))
+local rain_src = read(gamma("level_environment"))
 local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 

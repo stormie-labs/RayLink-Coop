@@ -6,7 +6,7 @@
 -- search XP, the guide, the Barrier defense - all looked for a local that the game made a field).
 local M = {}
 
--- What the stand's unlocalizers list for the scripts these tests load (E:\RayLinkGames\GAMMA\game-dev\gamedata\configs\
+-- What the stand's unlocalizers list for the scripts these tests load (the stand's gamedata\configs\
 -- unlocalizers, 2026-11-21).
 M.GAMMA = {
 	tasks_guide = { guid = true, curr_guid = true, tbl_way = true, tbl_ignore_Locations = true },

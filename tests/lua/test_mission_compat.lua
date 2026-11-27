@@ -1,10 +1,11 @@
 -- Mission fixes, part 4 (coop_npc_compat): the kill and loot checks of the NTA tasks count every player (audit B finding 3),
 -- mounted guns aim at a client's chest (enemy audit F8), the Gunslinger controller psy drain works on a client (F6).
--- The task scripts are the real GAMMA files when E:\AnomalyCoopGamma is there (GAMMA_SCRIPTS overrides the folder).
+-- The task scripts are the real GAMMA files (GAMMA_SCRIPTS, named by tools\check_gates.py --script-inputs).
 -- Run: tools\test_lua.cmd mission_compat
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 AC_ID = 0 -- the stock script functions defined in this file run in the plain global environment
 
 local function pair()
@@ -23,7 +24,8 @@ local function pair()
 	return H, C, proxy
 end
 
-local function gamma(name) return GAMMA_DIR .. string.char(92) .. name .. ".script" end
+-- the file the build runs, chosen by its provider map (tools\builds): a listed file missing from the input fails
+local function gamma(name) return (build_script("gamma", name)) end
 
 local function read_all(path)
 	local fh = io.open(path, "rb")
@@ -387,13 +389,8 @@ for _, r in ipairs(K0._function_rewrites()) do
 	if r.module == GBO then
 		grok_rewrites[#grok_rewrites + 1] = r
 	else
-		local path = gamma(r.module)
+		local path = build_script("gamma", r.module)
 		local src = read_all(path)
-		if not src and r.archive then
-			-- The stand has no loose override. Use the stock script extracted from the Anomaly archives.
-			path = "../anomaly-ref/unpacked/scripts/" .. r.module .. ".script"
-			src = read_all(path)
-		end
 		check_function_rewrite(r, src, path)
 		presence_count[r.name] = (presence_count[r.name] or 0) + 1
 	end

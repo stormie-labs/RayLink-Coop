@@ -5,11 +5,12 @@
 -- It wraps WPO's functions where they sit: utils_item, and the file locals utils_ui took of them when it loaded (utils_ui.script:93-94,
 -- the trade window's sums). Core: runs under every answer set (tests\lua\support\modes.lua), the same answers in all of them.
 -- WPO here: a stand-in that has WPO's shape (its two wrappers in its own namespace, GetCost / GetStatus kept as globals of it), and
--- the real a_wpo_parts.script when GAMMA_SCRIPTS or temp/gamma_ref/scripts has it.
+-- the real a_wpo_parts.script as G.A.M.M.A. runs it (script_sets.lua build_script; a missing one fails the run).
 -- Run: tools\test_lua.cmd mods_wpo_holder
 local modes = dofile("tests/lua/support/modes.lua")
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 for _, n in ipairs(MODE_FILES) do load_script(n) end
 load_script("coop_npc_players")
 local GO = getmetatable(make_actor(vec3(0, 0, 0)))
@@ -69,16 +70,11 @@ local function as_namespace(name, src)
 end
 
 local function read_real()
-	for _, dir in ipairs({ os.getenv("GAMMA_SCRIPTS") or false, "temp/gamma_ref/scripts" }) do
-		if dir then
-			local fh = io.open(dir .. "/a_wpo_parts.script", "r")
-			if fh then
-				local s = fh:read("*a")
-				fh:close()
-				return s
-			end
-		end
-	end
+	local path = build_script("gamma", "a_wpo_parts")
+	local fh = assert(io.open(path, "r"), path)
+	local s = fh:read("*a")
+	fh:close()
+	return s
 end
 
 -- The real file: its on_game_start reads the part prices (ini_file, utils_data.collect_section); itms_manager.ini_parts at load.
@@ -251,10 +247,6 @@ end
 
 run("stand-in", function() return as_namespace("a_wpo_parts", STAND_IN) end)
 local real = read_real()
-if real then
-	run("G.A.M.M.A.'s a_wpo_parts", function() return load_real(real) end)
-else
-	print("  note G.A.M.M.A.'s a_wpo_parts.script not found (GAMMA_SCRIPTS, temp/gamma_ref/scripts): the stand-in only")
-end
+run("G.A.M.M.A.'s a_wpo_parts", function() return load_real(real) end)
 utils_item = { get_item_cost = stock_cost, get_item_trade_status = stock_status }
 print(string.format("%d passed, %d failed", PASSES, FAILS))

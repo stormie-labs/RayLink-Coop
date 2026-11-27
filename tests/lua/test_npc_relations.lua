@@ -14,15 +14,17 @@ local function function_source(path, first, following)
 	local a = assert(s:find(first, 1, true)); local b = assert(s:find(following, a + #first, true))
 	return s:sub(a, b - 1)
 end
-local corpus = "temp/review/corpus/merged/"
-local stock = "D:/Projects/ForEverything/anomaly-ref/unpacked/scripts/game_relations.script"
-local real_squad = function_source(corpus .. "sim_squad_scripted.script",
+dofile("tests/lua/support/script_sets.lua")
+-- the scenario runs G.A.M.M.A.'s task mods: every script is the one that build runs (its mods, else the stock)
+local function gamma(name) return (build_script("gamma", name)) end
+local stock = gamma("game_relations")
+local real_squad = function_source(gamma("sim_squad_scripted"),
 	"function sim_squad_scripted:set_squad_relation(relation)", "local function reset_animation")
-local real_remove = function_source(corpus .. "sim_squad_scripted.script",
+local real_remove = function_source(gamma("sim_squad_scripted"),
 	"function sim_squad_scripted:remove_squad()", "function sim_squad_scripted:remove_npc(")
 local real_reset = function_source(stock, "function reset_goodwill (", "function is_relation_allowed (")
 local real_set = function_source(stock, "function set_npcs_relation(", "function get_npc_sympathy(")
-local real_sky = read(corpus .. "tasks_skyfall.script")
+local real_sky = read(gamma("tasks_skyfall"))
 -- Regression (build 57): G.A.M.M.A.'s configs\unlocalizers\emission_fix_task_defense_mdata.ltx ([tasks_defense] MDATA)
 -- has the engine (script_storage.cpp) turn the file local MDATA into a module field before the script compiles
 -- ("local MDATA" becomes "MDATA = nil"). Load tasks_defense in that shape, as the game does.
@@ -50,7 +52,7 @@ local function unlocalize(src, unlocals)
 	end
 	return table.concat(out, "\n")
 end
-local real_defense = unlocalize(read(corpus .. "tasks_defense.script"), DEFENSE_UNLOCAL)
+local real_defense = unlocalize(read(gamma("tasks_defense")), DEFENSE_UNLOCAL)
 local original_random = math.random
 local names = modes.names()
 
@@ -163,7 +165,7 @@ for _, role in ipairs(names) do
 		sky_src = assert(compat.rewrite_text(sky_src, compat._rewrites().tasks_skyfall))
 	end
 	tasks_skyfall = module("tasks_skyfall", sky_src)
-	grok_sin_allied_to_mutants = module("grok_sin_allied_to_mutants", read(corpus .. "grok_sin_allied_to_mutants.script"))
+	grok_sin_allied_to_mutants = module("grok_sin_allied_to_mutants", read(gamma("grok_sin_allied_to_mutants")))
 	grok_sin_allied_to_mutants.load_state({})
 	utils_data = { CTime_to_table = function(t) return t.days end,
 		CTime_from_table = function(days) return { days = days } end }

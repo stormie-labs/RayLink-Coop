@@ -3,8 +3,9 @@ MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
-local corpus = "temp/review/corpus/merged/"
-local stock = "../anomaly-ref/unpacked/scripts/"
+dofile("tests/lua/support/script_sets.lua")
+-- the scripts as G.A.M.M.A. runs them (its mods, else the engine's or the stock file)
+local function gamma(name) return (build_script("gamma", name)) end
 local function source(path)
 	local file = assert(io.open(path, "rb"))
 	local contents = file:read("*a")
@@ -75,12 +76,12 @@ simulation_objects = {
 }
 xr_combat_ignore = { safe_zone_npcs = {} }
 utils_obj = { graph_distance = function() return 10 end }
-local ammo_source = source(corpus .. "item_weapon.script")
+local ammo_source = source(gamma("item_weapon"))
 local ammo_start = assert(ammo_source:find("function remove_extra_ammo(", 1, true))
 local ammo_end = assert(ammo_source:find("\nend", ammo_start)) + 3
-load_module("item_weapon", corpus .. "item_weapon.script", ammo_source:sub(ammo_start, ammo_end))
-local cleaner = load_module("release_npc_inventory", stock .. "release_npc_inventory.script")
-local target_prior = load_module("target_prior", corpus .. "target_prior.script")
+load_module("item_weapon", gamma("item_weapon"), ammo_source:sub(ammo_start, ammo_end))
+local cleaner = load_module("release_npc_inventory", gamma("release_npc_inventory"))
+local target_prior = load_module("target_prior", gamma("target_prior"))
 
 local function squad(id, map)
 	local group = { id = id, m_game_vertex_id = map, player_id = "stalker", props = {} }

@@ -1,10 +1,10 @@
 -- Anomaly Coop W11 temp test: every player is a real participant for the NPC AI (Lua side).
--- Loads the REAL stock xr_conditions / xr_combat_ignore / xr_meet (anomaly-ref) on a fake host + client, then
--- coop_npc_players + coop_npc_combat + coop_npc_meet, and checks what NPCs do about a client's proxy.
+-- Loads the REAL xr_conditions / xr_combat_ignore / xr_meet as each script variant runs them on a fake host + client,
+-- then coop_npc_players + coop_npc_combat + coop_npc_meet, and checks what NPCs do about a client's proxy.
 -- Run: tools\test_lua.cmd npc_w11
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local REF = "../anomaly-ref/unpacked/scripts/"
+dofile("tests/lua/support/script_sets.lua")
 
 -- ---------------------------------------------------------------- mini luabind class + xr_logic condlists
 local function install_class(E)
@@ -75,7 +75,8 @@ local function meet_ini(t)
 end
 
 local function load_stock(M, name)
-	local fh = assert(io.open(REF .. name .. ".script", "r"))
+	local path = game_script(name)
+	local fh = assert(io.open(path, "r"), path)
 	local src = fh:read("*a")
 	fh:close()
 	local header = "local this = {} " .. name .. " = this setmetatable(this, {__index = _G}) setfenv(1, this) "

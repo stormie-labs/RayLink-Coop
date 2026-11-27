@@ -2,11 +2,12 @@
 -- nobody's enemy on the authority of his level. The engine leaves him out of every creature's memory there (coop_ai.cpp
 -- npc_ai::debug_unseen, as the stock ai_ignore_actor) and answers coop.debug.unseen(id); here the stock xr_combat_ignore.is_enemy
 -- (wrapped by coop_npc_combat) says "no enemy" for him, as the stock xrs_debug_tools.debug_invis does for the actor under DEV_DEBUG.
--- Loads the REAL stock xr_combat_ignore / xr_conditions (anomaly-ref) on a fake host + client, then coop_npc_players + coop_npc_combat.
+-- Loads the REAL xr_combat_ignore / xr_conditions as each script variant runs them (script_sets.lua game_script) on a fake
+-- host + client, then coop_npc_players + coop_npc_combat.
 -- Run: tools\test_lua.cmd debug_ai
 dofile("tests/lua/support/harness_npc.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local REF = "../anomaly-ref/unpacked/scripts/"
 
 -- ---------------------------------------------------------------- the stock scripts on a fake engine (as test_npc_w11)
 local function install_class(E)
@@ -28,7 +29,8 @@ local function install_class(E)
 end
 
 local function load_stock(M, name)
-	local fh = assert(io.open(REF .. name .. ".script", "r"))
+	local path = game_script(name)
+	local fh = assert(io.open(path, "r"), path)
 	local src = fh:read("*a")
 	fh:close()
 	local header = "local this = {} " .. name .. " = this setmetatable(this, {__index = _G}) setfenv(1, this) "

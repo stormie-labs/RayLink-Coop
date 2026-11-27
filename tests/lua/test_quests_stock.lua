@@ -1,5 +1,6 @@
 -- G14-4: run the stock quest entry points and the active GAMMA assault functor.
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 local TOP = "snitch_top_10_task"
 local QUERY, ANSWER = "mods.quest_stock_rank_req", "mods.quest_stock_rank"
@@ -7,12 +8,8 @@ local rows, owners, factions, vars, ranking, fresh, cfg, tm
 local foreign_community = "actor_bandit"
 
 local function load_quest(name)
-	local path = "temp/review/corpus/merged/" .. name .. ".script"
-	local source = io.open(path, "r")
-	if not source then
-		path = "../anomaly-ref/unpacked/scripts/" .. name .. ".script"
-		source = assert(io.open(path, "r"), path)
-	end
+	local path = game_script(name)
+	local source = assert(io.open(path, "r"), path)
 	local chunk = assert(loadstring(source:read("*a"), "@" .. path))
 	source:close()
 	local env = setmetatable({}, { __index = _G })

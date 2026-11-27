@@ -11,32 +11,24 @@ local server, scenario = ...
 -- of the body and of the players' characters standing there), two clients (1, 2) on that level. The real G.A.M.M.A. code runs:
 -- item_parts (whole file), WPO's evaluate patch and act_fieldstrip (zzzz_arti_jamming_repairs), arti_jamming (whole file),
 -- the dots (z_item_icon_info, whole file) over the real utils_ui cell methods (UICellItem:Update, UICellContainer:UpdateItem,
--- GetID, GetCell_ID). The G.A.M.M.A. scripts come from GAMMA_SCRIPTS, else temp/gamma_ref/scripts.
+-- GetID, GetCell_ID). The G.A.M.M.A. scripts are the ones that build runs (script_sets.lua build_script; a missing one
+-- fails the run, naming its input).
 dofile("tests/lua/support/harness_economy.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local function read_ref(name)
-	for _, dir in ipairs({ os.getenv("GAMMA_SCRIPTS") or false, "temp/gamma_ref/scripts" }) do
-		if dir then
-			local f = io.open(dir .. "/" .. name .. ".script", "r")
-			if f then
-				local s = f:read("*a")
-				f:close()
-				return s
-			end
-		end
-	end
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "r"), path)
+	local s = f:read("*a")
+	f:close()
+	return s
 end
 local SRC = {}
 for _, n in ipairs({ "item_parts", "zzzz_arti_jamming_repairs", "arti_jamming", "z_item_icon_info", "utils_ui" }) do
 	SRC[n] = read_ref(n)
-	if not SRC[n] then
-		print("SKIP mods_wpo_split requires the G.A.M.M.A. script " .. n .. " (GAMMA_SCRIPTS or temp/gamma_ref/scripts)")
-		print("0 passed, 0 failed")
-		return
-	end
 end
 -- Readers the R35 review named (round 2): the workshop's parts scheme (ui_workshop.script:594) and the Autolooter's
--- disassembly filters (z_auto_looter cond_*_disassemble). Their checks run when the scripts are there.
+-- disassembly filters (z_auto_looter cond_*_disassemble).
 local OPT = { ui_workshop = read_ref("ui_workshop"), z_auto_looter = read_ref("z_auto_looter") }
 if scenario == "residual" then
 	for _, name in ipairs({ "indirect_parts_favoriter", "tasks_fetch", "NimbleTrade" }) do

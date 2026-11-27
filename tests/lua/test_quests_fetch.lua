@@ -1,5 +1,5 @@
 -- F4 unit G14-2 (review m15:1, m15:2; docs\reports\2026-11-18-f4-gamma-review.md, G14): the fetch tasks of the Tasks QoL Pack
--- (tasks_fetch.script, the real file: the stand's copy GAMMA_SCRIPTS, else temp\review\corpus\merged) in a session.
+-- (tasks_fetch.script, the real file as G.A.M.M.A. runs it) in a session.
 --   m15:1  the mod pays a fetch task one second after the hand-over from CreateTimeEvent(0, "delay_reward"): the queue keeps one
 --          event per key, a second hand-over within that second lost its payment. Every hand-over gets its own key (task,
 --          character, counter) and its reward context: each player is paid once, to himself, also when he reconnected meanwhile.
@@ -14,7 +14,6 @@
 -- Run: tools\test_lua.cmd quests_fetch
 dofile("tests/lua/support/harness_quests.lua")
 
-local BS = string.char(92)
 
 local function read_file(path)
 	local fh = io.open(path, "rb")
@@ -24,21 +23,9 @@ local function read_file(path)
 	return s
 end
 
-local MOD_SRC, MOD_FROM = nil, nil
-do
-	local list = {}
-	local real = os.getenv("GAMMA_SCRIPTS")
-	if real and real ~= "" then list[#list + 1] = real .. BS .. "tasks_fetch.script" end
-	list[#list + 1] = "temp/review/corpus/merged/tasks_fetch.script"
-	for _, p in ipairs(list) do
-		if not MOD_SRC then MOD_SRC, MOD_FROM = read_file(p), p end
-	end
-end
-if not MOD_SRC then
-	print("  FAIL the real tasks_fetch.script is required (GAMMA_SCRIPTS or temp/review/corpus/merged)")
-	print("0 passed, 1 failed")
-	os.exit(1)
-end
+dofile("tests/lua/support/script_sets.lua")
+local MOD_FROM = build_script("gamma", "tasks_fetch") -- the Tasks QoL Pack's file, as G.A.M.M.A. runs it
+local MOD_SRC = assert(read_file(MOD_FROM), MOD_FROM)
 print("tasks_fetch.script: " .. MOD_FROM)
 
 local COST = { af_x = 4000, bread = 100, medkit = 300 }

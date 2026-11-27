@@ -42,8 +42,13 @@ if errorlevel 1 set "SRC=1"
 python -I "%ROOT%\tests\test_survival_s6_paths.py"
 if errorlevel 1 set "SRC=1"
 if not "%SRC%"=="0" if "%NRC%"=="0" set "NRC=%SRC%"
+rem The Lua suite runs every script variant (a plain install and each build of tools\sets.txt) and records which ran:
+rem tests.ok needs that record to name all of them (check_gates.py lua_record_problem).
+set "COOP_LUA_RECORD=%GATES%\lua.record"
+set "COOP_LUA_VARIANTS="
 call "%ROOT%\tools\test_lua.cmd"
 set "LRC=%ERRORLEVEL%"
+set "COOP_LUA_RECORD="
 python -B -m pytest -q -p no:cacheprovider -m "not external_input" "%ROOT%\tests\tools"
 set "PRC=%ERRORLEVEL%"
 if not "%PRC%"=="0" if "%NRC%"=="0" set "NRC=%PRC%"

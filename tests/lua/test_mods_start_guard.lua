@@ -8,10 +8,11 @@ local function test(name, f)
 	else failed = failed + 1; print("  FAIL " .. name .. ": " .. tostring(err)) end
 end
 
-local function source(name, path)
+-- the scripts as G.A.M.M.A. runs them (its mods, else the engine's or the stock file)
+local function source(name)
 	local env = setmetatable({}, { __index = _G })
 	_G[name] = env
-	local f = assert(loadfile(path))
+	local f = assert(loadfile((build_script("gamma", name))))
 	setfenv(f, env)()
 	return env
 end
@@ -19,6 +20,7 @@ end
 local function fixture(role, late, early, skip_adapter)
 	MODE = role == "none" and "sp" or (role == "client" or role == "srv_player") and "client" or "host"
 	dofile("tests/lua/support/stubs_mods.lua")
+	dofile("tests/lua/support/script_sets.lua")
 	coop_main, coop_route, coop_mods_core, coop_mods_start_guard, coop_mode = nil, nil, nil, nil, nil
 	_coop_route_wrappers = nil
 	if role == "srv_map" then coop.is_map_server = function() return true end end
@@ -58,9 +60,9 @@ local function fixture(role, late, early, skip_adapter)
 	end
 	AddScriptCallback("actor_on_footstep")
 	AddScriptCallback("imgui_on_render")
-	local dte = source("demonized_time_events", "temp/review/corpus/merged/demonized_time_events.script")
-	local knife = source("grok_remove_knife_ammo_on_start", "temp/review/corpus/merged/grok_remove_knife_ammo_on_start.script")
-	local water = source("gameplay_radioactive_water", "temp/stock_scripts/scripts/gameplay_radioactive_water.script")
+	local dte = source("demonized_time_events")
+	local knife = source("grok_remove_knife_ammo_on_start")
+	local water = source("gameplay_radioactive_water")
 	water.get_damage_ms = function() return 0.002 end
 	s.menus, s.debugger = {}, 0
 	ImGui = {
@@ -73,8 +75,8 @@ local function fixture(role, late, early, skip_adapter)
 		debugger_stop, debugger_reconnect, DebuggerMode = nil, nil, false
 	end
 	s.debug_enabled(true)
-	source("_imgui_groups", "temp/review/corpus/merged/_imgui_groups.script")
-	if not late then source("imgui_lua_debug", "temp/review/corpus/merged/imgui_lua_debug.script") end
+	source("_imgui_groups")
+	if not late then source("imgui_lua_debug") end
 	load_script("coop_mods_core")
 	load_script("coop_route").install()
 	local function start_mods()
@@ -91,7 +93,7 @@ local function fixture(role, late, early, skip_adapter)
 		if not skip_adapter then load_script("coop_mods_start_guard").on_game_start() end
 	end
 	if early then start_mods() end
-	if late then source("imgui_lua_debug", "temp/review/corpus/merged/imgui_lua_debug.script") end
+	if late then source("imgui_lua_debug") end
 	function s.tick(ms)
 		for _ = 1, math.ceil((ms or 250) / 250) do
 			NOW = NOW + 250

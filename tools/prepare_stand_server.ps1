@@ -1,4 +1,5 @@
-# Prepares the dedicated host's own instance on a launcher-made stand, as tools\deploy.ps1 does for its stands:
+# Prepares the dedicated host's own instance on a stand (the launcher's, or a plain one of tools\anomaly_stand.py: the
+# steps are the same, -Stand names it), as tools\deploy.ps1 does for its stands:
 # fsgame_server.ltx (the stand's fsgame.ltx with appdata_server\) and appdata_server\ with a user.ltx and the files the
 # mods keep in appdata\. Safe to re-run: an existing user.ltx is kept.
 #   powershell -ExecutionPolicy Bypass -File tools/prepare_stand_server.ps1 -Stand E:\RayLinkGames\GAMMA\game-dev

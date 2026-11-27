@@ -220,20 +220,14 @@ local function mirror_cases(role, map, warnings, news_packets)
 	check(#pda.displayed == 3, "m22:6 a flat recipient PDA still suppresses delivery")
 end
 
--- Fixtures are the active GAMMA scripts used by the blind review, or the configured GAMMA test source.
+-- The scripts as G.A.M.M.A. runs them (script_sets.lua build_script: its mods, else the engine's or the stock file).
+dofile("tests/lua/support/script_sets.lua")
 local function read_gamma(name)
-	for _, dir in ipairs({ "temp/review/corpus/merged", os.getenv("GAMMA_SCRIPTS") or false }) do
-		if dir then
-			local path = dir .. "/" .. name .. ".script"
-			local f = io.open(path, "rb")
-			if f then
-				local body = f:read("*a")
-				f:close()
-				return (body:gsub("\r\n", "\n")), path
-			end
-		end
-	end
-	error("active G.A.M.M.A. script required: " .. name)
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
+	local body = f:read("*a")
+	f:close()
+	return (body:gsub("\r\n", "\n")), path
 end
 
 local function real_surge(role, factor, elapsed, map_authority)

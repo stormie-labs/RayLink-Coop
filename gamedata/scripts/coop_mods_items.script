@@ -640,6 +640,8 @@ end
 local STASH_BOX = "inv_backpack"
 local STASH_SLOT = 13
 local STASH_CLASS = "EQ_BAKPK"
+-- The map spot types a player's stash may carry: the stock one, and the one the running item_backpack gives a stash it
+-- makes (stash_spot). A peer's word names one of them or gets the default.
 local STASH_SPOTS = { treasure_player = true, treasure = true }
 local STASH_NAME_MAX = 64
 local STASH_REACH = 4 -- a backpack on the ground, metres to the player
@@ -647,6 +649,22 @@ local STASH_FREE_REACH = 12
 local STASH_BOX_WAIT_MS = 10000 -- a client: the box of its answer
 local STASH_EMPTY_WAIT_MS = 5000 -- a client: what it took out of the box is on its way
 local STASH_SPOT_WAIT_MS = 15000 -- the world server: a map server's box is on its way
+
+-- The spot type of the item_backpack that runs: the stock script marks a stash "treasure"; a build whose script marks it
+-- otherwise declares that in [coop_backpack_stash] stash_spot of its set (no table of the script tells it). Read once.
+local stash_spot_type
+local function stash_spot()
+	if stash_spot_type then return stash_spot_type end
+	local section = "coop_backpack_stash"
+	local declared = ini_sys:section_exist(section) and ini_sys:r_string_ex(section, "stash_spot") or nil
+	if declared ~= nil and not (type(declared) == "string" and declared:match("^[%w_]+$")) then
+		log("! [%s] stash_spot = %s is no map spot type: the stock \"treasure\" is used", section, tostring(declared))
+		declared = nil
+	end
+	stash_spot_type = declared or "treasure"
+	STASH_SPOTS[stash_spot_type] = true
+	return stash_spot_type
+end
 
 local function stash_section(id)
 	local book = alife_storage_manager.get_state().player_created_stashes
@@ -728,7 +746,7 @@ local function client_stash_made(t)
 	local id = core.lid(tonumber(t.b))
 	local section = t.s
 	if not (id and type(section) == "string") then return end
-	local spot = STASH_SPOTS[t.p] and t.p or "treasure_player"
+	local spot = STASH_SPOTS[t.p] and t.p or stash_spot()
 	local name = tostring(t.t or "")
 	core.when_online(id, nil, function(box)
 		level.map_add_object_spot_ser(id, spot, name)
@@ -783,7 +801,7 @@ local function host_stash_make(t, from)
 	if not box then return refuse("stash_make", from, "the box was not created") end
 	spent[iid] = true
 	alife_release_id(iid)
-	local spot = STASH_SPOTS[t.p] and t.p or "treasure_player"
+	local spot = STASH_SPOTS[t.p] and t.p or stash_spot()
 	local name = type(t.t) == "string" and t.t:sub(1, STASH_NAME_MAX):gsub("%c", " ") or ""
 	note_stash_owner(box.id, who:id()) -- his stash, booked here where the level's mines are judged
 	if coop_mode.decides_world() then
@@ -822,6 +840,7 @@ local function host_stash_free(t, from)
 end
 
 local function install_stash()
+	stash_spot()
 	local ib = core.mod("item_backpack")
 	local policy = { required = true }
 	local use_ready = core.wrap(ib, "actor_on_item_use", "item_backpack.actor_on_item_use", nil, "item_backpack", policy)
@@ -837,7 +856,7 @@ local function install_stash()
 			if not core.active() or coop_mode.writes(self.id) then return orig(self, ...) end
 			if not coop_mode.is_player_mirror() then return end
 			local name = self.input:GetText()
-			client_stash_ask(self.id, name ~= "" and name or stash_name(), "treasure_player")
+			client_stash_ask(self.id, name ~= "" and name or stash_name(), stash_spot())
 			self:Close()
 		end
 	end, "item_backpack", policy)
@@ -846,7 +865,7 @@ local function install_stash()
 			local backpack = core.active() and obj and obj:section() == "itm_actor_backpack" and db.actor
 				and db.actor:item_in_slot(STASH_SLOT)
 			if not backpack or coop_mode.writes(backpack:id()) then return orig(obj, ...) end
-			if coop_mode.is_player_mirror() then client_stash_ask(backpack:id(), stash_name(), "treasure_player", true) end
+			if coop_mode.is_player_mirror() then client_stash_ask(backpack:id(), stash_name(), stash_spot(), true) end
 		end
 	end)
 	if use_wrapped then core.swap_callback("actor_on_item_use", use_old, ib.actor_on_item_use) end
@@ -859,7 +878,8 @@ local function install_stash()
 			local data = { stash_id = box:id(), cancel = false }
 			SendScriptCallback("actor_on_stash_remove", data)
 			if data.cancel then return end
-			level.map_remove_object_spot(box:id(), "treasure_player")
+			-- whichever maker's it carries: this script's own type, or the stock one of a stash the authority made
+			for spot in pairs(STASH_SPOTS) do level.map_remove_object_spot(box:id(), spot) end
 			client_stash_free(box:id())
 		end
 	end)
@@ -890,7 +910,7 @@ local function install_stash()
 		local id = tonumber(t.b)
 		if not id then return end
 		if t.x == true then return stash_unbook(id) end
-		if type(t.s) == "string" then stash_book(id, t.s, STASH_SPOTS[t.p] and t.p or "treasure_player", tostring(t.t or "")) end
+		if type(t.s) == "string" then stash_book(id, t.s, STASH_SPOTS[t.p] and t.p or stash_spot(), tostring(t.t or "")) end
 		-- its owner, in the world's save
 		if type(t.s) == "string" and tonumber(t.o) then note_stash_owner(id, t.o) end
 	end, "world")

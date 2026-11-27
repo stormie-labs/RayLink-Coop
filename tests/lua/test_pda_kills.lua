@@ -1,5 +1,6 @@
 -- PDA info stays local and one observed death gives one personal kill.
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/stock_statistics.lua")
 local EVENT = "mods.pda_stat"
 local PROXY, PEER, BRIDGE = 500, 1, 0x101
 local STALKER_KEYS = { "killed_stalkers_f", "killed_stalkers_e", "killed_stalkers_n" }
@@ -58,6 +59,7 @@ local function new_machine(role, set)
 		with_character = function(_, _, _, _, key) m.legacy[key] = (m.legacy[key] or 0) + 1 end,
 	}
 	e.game_statistics = {
+		actor_statistics = stock_actor_statistics(), -- the keeper reads its rewards (a plain install's)
 		increment_statistic = function(key) m.own[key] = (m.own[key] or 0) + 1 end,
 		increment_npc_statistic = function(npc, key, rank, reputation)
 			m.npc[key] = { npc, rank, reputation }
