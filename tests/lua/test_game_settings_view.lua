@@ -163,7 +163,7 @@ for _, with_mcm in ipairs({ false, true }) do
 	local n_world = #vw.rows.world
 	check(n_world == (with_mcm and 20 or 15), "world: " .. n_world .. " rows" .. (with_mcm and " (five MCM items)" or ""))
 end
-check(#expected("death") == 13 and #expected("party") == 19 and #expected("saves") == 2, "13 / 19 / 2 rows in death / party / saves")
+check(#expected("death") == 14 and #expected("party") == 19 and #expected("saves") == 2, "14 / 19 / 2 rows in death / party / saves")
 
 print("== a row: caption, combo, entries")
 v, dlg = build()
@@ -260,7 +260,7 @@ local share_row, kit_row = v:row("c|coop_death_share"), v:row("c|coop_hardcore_n
 check(share_row.list.enabled == true and v:enabled("c|coop_death_share"), "the share is active while the loss is 'bag'")
 check(kit_row.list.enabled == false and not v:enabled("c|coop_hardcore_new_kit"), "the new kit is greyed in camps mode")
 check(share_row.cap.color ~= nil and kit_row.cap.color ~= nil and share_row.cap.color ~= kit_row.cap.color, "and its caption is dimmed")
-check(#v.rows.death == 13, "both rows are in the list all the time")
+check(#v.rows.death == 14, "both rows are in the list all the time")
 pick(v, dlg, "c|coop_death_drop", 2)
 check(share_row.list.enabled == false, "'stash': the share is greyed")
 pick(v, dlg, "c|coop_death_drop", 3)
@@ -379,7 +379,7 @@ check(out["c|coop_split_levels"] == nil and out["c|coop_story_together"] == nil 
 	"retired flags are absent from the collected new world settings")
 local rules = 0
 for key, raw in pairs(out) do if key:find("^o|coop/coop_session/") then rules = rules + 1; check(type(raw) == "string", key .. " is a string") end end
-check(rules == 16, "all 16 session rules are in (" .. rules .. ")")
+check(rules == 17, "all 17 session rules are in (" .. rules .. ")")
 check(out["o|coop/coop_session/party_fast_travel"] == "true" and out["o|coop/coop_session/gather_radius"] == "20"
 	and out["c|coop_hardcore_new_kit"] == "0" and out["c|coop_death_share"] == "100", "defaults fill the rest, booleans as 1/0 and true/false")
 check(out["o|alife/general/alife_stalker_pop"] == "0.5" and out["o|alife/event/emission_state"] == "true", "world options too")

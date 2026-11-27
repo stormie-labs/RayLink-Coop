@@ -272,12 +272,12 @@ if mode == "hostplay" or mode == "srv_map" then
 
 	local other = item("detector_simple", 0, 0.4)
 	local before = creates
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	request(4, other, b2)
 	local trust = coop_trust.status().xchg_fdda_battery or {}
 	check(answer().why == "owner" and creates == before and trust.failed == 1 and trust.refused == 0,
 		mode .. ": log mode records the claim but never reserves another player's item")
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	request(14, other, b2)
 	trust = coop_trust.status().xchg_fdda_battery or {}
 	check(answer().why == "owner" and creates == before and other:condition() == 0.4 and trust.refused == 1,
@@ -288,7 +288,7 @@ if mode == "hostplay" or mode == "srv_map" then
 	check(answer().ok == true and math.abs(d2:condition() - 0.0001) < 0.00001 and CREATED[#CREATED].cond == 0.4,
 		mode .. ": extraction commits only after creating a charged battery")
 	check(X.reserved(dev_id) == nil, mode .. ": device reservation is released")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	local stale = item("detector_simple", 500, 0.6)
 	request(7, stale, nil, 0.3)
 	trust = coop_trust.status().xchg_fdda_battery or {}

@@ -7,6 +7,7 @@
 
 local core = coop_mods_core
 local PROMPT, REQUEST, RESULT = "g15_lc_prompt", "g15_lc_req", "g15_lc_result"
+local TRANSITIONS, TRANSITIONS_UI = "lc_extra_transitions", "lc_extra_transitions_ui"
 local MAX_ID, MAX_TICKET = 65534, 2147483647
 local REQUEST_MS, FADE_MS = 10000, 3000
 local TRAVEL_OFFER = -1 -- coop_economy_travel.group_teleport: ask the other players on this map
@@ -26,7 +27,7 @@ end
 
 local function install_campfire()
 	local cp = core.mod("campfire_placeable")
-	if not cp then return end
+	local policy = { required = false }
 	for _, key in ipairs({ "gather_wood", "prepare_campfire" }) do
 		core.wrap(cp, key, "campfire_placeable." .. key, function(orig)
 			return function(...)
@@ -37,7 +38,7 @@ local function install_campfire()
 				cp.level = setmetatable({ change_game_time = function() end }, { __index = cp.level })
 				return finish_campfire(cp, saved, pcall(orig, ...))
 			end
-		end)
+		end, "campfire_placeable", policy)
 	end
 end
 
@@ -239,9 +240,11 @@ local function show_prompt(obj)
 	local cfg = config_for(obj)
 	if pending or not (cfg and actor and actor:alive() and within_reach(actor, obj)) then return end
 	if cfg.disable_dialog then return transitions.teleport_actor(actor, obj) end
-	local ui = core.mod("lc_extra_transitions_ui")
-	if not ui then return end
-	local dialog = ui.create_dialog()
+	local ui = core.mod(TRANSITIONS_UI)
+	local ready, create_dialog = core.wrap(ui, "create_dialog", TRANSITIONS_UI .. ".create_dialog", nil, TRANSITIONS_UI,
+		{ required = true })
+	if not ready then return end
+	local dialog = create_dialog()
 	dialog:SetObj(obj)
 	dialog:Show()
 end
@@ -268,18 +271,28 @@ local function prompt_players(obj, cfg)
 end
 
 local function wrap_world_callback(key, callback)
-	local wrapped, orig = core.wrap(transitions, key, "lc_extra_transitions." .. key, function(f)
+	local wrapped, orig = core.wrap(transitions, key, TRANSITIONS .. "." .. key, function(f)
 		return function(...)
 			if not core.active() or coop_mode.decides_world() then return f(...) end
 		end
-	end)
+	end, TRANSITIONS, { required = false })
 	if wrapped then core.swap_callback(callback, orig, transitions[key]) end
 end
 
 local function install_transitions()
-	transitions = core.mod("lc_extra_transitions")
-	stock_teleport = core.fn(transitions, "teleport_actor")
-	if not stock_teleport then return end
+	transitions = core.mod(TRANSITIONS)
+	local policy = { required = false }
+	local ready
+	ready, stock_teleport = core.wrap(transitions, "teleport_actor", "lc_extra_transitions.teleport_actor", nil, TRANSITIONS, policy)
+	if not ready then
+		if transitions then
+			for _, key in ipairs({ "handle_nearby_actor", "actor_on_first_update", "delete_level_transitions" }) do
+				core.wrap(transitions, key, TRANSITIONS .. "." .. key, nil, TRANSITIONS, policy)
+			end
+			core.wrap(xr_conditions, "is_actor_inside_lc", "lc_extra_transitions.is_actor_inside_lc", nil, TRANSITIONS, policy)
+		end
+		return
+	end
 	core.wrap(transitions, "teleport_actor", "lc_extra_transitions.teleport_actor", function(orig)
 		return function(actor, obj, ...)
 			if not core.active() then return orig(actor, obj, ...) end
@@ -289,21 +302,21 @@ local function install_transitions()
 				report("transition start", err)
 			end
 		end
-	end)
+	end, TRANSITIONS, policy)
 	core.wrap(transitions, "handle_nearby_actor", "lc_extra_transitions.handle_nearby_actor", function(orig)
 		return function(actor, obj, ...)
 			if not core.active() then return orig(actor, obj, ...) end
 			local cfg = config_for(obj)
 			if cfg then prompt_players(obj, cfg) end
 		end
-	end)
+	end, TRANSITIONS, policy)
 	core.wrap(xr_conditions, "is_actor_inside_lc", "lc_extra_transitions.is_actor_inside_lc", function(orig)
 		return function(actor, obj, ...)
 			if not core.active() then return orig(actor, obj, ...) end
 			local gate = config_for(obj) and obj or (config_for(actor) and actor)
 			return gate and nearby_players(gate, function() return true end) or false
 		end
-	end, "lc_extra_transitions")
+	end, TRANSITIONS)
 	wrap_world_callback("actor_on_first_update", "actor_on_first_update")
 	wrap_world_callback("delete_level_transitions", "on_option_change")
 	core.on(PROMPT, function(t) show_prompt(object_for(object_id(t.i))) end, "player")
@@ -314,6 +327,16 @@ local function install_transitions()
 		if ticket then respond(from, ticket, false) end
 	end)
 	RegisterScriptCallback("actor_on_update", update)
+	local pool = transitions.lc_pool
+	if type(pool) == "table" then
+		for _, cfg in pairs(pool) do
+			if cfg.to_pos and cfg.to_gvid and not cfg.disable_dialog then
+				local ui = core.mod(TRANSITIONS_UI)
+				core.wrap(ui, "create_dialog", TRANSITIONS_UI .. ".create_dialog", nil, TRANSITIONS_UI, { required = true })
+				break
+			end
+		end
+	end
 end
 
 function on_game_start()

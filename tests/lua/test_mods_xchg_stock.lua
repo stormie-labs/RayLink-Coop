@@ -93,7 +93,7 @@ end
 local X = load_script("coop_mods_xchg")
 X.on_game_start()
 load_script("coop_mods_xchg_stock").on_game_start()
-coop_trust.reset_for_test({ default = "refuse" })
+coop_trust._test.reset({ default = "refuse" })
 
 local function item(owner, section)
 	local se, obj = spawn(section or ITEM, owner:position(), owner:id())

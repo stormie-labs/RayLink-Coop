@@ -146,7 +146,12 @@ end
 
 local function install()
 	local binder = core.mod("bind_container")
-	if not core.fn(binder, "access_inventory") or type(binder.containers) ~= "table" then return end
+	local has_access = core.wrap(binder, "access_inventory", "xchg_stock.access_inventory", nil, "bind_container",
+		{ required = true })
+	if not binder then return end
+	local has_containers = core.wrap(binder, "containers", "xchg_stock.containers", nil, "bind_container",
+		{ required = true, present = type(binder.containers) == "table" })
+	if not (has_access and has_containers) then return end
 	if not xchg.serve(KIND, {
 		check = function(t, from, who)
 			local token, why = target(t, from, who)

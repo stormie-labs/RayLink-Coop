@@ -1,18 +1,23 @@
 // W6 map spots in the Vizor style. Uses the launcher's Playwright and the installed Edge.
-// node tools/make_allies_atlas.mjs [--icons DIR] [--gamedata DIR] [--preview DIR]
+// node tools/make_allies_atlas.mjs --deps-root DIR --icons DIR [--gamedata DIR] [--preview DIR]
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { encodeDdsArgb } from './dds_argb.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const { values } = parseArgs({ options: {
-  icons: { type: 'string', default: 'E:/coop-hud-design/vizor/icons_v2' },
+  'deps-root': { type: 'string' },
+  icons: { type: 'string' },
   gamedata: { type: 'string', default: path.join(root, 'gamedata') },
   preview: { type: 'string' },
 } });
-const require = createRequire(path.resolve(root, '../raylink-launcher/package.json'));
+if (!values['deps-root']) throw new Error('--deps-root is required (the launcher workspace containing playwright-core)');
+if (!values.icons) throw new Error('--icons is required (a directory of source SVGs)');
+const require = createRequire(path.resolve(values['deps-root'], 'package.json'));
+require('./package.json');
 const { chromium } = require('playwright-core');
 
 const atlasSize = 256;
@@ -37,7 +42,10 @@ async function render({ sources, cells, atlasSize, preview }) {
     if (svg.localName !== 'svg' || svg.namespaceURI !== ns) throw new Error('Invalid SVG');
     return svg;
   };
-  const read = (name) => parse(sources[name]);
+  const read = (name) => {
+    if (!sources[name]) throw new Error(`Missing source icon ${name}.svg in --icons`);
+    return parse(sources[name]);
+  };
   const outline = (shape, width) => {
     const dark = shape.cloneNode();
     dark.setAttribute('fill', 'none');
@@ -169,20 +177,6 @@ async function render({ sources, cells, atlasSize, preview }) {
   return { rgba, atlas: atlas.toDataURL('image/png'), sheet: sheet.toDataURL('image/png') };
 }
 
-function encodeDds(rgba) {
-  const header = Buffer.alloc(128);
-  header.write('DDS ');
-  const fields = {
-    4: 124, 8: 0x100f, 12: atlasSize, 16: atlasSize, 20: atlasSize * 4, 28: 1,
-    76: 32, 80: 0x41, 88: 32, 92: 0x00ff0000, 96: 0x0000ff00, 100: 0x000000ff,
-    104: 0xff000000, 108: 0x1000,
-  };
-  for (const [offset, value] of Object.entries(fields)) header.writeUInt32LE(value, Number(offset));
-  const bgra = Buffer.from(rgba, 'base64');
-  for (let i = 0; i < bgra.length; i += 4) [bgra[i], bgra[i + 2]] = [bgra[i + 2], bgra[i]];
-  return Buffer.concat([header, bgra]);
-}
-
 const sources = Object.fromEntries(fs.readdirSync(values.icons)
   .filter((name) => /^map_(?:arrow|badge|pointer|self)(?:_\w+)?\.svg$/.test(name))
   .sort()
@@ -201,7 +195,8 @@ const ddsDir = path.join(values.gamedata, 'textures/ui/coop');
 const xmlDir = path.join(values.gamedata, 'configs/ui/textures_descr');
 fs.mkdirSync(ddsDir, { recursive: true });
 fs.mkdirSync(xmlDir, { recursive: true });
-fs.writeFileSync(path.join(ddsDir, 'ui_coop_allies.dds'), encodeDds(rendered.rgba));
+const rgba = Buffer.from(rendered.rgba, 'base64');
+fs.writeFileSync(path.join(ddsDir, 'ui_coop_allies.dds'), encodeDdsArgb(atlasSize, atlasSize, rgba));
 const xml = [
   '<?xml version="1.0" encoding="windows-1251"?>',
   '<!-- Anomaly Coop (W6 allies UI, Vizor): textures\\ui\\coop\\ui_coop_allies.dds, 256x256 A8R8G8B8, no mips.',

@@ -1,5 +1,5 @@
-// Anomaly Coop unit tests: the host's rules for one side of a client's item move (xrCoop/coop_moves.h, Ruling F2-32,
-// F2 T12 round 1). coop_requests.cpp host_move fills the sides from the game and answers NotOwner / NotAllowed.
+// The host's rules for one side of a client's item move live in xrCoop/coop_moves.h.
+// host_move in coop_requests_moves.cpp fills the sides from the game and answers NotOwner or NotAllowed.
 #include "test_util.h"
 
 #include "coop_moves.h"

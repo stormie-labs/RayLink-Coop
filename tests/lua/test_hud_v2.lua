@@ -165,18 +165,22 @@ local function class_stub(name)
 end
 local CUIScriptWnd = { Update = function() end }
 
--- minimal ltx reader for mod_system_coop.ltx (sections, k = v, ; comments)
-local function ltx(path)
-	local data, sec = {}, nil
-	for line in (readfile(path) or ""):gmatch("[^\r\n]+") do
-		line = line:gsub(";.*$", "")
-		local s = line:match("^%s*%[([%w_]+)%]")
-		if s then
-			sec = s
-			data[sec] = data[sec] or {}
-		elseif sec then
-			local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
-			if k then data[sec][k] = v end
+-- minimal ltx reader for mod_system_coop.ltx (sections, k = v, ; comments); a list of files is read in order, a later
+-- file's ![section] overriding keys as DLTX does
+local function ltx(paths)
+	local data = {}
+	for _, path in ipairs(type(paths) == "table" and paths or { paths }) do
+		local sec
+		for line in (readfile(path) or ""):gmatch("[^\r\n]+") do
+			line = line:gsub(";.*$", "")
+			local s = line:match("^%s*!?%[([%w_]+)%]")
+			if s then
+				sec = s
+				data[sec] = data[sec] or {}
+			elseif sec then
+				local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
+				if k then data[sec][k] = v end
+			end
 		end
 	end
 	return {
@@ -186,7 +190,8 @@ local function ltx(path)
 		data = data,
 	}
 end
-local INI = ltx(ROOT .. "configs/mod_system_coop.ltx")
+-- the Visor panel at the top left is the G.A.M.M.A. layer's declaration (the common default: test_hud_party_skin)
+local INI = ltx({ ROOT .. "configs/mod_system_coop.ltx", "gamedata_gamma/configs/mod_system_coop_hud_gamma.ltx" })
 
 -- ---------------------------------------------------------------- the machine
 local SCRIPTS = { "coop_util", "coop_hud_kit", "coop_hud_hold", "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_trust", "coop_hud_layout", "coop_allies", "coop_allies_map", "coop_core_hud", "coop_hud_markers", "coop_hud_compass", "coop_hud_ping",
@@ -1730,6 +1735,60 @@ M.env.ActorMenu = { get_maingame = function() return nil end }
 fire(M, "on_screen_resolution_changed")
 check(true, "no main window (menu): nothing to do, no error")
 M.env.ui_options, M.env.ActorMenu = nil, nil
+
+-- Testers on vanilla Anomaly: the team panel stood over the minimap (both top left). The panel reads the minimap's rect
+-- from the running HUD (the main window's zone map) and stands under it; hidden or off, there is nothing to avoid.
+print("== the team panel never covers the minimap")
+do
+	local PP
+	for w in pairs(M.hud) do if w.team_panel then PP = w end end
+	local function rect_win(l, t, r, b)
+		return { GetAbsoluteRect = function(_, out) out.x1, out.y1, out.x2, out.y2 = l, t, r, b end }
+	end
+	local reads = 0
+	local zm = { disabled = false }
+	function zm:Background() reads = reads + 1 return rect_win(4, 4, 4 + 292 * KX, 196) end
+	function zm:MapFrame() return rect_win(40, 40, 40 + 118 * KX, 158) end
+	local mainw = { UIZoneMap = zm }
+	M.env.Frect = function()
+		return { set = function(self, a, b, c, d) self.x1, self.y1, self.x2, self.y2 = a, b, c, d return self end }
+	end
+	M.env.ActorMenu = { get_maingame = function() return mainw end }
+	M.env.ui_options = { get = function() return true end }
+	local function first_row()
+		local top, r1
+		for _, r in ipairs(PP.shown) do if not top or r.top < top then top, r1 = r.top, r end end
+		return r1, #PP.shown
+	end
+	local gap = M.env.coop_hud_layout.get().team_minimap_gap or 8
+	fire(M, "on_screen_resolution_changed")
+	run(600, M)
+	local r1, n = first_row()
+	check(PP and n == 7 and r1 and near(r1.base.e.y, 196 + gap) and near(r1.base.e.x, 18 * KX),
+		("vanilla minimap top left: the panel's %d rows start under it (y %.1f)"):format(n, r1 and r1.base.e.y or -1))
+	local B = PP.bounds
+	check(B and (B.t >= 196 or B.l >= 4 + 292 * KX), "the panel's bounds are off the minimap")
+	local before = reads
+	run(2000, M)
+	check(reads == before, "the rect is not read again while nothing changed (" .. (reads - before) .. " reads)")
+	zm.disabled = true -- the option off, or a mod's key
+	run(600, M)
+	r1 = first_row()
+	check(r1 and near(r1.base.e.y, 20), "the minimap off: the panel back at the top")
+	zm.disabled = false
+	run(600, M)
+	r1 = first_row()
+	check(r1 and near(r1.base.e.y, 196 + gap), "on again: under it again")
+	-- a build of mods with the minimap bottom right (G.A.M.M.A.): nothing to avoid
+	function zm:Background() reads = reads + 1 return rect_win(1024 - 210 * KX, 520, 1024, 764) end
+	function zm:MapFrame() return rect_win(1024 - 180 * KX, 560, 1024 - 30 * KX, 740) end
+	fire(M, "on_option_change")
+	run(600, M)
+	r1 = first_row()
+	check(r1 and near(r1.base.e.y, 20) and near(r1.base.e.x, 18 * KX), "minimap bottom right: the panel stays top left")
+	M.env.ActorMenu, M.env.Frect, M.env.ui_options = nil, nil, nil
+	run(600, M)
+end
 
 -- ================================================================
 local unk = {}

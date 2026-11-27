@@ -598,11 +598,8 @@ local function install_events()
 end
 
 local function install_share()
-	local qc = _G["coop_quests_core"]
-	local share = qc and qc.share and qc.share()
-	if not (share and share.up and share.down) then return end
-	share.up(SHARE, up_get, up_set, 2000)
-	share.down(SHARE, down_get, down_set, 2000)
+	coop_mode.share_up(SHARE, up_get, up_set, 2000)
+	coop_mode.share_down(SHARE, down_get, down_set, 2000)
 end
 
 local function actor_on_update()
@@ -628,6 +625,7 @@ function on_game_start()
 	P = coop_npc_players
 	if not rawget(_G, "coop") then return end
 	started = true
+	coop_util.add_status("coop_npc_companions_hire", 161)
 	for _, s in ipairs({ { "count", install_count }, { "events", install_events }, { "share", install_share } }) do
 		local ok, err = pcall(s[2])
 		if not ok then P.report(TAG, "install hire " .. s[1], err) end

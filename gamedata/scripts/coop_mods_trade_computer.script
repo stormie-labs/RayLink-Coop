@@ -60,18 +60,10 @@ local function age(at)
 	return d >= 0 and d or math_huge -- a clock that went back (a new level) makes it old
 end
 
-local function trust(check, ok, fmt, ...)
-	local found, t = pcall(function() return _G.coop_trust end)
-	if not (found and type(t) == "table" and type(t.pass) == "function") then return true end
-	local good, res = pcall(t.pass, check, ok, fmt, ...)
-	return not good or res ~= false
-end
-
--- Recorded by coop_trust, refused in every mode (see the header). The shipped settings name every tcomp_permit_* check "refuse",
--- so the line says "refused", not "let through" (mod_system_coop_trust.ltx).
+-- Refused in every mode (see the header): coop_trust guards each permit check, so it is counted, its line says "dropped"
+-- and no policy row can let it through.
 local function checked(check, ok, from, id)
-	ok = ok and true or false
-	return trust(check, ok, "player #%s, object %s", tostring(from), tostring(id)) and ok
+	return coop_trust.guard(check, not not ok, "player #%s, object %s", tostring(from), tostring(id))
 end
 
 local function distance(a, b)
@@ -288,7 +280,7 @@ local function install_open(m)
 			if not id then return orig(trader_id, ...) end
 			return ask(id, orig)
 		end
-	end)
+	end, MODULE, { required = false })
 end
 
 local function install_ui()
@@ -298,13 +290,16 @@ local function install_ui()
 			computer_open = core.object_id(obj_id, false, true)
 			return orig(obj_id, ...)
 		end
-	end)
+	end, UI_MODULE, { required = true })
 end
 
 function on_game_start()
 	if not rawget(_G, "coop") then return end
 	local m = core.mod(MODULE)
-	if not m then return end
+	if not m then
+		core.wrap(m, "open_trade_by_id", MODULE .. ".open_trade_by_id", nil, MODULE, { required = false })
+		return
+	end
 	core.install("trade_computer", "install_open", install_open, m)
 	core.install("trade_computer", "install_ui", install_ui)
 	core.install("trade_computer", "handlers", function()

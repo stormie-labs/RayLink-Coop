@@ -110,7 +110,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_STAND = pathlib.Path(r"E:\RayLinkGames\GAMMA\game-dev")
 STAND_EXE = ("bin", "AnomalyCoopDX11AVX.exe")
 DEFAULT_EXE = DEFAULT_STAND.joinpath(*STAND_EXE)
-# engine-ci: the worktree tools/ci_sync.py fills and temp/build_guarded_fast.ps1 builds; the exe MSBuild writes
+# engine-ci: the worktree tools/ci_sync.py fills and tools/build_guarded_fast.ps1 builds; the exe MSBuild writes
 CI_EXE = ("_build", "_game", "bin_dbg", "AnomalyDX11AVX.exe")
 CI_BUILD_HEADER = "src/xrCore/raylink_build.h"  # ci_sync writes the build number into the CI copy
 CI_BUILD_DEFINE = re.compile(rb"^#define RAYLINK_BUILD[ \t]+\d+[ \t]*$", re.M)
@@ -823,33 +823,50 @@ def gamma_scripts() -> Optional[pathlib.Path]:
 
 def lua_stamp(root: pathlib.Path) -> str:
     """The stamp tools/test_lua.cmd builds temp/lua/runlua.exe with (RUNLUA_STAMP; the cmd takes it from --lua-stamp):
-    the first 8 hex digits of the SHA-1 of tests/lua/runlua.c, tests/lua/native_coop.cpp, every engine/src/xrCoop file
-    native_coop.cpp names in a line that starts with #include (its second word, quotes off, when that file exists),
-    tools/test_lua.cmd and the lua51.lib it links (lua51_lib), in that order ("missing0" for a file that cannot be
-    read). The lib is part of it: a runner linked to another LuaJIT tests another VM."""
+    the first 8 hex digits of the SHA-1 of tests/lua/runlua.c, tests/lua/native_coop.cpp, every engine/src header the
+    runner compiles through native_coop.cpp, tools/test_lua.cmd and the lua51.lib it links (lua51_lib), in that order
+    ("missing0" for a file that cannot be read). A header counts for a line that starts with #include and names it in
+    quotes: it is looked up in the including file's folder, then in engine/src/xrCoop (the runner's include folder),
+    the first that exists is taken, and it is hashed once, where it is first reached, followed at once by the headers
+    it includes. A change to any header the runner compiles is a change of the runner, however deep the header sits.
+    The lib is part of it: a runner linked to another LuaJIT tests another VM."""
     def part(path: pathlib.Path) -> str:
         try:
             return hashlib.sha1(path.read_bytes()).hexdigest()[:8]
         except OSError:
             return "missing0"
 
+    src = pathlib.Path(os.path.normpath(root / "engine" / "src"))
+    xrcoop = src / "xrCoop"
+    parts: list[str] = []
+    seen: set[pathlib.Path] = set()
+
+    def include(path: pathlib.Path) -> None:
+        try:
+            lines = path.read_bytes().decode("latin-1").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            words = line.split() if line.startswith("#include") else []
+            if len(words) < 2 or len(words[1]) < 3 or not (words[1][0] == words[1][-1] == '"'):
+                continue
+            for folder in (path.parent, xrcoop):
+                header = pathlib.Path(os.path.normpath(folder / words[1][1:-1]))
+                try:
+                    exists = header.is_file()
+                except OSError:
+                    exists = False
+                if not exists:
+                    continue
+                if header not in seen and header.is_relative_to(src):
+                    seen.add(header)
+                    parts.append(part(header))
+                    include(header)
+                break
+
     native = root / "tests" / "lua" / "native_coop.cpp"
-    parts = [part(root / "tests" / "lua" / "runlua.c"), part(native)]
-    try:
-        lines = native.read_bytes().decode("latin-1").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        words = line.split() if line.startswith("#include") else []
-        if len(words) >= 2:
-            name = words[1][1:-1] if len(words[1]) >= 2 and words[1][0] == words[1][-1] == '"' else words[1]
-            header = root / "engine" / "src" / "xrCoop" / name
-            try:
-                exists = header.is_file()
-            except OSError:
-                exists = False
-            if exists:
-                parts.append(part(header))
+    parts += [part(root / "tests" / "lua" / "runlua.c"), part(native)]
+    include(native)
     parts.append(part(root / "tools" / "test_lua.cmd"))
     parts.append(part(lua51_lib(root)))
     return "".join(parts)

@@ -164,7 +164,9 @@ local function install_hold_the_ground()
 	local task = core.mod("tasks_hold_the_ground")
 	local effects = core.mod("xr_effects")
 	local key = "on_flea_market_defense_squad_death"
-	if not (core.fn(task, "spawn") and core.fn(effects, key)) then return end
+	if not core.wrap(task, "spawn", "tasks_hold_the_ground.spawn", nil, "tasks_hold_the_ground",
+		{ required = false }) then return end
+	if not core.wrap(effects, key, "xr_effects." .. key, nil, "xr_effects", { required = true }) then return end
 
 	local record_only = false
 	core.wrap(task, "spawn", "tasks_hold_the_ground.spawn", function(orig)
@@ -297,12 +299,19 @@ end
 
 local function install_functors()
 	local tsf = core.mod("task_status_functor")
-	if not tsf then return 0 end
 	local n = 0
 	for _, task in ipairs(GROUP_TASKS) do
 		local name = task .. "_task_status_functor"
+		local script = "tasks_" .. task
+		-- With the shared table available, let an unloaded task register its own functor.
+		local policy
+		if not tsf then
+			policy = { required = false, reason = "task_status_functor table unavailable" }
+		elseif rawget(_G, script) ~= nil then
+			policy = { required = false }
+		end
 		if core.wrap(tsf, name, "task_status_functor." .. name, function(orig) return group_functor(name, orig) end,
-			"tasks_" .. task) then
+			script, policy) then
 			n = n + 1
 		end
 	end
@@ -349,23 +358,24 @@ local function install_teleports()
 		core.wrap(by, "teleport", "tasks_baba_yaga.teleport", teleport_wrapper("baba_yaga", function()
 			local cfg = core.mod("baba_yaga_configs")
 			return cfg and cfg.teleport_to_location and cfg.teleport_to_location.vector
-		end, 2))
+		end, 2), "tasks_baba_yaga", { required = false })
 		core.wrap(by, "spawn", "tasks_baba_yaga.spawn", function(orig)
 			return function(...)
 				local r = orig(...)
 				if world_active() then CreateTimeEvent("coop_mods_nta", "baba_pull", 0, pull_from_artefact) end
 				return r
 			end
-		end)
+		end, "tasks_baba_yaga", { required = false })
+	else
+		core.wrap(by, "teleport", "tasks_baba_yaga.teleport", nil, "tasks_baba_yaga", { required = false })
+		core.wrap(by, "spawn", "tasks_baba_yaga.spawn", nil, "tasks_baba_yaga", { required = false })
 	end
 	local mi = core.mod("tasks_mirage")
-	if mi then
-		core.wrap(mi, "teleport", "tasks_mirage.teleport", teleport_wrapper("mirage", function(orig)
-			local smart = core.upvalue(orig, "iron_forest_smart")
-			local se = smart and SIMBOARD and SIMBOARD:get_smart_by_name(smart)
-			return se and se.position
-		end, 1))
-	end
+	core.wrap(mi, "teleport", "tasks_mirage.teleport", teleport_wrapper("mirage", function(orig)
+		local smart = core.upvalue(orig, "iron_forest_smart")
+		local se = smart and SIMBOARD and SIMBOARD:get_smart_by_name(smart)
+		return se and se.position
+	end, 1), "tasks_mirage", { required = false })
 end
 
 -------------------------------------------------------------------------------
@@ -444,7 +454,7 @@ end
 
 local function install_mirage()
 	local mi = core.mod("tasks_mirage")
-	if not mi then return end
+	if not core.wrap(mi, "<script>", "tasks_mirage", nil, "tasks_mirage", { required = false }) then return end
 	-- The blast comes down where db.actor stands, every 6 s, and the loop calls itself through this name. With nobody in the
 	-- circle nobody is hit (the stock would blast a player at his camp); the loop goes on, for the group that comes back.
 	core.wrap(mi, "start_explosions_loop", "tasks_mirage.start_explosions_loop", function(orig)
@@ -461,15 +471,16 @@ local function install_mirage()
 				return true
 			end)
 		end
-	end)
-	core.wrap(mi, "spawn_mirages", "tasks_mirage.spawn_mirages", spawn_mirages_for_player)
+	end, "tasks_mirage", { required = true })
+	core.wrap(mi, "spawn_mirages", "tasks_mirage.spawn_mirages", spawn_mirages_for_player,
+		"tasks_mirage", { required = true })
 	-- Copying is done with the online NPC and player on their map, outside the world task's status passes.
 	for _, name in ipairs({ "update_mirages_visual", "give_mirages_weapon" }) do
 		core.wrap(mi, name, "tasks_mirage." .. name, function(orig)
 			return function(...)
 				if not core.active() then return orig(...) end
 			end
-		end)
+		end, "tasks_mirage", { required = true })
 	end
 	local wrapped, old = core.wrap(mi, "npc_on_choose_weapon", "tasks_mirage.npc_on_choose_weapon", function(orig)
 		return function(npc, curr_wpn, flags, ...)
@@ -479,7 +490,7 @@ local function install_mirage()
 			local gun = sample and mirage_gun(npc, sample.section)
 			if gun then flags.gun_id = gun end
 		end
-	end)
+	end, "tasks_mirage", { required = true })
 	if wrapped then
 		core.swap_callback("npc_on_choose_weapon", old, mi.npc_on_choose_weapon)
 		RegisterScriptCallback("npc_on_update", function(npc) sample_mirage(mi, npc) end)
@@ -499,7 +510,8 @@ end
 
 local function install_living_fire()
 	local lf = core.mod("tasks_the_living_fire")
-	if not lf then return end
+	if not core.wrap(lf, "<script>", "tasks_the_living_fire", nil, "tasks_the_living_fire",
+		{ required = false }) then return end
 	local ok = core.wrap(lf, "npc_on_before_hit", "tasks_the_living_fire.npc_on_before_hit", function(orig)
 		fire.orig_hit = orig
 		return function(npc, s_hit, bone_id, ...)
@@ -524,7 +536,7 @@ local function install_living_fire()
 			fire.in_hit = false
 			if not done then error(e, 0) end
 		end
-	end)
+	end, "tasks_the_living_fire", { required = true })
 	if ok then fire.wrapped_hit = lf.npc_on_before_hit end
 
 	-- Revenge on a client's character: the burn at that character, the death on that player's machine.
@@ -558,7 +570,7 @@ local function install_living_fire()
 				return true
 			end)
 		end
-	end)
+	end, "tasks_the_living_fire", { required = true })
 
 	-- Army squads of X-18 turn on every player, not only on the host.
 	core.wrap(lf, "set_x18_military_relation", "tasks_the_living_fire.set_x18_military_relation", function(orig)
@@ -569,7 +581,7 @@ local function install_living_fire()
 			end
 			return r
 		end
-	end)
+	end, "tasks_the_living_fire", { required = true })
 
 	core.wrap(lf, "earthquake_effect", "tasks_the_living_fire.earthquake_effect", function(orig)
 		return function(...)
@@ -585,15 +597,14 @@ local function install_living_fire()
 			end
 			return r
 		end
-	end)
+	end, "tasks_the_living_fire", { required = true })
 end
 
 local function rebind_living_fire()
 	if not fire.wrapped_hit then return end
 	core.swap_callback("npc_on_before_hit", fire.orig_hit, fire.wrapped_hit)
 	-- a coop_* wrapper is view: the hit relay of a map server's level does not find it by its domain
-	local qc = rawget(_G, "coop_quests_core") -- the Core keeps the list, a server's relay calls it (coop_srv_quests_far)
-	if qc and qc.add_death_listener then qc.add_death_listener("npc_on_before_hit", fire.wrapped_hit) end
+	coop_mode.add_death_listener("npc_on_before_hit", fire.wrapped_hit)
 end
 
 local function on_kill_order()
@@ -708,7 +719,7 @@ end
 
 local function install_skyfall()
 	local sky = core.mod("tasks_skyfall")
-	if not sky then return end
+	if not core.wrap(sky, "<script>", "tasks_skyfall", nil, "tasks_skyfall", { required = false }) then return end
 	local event = "physic_object_on_hit_callback"
 	local wrapped, old = core.wrap(sky, event, "tasks_skyfall.physic_object_on_hit_callback", function(orig)
 		return function(obj, damage, dir, who, ...)
@@ -717,7 +728,7 @@ local function install_skyfall()
 			if obj:section() ~= SKY_HELI then return orig(obj, damage, dir, who, ...) end
 			skyfall_hit(sky, obj, who)
 		end
-	end)
+	end, "tasks_skyfall", { required = true })
 	if wrapped then core.swap_callback(event, old, sky[event]) end
 	core.wrap(sky, "is_enemies_with_military", "tasks_skyfall.is_enemies_with_military", function(orig)
 		return function(...)
@@ -738,14 +749,19 @@ local function install_skyfall()
 				if enc and tsk and enc.left_level("skyfall", tsk) then return nil end
 				return orig(tsk, task_id, ...)
 			end
-		end, "tasks_skyfall")
+		end, "tasks_skyfall", { required = true })
 end
 
 -- The ghost's blow is inside a timer the function starts, where db.actor is the host's: the timer runs as the player nearest
 -- to the ghost.
 local function install_mystery()
 	local mots, nu = core.mod("tasks_mystery_of_the_swamps"), core.mod("nta_utils")
-	if not (mots and nu) then return end
+	local has_spawn = core.wrap(mots, "spawn_garbage_ghost", "tasks_mystery_of_the_swamps.spawn_garbage_ghost", nil,
+		"tasks_mystery_of_the_swamps", { required = false })
+	if not mots then return end
+	local has_utils = core.wrap(nu, "<script>", "tasks_mystery_of_the_swamps.spawn_garbage_ghost", nil,
+		"nta_utils", { required = true })
+	if not (has_spawn and has_utils) then return end
 	core.wrap(mots, "spawn_garbage_ghost", "tasks_mystery_of_the_swamps.spawn_garbage_ghost", function(orig)
 		return function(args, ...)
 			if not (world_active() and type(args) == "table" and args.bonk_actor) then return orig(args, ...) end
@@ -773,7 +789,6 @@ local mono = { orig = nil, wrapped = nil, next = 0 }
 
 local function install_monolith()
 	local om = core.mod("operacia_monolith")
-	if not om then return end
 	local ok = core.wrap(om, "actor_on_update", "operacia_monolith.actor_on_update", function(orig)
 		mono.orig = orig
 		return function(...)
@@ -792,7 +807,7 @@ local function install_monolith()
 			}, orig, ...)
 			if not done then core.report("nta", "operation monolith", e) end
 		end
-	end)
+	end, "operacia_monolith", { required = false })
 	if ok then mono.wrapped = om.actor_on_update end
 end
 
@@ -815,20 +830,18 @@ end
 
 local function install_factions()
 	local uo = core.mod("tasks_urgent_orders")
-	if uo then
-		core.wrap(uo, "is_from_duty", "tasks_urgent_orders.is_from_duty", function(orig)
-			return function(...)
-				if not world_active() then return orig(...) end
-				return urgent_side() == "dolg"
-			end
-		end)
-		core.wrap(uo, "is_from_army", "tasks_urgent_orders.is_from_army", function(orig)
-			return function(...)
-				if not world_active() then return orig(...) end
-				return urgent_side() == "army"
-			end
-		end)
-	end
+	core.wrap(uo, "is_from_duty", "tasks_urgent_orders.is_from_duty", function(orig)
+		return function(...)
+			if not world_active() then return orig(...) end
+			return urgent_side() == "dolg"
+		end
+	end, "tasks_urgent_orders", { required = false })
+	core.wrap(uo, "is_from_army", "tasks_urgent_orders.is_from_army", function(orig)
+		return function(...)
+			if not world_active() then return orig(...) end
+			return urgent_side() == "army"
+		end
+	end, "tasks_urgent_orders", { required = false })
 	local dlg = core.mod("dialogs")
 	core.wrap(dlg, "actor_true_isg", "dialogs.actor_true_isg", function(orig)
 		return function(...)
@@ -848,15 +861,14 @@ local function install_factions()
 		end
 	end, "dialogs_lostzone")
 	local u = core.mod("utils_slht")
-	if not u then return end
 	-- A running storyline is not ended by the army player leaving: the disabled info fails its tasks for good.
-	core.wrap(u, "valid_faction_actor", "utils_slht.valid_faction_actor", function(orig)
+	local valid_faction = core.wrap(u, "valid_faction_actor", "utils_slht.valid_faction_actor", function(orig)
 		return function(...)
 			if orig(...) then return true end
 			return world_active() and (has_alife_info("hidden_threat_start") or any_of_faction("army"))
 		end
-	end)
-	core.wrap(u, "actor_in_smart", "utils_slht.actor_in_smart", function(orig)
+	end, "utils_slht", { required = false })
+	local actor_in_smart = core.wrap(u, "actor_in_smart", "utils_slht.actor_in_smart", function(orig)
 		return function(smart, dist, ...)
 			if orig(smart, dist, ...) then return true end
 			if not world_active() then return false end
@@ -865,7 +877,8 @@ local function install_factions()
 			local r = dist or 5
 			return d <= r * r
 		end
-	end)
+	end, "utils_slht", { required = false })
+	if not (valid_faction and actor_in_smart) then return end
 	-- The cut scenes of the storyline move db.actor: on every player's own machine, like the stock teleports of a scene.
 	local logic = core.mod("coop_npc_logic")
 	if logic then
@@ -971,7 +984,17 @@ end
 function on_game_start()
 	if not api then return end
 	local nu = core.mod("nta_utils")
-	if nu then
+	local utils_required = false
+	if not nu then
+		for _, point in ipairs({ { "tasks_hold_the_ground", "spawn" }, { "tasks_baba_yaga", "teleport" },
+			{ "tasks_mirage", "teleport" }, { "tasks_the_living_fire", "npc_on_before_hit" } }) do
+			local script, key = point[1], point[2]
+			local task = core.mod(script)
+			if task then utils_required = true end
+			core.wrap(task, key, script .. "." .. key, nil, script, { required = false })
+		end
+	end
+	if core.wrap(nu, "<script>", "nta.install_helpers", nil, "nta_utils", { required = utils_required }) then
 		core.install("nta", "install_helpers", function() install_helpers(nu) end)
 		core.install("nta", "hold the ground", install_hold_the_ground)
 		core.install("nta", "install_teleports", install_teleports)
@@ -980,7 +1003,8 @@ function on_game_start()
 	core.install("nta", "install_monolith", install_monolith) -- the storyline pack comes without NTA as well
 	core.on("nta_kill", on_kill_order, "client")
 	core.install("nta", "skyfall events", function()
-		if not core.mod("tasks_skyfall") then return end
+		if not core.wrap(core.mod("tasks_skyfall"), "<script>", "tasks_skyfall", nil, "tasks_skyfall",
+			{ required = false }) then return end
 		core.set_limit(SKY_HIT, 64, 32)
 		core.on(SKY_HIT, skyfall_fact, "world")
 		core.on(SKY_COVER, skyfall_lose_cover, "player")

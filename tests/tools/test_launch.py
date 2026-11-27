@@ -37,6 +37,14 @@ def launch(root: Path, *args: str) -> str:
     return r.stdout
 
 
+def test_coop_launch_requires_explicit_game_dir(work):
+    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(LAUNCH),
+           "a", "-ExeName", f"{work.name}-missing.exe", "-NoStart"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    assert r.returncode != 0
+    assert "GameDir" in r.stdout + r.stderr, r.stdout + r.stderr
+
+
 def test_no_start_prints_the_command(work):
     root = make_root(work)
     out = launch(root, "b", "-Connect", "127.0.0.1")

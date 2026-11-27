@@ -11,7 +11,7 @@ local function start(M)
 		modes.live(facade, function(name) return load_script(M, name) end)
 	end
 	load_script(M, "coop_mods_core")
-	load_script(M, "coop_trust").reset_for_test({ default = "log" })
+	load_script(M, "coop_trust")._test.reset({ default = "log" })
 	M.windows = {}
 	M.env.ui_events = { MESSAGE_BOX_OK_CLICKED = 1, MESSAGE_BOX_YES_CLICKED = 2, MESSAGE_BOX_NO_CLICKED = 3 }
 	M.env.ui_freeplay_dialog = {

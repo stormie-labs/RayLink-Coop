@@ -413,36 +413,6 @@ TEST(progress_rules_coop_host_unused_budget_carried_to_a_late_report)
 	CHECK_EQ(c.out.rank, 1110);
 }
 
-TEST(progress_rules_coop_host_pushed_budget)
-{
-	pr::Book book;
-	Window win;
-	win.rank = 25;
-	FactionAnswer f;
-	book.check(kPeer, kChar, report(values(1000, 50, 3), values(1000, 50, 3)), modes(pr::Trust::Refuse), 0, win, f);
-	// coop.progress.budget(peer, 1000, 0): an achievement the ledger did not see
-	CHECK(book.add_credit(kPeer, 1000, 0, 5000));
-	const pr::Outcome o =
-	    book.check(kPeer, kChar, report(values(2020, 50, 3), values(1000, 50, 3)), modes(pr::Trust::Refuse), 6000, win, f);
-	CHECK_EQ(int(o.failed), 0);
-	CHECK_EQ(o.out.rank, 2020);
-	// capped, and it runs out
-	CHECK(book.add_credit(kPeer, pr::kMaxPoints, pr::kMaxPoints, 7000));
-	REQUIRE(book.find(kPeer) != nullptr);
-	CHECK(book.find(kPeer)->credit.rank <= pr::kMaxCreditRank);
-	CHECK(book.find(kPeer)->credit.reputation <= pr::kMaxCreditReputation);
-	const pr::Outcome late = book.check(kPeer, kChar, report(values(9000, 50, 3), values(2020, 50, 3)),
-	    modes(pr::Trust::Refuse), 7000 + pr::kCreditMs + 1, win, f);
-	CHECK_EQ(int(late.failed), int(pr::kRank));
-	CHECK_EQ(late.out.rank, 2045);
-	// before the first report of the peer: kept for him
-	pr::Book early;
-	CHECK(early.add_credit(kPeer, 500, 0, 0));
-	const pr::Outcome first =
-	    early.check(kPeer, kChar, report(values(1500, 50, 3), values(1000, 50, 3)), modes(pr::Trust::Refuse), 100, win, f);
-	CHECK_EQ(int(first.failed), 0);
-}
-
 TEST(progress_rules_coop_host_community)
 {
 	pr::Book book;
@@ -562,16 +532,23 @@ TEST(progress_rules_coop_host_sweep_drops_left_players)
 {
 	pr::Book book;
 	Window win;
+	win.rank = pr::kMaxPoints;
+	win.reputation = pr::kMaxPoints;
 	FactionAnswer f;
-	book.check(1, 100, report(values(1, 1, 3), values(1, 1, 3)), modes(pr::Trust::Log), 0, win, f);
-	book.check(2, 200, report(values(1, 1, 3), values(1, 1, 3)), modes(pr::Trust::Log), 0, win, f);
-	CHECK(book.add_credit(5, 10, 0, 0)); // pushed for a peer that never reports
-	CHECK_EQ(book.size(), size_t(3));
+	const auto initial = values(1, 1, 3);
+	book.check(1, 100, report(values(2, 2, 3), initial), modes(pr::Trust::Log), 0, win, f);
+	book.check(2, 200, report(initial, initial), modes(pr::Trust::Log), 0, win, f);
+	CHECK_EQ(book.size(), size_t(2));
 	auto proxy_of = [](uint32_t peer) -> uint16_t { return peer == 1 ? uint16_t(100) : pr::kNoCharacter; };
-	CHECK_EQ(book.sweep(proxy_of, 1000), size_t(1)); // peer 2 left; peer 5's credit is still young
-	CHECK(book.find(1) != nullptr && book.find(2) == nullptr && book.find(5) != nullptr);
-	CHECK_EQ(book.sweep(proxy_of, pr::kCreditMs + 1), size_t(1));
-	CHECK(book.find(5) == nullptr && book.find(1) != nullptr);
+	CHECK_EQ(book.sweep(proxy_of, pr::kCreditMs), size_t(1));
+	CHECK(book.find(2) == nullptr);
+	REQUIRE(book.find(1) != nullptr);
+	CHECK_EQ(book.find(1)->credit.rank, pr::kMaxCreditRank);
+	CHECK_EQ(book.find(1)->credit.reputation, pr::kMaxCreditReputation);
+	CHECK_EQ(book.sweep(proxy_of, pr::kCreditMs + 1), size_t(0));
+	REQUIRE(book.find(1) != nullptr);
+	CHECK_EQ(book.find(1)->credit.rank, int64_t(0));
+	CHECK_EQ(book.find(1)->credit.reputation, int64_t(0));
 	// a slot that now names another character is a join of its own: dropped
 	auto moved = [](uint32_t) -> uint16_t { return uint16_t(101); };
 	CHECK_EQ(book.sweep(moved, pr::kCreditMs + 2), size_t(1));
@@ -581,18 +558,18 @@ TEST(progress_rules_coop_host_sweep_drops_left_players)
 TEST(progress_rules_book_is_bounded)
 {
 	pr::Book book;
-	for (uint32_t p = 0; p < uint32_t(pr::kMaxPeers); ++p)
-		CHECK(book.add_credit(p + 100, 1, 1, 0));
-	CHECK(!book.add_credit(9999, 1, 1, 0));
-	CHECK_EQ(book.size(), pr::kMaxPeers);
-	// a player's report still finds room: an entry that only holds pushed points gives way
 	Window win;
 	FactionAnswer f;
-	const pr::Outcome o = book.check(kPeer, kChar, report(values(1, 1, 3), values(1, 1, 3)), modes(pr::Trust::Log), 0, win, f);
+	const auto initial = report(values(1, 1, 3), values(1, 1, 3));
+	constexpr uint32_t first_peer = 100;
+	for (uint32_t p = 0; p < uint32_t(pr::kMaxPeers); ++p)
+		book.check(first_peer + p, uint16_t(first_peer + p), initial, modes(pr::Trust::Log), 0, win, f);
+	CHECK_EQ(book.size(), pr::kMaxPeers);
+	const pr::Outcome o = book.check(kPeer, kChar, initial, modes(pr::Trust::Log), 0, win, f);
 	CHECK(o.baseline);
+	CHECK(book.find(first_peer) == nullptr);
 	CHECK(book.find(kPeer) != nullptr);
 	CHECK_EQ(book.size(), pr::kMaxPeers);
-	CHECK(!book.add_credit(kPeer, -1, 0, 0)); // negative points are a caller bug: refused
 }
 
 // ---------------------------------------------------------------- the book: the world server (Server mode)

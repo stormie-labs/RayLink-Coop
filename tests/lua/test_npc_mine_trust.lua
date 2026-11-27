@@ -19,7 +19,7 @@ local function setup(trust_modes)
 		modes.live(load_script(M, "coop_mode"), function(name) return load_script(M, name) end)
 		E.coop_npc_players = load_script(M, "coop_npc_players")
 		E.coop_trust = load_script(M, "coop_trust")
-		E.coop_trust.reset_for_test(trust_modes or { default = "log" })
+		E.coop_trust._test.reset(trust_modes or { default = "log" })
 		E.txr_mines = { plant_bomb = function() M.stock_plant = true end, _mines = {}, trigger_mine = function() end }
 		E.actor_effects = { play_item_fx = function(f) M.item_fx = f end }
 		M.released = {}

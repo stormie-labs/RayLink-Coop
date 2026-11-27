@@ -25,9 +25,10 @@ local ORDER = {
 	"coop_mods_core",
 	"coop_hud_depth",
 	"coop_client_binders", -- a client's binder patches, the last of the old lines
+	"coop_mode",
 }
 -- registered, no place named: after the lines above, in the order of registration
-local NO_PLACE = { "coop_mode", "coop_saves" }
+local NO_PLACE = { "coop_saves" }
 
 local function source_of(name)
 	local fh = io.open("gamedata/scripts/" .. name .. ".script", "rb")

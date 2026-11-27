@@ -187,11 +187,11 @@ modes.install(coop_mode, name, OVERRIDES)
 
 -- mods.nim_held is the world's word only (the keeper of the money to the map servers): reserved, so the Lua ingress
 -- refuses it from any other sender; mods.nim_done goes the other way and is not
-coop_trust.reset_for_test({ default = "refuse" })
+coop_trust._test.reset({ default = "refuse" })
 check(N ~= nil and coop_world_events.allows("mods.nim_held", BRIDGE2) == false
 	and coop_world_events.allows("mods.nim_held", 0) == true and coop_world_events.allows("mods.nim_done", BRIDGE) == true,
 	"mods.nim_held is reserved for the world (coop_world_events.reserve), mods.nim_done is not")
-coop_trust.reset_for_test({ default = "log" })
+coop_trust._test.reset({ default = "log" })
 
 -------------------------------------------------------------------------------
 -- helpers
@@ -419,7 +419,7 @@ elseif name == "hostplay" then
 	check(x.ok == true and counter("nimble_parts").failed == 1 and counter("nimble_parts").refused == 0 and BOOK[1] == 0,
 		"co-op host: worn parts in log mode are logged and let through")
 	check(log_has("would be refused") ~= nil, "co-op host: ... the trust line says it would be refused")
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	BOOK[1] = 50000
 	local worn2 = gun(500, nil, { barrel = 10 })
 	hold_req("1:7:52", 1)
@@ -432,7 +432,7 @@ elseif name == "hostplay" then
 	check(x.ok == false and x.why == "far" and not gone(g5) and BOOK[1] == 50000,
 		"co-op host: no trader near him in refuse mode: refused, the hold given back")
 	trader._pos = vec3(21, 0, 0)
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 
 	-- the envelope: a hold without a valid op is dropped, an unknown upgrade refused, three open holds at most
 	local n = sent_count("mods.nim_hold_r")
@@ -719,7 +719,7 @@ elseif name == "srv_world" then
 
 	-- B-REV F5: only the map server of his map settles a player's hold, in every trust mode (always on)
 	for i, tm in ipairs({ "log", "refuse", "off" }) do
-		coop_trust.reset_for_test({ default = tm })
+		coop_trust._test.reset({ default = tm })
 		local function op(n) return "1:7:" .. (100 + 10 * i + n) end
 		BOOK[1] = 50000
 		hold_req(op(0), 1)
@@ -741,7 +741,7 @@ elseif name == "srv_world" then
 	end
 	check(counter("nimble_done_level").failed == 0 and counter("nimble_done_sender").failed == 0,
 		"world server: the trust mode off counts nothing")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	ev("nim_done", { p = 1, h = "1:7:9", c = 0 }, BRIDGE2)
 	ev("nim_done", { p = 1, h = "1:7:9", c = 0 }, 0x105)
 	check(counter("nimble_done_level").failed == 1 and counter("nimble_done_level").guard == true

@@ -1,7 +1,7 @@
 -- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - shared tasks in Lua (gamedata\scripts\coop_tasks.script): who took a task, who gets what its end hands
-	out, and the patches of the stock task_manager. Engine side: src\xrGame\coop\coop_story.cpp.
+	out, and the patches of the stock task_manager. Engine side: src\xrGame\coop\coop_story_tasks.cpp (task routing and verdicts), dispatched from coop_story.cpp.
 
 	One task manager for the whole group: the deciding process's Anomaly task_manager. The engine layer (coop_story)
 	already mirrors the engine task list (texts, targets, states, PDA spots) to every client. The task scripts do the same
@@ -82,8 +82,8 @@
 	    other report of "who did it" (docs\MESSAGES.md, docs\ABSENT_REWARDS.md) share. Host only.
 	  coop_tasks_rewards.money_line(peer, n) -> the "money received" line on that player's machine for money the host
 	    changed outside a task reward (the achievement money of coop_quests_pda). Host only.
-	Called by the engine (coop_story.cpp): coop_tasks.host_note(task_id, "taker"|"finisher", peer),
-	coop_tasks.host_state_verdict, coop_tasks.print_status.
+	Called by the engine: coop_tasks.host_note(task_id, "taker"|"finisher", peer) and coop_tasks.host_state_verdict
+	from coop_story_tasks.cpp (lua_note, lua_task_state_ok), coop_tasks.print_status from coop_story.cpp.
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace (nil on an exe without co-op)
@@ -183,13 +183,15 @@ function host.aud_rec(id)
 	return m and type(m.record) == "function" and m.record(id) or nil
 end
 
--- May `peer` see task `id`? A map server's bridge (peer >= 0x100) always; peer 0 of a dedicated world server is nobody.
+-- May `peer` see task `id`? A map server's registered route always; peer 0 of a dedicated world server is nobody; any
+-- other sender sees it only when the engine classes it as a player's slot.
 function host.aud_sees(id, peer)
 	local rec = host.aud_rec(id)
 	if not rec then return true end
 	if type(peer) ~= "number" then return false end
-	if peer >= 0x100 then return true end
+	if coop_mode.from_level(peer) then return true end
 	if peer == 0 and coop_mode.decides_world() and not coop_mode.seat_plays(0) then return false end
+	if peer ~= 0 and not api.is_player_peer(peer) then return false end
 	local c = character_of(peer)
 	return c ~= nil and rec.inn[c] == true
 end
@@ -302,7 +304,7 @@ function run_as(peer, fn, ...)
 	return unpack(res, 2)
 end
 
--- coop_story.cpp: a client asked through the engine requests (TaskReqGive / TaskReqState).
+-- coop_story_tasks.cpp: a client asked through the engine requests (TaskReqGive / TaskReqState).
 function host_note(id, kind, peer)
 	peer = tonumber(peer)
 	if type(id) ~= "string" or not peer then return end
@@ -324,7 +326,7 @@ function taker_money(id)
 	if not world_active() or not peer or peer == 0 then return nil end
 	return ledger_money(peer)
 end
--- Called by the engine (coop_story.cpp host_on_task_state, lua_task_state_ok) on the host for a client's TaskReqState, before
+-- Called by the engine (coop_story_tasks.cpp host_on_task_state, lua_task_state_ok) on the host for a client's TaskReqState, before
 -- it notes the finisher or changes the task, whether the request is "explicit" or not. st: 2 completed, 0 failed. `from` is the
 -- transport's sender, bridge: it is a map server. timed_out: the host's own clock says the task's time ran out (the engine's
 -- fail of a task with a time limit). explicit: a script's set_task_state (else the client's own task check). False: refuse.
@@ -528,7 +530,7 @@ local function patch_task_manager()
 			end
 			if world_active() and type(id) == "string" then
 				-- split levels: may this player take it (coop_conditions_stock.may_take)? A give for a player - his Lua request (ops.give
-				-- asked already) or the engine's TaskReqGive (coop_story.cpp host_on_task_give: lua_note "taker", then this) - is
+				-- asked already) or the engine's TaskReqGive (coop_story_tasks.cpp host_on_task_give: lua_note "taker", then this) - is
 				-- asked before anything of it is made; a script's give for nobody is not the storyline's to refuse.
 				if (host.exec_peer or host.taker_note[id]) and host.take_asked ~= id then
 					local sl = rawget(_G, "coop_conditions_stock")
@@ -790,10 +792,10 @@ local function register_events()
 	local cm = coop_main
 	cm.add_event_handler(EV_REQ, guarded("task request", coop_tasks_requests.host_on_request))
 	cm.add_event_handler(EV_SYNC, guarded("task sync", function(_, from)
-		if world_active() and type(from) == "number" and from ~= 0 then
+		if world_active() and type(from) == "number" and from ~= 0 and (api.is_player_peer(from) or coop_mode.from_level(from)) then
 			-- split levels: a character the tasks of now have not judged yet (a late joiner) is judged once, here
 			local aud = task_audience()
-			local gained = from < 0x100 and aud and aud.judge_new and aud.judge_new(character_of(from)) == true
+			local gained = api.is_player_peer(from) and aud and aud.judge_new and aud.judge_new(character_of(from)) == true
 			coop_tasks_mirror.host_full_sync(from)
 			if gained and type(api.story_resend_tasks) == "function" then pcall(api.story_resend_tasks, from) end
 			local rg = coop_reward_group

@@ -104,6 +104,15 @@ end
 print("== setup")
 local Hm = machine("host", 0)
 local Cm = machine("client", 1)
+local radio = { RF_targets = {} }
+local function add_target(id, freq, dist)
+	radio.RF_targets[id] = { freq = freq, dist = dist }
+end
+local function clear_target(id)
+	radio.RF_targets[id] = nil
+end
+radio.add_target, radio.clear_target = add_target, clear_target
+Hm.env.item_radio = radio
 setup_world(Hm)
 setup_world(Cm)
 local proxy = Hm.new_obj(500, "coop_player_avatar", vec(4, 0, 0), { _stalker = true }) -- client's character on the host
@@ -119,6 +128,11 @@ check(Hm.handlers["quests.offer_req"] and Cm.handlers["quests.offer"] and Hm.han
 print("== core codec")
 do
 	local qc = Hm.env.coop_quests_core
+	local fixture = "{s1:x{s1:ys4:;=,%}}"
+	check(qc.ser({ x = { y = ";=,%" } }) == fixture and qc.des(fixture).x.y == ";=,%",
+		"nested quest payload keeps the length-prefixed wire bytes")
+	check(qc.ser(0.1) == "n0.10000000000000001;" and qc.ser(false) == "F" and qc.des("F") == false,
+		"quest scalars keep the precise number and boolean spellings")
 	local v = { a = 1, b = "x;y=z:s5:", c = { 1, 2, { deep = true } }, [7] = false, f = function() end }
 	local s = qc.ser(v)
 	local back = qc.des(s)
@@ -286,21 +300,19 @@ for _, n in ipairs(Cm.news) do if n == "out:vodkax1" then got_news = true end en
 check(got_news and not (function() for _, n in ipairs(Hm.news) do if n == "out:vodkax1" then return true end end end)(),
 	"the requester sees the item news, not the host")
 
--- RF target mirrored
-print("== RF targets")
-Hm.env.item_radio = { RF_targets = {}, add_target = function(id, f, d) Hm.env.item_radio.RF_targets[id] = { freq = f, dist = d } end,
-	clear_target = function(id) Hm.env.item_radio.RF_targets[id] = nil end }
-Cm.env.item_radio = { RF_targets = {} }
-Hm.env.coop_quests_party = Hm.env.coop_quests_party -- (module)
--- patch_rf ran at install time without item_radio: install it now through a fresh first update
-do
-	local p = load_script(Hm, "coop_quests_party")
-	p.on_game_start()
-	fire(Hm, "actor_on_first_update")
+print("== quest party leaves RF to the radio adapter")
+check(radio.add_target == add_target and radio.clear_target == clear_target, "quest party leaves stock RF entry points alone")
+check(Cm.handlers["quests.rf"] == nil, "quest party registers no RF route")
+local first = #Hm.sent + 1
+radio.add_target(4242, 171, 75)
+radio.clear_target(4242)
+local quest_rf = false
+for i = first, #Hm.sent do
+	if Hm.sent[i].name == "quests.rf" then quest_rf = true end
 end
-Hm.env.item_radio.add_target(4242, 171, 75)
-pump()
-check(Cm.env.item_radio.RF_targets[4242] and Cm.env.item_radio.RF_targets[4242].freq == 171, "host's RF target added on the client")
+check(not quest_rf, "stock RF calls send no quest event")
+Hm.env.coop_quests_party.print_status()
+check(has_log(Hm, "host data sent") and not has_log(Hm, "RF targets sent"), "party status omits the retired RF counter")
 
 -- measurement HUD on the client
 print("== client measurement HUD")

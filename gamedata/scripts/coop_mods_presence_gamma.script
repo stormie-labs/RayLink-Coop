@@ -93,14 +93,17 @@ end
 
 local function install_dao()
 	local dao = core.mod("drx_da_main")
-	local bind = dao and core.mod("bind_anomaly_field")
+	if not core.wrap(dao, "<script>", TAG .. ".darkness_effect", nil, "drx_da_main", { required = false }) then return end
+	local bind = core.mod("bind_anomaly_field")
 	local class = bind and bind.anomaly_field_binder
-	if not core.fn(class, "update") then return end
+	local has_update = core.wrap(class, "anomaly_field_binder.update", TAG .. ".darkness_binder", nil, "bind_anomaly_field",
+		{ required = true, present = core.fn(class, "update") ~= nil, reason = "binder update unavailable" })
+	if not has_update then return end
 	local wrapped, effect = core.wrap(dao.anomalies_near_actor_functions, DARKNESS, TAG .. ".darkness_effect", function(orig)
 		return function(...)
 			if not core.active() then return orig(...) end
 		end
-	end)
+	end, "drx_da_main", { required = true })
 	if not wrapped then return end
 	core.wrap(class, "update", TAG .. ".darkness_binder", function(orig)
 		return function(self, ...)
@@ -231,8 +234,10 @@ end
 
 local function install_rf()
 	packages = core.mod("tb_rf_receiver_packages")
-	if not packages then return end
-	radio = core.mod("item_radio")
+	if packages then
+		radio = core.mod("item_radio")
+		core.wrap(radio, "<script>", TAG .. ".rf_update", nil, "item_radio", { required = true })
+	end
 	local wrapped, stock_update = core.wrap(packages, "actor_on_update", TAG .. ".rf_update", function(orig)
 		return function(...)
 			if not core.active() then return orig(...) end
@@ -244,8 +249,9 @@ local function install_rf()
 			packages.tb_tg_badguys = timer
 			if not ok then core.report(TAG, "RF receiver update", err) end
 		end
-	end)
+	end, "tb_rf_receiver_packages", { required = false })
 	if wrapped then core.swap_callback("actor_on_update", stock_update, packages.actor_on_update) end
+	if not packages then return end
 	core.set_limit(RF_FACT, 4, 2)
 	core.on(RF_FACT, rf_fact, "world")
 	core.set_limit(RF_ORDER, 4, 2)
@@ -314,9 +320,13 @@ end
 
 local function install_swamps()
 	local mod = core.mod("tasks_mystery_of_the_swamps")
-	if not mod then return end
+	if not core.wrap(mod, "<script>", TAG .. ".swamps_update", nil, "tasks_mystery_of_the_swamps",
+		{ required = false }) then return end
 	nta, news = core.mod("nta_utils"), core.mod("dynamic_news_helper")
-	if not (core.fn(nta, "get_sender_props_by_story_id") and core.fn(news, "send_tip")) then return end
+	local has_sender = core.wrap(nta, "get_sender_props_by_story_id", TAG .. ".swamps_update", nil, "nta_utils",
+		{ required = true })
+	local has_tip = core.wrap(news, "send_tip", TAG .. ".swamps_update", nil, "dynamic_news_helper", { required = true })
+	if not (has_sender and has_tip) then return end
 	swamps = mod
 	local installed = false
 	RegisterScriptCallback("actor_on_first_update", function()

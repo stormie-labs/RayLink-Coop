@@ -54,7 +54,7 @@ local function stock(M, W)
 		return { level_name = function(_, id) return NAMES[id] end }
 	end
 	E.game_graph = function()
-		return { vertex = function(_, gv) return { level_id = function() return LEVEL_OF_VERTEX[gv] end } end }
+		return { valid_vertex_id = function(_, gv) return LEVEL_OF_VERTEX[gv] ~= nil end, vertex = function(_, gv) return { level_id = function() return LEVEL_OF_VERTEX[gv] end } end }
 	end
 	M.se = {}
 	E.se_save_var = function(id, name, var, value) M.se[id] = M.se[id] or {}; M.se[id][var] = value end

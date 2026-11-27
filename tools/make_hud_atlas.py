@@ -14,10 +14,16 @@ No external generators, no network: Pillow only.
 """
 import argparse
 import math
-import struct
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from atlas_raster import canvas, downsample, layer, transparent_canvas
+from dds_argb import write_dds_argb
 
 SS = 4  # supersampling
 CELL = 32  # glyph cell, px
@@ -31,23 +37,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 # ---------------------------------------------------------------- masks in -1..1 space (y down), drawn at CELL * SS
-def canvas(n=CELL):
-    return Image.new("L", (n * SS, n * SS), 0)
-
-
 def to_px(n, x, y):
     c = n * SS / 2
     return (c + x * c, c + y * c)
 
 
 def poly(pts, n=CELL):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     ImageDraw.Draw(m).polygon([to_px(n, x, y) for x, y in pts], fill=255)
     return m
 
 
 def disc(cx, cy, r, n=CELL):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     x0, y0 = to_px(n, cx - r, cy - r)
     x1, y1 = to_px(n, cx + r, cy + r)
     ImageDraw.Draw(m).ellipse([x0, y0, x1, y1], fill=255)
@@ -55,7 +57,7 @@ def disc(cx, cy, r, n=CELL):
 
 
 def ellipse(cx, cy, rx, ry, n=CELL):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     x0, y0 = to_px(n, cx - rx, cy - ry)
     x1, y1 = to_px(n, cx + rx, cy + ry)
     ImageDraw.Draw(m).ellipse([x0, y0, x1, y1], fill=255)
@@ -63,7 +65,7 @@ def ellipse(cx, cy, rx, ry, n=CELL):
 
 
 def rect(x0, y0, x1, y1, n=CELL, radius=0.0):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     a, b = to_px(n, x0, y0), to_px(n, x1, y1)
     if radius > 0:
         ImageDraw.Draw(m).rounded_rectangle([a, b], radius=radius * n * SS / 2, fill=255)
@@ -102,40 +104,15 @@ def ring(cx, cy, r_out, r_in, n=CELL):
 
 
 # ---------------------------------------------------------------- compose and downsample
-def layer(big, mask, rgb, alpha=255):
-    lay = Image.new("RGBA", big.size, rgb + (0,))
-    lay.putalpha(mask.point(lambda v: v * alpha // 255))
-    return Image.alpha_composite(big, lay)
-
-
 def glyph(shape, dark=None, outline=True, n=CELL):
     """White `shape` over a dark outline; `dark` (a mask inside the shape) is painted in the outline colour on top."""
-    big = Image.new("RGBA", (n * SS, n * SS), (0, 0, 0, 0))
+    big = transparent_canvas(n * SS, n * SS)
     if outline:
         big = layer(big, dilate(shape, OUTLINE_PX), OUTLINE_RGB, OUTLINE_ALPHA)
     big = layer(big, shape, (255, 255, 255))
     if dark is not None:
         big = layer(big, dark, OUTLINE_RGB, OUTLINE_ALPHA)
-    return downsample(big)
-
-
-def downsample(big):
-    """premultiply -> box average SS x SS -> unpremultiply."""
-    r, g, b, a = big.split()
-    pre = [ImageChops.multiply(c, a) for c in (r, g, b)] + [a]
-    small = [c.reduce(SS) for c in pre]
-    w, h = small[3].size
-    out = Image.new("RGBA", (w, h))
-    px = out.load()
-    R, G, B, A = (c.load() for c in small)
-    for y in range(h):
-        for x in range(w):
-            al = A[x, y]
-            if al == 0:
-                px[x, y] = (0, 0, 0, 0)
-            else:
-                px[x, y] = tuple(min(255, int(round(c[x, y] * 255 / al))) for c in (R, G, B)) + (al,)
-    return out
+    return downsample(big, SS)
 
 
 # ---------------------------------------------------------------- the glyphs
@@ -174,7 +151,7 @@ def bag():  # a stash: backpack
     flap = rect(-0.56, -0.36, 0.56, 0.06, radius=0.18)
     pocket = rect(-0.30, 0.30, 0.30, 0.62, radius=0.08)
     shape = union(body, handle, flap)
-    seam = cut(rect(-0.56, 0.04, 0.56, 0.12), canvas())
+    seam = cut(rect(-0.56, 0.04, 0.56, 0.12), canvas(CELL, CELL, SS))
     return glyph(shape, dark=union(seam, cut(dilate(pocket, 0.6), pocket)))
 
 
@@ -220,7 +197,7 @@ def zzz():
 
 def eye():
     lens = ImageChops.multiply(ellipse(0, -0.55, 1.15, 1.05), ellipse(0, 0.55, 1.15, 1.05))
-    almond = cut(lens, canvas())
+    almond = cut(lens, canvas(CELL, CELL, SS))
     pupil = union(disc(0, 0, 0.26))
     iris_ring = ring(0, 0, 0.40, 0.28)
     return glyph(almond, dark=union(pupil, iris_ring))
@@ -364,7 +341,7 @@ GLYPHS = [
 
 
 def build():
-    atlas = Image.new("RGBA", (ATLAS, ATLAS), (0, 0, 0, 0))
+    atlas = transparent_canvas(ATLAS, ATLAS)
     ids = []
     for tid, maker, x, y in GLYPHS:
         img = maker()
@@ -380,19 +357,6 @@ def build():
     atlas.paste(fade_strip(), (0, 112))
     ids.append(("coop_hud_bar_line", 0, 114, ATLAS, 4))
     return atlas, ids
-
-
-def write_dds_argb(img, path):
-    """DDS A8R8G8B8 (masks R 0xFF0000 / G 0xFF00 / B 0xFF / A 0xFF000000), one level: BGRA bytes."""
-    w, h = img.size
-    hdr = struct.pack("<4s7I", b"DDS ", 124, 0x100F, h, w, w * 4, 0, 1)
-    hdr += b"\0" * 44
-    hdr += struct.pack("<2I4s5I", 32, 0x41, b"\0\0\0\0", 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
-    hdr += struct.pack("<4I", 0x1000, 0, 0, 0) + b"\0" * 4
-    assert len(hdr) == 128
-    r, g, b, a = img.split()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(hdr + Image.merge("RGBA", (b, g, r, a)).tobytes())
 
 
 def write_descr(ids, path):

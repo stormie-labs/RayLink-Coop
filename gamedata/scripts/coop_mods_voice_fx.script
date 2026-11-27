@@ -135,8 +135,9 @@ end
 
 local function install_orders()
 	local var = core.mod("axr_companions_varefined")
+	if not core.wrap(var, "<script>", "voice_fx.orders", nil, "axr_companions_varefined", { required = false }) then return end
 	local ac = core.mod("axr_companions")
-	if not (var and ac) then return end
+	if not core.wrap(ac, "<script>", "voice_fx.orders.companions", nil, "axr_companions", { required = true }) then return end
 	for key, suffix in pairs(commands) do
 		local helper = "voiceover_companion_" .. suffix
 		core.wrap(ac, helper, "voice_fx." .. helper, function(orig)
@@ -206,12 +207,21 @@ end
 
 local function install_wounds()
 	local v = core.mod("agdd_voiced_actor")
-	if not (v and core.mod("dialogs_axr_companion")) then return end
-	if not (core.fn(v, "actor_speak_default") and core.fn(v, "squad_with_lang_muffle")) then return end
+	local label = "voice_fx.stock_wound"
+	local has_voice = core.wrap(v, "<script>", label, nil, "agdd_voiced_actor", { required = false })
+	local has_dialogs = has_voice and core.wrap(core.mod("dialogs_axr_companion"), "<script>", label .. ".dialogs", nil,
+		"dialogs_axr_companion", { required = true })
+	if not (has_voice and has_dialogs) then return end
+	local has_default = core.wrap(v, "actor_speak_default", label, nil, "agdd_voiced_actor", { required = true })
+	local has_muffle = core.wrap(v, "squad_with_lang_muffle", label, nil, "agdd_voiced_actor", { required = true })
+	if not (has_default and has_muffle) then
+		core.wrap(v, "npc_on_hit_callback", label, nil, "agdd_voiced_actor", { required = true })
+		return
+	end
 	-- Keep the original hit closure, its callback domain and its combat-intensity
 	-- logic, including when world.fight calls it directly. Redirect just its wound
 	-- predicate, even if VAR already registered the closure by value.
-	local patched = core.wrap(v, "npc_on_hit_callback", "voice_fx.stock_wound", function(orig)
+	local patched = core.wrap(v, "npc_on_hit_callback", label, function(orig)
 		local env = getfenv(orig)
 		local dialog = { is_actor_companion = function(...)
 			if core.active() then return false end
@@ -229,11 +239,13 @@ end
 
 local function install_servos()
 	local m = core.mod("z_npc_footsteps")
-	core.wrap(m, "npc_on_foot_step", "voice_fx.local_servo", function(orig)
+	local label, key = "voice_fx.local_servo", "npc_on_foot_step"
+	core.wrap(m, key, label, function(orig)
 		-- The binder captures this closure and the mod caches one sound per visual.
 		-- Adapt reads of that cache so even an existing callback and sound are covered.
 		local sounds, holder, slot = core.upvalue(orig, "sound_table")
-		if type(sounds) ~= "table" then return end
+		if not core.wrap(m, key, label, nil, "z_npc_footsteps",
+			{ required = true, present = type(sounds) == "table", reason = "sound_table upvalue unavailable" }) then return end
 		local adapters = {}
 		debug.setupvalue(holder, slot, setmetatable({}, {
 			__index = function(_, id)
@@ -251,7 +263,7 @@ local function install_servos()
 			end,
 		}))
 		return orig
-	end)
+	end, "z_npc_footsteps", { required = false })
 end
 
 function on_game_start()

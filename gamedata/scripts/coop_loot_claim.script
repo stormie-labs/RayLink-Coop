@@ -112,7 +112,7 @@ local function id16(v)
 end
 
 local function rule_on()
-	local cs = qc.mod("coop_settings")
+	local cs = coop_util.module("coop_settings")
 	if not (cs and type(cs.rule) == "function") then return true end
 	local ok, v = pcall(cs.rule, "core/loot_claim")
 	if not ok or v == nil then return true end
@@ -170,7 +170,7 @@ local function sorted_rows()
 end
 
 local function to_clients(name, t)
-	for _, p in ipairs(qc.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if not p.is_self then qc.send(name, t, p.id) end
 	end
 end
@@ -238,7 +238,7 @@ end
 
 -- This process leads a level: its deaths, its bodies, its killers are here.
 local function leads()
-	if not qc.active() then return false end
+	if not coop_util.active() then return false end
 	use_saved_claims()
 	return coop_mode.decides_world() or coop_mode.leads_here()
 end
@@ -297,7 +297,7 @@ end
 
 -- "friend", "neutral" or "enemy": how the killer sees a player's character (on the host a client's character is his proxy).
 local function attitude(killer, who)
-	local gr = qc.mod("game_relations")
+	local gr = coop_util.module("game_relations")
 	local mine, his = player_comm(who), killer:character_community()
 	local rel = killer:relation(who)
 	if mine == his or rel == FRIEND or (gr and gr.is_factions_friends(mine, his)) then return "friend" end
@@ -489,7 +489,7 @@ local function show_answer(v, k, a, p)
 		remove(v) -- the host has no claim on this body any more
 		return
 	end
-	local killer = k and level.object_by_id(qc.to_local_id(k))
+	local killer = k and level.object_by_id(coop_util.to_local_id(k))
 	if a == "enemy" then
 		if killer and alive(killer) then refuse(killer) else nothing_here() end
 		return
@@ -516,7 +516,7 @@ local function ask_host(vid, killer)
 	local now = time_global()
 	if now - deal_at < DEAL.ask_gap_ms then return end
 	deal_at = now
-	if qc.active() and coop_mode.decides_world() then
+	if coop_util.active() and coop_mode.decides_world() then
 		local ok, ans = pcall(decide, 0, vid)
 		if not ok then
 			qc.report(TAG, "deal", ans)
@@ -530,14 +530,14 @@ local function ask_host(vid, killer)
 end
 
 local function on_before_key_press(key, bind, dis, flags)
-	if bind ~= key_bindings.kUSE or not (qc.active() and db.actor) then return end
+	if bind ~= key_bindings.kUSE or not (coop_util.active() and db.actor) then return end
 	use_saved_claims()
 	if next(claims) == nil then return end
 	local body = body_in_reach()
-	local vid = body and qc.to_host_id(body:id())
+	local vid = body and coop_util.to_host_id(body:id())
 	local row = vid and claims[vid]
 	if not (row and rule_on()) then return end
-	local killer = level.object_by_id(qc.to_local_id(row.k))
+	local killer = level.object_by_id(coop_util.to_local_id(row.k))
 	if not (killer and alive(killer) and is_stalker(killer)) then return end
 	flags.ret_value = false
 	ask_host(vid, killer)
@@ -603,7 +603,7 @@ end
 -- Update, save, status, start
 -------------------------------------------------------------------------------
 local function on_update()
-	if not qc.active() then return end
+	if not coop_util.active() then return end
 	local now = time_global()
 	if leads() then
 		if now >= next_scan then
@@ -617,7 +617,7 @@ local function on_update()
 end
 
 local function save_state(m_data)
-	if not (qc.active() and coop_mode.decides_world()) then return end
+	if not (coop_util.active() and coop_mode.decides_world()) then return end
 	use_saved_claims()
 	local rows = {}
 	for _, r in ipairs(sorted_rows()) do rows[#rows + 1] = { v = r.v, k = r.k } end
@@ -637,7 +637,7 @@ local function load_state(m_data)
 	if type(rows) ~= "table" then return end
 	if coop_mode.decides_world() then
 		load_claims(rows)
-	elseif not qc.active() then
+	elseif not coop_util.active() then
 		saved_claims = rows
 	end
 end

@@ -62,7 +62,7 @@ check(placed and placed[1] == AVATAR and placed[2] == 14 and placed[5] == 171 an
 	"the server layer updates the offline record with the reported place")
 
 local trust = load_script("coop_trust")
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 local good_status = hud.status_of(FRIEND)
 local refused_places = {
 	{ x = math.huge, y = 3, z = 4, l = 171, g = 82 },
@@ -240,7 +240,7 @@ fade(true)
 check(level_change == "on_before_level_changing", "the fade notifies the active world of the level change")
 check(netgraph_rows() == 4, "refresh in the world session uses the host network rows")
 
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 main.on_event("coop_set_req", "x=n1", FRIEND)
 check(sent_count("coop_set") == snapshots and log_has("coop_set_req"), "settings request requires an empty body even in trust log mode")
 main.on_event("coop_set_req", "", 19)

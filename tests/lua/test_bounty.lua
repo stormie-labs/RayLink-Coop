@@ -138,7 +138,7 @@ LEVEL_OF = { [10] = 1, [11] = 1, [12] = 1, [13] = 1, [20] = 2, [21] = 2, [22] = 
 local LEVEL_NAME = { [1] = "l01_escape", [2] = "l02_garbage", [9] = "fake_start" }
 local LINKED = { [1] = { [2] = true }, [2] = { [1] = true } }
 function game_graph()
-	return { vertex = function(_, gv) return { level_id = function() return LEVEL_OF[gv] end } end }
+	return { valid_vertex_id = function(_, gv) return LEVEL_OF[gv] ~= nil end, vertex = function(_, gv) return { level_id = function() return LEVEL_OF[gv] end } end }
 end
 simulation_objects = {
 	is_on_the_same_level = function(a, b)

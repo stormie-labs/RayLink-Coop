@@ -1,0 +1,8 @@
+# The script sets: where a file lies is the set it is installed with (tools/check_sets.py checks it, docs/MODS.md shows it).
+# <name> <kind> <folder> [<provider map>]
+#   common   installed into every build; a mod adapter here serves mods of at least two builds
+#   anomaly  joints with stock Anomaly scripts and our rewritten stock scripts (one set)
+#   build    one build of mods: its adapters and coop_compat_*.ltx; the map is written by tools/build_scan.py
+# A set is declared once, by hand; a declared folder that does not exist yet is not an error.
+common  common  gamedata
+gamma   build   gamedata_gamma  tools/builds/gamma-b61.txt

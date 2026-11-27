@@ -57,12 +57,9 @@ local MISSES_KEPT = 3
 
 local function qc() return coop_quests_core end
 local function levels() return api and api.levels end
-local function q_mod(name) return qc().mod(name) end
+local q_mod = coop_util.module
 
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
-	printf("[coop] far: %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop] far:")
 local split, world_server, map_server = coop_srv_roles.split, coop_srv_roles.world_server, coop_srv_roles.map_server
 
 local stats = { scopes = 0, orders = 0, repeats = 0, superseded = 0, acks = 0, on_record = 0, dropped = 0, deaths = 0,
@@ -118,7 +115,7 @@ end
 local function players_on(lid)
 	local l = levels()
 	local out = {}
-	for _, p in ipairs(qc().players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if l.level_of_player(p.id) == lid then out[#out + 1] = p end
 	end
 	return out

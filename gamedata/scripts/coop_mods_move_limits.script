@@ -189,8 +189,9 @@ local function hf_capacity(box_id, item_id, pending_count, pending_weight, from_
 end
 
 local function install_hf()
-	if not core.mod("stash_capacities") then return end
-	add_rule("hf_capacity", hf_capacity)
+	local mod = core.mod("stash_capacities")
+	if not core.wrap(mod, "<script>", "move_limits.hf_capacity", nil, "stash_capacities", { required = false }) then return end
+	assert(add_rule("hf_capacity", hf_capacity), "move admission rule registration refused")
 end
 
 -------------------------------------------------------------------------------

@@ -467,7 +467,7 @@ local function install_stun(pba)
 				if add then pcall(add, STUN_COOLDOWN, TAPEWORM) end
 			end
 		end
-	end)
+	end, "perk_based_artefacts", { required = true })
 	if not ok then return end
 	stun_orig = orig
 	serve("stun", { items = { [TAPEWORM] = true }, target = true, range = STUN_RANGE, floor = 3000,
@@ -615,14 +615,16 @@ end
 -- Seraphim: the mod releases the artefact in the same call, so "down" is told before it runs.
 local function install_down(pba)
 	local tbl = pba.artefact_on_before_death_functions
-	local f = core.fn(tbl, "af_serofim")
-	if not f then return end
+	local label = "perk_based_artefacts.af_serofim:coop_down"
+	local found, f = core.wrap(tbl, "af_serofim", label, nil, "perk_based_artefacts", { required = true })
+	if not found then return end
 	local _, holder, idx = core.upvalue(f, "actor_is_dying")
-	if not holder then
-		log("Seraphim: no actor_is_dying in the mod's function, the revival is not told to the decider")
-		return
-	end
-	core.wrap(tbl, "af_serofim", "perk_based_artefacts.af_serofim:coop_down", function(orig)
+	local has_dying = core.wrap(tbl, "actor_is_dying", label, nil, "perk_based_artefacts", {
+		required = true, present = holder ~= nil,
+		reason = "Seraphim: no actor_is_dying in the mod's function, the revival is not told to the decider",
+	})
+	if not has_dying then return end
+	core.wrap(tbl, "af_serofim", label, function(orig)
 		return function(actor, count, ids, ...)
 			if core.active() and coop_mode.actor_is_player() then
 				local _, dying = debug.getupvalue(holder, idx)
@@ -684,7 +686,7 @@ function on_game_start()
 	if started or not api then return end
 	started = true
 	local pba = core.mod("perk_based_artefacts")
-	if not pba then return end
+	if not core.wrap(pba, "<script>", "perk_abilities", nil, "perk_based_artefacts", { required = false }) then return end
 	core.install("perk_abilities", "net", function()
 		core.set_limit(VERB, 10, 4)
 		core.on(VERB, decide, "host")

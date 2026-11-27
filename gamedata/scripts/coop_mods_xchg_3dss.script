@@ -5,6 +5,9 @@
 
 local api = rawget(_G, "coop")
 local THERMAL, SILENCER = "z_3dss_thermal_battery", "z_3dss_silencer_condition"
+local INJECTOR, CANTED, UTILS = "custom_functor_autoinject", "scripted_canted_irons", "utils_item"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
+local RESOLVED, UNRESOLVED = { required = true, present = true }, { required = true, present = false }
 local FUNCTOR, BATT = "3dss_remove_thermal_battery", "3dss_batt"
 local WAIT_MS = 10000
 local battery, scopes, silencers = nil, {}, {}
@@ -27,21 +30,50 @@ local function report(step, err) core.report("xchg_3dss", step, err) end
 -- built-in, main and canted sights, including its versioned loose-sight records.
 local function thermal_helpers()
 	local mod = core.mod(THERMAL)
-	if not mod then return nil end
-	local patches = core.upvalue(mod.on_game_start, "install_patches")
+	local point = "3DSS battery prerequisites"
+	if not core.wrap(mod, "<script>", point, nil, THERMAL, OPTIONAL) then return nil end
+	local has_start, start = core.wrap(mod, "on_game_start", point, nil, THERMAL, REQUIRED)
+	local patches = core.upvalue(start, "install_patches")
+	local has_patches = has_start and core.wrap(mod, "install_patches", point, nil, THERMAL,
+		type(patches) == "function" and RESOLVED or UNRESOLVED)
 	local functor = core.upvalue(patches, "install_battery_functor")
+	local has_functor = has_patches and core.wrap(mod, "install_battery_functor", point, nil, THERMAL,
+		type(functor) == "function" and RESOLVED or UNRESOLVED)
 	local action = core.upvalue(functor, "remove_battery")
+	local has_action = has_functor and core.wrap(mod, "remove_battery", point, nil, THERMAL,
+		type(action) == "function" and RESOLVED or UNRESOLVED)
 	local label = core.upvalue(functor, "battery_remove_name")
+	local has_label = has_functor and core.wrap(mod, "battery_remove_name", point, nil, THERMAL,
+		label and RESOLVED or UNRESOLVED)
 	local read = core.upvalue(action, "removable_charge")
+	local has_read = has_action and core.wrap(mod, "removable_charge", point, nil, THERMAL,
+		type(read) == "function" and RESOLVED or UNRESOLVED)
 	local loose, loose_holder, loose_index = core.upvalue(action, "set_loose_charge")
+	local has_loose = has_action and core.wrap(mod, "set_loose_charge", point, nil, THERMAL,
+		type(loose) == "function" and RESOLVED or UNRESOLVED)
 	local loose_read, read_holder, read_index = core.upvalue(read, "loose_charge")
+	local has_loose_read = has_read and core.wrap(mod, "loose_charge", point, nil, THERMAL,
+		loose_read and RESOLVED or UNRESOLVED)
 	local slot = core.upvalue(action, "set_slot_entry")
+	local has_slot = has_action and core.wrap(mod, "set_slot_entry", point, nil, THERMAL,
+		slot and RESOLVED or UNRESOLVED)
 	local refresh = core.upvalue(action, "refresh_shader_if_needed")
-	local entry = core.upvalue(mod.on_canted_removed, "get_slot_entry")
+	local has_canted, canted_removed = core.wrap(mod, "on_canted_removed", point, nil, THERMAL, REQUIRED)
+	local entry = core.upvalue(canted_removed, "get_slot_entry")
+	local has_entry = has_canted and core.wrap(mod, "get_slot_entry", point, nil, THERMAL,
+		entry and RESOLVED or UNRESOLVED)
 	local read_state = core.upvalue(loose, "read_state")
+	local has_read_state = has_loose and core.wrap(mod, "read_state", point, nil, THERMAL,
+		read_state and RESOLVED or UNRESOLVED)
 	local write_state = core.upvalue(loose, "write_state")
+	local has_write_state = has_loose and core.wrap(mod, "write_state", point, nil, THERMAL,
+		write_state and RESOLVED or UNRESOLVED)
 	local object_section = core.upvalue(loose, "object_section")
-	if not (label and read and loose and loose_read and slot and entry and read_state and write_state and object_section) then return nil end
+	local has_object_section = has_loose and core.wrap(mod, "object_section", point, nil, THERMAL,
+		object_section and RESOLVED or UNRESOLVED)
+	if not (has_label and has_loose_read and has_slot and has_entry and has_read_state and has_write_state and has_object_section) then
+		return nil
+	end
 	local function read_condition(obj)
 		if not core.active() then return loose_read(obj) end
 		local installed = entry(obj, "loose")
@@ -180,13 +212,18 @@ local function guard_battery_writes()
 			if player() and db.actor and battery_busy(db.actor:active_item()) then return end
 			return drain(elapsed)
 		end)
+	else
+		local key = type(start) ~= "function" and "start_drain_event"
+			or type(tick) ~= "function" and "drain_tick_callback" or "drain_active_scope"
+		core.wrap(mod, key, "3DSS battery drain guard", nil, THERMAL, UNRESOLVED)
 	end
 end
 
 local function install_battery()
 	battery = battery or thermal_helpers()
-	local functors = battery and core.mod("custom_functor_autoinject")
-	if not functors then return end
+	if not battery then return end
+	local functors = core.mod(INJECTOR)
+	if not core.wrap(functors, "add_functor", "3DSS battery functor injector", nil, INJECTOR, REQUIRED) then return end
 	local inventory = core.mod("ui_inventory")
 	local gui = inventory and inventory.GUI
 	local find = core.fn(gui, "get_functor_by_name")
@@ -267,11 +304,12 @@ local function scope_guard(canted, orig)
 end
 
 local function install_scope()
-	local canted = battery and core.mod("scripted_canted_irons")
-	if not canted or not core.fn(canted, "get_installed_section") then return end
+	if not battery then return end
+	local canted = core.mod(CANTED)
+	if not core.wrap(canted, "get_installed_section", "3DSS canted removal", nil, CANTED, OPTIONAL) then return end
 	installed.scope = core.wrap(canted, "remove_irons", "3DSS canted removal", function(orig)
 		return scope_guard(canted, orig)
-	end)
+	end, CANTED, REQUIRED)
 	if not installed.scope then return end
 	-- Replacement installs call remove_irons and continue regardless of its result.
 	-- A powered canted sight must finish its own detach first.
@@ -287,7 +325,7 @@ local function install_scope()
 				end
 				return orig(item, weapon, ...)
 			end
-		end)
+		end, CANTED, REQUIRED)
 	end
 end
 
@@ -308,13 +346,20 @@ end
 
 local function install_silencer()
 	local mod = core.mod(SILENCER)
-	local utils = mod and core.mod("utils_item")
-	if not utils then return end
+	local point = "3DSS silencer prerequisites"
+	if not core.wrap(mod, "<script>", point, nil, SILENCER, OPTIONAL) then return end
+	local utils = core.mod(UTILS)
+	if not core.wrap(utils, "<script>", "3DSS silencer item utilities", nil, UTILS, REQUIRED) then return end
 	local fired = core.upvalue(mod.on_game_start, "actor_on_weapon_fired")
+	if not core.wrap(mod, "actor_on_weapon_fired", point, nil, SILENCER,
+		type(fired) == "function" and RESOLVED or UNRESOLVED) then return end
 	local per_shot = core.upvalue(fired, "condition_per_shot")
 	local enabled = core.upvalue(fired, "silencer_wear_enabled")
 	local write = core.upvalue(fired, "write_state")
-	if not (per_shot and enabled and write) then return end
+	local has_per_shot = core.wrap(mod, "condition_per_shot", point, nil, SILENCER, per_shot and RESOLVED or UNRESOLVED)
+	local has_enabled = core.wrap(mod, "silencer_wear_enabled", point, nil, SILENCER, enabled and RESOLVED or UNRESOLVED)
+	local has_write = core.wrap(mod, "write_state", point, nil, SILENCER, write and RESOLVED or UNRESOLVED)
+	if not (has_per_shot and has_enabled and has_write) then return end
 	installed.silencer = core.wrap(utils, "attach_addon", "3DSS silencer attachment", function(orig)
 		return function(weapon, item, kind, ...)
 			if not player() or kind ~= "sil" or not (weapon and item) then return orig(weapon, item, kind, ...) end

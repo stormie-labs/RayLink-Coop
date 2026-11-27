@@ -101,7 +101,7 @@ if name == "hostplay" or name == "srv_map" then
 		coop.is_host = function() return false end
 		coop.is_map_server = function() return true end
 	end
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	local who = name == "srv_map" and "map server" or "co-op host"
 
 	-- one request, one answer to its sender, one commit
@@ -299,12 +299,12 @@ if name == "hostplay" or name == "srv_map" then
 	check(last_answer().ok == true and N.commit == commits + 1 and counter("xchg_demo").failed == 1
 		and counter("xchg_demo").refused == 0, who .. ": a failed check in log mode is logged and let through")
 	check(log_has("would be refused") ~= nil, who .. ": ... the trust line says it would be refused")
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	request({ k = "demo", o = "1:7:8", i = not_his:id() }, 1)
 	a = last_answer()
 	check(a.ok == false and a.why == "not his item" and N.commit == commits + 1 and counter("xchg_demo").refused == 1,
 		who .. ": in refuse mode the failed check refuses before anything is reserved")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 
 	-- the envelope: no valid op id -> dropped (guard), no answer; an exchange nobody serves -> answered "kind"
 	local n = answers()
@@ -355,12 +355,12 @@ if name == "hostplay" or name == "srv_map" then
 		check(#got == 1, "co-op host: the callback runs exactly once")
 		-- the host's own player is refused like anybody: an item of the client's
 		local theirs = item(500)
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		local got2 = {}
 		X.ask("demo", { i = theirs:id() }, function(ok, r, why) got2[#got2 + 1] = { ok, r, why } end)
 		check(#got2 == 1 and got2[1][1] == false and got2[1][3] == "not his item",
 			"co-op host: its own player's check goes through coop_trust as well")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		-- a spend of the host's own player holds the item as well
 		local spent = item(0)
 		local got3 = {}

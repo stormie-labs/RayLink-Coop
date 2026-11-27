@@ -34,7 +34,7 @@ for _, name in ipairs(modes.names()) do
     real_function(corpus("grok_companions_no_ammo"), "unload_ammo", grok_companions_no_ammo)
     start_all()
     modes.install(coop_mode, name)
-    coop_trust.reset_for_test({ default = "refuse" })
+    coop_trust._test.reset({ default = "refuse" })
     local actor = make_actor(vec3(0, 0, 0))
     local _, leader = spawn("leader", vec3(40, 0, 0), nil, { id = 500 })
     local _, npc = spawn("companion", vec3(2, 0, 0), nil, { id = 101, kind = "stalker" })
@@ -185,7 +185,7 @@ for _, name in ipairs(modes.names()) do
             tick(); tick()
             check(teleports == 0, "srv_world: no recovery on ghost map")
             check(TIMEEV["cycle:companion_unstuck"] == nil, "srv_world: ghost never runs stock recovery timer")
-            coop_trust.reset_for_test({ default = "log" })
+            coop_trust._test.reset({ default = "log" })
             modes.install(coop_mode, name, { level_request = function(_, payload, from)
                 return "here", payload, from, false -- no bridge for the player yet
             end })
@@ -245,7 +245,7 @@ for _, name in ipairs(modes.names()) do
             weapon.set_ammo_elapsed = setter
             for _, bad in ipairs({ -1, 65535, 1.5, "101", "x%s" }) do request({ i = bad }, 1) end
             check(weapon._ammo == 9, name .. ": invalid ids cannot target inventory")
-            coop_trust.reset_for_test({ default = "log" })
+            coop_trust._test.reset({ default = "log" })
             lead, owner = actor, nil
             NOW = NOW + 10000
             request({ i = 101 }, 1)

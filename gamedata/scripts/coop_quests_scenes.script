@@ -50,10 +50,10 @@ local NO_BODY = "his character is not in the world"
 local offers = {} -- the keeper of the world: peer -> { peer, char, names } the window that is out for him
 local stock_wish = nil -- xr_effects.make_a_wish as it was
 
-local function logic() return qc.mod("coop_npc_logic") end
+local function logic() return coop_util.module("coop_npc_logic") end
 -- The facade (docs\MODES.md section 4) and the mods' wire. A test harness without them answers nothing: the press is kept here.
-local function facade() return qc.mod("coop_mode") end
-local function wire() return qc.mod("coop_mods_core") end
+local function facade() return coop_util.module("coop_mode") end
+local function wire() return coop_util.module("coop_mods_core") end
 
 local function whole(v, lo, hi)
 	v = tonumber(v)
@@ -81,7 +81,7 @@ end
 
 -- coop_trust.guard: an always-on guard (a window that was not offered, a field out of bounds is dropped in every mode)
 local function guard(name, ok, fmt, ...)
-	local tr = qc.mod("coop_trust")
+	local tr = coop_util.module("coop_trust")
 	if not (tr and tr.guard) then return ok == true end
 	return tr.guard(name, ok == true, fmt, ...)
 end
@@ -104,7 +104,7 @@ end
 -- Wish Granter
 -------------------------------------------------------------------------------
 local function show_zone_gone()
-	local am = qc.mod("actor_menu")
+	local am = coop_util.module("actor_menu")
 	if am and am.set_msg then am.set_msg(1, game.translate_string("st_zone_disappeared"), ZONE_GONE_SECONDS) end
 end
 
@@ -117,7 +117,7 @@ end
 
 -- The window and the list of the stock function, without the window.
 local function run_for_list(orig, actor, npc, p)
-	local box = qc.mod("ui_dyn_msg_box")
+	local box = coop_util.module("ui_dyn_msg_box")
 	local window = box.multi_choice
 	local got
 	box.multi_choice = function(list, ...) got = { list = list, names = { ... } } end
@@ -132,7 +132,7 @@ local function presser(npc)
 	local L = logic()
 	local id = L and L.user_of(npc)
 	if not id or (db.actor and id == db.actor:id()) then return nil end
-	local P = qc.mod("coop_npc_players")
+	local P = coop_util.module("coop_npc_players")
 	local peer = P and P.peer_of(id) or nil
 	if not peer then return nil end
 	return id, peer
@@ -217,7 +217,7 @@ as_character = function(w, fn, ...)
 		return function(ev, act, timer, f, ...) return real(ev, act, timer, type(f) == "function" and later(w, f) or f, ...) end
 	end)
 	swap(G, "ChangeLevel", function() return function(pos, lvid, gvid) return travel(w, pos, lvid, gvid) end end)
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	local mine = id_of(db.actor)
 	for _, k in ipairs(GOODWILL_FX) do
 		swap(xe, k, function(real)
@@ -338,7 +338,7 @@ local function client_on_wish(t, from)
 		names[i] = tostring(t["s" .. i])
 		list[i] = function() qc.request_host_action("wish", { c = i }) end
 	end
-	if #names > 0 then qc.mod("ui_dyn_msg_box").multi_choice(list, unpack(names)) end
+	if #names > 0 then coop_util.module("ui_dyn_msg_box").multi_choice(list, unpack(names)) end
 end
 
 -- quests.act "wish", on the keeper of the world (coop_quests_core host actions): one answer per window that was out for him.
@@ -373,7 +373,7 @@ end
 local function host_oso_decline(from)
 	if not level.patrol_path_exists(OSO_WALK) then return end
 	-- he stands before Osoznanie, or where his own decline put him (coop_quests_trust)
-	local qt = qc.mod("coop_quests_trust")
+	local qt = coop_util.module("coop_quests_trust")
 	if qt and not qt.check_oso(from, OSO_WALK) then return end
 	move_here()
 	logic().relay_to_all("teleport_actor", OSO_ARGS, from)
@@ -382,7 +382,7 @@ end
 -- Fired on the owner's machine only, with the player back on his feet at his camp.
 local function on_respawned()
 	local a = db.actor
-	if not (qc.active() and a) then return end
+	if not (coop_util.active() and a) then return end
 	if a:has_info("warlab_actor_teleported_to_sar2") then
 		if not a:has_info("sar2_monolith_end") then move_here() end
 	elseif a:has_info("warlab_actor_teleported") then
@@ -397,18 +397,18 @@ local installed = false
 local function install()
 	if installed then return end
 	installed = true
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	local wish = xe and xe.make_a_wish
 	if type(wish) == "function" then
 		stock_wish = wish
 		xe.make_a_wish = function(actor, npc, p)
 			-- outside a session, and on a player's machine (its world is a copy: a press is led where his map is), the stock
 			local m = facade()
-			if not qc.active() or (m and m.is_player_mirror()) then return stock_wish(actor, npc, p) end
+			if not coop_util.active() or (m and m.is_player_mirror()) then return stock_wish(actor, npc, p) end
 			return lead_wish(stock_wish, actor, npc, p)
 		end
 	end
-	local dw = qc.mod("dialogs_warlab")
+	local dw = coop_util.module("dialogs_warlab")
 	local stock_decline = dw and dw.osoznanie_decline
 	if type(stock_decline) == "function" then
 		dw.osoznanie_decline = function(npc, actor)

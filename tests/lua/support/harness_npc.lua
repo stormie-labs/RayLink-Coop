@@ -123,7 +123,7 @@ end
 
 -- ---------------------------------------------------------------- machines
 MACHINES = {}
-CORE_HELPERS = { coop_util = true, coop_hud_kit = true, coop_hud_hold = true }
+CORE_HELPERS = { coop_codec = true, coop_util = true, coop_hud_kit = true, coop_hud_hold = true }
 CORE_HELPERS.coop_srv_roles = true -- the server's role helper: the server's scripts name it at load
 -- coop_tasks and its parts: the shared kit and the parts are loaded on the first use of their names too
 for _, n in ipairs({ "coop_tasks_base", "coop_tasks_items", "coop_tasks_mirror", "coop_tasks_news", "coop_tasks_requests",
@@ -176,6 +176,8 @@ function machine(role, peer, avatars)
 		is_host = function() return role == "host" end,
 		is_client = function() return role == "client" end,
 		is_live = function() return true end,
+		is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+		is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 		self_id = function() return peer end,
 		players = function()
 			if not session then return {} end

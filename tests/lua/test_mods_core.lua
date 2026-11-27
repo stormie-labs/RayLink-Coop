@@ -2,6 +2,7 @@ MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 print("== core (host)")
 make_actor(vec3(0, 0, 0))
+MODS_FILES = { "coop_mods_core" }
 start_all()
 local C = coop_mods_core
 local modes = dofile("tests/lua/support/modes.lua")
@@ -50,6 +51,8 @@ do
 		return lines(text)
 	end
 	local LOUD = "[coop-mods] [core] ! "
+	local SUMMARY = " adapter point(s) inactive:"
+	local empty_startup_summaries = lines(SUMMARY)
 	check(#C.unattached == 0, "nothing is missed before an adapter misses")
 
 	LOG = {}
@@ -95,7 +98,8 @@ do
 	-- A function a mod adds to another script's table (xr_effects, task_status_functor): the adapter names the mod's script.
 	-- These three scripts are on the disk and not loaded; no_such_mod_xyz is not installed.
 	local real_fs = getFS
-	local ON_DISK = { ["fake_late_a.script"] = true, ["fake_late_b.script"] = true, ["fake_late_c.script"] = true }
+	local ON_DISK = { ["fake_late_a.script"] = true, ["fake_late_b.script"] = true, ["fake_late_c.script"] = true,
+		["fake_broken_load.script"] = true }
 	getFS = function()
 		local fs = real_fs()
 		local exist = fs.exist
@@ -140,6 +144,57 @@ do
 	for _ = 1, 3 do C.wrap(fake_shared, "late_c", "fake_shared.late_c", same) end
 	check(lines(LOUD .. "mod fake_late_c changed: no function late_c, the adapter did not attach (fake_shared.late_c)") == 1
 		and #C.unattached == 4 and C.unattached[4].waits == nil, "an adapter that gives up says so once")
+
+	local absent = "mod no_such_mod_xyz optional in this build: script absent, adapter inactive (optional.point/f)"
+	LOG = {}
+	C.wrap(nil, "f", "optional.point", nil, "no_such_mod_xyz", { required = false, pending = true })
+	for _ = 1, 3 do
+		check(C.wrap(nil, "f", "optional.point", nil, "no_such_mod_xyz", { required = false }) == false,
+			"an optional probe cannot resolve an absent script")
+	end
+	C.finish_startup()
+	local quiet = lines(absent) == 0 and lines(LOUD) == 0 and lines(SUMMARY) == 0
+	local listed = status_lines(absent)
+	check(empty_startup_summaries == 0 and quiet and #C.unattached == 5 and listed == 1
+		and lines(SUMMARY) == 0 and lines("waiting for script no_such_mod_xyz") == 0,
+		"empty startup prints no summary and a later deferred absence appears once in coop_status only")
+	LOG = {}
+	C.wrap(nil, "f", "required.point", nil, "no_such_mod_xyz", { required = true })
+	check(lines(LOUD .. "mod no_such_mod_xyz changed: script absent") == 1,
+		"a required absent script is marked at the named point")
+
+	local globals = getmetatable(_G)
+	local loads = 0
+	setmetatable(_G, { __index = function(t, k)
+		if k == "fake_broken_load" then
+			loads = loads + 1
+			error("broken script", 0)
+		end
+		return globals.__index(t, k)
+	end })
+	LOG = {}
+	local result = C.pack(C.mod("fake_broken_load"))
+	check(result.n == 1 and result[1] == nil and #LOG == 0 and loads == 1,
+		"a speculative lazy load failure returns one nil without reporting")
+	local label = "broken.point"
+	local pending = "waiting for script fake_broken_load: function <script> (" .. label .. ")"
+	C.wrap(result[1], "<script>", label, nil, "fake_broken_load", { required = false, pending = true })
+	check(#LOG == 0 and status_lines(pending) == 1, "an unresolved table waits quietly with a status entry")
+	LOG = {}
+	for _ = 1, 3 do C.wrap(result[1], "<script>", label, nil, "fake_broken_load", { required = false }) end
+	setmetatable(_G, globals)
+	local unavailable = "mod fake_broken_load changed: script table unavailable"
+	check(lines(LOUD .. unavailable) == 1 and loads == 1, "a final attachment marks an unavailable on-disk script once")
+	check(status_lines(unavailable) == 1 and lines(pending) == 0, "the final miss replaces the waiting entry")
+
+	LOG = {}
+	local f = fake_mod_a.f
+	local wrapped_count = #C.wrapped
+	check(C.wrap(fake_mod_a, "f", "invalid.factory", function() return {} end, "fake_mod_a", { required = true }) == false
+		and fake_mod_a.f == f and #C.wrapped == wrapped_count,
+		"an invalid wrapper factory leaves the original function in place")
+	local factory = "mod fake_mod_a changed: wrapper factory did not return a function"
+	check(lines(LOUD .. factory) == 1 and status_lines(factory) == 1, "an invalid factory is marked in the log and status")
 	getFS = real_fs
 end
 

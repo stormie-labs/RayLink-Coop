@@ -222,7 +222,7 @@ local function install_wrapper()
 			end
 			return accepted
 		end
-	end)
+	end, "agdd_voiced_actor", { required = false })
 end
 
 local function on_first_update()

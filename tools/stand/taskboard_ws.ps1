@@ -77,7 +77,6 @@ if ($CheckVerdict) {
 }
 
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')  # Write-Stand*, Copy-Stand*, Remove-StandFile: never write through a hard link (TZ R21)
-. (Join-Path $PSScriptRoot 'stand_dump.ps1')  # Save-StandDump: the stacks of a server that hangs, before the kill
 # Tracked in tools\stand (docs/MODES.md section 10): the probes come from this folder; logs and the stand's
 # settings kept for the restore go to the repository's temp\stand (ignored: the run history).
 $OutDir = Join-Path $PSScriptRoot '..\..\temp\stand'
@@ -85,7 +84,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $exe = Join-Path $Stand 'bin\AnomalyCoopDX11AVX.exe'
 if (Get-Process -Name 'AnomalyCoop*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
 if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }
-if (-not (Test-Path -LiteralPath (Join-Path $Stand 'fsgame_t.ltx'))) { throw 'no fsgame_t.ltx: run auto_world.ps1 once' }
+if (-not (Test-Path -LiteralPath (Join-Path $Stand 'fsgame_t.ltx'))) { throw 'no fsgame_t.ltx: run tools\stand\auto_world.ps1 -PrepareOnly' }
 $serverLog = Join-Path $Stand ('appdata_server\logs\xray_' + $env:USERNAME + '.log')
 $clientLog = Join-Path $Stand ('appdata_t\logs\xray_' + $env:USERNAME + '.log')
 $msLog = Join-Path $Stand ('appdata_ms1\logs\xray_' + $env:USERNAME + '.log')
@@ -95,30 +94,10 @@ foreach ($stale in @('coop_zz_npcprobe.script', 'coop_zz_lone.script')) { Remove
 foreach ($f in @($serverLog, $clientLog, $msLog)) { Remove-StandFile -Path $f }
 Copy-StandFile -From (Join-Path $PSScriptRoot 'coop_zz_tb.script') -To $probe
 
-function Wait-Log([string]$file, [string]$pattern, [int]$seconds, $proc) {
-    $until = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $until) {
-        if ((Test-Path -LiteralPath $file) -and (Select-String -LiteralPath $file -Pattern $pattern -Quiet)) { return $true }
-        if ($proc -and $proc.HasExited) { return $false }
-        Start-Sleep -Seconds 2
-    }
-    return $false
-}
-function Get-LogLineCount([string]$file) {
-    if (-not (Test-Path -LiteralPath $file)) { return 0 }
-    return @(Get-Content -LiteralPath $file -Encoding Default).Count
-}
-
 $stage = Join-Path $Stand 'appdata_server\coop_new_world.ltx'
 Write-StandText -Path $stage -Text "[world]`nfaction = stalker`ntitle = taskboard`n" -Encoding ([System.Text.Encoding]::ASCII)
-$psi = [System.Diagnostics.ProcessStartInfo]::new()
-$psi.FileName = $exe
-$psi.WorkingDirectory = $Stand
-$psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stage -silent_error_mode -dbg"
-$psi.UseShellExecute = $false
-$psi.CreateNoWindow = $true
-$psi.RedirectStandardInput = $true
-$server = [System.Diagnostics.Process]::Start($psi)
+$argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stage -silent_error_mode -dbg"
+$server = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
 $in = [System.IO.StreamWriter]::new($server.StandardInput.BaseStream, [System.Text.UTF8Encoding]::new($false))
 $in.AutoFlush = $true
 $in.NewLine = "`n"
@@ -127,19 +106,19 @@ $client = $null
 $answered = $false
 $aliveAfter = $false
 try {
-    if (-not (Wait-Log $serverLog '\[coop\] dedicated: the session is up on port' $UpTimeoutS $server)) { throw 'the server did not come up' }
+    if (-not ([bool](Wait-StandLogLine $serverLog '\[coop\] dedicated: the session is up on port' ([datetime]::UtcNow.AddSeconds($UpTimeoutS)) -PollMs 2000 -Processes $server))) { throw 'the server did not come up' }
     Write-Host 'the session is up'
     $client = Start-Process -FilePath $exe -WorkingDirectory $Stand -PassThru -ArgumentList "-fsltx fsgame_t.ltx -coop_nick tester -coop_autochoose stalker -coop_probe tb -coop_connect 127.0.0.1:$Port"
     $null = $client.Handle
     Write-Host "client pid $($client.Id)"
-    if (-not (Wait-Log $clientLog '\[coop\] phase loading-world -> live' $JoinTimeoutS $client)) {
+    if (-not ([bool](Wait-StandLogLine $clientLog '\[coop\] phase loading-world -> live' ([datetime]::UtcNow.AddSeconds($JoinTimeoutS)) -PollMs 2000 -Processes $client))) {
         if ($client.HasExited) { Write-Host ("the client's process ended by itself: exit code {0} (0x{0:X8})" -f $client.ExitCode) }
         throw 'the client did not get into the world'
     }
     Write-Host 'the client is in the world'
     # The probe waits 35 s from live before asking. Take the map log baseline before that request.
-    $msBeforeAsk = Get-LogLineCount $msLog
-    $answered = Wait-Log $clientLog '\[tb\] available tasks' $AskTimeoutS $client
+    $msBeforeAsk = @(Read-StandLogLines $msLog -Encoding ([Text.Encoding]::Default)).Count
+    $answered = [bool](Wait-StandLogLine $clientLog '\[tb\] available tasks' ([datetime]::UtcNow.AddSeconds($AskTimeoutS)) -PollMs 2000 -Processes $client)
     if (-not $answered) { Write-Host "! the board answer did not come in $AskTimeoutS s" }
     $until = (Get-Date).AddSeconds($AfterS)
     while ((Get-Date) -lt $until -and -not $server.HasExited) { Start-Sleep -Seconds 2 }
@@ -151,15 +130,15 @@ try {
     }
 }
 finally {
-    if ($client -and -not $client.HasExited) { Stop-Process -Id $client.Id -Force }
+    $stuck = @(Stop-StandClients $client -WaitMs 15000)
+    if ($stuck) { Write-Host "! stand process $stuck did not stop in 15 s" }
     if (-not $server.HasExited) {
         Start-Sleep -Seconds 4
-        try { $in.WriteLine('quit'); $in.Close() } catch { }
-        if (-not $server.WaitForExit(150000)) {
-            Write-Host '! the server did not quit in 150 s: stopped by force'
-            $null = Save-StandDump -Process $server -Name "${Tag}_taskboard_ws_hung"
-            Stop-Process -Id $server.Id -Force
+        $shutdown = Stop-StandServer -Process $server -DumpName "${Tag}_taskboard_ws_hung" -Log $serverLog -RequestQuit {
+            try { $in.WriteLine('quit'); $in.Flush() } finally { $in.Close() }
         }
+        if ($shutdown.Outcome -eq 'TimedOut') { Write-Host '! the server did not quit in 150 s: stopped by force' }
+        elseif ($shutdown.InputError) { Write-Host "! the server did not quit: $($shutdown.InputError)" }
     }
     Start-Sleep -Seconds 2
     Get-Process -Name 'AnomalyCoop*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Stand, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Host "! left running: $($_.Id), stopped"; Stop-Process -Id $_.Id -Force }
@@ -180,19 +159,19 @@ Show-StandLogLines $msLog '\[tb\]|\[coop-quests\]\[offer\]|context: role' 30
 $problems = [System.Collections.Generic.List[string]]::new()
 # board: the last answer line of the probe
 $tasks = -1
-$hit = Select-String -LiteralPath $clientLog -Pattern '\[tb\] available tasks: (\d+) task\(s\) of (\d+) NPC' -ErrorAction SilentlyContinue | Select-Object -Last 1
+$hit = Find-StandLogLine $clientLog '\[tb\] available tasks: (\d+) task\(s\) of (\d+) NPC' -Last
 if ($hit) { $tasks = [int]$hit.Matches[0].Groups[1].Value }
 Write-Host ("board: {0}" -f $(if ($tasks -ge 0) { "$tasks task(s) on the board" } else { 'no answer line' }))
 if (-not $answered -or $tasks -lt 1) { $problems.Add("board: the player's board lists no task (answer line: $tasks)") }
 # far_empty: the client's offer counters (coop_quests_offer.print_status from the probe)
 $far = -1
-$status = Select-String -LiteralPath $clientLog -Pattern 'offers in (\d+) \((\d+) empty over the far view\)' -ErrorAction SilentlyContinue | Select-Object -Last 1
+$status = Find-StandLogLine $clientLog 'offers in (\d+) \((\d+) empty over the far view\)' -Last
 if ($status) { $far = [int]$status.Matches[0].Groups[2].Value }
 Write-Host "far_empty: $far"
 if ($far -ne 0) { $problems.Add("far_empty: answers over the far view reached the player ($far; -1: no status line)") }
 # The client can build stock rows on timeout. Require a row from a reply sent in this probe window.
-$clientLines = @(Get-Content -LiteralPath $clientLog -Encoding Default -ErrorAction SilentlyContinue)
-$mapLines = @(Get-Content -LiteralPath $msLog -Encoding Default -ErrorAction SilentlyContinue)
+$clientLines = @(Read-StandLogLines $clientLog -Encoding ([Text.Encoding]::Default))
+$mapLines = @(Read-StandLogLines $msLog -Encoding ([Text.Encoding]::Default))
 $boardReply = Get-BoardReplyMatch -ClientLines $clientLines -MapLines $mapLines -MapBaseline $msBeforeAsk
 if ($boardReply) {
     Write-Host "map: board prepared a row from map server 1 ($boardReply)"
@@ -201,8 +180,7 @@ if ($boardReply) {
 }
 # The world counter counts calls to offer_here. Forwarding the request does not increment it.
 $wsHandled = -1
-$status = Select-String -LiteralPath $serverLog -Pattern '\[coop-quests\]\[offer\] requests out \d+ in (\d+) refused' -ErrorAction SilentlyContinue |
-    Select-Object -Last 1
+$status = Find-StandLogLine $serverLog '\[coop-quests\]\[offer\] requests out \d+ in (\d+) refused' -Last
 if ($status) { $wsHandled = [int]$status.Matches[0].Groups[1].Value }
 Write-Host "world: $wsHandled offer request(s) handled locally"
 if ($wsHandled -ne 0) { $problems.Add("world: expected zero locally handled offers ($wsHandled; -1: no status line)") }

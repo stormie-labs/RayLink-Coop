@@ -181,7 +181,7 @@ do
 	check(Hm.env.coop_quests_offer.offers_of(1, "fetch_t") ~= nil, "the refused duplicate preserves the host's offer")
 	check(e.pda_taskboard.get_details({ npc_id = 700, task_id = "fetch_t" }) ~= nil, "the client still has the offer")
 	local trust = load_script(Hm, "coop_trust")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	Cm.tm:give_task("fetch_t", 700)
 	pump()
 	local audit = trust.status().task_give_offer

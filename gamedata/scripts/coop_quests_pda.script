@@ -52,8 +52,8 @@ local function rep_key(v)
 end
 
 local function host_on_rank_req(t, from)
-	if not qc.active() or not coop_mode.decides_world() or type(from) ~= "number" or from == 0 then return end
-	local p = qc.mod("pda")
+	if not coop_util.active() or not coop_mode.decides_world() or type(from) ~= "number" or from == 0 then return end
+	local p = coop_util.module("pda")
 	if not (p and p.calculate_rankings and p.get_coc_ranking_list) then return end
 	p.calculate_rankings()
 	local list = p.get_coc_ranking_list()
@@ -157,7 +157,7 @@ function stock_ranks_allowed()
 end
 
 local function patch_rankings()
-	local p = qc.mod("pda")
+	local p = coop_util.module("pda")
 	if not (type(p) == "table" and type(p.calculate_rankings) == "function") then return end
 	local size_of = function() return p.get_rankings_array_size and p.get_rankings_array_size() or 100 end
 	local function cached() return qc.client_live() and rank.cache ~= nil end
@@ -193,7 +193,7 @@ local function patch_rankings()
 	local can_show = p.coc_rankings_can_show
 	if type(can_show) == "function" then
 		p.coc_rankings_can_show = function(index, ...)
-			if not qc.active() then return can_show(index, ...) end -- single player: the stock, untouched
+			if not coop_util.active() then return can_show(index, ...) end -- single player: the stock, untouched
 			if not coop_mode.actor_is_player() then return false end
 			if not cached() then return stock_entry_ok(index) and can_show(index, ...) or false end
 			if has_alife_info("ui_pda_hide") then return false end
@@ -211,7 +211,7 @@ local function patch_rankings()
 	local set_name = p.coc_rankings_set_name
 	if type(set_name) == "function" then
 		p.coc_rankings_set_name = function(index, ...)
-			if not qc.active() then return set_name(index, ...) end -- single player: the stock, untouched
+			if not coop_util.active() then return set_name(index, ...) end -- single player: the stock, untouched
 			if not coop_mode.actor_is_player() then return "" end
 			if not cached() then return stock_entry_ok(index) and set_name(index, ...) or "" end
 			local e = entry(index)
@@ -223,7 +223,7 @@ local function patch_rankings()
 	local set_desc = p.coc_rankings_set_description
 	if type(set_desc) == "function" then
 		p.coc_rankings_set_description = function(index, ...)
-			if not qc.active() then return set_desc(index, ...) end -- single player: the stock, untouched
+			if not coop_util.active() then return set_desc(index, ...) end -- single player: the stock, untouched
 			if not coop_mode.actor_is_player() then return "" end
 			if not cached() then return stock_entry_ok(index) and set_desc(index, ...) or "" end
 			local e = entry(index)
@@ -236,7 +236,7 @@ local function patch_rankings()
 	local set_hint = p.coc_rankings_set_hint
 	if type(set_hint) == "function" then
 		p.coc_rankings_set_hint = function(index, ...)
-			if not qc.active() then return set_hint(index, ...) end -- single player: the stock, untouched
+			if not coop_util.active() then return set_hint(index, ...) end -- single player: the stock, untouched
 			if not coop_mode.actor_is_player() then return "" end
 			if not cached() then return stock_entry_ok(index) and set_hint(index, ...) or "" end
 			return ""
@@ -245,7 +245,7 @@ local function patch_rankings()
 	local set_icon = p.coc_rankings_set_icon
 	if type(set_icon) == "function" then
 		p.coc_rankings_set_icon = function(index, ...)
-			if not qc.active() then return set_icon(index, ...) end -- single player: the stock, untouched
+			if not coop_util.active() then return set_icon(index, ...) end -- single player: the stock, untouched
 			if not coop_mode.actor_is_player() then return "" end
 			if not cached() then return stock_entry_ok(index) and set_icon(index, ...) or "" end
 			local e = entry(index)
@@ -257,7 +257,7 @@ local function patch_rankings()
 	local border = p.coc_rankings_show_border
 	if type(border) == "function" then
 		p.coc_rankings_show_border = function(index, ...)
-			if not qc.active() then return border(index, ...) end -- single player: the stock, untouched
+			if not coop_util.active() then return border(index, ...) end -- single player: the stock, untouched
 			if not coop_mode.actor_is_player() then return false end
 			if not cached() then return stock_entry_ok(index) and border(index, ...) or false end
 			if index == size_of() + 1 then return true end
@@ -384,7 +384,7 @@ local function patch_npc_pda()
 	if not tab then return end
 	coop_mods_core.wrap(tab, "register_pda", "pda.register", function(reg)
 		return function(npc, pda_sec, pda_id, ...)
-			if not qc.active() then return reg(npc, pda_sec, pda_id, ...) end
+			if not coop_util.active() then return reg(npc, pda_sec, pda_id, ...) end
 			if coop_mode.is_player_mirror() then return end -- the authority sends the messages
 			local r = reg(npc, pda_sec, pda_id, ...)
 			-- a dead stalker's PDA is loot now: everybody gets its messages (others are asked for when taken)
@@ -398,14 +398,14 @@ local function patch_npc_pda()
 	end)
 	coop_mods_core.wrap(tab, "use_view", "pda.use_view", function(view)
 		return function(obj, ...)
-			if qc.active() and obj and coop_mode.is_player_mirror() then ensure_pda_info(obj:id(), true) end
+			if coop_util.active() and obj and coop_mode.is_player_mirror() then ensure_pda_info(obj:id(), true) end
 			return view(obj, ...)
 		end
 	end)
 	-- get_ui runs when the PDA menu actually shows the tab, including the delayed 2D open.
 	coop_mods_core.wrap(tab, "get_ui", "pda.get_ui", function(get_ui)
 		return function(...)
-			if not (qc.active() and coop_mode.is_player_mirror()) then return get_ui(...) end
+			if not (coop_util.active() and coop_mode.is_player_mirror()) then return get_ui(...) end
 			local wnd = get_ui(...)
 			pda_view.id, pda_view.tab = displayed_pda_id(), wnd
 			return wnd
@@ -428,7 +428,7 @@ local function patch_npc_pda()
 				local hint = "%c[255,255,160,0]" .. game.translate_string(msg.topic_title or "")
 					.. "\\n%c[default]\\n%c[160,100,100,200]" .. game.translate_string("st_stash_of") .. " "
 					.. tostring(self.contact and self.contact.name or "")
-				qc.request_host_action("stash_reveal", { b = qc.to_host_id(msg.stash), s = spot, h = hint })
+				qc.request_host_action("stash_reveal", { b = coop_util.to_host_id(msg.stash), s = spot, h = hint })
 				stats.stash = stats.stash + 1
 			end
 			return r
@@ -438,7 +438,7 @@ end
 
 -- Client took an NPC PDA it has no messages for: ask the host now, before it is read.
 local function client_item_take(item)
-	if not (qc.active() and item and coop_mode and coop_mode.is_player_mirror()) then return end
+	if not (coop_util.active() and item and coop_mode and coop_mode.is_player_mirror()) then return end
 	local dev = coop_mods_core.mod("item_device")
 	local secs = type(dev) == "table" and dev.device_npc_pda
 	if not (type(secs) == "table" and secs[item:section()]) then return end
@@ -467,7 +467,7 @@ local function install_pda_events()
 end
 
 local function host_stash(from, t)
-	local tm = qc.mod("treasure_manager")
+	local tm = coop_util.module("treasure_manager")
 	local b = tonumber(t.b)
 	if not (tm and tm.set_random_stash and b and alife_object(b)) then return end
 	local state = tm.caches and tm.caches[b]
@@ -475,7 +475,7 @@ local function host_stash(from, t)
 	local spot = (t.s == "treasure_searched") and "treasure_searched" or "treasure"
 	-- the stock "treasure coordinates received" line (news_manager.send_treasure(0), called when the spot is added) is the
 	-- reader's, not the host's: sent to the client who read the message (docs\MESSAGES.md)
-	local nm = qc.mod("news_manager")
+	local nm = coop_util.module("news_manager")
 	local stock = nm and nm.send_treasure
 	local swapped = type(stock) == "function" and type(from) == "number" and from ~= 0
 	if swapped then
@@ -492,12 +492,12 @@ end
 -- in host numbering. A notification override can describe the stash using stock point names in this machine's language.
 local function client_on_treasure(t, from)
 	if from ~= 0 or not qc.is_client() then return end
-	local nm = qc.mod("news_manager")
-	local helper = qc.mod("dynamic_news_helper")
+	local nm = coop_util.module("news_manager")
+	local helper = coop_util.module("dynamic_news_helper")
 	local b = tonumber(t.b)
 	local text
 	if b and helper and helper.GetPointDescription then
-		local ok, s = pcall(helper.GetPointDescription, alife_object(qc.to_local_id(b)))
+		local ok, s = pcall(helper.GetPointDescription, alife_object(coop_util.to_local_id(b)))
 		if ok and type(s) == "string" then text = s end
 	end
 	if nm and nm.send_treasure then pcall(nm.send_treasure, 0, text) end
@@ -512,12 +512,12 @@ local function client_box_use(box, who)
 	local t = time_global()
 	if box_last[id] and t - box_last[id] < BOX_GAP then return end
 	box_last[id] = t
-	qc.request_host_action("box", { b = qc.to_host_id(id) })
+	qc.request_host_action("box", { b = coop_util.to_host_id(id) })
 	stats.box = stats.box + 1
 end
 
 local function host_box(from, t)
-	local tm = qc.mod("treasure_manager")
+	local tm = coop_util.module("treasure_manager")
 	local box = level.object_by_id(t.b) -- the quest action dispatcher already checked the object ID
 	if not (tm and tm.try_spawn_treasure and box and IsInvbox(box)) then return end
 	local who = qc.avatar_obj(from)
@@ -655,7 +655,7 @@ end
 local function wrap_ency_mass(enc, method, kind, counter, upvalue)
 	coop_mods_core.wrap(enc, method, "pda." .. method, function(orig)
 		return function(...)
-			if not (qc.active() and coop_mode.decides_world()) then return orig(...) end
+			if not (coop_util.active() and coop_mode.decides_world()) then return orig(...) end
 			-- The stock count getter and mass unlock share the locked table. The original empties it.
 			local locked = coop_mods_core.upvalue(enc[counter], upvalue)
 			if type(locked) ~= "table" then return orig(...) end
@@ -682,7 +682,7 @@ end
 
 -- The article's name in this machine's language (the stock news words: UpdateName for artefacts and recipes, then the table).
 local function article_title(s)
-	local enc = qc.mod("ui_pda_encyclopedia_tab")
+	local enc = coop_util.module("ui_pda_encyclopedia_tab")
 	local name = s
 	if enc and type(enc.UpdateName) == "function" then
 		local ok, n = pcall(enc.UpdateName, s)
@@ -694,8 +694,8 @@ end
 
 -- An article another player opened (not a note: those keep the stock note line), shown here as news.
 local function announce_other(s, nick)
-	if is_note(s) or not qc.active() then return end
-	local news = qc.mod("coop_quests_news")
+	if is_note(s) or not coop_util.active() then return end
+	local news = coop_util.module("coop_quests_news")
 	if not (news and news.show_article) then return end
 	local ok, err = pcall(news.show_article, article_title(s), nick)
 	if not ok then qc.report(TAG, "article news " .. s, err) end
@@ -703,8 +703,8 @@ end
 
 -- A map server's logic has no player of its own: the name is of one who stands on its level, the news is the world's to tell.
 local function level_nick()
-	for _, p in ipairs(qc.players()) do
-		if not p.is_self then return qc.nick_of(p.id) end
+	for _, p in ipairs(coop_util.players()) do
+		if not p.is_self then return coop_util.nick_or_peer(p.id) end
 	end
 	return nil
 end
@@ -716,17 +716,17 @@ local function host_nick()
 		local okt, s = pcall(function() return game.translate_string("st_coop_core_chat_world") end)
 		return okt and type(s) == "string" and s ~= "st_coop_core_chat_world" and s or "World"
 	end
-	return qc.nick_of(0)
+	return coop_util.nick_or_peer(0)
 end
 
 local function announcement_check(name, valid, from)
-	if coop_trust then coop_trust.pass(name, valid, "peer %s sent an invalid PDA announcement", tostring(from)) end
+	if coop_trust then coop_trust.guard(name, not not valid, "peer %s sent an invalid PDA announcement", tostring(from)) end
 	return valid
 end
 
 -- Player names come from the transport's player row. Only the world or a registered map may supply a name.
 local function announcement_nick(from, nick, decides)
-	if decides and qc.remote_player_slot(from) then return true, qc.nick_of(from) end
+	if decides and qc.remote_player_slot(from) then return true, coop_util.nick_or_peer(from) end
 	local sender_ok = (not decides and from == 0) or (decides and coop_mode.from_level(from))
 	if not announcement_check("pda_announce_sender", sender_ok, from) then return false end
 	-- coop_session.cpp caps a transport nickname at 48 bytes. A map may have no player's name yet.
@@ -738,7 +738,7 @@ end
 -- Who tells what this machine opened (A-S5S: asked of coop_mode, test_srv_quests_pda): a player's machine its own word, a map
 -- server (it leads its map, the world is decided elsewhere) its map's word with the name of a player there, the decider everybody.
 local function announce_ency(s)
-	if ency.applying or not qc.active() then return end
+	if ency.applying or not coop_util.active() then return end
 	if coop_mode.is_player_mirror() then
 		if qc.client_live() then qc.send("ency", { s = s }, 0) end
 	elseif coop_mode.leads_for_world_elsewhere() then
@@ -752,17 +752,17 @@ end
 local function on_ency(t, from)
 	-- Bulk packets are world publications. Player requests still carry one section.
 	if from == 0 and t.d ~= nil then
-		if qc.active() and not coop_mode.decides_world() then apply_ency_batch(t) end
+		if coop_util.active() and not coop_mode.decides_world() then apply_ency_batch(t) end
 		return
 	end
 	if not announcement_check("pda_ency_section", valid_ency_section(t.s), from) then return end
-	local decides = qc.active() and coop_mode.decides_world()
+	local decides = coop_util.active() and coop_mode.decides_world()
 	local ok, nick = announcement_nick(from, t.n, decides)
 	if not ok then return end
 	if decides then
 		local fresh = apply_ency(t.s)
 		if fresh then announce_other(t.s, nick) end
-		for _, p in ipairs(qc.players()) do
+		for _, p in ipairs(coop_util.players()) do
 			if not p.is_self and p.id ~= from then qc.send("ency", { s = t.s, n = nick }, p.id) end
 		end
 	else
@@ -773,13 +773,13 @@ local function on_ency(t, from)
 end
 
 local function patch_encyclopedia()
-	local enc = qc.mod("ui_pda_encyclopedia_tab")
+	local enc = coop_util.module("ui_pda_encyclopedia_tab")
 	if not (type(enc) == "table" and type(enc.unlock_note) == "function" and type(enc.unlock_article) == "function"
 		and type(enc.is_unlocked_note) == "function" and type(enc.is_unlocked_article) == "function") then
 		qc.log(TAG, "! encyclopedia functions not found: unlocks are not shared")
 		return
 	end
-	mute_during_apply(qc.mod("actor_menu"), "set_notification")
+	mute_during_apply(coop_util.module("actor_menu"), "set_notification")
 	mute_during_apply(enc, "set_article")
 	for _, name in ipairs({ "zz_encyclopedia_messages_restored", "zz_Encyclopedia_messages_restored" }) do
 		local m = rawget(_G, name)
@@ -821,7 +821,7 @@ local achv_paid = {} -- host: "<avatar id>:<achievement>" -> true; one money rew
 -- Client in the host's world: the stock <name>_rewards without its money (the rest of the function is the callback
 -- that carries the news and sets the achievement); the host pays. Host and single player: the stock function.
 local function patch_achv_money()
-	local ga = qc.mod("game_achievements")
+	local ga = coop_util.module("game_achievements")
 	if type(ga) ~= "table" then return end
 	for name, money in pairs(ACHV_MONEY) do
 		local key = name .. "_rewards"
@@ -836,7 +836,7 @@ local function patch_achv_money()
 end
 
 local function has_achv(name)
-	local gs = qc.mod("game_statistics")
+	local gs = coop_util.module("game_statistics")
 	if not (gs and type(gs.has_actor_achievement) == "function") then return false end
 	local ok, v = pcall(gs.has_actor_achievement, name)
 	return ok and v == true
@@ -847,9 +847,9 @@ end
 -- before: that is what the host answers (achv_ack); false (no answer) leaves the claim to be repeated.
 local function grant_achv_money(peer, name)
 	local money = ACHV_MONEY[name]
-	if not (money and qc.active() and coop_mode.decides_world() and type(peer) == "number" and peer ~= 0) then return false end
+	if not (money and coop_util.active() and coop_mode.decides_world() and type(peer) == "number" and peer ~= 0) then return false end
 	local avatar = nil
-	for _, p in ipairs(qc.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if p.id == peer and not p.is_self then avatar = p.avatar_id end
 	end
 	if not avatar then return false end
@@ -870,7 +870,7 @@ local function grant_achv_money(peer, name)
 		achv_paid[key] = true
 		stats.achv_paid = stats.achv_paid + 1
 		-- the "money received" line on his machine (the ledger sends only the balance)
-		local rewards = qc.mod("coop_tasks_rewards")
+		local rewards = coop_util.module("coop_tasks_rewards")
 		if rewards and rewards.money_line then pcall(rewards.money_line, peer, money.amount) end
 		return true
 	end
@@ -897,9 +897,9 @@ end
 local function session_key()
 	local api = qc.engine()
 	local ok, link = pcall(function() return api and api.server_link and api.server_link() end)
-	if ok and type(link) == "table" then return tostring(link.nick) .. "|" .. tostring(qc.self_peer()) end
-	for _, p in ipairs(qc.players()) do
-		if p.id == 0 then return tostring(p.nick) .. "|" .. tostring(qc.self_peer()) end
+	if ok and type(link) == "table" then return tostring(link.nick) .. "|" .. tostring(coop_util.self_peer()) end
+	for _, p in ipairs(coop_util.players()) do
+		if p.id == 0 then return tostring(p.nick) .. "|" .. tostring(coop_util.self_peer()) end
 	end
 	return nil
 end
@@ -933,8 +933,8 @@ end
 -- Runs fn with the achievement toast of the stock game_statistics.actor_on_achievement_earned (news_manager.send_tip)
 -- naming the player who earned it: "<nick>: <text>". The earner's own machine does not come here.
 local function with_earner(nick, fn, ...)
-	local nm = qc.mod("news_manager")
-	local news = qc.mod("coop_quests_news")
+	local nm = coop_util.module("news_manager")
+	local news = coop_util.module("coop_quests_news")
 	local orig = nm and nm.send_tip
 	nick = news and news.clean_nick and news.clean_nick(nick)
 	if not (nick and type(orig) == "function") then return pcall(fn, ...) end
@@ -954,14 +954,14 @@ end
 -- The achievement for this machine's actor, rewards included (its own *_rewards function). `nick`: who earned it.
 local function apply_achv(name, nick)
 	if has_achv(name) then return end
-	local ga = qc.mod("game_achievements")
+	local ga = coop_util.module("game_achievements")
 	local f = type(ga) == "table" and ga[name .. "_rewards"]
 	achv_applying = true
 	local ok, err
 	if type(f) == "function" then
 		if qc.is_client() then
 			-- "Tourist" stashes are the host's
-			local tm = qc.mod("treasure_manager")
+			local tm = coop_util.module("treasure_manager")
 			local crs = tm and tm.create_random_stash
 			if crs then tm.create_random_stash = function() end end
 			ok, err = with_earner(nick, f)
@@ -980,7 +980,7 @@ local function apply_achv(name, nick)
 end
 
 local function on_earned(name)
-	if achv_applying or type(name) ~= "string" or not qc.active() then return end
+	if achv_applying or type(name) ~= "string" or not coop_util.active() then return end
 	if coop_mode.is_player_mirror() then -- as announce_ency (A-S5S)
 		if qc.client_live() then qc.send("achv", { a = name }, 0) end
 	elseif coop_mode.leads_for_world_elsewhere() then
@@ -994,12 +994,12 @@ end
 local function on_achv(t, from)
 	local valid = type(t.a) == "string" and #t.a <= 200 and t.a:match("^[%w_]+$") ~= nil
 	if not announcement_check("pda_achv_name", valid, from) then return end
-	local decides = qc.active() and coop_mode.decides_world()
+	local decides = coop_util.active() and coop_mode.decides_world()
 	local ok, nick = announcement_nick(from, t.n, decides)
 	if not ok then return end
 	if decides then
 		apply_achv(t.a, nick)
-		for _, p in ipairs(qc.players()) do
+		for _, p in ipairs(coop_util.players()) do
 			if not p.is_self and p.id ~= from then qc.send("achv", { a = t.a, n = nick }, p.id) end
 		end
 		grant_achv_money(from, t.a) -- the earner's own stock reward lost its money on his machine
@@ -1013,7 +1013,7 @@ end
 -- for him yet, the ledger refused): no answer, the client claims again.
 local function on_achv_got(t, from)
 	if type(t.a) ~= "string" or not t.a:match("^[%w_]+$") then return end
-	if qc.active() and coop_mode.decides_world() and type(from) == "number" and from ~= 0 and grant_achv_money(from, t.a) then
+	if coop_util.active() and coop_mode.decides_world() and type(from) == "number" and from ~= 0 and grant_achv_money(from, t.a) then
 		qc.send("achv_ack", { a = t.a }, from)
 	end
 end

@@ -16,7 +16,9 @@ local specs_by_key = {}
 for _, s in ipairs(specs) do specs_by_key[s.key] = s end
 -- since[id]: the engine tick from which this script holds state for the id's current instance.
 local seen, pending, retired, since = {}, {}, {}, {}
-local applying, installed, storage = false, false, nil
+local applying, installed = false, false
+local storage_epoch = coop_util.storage_epoch
+local restored_epoch = 0
 local receive_item, flush_se
 local MAX_CARRY, MAX_PACKED = 4096, 2048 -- riders::kMaxCarry (engine/src/xrCoop/coop_item_rider_rules.h), one rider
 
@@ -728,14 +730,20 @@ local function bind_parts_jamming(jam)
 				end
 			end)
 		end
-	end)
+	end, "arti_jamming", { required = false })
 	-- The inventory's custom action retained the old function at the mod's start.
-	local add_functor = C().fn(C().mod("custom_functor_autoinject"), "add_functor")
-	if wrapped and add_functor and C().fn(jam, "check_unjam") and C().fn(jam, "string_unjam") then
-		add_functor("arti_unjam", jam.check_unjam, jam.string_unjam, nil, jam.unjam, false)
+	if wrapped then
+		local _, add_functor = C().wrap(C().mod("custom_functor_autoinject"), "add_functor", "item_state.parts_unjam",
+			nil, "custom_functor_autoinject", { required = true })
+		local _, check_unjam = C().wrap(jam, "check_unjam", "item_state.parts_unjam", nil, "arti_jamming", { required = true })
+		local _, string_unjam = C().wrap(jam, "string_unjam", "item_state.parts_unjam", nil, "arti_jamming", { required = true })
+		if add_functor and check_unjam and string_unjam then
+			add_functor("arti_unjam", check_unjam, string_unjam, nil, jam.unjam, false)
+		end
 	end
 	local update_jam = C().fn(jam, "actor_on_update") or C().find_local(jam, "actor_on_update")
-	if not update_jam then return end
+	if not C().wrap(jam, "actor_on_update", "item_state.parts_unjam", nil, "arti_jamming",
+		{ required = true, present = type(update_jam) == "function" }) then return end
 	-- arti_jamming keeps the gun in hand as its update last read it (cgd): the shot and jam callbacks use it. While the
 	-- gun in hand has no parts here that update does not run, so GAMMA's own reset (as after a repair) takes the previous
 	-- gun's data off it. The gun is asked for when it is taken in hand; after a refusal, again on the next equip or shot.
@@ -775,7 +783,7 @@ local function bind_favorite_parts()
 				if gui and parts_gui() == gui and has_parts_cell(item:id(), gui) then return orig(item, bag, mode) end
 			end)
 		end
-	end)
+	end, "indirect_parts_favoriter", { required = false })
 	C().wrap(favorite, "act_favorite_part", "item_state.parts_favorite_action", function(orig)
 		return function(id, sec, mode)
 			if not (C().active() and coop_mode.is_player_mirror() and (mode == 2 or mode == 3)) then return orig(id, sec, mode) end
@@ -783,9 +791,13 @@ local function bind_favorite_parts()
 			if not obj then return say_unknown() end
 			return with_parts(obj, function(item) return orig(item:id(), sec, mode) end)
 		end
-	end)
+	end, "indirect_parts_favoriter", { required = false })
 	-- Refresh the action registered by value with the inventory's custom functors.
-	if wrapped and C().fn(favorite, "on_game_start") then favorite.on_game_start() end
+	if wrapped then
+		local ready, start = C().wrap(favorite, "on_game_start", "item_state.parts_favorite_menu",
+			nil, "indirect_parts_favoriter", { required = true })
+		if ready then start() end
+	end
 end
 
 -- Readers of G.A.M.M.A. that index the parts table of an item at once, without a check. Bound at the first update: the
@@ -811,7 +823,7 @@ local function bind_parts_readers(parts)
 			end
 			return orig(minimum, obj, ...)
 		end
-	end)
+	end, "NimbleTrade", { required = false })
 	-- A disassembly of an own item (by hand, or the Autolooter's after coop_mods_items has taken it) waits for its parts.
 	for _, key in ipairs({ "disassembly_weapon", "disassembly_outfit" }) do
 		C().wrap(parts, key, "item_state.parts_" .. key, function(orig)
@@ -826,12 +838,13 @@ local function bind_parts_readers(parts)
 					if owns(item:id()) then return orig(item, d, unpack(args, 1, n)) end
 				end)
 			end
-		end)
+		end, "item_parts", { required = true })
 	end
 	-- The workshop's parts scheme (ui_workshop.script:594 parts_con[...]) is drawn when the selected item's parts are here,
 	-- and only while it is still the selected one.
 	local ws = C().mod("ui_workshop")
-	local ok, repair = pcall(function() return ws and ws.UIWorkshopRepair end)
+	local ok, repair = C().install("item_state", "resolve workshop repair", function() return ws and ws.UIWorkshopRepair end)
+	local workshop_required = parts ~= nil
 	if ok and repair then
 		-- drawn[page]: the item whose scheme the page shows (false: none drawn, the selected item's parts are awaited). While
 		-- they are, the page still shows the scheme of the item selected before, and WPO's Repair writes the page's scheme into
@@ -855,7 +868,7 @@ local function bind_parts_readers(parts)
 					end
 				end)
 			end
-		end)
+		end, "ui_workshop", { required = workshop_required })
 		-- A repair goes to the item whose scheme is on the page, never to another one (a player's machine only).
 		C().wrap(repair, "Repair", "item_state.parts_workshop_repair", function(orig)
 			return function(page, ...)
@@ -864,7 +877,11 @@ local function bind_parts_readers(parts)
 				if obj and obj:id() ~= shown then return say_unknown() end
 				return orig(page, ...)
 			end
-		end)
+		end, "ui_workshop", { required = workshop_required })
+	else
+		local policy = { required = workshop_required, reason = ok and "UIWorkshopRepair unavailable" or tostring(repair), logged = not ok }
+		C().wrap(nil, "UIWorkshopRepair.ListPartScheme", "item_state.parts_workshop", nil, "ui_workshop", policy)
+		C().wrap(nil, "UIWorkshopRepair.Repair", "item_state.parts_workshop_repair", nil, "ui_workshop", policy)
 	end
 	-- The Autolooter's disassembly filters (z_auto_looter cond_*_disassemble) read the parts of loot with the options that
 	-- ask for usable parts: loot whose parts are not here is not taken apart this time (asked for; the next run decides).
@@ -883,7 +900,7 @@ local function bind_parts_readers(parts)
 				end
 				return orig(obj, ...)
 			end
-		end)
+		end, "z_auto_looter", { required = false })
 	end
 end
 
@@ -979,12 +996,12 @@ function census_text()
 		.. "%d stamped", n, with, n - with, without.bodies, without.npcs, without.boxes, without.ground, without.players, stamped)
 end
 
-function install_parts(parts, jam)
+function install_parts(parts, jam, at_first_update)
 	if parts_eval then return end
 	C().wrap(parts, "evaluate_parts", "item_state.parts", function(orig)
 		parts_eval = orig
 		return evaluate_parts
-	end)
+	end, "item_parts", { required = true })
 	C().wrap(parts, "get_parts_con", "item_state.parts_read", function(orig)
 		return function(obj, id, ...)
 			local value = orig(obj, id, ...)
@@ -996,7 +1013,7 @@ function install_parts(parts, jam)
 			for key, condition in pairs(value) do copy[key] = condition end
 			return copy
 		end
-	end)
+	end, "item_parts", { required = true })
 	local em = C().mod("coop_economy_mdata")
 	if em then em.on_se_value(parts_changed) end
 	local function batch_size(t)
@@ -1060,10 +1077,12 @@ function install_parts(parts, jam)
 	C().status_line("wpo", status_text)
 	C().status_line("wpo_census", census_text)
 	RegisterScriptCallback("actor_on_update", flush_parts_queries)
-	RegisterScriptCallback("actor_on_first_update", function()
+	local function bind_readers()
 		bind_parts_jamming(jam)
 		bind_parts_readers(parts)
-	end)
+	end
+	-- The callback list is already being dispatched when the parts module arrives at the first update.
+	if at_first_update then bind_readers() else RegisterScriptCallback("actor_on_first_update", bind_readers) end
 end
 
 local function capture(s, id, npc)
@@ -1148,20 +1167,22 @@ end
 local function restore_all()
 	if not C().active() then return end
 	local current = data()
-	if storage ~= nil and storage ~= current then
+	local epoch = storage_epoch(current)
+	if restored_epoch ~= 0 and restored_epoch ~= epoch then
 		parts_asked, parts_queries, parts_dirty, parts_waiting, parts_after, routes = {}, {}, {}, {}, {}, {}
 	end
-	seen, pending, retired, since, storage = {}, {}, {}, {}, current
+	seen, pending, retired, since = {}, {}, {}, {}
+	restored_epoch = epoch
 	local ids = {}
 	for _, s in ipairs(specs) do
-		for id in pairs(storage and storage[s.key] or {}) do ids[id] = true end
+		for id in pairs(current and current[s.key] or {}) do ids[id] = true end
 	end
 	for id in pairs(ids) do observe(id) restore(id) end
 end
 
 local function update()
 	if not C().active() then return end
-	if storage ~= data() then restore_all() end
+	if restored_epoch ~= storage_epoch(data()) then restore_all() end
 	if next(parts_waiting) then answer_online_parts() end
 	watch_routes()
 	local dirty = parts_dirty
@@ -1201,7 +1222,7 @@ local function wrap_change(s, name, active_weapon)
 			capture(s, id)
 			return result
 		end
-	end)
+	end, s.module, { required = false })
 	if wrapped and active_weapon then C().swap_callback(name, original, mod[name]) end
 end
 
@@ -1218,21 +1239,32 @@ local function install_mods()
 				if obj then capture(specs[1], obj:id(), true) end
 				return result
 			end
-		end)
+		end, specs[1].module, { required = false })
+	else
+		C().wrap(camo, "select_camo", "item_state." .. specs[1].module .. ".select_camo",
+			nil, specs[1].module, { required = false })
+		C().wrap(camo, "assign_drop_camo", "item_state.npc_camo", nil, specs[1].module, { required = false })
 	end
-	if C().mod(specs[2].module) then
-		for _, name in ipairs({ "set_jam_status", "unset", "timed_unjam" }) do wrap_change(specs[2], name) end
-		for _, name in ipairs({ "unjam", "unjam_replace" }) do wrap_change(specs[2], name) end
-		wrap_change(specs[2], "actor_on_weapon_jammed", true)
-	end
+	for _, name in ipairs({ "set_jam_status", "unset", "timed_unjam" }) do wrap_change(specs[2], name) end
+	for _, name in ipairs({ "unjam", "unjam_replace" }) do wrap_change(specs[2], name) end
+	wrap_change(specs[2], "actor_on_weapon_jammed", true)
 end
 
 local function install_riders()
 	local em = C().mod("coop_economy_mdata")
-	if not em then return end
-	receive_item = assert(C().find_local(em, "on_imd"), "economy item receiver missing")
-	flush_se = assert(C().find_local(em, "se_flush"), "economy SE flush missing")
-	local se_signatures = assert(C().upvalue(em.apply_se, "se_sig"), "economy SE signatures missing")
+	if not C().wrap(em, "<script>", "item_state.riders", nil, "coop_economy_mdata", { required = true }) then return end
+	local on_imd = C().find_local(em, "on_imd")
+	C().wrap(em, "on_imd", "item_state.riders", nil, "coop_economy_mdata",
+		{ required = true, present = not not on_imd, logged = true })
+	receive_item = assert(on_imd, "economy item receiver on_imd missing")
+	local se_flush = C().find_local(em, "se_flush")
+	C().wrap(em, "se_flush", "item_state.riders", nil, "coop_economy_mdata",
+		{ required = true, present = not not se_flush, logged = true })
+	flush_se = assert(se_flush, "economy SE flush se_flush missing")
+	local se_sig = C().upvalue(em.apply_se, "se_sig")
+	C().wrap(em, "se_sig", "item_state.riders", nil, "coop_economy_mdata",
+		{ required = true, present = not not se_sig, logged = true })
+	local se_signatures = assert(se_sig, "economy SE signatures se_sig missing")
 	em.admit(admit_riders)
 	for _, s in ipairs(specs) do
 		em.declare_item_key(s.key, { apply = function(id, value)

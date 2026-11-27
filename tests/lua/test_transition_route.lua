@@ -122,6 +122,13 @@ local function machine(opts)
 		M.fx[#M.fx + 1] = { what = "fade+teleport", name = self.name }
 	end
 	M.stock_ok = cls.OnMsgOk
+	-- stock Anomaly asks "go to <level>?" (st_level_changer_descr) before OnMsgOk; disable_msg goes straight on
+	M.boxes = {}
+	function cls:InitControls()
+		if self.disable_msg then return self:OnMsgOk() end
+		M.boxes[#M.boxes + 1] = self.name
+	end
+	M.stock_controls = cls.InitControls
 	M.cls = cls
 	env.ui_sr_teleport = { msg_box_ui = cls }
 	-- the engine
@@ -227,6 +234,59 @@ local ME = machine()
 ME.engine_error = true
 walk_in(ME, ME.zone(812, "mar_space_restrictor_to_agroprom_1", { 160, 180, 590, 605 }), "mar_space_restrictor_to_agroprom_1")
 check(#ME.fx == 1, "the engine call fails: the stock route, nothing raises")
+
+-- ================================================================ 1b. the stock question (stock Anomaly's InitControls)
+print("== one prompt for one decision")
+-- Stock Anomaly's msg_box_ui:__init names the route, then InitControls asks "go to <level>?". Where the engine takes the
+-- route the group's rule decides (standing in it = his yes, stepping out = his no, the transition HUD names the level): the
+-- question is not shown. Where the engine does not take it, the stock question is the one prompt and its yes is the stock trip.
+local function stock_entry(M, obj, name, disable)
+	local box = setmetatable({ obj = obj, name = name, disable_msg = disable }, M.cls)
+	box:InitControls()
+end
+local function at_exit(opts)
+	local Mq = machine(opts)
+	return Mq, Mq.zone(812, "mar_space_restrictor_to_agroprom_1", { 160, 180, 590, 605 })
+end
+-- Co-op: the host with company (his own entry) and a client in the host's world (the host relays sr_teleport to him,
+-- coop_npc_logic ACTOR_FX): the engine answers the route on both (group_waits_here)
+for _, who in ipairs({ "co-op host with company", "co-op client in the host's world" }) do
+	local Mq, z = at_exit()
+	check(Mq.cls.InitControls ~= Mq.stock_controls, who .. ": on_game_start wraps msg_box_ui.InitControls")
+	stock_entry(Mq, z, "mar_space_restrictor_to_agroprom_1")
+	check(#Mq.boxes == 0, who .. ": no stock question at an exit the group's rule decides")
+	check(#Mq.fx == 0 and #Mq.asked == 1 and Mq.asked[1].id == 812, who .. ": no fade, no teleport, the engine has him at the exit")
+end
+-- Server: a live player's process answers the route as well (group_waits_here: a live client); alone at a free exit he goes
+-- by himself the moment he stands in it, two players each go their own way: the question would change nothing either way
+for _, who in ipairs({ "server: a player alone at an exit", "server: two players at an exit" }) do
+	local Mq, z = at_exit()
+	stock_entry(Mq, z, "mar_space_restrictor_to_agroprom_1")
+	check(#Mq.boxes == 0 and #Mq.fx == 0, who .. ": no stock question, no stock fade")
+end
+-- the stock question stays where it is the only rule: then it is the one prompt
+do
+	local Mq, z = at_exit({ company = false })
+	stock_entry(Mq, z, "mar_space_restrictor_to_agroprom_1")
+	check(#Mq.boxes == 1 and #Mq.fx == 0, "co-op host alone (the engine says nil): the stock question, once")
+	setmetatable({ obj = z, name = "mar_space_restrictor_to_agroprom_1" }, Mq.cls):OnMsgOk()
+	check(#Mq.fx == 1, "... and his yes is the stock trip")
+	local Mn, zn = at_exit({ active = false })
+	stock_entry(Mn, zn, "mar_space_restrictor_to_agroprom_1")
+	check(#Mn.boxes == 1, "single player: the stock question")
+	local Mi = machine()
+	stock_entry(Mi, Mi.zone(905, "mar_teleport_from_base_to_north", { 0, 1, 0, 1 }), "mar_teleport_from_base_to_north")
+	check(#Mi.boxes == 1, "a route inside the level (no exit at its point): the stock question")
+	local Mx = machine({ coop = false })
+	check(Mx.cls.InitControls == Mx.stock_controls, "an exe without co-op: InitControls is not wrapped")
+	local Me, ze = at_exit()
+	Me.engine_error = true
+	stock_entry(Me, ze, "mar_space_restrictor_to_agroprom_1")
+	check(#Me.boxes == 1, "the engine call fails: the stock question, nothing raises")
+	local Md, zd = at_exit()
+	stock_entry(Md, zd, "mar_space_restrictor_to_agroprom_1", true)
+	check(#Md.boxes == 0 and #Md.fx == 0 and #Md.asked == 1, "a route without a question (disable_msg): the stock path, taken by the group's rule")
+end
 
 -- ================================================================ 2. the entry the restrictor's logic does not fire
 print("== the player's own entry")

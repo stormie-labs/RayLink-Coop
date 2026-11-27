@@ -322,7 +322,7 @@ for _, mode in ipairs(modes.names()) do
 		check(capped and #capped.s == #string.rep("meat_dog|", 25) - 1, "client capture bounded to 25 sections")
 
 		authority()
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		CREATED, SENT = {}, {}
 		equip("af_sandstone", "af_lighthouse")
 		local before_authority = sandstone
@@ -387,7 +387,7 @@ for _, mode in ipairs(modes.names()) do
 			local prior = sandstone
 			SendScriptCallback("npc_on_death_callback", corpse("bandit"), other)
 			check(sandstone == prior, "decider never grants its own belt bonus for the client's kill")
-			coop_trust.reset_for_test({ default = "log" })
+			coop_trust._test.reset({ default = "log" })
 			local marker = "CLIENT_LINE\n%08x"
 			request({ v = marker, s = "money_a" })
 			request({ v = corpse():id(), s = marker })
@@ -401,7 +401,7 @@ for _, mode in ipairs(modes.names()) do
 			request({ v = mixed:id(), s = "meat_dog", r = "true" })
 			check(count("meat_dog") == before_mixed + 1 and SE[mixed:id()] ~= nil,
 				"payload log mode keeps valid loot and ignores a non-boolean release")
-			coop_trust.reset_for_test({ default = "refuse" })
+			coop_trust._test.reset({ default = "refuse" })
 			local before_refuse = count("meat_dog")
 			request({ v = corpse():id(), s = "meat_dog", r = "true" })
 			local payload_check = coop_trust.status().pba_corpse_payload

@@ -31,6 +31,7 @@ local type, pairs, ipairs, pcall, select, unpack, rawget, rawset, rawequal =
 	type, pairs, ipairs, pcall, select, unpack, rawget, rawset, rawequal
 
 local MOD = "zz_item_repair_keep_crafting_window_open"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
 local CONFIRM_MS = 5000 -- as the crafting windows' guard (coop_mods_guard SETTLE_MAX_MS)
 local OWED_MS = 300     -- the mod refreshes 0.1 s after a repair; not by then: the guard does
 local CHECK_MS = 1000
@@ -182,7 +183,8 @@ local GUARDS = {
 }
 
 local function window_class()
-	if not core.mod(MOD) then return nil end
+	local mod = core.mod(MOD)
+	if not core.wrap(mod, "<script>", "xchg_repair", nil, MOD, OPTIONAL) then return nil end
 	local ir = core.mod("item_repair")
 	local ok, cls = pcall(function() return ir and ir.UIRepair end)
 	return ok and cls or nil
@@ -190,15 +192,15 @@ end
 
 local function ensure(g, cls)
 	local cur = core.fn(cls, g.key)
-	if not cur or cur == g.fn then return end
-	if g.n >= MAX_REWRAPS then
+	if cur ~= nil and cur == g.fn then return end
+	if cur and g.n >= MAX_REWRAPS then
 		if not g.gave_up then
 			g.gave_up = true
 			log("! %s keeps being replaced, left as it is after %d wraps", g.label, g.n)
 		end
 		return
 	end
-	local ok = core.wrap(cls, g.key, g.label, g.make)
+	local ok = core.wrap(cls, g.key, g.label, g.make, "item_repair", REQUIRED)
 	if not ok then return end
 	g.fn = core.fn(cls, g.key)
 	g.n = g.n + 1

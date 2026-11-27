@@ -1,0 +1,5 @@
+-- Serves Alpha Mod of the alpha build.
+local core = coop_mods_core
+function on_game_start()
+	core.wrap(alpha_extra, "go", "alpha_extra.go", function(orig) return orig end, "alpha_only", { required = true })
+end

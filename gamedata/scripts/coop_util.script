@@ -6,7 +6,7 @@
 	Constants:
 		MAX_PEER                   16: the last player seat on the wire, the host's seat 0 included (coop_protocol.h)
 	Log and start:
-		logger(head) -> log(fmt, ...)       printf("<head> <line>"); a format error prints fmt itself
+		logger(head[, write, format])      printf("<head> <line>"); a format error prints fmt itself by default
 		start_step(tag, what, f, ...) -> ok f(...) protected: on_game_start must not throw (axr_main runs every script's
 		                                    on_game_start in one unprotected loop); a fault is "! [<tag>] <what> failed: <e>"
 		add_status(name[, place])           module `name` prints its coop_status lines (its print_status); once per name.
@@ -16,7 +16,7 @@
 		print_statuses(log)                 every registered module's print_status in that order, protected; a fault goes
 		                                    to log("! %s.print_status: %s", name, e)
 	Engine:
-		active()                            a co-op session is running
+		active() -> active, ok             a co-op session is running; ok is false if the query raised
 		call(f, ...) -> v                   the first result of f(...), nil when f is no function or raises (false stays false)
 		module(name) -> table | nil         a script module by name, loaded on first access; nil when the file is not there
 	Session roles (the facade's answers, asked only while a session runs: a world server's layer answers before its
@@ -25,8 +25,6 @@
 		                                    has loaded (coop_mode.decides_world or leads_here). World logic runs here
 		live_mirror()                       a session is running, this process is a player's machine
 		                                    (coop_mode.is_player_mirror) and it is in the world (coop.is_live)
-		follows_world()                     a session is running and another process decides its world (not
-		                                    coop_mode.decides_world): a player's machine, or a map server
 	Text (each caller keeps its fallback):
 		tr(id, fallback)                    the string table's text; fallback (or id) when it has no such id. "" is a text
 		tr_nonempty(id, fallback)           as tr, an empty text counts as missing too
@@ -39,6 +37,9 @@
 		                                    (the rows in it are still shared and read only)
 		player_row(peer) -> row | nil       that peer's row of this frame
 		nick(peer) -> string | nil          his nick, nil when he has no row or no nick
+		nick_or_peer(peer) -> string | nil  his nick or "#<peer>"; numeric strings are accepted
+		self_peer() -> number              this process's peer, or seat 0 when the engine cannot answer
+		to_host_id(id) / to_local_id(id)    translate an object id; keep the input when the engine has no mapping
 		nick_of_character(id) -> string|nil the nick of the player whose character has local id `id`
 	Game data:
 		bare_faction(f) -> string | nil     "actor_stalker" and "stalker" are one faction: the name without "actor_"; nil for
@@ -46,6 +47,8 @@
 		level_of_gvid(gvid) -> number | nil the level id of a game vertex
 		option(name, def) -> v              the game option `name` (ui_options.get) once the options script is loaded; def
 		                                    when it is not, the read raises or the option has no value (false is a value)
+	Storage:
+		storage_epoch(identity) -> number  stable token for a save table; nil is 0
 	Values:
 		in_range(v, min, max) -> bool       v is a number and min <= v <= max
 --]]
@@ -61,10 +64,19 @@ MAX_PEER = 16
 -------------------------------------------------------------------------------
 -- Log and start
 -------------------------------------------------------------------------------
-function logger(head)
+local function log_format(fmt, ...)
+	local ok, line = pcall(string_format, fmt, ...)
+	return ok and line or tostring(fmt)
+end
+
+local function log_write(head, line)
+	printf("%s %s", head, line)
+end
+
+function logger(head, write, format)
+	write, format = write or log_write, format or log_format
 	return function(fmt, ...)
-		local ok, line = pcall(string_format, fmt, ...)
-		printf("%s %s", head, ok and line or tostring(fmt))
+		write(head, format(fmt, ...))
 	end
 end
 
@@ -116,9 +128,9 @@ end
 -- Engine
 -------------------------------------------------------------------------------
 function active()
-	if not api then return false end
+	if not api then return false, true end
 	local ok, v = pcall(api.is_active)
-	return ok and v == true
+	return ok and v == true, ok
 end
 
 function call(f, ...)
@@ -161,12 +173,6 @@ end
 
 function live_mirror()
 	return active() and coop_mode.is_player_mirror() and api.is_live()
-end
-
--- Until a mode's layer is in the facade it answers as "none", where nobody decides the world: a process asked in its
--- session before that follows one. The scripts start in the order of their file names, the server's layer among the last.
-function follows_world()
-	return active() and not coop_mode.decides_world()
 end
 
 -------------------------------------------------------------------------------
@@ -254,6 +260,27 @@ function nick(peer)
 	return nick_of_row(player_row(peer))
 end
 
+function nick_or_peer(peer)
+	peer = tonumber(peer)
+	if peer == nil then return nil end
+	return nick(peer) or "#" .. tostring(peer)
+end
+
+function self_peer()
+	local v = api and call(api.self_id)
+	return tonumber(v) or 0
+end
+
+function to_host_id(id)
+	if not (api and api.to_host_id and type(id) == "number") then return id end
+	return api.to_host_id(id) or id
+end
+
+function to_local_id(id)
+	if not (api and api.to_local_id and type(id) == "number") then return id end
+	return api.to_local_id(id) or id
+end
+
 function nick_of_character(id)
 	if type(id) ~= "number" then return nil end
 	for _, p in ipairs(frame_rows()) do
@@ -271,7 +298,11 @@ function bare_faction(f)
 	return f ~= "" and f or nil
 end
 
-local function level_id_of(gvid) return game_graph():vertex(gvid):level_id() end
+local function level_id_of(gvid)
+	local graph = game_graph and game_graph()
+	if not (graph and graph:valid_vertex_id(gvid)) then return nil end
+	return graph:vertex(gvid):level_id()
+end
 
 function level_of_gvid(gvid)
 	if type(gvid) ~= "number" then return nil end
@@ -295,6 +326,21 @@ end
 -------------------------------------------------------------------------------
 -- Values
 -------------------------------------------------------------------------------
+-- Weak keys keep a stable token for each visible save table without retaining old saves.
+local storage_epochs = setmetatable({}, { __mode = "k" })
+local last_storage_epoch = 0
+
+function storage_epoch(identity)
+	if identity == nil then return 0 end
+	local epoch = storage_epochs[identity]
+	if epoch == nil then
+		last_storage_epoch = last_storage_epoch + 1
+		epoch = last_storage_epoch
+		storage_epochs[identity] = epoch
+	end
+	return epoch
+end
+
 function in_range(v, min, max)
 	return type(v) == "number" and v >= min and v <= max
 end

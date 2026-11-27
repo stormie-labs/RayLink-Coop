@@ -143,6 +143,8 @@ end
 -------------------------------------------------------------------------------
 -- Called every frame by every overlay: no closure; an engine call that raises means "not live".
 function live()
+	-- Inventory can load before the engine namespace is installed.
+	local api = rawget(_G, "coop")
 	if not api then return false end
 	local ok, on = pcall(api.is_active)
 	if not (ok and on) then return false end

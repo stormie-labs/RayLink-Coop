@@ -1,5 +1,5 @@
--- Stand only (temp/stand/taskboard*.ps1 puts it into the stand's gamedata and takes it away). 2026-11-18, complaint
--- "на раздельных нет квестов": what does the PDA task board of a client get? A process started with `-coop_probe tb`
+-- tools/stand/taskboard_ws.ps1 installs and removes this probe for the client's Server PDA task board.
+-- A process started with `-coop_probe tb`
 -- asks for the board the way the PDA's Refresh button does, 35 s after its session is live, and writes "[tb] ..." lines.
 -- Every other machine that has this file (the host, a world server, a map server) only logs each task generation it runs.
 

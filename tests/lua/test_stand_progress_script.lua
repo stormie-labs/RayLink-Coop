@@ -139,7 +139,7 @@ local function fixture(role, map)
 		setfenv(assert(loadfile("gamedata/scripts/" .. name .. ".script")), module)()
 		env[name] = module
 	end
-	env.coop_trust.reset_for_test({ default = "log" })
+	env.coop_trust._test.reset({ default = "log" })
 	f.progress, f.trust, f.core = env.coop_progress_check, env.coop_trust, env.coop_mods_core
 	f.receive = function(peer, character, xp, store)
 		local skills = {}

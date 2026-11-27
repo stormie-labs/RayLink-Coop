@@ -111,7 +111,7 @@ function machine(role, self_peer)
 	local M = { role = role, self_peer = self_peer, log = {}, handlers = {}, sent = {}, callbacks = {}, timers = {} }
 	-- the engine loads a script on the first use of its name: the Core's helper modules come that way here, into this machine
 	local env = setmetatable({}, { __index = function(_, k)
-		if k == "coop_util" or k == "coop_srv_roles" or k:find("^coop_tasks_") then return load_script(M, k) end
+		if k == "coop_util" or k == "coop_codec" or k == "coop_srv_roles" or k:find("^coop_tasks_") then return load_script(M, k) end
 		return _G[k]
 	end })
 	env._G = env
@@ -305,6 +305,8 @@ function machine(role, self_peer)
 		is_host = function() return role == "host" end,
 		is_client = function() return role == "client" end,
 		is_live = function() return true end,
+		is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+		is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 		self_id = function() return self_peer end,
 		players = function() return M.players end,
 		avatar_of = function(peer) for _, p in ipairs(M.players) do if p.id == peer then return p.avatar_id end end end,

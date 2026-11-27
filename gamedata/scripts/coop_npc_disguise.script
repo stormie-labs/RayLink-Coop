@@ -239,12 +239,13 @@ local function host_on_state(t, from, authenticated)
 end
 
 local function install_state_event()
+	local api = rawget(_G, "coop")
 	coop_mode.on_level_request(EV_STATE, function(payload, from)
 		if not coop_mode.leads_here() then return end
 		local ok, err = pcall(host_on_state, P.decode(payload), from, true)
 		if not ok then report("event " .. EV_STATE, err) end
 	end, function(_, from)
-		return P.active() and type(from) == "number" and from > 0 and from < 0x100
+		return P.active() and from ~= 0 and api.is_player_peer(from)
 	end)
 end
 

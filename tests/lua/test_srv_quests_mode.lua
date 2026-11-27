@@ -203,8 +203,8 @@ check(map.handlers["quests.bribe_hit"] == nil, "the map server leaves incoming c
 
 check(type(q.shared().down.bribe) == "table", "the world server shares its ceasefire table")
 
--- S6 integration (questsb hand-off): these packets are dropped whatever the trust mode, so the shipped policy refuses them
--- and the log says "refused", not "would be refused: let through"
+-- these packets are dropped whatever the trust mode: coop_trust guards them, so no shipped policy row names them and the
+-- log says "dropped", not "would be refused: let through"
 do
 	local fh = io.open("gamedata/configs/mod_system_coop_trust.ltx", "r")
 	local text = fh and fh:read("*a") or ""
@@ -212,7 +212,7 @@ do
 	for _, name in ipairs({ "quest_bribe_hit_sender", "quest_bribe_hit_community", "quest_act_sender", "quest_act_relay_peer",
 		"quest_act_relay_action", "quest_act_fields", "quest_act_action", "pda_announce_sender", "pda_announce_nick",
 		"pda_achv_name", "pda_ency_section", "level_request_sender", "level_request_peer" }) do
-		check(text:match("\n" .. name .. "%s*=%s*(%w+)") == "refuse", "the shipped policy refuses the hard-dropped check " .. name)
+		check(text:match("\n" .. name .. "%s*=%s*(%w+)") == nil, "the shipped policy has no row for the guarded check " .. name)
 	end
 	check(text:match("\ndefault%s*=%s*(%w+)") == "log", "the shipped default stays log")
 end

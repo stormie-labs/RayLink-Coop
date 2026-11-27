@@ -60,7 +60,8 @@ function Save-StandDump {
 
 # When a log file was last written, against now: a process whose log stopped long before it hung says so.
 function Get-StandLogAge([string]$Log) {
-    if (-not (Test-Path -LiteralPath $Log -PathType Leaf)) { return "no log $Log" }
-    $at = (Get-Item -LiteralPath $Log).LastWriteTime
+    $item = Get-Item -LiteralPath $Log -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer) { return "no log $Log" }
+    $at = $item.LastWriteTime
     return ("log last written {0:HH:mm:ss.fff}, {1:N1} s ago" -f $at, ((Get-Date) - $at).TotalSeconds)
 }

@@ -70,13 +70,21 @@ end
 
 -- Registers every top-level key a module's save_state writes, found by running it on a scratch table at
 -- start (for mods that keep only the player's own records and whose key names are not known here).
-function register_module(name)
+function register_module(name, required)
+	if type(name) ~= "string" then return 0 end
 	local M = core.mod(name)
 	local f = M and core.fn(M, "save_state")
-	if not f then return 0 end
 	local scratch = {}
-	local ok = pcall(f, scratch)
-	if not ok then return 0 end
+	local policy = { required = required == true }
+	if f then
+		local ok, err = core.install("pdata", name .. ".save_state probe", f, scratch)
+		policy.present = ok
+		if not ok then policy.reason, policy.logged = tostring(err), true end
+	elseif M then
+		policy.present = false
+		policy.reason = "no function"
+	end
+	if not core.wrap(M, "save_state", "pdata." .. name .. ".save_state", nil, name, policy) then return 0 end
 	local n = 0
 	for k in pairs(scratch) do
 		if type(k) == "string" and register(k, { prime = { name } }) then n = n + 1 end

@@ -180,7 +180,7 @@ for _, role in ipairs(names) do
 	local set = modes.install(coop_mode, role, { seat_plays = function(peer)
 		return peer >= 0 and peer < 16 and (peer ~= 0 or role == "hostplay")
 	end })
-	load_script("coop_trust"); coop_trust.reset_for_test({ default = "refuse" })
+	load_script("coop_trust"); coop_trust._test.reset({ default = "refuse" })
 	coop_main.on_game_start()
 	AddScriptCallback("on_enemy_eval")
 	AddScriptCallback("physic_object_on_hit_callback")
@@ -458,14 +458,14 @@ for _, role in ipairs(names) do
 		local before = goodwill["dolg:800"]
 		coop_main.on_event("mods.npcrel_reset", coop_main.encode({ a = "stalker", b = "dolg", o = "forged", from = 257 }), 1)
 		check(goodwill["dolg:800"] == before, role .. " wire sender comes from transport, player cannot forge world reset")
-		local malformed = pcall(coop_main.on_event, "mods.npcrel_policy", coop_main.encode({ s = "nan", c = -1, r = "%s" }), 257)
+		local malformed = pcall(coop_main.on_event, "mods.npcrel_policy", coop_main.encode({ s = "nan", c = -1, r = "%s" }), set.bridge or 0)
 		check(malformed, role .. " malformed policy is bounded and cannot become a format string")
 		clear()
 		if role ~= "hostplay" then
-			coop_main.on_event("mods.npcrel_policy", coop_main.encode({ s = 200, c = 500, r = "neutral" }), role == "srv_map" and 0 or 258)
+			coop_main.on_event("mods.npcrel_policy", coop_main.encode({ s = 200, c = 500, r = "neutral" }), role == "srv_map" and 0 or set.bridge)
 			check(has(102, 500, 0), role .. " wire authoritative policy reaches a second map/world")
 		end
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		if role ~= "srv_map" then
 			goodwill["dolg:800"] = 62
 			coop_main.on_event("mods.npcrel_reset", coop_main.encode({ a = "stalker", b = "dolg", o = "player" }), 1)

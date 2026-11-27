@@ -59,7 +59,7 @@ end
 
 print("== levels_brain")
 -- coop_main.on_game_start asks the facade; the stand-in below replaces this one
-coop_mode = { decides_world = function() return true end }
+coop_mode = { decides_world = function() return true end, follows_world = function() return false end }
 load_coop_main()
 coop_main.on_game_start()
 -- step S4: the co-op first: the script is there, nothing of it starts (the board is the stock's, no event, no callback)

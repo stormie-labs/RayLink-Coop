@@ -50,13 +50,15 @@ end
 local function install()
 	if companions then return end
 	local mod = core.mod("axr_companions")
-	if not (mod and type(mod.is_assigned_item) == "function" and type(mod.OnItemAfterMove) == "function") then return end
+	local policy = { required = true }
+	local has_assigned = core.wrap(mod, "is_assigned_item", "axr_companions.is_assigned_item", nil, "axr_companions", policy)
+	local has_after_move = core.wrap(mod, "OnItemAfterMove", "axr_companions.OnItemAfterMove", nil, "axr_companions", policy)
+	if not (has_assigned and has_after_move) then return end
 	RegisterScriptCallback("npc_on_item_take", on_npc_take)
 	assert(coop_mods_move_limits.add_rule(RULE, admit), "move admission rule registration refused")
 	companions = mod
 end
 
 function on_game_start()
-	local ok, err = pcall(install)
-	if not ok then core.report(RULE, "install", err) end
+	core.install(RULE, "install", install)
 end

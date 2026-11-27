@@ -28,7 +28,7 @@ hud.place_far({ { peer = 1, far_id = 500 } })
 check(placed == 0, "the co-op layer keeps the engine's far placement out of the HUD")
 
 local trust = load_script("coop_trust")
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 local ping = load_script("coop_hud_ping")
 ping.on_game_start()
 local char = load_script("coop_menu_char")

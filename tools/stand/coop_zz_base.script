@@ -1,5 +1,5 @@
--- Stand only (temp/stand/base_group.ps1 and base_server.ps1 put it into the stand's gamedata and take it away).
--- 2026-11-18, build 57: the checkpoint at the sleeping place of a base, and no "checkpoint updated" again at the same place.
+-- tools/stand/base_group.ps1 and tools/stand/base_server.ps1 install and remove this stand probe.
+-- A base's sleeping place creates a checkpoint once; returning to the same place must leave it alone.
 -- A process started with `-coop_probe <role>` walks its character and writes "[base] <role> <step>: <result>".
 --   bh = the host that plays (co-op mode)        bc = a client (co-op mode or the server mode)
 -- The host (or, in the server mode, the map server of the level, which has no role) lights every campfire of the level.

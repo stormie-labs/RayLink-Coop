@@ -170,7 +170,7 @@ local function run(mode)
 		check(spots[guide_id] and removals == 0, "mirror left the shared mark alone")
 		MODE, SELF = "host", 0
 		modes.install(coop_mode, mode)
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		discussed[2] = guide_id
 		incoming("view_guide_close", { n = guide_id, from = 2 }, 1)
 		local gate = coop_trust.status().view_guide_close

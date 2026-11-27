@@ -148,7 +148,7 @@ function on_game_start()
 
 		-- Stock still chooses the branch and runs the effects in order. Only shareable effect calls carry their location.
 		logic.pick_section_from_condlist = function(obj, npc, list, ...)
-			if not core.active() or type(list) ~= "table" or #list == 0 then return pick(obj, npc, list, ...) end
+			if not coop_util.active() or type(list) ~= "table" or #list == 0 then return pick(obj, npc, list, ...) end
 			local copy = prepared[list]
 			if copy == nil then
 				copy = false

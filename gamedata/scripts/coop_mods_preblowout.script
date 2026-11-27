@@ -14,7 +14,7 @@
 	Joins coop_env through its hooks. The mod replaces the stock surge_manager script, so that script is always there: the
 	mod is told by the crow sounds its manager carries, and each part asks for what it needs when it runs. A manager with
 	the crow sounds in a script without play_sound_radius is the mod changed: the adapter says so through
-	coop_mods_core.wrap, in the log and in coop_status. The stock script has neither, and nothing here does anything.
+	coop_mods_core.wrap, in the log and in coop_status. The stock signature without crow0 leaves the adapter inactive.
 --]]
 
 local core = coop_mods_core
@@ -49,13 +49,22 @@ local attach_looked = false
 
 local function attach(sm)
 	if attach_looked then return end
+	local label = "preblowout." .. PLAY
 	local mod = core.mod("surge_manager")
-	sm = sm or (mod and mod.SurgeManager)
-	if not (mod and sm) then return end
+	if not core.wrap(mod, "<script>", label, nil, "surge_manager", { required = true }) then return end
+	sm = sm or mod.SurgeManager
+	if not sm then
+		core.wrap(mod, PLAY, label, nil, "surge_manager", { required = true, present = false, pending = true })
+		return
+	end
 	attach_looked = true
-	if not has_crow_sounds(sm) then return end -- the stock script: the mod is not installed
-	-- nothing more on a miss: the warning asks for the function each time it needs it
-	core.wrap(mod, PLAY, "preblowout." .. PLAY, keep)
+	if not has_crow_sounds(sm) then
+		core.wrap(mod, PLAY, label, nil, "surge_manager",
+			{ required = false, inactive = true, reason = "stock manager has no crow0" })
+		return
+	end
+	-- The warning still checks for the function when it needs it.
+	return core.wrap(mod, PLAY, label, keep, "surge_manager", { required = true }) == true
 end
 
 -------------------------------------------------------------------------------

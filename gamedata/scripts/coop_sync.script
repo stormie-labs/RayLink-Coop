@@ -17,18 +17,13 @@ local function api()
 	return coop and coop.sync
 end
 
--- In a session another process decides the world and keeps coop.sync in its save.
-local function kept_elsewhere()
-	return coop_util.active() and not coop_mode.decides_world()
-end
-
 local function saving_for_join()
 	return coop and coop.saving_for_join and coop.saving_for_join() or false
 end
 
 function save_state(m_data)
 	local sync = api()
-	if not sync or kept_elsewhere() then
+	if not sync or coop_mode.follows_world() then
 		return
 	end
 	-- The world save for a joining player goes to him whole; coop.sync stays out of it (other players' scopes; he gets his
@@ -43,7 +38,7 @@ end
 
 function load_state(m_data)
 	local sync = api()
-	if not sync or kept_elsewhere() then
+	if not sync or coop_mode.follows_world() then
 		return
 	end
 	local ok, why = sync.import(m_data.coop_sync)
@@ -57,7 +52,7 @@ function on_game_start()
 	if not sync then
 		return
 	end
-	if not kept_elsewhere() then
+	if not coop_mode.follows_world() then
 		sync.import(nil) -- a new world: nothing of the previous one; load_state brings the save's
 	end
 	RegisterScriptCallback("save_state", save_state)

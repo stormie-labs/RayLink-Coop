@@ -18,7 +18,7 @@
 	   The spots are NOT serializable (level.map_add_object_spot, not _ser): they are not in the save, so a loaded world never
 	   carries the spots of old camps, and what the entry finds of this type is not ours. The camps are read again at the entry
 	   and the spots set anew.
-	   NOTE: the engine shares every map spot that is not of a "coop_*" type (coop_story.cpp, spot_type_local), so these
+	   NOTE: the engine shares every map spot that is not of a "coop_*" type (coop_story_spots.cpp, spot_type_local), so these
 	   spots reach the other players whatever the group setting says.
 	   The callback queue of the engine is shared and bounded, a lost callback is not sent again: when a world is entered
 	   (actor_on_first_update) all checkpoints are read again with coop.checkpoint.get. The host's list that follows the

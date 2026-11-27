@@ -1,6 +1,5 @@
--- Stand only (temp/stand/sp_smoke.ps1 puts it into the stand's gamedata and takes it away). 2026-11-18, step S0 of
--- docs/plans/2026-11-18-two-modes.md: single player, no -coop_ key at all (regressions R2 and R3 of builds 52-54 broke the
--- game outside a session). A process started with `-zz_sp <token>` saves the new game, loads that save, and stays alive one
+-- tools/stand/sp_smoke.ps1 installs and removes this probe for single player without any -coop_ key.
+-- A process started with `-zz_sp <token>` saves the new game, loads that save, and stays alive one
 -- minute after the load: "[sp] <step>: <result>". The stage survives the load in zz_sp_<token>.txt in the game's root.
 
 local TOKEN = nil

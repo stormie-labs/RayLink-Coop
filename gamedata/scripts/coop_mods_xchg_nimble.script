@@ -51,6 +51,7 @@ local type, pairs, ipairs, pcall, tostring, tonumber, next, rawget, rawset, erro
 local math_floor, string_sub = math.floor, string.sub
 
 local MOD = "NimbleTrade"
+local OPTIONAL = { required = false }
 local KIND = "nimble" -- the exchange of coop_mods_xchg (the gun step)
 local V_HOLD, V_HOLD_R, V_HELD, V_DONE = "nim_hold", "nim_hold_r", "nim_held", "nim_done"
 local V_DONE_R = "nim_done_r"
@@ -788,7 +789,7 @@ local installed = 0
 
 local function install()
 	local m = mod()
-	if not m then return end
+	if not core.wrap(m, "<script>", MOD, nil, MOD, OPTIONAL) then return end
 	for _, u in ipairs(UPGRADES) do
 		local key = u.kind .. "_requested"
 		if not orig[u.kind] then
@@ -866,8 +867,13 @@ end
 -- on_game_start must not throw (axr_main runs every script's on_game_start in one unprotected loop)
 function on_game_start()
 	if not api then return end
-	local ok_mod, has = pcall(function() return mod() ~= nil end)
-	if not (ok_mod and has) then return end -- the mod is not installed: nothing to do
+	local ok_mod, m = core.install("xchg_nimble", "resolve " .. MOD, mod)
+	if not ok_mod then
+		core.wrap(nil, "<script>", MOD, nil, MOD,
+			{ required = true, present = false, logged = true, reason = tostring(m) })
+		return
+	end
+	if not core.wrap(m, "<script>", MOD, nil, MOD, OPTIONAL) then return end
 	local steps = {
 		-- mods.nim_held is the world's word only; a relay must not make another process's copy look like it
 		function()

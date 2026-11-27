@@ -21,7 +21,8 @@ local self_peer, stats, tmgr, unpack_payload, world_active = B.self_peer, B.stat
 -- client instead, as event coop_tn: kind, task id, title, icon and the player who caused it. One line per event per
 -- machine. The line the one who did it sees is the stock one; the others see "<nick> took a task" and so on
 -- (coop_quests_news.show_task), the host included when a client did it.
-local NEWS_KINDS = { new = true, updated = true, complete = true, fail = true, reversed = true }
+local WIPE_CANCEL = "wipe_cancel"
+local NEWS_KINDS = { new = true, updated = true, complete = true, fail = true, reversed = true, [WIPE_CANCEL] = true }
 local NEWS_NICK_KINDS = { new = true, complete = true, fail = true } -- updated / reversed: nobody did it
 local NEWS_DEDUP_MS = { updated = 3000 }
 local NEWS_DEDUP_DEFAULT_MS = 1500
@@ -108,11 +109,20 @@ local function news_out(kind, id, title, icon, by, cancelled, story)
 	return true
 end
 
--- Host, a send_task call: the event to the clients; true if the host's own line was shown here (the nick variant for
--- a client's action), false to let the stock line follow.
+-- The decider sends the task line to its audience and returns true when the stock local line must be skipped.
 local function host_news(kind, tsk)
 	local id = task_id_of(tsk)
-	if not id or is_local(id) then return false end
+	local group_task = id and not is_local(id)
+	local peers = has_clients()
+	local wipe = kind == "fail" and rawget(_G, "coop_wipe")
+	if group_task and wipe and wipe.is_wipe_cancel(id) then
+		local title, icon = task_text(tsk)
+		if peers then news_out(WIPE_CANCEL, id, title, icon) end
+		if host.aud_sees(id, 0) then coop_quests_news.show_plain(WIPE_CANCEL, title, icon) end
+		return true
+	end
+	if not peers then return not host.aud_sees(id, 0) end
+	if not group_task then return false end
 	local by, cancelled = event_actor(kind, id)
 	local title, icon = task_text(tsk)
 	news_out(kind, id, title, icon, by, cancelled, kind == "new" and coop_tasks_mirror.task_is_story(id))
@@ -138,15 +148,13 @@ local function wrap_send_task(orig)
 					stats.news_swallowed = stats.news_swallowed + 1
 					return true -- the host's event carries the group's line
 				end
-			elseif world_active() and has_clients() then
+			elseif world_active() then
 				local ok, shown = pcall(host_news, kind, tsk)
 				if not ok then
 					report("task news", shown)
 				elseif shown then
 					return true
 				end
-			elseif world_active() and not host.aud_sees(task_id_of(tsk), 0) then
-				return true -- alone in the game and out of the task's audience: no line
 			end
 		end
 		return orig(actor, kind, tsk, ...)
@@ -186,8 +194,12 @@ function client_on_news(payload, from)
 	stats.news_in = stats.news_in + 1
 	local title = cut(t.ti, 160)
 	local icon = (type(t.ic) == "string" and t.ic ~= "") and cut(t.ic, 100) or nil
-	local by = tonumber(t.by)
 	local n = coop_quests_news
+	if kind == WIPE_CANCEL then
+		n.show_plain(kind, title, icon)
+		return
+	end
+	local by = tonumber(t.by)
 	-- the storyline fade: the host's task object shows it in its constructor, a client has only stubs
 	if t.sl == true and kind == "new" and n and n.show_story then n.show_story(title) end
 	if by ~= nil and by ~= self_peer() and NEWS_NICK_KINDS[kind] then

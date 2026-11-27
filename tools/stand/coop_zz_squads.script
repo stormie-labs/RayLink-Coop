@@ -1,7 +1,5 @@
--- Stand only (temp/stand/squads_group.ps1 puts it into the stand's gamedata and takes it away). 2026-11-18, step S0 of
--- docs/plans/2026-11-18-two-modes.md, regression R1 of build 52 (issue 1293): squads made to appear near a co-op CLIENT, away
--- from the host. In builds 52-54 every client of an ordinary co-op session crashed on such a squad
--- (CSE_ALifeOnlineOfflineGroup::switch_online, R_ASSERT(!m_bOnline)). The client must stay alive and see the members.
+-- tools/stand/squads_group.ps1 installs and removes this probe for squads that appear near the Co-op client.
+-- The client must stay alive and see the squad members while away from the host.
 -- A process started with `-coop_probe <role>` runs the steps of its role and writes "[squads] <role> <step>: <result>".
 --   h  = the co-op host: waits until the client stands far from him, then makes two squads (sections of squads that
 --        already live on this level) on AI-map vertices 15-30 m from the client, the way the stock debug spawner does

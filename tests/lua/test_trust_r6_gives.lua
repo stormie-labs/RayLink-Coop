@@ -131,7 +131,7 @@ local function turn_in(id)
 	return yes
 end
 local function fresh(modes)
-	trust.reset_for_test(modes)
+	trust._test.reset(modes)
 	Hm.log = {}
 end
 
@@ -416,7 +416,7 @@ do
 	local errs = 0
 	for _, l in ipairs(Hm.log) do if l:find("rror", 1, true) and not l:find("[coop-trust]", 1, true) then errs = errs + 1 end end
 	check(errs == 0, "no Lua error (" .. errs .. ")")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 print(string.format("== %d passed, %d failed", PASSES, FAILS))

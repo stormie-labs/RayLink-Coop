@@ -422,6 +422,7 @@ end
 
 function on_game_start()
 	P = coop_npc_players
+	coop_util.add_status("coop_npc_combat", 151)
 	if not rawget(_G, "coop") then return end -- exe without co-op: nothing to do
 	if not installed then
 		local ok, err = pcall(install)

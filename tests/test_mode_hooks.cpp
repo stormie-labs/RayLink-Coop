@@ -8,8 +8,8 @@
 //   that mode's answer is written in its own class (srv/coop_srv_mode.cpp); the co-op's answers are the empty ones;
 // - the frame of a map server waits for its world's Welcome as before, the stats of a server's process run from the server's boot;
 // - the server's console names and the Lua table srv.*.
-// GameObject's hook drops `|| g_coop_headless`: in every build of this game g_dedicated_server is set only with g_coop_headless
-// (xrEngine/x_ray.cpp), so `!g_dedicated_server || g_coop_headless` is always true; mode_hooks_dedicated_means_headless keeps that so.
+// GameObject's hook asks `!g_dedicated_server` alone: that is the one flag of a server's windowless process
+// (xrEngine/srv/coop_server_process.cpp); mode_hooks_dedicated_means_headless keeps that so.
 #include "test_util.h"
 
 #include <fstream>
@@ -236,26 +236,28 @@ TEST(mode_hooks_stock_files_ask_the_mode)
 	    "m_tID_Generator.tfGetID(0xffff); CoopTookStockId(ID); return ID; } } return (m_tID_Generator.tfGetID(ID));"));
 }
 
-// GameObject's hook keeps `!g_dedicated_server` and drops `|| g_coop_headless`: that half is always true only while x_ray.cpp sets
-// g_dedicated_server with g_coop_headless (a server's process of this game) or in a DEDICATED_SERVER build, which no project defines.
+// g_dedicated_server is the one flag of a server's windowless process: the key reader of a server's process
+// (xrEngine/srv/coop_server_process.cpp) sets it, and otherwise only a DEDICATED_SERVER build, which no project defines.
 TEST(mode_hooks_dedicated_means_headless)
 {
 	const std::string src = engine_src();
 	const std::string x_ray = code_of(read_text(src + "/xrEngine/x_ray.cpp"));
-	REQUIRE(!x_ray.empty());
+	const std::string server = code_of(read_text(src + "/xrEngine/srv/coop_server_process.cpp"));
+	REQUIRE(!x_ray.empty() && !server.empty());
+	CHECK(!has(x_ray + server, "g_coop_headless"));
 	const std::regex set_true(R"(\bg_dedicated_server\s*=\s*true\s*;)");
 	std::vector<size_t> at;
 	for (std::sregex_iterator it(x_ray.begin(), x_ray.end(), set_true), end; it != end; ++it)
 		at.push_back(size_t(it->position(0)));
-	REQUIRE(at.size() == 2);
-	const std::string key = body_of(x_ray, R"(static\s+void\s+coop_headless_read_key)");
-	CHECK(has(collapse(key), "g_coop_headless = true; g_dedicated_server = true;"));
-	// the other one is the #else of `#ifndef DEDICATED_SERVER`: a DEDICATED_SERVER build's
-	const size_t open = x_ray.rfind("#ifndef DEDICATED_SERVER", at[1]);
+	REQUIRE(at.size() == 1);
+	const std::string key = body_of(server, R"(void\s+coop_headless_read_key)");
+	CHECK(has(collapse(key), "if (!map_server && !g_coop_dedicated) return; g_dedicated_server = true;"));
+	// the one in x_ray.cpp is the #else of `#ifndef DEDICATED_SERVER`: a DEDICATED_SERVER build's
+	const size_t open = x_ray.rfind("#ifndef DEDICATED_SERVER", at[0]);
 	REQUIRE(open != std::string::npos);
 	int depth = 0;
 	bool in_else = false;
-	const std::string part = x_ray.substr(open, at[1] - open);
+	const std::string part = x_ray.substr(open, at[0] - open);
 	const std::regex directive(R"(#\s*(if|else|endif))");
 	for (std::sregex_iterator it(part.begin(), part.end(), directive), end; it != end; ++it)
 	{
@@ -344,7 +346,7 @@ TEST(mode_hooks_each_mode_answers_its_own)
 		}
 	}
 	// the stats line of a server's process (60 s; plan F3a 1.8): the server's boot runs it in its own processes, the co-op names none
-	CHECK(has(collapse(body_of(srv, R"(bool\s+boot_frame)")), "if (g_coop_headless) mapserver_stats_frame();"));
+	CHECK(has(collapse(body_of(srv, R"(bool\s+boot_frame)")), "if (g_dedicated_server) mapserver_stats_frame();"));
 	CHECK(!has(coop, "mapserver_stats"));
 }
 
@@ -366,9 +368,9 @@ TEST(mode_hooks_srv_console_names)
 		cmds[(*it)[2].str()] = Cmd{(*it)[1].str(), collapse((*it)[3].str())};
 	}
 	const std::map<std::string, std::string> settings = {
-		{"max_map_servers", ", &levels::g_coop_max_map_servers, 0, 7"},
-		{"mapserver_linger", ", &levels::g_coop_mapserver_linger, 0, 3600"},
-		{"map_servers_rev", ", &levels::g_coop_map_servers_rev, 0, 1"},
+		{"max_map_servers", ", &settings::g_coop_max_map_servers, 0, 7"},
+		{"mapserver_linger", ", &settings::g_coop_mapserver_linger, 0, 3600"},
+		{"map_servers_rev", ", &settings::g_coop_map_servers_rev, 0, 1"},
 	};
 	for (const auto& s : settings)
 		for (const std::string& name : {"srv_" + s.first, "coop_" + s.first})

@@ -40,10 +40,10 @@ local real_active = coop.is_active
 local function run(name)
 	print("== " .. name .. ": follows_world")
 	coop.is_active = function() return name ~= "none" end
-	check(U.follows_world() == IS_CLIENT[name], "follows_world is the engine's client role of this process (" .. tostring(IS_CLIENT[name]) .. ")")
-	check(U.follows_world() == old.follows_world(), "and what the copies in coop_main and coop_env answered")
+	check(facade.follows_world() == IS_CLIENT[name], "follows_world is the engine's client role of this process (" .. tostring(IS_CLIENT[name]) .. ")")
+	check(facade.follows_world() == old.follows_world(), "and what the copies in coop_main and coop_env answered")
 	coop.is_active = function() return false end
-	check(U.follows_world() == false and old.follows_world() == false, "no session: nobody follows a world")
+	check(facade.follows_world() == false and old.follows_world() == false, "no session: nobody follows a world")
 	coop.is_active = real_active
 
 	print("== " .. name .. ": option")
@@ -73,6 +73,30 @@ local function run(name)
 		check(U.in_range(v, 1, 5.5) == old.bounded(v, 1, 5.5), "in_range(" .. tostring(v) .. ", 1, 5.5) = " .. tostring(old.bounded(v, 1, 5.5)))
 	end
 	check(U.in_range(nil, 0, 1) == false and U.in_range(1, 1, 1) == true, "nil is outside, the ends are inside")
+
+	print("== " .. name .. ": level_of_gvid")
+	local real_graph = rawget(_G, "game_graph")
+	local LEVEL_OF, reads, gets = { [0] = 0, [7] = 2 }, 0, 0
+	local graph = {
+		valid_vertex_id = function(_, gv) return LEVEL_OF[gv] ~= nil end,
+		vertex = function(_, gv)
+			reads = reads + 1
+			return { level_id = function() return LEVEL_OF[gv] end }
+		end,
+	}
+	game_graph = function() gets = gets + 1 return graph end
+	check(U.level_of_gvid(0) == 0 and U.level_of_gvid(7) == 2, "a valid vertex gives its level")
+	check(reads == 2, "each valid vertex is read once")
+	check(U.level_of_gvid(65535) == nil and reads == 2, "an invalid vertex gives no level and is not read")
+	gets = 0
+	check(U.level_of_gvid("7") == nil and gets == 0, "a vertex that is not a number does not ask the graph")
+	game_graph = nil
+	check(U.level_of_gvid(7) == nil, "no graph binding: no level")
+	game_graph = function() return nil end
+	check(U.level_of_gvid(7) == nil, "a getter that gives no graph: no level")
+	game_graph = function() error("no graph yet") end
+	check(U.level_of_gvid(7) == nil, "a getter that raises: no level")
+	game_graph = real_graph
 end
 
 modes.each(facade, run)
@@ -85,7 +109,7 @@ modes.install(facade, "hostplay", {
 	leads_here = function() return false end,
 	is_player_mirror = function() return true end,
 })
-check(U.follows_world() == true and old.follows_world() == true, "a player's machine follows the world")
+check(facade.follows_world() == true and old.follows_world() == true, "a player's machine follows the world")
 
 -- The status registry: a module names its place, coop_status prints by place.
 print("== add_status: places")

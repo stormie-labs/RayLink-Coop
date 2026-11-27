@@ -771,12 +771,6 @@ function print_status()
 	log("stock use rules for clients: %s (window %d samples, %d against use = false)",
 		soft.mode == "ignored" and "ignored (the running xr_meet does not apply them)"
 		or soft.mode == "stock" and "applied (the running xr_meet applies them)" or "not known yet, applied", soft.n, soft.votes)
-	-- coop_main lists the npc modules by name: the combat module reports from here.
-	local combat = rawget(_G, "coop_npc_combat")
-	if combat and combat.print_status then
-		local ok, err = pcall(combat.print_status)
-		if not ok then report("combat status", err) end
-	end
 end
 
 function on_game_start()

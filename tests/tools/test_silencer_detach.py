@@ -26,12 +26,7 @@ def test_native_silencer_detach(detach_runner, mode):
 def host_runner(module_work):
     game = ROOT / "engine/src/xrGame/coop"
     source = game / "coop_requests_item_events.cpp"
-    world = """using CGameObject = CWeaponMagazined;
-namespace coop::world {
-CGameObject* object_here(u16 id) { return find_go(id); }
-CSE_Abstract* server_entity(u16 id) { return events::find_entity(id); }
-}"""
-    parts = [world, definition(game / "coop_requests_impl.h", "struct SilencerReceipt") + ";",
+    parts = [definition(game / "coop_requests_impl.h", "struct SilencerReceipt") + ";",
         "xr_map<PeerId, xr_deque<SilencerReceipt>> g_silencer_receipts; u32 g_silencer_world = 0;",
         "namespace coop::requests {",
         definition(source, "Reason host_detach_silencer("),

@@ -63,7 +63,7 @@ end
 
 print("== Server: the map server's own run of a quest spawn is noted on the world server")
 do
-	Hm.env.coop_trust.reset_for_test({ default = "log", quest_spawn_once = "refuse", quest_effect_once = "refuse" })
+	Hm.env.coop_trust._test.reset({ default = "log", quest_spawn_once = "refuse", quest_effect_once = "refuse" })
 	Ms.env.xr_effects.spawn_item_at_pos(Ms.actor, nil, { "wpn_gauss_quest" }) -- its level's condlist
 	check(#Ms.spawned == 1, "(the map server made the Gauss rifle on its level)")
 	check(count_sent(Ms, "quests.far_qnote") == 1, "the map server passes its own run to the world server")
@@ -105,7 +105,7 @@ do
 	local listed = {}
 	for _, k in ipairs(m.coop_quest_spawns or {}) do listed[k] = true end
 	check(listed["spawn_item_at_pos:junk_section"] == nil, "a section the effect cannot make is not kept, from a map server either")
-	Hm.env.coop_trust.reset_for_test(nil)
+	Hm.env.coop_trust._test.reset(nil)
 end
 
 print(string.format("== %d passed, %d failed", PASSES, FAILS))

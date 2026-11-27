@@ -7,8 +7,8 @@
 	  - show_task(kind, title, icon, nick, cancelled): "<nick> took / completed / failed / cancelled a task" for a task
 	    event another player caused. Same icon, same PDA sound, same ten seconds as the stock news_manager.send_task;
 	    the one who did it, and an event nobody caused, still get the stock line from the sender.
-	  - show_plain(kind, title, icon): the stock line (same caption, icon and sound) drawn here, for when the stock
-	    news_manager.send_task raised an error (a mod's override may call the engine with arguments it does not take).
+	  - show_plain(kind, title, icon): a task line with the same icon and sound as stock. A wipe cancellation has its
+	    own caption. Other captions are drawn here when the stock news_manager.send_task raised an error.
 	  - show_article(title, nick): "New article: <title> (opened by <nick>)" with the stock encyclopedia sound. At most
 	    three lines in ten seconds; the rest of a burst becomes one "New articles: N" line when the window ends.
 	  - show_rewards(tasks, money, items, more): what the group's rewards brought a player while he was away
@@ -42,6 +42,7 @@ local TASK_LINES = {
 local PLAIN_CAPTIONS = {
 	new = "general_new_task", complete = "general_complete_task", fail = "general_fail_task",
 	reversed = "general_reverse_task", updated = "general_update_task",
+	wipe_cancel = "st_coop_news_task_wipe_cancel",
 }
 
 local stats = { task_lines = 0, plain_lines = 0, article_lines = 0, article_sums = 0 }
@@ -140,12 +141,14 @@ function show_language()
 		tr("st_coop_news_task_lang", "The host plays in another language: task texts come in his."), "ui_iconsTotal_storyline", TASK_MS)
 end
 
--- The stock line of a task event, drawn here (see the header).
+-- A plain task line with the stock presentation and a caption for the reason it ended.
 function show_plain(kind, title, icon)
 	local caption_id = PLAIN_CAPTIONS[kind]
 	if not caption_id then return false end
+	if kind == "wipe_cancel" and not coop_mode.actor_is_player() then return false end
+	local fallback = kind == "wipe_cancel" and "Task cancelled: the squad died" or caption_id
 	play("pda_task")
-	local shown = feed(tr(caption_id, caption_id), tr(tostring(title or ""), tostring(title or "")) .. ".",
+	local shown = feed(tr(caption_id, fallback), tr(tostring(title or ""), tostring(title or "")) .. ".",
 		icon or "ui_iconsTotal_storyline", kind == "updated" and 5000 or TASK_MS)
 	if shown then stats.plain_lines = stats.plain_lines + 1 end
 	return shown

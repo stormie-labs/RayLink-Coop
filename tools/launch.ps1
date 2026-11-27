@@ -3,11 +3,10 @@
   Starts one coop test instance (a = host, b = client) from the test root built by deploy.ps1.
 
 .EXAMPLE
-  .\launch.ps1 a -NewGame -HostSession -StatusEvery 10     # host: new game, hosts by itself
-  .\launch.ps1 b -Connect 127.0.0.1 -StatusEvery 10        # client: joins by itself
-  .\launch.ps1 a -Load mysave                              # host: load a save from appdata_a\savedgames
-  .\launch.ps1 a -NewGame -GameDir E:\AnomalyCoopGamma     # the GAMMA stand (deploy.ps1 -Profile G.A.M.M.A)
-  .\launch.ps1 b -Connect 127.0.0.1 -NoStart               # prepare and print the command, start nothing
+  .\launch.ps1 a -GameDir '<TestRoot>' -NewGame -HostSession -StatusEvery 10
+  .\launch.ps1 b -GameDir '<TestRoot>' -Connect 127.0.0.1 -StatusEvery 10
+  .\launch.ps1 a -GameDir '<TestRoot>' -Load mysave
+  .\launch.ps1 b -GameDir '<TestRoot>' -Connect 127.0.0.1 -NoStart
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('a', 'b')][string]$Instance,
@@ -22,7 +21,7 @@ param(
     [string]$StartMap = 'rookie_village', # -NewGame: start point from plugins\new_game_start_locations.ltx (Cordon)
     # -NewGame: unpacked stock configs, for the faction's free kit and money (items\settings\new_game_loadouts.ltx)
     [string]$RefConfigs = 'D:\Projects\ForEverything\anomaly-ref\unpacked\configs',
-    [string]$GameDir = 'E:\AnomalyCoop',
+    [Parameter(Mandatory = $true)][string]$GameDir,
     [string]$ExeName = 'AnomalyCoopDX11AVX.exe',
     [string[]]$Extra = @(),
     [switch]$NoStart                # prepare everything and print the command line, but do not start the game

@@ -106,7 +106,7 @@ local function install_stock()
 				restore_actor(b) -- after both marshal and packet pstor loads
 				return r
 			end
-		end)
+		end, "bind_stalker", { required = true })
 	end
 	local ext = core.mod("bind_stalker_ext")
 	core.wrap(ext, "actor_on_reinit", "pdata_actor.reinit", function(orig)
@@ -136,12 +136,12 @@ local function install_stock()
 			end
 			return orig(self, ...)
 		end
-	end)
+	end, "surge_manager", { required = true })
 end
 
 local function install_lucifer()
 	local M = core.mod("perk_based_artefacts")
-	if not M then return end
+	if not core.wrap(M, "<script>", "pdata_actor.pba", nil, "perk_based_artefacts", { required = false }) then return end
 	coop_mods_pdata.register(LUCIFER_KEY, { get = current_lucifer })
 	local function read(orig)
 		return function(k, ...)
@@ -151,12 +151,12 @@ local function install_lucifer()
 	end
 	local original, holder, index = core.find_local(M, "has_alife_info")
 	if type(original) == "function" and holder then
-		local probe = { read = original }
-		if core.wrap(probe, "read", "pdata_actor.pba.has_alife_info", read) then
-			debug.setupvalue(holder, index, probe.read) -- the mod shares this upvalue between its perk functions
+		local probe = { has_alife_info = original }
+		if core.wrap(probe, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true }) then
+			debug.setupvalue(holder, index, probe.has_alife_info) -- the mod shares this upvalue between its perk functions
 		end
 	else
-		core.wrap(M, "has_alife_info", "pdata_actor.pba.has_alife_info", read)
+		core.wrap(M, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true })
 	end
 	for _, name in ipairs({ "give_info", "disable_info" }) do
 		core.wrap(M, name, "pdata_actor.pba." .. name, function(orig)
@@ -178,7 +178,7 @@ local function install_lucifer()
 			end
 			return orig(a, ...)
 		end
-	end)
+	end, "perk_based_artefacts", { required = true })
 end
 
 local function save_state(m)

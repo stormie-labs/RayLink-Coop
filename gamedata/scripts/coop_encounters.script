@@ -3,7 +3,7 @@
 	The checkpoint death mode only (coop_death_mode checkpoint): hardcore has no way back, rollback reloads the save.
 
 	A respawn leaves the group far from its fight, and a stock task was written for a player who reloads. The wipe table
-	(coop_wipe) answers one case, every player down for good, and only with fail or keep; "ran off" and "went to another
+	(coop_wipe) answers one case, every player down for good, and only with cancel or keep; "ran off" and "went to another
 	level" reach nobody. So the rule here looks at the place, not at deaths. An entry names a task (or a scene) and its zone.
 	While the fight is on:
 	  - a standing player in the zone (one who is down does not count): nothing happens, whatever the others do;

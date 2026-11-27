@@ -45,7 +45,7 @@ function Set-VehicleStep([string]$Instruction) {
 
 function Wait-VehicleLine([string[]]$Files, [string]$Pattern, [int]$Seconds, [int]$After = 0, [switch]$AfterQuit) {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
+    $hit = Wait-StandLogLine $Files $Pattern $until -PollMs 100 -CheckOnce -After $After -Check {
         if ($authorityProcess -and $authorityProcess.HasExited) { throw "authority process exited ($($authorityProcess.ExitCode))" }
         if (-not $AfterQuit -and $client -and $client.HasExited) { throw "test client exited ($($client.ExitCode))" }
         foreach ($log in $logs) {
@@ -54,14 +54,8 @@ function Wait-VehicleLine([string[]]$Files, [string]$Pattern, [int]$Seconds, [in
                 if ($bad) { throw (Hide-Hex $bad.Line) }
             }
         }
-        foreach ($file in $Files) {
-            if (Test-Path -LiteralPath $file -PathType Leaf) {
-                $hit = Select-String -LiteralPath $file -Pattern $Pattern | Where-Object LineNumber -gt $After | Select-Object -First 1
-                if ($hit) { return $hit }
-            }
-        }
-        Start-Sleep -Milliseconds 100
-    } while ([DateTime]::UtcNow -lt $until)
+    }
+    if ($hit) { return $hit }
     throw "timed out waiting for '$Pattern' in $($Files -join ', ')"
 }
 
@@ -89,37 +83,6 @@ function Keep-VehicleLog([string]$File, [string]$Label) {
 }
 
 # The carry_group new-game setup uses the faction's free kit and starting money.
-function Get-StalkerKit([string]$File) {
-    $sections = @{}
-    $section = $null
-    foreach ($raw in [IO.File]::ReadAllLines($File, $encoding)) {
-        $line = ($raw -replace ';.*$', '').Trim()
-        if ($line -match '^\[([^\]]+)\]\s*(?::\s*(.+))?$') {
-            $section = @{ Values = [ordered]@{}; Parents = @() }
-            $sections[$Matches[1]] = $section
-            if ($Matches[2]) { $section.Parents = @($Matches[2].Split(',') | ForEach-Object { $_.Trim() }) }
-        } elseif ($section -and $line -match '^([^=\s]+)\s*=\s*(.*)$') {
-            $section.Values[$Matches[1]] = $Matches[2].Trim()
-        }
-    }
-    $resolve = {
-        param($name)
-        $result = [ordered]@{}
-        foreach ($parent in $sections[$name].Parents) {
-            foreach ($entry in (& $resolve $parent).GetEnumerator()) { $result[$entry.Key] = $entry.Value }
-        }
-        foreach ($entry in $sections[$name].Values.GetEnumerator()) { $result[$entry.Key] = $entry.Value }
-        $result
-    }
-    $items = foreach ($entry in (& $resolve 'stalker_loadout').GetEnumerator()) {
-        $parts = $entry.Value.Split(',')
-        if ($parts[0].Trim() -eq 'false') {
-            for ($i = 0; $i -lt [int]$parts[1]; $i++) { $entry.Key }
-        }
-    }
-    if (-not $items) { throw 'no free kit for stalker' }
-    return @{ Items = $items -join ','; Money = (& $resolve 'stalker_money')['money'] }
-}
 
 try {
     try {
@@ -133,22 +96,12 @@ try {
         }
 
         Copy-StandTree -From (Join-Path $Stand 'bin') -To (Join-Path $Stand 'bin_b')
-        $fsText = [IO.File]::ReadAllText((Join-Path $Stand 'fsgame.ltx'), $encoding)
-        $fsPattern = '(?m)^(\$app_data_root\$\s*=.*\|\s*)appdata\\'
-        if ($fsText -notmatch $fsPattern) { throw 'fsgame.ltx format unexpected' }
-        $replacement = '$' + '{1}appdata_vehicle_h\'
         $installedHostFs = $true
-        Write-StandText -Path $hostFs -Text ($fsText -replace $fsPattern, $replacement) -Encoding $encoding
-        $profile = @{
-            From = Join-Path $Stand 'appdata_t'
-            To = $hostData
-            ExcludeFiles = @('coop_player.key', 'axr_options.ltx')
-            ExcludeDirs = @('savedgames', 'logs', 'raylink', 'screenshots')
-        }
-        Copy-StandTree @profile
+        $null = New-StandTestProfile $Stand 'fsgame.ltx' 'appdata_t' 'fsgame_vehicle_h.ltx' 'appdata_vehicle_h' -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
         foreach ($log in $logs) { Remove-StandFile -Path $log }
 
-        $kit = Get-StalkerKit (Join-Path $Stand 'gamedata\configs\items\settings\new_game_loadouts.ltx')
+        $kit = Get-StandStartKit (Join-Path $Stand 'gamedata\configs\items\settings\new_game_loadouts.ltx')
+        if (-not $kit.Loadout) { throw 'no free kit for stalker' }
         Copy-StandFile -From $options -To $optionsBackup
         $backedUpOptions = $true
         $optionsText = [IO.File]::ReadAllText($optionsBackup, $encoding)
@@ -156,7 +109,7 @@ try {
         $creation = @(
             '[character_creation]', 'new_game_difficulty = 1', 'new_game_economy = 1', 'new_game_economy_treasure = 1',
             'new_game_story_mode = true', 'new_game_character_name = VehicleHost', 'new_game_faction = stalker',
-            "new_game_loadout = $($kit.Items)", 'new_game_map = rookie_village'
+            "new_game_loadout = $($kit.Loadout)", 'new_game_map = rookie_village'
         )
         if ($kit.Money) { $creation += "new_game_money = $($kit.Money)" }
         Write-StandLines -Path $options -Lines (@($prefix, '') + $creation) -Encoding $encoding
@@ -167,14 +120,10 @@ try {
 
         $step = 'host_start'
         $hostArgs = "-fsltx fsgame_vehicle_h.ltx -coop_nick vehicle_host -coop_host $Port -coop_probe vehicle_h -dbg -silent_error_mode -start server(all/single/alife/new) client(localhost)"
-        $authorityProcess = Start-Process -FilePath $exe -WorkingDirectory $Stand -PassThru -ArgumentList $hostArgs
-        $null = $authorityProcess.Handle
+        $authorityProcess = Start-StandServer -Stand $Stand -Exe $exe -Arguments $hostArgs
         $started = $true
         $until = [DateTime]::UtcNow.AddSeconds($UpTimeoutS)
-        while (-not (Get-NetUDPEndpoint -LocalPort $Port -OwningProcess $authorityProcess.Id -ErrorAction SilentlyContinue)) {
-            if ($authorityProcess.HasExited -or [DateTime]::UtcNow -ge $until) { throw 'the host did not open its session' }
-            Start-Sleep -Seconds 1
-        }
+        if (-not (Wait-StandHostPort $authorityProcess $Port $until -PollMs 1000 -RequireOwner)) { throw 'the host did not open its session' }
         $step = 'join'
         $clientArgs = "-fsltx fsgame_t.ltx -coop_nick vehicle_tester -coop_autochoose stalker -coop_connect 127.0.0.1:$Port -coop_probe vehicle_ag -silent_error_mode"
         $client = Start-Process -FilePath $clientExe -WorkingDirectory $Stand -PassThru -ArgumentList $clientArgs
@@ -270,13 +219,7 @@ try {
         try {
             # A killed game that is slow to leave must not replace the step's own failure or cost the logs: both games are
             # told to stop, the logs are kept, and a process that still runs fails the scenario only when nothing else did.
-            $stuck = @()
-            foreach ($proc in @($client, $authorityProcess)) {
-                if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
-            }
-            foreach ($proc in @($client, $authorityProcess)) {
-                if ($proc -and -not $proc.WaitForExit(30000)) { $stuck += $proc.Id }
-            }
+            $stuck = @(Stop-StandClients @($client, $authorityProcess) -WaitMs 30000)
             if ($started) {
                 Keep-VehicleLog $hostLog 'host'
                 Keep-VehicleLog $clientLog 'client'

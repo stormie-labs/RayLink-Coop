@@ -5,6 +5,10 @@
 -- No saved state or new event verbs.
 
 local api = rawget(_G, "coop")
+local DEVICE, MCM = "item_device", "liz_fdda_redone_mcm"
+local PICKUP, ANIM = "liz_fdda_redone_item_pickup", "lam2"
+local SKINNING, LOOT_UI = "liz_fdda_redone_mutant_skinning", "ui_mutant_loot"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
 local BATTERY_OP = "fdda_battery"
 local SKIN_WAIT_MS = 10000
 local CHARGE_TOLERANCE = 0.02
@@ -169,7 +173,7 @@ end
 
 -- The binder's first update restores its Lua save row over the received item: in a session the row goes first.
 local function install_device_restore()
-	local mod = core.mod("item_device")
+	local mod = core.mod(DEVICE)
 	local binder = mod and mod.device_binder
 	local update = core.fn(binder, "update")
 	local _, holder, slot = core.upvalue(update, "dev_condition")
@@ -185,15 +189,16 @@ local function install_device_restore()
 			end
 			return orig(self, ...)
 		end
-	end)
+	end, DEVICE, REQUIRED)
 end
 
 local function install_device_hooks(mcm)
 	if not mcm then return end
-	local m = core.mod("item_device")
-	if not (m and core.fn(m, "func_battery")) then return end
+	local m = core.mod(DEVICE)
+	if not core.wrap(m, "func_battery", "item_device.func_battery", nil, DEVICE, REQUIRED) then return end
 	local drag = core.find_local(m, "on_item_drag_dropped")
-	if type(drag) ~= "function" then return end
+	if not core.wrap(m, "on_item_drag_dropped", "item_device.on_item_drag_dropped", nil, DEVICE,
+		{ required = true, present = type(drag) == "function" }) then return end
 	device_mod = m
 	core.wrap(m, "func_battery", "item_device.func_battery", function(orig)
 		return function(obj, ...)
@@ -272,10 +277,13 @@ local function pickup_action(action, call)
 end
 
 local function install_pickup()
-	local m = core.mod("liz_fdda_redone_item_pickup")
-	local anim = m and core.mod("lam2")
-	local orig = m and core.fn(m, "actor_on_item_before_pickup")
-	if not (anim and orig and core.fn(anim, "add_action")) then return end
+	local m = core.mod(PICKUP)
+	local has_before, orig = core.wrap(m, "actor_on_item_before_pickup",
+		"liz_fdda_redone_item_pickup.actor_on_item_before_pickup", nil, PICKUP, OPTIONAL)
+	if not m then return end
+	local anim = core.mod(ANIM)
+	local has_add = core.wrap(anim, "add_action", "lam2.add_action (FDDA pickup)", nil, ANIM, REQUIRED)
+	if not (has_before and has_add) then return end
 	core.wrap(anim, "add_action", "lam2.add_action (FDDA pickup)", function(add)
 		return function(action, ...)
 			if pickup_call and action.tag == "item_pickup" then pickup_action(action, pickup_call) end
@@ -380,13 +388,22 @@ local function update_skinning(now)
 end
 
 local function install_skinning(mcm)
-	local mod = mcm and core.mod("liz_fdda_redone_mutant_skinning")
-	local ui = mod and core.mod("ui_mutant_loot")
+	if not mcm then return end
+	local mod = core.mod(SKINNING)
+	local point = "liz_fdda_redone_mutant_skinning.actor_on_item_take"
+	local has_animate, animate = core.wrap(mod, "actor_on_item_take", point, nil, SKINNING, OPTIONAL)
+	if not mod then return end
+	local ui = core.mod(LOOT_UI)
 	local cls = ui and ui.UIMutantLoot
-	local animate = mod and core.fn(mod, "actor_on_item_take")
 	local _, _, first = core.upvalue(animate, "first_take")
 	local _, _, target = core.upvalue(animate, "target_mutant")
-	if not (first and target and core.fn(cls, "Loot")) then return end
+	local has_first = has_animate and core.wrap(mod, "first_take", point, nil, SKINNING,
+		{ required = true, present = first ~= nil })
+	local has_target = has_animate and core.wrap(mod, "target_mutant", point, nil, SKINNING,
+		{ required = true, present = target ~= nil })
+	local has_loot = core.wrap(cls, "UIMutantLoot.Loot", "ui_mutant_loot.UIMutantLoot.Loot (FDDA skinning)", nil, LOOT_UI,
+		{ required = true, present = core.fn(cls, "Loot") ~= nil })
+	if not (has_first and has_target and has_loot) then return end
 	-- Automatic loot still registers this name. Only the operation-specific subscription can animate in a session.
 	core.wrap(mod, "actor_on_item_take", "liz_fdda_redone_mutant_skinning.actor_on_item_take", function(orig)
 		return function(...)
@@ -467,7 +484,7 @@ local function actor_on_update()
 	local active = core.active()
 	if active and not installed then
 		installed = true
-		local mcm = core.mod("liz_fdda_redone_mcm")
+		local _, mcm = core.wrap(core.mod(MCM), "<script>", "FDDA MCM", nil, MCM, OPTIONAL)
 		core.install("xchg_fdda", "device hooks", install_device_hooks, mcm)
 		core.install("xchg_fdda", "pickup hooks", install_pickup)
 		core.install("xchg_fdda", "skinning hooks", install_skinning, mcm)

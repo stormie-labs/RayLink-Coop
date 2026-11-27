@@ -21,6 +21,9 @@
 //   coop_native.fn_drop(ref), coop_native.fn_same(ref, f) -> boolean
 //   coop_native.fn_call_named(module, fn, ...) -> as fn_call, <module>.<fn> by name (luafn::call_named, luafn::traceback the
 //                                                 handler); kind "missing" for no such module or function
+//   coop_native.fn_call_path(path, ...)        -> as fn_call, the function at a dotted path (luafn::call_path, no handler); kind
+//                                                 "missing" for no function there or a lookup that raised; raises when the call
+//                                                 left the stack unbalanced
 // The coop.* registrar and argument readers (xrGame/coop/coop_lua.h):
 //   coop_native.fill(name | nil) -> boolean    coop.<name> (coop itself for nil) gets one() -> 1 and two() -> 2
 //   coop_native.fill_global(name)              the global table <name> gets one() and two()
@@ -292,6 +295,28 @@ int l_fn_call_named(lua_State* L)
 	return fn_answer(L, f, slot, error);
 }
 
+int l_fn_call_path(lua_State* L)
+{
+	const char* path = luaL_checkstring(L, 1);
+	const int nargs = lua_gettop(L) - 1;
+	lua_pushnil(L); // the first result goes here
+	const int slot = lua_gettop(L);
+	{
+		std::string error; // destroyed before luaL_error below: argument errors raise with no C++ object alive
+		const coop::luafn::Fail f = coop::luafn::call_path(
+		    L, path, nullptr,
+		    [&](lua_State* S) {
+			    for (int i = 0; i < nargs; ++i)
+				    lua_pushvalue(S, 2 + i);
+			    return nargs;
+		    },
+		    1, [&](lua_State* S) { lua_replace(S, slot); }, error);
+		if (lua_gettop(L) == slot)
+			return fn_answer(L, f, slot, error);
+	}
+	return luaL_error(L, "coop_native.fn_call_path: stack not restored");
+}
+
 int l_fn_drop(lua_State* L)
 {
 	coop::luafn::drop(L, static_cast<int>(luaL_checkinteger(L, 1)));
@@ -507,6 +532,7 @@ extern "C" int luaopen_coop_native(lua_State* L)
 		{"fn_drop", l_fn_drop},
 		{"fn_same", l_fn_same},
 		{"fn_call_named", l_fn_call_named},
+	{"fn_call_path", l_fn_call_path},
 		{"fill", l_fill},
 		{"fill_global", l_fill_global},
 		{"arg", l_arg},

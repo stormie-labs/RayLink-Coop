@@ -7,10 +7,8 @@ local CAMO, JAM = "coop_weapon_camo", "coop_weapon_jam"
 
 local function corpus(w, name)
 	local file = name .. ".script"
-	local f = io.open("temp/review/corpus/merged/" .. file, "r")
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	if not f and gamma then f = io.open(gamma .. "/" .. file, "r") end
-	assert(f, "real GAMMA script required: " .. file .. " (corpus or GAMMA_SCRIPTS)")
+	local gamma = assert(os.getenv("GAMMA_SCRIPTS"), "real GAMMA scripts required (GAMMA_SCRIPTS)")
+	local f = assert(io.open(gamma .. "/" .. file, "r"))
 	local src = f:read("*a") f:close()
 	local module = setmetatable({}, { __index = w })
 	w[name] = module
@@ -310,6 +308,49 @@ local function native_cases(name)
 	check(not h.HANDLER_ERRORS, "no handler errors on the world after a stale rider")
 end
 
+local function storage_lifecycle(w)
+	local original = w.MDATA
+	local replacement = { se_object = {}, game_object = {} }
+	local epoch = w.coop_util.storage_epoch
+	check(type(epoch) == "function", "shared storage epoch is available")
+	if epoch then
+		local first, second = epoch(original), epoch(replacement)
+		check(first ~= 0 and second ~= 0 and first ~= second, "different save tables have different epochs")
+		check(epoch(nil) == 0 and epoch(nil) == 0, "absent storage has a stable epoch")
+		check(epoch(replacement) == second and epoch(original) == first, "the same table keeps its epoch after intervening observations")
+	end
+
+	local id, clone = 851, 852
+	local entity = add_entity(w, id, "wpn_test", 501)
+	entity.online = false
+	local instance = entity:name()
+	original[JAM] = original[JAM] or {}
+	original[JAM][id] = { instance = instance, state = 2 }
+	replacement[JAM] = { [id] = { instance = instance, state = 3 } }
+	local jams = w.arti_jamming.jammed_guns
+	fire(w, "load_state", original)
+	check(jams[id] == 2, "an explicit load restores riders from the current save table")
+	local em = w.coop_economy_mdata
+	local function stage()
+		local data = assert(em.clone_export(id))
+		return em.clone_stage(id, clone, "wpn_test852", data, 0, "clone/852")
+	end
+	check(stage(), "a clone can be staged in the original save table")
+	jams[id] = 1
+	tick(w, 1)
+	check(em.clone_pending(clone) and jams[id] == 1, "an unchanged save table keeps the clone and does not restore riders again")
+	w.MDATA = replacement
+	tick(w, 1)
+	check(not em.clone_pending(clone) and jams[id] == 3, "a replacement save resets clones and restores its riders")
+	check(stage(), "a clone can be staged in the replacement save table")
+	w.MDATA = nil
+	tick(w, 1)
+	check(not em.clone_pending(clone) and jams[id] == 3, "missing storage resets clones without a new rider to restore")
+	w.MDATA = original
+	tick(w, 1)
+	check(jams[id] == 2, "returning to an earlier save table restores that table's riders")
+end
+
 for _, name in ipairs(modes.names()) do
 	section("item state / " .. name)
 	if name == "none" then
@@ -328,6 +369,7 @@ for _, name in ipairs(modes.names()) do
 			"SP carries nothing with a move")
 	else
 		local h, a, b, decider = worlds(name ~= "hostplay")
+		storage_lifecycle(name == "srv_map" and decider or h)
 		-- m01:2: concrete-item selection, ownership transfer and real clone rider migration.
 		a.z_3dss_gamma_camo_system.select_camo(a.OBJ[800], "test.ltx", "wpn_test_green")
 		settle()

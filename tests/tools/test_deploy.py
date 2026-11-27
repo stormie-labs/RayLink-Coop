@@ -27,12 +27,38 @@ def game(work):
     return {"GameDir": g, "BuiltExe": exe, "EngineGamedata": engine, "ModGamedata": work / "no_mod_gamedata"}
 
 
-def deploy(paths: dict, root: Path, *extra: str) -> subprocess.CompletedProcess:
-    args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(DEPLOY), "-TestRoot", str(root),
+def deploy(paths: dict, root: Path | None, *extra: str) -> subprocess.CompletedProcess:
+    args = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(DEPLOY),
             "-SkipGameBin"]
+    if root is not None:
+        args += ["-TestRoot", str(root)]
     for key, value in paths.items():
         args += [f"-{key}", str(value)]
     return subprocess.run(args + list(extra), capture_output=True, text=True, timeout=120)
+
+
+@pytest.mark.parametrize("profile", [pytest.param(False, id="coop"), pytest.param(True, id="server")])
+@pytest.mark.parametrize("missing", ["GameDir", "TestRoot"])
+def test_deploy_requires_explicit_roots(game, work, profile, missing):
+    # Keep the fixture unwritable by deploy even if a root falls back to a default.
+    game["BuiltExe"] = work / "missing.exe"
+    root = work / "stand"
+    if missing == "GameDir":
+        del game["GameDir"]
+    args = ("-Profile", "G.A.M.M.A", "-Mo2Dir", str(work / "mo2")) if profile else ()
+    r = deploy(game, None if missing == "TestRoot" else root, *args)
+    assert r.returncode != 0
+    assert missing in r.stdout + r.stderr, r.stdout + r.stderr
+    assert not root.exists()
+
+
+def test_server_profile_deploy_requires_explicit_mo2_dir(game, work):
+    game["BuiltExe"] = work / "missing.exe"
+    root = work / "stand"
+    r = deploy(game, root, "-Profile", "G.A.M.M.A")
+    assert r.returncode != 0
+    assert "Mo2Dir" in r.stdout + r.stderr, r.stdout + r.stderr
+    assert not root.exists()
 
 
 def test_stock_deploy_works_on_a_fresh_root(game, work):

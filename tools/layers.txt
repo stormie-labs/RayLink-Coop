@@ -24,12 +24,14 @@ core engine/src/xrCoop/**
 # the folders of step S4
 srv engine/src/xrGame/coop/srv/**
 srv engine/src/xrCoop/srv/**
+srv engine/src/xrEngine/srv/**
 
 # --- engine: Кооп ---------------------------------------------------------------------------------------------------
 hostplay engine/src/xrCoop/coop_local_link.h
 hostplay engine/src/xrCoop/coop_steam_join.h
 hostplay engine/src/xrGame/coop/hostplay/**
 hostplay engine/src/xrCoop/hostplay/**
+hostplay engine/src/xrEngine/hostplay/**
 
 # --- engine: removed in S2 ------------------------------------------------------------------------------------------
 

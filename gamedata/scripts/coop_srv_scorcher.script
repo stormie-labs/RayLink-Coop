@@ -98,10 +98,7 @@ end
 
 local stats = { flips = 0, refused = 0, forged = 0, mirrored = 0, rearmed = 0, told = 0, errors = 0 }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
-	printf("[coop_scorcher] %s", ok and line or fmt)
-end
+local log = coop_util.logger("[coop_scorcher]")
 
 -------------------------------------------------------------------------------
 -- Game time in seconds (the Gregorian day number, so a month's end does not stretch the cooldown)

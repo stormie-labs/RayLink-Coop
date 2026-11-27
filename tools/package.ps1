@@ -16,7 +16,7 @@
     anomaly-coop-release.txt                        version, protocol, engine and project commits, exe hash
     readme_eng.txt, readme_rus.txt                  install and play (packaging\)
   Temp/runtime files are left out (*.bak, *.tmp, *.log, *.orig, axr_options.ltx, cache_dbg.ltx, temp\ ...).
-  Reads only this project's folders and writes only under releases\ of this project.
+  Reads and writes only in this project. -OutDir selects a separate output directory; default: releases\.
   Entries use "/" separators (written with System.IO.Compression, not Compress-Archive); empty folders get a
   directory entry ("Anomaly Coop - GAMMA/gamedata/").
 
@@ -37,7 +37,8 @@ param(
     [string]$BuiltExe = '',
     [string]$EngineBuild = '',
     [switch]$KeepStage,
-    [switch]$Force
+    [switch]$Force,
+    [string]$OutDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,8 +54,12 @@ $GammaGamedata = Join-Path $Root 'gamedata_gamma'   # optional: absent until the
 $EngineGamedata = Join-Path $Root 'engine\gamedata'
 $FomodDir = Join-Path $Root 'fomod'
 $PackDir = Join-Path $Root 'packaging'
-$OutDir = Join-Path $Root 'releases'
+if ($OutDir -eq '') { $OutDir = Join-Path $Root 'releases' }
+else { $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir) }
 $ProtocolHeader = Join-Path $Root 'engine\src\xrCoop\coop_protocol.h'
+# The packaged Lua scripts require the engine's role, save, debug, instrument, zone-path and talk bindings.
+# tools\release.py verify reads this floor and refuses a release exe below it; packaging itself follows -EngineBuild.
+$MinimumEngineBuild = 57
 
 function Assert-Path([string]$Path, [string]$What) {
     if (-not (Test-Path -LiteralPath $Path)) { throw "$What not found: $Path" }
@@ -90,8 +95,7 @@ if (-not $Force) {
     if ($age.TotalSeconds -lt 60) { throw "Exe was written $([int]$age.TotalSeconds) s ago - a build still running? (-Force to pack anyway)" }
 }
 
-# --- the engine build the exe names itself: "RayLink Engine b28" / "RayLink Engine dev" (a string literal, so it ends
-# with a zero byte in the exe; raylink_version.h RAYLINK_ENGINE_VERSION). -Force does not skip this check.
+# The zero-terminated version literal identifies the build independently of window titles and crash messages.
 $packageBuild = [int]($Version.Split('.')[1])
 $latin1 = [System.Text.Encoding]::GetEncoding(28591)   # one char per byte
 $stamps = @([regex]::Matches($latin1.GetString([System.IO.File]::ReadAllBytes($exe.FullName)), 'RayLink Engine (b[1-9][0-9]*|dev)\x00') |

@@ -1,25 +1,8 @@
--- G10-3, Dev 57. Exercise both wire formats. Use the actual RF functions when the review corpus is present.
+-- Exercise RF delivery through the stock receiver API and the adapter's event handlers.
 -- A world's report sender is a transport peer without a playing seat; its world has no inventory to inspect.
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/mod_source.lua")
 local total_passed, total_failed = 0, 0
-local function read(path, optional)
-	local f, err = io.open(path, "r")
-	if not f and optional then return nil end
-	assert(f, err)
-	local s = f:read("*a") f:close() return s
-end
-local stock = read("temp/review/corpus/merged/item_radio.script", true)
-local party = read("gamedata/scripts/coop_quests_party.script")
-local function fragment(src, first, after)
-	local a = assert(src:find(first, 1, true))
-	local b = assert(src:find(after, a + #first, true))
-	return src:sub(a, b - 1)
-end
-local function chunk(src, env)
-	local f = assert(loadstring(src)) setfenv(f, env) return f()
-end
-
--- The untracked GAMMA review corpus is absent on a clean checkout.
 local function install_stock_fixture(ir)
 	function ir.add_target(id, freq, dist, snd)
 		ir.RF_targets[id] = { freq = freq or ir.get_random_freq(), dist = dist or 200, snd = snd }
@@ -74,27 +57,23 @@ local function setup(name)
 		get_signal_source = function() return { freq = { 915 }, variance = 15 } end,
 		snd_path_table = {},
 	}, { __index = _G })
-	if stock then
-		for _, spec in ipairs({
-			{ "function add_target(", "function create_rf_table(" },
-			{ "function get_rnd_freq_from_tbl(", "function new_stalker_contact(" },
-			{ "local function load_state(", "local function on_key_hold(" },
-		}) do
-			local src = fragment(stock, spec[1], spec[2]):gsub("local function load_state", "function load_state")
-				:gsub("local function save_state", "function save_state")
-			chunk(src, item_radio)
-		end
+	local path = GAMMA_DIR .. "/item_radio.script"
+	if have_file(path) then
+		local loaded, err = mod_chunk(path, {
+			"function add_target(", "function clear_target(", "function get_rnd_freq_from_tbl(",
+			"function get_random_pda_freq(", "function init_or_get_stalker_pda_freq(",
+			"local function load_state(", "local function save_state(",
+		}, "item_radio", "item_radio.load_state = load_state\nitem_radio.save_state = save_state\nreturn true")
+		assert(loaded, err)
 	else
 		install_stock_fixture(item_radio)
 	end
 	item_radio.validate_RF_targets = function() end
-	-- The actual legacy quest producer/consumer, installed before the adapter as well as after it below.
-	local env = setmetatable({ qc = coop_quests_core, stats = { rf = 0 } }, { __index = _G })
-	local src = fragment(party, "local function patch_rf()", "-------------------------------------------------------------------------------\n-- Status, start")
-	local install, receive = chunk(src .. "\nreturn patch_rf, client_on_rf", env)
-	coop_quests_core.on("rf", receive, "radio-test")
-	install()
-	load_script("coop_mods_radio") coop_mods_radio.on_game_start()
+	local add, clear = item_radio.add_target, item_radio.clear_target
+	local quest_send, dispatch = coop_quests_core.send, coop_main.on_event
+	load_script("coop_mods_radio").on_game_start()
+	check(item_radio.add_target ~= add and item_radio.clear_target ~= clear, "adapter attaches to stock add_target and clear_target")
+	check(coop_quests_core.send == quest_send and coop_main.on_event == dispatch, "RF adapter leaves quest send and event dispatch alone")
 	RegisterScriptCallback("load_state", item_radio.load_state)
 	return item_radio
 end
@@ -109,9 +88,9 @@ local function source(id, name, section, parent)
 	se.clsid = function() return section == "stalker" and clsid.script_stalker or -1 end
 	return se, obj
 end
-local function mirror()
+local function mirror(name)
 	MODE = "client"
-	modes.install(coop_mode, "hostplay", { decides_world = function() return false end,
+	modes.install(coop_mode, name, { decides_world = function() return false end, actor_is_player = function() return true end,
 		leads_here = function() return false end, is_player_mirror = function() return true end,
 		decider = function() return "other" end })
 end
@@ -151,7 +130,7 @@ for _, name in ipairs(modes.names()) do
 		math.randomseed(1)
 		local f1 = ir.init_or_get_stalker_pda_freq(1200, defs)
 		check(f1 and f1 >= 1 and f1 <= 999, "m21:8 owner assigns a receiver-range frequency")
-		mirror() ir.stalker_pda_frequencies = {} SENT = {}
+		mirror(name) ir.stalker_pda_frequencies = {} SENT = {}
 		math.randomseed(987)
 		check(ir.init_or_get_stalker_pda_freq(1200, defs) == nil, "m21:8 mirror waits for owner instead of rolling a frequency")
 		local _, request = sent("mods.rf_freq")
@@ -160,7 +139,7 @@ for _, name in ipairs(modes.names()) do
 		ir.stalker_pda_frequencies[1200] = { id = 1200, name = npc:name(), freq = f1 }
 		if request then deliver(request, 1) end
 		local _, reply = sent("mods.rf_freq_r")
-		mirror() ir.stalker_pda_frequencies = {}
+		mirror(name) ir.stalker_pda_frequencies = {}
 		if reply then deliver(reply, 0) end
 		check(ir.init_or_get_stalker_pda_freq(1200, defs) == f1, "m21:8 both machines use owner's frequency despite different RNG")
 		local mirror_frequencies = ir.stalker_pda_frequencies
@@ -169,7 +148,7 @@ for _, name in ipairs(modes.names()) do
 		SENT = {}
 		SendScriptCallback("server_entity_on_unregister", npc)
 		local _, invalidation = sent("mods.rf_freq_r")
-		mirror()
+		mirror(name)
 		-- This mirror never received a local unregister, and the replacement has the same id, section and name.
 		ir.stalker_pda_frequencies = mirror_frequencies
 		if invalidation then deliver(invalidation, 0) end
@@ -179,7 +158,7 @@ for _, name in ipairs(modes.names()) do
 
 		local target = source(1210)
 		if name ~= "srv_map" then
-			coop_trust.reset_for_test({ default = "log" })
+			coop_trust._test.reset({ default = "log" })
 			coop_main.on_event("mods.rf_freq", coop_main.encode({ i = 1210 }), 1)
 			check(ir.stalker_pda_frequencies[1210] == nil, "m21:8 a non-stalker request cannot create a saved PDA frequency")
 			local before = coop_mods_core.stats.big_in
@@ -188,8 +167,6 @@ for _, name in ipairs(modes.names()) do
 		end
 		SENT = {}
 		ir.add_target(1210, 155, 200, { "radio\\custom_a", "radio\\custom_b" })
-		local _, legacy = sent("quests.rf")
-		check(legacy and coop_main.decode(legacy.payload).s ~= nil, "m21:9 quest RF producer includes sound description")
 		-- the deciding process sends its diff at once from the add_target hook, not at the next 2 s tick
 		local snap, wire = sent("mods.rf")
 		if name ~= "srv_map" then
@@ -200,6 +177,27 @@ for _, name in ipairs(modes.names()) do
 		end
 
 		if name == "hostplay" then
+			local world_targets = ir.RF_targets
+			mirror(name)
+			ir.RF_targets = {}
+			if wire then deliver(wire, 0) end
+			local copied = ir.RF_targets[1210]
+			check(copied and copied.freq == 155 and copied.dist == 200 and type(copied.snd) == "table"
+				and copied.snd[1] == "radio\\custom_a" and copied.snd[2] == "radio\\custom_b",
+				"Co-op: stock add_target reaches the mirror with frequency, distance and ordered sound")
+			local mirror_targets = ir.RF_targets
+			authority(name)
+			ir.RF_targets, SENT = world_targets, {}
+			ir.clear_target(1210)
+			local removal, removal_wire = sent("mods.rf")
+			check(removal and removal.r == "1210", "Co-op: stock clear_target broadcasts removal immediately")
+			mirror(name)
+			ir.RF_targets = mirror_targets
+			if removal_wire then deliver(removal_wire, 0) end
+			check(ir.RF_targets[1210] == nil, "Co-op: stock clear_target removes the mirror target")
+			authority(name)
+			ir.RF_targets = world_targets
+			ir.add_target(1210, 155, 200, "radio\\changed")
 			-- Inventory confirmation, not a client-supplied item id. The owner can be the host or a remote player.
 			source(500, "client", "actor")
 			target.parent_id = 500 SENT = {} tick()
@@ -262,7 +260,7 @@ for _, name in ipairs(modes.names()) do
 			source(1260, "fate_quest_item")
 			modes.install(coop_mode, "srv_map")
 			SENT = {}
-			ir.add_target(1260, 271, 200, "radio\\map_quest")
+			ir.add_target(1260, 271, 240, "radio\\map_quest")
 			tick()
 			local _, registration = sent("mods.rf_target")
 			check(registration and registration.target == 0, "m21:9 map registers a quest RF source with the world")
@@ -274,20 +272,25 @@ for _, name in ipairs(modes.names()) do
 			SENT = {}
 			tick(31000)
 			local _, across_maps = sent("mods.rf")
-			check(ir.RF_targets[1260] and ir.RF_targets[1260].snd == "radio\\map_quest", "m21:9 the world keeps a map-created RF source")
+			local registered = ir.RF_targets[1260]
+			check(registered and registered.freq == 271 and registered.dist == 240 and registered.snd == "radio\\map_quest",
+				"Server: world keeps the stock target's frequency, distance and sound")
 			local world_targets = ir.RF_targets
 			local map_entity = SE[1260]
-			mirror()
+			mirror(name)
 			ir.RF_targets = {}
 			SE[1260] = nil
 			if across_maps then deliver(across_maps, 0) end
 			check(ir.RF_targets[1260] == nil, "m21:9 a listener on another map waits for the source object")
 			SE[1260] = map_entity
 			tick()
-			check(ir.RF_targets[1260] and ir.RF_targets[1260].snd == "radio\\map_quest", "m21:9 a late listener gets the map-created source from the world")
+			local copied = ir.RF_targets[1260]
+			check(copied and copied.freq == 271 and copied.dist == 240 and copied.snd == "radio\\map_quest",
+				"Server: map-created target reaches a mirror with frequency, distance and sound")
+			local mirror_targets = ir.RF_targets
 			MODE = "host"
 			modes.install(coop_mode, "srv_map")
-			SENT = {}
+			ir.RF_targets, SENT = { [1260] = copied }, {}
 			ir.clear_target(1260)
 			tick()
 			local _, cancellation = sent("mods.rf_target")
@@ -295,18 +298,15 @@ for _, name in ipairs(modes.names()) do
 			modes.install(coop_mode, name, { seat_plays = function(peer) return peer == 1 or peer == 2 end })
 			if cancellation then deliver(cancellation, 257) end
 			check(ir.RF_targets[1260] == nil, "m21:7 map quest cleanup also retires the world source")
-			-- The radio adapter hooks add_target itself: with no legacy quest message at all, the map still registers it.
-			source(1261, "fate_quest_item_two")
-			modes.install(coop_mode, "srv_map")
-			local legacy_send = coop_quests_core.send
-			coop_quests_core.send = function() end
 			SENT = {}
-			ir.add_target(1261, 272, 200, "radio\\map_quest")
 			tick()
-			coop_quests_core.send = legacy_send
-			local own, own_raw = sent("mods.rf_target")
-			check(own_raw and own_raw.target == 0 and tonumber(own.i) == 1261 and tonumber(own.f) == 272,
-				"the radio registers a map quest's RF source by its own hook on add_target")
+			local removed, removal_wire = sent("mods.rf")
+			check(removed and removed.r == "1260", "Server: world relays the map's cancellation")
+			mirror(name)
+			ir.RF_targets = mirror_targets
+			if removal_wire then deliver(removal_wire, 0) end
+			check(ir.RF_targets[1260] == nil, "Server: stock clear_target removes the mirror target")
+			MODE = "host"
 		end
 
 		-- A later full snapshot repairs a joined player's stale save, including on a different map.
@@ -317,22 +317,17 @@ for _, name in ipairs(modes.names()) do
 		local full, fullwire = sent("mods.rf")
 		if name ~= "srv_map" then
 			check(full and full.full == true, "late join gets a complete RF snapshot")
-			mirror()
+			mirror(name)
 			ir.RF_targets = { [1210] = { freq = 155 } }
 			if fullwire then deliver(fullwire, 0) end
 			check(ir.RF_targets[1210] == nil, "m21:7 full snapshot clears stale picked-up source on another map")
 			check(ir.RF_targets[1212] and ir.RF_targets[1212].snd == "radio\\late_join", "m21:9 late join restores RF sound")
 		end
-		mirror()
+		mirror(name)
 		ir.RF_targets = {}
-		if legacy then deliver(legacy, 0) end
-		check(ir.RF_targets[1210] and type(ir.RF_targets[1210].snd) == "table"
-			and ir.RF_targets[1210].snd[2] == "radio\\custom_b", "m21:9 quest RF consumer restores sound list")
-		from_world("rf", { r = "1210" })
-		check(ir.RF_targets[1210] == nil, "m21:7 removal clears quest target too")
-		ir.RF_targets = {}
-		coop_main.on_event("quests.rf", coop_main.encode({ i = 1230, f = 150, d = 200,
-			s = coop_mods_core.ser("radio\\delayed") }), 0)
+		coop_main.on_event("quests.rf", coop_main.encode({ i = 1210, f = 155, d = 200 }), 0)
+		check(ir.RF_targets[1210] == nil, "retired quest RF event cannot change a mirror target")
+		from_world("rf", { a = "1230:150:200", d = coop_mods_core.ser({ [1230] = "radio\\delayed" }) })
 		check(ir.RF_targets[1230] == nil, "quest target waits for its streamed object")
 		from_world("rf", { r = "1230" }) source(1230) tick()
 		check(ir.RF_targets[1230] == nil, "m21:7 removal also clears pending quest target")
@@ -367,12 +362,15 @@ for _, name in ipairs(modes.names()) do
 			check(sent_count("mods.rf_big") > 1, "large RF snapshot uses chunked transport")
 			local packets = SENT
 			for _, packet in ipairs(packets) do check(#packet.payload < 15000, "RF wire packet below 15000 bytes") end
-			mirror() ir.RF_targets = {}
+			mirror(name) ir.RF_targets = {}
 			for _, packet in ipairs(packets) do if packet.name == "mods.rf_big" then deliver(packet, 0) end end
 			check(ir.RF_targets[2199] and ir.RF_targets[2199].snd == "radio\\" .. string.rep("x", 100),
 				"late join restores chunked snapshot including sound")
 		end
 		check(coop_mods_core.stats.errors == 0, "no adapter errors")
+		local party = load_script("coop_quests_party")
+		party.print_status()
+		check(log_has("host data sent") and not log_has("RF targets sent"), "party status omits the retired RF counter")
 	end
 	total_passed, total_failed = total_passed + PASSES, total_failed + FAILS
 end

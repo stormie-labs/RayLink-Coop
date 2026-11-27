@@ -34,8 +34,9 @@ end
 
 local function install()
 	local mod = core.mod("grok_armor_trade")
-	local has_armor = core.fn(mod, "actor_has_armor")
-	if not has_armor then return end
+	local policy = { required = false }
+	local ready, has_armor = core.wrap(mod, "actor_has_armor", "Grok armour exchange", nil, "grok_armor_trade", policy)
+	if not ready then return end
 	core.wrap(mod, "exchange_armor", "Grok armour exchange", function(orig)
 		return function(first, second, recipe, ...)
 			if not core.active() then return orig(first, second, recipe, ...) end
@@ -67,7 +68,7 @@ local function install()
 			end
 			news_manager.relocate_item(actor, "in", reward, 1)
 		end
-	end)
+	end, "grok_armor_trade", policy)
 end
 
 function on_game_start()

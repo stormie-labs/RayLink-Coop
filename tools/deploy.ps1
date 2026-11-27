@@ -3,9 +3,8 @@
   Builds an isolated two-instance test root for Anomaly Coop next to the real game.
 
 .DESCRIPTION
-  The real install (default E:\Anomaly) is never modified, except that our exe is also copied
-  into its bin under our own name (owner's request for S0).
-  Test root (default E:\AnomalyCoop):
+  GameDir supplies the source installation. Use -SkipGameBin to leave its bin untouched.
+  TestRoot supplies the isolated destination:
   - db\                 junction to the real game's db (archives are shared, nothing copied);
   - gamedata\           gamedata of our engine revision + our mod (archives mount at $game_data$,
                         so the folder must be called gamedata);
@@ -15,19 +14,15 @@
   - appdata_a\, _b\, _server\  log, user.ltx (windowed, g_always_active, nick), saves, shader cache, player key.
   Safe to re-run: links and the gamedata mirror are rebuilt, existing user.ltx files are kept.
 
-  With -Profile (GAMMA, default root E:\AnomalyCoopGamma) the root is built from that MO2 profile instead
+  With -Profile and -Mo2Dir the root is built from the specified MO2 profile instead
   (tools\mo2_stand.py, docs\MO2_GAMMA.md, section 3): the game, the profile's enabled mods and MO2's overwrite are
   materialized as hard links in MO2's priority order, our layers go in as copies - Engine (our exe in bin\ +
   engine\gamedata) under the mods, Core (gamedata\) and GAMMA (gamedata_gamma\, if present) on top. db\ is then a
   real folder of links, bin_b\ mirrors bin\ with links, the mods' appdata\ files go into appdata_a\ and appdata_b\.
-
-.EXAMPLE
-  .\deploy.ps1                       # stock Anomaly stand: E:\AnomalyCoop
-  .\deploy.ps1 -Profile G.A.M.M.A    # GAMMA stand from E:\GAMMA's profile: E:\AnomalyCoopGamma
 #>
 param(
-    [string]$GameDir  = 'E:\Anomaly',
-    [string]$TestRoot = 'E:\AnomalyCoop',
+    [string]$GameDir,
+    [string]$TestRoot,
     # test builds come from the engine-ci worktree (tools\ci_sync.py); the main tree's _build is stale
     [string]$BuiltExe = (Join-Path $PSScriptRoot '..\engine-ci\_build\_game\bin_dbg\AnomalyDX11AVX.exe'),
     [string]$EngineGamedata = (Join-Path $PSScriptRoot '..\engine\gamedata'),
@@ -36,11 +31,15 @@ param(
     [string]$VidMode  = '1280x720',
     [switch]$SkipGameBin,
     [string]$Profile  = '',          # MO2 profile to build the stand from (G.A.M.M.A); empty = stock Anomaly
-    [string]$Mo2Dir   = 'E:\GAMMA',  # MO2 instance (portable) that owns the profile
+    [string]$Mo2Dir,                 # MO2 instance that owns the profile
     [string]$GammaGamedata = (Join-Path $PSScriptRoot '..\gamedata_gamma')
 )
 
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($GameDir)) { throw '-GameDir is required' }
+if ([string]::IsNullOrWhiteSpace($TestRoot)) { throw '-TestRoot is required' }
+if ($Profile -and [string]::IsNullOrWhiteSpace($Mo2Dir)) { throw '-Mo2Dir is required with -Profile' }
+
 $cp1251 = [System.Text.Encoding]::GetEncoding(1251)
 # Write-Stand*, Copy-Stand*, Remove-StandFile: never write into an existing file of a root (TZ R21: a GAMMA stand's files
 # are hard links to the mods' own files; Copy-Item -Force, [IO.File]::WriteAll*, robocopy would write through them)
@@ -49,8 +48,6 @@ $cp1251 = [System.Text.Encoding]::GetEncoding(1251)
 function Assert-Path([string]$Path, [string]$What) {
     if (-not (Test-Path -LiteralPath $Path)) { throw "$What not found: $Path" }
 }
-
-if ($Profile -and -not $PSBoundParameters.ContainsKey('TestRoot')) { $TestRoot = 'E:\AnomalyCoopGamma' }
 
 Assert-Path $GameDir 'Game folder'
 Assert-Path $BuiltExe 'Built exe'
@@ -65,7 +62,7 @@ Assert-Path $fsgame 'fsgame.ltx'
 $standDb = Join-Path $TestRoot 'db'
 if ($Profile) {
     if ((Test-Path -LiteralPath $standDb) -and ((Get-Item -LiteralPath $standDb -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-        throw "$standDb is a junction (a stock deploy root?): the GAMMA stand needs a root of its own (default E:\AnomalyCoopGamma)"
+        throw "$standDb is a junction (a stock deploy root?): use a separate -TestRoot with -Profile"
     }
 } elseif (Test-Path -LiteralPath (Join-Path $TestRoot '.mo2_stand.json')) {
     throw "$TestRoot is a GAMMA stand built by mo2_stand.py (its files are hard links to the mods): use -Profile, or another -TestRoot for the stock stand"

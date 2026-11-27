@@ -701,7 +701,7 @@ struct Wanted
 	spawn::QueuedRequest req;
 };
 
-// The host's flow for a request (coop_requests host_on_spawn): judge, then queue an OverBudget one behind the others.
+// The host's flow for a request (coop_requests_spawn.cpp, host_on_spawn): judge, then queue an OverBudget one behind the others.
 // Returns: 1 created now, 0 queued, -1 refused.
 int ask(spawn::SpawnQueue<Wanted>& queue, spawn::BudgetBook& book, const std::string& key, Wanted w,
     std::vector<int>& created, uint64_t now)
@@ -721,7 +721,7 @@ int ask(spawn::SpawnQueue<Wanted>& queue, spawn::BudgetBook& book, const std::st
 	return -1;
 }
 
-// The host's turn for the front request (coop_requests create_queued): judged again from what the host knows now, with
+// The host's turn for the front request (coop_requests_spawn.cpp, create_queued): judged again from what the host knows now, with
 // the quest gift decided when it was asked; Wait while the budget does not hold it; what the engine refuses after the
 // charge is refunded.
 spawn::Turn turn(spawn::BudgetBook& book, const std::string& key, Wanted& w, std::vector<int>& created, uint64_t now)

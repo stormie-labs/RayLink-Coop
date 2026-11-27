@@ -127,7 +127,7 @@ local function route_of(callback, f)
 end
 
 -- ---------------------------------------------------------------- one machine
-local SCRIPTS = { "coop_util", "coop_hud_kit", "coop_hud_hold", "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_main", "coop_world_events", "coop_env", "coop_core_chat", "coop_core_hud", "coop_core_player",
+local SCRIPTS = { "coop_codec", "coop_util", "coop_hud_kit", "coop_hud_hold", "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_main", "coop_world_events", "coop_env", "coop_core_chat", "coop_core_hud", "coop_core_player",
 	"coop_core_world_mloot", "coop_core_world_news", "coop_core_world_stash", "coop_core_world_trader", "coop_trust",
 	"coop_allies", "coop_allies_map", "modxml_coop_allies", "coop_hud_layout" }
 
@@ -179,7 +179,14 @@ local function machine(role, peer, nick, opts)
 	env.AC_ID = 0
 	env.clsid = { crow = 77, stalker = 1 }
 	env.is_empty = function(t) return t == nil or next(t) == nil end
-	env.ini_sys = { section_exist = function(_, s) return s == "mutant_part_meat" or s == "mutant_part_tail" end }
+	-- the team panel's checks below are the Visor rows: the place and look G.A.M.M.A.'s layer declares
+	-- (gamedata_gamma/configs/mod_system_coop_hud_gamma.ltx; the common default: test_hud_party_skin)
+	local HUD = { team_corner = "left", team_skin = "visor", team_x = "18", team_top = "20" }
+	env.ini_sys = {
+		section_exist = function(_, s) return s == "mutant_part_meat" or s == "mutant_part_tail" or s == "coop_hud_layout" end,
+		line_exist = function(_, s, k) return s == "coop_hud_layout" and HUD[k] ~= nil end,
+		r_string = function(_, s, k) return HUD[k] end,
+	}
 	env.ini_file = function() return { r_float_ex = function() return 7200 end, section_exist = function() return false end } end
 	env.getFS = function() return { exist = function(_, alias, f) return (f == "items\\trade\\trade_generic.ltx" or f == "items\\trade\\trade_sid.ltx") and {} or nil end } end
 
@@ -476,7 +483,7 @@ local function machine(role, peer, nick, opts)
 	end
 
 	-- load the scripts like CScriptStorage (module table, __index = this machine's globals)
-	for _, name in ipairs(SCRIPTS) do
+	local function load_module(name)
 		local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
 		local src = fh:read("*a")
 		fh:close()
@@ -486,6 +493,8 @@ local function machine(role, peer, nick, opts)
 		setfenv(f, mod)
 		f()
 	end
+	for _, name in ipairs(SCRIPTS) do load_module(name) end
+	for _, name in ipairs(opts.status_modules or {}) do load_module(name) end
 	load_stock("dynamic_news_manager")
 	if not opts.alias_first then
 		load_stock("tasks_guide")
@@ -594,6 +603,16 @@ check(has(H.news, "st_coop_core_session_host"), "host: session notice")
 check(has(C.news, "st_coop_core_session_client"), "client: connected notice")
 tick(1000)
 check(count_log(H, "st_coop_core_session_host") == 1, "session notice shown once")
+
+print("== flat event bytes")
+do
+	local values = { ["0"] = 0.1, ["="] = "a;b=c,d:e%f", z = false }
+	local wire = "0=n0.1;%3D=sa%3Bb%3Dc,d:e%25f;z=b0"
+	check(H.main.encode(values) == wire, "general events keep exact key order, escapes and number spelling")
+	local decoded = C.main.decode(wire)
+	check(decoded["0"] == 0.1 and decoded["="] == values["="] and decoded.z == false,
+		"the client reads the current general event bytes")
+end
 
 -- ================================================================ chat
 print("== chat")
@@ -1264,6 +1283,56 @@ do
 	check(in_order, "coop_status: trust, chat, hud, player, then the world's news, mutant loot, stashes, traders (lines "
 		.. table.concat(seen, ", ") .. ")")
 	check(once, "coop_status: each of the four world lines once")
+end
+
+do
+	local function check_status(role, peer, answer, process)
+		-- Start saves before the facade and each NPC submodule before its former printer.
+		local modules = { "coop_npc_players", "coop_mods_core", "coop_mods_actor_voice", "coop_npc_combat",
+			"coop_npc_companions_hire", "coop_npc_companions", "coop_npc_meet", "coop_saves" }
+		local M = machine(role, peer, process, { status_modules = modules })
+		local E = M.env
+		M.players = {}
+		E.coop.is_dedicated = function() return process == "world server" end
+		E.coop.is_map_server = function() return process == "map server" end
+		E.coop_hostplay_mode.on_game_start()
+		E.coop_srv_mode.on_game_start()
+		for _, name in ipairs(modules) do
+			local m = E[name]
+			if m.on_game_start then m.on_game_start() end
+		end
+		E.coop_mode.on_game_start()
+
+		M.log = {}
+		E.coop_npc_meet.print_status()
+		E.coop_npc_companions.print_status()
+		check(count_log(M, "[coop-npc:combat] installed ") == 0 and count_log(M, "hire: counts sent ") == 0,
+			process .. ": meet and companions print only their own status")
+
+		M.log = {}
+		M.main.print_status()
+		local function line(fragment)
+			for i, s in ipairs(M.log) do
+				if s:find(fragment, 1, true) then return i end
+			end
+		end
+		local meet, combat = line("stock use rules for clients:"), line("[coop-npc:combat] installed ")
+		local companions, hire = line("squads led by clients"), line("hire: counts sent ")
+		local mods, voice = line("[coop-mods] [core] role"), line("[coop-mods] [actor_voice] sent ")
+		local mode, saves = line("answers " .. answer .. ","), line("[coop-saves] saves:")
+		check(meet and combat == meet + 1 and count_log(M, "[coop-npc:combat] installed ") == 1,
+			process .. ": combat follows meet once")
+		check(companions and hire == companions + 1 and count_log(M, "hire: counts sent ") == 1,
+			process .. ": hire follows companions once")
+		check(mods and voice == mods + 1 and count_log(M, "[coop-mods] [actor_voice]") == 1,
+			process .. ": actor voice stays once under the adapter group's status")
+		check(voice and mode and saves and voice < mode and mode < saves,
+			process .. ": mode follows the placed modules and precedes saves")
+	end
+
+	check_status("host", 0, "hostplay", "Co-op host")
+	check_status("host", 0, "srv", "world server")
+	check_status("client", 0x101, "srv", "map server")
 end
 
 -- one actor_on_update registration for the world scripts (the mutant loot's); the news tick is the tick service's

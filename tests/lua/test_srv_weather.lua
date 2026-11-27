@@ -77,7 +77,7 @@ local function start(role, map)
 	end
 	coop_mode = load_script_file("coop_mode")
 	coop_trust = load_script_file("coop_trust")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	load_coop_main()
 	coop_main.on_game_start()
 	coop_env.on_game_start()

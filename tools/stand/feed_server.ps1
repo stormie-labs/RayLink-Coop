@@ -12,9 +12,7 @@ param(
     [int]$StepsTimeoutS = 600
 )
 $ErrorActionPreference = 'Stop'
-$common = Join-Path $PSScriptRoot '..\stand_common.ps1' # tools\stand\ once the lead moves it there
-if (-not (Test-Path -LiteralPath $common)) { $common = Join-Path $PSScriptRoot '..\..\tools\stand_common.ps1' } # temp\stand\
-. $common
+. (Join-Path $PSScriptRoot '..\stand_common.ps1')
 $Stand = [System.IO.Path]::GetFullPath($Stand).TrimEnd('\')
 foreach ($dir in @('E:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
     if ($Stand.Equals($dir, [StringComparison]::OrdinalIgnoreCase) -or
@@ -46,7 +44,7 @@ $mapLogs = @(1..7 | ForEach-Object { Join-Path $Stand "appdata_ms$_\$logLeaf" })
 
 function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {
     $until = (Get-Date).AddSeconds($Seconds)
-    while ((Get-Date) -lt $until) {
+    $hit = Wait-StandLogLine $File $Pattern $until -PollMs 2000 -Last -Check {
         foreach ($entry in @(@{ p = $server; name = 'the world server' }, @{ p = $first; name = 'the first (feedfirst)' },
                 @{ p = $second; name = 'the second (feedsecond)' })) {
             $proc = $entry.p
@@ -61,12 +59,8 @@ function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {
                 if ($bad) { throw (Hide-Hex $bad.Line) }
             }
         }
-        if (Test-Path -LiteralPath $File) {
-            $line = Select-String -LiteralPath $File -Pattern $Pattern | Select-Object -Last 1
-            if ($line) { return $line.Matches[0] }
-        }
-        Start-Sleep -Seconds 2
     }
+    if ($hit) { return $hit.Matches[0] }
     throw "timed out waiting for '$Pattern' in $File"
 }
 
@@ -81,14 +75,8 @@ $server = $first = $second = $null
 $created = [System.Collections.Generic.List[string]]::new()
 $runStarted = $false
 try {
-    $encoding = [System.Text.Encoding]::GetEncoding(1251)
-    $text = [System.IO.File]::ReadAllText($firstFs, $encoding)
-    $fsPattern = '(?m)^(\$app_data_root\$\s*=.*\|\s*)appdata_t\\'
-    if ($text -notmatch $fsPattern) { throw 'fsgame_t.ltx does not reference appdata_t' }
     $created.Add($secondFs)
-    Write-StandText -Path $secondFs -Text ($text -replace $fsPattern, '${1}appdata_feed\') -Encoding $encoding
-    Copy-StandTree -From (Join-Path $Stand 'appdata_t') -To (Join-Path $Stand 'appdata_feed') `
-        -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
+    $null = New-StandTestProfile $Stand 'fsgame_t.ltx' 'appdata_t' 'fsgame_feed.ltx' 'appdata_feed' -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
 
     # The game uses its executable directory to distinguish running instances.
     Get-ChildItem -LiteralPath (Join-Path $Stand 'bin') -File | ForEach-Object {
@@ -105,14 +93,8 @@ try {
     # (b57 stand: stalker gave k00_marsh and l01_escape). Duty has one start, the Bar.
     Write-StandText -Path $stage -Text "[world]`nfaction = dolg`ntitle = feed`n" -Encoding ([System.Text.Encoding]::ASCII)
 
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $exe
-    $psi.WorkingDirectory = $Stand
-    $psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -silent_error_mode -dbg"
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $server = [System.Diagnostics.Process]::Start($psi)
+    $argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -silent_error_mode -dbg"
+    $server = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
     $null = Wait-Line $serverLog '\[coop\] dedicated: the session is up on port' $UpTimeoutS
     $first = Start-Player $exe 'fsgame_t.ltx' 'feedfirst'
     $null = Wait-Line $firstLog '\[coop\] phase loading-world -> live' $JoinTimeoutS
@@ -133,7 +115,7 @@ try {
     # A Server world starts each new character at any start of its faction: a first who joined on another map went once to
     # the second's map before (the probe's setup trip) and left it from there. The second may have read where he came from.
     $setupFrom = $null
-    $gather = Select-String -LiteralPath $firstLog -Pattern '\[feed\] first joins the second on ([\w_]+) \(start ([\w_]+)\)' | Select-Object -Last 1
+    $gather = Find-StandLogLine $firstLog '\[feed\] first joins the second on ([\w_]+) \(start ([\w_]+)\)' -Last
     if ($gather) {
         $joined = $gather.Matches[0].Groups
         if ($joined[1].Value -ne $start) { throw "the first joined the second on $($joined[1].Value), then left $start" }
@@ -167,16 +149,12 @@ catch {
 }
 finally {
     try {
-        foreach ($proc in @($second, $first)) {
-            if ($proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
-        }
+        $stuck = @(Stop-StandClients @($second, $first) -WaitMs 15000)
+        if ($stuck) { Write-Host "! stand process $($stuck -join ', ') did not stop in 15 s" }
         if ($server -and -not $server.HasExited) {
-            $server.StandardInput.WriteLine('quit')
-            $server.StandardInput.Flush()
-            if (-not $server.WaitForExit(150000)) {
-                $server.Kill()
-                throw 'the world server did not quit'
-            }
+            $shutdown = Stop-StandServer -Process $server -DumpName "${Tag}_feed_server_hung" -Log $serverLog
+            if ($shutdown.Outcome -eq 'TimedOut') { throw 'the world server did not quit' }
+            if ($shutdown.InputError) { throw $shutdown.InputError }
         }
     }
     finally {

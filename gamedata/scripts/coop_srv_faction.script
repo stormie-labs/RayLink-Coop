@@ -16,23 +16,23 @@ local function world_seat_is_ghost()
 end
 
 local function m_data()
-	local asm = common.mod("alife_storage_manager")
-	local m = asm and common.call(asm.get_state)
+	local asm = coop_util.module("alife_storage_manager")
+	local m = asm and coop_util.call(asm.get_state)
 	return type(m) == "table" and m or nil
 end
 
 -- the world's faction for a new character: the chain of coop_menu_char.world_faction
 local function world_faction()
-	local gs = common.mod("coop_game_settings")
-	local f = gs and common.call(gs.world_faction)
+	local gs = coop_util.module("coop_game_settings")
+	local f = gs and coop_util.call(gs.world_faction)
 	if common.known(f) then return f end
-	f = common.call(api and api.game and api.game.world_faction)
+	f = coop_util.call(api and api.game and api.game.world_faction)
 	return common.known(f) and f or nil
 end
 
 -- the characters the world has now (coop.members: every character of the save, in the game or not)
 local function member_ids()
-	local list = common.call(api and api.members)
+	local list = coop_util.call(api and api.members)
 	local ids = {}
 	for _, m in ipairs(type(list) == "table" and list or {}) do
 		if type(m) == "table" and type(m.id) == "number" and m.id ~= 0 then ids[#ids + 1] = m.id end
@@ -58,15 +58,15 @@ local function store(create)
 end
 
 local function peer_of_char(id)
-	local ct = common.mod("coop_tasks")
-	local p = ct and common.call(ct.peer_for_character, id)
+	local ct = coop_util.module("coop_tasks")
+	local p = ct and coop_util.call(ct.peer_for_character, id)
 	return type(p) == "number" and p or nil
 end
 
 local function character_exists(id)
 	if id == 0 then return not world_seat_is_ghost() end
 	local ao = rawget(_G, "alife_object") or alife_object
-	local se = type(id) == "number" and id > 0 and id < 65535 and id % 1 == 0 and common.call(ao, id)
+	local se = type(id) == "number" and id > 0 and id < 65535 and id % 1 == 0 and coop_util.call(ao, id)
 	if not se then return false end
 	local ok, sec = pcall(function() return se:section_name() end)
 	return ok and sec == AVATAR_SECTION
@@ -175,9 +175,9 @@ end
 -- An old save's character may claim its own community once. While disguised,
 -- the player asks without a claim and can try again when the disguise is off.
 local function make_request()
-	local gd = common.mod("gameplay_disguise")
+	local gd = coop_util.module("gameplay_disguise")
 	local claim = nil
-	if not (gd and common.call(gd.is_actor_disguised) == true) then claim = common.actor_faction() end
+	if not (gd and coop_util.call(gd.is_actor_disguised) == true) then claim = common.actor_faction() end
 	return common.encode({ b = claim })
 end
 
@@ -197,7 +197,7 @@ end
 
 -- this machine's own character, nothing else (the stock's first step without its storyline recycle and LTTZ infos)
 local function own_change(new_comm, now_flag)
-	local gd = common.mod("gameplay_disguise")
+	local gd = coop_util.module("gameplay_disguise")
 	if not common.known(new_comm) or not (gd and type(gd.update_default) == "function") then
 		common.log("! a faction change to %s was not made: no such faction or no gameplay_disguise", tostring(new_comm))
 		return false
@@ -220,7 +220,7 @@ local function set(new_comm, now_flag)
 	end
 	common.stats.blocked = common.stats.blocked + 1
 	common.log("a faction change to %s on this machine was not made: finish a task at the faction's leader", tostring(new_comm))
-	common.tip(common.tr("st_coop_faction_by_group"))
+	common.tip(coop_util.tr("st_coop_faction_by_group"))
 end
 
 local FLOW = {
@@ -241,7 +241,7 @@ function on_game_start()
 		local initialized = false
 		local function init_record()
 			-- coop.members() needs the engine's host session to enumerate the saved characters.
-			if not initialized and coop_mode.decides_world() and common.call(api and api.is_host) == true then
+			if not initialized and coop_mode.decides_world() and coop_util.call(api and api.is_host) == true then
 				initialized = store(true) ~= nil
 			end
 		end

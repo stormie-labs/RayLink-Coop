@@ -66,16 +66,10 @@ function Write-ProgressExcerpt([string]$File) {
 
 function Wait-ProgressLine([string[]]$Files, [string]$Pattern, [int]$Seconds, [int]$After = 0) {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
+    $hit = Wait-StandLogLine $Files $Pattern $until -PollMs 250 -CheckOnce -After $After -Check {
         Assert-ProgressHealthy
-        foreach ($file in $Files) {
-            if (Test-Path -LiteralPath $file -PathType Leaf) {
-                $hit = Select-String -LiteralPath $file -Pattern $Pattern | Where-Object LineNumber -gt $After | Select-Object -First 1
-                if ($hit) { return $hit }
-            }
-        }
-        Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $until)
+    }
+    if ($hit) { return $hit }
     throw "timed out waiting for '$Pattern' in $($Files -join ', ')"
 }
 
@@ -103,14 +97,8 @@ try {
     $stageText = @('[world]', 'faction = stalker', 'title = own-progress', '') -join [Environment]::NewLine
     Write-StandText -Path $stage -Text $stageText -Encoding ([Text.Encoding]::ASCII)
 
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $exe
-    $psi.WorkingDirectory = $Stand
-    $psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -coop_probe prg_world -silent_error_mode -dbg"
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $world = [Diagnostics.Process]::Start($psi)
+    $argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -coop_probe prg_world -silent_error_mode -dbg"
+    $world = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
     $started = $true
     $null = Wait-ProgressLine $worldLog '\[coop\] dedicated: the session is up on port' $UpTimeoutS
     $clientArgs = "-fsltx fsgame_t.ltx -coop_nick progress_tester -coop_autochoose stalker -coop_connect 127.0.0.1:$Port -coop_probe prg_client -silent_error_mode"
@@ -160,17 +148,12 @@ catch {
 }
 finally {
     try {
-        if ($client -and -not $client.HasExited) {
-            Stop-Process -Id $client.Id -Force
-            $null = $client.WaitForExit(5000)
-        }
+        $stuck = @(Stop-StandClients $client -WaitMs 5000)
+        if ($stuck) { Write-Host "! stand process $stuck did not stop in 5 s" }
         if ($world -and -not $world.HasExited) {
-            $world.StandardInput.WriteLine('quit')
-            $world.StandardInput.Flush()
-            if (-not $world.WaitForExit(150000)) {
-                $world.Kill()
-                throw 'the world server did not quit'
-            }
+            $shutdown = Stop-StandServer -Process $world -DumpName "${Tag}_progress_server_hung" -Log $worldLog
+            if ($shutdown.Outcome -eq 'TimedOut') { throw 'the world server did not quit' }
+            if ($shutdown.InputError) { throw $shutdown.InputError }
         }
     }
     finally {

@@ -1,0 +1,7 @@
+# Which enabled mod of the build provides each script (the first enabled mod of the MO2 list that has the file).
+# script <name> | <mod> | new or stock (a stock Anomaly script the mod replaces) | other enabled mods that also carry it
+script actor_menu | Beta Mod | stock | Delta
+script alpha_new | Alpha | new | 
+script beta_upper | Overwrite | new | Beta Mod
+script over_only | Overwrite | new | 
+script shared | Beta Mod | new | Alpha; Delta

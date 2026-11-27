@@ -109,7 +109,7 @@ end
 section("refuse mode")
 do
 	local H, A = setup(1)
-	H.coop_trust.reset_for_test({ default = "log", story_teleport_point = "refuse" })
+	H.coop_trust._test.reset({ default = "log", story_teleport_point = "refuse" })
 	POS[1] = { x = 0, y = 0, z = 0 }
 	POS[0] = { x = 3, y = 0, z = 0 }
 	tp_from_anna(A, PATHS.some_npc_walk)

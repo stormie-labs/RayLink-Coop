@@ -5,6 +5,7 @@ audit_package.py and temp/dev-42.1/{verify,publish,finish}.py).
   python -I tools/release.py --channel dev --build 57 verify [--since dev-42.1 [--since-override]] [--exe PATH]
   python -I tools/release.py --channel dev --build 57 draft   [--dry-run]
   python -I tools/release.py --channel dev --build 57 publish [--dry-run]
+  python -I tools/release.py --channel stable --build 57 stable-release [--launcher-root PATH]
 
 Channels (the owner's words: a new build goes to Dev first, to Stable only on a separate word; every build ships only on
 the owner's word for that build, CLAUDE.md):
@@ -22,7 +23,8 @@ verify   gates from the last release tag of the channel (the newest local b* or 
          one process and one model: tools/check_layers.py passes on the tree, then the release rule (review 3): both
          stand marks and tests.ok of both HEADs whatever the changed files' layers (the stand marks name both HEADs,
          that exe and the stand's own folder), and the exe is engine-ci's build of engine HEAD (check_gates.exe_source);
-         then both working trees clean (no tracked change; no untracked product file), the exe's label, the package
+         then both working trees clean (no tracked change; no untracked product file), the exact numbered exe stamp at
+         or above the minimum declared in package.ps1, the package
          (entries, layers byte for byte with the working files AND with HEAD's blobs: only committed files ship;
          release.txt, fomod version), the public diff free of secret-like text, the notes free of the lines the owner
          forbade. Writes temp/<tag>/verified.json with the notes' SHA-256. Talks to no network. The exe is copied into
@@ -38,12 +40,15 @@ publish  (GitHub) refuses unless the same holds and both drafts are still drafts
          again and tags the release in the local repositories (the next verify starts there).
 draft and publish need `gh` signed in; --dry-run prints the commands and runs only local git reads. No token is read,
 stored or printed by this tool (gh keeps its own); any text it prints passes through scrub().
+stable-release runs verify, checks GitHub authentication, drafts and publishes. With --launcher-root it also builds
+the launcher from that checkout and pushes its source to the private launcher repository.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -57,6 +62,7 @@ from typing import Callable, Optional, Sequence
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ORG = "stormie-labs"
 COOP_REPO, ENGINE_REPO = "RayLink-Coop", "RayLink-Engine"
+LAUNCHER_REPO, LAUNCHER_SOURCE_REPO = "RayLink-Launcher", "RayLink-Launcher-Source"
 EXE_NAME = "AnomalyCoopDX11AVX.exe"
 DEFAULT_EXE = ROOT / "engine-ci" / "_build" / "_game" / "bin_dbg" / "AnomalyDX11AVX.exe"
 PROTOCOL_HEADER = ROOT / "engine" / "src" / "xrCoop" / "coop_protocol.h"
@@ -129,7 +135,7 @@ def names_for(channel: str, build: str, title: Optional[str] = None) -> Names:
     version = f"0.{int(major)}.{int(minor or 0)}"
     if channel == "dev":
         tag, version = f"dev-{build}", version + "-dev"
-        labels = ("RayLink Engine dev", f"RayLink Engine b{major}")
+        labels = (f"RayLink Engine b{major}",)
         coop_title = f"Dev {build}" + (f" — {title}" if title else "")
         engine_title = f"RayLink Engine — Dev {build}"
     else:
@@ -219,7 +225,8 @@ Runner = Callable[[list[str], pathlib.Path], subprocess.CompletedProcess]
 
 
 def default_runner(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess:
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    env = dict(os.environ, GH_HOST="github.com") if args[0] == "gh" else None
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
 
 
 def must(run: Runner, args: list[str], cwd: pathlib.Path) -> str:
@@ -295,6 +302,21 @@ def protocol_version(root: pathlib.Path) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+def check_exe_stamp(n: Names, data: bytes) -> None:
+    stamps = set(re.findall(rb"RayLink Engine (b[1-9][0-9]*|dev)\x00", data))
+    if len(stamps) > 1:
+        raise Refused("the exe names more than one RayLink Engine build")
+    stamp = next(iter(stamps), b"").decode("ascii")
+    if f"RayLink Engine {stamp}" not in n.exe_labels:
+        raise Refused(f"the exe carries none of the labels {n.exe_labels}")
+    packager = pathlib.Path(__file__).with_name("package.ps1")
+    floor = re.search(r"^\$MinimumEngineBuild = ([1-9][0-9]*)$", packager.read_text(encoding="utf-8-sig"), re.M)
+    if floor is None:
+        raise Refused("tools/package.ps1 must declare $MinimumEngineBuild")
+    if int(stamp[1:]) < int(floor[1]):
+        raise Refused(f"RayLink Engine {stamp} is below the minimum supported engine build b{floor[1]}")
+
+
 def head_blobs(run: Runner, root: pathlib.Path, source: str) -> dict[str, str]:
     """path under the project -> blob id at HEAD of the repository that holds source (engine/gamedata: the engine's)."""
     repo, inside = (root / "engine", source[len("engine/"):]) if source.startswith("engine/") else (root, source)
@@ -331,7 +353,7 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
         for value in wanted:
             if value not in text:
                 raise Refused(f"anomaly-coop-release.txt lacks {scrub(value)!r}")
-        if not any(label in text for label in n.exe_labels):
+        if not any(re.search(rf"^engine +{re.escape(label)}, commit ", text, re.M) for label in n.exe_labels):
             raise Refused("anomaly-coop-release.txt names no engine label of this build")
         version = ET.fromstring(package.read("fomod/info.xml")).find("Version")
         if version is None or version.text != n.version:
@@ -430,8 +452,7 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
     exe_hash = sha256(data)
     if exe_hash != before:
         raise Refused(f"the exe {judged} changed while verify ran (the gate judged other bytes): run verify again")
-    if not any(label.encode() + b"\0" in data or label.encode() in data for label in n.exe_labels):
-        raise Refused(f"the exe carries none of the labels {n.exe_labels}")
+    check_exe_stamp(n, data)
     archive = archive or root / "releases" / n.asset
     if not archive.is_file():
         raise Refused(f"no package {archive} (tools/package.ps1 makes it)")
@@ -567,6 +588,25 @@ def check_drafts(n: Names, verified: dict, run: Runner, root: pathlib.Path) -> N
             raise Refused(f"{repo}: the uploaded asset's digest differs from verified.json")
 
 
+def public_engine_main(run: Runner, root: pathlib.Path, stable: bool) -> str:
+    url = f"https://github.com/{ORG}/{ENGINE_REPO}.git"
+    refs = must(run, ["git", "ls-remote", url, "refs/heads/main"], root).split()
+    if not refs:
+        raise Refused(f"{ENGINE_REPO} has no public main to base the engine snapshot on")
+    main = refs[0]
+    if stable:
+        engine = root / "engine"
+        must(run, ["git", "fetch", "--no-tags", "-q", url, "main"], engine)
+        branch = run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/publish"], engine)
+        if branch.returncode == 0 and (branch.stdout or "").strip() == main:
+            return main
+        if must(run, ["git", "tag", "--list", "--points-at", main], engine) or is_ancestor(run, engine, main, "HEAD"):
+            return main
+        raise Refused(f"{ENGINE_REPO} main ({main[:12]}) has commits made outside this checkout's releases: "
+                      "bring them into the engine's coop branch before publishing")
+    return main
+
+
 def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step]:
     work = root / n.work
     verified = load_verified(n, root, run)
@@ -582,7 +622,7 @@ def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step
                 raise Refused(f"{repo} already has the tag {n.tag}")
             latest = gh_json(run, root, f"repos/{ORG}/{repo}/releases/latest")
             (work / f"{repo}-stable-before.json").write_text(json.dumps(latest, ensure_ascii=False, indent=2), encoding="utf-8")
-        public_main = must(run, ["git", "ls-remote", f"https://github.com/{ORG}/{ENGINE_REPO}.git", "refs/heads/main"], root).split()[0]
+        public_main = public_engine_main(run, root, n.moves_main)
         tree = must(run, ["git", "rev-parse", "HEAD^{tree}"], engine)
         message = work / "engine-source.txt"
         message.write_text(f"{n.engine_title}\n\nSource tree: {verified['engine']}\n", encoding="utf-8")
@@ -640,6 +680,62 @@ def publish(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[St
     return steps
 
 
+def launcher_visibility(run: Runner, root: pathlib.Path, repo: str) -> Optional[str]:
+    result = run(["gh", "api", "--hostname", "github.com", f"repos/{ORG}/{repo}", "--jq", ".visibility"], root)
+    if result.returncode == 0:
+        return (result.stdout or "").strip().upper()
+    if "HTTP 404" in (result.stderr or ""):
+        return None
+    raise Refused(f"could not check {ORG}/{repo} visibility: {scrub((result.stderr or '')[-600:])}")
+
+
+def require_private_launcher_source(run: Runner, root: pathlib.Path, *, allow_create: bool = False) -> None:
+    source = f"{ORG}/{LAUNCHER_SOURCE_REPO}"
+    visibility = launcher_visibility(run, root, LAUNCHER_SOURCE_REPO)
+    if visibility is None and allow_create:
+        must(run, ["gh", "repo", "create", source, "--private", "--description", "Private source for RayLink Launcher"], root)
+        visibility = launcher_visibility(run, root, LAUNCHER_SOURCE_REPO)
+    if visibility != "PRIVATE":
+        raise Refused(f"the launcher source destination {source} must be PRIVATE")
+
+
+def publish_launcher(run: Runner, root: pathlib.Path, launcher_root: pathlib.Path) -> None:
+    if launcher_visibility(run, root, LAUNCHER_REPO) is None:
+        must(run, ["gh", "repo", "create", f"{ORG}/{LAUNCHER_REPO}", "--public", "--description",
+                   "RayLink Launcher - downloads, updates and support (proprietary application)"], root)
+    must(run, ["npm.cmd" if sys.platform == "win32" else "npm", "run", "build"], launcher_root)
+    must(run, ["powershell.exe", "-NoProfile", "-File", "scripts/build-release.ps1"], launcher_root)
+    require_private_launcher_source(run, root)
+    must(run, ["git", "push", f"https://github.com/{ORG}/{LAUNCHER_SOURCE_REPO}.git", "HEAD:refs/heads/main"], launcher_root)
+    print(f"launcher release: upload only releases/v<VERSION>/RayLinkSetup.exe to {ORG}/{LAUNCHER_REPO}")
+
+
+def stable_release(n: Names, root: pathlib.Path, run: Runner, since: Optional[str], exe: pathlib.Path,
+                   archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
+                   launcher_root: Optional[pathlib.Path] = None) -> None:
+    if n.channel != "stable":
+        raise Refused("stable-release requires --channel stable")
+    verify(n, root, since, exe, run, archive, since_override, waiver)
+    if run(["gh", "auth", "status", "--hostname", "github.com"], root).returncode != 0:
+        raise Refused("gh is not logged in to github.com: run gh auth login")
+    must(run, ["gh", "auth", "setup-git", "--hostname", "github.com"], root)
+    if launcher_root is not None:
+        launcher_root = launcher_root.resolve()
+        if not (launcher_root / "scripts" / "build-release.ps1").is_file():
+            raise Refused("--launcher-root must name a launcher checkout with scripts/build-release.ps1")
+        top = must(run, ["git", "rev-parse", "--show-toplevel"], launcher_root)
+        if pathlib.Path(top).resolve() != launcher_root:
+            raise Refused("--launcher-root must be the launcher repository root")
+        require_private_launcher_source(run, root, allow_create=True)
+    draft(n, root, run, dry_run=False)
+    publish(n, root, run, dry_run=False)
+    if launcher_root is not None:
+        try:
+            publish_launcher(run, root, launcher_root)
+        except Refused as error:
+            raise Refused(f"{n.tag} is published for Coop and Engine. Launcher: {error}") from error
+
+
 def prepare(n: Names, root: pathlib.Path) -> pathlib.Path:
     work = root / n.work
     work.mkdir(parents=True, exist_ok=True)
@@ -668,21 +764,29 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
                          "layers and the exe built from engine HEAD still decide (printed, recorded in verified.json)")
     ap.add_argument("--archive", help="the package (default releases/anomaly-coop-<version>.zip)")
     ap.add_argument("--dry-run", action="store_true", help="draft/publish: print the commands, run only local git reads")
-    ap.add_argument("command", choices=["prepare", "verify", "draft", "publish"])
+    ap.add_argument("--launcher-root", type=pathlib.Path, help="stable-release: also build the launcher and push its private source")
+    ap.add_argument("command", choices=["prepare", "verify", "draft", "publish", "stable-release"])
     args = ap.parse_args(argv)
     try:
         n = names_for(args.channel, args.build, args.title)
         if args.since_override and not args.since:
             raise Refused("--since-override needs --since")
+        if args.launcher_root is not None and args.command != "stable-release":
+            raise Refused("--launcher-root requires stable-release")
+        if args.command == "stable-release" and args.dry_run:
+            raise Refused("stable-release needs a live release; use draft and publish for --dry-run")
+        archive = pathlib.Path(args.archive) if args.archive else None
         if args.command == "prepare":
             prepare(n, root)
         elif args.command == "verify":
-            verify(n, root, args.since, pathlib.Path(args.exe), run, pathlib.Path(args.archive) if args.archive else None,
-                   args.since_override, args.owner_waiver)
+            verify(n, root, args.since, pathlib.Path(args.exe), run, archive, args.since_override, args.owner_waiver)
         elif args.command == "draft":
             draft(n, root, run, args.dry_run)
-        else:
+        elif args.command == "publish":
             publish(n, root, run, args.dry_run)
+        else:
+            stable_release(n, root, run, args.since, pathlib.Path(args.exe), archive, args.since_override,
+                           args.owner_waiver, args.launcher_root)
     except Refused as error:
         print(f"release: refused: {scrub(str(error))}")
         return 1

@@ -147,7 +147,7 @@ no_facts("co-op host")
 stub_far("co-op host")
 shares("coophost")
 local listened = function() end
-F.far().add_death_listener("monster_on_death_callback", listened)
+F.add_death_listener("monster_on_death_callback", listened)
 local list = QC.death_listeners("monster_on_death_callback")
 check(list[#list] == listened, "co-op host: a death listener is kept by the Core (a server's relay would read it)")
 

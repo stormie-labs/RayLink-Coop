@@ -419,7 +419,6 @@ end
 
 local function install_data_mirror()
 	local hm = core.mod("hf_obj_manager")
-	if not hm then return end
 	core.wrap(hm, "update_data", "hf_obj_manager.update_data", function(orig)
 		data_orig.update = orig
 		return function(id, ...)
@@ -428,7 +427,7 @@ local function install_data_mirror()
 			host_publish_data(id)
 			return r
 		end
-	end)
+	end, "hf_obj_manager", { required = false })
 	core.wrap(hm, "delete_data", "hf_obj_manager.delete_data", function(orig)
 		data_orig.delete = orig
 		return function(id, ...)
@@ -440,7 +439,8 @@ local function install_data_mirror()
 			core.publish("hf_data", { o = core.hid(id), x = true })
 			return r
 		end
-	end)
+	end, "hf_obj_manager", { required = false })
+	if not hm then return end
 	core.on("hf_data", function(t, from)
 		if not coop_mode.decides_world() then
 			if from == 0 then client_data(t) end
@@ -527,27 +527,33 @@ local function host_takeall(t, from)
 end
 
 local function install_takeall()
-	if not core.mod("hf_monkeypatches") then return end
+	local patch = core.mod("hf_monkeypatches")
+	if not core.wrap(patch, "<script>", "hf_monkeypatches", nil, "hf_monkeypatches", { required = false }) then return end
 	local ui = core.mod("ui_inventory")
-	if not ui then return end
-	core.wrap(ui.UIInventory, "LMode_TakeAll", "hf_monkeypatches.UIInventory.LMode_TakeAll", function(orig)
+	if not core.wrap(ui, "<script>", "hf_monkeypatches.UIInventory.LMode_TakeAll", nil, "ui_inventory", { required = true }) then return end
+	core.wrap(ui and ui.UIInventory, "LMode_TakeAll", "hf_monkeypatches.UIInventory.LMode_TakeAll", function(orig)
 		return function(self, ...)
 			if not core.active() then return orig(self, ...) end
 			local box, bag = self:GetPartner(), self.CC["npc_bag"]
 			if not (bag and is_hf_stash(box)) or next(bag.indx_id) then return orig(self, ...) end
 			if run_level_action("hf_takeall", host_takeall, { o = core.hid(box:id()) }) then hide_hud_inventory() end
 		end
-	end)
+	end, "hf_monkeypatches", { required = true })
 	core.on("hf_takeall", host_takeall, "host")
 	core.set_limit("hf_takeall", 5, 1)
 end
 
 local function install_frozen()
 	local b = core.mod("bind_hf_base")
-	local hm = core.mod("hf_obj_manager")
 	local cls = b and b.hf_binder_wrapper
-	local set_frozen = core.fn(cls, "set_frozen")
-	if not (set_frozen and hm and core.fn(hm, "update_data") and core.fn(hm, "get_data")) then return end
+	local _, set_frozen = core.wrap(cls, cls and "set_frozen" or "hf_binder_wrapper.set_frozen",
+		"bind_hf_base.hf_binder_wrapper.set_frozen", nil, "bind_hf_base", { required = false })
+	if not b then return end
+	local hm = core.mod("hf_obj_manager")
+	local can_update = core.wrap(hm, "update_data", "bind_hf_base.hf_binder_wrapper.set_frozen prerequisites",
+		nil, "hf_obj_manager", { required = true })
+	local can_read = core.wrap(hm, "get_data", "hf_obj_manager.get_data", nil, "hf_obj_manager", { required = true })
+	if not (set_frozen and can_update and can_read) then return end
 	local function host_frozen(t, from)
 		local wire_id = core.object_id(t.o, false, true)
 		local id = wire_id and core.object_id(core.lid(wire_id), false, true)
@@ -589,9 +595,14 @@ local function install_frozen()
 		placeable_radio = "placeable_radio_wrapper",
 	}) do
 		local mod = rawget(_G, module) and core.mod(module)
-		local subclass = mod and mod[member]
-		if core.fn(subclass, "set_frozen") == set_frozen then
-			core.wrap(subclass, "set_frozen", module .. "." .. member .. ".set_frozen", request_frozen)
+		if mod then
+			local subclass = mod[member]
+			local label = module .. "." .. member .. ".set_frozen"
+			local _, setter = core.wrap(subclass, subclass and "set_frozen" or member .. ".set_frozen",
+				label, nil, module, { required = true })
+			if setter == set_frozen then
+				core.wrap(subclass, "set_frozen", label, request_frozen)
+			end
 		end
 	end
 	core.wrap(b, "freeze_obj", "bind_hf_base.freeze_obj", function(orig)
@@ -622,7 +633,7 @@ local function install_lamp_mirror()
 		return function(self, ...)
 			if runs_stock(self) then return orig(self, ...) end
 		end
-	end)
+	end, "bind_light_furniture", { required = false })
 	core.wrap(cls, "update", "bind_light_furniture.placeable_light_wrapper.update", function(orig)
 		return function(self, ...)
 			if runs_stock(self) then return orig(self, ...) end
@@ -634,7 +645,7 @@ local function install_lamp_mirror()
 			if not ok then error(result, 0) end
 			return result
 		end
-	end)
+	end, "bind_light_furniture", { required = false })
 end
 
 -------------------------------------------------------------------------------
@@ -822,11 +833,16 @@ end
 local function install_furniture()
 	local b = core.mod("bind_hf_base")
 	local pf = core.mod("placeable_furniture")
-	if not (b or pf) then return end
-	installed[#installed + 1] = "hideout_furniture"
+	if b or pf then
+		installed[#installed + 1] = "hideout_furniture"
+	else
+		core.wrap(b, "<script>", "bind_hf_base", nil, "bind_hf_base", { required = false })
+		core.wrap(pf, "<script>", "placeable_furniture", nil, "placeable_furniture", { required = false })
+	end
 
 	-- placing
-	if pf and core.fn(pf, "create_object") then
+	local placement_policy = { required = b ~= nil }
+	if core.wrap(pf, "create_object", "placeable_furniture.create_object", nil, "placeable_furniture", placement_policy) then
 		core.wrap(pf, "create_object", "placeable_furniture.create_object", function(orig)
 			orig_create = orig
 			return function(section, loc, rot, lvid, gvid, ...)
@@ -858,11 +874,14 @@ local function install_furniture()
 		end)
 		core.on("hf_place", host_place, "host")
 		core.set_limit("hf_place", 5, 1)
+	else
+		core.wrap(pf, "func_place_item", "placeable_furniture.func_place_item", nil, "placeable_furniture", placement_policy)
 	end
+	if not (b or pf) then return end
 
 	-- packing up: every entry point a client can use
 	if b and b.hf_binder_wrapper then
-		local function wrap_wrapper_pickup(cls, label, calls_base)
+		local function wrap_wrapper_pickup(cls, label, calls_base, script)
 			local ok = core.wrap(cls, "pickup", label, function(orig)
 				return function(self, ...)
 					if not core.active() then return orig(self, ...) end
@@ -888,38 +907,45 @@ local function install_furniture()
 					client_pickup(id)
 					return true
 				end
-			end)
+			end, script, script and { required = true })
 			if ok then guarded_pickups[cls.pickup] = true end
 		end
 		wrap_wrapper_pickup(b.hf_binder_wrapper, "bind_hf_base.hf_binder_wrapper.pickup")
 		local bw = core.mod("bind_workshop_furniture")
 		if bw and bw.hf_workshop_wrapper then
-			wrap_wrapper_pickup(bw.hf_workshop_wrapper, "bind_workshop_furniture.hf_workshop_wrapper.pickup", true)
+			wrap_wrapper_pickup(bw.hf_workshop_wrapper, "bind_workshop_furniture.hf_workshop_wrapper.pickup", true, "bind_workshop_furniture")
+		else
+			core.wrap(nil, "hf_workshop_wrapper.pickup", "bind_workshop_furniture.hf_workshop_wrapper.pickup",
+				nil, "bind_workshop_furniture", { required = bw ~= nil })
 		end
+	else
+		core.wrap(nil, "hf_binder_wrapper.pickup", "bind_hf_base.hf_binder_wrapper.pickup", nil, "bind_hf_base", { required = pf ~= nil })
 	end
-	if pf then
-		core.wrap(pf, "pickup_obj", "placeable_furniture.pickup_obj", function(orig)
-			return function(obj, ...)
-				if core.active() and harv.ready and harv.is_device(obj) then return harv.request_demount(obj) end
-				if not (core.active() and obj) then return orig(obj, ...) end
-				if coop_mode.writes(obj:id()) then
-					if reserve_pickup(wrapper_of(obj:id()), obj:id()) then return orig(obj, ...) end
-					return
-				end
-				if not coop_mode.is_player_mirror() then return end
-				local w = wrapper_of(obj:id())
-				local ok, pickable = pcall(function() return not w or w.is_pickupable == nil or w:is_pickupable() end)
-				if ok and not pickable then return end
-				client_pickup(obj:id())
+	core.wrap(pf, "pickup_obj", "placeable_furniture.pickup_obj", function(orig)
+		return function(obj, ...)
+			if core.active() and harv.ready and harv.is_device(obj) then return harv.request_demount(obj) end
+			if not (core.active() and obj) then return orig(obj, ...) end
+			if coop_mode.writes(obj:id()) then
+				if reserve_pickup(wrapper_of(obj:id()), obj:id()) then return orig(obj, ...) end
+				return
 			end
-		end)
-	end
+			if not coop_mode.is_player_mirror() then return end
+			local w = wrapper_of(obj:id())
+			local ok, pickable = pcall(function() return not w or w.is_pickupable == nil or w:is_pickupable() end)
+			if ok and not pickable then return end
+			client_pickup(obj:id())
+		end
+	end, "placeable_furniture", placement_policy)
 	local light, piano, radio, ws = core.mod("ui_furniture_light"), core.mod("ui_furniture_piano"),
 		core.mod("placeable_radio"), core.mod("ui_furniture_workshop")
-	core.wrap(light and light.UIFurnitureLight, "Pickup", "ui_furniture_light.UIFurnitureLight.Pickup", dialog_pickup("light_id"))
-	core.wrap(piano and piano.UIFurniturePiano, "Pickup", "ui_furniture_piano.UIFurniturePiano.Pickup", dialog_pickup("obj_id", true))
-	core.wrap(radio and radio.UIFurnitureRadio, "Pickup", "placeable_radio.UIFurnitureRadio.Pickup", dialog_pickup("obj_id"))
-	core.wrap(ws and ws.UIFurnitureWorkshop, "Pickup", "ui_furniture_workshop.UIFurnitureWorkshop.Pickup", dialog_pickup("obj_id"))
+	core.wrap(light and light.UIFurnitureLight, "Pickup", "ui_furniture_light.UIFurnitureLight.Pickup",
+		dialog_pickup("light_id"), "ui_furniture_light", { required = false })
+	core.wrap(piano and piano.UIFurniturePiano, "Pickup", "ui_furniture_piano.UIFurniturePiano.Pickup",
+		dialog_pickup("obj_id", true), "ui_furniture_piano", { required = false })
+	core.wrap(radio and radio.UIFurnitureRadio, "Pickup", "placeable_radio.UIFurnitureRadio.Pickup",
+		dialog_pickup("obj_id"), "placeable_radio", { required = false })
+	core.wrap(ws and ws.UIFurnitureWorkshop, "Pickup", "ui_furniture_workshop.UIFurnitureWorkshop.Pickup",
+		dialog_pickup("obj_id"), "ui_furniture_workshop", { required = false })
 	core.on("hf_pickup", host_pickup, "host")
 	core.set_limit("hf_pickup", 5, 1)
 
@@ -1061,7 +1087,8 @@ local function install_furniture()
 			update(id, { condition = 1.0 })
 			answer(r)
 		end
-		core.wrap(light.UIFurnitureLight, "Refuel", "ui_furniture_light.UIFurnitureLight.Refuel", function(orig)
+		local light_dialog = light.UIFurnitureLight
+		core.wrap(light_dialog, light_dialog and "Refuel" or "UIFurnitureLight.Refuel", "ui_furniture_light.UIFurnitureLight.Refuel", function(orig)
 			return function(self, ...)
 				if not core.active() then return orig(self, ...) end
 				local fuel = ini_sys:r_string_ex(self.section or "", "fuel_section") or "charcoal"
@@ -1079,7 +1106,7 @@ local function install_furniture()
 				end
 				pcall(function() self:Close() end)
 			end
-		end)
+		end, "ui_furniture_light", { required = true })
 		core.on("hf_refuel", host_refuel, "host")
 		core.on("hf_item_r", client_item_answer, "client")
 		RegisterScriptCallback("actor_on_update", client_spend_tick)
@@ -1090,10 +1117,13 @@ local function install_furniture()
 		end
 		core.set_limit("hf_lamp", 6, 2, limited)
 		core.set_limit("hf_refuel", 5, 2, limited)
+	else
+		core.wrap(light, "toggle_light", "ui_furniture_light.toggle_light", nil, "ui_furniture_light", { required = false })
+		core.wrap(nil, "UIFurnitureLight.Refuel", "ui_furniture_light.UIFurnitureLight.Refuel", nil, "ui_furniture_light", { required = false })
 	end
 
 	-- workbench box
-	if ws and core.fn(ws, "GetStash") then
+	if core.wrap(ws, "GetStash", "ui_furniture_workshop.GetStash", nil, "ui_furniture_workshop", { required = false }) then
 		local _, orig_get = core.wrap(ws, "GetStash", "ui_furniture_workshop.GetStash", function(orig)
 			return function(wb, ...)
 				if core.active() and not coop_mode.writes(wb) then return known_link("workshop", wb) end
@@ -1113,7 +1143,9 @@ local function install_furniture()
 				end)
 			end
 		end)
-		core.wrap(ws.UIFurnitureWorkshop, "AccessStash", "ui_furniture_workshop.UIFurnitureWorkshop.AccessStash", function(orig)
+		local workshop_dialog = ws.UIFurnitureWorkshop
+		core.wrap(workshop_dialog, workshop_dialog and "AccessStash" or "UIFurnitureWorkshop.AccessStash",
+			"ui_furniture_workshop.UIFurnitureWorkshop.AccessStash", function(orig)
 			return function(self, ...)
 				local wb = self.obj_id
 				if not core.active() or coop_mode.writes(wb) then return orig(self, ...) end
@@ -1121,7 +1153,13 @@ local function install_furniture()
 				pcall(function() self:Close() end)
 				if type(wb) == "number" then ask_box("workshop", wb, open_box) end
 			end
-		end)
+		end, "ui_furniture_workshop", { required = true })
+	else
+		local workshop_dialog = ws and ws.UIFurnitureWorkshop
+		local workshop_policy = { required = ws ~= nil }
+		core.wrap(ws, "UseWorkshop", "ui_furniture_workshop.UseWorkshop", nil, "ui_furniture_workshop", workshop_policy)
+		core.wrap(workshop_dialog, workshop_dialog and "AccessStash" or "UIFurnitureWorkshop.AccessStash",
+			"ui_furniture_workshop.UIFurnitureWorkshop.AccessStash", nil, "ui_furniture_workshop", workshop_policy)
 	end
 end
 
@@ -1130,9 +1168,22 @@ end
 -------------------------------------------------------------------------------
 local function install_stove()
 	local us = core.mod("ui_stove_furniture")
-	if not (us and core.fn(us, "access_inventory")) then return end
+	local can_access = core.wrap(us, "access_inventory", "ui_stove_furniture.access_inventory", nil, "ui_stove_furniture", { required = false })
+	local cls = us and us.UICookStove
+	local stove_policy = { required = true }
+	if not can_access then
+		if us then
+			core.wrap(us, "start_dialog", "ui_stove_furniture.start_dialog", nil, "ui_stove_furniture", stove_policy)
+			for _, method in ipairs({ "Pickup", "Close", "OpenCookUI", "UseCook" }) do
+				local point = "UICookStove." .. method
+				core.wrap(cls, cls and method or point, "ui_stove_furniture." .. point, nil, "ui_stove_furniture", stove_policy)
+			end
+		end
+		return
+	end
 	installed[#installed + 1] = "hf_expansion"
-	core.wrap(us.UICookStove, "Pickup", "ui_stove_furniture.UICookStove.Pickup", dialog_pickup("obj_id", true))
+	core.wrap(cls, cls and "Pickup" or "UICookStove.Pickup", "ui_stove_furniture.UICookStove.Pickup",
+		dialog_pickup("obj_id", true), "ui_stove_furniture", stove_policy)
 	local _, orig_access = core.wrap(us, "access_inventory", "ui_stove_furniture.access_inventory", function(orig)
 		return function(obj, ...)
 			if not (core.active() and obj) or coop_mode.writes(obj:id()) then return orig(obj, ...) end
@@ -1158,14 +1209,14 @@ local function install_stove()
 		return core.active() and not pending.cancelled and self.obj_id == pending.id and self:IsShown()
 			and level.object_by_id(pending.id) and db.actor and db.actor:id() == pending.actor
 	end
-	core.wrap(us.UICookStove, "Close", "ui_stove_furniture.UICookStove.Close", function(orig)
+	core.wrap(cls, cls and "Close" or "UICookStove.Close", "ui_stove_furniture.UICookStove.Close", function(orig)
 		return function(self, ...)
 			local pending = cook_wait[self]
 			if pending and pending.moved then pending.cancelled = true else cook_wait[self] = nil end
 			return orig(self, ...)
 		end
-	end)
-	core.wrap(us.UICookStove, "OpenCookUI", "ui_stove_furniture.UICookStove.OpenCookUI", function(orig)
+	end, "ui_stove_furniture", stove_policy)
+	core.wrap(cls, cls and "OpenCookUI" or "UICookStove.OpenCookUI", "ui_stove_furniture.UICookStove.OpenCookUI", function(orig)
 		return function(self, ...)
 			local pending = cook_wait[self]
 			if not pending or not pending.moved then return orig(self, ...) end
@@ -1174,8 +1225,8 @@ local function install_stove()
 			if db.actor and db.actor:id() == pending.actor then us.GUI_on_hide("UICook") end
 			return true
 		end
-	end)
-	core.wrap(us.UICookStove, "UseCook", "ui_stove_furniture.UICookStove.UseCook", function(orig)
+	end, "ui_stove_furniture", stove_policy)
+	core.wrap(cls, cls and "UseCook" or "UICookStove.UseCook", "ui_stove_furniture.UICookStove.UseCook", function(orig)
 		return function(self, ...)
 			if not (core.active() and coop_mode.actor_is_player()) then return orig(self, ...) end
 			local id = self.obj_id
@@ -1215,7 +1266,7 @@ local function install_stove()
 				ask_box("stove", id, wait_for_box)
 			end
 		end
-	end)
+	end, "ui_stove_furniture", stove_policy)
 end
 
 -------------------------------------------------------------------------------
@@ -1443,7 +1494,8 @@ local function install_harvester_binder(cls, base)
 	-- but gate its two world steps where the constructor calls them.
 	local function guard_init(name, read)
 		local fn, holder, index = core.upvalue(cls.__init, name)
-		if not (holder and type(fn) == "function") then return end
+		if not core.wrap(nil, name, "bind_artifact_harvester.artifact_harvester_wrapper.__init", nil, "bind_artifact_harvester",
+			{ required = true, present = holder ~= nil and type(fn) == "function", reason = "callable upvalue unavailable" }) then return end
 		debug.setupvalue(holder, index, function(id, ...)
 			if not core.active() or writes_harvester(id) then return fn(id, ...) end
 			if read then return hf_obj_manager.get_data(id) or {} end
@@ -1459,6 +1511,9 @@ local function install_harvester_binder(cls, base)
 			local sec = d.artifact_section
 			return core.object_id(d.artifact_item_id, false, true) and harv.valid_section(sec) and (tonumber(d.artifact_condition) or 0) > minimum
 		end)
+	else
+		core.wrap(nil, "is_production_running", "bind_artifact_harvester.artifact_harvester_wrapper.refresh_sound_state",
+			nil, "bind_artifact_harvester", { required = true, present = false, reason = "upvalue unavailable" })
 	end
 	core.wrap(cls, "update", "bind_artifact_harvester.artifact_harvester_wrapper.update", function(orig)
 		return function(self, delta, ...)
@@ -1526,9 +1581,19 @@ end
 
 local function install_harvester()
 	local bh, b = core.mod("bind_artifact_harvester"), core.mod("bind_hf_base")
+	if not core.wrap(bh, "<script>", "bind_artifact_harvester", nil, "bind_artifact_harvester", { required = false }) then return end
 	local cls, base = bh and bh.artifact_harvester_wrapper, b and b.hf_binder_wrapper
-	local open, save = core.fn(bh, "open_harvester_stash"), core.fn(bh, "harvester_save_state")
-	if not (cls and base and open and save and core.mod("hf_obj_manager")) then return end
+	local has_class = core.wrap(nil, "artifact_harvester_wrapper", "bind_artifact_harvester.artifact_harvester_wrapper",
+		nil, "bind_artifact_harvester", { required = true, present = not not cls, reason = "class unavailable" })
+	local has_base = core.wrap(nil, "hf_binder_wrapper", "bind_hf_base.hf_binder_wrapper",
+		nil, "bind_hf_base", { required = true, present = not not base, reason = "class unavailable" })
+	local _, open = core.wrap(bh, "open_harvester_stash", "bind_artifact_harvester.open_harvester_stash",
+		nil, "bind_artifact_harvester", { required = true })
+	local _, save = core.wrap(bh, "harvester_save_state", "bind_artifact_harvester.harvester_save_state",
+		nil, "bind_artifact_harvester", { required = true })
+	local hm = core.mod("hf_obj_manager")
+	local has_manager = core.wrap(hm, "<script>", "hf_obj_manager", nil, "hf_obj_manager", { required = true })
+	if not (has_class and has_base and open and save and has_manager) then return end
 	local before = core.find_local(bh, "on_item_before_move")
 	harv.after = core.find_local(bh, "on_item_after_move")
 	local get_or_create = core.upvalue(open, "get_or_create_harvester_stash")
@@ -1538,6 +1603,17 @@ local function install_harvester()
 	harv.item_condition = core.upvalue(before, "get_item_condition_and_setter")
 	harv.clear_active = core.upvalue(harv.after, "clear_active")
 	harv.remove_display = core.upvalue(harv.after, "remove_display")
+	for name, present in pairs({
+		set_stash_mapping = not not harv.set_mapping,
+		can_reach_first_spawn = not not harv.reaches_first,
+		is_valid_artifact_section = not not harv.valid_section,
+		get_item_condition_and_setter = not not harv.item_condition,
+		clear_active = not not harv.clear_active,
+		remove_display = not not harv.remove_display,
+	}) do
+		core.wrap(nil, name, "bind_artifact_harvester", nil, "bind_artifact_harvester",
+			{ required = true, present = present, reason = "upvalue unavailable" })
+	end
 	if not (harv.set_mapping and harv.reaches_first and harv.valid_section and harv.item_condition
 		and harv.clear_active and harv.remove_display) then error("unsupported artifact harvester bindings", 0) end
 	function harv.links()
@@ -1621,17 +1697,23 @@ end
 
 local function install_gadgets()
 	local ws = core.mod("weapon_showcase")
-	if not (ws and core.fn(ws, "spawn_displayed_item") and core.fn(ws, "remove_displayed_item")) then return end
+	local can_spawn = core.wrap(ws, "spawn_displayed_item", "weapon_showcase.spawn_displayed_item", nil, "weapon_showcase", { required = false })
+	local can_remove = core.wrap(ws, "remove_displayed_item", "weapon_showcase.remove_displayed_item", nil, "weapon_showcase", { required = false })
+	if ws then
+		core.wrap(ws, "respawn_weapon_displays", "weapon_showcase.respawn_weapon_displays", nil, "weapon_showcase", { required = true })
+	end
+	if not (can_spawn and can_remove) then return end
 	installed[#installed + 1] = "hf_gadgets.showcase"
 	-- A display copy is a real weapon in its case, and the mod's veto runs only on
 	-- the picker's machine. The process that applies a move asks coop_mods_move_limits.admit first (engine admitted_move): every
 	-- move of a display copy is refused there, whoever asks and wherever it goes: into a container, and into a player's
 	-- character (admitted_move asks for that destination too, without held moves: §8a A21 E-3, tests/lua/test_move_rules_player.lua).
 	local limits = core.mod("coop_mods_move_limits")
-	if limits and type(limits.add_rule) == "function" then
-		limits.add_rule("hf_showcase_display", function(_, item)
+	if core.wrap(limits, "add_rule", "coop_mods_move_limits.add_rule", nil, "coop_mods_move_limits", { required = true }) then
+		local registered = limits.add_rule("hf_showcase_display", function(_, item)
 			if display_case_of(ws, item) ~= nil then return false, "a weapon showcase display copy" end
 		end)
+		if registered == false then core.report("hf", "register hf_showcase_display", "move rule rejected") end
 	end
 	core.wrap(ws, "spawn_displayed_item", "weapon_showcase.spawn_displayed_item", function(orig)
 		show.orig_spawn = orig
@@ -1866,11 +1948,17 @@ local RADIO_ACTIONS = { action_radio_start = true, action_radio_stop = true, act
 local function install_radio()
 	R.P = core.mod("placeable_radio")
 	R.W = R.P and R.P.placeable_radio_wrapper
-	if not (R.W and core.fn(R.W, "update") and core.mod("bind_hf_base")) then return end
+	local can_update = core.wrap(R.W, R.W and "update" or "placeable_radio_wrapper.update",
+		"placeable_radio.placeable_radio_wrapper.update", nil, "placeable_radio", { required = false })
+	if not R.P then return end
+	local b = core.mod("bind_hf_base")
+	local has_base = core.wrap(b, "<script>", "placeable_radio.placeable_radio_wrapper.update",
+		nil, "bind_hf_base", { required = true })
+	if not (can_update and has_base) then return end
 	-- File locals are looked up before the methods that hold them are wrapped.
 	for _, name in ipairs({ "path_radio_ch", "path_radio_session", "radio_vol", "psi_vol", "safety_lock" }) do radio_local(name) end
 	if not radio_catalog() then
-		log("placed radio: station lists not found, radio not synced")
+		core.wrap(nil, "station lists", "hf.radio_catalog", nil, "placeable_radio", { required = true, present = false })
 		return
 	end
 	installed[#installed + 1] = "hf_radio"
@@ -1895,7 +1983,7 @@ local function install_radio()
 			if not ok2 then core.report("hf", "radio update", r) end
 			return r
 		end
-	end)
+	end, "placeable_radio", { required = false })
 	for name in pairs(RADIO_ACTIONS) do
 		core.wrap(R.W, name, "placeable_radio.placeable_radio_wrapper." .. name, function(orig)
 			R.orig[name] = orig

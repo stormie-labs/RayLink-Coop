@@ -5,6 +5,10 @@
 	A change of size is one line: configs\mod_system_coop.ltx [coop_hud_layout] <key> = <number> wins over
 	the defaults below (a missing or broken line keeps the default). Read once per Lua state (a load / level change), or
 	again with reload().
+	Two keys are words, not numbers (CHOICES below): where the team panel stands and how it looks - the declaration of the
+	build of mods. The common default (a plain Anomaly install) is the stock companion column and the companion skin: a
+	player's row is the stock companion slot of Anomaly. A build's own layer overrides the keys with its own DLTX file
+	(![coop_hud_layout]). A word that is not in the list keeps the default.
 	Units: px at 768 high = 1024x768 UI units down; across, the scripts multiply by kx = 1024 * H / (768 * W), so nothing
 	stretches on a wide screen. bar_width_pct is a percentage of the screen width; alphas are 0..1. Fonts are in the XML
 	(ui_coop_compass.xml, ui_coop_core.xml team_row).
@@ -12,9 +16,37 @@
 	For other scripts:
 		coop_hud_layout.get() -> the table (do not change it)
 		coop_hud_layout.reload()
+		coop_hud_layout.avoid_minimap(panel, mm, area, gap) -> x, y, h   where the team panel stands in a top corner so
+			that it never covers the minimap (below)
+		coop_hud_layout.party_skin(L) -> the team panel's look (SKINS) the layout L names (team_skin); do not change it
+		coop_hud_layout.column_slots(L, S, m, n, npc_top, avoid, out) -> slots, w, h   the rows in the stock companion
+			column (team_corner column)
+		coop_hud_layout.npc_top(L, m, k) -> the top of the stock NPC card in slot k (the highest one shown), nil for none
+
+	SKINS: the looks of the team panel, data only.
+	Sizes are px at 1080 high (units = px * 768 / 1080 down, times kx across), or screen px with px = true (units =
+	px * 768 / H down, px * 1024 / W across: the stock companion slot's, utils_xml.correct_ratio), alphas 0..255,
+	colours { r, g, b }.
+	Fields every skin has: px, depth (true: the panel rides the near depth layer coop_hud_depth), row_h (one row's own
+	height), right (its width), pitch (row to row in a top corner), full_rows / pitch_compact (more rows than full_rows
+	close up to pitch_compact), col_rows / col_gap (in a top corner more rows than col_rows stand in columns of col_rows,
+	col_gap apart; nil: one column).
+	The Visor's own fields (companion = nil): atlas (the Visor atlas ui_coop_hud3 when it is there, the older ui_coop_hud
+	icons otherwise), fonts (the Visor fonts coop_hud3_fonts), beats (a dying row's heart over the segments), bar =
+	"segments" (seg_*), tex, mark_*, nick_*, star_*, dist_*, arrow_*, pulse_*, timer_*, icon_*, clr.
+	The companion's fields (companion = true), boxes { x, y, w, h } of the stock slot (ui_hud.xml companion_list:slot):
+		plate, plate_a   the slot's background and its alpha
+		face             his portrait (the icon box); noise the stock picture of "no portrait"; face_dead the texture
+		                 colour that darkens a dead player's portrait
+		danger, danger_a the stock danger indicator over the portrait, shown steady while he is down
+		role             the stock team_role mark in his colour, role_shadow its black shadow's offset in units (as
+		                 UICompanionList sets it); role_tex for everybody, host_tex for the host
+		text             the stock distance box: one line, right / bottom aligned (team_row:line), and the nick left / top
+		                 aligned (team_row:nick), nick_max px wide at most (the room left of the mark); text_clr their colour
+		hp               the stock health bar (team_row:hp)
 --]]
 
-local tonumber, type, pairs, pcall = tonumber, type, pairs, pcall
+local tonumber, type, pairs, ipairs, pcall = tonumber, type, pairs, ipairs, pcall
 
 SECTION = "coop_hud_layout"
 
@@ -117,33 +149,25 @@ DEFAULTS = {
 	-- frame for the first round after a load, then per frame for the endless round (~11 s at 60 fps)
 	pda_scan_first = 2048,
 	pda_scan_frame = 96,
-	-- team panel: rows top left, the block grows downwards (bottom left covered the PDA
-	-- news, messages_window.xml sp_log_list 15..815 x 365..635, and the chat feed)
-	team_x = 18, -- from the left edge of the screen
-	team_top = 20, -- the top of the highest row; below 0: the rows hang from team_bottom upwards instead
-	team_bottom = 590, -- (team_top < 0) the bottom of the lowest row (the own HUD of GAMMA / stock starts lower, ~626 / 726)
-	team_row = 36, -- from one row to the next
-	team_strip_w = 2, -- the player's colour bar at the left of a row
-	team_strip_h = 22,
-	team_name_x = 8, -- nick (white, 1 px shadow) from the row's left
-	team_name_y = -2,
-	team_name_h = 14,
-	team_name_max = 120, -- longer nicks end with an ellipsis
-	team_star = 9, -- host star after the nick
-	team_dist_gap = 6, -- distance this far after the nick (or the star)
-	team_dist_y = 0,
-	team_dist_h = 12,
-	team_arrow = 10, -- direction arrow after the distance, centred team_arrow_y from the row's top
-	team_arrow_y = 6,
-	team_seg_x = 8, -- health: 4 segments of 25 % under the nick
-	team_seg_y = 15,
-	team_seg_w = 30,
-	team_seg_h = 5,
-	team_seg_gap = 3,
-	team_seg_empty_alpha = 0.18, -- the empty part of a segment, white
-	team_status = 12, -- state icon (cross in a melting ring, skull, eye, z, !) right of the segments
-	team_status_gap = 10, -- its centre this far after the last segment
-	team_timer_h = 12, -- "0:42" after the icon
+	-- team panel in a top corner (team_corner left / right): the block grows downwards from its corner; bottom left covered
+	-- the PDA news (messages_window.xml sp_log_list 15..815 x 365..635) and the chat feed
+	team_x = 18, -- (team_corner left) from the left edge of the screen, times kx
+	team_right = 83, -- (team_corner right) the panel's right edge this far from the right edge of the screen, in units of
+	-- 1024 not times kx: left of the stock companion list (x 949) and the stock icon column (x 900)
+	team_top = 156, -- the top of the highest row; below 0: the rows hang from team_bottom upwards instead. 156 is under
+	-- the stock timer text (ui_custom_msgs.xml hud_timer_text 80..147) and the net graph (net_top 74, 4 rows)
+	team_bottom = 590, -- (team_top < 0) the bottom of the lowest row (the own HUD of a build / stock starts lower, ~626 / 726)
+	team_minimap_gap = 8, -- the panel keeps this far from the minimap (avoid_minimap, column_slots)
+	-- team panel in the stock companion column (team_corner column, column_slots): the column of ui_hud.xml companion_list
+	-- (x 949, y 47; its slots 67 screen px high and col_step units apart, 8 of them, axr_companions.script UICompanionList)
+	col_x = 949,
+	col_top = 47,
+	col_slots = 8,
+	col_step = 10, -- units of 768 between two slots (the stock adds 10 to the slot's height)
+	col_below = 147, -- no row tops above this: the stock timer text (ui_custom_msgs.xml hud_timer_text 80..147) and the net
+	-- graph (74..136)
+	col_gap = 4, -- units kept between a row and a stock rect it must not cover
+	col_side = 8, -- screen px between two columns of rows
 	-- net graph (coop_hud_netgraph): FPS / ping / loss, a block at the top right under the stock timers (hud_timer ends at
 	-- 66), clear of the compass bar (38 % in the middle) and of the team panel (top left)
 	net_right = 12, -- from the right edge of the screen
@@ -153,6 +177,65 @@ DEFAULTS = {
 	net_row = 13, -- from one row to the next (a row is as high)
 	net_label_w = 80, -- the label column (the longest label, Russian "loss max", is 78 wide); the number takes the rest
 	net_bg_alpha = 0.33, -- the plate #0C0D0A, as the compass bar's
+}
+
+-- The keys that are words: the first word of each list is the default.
+CHOICES = {
+	team_corner = { "column", "right", "left" }, -- where the team panel stands: the stock companion column (column_slots), or
+	-- a top corner
+	team_skin = { "companion", "visor" }, -- its look: SKINS below
+}
+
+-- The looks of the team panel (team_skin); the fields: the header.
+SKINS = {
+	-- "Visor": the look made for a build with its minimap at the bottom right (docs\HUD_V2.md): a "[" in the player's colour, white segments, a beating
+	-- heart under a dying player
+	visor = {
+		atlas = true, fonts = true, depth = true, beats = true, bar = "segments", tex = {},
+		pitch = 58, -- row to row, straight down (no stair)
+		pitch_compact = 46, -- more than full_rows rows (a server's 8..15): one row's own height (the bracket) and a gap
+		full_rows = 7,
+		row_h = 42, right = 248, -- the bracket's height; the row's right edge (bounds)
+		mark_x = 0, mark_y = 0, mark_w = 8, mark_h = 42, mark_line = 2, -- the "[" in his colour; mark_line: a plain bar
+		-- while the Visor atlas is missing
+		nick_x = 14, nick_y = 1, nick_h = 18, nick_max = 130,
+		star_gap = 5, star = 12, star_y = 4,
+		dist_r = 222, dist_y = 2, dist_h = 16, dist_gap = 8, -- the metres end at 222 px
+		arrow_cx = 236, arrow_cy = 10, arrow = 14,
+		seg_x = 14, seg_y = 33, seg_w = 38, seg_gap = 4, seg_h = 3, -- 4 x 38 px, 4 apart: 164 px
+		empty_a = 0.18, -- the empty part of the segments
+		pulse_w = 23, pulse_h = 21, pulse_base = 15, lane = 0.5, -- a beat frame: its baseline 15 px from the top, 0.5 px over the segments
+		head_w = 2, -- the white cursor running ahead of the beats
+		timer_x = 190, timer_y = 26, timer_h = 16,
+		icon_cx = 240, icon_cy = 31, icon = 16,
+		clr = {
+			white = { 244, 245, 246 }, -- segments
+			nick = { 247, 244, 236 }, -- #F7F4EC
+			ink = { 241, 236, 223 }, -- #F1ECDF: the metres, the arrow
+			dim = { 168, 163, 152 }, -- #A8A398: the nick of a dead / spectating / silent player
+			dim_text = { 185, 180, 168 }, -- #B9B4A8: his returning timer, the spectator's eye
+			brk_dim = { 142, 138, 128 }, -- #8E8A80: bracket and badge of a dead / spectating / silent player
+			amber = { 224, 164, 60 }, -- #E0A43C: no signal, "loading"
+			grey = { 120, 120, 120 }, -- segments of a dead / spectating player
+			camp = { 146, 190, 154 }, -- sage #92BE9A: sleeping, a new checkpoint
+		},
+	},
+	-- "Companion": a player's row IS the stock companion slot of Anomaly (ui_hud.xml companion_list:slot, axr_companions.script
+	-- UICompanionList), built of the slot's own parts at its sizes in screen px (px = true: utils_xml.correct_ratio), so it
+	-- stands pixel for pixel in the stock companion column at any screen: the plate, his portrait, the stock danger indicator
+	-- while he is down, the stock team_role mark in his colour with its black shadow, one text line in the stock distance box
+	-- and the stock health bar. The only part the stock slot lacks is his nick (portraits do not tell players apart).
+	companion = {
+		px = true, companion = true, depth = false,
+		right = 90, row_h = 67, -- the stock slot
+		pitch = 77, col_rows = 6, col_gap = 8, -- only where a build stands the rows in a top corner (team_corner left / right)
+		plate = "ui_inGame2_companion_hud_slot", plate_a = 150,
+		face = { 5, 4, 80, 51 }, noise = "ui\\ui_noise", face_dead = { 107, 107, 107 },
+		danger = "ui_inGame2_companion_danger_indicator", danger_a = 100,
+		role = { 74, 4, 11, 11 }, role_shadow = { 1, 2 }, role_tex = "ui_minimap_point", host_tex = "ui_minimap_squad_leader",
+		text = { 5, 4, 80, 51 }, nick_max = 66, text_clr = { 200, 200, 200 }, -- nick_max: the room left of the mark, 3 px apart
+		hp = { 5, 57, 80, 4 },
+	},
 }
 
 local layout
@@ -167,6 +250,20 @@ local function read(ini, key)
 	return nil
 end
 
+-- A word of `list` (any case), nil when the line is missing or names something else.
+function read_word(ini, key, list)
+	local ok, v = pcall(function()
+		if ini:section_exist(SECTION) and ini:line_exist(SECTION, key) then return ini:r_string(SECTION, key) end
+	end)
+	if not (ok and type(v) == "string") then return nil end
+	v = v:match("^%s*([%w_]+)")
+	v = v and v:lower()
+	for _, w in ipairs(list) do
+		if w == v then return w end
+	end
+	return nil
+end
+
 function reload()
 	local t = {}
 	local ini = rawget(_G, "ini_sys")
@@ -177,10 +274,128 @@ function reload()
 	for k, def in pairs(DEFAULTS) do
 		t[k] = ini and read(ini, k) or def
 	end
+	for k, list in pairs(CHOICES) do
+		t[k] = ini and read_word(ini, k, list) or list[1]
+	end
 	layout = t
 	return t
 end
 
 function get()
 	return layout or reload()
+end
+
+-- The team panel never covers the minimap, whatever build of mods placed it and whatever the aspect ratio: one rule
+-- over the minimap's real rect, no table of places per mod. Everything in units of 1024x768.
+--   panel = { x, y, w, h, min_h }: where the panel stands without a minimap (its top left), its size, and the least
+--     height it can close its rows up to (min_h, default h)
+--   mm = { l, t, r, b } | nil: the minimap on the screen now; nil = hidden or off, nothing to avoid
+--   area = { l, t, r, b }: where the panel may stand; gap: the distance it keeps from the minimap
+-- Returns x, y (the panel's new top left) and h (the height it gets: below panel.h when it must close up). The nearest
+-- free place, in this order:
+--   1. where it stands, when that does not touch the minimap;
+--   2. straight away from the minimap across its far edge, keeping x: under it when the minimap is in the upper half
+--      (the panel and the minimap at the same top corner), over it when in the lower half;
+--   3. beside it, keeping y: right of it when the minimap is in the left half, else left of it;
+--   4. none of them fits the area: as in 2, closed up to the height left there, but not below min_h; then it may leave
+--      the area on the side away from the minimap, never over the minimap.
+function avoid_minimap(panel, mm, area, gap)
+	local x, y, w, h = panel.x, panel.y, panel.w, panel.h
+	if not mm or not (mm.r > mm.l and mm.b > mm.t) then return x, y, h end
+	gap = gap or 0
+	local function clear(px, py)
+		return px + w <= mm.l - gap or px >= mm.r + gap or py + h <= mm.t - gap or py >= mm.b + gap
+	end
+	if clear(x, y) then return x, y, h end
+	local function fits(px, py)
+		return px >= area.l and py >= area.t and px + w <= area.r and py + h <= area.b
+	end
+	local below = (mm.t + mm.b) < (area.t + area.b)
+	local vy = below and (mm.b + gap) or (mm.t - gap - h)
+	if fits(x, vy) then return x, vy, h end
+	local hx = ((mm.l + mm.r) < (area.l + area.r)) and (mm.r + gap) or (mm.l - gap - w)
+	if fits(hx, y) then return hx, y, h end
+	local least = math.min(h, panel.min_h or h)
+	if below then return x, mm.b + gap, math.max(least, area.b - mm.b - gap) end
+	local fit = math.max(least, mm.t - gap - area.t)
+	return x, mm.t - gap - fit, fit
+end
+
+-- Stock rects (units of 1024x768) a row in the stock companion column never covers. The first column is the stock
+-- companion column itself, whose slots meet the stock icon column (maingame.xml icons_scroll_view 900..955 x 350..620) as
+-- the stock's own slots do; a column to the left of it keeps off the icons. Every column keeps off the stock centre text
+-- (ui_custom_msgs.xml shooting_get_ready 212..812 x 300..368) and the PDA news (messages_window.xml sp_log_list).
+KEEP_SIDE = { { l = 900, t = 350, r = 955, b = 620 } }
+KEEP_ALL = { { l = 212, t = 300, r = 812, b = 368 }, { l = 15, t = 365, r = 815, b = 635 } }
+
+-- The height of the stock slot (ui_hud.xml companion_list:slot), screen px: the column's grid is made of it, whatever
+-- the skin.
+SLOT_H = 67
+
+local function hits(x, y, w, h, list, gap)
+	for _, k in ipairs(list) do
+		if x < k.r + gap and x + w > k.l - gap and y < k.b + gap and y + h > k.t - gap then return true end
+	end
+	return false
+end
+
+-- The size of one row of skin S on the screen m, units: screen px for a px skin, px at 1080 otherwise.
+local function row_size(S, m)
+	if S.px then return S.right * m.px, S.row_h * m.py end
+	local u = 768 / 1080
+	return S.right * u * m.kx, S.row_h * u
+end
+
+-- The top of the stock NPC card in slot k (1..col_slots, as UICompanionList counts them: slot i at (col_slots - i) * (slot
+-- height + col_step) under col_top, so the cards fill the column from the bottom up), units; nil when k is 0 (no card).
+function npc_top(L, m, k)
+	if not k or k <= 0 then return nil end
+	if k > L.col_slots then k = L.col_slots end
+	return L.col_top + (L.col_slots - k) * (SLOT_H * m.py + L.col_step)
+end
+
+-- Where the rows of n players stand in the stock companion column (team_corner column), units of 1024x768 on the screen m:
+-- returns the list of their top lefts { x, y } in the players' order (out, when given, is reused: the panel calls this at
+-- its refresh), a row's width and height. The rows stand on the stock column's grid: slot j (0 = the top) at col_top +
+-- j * (stock slot height + col_step), col_x across. The players take the column from the top down, the first slot under
+-- col_below; the stock NPC companions fill it from the bottom up, and npc_top (the top of the highest stock card shown,
+-- nil: none) ends the players' part one col_step above it. Players that do not fit stand in columns further left, col_side
+-- px apart, each again from the top down on the same grid, skipping the slots that touch the stock icons (KEEP_SIDE), the
+-- centre text or the PDA news (KEEP_ALL) or a rect of `avoid` (the minimap); no row leaves the screen. The list is shorter
+-- than n only when the screen has no room left (test_hud_party_skin: none at 4:3, 16:9 or 21:9 for 7 or 15 players with
+-- 0..8 NPC companions); a player without a slot has no row shown.
+function column_slots(L, S, m, n, npc_top, avoid, out)
+	out = out or {}
+	local w, h = row_size(S, m)
+	local pitch, side, gap = SLOT_H * m.py + L.col_step, L.col_side * m.px, L.col_gap
+	local count, c = 0, 0
+	while count < n do
+		local x = L.col_x - c * (w + side)
+		if x < 0 then break end
+		for j = 0, L.col_slots - 1 do
+			if count >= n then break end
+			local y = L.col_top + j * pitch
+			local free = y >= L.col_below + gap and y + h <= 768
+				and not (c == 0 and npc_top and y + h + L.col_step > npc_top + 0.01)
+				and not (c > 0 and hits(x, y, w, h, KEEP_SIDE, gap))
+				and not hits(x, y, w, h, KEEP_ALL, gap)
+				and not (avoid and hits(x, y, w, h, avoid, L.team_minimap_gap))
+			if free then
+				count = count + 1
+				local s = out[count]
+				if not s then
+					s = {}
+					out[count] = s
+				end
+				s.x, s.y = x, y
+			end
+		end
+		c = c + 1
+	end
+	for k = #out, count + 1, -1 do out[k] = nil end
+	return out, w, h
+end
+
+function party_skin(L)
+	return SKINS[L and L.team_skin] or SKINS[CHOICES.team_skin[1]]
 end

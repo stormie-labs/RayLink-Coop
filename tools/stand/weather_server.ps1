@@ -111,7 +111,7 @@ foreach ($path in @($probe, $stage, "$stage.used", $moveFs)) {    if (Test-Path
 
 function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
+    $hit = Wait-StandLogLine $File $Pattern $until -PollMs 500 -CheckOnce -Last -Check {
         foreach ($proc in @($server, $stayClient, $moveClient)) {
             if ($proc -and $proc.HasExited) { throw "stand process $($proc.Id) exited ($($proc.ExitCode))" }
         }
@@ -122,12 +122,8 @@ function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {
                 if ($bad) { throw (Hide-Hex $bad.Line) }
             }
         }
-        if (Test-Path -LiteralPath $File -PathType Leaf) {
-            $line = Select-String -LiteralPath $File -Pattern $Pattern | Select-Object -Last 1
-            if ($line) { return $line.Matches[0] }
-        }
-        Start-Sleep -Milliseconds 500
-    } while ([DateTime]::UtcNow -lt $until)
+    }
+    if ($hit) { return $hit.Matches[0] }
     throw "timed out waiting for '$Pattern' in $File"
 }
 
@@ -142,14 +138,8 @@ $server = $stayClient = $moveClient = $null
 $created = [Collections.Generic.List[string]]::new()
 $started = $false
 try {
-    $encoding = [Text.Encoding]::GetEncoding(1251)
-    $text = [IO.File]::ReadAllText($stayFs, $encoding)
-    $fsPattern = '(?m)^(\$app_data_root\$\s*=.*\|\s*)appdata_t\\'
-    if ($text -notmatch $fsPattern) { throw 'fsgame_t.ltx does not reference appdata_t' }
     $created.Add($moveFs)
-    Write-StandText -Path $moveFs -Text ($text -replace $fsPattern, '${1}appdata_weather\') -Encoding $encoding
-    Copy-StandTree -From (Join-Path $Stand 'appdata_t') -To (Join-Path $Stand 'appdata_weather') `
-        -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
+    $null = New-StandTestProfile $Stand 'fsgame_t.ltx' 'appdata_t' 'fsgame_weather.ltx' 'appdata_weather' -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
     Get-ChildItem -LiteralPath (Join-Path $Stand 'bin') -File | ForEach-Object {
         Copy-StandFile -From $_.FullName -To (Join-Path $moveBin $_.Name)    }
 
@@ -159,13 +149,8 @@ try {
     $created.Add($stage)
     $created.Add("$stage.used")    Write-StandText -Path $stage -Text "[world]`nfaction = stalker`ntitle = weather`n" -Encoding ([Text.Encoding]::ASCII)
 
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $exe
-    $psi.WorkingDirectory = $Stand
-    $psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -silent_error_mode -dbg"    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $server = [Diagnostics.Process]::Start($psi)
+    $argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -silent_error_mode -dbg"
+    $server = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
     $started = $true
     $null = Wait-Line $logs.world '\[coop\] dedicated: the session is up on port' $UpTimeoutS
     $stayClient = Start-Mirror $exe 'fsgame_t.ltx' 'weatherstay'
@@ -196,16 +181,12 @@ try {
 }
 catch {    Write-Host ('weather_server: FAIL ({0})' -f (Hide-Hex "$_"))    throw}finally {
     try {
-        foreach ($proc in @($moveClient, $stayClient)) {
-            if ($proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
-        }
+        $stuck = @(Stop-StandClients @($moveClient, $stayClient) -WaitMs 15000)
+        if ($stuck) { Write-Host "! stand process $($stuck -join ', ') did not stop in 15 s" }
         if ($server -and -not $server.HasExited) {
-            $server.StandardInput.WriteLine('quit')
-            $server.StandardInput.Flush()
-            if (-not $server.WaitForExit(150000)) {
-                $server.Kill()
-                throw 'the world server did not quit'
-            }
+            $shutdown = Stop-StandServer -Process $server -DumpName "${Tag}_weather_server_hung" -Log $logs.world
+            if ($shutdown.Outcome -eq 'TimedOut') { throw 'the world server did not quit' }
+            if ($shutdown.InputError) { throw $shutdown.InputError }
         }
     }
     finally {

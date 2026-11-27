@@ -456,12 +456,26 @@ local function wpo_parts_arrived(id)
 	wpo_tip("st_news_parts_success", s.sec)
 end
 
-local function install_wpo()
+local function install_wpo(at_first_update)
 	local w, j = core.mod("zzzz_arti_jamming_repairs"), core.mod("arti_jamming")
-	if not (w and j and core.fn(w, "act_fieldstrip") and core.fn(j, "try_replace_part") and rawget(_G, "item_parts")) then return end
+	local strip = core.wrap(w, "act_fieldstrip", "zzzz_arti_jamming_repairs.act_fieldstrip",
+		nil, "zzzz_arti_jamming_repairs", { required = false })
+	local replace = core.wrap(j, "try_replace_part", "arti_jamming.try_replace_part",
+		nil, "arti_jamming", { required = false })
+	if not (strip and replace) then return end
+	local parts = rawget(_G, "item_parts")
+	local pending = parts == nil and not at_first_update
+	if not core.wrap(parts, "<script>", "mags.wpo", nil, "item_parts", { required = true, pending = pending }) then
+		return pending
+	end
 	WPO.w, WPO.j = w, j
 	local state = core.mod("coop_mods_item_state")
-	if state then state.install_parts(item_parts, j) end
+	local ready, install_parts = core.wrap(state, "install_parts", "mags.wpo", nil, "coop_mods_item_state", { required = true })
+	if ready then
+		install_parts(parts, j, at_first_update)
+	elseif state then
+		return
+	end
 	installed[#installed + 1] = "wpo"
 
 	-- GAMMA's maintenance menu edits the loaded parts table in place. Publish the result
@@ -572,7 +586,12 @@ end
 
 -- The mod registers its drag-drop handler by value in its own start: take that over at the first update.
 local rebound = false
+local wpo_pending = false
 local function rebind()
+	if wpo_pending then
+		wpo_pending = false
+		core.install("mags", "install_wpo", install_wpo, true)
+	end
 	if rebound or not (MG.m and MG.orig.drag) then return end
 	rebound = true
 	core.swap_callback("ActorMenu_on_item_drag_drop", MG.orig.drag, MG.m.on_item_drag_dropped)
@@ -583,8 +602,9 @@ end
 function on_game_start()
 	if not api then return end
 	core.install("mags", "install_mags", install_mags)
-	core.install("mags", "install_wpo", install_wpo)
-	if #installed == 0 then return end
+	local ok, pending = core.install("mags", "install_wpo", install_wpo)
+	wpo_pending = ok and pending == true
+	if #installed == 0 and not wpo_pending then return end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("actor_on_first_update", rebind)
 	core.status_line("mags", function()

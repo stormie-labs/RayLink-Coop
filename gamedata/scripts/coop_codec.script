@@ -1,0 +1,233 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Wire codecs for general events, task payloads and nested quest data.
+-- Each entry point retains its format's field order, escaping and numeric spelling.
+
+local tostring, tonumber, type, pairs, pcall = tostring, tonumber, type, pairs, pcall
+local format, char = string.format, string.char
+local concat, sort = table.concat, table.sort
+local FLAT_ESCAPE, TASK_ESCAPE = "[%%;=]", "[%%;=,:]"
+local MAX_DEPTH = 8
+
+local function escape_byte(c)
+	return format("%%%02X", c:byte())
+end
+
+local function escape(s, pattern)
+	return (tostring(s):gsub(pattern, escape_byte))
+end
+
+function escape_task(s)
+	return escape(s, TASK_ESCAPE)
+end
+
+local function unescape_byte(h)
+	return char(tonumber(h, 16))
+end
+
+function unescape(s)
+	return (s:gsub("%%(%x%x)", unescape_byte))
+end
+
+local function number_text(v)
+	if v ~= v or v == math.huge or v == -math.huge then return nil end
+	return format("%.17g", v)
+end
+
+local function encode_scalar(v, task_payload)
+	local tv = type(v)
+	if tv == "number" then
+		if not task_payload then return "n" .. tostring(v) end
+		local n = number_text(v)
+		return n and ("n" .. n) or nil
+	elseif tv == "boolean" then
+		return v and "b1" or "b0"
+	elseif tv == "string" or not task_payload then
+		return "s" .. tostring(v)
+	end
+end
+
+local function decode_scalar(tag, body, task_payload)
+	if tag == "n" then return tonumber(body) end
+	if tag == "b" then return body == "1" end
+	if tag == "s" or not task_payload then return body end
+end
+
+-- General events sort the raw string keys and escape only the outer separators.
+function encode(t)
+	local keys = {}
+	for k in pairs(t) do keys[#keys + 1] = tostring(k) end
+	sort(keys)
+	local out = {}
+	for i = 1, #keys do
+		local k = keys[i]
+		out[#out + 1] = escape(k, FLAT_ESCAPE) .. "=" .. escape(encode_scalar(t[k], false), FLAT_ESCAPE)
+	end
+	return concat(out, ";")
+end
+
+-- Task subtable keys are typed. An unsupported key or value rules out the whole subtable.
+local function encode_task_table(t)
+	local out = {}
+	for k, v in pairs(t) do
+		local ek
+		if type(k) == "string" then
+			ek = "$" .. k
+		elseif type(k) == "number" then
+			ek = "#" .. format("%.17g", k)
+		end
+		local ev = encode_scalar(v, true)
+		if not (ek and ev) then return nil end
+		out[#out + 1] = escape_task(ek) .. ":" .. escape_task(ev)
+	end
+	sort(out)
+	return concat(out, ",")
+end
+
+local function decode_task_table(s)
+	local t = {}
+	for pair in s:gmatch("[^,]+") do
+		local k, v = pair:match("^([^:]*):(.*)$")
+		if k then
+			k, v = unescape(k), unescape(v)
+			local tag, body = k:sub(1, 1), k:sub(2)
+			local key = (tag == "#" and tonumber(body)) or (tag == "$" and body) or nil
+			local val = decode_scalar(v:sub(1, 1), v:sub(2), true)
+			if key ~= nil and val ~= nil then t[key] = val end
+		end
+	end
+	return t
+end
+
+function task_value_ok(v)
+	local tv = type(v)
+	if tv == "number" or tv == "string" or tv == "boolean" then return true end
+	return tv == "table" and encode_task_table(v) ~= nil
+end
+
+-- Tasks sort the escaped fields and can carry one level of typed key/value pairs.
+function pack_task(t, allow_tables)
+	local out = {}
+	for k, v in pairs(t) do
+		if type(k) == "string" then
+			local ev
+			if type(v) == "table" then
+				if allow_tables then
+					local f = encode_task_table(v)
+					ev = f and ("t" .. f) or nil
+				end
+			else
+				ev = encode_scalar(v, true)
+			end
+			if ev then out[#out + 1] = escape_task(k) .. "=" .. escape_task(ev) end
+		end
+	end
+	sort(out)
+	return concat(out, ";")
+end
+
+local function decode_fields(s, task_payload)
+	local t = {}
+	if type(s) ~= "string" then return t end
+	for pair in s:gmatch("[^;]+") do
+		local k, v = pair:match("^([^=]*)=(.*)$")
+		if k then
+			k, v = unescape(k), unescape(v)
+			local tag, body = v:sub(1, 1), v:sub(2)
+			local value
+			if task_payload and tag == "t" then
+				value = decode_task_table(body)
+			else
+				value = decode_scalar(tag, body, task_payload)
+			end
+			if value ~= nil or not task_payload then t[k] = value end
+		end
+	end
+	return t
+end
+
+function decode(s)
+	return decode_fields(s, false)
+end
+
+function unpack_task(s)
+	return decode_fields(s, true)
+end
+
+-- Nested quests use length-prefixed strings and drop values the format cannot represent.
+local function ser_into(v, out, depth)
+	local tv = type(v)
+	if tv == "string" then
+		out[#out + 1] = "s" .. #v .. ":" .. v
+	elseif tv == "number" then
+		local n = number_text(v)
+		if not n then return false end
+		out[#out + 1] = "n" .. n .. ";"
+	elseif tv == "boolean" then
+		out[#out + 1] = v and "T" or "F"
+	elseif tv == "table" then
+		if depth >= MAX_DEPTH then return false end
+		out[#out + 1] = "{"
+		for k, x in pairs(v) do
+			local tk = type(k)
+			if tk == "string" or tk == "number" then
+				local mark = #out
+				if not (ser_into(k, out, depth + 1) and ser_into(x, out, depth + 1)) then
+					for i = #out, mark + 1, -1 do out[i] = nil end
+				end
+			end
+		end
+		out[#out + 1] = "}"
+	else
+		return false
+	end
+	return true
+end
+
+function ser(v)
+	local out = {}
+	if not ser_into(v, out, 0) then return nil end
+	return concat(out)
+end
+
+local function des_at(s, i, depth)
+	local tag = s:sub(i, i)
+	if tag == "s" then
+		local colon = s:find(":", i + 1, true)
+		if not colon then return nil end
+		local len = tonumber(s:sub(i + 1, colon - 1))
+		if not len or len < 0 or len % 1 ~= 0 or colon + len > #s then return nil end
+		return s:sub(colon + 1, colon + len), colon + len + 1
+	elseif tag == "n" then
+		local semi = s:find(";", i + 1, true)
+		if not semi then return nil end
+		local n = tonumber(s:sub(i + 1, semi - 1))
+		if not n or n ~= n then return nil end
+		return n, semi + 1
+	elseif tag == "T" then
+		return true, i + 1
+	elseif tag == "F" then
+		return false, i + 1
+	elseif tag == "{" then
+		if depth >= MAX_DEPTH then return nil end
+		local t = {}
+		local j = i + 1
+		while true do
+			if j > #s then return nil end
+			if s:sub(j, j) == "}" then return t, j + 1 end
+			local k, nj = des_at(s, j, depth + 1)
+			if k == nil or (type(k) ~= "string" and type(k) ~= "number") then return nil end
+			local v, nj2 = des_at(s, nj, depth + 1)
+			if v == nil then return nil end
+			t[k] = v
+			j = nj2
+		end
+	end
+	return nil
+end
+
+function des(s, limit)
+	if type(s) ~= "string" or s == "" or #s > (limit or 65536) then return nil end
+	local ok, v, j = pcall(des_at, s, 1, 0)
+	if not ok or v == nil or j ~= #s + 1 then return nil end
+	return v
+end
