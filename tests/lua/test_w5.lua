@@ -1,7 +1,13 @@
 -- Anomaly Coop W5 "all groups together" stub run (not shipped). Run: tools\test_lua.cmd w5
 -- Loads every coop_*.script of every group on a host, a client, a single-player exe with co-op and an exe
--- without co-op, then: load order, wrappers (who/when/chains), chain probes, common callbacks, events.
+-- without co-op, then: load order, wrappers (who/when/chains), chain probes, common callbacks, events. Then the five
+-- processes of the two modes (W5_ROLES), each in its own world with every adapter of the run's set folders: under
+-- SHOW_WRAPS one line per wrap and per wrapped label of coop_status, the record a package that moves adapters between
+-- script sets is compared with. Runs once per script variant (tests\lua\run_all.lua); tests\lua\test_w5_mods.lua runs
+-- it once more with mod stand-ins and no variant.
 dofile("tests/lua/support/w5/harness_w5.lua")
+dofile("tests/lua/support/script_sets.lua")
+local VARIANT = (os.getenv("COOP_LUA_VARIANT") or "") ~= "" and script_variant() or nil
 W5_API = (W5_API == nil) and true or W5_API
 MODS = MODS or nil
 SHOW_WRAPS = SHOW_WRAPS == nil and true or SHOW_WRAPS
@@ -272,12 +278,89 @@ end
 HOST, CLIENT, SP = host, client, sp
 dofile("tests/lua/support/w5/w5_wiring.lua")
 
+-------------------------------------------------------------------------------
+print("\n== 10. the five roles of the two modes: wraps and coop_status (variant " .. tostring(VARIANT) .. ")")
+-- A build's run: its mods are present as stand-ins (every script its provider map lists as new). The w5 world runs stock
+-- shapes and our scripts, not a build's real mod scripts, so a wrap of a mod's local function shows as "not attached".
+local function build_mods(build)
+	local map
+	for _, b in ipairs(set_builds()) do
+		if b.name == build then map = b.map end
+	end
+	local mods = {}
+	local fh = assert(io.open(assert(map, "no provider map of " .. build), "rb"))
+	for line in fh:read("*a"):gmatch("[^\r\n]+") do
+		local n, how = line:match("^script%s+([%w_]+)%s*|[^|]*|%s*(%a+)%s*|")
+		if n and how == "new" and not STOCK[n] then mods[n] = true end
+	end
+	fh:close()
+	return mods
+end
+-- the modules of every build's set folder, whatever the run: a plain install wraps through none of them
+local build_set = build_set_modules()
+local ROLE_EXPECT = {
+	cooph = { decides_world = true, actor_is_player = true },
+	coopc = { decides_world = false, actor_is_player = true },
+	srvw = { decides_world = true, actor_is_player = false },
+	srvm = { decides_world = false, leads_here = true },
+	srvc = { decides_world = false, actor_is_player = true },
+}
+-- A build's run: every adapter of its set folders, its mods as stand-ins with the callbacks their real files add. A plain
+-- run: the listed adapters (COOP_FILES), as the first four machines have them.
+local role_opts = { w5 = W5_API, mods = MODS }
+if VARIANT and VARIANT ~= "anomaly" then
+	role_opts = { w5 = W5_API, mods = build_mods(VARIANT), files = ROLE_FILES, mod_dir = build_input_dir(VARIANT) }
+end
+local role_mods = role_opts.mods
+local ROLES = {}
+for _, role in ipairs(VARIANT and { "cooph", "coopc", "srvw", "srvm", "srvc" } or {}) do
+	MACHINES, QUEUE, NOW = {}, {}, 100000
+	local M = machine(role, nil, role_opts)
+	ROLES[#ROLES + 1] = M
+	load_script(M, "coop_trust")
+	start_game(M)
+	first_update(M)
+	for q, v in pairs(ROLE_EXPECT[role]) do
+		check(M.env.coop_mode[q]() == v, role .. ": the facade's " .. q .. "() is " .. tostring(v))
+	end
+	local n0 = #M.log
+	local ok, err = pcall(rawget(M.env, "coop_main").print_status)
+	check(ok, role .. " coop_main.print_status runs: " .. tostring(err))
+	for _, w in ipairs(M.wrap_log) do
+		-- each phase's wraps are the diff of two snapshots (a pairs-ordered set): printed sorted by key, marked SET
+		if SHOW_WRAPS then print(string.format("WRAP %s %s %s %s SET", role, w.phase, w.key, w.by)) end
+	end
+	if VARIANT == "anomaly" then
+		local in_build = wraps_by_set(M.wrap_log, build_set)
+		check(#in_build == 0, role .. ": a plain install has no wrap by a build's set: " .. table.concat(in_build, ", "))
+	end
+	local core = rawget(M.env, "coop_mods_core")
+	local labels = core and rawget(core, "wrapped") or {}
+	if SHOW_WRAPS then
+		-- the labels coop_status prints in its "wrapped:" line (one line here, in its order), then its other core lines
+		for _, label in ipairs(labels) do print("STATUS " .. role .. " wrapped " .. label) end
+		local whole = "wrapped: " .. table.concat(labels, ", ")
+		local head = "[coop-mods] [core] "
+		for i = n0 + 1, #M.log do
+			local text = M.log[i]:sub(1, #head) == head and M.log[i]:sub(#head + 1)
+			if text and not text:find("^role ") and not whole:find(text, 1, true) then print("STATUS " .. role .. " " .. text) end
+		end
+	end
+	local stand_ins = 0
+	for _ in pairs(role_mods or {}) do stand_ins = stand_ins + 1 end
+	print(string.format("  [%s] wraps %d, wrapped labels %d, our scripts %d, mod stand-ins %d", role, #M.wrap_log,
+		#labels, #M.files, stand_ins))
+end
+
 print("\n== 8. issues found by the fake engine")
 for _, i in ipairs(ISSUES) do print("  [" .. i.kind .. "] " .. i.text) end
 
 -- db.actor must be the real actor again after everything
 for _, M in ipairs(ALL) do
 	check(M.env.db.actor == M.actor, M.role .. ": db.actor is the actor after all calls")
+end
+for _, M in ipairs(ROLES) do
+	check(M.env.db.actor == M.actor, M.role .. ": db.actor is the actor after its start")
 end
 for _, M in ipairs({ sp, noapi }) do
 	check(#M.sent == 0, M.role .. ": nothing sent outside a session (" .. #M.sent .. ")")

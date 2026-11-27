@@ -1,7 +1,8 @@
 -- Anomaly Coop temp test harness for the W4 "mods" scripts (not shipped).
 -- Set MODE ("host" / "client" / "sp") before dofile. Scripts load like CScriptStorage does (file_header_old),
--- unknown globals load gamedata\scripts\<name>.script on demand, fake mods are plain tables in _G.
+-- unknown globals load our scripts\<name>.script (our_file of stubs.lua) on demand, fake mods are plain tables in _G.
 ROOT = "gamedata/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file, our_scripts, ROLE_ANSWERS
 MODE = MODE or "host"
 LOG = {}
 VERBOSE = VERBOSE or false
@@ -380,7 +381,8 @@ function deliver(s, from) coop_main.on_event(s.name, s.payload, from) end
 -------------------------------------------------------------------------------
 function ini_file(name)
 	local data = {}
-	local fh = io.open(ROOT .. "configs/" .. name, "r")
+	local path = our_file("configs", name)
+	local fh = path and io.open(path, "r")
 	if fh then
 		local cur
 		for line in fh:lines() do
@@ -415,10 +417,12 @@ local function file_exists(p)
 	return false
 end
 
+-- Our file first, then a build's mod scripts (MODS_SCRIPT_DIR): such a folder is a copy of a build's installed scripts,
+-- which carries an older copy of ours too.
 local mods_script_dir = rawget(_G, "MODS_SCRIPT_DIR")
 local function script_path(file)
-	local path = ROOT .. "scripts/" .. file
-	if file_exists(path) then return path end
+	local path = our_file("scripts", file)
+	if path then return path end
 	if mods_script_dir then
 		path = mods_script_dir .. "/" .. file
 		if file_exists(path) then return path end
@@ -439,7 +443,7 @@ function getFS()
 			local list = {}
 			for _, g in ipairs({ "core", "economy", "menu", "mods", "npc", "quests" }) do
 				local n = "coop_domains_" .. g .. ".ltx"
-				if file_exists(ROOT .. "configs/" .. n) then list[#list + 1] = n end
+				if our_file("configs", n) then list[#list + 1] = n end
 			end
 			return {
 				Size = function() return #list end,
@@ -452,7 +456,7 @@ function getFS()
 				local names = {}
 				for _, g in ipairs({ "core", "economy", "menu", "mods", "npc", "quests" }) do
 					local n = "coop_domains_" .. g .. ".ltx"
-					if file_exists(ROOT .. "configs/" .. n) then names[#names + 1] = n end
+					if our_file("configs", n) then names[#names + 1] = n end
 				end
 				return { Size = function() return #names end, GetAt = function(_, i) return names[i + 1] end, Free = function() end }
 			end
@@ -494,9 +498,10 @@ function from_script(script, body)
 	return f()
 end
 
--- Loads coop_main + all coop_mods_* and runs their on_game_start in file order.
-MODS_FILES = { "coop_mods_core", "coop_mods_guard", "coop_mods_hf", "coop_mods_items", "coop_mods_mags", "coop_mods_misc",
+-- Loads coop_main + the listed coop_mods_* that are on disk and runs their on_game_start in file order.
+MODS_LISTED = { "coop_mods_core", "coop_mods_guard", "coop_mods_hf", "coop_mods_items", "coop_mods_mags", "coop_mods_misc",
 	"coop_mods_nta", "coop_mods_pdata", "coop_mods_perks", "coop_mods_radio" }
+MODS_FILES = listed_present(MODS_LISTED)
 -- the mode facade and its layers (docs\MODES.md section 4), loaded and started as axr_main does in the game
 MODE_FILES = { "coop_hostplay_mode", "coop_mode", "coop_srv_mode" }
 function start_all(install_mode)
@@ -514,6 +519,22 @@ function start_all(install_mode)
 	for _, n in ipairs(MODS_FILES) do _G[n].on_game_start() end
 	local core = rawget(_G, "coop_mods_core")
 	if core and core.finish_startup then core.finish_startup() end
+end
+
+-- ROLE_INSTALL.<role>: an install_mode of start_all (or a call later) that makes the engine's coop.* answer as that process
+-- does (ROLE_ANSWERS of stubs.lua) and installs the real mode layers over it, as axr_main does in the game.
+local modes = dofile("tests/lua/support/modes.lua")
+ROLE_INSTALL = {}
+for role, a in pairs(ROLE_ANSWERS) do
+	ROLE_INSTALL[role] = function(facade)
+		coop.is_active = function() return true end
+		coop.is_host = function() return a.host == true end
+		coop.is_client = function() return a.client == true end
+		coop.self_id = function() return a.self end
+		coop.players = function() return a.rows end
+		for k, v in pairs(role_api(a)) do coop[k] = v end
+		modes.live(facade, load_script)
+	end
 end
 
 function done(tag)

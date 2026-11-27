@@ -1,7 +1,7 @@
 -- Anomaly Coop W5 temp harness (not shipped): ALL coop_*.script of every W4 group in one Lua world per
 -- machine (host / client / single player), loaded the way the engine does it:
 --   * every script is a module table with __index = _G (CScriptStorage file_header_old);
---   * an unknown global auto-loads gamedata\scripts\<name>.script on first access;
+--   * an unknown global auto-loads our scripts\<name>.script (our_file of stubs.lua) on first access;
 --   * axr_main.on_game_start: loop 1 touches every script alphabetically, loop 2 calls on_game_start;
 --   * stock Anomaly scripts are stubs with their real shape (functions, tables, classes and methods parsed
 --     from the stock files by gen_shapes.py), so wrappers find exactly what the game has;
@@ -11,14 +11,11 @@
 -- tell who wrapped what and when; chain checks call the final function and count the original's calls.
 HERE = "tests/lua/support/w5/"
 ROOT = "gamedata/"
-SCRIPTS = ROOT .. "scripts/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file, our_scripts, ROLE_ANSWERS
 dofile(HERE .. "stock_shapes.lua")
 dofile(HERE .. "go_methods.lua")
 dofile(HERE .. "coop_files.lua")
 dofile("tests/lua/support/stubs.d/route.lua") -- F2 T10: install_route_stubs (coop.route over coop_native)
-
-local IS_COOP = {}
-for _, n in ipairs(COOP_FILES) do IS_COOP[n] = true end
 
 FAILS, PASSES = 0, 0
 function check(cond, what)
@@ -95,7 +92,7 @@ local function vector() return setmetatable({ x = 0, y = 0, z = 0 }, V) end
 local function vec(x, y, z) return vector():set(x, y, z) end
 
 -------------------------------------------------------------------------------
--- ini over real LTX (gamedata\configs, with #include ignored) or an empty one
+-- ini over our real LTX (our_file, with #include ignored) or an empty one
 -------------------------------------------------------------------------------
 local function parse_ltx(path)
 	local data, order = {}, {}
@@ -158,7 +155,9 @@ local ini_cache = {}
 local function ini_file(name)
 	name = tostring(name):gsub("\\", "/")
 	if ini_cache[name] == nil then
-		local d, ord = parse_ltx(ROOT .. "configs/" .. name)
+		local path = our_file("configs", name)
+		local d, ord
+		if path then d, ord = parse_ltx(path) end
 		ini_cache[name] = d and { d, ord } or false
 	end
 	local c = ini_cache[name]
@@ -169,6 +168,34 @@ end
 -------------------------------------------------------------------------------
 -- callbacks (axr_main core, same structure as the shipped one: local intercepts + priority)
 -------------------------------------------------------------------------------
+-- The file-scope AddScriptCallback("name") lines of a script (the stock shapes and the mod stand-ins do not run them).
+local callbacks_of = {}
+function file_callbacks(path)
+	if callbacks_of[path] == nil then
+		local out = {}
+		local fh = io.open(path, "r")
+		if fh then
+			for line in fh:lines() do
+				local n = line:match('^AddScriptCallback%("([%w_]+)"%)')
+				if n then out[#out + 1] = n end
+			end
+			fh:close()
+		end
+		callbacks_of[path] = out
+	end
+	return callbacks_of[path]
+end
+ENGINE_LAYER_CALLBACKS = {}
+do
+	local pipe = assert(io.popen('dir /b /a-d "engine\\gamedata\\scripts\\*.script" 2>nul'))
+	for file in pipe:lines() do
+		for _, n in ipairs(file_callbacks("engine/gamedata/scripts/" .. file:gsub("%s+$", ""))) do
+			ENGINE_LAYER_CALLBACKS[#ENGINE_LAYER_CALLBACKS + 1] = n
+		end
+	end
+	pipe:close()
+end
+
 local function make_axr(M)
 	local intercepts = {}
 	local next_index = {}
@@ -183,6 +210,19 @@ local function make_axr(M)
 	for _, n in ipairs({ "on_xml_read" }) do
 		intercepts[n] = {}
 		next_index[n] = 1
+	end
+	-- the callbacks the engine's script layer adds when its files load (callbacks_gameobject and others: in every install),
+	-- and those the real files of the mod stand-ins add (opts.mod_dir: the folder of the mods' scripts)
+	local added = {}
+	for _, n in ipairs(ENGINE_LAYER_CALLBACKS) do added[#added + 1] = n end
+	if M.opts.mod_dir then
+		for mod in pairs(M.opts.mods or {}) do
+			for _, n in ipairs(file_callbacks(M.opts.mod_dir .. "/" .. mod .. ".script")) do added[#added + 1] = n end
+		end
+	end
+	for _, n in ipairs(added) do
+		intercepts[n] = intercepts[n] or {}
+		next_index[n] = next_index[n] or 1
 	end
 	local am = {}
 	function am.callback_add(name)
@@ -422,7 +462,8 @@ end
 local src_cache = {}
 local function read_src(name)
 	if src_cache[name] == nil then
-		local fh = io.open(SCRIPTS .. name .. ".script", "r")
+		local path = our_file("scripts", name .. ".script")
+		local fh = path and io.open(path, "r")
 		src_cache[name] = fh and fh:read("*a") or false
 		if fh then fh:close() end
 	end
@@ -453,14 +494,52 @@ end
 -------------------------------------------------------------------------------
 -- one machine
 -------------------------------------------------------------------------------
--- role: "host" | "client" | "single" (exe with co-op, no session) | "noapi" (exe without co-op)
+-- The five processes of the two modes (cooph, coopc: the co-op host and a client; srvw, srvm, srvc: the world server, a
+-- map server, a player of a server world). A role's engine answers the coop.* API as ROLE_ANSWERS of stubs.lua says
+-- (dedicated, map server, split levels, the players' rows and levels); the mode files read those answers and the facade
+-- answers from them, as in the game. kind: the session side whose API answers (is_host / is_client) the role gives.
+W5_ROLES = {}
+for role, a in pairs(ROLE_ANSWERS) do W5_ROLES[role] = { answers = a, kind = a.host and "host" or "client" } end
+
+-- build_set_modules([folders]) -> { name = true }: the modules only a build's set folder has (default: the folder of every
+-- build row of tools\sets.txt, whatever variant the run is). A plain install wraps through none of them; a name
+-- gamedata\scripts has too is the common file, which a plain install has.
+function build_set_modules(folders)
+	if not folders then
+		folders = {}
+		for _, b in ipairs(set_builds()) do folders[#folders + 1] = b.folder end
+	end
+	local set = {}
+	for _, folder in ipairs(folders) do
+		for _, n in ipairs(our_scripts("", nil, { folder })) do
+			if not our_file("scripts", n .. ".script", { "gamedata" }) then set[n] = true end
+		end
+	end
+	return set
+end
+-- wraps_by_set(wrap_log, set) -> { "<key> by <module>", ... }: the wraps a module of the set made
+function wraps_by_set(wrap_log, set)
+	local out = {}
+	for _, w in ipairs(wrap_log) do
+		if set[w.by] then out[#out + 1] = w.key .. " by " .. w.by end
+	end
+	return out
+end
+
+-- role: "host" | "client" | "single" (exe with co-op, no session) | "noapi" (exe without co-op), or a key of W5_ROLES
+-- (peer: its own self id when nil)
 -- opts.w5 = true: the engine functions C1/C2 add in W5 exist
 -- opts.mods = { name = true, ... }: third-party mod scripts that "exist" (chameleon modules)
+-- opts.files = { name, ... }: our scripts of this world (default COOP_FILES)
 function machine(role, peer, opts)
 	opts = opts or {}
-	local M = { role = role, peer = peer or 0, log = {}, sent = {}, calls = {}, ret = {}, orig = {}, stock = {},
+	local R = W5_ROLES[role]
+	local IS_COOP = {}
+	for _, n in ipairs(opts.files or COOP_FILES) do IS_COOP[n] = true end
+	local kind = R and R.kind or role
+	local M = { role = role, peer = peer or (R and R.answers.self) or 0, log = {}, sent = {}, calls = {}, ret = {}, orig = {}, stock = {},
 		objects = {}, infos = {}, cb_errors = {}, go_calls = {}, load_order = {}, loading = {}, stock_fix = {},
-		timers = {}, unique = {}, handlers_seen = {}, opts = opts }
+		timers = {}, unique = {}, handlers_seen = {}, opts = opts, files = opts.files or COOP_FILES, is_coop = IS_COOP }
 	M.GOMT = { __index = go_index(M) }
 	local E = {}
 	M.env = E
@@ -536,8 +615,7 @@ function machine(role, peer, opts)
 				local list = {}
 				if alias == "$game_config$" and mask == "coop_domains_*.ltx" then
 					for _, g in ipairs({ "core", "economy", "menu", "mods", "npc", "quests" }) do
-						local fh = io.open(ROOT .. "configs/coop_domains_" .. g .. ".ltx", "r")
-						if fh then fh:close() list[#list + 1] = "coop_domains_" .. g .. ".ltx" end
+						if our_file("configs", "coop_domains_" .. g .. ".ltx") then list[#list + 1] = "coop_domains_" .. g .. ".ltx" end
 					end
 				end
 				return { Size = function() return #list end, GetAt = function(_, i)
@@ -697,20 +775,35 @@ function machine(role, peer, opts)
 	E.task = { completed = 2, fail = 0, in_progress = 1, task_dummy = 0 }
 
 	-- engine co-op API
-	local session = role == "host" or role == "client"
-	local avatars = role == "host" and { [0] = 0, [1] = 501 } or { [0] = 500, [1] = 0 }
+	local session = kind == "host" or kind == "client"
+	local avatars = kind == "host" and { [0] = 0, [1] = 501 } or { [0] = 500, [1] = 0 }
+	if R then
+		avatars = {}
+		for _, r in ipairs(R.answers.rows) do avatars[r.id] = r.avatar_id end
+	end
+	-- the co-op client's ids: its own actor is 0 here and 501 on the host, the host's avatar is 500 here
+	local local_ids = role == "client" or role == "coopc"
 	M.session = session
 	if role ~= "noapi" then
 		local api = {
 			is_active = function() return M.session end,
-			is_host = function() return M.session and role == "host" end,
-			is_client = function() return M.session and role == "client" end,
+			is_host = function() return M.session and kind == "host" end,
+			is_client = function() return M.session and kind == "client" end,
 			is_live = function() return M.session end,
 			is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
 			is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 			self_id = function() return M.peer end,
 			players = function()
 				if not M.session then return {} end
+				if R then
+					local rows = {}
+					for i, r in ipairs(R.answers.rows) do
+						local row = { nick = "player" .. r.id, rtt = 0, is_self = false }
+						for k, v in pairs(r) do row[k] = v end
+						rows[i] = row
+					end
+					return rows
+				end
 				return {
 					{ id = 0, nick = "host", is_self = role == "host", avatar_id = avatars[0], rtt = 0 },
 					{ id = 1, nick = "client", is_self = role == "client", avatar_id = avatars[1], rtt = 12 },
@@ -719,12 +812,12 @@ function machine(role, peer, opts)
 			avatar_of = function(p) return avatars[p] end,
 			peer_of_avatar = function(id) for p, av in pairs(avatars) do if av == id and av ~= 0 then return p end end end,
 			to_host_id = function(id)
-				if role ~= "client" then return id end
+				if not local_ids then return id end
 				if id == 0 then return 501 elseif id == 500 then return 0 end
 				return id
 			end,
 			to_local_id = function(id)
-				if role ~= "client" then return id end
+				if not local_ids then return id end
 				if id == 501 then return 0 elseif id == 0 then return 500 end
 				return id
 			end,
@@ -750,6 +843,9 @@ function machine(role, peer, opts)
 			api.story_hold_infos = function(on) M.hold_infos = on == true return true end
 			api.story_local_task = function(id, on) return true end
 			api.player_safemode = function(p) return false end
+		end
+		if R then
+			for k, v in pairs(role_api(R.answers)) do api[k] = v end
 		end
 		install_route_stubs(api) -- F2 T10: coop.route answers by is_active / is_host above
 		E.coop = api
@@ -778,8 +874,14 @@ function machine(role, peer, opts)
 	-- world: actor, the other player's character, an NPC, a box
 	M.actor = new_obj(M, 0, "actor", "actor", vec(0, 0, 0))
 	M.actor._comm = "actor_stalker"
-	local other = role == "host" and 501 or 500
-	if session then M.proxy = new_obj(M, other, "coop_player_avatar", "stalker", vec(3, 0, 0)) end
+	local other = kind == "host" and 501 or 500
+	if R then
+		other = nil
+		for _, r in ipairs(R.answers.rows) do
+			if r.id ~= M.peer and r.avatar_id and r.avatar_id ~= 0 then other = r.avatar_id end
+		end
+	end
+	if session and other then M.proxy = new_obj(M, other, "coop_player_avatar", "stalker", vec(3, 0, 0)) end
 	M.npc = new_obj(M, 700, "stalker_npc", "stalker", vec(10, 0, 0))
 	M.box = new_obj(M, 710, "inventory_box", "box", vec(2, 0, 0))
 	M.mutant = new_obj(M, 720, "dog_weak", "monster", vec(15, 0, 0))
@@ -962,8 +1064,8 @@ local AXR_IGNORE = { ["_g"] = true, class_registrator = true, game_registrator =
 function start_game(M)
 	M.alive_env = true
 	local names = {}
-	for _, n in ipairs(COOP_FILES) do names[#names + 1] = n end
-	for n in pairs(STOCK) do if not IS_COOP[n] then names[#names + 1] = n end end
+	for _, n in ipairs(M.files) do names[#names + 1] = n end
+	for n in pairs(STOCK) do if not M.is_coop[n] then names[#names + 1] = n end end
 	for n in pairs(M.opts.mods or {}) do names[#names + 1] = n end
 	table.sort(names)
 	M.wrap_log = {}
@@ -974,7 +1076,7 @@ function start_game(M)
 		if not AXR_IGNORE[n] then
 			local before = #M.load_order
 			local mod = M.env[n]
-			if IS_COOP[n] then
+			if M.is_coop[n] then
 				-- coop scripts that this one pulled in earlier than the alphabetical loop
 				for i = before + 2, #M.load_order do
 					M.early = M.early or {}
@@ -992,7 +1094,7 @@ function start_game(M)
 		local mod = M.env[n]
 		local ok, err = pcall(mod.on_game_start)
 		if not ok then issue("start", M.role .. " " .. n .. ".on_game_start: " .. tostring(err)) end
-		if IS_COOP[n] then
+		if M.is_coop[n] then
 			local s = snapshot(M)
 			for _, d in ipairs(diff(prev, s, M)) do M.wrap_log[#M.wrap_log + 1] = { phase = "on_game_start:" .. n, key = d.key, by = d.by } end
 			prev = s

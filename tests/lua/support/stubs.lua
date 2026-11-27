@@ -1,5 +1,136 @@
 -- Anomaly Coop temp test harness: minimal stand-ins for the engine/Anomaly globals coop_main uses.
 -- Not shipped. MODE must be set ("client" / "host") before dofile.
+--
+-- The shared part (every harness loads only it: setfenv(assert(loadfile("tests/lua/support/stubs.lua")),
+-- getfenv(1))("shared")) finds our files by their script sets, so a file keeps being found when a package moves it from
+-- the common set to a build's set (tools\sets.txt):
+--   set_folders([variant])     the set folders of a run: gamedata, and the build's folder ("anomaly": gamedata only).
+--                              The run is COOP_LUA_VARIANT (tests\lua\run_all.lua sets it for a test that runs once per
+--                              variant); a test that runs once cannot tell, so it gets every declared folder
+--   our_file(kind, name[, folders])   path of configs\ or scripts\ <name> (with its extension) or nil; the common folder
+--                              first. An adapter or a declaration (coop_mods_*.script, coop_compat_*.ltx) in two folders
+--                              raises, as rule S5 of tools\check_sets.py does; another name a build's set has too is that
+--                              build's layer over the common file, and the common one is found (a test of the build's
+--                              file names its folder)
+--   our_scripts(prefix[, variant[, folders]])   sorted module names of <prefix>*.script in the run's folders
+--   set_builds()               every build row of tools\sets.txt ({ name, folder, map }), whatever the run
+--   listed_present(list[, folders])   a hand list without its adapters (and coop_npc_idiots) that are not on disk
+--   ROLE_ANSWERS, role_api     the coop.* answers of the five processes of the two modes (the roles of the harnesses)
+local PART = ...
+do
+	local BS = string.char(92)
+	local function readable(path)
+		local fh = io.open(path, "rb")
+		if fh then fh:close() return true end
+		return false
+	end
+	local function unique_name(kind, name)
+		local n = name:lower()
+		if kind == "scripts" then return n:match("^coop_mods_.+%.script$") ~= nil end
+		return n:match("^coop_compat_.+%.ltx$") ~= nil
+	end
+	function set_builds()
+		local fh = assert(io.open("tools" .. BS .. "sets.txt", "rb"), "cannot read tools\\sets.txt")
+		local builds = {}
+		for line in fh:read("*a"):gmatch("[^\r\n]+") do
+			local name, kind, folder, map = line:gsub("#.*$", ""):match("^%s*(%S+)%s+(%S+)%s+(%S+)%s*(%S*)")
+			if kind == "build" then builds[#builds + 1] = { name = name, folder = folder, map = map ~= "" and map or nil } end
+		end
+		fh:close()
+		return builds
+	end
+	function set_folders(variant)
+		if variant == nil then variant = os.getenv("COOP_LUA_VARIANT") end
+		if variant == "" then variant = nil end
+		local folders = { "gamedata" }
+		if variant == "anomaly" then return folders end
+		local found = false
+		for _, b in ipairs(set_builds()) do
+			if variant == nil or b.name == variant then
+				folders[#folders + 1] = b.folder
+				found = true
+			end
+		end
+		if variant ~= nil and not found then error("set_folders: no build '" .. variant .. "' in tools\\sets.txt", 2) end
+		return folders
+	end
+	-- Packages rename and delete adapters (and coop_npc_idiots), so a hand list keeps its names on disk only; any other
+	-- listed name that is missing stays, and its load fails loudly.
+	function listed_present(list, folders)
+		local kept = {}
+		for _, n in ipairs(list) do
+			if (n:sub(1, 10) ~= "coop_mods_" and n ~= "coop_npc_idiots") or our_file("scripts", n .. ".script", folders) then
+				kept[#kept + 1] = n
+			end
+		end
+		return kept
+	end
+	function our_file(kind, name, folders)
+		assert(kind == "scripts" or kind == "configs", "our_file: kind is scripts or configs, not " .. tostring(kind))
+		local found = {}
+		for _, folder in ipairs(folders or set_folders()) do
+			local path = folder .. "/" .. kind .. "/" .. name
+			if readable(path) then found[#found + 1] = path end
+		end
+		if #found > 1 and unique_name(kind, name) then
+			error("our_file: " .. name .. " is in several set folders: " .. table.concat(found, ", "), 2)
+		end
+		return found[1]
+	end
+	function our_scripts(prefix, variant, folders)
+		local where, names = {}, {}
+		for _, folder in ipairs(folders or set_folders(variant)) do
+			local dir = (folder .. "/scripts"):gsub("/", BS)
+			local pipe = assert(io.popen('dir /b /a-d "' .. dir .. BS .. prefix .. '*.script" 2>nul'))
+			for line in pipe:lines() do
+				local n = line:gsub("%s+$", ""):match("^(.-)%.script$")
+				if n and n:sub(1, #prefix):lower() == prefix:lower() then
+					if where[n] and unique_name("scripts", n .. ".script") then
+						pipe:close()
+						error("our_scripts: " .. n .. ".script is in several set folders: " .. where[n] .. ", " .. folder, 2)
+					end
+					if not where[n] then names[#names + 1] = n end
+					where[n] = folder
+				end
+			end
+			pipe:close()
+		end
+		table.sort(names)
+		return names
+	end
+end
+-- The answers of the engine's coop.* API in each process kind, as tests\lua\test_mode_s6_facade.lua states them; the
+-- mode layers read them and the facade answers from them, as in the game.
+ROLE_ANSWERS = {
+	cooph = { host = true, self = 0, rows = { { id = 0, is_self = true, avatar_id = 0 }, { id = 1, avatar_id = 500 } } },
+	coopc = { client = true, self = 1, rows = { { id = 1, is_self = true, avatar_id = 0 }, { id = 0, avatar_id = 500 } } },
+	srvw = { host = true, dedicated = true, split = true, self = 0, rows = { { id = 1, level = 2, elsewhere = true } } },
+	srvm = { client = true, map_server = true, split = true, self = 5,
+		rows = { { id = 5, is_self = true, level = 2 }, { id = 1, level = 2, elsewhere = false, avatar_id = 700 } } },
+	srvc = { client = true, split = true, self = 1, rows = { { id = 1, is_self = true, level = 2, avatar_id = 0 } } },
+}
+-- role_api(answers) -> the coop.* fields a role's engine has beyond a co-op session's API: is_dedicated, is_map_server and
+-- coop.levels (split, the players' levels; no bridge, no map server list, nobody in a dialog)
+function role_api(a)
+	local function row_of(peer)
+		for _, r in ipairs(a.rows) do if r.id == peer then return r end end
+	end
+	return {
+		is_dedicated = function() return a.dedicated == true end,
+		is_map_server = function() return a.map_server == true end,
+		levels = {
+			split = function() return a.split == true end,
+			bridge_of_player = function() return nil end,
+			map_servers = function() return {} end,
+			level_of_player = function(peer) local r = row_of(peer) return r and r.level end,
+			far_place = function(peer) local r = row_of(peer) return r ~= nil and r.elsewhere == true end,
+			talking = function() return false end,
+			talk_partner = function() return nil end,
+		},
+	}
+end
+if PART == "shared" then return end
+
 ROOT = "gamedata/"
 LOG = {}
 function printf(fmt, ...)
@@ -103,7 +234,8 @@ function CreateTimeEvent(ev, act, timer, f, ...) TIMEEV[#TIMEEV + 1] = { f = f, 
 -- ini_file over the real LTX
 function ini_file(name)
 	local data = {}
-	local fh = io.open(ROOT .. "configs/" .. name, "r")
+	local path = our_file("configs", name)
+	local fh = path and io.open(path, "r")
 	if fh then
 		local cur
 		for line in fh:lines() do
@@ -225,9 +357,9 @@ function from_script(script, body)
 	return f()
 end
 
--- loads gamedata\scripts\<name>.script the way CScriptStorage does (file_header_old); returns the module
+-- loads our scripts\<name>.script (our_file) the way CScriptStorage does (file_header_old); returns the module
 function load_script_file(name)
-	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
+	local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local header = 'local function script_name() return "' .. name .. '" end local this = {} ' .. name ..

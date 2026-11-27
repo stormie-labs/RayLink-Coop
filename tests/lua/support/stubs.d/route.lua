@@ -8,9 +8,11 @@
 --   coop.route.note(domain, outcome[, script[, callback]])   outcome "ran" | "skipped" | "error" (coop_native.note)
 --   coop.route.note_batch({ {domain, outcome, count[, script[, callback]]}, ... }) -> rows counted
 --   coop.route.none_functions() -> {"module.function", ...}
--- The overrides are the real gamedata\configs\coop_route.ltx, then every coop_route_*.ltx and coop_compat_*.ltx by
--- name, read on the first of() / none_functions() like the engine's load_overrides. route_stub_load() forces that read
--- (it resets coop_native first); a test adds its own rules after it with coop_native.add(section, {name = domain}).
+-- The overrides are our real configs\coop_route.ltx, then every coop_route_*.ltx and coop_compat_*.ltx by name, from
+-- the run's set folders (set_folders of stubs.lua: the common one first, then the build's; one name in two folders is an
+-- error, as the launcher would install one over the other), read on the first of() / none_functions() like the
+-- engine's load_overrides. route_stub_load() forces that read (it resets coop_native first); a test adds its own rules
+-- after it with coop_native.add(section, {name = domain}).
 -- ROUTE_CALLS counts the calls of each function. ROUTE_SKIP_FILES = { ["name.ltx"] = true } leaves files out (set it
 -- before the load; tools\gen_route_gamma.lua leaves out its own output). After a load ROUTE_SCRIPT_RULES maps every
 -- [route_scripts] key (lowercase, a prefix with its *) to its domain, ROUTE_FORCED every forced callback to its domain.
@@ -27,30 +29,40 @@ ROUTE_LEVEL_CALLBACKS = {}
 local loaded = false
 
 local BS = string.char(92)
-local CFG = "gamedata" .. BS .. "configs" .. BS
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- set_folders
 local SECTIONS = { route_scripts = true, route_callbacks = true, route_callbacks_forced = true, route_pairs = true }
+local path_of = {} -- file name -> its path in a set folder
 
 local function list(mask)
 	local out = {}
-	local pipe = io.popen("dir /b /on " .. CFG .. mask .. " 2>nul")
-	if not pipe then return out end
-	for line in pipe:lines() do
-		line = line:gsub("\r", "")
-		if line ~= "" then out[#out + 1] = line end
+	for _, folder in ipairs(set_folders()) do
+		local dir = folder .. BS .. "configs" .. BS
+		local pipe = io.popen('dir /b /a-d "' .. dir .. mask .. '" 2>nul')
+		if pipe then
+			for line in pipe:lines() do
+				line = line:gsub("\r", "")
+				if line ~= "" then
+					local key = line:lower()
+					if path_of[key] and path_of[key] ~= dir .. line then
+						pipe:close()
+						error("stubs.d/route.lua: " .. line .. " is in several set folders: " .. path_of[key] .. ", " .. dir .. line)
+					end
+					if not path_of[key] then out[#out + 1] = line end
+					path_of[key] = dir .. line
+				end
+			end
+			pipe:close()
+		end
 	end
-	pipe:close()
 	table.sort(out, function(a, b) return a:lower() < b:lower() end)
 	return out
 end
 
 -- The files in the engine's order: coop_route.ltx, coop_route_*.ltx, coop_compat_*.ltx.
 local function route_files()
+	path_of = {}
 	local files = {}
-	local fh = io.open(CFG .. "coop_route.ltx", "r")
-	if fh then
-		fh:close()
-		files[1] = "coop_route.ltx"
-	end
+	for _, n in ipairs(list("coop_route.ltx")) do files[#files + 1] = n end
 	for _, n in ipairs(list("coop_route_*.ltx")) do files[#files + 1] = n end
 	for _, n in ipairs(list("coop_compat_*.ltx")) do files[#files + 1] = n end
 	return files
@@ -59,7 +71,8 @@ end
 -- name -> { section -> { {key, value}, ... } } in file order; ";" starts a comment, a line without "=" is a bare key.
 local function read_ltx(name)
 	local out, cur = {}, nil
-	local fh = io.open(CFG .. name, "r")
+	local fh = path_of[name:lower()] and io.open(path_of[name:lower()], "r")
+
 	if not fh then return out end
 	for line in fh:lines() do
 		line = line:gsub(";.*$", "")

@@ -2,6 +2,7 @@
 -- Each machine gets its own global environment; scripts load like CScriptStorage does (module table,
 -- __index to the machine environment). Events are queued and delivered by pump().
 ROOT = "gamedata/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 
 FAILS, PASSES = 0, 0
 function check(cond, what)
@@ -98,10 +99,11 @@ function make_ini(t)
 	return o
 end
 
--- ini_file over a real LTX in gamedata\configs
+-- ini_file over one of our real LTX (our_file)
 function real_ini(name)
 	local data = {}
-	local fh = io.open(ROOT .. "configs/" .. name, "r")
+	local path = our_file("configs", name)
+	local fh = path and io.open(path, "r")
 	if fh then
 		local cur
 		for line in fh:lines() do
@@ -261,7 +263,7 @@ function machine(role, peer, avatars)
 end
 
 function load_script(M, name)
-	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
+	local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local header = "local this = {} " .. name .. " = this setmetatable(this, {__index = _G}) setfenv(1, this) "
