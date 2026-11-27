@@ -758,12 +758,13 @@ local function bhs_save(b)
 	end
 end
 
--- What a concussion left behind when the player fell: the volume, its two effectors, the head's last value.
+-- What a concussion left behind when the player fell: its stage, its two effectors, the head's last value. The effects
+-- volume is not ours to write: a fade still running ends by the mod's own timer (set_stage_two, a second after it began),
+-- and head_tbl.volume is the master volume option of the session the table was saved in, not always the one he plays with.
 local function bhs_clear_concussion(b)
 	local head = core.find_local(b, "head_tbl")
 	if type(head) ~= "table" then return end
 	head.previous, head.stage = nil, 0
-	if head.volume then exec_console_cmd("snd_volume_eff " .. tostring(head.volume)) end
 	level.remove_pp_effector(99123)
 	level.remove_pp_effector(99133)
 end
@@ -948,9 +949,15 @@ local function vitals_text()
 	local ok_psy, psy = pcall(function() return ap and ap.get_psy_health and ap.get_psy_health() end)
 	local b = core.mod("zzz_player_injuries")
 	local parts = bhs_tables(b) and string.format("%s/%s", tostring(b.health.head), tostring(b.health.torso)) or "-"
-	return string.format("health %s, psy %s (arszi %s), radiation %s, bleeding %s, head/torso %s", field("health"),
-		field("psy_health"), ok_psy and type(psy) == "number" and string.format("%.3f", psy) or "-", field("radiation"),
-		field("bleeding"), parts)
+	-- the volumes too: a fall's effects (a concussion, a mod's death scene) may turn them down
+	local function volume(cmd)
+		local ok_v, v = pcall(get_console_cmd, 2, cmd)
+		v = ok_v and tonumber(v) or nil
+		return v and string.format("%.2f", v) or "?"
+	end
+	return string.format("health %s, psy %s (arszi %s), radiation %s, bleeding %s, head/torso %s, volume effects %s music %s",
+		field("health"), field("psy_health"), ok_psy and type(psy) == "number" and string.format("%.3f", psy) or "-",
+		field("radiation"), field("bleeding"), parts, volume("snd_volume_eff"), volume("snd_volume_music"))
 end
 
 local function on_respawned_fresh()

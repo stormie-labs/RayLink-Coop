@@ -73,7 +73,9 @@ function ui_mutant_loot.UIMutantLoot:Loot()
 end
 local stock_create, stock_release, stock_alife = alife_create_item, alife_release, alife
 local fail_create, fail_release, creates = false, false, 0
+local fail_give = nil -- a section whose create gives nothing back (an engine refusal of the give)
 function alife_create_item(section, owner, props)
+	if section == fail_give then return nil end
 	if section == "batteries_dead" then
 		if fail_create then return nil end
 		creates = creates + 1
@@ -242,6 +244,22 @@ local function mark(id)
 	local marks = coop_mods_core.find_local(P, "items_in_pickup")
 	return marks and marks[id]
 end
+-- A skinning window that ends without its animation: the number of its lines after the first `from` and the last of them.
+local function unanimated(from)
+	local n, line = 0, ""
+	for i = from + 1, #LOG do
+		if LOG[i]:find("no animation, the window closed", 1, true) then n, line = n + 1, LOG[i] end
+	end
+	return n, line
+end
+-- The text of that line: how the window ended and the number of its parts and gives per reason.
+local DEADLINE, EARLY = "at its 10 s deadline", "before its deadline"
+local function lost(ended, t)
+	return string.format("no animation, the window closed %s: %d part(s) without a leased id, %d leased part(s) the decider "
+		.. "did not confirm, %d not in this inventory, %d with the body gone or renamed, %d destroyed, %d not made, %d cut off",
+		ended, t.unleased or 0, t.unconfirmed or 0, t.missing or 0, t.no_body or 0, t.destroyed or 0, t.not_made or 0,
+		t.cut_off or 0)
+end
 
 if mode == "hostplay" or mode == "srv_map" then
 	local dev, batt = item("detector_simple", 500, 0.3), item("batteries_dead", 500, 0.9)
@@ -402,6 +420,7 @@ if mode == "hostplay" or mode == "srv_map" then
 
 	actions, queued = {}, {}
 	local subscriptions = axr_main.count("actor_on_item_take")
+	local logged = #LOG
 	loot(corpse, { "meat" })
 	tick(9999)
 	check(axr_main.count("actor_on_item_take") == subscriptions + 1,
@@ -411,12 +430,16 @@ if mode == "hostplay" or mode == "srv_map" then
 	tick()
 	check(axr_main.count("actor_on_item_take") == subscriptions and count_actions("skin") == 0 and count_actions("part") == 0,
 		mode .. ": skinning subscription ends at 10 seconds and ignores late results")
+	local n, line = unanimated(logged)
+	check(n == 1 and line:find(lost(DEADLINE, { missing = 1 }), 1, true),
+		mode .. ": a window whose part never came here says so once at its timeout")
 
 	actions, queued = {}, {}
 	local leases = 0
 	local waiting = true
 	coop.lease_ids = function() return leases end
 	coop.lease_waiting = function() return waiting end
+	logged = #LOG
 	loot(corpse, { "meat" })
 	tick(200)
 	check(#queued == 0, mode .. ": skinning waits for a lease to correlate the actual give")
@@ -430,14 +453,117 @@ if mode == "hostplay" or mode == "srv_map" then
 	tick()
 	check(count_actions("skin") == 1 and count_actions("part") == 1,
 		mode .. ": the approved leased result animates once")
+	tick(10000)
+	check(unanimated(logged) == 0, mode .. ": a window that animated logs nothing at its timeout")
 
 	actions, queued = {}, {}
 	leases = 0
+	logged = #LOG
 	loot(corpse, { "meat" })
 	tick(10000)
 	if queued[1] then deliver(queued[1]) end
 	check(#queued == 1 and count_actions("part") == 0 and axr_main.count("actor_on_item_take") == subscriptions,
 		mode .. ": at lease timeout the original grant is issued without an ambiguous animation")
+	n, line = unanimated(logged)
+	check(n == 1 and line:find(lost(DEADLINE, { unleased = 1 }), 1, true),
+		mode .. ": a window whose gives waited for a leased id says so once at its timeout")
+
+	actions, queued = {}, {}
+	leases, waiting = 1, true
+	logged = #LOG
+	loot(corpse, { "meat" })
+	tick()
+	if queued[1] then deliver(queued[1]) end
+	tick(10000)
+	n, line = unanimated(logged)
+	check(count_actions("part") == 0 and n == 1 and line:find(lost(DEADLINE, { unconfirmed = 1 }), 1, true),
+		mode .. ": a window whose leased part the decider never confirmed says so once at its timeout")
+	waiting = false
+
+	-- A window that ends before its deadline without the animation says why once, as at the deadline. `ended()` gives the
+	-- window time to say more (its deadline included) and returns its lines.
+	local function ended(from)
+		tick(10000)
+		return unanimated(from)
+	end
+	local function window(corpse_obj, sections)
+		actions, queued = {}, {}
+		logged = #LOG
+		loot(corpse_obj, sections)
+	end
+
+	local renamed = item("dead_boar")
+	window(renamed, { "meat" })
+	renamed.name = function() return "dead_boar_other" end
+	if queued[1] then deliver(queued[1]) end
+	tick()
+	n, line = ended(logged)
+	check(#queued == 1 and count_actions("part") == 0 and n == 1 and line:find(lost(EARLY, { no_body = 1 }), 1, true),
+		mode .. ": a part that comes while the body has another name says so once")
+
+	local gone = item("dead_boar")
+	window(gone, { "meat" })
+	OBJ[gone:id()] = nil
+	if queued[1] then deliver(queued[1]) end
+	tick()
+	n, line = ended(logged)
+	check(#queued == 1 and count_actions("part") == 0 and n == 1 and line:find(lost(EARLY, { no_body = 1 }), 1, true),
+		mode .. ": a part that comes when the body is no longer here says so once")
+
+	local burnt = item("dead_boar")
+	window(burnt, { "meat" })
+	SendScriptCallback("game_object_on_net_destroy", burnt)
+	if queued[1] then deliver(queued[1]) end
+	tick()
+	n, line = ended(logged)
+	check(#queued == 1 and count_actions("part") == 0 and n == 1 and line:find(lost(EARLY, { no_body = 1 }), 1, true),
+		mode .. ": a part that comes after the body was destroyed says so once")
+
+	window(corpse, { "meat" })
+	if queued[1] then SendScriptCallback("game_object_on_net_destroy", queued[1]) end
+	tick()
+	n, line = ended(logged)
+	check(#queued == 1 and count_actions("part") == 0 and n == 1 and line:find(lost(EARLY, { destroyed = 1 }), 1, true),
+		mode .. ": a part destroyed before it came says so once")
+
+	fail_give = "meat"
+	window(corpse, { "meat", "hide" })
+	fail_give = nil
+	if queued[1] then deliver(queued[1]) end
+	tick()
+	n, line = ended(logged)
+	check(#queued == 1 and count_actions("part") == 1 and n == 0,
+		mode .. ": a window that animated says nothing of a give that was not made")
+
+	fail_give = "meat"
+	window(corpse, { "meat" })
+	fail_give = nil
+	n, line = ended(logged)
+	check(#queued == 0 and n == 1 and line:find(lost(EARLY, { not_made = 1 }), 1, true),
+		mode .. ": a give whose create gave nothing back says so once")
+
+	leases = 0
+	fail_give = "meat"
+	window(corpse, { "meat" })
+	leases = 1
+	tick()
+	fail_give = nil
+	n, line = ended(logged)
+	check(#queued == 0 and n == 1 and line:find(lost(EARLY, { not_made = 1 }), 1, true),
+		mode .. ": a give that waited for a leased id and whose create gave nothing back says so once")
+
+	local world = 1
+	coop.world_epoch = function() return world end
+	window(corpse, { "meat" })
+	world = 2
+	tick()
+	coop.world_epoch = nil
+	n, line = ended(logged)
+	check(#queued == 1 and count_actions("part") == 0 and n == 1 and line:find(lost(EARLY, { cut_off = 1 }), 1, true),
+		mode .. ": a window dropped when the world changed says so once")
+
+	window(corpse, {})
+	check(ended(logged) == 0, mode .. ": a window that gave nothing has nothing to say")
 elseif mode == "none" then
 	local dev, batt = item("detector_simple", 0, 0.3), item("batteries_dead", 0, 0.9)
 	SendScriptCallback("ActorMenu_on_item_drag_drop", batt, dev, EDDListType.iActorBag, EDDListType.iActorSlot)

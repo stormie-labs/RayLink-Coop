@@ -1070,9 +1070,12 @@ do
 			end
 		end
 	end
-	-- the engine's create on a client: dropped (nil) before live, made into the actor once live
+	-- the engine's create on a client: dropped (nil) before live, made into the actor once live; his re-made bolts wait for
+	-- leased ids, which the host hands him once he is live and tops up as it confirms his creates
+	-- (test_economy_bolts_lease.lua has the window before the first lease)
 	local function engine_creates(W)
 		W.MADE, W.LOST = {}, {}
+		W.coop.lease_ids = function() return W.ACTIVE and W.LIVE == true and 48 or 0 end
 		W.alife_create_item = function(sec, to)
 			if to ~= W.db.actor then return nil end
 			if not W.LIVE then

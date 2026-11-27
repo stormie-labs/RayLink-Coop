@@ -325,10 +325,20 @@ local function needs_lease()
 	return coop_mode.is_player_mirror() and api.lease_ids and api.lease_ids() == 0
 end
 
+-- Why a part or give of a window cannot animate, in the order of its log line (note_unanimated).
+local LOST = { "unleased", "unconfirmed", "missing", "no_body", "destroyed", "not_made", "cut_off" }
+
+local function lose(op, why, n)
+	op.lost[why] = op.lost[why] + (n or 1)
+end
+
+-- A give of the window was made: its part is awaited. Nothing back (or no usable id) can never animate.
 local function skin_record(op, section, made)
 	local id = made and made.id
 	if type(id) == "number" and id > 0 and id < NO_PARENT then
 		op.parts[id] = section
+	else
+		lose(op, "not_made")
 	end
 end
 
@@ -339,7 +349,10 @@ local function try_skin_part(op, id, obj)
 	op.parts[id] = nil
 	if op.played and not op.every then return end
 	local corpse = level.object_by_id(op.corpse)
-	if not (corpse and corpse:name() == op.name) then return end
+	if not (corpse and corpse:name() == op.name) then
+		lose(op, "no_body")
+		return
+	end
 	-- The original animation callback normally gets these from GUI_on_show (or automatic loot).
 	local _, first = debug.getupvalue(op.animate, op.first)
 	local _, target = debug.getupvalue(op.animate, op.target)
@@ -361,26 +374,65 @@ skin_hook = function(obj)
 	end
 end
 
+-- The parts a window still waits for when it leaves, counted as `why`. At the deadline a leased part whose create the decider has
+-- not confirmed is told apart from one that never came here.
+local function lose_open(op, why)
+	for id in pairs(op.parts) do
+		lose(op, why == "missing" and api.lease_waiting and api.lease_waiting(id) and "unconfirmed" or why)
+	end
+end
+
+-- A window leaves (its deadline, nothing more to wait for, or the session, world or character changed) and its animation did
+-- not play: why goes to the log once, with the number of its parts and gives per reason. A window that gave nothing says nothing.
+local function note_unanimated(op, at_deadline)
+	if op.played then return end
+	local counts, total = {}, 0
+	for i, why in ipairs(LOST) do
+		counts[i] = op.lost[why]
+		total = total + counts[i]
+	end
+	if total == 0 then return end
+	core.log("xchg_fdda", "skinning of body %s: no animation, the window closed %s: %d part(s) without a leased id, %d leased "
+		.. "part(s) the decider did not confirm, %d not in this inventory, %d with the body gone or renamed, %d destroyed, %d not "
+		.. "made, %d cut off", tostring(core.hid(op.corpse) or op.corpse),
+		at_deadline and string.format("at its %d s deadline", SKIN_WAIT_MS / 1000) or "before its deadline", unpack(counts))
+end
+
 local function update_skinning(now)
 	if #skin_ops == 0 then return end
 	local remaining = {}
 	for _, op in ipairs(skin_ops) do
 		if core.active() and op.epoch == epoch() and db.actor and db.actor:id() == op.owner then
 			local timed_out = now >= op.deadline
+			if timed_out then
+				-- the gives that still wait for a leased id go out now without one: no part of theirs can be told apart
+				lose(op, "unleased", #op.queued - op.next + 1)
+				lose_open(op, "missing")
+				note_unanimated(op, true)
+			end
 			while op.queued[op.next] and (timed_out or not needs_lease()) do
 				local give = op.queued[op.next]
 				op.next = op.next + 1
 				local ok, made = pcall(op.create, give.section, db.actor, unpack(give.args, 1, give.args.n))
 				if not ok then
 					report("give mutant loot", made)
+					if not timed_out then lose(op, "not_made") end
 				elseif not timed_out then
 					skin_record(op, give.section, made)
 				end
 			end
 			if not timed_out then
 				for id in pairs(op.parts) do try_skin_part(op, id, level.object_by_id(id)) end
-				if op.queued[op.next] or next(op.parts) then remaining[#remaining + 1] = op end
+				if op.queued[op.next] or next(op.parts) then
+					remaining[#remaining + 1] = op
+				else
+					note_unanimated(op, false)
+				end
 			end
+		else
+			lose(op, "cut_off", #op.queued - op.next + 1)
+			lose_open(op, "cut_off")
+			note_unanimated(op, false)
 		end
 	end
 	skin_ops = remaining
@@ -432,8 +484,9 @@ local function install_skinning(mcm)
 			local op = {
 				owner = actor:id(), corpse = corpse:id(), name = corpse:name(), deadline = time_global() + SKIN_WAIT_MS,
 				epoch = epoch(), every = mcm.get_config("skinning/every_part_pickup") == true,
-				animate = animate, first = first, target = target, parts = {}, queued = {}, next = 1, create = create,
+				animate = animate, first = first, target = target, parts = {}, queued = {}, next = 1, create = create, lost = {},
 			}
+			for _, why in ipairs(LOST) do op.lost[why] = 0 end
 			rawset(_G, "alife_create_item", function(section, owner, ...)
 				-- A give of this window is made by a method running on it: its caller's first local is this `self`. Not
 				-- `orig`: G.A.M.M.A. wraps Loot before us (Immersive Skinning, coop_world_fx_mods), so the caller is the
@@ -459,6 +512,8 @@ local function install_skinning(mcm)
 					RegisterScriptCallback("actor_on_item_take", skin_hook)
 					skin_subscribed = true
 				end
+			else
+				note_unanimated(op, false) -- nothing to wait for: every give of the window came back empty, or there was none
 			end
 			if not result[1] then error(result[2], 0) end
 			return unpack(result, 2, result.n)
@@ -475,7 +530,10 @@ local function on_net_destroy(obj)
 	if mark then clear_mark(mark) end
 	for _, op in ipairs(skin_ops) do
 		if id == op.corpse then op.name = nil end
-		op.parts[id] = nil
+		if op.parts[id] then
+			op.parts[id] = nil
+			lose(op, "destroyed")
+		end
 	end
 end
 

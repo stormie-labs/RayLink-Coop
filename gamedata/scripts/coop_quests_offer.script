@@ -38,7 +38,8 @@ local REQ_GAP = 1000 -- ms between two client requests for one NPC
 local HOST_REQ_GAP = REQ_GAP / 2 -- allow for differences in delivery time
 local BATCH_TIMEOUT = 5 -- s the taskboard waits for the host
 local MAX_DIST_DIALOG = 30 -- m between the requester's character and the NPC (host check)
-local MAX_DIST_BOARD = 200 -- m for the PDA taskboard
+local BOARD_MARGIN = 10 -- m past the board's range: the player and the NPC move while the request travels
+local BOARD_DIST_FLOOR = 200 -- m a board request may always reach: a short range never refuses a player who runs while it travels
 local MAX_MSGS = 4
 
 -- iTheon's taskboard (lizzardman) treats these non-"sim_" NPCs as sim task givers (its local list).
@@ -53,7 +54,7 @@ local SIM_OVERRIDES = {
 
 local stats = {
 	req_out = 0, req_in = 0, refused = 0, offers_in = 0, used = 0, local_gen = 0, shown = 0,
-	after_give = 0, pinned = 0, rerun = 0, far_empty = 0, made = 0, made_in = 0,
+	after_give = 0, pinned = 0, rerun = 0, far_empty = 0, made = 0, made_in = 0, held = 0,
 }
 
 -- An NPC who talks and gives tasks: a stalker, or a trader (Sidorovich is m_trader, class AI_TRD_S = clsid.script_trader, and the
@@ -204,6 +205,40 @@ local function capture(tid)
 	return d
 end
 
+-- Some preconditions roll the task's target (a stalker, an item) into their mod's own tables on the process that runs them,
+-- and the task's on_init reads those tables when the task is given. An offer carries the task's pstor vars and its bounty
+-- target only, and the give runs where the world is decided (coop_tasks ops.give): an offer made on another process (a map
+-- server) would be given from empty tables, its on_init dying after its first effects. Such a task is offered only where it
+-- is given. A mod's adapter declares the condition (declare_local_roll); this file names none.
+local local_rolls = {} -- condition name -> true
+local held_noted = {} -- task id -> true: the line of its first leave-out is written
+
+-- Declares `name`, a function of xr_conditions, as a precondition that rolls the task's target on the process running it.
+function declare_local_roll(name)
+	if type(name) ~= "string" or not name:match("^[%a_][%w_]*$") then return false end
+	local_rolls[name] = true
+	return true
+end
+
+-- The declared condition the precondition of task `tid` calls; nil: none.
+local function local_roll_of(tid)
+	if next(local_rolls) == nil then return nil end
+	local pre = r_str(tid, "precondition")
+	if type(pre) ~= "string" then return nil end
+	for name in pre:gmatch("[=!]([%a_][%w_]*)") do
+		if local_rolls[name] then return name end
+	end
+	return nil
+end
+
+local function hold(tid, npc_id, roll)
+	stats.held = stats.held + 1
+	if held_noted[tid] then return end
+	held_noted[tid] = true
+	qc.log(TAG, "task %s of NPC %d is not offered here: its precondition %s rolls its target into tables of this process, "
+		.. "and the give runs where the world is decided", tid, npc_id, roll)
+end
+
 local function host_generate(npc, is_sim)
 	local a = atm()
 	if not (a and a.generate_available_tasks) then return nil, {} end
@@ -213,8 +248,12 @@ local function host_generate(npc, is_sim)
 		if a.clear_skipped_tasks then a.clear_skipped_tasks() end
 		a.generate_available_tasks(npc, is_sim and true or nil)
 		local av = a.available_tasks and a.available_tasks[id]
+		local gives = coop_mode.decides_world()
 		if type(av) == "table" then
-			for _, tid in ipairs(av) do list[#list + 1] = tid end
+			for _, tid in ipairs(av) do
+				local roll = not gives and local_roll_of(tid)
+				if roll then hold(tid, id, roll) else list[#list + 1] = tid end
+			end
 		end
 		for _, tid in ipairs(list) do
 			local okc, d = pcall(capture, tid)
@@ -355,6 +394,18 @@ function requester() return request_peer end
 -- A mode adapter can report that its inputs for this requester have not arrived yet.
 function request_ready(_) return true end
 
+-- How far a PDA taskboard request may reach: the range the board scans with as this process reads its settings (the config
+-- its load_settings fills from the MCM) plus BOARD_MARGIN, and never less than BOARD_DIST_FLOOR. The board of an honest client
+-- asks only for the NPCs within that range of his character, so a request beyond it is refused; the floor keeps a short range
+-- from refusing a player whose position moved on while the request travelled.
+local function board_dist()
+	local pt = coop_util.module("pda_taskboard")
+	local cfg = type(pt) == "table" and rawget(pt, "config")
+	local r = type(cfg) == "table" and cfg.scanning_range
+	if type(r) ~= "number" or not (r > 0 and r < math.huge) then return BOARD_DIST_FLOOR end
+	return math.max(r + BOARD_MARGIN, BOARD_DIST_FLOOR)
+end
+
 local function offer_here(t, from, relayed)
 	stats.req_in = stats.req_in + 1
 	local npc_id, seq = tonumber(t.n), tonumber(t.q)
@@ -386,7 +437,7 @@ local function offer_here(t, from, relayed)
 	if last_req[key] and time_global() - last_req[key] < HOST_REQ_GAP then return refuse("rate") end -- answer, or a board batch waits
 	local av = qc.avatar_obj(from)
 	if relayed and not (av and from ~= 0 and from ~= coop_util.self_peer()) then return refuse("avatar") end
-	local max = t.b == true and MAX_DIST_BOARD or MAX_DIST_DIALOG
+	local max = t.b == true and board_dist() or MAX_DIST_DIALOG
 	last_req[key] = time_global()
 	if av and npc:position():distance_to_sqr(av:position()) > max * max then return refuse("far") end
 	if not request_ready(from) then return refuse("faction") end
@@ -1203,9 +1254,9 @@ end
 function print_status()
 	local n = 0
 	for _ in pairs(offers) do n = n + 1 end
-	qc.log(TAG, "requests out %d in %d refused %d | offers in %d (%d empty over the far view) used %d, local lists %d, shown %d | %d NPC offers kept | after give %d, squads pinned %d, host on_job_descr %d | gives the host made itself %d, its picks shown here %d",
+	qc.log(TAG, "requests out %d in %d refused %d | offers in %d (%d empty over the far view) used %d, local lists %d, shown %d | %d NPC offers kept | after give %d, squads pinned %d, host on_job_descr %d | gives the host made itself %d, its picks shown here %d | tasks offered only where given, left out %d",
 		stats.req_out, stats.req_in, stats.refused, stats.offers_in, stats.far_empty, stats.used, stats.local_gen, stats.shown, n,
-		stats.after_give, stats.pinned, stats.rerun, stats.made, stats.made_in)
+		stats.after_give, stats.pinned, stats.rerun, stats.made, stats.made_in, stats.held)
 end
 
 local installed = false

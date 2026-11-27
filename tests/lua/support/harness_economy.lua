@@ -410,6 +410,9 @@ function start_world(W)
 		local m = W[n]
 		if m.on_game_start then m.on_game_start() end
 	end
+	-- the router's tick service (coop_route.every) runs in every world, as axr_main starts it in the game; its one
+	-- actor_on_update comes after the economy's, as the script order puts it
+	load_script(W, "coop_route").on_game_start()
 end
 
 function tick(W, ms)

@@ -69,3 +69,12 @@ hf_map_objects                   = host   ; furniture spawned from the mod's own
 smr_loot                         = host   ; Zone Customization Project bonus loot (coop_mods_misc)
 smr_amain_mcm                    = host
 grok_stashes_on_corpses          = host   ; Stash Overhaul corpse stash rolls (coop_mods_items routes a client's search)
+
+; New Tasks Addon's start-up: its settings (on_game_load, on_option_change) and its table of simulation stalkers
+; (actor_on_first_update: prefetch_sim_stalkers), which a task's precondition reads when an NPC's offers are made
+; (find_random_stalker). They run where a single player's would: on the process that makes the offers. A map server makes
+; the offers of its level's NPCs (coop_quests_offer) and is no host of the router; the rest of nta_utils stays host.
+[route_pairs]
+actor_on_first_update@nta_utils = level
+on_game_load@nta_utils          = level
+on_option_change@nta_utils      = level
