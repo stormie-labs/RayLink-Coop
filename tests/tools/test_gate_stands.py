@@ -22,6 +22,9 @@ from gate_support import STAND, ci_build, commit, init, mod_link, sh, untouched,
     ("srv", "vehicle_server", "vehicle_group"),
     ("hostplay", "progress_group", "progress_server"),
     ("srv", "progress_server", "progress_group"),
+    *[(mode, f"{path}_{own}", f"{path}_{other}")
+      for path in ("bolts", "throw", "skinning", "hits", "sidor_board")
+      for mode, own, other in (("hostplay", "group", "server"), ("srv", "server", "group"))],
 ])
 def test_scenario_is_required_in_its_own_mode(work, mode, scenario, other_scenario):
     mark_path = work / f"{mode}.ok"
@@ -250,6 +253,7 @@ NOT_A_GATED_SCENARIO = {
     "run_guarded": "the guard every scenario runs under (tools/stand_common.ps1 Invoke-Scenario)",
     "hybrid_save": "the hybrid's save scenario: the hybrid is removed (docs/plans/2026-11-18-two-modes.md), so is it",
     "stand_dump": "a helper scenarios dot-source (the dump of a process that hangs), not a scenario",
+    "player_paths": "the helper the player-path scenarios dot-source (their sessions and judges), not a scenario",
     "auto_world": "manual Server scenario and profile preparation",
 }
 

@@ -1,0 +1,225 @@
+-- tools/stand/skinning_group.ps1 and tools/stand/skinning_server.ps1 install and remove this probe (G.A.M.M.A.: FDDA): the
+-- skinning of a mutant a player killed, the game's own way. The mutant comes from the debug (spawn_object at a point 3 m from
+-- him, then kill); his machine sends the stock "the actor uses the body" callback (bind_monster sends it on the use key), the
+-- loot window opens, its "loot all" button makes the parts, and FDDA (liz_fdda_redone_mutant_skinning) adds its "mutant_skin"
+-- animation to lam2 once the first part is in his inventory (coop_mods_xchg_fdda waits for it there). The probe watches lam2's
+-- queue for that animation and for its start.
+-- A process started with `-coop_probe skinp` (the Co-op client, the Server player) writes "[skin-stand] <step>", "done" at the
+-- end and "FAIL <step>: ..." for a step that did not happen in its time. A window that closes without the animation is named by
+-- coop_mods_xchg_fdda itself: "[coop-mods] [xchg_fdda] skinning of body <id>: no animation, ...".
+
+local MUTANT = "flesh_normal"
+local KNIFE = "wpn_knife"
+-- the knives the loot window takes (G.A.M.M.A. item_knife)
+local KNIVES = { "wpn_knife", "wpn_knife2", "wpn_knife3", "wpn_knife4", "wpn_knife5", "wpn_knife6", "wpn_knife7", "wpn_knife8",
+	"wpn_knife9" }
+local START_MS = 10000 -- after live with the debug on: the online set of his map is here by then
+local STEP_MS = { knife = 20000, spawn = 30000, kill = 20000, settle = 3000, open = 5000, animation = 20000 }
+local DIST_M = 3
+local FOUND_M = 3 -- the mutant is looked for this close to the point it was asked at
+local POLL_MS = 250
+local NO_VERTEX = 4294967295
+
+local t0, next_poll, finished = nil, 0, false
+local step, step_until, asked -- the step running, its deadline, whether it asked the debug already
+local point, mutant_id, loot_at, played_at
+local before = {}
+
+local function out(fmt, ...)
+	local ok, line = pcall(string.format, fmt, ...)
+	printf("%s", "[skin-stand] " .. (ok and line or tostring(fmt)))
+	pcall(function() get_console():execute("flush") end)
+end
+
+-- The real clock of the process: the game clock stands still whenever something freezes the game.
+local function now()
+	local ok, t = pcall(function() return device():time_continual() end)
+	return ok and type(t) == "number" and t or time_global()
+end
+
+local function fail(why)
+	finished = true
+	out("FAIL %s: %s", tostring(step), why)
+end
+
+local function go(name)
+	step, step_until, asked = name, now() + STEP_MS[name], false
+end
+
+local function debug_on()
+	local ok, st = pcall(function() return coop.debug.state() end)
+	return ok and (st == true or (type(st) == "table" and st.on == true))
+end
+
+local function knife_here()
+	for _, sec in ipairs(KNIVES) do
+		if db.actor:object(sec) then return sec end
+	end
+end
+
+-- A walkable point DIST_M from the player on his level and its vertex (the debug checks the point against the vertex:
+-- coop_debug_cmds point_of), looked for around him starting where he looks.
+local function point_near()
+	local p, d = db.actor:position(), device().cam_dir
+	local heading = math.atan2(d.x, d.z)
+	for i = 0, 7 do
+		local a = heading + i * math.pi / 4
+		local x, z = p.x + DIST_M * math.sin(a), p.z + DIST_M * math.cos(a)
+		local lv = level.vertex_id(vector():set(x, p.y, z))
+		if lv and lv < NO_VERTEX then
+			local v = level.vertex_position(lv)
+			if math.abs(v.y - p.y) < 1.5 and math.abs(v.x - x) < 1 and math.abs(v.z - z) < 1 then return v, lv end
+		end
+	end
+end
+
+local function mutants_near(pos)
+	local found = {}
+	level.iterate_nearest(pos, FOUND_M, function(o)
+		if o:section() == MUTANT then found[#found + 1] = o end
+		return false
+	end)
+	return found
+end
+
+-- lam2's queue: FDDA's skinning animation when it is added and when it starts
+local function watch_animations()
+	local core = coop_mods_core
+	local anim = core.mod("lam2")
+	if not anim then return false end
+	return core.wrap(anim, "add_action", "stand.skin_animation", function(add)
+		return function(action, ...)
+			if type(action) == "table" and action.name == "mutant_skin" then
+				local target = action.target
+				local body = target and target:id()
+				out("animation mutant_skin queued for body %s", tostring(body))
+				local enter = action.on_enter
+				action.on_enter = function(self, ...)
+					if not played_at then
+						played_at = now()
+						out("animation mutant_skin plays for body %s, %.1f s after the loot", tostring(body),
+							(played_at - (loot_at or played_at)) / 1000)
+					end
+					if enter then return enter(self, ...) end
+				end
+			end
+			return add(action, ...)
+		end
+	end)
+end
+
+local steps = {}
+
+function steps.knife()
+	local sec = knife_here()
+	if sec then
+		out("knife %s here", sec)
+		return go("spawn")
+	end
+	if not asked then
+		asked = true
+		local ok, sent, code = pcall(coop_debug_client.run, "spawn_item", { sec = KNIFE, n = 1, at = "inv" })
+		out("knife asked from the debug: %s %s %s", tostring(ok), tostring(sent), tostring(code))
+	end
+end
+
+function steps.spawn()
+	if not asked then
+		asked = true
+		local v, lv = point_near()
+		if not v then return fail("no walkable point " .. DIST_M .. " m from the player") end
+		point = v
+		for _, o in ipairs(mutants_near(v)) do before[o:id()] = true end
+		local args = { v = coop_debug_client.SCHEMA, cmd = "spawn_object", sec = MUTANT, at = "point", x = v.x, y = v.y, z = v.z,
+			lv = lv }
+		local ok, sent, err = pcall(coop.sync.request, "coop.dbg.spawn", args, function(ok2, res)
+			out("spawn answer: %s %s", tostring(ok2), tostring(type(res) == "table" and (res.msg or res.code) or res))
+		end)
+		out("%s asked at %.1f %.1f %.1f: %s %s %s", MUTANT, v.x, v.y, v.z, tostring(ok), tostring(sent), tostring(err))
+		return
+	end
+	for _, o in ipairs(mutants_near(point)) do
+		if not before[o:id()] and o:alive() then
+			mutant_id = o:id()
+			out("%s %d here, %.1f m from the player", MUTANT, mutant_id, o:position():distance_to(db.actor:position()))
+			local ok, sent, code = pcall(coop_debug_client.run, "kill", { target_id = mutant_id })
+			out("kill asked from the debug: %s %s %s", tostring(ok), tostring(sent), tostring(code))
+			return go("kill")
+		end
+	end
+end
+
+function steps.kill()
+	local o = level.object_by_id(mutant_id)
+	if not o then return fail("the mutant " .. mutant_id .. " is gone") end
+	if not o:alive() then
+		out("%s %d is dead", MUTANT, mutant_id)
+		return go("settle")
+	end
+end
+
+-- a few seconds for the body to come to rest, then the stock use of it (bind_monster use_callback)
+function steps.settle(t)
+	if t < step_until then return true end
+	local body = level.object_by_id(mutant_id)
+	if not body then return fail("the body " .. mutant_id .. " is gone") end
+	SendScriptCallback("monster_on_actor_use_callback", body, db.actor)
+	out("the body %d is used", mutant_id)
+	return go("open")
+end
+
+function steps.open()
+	local gui = ui_mutant_loot.GUI
+	if not (gui and gui:IsShown()) then return end
+	out("the loot window is open for body %d", mutant_id)
+	loot_at = now()
+	gui:OnButton_LootAll() -- the window's "loot all" button
+	out("loot all pressed")
+	return go("animation")
+end
+
+function steps.animation()
+	if played_at then
+		finished = true
+		out("done: the skinning animation played")
+	end
+end
+
+local function update()
+	if finished or not db.actor then return end
+	local t = now()
+	if t < next_poll then return end
+	next_poll = t + POLL_MS
+	local ok, err = pcall(function()
+		if not t0 then
+			if not (coop.is_live() and debug_on()) then return end
+			t0 = t
+			if not watch_animations() then
+				step = "ready"
+				return fail("FDDA's lam2.add_action is not here")
+			end
+			out("ready map=%s", tostring(level.name()))
+			return
+		end
+		if not step then
+			if t - t0 >= START_MS then go("knife") end
+			return
+		end
+		local running = step
+		if steps[running](t) then return end -- a step waiting for its own time
+		if not finished and step == running and now() >= step_until then
+			fail(string.format("not done in %d s", STEP_MS[running] / 1000))
+		end
+	end)
+	if not ok then
+		finished = true
+		out("FAIL %s: %s", tostring(step), tostring(err))
+	end
+end
+
+function on_game_start()
+	local ok, line = pcall(command_line)
+	if not (ok and type(line) == "string" and line:match("%-coop_probe%s+skinp%f[%W]")) then return end
+	RegisterScriptCallback("actor_on_update", update)
+	out("armed")
+end

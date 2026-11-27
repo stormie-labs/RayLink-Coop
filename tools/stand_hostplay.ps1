@@ -39,7 +39,13 @@ $scenarios = @(
     @{ Name = 'progress_group'; Script = 'progress_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Bad = @('^progress_group: FAIL\b'); Pass = @(
         '\[progress-stand\] client walked 15 steps, 300\.0 m', '\[progress-stand\] client searched id=\d+ xp=',
         '\[progress-stand\] keeper facts .*step_m=(?:[1-9]\d*\.\d|0\.[1-9]) corpse_search=[1-9]\d* rank=veteran', '(?m)^progress_group: PASS$'
-    ) }
+    ) },
+    # the player paths (tools\stand\player_paths.ps1): each fails on its "! <symptom>" lines
+    @{ Name = 'bolts_group'; Script = 'bolts_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('(?m)^bolts_group: PASS$'); Bad = @('^! ', '^bolts_group: FAIL\b'); Kinds = @('gamma', 'anomaly') },
+    @{ Name = 'throw_group'; Script = 'throw_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('(?m)^throw_group: PASS$'); Bad = @('^! ', '^throw_group: FAIL\b'); Kinds = @('gamma', 'anomaly') },
+    @{ Name = 'skinning_group'; Script = 'skinning_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('(?m)^skinning_group: PASS$'); Bad = @('^! ', '^skinning_group: FAIL\b') },
+    @{ Name = 'hits_group'; Script = 'hits_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('(?m)^hits_group: PASS$'); Bad = @('^! ', '^hits_group: FAIL\b'); Kinds = @('gamma', 'anomaly') },
+    @{ Name = 'sidor_board_group'; Script = 'sidor_board_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand'; Pass = @('(?m)^sidor_board_group: PASS$'); Bad = @('^! ', '^sidor_board_group: FAIL\b'); Kinds = @('gamma', 'anomaly') }
 )
 $code = Invoke-Stand -Mode 'hostplay' -Scenarios $scenarios -Tag $Tag -Stand $Stand -Only $Only -NoMark:$NoMark -DryRun:$DryRun
 exit $code

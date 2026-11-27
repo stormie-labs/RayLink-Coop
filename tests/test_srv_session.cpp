@@ -40,14 +40,6 @@ void as_map_server(Node& n, const Token& t)
 	present(n, t);
 }
 
-bool join(Node& host, Node& c, uint16_t port)
-{
-	std::string err;
-	if (!c.connect(port, &err))
-		return false;
-	return t::pump_until({&host.s, &c.s}, 5000, [&] { return c.welcomed || c.rejected; }) && c.welcomed;
-}
-
 bool refused(Node& host, Node& c, uint16_t port)
 {
 	std::string err;
@@ -88,7 +80,7 @@ TEST(srv_session_bridge_needs_an_issued_token)
 	// the issued one: a bridge under its number's id, in no list of players
 	SessionSrv(host.s).issue_bridge(3, token_of(7));
 	as_map_server(ms, token_of(7));
-	REQUIRE(join(host, ms, t::port(38641)));
+	REQUIRE(t::join(host, ms, t::port(38641)));
 	REQUIRE(t::pump_until({&host.s, &ms.s}, 5000, [&came] { return !came.empty(); }));
 	CHECK_EQ(ms.s.self(), mapserver::bridge_peer(3));
 	CHECK_EQ(came[0], mapserver::bridge_peer(3));
@@ -112,7 +104,7 @@ TEST(srv_session_bridge_token_is_good_once_and_revoked_is_none)
 	REQUIRE(host.host(&err));
 	SessionSrv(host.s).issue_bridge(2, token_of(7));
 	as_map_server(ms, token_of(7));
-	REQUIRE(join(host, ms, t::port(38642)));
+	REQUIRE(t::join(host, ms, t::port(38642)));
 
 	as_map_server(again, token_of(7)); // one process, one use
 	CHECK(refused(host, again, t::port(38642)));
@@ -142,7 +134,7 @@ TEST(srv_session_a_lost_bridge_is_told)
 	REQUIRE(host.host(&err));
 	SessionSrv(host.s).issue_bridge(2, token_of(7));
 	as_map_server(ms, token_of(7));
-	REQUIRE(join(host, ms, t::port(38643)));
+	REQUIRE(t::join(host, ms, t::port(38643)));
 	REQUIRE(SessionSrv(host.s).bridge_connected(mapserver::bridge_peer(2)));
 	ms.s.shutdown("over");
 	REQUIRE(t::pump_until({&host.s}, 5000, [&went] { return !went.empty(); }));
@@ -174,7 +166,7 @@ TEST(srv_session_a_map_servers_level_is_hosted_through_its_world_connection)
 	REQUIRE(host.host(&err));
 	SessionSrv(host.s).issue_bridge(2, token_of(7));
 	as_map_server(ms, token_of(7));
-	REQUIRE(join(host, ms, t::port(38644)));
+	REQUIRE(t::join(host, ms, t::port(38644)));
 
 	Session level; // after `ms`: the world connection outlives the level hosted through it
 	CHECK(!SessionSrv(level).is_virtual());
@@ -313,8 +305,8 @@ TEST(srv_session_armed_token_makes_the_operator_and_his_lines_reach_the_hook)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, creator, t::port(38645)));
-	REQUIRE(join(host, other, t::port(38645)));
+	REQUIRE(t::join(host, creator, t::port(38645)));
+	REQUIRE(t::join(host, other, t::port(38645)));
 	REQUIRE(t::pump_until({&host.s, &creator.s, &other.s}, 5000, [&] { return creator.s.self_host_rights(); }));
 	CHECK(!other.s.self_host_rights());
 
@@ -344,7 +336,7 @@ TEST(srv_session_an_armed_token_is_for_one_host)
 	SessionSrv(host.s).arm_operator(tok);
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, first, t::port(38646)));
+	REQUIRE(t::join(host, first, t::port(38646)));
 	REQUIRE(t::pump_until({&host.s, &first.s}, 5000, [&] { return first.s.self_host_rights(); }));
 
 	// armed while the session is up, with a host() that is refused: the session keeps its own token
@@ -353,7 +345,7 @@ TEST(srv_session_an_armed_token_is_for_one_host)
 	CHECK_EQ(err, std::string("session is already active"));
 	CHECK(host.s.is_active());
 	present(late, token_of(6));
-	REQUIRE(join(host, late, t::port(38646)));
+	REQUIRE(t::join(host, late, t::port(38646)));
 	t::pump_for({&host.s, &first.s, &late.s}, 200);
 	CHECK(!late.s.self_host_rights());
 	REQUIRE(host.s.peer(late.welcome.slot) != nullptr);
@@ -369,8 +361,8 @@ TEST(srv_session_an_armed_token_is_for_one_host)
 	again.cfg.key = first.cfg.key; // the creator's game again: the key the token was bound to
 	present(again, tok);
 	present(other, token_of(6));
-	REQUIRE(join(host, again, t::port(38653)));
-	REQUIRE(join(host, other, t::port(38653)));
+	REQUIRE(t::join(host, again, t::port(38653)));
+	REQUIRE(t::join(host, other, t::port(38653)));
 	t::pump_for({&host.s, &again.s, &other.s}, 200);
 	CHECK(!again.s.self_host_rights());
 	CHECK(!other.s.self_host_rights());
@@ -409,7 +401,7 @@ TEST(srv_session_a_coop_host_has_no_server_part)
 	host.cfg.mode = SessionMode::Coop;
 	REQUIRE(host.host(&err)); // a co-op host: its seat plays; it issues no bridge and holds no operator token
 	present(pal, token_of(5)); // a player who presents a token anyway
-	REQUIRE(join(host, pal, t::port(38651)));
+	REQUIRE(t::join(host, pal, t::port(38651)));
 	t::pump_for({&host.s, &pal.s}, 100);
 	CHECK(!pal.s.self_host_rights());
 	CHECK((pal.welcome.flags & WelcomeMsg::HostSeatPlays) != 0);

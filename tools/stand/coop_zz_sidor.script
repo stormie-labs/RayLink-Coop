@@ -1,0 +1,206 @@
+-- tools/stand/sidor_board_group.ps1 and tools/stand/sidor_board_server.ps1 install and remove this probe: Sidorovich's tasks
+-- on a player's PDA task board, offered by the process that decides his map (the playing Co-op host, the Server map server).
+-- Every process with this file logs each task generation it runs for Sidorovich, with its result:
+--   [sidor-stand] <who> generation for <id> esc_m_trader, sim <b>: ok, <n> task(s): <tasks>
+-- <who> is "player" (the asking player's machine), "host", "map" (a map server) or "world" (a world server). The generation is
+-- wrapped at the game start, under coop_quests_offer's client wrapper (installed at the first update): on the player's machine
+-- a line is the stock code making the list itself, which it does only when no answer of the decider is there to use.
+-- A process started with `-coop_probe sidorp` (the Co-op client, the Server player) asks for the offers the way the board's
+-- Refresh does (coop_quests_offer.request_offers over the board's NPCs, then the board's refresh_tasks), and writes:
+--   sidorovich <id> at <d> m                     found among the objects near him
+--   asked path=<board|dialog> npcs=<n>           the build without the board (plain Anomaly) asks the way his dialog does
+--   sidorovich lists <n> task(s): <tasks> (path <board|dialog>)
+--   done, or FAIL <step>: ...
+-- A player more than TALK_M away is moved next to him first (the debug's tp): the dialog's request reaches only so far.
+
+local NAME = "esc_m_trader" -- Sidorovich's object and profile name (axr_task_manager drx_sl_honchos_table)
+local START_MS = 20000 -- after live: the online set of his map is here by then
+local STEP_MS = { find = 60000, near = 20000, ask = 15000, rest = 3000 }
+local FIND_M = 300
+local TALK_M = 25 -- under coop_quests_offer MAX_DIST_DIALOG
+local POLL_MS = 250
+
+local who, asker = nil, false
+
+local function out(fmt, ...)
+	local ok, line = pcall(string.format, fmt, ...)
+	printf("%s", "[sidor-stand] " .. (ok and line or tostring(fmt)))
+	pcall(function() get_console():execute("flush") end)
+end
+
+-- The real clock of the process: the game clock stands still whenever something freezes the game.
+local function now()
+	local ok, t = pcall(function() return device():time_continual() end)
+	return ok and type(t) == "number" and t or time_global()
+end
+
+local function is_sidorovich(o)
+	if not o then return false end
+	local ok, name = pcall(o.name, o)
+	if ok and name == NAME then return true end
+	local okp, profile = pcall(o.profile_name, o)
+	return okp and profile == NAME
+end
+
+local function wrap_generation()
+	local a = axr_task_manager
+	if not (type(a) == "table" and type(a.generate_available_tasks) == "function") then return end
+	local orig = a.generate_available_tasks
+	a.generate_available_tasks = function(npc, is_sim, ...)
+		if not is_sidorovich(npc) then return orig(npc, is_sim, ...) end
+		local res = { pcall(orig, npc, is_sim, ...) }
+		local list = a.available_tasks and a.available_tasks[npc:id()]
+		local n = type(list) == "table" and #list or 0
+		out("%s generation for %d %s, sim %s: %s, %d task(s)%s", who, npc:id(), NAME, tostring(is_sim),
+			res[1] and "ok" or ("! " .. tostring(res[2])), n, n > 0 and (": " .. table.concat(list, ",")) or "")
+		if not res[1] then error(res[2], 0) end
+		return unpack(res, 2)
+	end
+end
+
+local t0, next_poll, finished = nil, 0, false
+local step, step_until, asked
+local sid, path, batch_over
+
+local function fail(why)
+	finished = true
+	out("FAIL %s: %s", tostring(step), why)
+end
+
+local function go(name)
+	step, step_until, asked = name, now() + STEP_MS[name], false
+end
+
+local function sidorovich()
+	local found
+	level.iterate_nearest(db.actor:position(), FIND_M, function(o)
+		if is_sidorovich(o) then
+			found = o
+			return true
+		end
+		return false
+	end)
+	return found
+end
+
+local function tasks_of(npc)
+	local a = axr_task_manager
+	local list = a.available_tasks and a.available_tasks[npc:id()]
+	return type(list) == "table" and list or {}
+end
+
+local steps = {}
+
+function steps.find()
+	local o = sidorovich()
+	if not o then return end
+	sid = o:id()
+	out("sidorovich %d at %.1f m", sid, o:position():distance_to(db.actor:position()))
+	return go("near")
+end
+
+function steps.near()
+	local o = level.object_by_id(sid)
+	if not o then return fail("Sidorovich " .. sid .. " is gone") end
+	local d = o:position():distance_to(db.actor:position())
+	if d <= TALK_M then return go("ask") end
+	if not asked then
+		asked = true
+		local p, me = o:position(), db.actor:position()
+		local dx, dz = me.x - p.x, me.z - p.z
+		local len = math.max(math.sqrt(dx * dx + dz * dz), 0.001)
+		local x, z = p.x + 2 * dx / len, p.z + 2 * dz / len
+		local args = { v = coop_debug_client.SCHEMA, cmd = "tp", x = x, y = p.y, z = z }
+		local ok, sent, err = pcall(coop.sync.request, "coop.dbg.self", args, function(ok2, res)
+			out("tp answer: %s %s", tostring(ok2), tostring(type(res) == "table" and (res.msg or res.code) or res))
+		end)
+		out("%.1f m from him: tp asked to %.1f %.1f %.1f: %s %s %s", d, x, p.y, z, tostring(ok), tostring(sent), tostring(err))
+	end
+end
+
+function steps.ask()
+	local o = level.object_by_id(sid)
+	if not o then return fail("Sidorovich " .. sid .. " is gone") end
+	if not asked then
+		asked = true
+		local board = coop_util.module("pda_taskboard")
+		local npcs = { o }
+		path = "dialog"
+		if board and type(board.get_nearby_npcs) == "function" and type(board.refresh_tasks) == "function" then
+			path = "board"
+			npcs = board.get_nearby_npcs()
+			local seen = false
+			for _, npc in ipairs(npcs) do if npc:id() == sid then seen = true end end
+			if not seen then return fail("the board does not see Sidorovich among its " .. #npcs .. " NPC(s)") end
+		end
+		local t = now()
+		local ok, res = pcall(coop_quests_offer.request_offers, npcs, function()
+			out("the batch is over after %d ms", now() - t)
+			if path == "board" then
+				local okr, err = pcall(board.refresh_tasks)
+				if not okr then out("FAIL ask: refresh_tasks: %s", tostring(err)) end
+			else
+				-- what his dialog does with the answer: the list of the NPC he talks to
+				local okg, err = pcall(axr_task_manager.generate_available_tasks, o, nil)
+				if not okg then out("FAIL ask: generate_available_tasks: %s", tostring(err)) end
+			end
+			batch_over = true
+		end, path == "board" or nil)
+		out("asked path=%s npcs=%d: %s", path, #npcs, ok and tostring(res) or ("! " .. tostring(res)))
+		return
+	end
+	if not batch_over then return end
+	local list = tasks_of(o)
+	out("sidorovich lists %d task(s)%s (path %s)", #list, #list > 0 and (": " .. table.concat(list, ",")) or "", path)
+	return go("rest")
+end
+
+function steps.rest(t)
+	if t < step_until then return true end
+	finished = true
+	pcall(function() coop_quests_offer.print_status() end)
+	out("done")
+end
+
+local function update()
+	if finished or not db.actor then return end
+	local t = now()
+	if t < next_poll then return end
+	next_poll = t + POLL_MS
+	local ok, err = pcall(function()
+		if not t0 then
+			local qc = coop_quests_core
+			if not (qc and qc.client_live and qc.client_live()) then return end
+			t0 = t
+			out("ready map=%s", tostring(level.name()))
+			return
+		end
+		if not step then
+			if t - t0 >= START_MS then go("find") end
+			return
+		end
+		local running = step
+		if steps[running](t) then return end
+		if not finished and step == running and now() >= step_until then
+			fail(string.format("not done in %d s", STEP_MS[running] / 1000))
+		end
+	end)
+	if not ok then
+		finished = true
+		out("FAIL %s: %s", tostring(step), tostring(err))
+	end
+end
+
+function on_game_start()
+	local ok, line = pcall(command_line)
+	line = ok and type(line) == "string" and line or ""
+	asker = line:match("%-coop_probe%s+sidorp%f[%W]") ~= nil
+	if asker then who = "player"
+	elseif line:find("%-coop_mapserver%s") then who = "map"
+	elseif line:find("%-coop_dedicated%s") then who = "world"
+	elseif line:find("%-coop_host%s") then who = "host"
+	else return end
+	pcall(wrap_generation)
+	if asker then RegisterScriptCallback("actor_on_update", update) end
+	out("armed: %s", who)
+end

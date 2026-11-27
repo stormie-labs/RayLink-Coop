@@ -160,12 +160,17 @@ DEPLOY_SKIP_EXT = frozenset({".bak", ".tmp", ".log", ".orig"})
 # the two in step): a mark of a part of the stand does not count
 SCENARIOS = {
     # guard round 8 (the review of round 7, R7): companions_group (F5-CMP-1) and phantoms_server (S3) were in no runner
+    # the player paths (tools/stand/player_paths.ps1), one scenario per path and mode: F7 bolts into one's own inventory, a
+    # bolt thrown right after the join, the FDDA skinning animation, the hits to kill a pseudodog against single player,
+    # Sidorovich's tasks on the PDA board
     "hostplay": ("carry_group", "base_group", "sil_group", "squads_group", "sp_smoke", "companions_group", "cover_group",
-                 "vehicle_group", "progress_group"),
+                 "vehicle_group", "progress_group",
+                 "bolts_group", "throw_group", "skinning_group", "hits_group", "sidor_board_group"),
     "srv": (
         "ded_check", "base_server", "carry_server", "taskboard_ws", "phantoms_server",
         "allymark_server", "companions_server", "weather_server", "cover_server",
         "ms_crash_server", "save_handover_server", "creator10_server", "feed_server", "vehicle_server", "progress_server",
+        "bolts_server", "throw_server", "skinning_server", "hits_server", "sidor_board_server",
     ),
 }
 # The build kinds of a stand (tools/stand_<mode>.ps1 -Kind, tools/stand/stand_head.py --kind): the G.A.M.M.A. stand runs
@@ -175,8 +180,9 @@ SCENARIOS = {
 STAND_KINDS = ("gamma", "anomaly")
 KIND_SCENARIOS = {
     "anomaly": {
-        "hostplay": ("carry_group", "sp_smoke"),
-        "srv": ("ded_check", "base_server"),
+        # the player paths but the FDDA skinning (FDDA is a G.A.M.M.A. mod); the board path asks the way the dialog does there
+        "hostplay": ("carry_group", "sp_smoke", "bolts_group", "throw_group", "hits_group", "sidor_board_group"),
+        "srv": ("ded_check", "base_server", "bolts_server", "throw_server", "hits_server", "sidor_board_server"),
     },
 }
 

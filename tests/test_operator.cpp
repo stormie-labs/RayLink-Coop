@@ -36,16 +36,6 @@ op::Token token_of(uint8_t seed)
 
 void present(Node& n, const op::Token& t) { std::memcpy(n.cfg.hello_token.data(), t.data(), t.size()); }
 
-bool join(Node& host, Node& c, uint16_t port, Session* other = nullptr)
-{
-	std::string err;
-	if (!c.connect(port, &err))
-		return false;
-	const auto done = [&] { return c.welcomed || c.rejected; };
-	const bool ok = other ? t::pump_until({&host.s, &c.s, other}, 5000, done) : t::pump_until({&host.s, &c.s}, 5000, done);
-	return ok && c.welcomed;
-}
-
 const PeerInfo* host_side(const Node& host, PeerId id)
 {
 	return host.s.peer(id);
@@ -179,8 +169,8 @@ TEST(operator_loopback_token_makes_the_operator)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, creator, t::port(38201)));
-	REQUIRE(join(host, friend_, t::port(38201), &creator.s));
+	REQUIRE(t::join(host, creator, t::port(38201)));
+	REQUIRE(t::join(host, friend_, t::port(38201), &creator.s));
 	REQUIRE(t::pump_until({&host.s, &creator.s, &friend_.s}, 5000,
 	    [&] { return creator.s.peers().size() == 2 && friend_.s.peers().size() == 2 && creator.s.self_host_rights(); }));
 
@@ -216,7 +206,7 @@ TEST(operator_wrong_token_is_an_ordinary_player)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, c, t::port(38202)));
+	REQUIRE(t::join(host, c, t::port(38202)));
 	t::pump_for({&host.s, &c.s}, 200);
 	CHECK(!c.rejected);
 	CHECK(c.s.is_active());
@@ -235,8 +225,8 @@ TEST(operator_no_token_on_the_server_makes_nobody_operator)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, zeros, t::port(38203)));
-	REQUIRE(join(host, any, t::port(38203), &zeros.s));
+	REQUIRE(t::join(host, zeros, t::port(38203)));
+	REQUIRE(t::join(host, any, t::port(38203), &zeros.s));
 	t::pump_for({&host.s, &zeros.s, &any.s}, 200);
 	for (const PeerInfo& p : host.s.peers())
 		CHECK(!p.host_rights);
@@ -254,8 +244,8 @@ TEST(operator_token_binds_to_the_first_key)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, creator, t::port(38204)));
-	REQUIRE(join(host, thief, t::port(38204), &creator.s));
+	REQUIRE(t::join(host, creator, t::port(38204)));
+	REQUIRE(t::join(host, thief, t::port(38204), &creator.s));
 	REQUIRE(t::pump_until({&host.s, &creator.s, &thief.s}, 5000, [&] { return thief.s.peers().size() == 2; }));
 	CHECK(!thief.rejected); // an ordinary player, not a refusal
 	CHECK(!thief.s.self_host_rights());
@@ -278,9 +268,9 @@ TEST(operator_comes_back_with_his_key)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, creator, t::port(38205)));
+	REQUIRE(t::join(host, creator, t::port(38205)));
 	t::pump_for({&host.s}, 4300); // his game is gone (silent longer than kReplaceSilentLinkMs)
-	REQUIRE(join(host, again, t::port(38205)));
+	REQUIRE(t::join(host, again, t::port(38205)));
 	REQUIRE(t::pump_until({&host.s, &again.s}, 5000, [&] { return again.s.self_host_rights(); }));
 	REQUIRE(host_side(host, again.welcome.slot) != nullptr);
 	CHECK(host_side(host, again.welcome.slot)->host_rights);
@@ -298,7 +288,7 @@ TEST(operator_command_reaches_the_hook)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, creator, t::port(38206)));
+	REQUIRE(t::join(host, creator, t::port(38206)));
 	REQUIRE(t::pump_until({&host.s, &creator.s}, 5000, [&] { return creator.s.self_host_rights(); }));
 	CHECK(creator.s.send_operator_command("coop_status"));
 	CHECK(creator.s.send_operator_command("quit")); // the client sends; the server is the judge
@@ -326,8 +316,8 @@ TEST(operator_command_from_a_non_operator_is_refused)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, creator, t::port(38207)));
-	REQUIRE(join(host, other, t::port(38207), &creator.s));
+	REQUIRE(t::join(host, creator, t::port(38207)));
+	REQUIRE(t::join(host, other, t::port(38207), &creator.s));
 	CHECK(other.s.send_operator_command("coop_kick 1"));
 	t::pump_for({&host.s, &creator.s, &other.s}, 300);
 	CHECK(cmds.got.empty());
@@ -351,7 +341,7 @@ TEST(operator_command_rate_and_length)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, creator, t::port(38208)));
+	REQUIRE(t::join(host, creator, t::port(38208)));
 	REQUIRE(t::pump_until({&host.s, &creator.s}, 5000, [&] { return creator.s.self_host_rights(); }));
 
 	// the length first, alone in its bucket's time: over kMaxLine is refused (and takes a token)
@@ -443,15 +433,15 @@ TEST(operator_keeps_his_place_in_a_full_session)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, a, t::port(38210)));
-	CHECK(!join(host, b, t::port(38210), &a.s)); // the last place waits for the token's holder
+	REQUIRE(t::join(host, a, t::port(38210)));
+	CHECK(!t::join(host, b, t::port(38210), &a.s)); // the last place waits for the token's holder
 	CHECK(b.rejected);
-	REQUIRE(join(host, creator, t::port(38210), &a.s));
+	REQUIRE(t::join(host, creator, t::port(38210), &a.s));
 	REQUIRE(host_side(host, creator.welcome.slot) != nullptr);
 	CHECK(host_side(host, creator.welcome.slot)->host_rights);
 	// he is in: the session is full for everybody now, and nobody else is turned away earlier than that
 	Node c("C", t::port(38210));
-	CHECK(!join(host, c, t::port(38210), &a.s));
+	CHECK(!t::join(host, c, t::port(38210), &a.s));
 	CHECK(c.rejected);
 }
 
@@ -470,18 +460,18 @@ TEST(operator_keeps_his_place_among_eight_clients)
 	for (int i = 0; i < 8; ++i)
 		others.emplace_back(new Node("P" + std::to_string(i), t::port(38225)));
 	for (int i = 0; i < 7; ++i)
-		REQUIRE(join(host, *others[size_t(i)], t::port(38225), i ? &others[0]->s : nullptr));
-	CHECK(!join(host, *others[7], t::port(38225), &others[0]->s));
+		REQUIRE(t::join(host, *others[size_t(i)], t::port(38225), i ? &others[0]->s : nullptr));
+	CHECK(!t::join(host, *others[7], t::port(38225), &others[0]->s));
 	CHECK(others[7]->rejected);
 	Node creator("Creator", t::port(38225));
 	present(creator, tok);
-	REQUIRE(join(host, creator, t::port(38225), &others[0]->s));
+	REQUIRE(t::join(host, creator, t::port(38225), &others[0]->s));
 	CHECK_EQ(creator.welcome.slot, PeerId(8));
 	REQUIRE(host_side(host, creator.welcome.slot) != nullptr);
 	CHECK(host_side(host, creator.welcome.slot)->host_rights);
 	CHECK_EQ(host.s.peers().size(), size_t(8));
 	Node late("Late", t::port(38225));
-	CHECK(!join(host, late, t::port(38225), &others[0]->s));
+	CHECK(!t::join(host, late, t::port(38225), &others[0]->s));
 	CHECK(late.rejected);
 }
 
@@ -493,8 +483,8 @@ TEST(operator_place_is_nobodys_without_a_token)
 	std::string err;
 	host.cfg.mode = SessionMode::Server;
 	REQUIRE(host.host(&err));
-	REQUIRE(join(host, a, t::port(38211)));
-	REQUIRE(join(host, b, t::port(38211), &a.s)); // no operator to wait for: both places are for players
+	REQUIRE(t::join(host, a, t::port(38211)));
+	REQUIRE(t::join(host, b, t::port(38211), &a.s)); // no operator to wait for: both places are for players
 }
 
 // ============================================================================ security review 2026-11-12, stages 3 and 6a

@@ -1,0 +1,195 @@
+-- tools/stand/throw_group.ps1 and tools/stand/throw_server.ps1 install and remove this probe: a bolt thrown the game's own
+-- way (the bolt slot, the fire key: CMissile::Action starts the throw on the press) right after the player is in the world,
+-- where on the Server the map server of his map has just started, and again a minute later. The thrower's machine sees what
+-- he sees: a thrown bolt is a new bolt lying free near him that goes away from him; a refused throw leaves none.
+-- A process started with `-coop_probe throwp` (the Co-op client, the Server player) writes "[throw-stand] <step>":
+--   early press N ...                     a press of the fire key with a bolt in hand
+--   early bolt <id> flew <m> m, <s> s after live   within EARLY_MS of live; a press is made again every PRESS_EVERY_MS
+--                                         while none flew (a bolt whose create waits for its lease does not start a throw)
+--   late ...                              the same, LATE_AFTER_MS after the early step ended
+--   done                                  both steps are over
+--   FAIL <step>: no thrown bolt flew ...  a step whose presses threw no bolt that flew, and what was in hand
+--   FAIL <step>: ..., no press made       a step that threw nothing: no bolt in the inventory, or one never in hand
+-- The thrower needs a bolt of his own at the join: the scenarios start him with the faction's free kit, which holds one.
+
+local BOLT_SLOT = 6 -- inventory_space.h BOLT_SLOT
+local BOLTS = { bolt = true, bolt_bullet = true } -- the stock bolt sections (itms_manager)
+local EARLY_MS = 10000 -- the throw right after the join must fly within this
+local LATE_AFTER_MS = 60000
+local LATE_MS = 10000
+local DEBUG_BOLT_MS = 10000 -- the late step's extra time when its bolt comes from the debug
+local PRESS_EVERY_MS = 1500
+local HOLD_MS = 300
+local FLY_M = 3 -- a bolt this far from where the thrower stood has left his hand
+local NEAR_M = 40 -- the radius the free bolts are looked for in
+local POLL_MS = 50
+
+local live_at, next_poll, finished = nil, 0, false
+local step -- { name, started, ends, presses, pressed_at, released, before, origin }
+local late_at
+
+local function out(fmt, ...)
+	local ok, line = pcall(string.format, fmt, ...)
+	printf("%s", "[throw-stand] " .. (ok and line or tostring(fmt)))
+	pcall(function() get_console():execute("flush") end)
+end
+
+-- The real clock of the process: the game clock stands still whenever something freezes the game.
+local function now()
+	local ok, t = pcall(function() return device():time_continual() end)
+	return ok and type(t) == "number" and t or time_global()
+end
+
+local function fire_key()
+	return bind_to_dik(key_bindings.kWPN_FIRE, -1)
+end
+
+local function is_bolt(o)
+	return o ~= nil and BOLTS[o:section()] == true
+end
+
+local function hand_bolt()
+	local a = db.actor
+	if a:active_slot() ~= BOLT_SLOT then return nil end
+	local item = a:active_item()
+	return is_bolt(item) and item or nil
+end
+
+local function bolt_in_inventory()
+	local found = false
+	db.actor:iterate_inventory(function(_, o)
+		if is_bolt(o) then found = true end
+	end, db.actor)
+	return found
+end
+
+-- the ids of the free bolts near `pos` now
+local function free_bolts(pos)
+	local ids = {}
+	level.iterate_nearest(pos, NEAR_M, function(o)
+		if is_bolt(o) and o:parent() == nil then ids[o:id()] = true end
+		return false
+	end)
+	return ids
+end
+
+-- A bolt free near the thrower that was not there at the press and is FLY_M away from where he stood: its id and distance.
+local function flown()
+	local best, best_d = nil, 0
+	level.iterate_nearest(step.origin, NEAR_M, function(o)
+		if is_bolt(o) and o:parent() == nil and not step.before[o:id()] then
+			local d = o:position():distance_to(step.origin)
+			if d > best_d then best, best_d = o:id(), d end
+		end
+		return false
+	end)
+	if best and best_d >= FLY_M then return best, best_d end
+end
+
+local function begin(name, ms, t)
+	step = { name = name, started = t, ends = t + ms, presses = 0 }
+end
+
+local function release()
+	if step and step.pressed_at and not step.released then
+		level.release_action(fire_key())
+		step.released = true
+	end
+end
+
+local function finish(t)
+	release()
+	local name = step.name
+	step = nil
+	if name == "early" then
+		late_at = t + LATE_AFTER_MS
+	else
+		finished = true
+		out("done")
+	end
+end
+
+local function press(t)
+	local a = db.actor
+	if a:active_slot() ~= BOLT_SLOT then
+		a:activate_slot(BOLT_SLOT)
+		return
+	end
+	local bolt = hand_bolt()
+	if not bolt then return end
+	release()
+	step.origin = vector():set(a:position())
+	step.before = free_bolts(step.origin)
+	step.presses = step.presses + 1
+	step.pressed_at, step.released = t, false
+	level.press_action(fire_key())
+	out("%s press %d at %.1f s after live: hand %s %d", step.name, step.presses, (t - live_at) / 1000, bolt:section(), bolt:id())
+end
+
+local function run_step(t)
+	if step.pressed_at and not step.released and t - step.pressed_at >= HOLD_MS then release() end
+	if step.origin then
+		local id, d = flown()
+		if id then
+			out("%s bolt %d flew %.1f m, %.1f s after live", step.name, id, d, (t - live_at) / 1000)
+			return finish(t)
+		end
+	end
+	if t >= step.ends then
+		local s = math.floor((step.ends - step.started) / 1000 + 0.5)
+		if step.presses == 0 then
+			-- Nothing was thrown, which is not a throw that did not fly: the line says why no press was made.
+			if bolt_in_inventory() then
+				out("FAIL %s: a bolt in the inventory but none in hand within %d s (active slot %s), no press made", step.name, s,
+					tostring(db.actor:active_slot()))
+			else
+				out("FAIL %s: no bolt in the inventory within %d s, no press made", step.name, s)
+			end
+			return finish(t)
+		end
+		local bolt = hand_bolt()
+		out("FAIL %s: no thrown bolt flew within %d s (%d press(es); in hand: %s)", step.name, s, step.presses,
+			bolt and (bolt:section() .. " " .. bolt:id()) or "no bolt")
+		return finish(t)
+	end
+	if not step.pressed_at or t - step.pressed_at >= PRESS_EVERY_MS then press(t) end
+end
+
+local function late_begins(t)
+	late_at = nil
+	begin("late", LATE_MS, t)
+	-- A bolt the early throw used up (Anomaly's limited bolts) is replaced from the debug: the late step judges the throw.
+	if not bolt_in_inventory() then
+		local ok, sent, code = pcall(coop_debug_client.run, "spawn_item", { sec = "bolt", n = 1, at = "inv" })
+		out("late: no bolt left, one asked from the debug: %s %s %s", tostring(ok), tostring(sent), tostring(code))
+		step.ends = step.ends + DEBUG_BOLT_MS
+	end
+end
+
+local function update()
+	if finished or not db.actor then return end
+	local t = now()
+	if t < next_poll then return end
+	next_poll = t + POLL_MS
+	local ok, err = pcall(function()
+		if not live_at then
+			if not coop.is_live() then return end
+			live_at = t
+			out("live map=%s", tostring(level.name()))
+			begin("early", EARLY_MS, t)
+		end
+		if step then return run_step(t) end
+		if late_at and t >= late_at then late_begins(t) end
+	end)
+	if not ok then
+		finished = true
+		out("FAIL %s", tostring(err))
+	end
+end
+
+function on_game_start()
+	local ok, line = pcall(command_line)
+	if not (ok and type(line) == "string" and line:match("%-coop_probe%s+throwp%f[%W]")) then return end
+	RegisterScriptCallback("actor_on_update", update)
+	out("armed")
+end

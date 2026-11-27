@@ -1,0 +1,86 @@
+-- tools/stand/bolts_group.ps1 and tools/stand/bolts_server.ps1 install and remove this probe: F7 "spawn_item bolt" into
+-- one's own inventory, asked the way the window's button asks it (coop_debug_client.run). coop_debug_client counts every
+-- such ask itself and logs, 3 s after the answer (after a map server's note on the Server), "[coop-dbg] spawn_item bolt ...,
+-- 3 s later: asked N, had A, have B"; the scenario judges those lines against the asks below.
+-- A process started with `-coop_probe boltsh` (the playing Co-op host) or `-coop_probe boltsp` (the Co-op client, the Server
+-- player) asks for 3 bolts 30 s after it is live with the server's debug on (the bolts its machine makes again at a join come
+-- before that, and a count that grows by them would read as more than asked), then for 1 more 15 s later, and writes
+-- "[bolts-stand] <role> <step>".
+
+local ROLE
+local SECTION = "bolt"
+-- each ask: when, after the start (ms of the real clock), and how many
+local ASKS = { { at = 30000, n = 3 }, { at = 45000, n = 1 } }
+local DONE_MS = 60000 -- the last ask's second look is over by then
+local POLL_MS = 250
+
+local t0, next_ask, next_poll, finished = nil, 1, 0, false
+
+local function out(fmt, ...)
+	local ok, line = pcall(string.format, fmt, ...)
+	printf("%s", "[bolts-stand] " .. tostring(ROLE) .. " " .. (ok and line or tostring(fmt)))
+	pcall(function() get_console():execute("flush") end)
+end
+
+-- The real clock of the process: the game clock stands still whenever something freezes the game.
+local function now()
+	local ok, t = pcall(function() return device():time_continual() end)
+	return ok and type(t) == "number" and t or time_global()
+end
+
+local function bolts_here()
+	local n = 0
+	pcall(function()
+		db.actor:iterate_inventory(function(_, o)
+			if o and o:section() == SECTION then n = n + 1 end
+		end, db.actor)
+	end)
+	return n
+end
+
+-- Live, with the server's debug on: an ask before the server's debug state reaches this machine is refused "debug_off".
+local function ready()
+	if not (db.actor and coop.is_live()) then return false end
+	local ok, st = pcall(function() return coop.debug.state() end)
+	return ok and (st == true or (type(st) == "table" and st.on == true))
+end
+
+local function ask(n)
+	local ok, sent, code = pcall(coop_debug_client.run, "spawn_item", { sec = SECTION, n = n, at = "inv" }, function(ok2, res)
+		local text = type(res) == "table" and (res.msg or res.code) or res
+		out("answer for %s x%d: %s %s", SECTION, n, tostring(ok2), tostring(text))
+	end)
+	out("asked %s x%d: %s %s %s", SECTION, n, tostring(ok), tostring(sent), tostring(code))
+end
+
+local function update()
+	if finished then return end
+	local t = now()
+	if t < next_poll then return end
+	next_poll = t + POLL_MS
+	if not t0 then
+		if not ready() then return end
+		t0 = t
+		out("ready map=%s, the debug on, %d %s(s) here", tostring(level.name()), bolts_here(), SECTION)
+		return
+	end
+	local step = ASKS[next_ask]
+	if step then
+		if t - t0 >= step.at then
+			next_ask = next_ask + 1
+			ask(step.n)
+		end
+	elseif t - t0 >= DONE_MS then
+		finished = true
+		out("done: %d %s(s) here", bolts_here(), SECTION)
+	end
+end
+
+function on_game_start()
+	local ok, line = pcall(command_line)
+	local role = ok and type(line) == "string" and line:match("%-coop_probe%s+(%w+)") or nil
+	if role ~= "boltsh" and role ~= "boltsp" then return end
+	ROLE = role
+	RegisterScriptCallback("actor_on_update", update)
+	out("armed")
+end
