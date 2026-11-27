@@ -306,6 +306,8 @@ namespace requests {
 using ::lua_clone; using ::prepare_local_clone; using ::before_clone_register; using ::after_clone_register;
 CSE_Abstract* lua_register_spawn(CSE_Abstract*) { return nullptr; }
 }
+// coop_events.cpp relayed_spawn: a weapon is an ALife object, so its registry's EntitySpawn announces it and nothing is relayed
+namespace events { CSE_Abstract* relayed_spawn(CSE_Abstract* created) { return created; } }
 }
 coop::calls::Gate coop_spawn_gate(const char*, bool, const Fvector*, const char*) { return coop::calls::Gate::Run; }
 // GATE_METHODS

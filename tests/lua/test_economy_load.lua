@@ -115,6 +115,7 @@ do
 	A.itms_manager = { save_state = function(m) m.bolts, m.bolt_slot = mine, slot end }
 	local made = 0
 	A.alife_create_item = function(sec, to) if to == A.db.actor then made = made + 1 end return { id = 900 + made } end
+	A.coop.lease_ids = function() return 48 end -- his re-made bolts wait for leased ids: the host's lease is there
 	tick(A, 16000) deliver_all()
 	mine = { bolt = 9 } -- he picked two up, the second before the look
 	A.coop.world_epoch = function() return 2 end

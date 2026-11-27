@@ -158,6 +158,14 @@ local function install_helpers(nu)
 	end)
 end
 
+-- The intercept tasks: their precondition intercept_artifact_check rolls the stalker and the artefact into
+-- tasks_intercept_artifact's own tables of the process that runs it, and their on_init (spawn_intercept_artifact_artifact)
+-- spawns the artefact from those tables. The offer cannot carry that roll to a give on another process, so the tasks are
+-- offered only where they are given (coop_quests_offer declare_local_roll).
+local function declare_intercept_offers()
+	assert(coop_quests_offer.declare_local_roll("intercept_artifact_check"), "the offers refused the intercept condition")
+end
+
 -- Replaying the last member's death calls the squad's stock death effect on
 -- the world too. Keep its task progress, and let the squad writer spawn the wave.
 local function install_hold_the_ground()
@@ -996,6 +1004,7 @@ function on_game_start()
 	end
 	if core.wrap(nu, "<script>", "nta.install_helpers", nil, "nta_utils", { required = utils_required }) then
 		core.install("nta", "install_helpers", function() install_helpers(nu) end)
+		core.install("nta", "intercept offers", declare_intercept_offers)
 		core.install("nta", "hold the ground", install_hold_the_ground)
 		core.install("nta", "install_teleports", install_teleports)
 		core.install("nta", "install_living_fire", install_living_fire)

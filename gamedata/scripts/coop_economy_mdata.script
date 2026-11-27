@@ -84,6 +84,7 @@ local stats = {
 	wmd_out = 0, wmd_in = 0, errors = 0, oversize = 0,
 	parts_alias = 0, parts_refused = 0, parts_parked = 0, -- parts under another stamp of the same item or of another item
 	se_alias = 0, imd_alias = 0, clone_alias = 0, -- se vars, riders and clone sources accepted under another stamp or bare name
+	bolts_late = 0, -- a client's own bolts waited over BOLT_WAIT_MS for a leased id
 }
 
 local function storage_state(asm) return asm.get_state() end
@@ -894,15 +895,22 @@ local KEEP_UNTIL_TOLD = { bolts = "bolts", bolt_slot = "bolts" }
 local TOLD_SOON = { bolt = true, bolt_bullet = true }
 
 -- itms_manager.actor_on_first_update makes bolts from m_data, which can run on a client before the session is live.
--- coop_requests.cpp lua_create calls take_lease; client_forward_spawn drops the create when the client has no leased id.
 -- Remove the client's reported bolts from m_data before load_state so the stock makes none of them. Create them
--- in the client's actor once live, a few per frame, using leased ids. Use only bolt sections and respect the stock limit.
-local BOLT_DELAY_MS = 1000 -- after live: the host's IdLease of the new world comes first
-local BOLT_BATCH = 10 -- creates a frame (the engine's own pace sends 20 in a row)
+-- in the client's actor once live, a few per tick, only under leased ids. Use only bolt sections and respect the stock limit.
+-- A create into his actor without a leased id goes out as a plain request (coop_requests.cpp lua_create ->
+-- client_forward_spawn), and the process that decides for him drops it with no answer while it counts him joining
+-- (host_drops_requests_of): a co-op host whose level still precaches, the map server of his level until it ends his join one
+-- LevelMap after the world's JoinComplete. Nothing on his side sends a plain create again. That process hands his ids only
+-- after his join there (host_pump_leases): his first leased id says his creates are taken.
+local BOLT_TICK_MS = 100 -- the re-make's tick on the router's tick service
+local BOLT_BATCH = 10 -- creates a tick at most, and never more than the leased ids now (the engine's own pace sends 20 in a row)
+local BOLT_WAIT_MS = 20000 -- no leased id this long after live or after the last create: told once, and the wait goes on
 local BOLT_QUIET_MS = 5000 -- after the last create: his hands are not told while the new items come online
 local BOLT_MAX_DEFAULT = 99 -- itms_manager.ltx [settings] bolt_max_num (ish_fixed_bolt_manager), 99 in Anomaly and GAMMA
 local BOLT_MAX_CEIL = 500
-local bolts_hold = nil -- { bolts = {sec = n}, slot = sec | nil, at = ms, queue = {sec, ...} } a client's own bolts to make
+-- { bolts = {sec = n}, slot = sec | nil, queue = {sec, ...}, made = n, since = ms, late = bool } a client's own bolts to make
+local bolts_hold = nil
+local bolts_tick -- the re-make's tick (below), taken on the tick service by the load that holds his bolts
 local bolts_quiet_until = 0
 -- While the bolts are created and come online, a load carries the full { bolts, slot } rather than an incomplete inventory.
 -- Set with bolts_hold and read while it or the quiet time lasts.
@@ -1240,6 +1248,7 @@ local function apply_surrogate(m)
 		bolts_hold = { bolts = m.bolts, slot = m.bolt_slot }
 		bolts_carry = { bolts = core.copy(m.bolts), slot = m.bolt_slot }
 		m.bolts, m.bolt_slot = nil, nil
+		coop_route.every(BOLT_TICK_MS, bolts_tick) -- the same function again keeps its one tick
 	end
 	core.log("own player data applied before load_state: %d key(s)%s", n,
 		kept and " (kept as he left the last world)" or e and "" or " (first visit: defaults)")
@@ -1754,12 +1763,19 @@ local function bolt_max()
 	return math.max(0, math.min(math.floor(v), BOLT_MAX_CEIL))
 end
 
+-- coop.lease_ids(): the leased ids this machine can create its own items with now (0 elsewhere)
+local function lease_ids()
+	local api = core.engine()
+	local f = api and api.lease_ids
+	if type(f) ~= "function" then return 0 end
+	local ok, n = pcall(f)
+	return ok and type(n) == "number" and n or 0
+end
+
 -- Client, live: the own bolts taken out before load_state, as the stock's first update makes them (the slot's, then the
--- counts), a batch a frame. Only bolt sections (TOLD_SOON), a section at most at bolt_max().
+-- counts), a batch a tick, each under a leased id. Only bolt sections (TOLD_SOON), a section at most at bolt_max().
 local function bolts_make(t)
 	local h = bolts_hold
-	if not h.at then h.at = t + BOLT_DELAY_MS end
-	if t < h.at then return end
 	if not h.queue then
 		local q, cap = {}, bolt_max()
 		if type(h.slot) == "string" and TOLD_SOON[h.slot] then q[#q + 1] = h.slot end
@@ -1770,7 +1786,7 @@ local function bolts_make(t)
 				end
 			end
 		end
-		h.queue, h.made = q, 0
+		h.queue, h.made, h.since = q, 0, t
 	end
 	local create = _G.alife_create_item -- at the call: the wrappers of other mods (3DSS) as the stock gets them
 	if type(create) ~= "function" then
@@ -1780,16 +1796,39 @@ local function bolts_make(t)
 	end
 	local actor = db.actor
 	if not actor then return end
-	for _ = 1, BOLT_BATCH do
+	local n = math.min(BOLT_BATCH, #h.queue)
+	if n > 0 then
+		n = math.min(n, lease_ids())
+		if n < 1 then
+			-- a create now would be a plain request the decider may drop unanswered: they wait for the next leased id
+			if not h.late and t - h.since >= BOLT_WAIT_MS then
+				h.late = true
+				stats.bolts_late = stats.bolts_late + 1
+				core.log("! own bolts: no leased id for %d s, %d wait for the next one", math.floor((t - h.since) / 1000),
+					#h.queue)
+			end
+			return
+		end
+		h.since = t
+	end
+	for _ = 1, n do
 		local sec = table.remove(h.queue, 1) -- from the front: the slot's bolt first, it takes the empty bolt slot as in the stock
-		if not sec then break end
 		local ok, err = pcall(create, sec, actor)
 		if ok then h.made = h.made + 1 else core.log("! own bolt [%s]: %s", sec, tostring(err)) end
 	end
 	if #h.queue == 0 then
-		core.log("own bolts made again after the join: %d", h.made)
+		core.log("own bolts made again after the join: %d%s", h.made, h.late and " (their leased ids came late)" or "")
 		bolts_hold = nil
 		bolts_quiet_until = t + BOLT_QUIET_MS
+	end
+end
+
+bolts_tick = function()
+	if not bolts_hold or not core.live() or not coop_mode.follows_world() then return end
+	local ok, err = pcall(bolts_make, core.now())
+	if not ok then
+		core.log("! own bolts: %s", tostring(err))
+		bolts_hold = nil
 	end
 end
 
@@ -1797,13 +1836,6 @@ local function actor_on_update()
 	if not core.live() then return end
 	if clone_storage_epoch ~= storage_epoch(m_data()) then clone_reset() end
 	local t = core.now()
-	if bolts_hold and coop_mode.follows_world() then
-		local ok, err = pcall(bolts_make, t)
-		if not ok then
-			core.log("! own bolts: %s", tostring(err))
-			bolts_hold = nil
-		end
-	end
 	if t >= se_next_flush then
 		se_next_flush = t + FLUSH_MS
 		if carry then
@@ -1856,6 +1888,9 @@ function print_status()
 		stats.imd_out, stats.imd_in, stats.imd_refused, stats.imd_held, #imd_hold, stats.clones, stats.pmd_out,
 		stats.pmd_in, stats.pmd_applied, stats.wmd_out, stats.wmd_in, stats.oversize, stats.errors)
 	if (stats.wmd_big or 0) > 0 then core.log("mdata: world keys sent in pieces %d", stats.wmd_big) end
+	if stats.bolts_late > 0 then
+		core.log("mdata: own bolts waited over %d s for a leased id %d time(s)", BOLT_WAIT_MS / 1000, stats.bolts_late)
+	end
 	local waiting = 0
 	for _ in pairs(se_parts_wait) do waiting = waiting + 1 end
 	core.log("mdata parts (P99): taken under another stamp of the same item %d | for another item: refused %d, waited %d (%d wait now) | other se vars %d, item riders %d, clone sources %d taken under another stamp of the same item",
