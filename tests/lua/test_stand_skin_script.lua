@@ -21,7 +21,7 @@ local function fixture(opts)
 	local knife = opts.knife and object(60, "wpn_knife") or nil
 	local actor = { position = function() return vec(0, 0, 0) end,
 		object = function(_, sec) return sec == "wpn_knife" and knife or nil end }
-	local gui = { IsShown = function() return w.shown end, OnButton_LootAll = function()
+	local gui = { id = 700, IsShown = function() return w.shown end, OnButton_LootAll = function()
 		w.looted = w.looted + 1
 		if opts.fdda ~= false then
 			-- FDDA's first part: its skinning action into lam2's queue
@@ -29,7 +29,7 @@ local function fixture(opts)
 		end
 	end }
 	local last
-	local f = probe.load("tools/stand/coop_zz_skin.script", "-fsltx fsgame_t.ltx -coop_probe skinp", {
+	local f = probe.load("tools/stand/coop_zz_skin.script", opts.line or "-fsltx fsgame_t.ltx -coop_probe skinp", {
 		db = { actor = actor },
 		level = {
 			name = function() return "l01_escape" end,
@@ -50,10 +50,21 @@ local function fixture(opts)
 		coop_debug_client = { SCHEMA = 1, run = function(id, ctx) w.runs[#w.runs + 1] = { id = id, ctx = ctx } return true end },
 		coop_mods_core = {
 			mod = function(name) return name == "lam2" and w.lam2 or nil end,
-			wrap = function(tbl, key, _, make) tbl[key] = make(tbl[key]) return true end,
+			wrap = function(tbl, key, _, make)
+				if not tbl or type(tbl[key]) ~= "function" then return false end
+				tbl[key] = make(tbl[key])
+				return true
+			end,
 		},
-		SendScriptCallback = function(name, a, b) w.sent[#w.sent + 1] = { name = name, a = a, b = b } end,
-		ui_mutant_loot = { GUI = gui },
+		SendScriptCallback = function(name, a, b)
+			w.sent[#w.sent + 1] = { name = name, a = a, b = b }
+			if w.on_use then w.on_use(a, b) end
+		end,
+		ui_mutant_loot = { GUI = gui, loot_mutant = function(_, _, loot)
+			w.rolls = (w.rolls or 0) + 1
+			local count = w.roll_override or opts.roll
+			if count then loot.mutant_part_flesh_eye = { count = count } end
+		end },
 	})
 	f.w = w
 	function f.add(o)
@@ -118,6 +129,9 @@ case("the window does not open", function()
 	check(#f.w.sent == 1, "the body is used")
 	f.run(6000)
 	check(f.has("[skin-stand] FAIL open: not done in 5 s") and f.w.looted == 0, "no window in 5 s: the open step fails by name")
+	local late = {}
+	f.env.ui_mutant_loot.loot_mutant("flesh_normal", 1, late, nil, true, f.w.byid[700])
+	check(not next(late), "a pending roll loses authorization at the window timeout")
 end)
 
 case("no animation", function()
@@ -144,6 +158,79 @@ case("a mutant there before the ask", function()
 	f.add(object(700, "flesh_normal", vec(a.x, a.y, a.z)))
 	f.run(500)
 	check(#f.w.runs == 1 and f.w.runs[1].ctx.target_id == 700, "the one that came after the ask is")
+end)
+
+local function use_probe_body(f)
+	f.run(11000)
+	local a = f.w.requests[1].args
+	local body = f.add(object(700, "flesh_normal", vec(a.x, a.y, a.z)))
+	f.run(500)
+	body.alive_now = false
+	f.run(4000)
+	return body
+end
+
+local function empty_roll_for_player(mode, line)
+	local f = fixture({ knife = true, line = line })
+	local ui = f.env.ui_mutant_loot
+	local outside = object(701, "flesh_normal")
+	local other, same_id, creating, repeated = {}, {}, {}, {}
+	local loot = { mutant_part_flesh_eye = { count = 0 } }
+	f.w.on_use = function(body, actor)
+		ui.loot_mutant("flesh_normal", 1, other, actor, true, outside)
+		ui.loot_mutant("flesh_normal", 1, same_id, nil, true, object(700, "flesh_normal"))
+		ui.loot_mutant("flesh_normal", 1, creating, actor, false, body)
+		ui.loot_mutant("flesh_normal", 1, loot, nil, true, body)
+		ui.loot_mutant("flesh_normal", 1, repeated, nil, true, body)
+	end
+	local body = use_probe_body(f)
+	check(f.w.rolls == 5 and not next(other) and not next(creating), mode .. ": original rolls run and unrelated rolls stay empty")
+	check(not next(same_id), mode .. ": a different corpse with ID 700 cannot consume the probe roll")
+	check(not next(repeated), mode .. ": the probe corpse can only receive one filler roll")
+	check(loot.mutant_part_flesh_meat and loot.mutant_part_flesh_meat.count == 1, mode .. ": the granted empty roll yields one meat part")
+
+	f.w.shown, ui.GUI.id = true, outside:id()
+	f.run(500)
+	check(f.w.looted == 0, mode .. ": Loot All waits for the probe corpse's window")
+	if loot.mutant_part_flesh_meat then ui.GUI.id = body:id() end
+	f.run(500)
+	if f.w.queued[1] then f.w.queued[1]:on_enter() end
+	f.run(500)
+	check(f.w.looted == 1 and f.count("animation mutant_skin plays for body 700") == 1
+		and f.has("done: the skinning animation played"), mode .. ": the correct window loots and animates once")
+	local reused, after_done = object(700, "flesh_normal"), {}
+	reused.alive_now = false
+	f.w.byid[700] = reused
+	ui.loot_mutant("flesh_normal", 1, after_done, nil, true, reused)
+	check(not next(after_done), mode .. ": a later corpse reusing ID 700 stays empty after completion")
+end
+
+case("Co-op player fills an empty roll after the host grants use", function()
+	empty_roll_for_player("Co-op", "-coop_connect 127.0.0.1:28000 -coop_probe skinp")
+end)
+
+case("Server player fills an empty roll after the map server grants use", function()
+	empty_roll_for_player("Server", "-coop_connect 127.0.0.1:28000 -coop_operator token -coop_probe skinp")
+end)
+
+case("the roll hook cannot attach", function()
+	local f = fixture({ knife = true })
+	f.env.ui_mutant_loot.loot_mutant = nil
+	use_probe_body(f)
+	check(#f.w.sent == 0 and f.has("FAIL settle: ui_mutant_loot.loot_mutant is not here"),
+		"an unavailable roll hook fails before the corpse use callback")
+end)
+
+case("an existing positive roll is preserved", function()
+	local f = fixture({ knife = true, roll = 2 })
+	local body = use_probe_body(f)
+	local loot = {}
+	f.env.ui_mutant_loot.loot_mutant("flesh_normal", 1, loot, f.env.db.actor, true, body)
+	check(loot.mutant_part_flesh_eye.count == 2 and not loot.mutant_part_flesh_meat, "a positive roll does not get a filler part")
+	f.w.roll_override = 0
+	local second = {}
+	f.env.ui_mutant_loot.loot_mutant("flesh_normal", 1, second, f.env.db.actor, true, body)
+	check(not second.mutant_part_flesh_meat, "a positive fresh roll also consumes the authorization")
 end)
 
 probe.summary()

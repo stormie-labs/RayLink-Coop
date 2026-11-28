@@ -23,6 +23,7 @@ local NO_VERTEX = 4294967295
 local t0, next_poll, finished = nil, 0, false
 local step, step_until, asked -- the step running, its deadline, whether it asked the debug already
 local point, mutant_id, loot_at, played_at
+local loot_body, loot_until
 local before = {}
 
 local function out(fmt, ...)
@@ -37,8 +38,13 @@ local function now()
 	return ok and type(t) == "number" and t or time_global()
 end
 
-local function fail(why)
+local function finish()
 	finished = true
+	loot_body, loot_until = nil, nil
+end
+
+local function fail(why)
+	finish()
 	out("FAIL %s: %s", tostring(step), why)
 end
 
@@ -108,6 +114,24 @@ local function watch_animations()
 	end)
 end
 
+-- Only the fresh roll for this use of the probe's corpse can supply a part for the real Loot All path.
+local function ensure_probe_loot()
+	return coop_mods_core.wrap(ui_mutant_loot, "loot_mutant", "stand.skin_loot", function(roll)
+		return function(section, clsid, loot, npc, dont_create, victim)
+			if loot_body and now() >= loot_until then loot_body, loot_until = nil, nil end
+			if not (loot_body and victim == loot_body and dont_create == true) then
+				return roll(section, clsid, loot, npc, dont_create, victim)
+			end
+			loot_body, loot_until = nil, nil
+			roll(section, clsid, loot, npc, dont_create, victim)
+			for _, part in pairs(loot) do
+				if part.count > 0 then return end
+			end
+			loot.mutant_part_flesh_meat = { count = 1 }
+		end
+	end)
+end
+
 local steps = {}
 
 function steps.knife()
@@ -163,14 +187,16 @@ function steps.settle(t)
 	if t < step_until then return true end
 	local body = level.object_by_id(mutant_id)
 	if not body then return fail("the body " .. mutant_id .. " is gone") end
+	if not ensure_probe_loot() then return fail("ui_mutant_loot.loot_mutant is not here") end
+	go("open")
+	loot_body, loot_until = body, step_until
 	SendScriptCallback("monster_on_actor_use_callback", body, db.actor)
 	out("the body %d is used", mutant_id)
-	return go("open")
 end
 
 function steps.open()
 	local gui = ui_mutant_loot.GUI
-	if not (gui and gui:IsShown()) then return end
+	if not (gui and gui:IsShown() and gui.id == mutant_id) then return end
 	out("the loot window is open for body %d", mutant_id)
 	loot_at = now()
 	gui:OnButton_LootAll() -- the window's "loot all" button
@@ -180,7 +206,7 @@ end
 
 function steps.animation()
 	if played_at then
-		finished = true
+		finish()
 		out("done: the skinning animation played")
 	end
 end
@@ -211,10 +237,7 @@ local function update()
 			fail(string.format("not done in %d s", STEP_MS[running] / 1000))
 		end
 	end)
-	if not ok then
-		finished = true
-		out("FAIL %s: %s", tostring(step), tostring(err))
-	end
+	if not ok then fail(tostring(err)) end
 end
 
 function on_game_start()

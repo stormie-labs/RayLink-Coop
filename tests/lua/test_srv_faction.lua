@@ -24,6 +24,9 @@ local ALL = { { id = 501, peer = 1, in_world = true }, { id = 502, peer = 2, in_
 
 SETUP_HOOK = function(M)
 	local e = M.env
+	M.stash = M.stash or {}
+	e.coop.stash_get = function(key) return M.stash[key] end
+	e.coop.stash_set = function(key, value) M.stash[key] = value return true end
 	M.declared, M.changed = {}, {}
 	e.AddScriptCallback = function(name) M.declared[name] = true end
 	e.RegisterScriptCallback("coop_faction_changed", function(...) M.changed[#M.changed + 1] = { ... } end)
@@ -79,6 +82,7 @@ local function reload(old, community)
 	local M = machine("client", old.self_peer)
 	setup_world(M, old.nick)
 	M.players = old.players
+	M.stash = old.stash
 	M.active = true
 	SETUP_HOOK(M)
 	for k, v in pairs(Hm.storage_state) do M.storage_state[k] = v end
@@ -140,7 +144,11 @@ do
 	check(count_sent(A, "coop_fac_req") == 1, "she asks the world once she is in the game")
 	tick(A)
 	check(count_sent(A, "coop_fac_req") == 1, "and not every frame")
+	fire(A, "coop_world_back")
+	tick(A)
+	check(count_sent(A, "coop_fac_req") == 1, "Server rejoin sends one faction request across first update and world back")
 	pump()
+	check(not has_log(Hm, "faction_request_rate"), "Server rejoin produces no faction_request_rate line in the world log")
 	check(A.env.get_actor_true_community() == "dolg" and comm(A) == "actor_dolg", "her true faction is Duty again ("
 		.. tostring(A.env.get_actor_true_community()) .. ")")
 	check(A.storage_state.default_faction == "dolg", "her m_data says Duty")
@@ -154,6 +162,92 @@ do
 	tick(B)
 	pump()
 	check(B.env.get_actor_true_community() == "stalker" and comm(B) == "actor_stalker", "boris stays a loner")
+end
+
+section("Server rejoin while the first request is queued")
+do
+	split_setup()
+	fire(A, "actor_on_update")
+	NOW = NOW + 500
+	fire(A, "coop_world_back")
+	fire(A, "actor_on_update")
+	NOW = NOW + 1500
+	fire(A, "actor_on_update")
+	pump()
+	check(not has_log(Hm, "faction_request_rate"), "Server batched rejoin produces no faction_request_rate line")
+	check(count_sent(A, "coop_fac_req") == 1, "Server keeps one request outstanding across the rejoin reset")
+end
+
+section("Server rejoin rebuilds client Lua while the reply is pending")
+do
+	split_setup()
+	fire(A, "actor_on_update")
+	local function take_faction_event(name, to)
+		for i, event in ipairs(QUEUE) do
+			if event.name == name and event.to == to then return table.remove(QUEUE, i) end
+		end
+		error("missing " .. name)
+	end
+	local request = take_faction_event("coop_fac_req", Hm)
+	Hm.handlers.coop_fac_req(request.payload, request.from)
+	local reply = take_faction_event("coop_fac", A)
+	NOW = NOW + 500
+	A = reload(A, "actor_army")
+	fire(A, "actor_on_update")
+	pump()
+	check(not has_log(Hm, "faction_request_rate"), "Server same-peer client Lua rebuild produces no faction_request_rate line")
+	check(count_sent(A, "coop_fac_req") == 0, "rebuilt client waits for its outstanding faction request")
+	A.handlers.coop_fac(reply.payload, reply.from)
+	NOW = NOW + 10000
+	fire(A, "actor_on_update")
+	check(comm(A) == "actor_stalker" and count_sent(A, "coop_fac_req") == 0,
+		"the reply from before the Lua rebuild satisfies the rejoin")
+end
+
+section("a refresh is spaced from the accepted reply")
+do
+	split_setup()
+	fire(A, "actor_on_update")
+	NOW = NOW + 500
+	pump()
+	local initial = last_sent(A, "coop_fac_req")
+	check(count_sent(A, "coop_fac_req") == 1, "the world answers the initial faction request")
+	NOW = NOW + 500
+	fire(A, "actor_on_first_update")
+	fire(A, "actor_on_update")
+	NOW = NOW + 500
+	fire(A, "coop_world_back")
+	fire(A, "actor_on_update")
+	NOW = NOW + 999
+	fire(A, "actor_on_update")
+	check(count_sent(A, "coop_fac_req") == 1, "the rejoin waits through 1999 ms after the accepted reply")
+	pump()
+	NOW = NOW + 1
+	fire(A, "actor_on_update")
+	pump()
+	check(count_sent(A, "coop_fac_req") == 2, "the rejoin sends one refresh at 2000 ms")
+	local refresh = last_sent(A, "coop_fac_req")
+	check(type(initial.r) == "number" and type(refresh.r) == "number" and refresh.r ~= initial.r,
+		"a refresh after an accepted reply gets a distinct request ID")
+	check(not has_log(Hm, "faction_request_rate"), "the world accepts the deferred faction refresh")
+	NOW = NOW + 10000
+	fire(A, "actor_on_update")
+	check(count_sent(A, "coop_fac_req") == 2, "the accepted refresh stops the retry")
+end
+
+section("Server retries a delayed faction request with its original ID")
+do
+	split_setup()
+	fire(A, "actor_on_update")
+	local initial = last_sent(A, "coop_fac_req")
+	NOW = NOW + 10000
+	fire(A, "actor_on_update")
+	local retry = last_sent(A, "coop_fac_req")
+	check(count_sent(A, "coop_fac_req") == 2 and type(initial.r) == "number" and retry.r == initial.r,
+		"the unanswered faction retry keeps the original request ID")
+	pump()
+	check(not has_log(Hm, "faction_request_rate") and count_sent(Hm, "coop_fac") == 1,
+		"the world coalesces a retry arriving in the first request's frame")
 end
 
 section("two players in two factions, a second change of the same player")

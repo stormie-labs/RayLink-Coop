@@ -106,6 +106,10 @@ do
 	check(count_sent(B, "coop_fac_req") == 1, "the client asks the host once it is in the game")
 	tick(B)
 	check(count_sent(B, "coop_fac_req") == 1, "and not every frame")
+	NOW = NOW + 2000
+	fire(B, "coop_world_back")
+	tick(B)
+	check(count_sent(B, "coop_fac_req") == 1, "Co-op rejoin sends one faction request while its reply is pending")
 	pump()
 	check(comm(B) == "actor_dolg", "boris is in Duty now (" .. comm(B) .. ")")
 	check(has_tip(B, "While you were away the group joined the Duty faction."), "and is told why")

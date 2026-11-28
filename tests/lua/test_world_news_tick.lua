@@ -10,7 +10,9 @@ local DECIDES = { hostplay = true, srv_world = true, srv_map = true, none = fals
 
 local function stock_tip() return true end
 
+local run_hostplay = false
 for _, set in ipairs(modes.names()) do
+	run_hostplay = run_hostplay or set == "hostplay"
 	MODE = "host"
 	local passes, fails = PASSES or 0, FAILS or 0
 	dofile("tests/lua/support/stubs.lua")
@@ -69,6 +71,80 @@ for _, set in ipairs(modes.names()) do
 	NOW = NOW + 500
 	SendScriptCallback("actor_on_update")
 	check((dynamic_news_helper.send_tip ~= offline) == DECIDES[set], set .. ": the session's next tick takes it over where it is decided")
+end
+
+if run_hostplay then
+	local passes, fails = PASSES or 0, FAILS or 0
+	dofile("tests/lua/support/stubs.lua")
+	PASSES, FAILS = passes, fails
+	dofile("tests/lua/support/script_sets.lua")
+	coop.players = function()
+		return { { id = 0, is_self = true }, { id = 1 } }
+	end
+	level.name = function() return "l01_escape" end
+	level.present = function() return false end
+	local community = "zombied"
+	local npc = {
+		alive = function() return true end, clsid = function() return 1 end, best_enemy = function() return nil end,
+		id = function() return 42 end,
+		character_community = function() return community end, character_name = function() return "Cordon" end,
+		character_icon = function() return "icon_cordon" end,
+		section = function() return "sim_default_stalker" end,
+	}
+	db.OnlineStalkers, db.storage = { 42 }, { [42] = { object = npc } }
+	local shown = {}
+	dynamic_news_helper = {
+		IsInvalidMap = function() return false end,
+		list_actor_squad_by_id = function() return {} end,
+		GetTimePharseAsString = function() return "morning" end,
+		GetCommunityDescription = function() return "Loner" end,
+		send_tip = function(message) shown[#shown + 1] = message end,
+	}
+	local mod = setmetatable({}, { __index = _G })
+	mod.class = function(name) mod[name] = {} end
+	mod.get_actor_true_community = function() return "stalker" end
+	mod.IsStalker = function() return true end
+	mod.get_object_story_id = function() end
+	mod.character_community = function(speaker) return speaker:character_community() end
+	mod.strformat = string.format
+	mod.utils_data = { collect_translations = function(key) return { key } end }
+	mod.device = function() return { is_paused = function() return false end } end
+	mod.xr_conditions = { surge_started = function() return false end, surge_complete = function() return true end }
+	mod.has_alife_info = function() return true end
+	mod.ResetTimeEvent = function() end
+	mod.item_device = { is_pda_charged = function() return true end }
+	mod.ui_options = { get = function(key)
+		if key == "alife/dynamic_news/message_duration" then return 7 end
+		return key == "alife/dynamic_news/time_news"
+	end }
+	local path = game_script("dynamic_news_manager")
+	local file = assert(io.open(path, "rb"))
+	local body = file:read("*a")
+	file:close()
+	setfenv(assert(loadstring(body, "@" .. path)), mod)()
+	dynamic_news_manager = mod
+
+	load_script_file("coop_mode")
+	modes.install(coop_mode, "hostplay")
+	load_coop_main()
+	load_script_file("coop_trust")
+	load_script_file("coop_core_world_news").on_game_start()
+	local manager = setmetatable({}, { __index = mod.DynamicNewsManager })
+	manager:__init()
+	mod.update_settings()
+
+	check(manager.queue.zombied == nil and manager:DumbZombie(), "hostplay: the zombie generator runs for an absent channel")
+	manager:TickNews()
+	check(#shown == 0 and #SENT == 0, "hostplay: an absent zombie channel produces no display or relay")
+
+	community = "stalker"
+	manager:GossipTime()
+	manager:TickNews()
+	local news = SENT[1]
+	local fields = news and coop_main.decode(news.payload)
+	check(#shown == 1 and shown[1] == "st_dyn_news_time_morning_" and #SENT == 1
+		and news.name == "core.news" and news.target == -1 and fields.m == shown[1] and fields.h == "Cordon, Loner",
+		"hostplay: stalker gossip from the host map is displayed and relayed")
 end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

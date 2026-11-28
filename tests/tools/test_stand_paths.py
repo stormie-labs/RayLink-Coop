@@ -1,6 +1,7 @@
 """The player-path scenarios of tools/stand (tools/stand/player_paths.ps1): one scenario per path and mode, each in the
 registry and in its mode's runner on the stand kinds its path exists on, with a probe of its own, and a judge that names
 every real symptom of its path (the scenarios' -DryRun) in the lines the runner fails on."""
+import json
 import re
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ PATHS = {
     "bolts": ("coop_zz_bolts.script", {"group": ("boltsh", "boltsp"), "server": ("boltsp",)}, ("gamma", "anomaly"), 4),
     "throw": ("coop_zz_throw.script", {"group": ("throwp",), "server": ("throwp",)}, ("gamma", "anomaly"), 6),
     "skinning": ("coop_zz_skin.script", {"group": ("skinp",), "server": ("skinp",)}, ("gamma",), 3),
-    "hits": ("coop_zz_hits.script", {"group": ("hitsh", "hitsp"), "server": ("hitsp",)}, ("gamma", "anomaly"), 6),
+    "hits": ("coop_zz_hits.script", {"group": ("hitsh", "hitsp"), "server": ("hitsp",)}, ("gamma", "anomaly"), 10),
     "sidor_board": ("coop_zz_sidor.script", {"group": ("sidorp",), "server": ("sidorp",)}, ("gamma", "anomaly"), 6),
 }
 MODES = {"group": "hostplay", "server": "srv"}
@@ -65,6 +66,213 @@ def test_each_player_path_scenario_starts_its_probe_roles_and_has_no_stand_root(
     # the runner passes the stand: a scenario names no stand root of its own, the stand of either kind is the runner's
     assert not re.search(r"[A-Za-z]:\\\\?[A-Za-z]", text) and re.search(r"^\s*\[string\]\$Stand,\s*$", text, re.M), name
     assert ". (Join-Path $PSScriptRoot 'player_paths.ps1')" in text and f"Write-PathVerdict '{name}' $problems" in text
+
+
+HIT_SAMPLE = "[hits-stand] hit 1 by the shooter: {hp} off, bone {bone}, health 0.790000, dist {dist} m, ammo {ammo}, sample target {target}"
+HIT_DEAD = "[hits-stand] dead after {hits} hit(s) by the shooter, {others} by others, at 15.1 m, difficulty 1, target {target}"
+HIT_GROK = "[hits-stand] ballistics grok_bo"
+HIT_PLACEMENT = "[hits-stand] firing line shooter -82.600 -21.700 -225.400, target -68.600 -21.500 -231.000"
+
+
+def hit_samples(hp="0.210000", bone=12, count=5, dist="15.125", ammo="ammo_5.45x39_fmj", barrel=None):
+    suffix = f", barrel {barrel}" if barrel is not None else ""
+    return [HIT_SAMPLE.format(hp=hp, bone=bone, dist=dist, ammo=ammo, target=i) + suffix
+            for i in range(1, count + 1)]
+
+
+def hit_deaths(hits=5, targets=range(1, 6), contaminated=None):
+    return [HIT_DEAD.format(hits=hits, target=target, others=int(target == contaminated)) for target in targets]
+
+
+JUDGE_DRIVER = r"""
+param($Root, $Fixture)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Root 'tools\stand_common.ps1')
+. (Join-Path $Root 'tools\stand\player_paths.ps1')
+$case = Get-Content -LiteralPath $Fixture -Raw | ConvertFrom-Json
+if ($case.Mode -in @('Co-op', 'Server')) {
+    Get-HitsProblems $case.Single $case.Lines $case.Mode
+} else {
+    $deciders = @{}
+    foreach ($entry in $case.Deciders.PSObject.Properties) { $deciders[$entry.Name] = $entry.Value }
+    Get-ThrowProblems $case.Lines $deciders
+}
+"""
+
+
+@pytest.fixture
+def judge(work):
+    driver = work / "judge.ps1"
+    driver.write_text(JUDGE_DRIVER, encoding="utf-8")
+
+    def run(mode, lines, *, single=(), deciders=None):
+        fixture = work / "fixture.json"
+        fixture.write_text(json.dumps(dict(Mode=mode, Lines=lines, Single=single, Deciders=deciders or {})), encoding="utf-8")
+        done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver), str(ROOT), str(fixture)],
+                              capture_output=True, text=True, timeout=30)
+        assert done.returncode == 0 and not done.stderr, done.stdout + done.stderr
+        return done.stdout.splitlines()
+
+    return run
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode,count", [("Co-op", 5), ("Server", 6)])
+def test_hit_damage_agrees_on_the_same_bone_even_when_death_counts_differ(mode, count, judge):
+    single = [HIT_PLACEMENT, *hit_samples(), *hit_deaths(7)]
+    lines = [HIT_PLACEMENT, *hit_samples("0.210500", dist="15.225"), *hit_deaths(count)]
+    assert judge(mode, lines, single=single) == []
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+def test_hit_damage_disagrees_on_the_same_bone_even_when_death_counts_match(mode, judge):
+    single = [HIT_PLACEMENT, *hit_samples(), *hit_deaths()]
+    lines = [HIT_PLACEMENT, *hit_samples("0.210501"), *hit_deaths()]
+    assert judge(mode, lines, single=single) == [f"{mode}: bone 12 damage differs by up to 0.000501 HP (tolerance 0.000500 HP)"]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+@pytest.mark.parametrize("other,expected", [
+    (hit_samples(count=4), ["bone 12: 5 in single player, 4 in {mode}"]),
+    (hit_samples(bone=21), ["bone 12: 5 in single player, 0 in {mode}", "bone 21: 0 in single player, 5 in {mode}"]),
+    (["[hits-stand] hit 5 by the shooter: 1.000000 off, bone from_death_callback, health -1.000000"], [
+        "bone 12: 5 in single player, 0 in {mode}"]),
+    (hit_samples(dist="15.626"), ["bone 12: 0 comparable samples in {mode}, need 5 (same ammo and within 0.5 m)"]),
+    (hit_samples(ammo="ammo_5.45x39_ap"), ["bone 12: 0 comparable samples in {mode}, need 5 (same ammo and within 0.5 m)"]),
+])
+def test_hit_damage_requires_complete_matched_bone_coverage(mode, other, expected, judge):
+    single = [HIT_PLACEMENT, *hit_samples(), *hit_deaths()]
+    lines = [HIT_PLACEMENT, *other, *hit_deaths()]
+    assert judge(mode, lines, single=single) == [
+        "incomplete hit coverage, " + problem.format(mode=mode) for problem in expected]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+@pytest.mark.parametrize("targets", [(1, 2, 3, 4), (1, 2, 3, 4, 99)], ids=["missing-death", "wrong-target"])
+def test_hit_trials_require_the_samples_own_death_summary(mode, targets, judge):
+    single = [HIT_PLACEMENT, *hit_samples(), *hit_deaths()]
+    lines = [HIT_PLACEMENT, *hit_samples(), *hit_deaths(targets=targets)]
+    assert judge(mode, lines, single=single) == [
+        f"{mode}: incomplete hit coverage, target 5 has no completed trial",
+        f"incomplete hit coverage, bone 12: 5 in single player, 4 in {mode}",
+    ]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+def test_hit_trials_exclude_outside_hits_after_the_sample(mode, judge):
+    single = [HIT_PLACEMENT, *hit_samples(), *hit_deaths()]
+    lines = [HIT_PLACEMENT, *hit_samples(), *hit_deaths(contaminated=5)]
+    assert judge(mode, lines, single=single) == [
+        f"{mode}: 1 hit(s) on the dog by others: not the shooter's count",
+        f"{mode}: incomplete hit coverage, target 5 took 1 hit(s) by others",
+        f"incomplete hit coverage, bone 12: 5 in single player, 4 in {mode}",
+    ]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+@pytest.mark.parametrize("distance", ["1.125", "12.999999", "17.000002", "17.001"])
+def test_hit_trials_use_impact_range_even_when_both_runs_match(mode, distance, judge):
+    lines = [HIT_PLACEMENT, *hit_samples(dist=distance), *hit_deaths()]
+    assert judge(mode, lines, single=lines) == [
+        *(f"{run}: incomplete hit coverage, target {i} impact at {distance} m is outside 13-17 m"
+          for run in ("single player", mode) for i in range(1, 6)),
+        "incomplete hit coverage, no valid bone samples in either run",
+    ]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+@pytest.mark.parametrize("barrel,expected", [
+    ("0.730000", ["incomplete hit coverage, bone 12: 0 comparable samples in {mode}, need 5 "
+                  "(same ammo, within 0.5 m and barrel condition within 0.005)"]),
+    ("0.729000", []),
+    (None, ["{mode}: incomplete hit coverage, target 5 has no effective barrel reading",
+            "incomplete hit coverage, bone 12: 5 in single player, 4 in {mode}"]),
+    ("unavailable", ["{mode}: incomplete hit coverage, target 5 has no effective barrel reading",
+                     "incomplete hit coverage, bone 12: 5 in single player, 4 in {mode}"]),
+])
+def test_hit_trials_require_matching_effective_barrel_in_gamma(mode, barrel, expected, judge):
+    single = [HIT_GROK, HIT_PLACEMENT, *hit_samples(barrel="0.724000"), *hit_deaths()]
+    samples = hit_samples(barrel=barrel)
+    if barrel in (None, "unavailable"):
+        samples[:4] = hit_samples(count=4, barrel="0.724000")
+    lines = [HIT_GROK, HIT_PLACEMENT, *samples, *hit_deaths()]
+    assert judge(mode, lines, single=single) == [problem.format(mode=mode) for problem in expected]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+def test_hit_trials_cannot_treat_gamma_without_readings_as_stock(mode, judge):
+    lines = [HIT_GROK, HIT_PLACEMENT, *hit_samples(), *hit_deaths()]
+    assert judge(mode, lines, single=lines) == [
+        *(f"{run}: incomplete hit coverage, target {i} has no effective barrel reading"
+          for run in ("single player", mode) for i in range(1, 6)),
+        "incomplete hit coverage, no valid bone samples in either run",
+    ]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+def test_hit_trials_pair_compatible_barrels_when_distance_order_differs(mode, judge):
+    samples = hit_samples(barrel="0.724000")
+    samples[-1] = samples[-1].replace("15.125 m", "15.225 m").replace("0.724000", "0.900000")
+    other = samples[:]
+    other[0] = other[0].replace("15.125 m", "15.325 m")
+    assert judge(mode, [HIT_GROK, HIT_PLACEMENT, *other, *hit_deaths()],
+                 single=[HIT_GROK, HIT_PLACEMENT, *samples, *hit_deaths()]) == []
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+def test_hit_trials_reassign_a_pair_to_give_a_constrained_barrel_a_match(mode, judge):
+    def run(barrels):
+        samples = [f"{sample}, barrel {barrel}" for sample, barrel in zip(hit_samples(), barrels, strict=True)]
+        return [HIT_GROK, HIT_PLACEMENT, *samples, *hit_deaths()]
+
+    single = run(["0.724000", "0.730000", "0.800000", "0.900000", "1.000000"])
+    other = run(["0.728000", "0.720000", "0.800000", "0.900000", "1.000000"])
+    assert judge(mode, other, single=single) == []
+
+
+THROW_LIVE = "[throw-stand] live map=l01_escape"
+THROW_STALL = "device: frames run again after 7487 ms without one"
+THROW_MISS = "[throw-stand] FAIL early: no thrown bolt flew within 10 s (2 press(es); in hand: bolt 36898)"
+THROW_FLOWN = "[throw-stand] early bolt 36900 flew 6.0 m, 1.2 s after live"
+THROW_END = ["[throw-stand] late bolt 37036 flew 7.5 m, 70.0 s after live", "[throw-stand] done"]
+THROW_REFUSAL = "! [coop] throw of item 36898 by #1 refused: not in the player's inventory"
+INCONCLUSIVE = "the player: early throw inconclusive, player frames stalled for 7487 ms"
+NO_EARLY_FLIGHT = "the player: no bolt he threw right after the join flew (within 10 s)"
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("early,refused,problems", [
+    ([THROW_LIVE, THROW_STALL, THROW_MISS], False, [INCONCLUSIVE]),
+    ([THROW_LIVE, THROW_STALL, THROW_MISS], True, [INCONCLUSIVE, "map server 1: " + THROW_REFUSAL]),
+    ([THROW_LIVE, THROW_MISS, THROW_STALL], False, [NO_EARLY_FLIGHT, "the player: " + THROW_MISS]),
+    ([THROW_STALL, THROW_LIVE, THROW_MISS], False, [NO_EARLY_FLIGHT, "the player: " + THROW_MISS]),
+    ([THROW_LIVE, THROW_STALL, THROW_FLOWN], False, []),
+])
+def test_server_throw_judges_only_frame_stalls_inside_the_early_window(early, refused, problems, judge):
+    deciders = {"map server 1": [THROW_REFUSAL] if refused else []}
+    if refused:
+        deciders["the world server"] = []
+    assert judge("throw", [*early, *THROW_END], deciders=deciders) == problems
 
 
 # One PowerShell for every judge: each scenario's -DryRun, then a judge that misses a symptom, which its dry run must refuse.
