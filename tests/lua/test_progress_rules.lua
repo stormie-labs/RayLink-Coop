@@ -1,6 +1,7 @@
 -- F5-PRG-1: pure progress rules, real GAMMA formulas, every S4 answer set.
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/set_ini.lua")
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 local passed, failed = 0, 0
 local function test(name, fn)
 	local ok, why = pcall(fn)
@@ -12,7 +13,8 @@ local function read(path)
 	local s = f:read("*a"):gsub("\r", ""); f:close(); return s
 end
 local function load_module(name)
-	local f = io.open("gamedata/scripts/" .. name .. ".script", "rb")
+	local path = our_file("scripts", name .. ".script")
+	local f = path and io.open(path, "rb")
 	assert(f, "missing progress implementation: " .. name)
 	local s = f:read("*a"); f:close()
 	local env = setmetatable({}, { __index = _G })
@@ -229,11 +231,11 @@ for _, mode in ipairs(modes.names()) do
 		report.scavenging.experience = 100
 		local _, why = P.check("alice", 7, "skills_levels", initial(), report); eq(#why, 0)
 	end)
-	case("tracker_counters_and_framework_bounds", function()
+	case("tracker_counters_and_bounds", function()
 		P.note("alice", "kill", 2, { kind = "stalker" })
 		local _, why = P.check("alice", 7, "ish_kill_tracker", {}, { kills = 2 }); eq(#why, 0)
 		local v, why2 = P.check("alice", 7, "ish_kill_tracker", { kills = 2 }, { kills = 100 }); reason(why2, "kills: budget"); eq(v.kills, 2)
-		local _, why3 = P.check("alice", 7, "experience_framework_savedata", {}, { XP = -1 }); reason(why3, "bounds")
+		local _, why3 = P.check("alice", 7, "ish_kill_tracker", {}, { kills = -1 }); reason(why3, "bounds")
 	end)
 	case("gamma_tracker_saves_loads_and_clears_marker_history", function()
 		local tracker, saved = gamma_tracker(), {}
@@ -421,9 +423,9 @@ for _, mode in ipairs(modes.names()) do
 	end)
 	case("cyclic_and_oversized_reports_are_audited", function()
 		local cyclic = {}; cyclic.self = cyclic
-		local _, why = P.check("alice", 7, "experience_framework_savedata", {}, cyclic); reason(why, "bounds")
+		local _, why = P.check("alice", 7, "ish_kill_tracker", {}, cyclic); reason(why, "bounds")
 		local wide = {}; for i = 1, 2050 do wide[i] = 1 end
-		local _, why2 = P.check("alice", 7, "experience_framework_savedata", {}, wide); reason(why2, "bounds")
+		local _, why2 = P.check("alice", 7, "ish_kill_tracker", {}, wide); reason(why2, "bounds")
 	end)
 	case("all_stock_statistics_have_caps", function()
 		local report = { actor_statistics = {} }
@@ -493,11 +495,12 @@ for _, mode in ipairs(modes.names()) do
 		local _, why = P.check("alice", 7, nil, {}, {})
 		reason(why, "progress unknown key")
 	end)
-	case("framework_xp_requires_a_number", function()
-		local old = { XP = 10 }
-		local _, setup = P.check("alice", 7, "experience_framework_savedata", nil, old); eq(#setup, 0)
-		local accepted, why = P.check("alice", 7, "experience_framework_savedata", old, { XP = "1000" })
-		reason(why, "framework XP bounds"); eq(accepted.XP, 10)
+	case("counter_requires_a_number", function()
+		P.note("alice", "kill", 10, { kind = "stalker" })
+		local old = { kills = 10 }
+		local _, setup = P.check("alice", 7, "ish_kill_tracker", nil, old); eq(#setup, 0)
+		local accepted, why = P.check("alice", 7, "ish_kill_tracker", old, { kills = "1000" })
+		reason(why, "tracker: shape"); eq(accepted.kills, 10)
 	end)
 	case("real_haru_combat_loot_and_search_formulas", function()
 		H.skills_stats.strength.melee_damage = 1; H.skills_stats.survival.resistance = 1

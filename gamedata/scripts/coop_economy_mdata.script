@@ -20,14 +20,16 @@
 	   item_alias accepts a matching item under another stamp or its bare name (same_item), for parts, every se var
 	   and item riders. An unstamped holder's jam and camo can reach a differently stamped authority. A value for
 	   another item under the same id waits or is refused.
-	2. Item riders (m_data[key][item_id]) of addons that keep per-item state in their own m_data table
-	   (Powered Exos, 3DSS marks, Meat Spoiling, GAMMA pouches ...): the machine that holds the item polls its
-	   inventory and sends changed entries; the host stores and relays them. Addons declare keys with
+	2. Item riders (m_data[key][item_id]) of addons that keep per-item state in their own m_data table: the machine
+	   that holds the item polls its inventory and sends changed entries; the host stores and relays them. Each addon's
+	   adapter declares its keys at game start, before the first load and poll, with
 	   coop_economy_mdata.declare_item_key(key, { apply = function(id, value) end }).
 	3. Per-player m_data of stock scripts (sleepiness, thirst, psy health of arszi_psy, disguise, detector,
 	   radio frequency, items at a mechanic: MANIFEST): a client never saves, and its world comes from the host's save, where these
 	   keys hold the HOST's values. The client sends its own values to the host every 15 s when they changed;
-	   the host keeps them in its m_data under coop_peer_mdata[<character id>] in the host save.
+	   the host keeps them in its m_data under coop_peer_mdata[<character id>] in the host save. A bolt cannot be saved: a
+	   player's bolts travel in this record only, and the kit of a character made before his world puts its bolts there
+	   (record_kit_bolts).
 	   When a client loads the host's world, its own values replace the host's in m_data right after the
 	   save is read (alife_storage_manager.on_before_load_state), before any load_state callback (first
 	   visit: the keys are cleared, the scripts start from their defaults). Third-party mod keys (skills, XP,
@@ -800,20 +802,6 @@ local function imd_release_held()
 	for from, r in pairs(relay) do send_batches("imd", r, nil, from) end
 end
 
-local function declare_builtin_item_keys()
-	local list = {
-		{ "item_exo_device", "exo_devices" }, -- Powered Exos: power and PSU
-		{ "z_mark_switch", "mark_switch_current_marks" }, -- Mark Switch / 3DSS reticle
-		{ "scripted_canted_irons", "scripted_canted_irons" }, -- 3DSS canted sights
-		{ "magnifier_switch", "magnifier_switch_bone_states" }, -- 3DSS magnifier
-		{ "meat_spoiling", "expiration_table" }, -- Meat Spoiling clock
-		{ "mag_pouches", "pouches" }, -- GAMMA Mags Reloaded pouches
-		{ "speed_loaders", "speed_loaders" },
-	}
-	for _, e in ipairs(list) do
-		if rawget(_G, e[1]) or coop_util.module(e[1]) then declare_item_key(e[2]) end
-	end
-end
 
 -------------------------------------------------------------------------------
 -- 3. Per-player m_data
@@ -1017,6 +1005,32 @@ function player_value(avatar_id, key)
 	local m = m_data()
 	local e = m and peer_store(m, avatar_id, false)
 	return e and e.keys and e.keys[key]
+end
+
+-- The world's decider, a character made before his player is in the world (coop_menu_char.host_make_character): the bolts of
+-- his kit (TOLD_SOON sections) go into his record, their only carrier, and are not created. A bolt cannot be saved: one created
+-- into his offline character stays in the registry of the process that made it, and no join save, map server world or roster
+-- carries it. His machine makes them from the record under the leased ids of the process that decides for him (apply_surrogate,
+-- bolts_make), as for a returning player: the first as the slot's bolt (the stock's first bolt takes the empty slot), the rest
+-- as counts. `bolts` is always written ({} with none), so the record counts as told and his machine never makes the host's own
+-- counts of the save. The record starts new: what an earlier character under this id told is not his.
+-- `items`: the kit's sections. Returns the other sections in their order, or nil when his record cannot be written.
+function record_kit_bolts(avatar_id, items)
+	local m = m_data()
+	local e = m and peer_store(m, avatar_id, true)
+	if not e then return nil end
+	local rest, bolts, slot = {}, {}, nil
+	for _, sec in ipairs(items) do
+		if not TOLD_SOON[sec] then
+			rest[#rest + 1] = sec
+		elseif slot == nil then
+			slot = sec
+		else
+			bolts[sec] = (bolts[sec] or 0) + 1
+		end
+	end
+	e.keys = { bolts = bolts, bolt_slot = slot }
+	return rest
 end
 
 -------------------------------------------------------------------------------
@@ -1282,7 +1296,8 @@ end
 -- the key (wmd_owed[key][peer]) and gets the current value again alone, after a wait that doubles from one look to WMD_WAIT_MAX.
 -- The others are not sent it again. A value that did not reach every client is logged once per key and value (the sends here
 -- are quiet: coop_economy_core.send would log every try).
-local world_keys = { "player_created_stashes", "workshop_stashes" }
+-- The stock stash book; an adapter adds its own keys with register_world_key before the first snapshot or load.
+local world_keys = { "player_created_stashes" }
 local wmd_sig = {}
 local wmd_seeded = false -- clients got the current values with the host's save
 local wmd_next_poll = 0
@@ -1742,7 +1757,6 @@ local function install()
 	else
 		core.log("! se_save_var missing: entity script vars are not synced")
 	end
-	declare_builtin_item_keys()
 	patch_load_state()
 	install_clone_hook()
 end

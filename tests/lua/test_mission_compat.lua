@@ -153,6 +153,27 @@ if have_gamma then
 	mods.tasks_mystery_of_the_swamps.npc_on_use({ id = function() return 902 end }, proxy)
 	check(E.GIVEN.nta_mots_dead_ecolog_2_looted == true, "the client searching the second body does")
 
+	local core = load_script(H, "coop_mods_core")
+	load_script(H, "coop_mods_nta").on_game_start()
+	local give = E.give_info
+	local count = 0
+	E.give_info = function(info)
+		if info == "nta_mots_dead_ecolog_looted" then count = count + 1 end
+		return give(info)
+	end
+	local body = { id = function() return 901 end }
+	for _, set in ipairs({ "hostplay", "srv_map" }) do
+		modes.install(E.coop_mode, set)
+		E.GIVEN.nta_mots_dead_ecolog_looted, count = nil, 0
+		core.on_corpse_used(body, stalker(602))
+		check(count == 0, set .. ": an NPC search does not advance the Swamps task")
+		core.on_corpse_used(body, proxy)
+		check(count == 1 and E.GIVEN.nta_mots_dead_ecolog_looted == true,
+			set .. ": the client's ecologist search reaches the real Swamps task once (" .. count .. ")")
+	end
+	E.give_info = give
+	modes.live(E.coop_mode, function(name) return load_script(H, name) end)
+
 	print("== Skyfall: a client's hits on the static heli are counted")
 	local sky = mods.tasks_skyfall
 	sky.load_state({ skyfall_task_data = { static_heli_id = 950, barrels_ids = {} } })

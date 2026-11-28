@@ -1,0 +1,1683 @@
+--[[
+	Anomaly Coop - 245- Hideout Furniture - Aoldri (gamedata\scripts\coop_mods_hf.script): bind_hf_base,
+	bind_workshop_furniture, hf_monkeypatches, hf_obj_manager, placeable_furniture, placeable_radio, ui_furniture_light,
+	ui_furniture_piano, stash_capacities.
+
+	Furniture is world state: the host creates and removes it, keeps its data and owns the hidden boxes behind workbenches,
+	stoves and harvesters. A client runs the player's half (placement preview, dialogs, tool and fuel use from its own
+	inventory) and asks the host for the world half. The adapters of the mods that extend the furniture (Expansion, Gadgets,
+	Hideout Cat, Light Sources, Serious Workshop) attach to their own scripts and use what is shared here: the reach
+	(near_ok), the data mirror (publish, device_toggle, toggle_request), the frozen request (freeze_class), the hidden
+	boxes (add_box, box_ask, box_open, box_link), the dialog pickup (pickup_dialog), the sound request (sound_target,
+	sound_submit, sound_listeners, placed, whole, in_range), the status line (add_installed, furniture_installed), the checks
+	of a request (refuse, checked, request_id, run_level_action) and the end of a device an extension packs up itself
+	(packed_up). An extension's artefact harvester (set_harvester) is asked by the furniture's boxes, data and pickups.
+	The stash capacity is a move admission rule (hf_capacity, coop_mods_move_limits.add_rule). Verbs:
+
+	  mods.hf_place    client -> host  { i item, s section, x y z, ax ay az, d data }  place an item (the host builds the data
+	                                                           itself; d is not read)
+	  mods.hf_pickup   client -> host  { o object }            pack furniture up (the mod's own pickup, run with
+	                                                           the requester's character as the actor)
+	  mods.hf_takeall  client -> host  { o box }               pack an empty, registered HF stash up
+	  mods.hf_freeze   client -> host  { o object, f boolean } set furniture physics; hf_data carries is_frozen
+	  mods.hf_lamp     client -> host  { o, on }               lamp on/off (tools already used by the client)
+	  mods.hf_refuel   client -> host  { o, i fuel }           refill a lamp; hf_data carries the confirmed condition
+	  mods.hf_box      client -> host  { k kind, o owner }     the hidden box of a workbench / stove / harvester
+	  mods.hf_box_r    host -> client  { k, o, b box | -1 }    answer; the client opens the box when it is online
+	  mods.hf_data     host -> all     { o, d data | x, b? }   furniture data and optional harvester stash link
+	  mods.hf_radio    host -> all     { o, on, p, q, k, c, v, n }   what a placed radio plays
+	  mods.hf_radio_ctl client -> host { o, a action, p, q }   a client pressed a radio button
+	  mods.hf_piano_play player -> decider of his map { o, i instrument, n note, v volume }   a key of the piano
+	  mods.hf_piano_note decider -> players of the map { o, i, n, v }   the note for the other listeners
+	The host checks that the requester's character is near the furniture and, for placing, that the item is in
+	the requester's inventory and places exactly the section the item names.
+--]]
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
+
+local core = coop_mods_core
+local function log(fmt, ...) core.log("hf", fmt, ...) end
+
+local NEAR = 15 -- metres between the requester's character and the furniture
+local installed = {}
+local st = { place = 0, pickup = 0, lamp = 0, box = 0, refused = 0, data_out = 0, data_in = 0, radio_out = 0, radio_in = 0 }
+
+-- A player's request refused: counted and logged (the adapters of the extensions refuse theirs here too).
+function refuse(what, from, why)
+	st.refused = st.refused + 1
+	log("%s from #%s refused: %s", what, tostring(from), why)
+end
+
+local function wrapper_of(id)
+	local b = core.mod("bind_hf_base")
+	local f = b and core.fn(b, "get_wrapper")
+	if not f then return nil end
+	local ok, w = pcall(f, id)
+	return ok and w or nil
+end
+
+-- the furniture's reach, for the devices and sounds of the mods that extend it (their adapters ask it here)
+function near_ok(obj, who) return core.near(obj, who, NEAR) end
+wrapper = wrapper_of
+
+local function wrapper_fuel(w, condition)
+	if not (w and type(condition) == "number" and condition == condition) then return end
+	local fuel = math.max(0, math.min(1, condition))
+	if type(w.fuel) == "number" then w.fuel = fuel end
+	if type(w.condition) == "number" then w.condition = fuel end
+end
+
+-------------------------------------------------------------------------------
+-- Lamp tools and fuel: the host checks and spends them
+-------------------------------------------------------------------------------
+-- A light names the tool (i, host numbering), a refuel the fuel item. The host checks it is this player's and of the kind the
+-- lamp needs (coop_trust "hf_lamp_tool", "hf_refuel_item"), spends what the mod spends and answers mods.hf_item_r { i, r }:
+--   "took"  the host removed it: a plain item (the mod's discharge removes it), the last use of a multi-use one, a tool at its
+--           last step of condition (the mod's degrade removes it);
+--   "spent" the host spent a use of a multi-use item or a step of condition itself, through the stock setters (the item's
+--           writer, coop_mode.writes(item); its write is the item's new state and reaches the player's machine with the
+--           item's field versions, so nothing is left to his machine and nothing of his is checked afterwards);
+--   "left"  only a check that failed in "log" (the host could not see the item as his): his machine spends its own copy, an
+--           owner's own change;
+--   "no"    refused, or over the request rate (an explicit answer: the item never waits for silence): nothing spent.
+-- No answer is no answer: the request is held and nothing is spent on a timer; the item is free again when its answer comes
+-- or when it leaves the inventory. A request without the id, or with an id that is no number, fails a check of its own:
+-- "hf_refuel_item_id", "hf_lamp_tool_id"; in "log" it goes through as before, in "refuse" nothing is lit or refuelled.
+-- Facts: Co-op, the host's copy of the player's character and his items; Server, the map server of his level (core.on "host"
+-- passes the request there) with the same facts.
+-- wait: client, item -> { kind, lamp, revision }; done: client, item -> true (the host took it, its removal is on its way)
+local spend = { wait = {}, done = {}, TOOL_STEP = 0.05 }
+local fuel_revision = setmetatable({}, { __mode = "k" }) -- wrapper -> most recent authoritative condition message
+
+-- The tools a lamp needs (ui_furniture_light.toggle_light): its require_tool list, and matches for the old require_matches.
+local function lamp_tools(sec)
+	local tools = sec and parse_list and parse_list(ini_sys, sec, "require_tool") or {}
+	if sec and ini_sys:r_bool_ex(sec, "require_matches", false) then
+		tools[#tools + 1] = "matches"
+		tools[#tools + 1] = "box_matches"
+	end
+	return tools
+end
+
+-- What the mod's spend changes on item `obj` ("tool": degrade or discharge; "fuel": itms_manager.relocate_item_from_actor, one
+-- use): "u" and the uses of a multi-use item, "c" and the condition of a degradable tool, nil for a plain item.
+local function spend_state(obj, kind)
+	local sec = obj:section()
+	if IsItem("multiuse", sec) then return "u", obj:get_remaining_uses() end
+	if kind == "tool" and utils_item.is_degradable(obj) then return "c", obj:condition() end
+	return nil
+end
+
+-- Client: spends `obj` here as the mod does.
+local function spend_here(obj, kind)
+	if not obj then return end
+	if kind == "tool" and utils_item.is_degradable(obj) then utils_item.degrade(obj, spend.TOOL_STEP) else utils_item.discharge(obj) end
+end
+
+-- Host: is item `iid` (host numbering) carried by `who` and of one of `sections`? -> the item, or nil and why
+local function carried(iid, who, sections)
+	local id = type(iid) == "number" and iid > 0 and iid < 65535 and iid == math.floor(iid) and core.lid(iid) or nil
+	local se = type(id) == "number" and alife_object(id)
+	if not se then return nil, "no such item here" end
+	local sec = se:section_name()
+	local fits = false
+	for _, s in ipairs(sections) do
+		if s == sec then fits = true end
+	end
+	if not fits then return nil, string.format("the item is %s, the lamp takes %s", tostring(sec), table.concat(sections, ", ")) end
+	local root = core.root_of(id)
+	if root ~= who:id() then return nil, string.format("held by %s, his character is %d", tostring(root), who:id()) end
+	local obj = level.object_by_id(id)
+	if not obj then return nil, "the item is not online here" end
+	return obj
+end
+
+-- Host, the item's writer: spends what the mod spends, here. -> "took" (removed here) | "spent" (a use or a step
+-- spent here through the stock setters: the item's new state, on its way to the player's machine)
+local function host_spend(obj, kind)
+	local k, v = spend_state(obj, kind)
+	if k == nil or v == nil or (k == "u" and v <= 1) or (k == "c" and v <= spend.TOOL_STEP) then
+		alife_release_id(obj:id())
+		return "took"
+	end
+	spend_here(obj, kind)
+	return "spent"
+end
+
+-- Client: asks the host with item `obj` and waits for its answer. False: asked already (no second request), the host took it
+-- and its removal is not here yet (one item, one use), or not sent.
+local function client_ask(verb, t, obj, kind, lamp_id)
+	local id = obj:id()
+	if spend.wait[id] or spend.done[id] then return false end
+	t.i = core.hid(id)
+	local lamp = lamp_id and wrapper_of(lamp_id)
+	if not core.to_host(verb, t) then return false end
+	spend.wait[id] = { kind = kind, lamp = lamp, revision = lamp and fuel_revision[lamp] }
+	return true
+end
+
+-- Client: an item of `sec` in this player's inventory that neither waits for the host's answer nor was taken by
+-- the host, so that a second honest light or refuel uses another one. Second value: he holds one of `sec`, but it is busy.
+function spend.free_item(sec)
+	local found, busy = nil, false
+	db.actor:iterate_inventory(function(_, it)
+		if found or it:section() ~= sec then return end
+		local id = it:id()
+		if spend.wait[id] or spend.done[id] then busy = true else found = it end
+	end, db.actor)
+	return found, busy
+end
+
+-- Client: what the host did with the item we named.
+local function client_item_answer(t)
+	local id = core.lid(tonumber(t.i))
+	local w = type(id) == "number" and spend.wait[id]
+	if not w then return end -- not ours, or answered already
+	if t.r == "left" then
+		spend.wait[id] = nil
+		spend_here(level.object_by_id(id), w.kind)
+	elseif t.r == "spent" then
+		spend.wait[id] = nil -- the host spent it: its write brings the item's new state here
+	elseif t.r == "no" then
+		spend.wait[id] = nil
+		log("the host refused the %s of item %d: nothing spent", w.kind == "fuel" and "refuel" or "light", id)
+		return
+	elseif t.r == "took" then
+		-- "took": the host's removal (an entity release) and this answer (a Lua event) take separate channels; until the removal
+		-- is here the item is still in this inventory and must not be named again (as the mine's spent)
+		spend.wait[id] = nil
+		spend.done[id] = true
+	else
+		return -- no answer of this protocol: still waiting
+	end
+	-- An item reply also confirms a refill. A newer hf_data condition takes precedence if it arrived first.
+	if w.lamp and fuel_revision[w.lamp] == w.revision then wrapper_fuel(w.lamp, 1.0) end
+end
+
+-- Client: an item that left this inventory (the host's removal arrived, or it went elsewhere) waits for nothing. No timer: a
+-- request without its answer stays held.
+local function client_spend_tick()
+	if next(spend.wait) == nil and next(spend.done) == nil then return end
+	for id in pairs(spend.done) do
+		if not level.object_by_id(id) then spend.done[id] = nil end
+	end
+	for id in pairs(spend.wait) do
+		if not level.object_by_id(id) then spend.wait[id] = nil end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Hidden boxes (workbench, stove, harvester): asked from the host, opened when online
+-------------------------------------------------------------------------------
+local resolvers = {} -- host: kind -> function(owner_obj) -> box id
+local link_tables = { workshop = "workshop_stashes" } -- client mirrors the link here (add_box adds the others)
+local waiting = {} -- client: "kind:id" -> { at, on_ready }
+-- The artefact harvester of the extension that brings it (set_harvester): { is_device(obj), box_check(t, from, obj),
+-- stash_id(id), set_mapping(owner, box), links(), after(box_id, item, why, extra), demount(t, from), request_demount(obj) }.
+-- nil without one: the furniture's boxes, data and pickups know no harvester then.
+local harvester
+
+function set_harvester(h)
+	if h ~= nil and type(h) ~= "table" then return false end
+	harvester = h
+	return true
+end
+
+-- Extensions subclass this binder and share its furniture records. Keep their dependency checks with the provider.
+function require_binder_base()
+	local mod = core.mod("bind_hf_base")
+	local base = mod and mod.hf_binder_wrapper
+	if core.wrap(nil, "hf_binder_wrapper", "bind_hf_base.hf_binder_wrapper",
+		nil, "bind_hf_base", { required = true, present = not not base, reason = "class unavailable" }) then return base end
+end
+
+function require_furniture_data()
+	local mod = core.mod("hf_obj_manager")
+	if core.wrap(mod, "<script>", "hf_obj_manager", nil, "hf_obj_manager", { required = true }) then return mod end
+end
+
+-- A request's object id (host numbering) as this process's id; nil when it names none.
+function request_id(value)
+	return core.object_id(core.lid(core.object_id(value, false, true)), false, true)
+end
+
+-- Trust records failed checks in log mode too. A checked action still needs real
+-- objects, a reachable device and the actual owner's inventory to execute.
+function checked(name, ok, from, id)
+	return coop_trust.pass(name, ok and true or false, "player #%s, object %s", tostring(from), tostring(id)) and ok
+end
+
+local function known_link(kind, owner_id)
+	local key = link_tables[kind]
+	local t = key and alife_storage_manager.get_state()[key]
+	return type(t) == "table" and t[owner_id] or nil
+end
+
+local function open_box(box_id)
+	core.when_online(box_id, nil, function(box)
+		if hide_hud_inventory then hide_hud_inventory() end
+		box:use(db.actor)
+	end, 10000)
+end
+
+local function ask_box(kind, owner_id, on_ready)
+	local key = kind .. ":" .. tostring(owner_id)
+	local w = waiting[key]
+	if w and time_global() - w.at < 10000 then
+		w.on_ready = on_ready or w.on_ready
+		return
+	end
+	waiting[key] = { at = time_global(), on_ready = on_ready }
+	core.to_host("hf_box", { k = kind, o = core.hid(owner_id) })
+end
+
+local function host_box(t, from)
+	local kind, owner = t.k, request_id(t.o)
+	local resolve = type(kind) == "string" and resolvers[kind]
+	local obj = resolve and type(owner) == "number" and level.object_by_id(owner)
+	local who = core.avatar(from)
+	local box = -1
+	if kind == "harvester" and harvester and not harvester.box_check(t, from, obj) then
+		return core.to_peer(from, "hf_box_r", { k = kind, o = owner and core.hid(owner), b = box })
+	end
+	if not (obj and who and core.near(obj, who, NEAR) and coop_mode.writes(owner)) then
+		refuse("hf_box " .. tostring(kind), from, "unknown, far, or another writer's furniture")
+	else
+		local ok, id = pcall(resolve, obj)
+		if ok and type(id) == "number" then
+			box = id
+			st.box = st.box + 1
+		elseif not ok then
+			core.report("hf", "box " .. kind, id)
+		end
+	end
+	core.to_peer(from, "hf_box_r", { k = kind, o = t.o, b = box })
+end
+
+local function client_box_answer(t)
+	local kind, owner, box = t.k, core.lid(tonumber(t.o)), tonumber(t.b)
+	if type(kind) ~= "string" or not owner then return end
+	local key = kind .. ":" .. tostring(owner)
+	local w = waiting[key]
+	waiting[key] = nil
+	if not box or box < 0 or box >= 65535 then
+		core.hud("st_coop_mods_hf_box_refused", "The host could not open this storage.")
+		return
+	end
+	box = core.lid(box)
+	if kind == "harvester" and harvester and box then harvester.set_mapping(owner, box) end
+	local tname = link_tables[kind]
+	if tname then
+		local m = alife_storage_manager.get_state()
+		if type(m[tname]) ~= "table" then m[tname] = {} end
+		m[tname][owner] = box
+	end
+	if w and w.on_ready then
+		local ok, e = pcall(w.on_ready, box)
+		if not ok then core.report("hf", "box open", e) end
+	end
+end
+
+-- For the adapters of the mods whose furniture has a hidden box (Serious Workshop's workbench, the Expansion's stove):
+-- the host resolves it with `resolve(owner_obj) -> box id`; a client mirrors the link in m_data[link_key] when given.
+function add_box(kind, resolve, link_key)
+	resolvers[kind] = resolve
+	if link_key then link_tables[kind] = link_key end
+end
+box_ask, box_open, box_link = ask_box, open_box, known_link
+
+-------------------------------------------------------------------------------
+-- Furniture data (hf_obj_manager): the host's copy is mirrored
+-------------------------------------------------------------------------------
+local data_orig = {} -- update_data / delete_data originals
+
+-- The stock lamp saves its record on every binder update. What went out last, per object: { sig, rest, fuel, at }.
+-- The same record is repeated every DATA_REPEAT_MS for players who joined since. A change of the fuel alone goes out
+-- once a FUEL_MS or on a step of FUEL_STEP; any other change, and the lamp going out, go at once. A removed record and the
+-- end of the session forget what went out: the next session, or a new object with the same id, starts with nothing sent.
+local data_sent = {}
+local DATA_REPEAT_MS, FUEL_MS, FUEL_STEP = 3000, 1000, 0.001
+
+-- Record `d` without its condition, with the stash link: equal for two records that differ in fuel alone.
+local function rest_of(d, link)
+	local rest = {}
+	for k, v in pairs(d) do
+		if k ~= "condition" then rest[k] = v end
+	end
+	return (core.ser(rest) or "") .. link
+end
+
+-- Whether record `d` (serialized `s`, nil for a removed record) with stash link `box` goes out now; remembers it when it does.
+local function data_due(id, d, s, box)
+	local now, link = time_global(), "|" .. tostring(box)
+	local sig, fuel = (s or "x") .. link, d and d.condition
+	if type(fuel) ~= "number" then fuel = nil end
+	local last, rest = data_sent[id], nil
+	if last and now < last.at + DATA_REPEAT_MS then
+		if sig == last.sig then return false end
+		if fuel and last.fuel and now < last.at + FUEL_MS and math.abs(fuel - last.fuel) < FUEL_STEP
+			and (fuel > 0) == (last.fuel > 0) then
+			rest = rest_of(d, link)
+			if rest == last.rest then return false end
+		end
+	end
+	data_sent[id] = { sig = sig, rest = fuel and (rest or rest_of(d, link)), fuel = fuel, at = now }
+	return true
+end
+
+local function refresh_frozen_menu(w)
+	local pf = core.mod("placeable_furniture")
+	local refresh = core.fn(pf, "update_radial_gui")
+	local menu = pf and pf.RadialGUI
+	local target = core.fn(pf, "get_wrapper_at_crosshair")
+	if refresh and menu and menu:IsShown() and target and rawequal(target(), w) then refresh(w) end
+end
+
+local function host_publish_data(id)
+	if not core.active() then
+		if next(data_sent) then data_sent = {} end
+		return
+	end
+	if not coop_mode.writes(id) then return end
+	local hm = core.mod("hf_obj_manager")
+	local get = hm and core.fn(hm, "get_data")
+	if not get then return end
+	local ok, d = pcall(get, id)
+	local s = ok and type(d) == "table" and core.ser(d) or nil
+	local wire_id = core.hid(id)
+	if not wire_id then return end
+	local box
+	if harvester and harvester.is_device(level.object_by_id(id)) then
+		box = core.hid(harvester.stash_id(id)) or -1
+	end
+	if s and #s < 4500 then -- encode may triple it
+		if not data_due(id, d, s, box) then return end
+		core.publish("hf_data", { o = wire_id, d = s, b = box })
+	elseif not (ok and d) then
+		if not data_due(id, nil, nil, box) then return end
+		core.publish("hf_data", { o = wire_id, x = true, b = box })
+	end
+	st.data_out = st.data_out + 1
+end
+
+publish = host_publish_data
+
+-- Furniture `id` that an extension packed up itself (the harvester's demount), released already: its data leaves this
+-- process and every player's mirror, and it counts as packed.
+function packed_up(id)
+	if data_orig.delete then data_orig.delete(id) end
+	data_sent[id] = nil
+	core.publish("hf_data", { o = core.hid(id), x = true, b = -1 })
+	st.pickup = st.pickup + 1
+end
+
+-------------------------------------------------------------------------------
+-- Device toggles of the mods that extend Hideout Furniture (the alarm of Gadgets, the fan of the Expansion)
+-------------------------------------------------------------------------------
+-- Their stock toggles flip hf_obj_manager's is_on. The intent goes to the authority of the player's current map; the
+-- hf_data mirror carries the new state to the save and to the stock binders. Each device's adapter wraps its own toggle
+-- and registers its verb; this is the part they share, kept with the data it changes.
+
+-- The authority's handler of a toggle request for a device bound to `binding` ("<module>.init"), or nil when
+-- hf_obj_manager lacks what it needs (said loudly).
+function device_toggle(binding, verb)
+	local manager = core.mod("hf_obj_manager")
+	local can_read = core.wrap(manager, "get_data", "hf_obj_manager.get_data", nil, "hf_obj_manager", { required = true })
+	local can_write = core.wrap(manager, "set_data", "hf_obj_manager.set_data", nil, "hf_obj_manager", { required = true })
+	if not (can_read and can_write) then return nil end
+	return function(t, from)
+		local wire_id = core.object_id(t.o)
+		local id = wire_id and core.object_id(core.lid(wire_id))
+		local obj = id and level.object_by_id(id)
+		local device = obj and ini_sys:r_string_ex(obj:section(), "script_binding") == binding
+		if not coop_trust.pass(verb .. "_target", device, "player #%s, object %s: no matching device",
+			tostring(from), tostring(wire_id)) or not device then return end
+
+		local actor = coop_mode.where(from) == "here" and core.avatar(from)
+		if not coop_trust.pass(verb .. "_near", actor and near_ok(obj, actor), "player #%s, object %d: out of reach",
+			tostring(from), id) or not actor then return end
+
+		local data = manager.get_data(id) or {}
+		data.is_on = not data.is_on
+		-- update_data already publishes through its HF wrapper. Use set_data
+		-- with the full record so this action can explicitly publish it once.
+		manager.set_data(id, data)
+		host_publish_data(id)
+	end
+end
+
+-- The wrapper factory of a device's stock toggle: the authority runs `toggle` itself, a player's machine asks it.
+-- Dot Marks keeps the function by value when its markers are built.
+function toggle_request(verb, toggle)
+	return function(orig)
+		return function(id, ...)
+			if not core.active() then return orig(id, ...) end
+			local wire_id = core.object_id(id) and core.object_id(core.hid(id))
+			if not wire_id then return end
+			local t = { o = wire_id }
+			if coop_mode.leads_here() and coop_mode.actor_is_player() then
+				return toggle(t, core.self_peer())
+			end
+			if coop_mode.is_player_mirror() then return core.to_host(verb, t) end
+		end
+	end
+end
+
+local function scalar_table(d, max)
+	if type(d) ~= "table" then return nil end
+	local out, n = {}, 0
+	for k, v in pairs(d) do
+		local tv = type(v)
+		if type(k) == "string" and (tv == "number" or tv == "string" or tv == "boolean") then
+			n = n + 1
+			if n > (max or 64) then break end
+			out[k] = v
+		end
+	end
+	return out
+end
+
+local function client_data(t, from_level)
+	local id = core.lid(tonumber(t.o))
+	if not (id and data_orig.update and data_orig.delete) then return end
+	-- A writer can hear the world's relay of its own update. Keep its current live state.
+	if not from_level and not coop_mode.is_player_mirror() and level.object_by_id(id) and coop_mode.writes(id) then return end
+	st.data_in = st.data_in + 1
+	if t.b ~= nil and harvester then harvester.set_mapping(id, request_id(t.b)) end
+	if t.x == true then
+		pcall(data_orig.delete, id)
+		return
+	end
+	local d = core.deser(t.d)
+	if type(d) ~= "table" then return end
+	pcall(data_orig.delete, id)
+	pcall(data_orig.update, id, d)
+	if not coop_mode.is_player_mirror() then return end
+	local w = wrapper_of(id)
+	if not w then return end
+	if type(d.condition) == "number" then
+		fuel_revision[w] = d
+		wrapper_fuel(w, d.condition)
+	end
+	if type(d.is_frozen) == "boolean" then
+		w.is_frozen = d.is_frozen
+		refresh_frozen_menu(w)
+	end
+end
+
+local function install_data_mirror()
+	local hm = core.mod("hf_obj_manager")
+	core.wrap(hm, "update_data", "hf_obj_manager.update_data", function(orig)
+		data_orig.update = orig
+		return function(id, ...)
+			if core.active() and not coop_mode.writes(id) then return end
+			local r = orig(id, ...)
+			host_publish_data(id)
+			return r
+		end
+	end, "hf_obj_manager", { required = false })
+	core.wrap(hm, "delete_data", "hf_obj_manager.delete_data", function(orig)
+		data_orig.delete = orig
+		return function(id, ...)
+			-- Unregister can remove the ALife record before the stock data cleanup runs.
+			if not core.active() or not alife_object(id) then return orig(id, ...) end
+			if not coop_mode.writes(id) then return end
+			local r = orig(id, ...)
+			data_sent[id] = nil
+			core.publish("hf_data", { o = core.hid(id), x = true })
+			return r
+		end
+	end, "hf_obj_manager", { required = false })
+	if not hm then return end
+	core.on("hf_data", function(t, from)
+		if not coop_mode.decides_world() then
+			if from == 0 then client_data(t) end
+		else
+			local source = coop_mode.from_level(from)
+			if not coop_trust.pass("hf_data_sender", source, "unexpected furniture report from peer %s", tostring(from))
+				or not source then return end
+			-- A map server changed it: the world's save keeps it, every machine hears it.
+			client_data(t, true)
+			core.to_all("hf_data", t)
+		end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- Empty HF stashes: one operation on the map that has the box and the requester.
+-------------------------------------------------------------------------------
+local packing = {}
+
+local function is_hf_stash(obj)
+	return obj and ini_sys:r_string_ex(obj:section(), "placeable_type") == "stash"
+end
+
+-- A player's request on the map that has the object (t.o) and him: his machine asks the decider of his map, the
+-- deciding player's own process runs `action` at once.
+function run_level_action(verb, action, t)
+	if coop_mode.is_player_mirror() then return core.to_host(verb, t) end
+	if coop_mode.actor_is_player() and coop_mode.writes(request_id(t.o)) then
+		return action(t, core.self_peer())
+	end
+end
+
+local function pack_stash(box, player, book, section)
+	local id = box:id()
+	local request = { stash_id = id, cancel = false }
+	local ok, err = core.as_player(player, SendScriptCallback, "actor_on_stash_remove", request)
+	if not ok then core.report("hf", "stash removal callback", err) end
+	if not ok or request.cancel or not box:is_inv_box_empty() then return false end
+
+	-- Reserve the return item before deleting the box. Roll it back if the box is still there.
+	local item = alife_create_item(section, player)
+	if not item then return false end
+	local released, release_error = pcall(alife_release_id, id)
+	if not released then core.report("hf", "stash release", release_error) end
+	if alife_object(id) then
+		alife_release_id(item.id)
+		return false
+	end
+
+	book[id] = nil
+	local items = core.mod("coop_mods_items")
+	local note_owner = core.fn(items, "note_stash_owner")
+	if note_owner then note_owner(id, nil) end
+	level.map_remove_object_spot(id, "treasure")
+	if not coop_mode.decides_world() then
+		-- The world's stash book is sent to observers by the existing (chunked for large lists) m_data sync.
+		core.publish("stash_book", { b = core.hid(id), x = true })
+	end
+	st.pickup = st.pickup + 1
+	return true
+end
+
+local function host_takeall(t, from)
+	local wire_id = core.object_id(t.o, false, true)
+	local id = wire_id and core.object_id(core.lid(wire_id), false, true)
+	if not coop_trust.pass("hf_takeall_id", id ~= nil, "player #%s: invalid HF stash id", tostring(from)) or not id then return end
+	if packing[id] or not coop_mode.writes(id) then return end
+	local box, player = level.object_by_id(id), core.avatar(from)
+	local section = core.stash_section(id)
+	local matches = is_hf_stash(box) and type(section) == "string" and ini_sys:section_exist(section)
+		and ini_sys:r_string_ex(box:section(), "item_section") == section and IsInvbox(box) and alife_object(id) ~= nil
+	if not coop_trust.pass("hf_takeall_section", matches, "player #%s: box %d is not a registered HF stash", tostring(from), id)
+		or not matches then return end
+	if not coop_trust.pass("hf_takeall_near", player and core.near(box, player, NEAR), "player #%s: stash %d is out of reach", tostring(from), id)
+		or not player then return end
+	if not coop_mode.writes(player:id()) then return end
+	local empty = box:is_inv_box_empty()
+	if not coop_trust.pass("hf_takeall_empty", empty, "player #%s: stash %d still has items", tostring(from), id) or not empty then return end
+
+	local book = alife_storage_manager.get_state().player_created_stashes
+	packing[id] = true
+	local ok, packed = pcall(pack_stash, box, player, book, section)
+	packing[id] = nil
+	if not ok then core.report("hf", "packing stash", packed) end
+	return ok and packed
+end
+
+local function install_takeall()
+	local patch = core.mod("hf_monkeypatches")
+	if not core.wrap(patch, "<script>", "hf_monkeypatches", nil, "hf_monkeypatches", { required = false }) then return end
+	local ui = core.mod("ui_inventory")
+	if not core.wrap(ui, "<script>", "hf_monkeypatches.UIInventory.LMode_TakeAll", nil, "ui_inventory", { required = true }) then return end
+	core.wrap(ui and ui.UIInventory, "LMode_TakeAll", "hf_monkeypatches.UIInventory.LMode_TakeAll", function(orig)
+		return function(self, ...)
+			if not core.active() then return orig(self, ...) end
+			local box, bag = self:GetPartner(), self.CC["npc_bag"]
+			if not (bag and is_hf_stash(box)) or next(bag.indx_id) then return orig(self, ...) end
+			if run_level_action("hf_takeall", host_takeall, { o = core.hid(box:id()) }) then hide_hud_inventory() end
+		end
+	end, "hf_monkeypatches", { required = true })
+	core.on("hf_takeall", host_takeall, "host")
+	core.set_limit("hf_takeall", 5, 1)
+end
+
+-- The furniture's set_frozen asks the decider. The mods that extend the furniture bind LuaBind subclasses of its base
+-- binder; their adapters name them (freeze_class) and the same request serves them.
+local frozen_pass = { waiting = {} } -- set_frozen: the base's own; request: the wrapper factory; waiting: classes named before
+
+-- Wraps set_frozen of class `member` of mod table `mod` (script `script`) like the base's, once the base's is wrapped (now,
+-- or when install_frozen runs). LuaBind copies methods at class declaration: a class that still holds the base's own
+-- set_frozen is wrapped; one declared later inherits the wrapper already.
+function freeze_class(mod, member, script)
+	local function wrap_class(set_frozen, request)
+		local subclass = mod[member]
+		local label = script .. "." .. member .. ".set_frozen"
+		local _, setter = core.wrap(subclass, subclass and "set_frozen" or member .. ".set_frozen",
+			label, nil, script, { required = true })
+		if setter == set_frozen then
+			core.wrap(subclass, "set_frozen", label, request)
+		end
+	end
+	if frozen_pass.request then return wrap_class(frozen_pass.set_frozen, frozen_pass.request) end
+	frozen_pass.waiting[#frozen_pass.waiting + 1] = wrap_class
+end
+
+local function install_frozen()
+	local b = core.mod("bind_hf_base")
+	local cls = b and b.hf_binder_wrapper
+	local _, set_frozen = core.wrap(cls, cls and "set_frozen" or "hf_binder_wrapper.set_frozen",
+		"bind_hf_base.hf_binder_wrapper.set_frozen", nil, "bind_hf_base", { required = false })
+	if not b then return end
+	local hm = core.mod("hf_obj_manager")
+	local can_update = core.wrap(hm, "update_data", "bind_hf_base.hf_binder_wrapper.set_frozen prerequisites",
+		nil, "hf_obj_manager", { required = true })
+	local can_read = core.wrap(hm, "get_data", "hf_obj_manager.get_data", nil, "hf_obj_manager", { required = true })
+	if not (set_frozen and can_update and can_read) then return end
+	local function host_frozen(t, from)
+		local wire_id = core.object_id(t.o, false, true)
+		local id = wire_id and core.object_id(core.lid(wire_id), false, true)
+		local valid = id ~= nil and type(t.f) == "boolean"
+		if not coop_trust.pass("hf_freeze_args", valid, "player #%s: invalid freeze request", tostring(from)) or not valid then return end
+		if not coop_mode.writes(id) then return end
+		local w, player = wrapper_of(id), core.avatar(from)
+		local d = w and hm.get_data(id)
+		local movable = type(d) == "table" and not d.is_world_obj and w.object ~= nil
+		if not coop_trust.pass("hf_freeze_object", movable, "player #%s: furniture %d cannot be frozen or unfrozen", tostring(from), id)
+			or not movable then return end
+		if not coop_trust.pass("hf_freeze_near", player and core.near(w.object, player, NEAR), "player #%s: furniture %d is out of reach", tostring(from), id)
+			or not player then return end
+		set_frozen(w, t.f)
+		if w.is_frozen == t.f then
+			hm.update_data(id, { is_frozen = t.f })
+			if coop_mode.actor_is_player() then refresh_frozen_menu(w) end
+		end
+	end
+	local function request_frozen(orig)
+		return function(self, value, ...)
+			if not core.active() then return orig(self, value, ...) end
+			if self.object then
+				return run_level_action("hf_freeze", host_frozen, { o = core.hid(self.object:id()), f = value })
+			end
+		end
+	end
+	core.wrap(cls, "set_frozen", "bind_hf_base.hf_binder_wrapper.set_frozen", request_frozen)
+	frozen_pass.set_frozen, frozen_pass.request = set_frozen, request_frozen
+	-- the furniture's own subclasses, then the classes the other adapters named before this ran
+	local workshop = rawget(_G, "bind_workshop_furniture") and core.mod("bind_workshop_furniture")
+	if workshop then freeze_class(workshop, "hf_workshop_wrapper", "bind_workshop_furniture") end
+	local radio = rawget(_G, "placeable_radio") and core.mod("placeable_radio")
+	if radio then freeze_class(radio, "placeable_radio_wrapper", "placeable_radio") end
+	local waiting = frozen_pass.waiting
+	frozen_pass.waiting = {}
+	for _, wrap_class in ipairs(waiting) do wrap_class(set_frozen, request_frozen) end
+	core.wrap(b, "freeze_obj", "bind_hf_base.freeze_obj", function(orig)
+		return function(id, ...)
+			if not core.active() then return orig(id, ...) end
+			local d, w = hm.get_data(id), wrapper_of(id)
+			if not coop_mode.is_player_mirror() and coop_mode.writes(id) and w and d and d.is_frozen == false and not d.is_world_obj then
+				if not w.object:get_physics_shell() then return false end
+				set_frozen(w, false)
+				return true
+			end
+			local frozen = orig(id, ...)
+			if coop_mode.is_player_mirror() and w and d and type(d.is_frozen) == "boolean" then w.is_frozen = d.is_frozen end
+			return frozen
+		end
+	end)
+	core.on("hf_freeze", host_frozen, "host")
+	core.set_limit("hf_freeze", 5, 2)
+end
+
+-------------------------------------------------------------------------------
+-- Placing and packing up
+-------------------------------------------------------------------------------
+local orig_create = nil
+local place_item = nil -- client: the item being placed (kept away from the mod, the host spends it)
+
+local function euler(rot)
+	if type(rot) ~= "table" and type(rot) ~= "userdata" then return nil end
+	local ok, w = pcall(function() return rot.w end)
+	if ok and w ~= nil then
+		local ok2, v = pcall(function() return rot:to_euler_angles() end)
+		if ok2 and v then return v end
+		return nil
+	end
+	local ok3, v = pcall(function() return vector():set(rot.x, rot.y, rot.z) end)
+	return ok3 and v or nil
+end
+
+local function client_place(section, loc, rot, lvid, gvid, item_id)
+	local ang = euler(rot)
+	if not ang then
+		core.report("hf", "place", "unknown rotation")
+		return
+	end
+	local data = {}
+	local hm = core.mod("hf_obj_manager")
+	local get = hm and core.fn(hm, "get_data")
+	if get then
+		local ok, d = pcall(get, item_id)
+		if ok and type(d) == "table" then data = scalar_table(d) or {} end
+	end
+	local item = level.object_by_id(item_id)
+	if item then data.condition = item:condition() end
+	core.to_host("hf_place", {
+		i = core.hid(item_id), s = section, x = loc.x, y = loc.y, z = loc.z, ax = ang.x, ay = ang.y, az = ang.z,
+		d = core.ser(data) or "",
+	})
+end
+
+-- Is placed section `sec` furniture that has an owner? A Hideout Furniture stash
+-- (placeable_type = stash, as coop_npc_world's mine check reads it) or a workbench (placeable_workshop, bound by
+-- bind_workshop_furniture: its box, m_data.workshop_stashes, is judged by the workbench's owner).
+local function owned_kind(sec)
+	local okt, kind = pcall(function() return ini_sys:r_string_ex(sec, "placeable_type") end)
+	if okt and kind == "stash" then return true end
+	if sec == "placeable_workshop" then return true end
+	local okb, bind = pcall(function() return ini_sys:r_string_ex(sec, "script_binding") end)
+	return okb and type(bind) == "string" and bind:find("bind_workshop_furniture", 1, true) ~= nil
+end
+
+local function host_place(t, from)
+	local item_id = core.lid(tonumber(t.i))
+	local se = type(item_id) == "number" and item_id < 65535 and alife_object(item_id)
+	local who = core.avatar(from)
+	local section = t.s
+	if not (se and who and core.root_of(item_id) == who:id()) then return refuse("hf_place", from, "item not in the player's inventory") end
+	if not coop_mode.writes(item_id) then return refuse("hf_place", from, "another writer owns the item") end
+	local psec = ini_sys:r_string_ex(se:section_name(), "placeable_section")
+	if not (type(section) == "string" and psec == section) then return refuse("hf_place", from, "section does not match the item") end
+	local x, y, z = tonumber(t.x), tonumber(t.y), tonumber(t.z)
+	if not (x and y and z) then return refuse("hf_place", from, "bad position") end
+	local pos = vector():set(x, y, z)
+	if not (pos:distance_to_sqr(who:position()) <= NEAR * NEAR) then return refuse("hf_place", from, "too far") end -- NaN too
+	local function fin(v) v = tonumber(v) or 0 if v ~= v or v == math.huge or v == -math.huge then return 0 end return v end
+	local ang = vector():set(fin(t.ax), fin(t.ay), fin(t.az))
+	-- Graph vertices of the requester's character (a few metres away): never taken from the network.
+	local ok, res = pcall(orig_create, section, pos, ang, who:level_vertex_id(), who:game_vertex_id())
+	local obj_id = ok and (type(res) == "number" and res or (res and res.id)) or nil
+	if not obj_id then return refuse("hf_place", from, "the mod did not create " .. section .. " (" .. tostring(res) .. ")") end
+	-- The furniture's data is built here, as the mod's placeable_furniture.transfer_item_data does: the host's own data of the
+	-- item, then the item's condition when it is online. Nothing of the client's text (t.d): bind_light_furniture reads
+	-- condition as the fuel, is_world_obj as endless fuel and is_on as lit, so a forged
+	-- table made a lit lamp with endless fuel past hf_lamp_tool and hf_refuel_item. is_world_obj is the map's (hf_map_objects sets
+	-- it on the host) and a lamp is lit only through hf_lamp: neither ever comes with an item. The condition is the host's copy of
+	-- his item, which his machine reports (coop_items).
+	local hm = core.mod("hf_obj_manager")
+	local get = hm and core.fn(hm, "get_data")
+	local okd, own = false, nil
+	if get then okd, own = pcall(get, item_id) end
+	local data = okd and scalar_table(own) or {}
+	data.is_world_obj, data.is_on = nil, nil
+	local item = level.object_by_id(item_id)
+	local okc, cond = pcall(function() return item and item:condition() end)
+	if okc and type(cond) == "number" and cond == cond then data.condition = math.max(0, math.min(1, cond)) end
+	if next(data) and hm and hm.update_data then pcall(hm.update_data, obj_id, data) end
+	if hm and hm.delete_data then pcall(hm.delete_data, item_id) end
+	alife_release_id(item_id)
+	-- its owner, his character: a mine from his own stash or his workbench's box (coop_npc_world) is judged by him. Booked
+	-- only for a stash or a workbench, what that check reads (a lamp or a chair would grow the save's list for nothing), and
+	-- forgotten whenever the object goes
+	-- (coop_mods_items: server_entity_on_unregister), not only through hf_pickup.
+	local items = core.mod("coop_mods_items")
+	if owned_kind(section) and items and type(items.note_stash_owner) == "function" then
+		pcall(items.note_stash_owner, obj_id, who:id())
+	end
+	st.place = st.place + 1
+	log("placed %s -> %d for #%s", section, obj_id, tostring(from))
+end
+
+-- Packing up: the box behind a workbench must be empty first (only items travel back, not box contents).
+local spent_pickups = setmetatable({}, { __mode = "k" }) -- the binder is local to this instance
+local guarded_pickups = {}
+
+local function pickup_available(w, id)
+	return w and coop_mode.writes(id) and alife_object(id) ~= nil and not spent_pickups[w]
+end
+
+local function reserve_pickup(w, id, direct)
+	if not pickup_available(w, id) then return false end
+	if w.is_pickupable and not w:is_pickupable() then return false end
+	for _, kind in ipairs({ "workshop", "stove" }) do
+		local box = known_link(kind, id)
+		if box and alife_object(box) and not coop_mode.writes(box) then return false end
+	end
+	if direct or not guarded_pickups[w.pickup] then spent_pickups[w] = true end
+	return true
+end
+
+local function client_pickup(obj_id)
+	local box_id = known_link("workshop", obj_id)
+	local box = box_id and level.object_by_id(box_id)
+	if box and not box:is_inv_box_empty() then
+		core.hud("st_coop_mods_hf_empty_first", "Empty the workbench stash before packing it up.")
+		return
+	end
+	core.to_host("hf_pickup", { o = core.hid(obj_id) })
+end
+
+local function host_pickup(t, from)
+	local id = request_id(t.o)
+	local obj = id and level.object_by_id(id)
+	if not (obj and coop_mode.writes(id)) then return refuse("hf_pickup", from, "another writer or no furniture") end
+	if harvester and harvester.is_device(obj) then return harvester.demount(t, from) end
+	local who = core.avatar(from)
+	if not (obj and who and core.near(obj, who, NEAR) and coop_mode.writes(who:id())) then
+		return refuse("hf_pickup", from, "unknown or far furniture")
+	end
+	local hm = core.mod("hf_obj_manager")
+	local data = hm and hm.get_data and select(2, pcall(hm.get_data, id))
+	if type(data) == "table" and data.is_world_obj then return refuse("hf_pickup", from, "a world object") end
+	for _, kind in ipairs({ "workshop", "stove" }) do
+		local box_id = known_link(kind, id)
+		local box = box_id and level.object_by_id(box_id)
+		if box and not box:is_inv_box_empty() then return refuse("hf_pickup", from, "its storage is not empty") end
+	end
+	-- The mod's own pickup for this kind of furniture, with the requester's character as the actor:
+	-- the item (and anything the mod hands back) goes into that player's inventory.
+	local w = wrapper_of(id)
+	local pick = w and w.pickup
+	if type(pick) ~= "function" then return refuse("hf_pickup", from, "no binder for the object") end
+	if not reserve_pickup(w, id) then return refuse("hf_pickup", from, "cannot pack this furniture") end
+	local ok, e = core.as_player(who, pick, w)
+	if not ok then
+		core.report("hf", "pickup", e)
+		return
+	end
+	st.pickup = st.pickup + 1
+	local items = core.mod("coop_mods_items") -- its owner is forgotten with the furniture
+	if items and type(items.note_stash_owner) == "function" then pcall(items.note_stash_owner, id, nil) end
+	for _, kind in ipairs({ "workshop", "stove" }) do
+		local tname = link_tables[kind]
+		local tt = alife_storage_manager.get_state()[tname]
+		if type(tt) == "table" and tt[id] and not alife_object(tt[id]) then tt[id] = nil end
+	end
+end
+
+local function dialog_pickup(field, direct)
+	return function(orig)
+		return function(self, ...)
+			local id = self[field]
+			if not core.active() then return orig(self, ...) end
+			if coop_mode.writes(id) then
+				if reserve_pickup(wrapper_of(id), id, direct) then return orig(self, ...) end
+				return
+			end
+			if not coop_mode.is_player_mirror() then return end
+			pcall(function() self:Close() end)
+			if type(id) == "number" then client_pickup(id) end
+		end
+	end
+end
+
+-- The pickup entry of a furniture dialog of a mod that extends the furniture (field: the dialog's object id; direct: the
+-- dialog's Pickup packs the object up itself), the same as the furniture's own dialogs.
+pickup_dialog = dialog_pickup
+
+-- Whether the furniture's own requests are installed (Hideout Furniture is there): its dialogs and boxes depend on them.
+local furniture_on = false
+function furniture_installed() return furniture_on end
+
+-- Names for the status line of the furniture family (an adapter of a mod that extends it adds its own).
+function add_installed(name) installed[#installed + 1] = name end
+
+local function install_furniture()
+	local b = core.mod("bind_hf_base")
+	local pf = core.mod("placeable_furniture")
+	if b or pf then
+		installed[#installed + 1] = "hideout_furniture"
+		furniture_on = true
+	else
+		core.wrap(b, "<script>", "bind_hf_base", nil, "bind_hf_base", { required = false })
+		core.wrap(pf, "<script>", "placeable_furniture", nil, "placeable_furniture", { required = false })
+	end
+
+	-- placing
+	local placement_policy = { required = b ~= nil }
+	if core.wrap(pf, "create_object", "placeable_furniture.create_object", nil, "placeable_furniture", placement_policy) then
+		core.wrap(pf, "create_object", "placeable_furniture.create_object", function(orig)
+			orig_create = orig
+			return function(section, loc, rot, lvid, gvid, ...)
+				local item = place_item
+				place_item = nil
+				if not core.active() or (item and coop_mode.writes(item)) then return orig(section, loc, rot, lvid, gvid, ...) end
+				-- Map objects use the stock create gate and the host-domain route of hf_map_objects.
+				if not item and not coop_mode.is_player_mirror() then return orig(section, loc, rot, lvid, gvid, ...) end
+				if item and section and loc and rot and coop_mode.is_player_mirror() then
+					local ok, e = pcall(client_place, section, loc, rot, lvid, gvid, item)
+					if not ok then core.report("hf", "place request", e) end
+				end
+				return nil
+			end
+		end)
+		core.wrap(pf, "func_place_item", "placeable_furniture.func_place_item", function(orig)
+			return function(obj, ...)
+				if not core.active() then return orig(obj, ...) end
+				place_item = obj and obj:id() or nil
+				if coop_mode.writes(place_item) then return orig(obj, ...) end
+				if not coop_mode.is_player_mirror() then return end
+				local sec = obj and ini_sys:r_string_ex(obj:section(), "placeable_section")
+				local start = core.fn(pf, "start_placing_item")
+				if sec and start then
+					return start(sec)
+				end
+				return orig(obj, ...)
+			end
+		end)
+		core.on("hf_place", host_place, "host")
+		core.set_limit("hf_place", 5, 1)
+	else
+		core.wrap(pf, "func_place_item", "placeable_furniture.func_place_item", nil, "placeable_furniture", placement_policy)
+	end
+	if not (b or pf) then return end
+
+	-- packing up: every entry point a client can use
+	if b and b.hf_binder_wrapper then
+		local function wrap_wrapper_pickup(cls, label, calls_base, script)
+			local ok = core.wrap(cls, "pickup", label, function(orig)
+				return function(self, ...)
+					if not core.active() then return orig(self, ...) end
+					local id = self.object and self.object:id()
+					if not id then return end
+					if harvester and harvester.is_device(self.object) then
+						return harvester.request_demount(self.object)
+					end
+					if coop_mode.writes(id) then
+						if not pickup_available(self, id) then return false end
+						-- The workshop does its box cleanup, then calls the base pickup to create the return item.
+						if calls_base then
+							local box = known_link("workshop", id)
+							if box and alife_object(box) and not coop_mode.writes(box) then return false end
+						else
+							spent_pickups[self] = true
+						end
+						return orig(self, ...)
+					end
+					if not coop_mode.is_player_mirror() then return end
+					local ok, pickable = pcall(function() return self.is_pickupable == nil or self:is_pickupable() end)
+					if ok and not pickable then return end
+					client_pickup(id)
+					return true
+				end
+			end, script, script and { required = true })
+			if ok then guarded_pickups[cls.pickup] = true end
+		end
+		wrap_wrapper_pickup(b.hf_binder_wrapper, "bind_hf_base.hf_binder_wrapper.pickup")
+		local bw = core.mod("bind_workshop_furniture")
+		if bw and bw.hf_workshop_wrapper then
+			wrap_wrapper_pickup(bw.hf_workshop_wrapper, "bind_workshop_furniture.hf_workshop_wrapper.pickup", true, "bind_workshop_furniture")
+		else
+			core.wrap(nil, "hf_workshop_wrapper.pickup", "bind_workshop_furniture.hf_workshop_wrapper.pickup",
+				nil, "bind_workshop_furniture", { required = bw ~= nil })
+		end
+	else
+		core.wrap(nil, "hf_binder_wrapper.pickup", "bind_hf_base.hf_binder_wrapper.pickup", nil, "bind_hf_base", { required = pf ~= nil })
+	end
+	core.wrap(pf, "pickup_obj", "placeable_furniture.pickup_obj", function(orig)
+		return function(obj, ...)
+			if core.active() and harvester and harvester.is_device(obj) then return harvester.request_demount(obj) end
+			if not (core.active() and obj) then return orig(obj, ...) end
+			if coop_mode.writes(obj:id()) then
+				if reserve_pickup(wrapper_of(obj:id()), obj:id()) then return orig(obj, ...) end
+				return
+			end
+			if not coop_mode.is_player_mirror() then return end
+			local w = wrapper_of(obj:id())
+			local ok, pickable = pcall(function() return not w or w.is_pickupable == nil or w:is_pickupable() end)
+			if ok and not pickable then return end
+			client_pickup(obj:id())
+		end
+	end, "placeable_furniture", placement_policy)
+	local light, piano, radio = core.mod("ui_furniture_light"), core.mod("ui_furniture_piano"), core.mod("placeable_radio")
+	core.wrap(light and light.UIFurnitureLight, "Pickup", "ui_furniture_light.UIFurnitureLight.Pickup",
+		dialog_pickup("light_id"), "ui_furniture_light", { required = false })
+	core.wrap(piano and piano.UIFurniturePiano, "Pickup", "ui_furniture_piano.UIFurniturePiano.Pickup",
+		dialog_pickup("obj_id", true), "ui_furniture_piano", { required = false })
+	core.wrap(radio and radio.UIFurnitureRadio, "Pickup", "placeable_radio.UIFurnitureRadio.Pickup",
+		dialog_pickup("obj_id"), "placeable_radio", { required = false })
+	core.on("hf_pickup", host_pickup, "host")
+	core.set_limit("hf_pickup", 5, 1)
+
+	-- lamps
+	if light then
+		local _, orig_toggle = core.wrap(light, "toggle_light", "ui_furniture_light.toggle_light", function(orig)
+			return function(obj_id, ...)
+				if not core.active() or coop_mode.writes(obj_id) then return orig(obj_id, ...) end
+				if not coop_mode.is_player_mirror() then return end
+				local ok, e = pcall(function()
+					local hm = core.mod("hf_obj_manager")
+					local d = hm and hm.get_data and hm.get_data(obj_id)
+					local turning_on = not (type(d) == "table" and d.is_on)
+					if turning_on then
+						-- Tools and matches the lamp needs come from this player's inventory: the first one he holds, as the mod
+						-- picks it. The host checks and spends it: nothing is spent here before its answer.
+						local se = alife_object(obj_id)
+						local tools = lamp_tools(se and se:section_name())
+						if #tools > 0 then
+							-- one he holds that waits for no answer and was not taken by the host already
+							local busy = false
+							for _, tool in ipairs(tools) do
+								local it, b = spend.free_item(tool)
+								if it then
+									client_ask("hf_lamp", { o = core.hid(obj_id), on = true }, it, "tool")
+									return
+								end
+								busy = busy or b
+							end
+							-- his only tool is on its way to the host's answer or its removal: nothing (as a second click did before)
+							if not busy then core.hud("st_ui_campfire_prereq", "You need a tool to light this.") end
+							return
+						end
+					end
+					core.to_host("hf_lamp", { o = core.hid(obj_id), on = turning_on })
+				end)
+				if not ok then core.report("hf", "lamp", e) end
+			end
+		end)
+		core.on("hf_lamp", function(t, from)
+			local id = core.lid(tonumber(t.o))
+			local obj = type(id) == "number" and level.object_by_id(id)
+			local who = core.avatar(from)
+			local iid = tonumber(t.i)
+			local function answer(r)
+				if iid and r then core.to_peer(from, "hf_item_r", { i = iid, r = r }) end
+			end
+			if not (obj and who and core.near(obj, who, NEAR) and coop_mode.writes(id)) then
+				answer("no")
+				return refuse("hf_lamp", from, "unknown or far lamp")
+			end
+			local r = nil
+			local tools = t.on == true and lamp_tools(obj:section()) or {}
+			if #tools > 0 then
+				-- the tool the lamp needs is this player's, named by its id
+				local item, why = nil, nil
+				local ok = false
+				if iid then
+					item, why = carried(iid, who, tools)
+					if item and not coop_mode.writes(item:id()) then return answer("no") end
+					ok = item ~= nil
+					if not coop_trust.pass("hf_lamp_tool", ok, "player %s (#%s) lit lamp %s with item %s: %s", tostring(core.nick_of(from)),
+						tostring(from), tostring(id), tostring(iid), tostring(why)) then
+						return answer("no")
+					end
+				else
+					-- no id, or an id that is no number, is its own check that always fails, as hf_refuel_item_id: "log" lights
+					-- it (his machine spends its copy), "refuse" lights nothing. Passing hf_lamp_tool on "he holds one" would
+					-- spend nothing anywhere: one box of matches would light the lamp again and again. No honest client sends
+					-- one.
+					local holds = false
+					for _, tool in ipairs(tools) do
+						if who:object(tool) then holds = true break end
+					end
+					if not coop_trust.pass("hf_lamp_tool_id", false,
+						"player %s (#%s) lit lamp %s without the tool's id (sent %s; he holds %s)",
+						tostring(core.nick_of(from)), tostring(from), tostring(id), tostring(t.i),
+						holds and "one" or ("none of " .. table.concat(tools, ", "))) then
+						return
+					end
+				end
+				r = (ok and item) and host_spend(item, "tool") or "left" -- a failed check in "log": his own copy
+			end
+			local hm = core.mod("hf_obj_manager")
+			if hm and hm.update_data then
+				hm.update_data(id, { is_on = t.on == true })
+			elseif orig_toggle then
+				core.as_player(who, orig_toggle, id)
+			end
+			st.lamp = st.lamp + 1
+			answer(r)
+		end, "host")
+
+		local function host_refuel(t, from)
+			local wire_id = core.object_id(t.o, false, true)
+			local id = wire_id and core.object_id(core.lid(wire_id), false, true)
+			local obj = id and level.object_by_id(id)
+			local who = core.avatar(from)
+			local iid = core.object_id(t.i, false, true)
+			local own = coop_mode.actor_is_player() and from == core.self_peer()
+			local function answer(r)
+				if not own and iid and r then core.to_peer(from, "hf_item_r", { i = iid, r = r }) end
+			end
+			local w = obj and wrapper_of(id)
+			local is_lamp = obj and (ini_sys:r_string_ex(obj:section(), "placeable_type") == "light"
+				or (w and (type(w.fuel) == "number" or type(w.condition) == "number")))
+			if not coop_trust.pass("hf_refuel_object", is_lamp, "player #%s: invalid lamp id", tostring(from)) or not is_lamp then
+				return answer("no")
+			end
+			if not coop_mode.writes(id) then return answer("no") end
+			if not coop_trust.pass("hf_refuel_near", who and core.near(obj, who, NEAR), "player #%s: lamp %d is out of reach", tostring(from), id)
+				or not who then return answer("no") end
+			local hm = core.mod("hf_obj_manager")
+			local update = core.fn(hm, "update_data")
+			if not update then return answer("no") end
+			if not iid and t.i ~= nil then
+				coop_trust.pass("hf_refuel_item", false, "player #%s: invalid fuel item id", tostring(from))
+				return answer("no")
+			end
+			local r = nil
+			if t.i == nil then
+				-- a request without the fuel item's id: his machine removed the fuel itself
+				if not coop_trust.pass("hf_refuel_item_id", false, "player %s (#%s) refuelled lamp %s without the fuel item's id",
+					tostring(core.nick_of(from)), tostring(from), tostring(id)) then
+					return
+				end
+			else
+				local fuel = ini_sys:r_string_ex(obj:section(), "fuel_section") or "charcoal"
+				local item, why = carried(iid, who, { fuel })
+				if item and not coop_mode.writes(item:id()) then return answer("no") end
+				local ok = item ~= nil
+				if not coop_trust.pass("hf_refuel_item", ok, "player %s (#%s) refuelled lamp %s with item %s: %s", tostring(core.nick_of(from)),
+					tostring(from), tostring(id), tostring(iid), tostring(why)) then
+					return answer("no")
+				end
+				r = ok and host_spend(item, "fuel") or "left" -- a failed check in "log": his own copy; own: no answer
+			end
+			wrapper_fuel(w, 1.0)
+			update(id, { condition = 1.0 })
+			answer(r)
+		end
+		local light_dialog = light.UIFurnitureLight
+		core.wrap(light_dialog, light_dialog and "Refuel" or "UIFurnitureLight.Refuel", "ui_furniture_light.UIFurnitureLight.Refuel", function(orig)
+			return function(self, ...)
+				if not core.active() then return orig(self, ...) end
+				local fuel = ini_sys:r_string_ex(self.section or "", "fuel_section") or "charcoal"
+				local item, busy = spend.free_item(fuel)
+				if item then
+					local t = { o = core.hid(self.light_id) }
+					if coop_mode.is_player_mirror() then
+						client_ask("hf_refuel", t, item, "fuel", self.light_id)
+					elseif coop_mode.actor_is_player() and coop_mode.writes(self.light_id) then
+						t.i = core.hid(item:id())
+						host_refuel(t, core.self_peer())
+					end
+				elseif not busy then
+					core.hud("st_coop_mods_hf_no_fuel", "I don't have any fuel for this.")
+				end
+				pcall(function() self:Close() end)
+			end
+		end, "ui_furniture_light", { required = true })
+		core.on("hf_refuel", host_refuel, "host")
+		core.on("hf_item_r", client_item_answer, "client")
+		RegisterScriptCallback("actor_on_update", client_spend_tick)
+		-- over the rate: an explicit "no" for the named item (it would wait for an answer that never comes)
+		local function limited(t, from)
+			local iid = type(t) == "table" and core.object_id(t.i, false, true)
+			if iid then core.to_peer(from, "hf_item_r", { i = iid, r = "no" }) end
+		end
+		core.set_limit("hf_lamp", 6, 2, limited)
+		core.set_limit("hf_refuel", 5, 2, limited)
+	else
+		core.wrap(light, "toggle_light", "ui_furniture_light.toggle_light", nil, "ui_furniture_light", { required = false })
+		core.wrap(nil, "UIFurnitureLight.Refuel", "ui_furniture_light.UIFurnitureLight.Refuel", nil, "ui_furniture_light", { required = false })
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Placed radio (placeable_radio): the host's programme plays on every machine
+-------------------------------------------------------------------------------
+local R = { P = nil, W = nil, orig = {}, catalog = nil, loc = {}, state = {}, seen = setmetatable({}, { __mode = "k" }),
+	pub = {}, next_refresh = 0 }
+
+local KIND_TRACK, KIND_SESSION = 0, 1
+
+local function radio_local(name)
+	local l = R.loc[name]
+	if l == nil then
+		local v, holder, idx = core.find_local(R.P, name)
+		l = { v = v, holder = holder, idx = idx }
+		R.loc[name] = l
+	end
+	if l.holder then
+		local _, v = debug.getupvalue(l.holder, l.idx)
+		return v
+	end
+	return R.P[name]
+end
+
+local function set_radio_local(name, value)
+	local l = R.loc[name]
+	if l and l.holder then debug.setupvalue(l.holder, l.idx, value) elseif R.P[name] ~= nil then R.P[name] = value end
+end
+
+local function lower(s) return string.lower((string.gsub(s or "", "/", "\\"))) end
+
+local function list_names(path)
+	local names, index = {}, {}
+	local ok, fl = pcall(function() return getFS():file_list_open("$game_sounds$", path, bit_or(FS.FS_ListFiles, FS.FS_RootOnly)) end)
+	local n = ok and fl and fl:Size() or 0
+	for i = 1, n do
+		local name = fl:GetAt(i - 1):sub(1, -5)
+		names[i], index[lower(name)] = name, i
+	end
+	return { names = names, index = index }
+end
+
+local function radio_catalog()
+	if R.catalog then return R.catalog end
+	local pc, ps = radio_local("path_radio_ch"), radio_local("path_radio_session")
+	if type(pc) ~= "table" or type(ps) ~= "table" then return nil end
+	local cat = {}
+	for ch = 1, #pc do
+		cat[ch] = { p = pc[ch], q = ps[ch], [KIND_TRACK] = list_names(pc[ch]), [KIND_SESSION] = list_names(ps[ch]) }
+	end
+	R.catalog = cat
+	return cat
+end
+
+local function channel_of(p, q)
+	local cat = radio_catalog()
+	if not cat then return nil end
+	for ch, c in ipairs(cat) do
+		if lower(c.p) == lower(p) and lower(c.q) == lower(q) then return ch end
+	end
+	return nil
+end
+
+local function radio_ok(w)
+	return w and w.object and type(w.radio_ch) == "table" and type(w.radio_session) == "table"
+		and type(w.radio_now) == "table" and type(w.radio_session_now) == "table"
+end
+
+local function playing(w)
+	local ch = w.radio_selected
+	if not (type(ch) == "number" and w.radio_ch[ch]) then return nil end
+	local si, ti = w.radio_session_now[ch], w.radio_now[ch]
+	local s = w.radio_session[ch] and w.radio_session[ch][si]
+	if s and s:playing() then return KIND_SESSION, si, s end
+	s = w.radio_ch[ch][ti]
+	if s and s:playing() then return KIND_TRACK, ti, s end
+	return nil
+end
+
+local function stop_music(w)
+	for _, name in ipairs({ "radio_ch", "radio_ch_out", "radio_session", "radio_session_out" }) do
+		for _, chan in pairs(w[name] or {}) do
+			for _, snd in pairs(chan) do pcall(function() snd:stop() end) end
+		end
+	end
+end
+
+local function host_radio_publish(w, force)
+	local id = w.object:id()
+	if not coop_mode.writes(id) then return end
+	local cat = radio_catalog()
+	if not cat then return end
+	local kind, idx = playing(w)
+	local ch = w.radio_selected
+	local on = w.radio_state == true
+	local c = cat[ch]
+	local clip = (on and c and kind and c[kind].names[idx]) or ""
+	local vol = tonumber(radio_local("radio_vol")) or 0.5
+	local p = R.pub[id] or { n = 0 }
+	R.pub[id] = p
+	local sig = table.concat({ tostring(on), tostring(ch), tostring(kind), clip, string.format("%.2f", vol) }, "|")
+	if sig == p.sig and not force then return end
+	if sig ~= p.sig then p.n = p.n + 1 end
+	p.sig = sig
+	core.to_all("hf_radio", { o = id, on = on, p = c and c.p or "", q = c and c.q or "", k = kind or -1, c = clip, v = vol, n = p.n })
+	st.radio_out = st.radio_out + 1
+end
+
+local function client_radio_apply(w)
+	local id = w.object:id()
+	local s = R.state[id]
+	local seen = R.seen[w]
+	local previous = seen and seen.state
+	if not s or previous == s then return end
+	local volume = math.max(0, math.min(1, (tonumber(s.v) or 0.5) - (tonumber(radio_local("psi_vol")) or 0)))
+	if previous and previous.on == s.on and previous.p == s.p and previous.q == s.q
+		and previous.k == s.k and previous.c == s.c then
+		if seen.sound and previous.v ~= s.v then seen.sound.volume = volume end
+		seen.state = s
+		return
+	end
+	seen = { state = s }
+	R.seen[w] = seen
+	stop_music(w)
+	local ch = channel_of(s.p, s.q)
+	w.radio_state = s.on == true
+	w.radio_selected = ch or 0
+	local cat = radio_catalog()
+	local kind = tonumber(s.k)
+	if not (s.on and ch and cat and (kind == KIND_TRACK or kind == KIND_SESSION)) then return end
+	local i = cat[ch][kind].index[lower(s.c)]
+	if not i then return end -- a clip this install does not have: silence rather than something else
+	local snd
+	if kind == KIND_SESSION then
+		w.radio_session_now[ch] = i
+		snd = w.radio_session[ch][i]
+	else
+		w.radio_now[ch] = i
+		snd = w.radio_ch[ch][i]
+	end
+	if snd then
+		pcall(function()
+			snd:play_at_pos(w.object, w.object:position(), 0, sound_object.s3d)
+			snd.volume = volume
+			seen.sound = snd
+		end)
+	end
+end
+
+local RADIO_ACTIONS = { action_radio_start = true, action_radio_stop = true, action_radio_ch = true,
+	action_radio_v_up = true, action_radio_v_down = true }
+
+local function install_radio()
+	R.P = core.mod("placeable_radio")
+	R.W = R.P and R.P.placeable_radio_wrapper
+	local can_update = core.wrap(R.W, R.W and "update" or "placeable_radio_wrapper.update",
+		"placeable_radio.placeable_radio_wrapper.update", nil, "placeable_radio", { required = false })
+	if not R.P then return end
+	local b = core.mod("bind_hf_base")
+	local has_base = core.wrap(b, "<script>", "placeable_radio.placeable_radio_wrapper.update",
+		nil, "bind_hf_base", { required = true })
+	if not (can_update and has_base) then return end
+	-- File locals are looked up before the methods that hold them are wrapped.
+	for _, name in ipairs({ "path_radio_ch", "path_radio_session", "radio_vol", "psi_vol", "safety_lock" }) do radio_local(name) end
+	if not radio_catalog() then
+		core.wrap(nil, "station lists", "hf.radio_catalog", nil, "placeable_radio", { required = true, present = false })
+		return
+	end
+	installed[#installed + 1] = "hf_radio"
+	core.wrap(R.W, "update", "placeable_radio.placeable_radio_wrapper.update", function(orig)
+		R.orig.update = orig
+		return function(w, delta, ...)
+			if not (core.active() and radio_ok(w)) then return orig(w, delta, ...) end
+			if not coop_mode.is_player_mirror() and coop_mode.writes(w.object:id()) then
+				local r = orig(w, delta, ...)
+				local ok, e = pcall(host_radio_publish, w, false)
+				if not ok then core.report("hf", "radio publish", e) end
+				return r
+			end
+			if not coop_mode.is_player_mirror() then return end
+			local ok, e = pcall(client_radio_apply, w)
+			if not ok then core.report("hf", "radio apply", e) end
+			-- The mod's own picker stays shut on a client (safety lock); noise and emission effects still run.
+			local lock = radio_local("safety_lock")
+			set_radio_local("safety_lock", true)
+			local ok2, r = pcall(orig, w, delta, ...)
+			set_radio_local("safety_lock", lock)
+			if not ok2 then core.report("hf", "radio update", r) end
+			return r
+		end
+	end, "placeable_radio", { required = false })
+	for name in pairs(RADIO_ACTIONS) do
+		core.wrap(R.W, name, "placeable_radio.placeable_radio_wrapper." .. name, function(orig)
+			R.orig[name] = orig
+			return function(w, value, ...)
+				if not (core.active() and radio_ok(w)) then return orig(w, value, ...) end
+				if not coop_mode.is_player_mirror() then
+					if coop_mode.writes(w.object:id()) then return orig(w, value, ...) end
+					return
+				end
+				local t = { o = core.hid(w.object:id()), a = name }
+				if name == "action_radio_ch" then
+					local c = radio_catalog() and radio_catalog()[value]
+					if not c then return false end
+					t.p, t.q = c.p, c.q
+				end
+				core.to_host("hf_radio_ctl", t)
+				return false -- the radio follows the host's state
+			end
+		end)
+	end
+	core.on("hf_radio_ctl", function(t, from)
+		local id = request_id(t.o)
+		if not checked("hf_radio_id", id ~= nil, from, id) then return refuse("hf_radio_ctl", from, "invalid id") end
+		if not coop_mode.writes(id) then return refuse("hf_radio_ctl", from, "another writer owns the radio") end
+		local w = wrapper_of(id)
+		local who = core.avatar(from)
+		local action = t.a
+		local valid = radio_ok(w) and type(action) == "string" and RADIO_ACTIONS[action] and R.orig[action]
+		if not checked("hf_radio_action", valid, from, id) then
+			return refuse("hf_radio_ctl", from, "unknown radio or action")
+		end
+		if not checked("hf_radio_near", who and coop_mode.where(from) == "here" and core.near(w.object, who, NEAR), from, id) then
+			return refuse("hf_radio_ctl", from, "radio out of reach")
+		end
+		local arg = nil
+		if action == "action_radio_ch" then
+			arg = type(t.p) == "string" and type(t.q) == "string" and channel_of(t.p, t.q)
+			if not checked("hf_radio_station", arg ~= nil and arg ~= false, from, id) then
+				return refuse("hf_radio_ctl", from, "station not installed on the host")
+			end
+		end
+		pcall(R.orig[action], w, arg)
+		host_radio_publish(w, true)
+	end, "host")
+	core.on("hf_radio", function(t)
+		local id = core.lid(tonumber(t.o))
+		if not id then return end
+		R.state[id] = { on = t.on == true, p = lower(tostring(t.p or "")), q = lower(tostring(t.q or "")),
+			k = tonumber(t.k), c = lower(tostring(t.c or "")), v = tonumber(t.v) }
+		st.radio_in = st.radio_in + 1
+	end, "client")
+	core.set_limit("hf_radio_ctl", 8, 3)
+end
+
+-- Host: radios that are on are announced again now and then (late joiners, lost state).
+local function host_radio_refresh()
+	if not (R.W and core.active()) then return end
+	local tg = time_global()
+	if tg < R.next_refresh then return end
+	R.next_refresh = tg + 20000
+	for id, p in pairs(R.pub) do
+		local w = wrapper_of(id)
+		if w and radio_ok(w) and w.radio_state then pcall(host_radio_publish, w, true) end
+		if not w then R.pub[id] = nil end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Stash capacity (stash_capacities.script): the rule of the process that applies a move (coop_mods_move_limits.add_rule)
+-------------------------------------------------------------------------------
+-- The mod checks the weight only in the mover's window (a view callback: every player's machine runs it on its own copy),
+-- so two players filling one stash at once would each see the old content. hf_capacity: a stash section (inv_backpack,
+-- inventory_box, or placeable_type = stash) takes an item while the weight its game inventory shows + the held moves + the
+-- item <= its capacity (ltx `capacity`, 60 when absent), the arithmetic of the mod's window check
+-- (stash_capacities.script:100-111). The decider applies it only to moves from a player's character; script transfers from
+-- that character into a backpack stash count too. A player's character is no stash section: a move into a player is never
+-- this rule's (nil).
+local capacity_stash = {} -- section -> is a stash of the mod (its stash_sections, stash_capacities.script:8-16)
+
+local function is_capacity_stash(section)
+	local v = capacity_stash[section]
+	if v == nil then
+		v = section == "inv_backpack" or section == "inventory_box" or
+			(ini_sys:r_string_ex(section, "placeable_type") or "prop") == "stash"
+		capacity_stash[section] = v
+	end
+	return v
+end
+
+-- What the container's game inventory weighs now (getInvWeight, stash_capacities.script:20-28).
+local function game_weight(box)
+	local w = 0
+	box:iterate_inventory_box(function(_, itm) w = w + (tonumber(itm:weight()) or 0) end)
+	return w
+end
+
+local function hf_capacity(box_id, item_id, pending_count, pending_weight, from_id)
+	if not core.is_player(from_id) then return nil end
+	local box = level.object_by_id(box_id)
+	if not box then return nil end -- not on the map this process leads: nothing here to weigh
+	local section = box:section()
+	if not is_capacity_stash(section) then return nil end
+	local obj = level.object_by_id(item_id)
+	if not obj then return nil end
+	local capacity = ini_sys:r_float_ex(section, "capacity") or 60
+	local inside = game_weight(box)
+	local w = tonumber(obj:weight()) or 0
+	if inside + pending_weight + w > capacity then
+		return false, string.format("%s %d is full: %.2f kg + %.2f kg held (%d) + %.2f kg > %.2f kg", section, box_id, inside,
+			pending_weight, pending_count, w, capacity)
+	end
+	return true
+end
+
+local function install_stash_capacity()
+	local mod = core.mod("stash_capacities")
+	if not core.wrap(mod, "<script>", "move_limits.hf_capacity", nil, "stash_capacities", { required = false }) then return end
+	assert(coop_mods_move_limits.add_rule("hf_capacity", hf_capacity), "move admission rule registration refused")
+end
+
+-------------------------------------------------------------------------------
+-- Sounds: the piano here; the same request and relay serve the sounds of the mods that extend the furniture (the cat)
+-------------------------------------------------------------------------------
+-- The level decider plays what a player's machine plays: piano keys and autoplay share one note event; the pianist hears
+-- the stock local playback while the decider routes other listeners.
+local PIANO = "placeable_piano"
+
+function in_range(value, low, high)
+	return type(value) == "number" and value >= low and value <= high
+end
+
+function whole(value, low, high)
+	return in_range(value, low, high) and value % 1 == 0
+end
+
+-- The placed object of `section` that the wire id `id` names here, or nil.
+function placed(id, section)
+	local local_id = whole(id, 1, 65534) and core.lid(id)
+	local obj = local_id and level.object_by_id(local_id)
+	if obj and obj:section() == section then return obj end
+end
+
+local function sound_checked(verb, field, ok, peer)
+	return coop_trust.pass(verb .. "_" .. field, ok, "player %s: invalid or unavailable %s", peer, field)
+end
+
+-- The decider's object of a sound request: a valid id, a placed `section` (and `usable(obj)` when given), the requester's
+-- character on this map and near it; nil after a failed check.
+function sound_target(verb, t, from, section, usable)
+	local valid = whole(t.o, 1, 65534)
+	if not sound_checked(verb, "id", valid, from) or not valid then return end
+	local obj = placed(t.o, section)
+	local ok = obj and (not usable or usable(obj))
+	if not sound_checked(verb, "type", ok, from) or not ok then return end
+	local who = coop_mode.where(from) == "here" and core.avatar(from)
+	if not sound_checked(verb, "near", who and near_ok(obj, who), from) or not who then return end
+	return obj
+end
+
+-- A player's sound intent: the decider's own player runs `handler` here, a player's machine asks the decider.
+function sound_submit(verb, handler, data)
+	if coop_mode.leads_here() and coop_mode.actor_is_player() then
+		return handler(data, core.self_peer())
+	end
+	if coop_mode.is_player_mirror() then return core.to_host(verb, data) end
+end
+
+-- Relays a sound to the other players of this map (not to `except`, who played it himself).
+function sound_listeners(verb, data, except)
+	local me = core.self_peer()
+	for _, player in ipairs(core.players()) do
+		local peer = player.id
+		if peer ~= me and peer ~= except and coop_mode.where(peer) == "here" then
+			core.to_peer(peer, verb, data)
+		end
+	end
+end
+
+local function install_piano()
+	local mod = core.mod("ui_furniture_piano")
+	local _, play = core.wrap(mod, "PlaySound", "ui_furniture_piano.PlaySound", nil, "ui_furniture_piano", { required = false })
+	local _, get_sound = core.wrap(mod, "get_safe_sound_object", "ui_furniture_piano.get_safe_sound_object",
+		nil, "ui_furniture_piano", { required = false })
+	if not (play and get_sound) then return end
+	-- Use the installed mod's catalog and the exact transposition/instrument it uses for local playback.
+	local instruments = core.upvalue(core.fn(mod.UIFurniturePiano, "OnInstrumentSelect"), "instruments")
+	local notes, note_indices = core.upvalue(play, "notes"), core.upvalue(play, "note2i")
+	local _, _, piano_id = core.upvalue(play, "playing_piano_id")
+	local _, _, transpose = core.upvalue(play, "transpose")
+	local _, _, volume = core.upvalue(play, "volume")
+	local _, _, selection = core.upvalue(play, "note2snd")
+	if not (instruments and notes and note_indices and piano_id and transpose and volume and selection) then
+		for name, present in pairs({
+			instruments = not not instruments,
+			notes = not not notes,
+			note2i = not not note_indices,
+			playing_piano_id = piano_id ~= nil,
+			transpose = transpose ~= nil,
+			volume = volume ~= nil,
+			note2snd = selection ~= nil,
+		}) do
+			core.wrap(nil, name, "ui_furniture_piano", nil, "ui_furniture_piano",
+				{ required = true, present = present, reason = "upvalue unavailable" })
+		end
+		return core.log("hf_sounds", "piano catalog or playback settings not found")
+	end
+	local instrument_ids = {}
+	for id, sounds in pairs(instruments) do
+		if whole(id, 1, 65534) then instrument_ids[sounds] = id end
+	end
+	local function get_local(index) return select(2, debug.getupvalue(play, index)) end
+	local function note_path(t)
+		local sounds = whole(t.i, 1, 65534) and instruments[t.i]
+		local key = whole(t.n, 1, #notes) and notes[t.n]
+		local path = sounds and key and sounds[key]
+		if type(path) == "string" and path ~= "" then return path end
+	end
+	local function play_note(obj, path, gain)
+		local snd = get_sound(path)
+		if not snd then return end
+		snd:play_at_pos(obj, obj:position(), sound_object.s3d)
+		snd.volume = gain
+	end
+	local function piano_play(t, from)
+		local obj = sound_target("hf_piano_play", t, from, PIANO)
+		if not obj then return end
+		local path = note_path(t)
+		if not sound_checked("hf_piano_play", "note", path ~= nil, from) or not path then return end
+		local gain = t.v
+		if not sound_checked("hf_piano_play", "volume", in_range(gain, 0, 2), from)
+			or type(gain) ~= "number" or gain ~= gain then return end
+		gain = math.max(0, math.min(2, gain)) -- log mode can accept the note with a safe volume
+		if coop_mode.actor_is_player() and from ~= core.self_peer() then play_note(obj, path, gain) end
+		sound_listeners("hf_piano_note", { o = t.o, i = t.i, n = t.n, v = gain }, from)
+	end
+	core.wrap(mod, "PlaySound", "ui_furniture_piano.PlaySound", function(orig)
+		return function(key, ...)
+			if not core.active() then return orig(key, ...) end
+			local index = note_indices[key]
+			local data = { o = core.hid(get_local(piano_id)), i = instrument_ids[get_local(selection)],
+				n = index and index + get_local(transpose), v = get_local(volume) }
+			if not note_path(data) then return end
+			local result = orig(key, ...)
+			if data.o then sound_submit("hf_piano_play", piano_play, data) end
+			return result
+		end
+	end)
+	core.set_limit("hf_piano_play", 64, 20) -- enough burst for chords, matching the transport's ScriptEvent budget
+	core.on("hf_piano_play", piano_play, "host")
+	core.on("hf_piano_note", function(t)
+		if not in_range(t.v, 0, 2) then return end
+		local path, obj = note_path(t), placed(t.o, PIANO)
+		if path and obj then play_note(obj, path, t.v) end
+	end, "player")
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	-- bind_workshop_furniture's bench -> box links (m_data.workshop_stashes): a world key the host writes and clients read
+	coop_economy_mdata.register_world_key("workshop_stashes")
+	core.install("hf", "install_furniture", install_furniture)
+	core.install("hf", "install_data_mirror", install_data_mirror)
+	core.install("hf", "install_takeall", install_takeall)
+	core.install("hf", "install_frozen", install_frozen)
+	core.install("hf", "install_radio", install_radio)
+	core.install("move_limits", "install_hf", install_stash_capacity)
+	if #installed > 0 then
+		core.on("hf_box", host_box, "host")
+		core.on("hf_box_r", client_box_answer, "client")
+		core.set_limit("hf_box", 6, 2)
+		RegisterScriptCallback("actor_on_update", host_radio_refresh)
+		core.status_line("hf", function()
+			return string.format("%s | placed %d, packed %d, lamps %d, boxes %d, refused %d | data out %d in %d | radio out %d in %d",
+				table.concat(installed, ", "), st.place, st.pickup, st.lamp, st.box, st.refused, st.data_out, st.data_in,
+				st.radio_out, st.radio_in)
+		end)
+	end
+	core.install("hf_sounds", "piano", install_piano)
+end
+
+_test = { install_stash_capacity = install_stash_capacity }

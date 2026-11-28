@@ -169,6 +169,19 @@ do
 	check(last_line() ~= nil and last_line():find("-> death: into the death stash " .. bag:id(), 1, true) ~= nil,
 		"death losses into the bag at the body: " .. tostring(last_line()))
 
+	-- the bag's section is coop_death's (the script that makes the bags), read when the loss is told
+	local real_section = coop_death.STASH_SECTION
+	coop_death.STASH_SECTION = "coop_test_other_bag"
+	local _, bag2 = spawn("coop_test_other_bag", vec3(3, 0, 1), nil, { kind = "box" })
+	local af_d2 = item("af_blood", "artefact")
+	SendScriptCallback("actor_on_item_take", af_d2)
+	clear()
+	drop(af_d2, bag2:id())
+	settle()
+	coop_death.STASH_SECTION = real_section
+	check(last_line() ~= nil and last_line():find("-> death: into the death stash " .. bag2:id(), 1, true) ~= nil,
+		"the death bag is the section coop_death names, read at the time of the loss: " .. tostring(last_line()))
+
 	local af_l = item("af_dummy_glassbeads", "artefact")
 	SendScriptCallback("actor_on_item_take", af_l)
 	clear()

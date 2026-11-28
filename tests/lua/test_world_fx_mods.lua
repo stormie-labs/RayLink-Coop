@@ -198,9 +198,40 @@ end
 local bridge = binder("bind_red_forest_bridge", "bridge_binder", "bridge", false)
 local door = binder("bind_door_labx8", "door_binder_labx8", "door", true)
 for _, name in ipairs({ "actor_on_net_destroy", "monster_on_net_spawn", "monster_on_net_destroy" }) do AddScriptCallback(name) end
-local adapter = coop_mods_core.mod("coop_world_fx_mods")
-if adapter then adapter.on_game_start() end
+-- The adapters of the two mods (Immersive Skinning, and Tasks QoL with nta_utils's pulse) and the common effect records, in
+-- the order axr_main starts them (file names), then the mod's own on_game_start.
+for _, name in ipairs({ "coop_mods_immersive_skinning", "coop_mods_tasks_qol", "coop_world_fx_mods" }) do
+	local m = coop_mods_core.mod(name)
+	check(m ~= nil, mode .. ": " .. name .. " is there")
+	if m then m.on_game_start() end
+end
 immersive_skinning.on_game_start()
+
+print("== " .. mode .. ": the pulse light is the Tasks QoL adapter's, the skinning the Immersive Skinning adapter's")
+do
+	local function from(f, file)
+		local info = type(f) == "function" and debug.getinfo(f, "S")
+		return info and tostring(info.source):find(file, 1, true) ~= nil
+	end
+	check(from(nta_utils.spawn_pulse, "coop_mods_tasks_qol.script"), mode .. ": the pulse light is the Tasks QoL adapter's wrap")
+	local cls = ui_mutant_loot.UIMutantLoot
+	local own = {
+		{ cls.SetMutantState, "UIMutantLoot.SetMutantState" }, { cls.Loot, "UIMutantLoot.Loot" },
+		{ immersive_skinning.loadBones, "immersive_skinning.loadBones" },
+		{ immersive_skinning.on_game_start, "immersive_skinning.on_game_start" },
+	}
+	for _, w in ipairs(own) do
+		check(from(w[1], "coop_mods_immersive_skinning.script"), mode .. ": " .. w[2] .. " is the Immersive Skinning adapter's wrap")
+	end
+	local fh = assert(io.open(our_file("scripts", "coop_world_fx_mods.script"), "rb"))
+	local src = fh:read("*a")
+	fh:close()
+	local named = {}
+	for _, n in ipairs({ "immersive_skinning", "nta_utils", "ui_mutant_loot" }) do
+		if src:find(n, 1, true) then named[#named + 1] = n end
+	end
+	check(#named == 0, mode .. ": coop_world_fx_mods names no mod script (" .. table.concat(named, ", ") .. ")")
+end
 
 local function tick(ms)
 	NOW = NOW + ms
@@ -408,5 +439,26 @@ elseif mode == "none" then
 	check(r == "stock pulse" and #lights == 1 and #sounds == 2 and pp == 1 and corpse.tail == false,
 		"single player uses all four original effect paths unchanged")
 end
+
+local Fx = coop_world_fx_mods
+local matching = { section_name = function() return "workshop_stash" end, name = function() return "workshop_1" end }
+local previous_alife_object = alife_object
+alife_object = function(id)
+	assert(id == 345 or id == 346, "invalid ids must be rejected before lookup")
+	if id == 345 then return matching end
+end
+local function match(id, section, name)
+	if not Fx.matching_se then return false end
+	return Fx.matching_se(id, section, name)
+end
+check(match(345, "workshop_stash", "workshop_1") == matching,
+	mode .. ": matching_se returns the server entity for the matching id, section, and name")
+check(match(345, "wrong_section", "workshop_1") == nil and match(345, "workshop_stash", "wrong_name") == nil
+	and match(346, "workshop_stash", "workshop_1") == nil,
+	mode .. ": matching_se rejects a missing entity or a different section or name")
+check(match("345", "workshop_stash", "workshop_1") == nil and match(345.5, "workshop_stash", "workshop_1") == nil
+	and match(0, "workshop_stash", "workshop_1") == nil and match(65535, "workshop_stash", "workshop_1") == nil,
+	mode .. ": matching_se rejects noninteger and reserved ids before lookup")
+alife_object = previous_alife_object
 
 done("world_fx_mods " .. mode)

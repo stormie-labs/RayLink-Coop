@@ -2,9 +2,20 @@
 -- acted). Until the source is proven, a client writes one diagnostic line per 15 s while his health falls without a hit: health,
 -- psy (engine and arszi_psy), the BHS head and torso (health/timed), satiety, thirst, sleepiness, radiation, bleeding and the last
 -- co-op apply that touched his state. Run as client (default) or host (no line: the host's own state is its own save's).
+-- The probes are the common diagnostic coop_debug_drain (the injury mod's adapter only notes its applies there).
 local which = MODE_ARG or "client"
 MODE = which
 dofile("tests/lua/support/stubs_mods.lua")
+-- The adapters of the injuries, respawn and drain code (the harness list names only some adapters), started in file-name
+-- order as axr_main does: the drain diagnostic, the Psy rework and radiation adapters, 479 Voiced Actor Refined. A name
+-- the harness list has already is started once.
+local listed = {}
+for _, n in ipairs(MODS_FILES) do listed[n] = true end
+for _, n in ipairs(listed_present({ "coop_debug_drain", "coop_mods_gamma_psy_rework", "coop_mods_gamma_radiation_effects",
+	"coop_mods_voiced_actor_refined" })) do
+	if not listed[n] then MODS_FILES[#MODS_FILES + 1], listed[n] = n, true end
+end
+table.sort(MODS_FILES)
 
 local PARTS = { "head", "torso", "leftarm", "rightarm", "leftleg", "rightleg" }
 utils_obj = {
@@ -51,6 +62,17 @@ axr_main.callback_add("actor_on_hit_callback") -- a stock callback (axr_main int
 axr_main.callback_add("actor_on_before_hit")
 start_all()
 SendScriptCallback("actor_on_first_update")
+check(rawget(_G, "coop_debug_drain") ~= nil and our_file("scripts", "coop_mods_misc.script") == nil,
+	"the drain probes are coop_debug_drain's (no catch-all adapter)")
+do
+	-- Common code names no mod (MOD-2): the body's parts come from the adapter of the mod that keeps them, through the drain's
+	-- reader hook coop_debug_drain.set_body_reader.
+	local f = assert(io.open(our_file("scripts", "coop_debug_drain.script"), "rb"))
+	local text = f:read("*a")
+	f:close()
+	check(not text:find("zzz_player_injuries", 1, true) and type(coop_debug_drain.set_body_reader) == "function",
+		"the drain names no injury mod script: it reads the parts through coop_debug_drain.set_body_reader")
+end
 
 print("== drain (" .. which .. ")")
 local function tick(ms, dh)
@@ -142,6 +164,19 @@ for i = 1, 15 do
 	tick(1000, 0.002)
 end
 check(drain_lines() == 0, "a hit seen only by actor_on_before_hit: no drain line")
+
+-- 5. a respawn: the line names it as the last co-op apply, with its age (coop_debug_drain writes the respawn line too)
+LOGS = {}
+SendScriptCallback("coop_respawned", "campfire", 60, 10, 0, 1)
+local respawn_line
+for _, l in ipairs(LOGS) do
+	if l:find("[respawn] fresh body: before ", 1, true) then respawn_line = l end
+end
+check(respawn_line ~= nil, which .. ": the respawn's line (" .. tostring(respawn_line) .. ")")
+for _ = 1, 16 do tick(1000, 0.002) end
+local _, line_r = drain_lines()
+check(line_r and line_r:find("last co-op apply: respawn: a fresh body ", 1, true) ~= nil,
+	which .. ": the drain line names the respawn as the last co-op apply (" .. tostring(line_r) .. ")")
 
 check(coop_mods_core.stats.errors == 0, "no Lua errors (" .. coop_mods_core.stats.errors .. ")")
 done("DRAIN " .. which:upper())

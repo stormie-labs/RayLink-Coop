@@ -2,7 +2,7 @@
 -- (ui_inventory, G.A.M.M.A.'s copy) opens as on the host, and scripts\coop_trade_window.script turns its Sell, Buy and Donate into one
 -- deal for the decider (coop.trade_deal): no transfer_item, no give_money on the copy. Every other process keeps the stock window
 -- untouched. The deal goes at the sums the window shows; the decider counts the same formula as for itself (host_price: no
--- with_identity, the functions utils_ui sums with, WPO by any player's hands through coop_mods_wpo_holder), and a refusal for its
+-- with_identity, the functions utils_ui sums with, WPO by any player's hands through coop_mods_wpo), and a refusal for its
 -- price (code 10) makes the window tell so (on the HUD when it is closed), take the trader's profile again and draw itself anew
 -- without closing the trader's view; no price of the decider is kept, and a press goes only at the sum its label shows.
 -- Runs under every answer set (tests\lua\support\modes.lua): the set as it is (the co-op host, the world server, a map server,
@@ -59,7 +59,7 @@ function IsItem(kind, sec) return false end
 a_arti_jamming_mcm = { get_config = function(k) return k == "minpart" and 0.5 or nil end }
 -- Weapon Parts Overhaul's shape (a_wpo_parts.script:1-38): two wrappers of utils_item in the namespace a_wpo_parts, each falling back
 -- to the function it found (GetCost / GetStatus); loaded with the engine's header (CScriptStorage file_header_old). The adapter
--- coop_mods_wpo_holder is loaded anew with it (it installs once per Lua state, as in the game).
+-- coop_mods_wpo is loaded anew with it (it installs once per Lua state, as in the game).
 local WPO_SRC = [[
 GetCost = utils_item.get_item_cost
 function utils_item.get_item_cost(obj, profile)
@@ -85,11 +85,13 @@ function utils_item.get_item_trade_status(obj, profile)
 end
 ]]
 local function load_wpo()
-	load_script("coop_mods_wpo_holder").on_game_start() -- its install runs before every pricing (before_pricing)
+	load_script("coop_mods_wpo").on_game_start() -- its install runs before every pricing (before_pricing)
 	local f = assert(loadstring("local this = {} a_wpo_parts = this setmetatable(this, {__index = _G}) setfenv(1, this) " .. WPO_SRC,
 		"@a_wpo_parts.script"))
 	f()
 end
+-- the adapter of Weapon Parts Overhaul lies in G.A.M.M.A.'s set: a plain install has none, and its weapons are the stock's
+local WPO = our_file("scripts", "coop_mods_wpo.script") ~= nil
 trade_manager = {
 	get_trade_profile = function(id, k) local t = TM[id]; if k then return t and t[k] end return t end,
 	get_trade_cfg = function(name) return CFGS[name] end,
@@ -429,44 +431,49 @@ modes.each(coop_mode, function(name)
 	check(r == nil and type(w) == "string", name .. ": the player sells only what his character holds (" .. tostring(w) .. ")")
 
 	-- G.A.M.M.A.'s Weapon Parts Overhaul checks the holder (a_wpo_parts.script:8 prices a part outside the actor at
-	-- the mechanic's list, :25 a weapon not held by the actor skips its busted-parts check). coop_mods_wpo_holder makes it "any
+	-- the mechanic's list, :25 a weapon not held by the actor skips its busted-parts check). coop_mods_wpo makes it "any
 	-- player's hands": on the decider the player's character holds what he sells, and the decider counts what his window shows.
-	local base_cost, base_status = utils_item.get_item_cost, utils_item.get_item_trade_status
-	load_wpo()
-	load_utils_ui() -- G.A.M.M.A.'s order: a_wpo_parts before utils_ui, whose file locals are WPO's functions
-	local _, mech = spawn("mechanic", vec3(1, 0, 1), nil, { kind = "stalker" })
-	TM[mech:id()] = { cfg_ltx = MECH }
-	local barrel = item("prt_w_barrel_10", 500, 1237) -- worn: 1237 RU with its wear, as the window prices it
-	local sold, why_sold = tw.host_price(500, mech:id(), { barrel:id() }, {})
-	check(sold == 1237 * 0.5, name .. ": the decider prices a player's worn WPO part with its wear, as the player's window does, not " ..
-		"at the mechanic's list (" .. tostring(sold) .. ", " .. tostring(why_sold) .. ")")
-	check(barrel:parent():id() == 500 and identity_calls == 0 and db.actor == real_actor,
-		name .. ": the part stays his character's, nothing stands in for him (with_identity called " .. tostring(identity_calls) .. " times)")
-	local his = item("prt_w_barrel_10", mech:id(), 1237) -- the mechanic's own part: his list on both machines
-	local _, bought = tw.host_price(500, mech:id(), {}, { his:id() })
-	check(bought == 8250, name .. ": a part the mechanic sells goes at his list (" .. tostring(bought) .. ")")
-	local ak = item("wpn_ak74", 500, 5000, { _kind = "weapon" })
-	PARTS_OF[ak:id()] = { prt_w_barrel_ak = 0.1 }
-	local r_ak, w_ak = tw.host_price(500, trader:id(), { ak:id() }, {})
-	check(r_ak == nil and type(w_ak) == "string", name .. ": a player's weapon with a busted part is not bought: his window would not " ..
-		"offer it (" .. tostring(r_ak) .. ", " .. tostring(w_ak) .. ")")
-	PARTS_OF[ak:id()] = { prt_w_barrel_ak = 0.9 }
-	check(tw.host_price(500, trader:id(), { ak:id() }, {}) == 5000 * 0.5, name .. ": a weapon whose parts are whole is")
-	-- The wrapper counts with_identity calls from all host_price cases, including WPO.
-	check(identity_calls == 0 and db.actor == real_actor, name .. ": no host_price of the WPO path put anyone in for the player (" ..
-		tostring(identity_calls) .. ")")
-	coop_npc_players.with_identity = saved_identity
-	-- the actor's own (id 0): WPO as it is, on every machine
-	SE[barrel:id()].parent_id = 0
-	check(utils_item.get_item_cost(barrel, { cfg = MECH, discount = 1 }) == 1237, name .. ": the actor's own part costs its worn price")
-	SE[ak:id()].parent_id = 0
-	PARTS_OF[ak:id()] = { prt_w_barrel_ak = 0.1 }
-	check(utils_item.get_item_trade_status(ak, { cfg = CFG.name }) == 2, name .. ": the actor's busted weapon: WPO's status 2 as it is")
-	PARTS_OF[ak:id()] = nil
-	utils_item.get_item_cost, utils_item.get_item_trade_status = base_cost, base_status
-	rawset(_G, "a_wpo_parts", nil)
-	load_utils_ui()
-	for _, o in ipairs({ barrel, his, ak, theirs }) do release_id(o:id()) end
+	if WPO then
+		local base_cost, base_status = utils_item.get_item_cost, utils_item.get_item_trade_status
+		load_wpo()
+		load_utils_ui() -- G.A.M.M.A.'s order: a_wpo_parts before utils_ui, whose file locals are WPO's functions
+		local _, mech = spawn("mechanic", vec3(1, 0, 1), nil, { kind = "stalker" })
+		TM[mech:id()] = { cfg_ltx = MECH }
+		local barrel = item("prt_w_barrel_10", 500, 1237) -- worn: 1237 RU with its wear, as the window prices it
+		local sold, why_sold = tw.host_price(500, mech:id(), { barrel:id() }, {})
+		check(sold == 1237 * 0.5, name .. ": the decider prices a player's worn WPO part with its wear, as the player's window does, not " ..
+			"at the mechanic's list (" .. tostring(sold) .. ", " .. tostring(why_sold) .. ")")
+		check(barrel:parent():id() == 500 and identity_calls == 0 and db.actor == real_actor,
+			name .. ": the part stays his character's, nothing stands in for him (with_identity called " .. tostring(identity_calls) .. " times)")
+		local his = item("prt_w_barrel_10", mech:id(), 1237) -- the mechanic's own part: his list on both machines
+		local _, bought = tw.host_price(500, mech:id(), {}, { his:id() })
+		check(bought == 8250, name .. ": a part the mechanic sells goes at his list (" .. tostring(bought) .. ")")
+		local ak = item("wpn_ak74", 500, 5000, { _kind = "weapon" })
+		PARTS_OF[ak:id()] = { prt_w_barrel_ak = 0.1 }
+		local r_ak, w_ak = tw.host_price(500, trader:id(), { ak:id() }, {})
+		check(r_ak == nil and type(w_ak) == "string", name .. ": a player's weapon with a busted part is not bought: his window would not " ..
+			"offer it (" .. tostring(r_ak) .. ", " .. tostring(w_ak) .. ")")
+		PARTS_OF[ak:id()] = { prt_w_barrel_ak = 0.9 }
+		check(tw.host_price(500, trader:id(), { ak:id() }, {}) == 5000 * 0.5, name .. ": a weapon whose parts are whole is")
+		-- The wrapper counts with_identity calls from all host_price cases, including WPO.
+		check(identity_calls == 0 and db.actor == real_actor, name .. ": no host_price of the WPO path put anyone in for the player (" ..
+			tostring(identity_calls) .. ")")
+		coop_npc_players.with_identity = saved_identity
+		-- the actor's own (id 0): WPO as it is, on every machine
+		SE[barrel:id()].parent_id = 0
+		check(utils_item.get_item_cost(barrel, { cfg = MECH, discount = 1 }) == 1237, name .. ": the actor's own part costs its worn price")
+		SE[ak:id()].parent_id = 0
+		PARTS_OF[ak:id()] = { prt_w_barrel_ak = 0.1 }
+		check(utils_item.get_item_trade_status(ak, { cfg = CFG.name }) == 2, name .. ": the actor's busted weapon: WPO's status 2 as it is")
+		PARTS_OF[ak:id()] = nil
+		utils_item.get_item_cost, utils_item.get_item_trade_status = base_cost, base_status
+		rawset(_G, "a_wpo_parts", nil)
+		load_utils_ui()
+		for _, o in ipairs({ barrel, his, ak, theirs }) do release_id(o:id()) end
+	else
+		coop_npc_players.with_identity = saved_identity
+		release_id(theirs:id())
+	end
 
 	-- coop_settings can change the buy or sell factor while the window is open: the window copies the trader's
 	-- discounts at open and reads the profile again on any process.
@@ -860,22 +867,24 @@ modes.each(coop_mode, function(name)
 	set_upvalue(utils_ui.UICellContainer.GetCellCost, "get_item_cost", held)
 	tw.on_result(DEALS[1].seq, 5, 0, "no")
 
-	-- a worn WPO part sold to a mechanic: the actor holds it here (id 0), the window shows its worn price, and that sum and that item
-	-- price go with the deal; the decider counts the same (host_price above: the part in his character's hands)
-	load_wpo()
-	load_utils_ui()
-	local _, mech = spawn("mechanic", vec3(1, 0, 1), nil, { kind = "stalker" })
-	mech._money = 50000
-	local barrel = item("prt_w_barrel_10", 0, 1237)
-	gui = window("trade", mech, { { barrel } }, {}, gui, MECH)
-	DEALS = {}
-	gui:TMode_Sell()
-	check(#DEALS == 1 and ids_of(DEALS[1].sell) == idset(barrel) and DEALS[1].ss == 1237 and DEALS[1].sp[1] == 1237,
-		name .. " copy: a worn WPO part goes for the 1237 RU the window shows (" .. tostring(DEALS[1] and DEALS[1].ss) .. ")")
-	tw.on_result(DEALS[1].seq, 5, 0, "no")
-	utils_item.get_item_cost, utils_item.get_item_trade_status = base_cost, base_status
-	rawset(_G, "a_wpo_parts", nil)
-	load_utils_ui()
+	if WPO then
+		-- a worn WPO part sold to a mechanic: the actor holds it here (id 0), the window shows its worn price, and that sum and that item
+		-- price go with the deal; the decider counts the same (host_price above: the part in his character's hands)
+		load_wpo()
+		load_utils_ui()
+		local _, mech = spawn("mechanic", vec3(1, 0, 1), nil, { kind = "stalker" })
+		mech._money = 50000
+		local barrel = item("prt_w_barrel_10", 0, 1237)
+		gui = window("trade", mech, { { barrel } }, {}, gui, MECH)
+		DEALS = {}
+		gui:TMode_Sell()
+		check(#DEALS == 1 and ids_of(DEALS[1].sell) == idset(barrel) and DEALS[1].ss == 1237 and DEALS[1].sp[1] == 1237,
+			name .. " copy: a worn WPO part goes for the 1237 RU the window shows (" .. tostring(DEALS[1] and DEALS[1].ss) .. ")")
+		tw.on_result(DEALS[1].seq, 5, 0, "no")
+		utils_item.get_item_cost, utils_item.get_item_trade_status = base_cost, base_status
+		rawset(_G, "a_wpo_parts", nil)
+		load_utils_ui()
+	end
 	gui = window("trade", trader, {}, {}, gui)
 
 	-- the trader's profile came from the decider after the window opened: read again, and the items in the trade lists stay out of
@@ -939,11 +948,13 @@ do
 		and window_src:find("agreed", 1, true) == nil and window_src:find("guards.TMode_UpdatePrice", 1, true) == nil,
 		"coop_trade_window: no stand-in for the player, no price of the decider kept or shown (TZ R92)")
 	-- Weapon Parts Overhaul pricing also preserves the actor's identity.
-	local hh = assert(io.open("gamedata/scripts/coop_mods_wpo_holder.script", "r"))
-	local holder_src = hh:read("*a")
-	hh:close()
-	check(#holder_src > 500 and holder_src:find("with_identity(", 1, true) == nil and holder_src:find("as_actors", 1, true) == nil,
-		"coop_mods_wpo_holder: no stand-in for the player either (TZ R92)")
+	if WPO then
+		local hh = assert(io.open(assert(our_file("scripts", "coop_mods_wpo.script")), "r"))
+		local holder_src = hh:read("*a")
+		hh:close()
+		check(#holder_src > 500 and holder_src:find("with_identity(", 1, true) == nil and holder_src:find("as_actors", 1, true) == nil,
+			"coop_mods_wpo: no stand-in for the player either (TZ R92)")
+	end
 	-- A price refusal keeps the trader's view open to preserve a trading computer's permit.
 	check(window_src:find("REOPEN_MS", 1, true) == nil and window_src:find("api.search_window()\n\t\treopen", 1, true) == nil,
 		"coop_trade_window: the trader's view is not closed and opened again after a refusal for its price")
@@ -1013,7 +1024,8 @@ do
 		and has(cells, "if obj and (get_item_trade_status(obj, self.trade_profile) == 4) then")
 		and has(cells, "tot_cost = tot_cost + get_item_cost(obj, self.trade_profile)"),
 		WHO .. " utils_ui: GetCellCost sums with its file locals get_item_cost / get_item_trade_status")
-	-- and Weapon Parts Overhaul looks at the id of the item's owner (coop_mods_wpo_holder: any player's hands are the actor's)
+	check(WPO == (WHO ~= "anomaly"), WHO .. ": the Weapon Parts Overhaul adapter is installed with the build's set only")
+	-- and Weapon Parts Overhaul looks at the id of the item's owner (coop_mods_wpo: any player's hands are the actor's)
 	local wpo_path = build_script("gamma", "a_wpo_parts") -- WPO is a G.A.M.M.A. mod: its file as that build runs it
 	local wpo_fh = assert(io.open(wpo_path, "r"), wpo_path)
 	local wpo = wpo_fh:read("*a")

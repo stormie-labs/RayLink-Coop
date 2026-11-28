@@ -210,7 +210,7 @@ function tracker.load_state(m)
 end
 ish_kill_tracker = tracker
 coop_mods_pdata.register("milpda", { subs = { "faction_data", "tracked_bodies", "_coop_pda_ids" },
-	get = function() return pda_record(4) end })
+	get = function() return pda_record(4) end, fix = coop_mods_milspec_pda._test.fix_tracker })
 report({ milpda = pda_record(1) }, "pda-honest")
 record = report({ milpda = pda_record(4) }, "pda-invalid")
 local _, pda_wire = sent("mods.pd_fix")

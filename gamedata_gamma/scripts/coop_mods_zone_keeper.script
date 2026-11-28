@@ -1,0 +1,220 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 390- Workshop Parts Inventory - strangerism: zone_keeper, and its tooltip on the stock utils_ui.
+-- A box's online inventory is read only where the map runs. Reports carry one box, so reports from different maps
+-- can be merged independently.
+-- Co-op: the playing host reads the confirmed workshop inventory. Server: each map that leads a box reports its
+-- inventory to the world owner, which saves and relays the result. Local views need only the player's map.
+
+local WORKSHOP_EVENT = "wv_workshop"
+local PARTS_KEY = "zonekeeper_workshop_stashes"
+local PARTS_LIMIT = 4096
+local workshop
+local world, next_workshop
+local pending_boxes = {}
+
+local core = coop_mods_core
+local fx = coop_world_fx_mods
+
+local function bind_world(now)
+	local data = alife_storage_manager.get_state()
+	if data ~= world then
+		world, next_workshop, pending_boxes = data, now, {}
+	end
+	return data
+end
+
+local function same_parts(a, b)
+	if type(a) ~= "table" or #a ~= #b then return false end
+	for i, part in ipairs(b) do
+		local before = a[i]
+		if type(before) ~= "table" or before.section ~= part.section or before.condition ~= part.condition then return false end
+	end
+	return true
+end
+
+local function store_parts(data, id, parts)
+	local previous = data[PARTS_KEY] or {}
+	if (parts and same_parts(previous[id], parts)) or (not parts and previous[id] == nil) then return end
+	-- The identity of the table is also the tooltip's invalidation signal, as with economy.wmd.
+	local index = {}
+	for key, rows in pairs(previous) do index[key] = rows end
+	index[id] = parts or nil
+	data[PARTS_KEY] = index
+end
+
+local function send_parts(snap, target)
+	local packed = core.ser(snap)
+	return packed and core.send_big(WORKSHOP_EVENT, packed, target)
+end
+
+local function valid_parts(snap)
+	if type(snap) ~= "table" or not fx.whole(snap.id, 1, 65534)
+		or type(snap.name) ~= "string" or #snap.name == 0 or #snap.name > 256 then return false end
+	local parts = snap.parts
+	if parts == false then return true end
+	if type(parts) ~= "table" or #parts > PARTS_LIMIT then return false end
+	local size = #parts
+	for index, part in pairs(parts) do
+		if not fx.whole(index, 1, size) or type(part) ~= "table" or type(part.section) ~= "string"
+			or #part.section == 0 or #part.section > 256 or type(part.condition) ~= "number"
+			or not (part.condition >= 0 and part.condition <= 1) then return false end
+	end
+	for i = 1, size do if parts[i] == nil then return false end end
+	return true
+end
+
+local function receive_parts(packed, from)
+	local owns_world = coop_mode.decides_world()
+	if owns_world then
+		-- Only a map server the mode layer registered reports a workshop: a player or an operator seat cannot attest the
+		-- result of a transfer from any level (LAYER-4: the layer answers, no peer numbers here).
+		local reporter = coop_mode.from_level(from)
+		local admitted = coop_trust.pass("wv_workshop_sender", reporter, "peer %s cannot report a workshop", tostring(from))
+		if not admitted or not reporter then return end
+	elseif from ~= 0 then
+		return
+	end
+
+	local snap = core.deser(packed)
+	local valid = valid_parts(snap) and (not owns_world or snap.parts ~= false)
+	if owns_world and not coop_trust.pass("wv_workshop_snapshot", valid, "peer %s sent an invalid workshop snapshot", tostring(from)) then return end
+	if not valid then return end
+	local id = core.lid(snap.id)
+	local data = id and bind_world(time_global())
+	if not data then return end
+	if owns_world then
+		-- The world keeps an offline entity, and can reject an id that has since been reused.
+		local matches = fx.matching_se(id, "workshop_stash", snap.name) ~= nil
+		if not coop_trust.pass("wv_workshop_entity", matches, "peer %s reported unknown workshop %d", tostring(from), snap.id) then return end
+		if not matches then return end
+		store_parts(data, id, snap.parts)
+		pending_boxes[snap.id] = snap
+	else
+		store_parts(data, id, snap.parts)
+	end
+end
+
+local function read_parts(box)
+	local parts = {}
+	box:iterate_inventory_box(function(_, item)
+		local section = item:section()
+		if SYS_GetParam(0, section, "kind") == "i_part" then
+			parts[#parts + 1] = { section = section, condition = item:condition() }
+		end
+	end, box)
+	table.sort(parts, function(a, b)
+		if a.section == b.section then return a.condition < b.condition end
+		return a.section < b.section
+	end)
+	return parts
+end
+
+local function scan_workshops(data, owns_world)
+	local indexed = data[PARTS_KEY] or {}
+	local candidates = {}
+	for local_id in pairs(indexed) do candidates[local_id] = true end
+	for _, local_id in pairs(data.workshop_stashes or {}) do candidates[local_id] = true end
+	for local_id in pairs(candidates) do
+		local box = fx.whole(local_id, 1, 65534) and level.object_by_id(local_id)
+		if box and box:section() == "workshop_stash" then
+			local parts = read_parts(box)
+			local id = core.hid(local_id)
+			local se = id and alife_object(local_id)
+			if se and #parts <= PARTS_LIMIT and not same_parts(indexed[local_id], parts) then
+				local snap = { id = id, name = se:name(), parts = parts }
+				if owns_world then
+					store_parts(data, local_id, parts)
+					pending_boxes[id] = snap
+				else
+					-- Keep retrying until the world echoes its committed snapshot.
+					send_parts(snap, 0)
+				end
+			end
+		end
+	end
+end
+
+local function serve_workshop(now)
+	if not (workshop and now >= next_workshop) then return end
+	next_workshop = now + 1500
+	local owns_world = coop_mode.decides_world()
+	if coop_mode.leads_here() then scan_workshops(world, owns_world) end
+	if owns_world then
+		for id, snap in pairs(pending_boxes) do
+			if send_parts(snap, -1) then pending_boxes[id] = nil end
+		end
+	end
+end
+
+local function forget_box(se)
+	if not (se and core.active() and coop_mode.decides_world() and se:section_name() == "workshop_stash") then return end
+	local data, id = bind_world(time_global()), core.hid(se.id)
+	if data and data[PARTS_KEY] and data[PARTS_KEY][se.id] and id then
+		store_parts(data, se.id, false)
+		pending_boxes[id] = { id = id, name = se:name(), parts = false }
+	end
+end
+
+local function install_workshop_tooltip()
+	local ui = core.mod("utils_ui")
+	local seen = setmetatable({}, { __mode = "k" })
+	core.wrap(ui and ui.UIInfoItem, "Pass", "utils_ui.UIInfoItem.Pass (workshop)", function(orig)
+		return function(info, obj, ...)
+			local show = orig(info, obj, ...)
+			if show and obj and core.active() then
+				local data = alife_storage_manager.get_state()
+				local index = data and data[PARTS_KEY]
+				-- Pass already accepted the same object. Clear its render cache without restarting the hover delay.
+				if seen[info] ~= index and info.id == obj:id() and SYS_GetParam(0, obj:section(), "kind") == "i_part" then
+					info.id = nil
+				end
+				seen[info] = index
+			end
+			return show
+		end
+	end, "utils_ui", { required = true })
+end
+
+local function install_workshop()
+	local mod = core.mod("zone_keeper")
+	if not core.wrap(mod, "LogItems", "zone_keeper.LogItems", nil, "zone_keeper", { required = false }) then
+		if mod then core.wrap(mod, "delete_store", "zone_keeper.delete_store", nil, "zone_keeper", { required = true }) end
+		return
+	end
+	local function leave_to_authority(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+		end
+	end
+	core.wrap(mod, "LogItems", "zone_keeper.LogItems", leave_to_authority)
+	core.wrap(mod, "delete_store", "zone_keeper.delete_store", leave_to_authority)
+	coop_economy_mdata.register_world_key(PARTS_KEY)
+	core.set_limit(WORKSHOP_EVENT, 128, 64)
+	core.on_big(WORKSHOP_EVENT, receive_parts)
+	RegisterScriptCallback("server_entity_on_unregister", forget_box)
+	workshop = true
+	install_workshop_tooltip()
+end
+
+-- An entry of coop_route's tick service, due every frame (HOT-8): the world table is bound again each frame, so a new
+-- save resets the timer and the boxes waiting for the world.
+local function workshop_tick()
+	if not core.active() then
+		world = nil
+		return
+	end
+	if not coop_economy_core.live() then return end
+	local now = time_global()
+	if not bind_world(now) then return end
+	core.install("world views", "workshop tick", serve_workshop, now)
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") or workshop then return end
+	core.install("world views", "install workshop", install_workshop)
+	if workshop then
+		core.install("world views", "register tick", function() coop_route.every(1, workshop_tick) end)
+	end
+end
+
+_test = {}

@@ -56,6 +56,9 @@ local function setup(name, mirror)
 		answers.decides_world = function() return false end
 		answers.actor_is_player = function() return true end
 		answers.is_player_mirror = function() return true end
+	elseif name == "srv_world" then
+		-- this world has two map servers (workshop_two_maps): both are registered bridges of the mode layer
+		answers.from_level = function(from) return from == BRIDGE or from == BRIDGE + 1 end
 	end
 	modes.install(coop_mode, name, answers)
 	load_script("coop_mods_core")
@@ -253,15 +256,28 @@ local function setup(name, mirror)
 		end
 	end
 
-	local file = io.open("gamedata/scripts/coop_mods_world_views.script", "r")
-	if file then
-		file:close()
-		load_script("coop_mods_world_views").on_game_start()
+	-- One adapter per mod (Interaction Dot Marks, Fair Fast Travel, New Player Experience, Workshop Parts Inventory), in the
+	-- file-name order axr_main starts them. Their periodic work is an entry of coop_route's tick service (HOT-8), whose one
+	-- frame handler coop_route's own on_game_start registers after them, as in the game.
+	load_script("coop_route")
+	local every, ticks = coop_route.every, {}
+	coop_route.every = function(ms, fn)
+		local source = type(fn) == "function" and debug.getinfo(fn, "S").source or ""
+		ticks[#ticks + 1] = { ms = ms, script = source:match("([%w_]+)%.script$") }
+		return every(ms, fn)
 	end
+	local own_updates = {}
+	for _, name in ipairs({ "coop_mods_dotmarks", "coop_mods_fair_fast_travel", "coop_mods_npe", "coop_mods_zone_keeper" }) do
+		local updates = axr_main.count("actor_on_update")
+		if our_file("scripts", name .. ".script") then load_script(name).on_game_start() end
+		own_updates[name] = axr_main.count("actor_on_update") - updates
+	end
+	coop_route.every = every
+	coop_route.on_game_start()
 
 	return {
 		actor = actor, fft = fft, data = data, stash = stash, box = box, part = part,
-		hud = hud, invbox = invbox, reads = function() return reads end,
+		hud = hud, invbox = invbox, reads = function() return reads end, own_updates = own_updates, ticks = ticks,
 	}
 end
 
@@ -347,6 +363,27 @@ local function npe_local_distance(name)
 	check(not npe_events.on_near_smart_terrain("nearby_camp"), "m14:5 proximity follows the observer, independently of the scheduler")
 end
 
+-- The world views' periodic work: no frame handler of the two adapters, two entries of coop_route's tick service, due every
+-- frame, Fair Fast Travel's before the workshop's (the order world_views ran them in).
+local function world_view_ticks(name)
+	local ctx = setup(name)
+	check(ctx.own_updates.coop_mods_fair_fast_travel == 0 and ctx.own_updates.coop_mods_zone_keeper == 0,
+		name .. ": Fair Fast Travel and the workshop register no actor_on_update of their own ("
+		.. tostring(ctx.own_updates.coop_mods_fair_fast_travel) .. ", " .. tostring(ctx.own_updates.coop_mods_zone_keeper) .. ")")
+	local order = {}
+	for _, t in ipairs(ctx.ticks) do order[#order + 1] = tostring(t.script) .. "/" .. tostring(t.ms) end
+	check(table.concat(order, ",") == "coop_mods_fair_fast_travel/1,coop_mods_zone_keeper/1",
+		name .. ": their ticks are entries of coop_route's service, Fair Fast Travel's first, due every frame ("
+		.. table.concat(order, ",") .. ")")
+	local late = function() return "late original" end
+	ctx.fft.bring_companions_to_actor = late
+	tick(1)
+	local wrapped = ctx.fft.bring_companions_to_actor
+	tick(1)
+	check(wrapped ~= late and ctx.fft.bring_companions_to_actor == wrapped and wrapped() == "late original",
+		name .. ": the FFT tick attaches once when a later patch supplies the bring function")
+end
+
 local function workshop_same_index(name)
 	local map = setup(name)
 	tick()
@@ -365,6 +402,9 @@ local function workshop_same_index(name)
 		receive(after_take, 1)
 		check(rows(world)[1] and rows(world)[1].section == "older",
 			"m31:7 a playing peer cannot attest the map inventory")
+		receive(after_take, BRIDGE + 2)
+		check(rows(world)[1] and rows(world)[1].section == "older",
+			"a reserved peer that is no registered map server (coop_mode.from_level) cannot attest the map inventory")
 		receive(after_take, BRIDGE)
 		check(#rows(world) == 0, "m31:7 world merges the empty box reported by its map")
 		receive(after_put, BRIDGE)
@@ -482,6 +522,7 @@ local function run(label, f, ...)
 end
 
 for _, name in ipairs(modes.names()) do
+	run("world view ticks " .. name, world_view_ticks, name)
 	if name == "none" then
 		run("single player", function()
 			local ctx = setup(name)

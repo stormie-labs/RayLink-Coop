@@ -79,10 +79,16 @@ coop.to_host_id = function(id) return MODE == "client" and id == 711 and PIANO o
 coop.to_local_id = function(id) return MODE == "client" and id == PIANO and 711 or id end
 spawn("placeable_piano", vec3(1, 0, 0), nil, { id = 711 })
 
+-- the piano is Hideout Furniture's own (coop_mods_hf, started with the others), the cat its own mod's adapter
+check(our_file("scripts", "coop_mods_hideout_cat.script") and not our_file("scripts", "coop_mods_hf_sounds.script"),
+	"the cat has its own mod's adapter")
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
--- With the adapter absent, run the same calls against the stock paths to get behavioral failures first.
-local adapter = coop_mods_hf_sounds
-if adapter then adapter.on_game_start() end
 cat.on_option_change()
 
 local function new_cat()

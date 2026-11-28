@@ -1,4 +1,4 @@
--- Small per-player keys of G.A.M.M.A. mods (coop_mods_misc -> coop_mods_pdata). Build 56 (live 2026-11-18, review F8):
+-- Small per-player keys of G.A.M.M.A. mods (each mod's adapter -> coop_mods_pdata). Build 56 (live 2026-11-18, review F8):
 -- a client loads the host's save at every world load, so the belt memory, the voice cooldown, the last helmet, the
 -- sorting favourites, the scope FOVs, the NVG scope flag and the DOF reload times were the host's after each load.
 -- Each fake below has the shape of the real mod (as G.A.M.M.A. runs it): where its save_state is local, the data
@@ -164,6 +164,13 @@ end
 
 print("== small per-player keys of G.A.M.M.A. mods (client)")
 make_actor()
+-- one adapter per mod (3DSS and FDDA under their old or new names, whichever is on disk)
+for _, n in ipairs(listed_present({ "coop_mods_3dss", "coop_mods_fdda", "coop_mods_gamma_keybinds_fixes", "coop_mods_remember_belt",
+	"coop_mods_screen_space_shaders", "coop_mods_sorting_plus", "coop_mods_voiced_actor_refined", "coop_mods_xchg_3dss",
+	"coop_mods_xchg_fdda" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
 for _, n in ipairs(FAKES) do _G[n].on_game_start() end
 local P = coop_mods_pdata

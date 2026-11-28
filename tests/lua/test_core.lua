@@ -1,8 +1,8 @@
 -- Anomaly Coop W4 core temp test: coop_main + coop_core_{chat,hud,player,world} on a simulated host and client
 -- (separate Lua environments, events routed like the engine: client -> host -> relay). Not shipped.
 -- Run: tools\test_lua.cmd core
-local ROOT = os.getenv("COOP_ROOT") or "gamedata/"
 dofile("tests/lua/support/script_sets.lua")
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file: our scripts by their sets
 local REF = stock_data_dir() .. "configs/ui/" -- the stock UI configs, beside the stock scripts
 
 FAILS, PASSES = 0, 0
@@ -39,7 +39,7 @@ local function xml_paths(file)
 	end
 	return paths
 end
-local CORE_PATHS = xml_paths(ROOT .. "configs/ui/ui_coop_core.xml")
+local CORE_PATHS = xml_paths(assert(our_file("configs", "ui/ui_coop_core.xml"), "ui_coop_core.xml"))
 local HUD_PATHS = xml_paths(REF .. "ui_hud.xml")
 MISSING = {}
 
@@ -485,7 +485,7 @@ local function machine(role, peer, nick, opts)
 
 	-- load the scripts like CScriptStorage (module table, __index = this machine's globals)
 	local function load_module(name)
-		local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
+		local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "r"))
 		local src = fh:read("*a")
 		fh:close()
 		local f = assert(loadstring(src, "@D:\\Games\\Anomaly\\gamedata\\scripts\\" .. name .. ".script"))
@@ -1289,7 +1289,7 @@ end
 do
 	local function check_status(role, peer, answer, process)
 		-- Start saves before the facade and each NPC submodule before its former printer.
-		local modules = { "coop_npc_players", "coop_mods_core", "coop_mods_actor_voice", "coop_npc_combat",
+		local modules = { "coop_npc_players", "coop_mods_core", "coop_mods_voiced_actor_refined", "coop_npc_combat",
 			"coop_npc_companions_hire", "coop_npc_companions", "coop_npc_meet", "coop_saves" }
 		local M = machine(role, peer, process, { status_modules = modules })
 		local E = M.env
@@ -1747,16 +1747,6 @@ C.ML.start(corpseC, 700, "dog", 5)
 check(C.ml_opened == opened + 1 and #QUEUE == 0, "single player: mutant loot opens directly")
 tick(1000)
 check(next(H.spots) == nil or true, "single player: tick runs")
-
--- ================================================================ FDDA prefetch guard
-print("== fdda")
-_G.ea_prefetcher = { on_game_start = function() FDDA_RAN = true end }
-local F = machine("client", 3, "fdda")
-F.players = {}
-check(_G.ea_prefetcher.__coop_core == true, "FDDA prefetch replaced on a client")
-_G.ea_prefetcher.on_game_start()
-check(not FDDA_RAN, "FDDA prefetch does not run on a client")
-_G.ea_prefetcher = nil
 
 print(string.format("== %d passed, %d failed", PASSES, FAILS))
 os.exit(FAILS == 0 and 0 or 1)

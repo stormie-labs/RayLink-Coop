@@ -1,0 +1,120 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - Serious Workshop optimization (gamedata\scripts\coop_mods_serious_workshop.script): ui_furniture_workshop
+	(the workbench's dialog and its hidden box).
+
+	The workbench's box is world state: the host resolves it (the mod's GetStash) and a client asks Hideout Furniture's box
+	request for it (coop_mods_hf.box_ask: mods.hf_box / mods.hf_box_r), then opens it when it is online. Packing the workbench
+	up from its dialog goes through the furniture's pickup request (coop_mods_hf.pickup_dialog). The crafting window rules
+	of the mod stay with the generic guard (coop_mods_guard).
+	The workshop's repair page (ui_workshop, which the mod replaces) draws the selected item's parts scheme: on a player's
+	machine it waits for the item's parts (coop_mods_item_state.with_parts), and a repair goes only to the item whose scheme
+	the page shows. Bound at the first update, where the parts module runs.
+--]]
+
+local core = coop_mods_core
+local hf = coop_mods_hf
+
+local function install_workshop()
+	if not hf.furniture_installed() then return end
+	local ws = core.mod("ui_furniture_workshop")
+	core.wrap(ws and ws.UIFurnitureWorkshop, "Pickup", "ui_furniture_workshop.UIFurnitureWorkshop.Pickup",
+		hf.pickup_dialog("obj_id"), "ui_furniture_workshop", { required = false })
+	if core.wrap(ws, "GetStash", "ui_furniture_workshop.GetStash", nil, "ui_furniture_workshop", { required = false }) then
+		local _, orig_get = core.wrap(ws, "GetStash", "ui_furniture_workshop.GetStash", function(orig)
+			return function(wb, ...)
+				if core.active() and not coop_mode.writes(wb) then return hf.box_link("workshop", wb) end
+				return orig(wb, ...)
+			end
+		end)
+		hf.add_box("workshop", function(obj) return orig_get(obj:id()) end)
+		core.wrap(ws, "UseWorkshop", "ui_furniture_workshop.UseWorkshop", function(orig)
+			return function(wb, ...)
+				if not core.active() or coop_mode.writes(wb) then return orig(wb, ...) end
+				if not coop_mode.is_player_mirror() then return end
+				hf.box_ask("workshop", wb, function(box)
+					local open = core.fn(ws, "OpenWorkshop")
+					core.when_online(box, nil, function()
+						if open then open(box) else hf.box_open(box) end
+					end, 10000)
+				end)
+			end
+		end)
+		local workshop_dialog = ws.UIFurnitureWorkshop
+		core.wrap(workshop_dialog, workshop_dialog and "AccessStash" or "UIFurnitureWorkshop.AccessStash",
+			"ui_furniture_workshop.UIFurnitureWorkshop.AccessStash", function(orig)
+			return function(self, ...)
+				local wb = self.obj_id
+				if not core.active() or coop_mode.writes(wb) then return orig(self, ...) end
+				if not coop_mode.is_player_mirror() then return end
+				pcall(function() self:Close() end)
+				if type(wb) == "number" then hf.box_ask("workshop", wb, hf.box_open) end
+			end
+		end, "ui_furniture_workshop", { required = true })
+	else
+		local workshop_dialog = ws and ws.UIFurnitureWorkshop
+		local workshop_policy = { required = ws ~= nil }
+		core.wrap(ws, "UseWorkshop", "ui_furniture_workshop.UseWorkshop", nil, "ui_furniture_workshop", workshop_policy)
+		core.wrap(workshop_dialog, workshop_dialog and "AccessStash" or "UIFurnitureWorkshop.AccessStash",
+			"ui_furniture_workshop.UIFurnitureWorkshop.AccessStash", nil, "ui_furniture_workshop", workshop_policy)
+	end
+end
+
+local parts_readers_bound = false
+local function bind_parts_readers()
+	local state = core.mod("coop_mods_item_state")
+	if parts_readers_bound or not (state and core.mod("item_parts")) then return end
+	parts_readers_bound = true
+	-- The workshop's parts scheme (ui_workshop.script:594 parts_con[...]) is drawn when the selected item's parts are here,
+	-- and only while it is still the selected one.
+	local ws = core.mod("ui_workshop")
+	local ok, repair = core.install("item_state", "resolve workshop repair", function() return ws and ws.UIWorkshopRepair end)
+	if ok and repair then
+		-- drawn[page]: the item whose scheme the page shows (false: none drawn, the selected item's parts are awaited). While
+		-- they are, the page still shows the scheme of the item selected before, and WPO's Repair writes the page's scheme into
+		-- the selected item (zzzz_arti_jamming_repairs Repair: item_parts.set_parts_con(id, ...)): a table this machine made up.
+		local drawn = setmetatable({}, { __mode = "k" })
+		local function selected(page)
+			local got, obj = pcall(function() return page.CC["inventory"]:GetCell_Selected(true) end)
+			return got and obj or nil
+		end
+		core.wrap(repair, "ListPartScheme", "item_state.parts_workshop", function(orig)
+			return function(page, ...)
+				local obj = selected(page)
+				if not obj then return orig(page, ...) end
+				local id, n, args = obj:id(), select("#", ...), { ... }
+				if state.parts_missing(obj) then drawn[page] = false end
+				return state.with_parts(obj, function()
+					local now = selected(page)
+					if now and now:id() == id then
+						drawn[page] = id
+						return orig(page, unpack(args, 1, n))
+					end
+				end)
+			end
+		end, "ui_workshop", { required = true })
+		-- A repair goes to the item whose scheme is on the page, never to another one (a player's machine only).
+		core.wrap(repair, "Repair", "item_state.parts_workshop_repair", function(orig)
+			return function(page, ...)
+				local shown = drawn[page]
+				local obj = shown ~= nil and core.active() and coop_mode.is_player_mirror() and selected(page)
+				if obj and obj:id() ~= shown then return state.say_unknown() end
+				return orig(page, ...)
+			end
+		end, "ui_workshop", { required = true })
+	else
+		local policy = { required = true, reason = ok and "UIWorkshopRepair unavailable" or tostring(repair), logged = not ok }
+		core.wrap(nil, "UIWorkshopRepair.ListPartScheme", "item_state.parts_workshop", nil, "ui_workshop", policy)
+		core.wrap(nil, "UIWorkshopRepair.Repair", "item_state.parts_workshop_repair", nil, "ui_workshop", policy)
+	end
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("hf", "install_furniture", install_workshop)
+	RegisterScriptCallback("actor_on_first_update", function()
+		core.install("item_state", "parts readers", bind_parts_readers)
+	end)
+end
+
+_test = { bind_parts_readers = bind_parts_readers }

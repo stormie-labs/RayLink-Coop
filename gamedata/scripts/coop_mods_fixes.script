@@ -1,5 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
-	Anomaly Coop - guards for third-party script errors that end the game (gamedata\scripts\coop_mods_fixes.script).
+	Anomaly Coop - joints with stock Anomaly scripts: guards for script errors that end the game, and the stock state a
+	session needs to share (gamedata\scripts\coop_mods_fixes.script).
 
 	A Lua error inside an engine-called function (a UI functor, a dialog precondition, a script callback on the host) is a
 	FATAL of CScriptEngine::lua_pcall_failed. Each guard below changes nothing where the original answers; it only answers
@@ -11,11 +13,8 @@
 	    it), and an output with no mode >= 800 wide gives "" (str_explode("") is {""}): either way an entry is no number and
 	    'w' is nil. Here the stock list is kept when it builds; otherwise the valid entries (or the current vid_mode) are used.
 	    Installed from coop_main_menu.attach (the menu exists before any world) and at on_game_start.
-	V2  ssfx_weapons_dof actor_on_update (host RL-8ARK-RYS6): `local is_pda = itm and slot == 8 or slot == 14 or false` is true
-	    for slot 14 with no item, then itm:get_state() (line 269). The engine keeps the active slot after the item in it is
-	    gone until the hide finishes (Inventory.cpp Drop: m_slots[..].m_pIItem = NULL, Activate(NO_ACTIVE_SLOT) deferred; for
-	    a dead actor never), and FDDA animations live in slot 14. The handler is skipped for exactly that state (slot 14,
-	    no active item); in place in axr_main's table, same priority and route wrapper.
+	    swap_handler(callback, is_target, make) replaces a handler of axr_main's callback table in place (same priority and
+	    route wrapper): an adapter guards a mod's registered handler with it.
 	V3  spairs / hspairs / mspairs of nil on a co-op client (RL-K5WA-XMZZ, _g_patches.script:817 = hspairs, so a caller with an
 	    order function): a table the host has and a client may lack (WPO's item_parts.get_parts_con(obj) without evaluate is
 	    nil for a weapon whose "parts" never reached this machine; zzzz_arti_jamming_repairs.has_suitable_kit runs from the
@@ -34,38 +33,28 @@
 	    game leaves fake_start at once and the engine reads the table from the config again; a world server stays on
 	    fake_start for good and hands its table to every map server and client (the relation resync). Here the reset
 	    writes every pair by the name of its column. On a co-op client it writes nothing: the table there is the host's.
+	Sleep (ui_sleep_dialog, actor_status_sleep): the tiredness veto judges the most tired player of the group
+	    (mods.sleepy client -> host, mods.sleepy_max host -> all).
+	Level environment (level_environment): its rain drop settings (r2_drops_control) are the player's own after a load,
+	    as bounded numbers only: the stock interpolates them into a console command.
+	Psy health (arszi_psy): a co-op respawn is a fresh body (coop_mods_core "actor_respawned"). At psy health 0 or below
+	    arszi_psy kills the actor and the stock never respawns, so a player killed by psi would die again at his respawn
+	    point: the respawn gives him psy health 1, a fresh stage and no psy effects.
 --]]
 
-local tostring, type, pairs, ipairs, pcall, rawget = tostring, type, pairs, ipairs, pcall, rawget
+local tostring, tonumber, type, pairs, ipairs, pcall, rawget = tostring, tonumber, type, pairs, ipairs, pcall, rawget
 
 local core = coop_mods_core
+local pdata = coop_mods_pdata
 
 local said = {}
-local stats = { vid = 0, ssfx = 0, spairs = 0, guide = 0, relations = 0 }
+local stats = { vid = 0, spairs = 0, guide = 0, relations = 0 }
 local installed = {}
 
 local function once(key, fmt, ...)
 	if said[key] then return end
 	said[key] = true
 	core.log("fixes", fmt, ...)
-end
-
-local function read_script(name)
-	local ok, path = pcall(function() return getFS():update_path("$game_scripts$", name .. ".script") end)
-	if not (ok and type(path) == "string") then return nil end
-	local fh = io.open(path, "rb")
-	if not fh then return nil end
-	local src = fh:read("*a")
-	fh:close()
-	return src
-end
-
-local function line_of(src, needle)
-	local at = src:find(needle, 1, true)
-	if not at or src:find(needle, at + 1, true) then return nil end
-	local n = 1
-	for _ in src:sub(1, at - 1):gmatch("\n") do n = n + 1 end
-	return n
 end
 
 -- A file local of a module: an upvalue of one of its functions; else its module field, where an unlocalizer has the
@@ -163,11 +152,8 @@ function guard_options()
 end
 
 -------------------------------------------------------------------------------
--- V2 ssfx_weapons_dof actor_on_update
+-- A handler of axr_main's callback table, replaced in place
 -------------------------------------------------------------------------------
-local SSFX_HEADER = "local function actor_on_update()"
-local SSFX_LINE = "local is_pda = itm and slot == 8 or slot == 14 or false"
-
 local function intercepts()
 	local r = rawget(_G, "coop_route")
 	if type(r) == "table" and type(r.intercepts) == "function" then
@@ -214,56 +200,6 @@ function swap_handler(callback, is_target, make)
 		end
 	end
 	return n
-end
-
-local function ssfx_guard(f)
-	return function(...)
-		local a = db.actor
-		if a then
-			local ok, slot = pcall(a.active_slot, a)
-			if ok and slot == 14 and a:active_item() == nil then
-				stats.ssfx = stats.ssfx + 1
-				once("ssfx", "! ssfx_weapons_dof: active slot 14 with no item in it: its update is skipped while it lasts (line 269 was FATAL)")
-				return
-			end
-		end
-		return f(...)
-	end
-end
-
-function guard_ssfx()
-	if installed.ssfx then return false end
-	local script = "ssfx_weapons_dof"
-	local mod = core.mod(script)
-	if not core.wrap(mod, "<script>", "fixes.ssfx", nil, script, { required = false }) then return false end
-	local src = read_script(script)
-	if not core.wrap(mod, "source", "fixes.ssfx", nil, script, {
-		required = true, present = src ~= nil, reason = "script source unavailable",
-	}) then return false end
-	local unsafe = src:find(SSFX_LINE, 1, true) ~= nil
-	if not core.wrap(mod, "unsafe stock line", "fixes.ssfx", nil, script, {
-		required = false, present = unsafe, inactive = not unsafe,
-		reason = "SSFX workaround inactive: unsafe stock line absent",
-	}) then return false end
-	local line = line_of(src, SSFX_HEADER)
-	if not core.wrap(mod, "actor_on_update", "fixes.ssfx.header", nil, script, {
-		required = true, present = line ~= nil, reason = "source header missing: " .. SSFX_HEADER,
-	}) then return false end
-	local function is_target(f)
-		local info = debug.getinfo(f, "S")
-		if not (info and info.linedefined == line and type(info.source) == "string") then return false end
-		local s = info.source:lower():gsub("/", "\\")
-		return s:sub(-#"ssfx_weapons_dof.script") == "ssfx_weapons_dof.script"
-	end
-	local n = swap_handler("actor_on_update", is_target, ssfx_guard)
-	if core.wrap(mod, "actor_on_update", "fixes.ssfx.callback", nil, script, {
-		required = true, present = n > 0,
-		reason = "no registered callback matching " .. SSFX_HEADER .. " with " .. SSFX_LINE,
-	}) then
-		installed.ssfx = true
-		installed[#installed + 1] = "ssfx_dof"
-	end
-	return n > 0
 end
 
 -------------------------------------------------------------------------------
@@ -424,12 +360,253 @@ function guard_relations()
 end
 
 -------------------------------------------------------------------------------
--- Start
+-- Level environment: the rain drop settings
 -------------------------------------------------------------------------------
-local function actor_on_first_update()
-	core.install("fixes", "ssfx_weapons_dof", guard_ssfx) -- after every on_game_start: its handler is registered there
+local function install_level_environment()
+	local R = core.mod("level_environment")
+	if not core.wrap(R, "<script>", "misc.level_environment", nil, "level_environment", { required = true }) then return end
+	local bounded = pdata.bounded_number
+	-- A personal record (coop_mods_pdata.personal_state: restored at load_state, after pdata replaces the world's values,
+	-- before on_game_load). Stock on_game_load reads this key after pdata; refresh from live locals,
+	-- not its possibly stale m_data copy. No console text comes from the wire.
+	pdata.personal_state("fixes", "r2_drops_control", function()
+		return { bounded((core.find_local(R, "droplet_pwr")), 0, 1, 0), bounded((core.find_local(R, "droplet_speed")), 0, 1, 0) }
+	end, function(v, m)
+		v = type(v) == "table" and v or {}
+		-- The stock later interpolates these into a console command: only
+		-- locally bounded numbers may reach it, never saved strings/tables.
+		m.r2_drops_control = { bounded(v[1], 0, 1, 0), bounded(v[2], 0, 1, 0) }
+	end)
 end
 
+-------------------------------------------------------------------------------
+-- Psy health: a co-op respawn is a fresh body
+-------------------------------------------------------------------------------
+-- The members used here are the stock's, and a build that replaces arszi_psy keeps them: the reset is the same in a plain
+-- install and in a build. Without set_psy_health nothing is reset.
+local function psy_fresh()
+	local ap = core.mod("arszi_psy")
+	if not (ap and core.fn(ap, "set_psy_health")) then return end
+	ap.set_psy_health(1)
+	if core.fn(ap, "on_game_load") then pcall(ap.on_game_load) end -- its stage and death-scene counter
+	if core.fn(ap, "remove_all_psy_ppe_effects") then pcall(ap.remove_all_psy_ppe_effects) end
+	-- the psy table is a per-player key of coop_economy_mdata (polled every 15 s): to the host now
+	local em = rawget(_G, "coop_economy_mdata")
+	if core.live_client() and em and type(em.send_player_keys) == "function" then pcall(em.send_player_keys) end
+end
+
+local function psy_on_respawned()
+	if not db.actor then return end
+	local ok, e = pcall(psy_fresh)
+	if not ok then core.report("respawn", "psy", e) end
+end
+
+-------------------------------------------------------------------------------
+-- Sleep: the group's most tired player decides
+-------------------------------------------------------------------------------
+local QUANT = 100
+local SLEEP_TICK_MS = 5000
+local sleep = { peers = {}, party = 0, sent = nil, pushed = nil, next_tick = 0 }
+
+local function own_sleepiness()
+	local ok, v = pcall(actor_status_sleep.get_last_sleep)
+	return ok and type(v) == "number" and v or 0
+end
+
+local function quant(v) return math.floor(v / QUANT) * QUANT end
+
+local function host_party_max()
+	local m = own_sleepiness()
+	local online = {}
+	for _, p in ipairs(core.players()) do online[p.id] = true end
+	for peer, v in pairs(sleep.peers) do
+		if not online[peer] then sleep.peers[peer] = nil elseif v > m then m = v end
+	end
+	return m
+end
+
+local function party_view()
+	if core.active() and coop_mode.decides_world() then return host_party_max() end
+	return math.max(own_sleepiness(), sleep.party)
+end
+
+-- Scoped: other readers of get_last_sleep (stat bars) never see the group's value.
+local function with_sleepiness(value, f, ...)
+	local m = actor_status_sleep
+	local cur = m.get_last_sleep
+	m.get_last_sleep = function() return value end
+	local ok, e = pcall(f, ...)
+	m.get_last_sleep = cur
+	if not ok then core.report("sleep", "sleep dialog", e) end
+end
+
+local function sleep_tick()
+	local tg = time_global()
+	if tg < sleep.next_tick then return end
+	sleep.next_tick = tg + SLEEP_TICK_MS
+	if core.active() and coop_mode.decides_world() then
+		local q = quant(host_party_max())
+		if q ~= sleep.pushed then
+			sleep.pushed = q
+			core.to_all("sleepy_max", { v = q })
+		end
+	elseif core.live_client() then
+		local q = quant(own_sleepiness())
+		if q ~= sleep.sent then
+			sleep.sent = q
+			core.to_host("sleepy", { v = q })
+		end
+	end
+end
+
+-- For coop_economy_group: a sleep approved by the group vote runs after the dialog's own call (and this
+-- wrapper's scope) ended; it runs f inside the same group-sleepiness scope.
+function with_party_sleepiness(f, ...)
+	if not (sleep.on and core.active()) then return f(...) end
+	return with_sleepiness(party_view(), f, ...)
+end
+
+local function install_sleep()
+	local dlg, ass = core.mod("ui_sleep_dialog"), core.mod("actor_status_sleep")
+	local hours = core.fn(dlg, "get_immersive_sleep_hours")
+	local last_sleep = core.fn(ass, "get_last_sleep")
+	if dlg and ass and not (hours or last_sleep) then
+		core.wrap(dlg, "get_immersive_sleep_hours", "misc.immersive_sleep", nil, "ui_sleep_dialog",
+			{ required = false, inactive = true,
+				reason = "unsupported stock sleep variant without get_immersive_sleep_hours and actor_status_sleep.get_last_sleep" })
+		return
+	end
+	local has_hours = core.wrap(dlg, "get_immersive_sleep_hours", "misc.immersive_sleep", nil, "ui_sleep_dialog",
+		{ required = true, present = hours ~= nil })
+	local has_last_sleep = core.wrap(ass, "get_last_sleep", "misc.immersive_sleep", nil, "actor_status_sleep",
+		{ required = true, present = last_sleep ~= nil })
+	if not (has_hours and has_last_sleep) then return end
+	local cls = dlg.UISleep
+	if not cls then
+		local policy = { required = true, reason = "UISleep class unavailable" }
+		core.wrap(cls, "UISleep.TestAndShow", "ui_sleep_dialog.UISleep.TestAndShow", nil, "ui_sleep_dialog", policy)
+		core.wrap(cls, "UISleep.OnButtonSleep", "ui_sleep_dialog.UISleep.OnButtonSleep", nil, "ui_sleep_dialog", policy)
+		return
+	end
+	core.wrap(cls, "TestAndShow", "ui_sleep_dialog.UISleep.TestAndShow", function(orig)
+		return function(self, ...)
+			if not core.active() then return orig(self, ...) end
+			with_sleepiness(party_view(), orig, self, ...)
+		end
+	end, "ui_sleep_dialog", { required = true })
+	core.wrap(cls, "OnButtonSleep", "ui_sleep_dialog.UISleep.OnButtonSleep", function(orig)
+		return function(self, ...)
+			if not core.active() then return orig(self, ...) end
+			with_sleepiness(party_view(), orig, self, ...)
+		end
+	end, "ui_sleep_dialog", { required = true })
+	core.on("sleepy", function(t, from)
+		local v = tonumber(t.v)
+		if v then sleep.peers[from] = math.max(0, math.min(10000, v)) end
+	end, "world")
+	core.on("sleepy_max", function(t)
+		local v = tonumber(t.v)
+		if v then sleep.party = math.max(0, math.min(10000, v)) end
+	end, "client")
+	RegisterScriptCallback("actor_on_update", sleep_tick)
+	sleep.on = true
+	installed[#installed + 1] = "immersive_sleep"
+end
+
+-------------------------------------------------------------------------------
+-- Stock joints a build may replace: one body, two attachments
+-------------------------------------------------------------------------------
+-- Each joint below is attached here to the stock version (policy.stock names the stock script; the label gains " (stock)").
+-- Where a build replaces that script with a mod's version (coop_mods_core.replaces_stock), the stock point is a neutral
+-- status row, and the build's adapter of the mod that provides the script attaches the same body to the mod's version
+-- under the plain label: the two attachments are told apart in coop_status, and the body has one home.
+local ISG_POLL_MS = 5000
+
+local function joint_label(label, policy)
+	return type(policy) == "table" and policy.stock and (label .. " (stock)") or label
+end
+
+-- dialogs.actor_true_isg asks the host's own character: where the world is decided, a player of the ISG counts as well.
+function attach_true_isg(policy)
+	return core.wrap(core.mod("dialogs"), "actor_true_isg", joint_label("dialogs.actor_true_isg", policy), function(orig)
+		return function(...)
+			local r = orig(...)
+			if not r and core.active() and coop_mode.decides_world() and core.any_player_of("isg") then return true end
+			return r
+		end
+	end, "dialogs", policy)
+end
+
+-- The Lost to the Zone squad turns on db.actor: where the world is decided, on each other standing player as well (the
+-- original once more as him). dialogs_lostzone puts the effect into xr_effects when it loads, so it is loaded first.
+function attach_squad_enemy(policy)
+	core.mod("dialogs_lostzone")
+	local label = joint_label("xr_effects.lttz_set_squad_enemy_to_actor", policy)
+	return core.wrap(core.mod("xr_effects"), "lttz_set_squad_enemy_to_actor", label, function(orig)
+		return function(...)
+			local r = orig(...)
+			if core.active() and coop_mode.decides_world() then
+				for _, p in ipairs(core.all_players({ others = true, alive = true, standing = true })) do
+					core.as_player(p.obj, orig, ...)
+				end
+			end
+			return r
+		end
+	end, "dialogs_lostzone", policy)
+end
+
+-- The ISG storyline of Lost to the Zone spawns its leader at the first update of a world whose actor is of the ISG
+-- (the file local actor_on_first_update of dialogs_lostzone): a player of the ISG who joins later gets it then.
+function isg_check(dl)
+	local check = dl and core.find_local(dl, "actor_on_first_update")
+	if check and core.any_player_of("isg") and not has_alife_info("lttz_hb_spawned_ds_isg_leader_squad") then check() end
+end
+
+-- The check runs again when the world has more players than at the last look (every 5 s, where the world is decided):
+-- the checks of the first update ran before the clients were there.
+function attach_isg_check(policy)
+	local dl = core.mod("dialogs_lostzone")
+	local probe = { required = policy.required, stock = policy.stock,
+		present = dl ~= nil and core.find_local(dl, "actor_on_first_update") ~= nil }
+	if not core.wrap(dl, "actor_on_first_update", joint_label("dialogs_lostzone.actor_on_first_update", policy), nil,
+		"dialogs_lostzone", probe) then return false end
+	local players = 1
+	coop_route.every(ISG_POLL_MS, function()
+		if not (core.active() and coop_mode.decides_world()) then return end
+		local n = #core.all_players() -- a character that is there: a faction can be read
+		if n > players then
+			local ok, e = pcall(isg_check, core.mod("dialogs_lostzone"))
+			if not ok then core.report("nta", "new player", e) end
+		end
+		players = n
+	end, function() return core.active() and coop_mode.decides_world() end)
+	return true
+end
+
+-- The binder's first update restores its Lua save row over the received item: in a session the row goes first.
+function attach_device_restore(policy)
+	local mod = core.mod("item_device")
+	local binder = mod and mod.device_binder
+	local update = core.fn(binder, "update")
+	local _, holder, slot = core.upvalue(update, "dev_condition")
+	return core.wrap(binder, "update", joint_label("item_device.device_binder.update", policy), function(orig)
+		return function(self, ...)
+			if not self.first_update and core.active() then
+				local conditions = rawget(mod, "dev_condition")
+				if holder then
+					local _
+					_, conditions = debug.getupvalue(holder, slot)
+				end
+				if type(conditions) == "table" then conditions[self.object:id()] = nil end
+			end
+			return orig(self, ...)
+		end
+	end, "item_device", policy)
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
 -- on_game_start must not throw (axr_main runs them in one unprotected loop).
 function on_game_start()
 	if not rawget(_G, "coop") then return end
@@ -437,13 +614,21 @@ function on_game_start()
 	core.install("fixes", "spairs", guard_spairs)
 	core.install("fixes", "tasks_guide", guard_guide)
 	core.install("fixes", "game_relations", guard_relations)
+	core.install("fixes", "level_environment", install_level_environment)
+	core.install("fixes", "install_sleep", install_sleep)
+	core.install("fixes", "dialogs", attach_true_isg, { stock = "dialogs", required = false })
+	core.install("fixes", "dialogs_lostzone", attach_squad_enemy, { stock = "dialogs_lostzone", required = false })
+	core.install("fixes", "dialogs_lostzone ISG", attach_isg_check, { stock = "dialogs_lostzone", required = false })
+	core.install("fixes", "item_device", attach_device_restore, { stock = "item_device", required = false })
+	-- The respawn resets keep one order: the injuries (an adapter listening when its file loads, before any on_game_start),
+	-- this one, then the radiation (an adapter's on_game_start, after this file's by name).
+	core.listen("actor_respawned", psy_on_respawned)
 	-- coop_status: "spairs" counts the loops over a missing table on a client (a WPO tooltip of an item whose parts are not
 	-- here: zzzz_arti_jamming_repairs.script:614/792)
 	core.status_line("fixes", status_text)
-	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
 end
 
 function status_text()
-	return string.format("installed: %s | vid %d, ssfx %d, spairs %d, guide %d, relation resets %d",
-		#installed > 0 and table.concat(installed, ", ") or "none", stats.vid, stats.ssfx, stats.spairs, stats.guide, stats.relations)
+	return string.format("installed: %s | vid %d, spairs %d, guide %d, relation resets %d",
+		#installed > 0 and table.concat(installed, ", ") or "none", stats.vid, stats.spairs, stats.guide, stats.relations)
 end

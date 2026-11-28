@@ -1,0 +1,134 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	190- Screen Space Shaders 23 - Ascii1457: ssfx_weapons_dof.
+
+	Reload times: the measured reload times per weapon section are the player's own after a load (a client loads the host's
+	save at every world load). They are read the way the mod saves them: its own save_state (a file local, reached as an
+	upvalue) run on a scratch table, so the value is exactly what its next save would write.
+
+	Its actor_on_update (host RL-8ARK-RYS6): `local is_pda = itm and slot == 8 or slot == 14 or false` is true for slot 14
+	with no item, then itm:get_state() (line 269) is a FATAL. The engine keeps the active slot after the item in it is gone
+	until the hide finishes (Inventory.cpp Drop: m_slots[..].m_pIItem = NULL, Activate(NO_ACTIVE_SLOT) deferred; for a dead
+	actor never), and FDDA animations live in slot 14. The handler is skipped for exactly that state (slot 14, no active
+	item); in place in axr_main's table (coop_mods_fixes.swap_handler), same priority and route wrapper. Installed at the
+	first update: the mod registers its handler in its on_game_start.
+--]]
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local type, ipairs, pcall = type, ipairs, pcall
+
+local SCRIPT = "ssfx_weapons_dof"
+local SAVE = "save_state"
+local KEYS = { "ssfx_saved_reload_time" }
+
+local installed = {}
+local count, skipped, told = 0, 0, false
+
+local function install_prefs()
+	count = pdata.register_saved(SCRIPT, SAVE, KEYS, "misc.prefs." .. SCRIPT .. "." .. SAVE)
+end
+
+-------------------------------------------------------------------------------
+-- actor_on_update with slot 14 and no item
+-------------------------------------------------------------------------------
+local SSFX_HEADER = "local function actor_on_update()"
+local SSFX_LINE = "local is_pda = itm and slot == 8 or slot == 14 or false"
+
+local function read_script(name)
+	local ok, path = pcall(function() return getFS():update_path("$game_scripts$", name .. ".script") end)
+	if not (ok and type(path) == "string") then return nil end
+	local fh = io.open(path, "rb")
+	if not fh then return nil end
+	local src = fh:read("*a")
+	fh:close()
+	return src
+end
+
+local function line_of(src, needle)
+	local at = src:find(needle, 1, true)
+	if not at or src:find(needle, at + 1, true) then return nil end
+	local n = 1
+	for _ in src:sub(1, at - 1):gmatch("\n") do n = n + 1 end
+	return n
+end
+
+local function ssfx_guard(f)
+	return function(...)
+		local a = db.actor
+		if a then
+			local ok, slot = pcall(a.active_slot, a)
+			if ok and slot == 14 and a:active_item() == nil then
+				skipped = skipped + 1
+				if not told then
+					told = true
+					core.log("screen_space_shaders", "! ssfx_weapons_dof: active slot 14 with no item in it: its update is skipped while it lasts (line 269 was FATAL)")
+				end
+				return
+			end
+		end
+		return f(...)
+	end
+end
+
+local function guard_ssfx()
+	if installed.ssfx then return false end
+	local mod = core.mod(SCRIPT)
+	if not core.wrap(mod, "<script>", "fixes.ssfx", nil, SCRIPT, { required = false }) then return false end
+	local src = read_script(SCRIPT)
+	if not core.wrap(mod, "source", "fixes.ssfx", nil, SCRIPT, {
+		required = true, present = src ~= nil, reason = "script source unavailable",
+	}) then return false end
+	local unsafe = src:find(SSFX_LINE, 1, true) ~= nil
+	if not core.wrap(mod, "unsafe stock line", "fixes.ssfx", nil, SCRIPT, {
+		required = false, present = unsafe, inactive = not unsafe,
+		reason = "SSFX workaround inactive: unsafe stock line absent",
+	}) then return false end
+	local line = line_of(src, SSFX_HEADER)
+	if not core.wrap(mod, "actor_on_update", "fixes.ssfx.header", nil, SCRIPT, {
+		required = true, present = line ~= nil, reason = "source header missing: " .. SSFX_HEADER,
+	}) then return false end
+	local function is_target(f)
+		local info = debug.getinfo(f, "S")
+		if not (info and info.linedefined == line and type(info.source) == "string") then return false end
+		local s = info.source:lower():gsub("/", "\\")
+		return s:sub(-#"ssfx_weapons_dof.script") == "ssfx_weapons_dof.script"
+	end
+	local n = coop_mods_fixes.swap_handler("actor_on_update", is_target, ssfx_guard)
+	if core.wrap(mod, "actor_on_update", "fixes.ssfx.callback", nil, SCRIPT, {
+		required = true, present = n > 0,
+		reason = "no registered callback matching " .. SSFX_HEADER .. " with " .. SSFX_LINE,
+	}) then
+		installed.ssfx = true
+		installed[#installed + 1] = "ssfx_dof"
+	end
+	return n > 0
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+local function actor_on_first_update()
+	core.install("screen_space_shaders", SCRIPT, guard_ssfx) -- after every on_game_start: its handler is registered there
+end
+
+local function status()
+	if count == 0 and #installed == 0 then return nil end
+	local items = {}
+	if count > 0 then items[#items + 1] = "prefs(" .. count .. " keys)" end
+	for _, what in ipairs(installed) do items[#items + 1] = what end
+	return string.format("installed: %s | ssfx %d", table.concat(items, ", "), skipped)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("screen_space_shaders", "install_prefs", install_prefs)
+	core.status_line("screen_space_shaders", status)
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+end
+
+-- Tests only.
+_test = {
+	guard_ssfx = guard_ssfx,
+}

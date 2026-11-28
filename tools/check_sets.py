@@ -29,6 +29,10 @@ and .ltx of a set; a script that is neither an adapter nor a declaration counts 
 named script that is "new" in a build's map; a named "stock" script is a stock joint (S4 counts only the attaching forms:
 wrap, patch, and a file of ours named like it; calling a replaced stock script is not attaching to it).
 
+Libraries (tools/builds/libraries.txt: a script and the reason, one per line) are scripts many mods call and no mod
+owns, such as a settings menu or a timer: a file that names one serves no mod by it for S2 and S3 (a bridge to it stays
+common, a feature adapter calling it keeps one mod). S1 and S4 count them as before.
+
 Today's S1-S3 violations are the baseline tools/sets_allow.txt (rule|path|what|count, the format of
 tools/layers_allow.txt): it only shrinks. A violation not in it fails, and so does a row no longer found. S4 in the anomaly
 set and S5 are never baselined. --write-baseline rewrites it from the tree and refuses new rows unless --reset-ceiling
@@ -56,6 +60,7 @@ ROOT = Path(__file__).resolve().parent.parent
 KINDS = ("common", "anomaly", "build")
 BASELINED = ("S1", "S2", "S3")
 TABLE_COMMAND = r"python -I tools\check_sets.py --table docs\MODS.md"
+LIBRARIES = "tools/builds/libraries.txt"
 ADAPTER = re.compile(r"coop_mods_\w+\.script", re.I)
 DECLARATION = re.compile(r"coop_compat_\w+\.ltx", re.I)
 # the forms of naming, strongest first; S4 counts only the attaching ones
@@ -183,6 +188,25 @@ def parse_map(text: str, label: str) -> dict[str, MapRow]:
         others = tuple(o.strip() for o in parts[3].split("; ") if o.strip())
         rows[script] = MapRow(script, parts[1].strip(), parts[2] == "stock", others)
     return rows
+
+
+def parse_libraries(text: str, known: set[str]) -> dict[str, str]:
+    """Rows `<script> <reason>`: the script is in a provider map, the reason says why no mod owns it."""
+    out: dict[str, str] = {}
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        fields = line.split(None, 1)
+        script = fields[0].casefold()
+        if len(fields) != 2:
+            raise SetsError(f"libraries.txt line {number}: expected '<script> <why it is a library>', got {raw!r}")
+        if script not in known:
+            raise SetsError(f"libraries.txt line {number}: {fields[0]} is in no provider map")
+        if script in out:
+            raise SetsError(f"libraries.txt line {number}: {fields[0]} listed twice")
+        out[script] = fields[1].strip()
+    return out
 
 
 # ---- what a file names --------------------------------------------------------------------------------------------
@@ -331,6 +355,7 @@ class Model:
     builds: list[Build]
     items: list[Item]
     stray: list[str]            # S5: adapters and declarations outside every declared set
+    libraries: dict[str, str] = field(default_factory=dict)  # lower-case library script -> why it is one
 
     def set_of(self, name: str) -> Optional[SetDecl]:
         return next((s for s in self.sets if s.name == name), None)
@@ -386,15 +411,19 @@ def build_model(root: Path, sets: list[SetDecl]) -> Model:
                 rel = path.relative_to(root).as_posix()
                 if not any(rel.casefold().startswith(prefix) for prefix in inside):
                     stray.append(rel)
-    return Model(sets, builds, items, stray)
+    libraries_path = root / LIBRARIES
+    libraries = parse_libraries(libraries_path.read_bytes().decode("utf-8"), known) if libraries_path.is_file() else {}
+    return Model(sets, builds, items, stray, libraries)
 
 
-def served(model: Model, item: Item) -> dict[str, dict[str, set[str]]]:
-    """build -> mod -> the scripts of it the file names."""
+def served(model: Model, item: Item, libraries: bool = True) -> dict[str, dict[str, set[str]]]:
+    """build -> mod -> the scripts of it the file names; libraries=False leaves the library scripts out."""
     out: dict[str, dict[str, set[str]]] = {}
     for build in model.builds:
         for script, how in item.names.items():
             if item.kind == "script" and how not in SERVE_SCRIPT:
+                continue
+            if not libraries and script in model.libraries:
                 continue
             mod = build.new(script)
             if mod is not None:
@@ -424,9 +453,10 @@ def findings(model: Model) -> list[Finding]:
         for script, row in build.rows.items():
             if not row.stock:
                 new_in[script].add(build.name)
-    # S1 and S2 hold for every file of a set; S3 is about adapters only
+    # S1 and S2 hold for every file of a set; S3 is about adapters only; a library serves no mod for S2 and S3
     serving = model.items
     by_item = {i.path: served(model, i) for i in serving}
+    no_library = {i.path: served(model, i, libraries=False) for i in serving}
     for item in serving:
         mods = by_item[item.path]
         if item.set.kind == "build":
@@ -442,7 +472,7 @@ def findings(model: Model) -> list[Finding]:
                 for mod in sorted(per_mod):
                     out.append(Finding("S1", item.path, f"{build_name}: {mod}"))
         else:
-            for build_name, per_mod in sorted(mods.items()):
+            for build_name, per_mod in sorted(no_library[item.path].items()):
                 for mod, scripts in sorted(per_mod.items()):
                     if not any(len(new_in[s]) >= 2 for s in scripts):
                         out.append(Finding("S2", item.path, f"{build_name}: {mod} (belongs to set {build_name})"))
@@ -452,7 +482,7 @@ def findings(model: Model) -> list[Finding]:
         for item in serving:
             if item.kind != "adapter" or not installed_into(model, item, build):
                 continue
-            mods = sorted(by_item[item.path].get(build.name, {}))
+            mods = sorted(no_library[item.path].get(build.name, {}))
             mods_of[item.path] = mods
             for mod in mods:
                 adapters_of[mod].append(item.path)
@@ -587,6 +617,14 @@ def render_table(model: Model) -> str:
                     remarks.append(f"S3: `{p.rsplit('/', 1)[-1]}` обслуживает модов — {k}")
         in_builds = ", ".join(sorted(builds_of_mod.get(mod, set()) | set(builds), key=order))
         lines.append(f"| {cell(mod)} | {in_builds} | {files} | {folders} | {cell('; '.join(dict.fromkeys(remarks)))} |")
+    if model.libraries:
+        lines += ["", "## Библиотеки", "",
+                  f"Скрипты, которые зовут многие моды и не делает своим ни один (`{LIBRARIES}`): файл, который их "
+                  "называет, не обслуживает этим мода для S2 и S3.", "",
+                  "| Скрипт | Мод, который его даёт | Почему библиотека |", "|---|---|---|"]
+        for script in sorted(model.libraries, key=order):
+            providers = sorted({b.rows[script].mod for b in model.builds if script in b.rows}, key=order)
+            lines.append(f"| `{script}` | {cell(', '.join(providers))} | {cell(model.libraries[script])} |")
     lines += ["", "## Наши файлы, которые не обслуживают ни одного мода", "",
               "Адаптеры и объявления, в которых нет имени ни одного скрипта мода из карт сборок.", "",
               "| Файл | Набор (папка) | Стыки со стоковыми скриптами, которые заменяет сборка |", "|---|---|---|"]
@@ -701,7 +739,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
           f"{sum(i.kind == 'adapter' for i in model.items)} adapters, "
           f"{sum(i.kind == 'declaration' for i in model.items)} declarations; baseline "
           + ", ".join(f"{r} {n}" for r, n in per_rule.items())
-          + "; stock joints " + (", ".join(f"{b} {n}" for b, n in s4.items()) or "none"))
+          + "; stock joints " + (", ".join(f"{b} {n}" for b, n in s4.items()) or "none")
+          + (f"; {len(model.libraries)} librar{'y' if len(model.libraries) == 1 else 'ies'}" if model.libraries else ""))
     for line in failures:
         print(line)
     if failures:

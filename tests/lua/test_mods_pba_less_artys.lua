@@ -1,10 +1,10 @@
 -- R89 (2026-11-24, the owner: "у типа артефакт цепь пропал", "из тайника!!!", "в коопе обычном"). Core test under every
 -- answer set (hostplay, srv_world, srv_map, none) with the real G.A.M.M.A. script of Perk Based Artefacts, "less artefacts
 -- in stashes" (zz_treasure_manager_pba_less_artys.script as that build runs it), under the real
--- coop_mods_items listener and the real coop_mods_xchg_meat wrapper. PBA releases every junk artefact (kind i_arty_junk,
+-- coop_mods_pba_less_artys adapter: its container listener and its wrapper. PBA releases every junk artefact (kind i_arty_junk,
 -- af_chelust = "Цепь") of a box at its first opening with a chance (treasure_chance 0 here: always).
 --   (A) a client's first opening reaches the decider (the co-op host, a map server in the Server mode) as container_opened,
---       and the clean runs 1 s later (coop_mods_items LESS_ARTYS_DELAY: the treasure of the opening must be in by then).
+--       and the clean runs 1 s later (coop_mods_pba_less_artys LESS_ARTYS_DELAY: the treasure of the opening must be in by then).
 --       What the player put in within that second must stay; what lay in the box and the treasure created for the opening
 --       are cleaned as in the stock.
 --   (B) a player's death stash (coop_death_stash) is never cleaned: the decider's own opening, a client's opening, a direct
@@ -46,9 +46,10 @@ local function load_addon(n, path)
 	return env
 end
 local pba = load_addon(PBA, pba_path())
--- axr_main loads every script before it starts any: the wrapper is in before coop_mods_items takes the callback.
-local adapter = load_script("coop_mods_xchg_meat")
 start_all()
+-- axr_main loads every script before it starts any: the wrapper is in when the adapter loads, before its listener takes
+-- the callback at its start.
+local adapter = load_script("coop_mods_pba_less_artys")
 adapter.on_game_start()
 pba.on_game_start()
 local foreign = {}

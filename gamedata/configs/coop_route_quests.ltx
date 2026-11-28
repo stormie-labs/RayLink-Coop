@@ -10,7 +10,7 @@ pda_taskboard                    = view
 pda_taskboard_mcm                = view
 z_taskboard_overrides            = view
 ; Dynamic Anomalies Overhaul: its anomaly lifecycle spawns / releases world objects. The flash mine's per-player part
-; runs on clients through coop_quests_story (the time jump is the host's).
+; runs on clients through coop_mods_dao (the time jump is the host's).
 drx_da_main                      = host
 grok_artefacts_random_spawner    = host   ; reads drx_da_main's tables, which are the host's: an error a client on every run
 drx_da_main_artefacts            = host
@@ -32,7 +32,7 @@ on_game_load@drx_da_main          = level
 on_option_change@drx_da_main      = level
 time_event@drx_da_main            = level
 ; No pair for actor_on_before_hit@drx_da_main: the script rule (host) stands. A client's own anomaly hit is modified by
-; coop_quests_story.client_before_hit, which runs the same table of drx_da_main for the client's character (since before
+; coop_mods_dao.client_before_hit, which runs the same table of drx_da_main for the client's character (since before
 ; build 51). Build 53 made the handler "owner" as well, and the flash mine ran twice for every hit of a client.
 on_enemy_eval@guards_spawner      = level
 actor_on_interaction@coop_srv_levels_tables = host ; drx_da_main's handler in a wrapper of ours: the roll after an emission stays one

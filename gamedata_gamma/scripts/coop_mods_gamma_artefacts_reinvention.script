@@ -1,0 +1,269 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of G.A.M.M.A. Artefacts Reinvention (perk_based_artefacts): each player's own Lucifer. The mod keeps
+-- "Lucifer active" as a world info portion, so one player's ring would count for every character on the machine. In a
+-- session the inventory of the player's own character is the authority: the shared info portion is neither read nor
+-- written, and the state travels with that player's personal data (coop_mods_pdata). A server ghost has none.
+--
+-- Every other attachment to the mod is here too: the probes, the wraps of the mod's functions, the five keys of its save
+-- that are a player's own, the verbs mods.pba_cmd and mods.pba_corpse with their limits, the callbacks and the status lines
+-- (perk_abilities, perk_dots, perks). The mod-free bodies are part files of this adapter: the abilities as verified
+-- commands (coop_artefacts_reinvention_abilities), the bleeding, heal and kick on the decider (_dots), the before-hit and
+-- death perks (_perks). One frame handler runs the abilities' tick, then the bleeding's. Momopate's tweaks (the Actor
+-- Damage Balancer's adapter) and Grok's ballistics (the Close Quarter Combat adapter) reach the parts through their own
+-- adapters.
+
+local core = coop_mods_core
+local started = false
+local LUCIFER_KEY = "coop_actor_lucifer"
+local SPAWN_TIMEOUT_MS = 10000 -- the item request can still be in flight without a leased id
+local converting = setmetatable({}, { __mode = "k" }) -- the player's character -> time a Fire Loop conversion is reserved until
+
+-- Inventory is the authority: an old shared info portion, or a stale saved 'true',
+-- cannot manufacture a virtual Lucifer or block this character's Fire Loop.
+local function has_lucifer()
+	local a = coop_mods_pdata_actor.player_actor()
+	if not (a and a:object("af_lucifer")) then return false end
+	converting[a] = nil
+	return true
+end
+
+local function current_lucifer() return { active = has_lucifer() } end
+
+local function install_lucifer()
+	local M = core.mod("perk_based_artefacts")
+	if not core.wrap(M, "<script>", "pdata_actor.pba", nil, "perk_based_artefacts", { required = false }) then return end
+	coop_mods_pdata.register(LUCIFER_KEY, { get = current_lucifer })
+	-- A load starts a new world: a conversion reserved in the old one is not in flight in it.
+	coop_mods_pdata.on_loaded("artefacts_reinvention.lucifer", function()
+		for a in pairs(converting) do converting[a] = nil end
+	end)
+	local function read(orig)
+		return function(k, ...)
+			if k == "lucifer_active" and core.active() then return has_lucifer() end
+			return orig(k, ...)
+		end
+	end
+	local original, holder, index = core.find_local(M, "has_alife_info")
+	if type(original) == "function" and holder then
+		local probe = { has_alife_info = original }
+		if core.wrap(probe, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true }) then
+			debug.setupvalue(holder, index, probe.has_alife_info) -- the mod shares this upvalue between its perk functions
+		end
+	else
+		core.wrap(M, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true })
+	end
+	for _, name in ipairs({ "give_info", "disable_info" }) do
+		core.wrap(M, name, "pdata_actor.pba." .. name, function(orig)
+			return function(k, ...)
+				if k == "lucifer_active" and core.active() then
+					return -- no shared info portion is written or removed
+				end
+				return orig(k, ...)
+			end
+		end)
+	end
+	core.wrap(M.artefact_on_equip_functions, "af_fire_loop", "pdata_actor.pba.fire_loop", function(orig)
+		return function(a, ...)
+			if a and a == coop_mods_pdata_actor.player_actor() and not has_lucifer() then
+				local now = time_global()
+				if (converting[a] or 0) > now then return end
+				-- Reserve before stock releases the ring, which can re-enter equip.
+				converting[a] = now + SPAWN_TIMEOUT_MS
+			end
+			return orig(a, ...)
+		end
+	end, "perk_based_artefacts", { required = true })
+	return true
+end
+
+-- The host's own save keeps his state beside the other players' records, as their reports do.
+local function save_state(m)
+	if not coop_mods_pdata_actor.player_actor() then return end
+	m[LUCIFER_KEY] = current_lucifer()
+end
+
+-------------------------------------------------------------------------------
+-- Every other attachment to the mod, in the order the mod's former adapters started: the abilities, then the bleeding,
+-- heal and kick, then the before-hit and death perks. The bodies are the mod-free part files; this adapter hands them the
+-- mod's module.
+-------------------------------------------------------------------------------
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+local pdata = coop_mods_pdata
+local abilities = coop_artefacts_reinvention_abilities
+local dots = coop_artefacts_reinvention_dots
+local perks = coop_artefacts_reinvention_perks
+
+-- One frame handler for the perks: the abilities' tick, then the bleeding's (each keeps its own timers).
+local frames = { abilities = false, dots = false }
+
+local function update()
+	if frames.abilities then abilities.tick() end
+	if frames.dots then dots.tick() end
+end
+
+-- The handler is registered by the first part that needs it.
+local function run_each_frame(part)
+	if not (frames.abilities or frames.dots) then RegisterScriptCallback("actor_on_update", update) end
+	frames[part] = true
+end
+
+-- Seraphim: the mod releases the artefact in the same call, so "down" is told before it runs.
+local function install_down(pba)
+	local tbl = pba.artefact_on_before_death_functions
+	local label = "perk_based_artefacts.af_serofim:coop_down"
+	local found, f = core.wrap(tbl, "af_serofim", label, nil, "perk_based_artefacts", { required = true })
+	if not found then return end
+	local _, holder, idx = core.upvalue(f, "actor_is_dying")
+	local has_dying = core.wrap(tbl, "actor_is_dying", label, nil, "perk_based_artefacts", {
+		required = true, present = holder ~= nil,
+		reason = "Seraphim: no actor_is_dying in the mod's function, the revival is not told to the decider",
+	})
+	if not has_dying then return end
+	core.wrap(tbl, "af_serofim", label, abilities.tell_down(holder, idx))
+end
+
+-- Tapeworm's stun: the owner names the target, the decider runs the mod's own stun_func.
+local function install_stun(pba)
+	local props = pba.artefact_props and pba.artefact_props.af_tapeworm
+	local ok, orig = core.wrap(props, "stun_func", "perk_based_artefacts.af_tapeworm.stun_func:coop_cmd", abilities.ask_stun,
+		"perk_based_artefacts", { required = true })
+	if not ok then return end
+	abilities.serve_stun(orig)
+end
+
+-- The death lamp's reaction: the explosion on the decider, the personal effect finished once.
+local function install_blow(pba)
+	core.wrap(pba, "add_timed_effect", "perk_based_artefacts.add_timed_effect:coop_death_lamp", abilities.watch_die)
+	abilities.serve_blow()
+	RegisterScriptCallback("server_entity_on_unregister", abilities.lamp_released)
+end
+
+local function start_abilities(pba)
+	if not core.wrap(pba, "<script>", "perk_abilities", nil, "perk_based_artefacts", { required = false }) then return end
+	abilities.use_module(pba)
+	core.install("perk_abilities", "net", function()
+		core.set_limit(abilities.VERB, 10, 4)
+		core.on(abilities.VERB, abilities.decide, "host")
+	end)
+	core.install("perk_abilities", "states", abilities.install_states)
+	core.install("perk_abilities", "down", function() install_down(pba) end)
+	core.install("perk_abilities", "stun", function() install_stun(pba) end)
+	core.install("perk_abilities", "blow", function() install_blow(pba) end)
+	core.install("perk_abilities", "callbacks", function()
+		RegisterScriptCallback("on_enemy_eval", abilities.enemy_eval)
+		RegisterScriptCallback("npc_on_before_hit", abilities.owner_attacks)
+		RegisterScriptCallback("monster_on_before_hit", abilities.owner_attacks)
+		run_each_frame("abilities")
+	end)
+	core.install("perk_abilities", "status", function() core.status_line("perk_abilities", abilities.status) end)
+end
+
+local function start_dots(pba)
+	if not core.wrap(pba, "<script>", "perk_dots", nil, "perk_based_artefacts", { required = false }) then return end
+	dots.use_module(pba)
+	-- the mod's function that adds a timed effect, and its alias under another name: the Thistle capture covers both
+	dots.timer_module(pba, { "add_simple_timed_effect", "s_event" })
+	core.install("perk_dots", "bleed", function()
+		for _, name in ipairs({ "artefact_on_monster_before_hit_functions", "artefact_on_npc_before_hit_functions" }) do
+			core.wrap(pba[name], "af_repei", "perk_based_artefacts." .. name .. ".af_repei:coop_bleed", dots.thistle,
+				"perk_based_artefacts", { required = true })
+		end
+		dots.serve_kind("bleed")
+	end)
+	core.install("perk_dots", "chain", function()
+		core.wrap(pba.artefact_on_update_functions, "af_chelust", "perk_based_artefacts.af_chelust:coop_heal", dots.chain,
+			"perk_based_artefacts", { required = true })
+		dots.serve_kind("chain")
+	end)
+	core.install("perk_dots", "ball", function()
+		core.wrap(pba.artefact_on_key_press_functions, "af_ball", "perk_based_artefacts.af_ball:coop_kick", dots.ball,
+			"perk_based_artefacts", { required = true })
+		dots.serve_kind("ball")
+	end)
+	core.install("perk_dots", "callbacks", function()
+		run_each_frame("dots")
+		RegisterScriptCallback("monster_on_before_hit", dots.own_kick)
+		RegisterScriptCallback("npc_on_before_hit", dots.own_kick)
+		RegisterScriptCallback("monster_on_before_hit", dots.note_hit)
+		RegisterScriptCallback("npc_on_before_hit", dots.note_hit)
+	end)
+	core.install("perk_dots", "status", function() core.status_line("perk_dots", dots.status) end)
+end
+
+local pba_installed = false
+local installed = {} -- the status line's items
+
+local function wrap_death(tbl, key, label, changes)
+	local script = "perk_based_artefacts"
+	local required = { required = true }
+	local found, orig = core.wrap(tbl, key, label, nil, script, required)
+	if not found then return end
+	local make, reason = perks.death_rewrite(orig, label, changes)
+	local source_key = key .. " source"
+	if reason then
+		return core.wrap(tbl, source_key, label, nil, script, { required = true, present = false, reason = reason })
+	end
+	if not make or not core.wrap(tbl, key, label, make, script, required) then return end
+	return core.wrap(tbl, source_key, label, nil, script, { required = true, present = true })
+end
+
+local function install_death_rewrites(pba)
+	local props = pba.artefact_props or {}
+	wrap_death(props.af_kogot, "on_death", "pba.claw_death", {
+		{ "sim:release(sim:object(monster_id))", "alife_release_id(monster_id)" },
+	})
+	wrap_death(props.af_dragon_eye, "on_death", "pba.dragon_death", {
+		{ "CreateTimeEvent(explode_obj.id, explode_obj.id, 0, explode, explode_obj.id)",
+		  "if explode_obj then CreateTimeEvent(explode_obj.id, explode_obj.id, 0, explode, explode_obj.id) else alife_release_id(npc_id) end" },
+	})
+	wrap_death(pba.artefact_on_npc_death_functions, "af_skull_miser", "pba.money_death", {
+		{ "CreateTimeEvent(money_item.id, money_item.id, 0, money_fountain, money_item.id)",
+		  "if money_item then CreateTimeEvent(money_item.id, money_item.id, 0, money_fountain, money_item.id) end" },
+	})
+end
+
+local function install_pba()
+	if pba_installed then return end
+	local pba = core.mod("perk_based_artefacts")
+	if not core.wrap(pba, "<script>", "perks", nil, "perk_based_artefacts", { required = false }) then return end
+	perks.use_module(pba)
+	perks.allow_source("perk_based_artefacts.script")
+	install_death_rewrites(pba)
+	pdata.register("perk_based_artefacts_cooldowns", { prime = { "perk_based_artefacts" } })
+	-- Everything a client has comes through a transition exactly as in a usual game: the mod's save_state writes five keys
+	-- and load_state reads five, and all five are a player's own. With only the cooldowns his, after every load a client
+	-- would run the HOST's timed effects (his infinite sprint, his food heal), statuses (Lucifer overcharge, Moss
+	-- invisibility), virtual artefacts (Sandstone) and Lucifer condition, and lose his own. The same save_state fills them
+	-- (the functions of an effect travel as the dumped strings the mod itself saves).
+	for _, key in ipairs({ "perk_based_artefacts_effects", "perk_based_artefacts_status_effects",
+		"perk_based_artefacts_virtual_artefacts", "perk_based_artefacts_lucifer_condition" }) do
+		pdata.register(key, { prime = { "perk_based_artefacts" } })
+	end
+	local ok = core.wrap(pba, "process_artefacts", "perk_based_artefacts.process_artefacts", perks.make_process(pba),
+		"perk_based_artefacts", { required = true })
+	if ok then
+		pba_installed = true
+		core.on("pba_corpse", perks.host_corpse, "host")
+		core.set_limit("pba_corpse", 10, 2)
+		RegisterScriptCallback("npc_on_before_hit", perks.remember_stalker_hit)
+		RegisterScriptCallback("npc_on_death_callback", perks.confirmed_stalker_death)
+		installed[#installed + 1] = "perk_based_artefacts"
+	end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an error here would
+-- skip all the scripts after this one, single player included.
+function on_game_start()
+	if started then return end
+	started = true
+	local ok, attached = core.install("artefacts_reinvention", "lucifer", install_lucifer)
+	if ok and attached then RegisterScriptCallback("save_state", save_state) end
+	-- the perks need the co-op engine (an exe without it plays the mod's own)
+	if not api then return end
+	local pba = core.mod("perk_based_artefacts")
+	start_abilities(pba)
+	start_dots(pba)
+	core.install("perks", "install_pba", install_pba)
+	if #installed == 0 then return end
+	core.status_line("perks", function() return perks.status(table.concat(installed, ", ")) end)
+end

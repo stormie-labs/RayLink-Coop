@@ -1,0 +1,233 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Adapter of Andruxa's Stealth Overhaul (stealth_mcm, visual_memory_manager) for several players. The mod's script stays
+	as it is: no module is reexecuted.
+
+	  - visual_memory_manager.get_visible_value (label npc.stealth_facts): the level decider uses the observed player's
+	    outfit, movement and shot. His machine reports the movement and the shot (coop_npc_stealth_facts.install_motion);
+	    the outfit's coefficients are read here from the system ini, as the mod reads its own.
+	  - get_visible_value and npc_on_before_hit each scope the mod's file locals vision_memory, marked and actor_marked
+	    to the observed player or to the NPCs. The hit handler is registered by value (label stealth_overhaul.banks).
+	Where this process decides nothing, or outside a session, every wrapped function is the mod's.
+	Status: the attached points under tag stealth_overhaul; a changed mod is said in the log and in coop_status.
+--]]
+
+local type, ipairs, pcall, error = type, ipairs, pcall, error
+
+local TAG = "stealth_overhaul"
+local SCRIPT = "visual_memory_manager"
+local BANKS = TAG .. ".banks"
+local VISIBILITY = "npc.stealth_facts"
+local installed = false
+local applied = {} -- what got installed, for coop_status
+local C, P
+
+local jacket_multiplier = { o_medium = 2, o_sci = 2, o_light = 1.35, o_heavy = 4.5 }
+local outfit_coefficients = {} -- outfit section -> GAMMA coefficients from the local system ini
+
+local function outfit_of(who)
+	local outfit = who and who:item_in_slot(7)
+	if not outfit then return 1, 0 end
+	local section = outfit:section()
+	local coeff = outfit_coefficients[section]
+	if not coeff then
+		local kind = ini_sys:r_string_ex(section, "kind")
+		local camo = ini_sys:line_exist(section, "npc_blindness_koeff") and ini_sys:r_float(section, "npc_blindness_koeff")
+		coeff = { jacket_multiplier[kind] or 1, camo or 0 }
+		outfit_coefficients[section] = coeff
+	end
+	return coeff[1], coeff[2]
+end
+
+-- The engine asks get_visible_value for every object every NPC sees, on every visibility update: the wrapper allocates
+-- nothing. The three upvalues of the formula are its own, so a call keeps the values it replaced on its stack.
+local function visibility_scope(visual, facts)
+	local holders, indexes, env = {}, {}, nil
+	for i, key in ipairs({ "jacketmult", "get_camo_k", "pewpewmult" }) do
+		local value, holder, index = C.find_local(visual, key)
+		if type(value) ~= "number" or not holder then
+			C.wrap(visual, key, VISIBILITY, nil, SCRIPT, { present = false, reason = "no file local" })
+			return
+		end
+		env = env or getfenv(holder)
+		if env ~= getfenv(holder) then
+			C.wrap(visual, key, VISIBILITY, nil, SCRIPT, { present = false, reason = "formula environments differ" })
+			return
+		end
+		holders[i], indexes[i] = holder, index
+	end
+	if type(env.IsMoveState) ~= "function" then
+		C.wrap(visual, "IsMoveState", VISIBILITY, nil, SCRIPT, { present = false, reason = "no movement query" })
+		return
+	end
+	local jacket_at, jacket_i = holders[1], indexes[1]
+	local camo_at, camo_i = holders[2], indexes[2]
+	local shot_at, shot_i = holders[3], indexes[3]
+
+	-- The formula's IsMoveState for the call in progress: the observed player's movement state when the formula asks
+	-- without a compare_state; a nested call keeps the query of the outer one and restores both after it.
+	local cur_move, cur_query = nil, nil
+	local function move_state(state, compare_state)
+		if compare_state == nil then compare_state = cur_move end
+		return cur_query(state, compare_state)
+	end
+
+	local function restore(previous, outer_move, outer_query, jacket, camo, shot, ok, ...)
+		rawset(env, "IsMoveState", previous)
+		cur_move, cur_query = outer_move, outer_query
+		debug.setupvalue(jacket_at, jacket_i, jacket)
+		debug.setupvalue(camo_at, camo_i, camo)
+		debug.setupvalue(shot_at, shot_i, shot)
+		if not ok then error((...), 0) end
+		return ...
+	end
+
+	return function(old)
+		return function(npc, who, ...)
+			if not (who and coop_mode.leads_here() and coop_util.active()) then return old(npc, who, ...) end
+			local id = who:id()
+			local peer = P.peer_of(id)
+			local player = peer ~= nil and (id ~= 0 or coop_mode.actor_is_player()) and coop_mode.where(peer) == "here"
+			local jacket, camo = outfit_of(player and who)
+			local move, shot = facts.get(player and who)
+			local _, was_jacket = debug.getupvalue(jacket_at, jacket_i)
+			local _, was_camo = debug.getupvalue(camo_at, camo_i)
+			local _, was_shot = debug.getupvalue(shot_at, shot_i)
+			debug.setupvalue(jacket_at, jacket_i, jacket)
+			debug.setupvalue(camo_at, camo_i, camo)
+			debug.setupvalue(shot_at, shot_i, shot)
+			-- Keep only the original formula in this scope. Its IsMoveState calls
+			-- take an explicit compare_state even after the native identity swap.
+			local previous = rawget(env, "IsMoveState")
+			local outer_move, outer_query = cur_move, cur_query
+			if previous ~= move_state then cur_query = env.IsMoveState end
+			cur_move = move
+			rawset(env, "IsMoveState", move_state)
+			if player then
+				return restore(previous, outer_move, outer_query, was_jacket, was_camo, was_shot,
+					pcall(P.with_identity, who, old, npc, who, ...))
+			end
+			return restore(previous, outer_move, outer_query, was_jacket, was_camo, was_shot, pcall(old, npc, who, ...))
+		end
+	end
+end
+
+-- The mod's vision memory and marks, one bank per player and one for the NPCs.
+local function bank_scope(m)
+	for _, key in ipairs({ "get_visible_value", "npc_on_before_hit" }) do
+		if type(m[key]) ~= "function" then
+			C.wrap(m, key, BANKS, nil, SCRIPT)
+			return false
+		end
+	end
+	local slots, initial = {}, {}
+	for _, name in ipairs({ "vision_memory", "marked", "actor_marked" }) do
+		local value, holder, index = C.find_local(m, name)
+		if not holder or (name ~= "actor_marked" and type(value) ~= "table")
+			or (name == "actor_marked" and type(value) ~= "number") then
+			C.wrap(m, name, BANKS, nil, SCRIPT, { present = false, reason = "no file local" })
+			return false
+		end
+		slots[#slots + 1] = { name = name, holder = holder, index = index }
+		initial[name] = value
+	end
+	-- The host keeps its existing state; proxies and non-player observations get their
+	-- own banks. In particular marked and actor_marked must never follow another player.
+	local banks = { [0] = initial }
+	local function finish(bank, saved, ok, ...)
+		for i, slot in ipairs(slots) do
+			local _, value = debug.getupvalue(slot.holder, slot.index)
+			bank[slot.name] = value
+			debug.setupvalue(slot.holder, slot.index, saved[i])
+		end
+		if not ok then error((...), 0) end
+		return ...
+	end
+	local function scoped(who, reset, f, ...)
+		local id = who and who:id()
+		local player = id ~= nil and P.is_player_id(id)
+		local key = player and id or "npc"
+		local bank = banks[key]
+		if not bank then
+			bank = { vision_memory = {}, marked = {}, actor_marked = 0 }
+			banks[key] = bank
+		end
+		local saved = {}
+		for i, slot in ipairs(slots) do
+			local _, value = debug.getupvalue(slot.holder, slot.index)
+			saved[i] = value
+			debug.setupvalue(slot.holder, slot.index, reset and slot.name == "actor_marked" and 0 or bank[slot.name])
+		end
+		-- with_identity restores db.actor and story id even on an upstream error;
+		-- finish does the same for the three shared upvalues. Do not retry the call.
+		if player then return finish(bank, saved, pcall(P.with_identity, who, f, ...)) end
+		return finish(bank, saved, pcall(f, ...))
+	end
+	return scoped
+end
+
+local function install(visual)
+	local facts, visibility = C.mod("coop_npc_stealth_facts")
+	if facts then
+		local ok, err = pcall(facts.install_motion)
+		if not ok then P.report("compat", "install stealth facts", err) end
+		ok, err = pcall(visibility_scope, visual, facts)
+		if not ok then
+			P.report("compat", "install stealth visibility", err)
+		else
+			visibility = err
+		end
+	end
+	local ok, scoped = pcall(bank_scope, visual)
+	if not ok then
+		P.report("compat", "native stealth", scoped)
+		scoped = nil
+	end
+	-- The bank scope surrounds the formula scope. Only this attachment replaces the visibility slot.
+	if visibility or scoped then
+		local wrapped = C.wrap(visual, "get_visible_value", visibility and VISIBILITY or BANKS, function(original)
+			if visibility then original = visibility(original) end
+			if not scoped then return original end
+			return function(npc, who, ...)
+				if not P.host_on() then return original(npc, who, ...) end
+				return scoped(who, true, original, npc, who, ...)
+			end
+		end, SCRIPT)
+		if wrapped and visibility then applied[#applied + 1] = "facts" end
+	end
+	if not scoped then return end
+	local attached, hit = C.wrap(visual, "npc_on_before_hit", BANKS, function(original)
+		return function(npc, h, ...)
+			if P.is_client() then return end
+			if not P.host_on() then return original(npc, h, ...) end
+			return scoped(h and h.draftsman, false, original, npc, h, ...)
+		end
+	end, SCRIPT)
+	if attached then
+		C.swap_callback("npc_on_before_hit", hit, visual.npc_on_before_hit)
+		applied[#applied + 1] = "banks"
+	end
+end
+
+local function status()
+	return "active: " .. (#applied > 0 and table.concat(applied, ", ") or "nothing (mod changed)")
+end
+
+function on_game_start()
+	if installed or not rawget(_G, "coop") then return end
+	installed = true
+	C, P = coop_mods_core, coop_npc_players
+	-- the mod's settings script: without it the mod does not run, and its formula is not wrapped
+	if not C.mod("stealth_mcm") then return end
+	C.status_line(TAG, status)
+	local visual = C.mod(SCRIPT)
+	if not visual then
+		C.wrap(nil, "<script>", BANKS, nil, SCRIPT, { required = true })
+		return
+	end
+	install(visual)
+end
+
+_test = {
+	applied = function() return applied end,
+}

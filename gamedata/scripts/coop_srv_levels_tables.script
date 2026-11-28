@@ -6,14 +6,13 @@
 
 	trade_manager: when a trader was restocked. A map server restocks the traders of its level; the save is the world server's. Without this
 	every new map server found the old time and restocked them again, which takes away what the players sold.
-	Dynamic Anomalies Overhaul: each level's anomalies and artefacts are made by whoever leads it, from drx_da_main.updated_anomaly_levels. A
-	map server's row of it goes to the save. What an emission does to all of them is rolled once, on the world server: the levels map servers
-	lead take the part of "the level the actor stands on" (disabled now, cleaned when it loads again), the others stay as they are.
+	Dynamic Anomalies Overhaul: what an emission does to the anomalies of all levels is rolled once, on the world server: the levels map
+	servers lead take the part of "the level the actor stands on" (disabled now, cleaned when it loads again), the others stay as they are.
+	A map server's row of its level (drx_da_main.updated_anomaly_levels) goes to the save through the mod's adapter.
 	bind_anomaly_zone: the mark that a level spawns artefacts after an emission. A level spends it when it loads; a map server spent it in its
 	own copy, so the mark stayed in the save and every new map server of that level spawned them again.
 	smr_loot, zz_treasure_manager_pba_less_artys: a box rolls once, by a table of the save. A map server rolls a box for a player's window.
 	logic_enforcer: an NPC a task gave a logic to may stand on a map server's level.
-	guards_spawner: the squads it made since the map server started: its on_enemy_eval runs there.
 --]]
 
 local api = rawget(_G, "coop")
@@ -75,26 +74,6 @@ local function tell_map_servers(t)
 	for _, ms in ipairs(levels().map_servers()) do api.send_event(EV_DAO, payload, ms.bridge) end
 end
 
--- The row of its level, without what the behaviours of the anomalies change every few seconds: they set these again when a level loads.
-local function dao_row()
-	local da = rawget(_G, "drx_da_main")
-	if type(da) ~= "table" or type(da.updated_anomaly_levels) ~= "table" then return nil end
-	local row = da.updated_anomaly_levels[level.name()]
-	if type(row) ~= "table" then return nil end
-	local out = {}
-	for k, v in pairs(row) do out[k] = v end
-	local props = {}
-	for id, p in pairs(row.anomalies_properties or {}) do
-		local c = {}
-		for k, v in pairs(p) do
-			if k ~= "update_time" and k ~= "active" then c[k] = v end
-		end
-		props[id] = c
-	end
-	out.anomalies_properties = props
-	return out
-end
-
 -------------------------------------------------------------------------------
 -- Artefacts after an emission
 -------------------------------------------------------------------------------
@@ -148,16 +127,6 @@ end
 local function logic_set(v)
 	local le = mod("logic_enforcer")
 	if le and le.load_state then le.load_state({ logic_assign = v }) end
-end
-
-local function guards_get()
-	local g = mod("guards_spawner")
-	return g and g.guarded_smarts or nil
-end
-
-local function guards_set(v)
-	local g = mod("guards_spawner")
-	if g then g.guarded_smarts = v end
 end
 
 function on_game_start()
@@ -237,12 +206,6 @@ function on_game_start()
 			da.build_anomalies_pos_tree()
 		end
 
-		local function dao_merge(row, lid)
-			local da = rawget(_G, "drx_da_main")
-			if type(da) ~= "table" or type(da.updated_anomaly_levels) ~= "table" or lid == nil then return end
-			da.updated_anomaly_levels[alife():level_name(lid)] = row
-		end
-
 		-- the stock asks for this on the first update of a level and at the end of an emission, through its module table
 		local function patch_artefacts()
 			local baz = mod("bind_anomaly_zone")
@@ -255,11 +218,9 @@ function on_game_start()
 		end
 
 		coop_mode.share_up("trade", trade_rows, trade_merge, 10000)
-		coop_mode.share_up("dao", dao_row, dao_merge, 5000)
 		coop_mode.share_up("artefacts", artefacts_get, artefacts_spent, 1000)
 		coop_mode.share_up("boxes", boxes_get, boxes_merge, 15000)
 		coop_mode.share_down("logic", logic_get, logic_set)
-		coop_mode.share_down("guards", guards_get, guards_set, 15000)
 		coop_main.add_event_handler(EV_DAO, on_dao)
 		patch_artefacts()
 		coop_mode.at_first_update(patch_dao)

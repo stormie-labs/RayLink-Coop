@@ -410,9 +410,10 @@ function nearest_among(group, pos, flat, eligible)
 	return best, best_peer, best_d
 end
 
-function nearest_character(pos, flat)
+-- eligible(obj) (optional): false leaves that character out, as in nearest_among; the far-view rule stays in characters().
+function nearest_character(pos, flat, eligible)
 	if not pos then return nil end
-	return nearest_among(characters(), pos, flat)
+	return nearest_among(characters(), pos, flat, eligible)
 end
 
 function min_dist_sqr(pos, flat)

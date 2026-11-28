@@ -1,0 +1,149 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - 473- Hideout Cat for Hideout Furniture - DoktorDauerfeuer (gamedata\scripts\coop_mods_hideout_cat.script):
+	bind_hideout_cat (the cat's interaction, its state machine, its meows and its freezing).
+
+	The level decider runs the cat's stock state machine and the engine relays its motions. Lua sends sleep snapshots and
+	individual meows to that map's players; a player's interaction goes to the decider through Hideout Furniture's sound
+	request (coop_mods_hf.sound_target, sound_submit, sound_listeners: the requester near the placed cat, on its map).
+
+	  mods.hf_cat_use    player -> decider of his map   { o cat }
+	  mods.hf_cat_sleep  decider -> players of the map   { o, s sleeping }
+	  mods.hf_cat_meow   decider -> players of the map   { o, i sample, p pitch, n serial }
+--]]
+
+local CAT = "placeable_hideout_cat"
+local SNAPSHOT_MS = 3000
+local cat_state = setmetatable({}, { __mode = "k" }) -- tied to the lifetime of each binder wrapper
+local meow_serial = 0
+
+local core = coop_mods_core
+local hf = coop_mods_hf
+
+local function cat_wrapper(obj)
+	local binder = obj and obj:binded_object()
+	local w = binder and binder.wrapper
+	if w and w.on_interact then return w end
+end
+
+local function state_of(w)
+	local state = cat_state[w]
+	if not state then
+		state = {}
+		cat_state[w] = state
+	end
+	return state
+end
+
+local function sleeping(anim_state)
+	return anim_state == "sleep_side" or anim_state == "sleep_belly"
+end
+
+local function publish_sleep(w)
+	local s = sleeping(w.anim.state) or sleeping(w.anim.target)
+	local state, now = state_of(w), time_global()
+	if state.sleeping == s and state.refresh_at and now < state.refresh_at then return end
+	state.sleeping, state.refresh_at = s, now + SNAPSHOT_MS
+	-- Repeat the current state for late joiners and objects that were still coming online at the first send.
+	hf.sound_listeners("hf_cat_sleep", { o = core.hid(w.object:id()), s = s })
+end
+
+local function update_mirror(w, orig, ...)
+	local state = state_of(w)
+	if not state.passive_anim then
+		state.passive_anim = { phase = "loop", lock = math.huge }
+		state.passive_ai = { state_timer = math.huge }
+	end
+	-- Reuse the mod's fur and purr update with a stationary animation state. No loop events, transitions or AI timers run.
+	state.passive_anim.state = state.sleeping and "sleep_side" or "idle"
+	local anim, ai = w.anim, w.ai
+	w.anim, w.ai = state.passive_anim, state.passive_ai
+	local ok, result = pcall(orig, w, ...)
+	w.anim, w.ai = anim, ai
+	if not ok then error(result, 0) end
+	return result
+end
+
+local function play_meow(w, sample, pitch)
+	local snd = w["snd_miau_" .. sample]
+	if snd then snd:play_no_feedback(w.object, sound_object.s3d, 0, w.object:position(), 1, pitch) end
+end
+
+local function cat_use(t, from)
+	local obj = hf.sound_target("hf_cat_use", t, from, CAT, cat_wrapper)
+	if obj then return cat_wrapper(obj):on_interact() end
+end
+
+local function install_cat()
+	local mod = core.mod("bind_hideout_cat")
+	local cls = mod and mod.hideout_cat_wrapper
+	local cat_policy = { required = mod ~= nil }
+	local can_toggle = core.wrap(mod, "toggle_hideout_cat", "bind_hideout_cat.toggle_hideout_cat", nil, "bind_hideout_cat", cat_policy)
+	local can_update = core.wrap(cls, cls and "update" or "hideout_cat_wrapper.update",
+		"bind_hideout_cat.hideout_cat_wrapper.update", nil, "bind_hideout_cat", cat_policy)
+	local can_enter = core.wrap(cls, cls and "_enter_state" or "hideout_cat_wrapper._enter_state",
+		"bind_hideout_cat.hideout_cat_wrapper._enter_state", nil, "bind_hideout_cat", cat_policy)
+	local can_meow = core.wrap(cls, cls and "_play_random_miau" or "hideout_cat_wrapper._play_random_miau",
+		"bind_hideout_cat.hideout_cat_wrapper._play_random_miau", nil, "bind_hideout_cat", cat_policy)
+	if not (can_toggle and can_update and can_enter and can_meow) then return end
+	core.wrap(mod, "toggle_hideout_cat", "bind_hideout_cat.toggle_hideout_cat", function(orig)
+		return function(id, ...)
+			if not core.active() then return orig(id, ...) end
+			return hf.sound_submit("hf_cat_use", cat_use, { o = core.hid(id) })
+		end
+	end)
+	core.wrap(cls, "_enter_state", "bind_hideout_cat.hideout_cat_wrapper._enter_state", function(orig)
+		return function(w, ...)
+			-- The constructor also enters idle. A mirror waits for the engine's authoritative motion.
+			if not core.active() or coop_mode.leads_here() then return orig(w, ...) end
+		end
+	end)
+	core.wrap(cls, "update", "bind_hideout_cat.hideout_cat_wrapper.update", function(orig)
+		return function(w, ...)
+			if not core.active() then return orig(w, ...) end
+			if coop_mode.leads_here() then
+				local result = orig(w, ...)
+				if w.object then publish_sleep(w) end
+				return result
+			end
+			if coop_mode.is_player_mirror() then return update_mirror(w, orig, ...) end
+		end
+	end)
+	core.wrap(cls, "_play_random_miau", "bind_hideout_cat.hideout_cat_wrapper._play_random_miau", function(orig)
+		return function(w, ...)
+			if not core.active() then return orig(w, ...) end
+			if not coop_mode.leads_here() then return end
+			local sample, pitch = math.random(1, 5), random_float(0.9, 1.1)
+			if coop_mode.actor_is_player() then play_meow(w, sample, pitch) end
+			meow_serial = meow_serial + 1
+			hf.sound_listeners("hf_cat_meow", { o = core.hid(w.object:id()), i = sample, p = pitch, n = meow_serial })
+		end
+	end)
+	core.set_limit("hf_cat_use", 6, 2)
+	core.on("hf_cat_use", cat_use, "host")
+	core.on("hf_cat_sleep", function(t)
+		local w = cat_wrapper(hf.placed(t.o, CAT))
+		if w and coop_mode.is_player_mirror() and type(t.s) == "boolean" then state_of(w).sleeping = t.s end
+	end, "player")
+	core.on("hf_cat_meow", function(t)
+		if not coop_mode.is_player_mirror() or not hf.whole(t.i, 1, 5) or not hf.in_range(t.p, 0.9, 1.1)
+			or not hf.whole(t.n, 1, 2147483647) then return end
+		local w = cat_wrapper(hf.placed(t.o, CAT))
+		if not w then return end
+		local state = state_of(w)
+		if t.n <= (state.last_meow or 0) then return end
+		state.last_meow = t.n
+		play_meow(w, t.i, t.p)
+	end, "player")
+end
+
+local function install_frozen()
+	local mod = rawget(_G, "bind_hideout_cat") and core.mod("bind_hideout_cat")
+	if mod then hf.freeze_class(mod, "hideout_cat_wrapper", "bind_hideout_cat") end
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("hf", "install_frozen", install_frozen)
+	core.install("hf_sounds", "cat", install_cat)
+end

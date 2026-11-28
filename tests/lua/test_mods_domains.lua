@@ -133,11 +133,19 @@ end
 check(domain_of("actor_on_update", "tb_coordinate_based_safe_zones") == "owner", "tb_coordinate_based_safe_zones: the update is the player's")
 check(domain_of("on_game_load", "tb_coordinate_based_safe_zones") == "host", "tb_coordinate_based_safe_zones: the rest stays host-only")
 -- Native wrappers retain the authority of the original mod callback despite coop_* = view.
-for _, cb in ipairs({ "npc_on_hit_callback", "npc_on_before_hit" }) do
-	check(domain_of(cb, "coop_npc_adapters") == "level", "native adapter stays with who leads the level: " .. cb)
-	RegisterScriptCallback(cb, from_script("coop_npc_adapters", "return function() RAN.native_host_callback = true end"))
+for _, pair in ipairs({
+	{ "npc_on_hit_callback", "coop_mods_gamma_ai_rework" },
+	{ "npc_on_before_hit", "coop_mods_gamma_no_npc_ff" },
+	{ "npc_on_before_hit", "coop_mods_peace_zone" },
+	{ "monster_on_update", "coop_mods_xcv_phantoms" },
+	{ "npc_on_before_hit", "coop_mods_stealth_overhaul" },
+}) do
+	local cb, adapter = pair[1], pair[2]
+	local route = cb .. "@" .. adapter
+	check(domain_of(cb, adapter) == "level", "native adapter stays with who leads the level: " .. route)
+	RegisterScriptCallback(cb, from_script(adapter, "return function() RAN['" .. route .. "'] = true end"))
 	SendScriptCallback(cb)
-	check(RAN.native_host_callback == nil, "client does not execute original host callback through native wrapper: " .. cb)
+	check(RAN[route] == nil, "client does not execute original host callback through native wrapper: " .. route)
 end
 -- NPC Loot Claim (GAMMA's grok_loot_claim): on the host a client's kill has his avatar, an NPC, as the killer, so every
 -- body a client killed was claimed and its loot refused with threats (live 2026-10-29). coop_compat_loot_claim.ltx:

@@ -190,6 +190,75 @@ def test_s5_two_sets_carrying_a_file_of_the_same_name_fail(tree: Path, capsys):
     assert "gamedata_beta/scripts/coop_mods_alpha.script: [S5] the same name in several places" in out
 
 
+def test_s2_an_adapter_moved_into_its_builds_set_serves_it_there(tree: Path, capsys):
+    # the move of a build's adapter out of the common set: its S2 goes, and the file serves the mod from the build's set
+    write(tree, "gamedata/scripts/coop_mods_second.script", 'local m = coop_mods_core.mod("second_only")\n')
+    code, out = check(tree, capsys)
+    assert code == 1 and "gamedata/scripts/coop_mods_second.script: [S2] alpha: Second Mod (belongs to set alpha)" in out
+    shutil.move(str(tree / "gamedata/scripts/coop_mods_second.script"),
+                str(tree / "gamedata_alpha/scripts/coop_mods_second.script"))
+    table = tree / "MODS.md"
+    code, out = check(tree, capsys, "--table", str(table))
+    assert code == 0, out
+    assert "| Second Mod | alpha | `coop_mods_second.script` | alpha (`gamedata_alpha/`) |  |" in \
+        table.read_text(encoding="utf-8")
+
+
+def test_s5_an_adapter_in_the_common_set_and_in_a_builds_set_fails(tree: Path, capsys):
+    # the launcher installs the common set and the build's set into one folder: one would overwrite the other
+    write(tree, "gamedata/scripts/coop_mods_alpha.script", "-- nothing\n")
+    code, out = check(tree, capsys)
+    assert code == 1
+    assert "gamedata/scripts/coop_mods_alpha.script: [S5] the same name in several places" in out
+    assert "gamedata_alpha/scripts/coop_mods_alpha.script: [S5] the same name in several places" in out
+
+
+def add_library(tree: Path, listed: bool) -> None:
+    with (tree / "tools/builds/alpha.txt").open("a", encoding="utf-8", newline="\n") as f:
+        f.write("script lib_x | Lib Mod | new | Second Mod\n")
+    if listed:
+        write(tree, "tools/builds/libraries.txt", "# a library: many mods call it, it is no mod of its own\n"
+                                                  "lib_x  the settings menu other mods register with\n")
+
+
+def test_a_library_script_serves_no_mod_for_s2_and_s3(tree: Path, capsys):
+    # S-1: a common bridge to a library and a feature adapter that also calls it are no debts
+    write(tree, "gamedata/scripts/coop_x.script",
+          'coop_mods_core.wrap(lib_x, "f", "label", function(o) return o end, "lib_x")\n')
+    write(tree, "gamedata_alpha/scripts/coop_mods_second.script",
+          'local m = coop_mods_core.mod("second_only")\nlocal l = coop_mods_core.mod("lib_x")\n')
+    add_library(tree, listed=False)
+    code, out = check(tree, capsys)
+    assert code == 1
+    assert "gamedata/scripts/coop_x.script: [S2] alpha: Lib Mod" in out
+    assert "coop_mods_second.script: [S3] several alpha: Lib Mod" in out
+    write(tree, "tools/builds/libraries.txt", "lib_x  the settings menu other mods register with\n")
+    table = tree / "MODS.md"
+    code, out = check(tree, capsys, "--table", str(table))
+    assert code == 0, out
+    assert "1 library" in out
+    assert "| `lib_x` | Lib Mod | the settings menu other mods register with |" in table.read_text(encoding="utf-8")
+
+
+def test_a_library_still_counts_for_s1(tree: Path, capsys):
+    # S1 and S4 are unchanged: a file of beta's set naming a library only alpha has serves alpha
+    add_library(tree, listed=True)
+    write(tree, "gamedata_beta/scripts/coop_mods_beta_lib.script", 'local l = coop_mods_core.mod("lib_x")\n')
+    code, out = check(tree, capsys)
+    assert code == 1 and "gamedata_beta/scripts/coop_mods_beta_lib.script: [S1] alpha: Lib Mod" in out
+
+
+@pytest.mark.parametrize("row", [
+    "lib_y  a script no build map has",                  # an unknown script
+    "lib_x",                                             # no reason
+])
+def test_libraries_txt_refuses_a_bad_row(tree: Path, capsys, row: str):
+    add_library(tree, listed=False)
+    write(tree, "tools/builds/libraries.txt", row + "\n")
+    code, out = check(tree, capsys)
+    assert code == 1 and "libraries.txt line 1" in out
+
+
 def test_the_baseline_takes_todays_debts_and_refuses_a_new_one(tree: Path, capsys):
     write(tree, "gamedata/configs/coop_compat_beta.ltx", "[route_scripts]\nbeta_only = owner\n")
     code, out = check(tree, capsys, "--write-baseline", "--reset-ceiling")

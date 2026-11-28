@@ -1,4 +1,6 @@
--- Dev 57 G1-2. Real mod functions, isolated Lua environments for each mode/seat.
+-- Personal records of G.A.M.M.A. mods, each from its own adapter (the wheel, the exo cooldown, the FDDA helmet, NVG and
+-- outfit records) and the rain drops of the stock joint coop_mods_fixes. Real mod functions, isolated Lua environments for
+-- each mode/seat.
 local function read(path)
 	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
@@ -107,7 +109,10 @@ function update_settings() effects_droplets_enabled = true end
 function actor_on_first_update() end
 function actor_on_update() end
 ]] .. func(rain_src, "on_game_start"))
-	MODS_FILES = { "coop_mods_core", "coop_mods_misc", "coop_mods_pdata" }
+	-- one adapter per mod: the wheel, the exo cooldown, the FDDA records (its old and new name: whichever is on disk) and the
+	-- stock joint of the rain drops
+	MODS_FILES = listed_present({ "coop_mods_core", "coop_mods_fdda", "coop_mods_fixes", "coop_mods_gamma_quick_action_wheel",
+		"coop_mods_pdata", "coop_mods_powered_exos", "coop_mods_xchg_fdda" })
 	start_all()
 	if MODE ~= "client" then modes.install(coop_mode, seat == "hostplay_owner" and "hostplay" or seat) end
 	W.on_game_start(); H.on_game_start(); O.on_game_start(); O.initialize()

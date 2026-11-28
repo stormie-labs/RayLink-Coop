@@ -20,12 +20,7 @@
 	  Every machine runs its own channel clock; the host's decides. When a channel moves to another track or
 	  station ident the host sends its file name (mods.fm { ch, k kind, n name }) and clients switch to the same
 	  file; every 30 s the host repeats the current state for late joiners.
-	RF Receiver Hidden Packages (tb_rf_receiver_packages)
-	  The world owner checks each character's goodwill and adds that character and map to the shared queue.
-	  Goodwill thresholds live in coop_rf_package_goodwill. mods.g96_rf_package addresses the spawn/intro news.
-	  The package, its ambush and the reminders are the host's. A client never spawns them; it follows the
-	  host's package through the RF targets and runs only the hunting half (scanner, pickup, reward into its
-	  own inventory). When a client picks the package up the host closes its own package state.
+	Packages a mod hides behind RF targets are its adapter's: it follows these targets.
 --]]
 
 local api = rawget(_G, "coop")
@@ -36,7 +31,7 @@ local core = coop_mods_core
 local function log(fmt, ...) core.log("radio", fmt, ...) end
 
 local installed = {}
-local st = { rf_out = 0, rf_in = 0, fm_out = 0, fm_in = 0, fm_missing = 0, pkg_closed = 0 }
+local st = { rf_out = 0, rf_in = 0, fm_out = 0, fm_in = 0, fm_missing = 0 }
 
 -------------------------------------------------------------------------------
 -- RF sources (item_radio)
@@ -215,8 +210,7 @@ end
 
 -- Called where the inventory action is executed, and by the inventory poll for objects already held on load.
 local function rf_take(id, peer)
-	if not (peer ~= nil and coop_mode.seat_plays(peer) and coop_mode.where(peer) == "here"
-		and coop_mode.decider(peer) == "this") then return end
+	if not (peer ~= nil and coop_util.decided_here(peer)) then return end
 	local target = (rf.IR.RF_targets or {})[id]
 	local se = target and alife_object(id)
 	if not se or not rf_ordinary(se:section_name()) then return end
@@ -652,271 +646,12 @@ local function fm_tick()
 end
 
 -------------------------------------------------------------------------------
--- RF Receiver Hidden Packages
--------------------------------------------------------------------------------
-local PKG_PREFIX = "quest_tb_package_"
-local PKG_GOODWILL = "coop_rf_package_goodwill"
-local PKG_NEWS = "g96_rf_package"
-local pkg = { TB = nil, tracked = nil, examined = {}, next_tick = 0, next_goodwill = 0, baseline = {}, orig_take = nil }
-
--- The package mod's state with no package (its own start values), and its receiver's.
-local PKG_IDLE = { tb_package_active = false, tb_target_item = 0, tb_package_in_level = "empty", tb_reminder = "empty",
-	tb_scan_time = 4000 }
-local RECEIVER_IDLE = { tb_in_range = false, tb_sound_object = false, tb_flash_time = 0 }
-
-local function pkg_clear_local()
-	pkg.tracked = nil
-	for field, value in pairs(PKG_IDLE) do pkg.TB[field] = value end
-	if rf.IR then
-		for field, value in pairs(RECEIVER_IDLE) do rf.IR[field] = value end
-	end
-end
-
--- Client: the host's package (an RF target) becomes the mod's current package here.
-local function pkg_client_follow()
-	local tb, IR = pkg.TB, rf.IR
-	local targets = IR and type(IR.RF_targets) == "table" and IR.RF_targets or {}
-	if pkg.tracked then
-		if targets[pkg.tracked] then return end
-		pkg_clear_local()
-	end
-	for id in pairs(pkg.examined) do
-		if not targets[id] then pkg.examined[id] = nil end
-	end
-	for id, target in pairs(targets) do
-		if pkg.examined[id] == nil then
-			local se = alife_object(id)
-			-- Saved RF targets can arrive before their streamed object; examine only once it exists.
-			if se then pkg.examined[id] = se:section_name():find(PKG_PREFIX, 1, true) ~= nil end
-			if pkg.examined[id] and type(target) == "table" and target.freq then
-				pkg.tracked = id
-				local level_id = game_graph():vertex(se.m_game_vertex_id):level_id()
-				local follow = { tb_target_item = id, tb_freq = target.freq, tb_package_in_level = alife():level_name(level_id),
-					tb_package_active = true, tb_badguy_spawned = true, tb_scan_time = 4000 } -- the ambush is the host's
-				for field, value in pairs(follow) do tb[field] = value end
-				log("following the host's package %d", id)
-				return
-			end
-		end
-	end
-end
-
--- Client pickup: the reward goes into this player's own inventory (created by the host on request).
-local function pkg_client_take(item)
-	local tb = pkg.TB
-	if not item then return end
-	if item:id() == tb.tb_target_item and tb.tb_package_active then
-		if rf.IR then rf.IR.clear_target(tb.tb_target_item) end
-		pkg_clear_local()
-	end
-	local n = item:section():match("^" .. PKG_PREFIX .. "(%d+)$")
-	if not n then return end
-	local reward = "quest_package_" .. n
-	if not ini_sys:section_exist(reward) then return end
-	alife_create_item(reward, db.actor)
-	tb.tb_bonus_items = (tb.tb_bonus_items or 0) + 1
-	alife_release(item)
-	if ui_mcm and ui_mcm.get and ui_mcm.get("RF_package_patch/unpacking") == "automatic" then
-		local deadline = time_global() + 5000
-		CreateTimeEvent("coop_mods_rf", "unpack_" .. n, 0.5, function()
-			local got = db.actor and db.actor:object(reward)
-			if got then
-				if itms_manager and itms_manager.use_package_random then pcall(itms_manager.use_package_random, got) end
-				return true
-			end
-			return time_global() > deadline
-		end)
-	end
-end
-
--- Host: a client picked the package up (its pickup never reaches the host's own callback).
-local function pkg_host_check()
-	local tb, IR = pkg.TB, rf.IR
-	local id = tonumber(tb.tb_target_item)
-	if not (tb.tb_package_active and id and id > 0 and id < 65535) then return end
-	local se = alife_object(id)
-	if not se then return end
-	local root = core.root_of(id)
-	if root == id or not core.is_remote_player(root) then return end
-	log("package %d picked up by player #%s, closed", id, tostring(core.peer_of(root)))
-	if IR then IR.clear_target(id) end
-	RemoveTimeEvent(id, "remind_about_radio_package")
-	pkg_clear_local()
-	tb.tb_badguy_spawned = false
-	st.pkg_closed = st.pkg_closed + 1
-end
-
-local function pkg_show_news(t)
-	if not (core.active() and coop_mode.actor_is_player() and db.actor and type(t.m) == "string" and #t.m <= 2000
-		and type(t.i) == "string" and #t.i <= 128 and rf_number(t.c, 0, 65534) == core.hid(0)) then return end
-	db.actor:give_game_news(game.translate_string("tb_anon_sender"), t.m, t.i, 0, 20000, 0)
-	utils_obj.play_sound("device\\pda\\pda_sos")
-	if t.note == true then pkg.TB.give_note() end
-end
-
-local function pkg_news(character, message, icon, note)
-	local t = { c = character, m = message, i = icon, note = note }
-	if character == 0 and coop_mode.actor_is_player() then
-		pkg_show_news(t)
-	else
-		coop_credit.to_owner(character, PKG_NEWS, t)
-	end
-end
-
--- The stock spawner already consumes the map and icon at slots 1 and 2. Give its actor-only reads the
--- initiator's inventory and faction, and route its message to that character. The spawner still owns
--- coordinate selection, surge checks, RF target creation and its timers.
-local function pkg_spawn_from_queue(orig, ...)
-	local tb = pkg.TB
-	local queue = tb.tb_package_queue
-	local row = queue and queue[1]
-	if not row then return orig(...) end
-	local character = row.character
-	if character == nil and coop_mode.actor_is_player() then return orig(...) end -- legacy queue in a host's save
-	local source = getfenv(orig)
-	local body = character == 0 and db.actor or (character ~= nil and coop_tasks.recipient_body(core.lid(character)))
-	local actor = {
-		object = function(_, section) return body and body:object(section) end,
-		give_game_news = function(_, _, message, icon)
-			if character ~= nil then pkg_news(character, message, icon) end
-		end,
-	}
-	local env = setmetatable({ db = setmetatable({ actor = actor }, { __index = source.db }),
-		get_actor_true_community = function() return body and body:character_community() or row.community end,
-		utils_obj = setmetatable({ play_sound = function() end }, { __index = source.utils_obj }),
-		-- The queued outdoor map is the context. The spawner's own actor can now be in a lab or on a console's map.
-		GetEvent = function(name, ...)
-			if name == "underground" then return false end
-			return source.GetEvent(name, ...)
-		end,
-	}, { __index = source, __newindex = source })
-	setfenv(orig, env)
-	local ok, spawned = pcall(orig, ...)
-	setfenv(orig, source)
-	if not spawned or not ok then
-		if not tb.tb_package_active and queue[1] ~= row then table.insert(queue, 1, row) end
-		tb.tb_making_package = false
-	end
-	if not ok then error(spawned, 0) end
-	return spawned
-end
-
-local function pkg_goodwill()
-	local tb = pkg.TB
-	if not (tb.tb_package_queue and tb.tb_factions and tb.tb_relations and tb.tb_relation_diff and not tb.tb_making_package) then return end
-	local state = alife_storage_manager.get_state()
-	if type(state[PKG_GOODWILL]) ~= "table" then state[PKG_GOODWILL] = {} end
-	local records = state[PKG_GOODWILL]
-	for _, p in ipairs(core.players()) do
-		local id = p.avatar_id
-		if rf_number(id, 0, 65534) and coop_mode.seat_plays(p.id) and coop_mode.where(p.id) ~= "joining" then
-			local se = alife_object(id)
-			-- The world owner gets each player's map from the roster, including players with no online object here.
-			local map = p.level and alife():level_name(p.level)
-			if not map and coop_mode.where(p.id) == "here" then map = level.name() end
-			if map and (id == 0 or se) then
-				local key = tostring(core.hid(id))
-				local record = records[key] or {}
-				records[key] = record
-				for _, faction in ipairs(tb.tb_factions) do
-					local rel = tb.tb_relations[faction]
-					local previous = record[faction] or (id == 0 and rel[1]) or pkg.baseline[faction]
-					local goodwill = coop_reputation.goodwill_of(faction, id)
-					if previous and goodwill >= previous + tb.tb_relation_diff then
-						tb.tb_package_queue[#tb.tb_package_queue + 1] = { map, rel[2], character = core.hid(id),
-							community = se and se.community and se:community() or "stalker" }
-						record[faction] = goodwill
-					end
-					if previous and not record.intro and goodwill >= previous + 50 then
-						record.intro = true
-						if id ~= 0 or not tb.tb_sufficient_passed then
-							if id == 0 then tb.tb_sufficient_passed = true end
-							pkg_news(core.hid(id), game.translate_string("tb_sooner_rf"), rel[2], true)
-						end
-					end
-				end
-			end
-		end
-	end
-	if not tb.tb_package_active and tb.tb_package_queue[1] then tb.tb_radio_thing() end
-end
-
-local function install_packages()
-	local tb = core.mod("tb_rf_receiver_packages")
-	if not core.wrap(tb, "<script>", "radio.rf_packages", nil, "tb_rf_receiver_packages", { required = false }) then return end
-	if not core.wrap(rf.IR, "add_target", "item_radio.add_target", nil, "item_radio", {
-		required = true, present = rf.IR ~= nil, reason = "RF receiver setup unavailable",
-	}) then return end
-	pkg.TB = tb
-	for faction, info in pairs(tb.tb_relations or {}) do pkg.baseline[faction] = info[1] end
-	installed[#installed + 1] = "rf_packages"
-	local function client_only(name, ret)
-		core.wrap(tb, name, "tb_rf_receiver_packages." .. name, function(orig)
-			return function(...)
-				if core.world_client() then return ret end
-				return orig(...)
-			end
-		end)
-	end
-	-- The spawning half is the host's.
-	core.wrap(tb, "tb_radio_thing", "tb_rf_receiver_packages.tb_radio_thing", function(orig)
-		return function(...)
-			if not core.active() then return orig(...) end
-			if not coop_mode.decides_world() then return false end
-			return pkg_spawn_from_queue(orig, ...)
-		end
-	end)
-	client_only("failsafepackagespawn", false)
-	client_only("spawn_some_badguys", nil)
-	core.wrap(tb, "checkrelationchange", "g96.rf.checkrelationchange", function(orig)
-		return function(...)
-			if not core.active() then return orig(...) end
-			return true -- pkg_tick schedules the world-owner scan, also where the stock timer has no player
-		end
-	end)
-	client_only("remindaboutpackage", true) -- the host's reminders reach everybody as news
-	pkg.orig_take = tb.actor_on_item_take
-	core.on(PKG_NEWS, pkg_show_news, "player")
-	RegisterScriptCallback("load_state", function() pkg.next_goodwill = 0 end)
-end
-
-local pkg_rebound = false
-local function pkg_tick()
-	if not pkg.TB then return end
-	if coop_mode.is_player_mirror() and not pkg_rebound then
-		pkg_rebound = true
-		core.swap_callback("actor_on_item_take", pkg.orig_take, pkg_client_take)
-		if custom_functor_autoinject and custom_functor_autoinject.remove_functor then
-			pcall(custom_functor_autoinject.remove_functor, "pda_package_cancel") -- cancelling is the host's
-		end
-	end
-	local tg = time_global()
-	if tg < pkg.next_tick then return end
-	pkg.next_tick = tg + 2000
-	local ok, e
-	if coop_mode.decides_world() then
-		ok, e = pcall(pkg_host_check)
-		if tg >= pkg.next_goodwill then
-			pkg.next_goodwill = tg + 30000
-			local scanned, err = pcall(pkg_goodwill)
-			if not scanned then core.report("radio", "package goodwill", err) end
-		end
-	elseif coop_mode.is_player_mirror() then
-		ok, e = pcall(pkg_client_follow)
-	else
-		return
-	end
-	if not ok then core.report("radio", "packages", e) end
-end
-
--------------------------------------------------------------------------------
 -- Start
 -------------------------------------------------------------------------------
 local function actor_on_update()
 	if not core.active() then return end
 	if rf.IR then rf_tick() end
 	fm_tick()
-	pkg_tick()
 end
 
 -- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
@@ -925,12 +660,11 @@ function on_game_start()
 	if not api then return end
 	core.install("radio", "install_rf", install_rf)
 	core.install("radio", "install_fm", install_fm)
-	core.install("radio", "install_packages", install_packages)
 	if #installed == 0 then return end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	core.status_line("radio", function()
-		return string.format("%s | rf out %d in %d (pending %d) | fm out %d in %d (missing here %d) | packages closed for clients %d",
+		return string.format("%s | rf out %d in %d (pending %d) | fm out %d in %d (missing here %d)",
 			table.concat(installed, ", "), st.rf_out, st.rf_in, (function() local n = 0 for _ in pairs(rf.pending) do n = n + 1 end return n end)(),
-			st.fm_out, st.fm_in, st.fm_missing, st.pkg_closed)
+			st.fm_out, st.fm_in, st.fm_missing)
 	end)
 end

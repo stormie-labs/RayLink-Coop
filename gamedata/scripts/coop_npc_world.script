@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: world things that assumed one player.
 	Covered by C++ and not repeated here: anomaly field states and campfire flames (coop_objects ZoneState),
@@ -34,7 +35,8 @@
 	  host (npc.fire); the engine then shows the host's flame to everybody.
 	Instruments: guitar / harmonica music is heard at the player's character on the other machines (npc.isnd).
 	Silent kills (gameplay_silent_kills): the map authority judges stealth hits and records local and proxy kills
-	  in the stock fresh-victim table. It alerts witnesses once, using visible players on that map.
+	  in the stock fresh-victim table. It alerts witnesses once, using visible players on that map. A mod's adapter hears
+	  each silent kill of a player's character it judged: on_silent_kill(f), f(who) with his character here.
 
 	Events (ids in host numbering):
 	  npc.mine   client -> host  { s = item section, m = mode, d = delay, x, y, z, lv, gv, i = mine item }
@@ -183,7 +185,7 @@ end
 -- Host: is container `id` (object o) a player's personal stash that is not
 -- player `from`'s own (`me`: his character's id here)? A backpack stash (m_data.player_created_stashes), a Hideout Furniture stash
 -- (placeable_type = stash), the box of a workbench (m_data.workshop_stashes: workbench -> box) or a fallen player's bag
--- (coop_death_stash, its owner's nick in its custom data). The owner of a backpack stash, of placed furniture and so of its
+-- (the section coop_death names, its owner's nick in its custom data). The owner of a backpack stash, of placed furniture and so of its
 -- workbench box is booked when it is made (coop_mods_items, coop_mods_hf: m_data.coop_stash_owner, the character that made it):
 -- his own is no other's. A backpack or furniture stash with no owner booked counts as another's; a workbench box with no
 -- owner booked is an ordinary box. Another's stash is no container of the 2 m rule: a take
@@ -211,7 +213,7 @@ local function others_stash(id, o, from, me)
 			end
 		end
 	end
-	if sec ~= "coop_death_stash" then return false end
+	if sec ~= coop_death.STASH_SECTION then return false end
 	local okn, owner = pcall(function()
 		local ini = o:spawn_ini()
 		if ini and ini:section_exist(sec) and ini:line_exist(sec, "nick") then return ini:r_string(sec, "nick") end
@@ -602,6 +604,15 @@ end
 -- Silent kills (one stock victim table for both the authority's player and proxies)
 -------------------------------------------------------------------------------
 local fresh_victims
+local silent_listeners = {}
+
+-- f(who) after each silent kill of a player's character the judge applied (who: his character here); each listener under
+-- pcall, a fault reported.
+function on_silent_kill(f)
+	if type(f) ~= "function" then return false end
+	silent_listeners[#silent_listeners + 1] = f
+	return true
+end
 
 local function silent_witness(id)
 	if not P.is_player_id(id) then return level.object_by_id(id) end
@@ -656,8 +667,10 @@ local function silent_kill(npc, shit, bone_id, flags)
 		victims[npc:id()] = sk.tss() + sk.get_fresh_time()
 		flags.ret_value = false
 		stats.silent = stats.silent + 1
-		local compat = _G["coop_npc_compat"]
-		if compat and compat.credit_silent_kill then pcall(compat.credit_silent_kill, who) end
+		for i = 1, #silent_listeners do
+			local ok, err = pcall(silent_listeners[i], who)
+			if not ok then report("silent kill listener", err) end
+		end
 	end
 	if sk.melee_enabled() and sk.valid_backstab_weapon(weapon) and shit.type == hit.wound
 		and to_player > sk.backstab_hear_range() and to_victim > sk.backstab_hear_range() then

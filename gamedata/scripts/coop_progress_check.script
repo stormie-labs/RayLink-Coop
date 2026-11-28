@@ -23,7 +23,7 @@ constants = { step_length = 0.7, jump_seconds = 1.5, slack = 0.25,
 local ledger = {}
 local SKILLS = { "endurance", "strength", "survival", "scavenging" }
 local RECORD_KEYS = { skills_levels = true, game_statistics = true, ish_kill_tracker = true,
-	milpda = true, experience_framework_savedata = true }
+	milpda = true }
 local WINDOW_KEYS = { "@rank" }
 for key in pairs(RECORD_KEYS) do WINDOW_KEYS[#WINDOW_KEYS + 1] = key end
 local SEARCH = { novice = 25, trainee = 30, experienced = 34, professional = 40,

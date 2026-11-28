@@ -1,0 +1,35 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 226- Display Campfires on Map - Maid: campfires_on_map_mcm. The campfires a player visited are personal
+-- state carried by coop_mods_pdata (visited_campfires), read through the mod's own save_state.
+-- Co-op's owner keeps client records; Server's world keeps the same records. No world decisions or new messages.
+
+local installed = false
+
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local function campfires(module)
+	local get
+	if core.wrap(module, "save_state", "pdata_gamma.campfires.save_state", nil, "campfires_on_map_mcm", { required = true }) then
+		get = function()
+			local scratch = {}
+			module.save_state(scratch)
+			return scratch.visited_campfires or {}
+		end
+	end
+	pdata.register("visited_campfires", { get = get })
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") or installed then return end
+	local ok, why = pcall(function()
+		local name = "campfires_on_map_mcm"
+		local module = core.mod(name)
+		if not core.wrap(module, "<script>", "pdata_gamma." .. name, nil, name, { required = false }) then return end
+		campfires(module)
+		installed = true
+	end)
+	if not ok then core.report("pdata_gamma", "campfires_on_map_mcm", why) end
+end
+
+_test = { campfires = campfires }

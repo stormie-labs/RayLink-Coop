@@ -359,7 +359,7 @@ for _, mode in ipairs(modes.names()) do
 	a_idiots_mdata.on_game_start()
 	idiots_keybinds.on_game_start()
 	load_script("coop_main")
-	local adapter = load_script("coop_npc_idiots")
+	local adapter = load_script("coop_mods_useful_idiots")
 	adapter.on_game_start()
 	alife_storage_manager.CALifeStorageManager_load({})
 	coop_trust._test.reset(nil)

@@ -1,6 +1,8 @@
 -- G17-2: real stock/mod entrypoints, real timer queue and native route table.
 -- Removing the Live/confirmation guard, material probe or original-widget route
 -- must break these cases. No game installation or network is used.
+-- The knife ammo cleanup is G.A.M.M.A. Starting Loadouts' (coop_mods_gamma_starting_loadouts); water and ImGui are the
+-- common start guard's (coop_mods_start_guard). Both adapters start as axr_main starts them, in file-name order.
 local passed, failed = 0, 0
 local function test(name, f)
 	local ok, err = pcall(f)
@@ -22,6 +24,7 @@ local function fixture(role, late, early, skip_adapter)
 	dofile("tests/lua/support/stubs_mods.lua")
 	dofile("tests/lua/support/script_sets.lua")
 	coop_main, coop_route, coop_mods_core, coop_mods_start_guard, coop_mode = nil, nil, nil, nil, nil
+	coop_mods_gamma_starting_loadouts = nil
 	_coop_route_wrappers = nil
 	if role == "srv_map" then coop.is_map_server = function() return true end end
 	if role == "srv_world" then coop.is_dedicated = function() return true end end
@@ -87,10 +90,8 @@ local function fixture(role, late, early, skip_adapter)
 	end
 	if not early then start_mods() end
 	-- A missing adapter leaves stock behaviour in place for the initial RED run.
-	local adapter_file = io.open("gamedata/scripts/coop_mods_start_guard.script", "r")
-	if adapter_file then
-		adapter_file:close()
-		if not skip_adapter then load_script("coop_mods_start_guard").on_game_start() end
+	for _, adapter in ipairs({ "coop_mods_gamma_starting_loadouts", "coop_mods_start_guard" }) do
+		if our_file("scripts", adapter .. ".script") and not skip_adapter then load_script(adapter).on_game_start() end
 	end
 	if early then start_mods() end
 	if late then source("imgui_lua_debug") end
@@ -244,6 +245,7 @@ test("hostplay: one failed installer does not skip water or widgets", function()
 		if name == "grok_remove_knife_ammo_on_start" then error("test installer failure") end
 		return mod(name)
 	end
+	load_script("coop_mods_gamma_starting_loadouts").on_game_start()
 	load_script("coop_mods_start_guard").on_game_start()
 	s.live, s.material = true, "materials\\water"
 	-- Call the patched module directly: callbacks were already tested above.
@@ -284,6 +286,41 @@ test("none: cleanup, saved water and widgets retain stock behaviour", function()
 	ImGui.Groups.Debug.Render()
 	assert(s.menus.LuaDebug == 1 and s.debugger == 1, "stock debugger outside session")
 end)
+
+-- HOT-8: Starting Loadouts' glowstick part waits for this process's role once. A client empties the save's lamp table (the
+-- host's lamps), a decider or a level's leader keeps it. The wait is a tick of coop_route (every frame until it is settled,
+-- then it leaves the service): the adapter registers no frame callback of its own in any role. Single player has no role
+-- to wait for and keeps the stock table; its wait goes on in the service, so a role that comes later still settles it.
+-- The processes as tests\lua\support\stubs.lua ROLE_ANSWERS states them (cooph, coopc: Co-op; srvw, srvm, srvc: Server).
+local FIXTURE_OF = { cooph = "hostplay", coopc = "client", srvw = "srv_world", srvm = "srv_map", srvc = "srv_player",
+	none = "none" }
+for _, role in ipairs({ "cooph", "coopc", "srvw", "srvm", "srvc", "none" }) do
+	test(role .. ": the glowstick lamp table is settled once, then no frame callback stays", function()
+		local s = fixture(FIXTURE_OF[role], false, false, true)
+		if ROLE_INSTALL[role] then ROLE_INSTALL[role](coop_mode) end
+		coop_route.on_game_start() -- the tick service, started as axr_main starts it
+		zz_glowstick_mcm = { spawn_glowstick = function() end, actor_on_hud_animation_end = function() end,
+			glowstick_binder = { update = function() end }, glowsticks = { [77] = { "device_glowstick", 0.5 } } }
+		local idle = axr_main.count("actor_on_update")
+		local ok, e = pcall(function() load_script("coop_mods_gamma_starting_loadouts").on_game_start() end)
+		SendScriptCallback("actor_on_first_update")
+		s.tick(250)
+		s.tick(250)
+		local kept, frames = next(zz_glowstick_mcm.glowsticks) ~= nil, axr_main.count("actor_on_update") - idle
+		local settled_later
+		if role == "none" then
+			ROLE_INSTALL.coopc(coop_mode) -- a role comes: the process is a co-op client now
+			s.tick(250)
+			settled_later = next(zz_glowstick_mcm.glowsticks) == nil
+		end
+		zz_glowstick_mcm = nil
+		assert(ok, tostring(e))
+		local mirror = role == "coopc" or role == "srvc"
+		assert(kept == not mirror, mirror and "a client empties the save's lamp table" or "the lamp table stays the host's")
+		assert(frames == 0, "frame callbacks left by the adapter: " .. frames .. " (its wait is a tick of coop_route)")
+		assert(role ~= "none" or settled_later, "single player: the wait goes on in the tick service until a role comes")
+	end)
+end
 
 print(string.format("mods_start_guard: %d passed, %d failed", passed, failed))
 if failed > 0 then error("mods_start_guard FAILED") end

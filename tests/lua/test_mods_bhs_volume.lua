@@ -112,6 +112,13 @@ actor.get_actor_run_coef = function() return 1 end
 actor.get_actor_runback_coef = function() return 1 end
 actor.get_actor_sprint_koef = function() return 1 end
 ZPI.on_game_start()
+-- the drain diagnostic and the injury mod's adapter start with the others, each once, in file-name order
+for _, n in ipairs(listed_present({ "coop_debug_drain", "coop_mods_voiced_actor_refined" })) do
+	local listed = false
+	for _, m in ipairs(MODS_FILES) do listed = listed or m == n end
+	if not listed then MODS_FILES[#MODS_FILES + 1] = n end
+end
+table.sort(MODS_FILES)
 start_all(ROLE_INSTALL[ROLE])
 coop.life_of = function(id) return id == 0 and LIFE or nil end
 db.storage[0] = db.storage[0] or {}
@@ -182,7 +189,7 @@ local before = CONSOLE.snd_volume_eff
 local writes = eff_writes()
 fall()
 die_and_respawn()
-check(coop_mods_misc._fresh_count() == 1, "one fresh body")
+check(coop_debug_drain._test.fresh_count() == 1, "one fresh body")
 check(CONSOLE.snd_volume_eff == before, "respawn: the effects volume is the one before the fall, " .. tostring(before) ..
 	" (now " .. tostring(CONSOLE.snd_volume_eff) .. ")")
 check(eff_writes() == writes, "respawn: nothing wrote the effects volume (" .. (eff_writes() - writes) .. " writes)")

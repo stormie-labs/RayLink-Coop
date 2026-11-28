@@ -71,10 +71,7 @@ FM = {
 }
 ui_pda_radio_tab = FM -- unlocalized shape: module fields (paths too, for the test)
 
-magazines = { eject_magazine = function() ORIG_EJECT = true end, func_unload_ammo = function() end, on_item_drag_dropped = function() end }
-MAGS = {}
-magazine_binder = { set_data = function(id, d) MAGS[id] = d end, get_data = function(id) return MAGS[id] end }
-coop_economy_mdata = { declare_item_key = function(key, opts) DECLARED = key end }
+coop_economy_mdata = { declare_item_key = function(key, opts) DECLARED = key end, register_world_key = function() end }
 
 ui_sleep_dialog = { get_immersive_sleep_hours = function() end, UISleep = {
 	TestAndShow = function() SLEEP_SEEN = actor_status_sleep.get_last_sleep() end, OnButtonSleep = function() end } }
@@ -90,7 +87,16 @@ smr_loot = { try_spawn = function() ZCP_LOCAL = true end }
 death_manager = { create_release_item = function() CRI_LOCAL = true end }
 item_money = { actor_on_loot_money = function() MONEY_LOCAL = true end }
 
+-- the injury mod's adapter (revive and respawn of Body Health System) and the adapters of the mods that extend Hideout
+-- Furniture start with the others, in axr_main's file-name order
+MODS_FILES[#MODS_FILES + 1] = listed_present({ "coop_mods_voiced_actor_refined" })[1]
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
+coop_route.on_game_start()
 local C = coop_mods_core
 SendScriptCallback("actor_on_first_update")
 SendScriptCallback("actor_on_update")
@@ -219,29 +225,6 @@ from_host("fm", { ch = 1, k = 0, n = "not_here" })
 check(FM.radio_now[1] == 2, "Zone FM: a track missing here changes nothing")
 
 -------------------------------------------------------------------------------
--- Magazines
--------------------------------------------------------------------------------
-check(DECLARED == "mags_storage", "mags: own magazines travel as an economy item rider")
-local _, box2 = spawn("box", vec3(21, 0, 1))
-box2._kind = "box"
-local _, w_box = spawn("wpn_ak", vec3(21, 0, 1), box2:id())
-SENT = {}
-magazines.eject_magazine(w_box)
-check(sent("mods.mg_eject").w == w_box:id() and not ORIG_EJECT, "mags: eject in a box asked from the host")
-local _, w_own = spawn("wpn_ak", vec3(0, 0, 0), 0)
-magazines.eject_magazine(w_own)
-check(ORIG_EJECT, "mags: eject of an own weapon stays local")
-local own_mag = spawn("mag_ak", vec3(0, 0, 0), 0)
-MAGS[own_mag.id] = { loaded = { "mine" } }
-from_host("mg_data", { n = 2, i1 = own_mag.id, d1 = C.ser({ loaded = {} }), i2 = w_box:id(), d2 = C.ser({ loaded = { "host" } }) })
-check(MAGS[own_mag.id].loaded[1] == "mine" and MAGS[w_box:id()].loaded[1] == "host", "mags: host data applied except for own items")
-SENT = {}
-magazine_binder.set_data(own_mag.id, { loaded = { "x" } })
-NOW = NOW + 600
-SendScriptCallback("actor_on_update")
-check(sent("mods.mg_data") == nil, "mags: own changes left to the economy rider")
-
--------------------------------------------------------------------------------
 -- Misc
 -------------------------------------------------------------------------------
 from_host("sleepy_max", { v = 9000 })
@@ -286,6 +269,37 @@ from_host("tp", { x = 5, y = 6, z = 7 })
 check(db.actor._tp and db.actor._tp.y == 6, "teleport order from the host moves the own actor")
 coop_main.on_event("mods.tp", coop_main.encode({ x = 1, y = 1, z = 1 }), 3)
 check(db.actor._tp.y == 6, "teleport order from a non-host ignored")
+
+-- The workbench may still show the previous item's scheme while the current item's parts are in flight.
+do
+	local _, known = spawn("wpn_workbench_known", vec3(20, 0, 0), 0, { kind = "weapon" })
+	local _, unknown = spawn("wpn_workbench_unknown", vec3(20, 0, 0), 0, { kind = "weapon" })
+	function unknown:name() return "workbench_unknown" end
+	local known_parts = { barrel = 80 }
+	function se_load_var(id, _, key)
+		if id == known:id() and key == "parts" then return known_parts end
+	end
+	local function noop() end
+	item_parts = { evaluate_parts = noop, get_parts_con = function(obj) return se_load_var(obj:id(), nil, "parts") end,
+		disassembly_weapon = noop, disassembly_outfit = noop }
+	coop_economy_mdata.on_se_value = noop
+	local selected, drawn, repaired = known
+	local page = { CC = { inventory = { GetCell_Selected = function() return selected end } } }
+	local repair = { ListPartScheme = function() drawn = selected:id() end, Repair = function() repaired = selected:id() end }
+	ui_workshop = { UIWorkshopRepair = repair }
+	coop_mods_item_state.install_parts(item_parts, true)
+	coop_mods_serious_workshop._test.bind_parts_readers()
+	repair.ListPartScheme(page)
+	repair.Repair(page)
+	check(drawn == known:id() and repaired == known:id(), "workbench: a repair uses the item whose parts scheme is drawn")
+	selected = unknown
+	local tip
+	news_manager.send_tip = function(_, text) tip = text end
+	repair.ListPartScheme(page)
+	repair.Repair(page)
+	check(drawn == known:id() and repaired == known:id() and coop_mods_item_state.asking_parts(unknown:id()) and tip,
+		"workbench: a pending parts scheme blocks a repair of the newly selected item")
+end
 
 coop_main.print_status()
 check(coop_mods_core.stats.errors == 0, "no Lua errors (" .. coop_mods_core.stats.errors .. ")")

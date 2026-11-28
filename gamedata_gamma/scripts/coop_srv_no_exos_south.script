@@ -1,0 +1,65 @@
+-- Сервер (srv): 156- No Exos in the South (grok_nes, grok_no_north_faction_in_south) on the servers of a session (docs/MODES.md).
+-- A map server runs the mod's southern filters on its local NPCs. Any Monolith, Sin or ISG player on that map exempts
+-- the whole map from both filters. An empty or incomplete roster defers removals. The mod still decides which maps,
+-- NPCs and outfits the filters cover. The world sends each map the true factions of its players: the map rosters of
+-- coop_srv_quests_stock.
+-- Co-op keeps the mod's own rule: the host has both the map and the group's faction.
+
+local TAG = "srv_no_exos_south"
+local SOUTH_FILTERS = { "grok_nes", "grok_no_north_faction_in_south" }
+local NORTH = { monolith = true, greh = true, isg = true }
+
+local function south_filter_faction()
+	local roster = coop_srv_quests_stock.map_roster()
+	-- The stock getters below are used only to test membership in the northern set.
+	-- Use a northern value to pause removals until both sides know the population.
+	if type(roster) ~= "table" or roster.pending then return "monolith" end
+	local southern
+	for _, faction in pairs(roster) do
+		if not faction then return "monolith" end
+		if NORTH[faction] then return faction end
+		southern = faction
+	end
+	local present = false
+	for _, player in ipairs(coop_mods_core.players()) do
+		if coop_mode.where(player.id) == "here" then
+			if not roster[player.avatar_id] then return "monolith" end
+			present = true
+		end
+	end
+	return present and southern or "monolith"
+end
+
+local function install_filter(name)
+	local mod = coop_mods_core.mod(name)
+	if not mod then return end
+	-- These names are resolved in each script's own environment. The registered
+	-- NPC callback (including the local one) keeps its original source and cadence.
+	coop_mods_core.wrap(mod, "get_actor_true_community", TAG .. "." .. name .. ".faction", function(original)
+		return function(...)
+			if not coop_mods_core.active() then return original(...) end
+			return south_filter_faction()
+		end
+	end)
+	coop_mods_core.wrap(mod, "IsStalker", TAG .. "." .. name .. ".npc", function(original)
+		return function(npc, ...)
+			if coop_mods_core.active() and npc and
+				(coop_npc_players.is_player_id(npc:id()) or npc:section() == "coop_player_avatar") then
+				return false
+			end
+			return original(npc, ...)
+		end
+	end)
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	coop_mode.when_srv(function()
+		local map = coop_mode.leads_here() and not coop_mode.actor_is_player()
+		if map or coop_mode.decides_world() then
+			coop_mods_core.install(TAG, "map rosters", coop_srv_quests_stock.share_rosters)
+		end
+		if not map then return end
+		for _, name in ipairs(SOUTH_FILTERS) do coop_mods_core.install(TAG, name, install_filter, name) end
+	end)
+end

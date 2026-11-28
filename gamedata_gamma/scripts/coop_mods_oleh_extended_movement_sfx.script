@@ -1,0 +1,87 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Oleh's Extended MovementSFX: footstep_sounds, oleh_sound_utils, z_npc_footsteps.
+
+	Footsteps of other players' characters, when the engine reports avatar steps (coop_mods_core "avatar_step"): the mod's
+	material table picks the sound, played at the character.
+	Servomotor steps of NPCs (z_npc_footsteps.npc_on_foot_step): the mod caches one sound per visual and plays it at the
+	NPC object; in a session the cached sound plays at the step's position, not attached to an object.
+--]]
+local core = coop_mods_core
+
+local tonumber, type, pcall = tonumber, type, pcall
+
+local OPTIONAL = { required = false }
+
+local installed = false
+
+local STEP_DIR = "footstep\\n_"
+local last_variant = {}
+
+local function on_avatar_step(avatar_id, material, power, move_state)
+	local fs = core.mod("footstep_sounds")
+	local obj = type(avatar_id) == "number" and avatar_id ~= 0 and level.object_by_id(avatar_id)
+	if not (fs and type(fs.available_materials) == "table" and obj) then return end
+	local mat = fs.available_materials[material] or fs.available_materials["default"]
+	if type(mat) ~= "string" or mat == "water_" then return end
+	local last = last_variant[avatar_id]
+	local n = math.random(last and 5 or 6)
+	if last and n >= last then n = n + 1 end
+	last_variant[avatar_id] = n
+	local ok, snd = pcall(sound_object, STEP_DIR .. mat .. n)
+	if ok and snd then
+		pcall(function()
+			snd:play_at_pos(obj, obj:position(), 0, sound_object.s3d)
+			snd.volume = math.min(1, math.max(0.1, tonumber(power) or 0.5))
+		end)
+	end
+end
+
+local function install_steps()
+	local footsteps = core.wrap(core.mod("footstep_sounds"), "<script>", "misc.oleh_movement", nil, "footstep_sounds", OPTIONAL)
+	local provider = core.mod("oleh_sound_utils")
+	local has_provider = core.wrap(provider, "<provider>", "misc.oleh_movement", nil, "oleh_sound_utils",
+		{ required = false, present = provider ~= nil, reason = "no movement sound provider" })
+	if not (footsteps and has_provider) then return end
+	core.listen("avatar_step", on_avatar_step)
+	installed = true
+end
+
+local function install_servos()
+	local m = core.mod("z_npc_footsteps")
+	local label, key = "voice_fx.local_servo", "npc_on_foot_step"
+	core.wrap(m, key, label, function(orig)
+		-- The binder captures this closure and the mod caches one sound per visual.
+		-- Adapt reads of that cache so even an existing callback and sound are covered.
+		local sounds, holder, slot = core.upvalue(orig, "sound_table")
+		if not core.wrap(m, key, label, nil, "z_npc_footsteps",
+			{ required = true, present = type(sounds) == "table", reason = "sound_table upvalue unavailable" }) then return end
+		local adapters = {}
+		debug.setupvalue(holder, slot, setmetatable({}, {
+			__index = function(_, id)
+				local sound = sounds[id]
+				if not sound or not core.active() then return sound end
+				if not adapters[id] then
+					adapters[id] = { play_at_pos = function(_, _, pos, delay, flags)
+						return sound:play_at_pos(nil, pos, delay, flags)
+					end }
+				end
+				return adapters[id]
+			end,
+			__newindex = function(_, id, sound)
+				sounds[id], adapters[id] = sound, nil
+			end,
+		}))
+		return orig
+	end, "z_npc_footsteps", { required = false })
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("oleh_extended_movement_sfx", "install_oleh", install_steps)
+	core.install("oleh_extended_movement_sfx", "servos", install_servos)
+	core.status_line("oleh_extended_movement_sfx", function()
+		if installed then return "installed: oleh_movement" end
+	end)
+end

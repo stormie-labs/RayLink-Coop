@@ -1,0 +1,490 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - 234- Dynamic Anomalies Overhaul (drx_da_main) across machines.
+	Its attachments: the wander path of its "Ghost", the psy impact of its anomalies, its Darkness field (through the stock
+	anomaly binder, bind_anomaly_field) and the row of a level's anomalies a map server tells the world server.
+
+	The Ghost. DAO (drx_da_main.script anomalies_spawn_functions.zone_mine_ghost) gives every Ghost a path around the point
+	it spawned at, rolled on the spot, and an actor_on_update handler that moves the zone (set_anomaly_position) every frame
+	by a step that depends on the frame time. Each machine rolled its own path and stepped it at its own frame rate - and
+	that zone is also each player's own anomaly damage (the engine: a player's machine hurts only its own actor, from its own
+	copy of the zone). Players saw the Ghost in different places; a client's damage was away from the Ghost the host saw.
+
+	In a session now:
+	  - The process that leads the map (coop_mode.leads_here(): the co-op host; the map server of that map) rolls the path
+	    with DAO's own choices and hands it to the engine: coop.zone_path(id, spawn x, y, z, i, i_step, j_step, x_mod, z_mod).
+	    The engine runs it there and on the copy of every player of that map by one clock rule, and gives it to a player who
+	    comes later with the time it has run (xrCoop/coop_zone_path_rules.h; ZoneState kind Paths). DAO's own handler is not
+	    registered: nothing in Lua moves the zone.
+	  - With coop.zone_path, a player's machine and the world server (it has no map) roll nothing and move nothing in Lua.
+	    The engine moves a player's copy on the path of the map's authority.
+	  - A Ghost that was online before the session started (single player, then hosting) loses DAO's handler when the session
+	    starts and gets an engine path around its spawn point; when the session is over, it gets DAO's own wander back.
+	Single player: DAO's function, unchanged. A path the engine refuses: DAO's own wander on that machine (counted in
+	coop_status).
+
+	Psy impact. DAO's anomalies change the psy health of DAO's own table, which a player's copy does not keep; on a player's
+	machine the change goes to the psy health the player has (arszi_psy.change_psy_health).
+
+	Darkness. The map leader has the bodies, restrictors and spawn vertices: its binder update rolls DAO's Darkness spawn for
+	the nearest player on its map with the original roll, spawn positions, count and private clock; DAO's own per-actor
+	effect does nothing in a session.
+
+	The level's row. Whoever leads a level makes its anomalies and artefacts (drx_da_main.updated_anomaly_levels); the
+	adapter declares that row with coop_mode.share_up, so a map server's row goes to the world's save. A Co-op game has no
+	reader of the share. The emission roll over all levels is the Server layer's (coop_srv_levels_tables).
+
+	The adapter runs timed anomaly behaviours and the hit effects for this player; the world decides the flash mine clock jump.
+
+	The anomaly articles a player opened in the PDA (drx_da_main.opened_articles) are his own record of coop_mods_pdata,
+	put back after the load of a player's record. Nothing else is saved; no event of its own (the engine carries the path).
+	Ids are this process's own (the one that leads the map numbers its objects as the host does).
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local tostring, type, pairs, pcall = tostring, type, pairs, pcall
+local math_random, string_format = math.random, string.format
+
+local core = coop_mods_core
+local qc = coop_quests_core
+local pdata = coop_mods_pdata
+local installed = {}
+
+local TAG = "dao_fx"
+local STORY_TAG = "story"
+local REQUIRED = { required = true }
+local SECTION = "zone_mine_ghost"
+local DARKNESS_TAG = "presence_gamma"
+local DARKNESS = "zone_mine_darkness"
+local RETRY_MS = 1000
+
+local st = { dao_handlers = 0, paths = 0, refused = 0, quiet = 0, taken_back = 0, given_back = 0, want = nil, installed = false }
+local tracked = {} -- zone id -> its binder (DAO's anomaly table) while it is online here
+local state = {} -- zone id -> "stock": DAO's wander runs here | "engine": the engine runs our path | "quiet": nothing here
+local dao_spawn = nil -- DAO's own spawn function of the Ghost
+local dao = nil -- drx_da_main
+
+-- What this machine does with a Ghost now.
+local function wanted()
+	if not core.active() then return "stock" end
+	if coop_mode.leads_here() then return "engine" end
+	return "quiet"
+end
+
+local function pick(...)
+	local rc = rawget(_G, "random_choice")
+	if type(rc) == "function" then return rc(...) end
+	local a = { ... }
+	return a[math_random(1, #a)]
+end
+
+-- DAO's roll (drx_da_main zone_mine_ghost: i, i_step, j_step, generate_distance() * random_choice(1, -1)).
+local function roll()
+	local i = pick(0, 45, 90, 135, 180)
+	local i_step = pick(1, 2, 3)
+	local j_step = 1
+	if i_step == 1 then
+		j_step = pick(2, 3)
+	elseif i_step == 2 then
+		j_step = pick(1, 3)
+	elseif i_step == 3 then
+		j_step = pick(2, 4)
+	end
+	local x_mod = (math_random() * 2.5 + 0.5) * pick(1, -1)
+	local z_mod = (math_random() * 2.5 + 0.5) * pick(1, -1)
+	return i, i_step, j_step, x_mod, z_mod
+end
+
+-- The engine runs a path rolled here: true when it took it.
+local function to_engine(b, id)
+	local sp = b.spawn_position
+	if not sp then
+		st.refused = st.refused + 1
+		return false
+	end
+	local i, i_step, j_step, x_mod, z_mod = roll()
+	local ok, took = pcall(api.zone_path, id, sp.x, sp.y, sp.z, i, i_step, j_step, x_mod, z_mod)
+	if ok and took == true then
+		st.paths = st.paths + 1
+		return true
+	end
+	st.refused = st.refused + 1
+	if st.refused <= 3 then core.log(TAG, "! the engine refused the path of zone %s: %s", tostring(id), tostring(took)) end
+	return false
+end
+
+-- DAO's own wander handler of this Ghost goes (it is keyed by the zone's name).
+local function take_back(b)
+	local un = dao and core.fn(dao, "unregister_callback")
+	local ok, name = pcall(function() return b.object:name() end)
+	if un and ok and name then
+		un(name)
+		st.taken_back = st.taken_back + 1
+	end
+end
+
+-- Puts Ghost `id` the way this machine wants it now (`w` of wanted()).
+local function place(b, id, w)
+	local s = state[id]
+	if s == w then return end
+	if w == "engine" then
+		if to_engine(b, id) then
+			if s == "stock" then take_back(b) end
+			state[id] = "engine"
+			return
+		end
+		if s == "stock" then return end -- no engine path: DAO's wander goes on here
+		w = "stock"
+	elseif w == "quiet" then
+		if s == "stock" then take_back(b) end
+		state[id] = "quiet"
+		st.quiet = st.quiet + 1
+		return
+	end
+	state[id] = "stock"
+	if s ~= nil then st.given_back = st.given_back + 1 end
+	dao_spawn(b)
+end
+
+local function zone_id(b)
+	local ok, id = pcall(function() return b.object:id() end)
+	return ok and type(id) == "number" and id or nil
+end
+
+-- DAO's spawn function of the Ghost, wrapped: called by the anomaly binder's net_spawn.
+local function make_spawn(orig)
+	dao_spawn = orig
+	return function(b, ...)
+		local id = zone_id(b)
+		if not id then return orig(b, ...) end
+		tracked[id] = b
+		local w = wanted()
+		if w == "stock" then
+			state[id] = "stock"
+			return orig(b, ...)
+		end
+		local ok, e = pcall(place, b, id, w)
+		if not ok then
+			core.report(TAG, "spawn", e)
+			if state[id] == nil then
+				state[id] = "stock"
+				return orig(b, ...)
+			end
+		end
+	end
+end
+
+-- DAO's destroy function of the Ghost (unregisters its handler), wrapped: we forget the binder first.
+local function make_destroy(orig)
+	return function(b, ...)
+		local id = zone_id(b)
+		if id then
+			tracked[id] = nil
+			state[id] = nil
+		end
+		return orig(b, ...)
+	end
+end
+
+-- A session started or ended: every Ghost online here is put the new way (once per change).
+local function step()
+	local w = wanted()
+	if w == st.want then return end
+	st.want = w
+	for id, b in pairs(tracked) do
+		if state[id] ~= w then
+			local ok, e = pcall(place, b, id, w)
+			if not ok then core.report(TAG, "session change", e) end
+		end
+	end
+end
+
+function status()
+	local n = 0
+	for _ in pairs(tracked) do n = n + 1 end
+	return string_format("Ghosts online %d | engine paths %d, refused %d | quiet %d | DAO's wander taken back %d, given back %d | DAO handlers here %d",
+		n, st.paths, st.refused, st.quiet, st.taken_back, st.given_back, st.dao_handlers)
+end
+
+local function install_ghost()
+	if st.installed then return end
+	local da = core.mod("drx_da_main")
+	if not core.wrap(da, "<script>", TAG, nil, "drx_da_main", { required = false }) then return end
+	local spawns, destroys = da.anomalies_spawn_functions, da.anomalies_destroy_functions
+	local has_spawns = core.wrap(da, "anomalies_spawn_functions", TAG, nil, "drx_da_main",
+		{ required = true, present = type(spawns) == "table", reason = "no table" })
+	local has_destroys = core.wrap(da, "anomalies_destroy_functions", TAG, nil, "drx_da_main",
+		{ required = true, present = type(destroys) == "table", reason = "no table" })
+	if not (has_spawns and has_destroys) then return end
+	local destroy_label = "drx_da_main.anomalies_destroy_functions." .. SECTION
+	local ok_s = core.wrap(spawns, SECTION, "drx_da_main.anomalies_spawn_functions." .. SECTION, make_spawn,
+		"drx_da_main", { required = true })
+	if not ok_s then
+		core.wrap(destroys, SECTION, destroy_label, nil, "drx_da_main", { required = true })
+		return
+	end
+	core.wrap(destroys, SECTION, destroy_label, make_destroy, "drx_da_main", { required = true })
+	dao = da
+	st.installed = true
+end
+
+-------------------------------------------------------------------------------
+-- Psy impact: a player's machine changes the psy health the player has
+-------------------------------------------------------------------------------
+local psy_installed = false
+
+local function install_psy()
+	if psy_installed then return end
+	local m = core.mod("drx_da_main")
+	psy_installed = core.wrap(m, "change_psy_health", "drx_da_main.change_psy_health", function(orig)
+		return function(amount, ...)
+			if not (core.active() and coop_mode.is_player_mirror()) then return orig(amount, ...) end
+			local psy = core.mod("arszi_psy")
+			if psy and type(psy.change_psy_health) == "function" then return psy.change_psy_health(amount) end
+			core.log("combat", "! DAO psy impact skipped: arszi_psy.change_psy_health unavailable")
+		end
+	end, "drx_da_main", { required = false })
+end
+
+-------------------------------------------------------------------------------
+-- Darkness: the map leader keeps DAO's original roll, spawn positions, count and private clock
+-------------------------------------------------------------------------------
+-- The leader's players on his map, built once per frame for every darkness field on it.
+local map_players = { at = nil, list = nil }
+
+local function players_on_map()
+	local now = time_global()
+	if map_players.at ~= now then map_players.at, map_players.list = now, coop_npc_players.standing_on(level.name()) end
+	return map_players.list
+end
+
+local function darkness_for(original, binder, player, distance)
+	local env = getfenv(original)
+	-- This stock effect only calls alife() to read the spawning character's game vertex.
+	local sim = { actor = function() return { m_game_vertex_id = player:game_vertex_id() } end }
+	setfenv(original, setmetatable({ alife = function() return sim end }, { __index = env, __newindex = env }))
+	local ok, err = pcall(original, binder, player, distance, binder.radius_sqr)
+	setfenv(original, env)
+	if not ok then core.report(DARKNESS_TAG, "Darkness spawn", err) end
+end
+
+local function install_darkness()
+	local da = core.mod("drx_da_main")
+	if not core.wrap(da, "<script>", DARKNESS_TAG .. ".darkness_effect", nil, "drx_da_main", { required = false }) then return end
+	local bind = core.mod("bind_anomaly_field")
+	local class = bind and bind.anomaly_field_binder
+	local has_update = core.wrap(class, "anomaly_field_binder.update", DARKNESS_TAG .. ".darkness_binder", nil, "bind_anomaly_field",
+		{ required = true, present = core.fn(class, "update") ~= nil, reason = "binder update unavailable" })
+	if not has_update then return end
+	local wrapped, effect = core.wrap(da.anomalies_near_actor_functions, DARKNESS, DARKNESS_TAG .. ".darkness_effect", function(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+		end
+	end, "drx_da_main", { required = true })
+	if not wrapped then return end
+	core.wrap(class, "update", DARKNESS_TAG .. ".darkness_binder", function(orig)
+		return function(self, ...)
+			if self.section ~= DARKNESS or not core.active() then return orig(self, ...) end
+			orig(self, ...)
+			if not (coop_mode.leads_here() and self.object and self.radius_sqr) then return end
+			local player, _, distance = qc.nearest_among(players_on_map(), self.object:position())
+			if player and distance <= self.radius_sqr then darkness_for(effect, self, player, distance) end
+		end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- The level's row for the world's save
+-------------------------------------------------------------------------------
+-- The row of its level, without what the behaviours of the anomalies change every few seconds: they set these again when a level loads.
+local function dao_row()
+	local da = rawget(_G, "drx_da_main")
+	if type(da) ~= "table" or type(da.updated_anomaly_levels) ~= "table" then return nil end
+	local row = da.updated_anomaly_levels[level.name()]
+	if type(row) ~= "table" then return nil end
+	local out = {}
+	for k, v in pairs(row) do out[k] = v end
+	local props = {}
+	for id, p in pairs(row.anomalies_properties or {}) do
+		local c = {}
+		for k, v in pairs(p) do
+			if k ~= "update_time" and k ~= "active" then c[k] = v end
+		end
+		props[id] = c
+	end
+	out.anomalies_properties = props
+	return out
+end
+
+local function dao_merge(row, lid)
+	local da = rawget(_G, "drx_da_main")
+	if type(da) ~= "table" or type(da.updated_anomaly_levels) ~= "table" or lid == nil then return end
+	da.updated_anomaly_levels[alife():level_name(lid)] = row
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+-- The psy point is tried again at the first update and once a second until it attaches (the startup pass order of the
+-- combat attachments: psy, then the Ghost and the Darkness of this file).
+local next_retry = 0
+
+local function retry_psy()
+	if psy_installed then return end
+	local now = time_global()
+	if now < next_retry then return end
+	next_retry = now + RETRY_MS
+	core.install("combat_fixes", "psy", install_psy)
+end
+
+local function player_active()
+	return core.active() and coop_mode.actor_is_player()
+end
+
+-- The <script> probe and status label of each mod as before ("pdata_gamma.<script>", optional), the error reported under
+-- the same tag.
+local function install(name, step)
+	if installed[name] then return end
+	local ok, why = pcall(function()
+		local module = core.mod(name)
+		if not core.wrap(module, "<script>", "pdata_gamma." .. name, nil, name, { required = false }) then return end
+		step(module)
+		installed[name] = true
+	end)
+	if not ok then core.report("pdata_gamma", name, why) end
+end
+
+local function opened_articles(module)
+	pdata.register("drx_da_opened_articles", { get = function() return module.opened_articles end })
+	pdata.on_loaded("drx_da_main.pdata_restore", function(m, passed)
+		if not (passed and player_active() and type(m) == "table") then return end
+		local articles = type(m.drx_da_opened_articles) == "table" and m.drx_da_opened_articles or {}
+		if type(articles.encyclopedia_anomalies) ~= "table" then articles.encyclopedia_anomalies = {} end
+		m.drx_da_opened_articles = articles
+		module.opened_articles = articles
+		-- Do not run DAO.load_state: it restores world effects and registers an
+		-- update callback; clients need only the articles before binders use them.
+	end)
+end
+
+local dao_hits = nil -- optional actor hit handlers by anomaly section
+local behaviours = nil -- anomaly callbacks driven for this player
+
+-- Nearby anomaly binders update on the client, but their handlers and timed effects use host-domain functions. Register
+-- the handlers through this script so they run for the local player, including handlers registered during level load.
+-- Drive timed effects locally for the same reason. The host keeps the original handlers.
+local function on_this_machine(fn)
+	local inner = fn
+	return function(...) return inner(...) end
+end
+
+local function patch_dao_behaviours(da)
+	if behaviours == da then return end
+	local wrapped = core.wrap(da, "register_callback", "drx_da_main.register_callback", function(reg)
+		return function(callback, fn, on_end, key)
+			if type(fn) == "function" and qc.is_client() then
+				fn = on_this_machine(fn)
+				st.dao_handlers = st.dao_handlers + 1
+			end
+			return reg(callback, fn, on_end, key)
+		end
+	end, "drx_da_main", REQUIRED)
+	if not wrapped then return end
+	behaviours = da
+	if not qc.is_client() or type(da.callbacks) ~= "table" then return end
+	local again = {}
+	for key, t in pairs(da.callbacks) do
+		if type(t) == "table" and type(t.func) == "function" then again[#again + 1] = { key, t } end
+	end
+	for _, kt in ipairs(again) do
+		local key, t = kt[1], kt[2]
+		if type(key) == "number" then
+			UnregisterScriptCallback(t.callback, t.func)
+			da.callbacks[key] = nil
+			key = nil
+		end
+		da.register_callback(t.callback, t.func, t.on_end, key)
+	end
+	qc.log(STORY_TAG, "Dynamic Anomalies Overhaul: its behaviours' handlers run for this player (%d registered again)", #again)
+end
+
+-- Run the anomaly module's host-domain update for the client's own actor.
+local function client_dao_update()
+	if behaviours and type(behaviours.actor_on_update) == "function" and qc.client_live() then behaviours.actor_on_update() end
+end
+
+local function patch_dao()
+	local da = core.mod("drx_da_main")
+	if not da then return end
+	patch_dao_behaviours(da)
+	local hits = da.anomalies_hit_functions
+	if dao_hits == hits and dao_hits then return end
+	local wrapped = core.wrap(hits, "zone_mine_flash", "drx_da_main.anomalies_hit_functions.zone_mine_flash", function(orig)
+		return function(s_hit, bone_id, flags, actor, ...)
+			if not coop_util.active() then return orig(s_hit, bone_id, flags, actor, ...) end
+			local zone = s_hit and s_hit.draftsman and s_hit.draftsman:id()
+			if qc.is_client() then
+				-- its delayed health / thirst / sleep part is a time event of a host-domain script: re-wrap
+				-- it here so it runs on this player's machine
+				local real_cte = _G.CreateTimeEvent
+				_G.CreateTimeEvent = function(ev, act, timer, f, ...)
+					if type(f) == "function" then
+						local inner = f
+						f = function(...) return inner(...) end
+					end
+					return real_cte(ev, act, timer, f, ...)
+				end
+				local res = { pcall(coop_quests_story.with_time_jump, function(d, h, m)
+					qc.request_host_action("flash", { z = zone and coop_util.to_host_id(zone), h = h, m = m })
+				end, orig, s_hit, bone_id, flags, actor, ...) }
+				_G.CreateTimeEvent = real_cte
+				if not res[1] then error(res[2], 0) end
+				return unpack(res, 2)
+			end
+			return coop_quests_story.with_time_jump(function(d, h, m) coop_quests_story.flash_jump(zone, d, h, m) end, orig, s_hit, bone_id, flags, actor, ...)
+		end
+	end, "drx_da_main", REQUIRED)
+	if not wrapped then return end
+	dao_hits = hits
+	qc.log(STORY_TAG, "Dynamic Anomalies Overhaul: the flash mine time jump is the host's")
+end
+
+-- The client's own anomaly hits use the module's handler table because its hit callback runs in the host domain.
+local function client_before_hit(s_hit, bone_id, flags)
+	if not dao_hits or not qc.client_live() or not (s_hit and s_hit.draftsman) then return end
+	local f = dao_hits[s_hit.draftsman:section()]
+	if type(f) == "function" then f(s_hit, bone_id, flags, db.actor) end
+end
+
+local function first_update()
+	core.install("combat_fixes", "psy", install_psy)
+	local ok, err = pcall(patch_dao)
+	if not ok then qc.report(STORY_TAG, "install dao", err) end
+end
+
+local function actor_on_update()
+	retry_psy()
+	if st.installed then
+		local ok, e = pcall(step)
+		if not ok then pcall(core.report, TAG, "update", e) end
+	end
+	client_dao_update()
+end
+
+function on_game_start()
+	if not api then return end
+	core.install("combat_fixes", "psy", install_psy)
+	core.install(TAG, "start", install_ghost)
+	core.install(DARKNESS_TAG, "install DAO", install_darkness)
+	coop_mode.share_up("dao", dao_row, dao_merge, 5000)
+	install("drx_da_main", opened_articles)
+	if not core.mod("drx_da_main") then return end
+	RegisterScriptCallback("actor_on_before_hit", client_before_hit)
+	RegisterScriptCallback("actor_on_first_update", first_update)
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	core.status_line(TAG, status)
+end
+
+-- Tests only.
+_test = { dao_row = dao_row, dao_merge = dao_merge }

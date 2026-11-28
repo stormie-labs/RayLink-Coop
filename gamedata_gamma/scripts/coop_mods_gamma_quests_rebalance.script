@@ -1,0 +1,15 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of G.A.M.M.A. Quests Rebalance: its dialogs_lostzone, the stock script the mod replaces (it also puts
+-- lttz_set_squad_enemy_to_actor into xr_effects). The stock joints of coop_mods_fixes attach to this version here, under
+-- their own labels: where the world is decided, the squad of Lost to the Zone turns on every standing player, and a player
+-- of the ISG who joins later gets the leader's squad of the ISG storyline (checked every 5 s on a grown player count).
+-- The common file attaches the same bodies to the stock dialogs_lostzone only. No event verbs, nothing saved.
+
+local core = coop_mods_core
+
+-- on_game_start must not throw (axr_main runs them in one unprotected loop).
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("gamma_quests_rebalance", "squad enemy", function() coop_mods_fixes.attach_squad_enemy({ required = false }) end)
+	core.install("gamma_quests_rebalance", "ISG check", function() coop_mods_fixes.attach_isg_check({ required = false }) end)
+end

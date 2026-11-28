@@ -785,7 +785,7 @@ do
 		NPCS[M] = NPC
 		M.env.package = { loaded = { ["illish.lib.npc"] = NPC } }
 	end
-	local W = stand({ dedicated = true, env = idiots })
+	local W = stand({ dedicated = true, env = idiots, adapters = { "coop_mods_useful_idiots" } })
 	local H, A, B = W.K, W.A, W.B
 	W.CK._leaders()[300] = 500
 	W.refresh()

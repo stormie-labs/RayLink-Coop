@@ -13,9 +13,10 @@ Inputs (under <root>/tools unless given): layers.txt (the layer of every file; i
 GSC files, tools/stock_files.txt), layers_allow.txt (today's violations: a ceiling that only goes down), srv_entry.txt
 (server functions that stock hooks reach), persisted_keys.txt (saved names that never disappear), mod_names.txt
 (mod script stems, hand-listed names, ignores and frozen P106 debt). Scanned: engine/src
-(without "3rd party") .cpp .h .hpp .inl, gamedata/scripts/*.script, and as stock Lua engine/gamedata/scripts/*.script
-and gamedata_gamma/scripts/*.script (the stock scripts the mod patches and the GAMMA layer: axr_main runs every
-script's file level and on_game_start in every process). core_reach also reads gamedata/configs,
+(without "3rd party") .cpp .h .hpp .inl, gamedata/scripts/*.script and our coop_*.script / modxml_coop_*.script of a build's
+set (gamedata_gamma/scripts, tools/sets.txt), and as stock Lua engine/gamedata/scripts/*.script and the other scripts
+of gamedata_gamma/scripts (the stock scripts the mod patches and the GAMMA layer: axr_main runs every script's file
+level and on_game_start in every process). core_reach also reads gamedata/configs,
 engine/gamedata/configs and gamedata_gamma/configs (*.ltx, *.xml).
 
 Layers: the last matching row of layers.txt wins; a path no row matches is core. A `stock` row covers only the files of
@@ -124,6 +125,10 @@ HEADER_SUFFIXES = (".h", ".hpp", ".inl")
 # stock Lua: the stock scripts the mod patches and the GAMMA layer's scripts (axr_main.script runs every script's
 # file level and on_game_start in every process)
 STOCK_LUA_ROOTS = ("engine/gamedata/scripts", "gamedata_gamma/scripts")
+# the folders of our scripts: the common set's, then a build's set, where only our names are ours (the rest of that
+# folder is the build's stock Lua); layers.txt gives our files there their layer as in gamedata/scripts
+OUR_LUA_ROOTS = ("gamedata/scripts", "gamedata_gamma/scripts")
+OUR_SCRIPT = re.compile(r"(?:modxml_)?coop_\w*\.script", re.I)
 # configs that name script functions (dialog preconditions and actions, logic condlists)
 CONFIG_ROOTS = ("gamedata/configs", "engine/gamedata/configs", "gamedata_gamma/configs")
 LOCALS_LIMIT = 190
@@ -1186,12 +1191,15 @@ def collect(root: pathlib.Path, layers: LayerMap) -> list[Source]:
             continue
         raw = decode(data)
         sources.append(Source(rel, layer, "cpp", raw, *strip_both(raw, CPP_TOKENS, "/"), includes=includes))
-    scripts = root / "gamedata" / "scripts"
-    if scripts.is_dir():
-        for path in sorted(scripts.glob("*.script")):
-            rel = path.relative_to(root).as_posix()
-            raw = read_source(path)
-            sources.append(Source(rel, layers.layer_of(rel), "lua", raw, *strip_both(raw, LUA_TOKENS, "--")))
+    for folder in OUR_LUA_ROOTS:
+        base = root / folder
+        if base.is_dir():
+            for path in sorted(base.glob("*.script")):
+                rel = path.relative_to(root).as_posix()
+                if not is_gamedata_script(rel):
+                    continue
+                raw = read_source(path)
+                sources.append(Source(rel, layers.layer_of(rel), "lua", raw, *strip_both(raw, LUA_TOKENS, "--")))
     # the stock scripts the mod patches (axr_main.script ...) and the GAMMA layer's scripts: stock Lua, scanned for
     # references to srv / hostplay scripts (L3) and mode names (L5); Ядро for tools/check_gates.py anyway
     for folder in STOCK_LUA_ROOTS:
@@ -1199,22 +1207,29 @@ def collect(root: pathlib.Path, layers: LayerMap) -> list[Source]:
         if base.is_dir():
             for path in sorted(base.glob("*.script")):
                 rel = path.relative_to(root).as_posix()
+                if is_gamedata_script(rel):
+                    continue
                 raw = read_source(path)
                 sources.append(Source(rel, "stock", "lua", raw, *strip_both(raw, LUA_TOKENS, "--")))
     return sources
 
 
 def stock_script_names(root: pathlib.Path) -> set[str]:
-    """Module names of the stock scripts the mod patches (engine/gamedata/scripts, gamedata_gamma/scripts)."""
+    """Module names of the stock scripts the mod patches (engine/gamedata/scripts, the build's own scripts of
+    gamedata_gamma/scripts)."""
     names = set()
     for folder in STOCK_LUA_ROOTS:
         if (root / folder).is_dir():
-            names |= {p.stem for p in (root / folder).glob("*.script")}
+            names |= {p.stem for p in (root / folder).glob("*.script") if not is_gamedata_script(f"{folder}/{p.name}")}
     return names
 
 
 def is_gamedata_script(path: str) -> bool:
-    return path.startswith("gamedata/scripts/")
+    """One of our scripts: any script of gamedata/scripts, our coop_*.script / modxml_coop_*.script of a build's set."""
+    if path.startswith("gamedata/scripts/"):
+        return True
+    folder, _, name = path.rpartition("/")
+    return folder in OUR_LUA_ROOTS[1:] and OUR_SCRIPT.fullmatch(name) is not None
 
 
 @dataclass
@@ -1693,7 +1708,7 @@ def build(root: pathlib.Path, layers: LayerMap, srv_entry: Sequence[str]) -> Mod
             src.usings = {re.split(r"\s*::\s*", u)[-1] for u in USING_NS.findall(src.code)}
         elif src.lang == "lua":
             src.lua_functions, src.lua_aliases = parse_lua(src.path, src.code, src.lua_spans)
-    # a script's layer by its module name: gamedata/scripts first (the stock roots only add the names they alone have)
+    # a script's layer by its module name: our scripts first (the stock roots only add the names they alone have)
     script_layer: dict[str, str] = {}
     for s in sources:
         if s.lang == "lua" and is_gamedata_script(s.path):
@@ -2651,7 +2666,7 @@ def scan_model(model: Model, keys: list[tuple[int, str, str]], keys_path: str) -
     for line, kind, key in keys:
         word = key.split("|", 1)[1] if key.startswith("c|") else key
         if not re.search(rf"(?<![\w]){re.escape(word)}(?![\w])", script_text):
-            findings.append(Finding("L10", keys_path, line, f"{kind} {key}", "not found in gamedata/scripts"))
+            findings.append(Finding("L10", keys_path, line, f"{kind} {key}", "not found in our scripts"))
 
     # one finding per (rule, path, line)
     unique: dict[tuple[str, str, int], Finding] = {}
@@ -2878,8 +2893,12 @@ def core_reach(model: Model, roots: Iterable[str] = ()) -> dict[str, str]:
         if layers.layer_of(path) in ("srv", "hostplay"):
             reach.setdefault(path.lower(), why)
 
+    our_paths = {pathlib.PurePosixPath(s.path).stem: s.path for s in reversed(model.sources)
+                 if s.lang == "lua" and is_gamedata_script(s.path)}
+
     def script(name: str) -> str:
-        return f"gamedata/scripts/{name}.script"
+        # the folder our script lies in (a build's set too); a name no file has keeps the common folder
+        return our_paths.get(name, f"gamedata/scripts/{name}.script")
 
     def lua_refs(src: Source) -> list[tuple[int, str]]:
         """(line, script) of the srv / hostplay scripts a Lua file names."""

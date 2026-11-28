@@ -181,21 +181,29 @@ WRAP srvw on_game_start:coop_npc_companions dialogs_escape.set_esc_2_12_stalker_
 WRAP srvw on_game_start:coop_npc_companions dialogs_lostzone.dismiss_speaker_companion coop_npc_companions SET
 WRAP srvw on_game_start:coop_npc_companions dialogs_lostzone.set_degtyarev_taskforce_squad_as_companion coop_npc_companions SET
 WRAP srvw on_game_start:coop_npc_companions dialogs_lostzone.set_stalker_living_legend_as_companion coop_npc_companions SET
+WRAP srvw on_game_start:coop_npc_companions game_fast_travel.bring_companions_to_actor coop_npc_companions SET
 WRAP srvw on_game_start:coop_npc_companions sim_squad_scripted.sim_squad_scripted:get_current_task coop_npc_companions SET
 WRAP srvw on_game_start:coop_npc_companions txr_paid_companions.register_paid_companion coop_npc_companions SET
 WRAP srvw on_game_start:coop_npc_companions txr_paid_companions.take_guard_money_1 coop_npc_companions SET
 WRAP srvw on_game_start:coop_npc_companions txr_paid_companions.take_guard_money_2 coop_npc_companions SET
 WRAP srvw on_game_start:coop_npc_companions xr_effects.force_talk coop_npc_companions SET
+WRAP srvw on_game_start:coop_npc_compat arszi_psy.get_ppe_intensity coop_npc_phantoms SET
 WRAP srvw on_game_start:coop_npc_compat heli_combat.heli_combat:is_enemy coop_npc_compat SET
 WRAP srvw on_game_start:coop_npc_compat heli_combat.heli_combat:set_enemy_from_custom_data coop_npc_compat SET
 WRAP srvw on_game_start:coop_npc_compat heli_fire.heli_fire:set_enemy coop_npc_compat SET
+WRAP srvw on_game_start:coop_npc_compat mob_trade.mob_trade:on_trade coop_npc_adapters SET
 WRAP srvw on_game_start:coop_npc_compat ph_minigun.action_mgun:rot_to_firepoint coop_npc_compat SET
 WRAP srvw on_game_start:coop_npc_compat release_body_manager.Crelease_body:clear coop_npc_compat SET
 WRAP srvw on_game_start:coop_npc_compat se_actor.se_actor:get_alife_task coop_npc_compat SET
 WRAP srvw on_game_start:coop_npc_compat se_actor.se_actor:get_location coop_npc_compat SET
 WRAP srvw on_game_start:coop_npc_compat sim_squad_scripted.sim_squad_scripted:check_online_status coop_npc_compat SET
+WRAP srvw on_game_start:coop_npc_compat sim_squad_scripted.sim_squad_scripted:get_current_task coop_npc_phantoms SET
 WRAP srvw on_game_start:coop_npc_compat smart_terrain.se_smart_terrain:try_respawn coop_npc_compat SET
+WRAP srvw on_game_start:coop_npc_compat trade_manager.update coop_npc_adapters SET
+WRAP srvw on_game_start:coop_npc_compat visual_memory_manager.get_visible_value coop_npc_adapters SET
+WRAP srvw on_game_start:coop_npc_compat visual_memory_manager.npc_on_before_hit coop_npc_adapters SET
 WRAP srvw on_game_start:coop_npc_compat xr_corpse_detection.near_actor coop_npc_compat SET
+WRAP srvw on_game_start:coop_npc_compat xr_danger.script_action_danger_corpse coop_npc_adapters SET
 WRAP srvw on_game_start:coop_npc_compat xr_gather_items.near_actor coop_npc_compat SET
 WRAP srvw on_game_start:coop_npc_disguise gameplay_disguise.anybody_remember coop_npc_disguise SET
 WRAP srvw on_game_start:coop_npc_disguise gameplay_disguise.anybody_see coop_npc_disguise SET
@@ -321,6 +329,25 @@ WRAP srvw on_game_start:coop_tasks xr_effects.inc_goodwill_by_tasker_comm coop_t
 WRAP srvw on_game_start:coop_tasks xr_effects.remove_item coop_tasks_items SET
 WRAP srvw on_game_start:coop_tasks xr_effects.reward_item coop_tasks_rewards SET
 WRAP srvw on_game_start:coop_ui ui_inventory.UIInventory:UpdateCharacter coop_ui SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:__init coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:anim_backward coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:anim_forward coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:anim_stop coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:animation_end_callback coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:load coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:net_destroy coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_door_labx8.door_binder_labx8:net_spawn coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:__init coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:anim_backward coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:anim_forward coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:anim_stop coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:animation_end_callback coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:load coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:net_destroy coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods bind_red_forest_bridge.bridge_binder:net_spawn coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods task_status_functor.special_steps_for_lostzone_tasks coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods ui_mutant_loot.UIMutantLoot:Loot coop_world_fx_mods SET
+WRAP srvw on_game_start:coop_world_fx_mods ui_mutant_loot.UIMutantLoot:SetMutantState coop_world_fx_mods SET
 WRAP srvw actor_on_first_update axr_task_manager.generate_available_tasks coop_quests_offer SET
 WRAP srvw actor_on_first_update death_manager.create_release_item coop_mods_items SET
 WRAP srvw actor_on_first_update dialogs.actor_true_isg coop_mods_nta SET
@@ -658,6 +685,8 @@ STATUS srvw wrapped item_device.device_binder.update
 STATUS srvw wrapped xchg_stock.access_inventory
 STATUS srvw wrapped xchg_world.remove_bomb
 STATUS srvw wrapped xchg_world.use_place
+STATUS srvw wrapped xr_danger.script_action_danger_corpse
+STATUS srvw wrapped mob_trade.on_trade
 STATUS srvw wrapped npc_logic:scene_activate
 STATUS srvw wrapped npc_logic:scene_use
 STATUS srvw wrapped npc_logic:cutscene_enter
@@ -673,6 +702,28 @@ STATUS srvw wrapped silent_kills.anybody_see
 STATUS srvw wrapped silent_kills.closest_npc_dist
 STATUS srvw wrapped silent_kills.npc_on_before_hit
 STATUS srvw wrapped silent_kills.npc_on_update
+STATUS srvw wrapped nta_utils.spawn_pulse light
+STATUS srvw wrapped task_status_functor Sabaoth effectors
+STATUS srvw wrapped bind_red_forest_bridge.__init
+STATUS srvw wrapped bind_red_forest_bridge.net_spawn
+STATUS srvw wrapped bind_red_forest_bridge.load
+STATUS srvw wrapped bind_red_forest_bridge.anim_forward
+STATUS srvw wrapped bind_red_forest_bridge.anim_backward
+STATUS srvw wrapped bind_red_forest_bridge.anim_stop
+STATUS srvw wrapped bind_red_forest_bridge.animation_end_callback
+STATUS srvw wrapped bind_red_forest_bridge.net_destroy
+STATUS srvw wrapped bind_door_labx8.__init
+STATUS srvw wrapped bind_door_labx8.net_spawn
+STATUS srvw wrapped bind_door_labx8.load
+STATUS srvw wrapped bind_door_labx8.anim_forward
+STATUS srvw wrapped bind_door_labx8.anim_backward
+STATUS srvw wrapped bind_door_labx8.anim_stop
+STATUS srvw wrapped bind_door_labx8.animation_end_callback
+STATUS srvw wrapped bind_door_labx8.net_destroy
+STATUS srvw wrapped Immersive Skinning before corpse close
+STATUS srvw wrapped Immersive Skinning authority chooses bones
+STATUS srvw wrapped Immersive Skinning install loot hook
+STATUS srvw wrapped Immersive Skinning loot counts
 STATUS srvw wrapped emission_cover.pos_in_cover
 STATUS srvw wrapped death_manager.create_release_item
 STATUS srvw wrapped item_money.actor_on_loot_money

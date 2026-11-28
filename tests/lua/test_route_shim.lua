@@ -486,25 +486,23 @@ for _, mode in ipairs({ "client", "host" }) do
 			"host: all of them run")
 	end
 end
--- Our own scripts keep their timers on a client: every gamedata\scripts file that makes a unique call or a time event
--- has a rule that runs on a client (coop_* / modxml_* = view).
+-- Our own scripts keep their timers on a client: every script of the sets (gamedata\scripts and a build's set) that
+-- makes a unique call or a time event has a rule that runs on a client (coop_* / modxml_* = view).
 do
 	local silent, seen = {}, 0
-	local pipe = io.popen("dir /b /on gamedata" .. string.char(92) .. "scripts" .. string.char(92) .. "*.script 2>nul")
-	for name in pipe:lines() do
-		name = name:gsub("\r", "")
-		local fh = io.open("gamedata/scripts/" .. name, "rb")
-		local src = fh and fh:read("*a") or ""
-		if fh then fh:close() end
+	for _, module in ipairs(our_scripts("")) do
+		local name = module .. ".script"
+		local fh = assert(io.open(assert(our_file("scripts", name), name), "rb"))
+		local src = fh:read("*a")
+		fh:close()
 		for kind, pat in pairs({ unique_call = "AddUniqueCall%s*%(", time_event = "CreateTimeEvent%s*%(" }) do
 			if src:find(pat) then
 				seen = seen + 1
-				local d = coop.route.of(kind, from_script(name:gsub("%.script$", ""), "return function() end"))
+				local d = coop.route.of(kind, from_script(module, "return function() end"))
 				if not coop_native.runs_here(d, false) then silent[#silent + 1] = name .. ":" .. kind .. "=" .. d end
 			end
 		end
 	end
-	pipe:close()
 	check(seen > 0 and #silent == 0, "client: none of our " .. seen .. " timer users goes silent (" .. table.concat(silent, ", ") .. ")")
 end
 
@@ -517,8 +515,7 @@ do
 	local GENERATED = { ["coop_route_stock.ltx"] = true, ["coop_route_gamma.ltx"] = true }
 	local function route_scripts(name)
 		local keys, on = {}, false
-		local fh = io.open("gamedata/configs/" .. name, "r")
-		if not fh then return keys end
+		local fh = assert(io.open(assert(our_file("configs", name), name), "r"))
 		for line in fh:lines() do
 			line = line:gsub(";.*$", "")
 			local sec = line:match("^%s*%[([^%]]+)%]")
@@ -612,5 +609,26 @@ print("== route_shim_status")
 boot("client")
 RegisterScriptCallback("actor_on_update", from_script("treasure_manager", "return function() end"))
 check(pcall(coop_route.print_status), "print_status runs")
+
+print("== route_shim_tick_eligibility")
+for _, mode in ipairs({ "host", "client" }) do
+	boot(mode, nil, true)
+	coop_route.on_game_start()
+	local active, runs = false, 0
+	coop_route.every(1000, function() runs = runs + 1 end, function() return active end)
+	NOW = 110
+	SendScriptCallback("actor_on_update")
+	check(runs == 0, mode .. ": ineligible tick does not run (got " .. runs .. ")")
+	local before = runs
+	NOW, active = 211, true
+	SendScriptCallback("actor_on_update")
+	check(runs - before == 1, mode .. ": ineligible tick keeps its due time (activation ran " .. (runs - before) .. ")")
+	NOW = 1110
+	SendScriptCallback("actor_on_update")
+	check(runs == 1, mode .. ": the next period starts on activation (got " .. runs .. ")")
+	NOW = 1211
+	SendScriptCallback("actor_on_update")
+	check(runs == 2, mode .. ": the tick runs again after the full period (got " .. runs .. ")")
+end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

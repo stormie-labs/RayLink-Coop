@@ -1,0 +1,3 @@
+# an anomaly set (joints with stock scripts): its part goes into every build
+common  common   gamedata
+stock   anomaly  gamedata_gamma

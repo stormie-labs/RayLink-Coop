@@ -1,237 +1,38 @@
-# ceiling: 402
+# ceiling: 63
 # Today's violations of the set rules S1-S3 (tools/check_sets.py, generated: python -I tools\check_sets.py
 # --write-baseline). rule|path|what|count. It only shrinks: moving an adapter to its set deletes its rows and
 # lowers the ceiling in the same commit; a new row needs --reset-ceiling (the lead, after review).
-S2|gamedata/configs/coop_compat_3dss.ltx|gamma: 127- Toggle Scope - Ishmaeel (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_3dss.ltx|gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50 (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_artefacts.ltx|gamma: G.A.M.M.A. Artefacts Reinvention (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_box_search.ltx|gamma: 52- Perk-Based Artefacts - Demonized (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_campfire.ltx|gamma: G.A.M.M.A. Cooking Overhaul (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_combat.ltx|gamma: 281- Axes Remodel and Reanimation - BarryBogs (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_consumables.ltx|gamma: 196- DLTX Minimodpack - Demonized (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_consumables.ltx|gamma: G.A.M.M.A. Starting Loadouts (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_consumables.ltx|gamma: ilrathCXV's Meat Spoiling Timer in Tooltips (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_crafting.ltx|gamma: 143- Keep Crafting Window Opened - Demonized (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_crafting.ltx|gamma: 335- Auto-Stacking Items - Zatura (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_crafting.ltx|gamma: 390- Workshop Parts Inventory - strangerism (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_crafting.ltx|gamma: 458- Repair Notifications - SaloEater (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_crafting.ltx|gamma: 471- Craft From Stashes - tetrider (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_crafting.ltx|gamma: G_FLAT's Unusable Parts Handler (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_devices.ltx|gamma: 413- Milspec PDA - Catspaw (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_devices.ltx|gamma: G.A.M.M.A. Armors repair like WPO (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_f4_routes.ltx|gamma: 147- Streamlined Upgrades - arti (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_f4_routes.ltx|gamma: 197- New Storylines (DLTX minimodpack) - Demonized (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_f4_routes.ltx|gamma: 448- New Player Experience - strangerism (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_f4_routes.ltx|gamma: 479- Voiced Actor Refined - SaloEater (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_f4_routes.ltx|gamma: G.A.M.M.A. Artefacts Reinvention (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_factionid.ltx|gamma: G.A.M.M.A. Crook's Identification UI Fix (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_fdda.ltx|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_gunslinger.ltx|gamma: 479- Voiced Actor Refined - SaloEater (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_loot_claim.ltx|gamma: G.A.M.M.A. NPC Loot Claim Remade (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_melee.ltx|gamma: G.A.M.M.A. Close Quarter Combat (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_split_levels.ltx|gamma: 156- No Exos in the South - Grokitach (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_split_levels.ltx|gamma: 56- Phantoms at low psy health - xcvb (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_split_levels.ltx|gamma: G.A.M.M.A. Artefacts Reinvention (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_split_levels.ltx|gamma: G.A.M.M.A. No NPC Friendly Fire (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_split_levels.ltx|gamma: G.A.M.M.A. Snipers Remover (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_split_levels.ltx|gamma: G.A.M.M.A. Weapon Pack (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_split_levels.ltx|gamma: Maybelline's Restore XCV phantoms (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_tb.ltx|gamma: 125- New Safe Zones - Tweaki_Breeki (belongs to set gamma)|1
-S2|gamedata/configs/coop_compat_voiced_actor.ltx|gamma: 479- Voiced Actor Refined - SaloEater (belongs to set gamma)|1
-S2|gamedata/scripts/coop_core_world_mloot.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_credit_events.script|gamma: 374- Stealth Kill Detection Fix - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_credit_events.script|gamma: 448- New Player Experience - strangerism (belongs to set gamma)|1
-S2|gamedata/scripts/coop_credit_events.script|gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns (belongs to set gamma)|1
-S2|gamedata/scripts/coop_credit_loot.script|gamma: G.A.M.M.A. Helmets need armor repair kits (belongs to set gamma)|1
-S2|gamedata/scripts/coop_credit_loot.script|gamma: G.A.M.M.A. Skill System Balance (belongs to set gamma)|1
-S2|gamedata/scripts/coop_credit_misc.script|gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear) (belongs to set gamma)|1
 S2|gamedata/scripts/coop_economy_group.script|gamma: G.A.M.M.A. Books Pass Time (belongs to set gamma)|1
-S2|gamedata/scripts/coop_encounters.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
 S2|gamedata/scripts/coop_env_cover.script|gamma: 125- New Safe Zones - Tweaki_Breeki (belongs to set gamma)|1
 S2|gamedata/scripts/coop_env_cover.script|gamma: 426- Dynamic Emission Cover - Utjan (belongs to set gamma)|1
-S2|gamedata/scripts/coop_env_cover.script|gamma: Oleh's Extended MovementSFX (belongs to set gamma)|1
-S2|gamedata/scripts/coop_game_settings_view.script|gamma: 109- MCM Mod Configuration Menu - RavenAscendant (belongs to set gamma)|1
 S2|gamedata/scripts/coop_hud_lifecycle.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
 S2|gamedata/scripts/coop_hud_lifecycle.script|gamma: Catspaw's Timed Tutorial Prompts (belongs to set gamma)|1
 S2|gamedata/scripts/coop_hud_markers.script|gamma: 330- Personal Adjustable Waypoint - Catspaw (belongs to set gamma)|1
 S2|gamedata/scripts/coop_menu_char.script|gamma: 279- Crafting Info in Tooltips - Utjan (belongs to set gamma)|1
 S2|gamedata/scripts/coop_menu_watch.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_actor_voice.script|gamma: 479- Voiced Actor Refined - SaloEater (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_armor_trade.script|gamma: Grok's and Darkasleif's Armor Exchange (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_combat_fixes.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_combat_fixes.script|gamma: 281- Axes Remodel and Reanimation - BarryBogs (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_combat_fixes.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_combat_fixes.script|gamma: G.A.M.M.A. Actor Damage Balancer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_combat_fixes.script|gamma: G.A.M.M.A. Close Quarter Combat (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_combat_fixes.script|gamma: Momopate's Improved Pulses (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_dao_fx.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_emission_cover.script|gamma: 426- Dynamic Emission Cover - Utjan (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_fixes.script|gamma: 190- Screen Space Shaders 23 - Ascii1457 (belongs to set gamma)|1
 S2|gamedata/scripts/coop_mods_guard.script|gamma: 279- Crafting Info in Tooltips - Utjan (belongs to set gamma)|1
 S2|gamedata/scripts/coop_mods_guard.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
 S2|gamedata/scripts/coop_mods_guard.script|gamma: 471- Craft From Stashes - tetrider (belongs to set gamma)|1
 S2|gamedata/scripts/coop_mods_guard.script|gamma: G.A.M.M.A. Quick Action Wheel Balance (belongs to set gamma)|1
 S2|gamedata/scripts/coop_mods_guard.script|gamma: Momopate's Barrel Condition Effects Display (belongs to set gamma)|1
 S2|gamedata/scripts/coop_mods_guard.script|gamma: Serious Workshop optimization (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf.script|gamma: 245- Hideout Furniture - Aoldri (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf.script|gamma: 349- Hideout Furniture Expansion - Maid & HarukaSai (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf.script|gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf.script|gamma: G.A.M.M.A. Light Sources Spawner (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf.script|gamma: Serious Workshop optimization (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf_sounds.script|gamma: 245- Hideout Furniture - Aoldri (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf_sounds.script|gamma: 473- Hideout Cat for Hideout Furniture - DoktorDauerfeuer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf_toggles.script|gamma: 245- Hideout Furniture - Aoldri (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf_toggles.script|gamma: 349- Hideout Furniture Expansion - Maid & HarukaSai (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_hf_toggles.script|gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_item_state.script|gamma: 294- Autolooter - iTheon (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_item_state.script|gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50 (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_item_state.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_item_state.script|gamma: Darkasleif's Nimble Upgrades Guns (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_item_state.script|gamma: G.A.M.M.A. Unjam Reload on the same key (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_item_state.script|gamma: G_FLAT's Indirect Parts Favoriter (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: 109- MCM Mod Configuration Menu - RavenAscendant (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: 294- Autolooter - iTheon (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
 S2|gamedata/scripts/coop_mods_items.script|gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50 (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: 453- Items Model Drop After Usage - Kute (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: 52- Perk-Based Artefacts - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: G.A.M.M.A. Cooking Overhaul (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: G.A.M.M.A. Rare Stashes Balance (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: G.A.M.M.A. Starting Loadouts (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_items.script|gamma: Kute's Free Zoom Rewrite (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_mags.script|gamma: 433- UDP-9 Carbine - Pilliii (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_mags.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_mags.script|gamma: G.A.M.M.A. Unjam Reload on the same key (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_mags.script|gamma: Momopate's Barrel Condition Effects Display (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 110- SortingPlus - RavenAscendant (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 190- Screen Space Shaders 23 - Ascii1457 (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 330- Personal Adjustable Waypoint - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 382- Guitar Animation - Daiviey (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50 (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 413- Milspec PDA - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 448- New Player Experience - strangerism (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 47- Powered Exos - arti (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 479- Voiced Actor Refined - SaloEater (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: 95- Doom-like weapon inspection - Grokitach (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: G.A.M.M.A. Actor Damage Balancer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: G.A.M.M.A. Keybinds fixes (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: G.A.M.M.A. Quick Action Wheel Balance (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: G.A.M.M.A. Radiation Effects Overhaul (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: G_FLAT's Remember Belt Items (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: Oleh's Extended MovementSFX (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_misc.script|gamma: Oleh's Miscellaneous Sound Improvements (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_move_limits.script|gamma: 245- Hideout Furniture - Aoldri (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_nta.script|gamma: 197- New Storylines (DLTX minimodpack) - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_nta.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_nta.script|gamma: 463- Tasks QoL Pack - Serious (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata.script|gamma: 413- Milspec PDA - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata.script|gamma: G.A.M.M.A. Skill System Balance (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_actor.script|gamma: G.A.M.M.A. Artefacts Reinvention (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_gamma.script|gamma: 226- Display Campfires on Map - Maid (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_gamma.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_gamma.script|gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50 (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_gamma.script|gamma: 465- Laser Settings - Borksy (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_gamma.script|gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_gamma.script|gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear) (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_pda.script|gamma: 413- Milspec PDA - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_pdata_pda.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_perk_abilities.script|gamma: G.A.M.M.A. Artefacts Reinvention (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_perk_dots.script|gamma: G.A.M.M.A. Actor Damage Balancer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_perk_dots.script|gamma: G.A.M.M.A. Artefacts Reinvention (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_perks.script|gamma: G.A.M.M.A. Actor Damage Balancer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_perks.script|gamma: G.A.M.M.A. Artefacts Reinvention (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_perks.script|gamma: G.A.M.M.A. Close Quarter Combat (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_perks.script|gamma: G.A.M.M.A. Skill System Balance (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_presence_gamma.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_presence_gamma.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_presence_gamma.script|gamma: 463- Tasks QoL Pack - Serious (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_presence_gamma.script|gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear) (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_radio.script|gamma: 109- MCM Mod Configuration Menu - RavenAscendant (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_radio.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_radio.script|gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear) (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_speed.script|gamma: Teepo's Speed Fix (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_start_guard.script|gamma: G.A.M.M.A. Starting Loadouts (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_trade_computer.script|gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_travel_compat.script|gamma: 159- Extra level transitions - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_travel_compat.script|gamma: G.A.M.M.A. Cooking Overhaul (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_view_fixes.script|gamma: 477- Tasks Guide Spot - SaloEater (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_voice_fx.script|gamma: 479- Voiced Actor Refined - SaloEater (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_voice_fx.script|gamma: Oleh's Extended MovementSFX (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_world_views.script|gamma: 390- Workshop Parts Inventory - strangerism (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_world_views.script|gamma: 448- New Player Experience - strangerism (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_world_views.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_wpo_holder.script|gamma: 140- Weapon Parts Overhaul - arti (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_3dss.script|gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50 (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_3dss.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_fdda.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_meat.script|gamma: 52- Perk-Based Artefacts - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_meat.script|gamma: ilrathCXV's Meat Spoiling Timer in Tooltips (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_nimble.script|gamma: Darkasleif's Nimble Upgrades Guns (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_repair.script|gamma: 143- Keep Crafting Window Opened - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_mods_xchg_world.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_adapters.script|gamma: 45- Stealth Overhaul - xcvb (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_adapters.script|gamma: G.A.M.M.A. AI Rework (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_adapters.script|gamma: G.A.M.M.A. No NPC Friendly Fire (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_adapters.script|gamma: G.A.M.M.A. Weapon Pack (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_companions.script|gamma: 109- MCM Mod Configuration Menu - RavenAscendant (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_companions.script|gamma: 121- He is with me - RavenAscendant (belongs to set gamma)|1
 S2|gamedata/scripts/coop_npc_companions_hire.script|gamma: G_FLAT's Individualy Recruitable Companions (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_companions_ui.script|gamma: 479- Voiced Actor Refined - SaloEater (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_companions_ui.script|gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear) (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_compat.script|gamma: 160- Military not attacked by duty at Rostok - GhenTuong (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_compat.script|gamma: 235- Weapon Cover Tilt - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_compat.script|gamma: 248- Night Mutants - xcvb (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_compat.script|gamma: 374- Stealth Kill Detection Fix - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_compat.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_compat.script|gamma: 45- Stealth Overhaul - xcvb (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_compat.script|gamma: G.A.M.M.A. AI Rework (belongs to set gamma)|1
 S2|gamedata/scripts/coop_npc_disguise.script|gamma: 399- Tosox Mini Mods Repo - Tosox (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_idiots.script|gamma: 450- Useful Idiots - bellyillish (belongs to set gamma)|1
 S2|gamedata/scripts/coop_npc_logic.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_phantoms.script|gamma: 56- Phantoms at low psy health - xcvb (belongs to set gamma)|1
 S2|gamedata/scripts/coop_npc_presence.script|gamma: Cypret's SafeSpawn (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_relations.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
-S2|gamedata/scripts/coop_npc_relations.script|gamma: G.A.M.M.A. Sin and Mutants are Allies (belongs to set gamma)|1
 S2|gamedata/scripts/coop_pda_marks_local.script|gamma: 413- Milspec PDA - Catspaw (belongs to set gamma)|1
 S2|gamedata/scripts/coop_quests_missions.script|gamma: 197- New Storylines (DLTX minimodpack) - Demonized (belongs to set gamma)|1
 S2|gamedata/scripts/coop_quests_missions.script|gamma: 448- New Player Experience - strangerism (belongs to set gamma)|1
 S2|gamedata/scripts/coop_quests_offer.script|gamma: 478- Custom iTheon's PDA Taskboard - lizzardman (belongs to set gamma)|1
-S2|gamedata/scripts/coop_quests_story.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_route.script|gamma: Kute's Free Zoom Rewrite (belongs to set gamma)|1
-S2|gamedata/scripts/coop_settings.script|gamma: 109- MCM Mod Configuration Menu - RavenAscendant (belongs to set gamma)|1
-S2|gamedata/scripts/coop_settings_mods.script|gamma: 109- MCM Mod Configuration Menu - RavenAscendant (belongs to set gamma)|1
 S2|gamedata/scripts/coop_settings_mods.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
 S2|gamedata/scripts/coop_settings_mods.script|gamma: 287- G.A.M.M.A. Massive Text Overhaul Project - SageDaHerb and Dr.Pr1nkos (belongs to set gamma)|1
 S2|gamedata/scripts/coop_settings_mods.script|gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns (belongs to set gamma)|1
 S2|gamedata/scripts/coop_srv_contracts.script|gamma: G.A.M.M.A. Agroprom Underground Transition Randomizer (belongs to set gamma)|1
 S2|gamedata/scripts/coop_srv_levels_tables.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
-S2|gamedata/scripts/coop_srv_levels_tables.script|gamma: xcvb's Guards Spawner (belongs to set gamma)|1
-S2|gamedata/scripts/coop_srv_quests_gamma.script|gamma: 463- Tasks QoL Pack - Serious (belongs to set gamma)|1
 S2|gamedata/scripts/coop_srv_world_presence.script|gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear) (belongs to set gamma)|1
 S2|gamedata/scripts/coop_vehicles.script|gamma: Darkasleif's Cars Fixes (belongs to set gamma)|1
-S2|gamedata/scripts/coop_world_compat.script|gamma: 125- New Safe Zones - Tweaki_Breeki (belongs to set gamma)|1
-S2|gamedata/scripts/coop_world_compat.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
 S2|gamedata/scripts/coop_world_fx.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
-S2|gamedata/scripts/coop_world_fx.script|gamma: 463- Tasks QoL Pack - Serious (belongs to set gamma)|1
-S2|gamedata/scripts/coop_world_fx_mods.script|gamma: 301- Immersive Skinning - Utjan (belongs to set gamma)|1
-S2|gamedata/scripts/coop_world_fx_mods.script|gamma: 463- Tasks QoL Pack - Serious (belongs to set gamma)|1
-S3|gamedata/scripts/coop_mods_actor_voice.script|shared gamma: 479- Voiced Actor Refined - SaloEater|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|several gamma: 234- Dynamic Anomalies Overhaul - Demonized|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|several gamma: 281- Axes Remodel and Reanimation - BarryBogs|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|several gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|several gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|several gamma: G.A.M.M.A. Close Quarter Combat|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|several gamma: Momopate's Improved Pulses|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|shared gamma: 234- Dynamic Anomalies Overhaul - Demonized|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|shared gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|shared gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_combat_fixes.script|shared gamma: G.A.M.M.A. Close Quarter Combat|1
-S3|gamedata/scripts/coop_mods_dao_fx.script|shared gamma: 234- Dynamic Anomalies Overhaul - Demonized|1
-S3|gamedata/scripts/coop_mods_fixes.script|shared gamma: 190- Screen Space Shaders 23 - Ascii1457|1
 S3|gamedata/scripts/coop_mods_guard.script|several gamma: 279- Crafting Info in Tooltips - Utjan|1
 S3|gamedata/scripts/coop_mods_guard.script|several gamma: 447- FDDA Redone - lizzardman|1
 S3|gamedata/scripts/coop_mods_guard.script|several gamma: 471- Craft From Stashes - tetrider|1
@@ -242,165 +43,25 @@ S3|gamedata/scripts/coop_mods_guard.script|shared gamma: 447- FDDA Redone - lizz
 S3|gamedata/scripts/coop_mods_guard.script|shared gamma: G.A.M.M.A. Quick Action Wheel Balance|1
 S3|gamedata/scripts/coop_mods_guard.script|shared gamma: Momopate's Barrel Condition Effects Display|1
 S3|gamedata/scripts/coop_mods_guard.script|shared gamma: Serious Workshop optimization|1
-S3|gamedata/scripts/coop_mods_hf.script|several gamma: 245- Hideout Furniture - Aoldri|1
-S3|gamedata/scripts/coop_mods_hf.script|several gamma: 349- Hideout Furniture Expansion - Maid & HarukaSai|1
-S3|gamedata/scripts/coop_mods_hf.script|several gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_hf.script|several gamma: G.A.M.M.A. Light Sources Spawner|1
-S3|gamedata/scripts/coop_mods_hf.script|several gamma: Serious Workshop optimization|1
-S3|gamedata/scripts/coop_mods_hf.script|shared gamma: 245- Hideout Furniture - Aoldri|1
-S3|gamedata/scripts/coop_mods_hf.script|shared gamma: 349- Hideout Furniture Expansion - Maid & HarukaSai|1
-S3|gamedata/scripts/coop_mods_hf.script|shared gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_hf.script|shared gamma: Serious Workshop optimization|1
-S3|gamedata/scripts/coop_mods_hf_sounds.script|several gamma: 245- Hideout Furniture - Aoldri|1
-S3|gamedata/scripts/coop_mods_hf_sounds.script|several gamma: 473- Hideout Cat for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_hf_sounds.script|shared gamma: 245- Hideout Furniture - Aoldri|1
-S3|gamedata/scripts/coop_mods_hf_toggles.script|several gamma: 245- Hideout Furniture - Aoldri|1
-S3|gamedata/scripts/coop_mods_hf_toggles.script|several gamma: 349- Hideout Furniture Expansion - Maid & HarukaSai|1
-S3|gamedata/scripts/coop_mods_hf_toggles.script|several gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_hf_toggles.script|shared gamma: 245- Hideout Furniture - Aoldri|1
-S3|gamedata/scripts/coop_mods_hf_toggles.script|shared gamma: 349- Hideout Furniture Expansion - Maid & HarukaSai|1
-S3|gamedata/scripts/coop_mods_hf_toggles.script|shared gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_item_state.script|several gamma: 294- Autolooter - iTheon|1
-S3|gamedata/scripts/coop_mods_item_state.script|several gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_item_state.script|several gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_item_state.script|several gamma: Darkasleif's Nimble Upgrades Guns|1
-S3|gamedata/scripts/coop_mods_item_state.script|several gamma: G.A.M.M.A. Unjam Reload on the same key|1
-S3|gamedata/scripts/coop_mods_item_state.script|several gamma: G_FLAT's Indirect Parts Favoriter|1
-S3|gamedata/scripts/coop_mods_item_state.script|shared gamma: 294- Autolooter - iTheon|1
-S3|gamedata/scripts/coop_mods_item_state.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_item_state.script|shared gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_item_state.script|shared gamma: Darkasleif's Nimble Upgrades Guns|1
-S3|gamedata/scripts/coop_mods_item_state.script|shared gamma: G.A.M.M.A. Unjam Reload on the same key|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: 109- MCM Mod Configuration Menu - RavenAscendant|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: 294- Autolooter - iTheon|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: 403- New Tasks - iTheon|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: 453- Items Model Drop After Usage - Kute|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: 52- Perk-Based Artefacts - Demonized|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: G.A.M.M.A. Cooking Overhaul|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: G.A.M.M.A. Rare Stashes Balance|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: G.A.M.M.A. Starting Loadouts|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns|1
-S3|gamedata/scripts/coop_mods_items.script|several gamma: Kute's Free Zoom Rewrite|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: 109- MCM Mod Configuration Menu - RavenAscendant|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: 294- Autolooter - iTheon|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: 403- New Tasks - iTheon|1
 S3|gamedata/scripts/coop_mods_items.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: 52- Perk-Based Artefacts - Demonized|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: G.A.M.M.A. Cooking Overhaul|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: G.A.M.M.A. Starting Loadouts|1
-S3|gamedata/scripts/coop_mods_items.script|shared gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns|1
-S3|gamedata/scripts/coop_mods_mags.script|several gamma: 433- UDP-9 Carbine - Pilliii|1
-S3|gamedata/scripts/coop_mods_mags.script|several gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_mags.script|several gamma: G.A.M.M.A. Unjam Reload on the same key|1
-S3|gamedata/scripts/coop_mods_mags.script|several gamma: Momopate's Barrel Condition Effects Display|1
-S3|gamedata/scripts/coop_mods_mags.script|shared gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_mags.script|shared gamma: G.A.M.M.A. Unjam Reload on the same key|1
-S3|gamedata/scripts/coop_mods_mags.script|shared gamma: Momopate's Barrel Condition Effects Display|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 110- SortingPlus - RavenAscendant|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 190- Screen Space Shaders 23 - Ascii1457|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 330- Personal Adjustable Waypoint - Catspaw|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 382- Guitar Animation - Daiviey|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 413- Milspec PDA - Catspaw|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 448- New Player Experience - strangerism|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 47- Powered Exos - arti|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 479- Voiced Actor Refined - SaloEater|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: 95- Doom-like weapon inspection - Grokitach|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: G.A.M.M.A. Keybinds fixes|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: G.A.M.M.A. Quick Action Wheel Balance|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: G.A.M.M.A. Radiation Effects Overhaul|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: G_FLAT's Remember Belt Items|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: Oleh's Extended MovementSFX|1
-S3|gamedata/scripts/coop_mods_misc.script|several gamma: Oleh's Miscellaneous Sound Improvements|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: 190- Screen Space Shaders 23 - Ascii1457|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: 413- Milspec PDA - Catspaw|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: 448- New Player Experience - strangerism|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: 479- Voiced Actor Refined - SaloEater|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: G.A.M.M.A. Quick Action Wheel Balance|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns|1
-S3|gamedata/scripts/coop_mods_misc.script|shared gamma: Oleh's Extended MovementSFX|1
-S3|gamedata/scripts/coop_mods_move_limits.script|shared gamma: 245- Hideout Furniture - Aoldri|1
-S3|gamedata/scripts/coop_mods_nta.script|several gamma: 197- New Storylines (DLTX minimodpack) - Demonized|1
-S3|gamedata/scripts/coop_mods_nta.script|several gamma: 403- New Tasks - iTheon|1
-S3|gamedata/scripts/coop_mods_nta.script|several gamma: 463- Tasks QoL Pack - Serious|1
-S3|gamedata/scripts/coop_mods_nta.script|shared gamma: 403- New Tasks - iTheon|1
-S3|gamedata/scripts/coop_mods_nta.script|shared gamma: 463- Tasks QoL Pack - Serious|1
-S3|gamedata/scripts/coop_mods_pdata.script|several gamma: 413- Milspec PDA - Catspaw|1
-S3|gamedata/scripts/coop_mods_pdata.script|several gamma: G.A.M.M.A. Skill System Balance|1
-S3|gamedata/scripts/coop_mods_pdata.script|shared gamma: 413- Milspec PDA - Catspaw|1
-S3|gamedata/scripts/coop_mods_pdata.script|shared gamma: G.A.M.M.A. Skill System Balance|1
-S3|gamedata/scripts/coop_mods_pdata_actor.script|shared gamma: G.A.M.M.A. Artefacts Reinvention|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|several gamma: 226- Display Campfires on Map - Maid|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|several gamma: 234- Dynamic Anomalies Overhaul - Demonized|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|several gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|several gamma: 465- Laser Settings - Borksy|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|several gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|several gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear)|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|shared gamma: 234- Dynamic Anomalies Overhaul - Demonized|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|shared gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_pdata_gamma.script|shared gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear)|1
-S3|gamedata/scripts/coop_mods_pdata_pda.script|several gamma: 413- Milspec PDA - Catspaw|1
-S3|gamedata/scripts/coop_mods_pdata_pda.script|several gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_pdata_pda.script|shared gamma: 413- Milspec PDA - Catspaw|1
-S3|gamedata/scripts/coop_mods_pdata_pda.script|shared gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_perk_abilities.script|shared gamma: G.A.M.M.A. Artefacts Reinvention|1
-S3|gamedata/scripts/coop_mods_perk_dots.script|several gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_perk_dots.script|several gamma: G.A.M.M.A. Artefacts Reinvention|1
-S3|gamedata/scripts/coop_mods_perk_dots.script|shared gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_perk_dots.script|shared gamma: G.A.M.M.A. Artefacts Reinvention|1
-S3|gamedata/scripts/coop_mods_perks.script|several gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_perks.script|several gamma: G.A.M.M.A. Artefacts Reinvention|1
-S3|gamedata/scripts/coop_mods_perks.script|several gamma: G.A.M.M.A. Close Quarter Combat|1
-S3|gamedata/scripts/coop_mods_perks.script|several gamma: G.A.M.M.A. Skill System Balance|1
-S3|gamedata/scripts/coop_mods_perks.script|shared gamma: G.A.M.M.A. Actor Damage Balancer|1
-S3|gamedata/scripts/coop_mods_perks.script|shared gamma: G.A.M.M.A. Artefacts Reinvention|1
-S3|gamedata/scripts/coop_mods_perks.script|shared gamma: G.A.M.M.A. Close Quarter Combat|1
-S3|gamedata/scripts/coop_mods_perks.script|shared gamma: G.A.M.M.A. Skill System Balance|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|several gamma: 234- Dynamic Anomalies Overhaul - Demonized|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|several gamma: 403- New Tasks - iTheon|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|several gamma: 463- Tasks QoL Pack - Serious|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|several gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear)|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|shared gamma: 234- Dynamic Anomalies Overhaul - Demonized|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|shared gamma: 403- New Tasks - iTheon|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|shared gamma: 463- Tasks QoL Pack - Serious|1
-S3|gamedata/scripts/coop_mods_presence_gamma.script|shared gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear)|1
-S3|gamedata/scripts/coop_mods_radio.script|several gamma: 109- MCM Mod Configuration Menu - RavenAscendant|1
-S3|gamedata/scripts/coop_mods_radio.script|several gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_radio.script|several gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear)|1
-S3|gamedata/scripts/coop_mods_radio.script|shared gamma: 109- MCM Mod Configuration Menu - RavenAscendant|1
-S3|gamedata/scripts/coop_mods_radio.script|shared gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_radio.script|shared gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear)|1
-S3|gamedata/scripts/coop_mods_start_guard.script|shared gamma: G.A.M.M.A. Starting Loadouts|1
-S3|gamedata/scripts/coop_mods_trade_computer.script|shared gamma: 470- Gadgets for Hideout Furniture - DoktorDauerfeuer|1
-S3|gamedata/scripts/coop_mods_travel_compat.script|several gamma: 159- Extra level transitions - Demonized|1
-S3|gamedata/scripts/coop_mods_travel_compat.script|several gamma: G.A.M.M.A. Cooking Overhaul|1
-S3|gamedata/scripts/coop_mods_travel_compat.script|shared gamma: G.A.M.M.A. Cooking Overhaul|1
-S3|gamedata/scripts/coop_mods_voice_fx.script|several gamma: 479- Voiced Actor Refined - SaloEater|1
-S3|gamedata/scripts/coop_mods_voice_fx.script|several gamma: Oleh's Extended MovementSFX|1
-S3|gamedata/scripts/coop_mods_voice_fx.script|shared gamma: 479- Voiced Actor Refined - SaloEater|1
-S3|gamedata/scripts/coop_mods_voice_fx.script|shared gamma: Oleh's Extended MovementSFX|1
-S3|gamedata/scripts/coop_mods_world_views.script|several gamma: 390- Workshop Parts Inventory - strangerism|1
-S3|gamedata/scripts/coop_mods_world_views.script|several gamma: 448- New Player Experience - strangerism|1
-S3|gamedata/scripts/coop_mods_world_views.script|several gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_world_views.script|shared gamma: 448- New Player Experience - strangerism|1
-S3|gamedata/scripts/coop_mods_world_views.script|shared gamma: 452- Interaction Dot Marks - Catspaw|1
-S3|gamedata/scripts/coop_mods_xchg_3dss.script|several gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_xchg_3dss.script|several gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_xchg_3dss.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
-S3|gamedata/scripts/coop_mods_xchg_3dss.script|shared gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_xchg_fdda.script|shared gamma: 447- FDDA Redone - lizzardman|1
-S3|gamedata/scripts/coop_mods_xchg_meat.script|several gamma: 52- Perk-Based Artefacts - Demonized|1
-S3|gamedata/scripts/coop_mods_xchg_meat.script|several gamma: ilrathCXV's Meat Spoiling Timer in Tooltips|1
-S3|gamedata/scripts/coop_mods_xchg_meat.script|shared gamma: 52- Perk-Based Artefacts - Demonized|1
-S3|gamedata/scripts/coop_mods_xchg_nimble.script|shared gamma: Darkasleif's Nimble Upgrades Guns|1
-S3|gamedata/scripts/coop_mods_xchg_world.script|shared gamma: 452- Interaction Dot Marks - Catspaw|1
+S3|gamedata_gamma/scripts/coop_mods_3dss.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
+S3|gamedata_gamma/scripts/coop_mods_fdda.script|shared gamma: 447- FDDA Redone - lizzardman|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|several gamma: G.A.M.M.A. Actor Damage Balancer|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|several gamma: G.A.M.M.A. Close Quarter Combat|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|shared gamma: G.A.M.M.A. Close Quarter Combat|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_close_quarter_combat.script|shared gamma: G.A.M.M.A. Close Quarter Combat|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_quick_action_wheel.script|shared gamma: G.A.M.M.A. Quick Action Wheel Balance|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|shared gamma: G.A.M.M.A. Unjam Reload on the same key|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|several gamma: G.A.M.M.A. Unjam Reload on the same key|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|several gamma: Momopate's Barrel Condition Effects Display|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|shared gamma: G.A.M.M.A. Unjam Reload on the same key|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|shared gamma: Momopate's Barrel Condition Effects Display|1
+S3|gamedata_gamma/scripts/coop_mods_powered_exos.script|several gamma: 47- Powered Exos - arti|1
+S3|gamedata_gamma/scripts/coop_mods_powered_exos.script|several gamma: G.A.M.M.A. Armors repair like WPO|1
+S3|gamedata_gamma/scripts/coop_mods_serious_workshop.script|shared gamma: Serious Workshop optimization|1
+S3|gamedata_gamma/scripts/coop_mods_useful_idiots.script|several gamma: 450- Useful Idiots - bellyillish|1
+S3|gamedata_gamma/scripts/coop_mods_useful_idiots.script|several gamma: G.A.M.M.A. Books Pass Time|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|shared gamma: 56- Phantoms at low psy health - xcvb|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|several gamma: 56- Phantoms at low psy health - xcvb|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|several gamma: Maybelline's Restore XCV phantoms|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|shared gamma: 56- Phantoms at low psy health - xcvb|1

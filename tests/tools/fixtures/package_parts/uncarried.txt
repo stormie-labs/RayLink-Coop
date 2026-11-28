@@ -1,0 +1,4 @@
+# a build set whose folder no part of the package carries
+common  common  gamedata
+gamma   build   gamedata_gamma  tools/builds/gamma-b61.txt
+raid    build   gamedata_raid   tools/builds/raid.txt

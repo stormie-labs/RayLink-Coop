@@ -1,14 +1,14 @@
 -- TZ P47 (Dev 58, owner 2026-11-22: "the butchering animations broke"). In a session the FDDA skinning animation is
--- started by coop_mods_xchg_fdda for the parts the loot window's own Loot call gives (Dev 57 G4-4, review m10:5).
+-- started by coop_mods_fdda for the parts the loot window's own Loot call gives (Dev 57 G4-4, review m10:5).
 -- G.A.M.M.A. wraps ui_mutant_loot.UIMutantLoot.Loot before co-op does: Immersive Skinning at its on_game_start (and
--- Momopate's savescummer at load, our coop_world_fx_mods for Immersive Skinning). The function that calls
+-- Momopate's savescummer at load, our Immersive Skinning adapter coop_mods_immersive_skinning). The function that calls
 -- alife_create_item is then the stock Loot at the bottom of that chain, not the function co-op wrapped.
 -- Real code: ui_mutant_loot's Loot / SetMutantState / Close, immersive_skinning, liz_fdda_redone_mutant_skinning (from
--- the G.A.M.M.A. scripts, GAMMA_SCRIPTS), coop_mods_xchg_fdda from the tree.
+-- the G.A.M.M.A. scripts, GAMMA_SCRIPTS), coop_mods_fdda from the tree.
 --   Coop:   the host player skins; a client skins.
 --   Server: the player's machine skins; the map server's and the world server's own actors never animate.
 --   Single player: FDDA's own subscription, as the mod made it.
--- P47_FDDA_SCRIPT=<path> runs a candidate coop_mods_xchg_fdda.script instead of the tree's (a patch before it is applied).
+-- P47_FDDA_SCRIPT=<path> runs a candidate coop_mods_fdda.script instead of the tree's (a patch before it is applied).
 local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or "host"
@@ -147,14 +147,14 @@ S.get_template_action_mutant_loot = function(obj) return { name = "part", target
 
 local candidate = os.getenv("P47_FDDA_SCRIPT")
 local function load_fdda()
-	if not (candidate and candidate ~= "") then return load_script("coop_mods_xchg_fdda") end
+	if not (candidate and candidate ~= "") then return load_script("coop_mods_fdda") end
 	local fh = assert(io.open(candidate, "r"), candidate)
 	local src = fh:read("*a")
 	fh:close()
-	local header = "local this = {} coop_mods_xchg_fdda = this setmetatable(this, {__index = _G}) setfenv(1, this) "
+	local header = "local this = {} coop_mods_fdda = this setmetatable(this, {__index = _G}) setfenv(1, this) "
 	assert(loadstring(header .. src, "@D:" .. BS .. "Games" .. BS .. "Anomaly" .. BS .. "gamedata" .. BS .. "scripts" .. BS
-		.. "coop_mods_xchg_fdda.script"))()
-	return rawget(_G, "coop_mods_xchg_fdda")
+		.. "coop_mods_fdda.script"))()
+	return rawget(_G, "coop_mods_fdda")
 end
 load_fdda().on_game_start()
 local function tick(ms)
@@ -163,6 +163,30 @@ local function tick(ms)
 end
 SendScriptCallback("actor_on_first_update")
 tick()
+
+-- The chain on UIMutantLoot.Loot, outermost first: FDDA's (it attaches at the first update of a session) over the Immersive
+-- Skinning adapter's (it attaches at on_game_start, whatever the file names sort: coop_mods_fdda before
+-- coop_mods_immersive_skinning) over the mod's own.
+do
+	local function source(f)
+		local info = type(f) == "function" and debug.getinfo(f, "S")
+		return info and tostring(info.source) or "?"
+	end
+	local chain, f = {}, ui_mutant_loot.UIMutantLoot.Loot
+	for _ = 1, 4 do
+		if type(f) ~= "function" then break end
+		local s = source(f)
+		chain[#chain + 1] = s:find("coop_mods_fdda", 1, true) and "fdda" or s:find("coop_mods_immersive_skinning", 1, true)
+			and "skinning adapter" or s:find("immersive_skinning", 1, true) and "Immersive Skinning"
+			or s:find("ui_mutant_loot", 1, true) and "stock" or s
+		f = coop_mods_core.upvalue(f, "orig") or coop_mods_core.upvalue(f, "Loot")
+	end
+	-- the mod keeps the stock Loot in its module field Loot
+	local want = mode == "none" and "skinning adapter,Immersive Skinning" or "fdda,skinning adapter,Immersive Skinning"
+	check(table.concat(chain, ",") == want and IS.Loot == stock_loot,
+		mode .. ": Loot's chain " .. table.concat(chain, ",") .. " (" .. want .. ", then the stock)")
+	check(("coop_mods_fdda" < "coop_mods_immersive_skinning"), "the file names sort FDDA's adapter first")
+end
 
 local function count_actions(name, target)
 	local n = 0

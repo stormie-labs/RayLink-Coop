@@ -33,6 +33,18 @@
 			for an event of the world (from == 0; what a map server tells a player comes through the world), on a client
 			and on the co-op host's process.
 		held_count([character]) -> number   messages waiting (for one character, or in all)
+	Event credit (kills, hits, loot rolls seen by the map's decider, played on the player's own machine):
+		judges_here() -> bool                a session runs and this process leads its map: it sees the event and credits it
+		character_here(obj) -> character | nil   who(obj) when that player stands on this process's map (coop_mode.where)
+		send_stamped(character, verb, data)  data gets c (the character in host numbering), n (a sequence number of this
+		                                     process), ts (time_global) and map (level.name), then goes to_owner; nothing
+		                                     goes for a character with no host id
+		own_event(t) -> actor | nil          a stamped event for this machine's own player character: his actor, or nil
+		event_key(t) -> "<map>:<c>:<ts>:<n>" the event's identity
+		first_delivery(t, verb) -> bool      true the first time that event arrives for that verb (once of event_key)
+		local_object(id) -> game object | nil   the object of a host-numbered id here
+		on_player_kill(f) -> bool / player_kill(victim, character, monster)   f(victim, character, monster) for each kill
+		                                     of a player's character the decider confirmed; each listener under pcall
 		print_status()                       coop_status: sent, held, delivered late, dropped
 	Reward context for the callers (existing globals, not wrapped here): coop_tasks.with_character(id, fn, ...) and
 	coop_tasks.personal_character() run and name personal effects of a character; coop_reputation.responsible_character(obj)
@@ -57,6 +69,7 @@ local HOLD_ALL = 256
 local RETRY_MS = 1000
 local MAX_PAYLOAD = 15000 -- coop_mods_core's limit for one event
 local VERB_MAX = 48 -- "mods." + verb within the engine's 64 characters
+local MAX_STAMP = 4294967295 -- n and ts of a stamped event are u32
 
 stats = { sent = 0, held = 0, late = 0, dropped = 0, refused = 0 }
 
@@ -272,6 +285,74 @@ end
 function on_owner(verb, f)
 	if not verb_ok(verb) or type(f) ~= "function" then return false end
 	return coop_mods_core.on(verb, f, "player") == true
+end
+
+-------------------------------------------------------------------------------
+-- Event credit: the map's decider stamps an event for a player, his own machine plays it once
+-------------------------------------------------------------------------------
+local sequence = 0
+
+local function uint(v, max)
+	return type(v) == "number" and v >= 0 and v <= max and v % 1 == 0
+end
+
+function judges_here()
+	return session() and coop_mode.leads_here()
+end
+
+function character_here(obj)
+	local character, peer = who(obj)
+	if character ~= nil and coop_mode.where(peer) == "here" then return character end
+end
+
+function send_stamped(character, verb, data)
+	data.c = coop_mods_core.hid(character)
+	if not whole(data.c) then return end
+	sequence = sequence % MAX_STAMP + 1
+	data.n = sequence
+	data.ts = time_global() % (MAX_STAMP + 1)
+	data.map = level.name()
+	to_owner(character, verb, data)
+end
+
+function own_event(t)
+	local actor = db.actor
+	if session() and actor and coop_mode.actor_is_player()
+		and whole(t.c) and t.c == coop_mods_core.hid(actor:id())
+		and uint(t.n, MAX_STAMP) and t.n > 0 and uint(t.ts, MAX_STAMP)
+		and type(t.map) == "string" and #t.map > 0 and #t.map <= 64 then
+		return actor
+	end
+end
+
+function event_key(t)
+	return t.map .. ":" .. t.c .. ":" .. t.ts .. ":" .. t.n
+end
+
+function first_delivery(t, verb)
+	return once(event_key(t), verb)
+end
+
+function local_object(id)
+	if not whole(id) then return end
+	local local_id = coop_mods_core.lid(id)
+	if whole(local_id) then return level.object_by_id(local_id) end
+end
+
+-- A player's kill the decider confirmed: every listener hears it with the same arguments; a faulty one stops nobody.
+local kill_listeners = {}
+
+function on_player_kill(f)
+	if type(f) ~= "function" then return false end
+	kill_listeners[#kill_listeners + 1] = f
+	return true
+end
+
+function player_kill(victim, character, monster)
+	for i = 1, #kill_listeners do
+		local ok, e = pcall(kill_listeners[i], victim, character, monster)
+		if not ok then coop_mods_core.report("credit", "player kill listener", e) end
+	end
 end
 
 -------------------------------------------------------------------------------

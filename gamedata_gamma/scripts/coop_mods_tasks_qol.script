@@ -1,0 +1,104 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 463- Tasks QoL Pack - Serious: its nta_utils, the task helpers of the New Tasks family (a library of the
+-- build, shared by the task packs; the tasks themselves are the NTA adapter's, coop_mods_nta).
+--   actor_in_range, entity_in_range without an explicit point: where the world is decided they measure from the nearest
+--     standing player, not only from the host's character.
+--   spawn_at_position, find_random_stalker: nothing on a player's machine, which lacks the stalker simulation (its task list
+--     still reads the intercept precondition).
+--   is_axe(killer) reads the killer's hand: the kill tasks (coop_npc_compat rewrites their handlers) pass him.
+--   spawn_pulse: the pulse is a record of coop_world_fx_mods for the viewers of its map; the original particle and sound
+--     keep their relay, and only a playing actor gets the stock light.
+-- No event verbs, nothing saved.
+
+local api = rawget(_G, "coop")
+
+local tonumber, pcall = tonumber, pcall
+
+local core = coop_mods_core
+
+-------------------------------------------------------------------------------
+-- Range helpers
+-------------------------------------------------------------------------------
+local REQUIRED = { required = true }
+
+local function install_helpers(nu)
+	core.wrap(nu, "actor_in_range", "nta_utils.actor_in_range", function(orig)
+		return function(vec, dist, ...)
+			if not (core.active() and coop_mode.decides_world() and vec and tonumber(dist)) then return orig(vec, dist, ...) end
+			local _, _, d = coop_quests_core.nearest_character(vec, false, coop_npc_players.standing)
+			return d ~= nil and d < dist * dist
+		end
+	end, "nta_utils", REQUIRED)
+	core.wrap(nu, "entity_in_range", "nta_utils.entity_in_range", function(orig)
+		return function(id, dist, vec, ...)
+			if vec or not (core.active() and coop_mode.decides_world() and tonumber(dist)) then return orig(id, dist, vec, ...) end
+			local se = alife_object(id)
+			if not se then return false end
+			local ok, cid = pcall(function() return se.commander_id and se:commander_id() end)
+			local lead = ok and cid and alife_object(cid) or se
+			local _, _, d = coop_quests_core.nearest_character(lead.position, false, coop_npc_players.standing)
+			return d ~= nil and d < dist * dist
+		end
+	end, "nta_utils", REQUIRED)
+	core.wrap(nu, "spawn_at_position", "nta_utils.spawn_at_position", function(orig)
+		return function(...)
+			if coop_mode.is_player_mirror() then return nil end
+			return orig(...)
+		end
+	end, "nta_utils", REQUIRED)
+	-- Player mirrors lack the stalker simulation; their task list still reads the intercept precondition.
+	core.wrap(nu, "find_random_stalker", "nta_utils.find_random_stalker", function(orig)
+		return function(...)
+			if coop_mode.is_player_mirror() then return nil end
+			return orig(...)
+		end
+	end, "nta_utils", REQUIRED)
+	-- is_axe() asks db.actor's hand. The kill tasks (brain game, gambling with life, vengence amplified; coop_npc_compat
+	-- rewrites their handlers) pass the killer: his hand decides, not the host's.
+	core.wrap(nu, "is_axe", "nta_utils.is_axe", function(orig)
+		return function(who, ...)
+			if not (core.active() and coop_mode.decides_world() and who) then return orig() end
+			local ok, r = core.as_player(who, orig)
+			if not ok then
+				core.report("nta", "is_axe", r)
+				return nil
+			end
+			return r
+		end
+	end, "nta_utils", REQUIRED)
+end
+
+-------------------------------------------------------------------------------
+-- The pulse light
+-------------------------------------------------------------------------------
+local function no_light()
+	local function ignore() end
+	return { set_position = ignore, update = ignore }
+end
+
+local function install_pulse(nu)
+	core.wrap(nu, "spawn_pulse", "nta_utils.spawn_pulse light", function(orig)
+		return function(pos, ...)
+			if core.active() and pos and (coop_mode.leads_here() or coop_mode.decides_world()) then
+				coop_world_fx_mods.show_pulse(pos)
+				-- The original particle and sound keep their existing relay. Only a playing actor needs its stock light.
+				if not coop_mode.actor_is_player() then
+					return coop_world_fx_mods.call_with(nu, "script_light", no_light, orig, pos, ...)
+				end
+			end
+			return orig(pos, ...)
+		end
+	end, "nta_utils", REQUIRED)
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+-- on_game_start must not throw (axr_main runs them in one unprotected loop).
+function on_game_start()
+	if not api then return end
+	local nu = core.mod("nta_utils")
+	if not core.wrap(nu, "<script>", "nta.install_helpers", nil, "nta_utils", { required = false }) then return end
+	core.install("nta", "install_helpers", install_helpers, nu)
+	coop_world_fx_mods.run_effect("NTA pulse", install_pulse, nu)
+end

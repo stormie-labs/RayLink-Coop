@@ -1,19 +1,12 @@
 -- Ядро: без проверок режима (docs/MODES.md)
--- Co-op: the host decides inventory actions; Server: the level's object owner
--- decides them. The original release calls keep that engine path. This adapter
--- only waits for Live and observes confirmation in the own inventory.
 -- Water and ImGui are local: probe the own actor, ask the original widget's route.
 -- No new wire messages or saved keys. grw_in_water stays cleared in a session (the probe below replaces it).
 
 local core = coop_mods_core
 local api = rawget(_G, "coop")
-local PERIOD_MS, WAIT_MS = 250, 15000
-local cleanup = {}
 local installed = {}
 local groups_pending = false
 local widget_wrappers = setmetatable({}, { __mode = "k" })
-local knife_sections = { "ammo_knife", "ammo_knife_2", "ammo_knife_3", "ammo_knife_4", "ammo_knife_5", "ammo_knife_6" }
-local CLEANUP_MOD = "grok_remove_knife_ammo_on_start"
 local WATER_MOD = "gameplay_radioactive_water"
 local IMGUI_MOD = "_imgui_groups"
 local IMGUI_LABEL = "start_guard.ImGui.Groups"
@@ -21,54 +14,6 @@ local IMGUI_LABEL = "start_guard.ImGui.Groups"
 local function own_actor()
 	if not coop_mode.actor_is_player() then return nil, false end
 	return db and db.actor, true
-end
-
-local function has_knife(actor)
-	for _, section in ipairs(knife_sections) do
-		if actor:object(section) then return true end
-	end
-	return false
-end
-
-local function install_cleanup()
-	local mod = core.mod(CLEANUP_MOD)
-	if not core.wrap(mod, "<script>", CLEANUP_MOD, nil, CLEANUP_MOD, { required = false }) then return false end
-	for _, key in ipairs({ "remove_knife_ammo_1", "remove_knife_ammo_2" }) do
-		core.wrap(mod, key, CLEANUP_MOD .. "." .. key, function(orig)
-			return function(...)
-				if not core.active() then return orig(...) end
-				if not api.is_live() then return false end -- keep the mod's event queued
-				local actor, plays = own_actor()
-				if plays == false then return true end
-				local state = cleanup[key]
-				if not state or (actor and state.actor and state.actor ~= actor:id()) then
-					state = { started = time_global() }
-					cleanup[key] = state
-				end
-				if state.done then return true end
-				-- The first stock pass schedules the second even when its inventory is empty.
-				-- Only short-circuit on an empty inventory after running the original once.
-				if actor and state.next_try and not has_knife(actor) then state.done = true; return true end
-				local now = time_global()
-				if now - state.started >= WAIT_MS then
-					state.done = true
-					core.log("start_guard", "%s: removal still unconfirmed after %d ms", key, WAIT_MS)
-					return true
-				end
-				if not actor then return false end -- Live can precede the Lua actor
-				state.actor = actor:id()
-				if state.next_try and now < state.next_try then return false end
-				state.next_try = now + PERIOD_MS
-				local ok, err = pcall(orig, ...)
-				if not ok then core.report("start_guard", key, err) end
-				-- A release call's return is not an acknowledgement. Several objects
-				-- may share a section; continue until the inventory confirms all gone.
-				if not has_knife(actor) then state.done = true; return true end
-				return false
-			end
-		end, CLEANUP_MOD, { required = true })
-	end
-	return true
 end
 
 -- The probe of the water under the actor: its result stays while he stands where it was taken (the same ray gives the
@@ -189,7 +134,6 @@ end
 
 local function on_load()
 	if not core.active() then return end
-	cleanup = {}
 	clear_water()
 end
 
@@ -207,7 +151,6 @@ end
 
 function on_game_start()
 	if not api then return end
-	start_step("cleanup", CLEANUP_MOD, "<script>", CLEANUP_MOD, install_cleanup)
 	start_step("water", WATER_MOD, "<script>", WATER_MOD, install_water)
 	start_step("widgets", IMGUI_MOD, "<script>", IMGUI_LABEL, install_widgets)
 	start_step("load callback", "coop_mods_start_guard", "load_state", "start_guard.load callback", function()

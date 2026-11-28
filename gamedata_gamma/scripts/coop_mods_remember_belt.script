@@ -1,0 +1,29 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	G_FLAT's Remember Belt Items: remember_outfit_belt.
+
+	The belt each of the last outfits had is the player's own after a load: a client loads the host's save at every world
+	load, so the m_data key would come back as the host's. It is read the way the mod saves it: its own on_save_state run
+	on a scratch table, so the value is exactly what its next save would write. The outfit and belt item ids in it are
+	only ever looked up in the player's own inventory (db.actor:object_id), so his record can touch no other player's item.
+--]]
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local SCRIPT, SAVE = "remember_outfit_belt", "on_save_state"
+local KEYS = { "beltMemory" }
+
+local count = 0
+
+local function install_prefs()
+	count = pdata.register_saved(SCRIPT, SAVE, KEYS, "misc.prefs." .. SCRIPT .. "." .. SAVE)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("remember_belt", "install_prefs", install_prefs)
+	core.status_line("remember_belt", function()
+		if count > 0 then return "installed: prefs(" .. count .. " keys)" end
+	end)
+end

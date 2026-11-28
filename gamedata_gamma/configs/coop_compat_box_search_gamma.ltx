@@ -1,0 +1,8 @@
+; Anomaly Coop - what a player's search starts where the box is, G.A.M.M.A.: PBA's less artefacts
+; (zz_treasure_manager_pba_less_artys). Read after every coop_route*.ltx (coop_route.ltx explains the order).
+;
+; It stays host (generated coop_route_gamma.ltx): its callbacks are the world's. coop_mods_pba_less_artys calls it on the
+; authority of the level for a client's search, and it finishes in a time event, which a map server has to run.
+
+[route_pairs]
+time_event@zz_treasure_manager_pba_less_artys = level

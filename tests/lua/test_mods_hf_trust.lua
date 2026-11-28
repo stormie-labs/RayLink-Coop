@@ -65,6 +65,12 @@ placeable_furniture = {
 INI.hf_lamp_item = { placeable_section = "hf_lamp" }
 ui_furniture_light = { toggle_light = function() end, UIFurnitureLight = { Pickup = function() end, Refuel = function() end } }
 
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
 local T = coop_trust
 

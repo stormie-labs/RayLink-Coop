@@ -13,6 +13,9 @@
 		coop_economy_core.player(peer) / nick_of(peer)   one row of it / his nick ("#<peer>" when he is not here)
 		coop_economy_core.avatar_peer(id)        the peer whose character has local id `id` (0: this machine's own), or nil
 		coop_economy_core.far_players(center, radius, except_peer) -> { nick, ... } not within radius
+		coop_economy_core.tip(text[, ms, icon, section])   a PDA tip to this machine's player (news_manager.send_tip,
+		                                          icon its fourth argument, ms default 6000); section: the item's name
+		                                          (ui_item.get_sec_name) after the text. No tip: the line goes to the HUD
 	Events of the group are named "economy.<what>"; payloads are coop_main.encode tables.
 --]]
 
@@ -122,12 +125,17 @@ function fmt(id, fallback, ...)
 	return ok and s or text
 end
 
--- PDA tip (news) with a HUD line as fallback.
-function tip(text, ms)
+-- PDA tip (news) with a HUD line as fallback. icon: the tip's picture (send_tip's fourth argument); section: an item whose
+-- name follows the text, as the item tips of the stock name what they are about.
+function tip(text, ms, icon, section)
+	if section ~= nil then
+		local ui = coop_util.module("ui_item") -- the stock item UI script, loaded on first use as a global name is
+		if ui and ui.get_sec_name then text = text .. " " .. ui.get_sec_name(section) end
+	end
 	local actor = db and db.actor
-	local nm = rawget(_G, "news_manager")
+	local nm = coop_util.module("news_manager")
 	if actor and nm and nm.send_tip then
-		if pcall(nm.send_tip, actor, text, nil, nil, ms or 6000) then return end
+		if pcall(nm.send_tip, actor, text, nil, icon, ms or 6000) then return end
 	end
 	hud(text)
 end

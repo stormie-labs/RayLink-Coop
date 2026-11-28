@@ -53,7 +53,11 @@ local function setup(set)
 	} or nil)
 	corpus(w, "z_3dss_gamma_camo_system")
 	corpus(w, "arti_jamming")
-	load_script(w, "coop_mods_item_state").on_game_start()
+	local state = load_script(w, "coop_mods_item_state")
+	-- the riders are their mods' adapters' (3DSS the camo, Unjam Reload the jam), registered at their start before
+	-- item_state's riders install (both sort before it)
+	for _, adapter in ipairs({ "coop_mods_3dss", "coop_mods_gamma_unjam_reload" }) do load_script(w, adapter)._test.install_rider() end
+	state.on_game_start()
 	return w
 end
 

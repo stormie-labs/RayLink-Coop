@@ -277,10 +277,17 @@ local function run_role(mode, role, transfer)
     elseif role == "broken_install" then
         C.mod = function(name) if name == "z_3dss_gamma_camo_system" then error("broken camo addon") end return real_mod(name) end
     end
-    local adapter
-    local path = "gamedata/scripts/coop_mods_pdata_gamma.script"
-    local exists = io.open(path, "r")
-    if exists then exists:close(); adapter = env.load_script("coop_mods_pdata_gamma"); adapter.on_game_start() end
+    -- One adapter per mod (the RF count is G.A.M.M.A. Economy's, the trader choice the Gadgets' computer), started in the
+    -- file-name order axr_main uses. A mod whose adapter is not on disk keeps its keys unregistered: its checks fail.
+    local adapters = {}
+    for _, name in ipairs({ "coop_mods_3dss", "coop_mods_campfires_on_map", "coop_mods_dao", "coop_mods_gamma_economy",
+        "coop_mods_laser_settings", "coop_mods_trade_computer" }) do
+        if env.our_file("scripts", name .. ".script") then
+            local adapter = env.load_script(name)
+            adapter.on_game_start()
+            adapters[#adapters + 1] = adapter
+        end
+    end
     local keys = { "z_3dss_gamma_camo_system", "z_3dss_hide_bones", "z_3dss_reticle_profiles", "tb_bonus_items",
         "drx_da_opened_articles", "saved_lasers_id", "saved_lasers", "visited_campfires", "coop_gamma_trading_choices" }
     if role == "absent" then
@@ -503,9 +510,9 @@ local function run_role(mode, role, transfer)
             transfer.saved = stored
         end
     end
-    if adapter then
+    if #adapters > 0 then
         local n = #C.wrapped
-        adapter.on_game_start()
+        for _, adapter in ipairs(adapters) do adapter.on_game_start() end
         check(#C.wrapped == n, "installation is idempotent")
     end
     return env.PASSES, env.FAILS

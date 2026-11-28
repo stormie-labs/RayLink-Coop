@@ -1,0 +1,129 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Adapter of Catspaw's Stealth Kill Detection (stealth_kill_detection) for several players. The mod's script stays as it
+	is: no module is reexecuted, and its actor-only hook stays intact.
+
+	The map's decider judges a player's silent kill (coop_npc_world, through gameplay_silent_kills); this adapter credits
+	it:
+	  - the judge's silent kill of a player's character (coop_npc_world.on_silent_kill): his machine counts it in its own
+	    statistics (silent_kills, event npc.stat);
+	  - the judge's private silent_kill (label "coop_npc_world silent kill (credit)"): a kill the judge applied is told to
+	    every kill listener (coop_credit.player_kill) and goes to the killer's machine (verb credit_silent_kill), which
+	    sends the mod's callback npc_on_silent_kill_callback once with his own actor, the victim and the weapon;
+	  - the mod's callback for this machine's own actor on the decider: the kill listeners hear it too.
+	A judge that cannot be found is said in the log (under credit_events, the service these steps came from).
+--]]
+
+local type, ipairs, pcall = type, ipairs, pcall
+
+local TAG = "credit_events" -- the report tag of the credit service these steps came from
+local SCRIPT = "stealth_kill_detection"
+local SILENT = "credit_silent_kill"
+local EV_STAT = "npc.stat"
+local BEFORE_HIT, SILENT_CALLBACK = "npc_on_before_hit", "npc_on_silent_kill_callback"
+local MAX_STAMP = 4294967295
+local installed = false
+local core, P
+
+-- The judge's silent kill of a player's character (his character here) counts in his own statistics.
+local function credit_stat(proxy)
+	local peer = P.peer_of(proxy)
+	if peer then P.send(EV_STAT, { k = "silent_kills" }, peer) end
+end
+
+local function client_on_stat(t)
+	if t.k ~= "silent_kills" or not game_statistics then return end
+	local s = game_statistics.actor_statistics
+	if type(s) == "table" and s.silent_kills == nil then s.silent_kills = { count = 0, rank = 5, rept = 0 } end
+	pcall(game_statistics.increment_statistic, "silent_kills")
+end
+
+local function install_silent_judge()
+	local sk = core.mod("gameplay_silent_kills")
+	if not sk then return end
+	local _, state_holder, state_index = core.find_local(sk, "M")
+	if not state_holder then return end
+	for _, handler in ipairs(coop_route.handlers_from(BEFORE_HIT, "coop_npc_world")) do
+		local judge, holder, index = core.upvalue(handler, "silent_kill")
+		if holder then
+			local wrapped = core.wrap_upvalue(judge, holder, index, "coop_npc_world silent kill (credit)", function(original)
+				return function(victim, shot, bone, flags)
+					if not (coop_credit.judges_here() and victim and shot and flags) then
+						return original(victim, shot, bone, flags)
+					end
+					local killer = shot.draftsman
+					local character = coop_credit.character_here(killer)
+					if not character or character == 0 then return original(victim, shot, bone, flags) end
+					local _, state = debug.getupvalue(state_holder, state_index)
+					local id = victim:id()
+					local prior = state and state.victims and state.victims[id]
+					if prior then return original(victim, shot, bone, flags) end
+					local weapon = killer:active_item()
+					local was_melee = shot.type == hit.wound
+					original(victim, shot, bone, flags)
+					-- The judge writes this only after the replacement hit and still owns the actual decision.
+					if state and state.victims and state.victims[id] and flags.ret_value == false then
+						coop_credit.player_kill(victim, character, false)
+						local i = core.hid(id)
+						local w = weapon and core.hid(weapon:id())
+						if core.object_id(i, true) and core.object_id(w, true) then
+							coop_credit.send_stamped(character, SILENT, { i = i, w = w, m = was_melee })
+						end
+					end
+				end
+			end)
+			if wrapped then return end
+		end
+	end
+	core.report(TAG, "install silent kill credit", "map judge callback not found")
+end
+
+local function install_silent(skd)
+	coop_credit.on_owner(SILENT, function(t)
+		if not (coop_credit.own_event(t) and t.map == level.name() and type(t.m) == "boolean"
+			and core.object_id(t.i, true) and core.object_id(t.w, true)
+			and coop_credit.first_delivery(t, SILENT) and skd.send_on_skill_cb) then
+			return
+		end
+		local received = time_global()
+		local function play()
+			local actor = coop_credit.own_event(t)
+			if not (actor and t.map == level.name() and skd.send_on_skill_cb) then return true end
+			local victim, weapon = coop_credit.local_object(t.i), coop_credit.local_object(t.w)
+			if not (victim and weapon) then return (time_global() - received) % (MAX_STAMP + 1) >= 1000 end
+			skd.last_s_killed = actor:id()
+			SendScriptCallback(SILENT_CALLBACK, victim, actor, weapon, t.m)
+			return true
+		end
+		-- Script events can arrive before the normal object update. Keep only a short retry on this map.
+		if not play() then CreateTimeEvent(SILENT, coop_credit.event_key(t), 0.1, play) end
+	end)
+	RegisterScriptCallback(SILENT_CALLBACK, function(victim, killer)
+		-- The local actor's stock Catspaw callback already reached its consumers.
+		if coop_credit.judges_here() then
+			local character = coop_credit.character_here(killer)
+			if character == 0 then coop_credit.player_kill(victim, character, false) end
+		end
+	end)
+	local function first_update()
+		UnregisterScriptCallback("actor_on_first_update", first_update)
+		local ok, err = pcall(install_silent_judge)
+		if not ok then core.report(TAG, "install silent kill credit", err) end
+	end
+	RegisterScriptCallback("actor_on_first_update", first_update)
+end
+
+function on_game_start()
+	if installed or not rawget(_G, "coop") then return end
+	installed = true
+	core, P = coop_mods_core, coop_npc_players
+	local skd = core.mod(SCRIPT)
+	if not skd then return end
+	coop_npc_world.on_silent_kill(credit_stat)
+	P.on(EV_STAT, client_on_stat, "client", "compat")
+	-- The setting gates delivery to the mod. Other kill listeners still need the judge.
+	core.wrap(skd, "send_on_skill_cb", SILENT, nil, SCRIPT, { present = skd.send_on_skill_cb ~= nil })
+	core.install(TAG, "stealth", install_silent, skd)
+end
+
+_test = {}

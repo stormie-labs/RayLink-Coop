@@ -70,11 +70,7 @@ coop.talk_recent = function(from, id)
 end
 
 -- With only the stock callbacks installed, the assertions below expose the missing lifecycle.
-local file = io.open("gamedata/scripts/coop_mods_mob_trade.script", "r")
-if file then
-	file:close()
-	load_script("coop_mods_mob_trade").on_game_start()
-end
+if our_file("scripts", "coop_mods_mob_trade.script") then load_script("coop_mods_mob_trade").on_game_start() end
 
 local function event(verb, from, id, serial, extra)
 	local t = extra or {}

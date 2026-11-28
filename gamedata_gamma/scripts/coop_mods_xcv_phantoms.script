@@ -1,0 +1,136 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Adapter of 56- Phantoms at low psy health (xcv_phantoms) for several players. The mod's script stays as it is: no
+	module is reexecuted.
+
+	  - Contact (xcv_phantoms.monster_on_update, registered by value, and psi_health_hit; label xcv_phantoms.contact): a
+	    phantom's contact is measured to the nearest player; the psy hit lands on him in the phantom's name, because a hit
+	    a character deals itself never reaches its owner (hits::to_owner). A player's machine runs none of it: its monsters
+	    are copies. In a session psi_health_hit first honours the switch of Maybelline's fix (xcv_phantoms.enable_psi_hit
+	    false: no psy hit), then the contact.
+	  - Squad place (sim_squad_scripted:get_current_task for xcv's squads, label xcv_phantoms.squad): xcv's squad runs
+	    to "actor", which sim_squad_scripted resolves to id 0, and a player's character has none of a squad target's
+	    methods, so the target stays and only the place changes: the engine asks get_current_task, and near another
+	    player that is his place. It attaches at NPC compatibility startup so the companion rule is the inner wrap.
+	coop_route runs xcv's actor_on_update as each player in turn. Where this process decides nothing, or near this
+	process's own player, every wrapped function is the mod's.
+	Status: the attached points under tag xcv_phantoms; a changed mod is said in the log and in coop_status.
+--]]
+
+local type, ipairs, pcall, error = type, ipairs, pcall, error
+
+local TAG = "xcv_phantoms"
+local SCRIPT = "xcv_phantoms"
+local installed = false
+local applied = {} -- what got installed, for coop_status
+local C, P
+
+-- This process runs the monsters of the map it has loaded or decides the world.
+local function decides()
+	return C.active() and (coop_mode.decides_world() or coop_mode.leads_here())
+end
+
+-- xcv's squad table, read anew on every call (xcv replaces it at load_state). A file local of xcv_phantoms.script, or a
+-- module field where G.A.M.M.A.'s configs\unlocalizers\xcv_phantoms_fix_unlocalizer.ltx has the engine
+-- (script_storage.cpp) turn the local into one before the script compiles. nil: no such table.
+local function xcv_squads(m)
+	if type(m) ~= "table" then return nil end
+	if type(rawget(m, "spawned_phantoms")) == "table" then
+		return function() return rawget(m, "spawned_phantoms") end
+	end
+	local _, holder, index = C.find_local(m, "spawned_phantoms")
+	if not holder then return nil end
+	return function()
+		local _, t = debug.getupvalue(holder, index)
+		return t
+	end
+end
+
+local function contact(m)
+	for _, key in ipairs({ "monster_on_update", "psi_health_hit" }) do
+		if type(m[key]) ~= "function" then
+			C.wrap(m, key, TAG .. ".contact", nil, SCRIPT)
+			return false
+		end
+	end
+	local update = m.monster_on_update
+	local phantom_squads = xcv_squads(m)
+	local power = C.find_local(m, "psi_hit_power")
+	if not phantom_squads or type(power) ~= "number" then
+		C.wrap(m, phantom_squads and "psi_hit_power" or "spawned_phantoms", TAG .. ".contact", nil, SCRIPT,
+			{ present = false, reason = "no file local" })
+		return false
+	end
+	local phantom -- the one touching another player, while xcv's update runs as him
+	if not C.wrap(m, "psi_health_hit", TAG .. ".contact", function(psi_hit)
+		return function(enable, ...)
+			if C.active() and m.enable_psi_hit == false then enable = false end
+			if not (phantom and enable) then return psi_hit(enable, ...) end
+			local h = hit()
+			h.power = math.random(power * 10 - 20, power * 10 + 10) / 1000
+			h.bone = "bip01_spine"
+			h.impulse = 0
+			h.direction = vector()
+			h.draftsman = phantom
+			h.type = hit.telepatic
+			db.actor:hit(h)
+		end
+	end, SCRIPT) then return false end
+	if not C.wrap(m, "monster_on_update", TAG .. ".contact", function(original)
+		return function(npc, ...)
+			if coop_mode.is_player_mirror() then return end
+			local squad = decides() and not P.in_identity() and npc and npc:alive() and get_object_squad(npc)
+			local spawned = phantom_squads()
+			local near = squad and type(spawned) == "table" and spawned[squad.id] and P.nearest(npc)
+			if not (near and P.is_proxy(near)) then return original(npc, ...) end
+			phantom = npc
+			local ok, err = pcall(P.with_identity, near, original, npc, ...)
+			phantom = nil
+			if not ok then error(err, 0) end
+		end
+	end, SCRIPT) then return false end
+	C.swap_callback("monster_on_update", update, m.monster_on_update)
+	return true
+end
+
+local function squad_place(m)
+	local squads = C.mod("sim_squad_scripted")
+	local class = squads and squads.sim_squad_scripted
+	local phantom_squads = xcv_squads(m)
+	if not phantom_squads then return false end
+	if C.wrap(class, "get_current_task", TAG .. ".squad", function(original)
+		return function(self, ...) -- the engine asks this for every squad: the table first
+			local spawned = phantom_squads()
+			if not (type(spawned) == "table" and spawned[self.id] and decides()) then return original(self, ...) end
+			local near = P.nearest(self.position)
+			if not (near and P.is_proxy(near)) then return original(self, ...) end
+			return CALifeSmartTerrainTask(near:game_vertex_id(), near:level_vertex_id())
+		end
+	end, "sim_squad_scripted", { required = true }) then
+		applied[#applied + 1] = "native:phantom_squad"
+	end
+end
+
+local function status()
+	return "active: " .. (#applied > 0 and table.concat(applied, ", ") or "nothing (mod absent)")
+end
+
+function on_game_start()
+	if installed or not rawget(_G, "coop") then return end
+	installed = true
+	C, P = coop_mods_core, coop_npc_players
+	C.status_line(TAG, status)
+	local m = C.mod(SCRIPT)
+	if not m then return end
+	local ok, result = pcall(contact, m)
+	if not ok then
+		P.report("compat", "native phantom_contact", result)
+	elseif result then
+		applied[#applied + 1] = "native:phantom_contact"
+	end
+	coop_npc_compat.on_phantom_install(function() squad_place(m) end)
+end
+
+_test = {
+	applied = function() return applied end,
+}

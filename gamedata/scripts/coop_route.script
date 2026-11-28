@@ -41,7 +41,8 @@
 	Tick service: every(ms, fn) runs fn every ms milliseconds of game time from one actor_on_update of this file, which reads
 	the clock once per frame. fn keeps everything its own actor_on_update registration would give it: it is routed by its
 	own script and domain (coop.route.of("actor_on_update", fn)), called through its own wrapper (its scope, its skips and
-	errors per script, the client's pcall), and runs on its first frame. A frame where it is not due costs it nothing.
+	errors per script, the client's pcall), and runs on its first frame. A frame where it is not due costs it nothing. A
+	tick that returns true is done and leaves the service.
 
 	API:
 		coop_route.install() -> bool                   idempotent; false on an exe without coop.route
@@ -57,8 +58,10 @@
 		coop_route.handler_domain(fn) -> domain of a function registered as a handler, nil for any other function
 		coop_route.kept_scope(setter, own) -> the scope a time event or unique call runs under
 		coop_route.scope_now() -> the scope of the running code: the innermost wrapper's ("?" for an unknown one), nil outside
-		coop_route.every(ms, fn) -> bool               fn() every ms (> 0) of time_global, routed as fn's own actor_on_update
-		                                               handler; the same fn again changes its period
+		coop_route.every(ms, fn[, eligible]) -> bool   fn() every ms (> 0) of time_global, routed as fn's own actor_on_update
+		                                               handler. A false eligible() leaves the tick due. The same fn again
+		                                               changes its period and predicate. fn() returning true is done and
+		                                               leaves the service; every(ms, fn) takes it again
 		coop_route.declare(name) -> bool               AddScriptCallback(name) unless it is declared already
 		coop_route.handlers_from(callback, script) -> { fn, ... }   the handlers written in that script file, in priority order
 		coop_route.domain_handlers(callback, domain) -> { fn, ... } what runs for a callback in that domain, as plain functions
@@ -553,20 +556,41 @@ end
 -------------------------------------------------------------------------------
 -- Tick service
 -------------------------------------------------------------------------------
-local ticks = {} -- { fn, ms, due, w = fn's wrapper (fn itself without the router) }, in the order every() first saw them
+local ticks = {} -- { fn, ms, due, eligible, w = fn's wrapper }, in the order every() first saw them
 local tick_of = {} -- fn -> its entry
 local tick_runner_on = false
 
--- one clock read per frame; an entry's wrapper is called only when it is due
-local function run_ticks()
-	local now = time_global()
+-- The entries whose tick said it is done leave, in place: the others keep their order.
+local function drop_done()
+	local n = 0
 	for i = 1, #ticks do
 		local e = ticks[i]
-		if now >= e.due then
-			e.due = now + e.ms
-			e.w()
+		if e.done then
+			tick_of[e.fn] = nil
+		else
+			n = n + 1
+			ticks[n] = e
 		end
 	end
+	for i = #ticks, n + 1, -1 do ticks[i] = nil end
+end
+
+-- one clock read per frame; an entry's wrapper is called only when it is due. A tick that returns true is done: a one-off
+-- retry stops once its job is done instead of staying a tick for good (a skipped tick returns nothing and stays).
+local function run_ticks()
+	local now = time_global()
+	local done = false
+	for i = 1, #ticks do
+		local e = ticks[i]
+		if now >= e.due and (not e.eligible or e.eligible()) then
+			e.due = now + e.ms
+			if e.w() == true then
+				e.done = true
+				done = true
+			end
+		end
+	end
+	if done then drop_done() end
 end
 wrappers[run_ticks] = true -- registered as it is: each tick runs through its own wrapper
 
@@ -609,14 +633,17 @@ end
 -- Runs fn every ms milliseconds through the wrapper its own actor_on_update registration would get. A script may ask
 -- while it is being loaded: install() routes the ticks taken before it. A tick is not a handler axr_main lists:
 -- handlers_of, handlers_from and domain_handlers do not return it.
-function every(ms, fn)
+function every(ms, fn, eligible)
 	if type(ms) ~= "number" or not (ms > 0) or type(fn) ~= "function" then return false end
+	if eligible ~= nil and type(eligible) ~= "function" then return false end
 	local e = tick_of[fn]
 	if e then
 		e.ms = ms
+		e.eligible = eligible
+		e.done = nil -- asked for again in the frame it said it was done: it stays
 		return true
 	end
-	e = { fn = fn, ms = ms, due = 0, w = tick_wrapper(fn) }
+	e = { fn = fn, ms = ms, due = 0, eligible = eligible, w = tick_wrapper(fn) }
 	tick_of[fn] = e
 	ticks[#ticks + 1] = e
 	return true

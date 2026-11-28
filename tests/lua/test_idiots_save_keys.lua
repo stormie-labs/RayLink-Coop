@@ -152,13 +152,9 @@ for _, mode in ipairs(modes.names()) do
 		if dik == 42 and MODE == "client" then coop_npc_players.send("npc.comp_go", { x = 12, y = 4, z = 8 }, 0) end
 	end)
 	load_script("coop_main")
-	local adapter = load_script("coop_npc_idiots")
+	local adapter = load_script("coop_mods_useful_idiots")
 	if adapter.on_game_start then adapter.on_game_start() end
-	local file = io.open("gamedata/scripts/coop_srv_idiots.script", "r")
-	if file then
-		file:close()
-		load_script("coop_srv_idiots").on_game_start()
-	end
+	if our_file("scripts", "coop_srv_idiots.script") then load_script("coop_srv_idiots").on_game_start() end
 	if coop.levels.split() then load_script("coop_srv_levels_share").on_game_start() end
 	load({})
 

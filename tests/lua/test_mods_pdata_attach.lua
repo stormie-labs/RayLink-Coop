@@ -27,6 +27,25 @@ local function entry_count(label, key)
 	return n
 end
 
+-- A status line ends with the label of its point ("(label/key)", or "(label)" for a changed mod): several adapters may
+-- probe one script, each point under its own label.
+local function point_line_count(lines, marker, label, key)
+	local full, short = "(" .. label .. "/" .. key .. ")", "(" .. label .. ")"
+	local n = 0
+	for _, line in ipairs(lines) do
+		if line:find(marker, 1, true) and (line:find(full, 1, true) or line:find(short, 1, true)) then n = n + 1 end
+	end
+	return n
+end
+
+local function points_with(marker)
+	local n = 0
+	for _, point in ipairs(C.unattached) do
+		if point.message and point.message:find(marker, 1, true) then n = n + 1 end
+	end
+	return n
+end
+
 local function status(label, key, marker, startup)
 	check(entry_count(label, key) == 1, label .. "/" .. key .. " has one attachment entry")
 	-- A point that is only inactive in this build has no log line of its own: the start sums such points up in one line.
@@ -35,7 +54,9 @@ local function status(label, key, marker, startup)
 	local play_log = LOG
 	LOG = {}
 	C.print_status()
-	check(log_count(LOG, marker) == 1, label .. "/" .. key .. " is visible in coop_status once")
+	-- This point has one line, and every point of the same mod has exactly one line too (no point is listed twice).
+	check(point_line_count(LOG, marker, label, key) == 1 and log_count(LOG, marker) == points_with(marker),
+		label .. "/" .. key .. " is visible in coop_status once")
 	LOG = play_log
 end
 
@@ -62,6 +83,9 @@ check(P.register_module("fixture_save_error") == 1 and P.owns("recovered")
 bind_stalker, surge_manager = {}, {}
 local actor = load_script("coop_mods_pdata_actor")
 actor.on_game_start()
+-- Each player's Lucifer is the build's adapter of G.A.M.M.A. Artefacts Reinvention (the build's set).
+local artefacts = load_script("coop_mods_gamma_artefacts_reinvention")
+artefacts.on_game_start()
 status("pdata_actor.binder.load_state", "load_state", "! mod bind_stalker changed: script table unavailable for load_state,")
 status("pdata_actor.binder.load", "load", "! mod bind_stalker changed: script table unavailable for load,")
 status("pdata_actor.drug_protection", "hit_power", "! mod surge_manager changed: script table unavailable for hit_power")
@@ -74,7 +98,7 @@ check(entry_count("pdata_actor.binder.load_state", "load_state") == 0 and bind_s
 	"binder methods attach when the class resolves")
 check(entry_count("pdata_actor.drug_protection", "hit_power") == 0 and surge_manager.CSurgeManager.hit_power ~= noop,
 	"surge hit_power attaches when the class resolves")
-local lucifer = C.upvalue(actor.on_game_start, "install_lucifer")
+local lucifer = C.upvalue(artefacts.on_game_start, "install_lucifer")
 perk_based_artefacts = { give_info = noop, disable_info = noop }
 lucifer()
 status("pdata_actor.pba.has_alife_info", "has_alife_info", "! mod perk_based_artefacts changed: no function has_alife_info")
@@ -87,15 +111,23 @@ check(entry_count("pdata_actor.pba.has_alife_info", "has_alife_info") == 0
 check(entry_count("pdata_actor.pba.fire_loop", "af_fire_loop") == 0
 	and perk_based_artefacts.artefact_on_equip_functions.af_fire_loop ~= noop, "Lucifer fire loop attaches when the table is present")
 
-local gamma = load_script("coop_mods_pdata_gamma")
-gamma.on_game_start()
+-- The mods of the personal G.A.M.M.A. keys, one adapter each, in the file-name order axr_main starts them.
+local gamma = {}
+for _, name in ipairs({ "coop_mods_3dss", "coop_mods_campfires_on_map", "coop_mods_dao", "coop_mods_gamma_economy",
+	"coop_mods_laser_settings", "coop_mods_trade_computer" }) do
+	if our_file("scripts", name .. ".script") then gamma[#gamma + 1] = load_script(name) end
+end
+local function start_gamma()
+	for _, adapter in ipairs(gamma) do adapter.on_game_start() end
+end
+start_gamma()
 for _, script in ipairs({ "z_3dss_gamma_camo_system", "z_3dss_hide_bones", "z_3dss_reticle_profiles",
 	"tb_rf_receiver_packages", "drx_da_main", "zzz_bas_laser_control", "campfires_on_map_mcm", "bind_trading_computer" }) do
 	status("pdata_gamma." .. script, "<script>", "mod " .. script .. " optional in this build")
 end
 
 zzz_bas_laser_control, campfires_on_map_mcm = {}, {}
-gamma.on_game_start()
+start_gamma()
 status("pdata_gamma.saved_lasers", "saved_lasers", "! mod zzz_bas_laser_control changed: private table unavailable")
 status("pdata_gamma.campfires.save_state", "save_state", "! mod campfires_on_map_mcm changed: no function save_state")
 check(P.owns("saved_lasers_id") and P.owns("saved_lasers") and P.owns("visited_campfires"), "the original save keys remain registered")
@@ -114,14 +146,17 @@ if mode ~= "srv_world" then
 		and log_count(LOG, "private binding unavailable for saved_lasers") == 1, "a later missing holder is logged")
 end
 campfires_on_map_mcm.save_state = function(m) m.visited_campfires = { 123 } end
-C.upvalue(gamma.on_game_start, "campfires")(campfires_on_map_mcm)
+coop_mods_campfires_on_map._test.campfires(campfires_on_map_mcm)
 check(entry_count("pdata_gamma.campfires.save_state", "save_state") == 0, "callable campfire export clears the miss")
 
 if mode ~= "srv_world" then
 	dotmarks_main = { is_invbox_found = noop, is_invbox_searched = noop, is_concealed_stash_marker = noop }
 end
-local pda = load_script("coop_mods_pdata_pda")
-pda.on_game_start()
+local pda = { load_script("coop_mods_dotmarks"), load_script("coop_mods_milspec_pda") }
+local function start_pda()
+	for _, adapter in ipairs(pda) do adapter.on_game_start() end
+end
+start_pda()
 if mode == "srv_world" then
 	status("pda.dotmarks.main", "<script>", "mod dotmarks_main optional in this build")
 	status("pda.dotmarks.hud", "<script>", "mod ui_hud_dotmarks optional in this build")
@@ -135,7 +170,7 @@ status("pda.ish_kill_tracker", "<script>", "mod ish_kill_tracker optional in thi
 ui_hud_dotmarks = { validate_object_tables = noop }
 ish_kill_tracker = { save_state = noop, invalid_body_record = noop }
 if mode == "srv_world" then item_milpda = {} end
-pda.on_game_start()
+start_pda()
 check(entry_count("pda.dotmarks.main", "<script>") == 0 and entry_count("pda.dotmarks.hud", "<script>") == 0
 	and dotmarks_main.is_invbox_found ~= noop and ui_hud_dotmarks.validate_object_tables ~= noop,
 	"Dotmarks clears both points and wraps its methods once both scripts resolve")

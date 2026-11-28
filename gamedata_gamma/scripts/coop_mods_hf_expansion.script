@@ -1,0 +1,152 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - 349- Hideout Furniture Expansion - Maid & HarukaSai (gamedata\scripts\coop_mods_hf_expansion.script):
+	ui_stove_furniture (the stove's dialog, its box and its cooking), bind_table_fan (the fan's toggle),
+	bind_digital_clock_furniture; the freezing of both binders goes through Hideout Furniture's request
+	(coop_mods_hf.freeze_class).
+
+	The stove's box is world state: the host resolves it (the mod's access_inventory, the link in m_data.stove_stashes) and a
+	client asks Hideout Furniture's box request for it (coop_mods_hf.box_ask: mods.hf_box / mods.hf_box_r); cooking waits for
+	the box online before the mod moves its content. Packing the stove up from its dialog goes through the furniture's
+	pickup request (coop_mods_hf.pickup_dialog).
+
+	The fan: its stock toggle flips hf_obj_manager's is_on; the toggle runs at the authority of the player's current map
+	(Hideout Furniture's adapter, coop_mods_hf.device_toggle) and the hf_data mirror carries the new state to the save and
+	to the stock binders.
+
+	  mods.hft_fan    player -> authority of his map   { o fan }   (id in host numbering)
+--]]
+
+local core = coop_mods_core
+local hf = coop_mods_hf
+
+local function install_fan()
+	local binder = core.mod("bind_table_fan")
+	local label = "bind_table_fan.toggle_fan"
+	if not core.wrap(binder, "toggle_fan", label, nil, "bind_table_fan", { required = false }) then return end
+	local toggle = hf.device_toggle("bind_table_fan.init", "hft_fan")
+	if not toggle then return end
+	core.set_limit("hft_fan", 5, 2)
+	local registered = core.on("hft_fan", toggle, "host")
+	if not core.wrap(nil, "handler", label, nil, "bind_table_fan",
+		{ required = true, present = not not registered, reason = "could not register hft_fan" }) then return end
+	core.wrap(binder, "toggle_fan", label, hf.toggle_request("hft_fan", toggle))
+end
+
+local function install_stove()
+	local us = core.mod("ui_stove_furniture")
+	local can_access = core.wrap(us, "access_inventory", "ui_stove_furniture.access_inventory", nil, "ui_stove_furniture", { required = false })
+	local cls = us and us.UICookStove
+	local stove_policy = { required = true }
+	if not can_access then
+		if us then
+			core.wrap(us, "start_dialog", "ui_stove_furniture.start_dialog", nil, "ui_stove_furniture", stove_policy)
+			for _, method in ipairs({ "Pickup", "Close", "OpenCookUI", "UseCook" }) do
+				local point = "UICookStove." .. method
+				core.wrap(cls, cls and method or point, "ui_stove_furniture." .. point, nil, "ui_stove_furniture", stove_policy)
+			end
+		end
+		return
+	end
+	hf.add_installed("hf_expansion")
+	core.wrap(cls, cls and "Pickup" or "UICookStove.Pickup", "ui_stove_furniture.UICookStove.Pickup",
+		hf.pickup_dialog("obj_id", true), "ui_stove_furniture", stove_policy)
+	local _, orig_access = core.wrap(us, "access_inventory", "ui_stove_furniture.access_inventory", function(orig)
+		return function(obj, ...)
+			if not (core.active() and obj) or coop_mode.writes(obj:id()) then return orig(obj, ...) end
+			if coop_mode.is_player_mirror() then hf.box_ask("stove", obj:id(), hf.box_open) end
+		end
+	end)
+	local function resolve(obj)
+		orig_access(obj)
+		RemoveTimeEvent(obj:id(), "container") -- the box opens for the requester, not on the host
+		local t = alife_storage_manager.get_state().stove_stashes
+		return type(t) == "table" and t[obj:id()] or nil
+	end
+	hf.add_box("stove", resolve, "stove_stashes")
+	core.wrap(us, "start_dialog", "ui_stove_furniture.start_dialog", function(orig)
+		return function(obj_id, ...)
+			if core.is_client() and type(obj_id) == "number" and not hf.box_link("stove", obj_id) then
+				hf.box_ask("stove", obj_id, nil) -- the link is known before a button needs it
+			end
+			return orig(obj_id, ...)
+		end
+	end)
+	local cook_wait = setmetatable({}, { __mode = "k" })
+	local function same_stove(self, pending)
+		return core.active() and not pending.cancelled and self.obj_id == pending.id and self:IsShown()
+			and level.object_by_id(pending.id) and db.actor and db.actor:id() == pending.actor
+	end
+	core.wrap(cls, cls and "Close" or "UICookStove.Close", "ui_stove_furniture.UICookStove.Close", function(orig)
+		return function(self, ...)
+			local pending = cook_wait[self]
+			if pending and pending.moved then pending.cancelled = true else cook_wait[self] = nil end
+			return orig(self, ...)
+		end
+	end, "ui_stove_furniture", stove_policy)
+	core.wrap(cls, cls and "OpenCookUI" or "UICookStove.OpenCookUI", "ui_stove_furniture.UICookStove.OpenCookUI", function(orig)
+		return function(self, ...)
+			local pending = cook_wait[self]
+			if not pending or not pending.moved then return orig(self, ...) end
+			cook_wait[self] = nil
+			if same_stove(self, pending) and level.object_by_id(pending.box) then return orig(self, ...) end
+			if db.actor and db.actor:id() == pending.actor then us.GUI_on_hide("UICook") end
+			return true
+		end
+	end, "ui_stove_furniture", stove_policy)
+	core.wrap(cls, cls and "UseCook" or "UICookStove.UseCook", "ui_stove_furniture.UICookStove.UseCook", function(orig)
+		return function(self, ...)
+			if not (core.active() and coop_mode.actor_is_player()) then return orig(self, ...) end
+			local id = self.obj_id
+			local obj = id and level.object_by_id(id)
+			if not (obj and db.actor) then return end
+			local section = ini_sys:r_string_ex(obj:section(), "integrated_storage")
+			local box_id = hf.box_link("stove", id)
+			local mirror = coop_mode.is_player_mirror()
+			if not section or section == "" then
+				if not box_id and mirror then return core.hud("st_coop_mods_hf_syncing", "The stove's storage is still syncing, try again.") end
+				return orig(self, ...)
+			end
+			local pending = cook_wait[self]
+			if pending and (pending.moved or (pending.id == id and time_global() < pending.until_ms)) then return end
+			pending = { id = id, actor = db.actor:id(), until_ms = time_global() + 20000 }
+			cook_wait[self] = pending
+			local function wait_for_box(box_id)
+				if cook_wait[self] ~= pending or not same_stove(self, pending) then return end
+				core.when_online(box_id, section, function()
+					if cook_wait[self] ~= pending then return end
+					local box = level.object_by_id(box_id)
+					if not (same_stove(self, pending) and hf.box_link("stove", id) == box_id and box and box:section() == section) then
+						cook_wait[self] = nil
+						return
+					end
+					self:GiveStashToActor(box_id)
+					pending.moved, pending.box = true, box_id
+				end, 10000)
+			end
+			if box_id then
+				pending.until_ms = time_global() + 10000
+				wait_for_box(box_id)
+			elseif coop_mode.writes(id) then
+				wait_for_box(resolve(obj))
+			elseif mirror then
+				core.hud("st_coop_mods_hf_syncing", "The stove's storage is still syncing, try again.")
+				hf.box_ask("stove", id, wait_for_box)
+			end
+		end
+	end, "ui_stove_furniture", stove_policy)
+end
+
+local function install_frozen()
+	local clock = rawget(_G, "bind_digital_clock_furniture") and core.mod("bind_digital_clock_furniture")
+	if clock then hf.freeze_class(clock, "haru_placeable_digital_clock_wrapper", "bind_digital_clock_furniture") end
+	local fan = rawget(_G, "bind_table_fan") and core.mod("bind_table_fan")
+	if fan then hf.freeze_class(fan, "haru_placeable_fan_wrapper", "bind_table_fan") end
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("hf", "install_stove", install_stove)
+	core.install("hf", "install_frozen", install_frozen)
+	core.install("hf_toggles", "bind_table_fan", install_fan)
+end

@@ -64,6 +64,7 @@ weapon_showcase = {
 }
 
 start_all() -- coop_mods_hf.on_game_start registers hf_showcase_display (install_gadgets)
+load_script("coop_mods_trade_computer").on_game_start()
 modes.install(coop_mode, name)
 local M = coop_mods_move_limits
 M.on_game_start() -- hf_capacity (axr_main runs every script's on_game_start in the game)

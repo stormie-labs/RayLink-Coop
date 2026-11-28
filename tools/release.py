@@ -26,10 +26,11 @@ verify   gates from the last release tag of the channel (the newest local b* or 
          then both working trees clean (no tracked change; no untracked product file), the exact numbered exe stamp at
          or above the minimum declared in package.ps1, the package
          (entries, layers byte for byte with the working files AND with HEAD's blobs: only committed files ship;
-         release.txt, fomod version), the public diff free of secret-like text, the notes free of the lines the owner
-         forbade. Writes temp/<tag>/verified.json with the notes' SHA-256. Talks to no network. The exe is copied into
-         temp/<tag>/ first: the gate, the label, the hash, the package comparison and draft's upload all use that one
-         copy, and verify refuses when it changed while verify ran (review 6, residual a).
+         release.txt, fomod version, raylink_parts.txt as parts_text yields it), the public diff free of secret-like
+         text, the notes free of the lines the owner forbade. Writes temp/<tag>/verified.json with the notes' SHA-256.
+         Talks to no network. The exe is copied into temp/<tag>/ first: the gate, the label, the hash, the package
+         comparison and draft's upload all use that one copy, and verify refuses when it changed while verify ran
+         (review 6, residual a).
 draft    (GitHub) refuses unless verified.json is of this tag and channel, both HEADs are the verified ones, the notes
          are the verified ones, the --since tag is the last published release of the channel on GitHub (an override:
          an ancestor of it) (stable: and dev-<N> is published on the same project commit); then pushes the tag (and
@@ -57,7 +58,11 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import asdict, dataclass
-from typing import Callable, Optional, Sequence
+from typing import Callable, Iterable, NamedTuple, Optional, Sequence
+
+# -I omits the script directory
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import check_sets  # noqa: E402  (its parse_sets is the one reader of tools/sets.txt)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ORG = "stormie-labs"
@@ -68,9 +73,37 @@ DEFAULT_EXE = ROOT / "engine-ci" / "_build" / "_game" / "bin_dbg" / "AnomalyDX11
 PROTOCOL_HEADER = ROOT / "engine" / "src" / "xrCoop" / "coop_protocol.h"
 SECRET_PATTERNS = [rb"gh[pousr]_[A-Za-z0-9]{30,}", rb"github_pat_[A-Za-z0-9_]{40,}",
                    rb"sk-(?:proj-)?[A-Za-z0-9_-]{40,}", rb"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"]
-# (prefix in the package, folder in the project, (repository, path of that folder in it))
-LAYER_DIRS = [("Anomaly Coop - Core/gamedata/", "gamedata"), ("Anomaly Coop - Engine/gamedata/", "engine/gamedata"),
-              ("Anomaly Coop - GAMMA/gamedata/", "gamedata_gamma")]
+
+
+class Part(NamedTuple):
+    """One part of the package: one MO2 mod."""
+    folder: str       # its folder in the package, the name of the MO2 mod
+    source: str       # the project folder its gamedata/ is staged from and compared with
+    readme: str = ""  # a file of packaging/ it carries beside its gamedata/
+    note: str = ""    # what anomaly-coop-release.txt says of it after its name
+
+
+ENGINE_PART, CORE_PART = "Anomaly Coop - Engine", "Anomaly Coop - Core"
+# The parts of the package, in the order its release text names them: the one map of the parts and the project folders
+# they come from. tools/package.ps1 stages what it lists (print_layout), parts_text gives each part its builds, verify
+# compares each part's gamedata/ with its project folder, so a new build set's part is one row here.
+PARTS = (
+    # the engine build's scripts and configs (it knows no mod and goes into every build, MOD-1); lowest priority in
+    # MO2, covering only the modded exes of the game folder; it also carries bin/EXE_NAME
+    Part(ENGINE_PART, "engine/gamedata"),
+    # our mod, highest priority; it also carries PARTS_FILE
+    Part(CORE_PART, "gamedata"),
+    # the G.A.M.M.A. build set (patches for G.A.M.M.A. mods), right above Core
+    Part("Anomaly Coop - GAMMA", "gamedata_gamma", readme="readme_gamma.txt", note="G.A.M.M.A. only"),
+)
+# raylink_parts.txt tells the launcher which part goes into which build: it installs the "*" parts and the parts of the
+# chosen build, never another build's part. parts_text is the one writer of that text, from the declaration of the sets
+# beside this tool: tools/package.ps1 runs write_parts on its stage, verify compares the archive's file with parts_text.
+PARTS_FILE = f"{CORE_PART}/raylink_parts.txt"
+PARTS_HEADER = ("; written by tools/package.ps1 from tools/sets.txt: which part of this package goes into which build of "
+                "the game")
+INSTALLER_DIR = "fomod"
+SETS = pathlib.Path(__file__).with_name("sets.txt")
 NOTES = ("notes-coop.md", "notes-engine.md")
 TAG_RX = {"dev": re.compile(r"dev-(\d+)(?:\.(\d+))?"), "stable": re.compile(r"b(\d+)(?:\.(\d+))?(?:-r(\d+))?")}
 
@@ -317,9 +350,14 @@ def check_exe_stamp(n: Names, data: bytes) -> None:
         raise Refused(f"RayLink Engine {stamp} is below the minimum supported engine build b{floor[1]}")
 
 
+def source_repository(root: pathlib.Path, source: str) -> tuple[pathlib.Path, str]:
+    """(the repository that holds the project folder `source`, the folder's path in it): engine/... is the engine's."""
+    return (root / "engine", source[len("engine/"):]) if source.startswith("engine/") else (root, source)
+
+
 def head_blobs(run: Runner, root: pathlib.Path, source: str) -> dict[str, str]:
     """path under the project -> blob id at HEAD of the repository that holds source (engine/gamedata: the engine's)."""
-    repo, inside = (root / "engine", source[len("engine/"):]) if source.startswith("engine/") else (root, source)
+    repo, inside = source_repository(root, source)
     prefix = "engine/" if source.startswith("engine/") else ""
     out: dict[str, str] = {}
     for item in must(run, ["git", "ls-tree", "-r", "-z", "HEAD", "--", inside], repo).split("\0"):
@@ -330,12 +368,71 @@ def head_blobs(run: Runner, root: pathlib.Path, source: str) -> dict[str, str]:
     return out
 
 
+def parts_text(folders: Iterable[str], root: pathlib.Path = ROOT) -> str:
+    """The raylink_parts.txt of a package whose top-level folders are `folders`: one line per part folder (the installer
+    is no part), sorted. The engine knows no mod (MOD-1) and goes into every build; another part goes where the set of
+    tools/sets.txt that declares its project folder (PARTS) goes: a common or an anomaly set into every build ("*"), a
+    build set into that build only. A declaration check_sets refuses and a part of no declared folder are refused, and
+    so is a set that no part carries while its folder exists in the project `root`: a guessed line would hand one
+    build's set to another build, or leave a build without its set. A set declared ahead of its folder is no error
+    (tools/sets.txt) and has no part and no line yet."""
+    try:
+        sets = check_sets.parse_sets(SETS.read_text(encoding="utf-8-sig"))
+    except (OSError, check_sets.SetsError) as e:
+        raise Refused(f"tools/sets.txt: {e}")
+    sources = {part.folder: part.source for part in PARTS}
+    lines, carried = [PARTS_HEADER, "[parts]"], set()
+    for part in sorted(set(folders) - {INSTALLER_DIR}):
+        if part == ENGINE_PART:
+            lines.append(f"{part} = *")
+            continue
+        source = sources.get(part)
+        if source is None:
+            raise Refused(f"part {part}: no row in PARTS of tools/release.py, so no set of tools/sets.txt can say "
+                          "which builds it goes into")
+        decl = next((s for s in sets if s.folder.casefold() == source.casefold()), None)
+        if decl is None:
+            raise Refused(f"part {part}: no set of tools/sets.txt declares the folder it comes from ({source}/)")
+        carried.add(decl.name)
+        lines.append(f"{part} = {decl.name if decl.kind == 'build' else '*'}")
+    for decl in sets:
+        if decl.name not in carried and (root / decl.folder).is_dir():
+            raise Refused(f"set {decl.name} of tools/sets.txt ({decl.folder}/) is in no part of the package")
+    return "\n".join(lines) + "\n"
+
+
+def print_layout() -> int:
+    """tools/package.ps1 runs this (python -I -B -c) for the parts it stages: one line of JSON with the engine part, the
+    core part, PARTS_FILE and every row of PARTS in order. JSON escapes every letter outside ASCII, so a part's name
+    reaches PowerShell whatever the console's code page."""
+    print(json.dumps({"engine": ENGINE_PART, "core": CORE_PART, "parts_file": PARTS_FILE,
+                      "parts": [part._asdict() for part in PARTS]}))
+    return 0
+
+
+def write_parts(stage: str) -> int:
+    """tools/package.ps1 runs this on its stage (python -I -B -c) so that the package carries the text verify expects:
+    writes PARTS_FILE for the stage's top-level folders, UTF-8 without BOM, LF, and prints its lines. A refusal is
+    printed, nothing is written, and the exit code is 1."""
+    root = pathlib.Path(stage)
+    try:
+        text = parts_text(path.name for path in root.iterdir() if path.is_dir())
+    except Refused as e:
+        print(e)
+        return 1
+    (root / PARTS_FILE).write_bytes(text.encode("utf-8"))
+    print(f"{PARTS_FILE}: {'; '.join(text.splitlines()[2:])}")
+    return 0
+
+
 def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash: str, project: str, engine: str,
                   protocol: Optional[int], run: Optional[Runner] = None) -> dict:
     """The package against the sources (from audit_package.py and the verify of b56 / dev-42.1). With a runner, every
     layer entry must also be HEAD's blob of that file: only committed (and so gated) files ship."""
     compared = 0
-    blobs = {source: head_blobs(run, root, source) for _, source in LAYER_DIRS} if run else {}
+    # (prefix in the package, folder in the project) of every part's gamedata/
+    layers = [(f"{part.folder}/gamedata/", part.source) for part in PARTS]
+    blobs = {source: head_blobs(run, root, source) for _, source in layers} if run else {}
     with zipfile.ZipFile(archive) as package:
         if package.testzip() is not None:
             raise Refused("the package has a broken entry")
@@ -344,7 +441,7 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
             raise Refused("duplicate entries in the package")
         if any("\\" in x or x.startswith("/") or ".." in x.split("/") for x in names):
             raise Refused("an entry path is not relative")
-        if sha256(package.read(f"Anomaly Coop - Engine/bin/{EXE_NAME}")) != exe_hash:
+        if sha256(package.read(f"{ENGINE_PART}/bin/{EXE_NAME}")) != exe_hash:
             raise Refused("the package's exe is not the exe being released")
         text = package.read("anomaly-coop-release.txt").decode("utf-8-sig")
         wanted = [f"Anomaly Coop {n.version}", project[:7], engine[:7], exe_hash]
@@ -359,12 +456,18 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
         if version is None or version.text != n.version:
             raise Refused(f"fomod/info.xml version is not {n.version}")
         ET.fromstring(package.read("fomod/ModuleConfig.xml"))
+        if PARTS_FILE not in names:
+            raise Refused(f"the package has no {PARTS_FILE} (tools/package.ps1 writes it): the launcher could not tell "
+                          "which part goes into which build")
+        parts = parts_text((name.split("/", 1)[0] for name in names if "/" in name), root)
+        if package.read(PARTS_FILE) != parts.encode("utf-8"):
+            raise Refused(f"{PARTS_FILE} is not what tools/sets.txt yields for this package: package it again")
         for name in names:
             if name.endswith("/"):
                 continue
             if any(part in name for part in ("/temp/", "__pycache__")) or name.endswith((".pdb", ".log", ".pyc", ".env")):
                 raise Refused(f"a file that must not ship: {name}")
-            for prefix, source in LAYER_DIRS:
+            for prefix, source in layers:
                 if name.startswith(prefix):
                     data = package.read(name)
                     rel = source + "/" + name[len(prefix):]
@@ -434,8 +537,13 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
     for repo in (root, engine):
         if must(run, ["git", "status", "--porcelain", "--untracked-files=no"], repo):
             raise Refused(f"uncommitted changes in {repo.name}")
-    # an untracked product file is in no HEAD and in no mark (the engine's: the exe may hold it; review 3, C12)
-    for repo, paths in ((root, ["gamedata", "gamedata_gamma"]), (engine, ["src", "gamedata"])):
+    # an untracked product file is in no HEAD and in no mark (the engine's: the exe may hold it; review 3, C12): the
+    # project folder of every part, and the engine's source
+    product: dict[pathlib.Path, list[str]] = {root: [], engine: ["src"]}
+    for part in PARTS:
+        repo, inside = source_repository(root, part.source)
+        product[repo].append(inside)
+    for repo, paths in product.items():
         untracked = must(run, ["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], repo)
         if untracked:
             raise Refused(f"untracked product files in {repo.name}: "

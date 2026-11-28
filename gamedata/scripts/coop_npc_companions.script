@@ -36,8 +36,8 @@
 	  "passes to the host for good": nobody finds his companions gone after a reconnect, and over "waits for him": the group
 	  is not left with idle companions.
 	Every "the actor" of a companion is its leader:
-	  axr_beh and the combat of Useful Idiots run with_identity; Useful Idiots' follower list is per leader (formations);
-	  who is an enemy (on_enemy_eval) is judged for the leader; offline travel: get_current_task of a squad that goes to
+	  axr_beh runs with_identity, and so do the mods' companion code their adapters hand to it (lead_for, led_here);
+	  who is an enemy (a mod's on_enemy_eval rule, offer_enemy_eval) is judged for the leader; offline travel: get_current_task of a squad that goes to
 	  "the actor" (target 0, the stock's scripted_target) goes to the leader instead, and Useful Idiots' offline rule stays;
 	  the keys, the wheel, the panel and the squad list of the host cover the squads he leads (filtered companion_squads,
 	  own_squads_only); a client's orders reach his companions at any distance; a client's go-to key: npc.comp_go.
@@ -55,10 +55,13 @@
 	  world server took it, npc.comp_drop with m; the save keeps the owner of a squad on its way); a squad the stock forbids to teleport
 	  (told to wait, the Fanatic) stays and keeps its leader's entry. A map server does this with nobody left on its level too; the world
 	  server stands in for a level nobody leads (a level entered together leaves a squad behind while its leader comes along).
-	A client's "my companions" (list_actor_squad_by_id, NPC.getCompanions) are the NPCs npc.comp_info says he controls: the stock table
-	  is empty or false there. Not covered: the stock's panel on a client (activate_hud is an axr_companions callback, host), the
-	  orders of Useful Idiots' wheel and keys on a client (this file forwards none of them), unstuck()'s distance to the host, the overweight
-	  gate on a client.
+	A client's "my companions" (list_actor_squad_by_id, a mod's list through client_own_ids) are the NPCs npc.comp_info says he
+	  controls: the stock table is empty or false there. Not covered: the stock's panel on a client (activate_hud is an axr_companions
+	  callback, host), unstuck()'s distance to the host, the overweight gate on a client.
+	Hooks for the adapters of the mods that extend the companions (MOD-5): set_go_key (the client's go-to key), set_go_order (a
+	  member's go-to on the host), offer_enemy_eval (who is an enemy, run as the leader), set_travel_rule (do his squads travel with
+	  him on a trip on his map); the questions lead_for, led_here, client_own_ids, players_lead, players_lead_anywhere, own_squads
+	  and the action bring_now.
 
 	Events (ids in host numbering):
 	  npc.comp       client -> host  { f = "module.function", i = npc, d = dialog id }
@@ -71,21 +74,19 @@
 	  npc.comp_item  client -> host  { i = npc, o = item, g = true: gave, false: took }
 	  npc.comp_items host -> client  { i = npc, s = "id,id,...": what the group may take back }
 	  npc.comp_bring client -> the authority of his level  {}: he just moved on his map by a trip, his following squads come to him;
-	                 { f = true }: FFT's companion key (bring_companions_to_actor(true)): they come at once, past FFT's switch
+	                 { f = true }: a mod's companion key (bring_now): they come at once, past the trip rule
 	  The count of companions per player (npc.comp_count) and G_FLAT's individual recruit (npc.comp_one): coop_npc_companions_hire.
-	A trip on one's own map (Fair Fast Travel, backpack travel, a guide, a "yes" to another player's trip; coop_economy_travel calls
+	A trip on one's own map (a fast travel, backpack travel, a guide, a "yes" to another player's trip; coop_economy_travel calls
 	  bring_mine): the squads the traveller leads that may follow (may_follow: not told to wait, not a hostage), less a member that waits,
-	  come to him, as FFT's bring_companions_to_actor does in single player, and only while FFT's switch (companions_travel_with_actor) is
-	  on; a game_fast_travel without that switch (the stock one) brings nobody on such a trip. The authority moves them: the host's own
-	  at once; a client's from his word, which carries nothing it trusts: the squads are those the sender's character leads, the place
-	  is that character as the authority sees it, once its view of him moved (it lags a snapshot) or after BRING_WAIT_MS. FFT's own
-	  walk over the stock table runs on the host for the squads he leads only (wrap_fft), on a client for none (his table is no truth).
+	  come to him, and only while the trip rule a mod's adapter set says so (set_travel_rule); without one (the stock fast travel moves
+	  only the actor) nobody is brought on such a trip. The authority moves them: the host's own at once; a client's from his word, which
+	  carries nothing it trusts: the squads are those the sender's character leads, the place is that character as the authority sees
+	  it, once its view of him moved (it lags a snapshot) or after BRING_WAIT_MS.
 	Stock functions wrapped: dialogs_axr_companion.<the actions below>, is_not_actor_companion,
 	dm_init_is_actor_companion, dialogs_lostzone and dialogs_agr_u companion setters (if present),
 	axr_beh.action_beh.execute, sim_squad_scripted:get_current_task, axr_companions.cycle_state, move_to_point,
 	list_actor_squad_by_id, get_nearby_companion, is_assigned_item, is_assigned_companion, transfer_item, companion_squad_can_teleport,
-dismiss_special_squad; xr_effects.force_talk; of Useful Idiots
-	NPC.getCompanions, getTargetCompanion, the surge patch's companion helpers, onEvalEnemy, its combat actions.
+	dismiss_special_squad; xr_effects.force_talk; the enemy rule offered by a mod's adapter (offer_enemy_eval).
 --]]
 
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
@@ -153,7 +154,9 @@ local view = {} -- client: NPC id -> peer who holds control of it (npc.comp_info
 local waiting_flags = {} -- client: NPC id -> flags that came while the NPC was not here
 local visible = {} -- client: NPC id -> { item id = true }: what the leader may take back (npc.comp_items)
 local asked = false -- client: this Lua state asked the host for everything (npc.comp_req)
-local every_companion = 0 -- host: > 0 while Useful Idiots' surge code runs: it needs every companion, whoever leads
+local go_key_rule, go_order, travel_rule -- the hooks an adapter set (set_go_key, set_go_order, set_travel_rule); nil: the stock's
+local enemy_offers = {} -- { module, key, rank } of offer_enemy_eval, run as the leader at the patch time
+local enemy_rule_patched = false -- the patch time is over: an offer now comes too late
 local stats = { cmd_out = 0, cmd_in = 0, refused = 0, refused_talk = 0, info_out = 0, info_in = 0, follow = 0, task_squads = 0,
 	lead = 0, lead_refused = 0, go = 0, recall = 0, bring = 0 }
 local RECRUIT_TALK_MS = 5000 -- a recruit within this long after a talk with the squad
@@ -224,11 +227,6 @@ end
 
 local function on_other_level(a, b)
 	return transfer ~= nil and transfer.on_other_level(a, b)
-end
-
-local function idiots_lib(name)
-	local t = type(package) == "table" and package.loaded and package.loaded[name]
-	return type(t) == "table" and t or nil
 end
 
 -------------------------------------------------------------------------------
@@ -329,7 +327,7 @@ end
 
 -- Client: the NPCs of the squads this player leads, by the authority's word (npc.comp_info). The stock table is no help here: its rows
 -- are false after a load until squad_on_first_update, a host-domain callback, and a recruit writes it on the authority only.
-local function client_own_ids()
+function client_own_ids()
 	local me, ids = P.self_peer(), {}
 	for id, peer in pairs(view) do
 		if peer == me then ids[#ids + 1] = id end
@@ -416,13 +414,9 @@ local function patch_items()
 	end
 end
 
--- Client: the go-to order of the stock (kCUSTOM3) or of Useful Idiots (its point key).
+-- Client: the key of the go-to order: the stock's kCUSTOM3, or the one a mod's adapter set (set_go_key).
 local function go_key(dik)
-	local mcm = idiots_lib("illish.lib.npc") and _G["ui_mcm"]
-	if mcm then
-		local key = mcm.get("idiots/keybinds/point/move_key")
-		return key ~= nil and key > 0 and key == dik and mcm.get_mod_key(mcm.get("idiots/keybinds/point/move_mod")) and true or false
-	end
+	if go_key_rule then return go_key_rule(dik) end
 	return dik_to_bind(dik) == key_bindings.kCUSTOM3
 end
 
@@ -858,24 +852,20 @@ local function host_on_item(t, from)
 	end
 end
 
--- A client's go-to: stock move_to_point or Useful Idiots' point key, for the squads he leads.
+-- A client's go-to, for the squads he leads: the stock's follow state at the spot, or a mod's go-to order (set_go_order).
 local function host_on_go(t, from)
 	if not (t.x == t.x and t.y == t.y and t.z == t.z and type(t.x) == "number" and type(t.y) == "number" and type(t.z) == "number") then
 		return -- a peer's numbers: nan is the one that differs from itself
 	end
 	local pos = vector():set(t.x, t.y, t.z)
-	local NPC = idiots_lib("illish.lib.npc")
-	local mcm = NPC and _G["ui_mcm"]
-	local wait, guard = mcm and mcm.get("idiots/options/autoWait"), mcm and mcm.get("idiots/options/autoGuard")
+	local order = go_order
 	for id in pairs(squad_ids()) do
 		local squad = alife_object(id)
 		if squad and control_peer(squad) == from and not axr_task_manager.hostages_by_id[squad:commander_id()] then
 			for _, o in ipairs(members(squad)) do
 				stats.go = stats.go + 1
-				if NPC then
-					NPC.moveToPoint(o, pos)
-					if wait then NPC.setState(o, "movement", "wait", true) end
-					if guard then NPC.setState(o, "combat", "guard", true) end
+				if order then
+					order(o, pos)
 				else
 					local lvid = level.vertex_id(pos)
 					axr_companions.set_companion_to_follow_state(o)
@@ -927,7 +917,7 @@ local function patch_beh()
 end
 
 -- The leader of this companion for stock code outside axr_beh; nil: run it as it is.
-local function lead_for(npc)
+function lead_for(npc)
 	if P.host_on() and not P.in_identity() then return follows(npc) end
 	return nil
 end
@@ -939,18 +929,13 @@ refuse_dismiss = function(npc, dialog_id)
 	return true
 end
 
-local function run_as_leader(cls, name)
-	local f = cls and cls[name]
-	if type(f) ~= "function" then return end
-	cls[name] = function(self, ...)
-		local lead = lead_for(self.object)
-		if lead then return P.with_identity(lead, f, self, ...) end
-		return f(self, ...)
-	end
-end
+-- Do players of this process's world lead companion squads: here (players_lead), or here or on another authority's level
+-- (players_lead_anywhere, the companion handoff hooks)?
+function players_lead() return next(leaders) ~= nil end
+function players_lead_anywhere() return players_lead() or (transfer and transfer.has_remote_leaders()) or false end
 
--- The squads of the stock table the player of this process leads (false: loaded, no update yet).
-local function own_of(all)
+-- The squads of the stock table `all` the player of this process leads (false: loaded, no update yet).
+function own_squads(all)
 	local own = {}
 	for id, squad in pairs(all) do
 		if not squad or (control_peer(squad) == P.self_peer() and not far_leader(id)) then own[id] = squad end
@@ -963,115 +948,101 @@ local function own_squads_only(ac, name)
 	local f = ac[name]
 	if type(f) ~= "function" then return end
 	ac[name] = function(...)
-		if not (P.host_on() and (next(leaders) ~= nil or (transfer and transfer.has_remote_leaders()))) then return f(...) end
-		local all, own = ac.companion_squads, own_of(ac.companion_squads)
+		if not (P.host_on() and players_lead_anywhere()) then return f(...) end
+		local all, own = ac.companion_squads, own_squads(ac.companion_squads)
 		ac.companion_squads = own
 		local res = { pcall(f, ...) }
 		ac.companion_squads = all
 		if not res[1] then error(res[2], 0) end
 		return unpack(res, 2)
 	end
-end
-
--- Fair Fast Travel's bring_companions_to_actor (its time event after a trip on the same map) walks the stock table: on the host that holds
--- the squads of every player, and a client's would be dragged to the host. It sees the host's own; a client's machine none (its table is
--- no truth, bring_mine asks the authority). Read through the module at call time (game_fast_travel.bring_companions_to_actor), so the
--- wrapper goes on in the update too, over a later patch.
-local function wrap_fft()
-	local fft = rawget(_G, "game_fast_travel")
-	local f = type(fft) == "table" and fft.bring_companions_to_actor
-	if type(f) ~= "function" or f == orig.fft_wrapped then return end
-	local function wrapped(...)
-		local ac = axr_companions
-		local all = ac and ac.companion_squads
-		if type(all) ~= "table" then return f(...) end
-		local own
-		if P.client_live() then
-			own = {}
-			-- FFT's companion key calls it forced (on_key_release): the authority of his map brings the squads he leads
-			-- at once, past FFT's switch (host_on_bring); the time event after a trip is bring_mine's
-			local forced = ...
-			if forced == true and installed then P.send(EV_BRING, { f = true }, 0) end
-		elseif P.host_on() and (next(leaders) ~= nil or (transfer and transfer.has_remote_leaders())) then
-			own = own_of(all)
-		else
-			return f(...)
-		end
-		ac.companion_squads = own
-		local res = { pcall(f, ...) }
-		ac.companion_squads = all
-		if not res[1] then error(res[2], 0) end
-		return unpack(res, 2)
-	end
-	orig.fft_wrapped = wrapped
-	fft.bring_companions_to_actor = wrapped
 end
 
 -- Is this companion led by the player the code runs for: the one under with_identity, else the host?
-local function led_here(npc)
+function led_here(npc)
 	local lead = follows(npc)
 	if P.in_identity() then return lead ~= nil and lead:id() == db.actor:id() end
 	return lead == nil
 end
 
--- Useful Idiots keeps "the companions" in one list. Its formations, the panel and the keys want those of one player; its surge
--- rules protect or expose every companion alike.
-local function patch_idiots(NPC)
-	local get, target = NPC.getCompanions, NPC.getTargetCompanion
-	NPC.getCompanions = function()
-		if P.client_live() then -- the wheel opened only on a companion under the cursor: getTargetCompanion reads the NPC's flag
-			local own = {}
-			for _, id in ipairs(client_own_ids()) do
-				local npc = level.object_by_id(id)
-				if npc and npc:alive() then own[#own + 1] = npc end
-			end
-			return own
-		end
-		local list = get()
-		if not (P.host_on() and next(leaders) ~= nil) or every_companion > 0 then return list end
-		local own = {}
-		for _, npc in ipairs(list) do
-			if led_here(npc) then own[#own + 1] = npc end
-		end
-		return own
-	end
-	NPC.getTargetCompanion = function(...)
-		local npc = target(...)
-		if npc and lead_for(npc) then return nil end
-		return npc
-	end
-	local surge = idiots_lib("illish.patches.surge_manager")
-	for _, name in ipairs({ "obfuscateCompanions", "addCompanionStoryIds", "removeCompanionStoryIds" }) do
-		local f = surge and surge[name]
-		if type(f) == "function" then
-			surge[name] = function()
-				every_companion = every_companion + 1
-				local ok, err = pcall(f)
-				every_companion = every_companion - 1
-				if not ok then error(err, 0) end
-			end
-		end
-	end
-	for _, name in ipairs({ "assault", "guard", "snipe", "support" }) do
-		local m = _G["idiots_combat_" .. name]
-		local cls = m and m["action_combat_" .. name]
-		run_as_leader(cls, "initialize")
-		run_as_leader(cls, "execute")
-	end
+-- A client's word that the squads he leads come to him at once (a mod's companion key; host_on_bring brings them past the
+-- trip rule). -> whether it was sent
+function bring_now()
+	if not (installed and P.client_live()) then return false end
+	return P.send(EV_BRING, { f = true }, 0)
 end
 
--- "He is with me" and its Useful Idiots replacement: no fight between a companion and whoever is no enemy of "the actor".
+-------------------------------------------------------------------------------
+-- Hooks for the adapters of the mods that extend the companions (MOD-5). An adapter sets them from its on_game_start, which
+-- comes before this file's (axr_main starts the scripts in file-name order).
+-------------------------------------------------------------------------------
+-- set_go_key(fn): fn(dik) -> bool is the client's go-to key in place of the stock's kCUSTOM3.
+function set_go_key(fn)
+	if fn ~= nil and type(fn) ~= "function" then return false end
+	go_key_rule = fn
+	return true
+end
+
+-- set_go_order(fn): fn(npc, pos) is a member's go-to in host_on_go in place of the stock's follow state at the spot.
+function set_go_order(fn)
+	if fn ~= nil and type(fn) ~= "function" then return false end
+	go_order = fn
+	return true
+end
+
+-- set_travel_rule(fn): fn() -> bool, do the squads he leads travel with him on a trip on his map (bring_mine). None: they
+-- do not (the stock fast travel moves only the actor on such a trip).
+function set_travel_rule(fn)
+	if fn ~= nil and type(fn) ~= "function" then return false end
+	travel_rule = fn
+	return true
+end
+
+-- offer_enemy_eval(module, key, rank): module[key] is a mod's rule of who is an enemy of a companion (an on_enemy_eval
+-- handler). At the patch time the rule of the lowest rank that is a function runs as the companion's leader (or the
+-- leader of the companion it judges); every offered slot that holds that same function gets the wrapper (a mod that replaces
+-- another's rule puts its function in both slots). An offer after the patch time comes too late: refused, with a line.
+function offer_enemy_eval(module, key, rank)
+	if (type(module) ~= "table" and type(module) ~= "userdata") or type(key) ~= "string" or type(rank) ~= "number" then
+		return false
+	end
+	if enemy_rule_patched then
+		log("! the enemy rule %s came after the companions started: not run as the leader", key)
+		return false
+	end
+	enemy_offers[#enemy_offers + 1] = { module = module, key = key, rank = rank }
+	return true
+end
+
+-- No fight between a companion and whoever is no enemy of "the actor": the offered rule runs for the companion's leader.
 local function patch_enemy_rule()
-	local ignore, with_me = idiots_lib("illish.patches.xr_combat_ignore"), _G["he_is_with_me"]
-	local f = ignore and ignore.onEvalEnemy or with_me and with_me.escorteval
-	if type(f) ~= "function" then return end
+	enemy_rule_patched = true
+	table.sort(enemy_offers, function(a, b) return a.rank < b.rank end)
+	local f
+	for _, o in ipairs(enemy_offers) do
+		local v = o.module[o.key]
+		if type(v) == "function" then
+			f = v
+			break
+		end
+	end
+	if not f then return end
 	local function eval(npc, enemy, flags)
 		local lead = lead_for(npc) or lead_for(enemy)
 		if lead then return P.with_identity(lead, f, npc, enemy, flags) end
 		return f(npc, enemy, flags)
 	end
-	if ignore and ignore.onEvalEnemy then ignore.onEvalEnemy = eval end
-	if with_me and with_me.escorteval == f then with_me.escorteval = eval end
+	local route = rawget(_G, "coop_route")
+	local script = route and route.script_of and route.script_of(f)
+	if script == "?" then script = nil end
+	for _, o in ipairs(enemy_offers) do
+		if o.module[o.key] == f then
+			local label = TAG .. "." .. o.key
+			if not coop_mods_core.wrap(o.module, o.key, label, function() return eval end, script) then
+				report("attach " .. label, "enemy rule unavailable")
+			end
+		end
+	end
 end
 
 local function patch_leader_paths()
@@ -1119,8 +1090,6 @@ local function patch_leader_paths()
 			return teleport(squad, pos, lvid, gvid)
 		end
 	end
-	local NPC = idiots_lib("illish.lib.npc")
-	if NPC then patch_idiots(NPC) end
 	patch_enemy_rule()
 end
 
@@ -1286,33 +1255,21 @@ end
 -------------------------------------------------------------------------------
 -- A trip on one's own map: the squads he leads come to him (bring_mine, npc.comp_bring)
 -------------------------------------------------------------------------------
--- Do the companions travel with him on a trip on his map? The running game_fast_travel decides: a script that offers
--- companions_travel_with_actor answers (its switch, a trip's nosquad; falsy is "no", as in its bring_companions_to_actor).
--- The stock script offers none: on a same-map trip it moves only the actor (a level change takes the companions along,
--- axr_companions), so without that answer nobody is brought, and a failing answer is "no" too.
-local function fft_allows()
-	local fft = rawget(_G, "game_fast_travel")
-	local f = type(fft) == "table" and fft.companions_travel_with_actor
-	if type(f) ~= "function" then return false end
-	local ok, v = pcall(f)
-	return ok and v and true or false
-end
-
--- The squads character `who` leads here; nil who: the squads of this process's player (own_of: no client leads them).
+-- The squads character `who` leads here; nil who: the squads of this process's player (own_squads: no client leads them).
 local function squads_led_by(who)
 	local list = {}
 	local cs = axr_companions and axr_companions.companion_squads
 	if type(cs) ~= "table" then return list end
-	for id, squad in pairs(who == nil and own_of(cs) or cs) do
+	for id, squad in pairs(who == nil and own_squads(cs) or cs) do
 		if squad and (who == nil or (leaders[id] == who and not far_leader(id))) then list[#list + 1] = squad end
 	end
 	return list
 end
 
--- Puts the squad at `at` (an AI node's point by the leader `pos`), as the stock's sim_squad_scripted:set_squad_position and FFT do: an
+-- Puts the squad at `at` (an AI node's point by the leader `pos`), as the stock's sim_squad_scripted:set_squad_position does: an
 -- online member by game_object:set_npc_position, so the NPC itself stands there. Not TeleportSquad: alife():teleport_object takes an online
 -- object offline first (alife_update_manager.cpp, CALifeUpdateManager::teleport_object) and the NPC would vanish until it switched back
--- online. An offline squad: force_change_position, as FFT. A squad that may not follow, a hostage, another level's: it stays; a member
+-- online. An offline squad: force_change_position. A squad that may not follow, a hostage, another level's: it stays; a member
 -- told to wait or already within BRING_NEAR_SQR of him stays. -> members moved
 -- May this squad go after its leader? Stock's rule (Useful Idiots' over it): not one told to wait, not one that cannot teleport.
 local function may_follow(squad)
@@ -1379,7 +1336,7 @@ local function host_on_bring(t, from)
 	local body = level.object_by_id(who)
 	if not body then return end
 	bring_last[from] = now
-	-- FFT's companion key (forced): he did not travel, his squads come to where this process sees him now; the stock's
+	-- a mod's companion key (forced, bring_now): he did not travel, his squads come to where this process sees him now; the stock's
 	-- limits stay (bring_squad: a squad told to wait or that may not teleport, a hostage, another map's)
 	if t.f == true then
 		bring_wait[from] = nil
@@ -1410,9 +1367,9 @@ end
 
 -- For coop_economy_travel: the player of this process just moved on his map by a trip; his following squads come to him. Any machine, in
 -- or out of a session: the authority of his level (the host) moves them at once, a client asks it (npc.comp_bring); a map server's and a
--- dedicated host's actor is nobody, single player is FFT's own.
+-- dedicated host's actor is nobody, single player is the fast travel's own.
 function bring_mine()
-	if not (installed and P and P.active()) or not coop_mode.actor_is_player() or not fft_allows() then return end
+	if not (installed and P and P.active()) or not coop_mode.actor_is_player() or not (travel_rule and travel_rule()) then return end
 	if P.client_live() then
 		P.send(EV_BRING, {}, 0)
 	elseif coop_mode.decides_world() and db.actor then
@@ -1580,7 +1537,6 @@ local function actor_on_update()
 	next_tick = now + 250
 	local host_on = installed and P.host_on()
 	if transfer then transfer.wrap_teleport() end
-	wrap_fft()
 	if next(bring_wait) ~= nil then
 		local ok, err = pcall(bring_tick)
 		if not ok then
@@ -1665,7 +1621,6 @@ function on_game_start()
 	P.on(EV_ITEMS, client_on_items, "client", TAG)
 	P.on(EV_TALK, client_on_talk, "client", TAG)
 	P.on(EV_BRING, host_on_bring, "host", TAG) -- with split levels the world server passes it to the map server of his level
-	pcall(wrap_fft)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("on_key_press", on_key_press)
 	RegisterScriptCallback("ActorMenu_on_item_after_move", on_item_after_move)

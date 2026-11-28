@@ -15,7 +15,7 @@
 	(tests/lua/test_move_rules_player.lua lists every registered rule and proves it). A refusal goes back to a client as the
 	existing ReqResult "not allowed" (its window shows the real content again).
 
-	add_rule(name, fn) -> bool   fn(container_id, item_id, pending_count, pending_weight, from_id) ->
+	add_rule(name, fn[, before]) -> bool   fn(container_id, item_id, pending_count, pending_weight, from_id) ->
 	                                 true          the rule judged the move and lets it in (the engine holds it until the
 	                                               container's game inventory shows it: xrCoop/coop_move_admission.h)
 	                                 false, why    the container takes no more (why: a short text for the decider's log)
@@ -23,22 +23,16 @@
 	                             ids are this process's object ids (from_id: where the item comes from, 65535 = the ground);
 	                             pending_*: the moves into that container this process let in that its game inventory does
 	                             not show yet (they land with the next game event queue) - a rule that weighs the game
-	                             inventory adds them
+	                             inventory adds them; before: a registered rule's name this rule is asked before (a later
+	                             adapter's rule that must be asked first)
 	remove_rule(name) -> bool    has_rule(name) -> bool
 	admit(container_id, item_id, pending_count, pending_weight, from_id) -> true | false, why | nil
-	                             the engine's question; every rule in the order added, the first refusal wins; a rule that
+	                             the engine's question; every rule in its order (as added, or before), the first refusal wins; a rule that
 	                             raises is logged and counts as nil; the numbers are checked (ids 0..65534, pending >= 0
 	                             and finite, else 0)
 
-	Rules installed here:
-	  hf_capacity  Hideout Furniture (stash_capacities.script, only when the mod exists): a stash section (inv_backpack,
-	               inventory_box, or placeable_type = stash) takes an item while the weight its game inventory shows + the
-	               held moves + the item <= its capacity (ltx `capacity`, 60 when absent), the arithmetic of the mod's window
-	               check (stash_capacities.script:100-111). The decider applies it only to moves from a player's character.
-	               Script transfers from that character into a backpack stash also count towards its capacity. A player's
-	               character is no stash section: a move into a player is never this rule's (nil).
-	Rules installed elsewhere: hf_showcase_display (coop_mods_hf.script, any move of a Weapon Showcase display copy: false),
-	companion_assigned_weight (coop_mods_move_limits_companions.script, a gift into a companion).
+	No rule is installed here: the adapter of each mod registers its own rule with add_rule (the rule of a mod's
+	limit lives with the rest of that mod's adapter), at its start, in axr_main's file-name order.
 
 	Nothing here runs by itself: no callback, no timer, no network verb. The engine asks only while it applies a move of a
 	session, on the process that decides for that container's map; single player is unchanged.
@@ -63,11 +57,17 @@ local started = false
 -------------------------------------------------------------------------------
 -- Rules
 -------------------------------------------------------------------------------
-function add_rule(name, fn)
+-- before (optional): the name of a registered rule this one is asked before; without it, or when that rule is not
+-- registered, the new rule comes last. A rule registered again keeps its place.
+function add_rule(name, fn, before)
 	if type(name) ~= "string" or name == "" or #name > 64 or type(fn) ~= "function" then return false end
 	if by_name[name] == nil then
 		if #order >= MAX_RULES then return false end
-		order[#order + 1] = name
+		local at = #order + 1
+		for i, other in ipairs(order) do
+			if other == before then at = i break end
+		end
+		table.insert(order, at, name)
 	end
 	by_name[name] = fn
 	return true
@@ -149,52 +149,6 @@ function admit(container_id, item_id, pending_count, pending_weight, from_id)
 end
 
 -------------------------------------------------------------------------------
--- Hideout Furniture: stash capacity (stash_capacities.script)
--------------------------------------------------------------------------------
-local hf_stash = {} -- section -> is a stash of the mod (its stash_sections, stash_capacities.script:8-16)
-
-local function is_hf_stash(section)
-	local v = hf_stash[section]
-	if v == nil then
-		v = section == "inv_backpack" or section == "inventory_box" or
-			(ini_sys:r_string_ex(section, "placeable_type") or "prop") == "stash"
-		hf_stash[section] = v
-	end
-	return v
-end
-
--- What the container's game inventory weighs now (getInvWeight, stash_capacities.script:20-28).
-local function game_weight(box)
-	local w = 0
-	box:iterate_inventory_box(function(_, itm) w = w + (tonumber(itm:weight()) or 0) end)
-	return w
-end
-
-local function hf_capacity(box_id, item_id, pending_count, pending_weight, from_id)
-	if not core.is_player(from_id) then return nil end
-	local box = level.object_by_id(box_id)
-	if not box then return nil end -- not on the map this process leads: nothing here to weigh
-	local section = box:section()
-	if not is_hf_stash(section) then return nil end
-	local obj = level.object_by_id(item_id)
-	if not obj then return nil end
-	local capacity = ini_sys:r_float_ex(section, "capacity") or 60
-	local inside = game_weight(box)
-	local w = tonumber(obj:weight()) or 0
-	if inside + pending_weight + w > capacity then
-		return false, string_format("%s %d is full: %.2f kg + %.2f kg held (%d) + %.2f kg > %.2f kg", section, box_id, inside,
-			pending_weight, pending_count, w, capacity)
-	end
-	return true
-end
-
-local function install_hf()
-	local mod = core.mod("stash_capacities")
-	if not core.wrap(mod, "<script>", "move_limits.hf_capacity", nil, "stash_capacities", { required = false }) then return end
-	assert(add_rule("hf_capacity", hf_capacity), "move admission rule registration refused")
-end
-
--------------------------------------------------------------------------------
 local function status_text()
 	return string_format("%s | asked %d: let in %d, refused %d, no rule %d, rule errors %d, bad numbers %d",
 		#order > 0 and table.concat(order, ", ") or "no rules", st.asked, st.admitted, st.refused, st.no_rule, st.errors, st.bad)
@@ -202,6 +156,5 @@ end
 
 function on_game_start()
 	started = true
-	core.install(TAG, "install_hf", install_hf)
 	core.install(TAG, "status", function() core.status_line(TAG, status_text) end)
 end

@@ -1,16 +1,10 @@
 --[[
 	Anomaly Coop - world group: small fixes of mods whose route alone cannot do it (gamedata\scripts\coop_world_compat.script)
 
-	- The client checks coordinate-based safe zones for its own cover report. The host owns the world objects and supplies
-	  their icons to the shared PDA.
 	- info_portions is host-only, and it is what refreshes the PDA rankings when the PDA is raised. A client asks here;
 	  coop_quests_pda's calculate_rankings turns that into a request to the host.
 	- Companion hotkeys: axr_companions runs on the host and its cycles walk the host's companion list. On a client the same
 	  keys walk the companions this player leads with the dialog actions, which coop_npc_companions sends to the host.
-	- Remote mine planting uses the same request as ordinary mine planting because the host owns creation of the bomb.
-	- Suppress the dot and talk prompt on player characters because they are not dialogue targets.
-	  Muting him is not enough: the mod reads the flag on a throttled check and keeps the prompt of the object it
-	  has locked on. A mark made before the character was known goes on the next tick.
 	- An open stash, corpse or companion follows what other players do: what one player takes leaves every open window.
 	  The modpack uses the Lua inventory instead of the engine menu. LMode_RefreshInventories adds and removes cells by id,
 	  so run it on a timer and pause it while the player holds an item or its menu is open.
@@ -26,30 +20,9 @@ local P -- coop_npc_players
 
 local function report(what, err) P.report(TAG, what, err) end
 
-local stats = { rankings = 0, hotkeys = 0, mines = 0, marks = 0 }
-local AVATAR = "coop_player_avatar"
-local MARKS_EVERY_MS = 1000
-local dotmarks = nil -- optional targeting HUD used by drop_player_marks
-local next_marks = 0
+local stats = { rankings = 0, hotkeys = 0 }
 local LOOT_EVERY_MS = 250
 local next_loot = 0
-
--------------------------------------------------------------------------------
--- TB safe zones
--------------------------------------------------------------------------------
-local function patch_tb()
-	local tb = coop_util.module("tb_coordinate_based_safe_zones") or coop_util.module("TB_Coordinate_Based_Safe_Zones")
-	if type(tb) ~= "table" then return end
-	for _, name in ipairs({ "add_tiny_cubes_to_world", "remove_tiny_cubes_from_world", "addsafeicons", "removesafeicons" }) do
-		local f = tb[name]
-		if type(f) == "function" then
-			tb[name] = function(...)
-				if P.is_client() then return end
-				return f(...)
-			end
-		end
-	end
-end
 
 -------------------------------------------------------------------------------
 -- PDA rankings
@@ -106,45 +79,6 @@ local function on_key_release(key)
 	end
 end
 
--------------------------------------------------------------------------------
--- Remote mine planting
--------------------------------------------------------------------------------
-local function patch_mines(dm)
-	local f = dm.replace_invitem_with_bomb
-	if type(f) ~= "function" then return end
-	dm.replace_invitem_with_bomb = function(used_id, mode, delay)
-		if not P.client_live() then return f(used_id, mode, delay) end
-		local obj = level.object_by_id(used_id)
-		local tm = coop_util.module("txr_mines")
-		if not (obj and mode and tm and tm.plant_bomb) then return end
-		stats.mines = stats.mines + 1
-		return tm.plant_bomb(obj, mode, delay)
-	end
-end
-
-local function is_player_character(id)
-	if P.is_proxy(id) then return true end
-	local obj = level.object_by_id(id)
-	return obj ~= nil and obj:section() == AVATAR
-end
-
-local function patch_marks(dm)
-	local setup = dm.setup_marker_for_object
-	if not (type(setup) == "function" and type(dm.get_mark) == "function" and type(dm.destroy_marker) == "function") then return end
-	dm.setup_marker_for_object = function(id, args)
-		if is_player_character(id) then return end
-		return setup(id, args)
-	end
-	dotmarks = dm
-end
-
-local function patch_dotmarks()
-	local dm = coop_util.module("ui_hud_dotmarks")
-	if type(dm) ~= "table" then return end
-	patch_mines(dm)
-	patch_marks(dm)
-end
-
 local function refresh_open_loot()
 	local now = time_global()
 	if now < next_loot or not P.active() then return end
@@ -160,25 +94,11 @@ local function refresh_open_loot()
 	if not ok then report("open container", err) end
 end
 
-local function drop_player_marks()
-	local now = time_global()
-	if not dotmarks or now < next_marks then return end
-	next_marks = now + MARKS_EVERY_MS
-	for _, obj in ipairs(P.others()) do
-		local mark = dotmarks.get_mark(obj:id())
-		if mark then
-			stats.marks = stats.marks + 1
-			dotmarks.destroy_marker(mark.mark_id, "a player")
-		end
-	end
-end
-
 -------------------------------------------------------------------------------
 -- Install
 -------------------------------------------------------------------------------
 function print_status()
-	P.log(TAG, "rankings asked %d, companion hotkeys %d, mines planted %d, marks off players %d | errors %d", stats.rankings,
-		stats.hotkeys, stats.mines, stats.marks, P.error_count(TAG))
+	P.log(TAG, "rankings asked %d, companion hotkeys %d | errors %d", stats.rankings, stats.hotkeys, P.error_count(TAG))
 end
 
 function on_game_start()
@@ -186,12 +106,7 @@ function on_game_start()
 	P = coop_npc_players
 	if not api then return end
 	for _, c in ipairs(CYCLES) do c.at = 0 end
-	for _, step in ipairs({ { "tb", patch_tb }, { "dotmarks", patch_dotmarks } }) do
-		local ok, err = pcall(step[2])
-		if not ok then report("install " .. step[1], err) end
-	end
 	RegisterScriptCallback("actor_on_info_callback", actor_on_info_callback)
 	RegisterScriptCallback("on_key_release", on_key_release)
-	RegisterScriptCallback("actor_on_update", drop_player_marks)
 	RegisterScriptCallback("actor_on_update", refresh_open_loot)
 end

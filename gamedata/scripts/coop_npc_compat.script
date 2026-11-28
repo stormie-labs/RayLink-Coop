@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: third-party mods (G.A.M.M.A. and friends) that assume one player.
 	Native hooks live in coop_npc_adapters.
@@ -5,31 +6,18 @@
 	Every patch activates only when its mod's script exists; nothing here touches plain Anomaly 1.5.3 except
 	what is said. Outside a session every patched function answers exactly like the original.
 
-	Wrappers (host, with clients):
-	  - schemes_ai_gamma.scheme_camper / scheme_cover (G.A.M.M.A. AI Rework): asked about a proxy, they run
-	    with "the actor" = that proxy (they only recognise db.actor as the player).
-	  - night_mutants.se_obj_outside_spawn_radius: a spawn point must be outside the radius of every player.
-	  - visual_memory_manager.get_visible_value (Stealth Overhaul, only with stealth_mcm): the level decider
-	    uses the observed player's outfit, movement and shot.
-	  - Weapon Cover Tilt: the level decider also counts a proxy's manual tilt in the meeting safemode condition.
-	  - gameplay_peace_zone (Rostok Duty peace zone): crimes are tracked per player (by proxy), so a client
-	    shooting Duty does not set the host's crime bit and a client without crimes is not attacked.
-	  - Stealth Kill Detection (Catspaw): a client's silent kill judged by the host (coop_npc_world) is
-	    credited to that client's statistics (npc.stat).
-	Native: AI Rework's private hit callback; corpse-action proxy hostility; per-player vision,
-	marks and identity scopes; furniture-trader proximity through the existing update chain.
-	SKD's actor-only hook stays intact: coop_npc_world already judges proxy silent kills and
-	credits their owner here, so broadening SKD would duplicate that path.
+	Native: corpse-action proxy hostility; identity scopes; furniture-trader proximity through the existing update
+	chain. A mod with an adapter of its own (coop_mods_*) installs from it.
 	Loose-source rewrites: hxf damage classification, grok friendly-kill classification,
 	smr civil-war classification.
 	Their private early-return branches have no safe identity-only hook; preserve their complete
 	mod bodies and reject changed versions rather than replacing their policies. Useful Idiots
-	is handled separately by coop_npc_idiots, with token-aware checks derived from the original mod.
+	is handled by its adapter, with token-aware checks derived from the original mod.
 	Function rewrites (FUNCTION_REWRITES): G.A.M.M.A.'s ballistics (grok_bo) counts every player's hit where hits are applied.
 	Stock _g.CActor__BeforeHitCallback (every machine with a player's actor): in a session a teammate's hit is not a
 	friendly NPC's stray bullet: it counts, or the actor got the hurt sound and hit marks with no damage.
 
-	Events: npc.stat host -> client { k = statistic id }
+	For the task adapters: aim_heli(combat, heli) aims a heli's combat at the players in turns (wrap_helis).
 --]]
 
 local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
@@ -40,13 +28,20 @@ local P -- coop_npc_players
 local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
-local EV_STAT = "npc.stat"
 local CIVIL_WAR_REWARD = "coop_g94_civil_reputation"
 
 local installed = false
 local host_on_told = false
 local orig = {}
 local applied = {} -- what got installed, for coop_status
+local phantom_installers = {}
+
+-- Squad hooks attach here after companions, in the same startup phase as the stock phantom hooks.
+function on_phantom_install(fn)
+	if type(fn) ~= "function" then return false end
+	phantom_installers[#phantom_installers + 1] = fn
+	return true
+end
 
 -------------------------------------------------------------------------------
 -- Source rewrites
@@ -637,56 +632,6 @@ function _function_rewrites() return FUNCTION_REWRITES end
 -------------------------------------------------------------------------------
 -- Wrappers
 -------------------------------------------------------------------------------
-local function wrap_ai_rework()
-	local m = coop_util.module("schemes_ai_gamma")
-	if not m then return end
-	for _, name in ipairs({ "scheme_camper", "scheme_cover" }) do
-		local f = m[name]
-		-- A zero-argument stub (another mod disabled it) answers a constant: nothing to do.
-		local nparams = type(f) == "function" and debug.getinfo(f, "u").nparams -- nil on LuaJIT 2.0
-		if type(f) == "function" and (nparams == nil or nparams > 0) and not orig[name] then
-			orig[name] = f
-			m[name] = function(enemy, npc, actor, ...)
-				if not (P.host_on() and enemy and P.is_proxy(enemy)) then return f(enemy, npc, actor, ...) end
-				local ok, r = pcall(P.with_identity, enemy, f, enemy, npc, actor, ...)
-				if not ok then
-					report(name, r)
-					return false
-				end
-				return r
-			end
-			applied[#applied + 1] = "ai_rework." .. name
-		end
-	end
-end
-
-local NIGHT_RADIUS = 75 -- night_mutants: safe_radius
-
-local function wrap_night_mutants()
-	local m = coop_util.module("night_mutants")
-	local f = m and m.se_obj_outside_spawn_radius
-	if type(f) ~= "function" or orig.night then return end
-	orig.night = f
-	m.se_obj_outside_spawn_radius = function(se_obj, ...)
-		if not f(se_obj, ...) then return false end -- too close to the host's player
-		if not (P.host_on() and se_obj) then return true end
-		for _, p in ipairs(P.others()) do
-			local ok, outside = pcall(P.with_identity, p, f, se_obj, ...)
-			if not ok then
-				report("night_mutants radius", outside)
-			elseif not outside then
-				return false
-			end
-		end
-		-- a player on another level has his record: the spawn is the world server's, on every level
-		local qc = coop_quests_core
-		local who, _, d = qc.nearest_body(se_obj, true)
-		if who and who.far and d <= NIGHT_RADIUS * NIGHT_RADIUS then return false end
-		return true
-	end
-	applied[#applied + 1] = "night_mutants"
-end
-
 -- NPCs do not loot a corpse or pick up an item within the loot distance of the HOST's actor (xr_corpse_detection /
 -- xr_gather_items near_actor), so they would loot a client's kills right in front of him. Any player
 -- within that distance counts. The module calls near_actor through its own table: the wrapper is seen at once.
@@ -866,20 +811,35 @@ end
 -- heli - or actor_always_enemy), and "the actor" as a target is the nearest player.
 -- heli_fire with enemy = actor picks once and keeps it, and a player who is down is alive for the engine: a mission's heli
 -- would fire at the host alone, even dead. It works through the players it sees, on their feet, in turns.
--- Skyfall sets its heli on db.actor at every status check, past all of this (tasks_skyfall set_player_enemy ->
--- heli_combat:set_enemy): that one call goes through the same turns; a heli that sees nobody looks for the players it knows of.
+-- A task that sets its heli on db.actor past all of this (heli_combat:set_enemy at every status check) is aimed by its
+-- adapter through aim_heli: the same turns, and a heli that sees nobody looks for the players it knows of.
 local HELI_TURN_MS = 10000 -- how long one player has its attention
 local HELI_LOOK_MS = 1000 -- how often it looks while it has nobody
 
 local function heli_next_player(self, heli, anywhere)
+	local players = coop_npc_players
 	local seen = {}
-	for _, o in ipairs(P.everyone()) do
-		if P.standing(o) and (anywhere or heli:isVisible(o)) then seen[#seen + 1] = o end
+	for _, o in ipairs(players.everyone()) do
+		if players.standing(o) and (anywhere or heli:isVisible(o)) then seen[#seen + 1] = o end
 	end
 	if #seen == 0 then return nil end
 	table.sort(seen, function(a, b) return a:id() < b:id() end)
 	self.coop_turn = (self.coop_turn or 0) % #seen + 1
 	return seen[self.coop_turn]
+end
+
+-- A heli's combat (heli_combat) aimed at a player for one turn: the next standing player it sees, else the next one it
+-- knows of; with nobody standing it forgets the enemy it had. -> the target, or nil.
+function aim_heli(combat, heli)
+	local cur = combat.st.enemy_id
+	local target = heli_next_player(combat, heli) or heli_next_player(combat, heli, true)
+	if target then
+		combat.coop_until = time_global() + HELI_TURN_MS
+		combat:set_enemy(target)
+	elseif cur then
+		combat:forget_enemy()
+	end
+	return target
 end
 
 local function wrap_helis()
@@ -941,30 +901,6 @@ local function wrap_helis()
 			return set_enemy(self, ...)
 		end
 		applied[#applied + 1] = "heli:fire"
-	end
-	local sky = coop_util.module("tasks_skyfall")
-	local aim = sky and sky.set_player_enemy
-	if type(aim) == "function" and not orig.heli_skyfall then
-		orig.heli_skyfall = aim
-		sky.set_player_enemy = function(...)
-			if not (P.active() and (coop_mode.decides_world() or coop_mode.leads_here())) then return aim(...) end
-			local go = sky.get_dynamic_heli()
-			local bound = go and go:binded_object()
-			local combat = bound and bound.st and bound.st.combat
-			if not combat then return end
-			local now = time_global()
-			local cur = combat.st.enemy_id
-			if cur and P.is_player_id(cur) and P.standing(cur) and now < (combat.coop_until or 0) then return end
-			local heli = go:get_helicopter()
-			local target = heli_next_player(combat, heli) or heli_next_player(combat, heli, true)
-			if target then
-				combat.coop_until = now + HELI_TURN_MS
-				combat:set_enemy(target)
-			elseif cur then
-				combat:forget_enemy()
-			end
-		end
-		applied[#applied + 1] = "heli:skyfall"
 	end
 end
 
@@ -1045,172 +981,6 @@ local function wrap_mounted_guns()
 	applied[#applied + 1] = "mounted_guns"
 end
 
--- Rostok peace zone: crimes per player.
-local crime = {} -- proxy id -> true
-
-local function wrap_peace_zone()
-	local m = coop_util.module("gameplay_peace_zone")
-	if not (m and type(m.npcs_friendly_to_community) == "function" and type(m.level_is_bar) == "function") then return end
-	if orig.peace then return end
-	local friendly = m.npcs_friendly_to_community
-	orig.peace = friendly
-	-- Both call sites pass the player second: false for a proxy keeps the mod's single crime bit off it.
-	m.npcs_friendly_to_community = function(a, b, com, ...)
-		if P.host_on() and b and P.is_proxy(b) then return false end
-		return friendly(a, b, com, ...)
-	end
-	local function pair(npc, who)
-		if character_community(npc) == "arena_enemy" then return false end
-		return friendly(npc, who, "dolg") and true or false
-	end
-	RegisterScriptCallback("npc_on_before_hit", function(npc, s_hit)
-		local who = s_hit and s_hit.draftsman
-		if not (P.host_on() and who and P.is_proxy(who)) then return end
-		if m.level_is_bar() and pair(npc, who) then crime[who:id()] = true end
-	end)
-	RegisterScriptCallback("on_enemy_eval", function(npc, ene, flags)
-		if not (P.host_on() and ene and P.is_proxy(ene)) or crime[ene:id()] then return end
-		if m.level_is_bar() and IsStalker(npc) and pair(npc, ene) then
-			flags.override = true
-			flags.result = false
-		end
-	end)
-	RegisterScriptCallback("save_state", function(m_data) m_data.coop_npc_peace_crime = crime end)
-	RegisterScriptCallback("load_state", function(m_data)
-		crime = type(m_data.coop_npc_peace_crime) == "table" and m_data.coop_npc_peace_crime or {}
-	end)
-	RegisterScriptCallback("on_level_changing", function() crime = {} end)
-	applied[#applied + 1] = "peace_zone"
-end
-
--- Called by coop_npc_world after a client's silent kill.
-function credit_silent_kill(proxy)
-	if not coop_util.module("stealth_kill_detection") then return end
-	local peer = P.peer_of(proxy)
-	if peer then P.send(EV_STAT, { k = "silent_kills" }, peer) end
-end
-
-local function client_on_stat(t)
-	if t.k ~= "silent_kills" or not game_statistics then return end
-	local s = game_statistics.actor_statistics
-	if type(s) == "table" and s.silent_kills == nil then s.silent_kills = { count = 0, rank = 5, rept = 0 } end
-	pcall(game_statistics.increment_statistic, "silent_kills")
-end
-
-local jacket_multiplier = { o_medium = 2, o_sci = 2, o_light = 1.35, o_heavy = 4.5 }
-local outfit_coefficients = {} -- outfit section -> GAMMA coefficients from the local system ini
-
-local function outfit_of(who)
-	local outfit = who and who:item_in_slot(7)
-	if not outfit then return 1, 0 end
-	local section = outfit:section()
-	local coeff = outfit_coefficients[section]
-	if not coeff then
-		local kind = ini_sys:r_string_ex(section, "kind")
-		local camo = ini_sys:line_exist(section, "npc_blindness_koeff") and ini_sys:r_float(section, "npc_blindness_koeff")
-		coeff = { jacket_multiplier[kind] or 1, camo or 0 }
-		outfit_coefficients[section] = coeff
-	end
-	return coeff[1], coeff[2]
-end
-
--- The engine asks get_visible_value for every object every NPC sees, on every visibility update: the wrapper allocates
--- nothing. The three upvalues of the formula are its own, so a call keeps the values it replaced on its stack.
-local function wrap_stealth_visibility(C, visual, facts)
-	local holders, indexes, env = {}, {}, nil
-	for i, key in ipairs({ "jacketmult", "get_camo_k", "pewpewmult" }) do
-		local value, holder, index = C.find_local(visual, key)
-		if type(value) ~= "number" or not holder then return end
-		env = env or getfenv(holder)
-		if env ~= getfenv(holder) then return end
-		holders[i], indexes[i] = holder, index
-	end
-	if type(env.IsMoveState) ~= "function" then return end
-	local jacket_at, jacket_i = holders[1], indexes[1]
-	local camo_at, camo_i = holders[2], indexes[2]
-	local shot_at, shot_i = holders[3], indexes[3]
-
-	-- The formula's IsMoveState for the call in progress: the observed player's movement state when the formula asks
-	-- without a compare_state; a nested call keeps the query of the outer one and restores both after it.
-	local cur_move, cur_query = nil, nil
-	local function move_state(state, compare_state)
-		if compare_state == nil then compare_state = cur_move end
-		return cur_query(state, compare_state)
-	end
-
-	local function restore(previous, outer_move, outer_query, jacket, camo, shot, ok, ...)
-		rawset(env, "IsMoveState", previous)
-		cur_move, cur_query = outer_move, outer_query
-		debug.setupvalue(jacket_at, jacket_i, jacket)
-		debug.setupvalue(camo_at, camo_i, camo)
-		debug.setupvalue(shot_at, shot_i, shot)
-		if not ok then error((...), 0) end
-		return ...
-	end
-
-	C.wrap(visual, "get_visible_value", "npc.stealth_facts", function(old)
-		return function(npc, who, ...)
-			if not (who and coop_mode.leads_here() and coop_util.active()) then return old(npc, who, ...) end
-			local id = who:id()
-			local peer = P.peer_of(id)
-			local player = peer ~= nil and (id ~= 0 or coop_mode.actor_is_player()) and coop_mode.where(peer) == "here"
-			local jacket, camo = outfit_of(player and who)
-			local move, shot = facts.get(player and who)
-			local _, was_jacket = debug.getupvalue(jacket_at, jacket_i)
-			local _, was_camo = debug.getupvalue(camo_at, camo_i)
-			local _, was_shot = debug.getupvalue(shot_at, shot_i)
-			debug.setupvalue(jacket_at, jacket_i, jacket)
-			debug.setupvalue(camo_at, camo_i, camo)
-			debug.setupvalue(shot_at, shot_i, shot)
-			-- Keep only the original formula in this scope. Its IsMoveState calls
-			-- take an explicit compare_state even after the native identity swap.
-			local previous = rawget(env, "IsMoveState")
-			local outer_move, outer_query = cur_move, cur_query
-			if previous ~= move_state then cur_query = env.IsMoveState end
-			cur_move = move
-			rawset(env, "IsMoveState", move_state)
-			if player then
-				return restore(previous, outer_move, outer_query, was_jacket, was_camo, was_shot,
-					pcall(P.with_identity, who, old, npc, who, ...))
-			end
-			return restore(previous, outer_move, outer_query, was_jacket, was_camo, was_shot, pcall(old, npc, who, ...))
-		end
-	end)
-end
-
-local pending_wct_facts
-
-local function wrap_weapon_cover_tilt(facts)
-	local C = coop_mods_core
-	-- Run after every script's startup so the existing meet proxy condition is
-	-- inside this wrapper, including its stock safemode and active-item fallback.
-	C.wrap(C.mod("xr_conditions"), "actor_is_safemode", "npc.wct_safemode", function(old)
-		return function(actor, npc, ...)
-			local safe = old(actor, npc, ...)
-			if not safe and actor and actor:id() ~= 0 and C.active() and coop_mode.leads_here() then
-				local _, _, manual = facts.get(actor)
-				if manual then return true end
-			end
-			return safe
-		end
-	end)
-end
-
-local function install_stealth_facts()
-	local C = coop_mods_core
-	local facts = C and C.mod("coop_npc_stealth_facts")
-	if not facts then return end
-	local visual = C.mod("stealth_mcm") and C.mod("visual_memory_manager")
-	local wct = C.mod("weapon_cover_tilt")
-	local ok, err = pcall(facts.install, visual ~= nil, wct)
-	if not ok then report("install stealth facts", err) end
-	if wct then pending_wct_facts = facts end
-	if visual then
-		ok, err = pcall(wrap_stealth_visibility, C, visual, facts)
-		if not ok then report("install stealth visibility", err) end
-	end
-end
-
 -------------------------------------------------------------------------------
 -- A player's hit on this machine's actor
 -------------------------------------------------------------------------------
@@ -1245,12 +1015,6 @@ end
 local next_tick = 0
 
 local function actor_on_update()
-	if pending_wct_facts then
-		local facts = pending_wct_facts
-		pending_wct_facts = nil
-		local ok, err = pcall(wrap_weapon_cover_tilt, facts)
-		if not ok then report("install WCT safemode", err) end
-	end
 	local now = time_global()
 	if now < next_tick then return end
 	next_tick = now + 250
@@ -1291,15 +1055,16 @@ function on_game_start()
 			local ok, err = pcall(apply_function_rewrite, r)
 			if not ok then report("rewrite " .. r.module .. "." .. r.name, err) end
 		end
-		local ok, err = pcall(install_stealth_facts)
-		if not ok then report("install stealth facts", err) end
 		local adapters = coop_util.module("coop_npc_adapters")
 		if adapters then adapters.install(P, applied) end
 		local phantoms = coop_util.module("coop_npc_phantoms")
 		if phantoms then phantoms.install(P, applied) end
-		for _, s in ipairs({ { "ai_rework", wrap_ai_rework }, { "night_mutants", wrap_night_mutants },
-			{ "faction_target", wrap_faction_target },
-			{ "peace_zone", wrap_peace_zone }, { "loot", wrap_loot },
+		for _, install in ipairs(phantom_installers) do
+			local ok, err = pcall(install)
+			if not ok then report("native phantom_squad", err) end
+		end
+		phantom_installers = {}
+		for _, s in ipairs({ { "faction_target", wrap_faction_target }, { "loot", wrap_loot },
 			{ "squads", wrap_squads }, { "smart_respawn", wrap_smart_respawn }, { "helis", wrap_helis },
 			{ "body_release", wrap_body_release }, { "mounted_guns", wrap_mounted_guns },
 			{ "actor_friend_hit", wrap_actor_friend_hit } }) do
@@ -1307,7 +1072,6 @@ function on_game_start()
 			if not ok then report("install " .. s[1], err) end
 		end
 	end
-	P.on(EV_STAT, client_on_stat, "client", TAG)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 end
 

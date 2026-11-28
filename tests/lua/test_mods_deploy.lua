@@ -1,4 +1,5 @@
--- Items a client puts into the world: the backpack stash, the campfire, the deployable gun (coop_mods_items). The real item_backpack and
+-- Items a client puts into the world: the backpack stash, the deployable gun (coop_mods_items), the campfire
+-- (coop_mods_gamma_cooking_overhaul). The real item_backpack and
 -- campfire_placeable of GAMMA, the real functions of ui_hud_dotmarks and itms_manager, on the answers a client's engine gives: a world
 -- spawn without a parent is nil (alife_simulator_script.cpp), the rest asks the authority of the level.
 -- Run: tools\test_lua.cmd mods_deploy
@@ -84,6 +85,13 @@ assert(mod_chunk(build_script("gamma", "itms_manager"), { "function use_deployab
 -- campfire_placeable comes before coop_mods_* in the file list, item_backpack after
 campfire_placeable.on_game_start()
 local stock_use = campfire_placeable.actor_on_item_use
+-- The adapters of the mods these paths serve start with the item adapter, in the game's file-name order.
+for _, adapter in ipairs({ "coop_mods_gamma_cooking_overhaul" }) do
+	local listed = false
+	for _, module in ipairs(MODS_FILES) do listed = listed or module == adapter end
+	if not listed then MODS_FILES[#MODS_FILES + 1] = adapter end
+end
+table.sort(MODS_FILES)
 start_all()
 item_backpack.on_game_start()
 local C = coop_mods_core
@@ -216,7 +224,9 @@ run_time_events(3000)
 check(TIP == "st_bad_surface" and sent("mods.cf_place") == nil, "bad ground: the stock's tip, nothing asked")
 FLAT = true
 SendScriptCallback("actor_on_item_use", fire)
-check(FADED == "fade_nine_sec.ppe" and TIME_ASKED ~= nil, "the player sees the stock's fade, the time is asked for")
+-- the stock's preparation runs (its fade); the Cooking Overhaul adapter that places the campfire also keeps the
+-- preparation from moving the shared clock, as it does in the game
+check(FADED == "fade_nine_sec.ppe" and TIME_ASKED == nil, "the player sees the stock's fade, no shared time is skipped")
 check(sent("mods.cf_place") == nil, "the request waits for the fade, as the stock's place")
 run_time_events(3000)
 q, raw = sent("mods.cf_place")

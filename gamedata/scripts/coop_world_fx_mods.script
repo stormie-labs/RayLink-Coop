@@ -1,16 +1,27 @@
 -- Ядро: без проверок режима (docs/MODES.md)
 -- The level authority has the NPCs, corpses and binders; the world authority has the story flags.
 -- Keep only ongoing state for late viewers. The stock scripts still drive the gameplay and local effects.
+-- For the adapters of the mods that make such effects (their records, the viewers' relay and the snapshot of a late viewer
+-- stay here):
+--   run_effect(name, fn, ...)              runs an effect and reports a fault under its shared FX tag
+--   show_pulse(pos) -> true                 a pulse of light at pos, published to the viewers of this map
+--   call_with(module, key, value, f, ...)   f(...) with module[key] = value for the call, put back after it (also on an error)
+--   keep_bones(obj, bones, live)            the hidden bones of a carcass, kept for late viewers (live: published now)
+--   drop_bones(id)                          a carcass gone offline: the leader forgets its record, a viewer applies it again
+--   bone_list(text) -> { bone, ... }        a comma list of bones, {} when it is no clean list
+--   matching_se(id, section, name) -> se | nil   the server entity with that id, section and name
+--   corpse(id, name) -> obj | nil           the dead monster of a host id (and of that name)
+--   serial() -> n                           the next serial of a record
+--   whole(n, lo, hi), token(s), MAX_BONES, MAX_SEQUENCE   the bounds a record is checked against
 
-local EVENT, CUT = "fxm_show", "fxm_skin_take"
-local BONE_KEY = "coop_fx_skin_bones"
+local EVENT = "fxm_show"
 local HOSPITAL, ASSAULT = "l11_hospital", "lttz_ms_hospital_assault"
 local PSI_ID, PSI_PP, PSI_CAM = 15000, "psi.ppe", "camera_effects\\fatigue.anm"
 local PULSE_ON, PULSE_FLASH, PULSE_END = 5500, 11500, 12000
 local SNAPSHOT_MS, SNAPSHOT_BUDGET = 250, 8
-local MAX_BONES, MAX_SEQUENCE = 64, 2147483647
+MAX_BONES, MAX_SEQUENCE = 64, 2147483647
 
-local serial, next_snapshot = 0, 0
+local serial_n, next_snapshot = 0, 0
 local pulses, mechanisms, carcasses = {}, {}, {}
 local psi
 local local_pulses, pulses_seen, local_mechanisms, local_carcasses = {}, {}, {}, {}
@@ -19,22 +30,27 @@ local installed = false
 
 local function C() return coop_mods_core end
 
-local function step(name, f, ...)
+function run_effect(name, f, ...)
 	local ok, err = pcall(f, ...)
 	if not ok then printf("[coop-fxm] %s: %s", name, tostring(err)) end
 end
 
-local function whole(n, lo, hi)
+function whole(n, lo, hi)
 	return type(n) == "number" and n >= lo and n <= hi and n % 1 == 0
 end
 
+function matching_se(id, section, name)
+	local se = whole(id, 1, 65534) and alife_object(id)
+	if se and se:section_name() == section and se:name() == name then return se end
+end
+
 local function object_id(n) return whole(n, 1, 65534) end
-local function token(s) return type(s) == "string" and #s <= 96 and s:match("^[%w_.%-]+$") ~= nil end
+function token(s) return type(s) == "string" and #s <= 96 and s:match("^[%w_.%-]+$") ~= nil end
 local function resource(s) return type(s) == "string" and #s > 0 and #s <= 192 end
 
-local function next_serial()
-	serial = serial + 1
-	return serial
+function serial()
+	serial_n = serial_n + 1
+	return serial_n
 end
 
 local function point(t) return vector():set(t.x, t.y, t.z) end
@@ -46,7 +62,7 @@ end
 
 local function wire(kind, map, extra)
 	local t = extra or {}
-	t.k, t.m, t.q, t.start = kind, map, next_serial(), time_global()
+	t.k, t.m, t.q, t.start = kind, map, serial(), time_global()
 	return t
 end
 
@@ -193,12 +209,12 @@ local function tick_mechanisms(now)
 	end
 end
 
-local function corpse(id, name)
+function corpse(id, name)
 	local obj = lookup(id)
 	if obj and IsMonster(obj) and not obj:alive() and (name == nil or obj:name() == name) then return obj end
 end
 
-local function split_bones(list)
+function bone_list(list)
 	local out = {}
 	if type(list) == "string" then
 		for bone in list:gmatch("[^,]+") do
@@ -240,7 +256,7 @@ local function receive(t)
 	elseif t.k == "bones" and object_id(t.i) and type(t.name) == "string" then
 		local prev = local_carcasses[t.i]
 		if prev and prev.q >= t.q then return end
-		local state = { q = t.q, name = t.name, bones = split_bones(t.bones) }
+		local state = { q = t.q, name = t.name, bones = bone_list(t.bones) }
 		local_carcasses[t.i] = state
 		local obj = corpse(t.i, state.name)
 		if obj then apply_bones(state, obj) end
@@ -257,32 +273,20 @@ local function restored(module, key, previous, ok, ...)
 	return ...
 end
 
-local function scoped(module, key, value, f, ...)
+function call_with(module, key, value, f, ...)
 	local previous = rawget(module, key)
 	rawset(module, key, value)
 	return restored(module, key, previous, pcall(f, ...))
 end
 
-local function no_light()
-	local function ignore() end
-	return { set_position = ignore, update = ignore }
-end
-
-local function install_pulse()
-	local mod = C().mod("nta_utils")
-	C().wrap(mod, "spawn_pulse", "nta_utils.spawn_pulse light", function(orig)
-		return function(pos, ...)
-			if C().active() and pos and (coop_mode.leads_here() or coop_mode.decides_world()) then
-				local t = wire("pulse", level.name(), put_point({ on = PULSE_ON, flash = PULSE_FLASH, finish = PULSE_END }, pos))
-				local rec = record(t)
-				pulses[t.q] = rec
-				step("pulse", publish, rec, true)
-				-- The original particle and sound keep their existing relay. Only a playing actor needs its stock light.
-				if not coop_mode.actor_is_player() then return scoped(mod, "script_light", no_light, orig, pos, ...) end
-			end
-			return orig(pos, ...)
-		end
-	end)
+-- A pulse of light at pos on this map (its leader, or the process that decides the world): recorded for late viewers
+-- and published to the viewers now.
+function show_pulse(pos)
+	local t = wire("pulse", level.name(), put_point({ on = PULSE_ON, flash = PULSE_FLASH, finish = PULSE_END }, pos))
+	local rec = record(t)
+	pulses[t.q] = rec
+	run_effect("pulse", publish, rec, true)
+	return true
 end
 
 local function camera(on)
@@ -325,7 +329,7 @@ end
 
 local function task_done(pp, cam, ok, ...)
 	if not ok then error((...), 0) end
-	if coop_mode.decides_world() then step("Sabaoth", psi_step, pp, cam) end
+	if coop_mode.decides_world() then run_effect("Sabaoth", psi_step, pp, cam) end
 	return ...
 end
 
@@ -352,7 +356,7 @@ local function install_psi()
 			local function finished(ok, ...)
 				return task_done(pp, cam, ok, ...)
 			end
-			return finished(pcall(scoped, mod, "level", fx, orig, task, id, ...))
+			return finished(pcall(call_with, mod, "level", fx, orig, task, id, ...))
 		end
 	end)
 end
@@ -384,7 +388,7 @@ end
 
 local function mechanism_result(after, ok, ...)
 	if not ok then error((...), 0) end
-	step("mechanism", after, ...)
+	run_effect("mechanism", after, ...)
 	return ...
 end
 
@@ -396,7 +400,7 @@ local function install_mechanism(spec)
 		C().wrap(cls, key, spec.module .. "." .. key, function(orig)
 			return function(self, ...)
 				if not (C().active() and coop_mode.leads_here()) then return orig(self, ...) end
-			local function done(result)
+				local function done(result)
 					if after then after(self, result) end
 				end
 				if captures then
@@ -406,7 +410,7 @@ local function install_mechanism(spec)
 						if sound then paths[sound] = path end
 						return sound
 					end })
-					return mechanism_result(done, pcall(scoped, mod, "sound_object", capture, orig, self, ...))
+					return mechanism_result(done, pcall(call_with, mod, "sound_object", capture, orig, self, ...))
 				end
 				return mechanism_result(done, pcall(orig, self, ...))
 			end
@@ -460,32 +464,7 @@ local function install_door()
 		moving = function(b) return b.is_idle == false end })
 end
 
-local function bone_names(choice)
-	return type(choice) == "table" and choice or { choice }
-end
-
-local function hidden_bones(mod, obj, remaining)
-	local id, name = obj:id(), obj:name()
-	local saved = se_load_var(id, name, BONE_KEY)
-	if type(saved) == "table" and saved.name == name then return split_bones(saved.bones) end
-	-- Old saves preserve the remaining choices for partially skinned bodies. Recover only what that table proves.
-	local full = mod.getBoneTable(mod.getMutantType(obj))
-	local out, seen = {}, {}
-	for part, choices in pairs(full) do
-		local present = {}
-		for _, choice in ipairs(remaining[part] or {}) do
-			for _, name in ipairs(bone_names(choice)) do present[name] = true end
-		end
-		for _, choice in ipairs(choices) do
-			for _, name in ipairs(bone_names(choice)) do
-				if not present[name] and not seen[name] then out[#out + 1], seen[name] = name, true end
-			end
-		end
-	end
-	return out
-end
-
-local function remember_corpse(obj, bones, live)
+function keep_bones(obj, bones, live)
 	local id = C().hid(obj:id())
 	if not object_id(id) or #bones == 0 then return end
 	local rec = record(wire("bones", level.name(), { i = id, name = obj:name(), bones = table.concat(bones, ",") }))
@@ -493,147 +472,17 @@ local function remember_corpse(obj, bones, live)
 	if live then publish(rec, true) end
 end
 
-local function cut_bones(mod, obj, remaining, counts)
-	local hidden = hidden_bones(mod, obj, remaining)
-	local seen, took, changed = {}, false, false
-	for _, name in ipairs(hidden) do seen[name] = true end
-	for part, count in pairs(counts) do
-		local choices = remaining[part]
-		if choices then
-			for _ = 1, math.min(count, #choices) do
-				local choice = table.remove(choices, math.random(#choices))
-				took = true
-				for _, name in ipairs(bone_names(choice)) do
-					if not seen[name] and #hidden < MAX_BONES then
-						seen[name], hidden[#hidden + 1], changed = true, name, true
-					end
-				end
-			end
-			if #choices == 0 then remaining[part] = nil end
-		end
-	end
-	-- Keep the stock remaining-choice table usable, including an empty table when every choice is gone.
-	if took then mod.saveBones(obj, remaining) end
-	if not changed then return end
-	local name = obj:name()
-	se_save_var(obj:id(), name, BONE_KEY, { name = name, bones = table.concat(hidden, ",") })
-	mod.switchBones(obj, hidden, false)
-	remember_corpse(obj, hidden, true)
+function drop_bones(id)
+	if id and coop_mode.leads_here() then carcasses[id] = nil end
+	if id and local_carcasses[id] then local_carcasses[id].applied = false end
 end
 
-local function install_skinning()
-	local mod, loot = C().mod("immersive_skinning"), C().mod("ui_mutant_loot")
-	local load_bones = C().fn(mod, "loadBones")
-	if not (load_bones and loot and loot.UIMutantLoot) then return end
-	local class = loot.UIMutantLoot
-	local world = C().mod("coop_core_world_mloot")
-	local close = world and C().upvalue(world.on_game_start, "on_mloot_close")
-	local locks = C().upvalue(close, "locks")
-	local used = setmetatable({}, { __mode = "k" })
-	local transaction, wrapped_loot
-
-	C().set_limit(CUT, 16, 8)
-	C().on(CUT, function(t, from)
-		local id_ok = object_id(t.i)
-		local obj = id_ok and corpse(t.i)
-		local lock = obj and locks and locks[obj:id()]
-		local valid = lock and lock.peer == from and coop_mode.where(from) == "here" and whole(t.q, 1, MAX_SEQUENCE)
-		if not coop_trust.pass(CUT, valid == true, "peer %s, corpse %s: no matching skinning operation", tostring(from), tostring(t.i)) then return end
-		if not valid or (used[lock] or 0) >= t.q then return end
-		local remaining = load_bones(obj)
-		local parts, clean = {}, true
-		for k, v in pairs(t) do
-			if k:sub(1, 2) == "p:" then
-				local part = k:sub(3)
-				if token(part) and whole(v, 1, MAX_BONES) then parts[part] = v else clean = false end
-			end
-		end
-		if not coop_trust.pass(CUT .. "_counts", clean, "peer %s, corpse %d: invalid part counts", tostring(from), t.i) then return end
-		used[lock] = t.q
-		cut_bones(mod, obj, remaining, parts)
-	end, "host")
-
-	local function flush(gui, tx)
-		if not tx or tx.gui ~= gui or tx.sent then return end
-		tx.sent = true
-		local id = C().hid(gui.id)
-		if not object_id(id) then return end
-		local counts, wire_counts = {}, { i = id, q = next_serial() }
-		for part, before in pairs(tx.counts) do
-			local left = gui.loot and gui.loot[part]
-			local count = before - (left and left.count or 0)
-			if token(part) and whole(count, 1, MAX_BONES) then counts[part], wire_counts["p:" .. part] = count, count end
-		end
-		if not next(counts) then return end
-		if coop_mode.leads_here() and coop_mode.actor_is_player() then
-			local obj = corpse(id)
-			if obj then cut_bones(mod, obj, load_bones(obj), counts) end
-		elseif coop_mode.is_player_mirror() then
-			C().to_host(CUT, wire_counts)
-		end
-	end
-
-	C().wrap(class, "SetMutantState", "Immersive Skinning before corpse close", function(orig)
-		return function(gui, ...)
-			if C().active() then step("skinning close", flush, gui, transaction) end
-			return orig(gui, ...)
-		end
-	end)
-	C().wrap(mod, "loadBones", "Immersive Skinning authority chooses bones", function(orig)
-		return function(...)
-			if transaction and C().active() then return {} end
-			return orig(...)
-		end
-	end)
-	local function finish_loot(gui, tx, prev, ok, ...)
-		transaction = prev
-		if not ok then error((...), 0) end
-		step("skinning loot", flush, gui, tx)
-		return ...
-	end
-	local function wrap_loot()
-		if class.Loot == wrapped_loot then return end
-		C().wrap(class, "Loot", "Immersive Skinning loot counts", function(orig)
-			return function(gui, ...)
-				if not C().active() then return orig(gui, ...) end
-				local prev, tx = transaction, { gui = gui, counts = {} }
-				for part, entry in pairs(gui.loot or {}) do tx.counts[part] = entry.count end
-				transaction = tx
-				return finish_loot(gui, tx, prev, pcall(orig, gui, ...))
-			end
-		end)
-		wrapped_loot = class.Loot
-	end
-	C().wrap(mod, "on_game_start", "Immersive Skinning install loot hook", function(orig)
-		return function(...)
-			local function after(...)
-				step("skinning hook", wrap_loot)
-				return ...
-			end
-			return after(orig(...))
-		end
-	end)
-	if C().fn(mod, "Loot") then wrap_loot() end
-
-	RegisterScriptCallback("monster_on_net_spawn", function(obj)
-		if not C().active() then return end
-		local id = C().hid(obj:id())
-		if not object_id(id) then return end
-		if coop_mode.leads_here() and not obj:alive() then
-			local bones = hidden_bones(mod, obj, load_bones(obj))
-			if #bones > 0 then
-				mod.switchBones(obj, bones, false)
-				remember_corpse(obj, bones, true)
-			end
-		elseif local_carcasses[id] then
-			local_carcasses[id].applied = false
-		end
-	end)
-	RegisterScriptCallback("monster_on_net_destroy", function(obj)
-		local id = C().hid(obj:id())
-		if id and coop_mode.leads_here() then carcasses[id] = nil end
-		if id and local_carcasses[id] then local_carcasses[id].applied = false end
-	end)
+-- A carcass that comes online here: a viewer applies its record again (the leader's own record is the adapter's).
+local function carcass_spawned(obj)
+	if not C().active() then return end
+	local id = C().hid(obj:id())
+	if not object_id(id) then return end
+	if not (coop_mode.leads_here() and not obj:alive()) and local_carcasses[id] then local_carcasses[id].applied = false end
 end
 
 local function clear_view()
@@ -669,14 +518,14 @@ end
 function on_game_start()
 	if installed then return end
 	installed = true
-	step("relay", function() C().on(EVENT, receive, "player") end)
-	step("NTA pulse", install_pulse)
-	step("Sabaoth", install_psi)
-	step("bridge", install_bridge)
-	step("Lab X8 door", install_door)
-	step("skinning", install_skinning)
-	step("callbacks", function()
-		RegisterScriptCallback("actor_on_update", function() step("update", update) end)
-		RegisterScriptCallback("actor_on_net_destroy", function() step("view cleanup", clear_view) end)
+	run_effect("relay", function() C().on(EVENT, receive, "player") end)
+	run_effect("Sabaoth", install_psi)
+	run_effect("bridge", install_bridge)
+	run_effect("Lab X8 door", install_door)
+	run_effect("callbacks", function()
+		RegisterScriptCallback("actor_on_update", function() run_effect("update", update) end)
+		RegisterScriptCallback("actor_on_net_destroy", function() run_effect("view cleanup", clear_view) end)
+		RegisterScriptCallback("monster_on_net_spawn", carcass_spawned)
+		RegisterScriptCallback("monster_on_net_destroy", function(obj) drop_bones(C().hid(obj:id())) end)
 	end)
 end

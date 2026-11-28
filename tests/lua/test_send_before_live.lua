@@ -2,7 +2,7 @@
 -- coop.send_event refuses "not in a co-op world" (coop_script.cpp l_send_event) until the client is Live; build 56 ran no
 -- sender then (0 such lines in its stand logs), build 57 has ~305 lines (~10^4 refusals: the log keeps the first 10, then
 -- every 100th). Senders: coop_npc_presence (SafeSpawn arrival, every frame), coop_npc_stealth_facts (2 per 100 ms),
--- coop_pda_marks_local (3 s), coop_mods_world_views (5 s), all through coop_mods_core.send.
+-- coop_pda_marks_local (3 s), coop_mods_fair_fast_travel (5 s), all through coop_mods_core.send.
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")

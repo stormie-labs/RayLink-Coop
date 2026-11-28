@@ -14,7 +14,7 @@ coop.levels = { split = function() return which == "server client" end }
 
 PARTS, ROLLED = {}, {}
 function se_load_var(id, name, var) if var == "parts" then return PARTS[id] end end
-coop_economy_mdata = { on_se_value = function() end, send_se = function() return true end }
+coop_economy_mdata = { on_se_value = function() end, send_se = function() return true end, register_world_key = function() end }
 item_parts = {
 	get_parts_con = function(obj, id) local i = obj and obj:id() or id; return PARTS[i] end,
 	set_parts_con = function(id, p) PARTS[id] = p end,
@@ -31,6 +31,13 @@ arti_jamming = { try_replace_part = function() end, is_barrel = function(s) retu
 TIPS = {}
 news_manager = { send_tip = function(_, msg) TIPS[#TIPS + 1] = msg end }
 
+-- the adapters of the WPO requests start with the others, in axr_main's file-name order
+local listed = {}
+for _, n in ipairs(MODS_FILES) do listed[n] = true end
+for _, n in ipairs({ "coop_mods_gamma_unjam_reload", "coop_mods_momopate_barrel_condition" }) do
+	if not listed[n] then MODS_FILES[#MODS_FILES + 1] = n end
+end
+table.sort(MODS_FILES)
 start_all()
 local C = coop_mods_core
 SendScriptCallback("actor_on_first_update")

@@ -143,7 +143,43 @@ AddScriptCallback("server_entity_on_unregister")
 local SHARES = { up = {}, down = {} }
 coop_mode.share_up = function(n, get, set) SHARES.up[n] = { get = get, set = set } return true end
 coop_mode.share_down = function(n, get, set) SHARES.down[n] = { get = get, set = set } return true end
-if have_file(ROOT .. "scripts/coop_credit_loot.script") then load_script("coop_credit_loot").on_game_start() end
+-- The corpse search service is coop_credit_loot's and names no mod; the Haru parts (the search XP, the world bonus, the
+-- scavenger timer) are the skill system adapter's, which asks for the service through coop_credit_loot.on_search.
+local function wrapped_label(label)
+	for _, l in ipairs(coop_mods_core.wrapped) do
+		if l == label then return true end
+	end
+	return false
+end
+do
+	local f = assert(io.open(assert(our_file("scripts", "coop_credit_loot.script")), "rb"))
+	local text = f:read("*a")
+	f:close()
+	check(not text:find("haru_skills", 1, true) and not text:find("scavanger", 1, true),
+		"credit_loot names no Haru script: the search service serves whichever adapter asks for it")
+	local adapter = assert(io.open(assert(our_file("scripts", "coop_mods_gamma_skill_system.script")), "rb"))
+	local adapter_text = adapter:read("*a")
+	adapter:close()
+	check(not text:find("local function uint", 1, true) and not adapter_text:find("local function uint", 1, true),
+		"the corpse search service and the skill system use the shared numeric guards")
+end
+local credit_loot = load_script("coop_credit_loot")
+if credit_loot.on_game_start then credit_loot.on_game_start() end
+check(type(credit_loot.on_search) == "function" and not wrapped_label("g93.death_manager.create_release_item"),
+	"the search service waits for an adapter: credit_loot's start installs nothing")
+if our_file("scripts", "coop_mods_gamma_skill_system.script") then
+	load_script("coop_mods_gamma_skill_system").on_game_start()
+end
+do
+	local info = debug.getinfo(haru_skills.scavanger_effect, "S")
+	check(wrapped_label("g93.death_manager.create_release_item")
+		and tostring(info and info.source):find("coop_mods_gamma_skill_system", 1, true) ~= nil,
+		"the search service installs through on_search, and Haru's scavenger timer is the skill system adapter's")
+end
+-- The rank roll of the armour drop is the adapter of G.A.M.M.A. Helmets need armor repair kits.
+if our_file("scripts", "coop_mods_gamma_helmet_repair_kits.script") then
+	load_script("coop_mods_gamma_helmet_repair_kits").on_game_start()
+end
 SendScriptCallback("actor_on_first_update")
 do
 	local installed = false
@@ -184,7 +220,7 @@ if on_map then
 	run_time_events(150)
 	check(sent_count(event) == 0 and bonus(a, "bandage") == 0, "generation before a window gives no credit")
 	opened(b, 2)
-	opened(a, 1)
+	SendScriptCallback("coop_on_container_opened", "1", tostring(a:id()))
 	generate(b, second)
 	run_time_events(150)
 	local _, award = sent(event)

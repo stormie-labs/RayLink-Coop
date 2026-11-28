@@ -2,6 +2,9 @@
 local native_loadstring, native_loadfile = loadstring, loadfile
 local total_passed, total_failed = 0, 0
 
+-- The two mods' adapters (Interaction Dot Marks, Milspec PDA), in the file-name order axr_main starts them.
+local PDA_ADAPTERS = { "coop_mods_dotmarks", "coop_mods_milspec_pda" }
+
 local function scenario(which)
 	MODE = (which == "hostplay_client" or which == "srv_client") and "client" or "host"
 	if which == "none" then MODE = "sp" end
@@ -33,8 +36,12 @@ local function scenario(which)
 		load_script("coop_mods_core").on_game_start()
 		local P = load_script("coop_mods_pdata")
 		P.on_game_start()
-		local ok = pcall(function() load_script("coop_mods_pdata_pda").on_game_start() end)
+		local ticks = axr_main.count("actor_on_update")
+		local ok = pcall(function()
+			for _, n in ipairs(PDA_ADAPTERS) do load_script(n).on_game_start() end
+		end)
 		check(ok, "srv_no_ui: absent optional addon modules never abort startup")
+		check(axr_main.count("actor_on_update") == ticks, "srv_no_ui: without their mods' scripts the adapters register no tick")
 		check(P.owns("milpda") and P.owns("coop_dotmarks_pdata"),
 			"srv_no_ui: world storage knows both personal keys without loading a player HUD")
 		return PASSES, FAILS
@@ -76,13 +83,16 @@ local function scenario(which)
 	local P = load_script("coop_mods_pdata")
 	P.on_game_start()
 	P.register_module("ish_kill_tracker") -- the existing misc registration with an empty table
-	local fh = io.open("gamedata/scripts/coop_mods_pdata_pda.script", "r")
-	if fh then
-		fh:close(); load_script("coop_mods_pdata_pda").on_game_start()
-		local wrappers = #coop_mods_core.wrapped
-		coop_mods_pdata_pda.on_game_start()
-		check(#coop_mods_core.wrapped == wrappers, which .. ": repeated startup does not stack wrappers")
-	end
+	local ticks = axr_main.count("actor_on_update")
+	for _, n in ipairs(PDA_ADAPTERS) do load_script(n).on_game_start() end
+	-- HOT-8: the periodic registrations do not grow: one tick per adapter (Dot Marks' identity check and player-mark drop
+	-- share its tick).
+	local adapter_ticks = rawget(_G, "coop") and #PDA_ADAPTERS or 0
+	check(axr_main.count("actor_on_update") - ticks == adapter_ticks, which .. ": one tick per PDA adapter")
+	local wrappers = #coop_mods_core.wrapped
+	for _, n in ipairs(PDA_ADAPTERS) do _G[n].on_game_start() end
+	check(#coop_mods_core.wrapped == wrappers and axr_main.count("actor_on_update") - ticks == adapter_ticks,
+		which .. ": repeated startup does not stack wrappers or ticks")
 	local collect = coop_mods_core.upvalue(P.keep_for_load, "collect")
 	local cfg = dotmarks_main.cfg
 	local function gather() return collect() end

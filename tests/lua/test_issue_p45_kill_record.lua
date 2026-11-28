@@ -165,10 +165,15 @@ end
 
 print("== no co-op script calls alife():kill_entity (both modes: it asserts on any body that holds something)")
 do
-	local pipe = assert(io.popen("dir /b /on gamedata" .. BS .. "scripts" .. BS .. "coop_*.script 2>nul"))
 	local files, calls = 0, {}
-	for name in pipe:lines() do
-		local fh = io.open("gamedata" .. BS .. "scripts" .. BS .. name, "rb")
+	-- our scripts of every set folder (tools\sets.txt): gamedata\scripts and a build's set
+	local paths = {}
+	for _, folder in ipairs(set_folders()) do
+		for _, m in ipairs(our_scripts("coop_", nil, { folder })) do paths[#paths + 1] = folder .. "/scripts/" .. m .. ".script" end
+	end
+	for _, path in ipairs(paths) do
+		local name = path:match("([^/]+)$")
+		local fh = io.open(path, "rb")
 		if fh then
 			files = files + 1
 			local n = 0
@@ -180,7 +185,6 @@ do
 			fh:close()
 		end
 	end
-	pipe:close()
 	check(files > 100, "the co-op scripts were read: " .. files)
 	check(#calls == 0, "none calls kill_entity: " .. table.concat(calls, ", "))
 end

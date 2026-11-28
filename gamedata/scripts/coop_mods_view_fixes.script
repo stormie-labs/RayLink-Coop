@@ -1,65 +1,14 @@
 -- Ядро: без проверок режима (docs/MODES.md)
--- The world owner clears the Tasks Guide offer, and the level authority updates corpse search after drops.
+-- A joint with the stock xr_corpse_detection: the level authority updates a corpse's valuable-loot flag after items
+-- leave it, so NPCs stop walking to an emptied body. Where a build replaces xr_corpse_detection with a mod's version
+-- the joint does not attach (coop_mods_core.replaces_stock): that version's adapter in the build's set owns it.
 
 local core = coop_mods_core
-local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
-
-local GUIDE_CLOSE = "view_guide_close"
-local TALK_WINDOW_MS = 5000
-
-local function install_guide_close()
-	local mod = core.mod("zzz_tasks_guide")
-	local callable, close = core.wrap(mod, "actor_on_leave_dialog", "zzz_tasks_guide.actor_on_leave_dialog",
-		nil, "zzz_tasks_guide", { required = false })
-	if not callable then return end
-	local _, holder, slot = core.find_local(mod, "previous_task")
-	if not core.wrap(mod, "actor_on_leave_dialog.previous_task", "zzz_tasks_guide.actor_on_leave_dialog",
-		nil, "zzz_tasks_guide", { required = true, present = holder ~= nil, reason = "private binding unavailable" }) then return end
-
-	local function current_offer()
-		local _, id = debug.getupvalue(holder, slot)
-		return id
-	end
-
-	local function clear_offer(id, ...)
-		if id == nil or current_offer() ~= id then return end
-		close(id, ...)
-		debug.setupvalue(holder, slot, nil)
-	end
-
-	core.on(GUIDE_CLOSE, function(t, from)
-		-- Only a process with both the offer and the authoritative dialog record can clear the spot.
-		if not coop_mode.decides_world() or not coop_mode.leads_here() then return end
-		local id = tonumber(t.n)
-		local lid = core.object_id(id) and core.lid(id)
-		local talked = lid and api.talk_recent(from, id, TALK_WINDOW_MS) == true
-		if not coop_trust.pass(GUIDE_CLOSE, talked, "peer %d closed an unverified guide dialog for NPC %s", from, tostring(id)) then
-			return
-		end
-		-- The removal still needs the engine's talk record when trust is in log mode.
-		if talked then clear_offer(lid) end
-	end, "host")
-	core.set_limit(GUIDE_CLOSE, 4, 2)
-
-	local wrapped, old = core.wrap(mod, "actor_on_leave_dialog", "zzz_tasks_guide.actor_on_leave_dialog", function(orig)
-		return function(id, ...)
-			if not core.active() then return orig(id, ...) end
-			if coop_mode.leads_here() and coop_mode.actor_is_player() then
-				return clear_offer(id, ...)
-			end
-			if coop_mode.is_player_mirror() and core.object_id(id) then
-				local hid = core.hid(id)
-				if core.object_id(hid) then core.to_host(GUIDE_CLOSE, { n = hid }) end
-			end
-		end
-	end, "zzz_tasks_guide", { required = false })
-	if wrapped then core.swap_callback("actor_on_leave_dialog", old, mod.actor_on_leave_dialog) end
-end
 
 local function install_corpse_drop()
 	local mod = core.mod("xr_corpse_detection")
 	local ok, set_valuable_loot = core.wrap(mod, "set_valuable_loot", "xr_corpse_detection.set_valuable_loot",
-		nil, "xr_corpse_detection", { required = true })
+		nil, "xr_corpse_detection", { required = true, stock = "xr_corpse_detection" })
 	if not ok then return end
 
 	RegisterScriptCallback("npc_on_item_drop", function(npc)
@@ -83,6 +32,5 @@ local function install_corpse_drop()
 end
 
 function on_game_start()
-	core.install("view_fixes", "Tasks Guide", install_guide_close)
 	core.install("view_fixes", "corpse loot", install_corpse_drop)
 end

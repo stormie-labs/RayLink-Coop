@@ -31,7 +31,8 @@ local ORDER = {
 local NO_PLACE = { "coop_saves" }
 
 local function source_of(name)
-	local fh = io.open("gamedata/scripts/" .. name .. ".script", "rb")
+	local path = our_file("scripts", name .. ".script")
+	local fh = path and io.open(path, "rb")
 	if not fh then return nil end
 	local text = fh:read("*a")
 	fh:close()

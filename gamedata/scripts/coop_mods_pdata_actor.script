@@ -1,22 +1,20 @@
 -- Ядро: без проверок режима (docs/MODES.md).
--- Personal drug timers, base portrait and Lucifer state.
--- Each player supplies their own pdata. A server ghost supplies none.
+-- Personal drug timers and base portrait: joints with the stock alife_storage_manager, bind_stalker,
+-- bind_stalker_ext and surge_manager. Each player supplies their own pdata. A server ghost supplies none.
+--   player_actor() -> this process's character in a session when it is a player's, else nil (a server ghost, single player)
 
 local started = false
 local loaded, pending
 local base_icons = setmetatable({}, { __mode = "k" })
 local TIMER_KEY = "coop_actor_drug_timers"
 local ICON_KEY = "coop_actor_base_icon"
-local LUCIFER_KEY = "coop_actor_lucifer"
 local timers = { "drug_psy_blockade_expiration", "drug_radioprotector_expiration", "drug_antidot_expiration" }
 local caches = { "drug_telepatic_protection", "drug_radiation_protection", "drug_chemical_burn_protection" }
 local MAX_REMAINING = 7 * 24 * 3600 -- game seconds, finite even with malformed old data
-local converting = setmetatable({}, { __mode = "k" })
-local SPAWN_TIMEOUT_MS = 10000 -- the item request can still be in flight without a leased id
 
 local core = coop_mods_core
 local function plays_actor() return core.active() and coop_mode.actor_is_player() end
-local function own_actor() return plays_actor() and db.actor end
+function player_actor() return plays_actor() and db.actor or nil end
 local function game_seconds() return utils_data.CTimeToSec(game.get_game_time()) end
 local function finite(n)
 	return type(n) == "number" and n == n and n > -math.huge and n < math.huge
@@ -29,7 +27,7 @@ local function capture_base(b)
 end
 
 local function current_timers()
-	if not own_actor() then return {} end
+	if not player_actor() then return {} end
 	if pending then return type(loaded[TIMER_KEY]) == "table" and loaded[TIMER_KEY] or {} end
 	local t, now = {}, game_seconds()
 	for _, k in ipairs(timers) do
@@ -40,22 +38,11 @@ local function current_timers()
 end
 
 local function current_icon()
-	if not own_actor() then return nil end
+	if not player_actor() then return nil end
 	if pending then return icon(loaded[ICON_KEY]) end
 	local b = db.actor_binder
 	return b and (icon(b.character_icon) or base_icons[b]) or nil
 end
-
--- Inventory is the authority: an old shared info portion, or a stale saved 'true',
--- cannot manufacture a virtual Lucifer or block this character's Fire Loop.
-local function has_lucifer()
-	local a = own_actor()
-	if not (a and a:object("af_lucifer")) then return false end
-	converting[a] = nil
-	return true
-end
-
-local function current_lucifer() return { active = has_lucifer() } end
 
 local function restore_actor(b)
 	local a = b and b.object
@@ -72,7 +59,6 @@ local function restore_actor(b)
 	local saved = icon(m[ICON_KEY])
 	if saved then b.character_icon = saved
 	elseif foreign then b.character_icon = base_icons[b] end
-	converting[a] = nil
 	pending = false
 end
 
@@ -128,7 +114,7 @@ local function install_stock()
 	local sm = core.mod("surge_manager")
 	core.wrap(sm and sm.CSurgeManager, "hit_power", "pdata_actor.drug_protection", function(orig)
 		return function(self, ...)
-			if own_actor() then
+			if player_actor() then
 				restore_actor(db.actor_binder)
 				-- Stock only clears a cache when the expiration key exists. A new
 				-- character has no such key, so clear all three before recalculation.
@@ -139,51 +125,9 @@ local function install_stock()
 	end, "surge_manager", { required = true })
 end
 
-local function install_lucifer()
-	local M = core.mod("perk_based_artefacts")
-	if not core.wrap(M, "<script>", "pdata_actor.pba", nil, "perk_based_artefacts", { required = false }) then return end
-	coop_mods_pdata.register(LUCIFER_KEY, { get = current_lucifer })
-	local function read(orig)
-		return function(k, ...)
-			if k == "lucifer_active" and core.active() then return has_lucifer() end
-			return orig(k, ...)
-		end
-	end
-	local original, holder, index = core.find_local(M, "has_alife_info")
-	if type(original) == "function" and holder then
-		local probe = { has_alife_info = original }
-		if core.wrap(probe, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true }) then
-			debug.setupvalue(holder, index, probe.has_alife_info) -- the mod shares this upvalue between its perk functions
-		end
-	else
-		core.wrap(M, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true })
-	end
-	for _, name in ipairs({ "give_info", "disable_info" }) do
-		core.wrap(M, name, "pdata_actor.pba." .. name, function(orig)
-			return function(k, ...)
-				if k == "lucifer_active" and core.active() then
-					return -- no shared info portion is written or removed
-				end
-				return orig(k, ...)
-			end
-		end)
-	end
-	core.wrap(M.artefact_on_equip_functions, "af_fire_loop", "pdata_actor.pba.fire_loop", function(orig)
-		return function(a, ...)
-			if a and a == own_actor() and not has_lucifer() then
-				local now = time_global()
-				if (converting[a] or 0) > now then return end
-				-- Reserve before stock releases the ring, which can re-enter equip.
-				converting[a] = now + SPAWN_TIMEOUT_MS
-			end
-			return orig(a, ...)
-		end
-	end, "perk_based_artefacts", { required = true })
-end
-
 local function save_state(m)
-	if not own_actor() then return end
-	m[TIMER_KEY], m[ICON_KEY], m[LUCIFER_KEY] = current_timers(), current_icon(), current_lucifer()
+	if not player_actor() then return end
+	m[TIMER_KEY], m[ICON_KEY] = current_timers(), current_icon()
 end
 function on_game_start()
 	if started then return end
@@ -193,6 +137,5 @@ function on_game_start()
 		coop_mods_pdata.register(ICON_KEY, { get = current_icon })
 		install_stock()
 	end)
-	core.install("pdata_actor", "lucifer", install_lucifer)
 	core.install("pdata_actor", "save", function() RegisterScriptCallback("save_state", save_state) end)
 end

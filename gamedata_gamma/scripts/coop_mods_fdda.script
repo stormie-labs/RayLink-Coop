@@ -1,0 +1,689 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- 447- FDDA Redone - lizzardman: item_device (the stock script the mod replaces: battery exchange, condition restore),
+-- liz_fdda_redone_item_pickup and lam2 (pickup animations), liz_fdda_redone_mutant_skinning and ui_mutant_loot (skinning),
+-- liz_fdda_redone_mcm (its settings), ea_prefetcher (the HUD animation prefetch, off on a player's machine).
+-- Co-op: the playing host checks and changes the player's inventory on its map.
+-- Server: the world server relays the request with its sender to the player's map, which has the inventory.
+-- FDDA pickup and skinning animations run where the player acts. coop_mods_xchg carries the battery operation and its reply.
+-- No new event verbs. Each player's own records of coop_mods_pdata: the last helmet of the headgear hotkey
+-- (liz_fdda_redone_headgear_animations_hotkey), Beef's NVG gain (z_beefs_nvgs) and the outfit history
+-- (liz_fdda_redone_outfit).
+
+local api = rawget(_G, "coop")
+local DEVICE, MCM = "item_device", "liz_fdda_redone_mcm"
+local PICKUP, ANIM = "liz_fdda_redone_item_pickup", "lam2"
+local SKINNING, LOOT_UI = "liz_fdda_redone_mutant_skinning", "ui_mutant_loot"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
+local BATTERY_OP = "fdda_battery"
+local SKIN_WAIT_MS = 10000
+local CHARGE_TOLERANCE = 0.02
+local NO_PARENT = 65535
+local device_mod
+local battery_pending = {}
+
+local core = coop_mods_core
+local xchg = coop_mods_xchg
+local pdata = coop_mods_pdata
+local function report(what, err) core.report("xchg_fdda", what, err) end
+local function owned(id, owner)
+	local se = alife_object(id)
+	return se ~= nil and se.parent_id == owner
+end
+
+local function charge(value)
+	return type(value) == "number" and value >= 0 and value <= 1
+end
+
+local function same_charge(observed, current)
+	return charge(observed) and charge(current) and math.abs(observed - current) <= CHARGE_TOLERANCE
+end
+
+-- Both the trust check and the reservation use only objects the requester currently owns.
+local function battery_inputs(t, who)
+	local device_id = core.wire_id(t.d)
+	local battery_id = core.wire_id(t.b)
+	if not device_id or (t.b ~= nil and (not battery_id or battery_id == device_id)) then return nil, "id" end
+	if not charge(t.dc) or (battery_id and not charge(t.bc)) or (not battery_id and t.bc ~= nil) then
+		return nil, "charge"
+	end
+	local m = device_mod
+	local section = m and m.device_battery
+	if not (section and ini_sys:section_exist(section)) then return nil, "device" end
+	local owner = who and who:id()
+	if not (owner and owned(device_id, owner) and coop_mode.writes(device_id)
+		and (not battery_id or (owned(battery_id, owner) and coop_mode.writes(battery_id)))) then
+		return nil, "owner"
+	end
+	local device = level.object_by_id(device_id)
+	local battery = battery_id and level.object_by_id(battery_id)
+	local device_section = device and device:section()
+	local critical = device_section and m.dev_critical[device_section]
+	if not (charge(critical) and device_section ~= section) or (battery_id and
+		not (battery and battery:section() == section and m.dev_consumption[device_section])) then
+		return nil, "device"
+	end
+	local original = device:condition()
+	local input = battery and battery:condition()
+	if not charge(original) or (battery_id and not charge(input)) then return nil, "charge" end
+	if input and input < original then return nil, "more_power" end
+	if not battery_id and original <= critical then return nil, "empty" end
+	local new_charge = input or core.find_local(m, "c_zero")
+	if not charge(new_charge) then return nil, "device" end
+	return {
+		ids = { device_id, battery_id }, spent = battery_id and { battery_id },
+		device = device, battery_id = battery_id, owner = owner,
+		section = section, original = original, new_charge = new_charge, returns_battery = original > critical,
+	}
+end
+
+local function create_battery(who, token)
+	-- Set the output condition before the spawn is published, including to a remote owner's inventory.
+	local sim = alife()
+	local prepared = sim:create(token.section, who:position(), who:level_vertex_id(), who:game_vertex_id(),
+		token.owner, false)
+	if not prepared then return false end
+	local initialized, err = pcall(function()
+		local data = utils_stpk.get_item_data(prepared)
+		data.condition = token.original
+		utils_stpk.set_item_data(data, prepared)
+	end)
+	local made = sim:register(prepared)
+	if made then token.output = made.id end
+	if not initialized then report("prepare battery charge", err) end
+	if not (initialized and token.output and owned(token.output, token.owner) and made:section_name() == token.section) then
+		return false
+	end
+	if alife_record then alife_record(made, true) end
+	return true
+end
+
+local function commit_battery(_, _, who, token)
+	if token.returns_battery and not create_battery(who, token) then return false, "create" end
+	token.changed = true
+	token.device:set_condition(token.new_charge)
+	if math.abs(token.new_charge - token.device:condition()) > 0.00001 then return false, "condition" end
+	if token.battery_id then
+		local input = alife_object(token.battery_id)
+		if not (input and input.parent_id == token.owner) then return false, "release" end
+		alife_release(input)
+		-- The local server processes GE_DESTROY synchronously. The online copy can survive until the next frame.
+		if alife_object(token.battery_id) then return false, "release" end
+	end
+	return true
+end
+
+local function rollback_battery(_, _, _, token)
+	if token.changed then
+		local ok, err = pcall(function() token.device:set_condition(token.original) end)
+		if not ok then report("restore device charge", err) end
+	end
+	if token.output then
+		local made = alife_object(token.output)
+		if made and made.parent_id == token.owner then alife_release(made) end
+		if alife_object(token.output) then report("rollback battery spawn", "output is still present") end
+	end
+end
+
+local function install_battery()
+	xchg.serve(BATTERY_OP, {
+		check = function(t, _, who)
+			local token, why = battery_inputs(t, who)
+			if not token then return false, why end
+			if not same_charge(t.dc, token.original) or (token.battery_id and not same_charge(t.bc, token.new_charge)) then
+				return false, "charge"
+			end
+			return true
+		end,
+		reserve = function(t, _, who) return battery_inputs(t, who) end,
+		commit = commit_battery,
+		rollback = rollback_battery,
+	})
+end
+
+local function request_battery(device, battery)
+	local x = xchg
+	local id = device:id()
+	local input = battery and battery:id()
+	local d = core.hid(id)
+	local b = input and core.hid(input)
+	if not d or (input and not b) or battery_pending[id] or (input and battery_pending[input]) then return end
+	local name = device:name()
+	local request = { key = d, d = d, b = b, dc = device:condition(), bc = battery and battery:condition() }
+	local entry = { device = id }
+	battery_pending[id] = entry
+	if input then battery_pending[input] = entry end
+	local function clear()
+		if battery_pending[id] == entry then battery_pending[id] = nil end
+		if input and battery_pending[input] == entry then battery_pending[input] = nil end
+	end
+	local function accept(ok, _, why)
+		if battery_pending[id] ~= entry then return end
+		clear()
+		if not ok then
+			if why == "more_power" then
+				core.hud("ui_st_battery_more_power")
+			else
+				core.log("xchg_fdda", "battery exchange for device %d ended: %s", id, tostring(why))
+			end
+			return
+		end
+		if entry.device_gone then return end
+		local current = level.object_by_id(id)
+		local parent = current and current:parent()
+		if not (parent and db.actor and parent:id() == db.actor:id() and current:name() == name) then return end
+		actor_effects.play_item_fx(device_mod.device_battery)
+		utils_obj.play_sound("interface\\inv_batt")
+	end
+	if not x.ask(BATTERY_OP, request, accept) then clear() end
+end
+
+local function install_device_hooks(mcm)
+	if not mcm then return end
+	local m = core.mod(DEVICE)
+	if not core.wrap(m, "func_battery", "item_device.func_battery", nil, DEVICE, REQUIRED) then return end
+	local drag = core.find_local(m, "on_item_drag_dropped")
+	if not core.wrap(m, "on_item_drag_dropped", "item_device.on_item_drag_dropped", nil, DEVICE,
+		{ required = true, present = type(drag) == "function" }) then return end
+	device_mod = m
+	core.wrap(m, "func_battery", "item_device.func_battery", function(orig)
+		return function(obj, ...)
+			if not core.active() then return orig(obj, ...) end
+			if obj and coop_mode.actor_is_player() then request_battery(obj) end
+		end
+	end)
+	-- The drag callback is a private closure registered by value in item_device.on_game_start.
+	local callback = { drag = drag }
+	core.wrap(callback, "drag", "item_device.on_item_drag_dropped", function(orig)
+		return function(battery, device, from, to, ...)
+			if not core.active() then return orig(battery, device, from, to, ...) end
+			if not (coop_mode.actor_is_player() and battery and device and from == EDDListType.iActorBag
+				and (to == EDDListType.iActorBag or to == EDDListType.iActorSlot)
+				and battery:section() == m.device_battery and m.dev_consumption[device:section()]) then return end
+			request_battery(device, battery)
+		end
+	end)
+	core.swap_callback("ActorMenu_on_item_drag_drop", drag, callback.drag)
+end
+
+local pickup_marks = {}
+local pickup_call
+
+local function clear_mark(entry)
+	if pickup_marks[entry.id] == entry then pickup_marks[entry.id] = nil end
+	if entry.marks[entry.id] == entry then entry.marks[entry.id] = nil end
+end
+
+local function world_item(obj, id)
+	if not obj or obj:parent() then return false end
+	local se = alife_object(id)
+	return not se or se.parent_id == NO_PARENT
+end
+
+local function pickup_action(action, call)
+	local entries = {}
+	local ids = action.items or { action.item_id }
+	for _, id in ipairs(ids) do
+		local obj = level.object_by_id(id)
+		if not pickup_marks[id] and world_item(obj, id) then
+			local entry = { id = id, name = obj:name(), section = obj:section(), marks = call.marks }
+			entries[#entries + 1] = entry
+			pickup_marks[id], call.marks[id] = entry, entry
+		else
+			call.marks[id] = pickup_marks[id]
+		end
+	end
+	local actor_id = db.actor:id()
+	local attachments = core.upvalue(action.on_take, "mcm_use_attachments")
+	local on_exit = action.on_exit
+	action.on_take = function(self)
+		local last
+		for _, entry in ipairs(entries) do
+			local current = pickup_marks[entry.id] == entry
+			clear_mark(entry)
+			local obj = current and level.object_by_id(entry.id)
+			if core.active() and db.actor and db.actor:id() == actor_id and world_item(obj, entry.id)
+				and obj:section() == entry.section and obj:name() == entry.name then
+				if attachments then
+					last = entry.section
+					if not self.items then call.mod.attach_to_hand(last, self.hands) end
+				end
+				db.actor:take_item(obj)
+			end
+		end
+		if last and self.items then call.mod.attach_to_hand(last, self.hands) end
+	end
+	action.on_skip = function()
+		for _, entry in ipairs(entries) do clear_mark(entry) end
+	end
+	action.on_exit = function(self)
+		for _, entry in ipairs(entries) do clear_mark(entry) end
+		if on_exit then on_exit(self) end
+	end
+end
+
+local function install_pickup()
+	local m = core.mod(PICKUP)
+	local has_before, orig = core.wrap(m, "actor_on_item_before_pickup",
+		"liz_fdda_redone_item_pickup.actor_on_item_before_pickup", nil, PICKUP, OPTIONAL)
+	if not m then return end
+	local anim = core.mod(ANIM)
+	local has_add = core.wrap(anim, "add_action", "lam2.add_action (FDDA pickup)", nil, ANIM, REQUIRED)
+	if not (has_before and has_add) then return end
+	core.wrap(anim, "add_action", "lam2.add_action (FDDA pickup)", function(add)
+		return function(action, ...)
+			if pickup_call and action.tag == "item_pickup" then pickup_action(action, pickup_call) end
+			return add(action, ...)
+		end
+	end)
+	core.wrap(m, "actor_on_item_before_pickup", "liz_fdda_redone_item_pickup.actor_on_item_before_pickup", function(before)
+		return function(...)
+			if not core.active() then return before(...) end
+			if not (coop_mode.actor_is_player() and db.actor) then return end
+			local marks = core.upvalue(m.get_template_action_pickup, "items_in_pickup")
+			if type(marks) ~= "table" then return before(...) end
+			local previous = pickup_call
+			pickup_call = { mod = m, marks = marks }
+			local result = core.pack(pcall(before, ...))
+			pickup_call = previous
+			if not result[1] then error(result[2], 0) end
+			return unpack(result, 2, result.n)
+		end
+	end)
+	core.swap_callback("actor_on_item_before_pickup", orig, m.actor_on_item_before_pickup)
+end
+
+local skin_ops = {}
+local skin_hook
+local skin_subscribed = false
+
+local function stop_skin_subscription()
+	if not skin_subscribed then return end
+	UnregisterScriptCallback("actor_on_item_take", skin_hook)
+	skin_subscribed = false
+end
+
+local function epoch()
+	return api.world_epoch and api.world_epoch()
+end
+
+local function needs_lease()
+	return coop_mode.is_player_mirror() and api.lease_ids and api.lease_ids() == 0
+end
+
+-- Why a part or give of a window cannot animate, in the order of its log line (note_unanimated).
+local LOST = { "unleased", "unconfirmed", "missing", "no_body", "destroyed", "not_made", "cut_off" }
+
+local function lose(op, why, n)
+	op.lost[why] = op.lost[why] + (n or 1)
+end
+
+-- A give of the window was made: its part is awaited. Nothing back (or no usable id) can never animate.
+local function skin_record(op, section, made)
+	local id = made and made.id
+	if type(id) == "number" and id > 0 and id < NO_PARENT then
+		op.parts[id] = section
+	else
+		lose(op, "not_made")
+	end
+end
+
+local function try_skin_part(op, id, obj)
+	local section = op.parts[id]
+	if not (section and obj and obj:section() == section and owned(id, op.owner)) then return end
+	if api.lease_waiting and api.lease_waiting(id) then return end
+	op.parts[id] = nil
+	if op.played and not op.every then return end
+	local corpse = level.object_by_id(op.corpse)
+	if not (corpse and corpse:name() == op.name) then
+		lose(op, "no_body")
+		return
+	end
+	-- The original animation callback normally gets these from GUI_on_show (or automatic loot).
+	local _, first = debug.getupvalue(op.animate, op.first)
+	local _, target = debug.getupvalue(op.animate, op.target)
+	debug.setupvalue(op.animate, op.first, not op.played)
+	debug.setupvalue(op.animate, op.target, corpse)
+	op.played = true
+	local ok, err = pcall(op.animate, obj)
+	debug.setupvalue(op.animate, op.first, first)
+	debug.setupvalue(op.animate, op.target, target)
+	if not ok then report("animate mutant loot", err) end
+end
+
+skin_hook = function(obj)
+	if not (core.active() and obj) then return end
+	local id = obj:id()
+	local now = time_global()
+	for _, op in ipairs(skin_ops) do
+		if now < op.deadline and op.epoch == epoch() then try_skin_part(op, id, obj) end
+	end
+end
+
+-- The parts a window still waits for when it leaves, counted as `why`. At the deadline a leased part whose create the decider has
+-- not confirmed is told apart from one that never came here.
+local function lose_open(op, why)
+	for id in pairs(op.parts) do
+		lose(op, why == "missing" and api.lease_waiting and api.lease_waiting(id) and "unconfirmed" or why)
+	end
+end
+
+-- A window leaves (its deadline, nothing more to wait for, or the session, world or character changed) and its animation did
+-- not play: why goes to the log once, with the number of its parts and gives per reason. A window that gave nothing says nothing.
+local function note_unanimated(op, at_deadline)
+	if op.played then return end
+	local counts, total = {}, 0
+	for i, why in ipairs(LOST) do
+		counts[i] = op.lost[why]
+		total = total + counts[i]
+	end
+	if total == 0 then return end
+	core.log("xchg_fdda", "skinning of body %s: no animation, the window closed %s: %d part(s) without a leased id, %d leased "
+		.. "part(s) the decider did not confirm, %d not in this inventory, %d with the body gone or renamed, %d destroyed, %d not "
+		.. "made, %d cut off", tostring(core.hid(op.corpse) or op.corpse),
+		at_deadline and string.format("at its %d s deadline", SKIN_WAIT_MS / 1000) or "before its deadline", unpack(counts))
+end
+
+local function update_skinning(now)
+	if #skin_ops == 0 then return end
+	local remaining = {}
+	for _, op in ipairs(skin_ops) do
+		if core.active() and op.epoch == epoch() and db.actor and db.actor:id() == op.owner then
+			local timed_out = now >= op.deadline
+			if timed_out then
+				-- the gives that still wait for a leased id go out now without one: no part of theirs can be told apart
+				lose(op, "unleased", #op.queued - op.next + 1)
+				lose_open(op, "missing")
+				note_unanimated(op, true)
+			end
+			while op.queued[op.next] and (timed_out or not needs_lease()) do
+				local give = op.queued[op.next]
+				op.next = op.next + 1
+				local ok, made = pcall(op.create, give.section, db.actor, unpack(give.args, 1, give.args.n))
+				if not ok then
+					report("give mutant loot", made)
+					if not timed_out then lose(op, "not_made") end
+				elseif not timed_out then
+					skin_record(op, give.section, made)
+				end
+			end
+			if not timed_out then
+				for id in pairs(op.parts) do try_skin_part(op, id, level.object_by_id(id)) end
+				if op.queued[op.next] or next(op.parts) then
+					remaining[#remaining + 1] = op
+				else
+					note_unanimated(op, false)
+				end
+			end
+		else
+			lose(op, "cut_off", #op.queued - op.next + 1)
+			lose_open(op, "cut_off")
+			note_unanimated(op, false)
+		end
+	end
+	skin_ops = remaining
+	if #skin_ops == 0 then stop_skin_subscription() end
+end
+
+local function install_skinning(mcm)
+	if not mcm then return end
+	local mod = core.mod(SKINNING)
+	local point = "liz_fdda_redone_mutant_skinning.actor_on_item_take"
+	local has_animate, animate = core.wrap(mod, "actor_on_item_take", point, nil, SKINNING, OPTIONAL)
+	if not mod then return end
+	local ui = core.mod(LOOT_UI)
+	local cls = ui and ui.UIMutantLoot
+	local _, _, first = core.upvalue(animate, "first_take")
+	local _, _, target = core.upvalue(animate, "target_mutant")
+	local has_first = has_animate and core.wrap(mod, "first_take", point, nil, SKINNING,
+		{ required = true, present = first ~= nil })
+	local has_target = has_animate and core.wrap(mod, "target_mutant", point, nil, SKINNING,
+		{ required = true, present = target ~= nil })
+	local has_loot = core.wrap(cls, "UIMutantLoot.Loot", "ui_mutant_loot.UIMutantLoot.Loot (FDDA skinning)", nil, LOOT_UI,
+		{ required = true, present = core.fn(cls, "Loot") ~= nil })
+	if not (has_first and has_target and has_loot) then return end
+	-- Automatic loot still registers this name. Only the operation-specific subscription can animate in a session.
+	core.wrap(mod, "actor_on_item_take", "liz_fdda_redone_mutant_skinning.actor_on_item_take", function(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+		end
+	end)
+	core.swap_callback("actor_on_item_take", animate, mod.actor_on_item_take)
+	-- In a session the ordinary UI does not subscribe on open or schedule an unsubscribe on close.
+	for _, name in ipairs({ "GUI_on_show", "GUI_on_hide" }) do
+		local wrapped, orig = core.wrap(mod, name, "liz_fdda_redone_mutant_skinning." .. name, function(original)
+			return function(...)
+				if not core.active() then return original(...) end
+			end
+		end)
+		if wrapped then core.swap_callback(name, orig, mod[name]) end
+	end
+	core.wrap(cls, "Loot", "ui_mutant_loot.UIMutantLoot.Loot (FDDA skinning)", function(orig)
+		return function(self, ...)
+			if not core.active() then return orig(self, ...) end
+			UnregisterScriptCallback("actor_on_item_take", mod.actor_on_item_take)
+			local corpse = self.id and level.object_by_id(self.id)
+			local actor = db.actor
+			local create = rawget(_G, "alife_create_item")
+			if not (corpse and actor and coop_mode.actor_is_player() and mcm.get_config("skinning/enable")
+				and type(create) == "function") then return orig(self, ...) end
+			local op = {
+				owner = actor:id(), corpse = corpse:id(), name = corpse:name(), deadline = time_global() + SKIN_WAIT_MS,
+				epoch = epoch(), every = mcm.get_config("skinning/every_part_pickup") == true,
+				animate = animate, first = first, target = target, parts = {}, queued = {}, next = 1, create = create, lost = {},
+			}
+			for _, why in ipairs(LOST) do op.lost[why] = 0 end
+			rawset(_G, "alife_create_item", function(section, owner, ...)
+				-- A give of this window is made by a method running on it: its caller's first local is this `self`. Not
+				-- `orig`: G.A.M.M.A. wraps Loot before us (Immersive Skinning, coop_world_fx_mods), so the caller is the
+				-- stock Loot at the bottom of the chain. Nested callbacks (even for the same section) are
+				-- independent of this Loot call.
+				local _, receiver = debug.getlocal(2, 1)
+				if not (rawequal(receiver, self) and owner and owner:id() == op.owner) then
+					return create(section, owner, ...)
+				end
+				if #op.queued > 0 or needs_lease() then
+					op.queued[#op.queued + 1] = { section = section, args = core.pack(...) }
+					return nil
+				end
+				local made = create(section, owner, ...)
+				skin_record(op, section, made)
+				return made
+			end)
+			local result = core.pack(pcall(orig, self, ...))
+			rawset(_G, "alife_create_item", create)
+			if next(op.parts) or op.queued[1] then
+				skin_ops[#skin_ops + 1] = op
+				if not skin_subscribed then
+					RegisterScriptCallback("actor_on_item_take", skin_hook)
+					skin_subscribed = true
+				end
+			else
+				note_unanimated(op, false) -- nothing to wait for: every give of the window came back empty, or there was none
+			end
+			if not result[1] then error(result[2], 0) end
+			return unpack(result, 2, result.n)
+		end
+	end)
+end
+
+local function on_net_destroy(obj)
+	if not obj then return end
+	local id = obj:id()
+	local pending = battery_pending[id]
+	if pending and pending.device == id then pending.device_gone = true end
+	local mark = pickup_marks[id]
+	if mark then clear_mark(mark) end
+	for _, op in ipairs(skin_ops) do
+		if id == op.corpse then op.name = nil end
+		if op.parts[id] then
+			op.parts[id] = nil
+			lose(op, "destroyed")
+		end
+	end
+end
+
+local function mod_local(M, name, value, write)
+	local v, holder, index = core.find_local(M, name)
+	if write and holder then debug.setupvalue(holder, index, value) end
+	return v, holder
+end
+
+-- A personal record goes through coop_mods_pdata.personal_state (restored at load_state, and on a Co-op host whose
+-- session starts after the load once it runs); its numbers are bounded with coop_mods_pdata.bounded_number.
+
+local helmet_pending
+
+local function install_helmet_prefs()
+	local script = "liz_fdda_redone_headgear_animations_hotkey"
+	local M = core.mod(script)
+	if not core.wrap(M, "<script>", "misc.helmet_hotkey", nil, script, OPTIONAL) then return end
+	-- Older/partial versions keep the previous ownership-only behaviour.
+	local has_setter, setter = core.wrap(M, "set_last_helmet", "misc.helmet_choice", nil, script, REQUIRED)
+	local has_toggle = core.wrap(M, "toggle_helmet", "misc.helmet_hotkey", nil, script, REQUIRED)
+	if not (has_setter and has_toggle) then pdata.register("lastHelmetId", {}); return end
+	local chosen, pending = 0, false -- host numbering; zero explicitly clears an older choice
+	local function own_helmet()
+		local found
+		if chosen > 0 and db.actor then
+			local id = core.lid(chosen)
+			db.actor:iterate_ruck(function(_, item)
+				if item:id() == id then found = item end
+			end, nil)
+		end
+		setter(found) -- also clears any kept userdata whose item is no longer ours
+		pending = chosen > 0 and not found
+	end
+	pdata.personal_state("xchg_fdda", "lastHelmetId", function() return chosen end, function(v, m)
+		local valid = core.object_id(v, true) ~= nil
+		-- Ids are identities, not magnitudes: an invalid id is dropped in every mode, never clamped or rounded to the id of a
+		-- different inventory item (an always-on guard, coop_trust.guard: its line says "dropped")
+		local accepted = coop_trust.guard("mods_misc_helmet_id", v == nil or valid, "invalid saved helmet id (%s)", type(v))
+		chosen = accepted and valid and v or 0
+		if v ~= nil then m.lastHelmetId = chosen end
+		setter(nil)
+		pending = chosen > 0
+	end)
+	core.wrap(M, "set_last_helmet", "misc.helmet_choice", function(orig) return function(item, ...)
+		if not core.active() then return orig(item, ...) end
+		-- The caller has just chosen a live item. Never obtain this id from lastHelmet later.
+		chosen = item and core.hid(item:id()) or 0
+		pending = false
+		return orig(item, ...)
+	end end)
+	core.wrap(M, "toggle_helmet", "misc.helmet_hotkey", function(orig) return function(...)
+		if not core.active() then return orig(...) end
+		own_helmet()
+		local before = mod_local(M, "lastHelmet")
+		local current = db.actor and db.actor:item_in_slot(12)
+		local id = current and core.hid(current:id()) -- capture BEFORE the animation can move the item
+		local r = orig(...)
+		-- The mod's slot lookup can return a different userdata for the same item.
+		-- Detect the assignment by reference without dereferencing either saved value.
+		local selected = mod_local(M, "lastHelmet")
+		if id and selected and not rawequal(selected, before) then chosen, pending = id, false end
+		return r
+	end end)
+	local old = core.fn(M, "on_save_state")
+	if core.wrap(M, "on_save_state", "misc.helmet_save", function(orig) return function(m, ...)
+		if not core.active() then return orig(m, ...) end
+		m.lastHelmetId = chosen
+	end end) then core.swap_callback("save_state", old, M.on_save_state) end
+	local function retry()
+		if core.active() and pending then own_helmet() end
+	end
+	helmet_pending = retry
+	RegisterScriptCallback("actor_on_first_update", retry)
+end
+
+-- Beef's NVG gain and the FDDA outfit history: each player's own, restored into the mods' locals
+local function install_live_prefs()
+	local N = core.mod("z_beefs_nvgs")
+	if core.wrap(N, "<script>", "misc.nvg_state", nil, "z_beefs_nvgs", OPTIONAL) then
+		pdata.personal_state("xchg_fdda", "coop_misc_nvg_state", function()
+			return { gain = pdata.bounded_number(mod_local(N, "nvg_gain_current"), 0.1, 3, 1),
+				direction = mod_local(N, "gain_directionality") ~= false }
+		end, function(v)
+			v = type(v) == "table" and v or {}
+			mod_local(N, "nvg_gain_current", pdata.bounded_number(v.gain, 0.1, 3, 1), true)
+			mod_local(N, "gain_directionality", v.direction ~= false, true)
+		end)
+	end
+	local O = core.mod("liz_fdda_redone_outfit")
+	if core.wrap(O, "<script>", "misc.outfit_history", nil, "liz_fdda_redone_outfit", OPTIONAL) then
+		local function limit()
+			local mcm = core.mod("liz_fdda_redone_mcm")
+			local max = mcm and core.fn(mcm, "get_config") and mcm.get_config("outfit_anm/memory_size")
+			max = pdata.bounded_number(max or mod_local(O, "mcm_memory_max"), -1, 64, 3)
+			return max > 0 and math.floor(max) or 64 -- unlimited MCM history still has a bounded personal record
+		end
+		local function history(v)
+			local out = {}
+			if type(v) == "table" then
+				for i = math.max(1, #v - limit() + 1), #v do
+					local sec = v[i]
+					if type(sec) == "string" and #sec > 0 and #sec <= 128 then out[#out + 1] = sec end
+				end
+			end
+			return out
+		end
+		pdata.personal_state("xchg_fdda", "coop_misc_outfit_history", function()
+			local memory = mod_local(O, "memory")
+			local last = pdata.bounded_number(mod_local(O, "memory_last"), -1, 2147483647, -1)
+			local out = {}
+			for i = math.max(0, last - limit() + 1), last do out[#out + 1] = memory and memory[i] end
+			return history(out)
+		end, function(v)
+			local ordered, memory = history(v), {}
+			for i, sec in ipairs(ordered) do memory[i - 1] = sec end
+			mod_local(O, "memory", memory, true)
+			mod_local(O, "memory_first", 0, true)
+			mod_local(O, "memory_last", #ordered - 1, true)
+		end)
+	end
+end
+
+local installed = false
+local function actor_on_update()
+	if helmet_pending then helmet_pending() end
+	local active = core.active()
+	if active and not installed then
+		installed = true
+		local _, mcm = core.wrap(core.mod(MCM), "<script>", "FDDA MCM", nil, MCM, OPTIONAL)
+		core.install("xchg_fdda", "device hooks", install_device_hooks, mcm)
+		core.install("xchg_fdda", "pickup hooks", install_pickup)
+		core.install("xchg_fdda", "skinning hooks", install_skinning, mcm)
+	end
+	if not active then
+		if next(battery_pending) then battery_pending = {} end
+		for _, entry in pairs(pickup_marks) do clear_mark(entry) end
+	end
+	update_skinning(time_global())
+end
+
+function on_game_start()
+	if not api then return end
+	core.install("xchg_fdda", "battery exchange", install_battery)
+	-- the binder's first update: the body of the stock joint (coop_mods_fixes), on FDDA's item_device
+	core.install("xchg_fdda", "device condition restore", function() coop_mods_fixes.attach_device_restore(REQUIRED) end)
+	core.install("xchg_fdda", "personal records", function()
+		install_helmet_prefs()
+		install_live_prefs()
+	end)
+	core.install("xchg_fdda", "actor update", function() RegisterScriptCallback("actor_on_update", actor_on_update) end)
+	core.install("xchg_fdda", "object destroyed", RegisterScriptCallback, "game_object_on_net_destroy", on_net_destroy)
+end
+
+-- FDDA's HUD animation prefetch (only if the addon is installed) is off on a player's machine. At load: axr_main starts
+-- ea_prefetcher after this file, and the mode facade has no answer before its layers install, so the engine's own client
+-- answer decides. The marker keeps a second load from patching again.
+local function guard_fdda_prefetch()
+	if not (api and api.is_client()) then return end
+	local ok, m = pcall(function() return _G.ea_prefetcher end) -- loads the addon's script if it exists
+	if not (ok and type(m) == "table" and type(m.on_game_start) == "function") or m.__coop_core then return end
+	m.__coop_core = true
+	m.on_game_start = function()
+		core.log("xchg_fdda", "FDDA animation prefetch skipped on a co-op client")
+	end
+end
+
+guard_fdda_prefetch()

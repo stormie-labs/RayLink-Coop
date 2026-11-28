@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - a fight nobody is at any more (gamedata\scripts\coop_encounters.script).
 	The checkpoint death mode only (coop_death_mode checkpoint): hardcore has no way back, rollback reloads the save.
@@ -14,7 +15,7 @@
 	                 and its ids are cleared together with the stage, so a stage that reads "the id is gone" never sees it
 	                 as a kill. A player who comes back to the start point starts the fight again, at full strength.
 	  heal(tsk, e)   -> ids of what is left of the enemies: back at full health the moment each is online. What is dead stays
-	                 dead, for tasks that count deaths (night hunts, Lost to the Zone, the BTR hunt, Baba Yaga, Mirage).
+	                 dead, for tasks that count deaths (night hunts, Lost to the Zone, the BTR hunt).
 	Scene rules outside the table: the Pripyat evacuation helis wait for a standing player in the zone they wait at (the timers
 	that make them leave stand still); the Impending Doom deadline does not run while no player stands;
 	Degtyarev is not hurt while nobody is near him (his death ends the storyline; offline the mod itself leaves him alone).
@@ -38,8 +39,6 @@ local TICK_MS = 1000
 local GRACE_MS = 20000 -- a teleport, a level loading, a moment on the ground: not "nobody is there"
 local STAGE_WAITING = 255 -- stock: a task waiting for its repeat timer
 
-local SKYFALL = "mil_smart_terrain_7_7_freedom_leader_stalker_task_skyfall"
-local BIG_GAME = "jup_b220_trapper_task_big_game"
 local BTR_HUNT = "mil_smart_terrain_7_7_freedom_leader_stalker_task_9"
 
 local P -- coop_npc_players
@@ -210,7 +209,7 @@ local function module_local(mod_name, name)
 	return v, m
 end
 
-local function smart_pos(name)
+function smart_pos(name)
 	local sb = rawget(_G, "SIMBOARD")
 	local sm = sb and sb.smarts_by_names and sb.smarts_by_names[name]
 	return sm and sm.position
@@ -221,40 +220,9 @@ local function se_alive(se)
 	return ok and v == true
 end
 
-local function release_alive(id)
+function release_alive(id)
 	local se = type(id) == "number" and alife_object(id)
 	if se and se_alive(se) then safe_release_manager.release({ id = id }) end
-end
-
--- Skyfall. The zone is twice the radius that starts the fight, around the pad: stage 0 of the task is "come to the pad", and
--- a player coming back gets a new heli at full health through spawn_dynamic_heli. Stage 1 (the static heli on the pad, no
--- fight yet) goes back only when the level is empty.
-local function skyfall_zone(tsk)
-	local pad = module_local("tasks_skyfall", "landing_pad_location")
-	if not pad then return nil end
-	if tsk.stage == 2 then return pad.vector, 300 end
-	return pad.vector, nil
-end
-
-local function skyfall_reset(tsk)
-	local state, m = module_local("tasks_skyfall", "state")
-	if not state then return end
-	if state.dynamic_heli_id then
-		safe_release_manager.release({ id = state.dynamic_heli_id })
-		state.dynamic_heli_id = nil
-	end
-	if state.static_heli_id then m.despawn_static_heli_and_barrels() end
-	tsk.stage = 0 -- with the ids: stage 1 reads a missing static heli as a kill
-end
-
--- Big Game: back to "come to the tunnel"; stage 0 spawns the small giants again.
-local function big_game_reset(tsk)
-	local state = module_local("tasks_big_game", "state")
-	if not state then return end
-	for _, id in ipairs(state.small_giants_ids or {}) do release_alive(id) end
-	release_alive(state.big_giant_id)
-	state.small_giants_ids, state.big_giant_id = {}, nil
-	tsk.stage = 0
 end
 
 local function btr_data(tsk)
@@ -365,31 +333,6 @@ local function arena_back_tick()
 end
 
 local function install_entries()
-	add({ id = "skyfall", task = SKYFALL, level = "l03_agroprom", armed = true, reset = skyfall_reset, zone = skyfall_zone,
-		live = function(tsk) return tsk.stage == 1 or tsk.stage == 2 end })
-	add({ id = "big_game", task = BIG_GAME, level = "jupiter", armed = true, reset = big_game_reset,
-		zone = function() return smart_pos("jup_sim_2"), 150 end,
-		live = function(tsk) return tsk.stage == 1 or tsk.stage == 2 end })
-	add({ id = "baba_yaga", task = "bar_visitors_barman_stalker_trader_task_baba_yaga", level = "l02_garbage",
-		zone = function()
-			local cfg = coop_util.module("baba_yaga_configs")
-			return cfg and cfg.teleport_to_location and cfg.teleport_to_location.vector, 100
-		end,
-		live = function(tsk) return tsk.stage == 2 end,
-		heal = function()
-			local state = module_local("tasks_baba_yaga", "state")
-			return state and state.hag_id and { state.hag_id } or {}
-		end })
-	add({ id = "mirage", task = "zat_a2_stalker_barmen_task_mirage", level = "zaton",
-		zone = function()
-			local cfg = coop_util.module("mirage_configs")
-			return cfg and cfg.teleport_activator_center_point, cfg and cfg.teleport_activation_distance
-		end,
-		live = function(tsk) return tsk.stage > 0 and tsk.stage < 7 end,
-		heal = function()
-			local state = module_local("tasks_mirage", "state")
-			return state and state.enemy_ids or {}
-		end })
 	add({ id = "btr_hunt", task = BTR_HUNT, level = "l07_military", car = true,
 		zone = function(tsk)
 			local v = btr_left(tsk)[1]

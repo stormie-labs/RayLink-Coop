@@ -1,0 +1,40 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- The armour a corpse drops follows the rank of the player whose kill it is, not the rank of the process's own actor:
+-- the drop roll runs where the map is decided, for the player it answers to. A joint with the stock
+-- death_manager.validate_drop, whose progressive mode reads alife():actor():rank(). Where a build replaces
+-- death_manager the joint does not attach (coop_mods_core.replaces_stock): that version's validator is gated by the
+-- build's mods, and the build's adapter scopes the validator the gate keeps.
+--   with_player_rank(orig) -> a validator that runs orig with alife():actor():rank() answering the rank of the player of
+--                             the current call (coop_mods_core.identity_obj), where this process writes his character
+
+local core = coop_mods_core
+local started = false
+
+function with_player_rank(orig)
+	return function(...)
+		local player = core.identity_obj()
+		if not (player and core.active() and coop_mode.writes(player:id())) then return orig(...) end
+		local rank = player:character_rank()
+		local env = getfenv(orig)
+		-- The validator only reads alife():actor():rank(). Scope the
+		-- substitute to this function and restore it even if the validator throws.
+		local sim = { actor = function() return { rank = function() return rank end } end }
+		setfenv(orig, setmetatable({ alife = function() return sim end }, { __index = env, __newindex = env }))
+		local ok, result = pcall(orig, ...)
+		setfenv(orig, env)
+		if not ok then error(result, 0) end
+		return result
+	end
+end
+
+local function install_rank()
+	local death = core.mod("death_manager")
+	if not death then return end
+	core.wrap(death, "validate_drop", "g93.death_manager.validate_drop", with_player_rank, nil, { stock = "death_manager" })
+end
+
+function on_game_start()
+	if started or not rawget(_G, "coop") then return end
+	started = true
+	core.install("credit_rank", "progressive armour", install_rank)
+end

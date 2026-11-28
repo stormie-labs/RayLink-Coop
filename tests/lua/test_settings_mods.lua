@@ -41,8 +41,8 @@ local EXES_PAGES = {
 	{ "visual/", "graphics", "r__ssa_discard_exp", 1.4 },
 	{ "", "optimizations", "lua_gcstep", 500 },
 }
-local ADAPTER_PATH = "gamedata/scripts/coop_settings_mods.script"
-local f = io.open(ADAPTER_PATH, "rb")
+local ADAPTER_PATH = our_file("scripts", "coop_settings_mods.script")
+local f = ADAPTER_PATH and io.open(ADAPTER_PATH, "rb")
 local ADAPTER = f and f:read("*a")
 if f then f:close() end
 
@@ -275,7 +275,7 @@ local function make_world(role, index, saved, stash, adapter_first)
 	else
 		modes.install(W.coop_mode, role)
 	end
-	module(W, "coop_mods_core", read("gamedata/scripts/coop_mods_core.script"))
+	module(W, "coop_mods_core", read(assert(our_file("scripts", "coop_mods_core.script"))))
 	module(W, "coop_settings", read("gamedata/scripts/coop_settings.script")).on_game_start()
 	local function adapter()
 		if ADAPTER then module(W, "coop_settings_mods", ADAPTER).on_game_start() end

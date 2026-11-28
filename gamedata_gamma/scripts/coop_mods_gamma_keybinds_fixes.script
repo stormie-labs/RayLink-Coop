@@ -1,0 +1,28 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	G.A.M.M.A. Keybinds fixes: bas_nvg_scopes.
+
+	The NVG scope switch is the player's own after a load: a client loads the host's save at every world load, so the
+	m_data key would come back as the host's. It is read the way the mod saves it: its own save_state (a file local, reached
+	as an upvalue) run on a scratch table, so the value is exactly what its next save would write (false is a value).
+--]]
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local SCRIPT, SAVE = "bas_nvg_scopes", "save_state"
+local KEYS = { "snk_bas_nvg_flag" }
+
+local count = 0
+
+local function install_prefs()
+	count = pdata.register_saved(SCRIPT, SAVE, KEYS, "misc.prefs." .. SCRIPT .. "." .. SAVE)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("gamma_keybinds_fixes", "install_prefs", install_prefs)
+	core.status_line("gamma_keybinds_fixes", function()
+		if count > 0 then return "installed: prefs(" .. count .. " keys)" end
+	end)
+end

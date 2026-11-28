@@ -418,7 +418,11 @@ local function start(M)
 	local mode = load_script(M, "coop_mode")
 	mode.on_game_start()
 	modes.live(mode, function(name) return load_script(M, name) end)
-	load_script(M, "coop_npc_companions").on_game_start()
+	local companions = load_script(M, "coop_npc_companions")
+	-- the build's adapter of Fair Fast Travel starts before the companions (axr_main: file-name order): FFT's companion key
+	-- and its trip rule reach the companions through their hooks
+	if our_file("scripts", "coop_mods_fair_fast_travel.script") then load_script(M, "coop_mods_fair_fast_travel").on_game_start() end
+	companions.on_game_start()
 	load_script(M, "coop_npc_companions_hire").on_game_start()
 end
 

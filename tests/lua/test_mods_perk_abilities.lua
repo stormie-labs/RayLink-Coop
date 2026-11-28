@@ -177,12 +177,14 @@ for _, set in ipairs(modes.names()) do
 	load_script("coop_mods_core")
 	coop_main.on_game_start()
 	coop_mods_core.on_game_start()
-	local path = io.open("gamedata/scripts/coop_mods_perk_abilities.script", "r")
-	local ab = nil
+	-- the mod's one adapter (G.A.M.M.A. Artefacts Reinvention); the abilities are its part file
+	local path = io.open(assert(our_file("scripts", "coop_mods_gamma_artefacts_reinvention.script")), "r")
+	local adapter, ab = nil, nil
 	if path then
 		path:close()
-		ab = load_script("coop_mods_perk_abilities")
-		ab.on_game_start()
+		adapter = load_script("coop_mods_gamma_artefacts_reinvention")
+		adapter.on_game_start()
+		ab = coop_artefacts_reinvention_abilities
 	end
 	coop_trust._test.reset({ default = "log" })
 
@@ -627,13 +629,13 @@ for _, set in ipairs(modes.names()) do
 		NOW = NOW + 10001
 		lamp_released(PROXY)
 		lamp_released(PROXY)
-		check(ab._state().lamps == 2, "B-REV F2: (two lamps of his released)")
+		check(ab._test.state().lamps == 2, "B-REV F2: (two lamps of his released)")
 		deliver(forged({ k = "blow", q = next_q(), n = 1, i1 = lucifer:id() }))
-		check(blows() == made0 + 2 and ab._state().lamps == 1, "B-REV F2: one request, one charge, one lamp spent")
+		check(blows() == made0 + 2 and ab._test.state().lamps == 1, "B-REV F2: one request, one charge, one lamp spent")
 		run_time_events(200)
 		NOW = NOW + 3100
 		tick(1100)
-		check(ab._state().lamps == 0, "B-REV F2: the other lamp is forgotten after 3 s")
+		check(ab._test.state().lamps == 0, "B-REV F2: the other lamp is forgotten after 3 s")
 		-- whose lamp: another's, another artefact, his while he was dead, a release on a process without his map
 		NOW = NOW + 10001
 		-- (rv_FIX-PBA R2: a lamp whose holder is no player counts for the living players within 15 m of that holder, as a
@@ -722,7 +724,7 @@ for _, set in ipairs(modes.names()) do
 			run_time_events(200)
 			CARRIED = { lucifer }
 		end
-		check(ab ~= nil, "the adapter coop_mods_perk_abilities is loaded")
+		check(ab ~= nil, "the Artefacts Reinvention adapter is loaded with its abilities part")
 	else
 		---------------------------------------------------------------------------------------------------------------
 		-- single player: every ability is the stock one
@@ -751,13 +753,13 @@ for _, set in ipairs(modes.names()) do
 		check(sent_count("mods.pba_cmd") == 0, "single player: Seraphim unchanged, nothing sent")
 	end
 
-	if ab then
+	if adapter then
 		-- startup never throws and registers once; an absent PBA installs nothing
 		local count = axr_main.count("on_enemy_eval")
-		ab.on_game_start()
+		adapter.on_game_start()
 		check(axr_main.count("on_enemy_eval") == count, "repeated startup registers nothing twice")
 		perk_based_artefacts = nil
-		local fresh = load_script("coop_mods_perk_abilities")
+		local fresh = load_script("coop_mods_gamma_artefacts_reinvention")
 		check(pcall(fresh.on_game_start), "without PBA the startup does not throw")
 	end
 	done("mods perk abilities " .. set)

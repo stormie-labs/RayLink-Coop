@@ -6,6 +6,13 @@
 local which = MODE_ARG or "client"
 MODE = which
 dofile("tests/lua/support/stubs_mods.lua")
+-- The adapters of the injuries, respawn and drain code (the harness list names only some adapters), started in file-name
+-- order as axr_main does: the drain diagnostic, the psy and radiation resets, 479 Voiced Actor Refined.
+for _, n in ipairs(listed_present({ "coop_debug_drain", "coop_mods_gamma_psy_rework", "coop_mods_gamma_radiation_effects",
+	"coop_mods_voiced_actor_refined" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 
 LIFE = "alive"
 coop.life_of = function(id) return id == 0 and LIFE or nil end

@@ -1,0 +1,3 @@
+# a build set without its provider map
+common  common  gamedata
+gamma   build   gamedata_gamma

@@ -86,9 +86,7 @@ local function add(key, path)
 		NAMES[#NAMES + 1] = key
 	end
 end
-for _, dir in ipairs({ "gamedata" .. BS .. "scripts", variant_set_scripts() }) do
-	for _, name in ipairs(list_dir(dir)) do add(name:lower(), dir .. BS .. name .. ".script") end
-end
+for _, name in ipairs(our_scripts("")) do add(name:lower(), our_file("scripts", name .. ".script")) end
 for _, key in ipairs(game_script_names("")) do
 	if not FILES[key] then add(key, (game_script(key))) end
 end

@@ -483,14 +483,27 @@ local function setup(split)
 		load_script(W, "coop_economy_mdata")
 		for _, n in ipairs({ "coop_hostplay_mode", "coop_mode", "coop_srv_mode" }) do load_script(W, n) end
 		load_script(W, "coop_mods_core")
-		load_script(W, "coop_mods_mags")
+		-- the adapters whose readers of the parts this world runs, each binding at its first update (their other parts
+		-- need the whole game: their binds are started alone, in their place of the file-name order)
+		local readers = {}
+		for _, n in ipairs({ "coop_mods_autolooter", "coop_mods_indirect_parts_favoriter", "coop_mods_nimble_upgrades",
+			"coop_mods_serious_workshop" }) do readers[n] = load_script(W, n)._test.bind_parts_readers end
+		local function binds_at_first_update(n) W.RegisterScriptCallback("actor_on_first_update", readers[n]) end
+		load_script(W, "coop_mods_gamma_unjam_reload")
+		load_script(W, "coop_mods_momopate_barrel_condition")
 		load_script(W, "coop_trust")
 		load_script(W, "coop_mods_item_state")
 		if scenario == "residual" and (peer == 1 or peer == 2) then load_residual_readers(W, jam) end
 		for _, n in ipairs({ "coop_hostplay_mode", "coop_mode", "coop_srv_mode" }) do W[n].on_game_start() end
 		W.coop_economy_mdata.on_game_start()
+		-- axr_main's order: by file name
+		binds_at_first_update("coop_mods_autolooter")
+		W.coop_mods_gamma_unjam_reload.on_game_start()
+		binds_at_first_update("coop_mods_indirect_parts_favoriter")
 		W.coop_mods_item_state.on_game_start()
-		W.coop_mods_mags.on_game_start()
+		W.coop_mods_momopate_barrel_condition.on_game_start()
+		binds_at_first_update("coop_mods_nimble_upgrades")
+		binds_at_first_update("coop_mods_serious_workshop")
 		W.RegisterScriptCallback("actor_on_update", W.coop_mods_core.upvalue(jam.on_game_start, "actor_on_update"))
 		fire(W, "actor_on_first_update")
 	end

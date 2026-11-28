@@ -56,7 +56,6 @@ local MAX_PENDING = 256
 local MAX_LISTED = 40 -- items in one carried line
 local NO_PARENT = 65535
 local STASH_KEY = "item_journal"
-local DEATH_STASH = "coop_death_stash"
 
 local KINDS = {
 	artefact = function(o) return IsArtefact and IsArtefact(o) end,
@@ -414,7 +413,7 @@ local function cause_of(p, t)
 		if nick then return dead .. "given to " .. nick end
 		local pse = server(pid)
 		local sec = section_of(pid, pobj)
-		if sec == DEATH_STASH then return string_format("death: into the death stash %d", pid) end
+		if sec == coop_death.STASH_SECTION then return string_format("death: into the death stash %d", pid) end
 		local name = name_of(pid, pobj)
 		if arena_box(pid, name) then return dead .. string_format("arena box %d (%s)", pid, name) end
 		if is_box(pobj, pse) then return dead .. string_format("put into box %d (%s)", pid, name) end

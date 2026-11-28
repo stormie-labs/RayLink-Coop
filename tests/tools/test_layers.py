@@ -281,6 +281,18 @@ def test_stock_patch_scripts_are_scanned(work, capsys):
     assert ("engine/gamedata/scripts/axr_main.script", 4, "L3") not in found, out  # coop_items is Ядро
 
 
+def test_our_scripts_in_the_gamma_set_are_scanned_as_ours(work, capsys):
+    # gamedata_gamma/scripts holds a build's set of our files beside the build's own scripts: a coop_*.script there is
+    # ours (an adapter is Ядро: its mode check is L1; a coop_srv_* is Сервер by layers.txt and may name the predicates),
+    # every other script there stays stock Lua (its mode word is L5)
+    code, out = run(make(work, "gamma_ours"), capsys)
+    found = set(violations(out))
+    assert ("gamedata_gamma/scripts/coop_mods_gamma_thing.script", 9, "L1") in found, out
+    assert not any(path.endswith("coop_srv_gamma_tasks.script") for path, _, _ in found), out
+    assert ("gamedata_gamma/scripts/gamma_stock_patch.script", 3, "L5") in found, out
+    assert not any(path.endswith("coop_mods_gamma_thing.script") and rule == "L5" for path, _, rule in found), out
+
+
 def test_member_l4_in_a_cpp_counts_only_true(work, capsys):
     # the review's BaseSeen::here alarm: a false default on a data row of a .cpp is the safe value; headers keep the rule
     code, out = run(make(work, "l4_member_cpp"), capsys)

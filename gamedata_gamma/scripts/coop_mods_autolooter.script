@@ -1,0 +1,194 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - 294- Autolooter - iTheon (z_auto_looter, auto_looter_mcm): its delete of a container's leftovers and its
+	disassembly filters that read an item's parts (gamedata_gamma\scripts\coop_mods_autolooter.script).
+
+	The leftovers of a box or a body are deleted by the process that writes the container (coop_mode.writes):
+	  mods.al_del  player -> the container's writer { c container }  after the player looted, the writer deletes what is
+	               left with its own settings (not while the host itself is looting that container).
+	A player's death stash, another player's workbench box and a placeable stash are never deleted. A client asks once the
+	container is quiet: the host's answers to its loot (unloaded rounds, moved items) take a moment, and a gun its take-first
+	service has in the player's bag meanwhile (coop_mods_items.take_busy) is not back yet.
+	The disassembly filters (cond_weapon_disassemble, cond_armor_disassemble) read the parts of loot with the options that
+	ask for usable parts: on a player's machine loot whose parts are not here is not taken apart this time (asked for; the
+	next run decides). Bound at the first update, where the parts module runs.
+--]]
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, pairs, pcall = tostring, tonumber, type, pairs, pcall
+
+local core = coop_mods_core
+local MOD = "z_auto_looter"
+
+local st = { al = 0, refused = 0 }
+
+-- A refused delete is counted here and logged as the item adapter logged it.
+local function al_refused(from, why)
+	st.refused = st.refused + 1
+	core.log("items", "al_del from #%s refused: %s", tostring(from), why)
+end
+
+-------------------------------------------------------------------------------
+-- The delete of the leftovers
+-------------------------------------------------------------------------------
+local al = { pending = {} }
+
+local function al_contents_key(lm, cont)
+	local ok, items = pcall(lm.collect_items, cont)
+	if not (ok and type(items) == "table") then return "" end
+	local ids = {}
+	for id in pairs(items) do ids[#ids + 1] = tostring(id) end
+	table.sort(ids)
+	return table.concat(ids, ",")
+end
+
+-- The host's answers to the loot (unloaded rounds, moved items) take a moment: wait until the container is
+-- quiet, loot once more, then ask the host to delete what is left.
+local function al_request_when_settled(lm, cont)
+	local cid = cont:id()
+	if al.pending[cid] then return end
+	al.pending[cid] = true
+	local t0, last, quiet, looted = time_global(), nil, time_global(), false
+	CreateTimeEvent("coop_mods_al", "del_" .. cid, 0.25, function()
+		local c = level.object_by_id(cid)
+		if not c then
+			al.pending[cid] = nil
+			return true
+		end
+		local now = time_global()
+		if looted then
+			al.pending[cid] = nil
+			core.to_host("al_del", { c = core.hid(cid) })
+			return true
+		end
+		local key = al_contents_key(lm, c)
+		if key ~= last then last, quiet = key, now end
+		-- a gun stripped by take first is in the player's bag meanwhile: not quiet until it is back
+		local busy = coop_mods_items.take_busy(cid)
+		if busy then quiet = now end
+		if now - t0 < (busy and 15000 or 6000) and (now - t0 < 1000 or now - quiet < 500) then
+			ResetTimeEvent("coop_mods_al", "del_" .. cid, 0.25)
+			return false
+		end
+		if core.fn(lm, "handle_loot") then pcall(lm.handle_loot, c) end
+		looted = true
+		ResetTimeEvent("coop_mods_al", "del_" .. cid, 0.25)
+		return false
+	end)
+end
+
+local function host_looting(id)
+	local gui = ui_inventory and ui_inventory.GUI
+	local ok, shown = pcall(function() return gui and gui:IsShown() and gui.npc_id == id end)
+	return ok and shown == true
+end
+
+local function protected_loot_box(cont, character)
+	if cont:section() == coop_death.STASH_SECTION then return true end
+	local data = alife_storage_manager.get_state()
+	local benches, owners = data.workshop_stashes, data.coop_stash_owner
+	if type(benches) ~= "table" or type(owners) ~= "table" then return false end
+	local id = cont:id()
+	for bench, box in pairs(benches) do
+		if box == id and owners[bench] ~= nil and owners[bench] ~= character then return true end
+	end
+	return false
+end
+
+-- -> true when the mod is there and its delete is attached
+local function install_autolooter()
+	local lm = core.mod(MOD)
+	local wrapped, orig_delete = core.wrap(lm, "handle_delete", "z_auto_looter.handle_delete", function(orig)
+		return function(cont, ...)
+			if not (core.active() and cont) then return orig(cont, ...) end
+			local actor = db.actor
+			if protected_loot_box(cont, actor and actor:id()) then return end
+			if coop_mode.writes(cont:id()) then return orig(cont, ...) end
+			if not coop_mode.is_player_mirror() then return end
+			local cfg = type(lm.config) == "table" and lm.config or {}
+			if not (cfg.delete_body or cfg.delete_weapon or cfg.delete_armor or cfg.delete_misc) then return end
+			if cfg.delete_body and IsStalker(cont) and not cont:alive() and ui_inventory and ui_inventory.GUI then
+				pcall(function() if ui_inventory.GUI:IsShown() then ui_inventory.GUI:Close() end end)
+			end
+			al_request_when_settled(lm, cont)
+		end
+	end, MOD, { required = false })
+	if not wrapped then return false end
+	core.on("al_del", function(t, from)
+		local id = core.lid(tonumber(t.c))
+		local cont = type(id) == "number" and id ~= 0 and level.object_by_id(id)
+		local who = core.avatar(from)
+		if not (cont and who and core.near(cont, who, core.WORK_REACH)) then return al_refused(from, "unknown or far container") end
+		if not coop_mode.writes(id) then return al_refused(from, "another writer owns the container") end
+		local corpse = (IsStalker(cont) or IsMonster(cont)) and not cont:alive()
+		if not (corpse or IsInvbox(cont)) or core.is_player(id) then return al_refused(from, "not a corpse or a box") end
+		local placeable = core.fn(lm, "is_placable_stash")
+		if protected_loot_box(cont, who:id()) or (placeable and placeable(cont)) then
+			return al_refused(from, "a protected stash")
+		end
+		if host_looting(id) then return al_refused(from, "the host is looting it") end
+		local cfg = type(lm.config) == "table" and lm.config or {}
+		if corpse and cfg.delete_body then
+			alife_release_id(id) -- the mod's body branch would close the host's own loot window
+		else
+			local ok, e = pcall(orig_delete, cont)
+			if not ok then core.report("items", "autolooter delete", e) end
+		end
+		st.al = st.al + 1
+	end, "host")
+	core.set_limit("al_del", 10, 2)
+	return true
+end
+
+-------------------------------------------------------------------------------
+-- The disassembly filters' reads of the parts
+-------------------------------------------------------------------------------
+local AUTOLOOTER_READS = { -- the option that makes the filter read the parts: { config key, options table, value }
+	cond_weapon_disassemble = { "disassemble_weapon", "disassemble_weapon_options", "with_usable_barrel" },
+	cond_armor_disassemble = { "disassemble_armor", "disassemble_armor_options", "with_usable_parts" },
+}
+
+local readers_bound = false
+local function bind_parts_readers()
+	local state = core.mod("coop_mods_item_state")
+	if readers_bound or not (state and core.mod("item_parts")) then return end
+	readers_bound = true
+	local lm = core.mod(MOD)
+	for key, how in pairs(AUTOLOOTER_READS) do
+		core.wrap(lm, key, "item_state.parts_" .. key, function(orig)
+			return function(obj, ...)
+				if state.parts_missing(obj) then
+					local cfg = type(lm.config) == "table" and lm.config or nil
+					local mcm = core.mod("auto_looter_mcm")
+					local options = mcm and type(mcm[how[2]]) == "table" and mcm[how[2]] or nil
+					if not (cfg and options) or cfg[how[1]] == options[how[3]] then
+						state.ask_parts(obj)
+						return false
+					end
+				end
+				return orig(obj, ...)
+			end
+		end, MOD, { required = false })
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	local ok, installed = core.install("items", "install_autolooter", install_autolooter)
+	if ok and installed then
+		core.status_line("autolooter", function()
+			return string.format("autoloot deletes %d | refused %d", st.al, st.refused)
+		end)
+	end
+	RegisterScriptCallback("actor_on_first_update", function()
+		core.install("item_state", "parts readers", bind_parts_readers)
+	end)
+end
+
+_test = { bind_parts_readers = bind_parts_readers }

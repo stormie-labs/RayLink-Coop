@@ -242,16 +242,16 @@ for _, set in ipairs(modes.names()) do
 	load_script("coop_mods_core")
 	coop_main.on_game_start()
 	coop_mods_core.on_game_start()
-	local ab = load_script("coop_mods_perk_abilities")
-	ab.on_game_start()
-	local path = io.open("gamedata/scripts/coop_mods_perk_dots.script", "r")
-	local dots = nil
+	-- the mod's one adapter (G.A.M.M.A. Artefacts Reinvention); the bleeding, heal and kick are its part file
+	local path = io.open(assert(our_file("scripts", "coop_mods_gamma_artefacts_reinvention.script")), "r")
+	local adapter, dots = nil, nil
 	if path then
 		path:close()
-		dots = load_script("coop_mods_perk_dots")
-		dots.on_game_start()
+		adapter = load_script("coop_mods_gamma_artefacts_reinvention")
+		adapter.on_game_start()
+		dots = coop_artefacts_reinvention_dots
 	end
-	check(dots ~= nil, "the adapter coop_mods_perk_dots is loaded")
+	check(dots ~= nil, "the Artefacts Reinvention adapter is loaded with its bleeding, heal and kick part")
 	coop_trust._test.reset({ default = "log" })
 
 	local function as_owner()
@@ -335,7 +335,7 @@ for _, set in ipairs(modes.names()) do
 		local c = coop_trust.status()[name]
 		return c and c.failed or 0
 	end
-	local function n_dots() return dots and dots._state and dots._state().dots or -1 end
+	local function n_dots() return dots and dots._test and dots._test.state().dots or -1 end
 	local thistle_mon = pba.artefact_on_monster_before_hit_functions
 	local thistle_npc = pba.artefact_on_npc_before_hit_functions
 	-- B-REV F1: his hit as the decider applies it. The engine runs the victim's before-hit chain there with his character as
@@ -376,6 +376,8 @@ for _, set in ipairs(modes.names()) do
 		-- m24:2  Momopate's Thistle (the Actor Damage Balancer replaces artefact_props.af_repei at load)
 		---------------------------------------------------------------------------------------------------------------
 		local momo = load_momopate()
+		-- the balancer's adapter starts with the mod it serves: Momopate's timer joins the Thistle capture
+		load_script("coop_mods_gamma_actor_damage_balancer").on_game_start()
 		check(pba.artefact_props.af_repei ~= PBA_REPEI and momo.s_event ~= nil, "m24:2: Momopate's Thistle is the active one")
 		as_owner()
 		fresh(dog)
@@ -1042,14 +1044,14 @@ for _, set in ipairs(modes.names()) do
 		check(sent_count() == 0, "single player: nothing is sent")
 	end
 
-	if dots then
+	if adapter then
 		-- startup never throws and registers once; an absent PBA installs nothing
 		local count = axr_main.count("actor_on_update")
-		dots.on_game_start()
+		adapter.on_game_start()
 		check(axr_main.count("actor_on_update") == count, "repeated startup registers nothing twice")
 		perk_based_artefacts = nil
-		local fresh_dots = load_script("coop_mods_perk_dots")
-		check(pcall(fresh_dots.on_game_start), "without PBA the startup does not throw")
+		local fresh = load_script("coop_mods_gamma_artefacts_reinvention")
+		check(pcall(fresh.on_game_start), "without PBA the startup does not throw")
 	end
 	done("mods perk dots " .. set)
 end

@@ -185,6 +185,30 @@ function file_callbacks(path)
 	end
 	return callbacks_of[path]
 end
+
+-- The real scripts of the stand-ins in a build's run (opts.mod_dir set: the build's scripts input) come from the one
+-- resolver of the suite (script_sets.lua build_script, by the build's provider map), and what the unlocalizers list from
+-- unlocalize.lua.
+if rawget(_G, "build_script") == nil then dofile("tests/lua/support/script_sets.lua") end
+local UNLOCALIZE = dofile("tests/lua/support/unlocalize.lua")
+
+-- The build of a build's run, the one the run's variant names; nil for a plain run.
+local function run_build(M)
+	local dir = M.opts.mod_dir
+	if not dir then return nil end
+	local build = script_variant()
+	assert(build_input_dir(build) == dir, "opts.mod_dir " .. tostring(dir) .. " is not the scripts input of the run's build "
+		.. tostring(build))
+	return build
+end
+
+-- the file of a stand-in's real script in a build's run; each name resolved once
+local stand_in_paths = {}
+local function stand_in_path(build, script)
+	local key = build .. "|" .. script
+	if stand_in_paths[key] == nil then stand_in_paths[key] = build_script(build, script) end
+	return stand_in_paths[key]
+end
 ENGINE_LAYER_CALLBACKS = {}
 do
 	local pipe = assert(io.popen('dir /b /a-d "engine\\gamedata\\scripts\\*.script" 2>nul'))
@@ -212,12 +236,13 @@ local function make_axr(M)
 		next_index[n] = 1
 	end
 	-- the callbacks the engine's script layer adds when its files load (callbacks_gameobject and others: in every install),
-	-- and those the real files of the mod stand-ins add (opts.mod_dir: the folder of the mods' scripts)
+	-- and those the real files of the mod stand-ins add (a build's run: the file the build runs, stand_in_path)
 	local added = {}
 	for _, n in ipairs(ENGINE_LAYER_CALLBACKS) do added[#added + 1] = n end
-	if M.opts.mod_dir then
+	local build = run_build(M)
+	if build then
 		for mod in pairs(M.opts.mods or {}) do
-			for _, n in ipairs(file_callbacks(M.opts.mod_dir .. "/" .. mod .. ".script")) do added[#added + 1] = n end
+			for _, n in ipairs(file_callbacks(stand_in_path(build, mod))) do added[#added + 1] = n end
 		end
 	end
 	for _, n in ipairs(added) do
@@ -423,6 +448,120 @@ local function class_tbl(M, modname, cname, methods)
 	return cls
 end
 
+-- File locals of the stand-ins. Some adapters reach a mod's data only as a file local of its script
+-- (coop_mods_core.find_local: an upvalue of the module's functions). The stand-ins listed here hold those locals as the
+-- real script of the run's build declares them (a build's run: opts.mod_dir; the file the build runs, by the one
+-- resolver build_script of script_sets.lua): a column-0 "local <name> = {" is a table,
+-- "= <number>" that number, "= true" / "= false" that boolean, "local function <name>(" a function stub. Every public
+-- function of the real script that names such a local below its declaration holds it as an upvalue, so the adapter finds
+-- it as in the game. A name an unlocalizer lists for the script (the build's or ours: unlocalize.lua listed) is a module
+-- field instead: the engine makes it one before the script compiles. A name the real script does not declare
+-- stays absent, and the adapter says that the mod changed, as in the game. Without opts.mod_dir (a plain install) and
+-- for every other stand-in there are no locals: an adapter that needs one of those says here that it did not attach.
+W5_FILE_LOCALS = {
+	arszi_psy = { "psy_table" },
+	dialogs_lostzone = { "actor_on_first_update" },
+	schemes_ai_gamma = { "verification_npc", "npc_on_hit_callback" },
+	smr_loot = { "pda_message", "physic_object_on_use_callback", "actor_on_first_update" },
+	visual_memory_manager = { "jacketmult", "get_camo_k", "pewpewmult", "vision_memory", "marked", "actor_marked" },
+	xcv_phantoms = { "spawned_phantoms", "psi_hit_power" },
+	-- the corpse action: a module function by our unlocalizer_coop_npc_danger.ltx (coop_npc_adapters wraps it)
+	xr_danger = { "script_action_danger_corpse" },
+}
+
+-- Build functions the stock stand-in does not have.
+local W5_BUILD_FUNCTIONS = {
+	game_fast_travel = "bring_companions_to_actor",
+	visual_memory_manager = "npc_on_before_hit",
+}
+
+-- the value a column-0 declaration gives its local (nil: not one the stand-ins model)
+local function declared_value(M, script, name, text)
+	if text == nil then return stub_fn(M, script .. "." .. name) end
+	if text:sub(1, 1) == "{" then return {} end
+	if text == "true" then return true end
+	if text == "false" then return false end
+	return tonumber(text)
+end
+
+-- file_locals(M, script, stub_of) -> { [public function] = its stand-in holding the locals it names }, { [name] = value }
+-- (the unlocalized names, module fields). stub_of(function name) is the stand-in's own stub of that function (nil: the
+-- stand-in has no such function, and none holds the locals in its place).
+local function file_locals(M, script, stub_of)
+	local names, exported, build = W5_FILE_LOCALS[script], W5_BUILD_FUNCTIONS[script], run_build(M)
+	if not (build and (names or exported)) then return {}, {} end
+	local path = stand_in_path(build, script)
+	local fh = assert(io.open(path, "r"), path)
+	local lines = {}
+	for line in fh:lines() do lines[#lines + 1] = line:gsub("\r$", "") end
+	fh:close()
+	local wanted = {}
+	for _, n in ipairs(names or {}) do wanted[n] = true end
+	local fields_listed = UNLOCALIZE.listed(build)[script:lower()] or {}
+	local at, values, fields = {}, {}, {}
+	for i, line in ipairs(lines) do
+		local code = line:gsub("%-%-.*$", "")
+		local fn = code:match("^local%s+function%s+([%a_][%w_]*)%s*%(")
+		local n, text = code:match("^local%s+([%a_][%w_]*)%s*=%s*(.-)%s*$")
+		n = fn or n
+		if n and wanted[n] and at[n] == nil then
+			local v = declared_value(M, script, n, not fn and text or nil)
+			if v ~= nil then
+				if fields_listed[n] then fields[n] = v else at[n], values[n] = i, v end
+			end
+		end
+	end
+	-- The box-use callback is private to the first-update closure held by the startup function.
+	local private = script == "smr_loot" and "actor_on_first_update" or nil
+	local owners, current = {}, nil
+	local function stand_in(name) return fields[name] or stub_of(name) end
+	local function close()
+		if current and #current.held > 0 and stand_in(current.name) then owners[#owners + 1] = current end
+		current = nil
+	end
+	for i, line in ipairs(lines) do
+		local f = line:match("^function%s+([%a_][%w_]*)%s*%(")
+		if f and f == exported then fields[f] = stub_fn(M, script .. "." .. f) end
+		if not f and private and line:match("^local%s+function%s+" .. private .. "%s*%(") then f = private end
+		if f then
+			close()
+			current = { name = f, start = i, held = {}, seen = {} }
+		elseif current then
+			for n, decl in pairs(at) do
+				if decl < current.start and not current.seen[n] and line:find("%f[%w_]" .. n .. "%f[^%w_]") then
+					current.seen[n] = true
+					current.held[#current.held + 1] = n
+				end
+			end
+			if line:match("^end") then close() end
+		end
+	end
+	close()
+	if #owners == 0 then return {}, fields end
+	local order, src = {}, { "local __values, __stubs = ..." }
+	for n in pairs(at) do order[#order + 1] = n end
+	table.sort(order)
+	for _, n in ipairs(order) do src[#src + 1] = string.format("local %s = __values[%q]", n, n) end
+	local stubs, public = {}, {}
+	for _, o in ipairs(owners) do
+		table.sort(o.held)
+		stubs[o.name] = stand_in(o.name)
+		local body = string.format("function(...) local _ = { %s } return __stubs[%q](...) end",
+			table.concat(o.held, ", "), o.name)
+		if o.name == private and at[private] then
+			src[#src + 1] = private .. " = " .. body
+		else
+			public[#public + 1] = string.format("[%q] = %s,", o.name, body)
+		end
+	end
+	src[#src + 1] = "return {"
+	for _, entry in ipairs(public) do src[#src + 1] = entry end
+	src[#src + 1] = "}"
+	local chunk = assert(loadstring(table.concat(src, "\n"), "=" .. script .. ".script (the file locals of its stand-in)"))
+	if script == "visual_memory_manager" then setfenv(chunk, M.env) end
+	return chunk(values, stubs), fields
+end
+
 local function make_stock(M, name, sh)
 	local mod = setmetatable({}, { __index = M.env })
 	rawset(M.env, name, mod)
@@ -432,6 +571,17 @@ local function make_stock(M, name, sh)
 		local fn = stub_fn(M, key)
 		mod[f] = fn
 		M.orig[key] = { tbl = mod, k = f, f = fn }
+	end
+	-- a stock script the build replaces: the file locals of the build's version (W5_FILE_LOCALS)
+	local holders, fields = file_locals(M, name, function(f) return rawget(mod, f) end)
+	-- Build functions and unlocalized functions are tracked like the stock public functions.
+	for n, v in pairs(fields) do
+		rawset(mod, n, v)
+		if type(v) == "function" then M.orig[name .. "." .. n] = { tbl = mod, k = n, f = v } end
+	end
+	for f, holder in pairs(holders) do
+		mod[f] = holder
+		M.orig[name .. "." .. f].f = holder
 	end
 	for tname, list in pairs(sh.t or {}) do
 		local t = {}
@@ -939,6 +1089,15 @@ function machine(role, peer, opts)
 			rawset(t, k, f)
 			return f
 		end })
+		-- the file locals of the mod's real script (W5_FILE_LOCALS)
+		local holders, fields = file_locals(M, name, function(f) return stub_fn(M, name .. "." .. f) end)
+		for n, v in pairs(fields) do rawset(m, n, v) end
+		for f, holder in pairs(holders) do rawset(m, f, holder) end
+		if opts.mod_dir and name == "drx_da_main" then
+			m.anomalies_hit_functions = {
+				zone_mine_flash = stub_fn(M, "drx_da_main.anomalies_hit_functions.zone_mine_flash"),
+			}
+		end
 		rawset(E, name, m)
 		return m
 	end
@@ -968,7 +1127,7 @@ function machine(role, peer, opts)
 
 	setmetatable(E, { __index = function(t, k)
 		if type(k) ~= "string" then return nil end
-		if IS_COOP[k] then return load_script(M, k) end
+		if IS_COOP[k] or (opts.mod_dir and k == "coop_world_fx_mods") then return load_script(M, k) end
 		if opts.mods and opts.mods[k] then return M.fake_mod(k) end
 		local sh = STOCK[k]
 		if sh and k ~= "_g" then return make_stock(M, k, sh) end

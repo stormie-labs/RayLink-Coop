@@ -1,0 +1,180 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of Immersive Skinning: immersive_skinning and its joint with the stock ui_mutant_loot.
+-- The process that leads the map records the bones it hid, and viewers apply that record through the shared FX service.
+
+local core = coop_mods_core
+local fx = coop_world_fx_mods
+local CUT = "fxm_skin_take"
+local BONE_KEY = "coop_fx_skin_bones"
+local installed = false
+
+local function bone_names(choice)
+	return type(choice) == "table" and choice or { choice }
+end
+
+local function hidden_bones(mod, obj, remaining)
+	local id, name = obj:id(), obj:name()
+	local saved = se_load_var(id, name, BONE_KEY)
+	if type(saved) == "table" and saved.name == name then return fx.bone_list(saved.bones) end
+	-- Old saves preserve the remaining choices for partially skinned bodies. Recover only what that table proves.
+	local full = mod.getBoneTable(mod.getMutantType(obj))
+	local out, seen = {}, {}
+	for part, choices in pairs(full) do
+		local present = {}
+		for _, choice in ipairs(remaining[part] or {}) do
+			for _, name in ipairs(bone_names(choice)) do present[name] = true end
+		end
+		for _, choice in ipairs(choices) do
+			for _, name in ipairs(bone_names(choice)) do
+				if not present[name] and not seen[name] then out[#out + 1], seen[name] = name, true end
+			end
+		end
+	end
+	return out
+end
+
+local function cut_bones(mod, obj, remaining, counts)
+	local hidden = hidden_bones(mod, obj, remaining)
+	local seen, took, changed = {}, false, false
+	for _, name in ipairs(hidden) do seen[name] = true end
+	for part, count in pairs(counts) do
+		local choices = remaining[part]
+		if choices then
+			for _ = 1, math.min(count, #choices) do
+				local choice = table.remove(choices, math.random(#choices))
+				took = true
+				for _, name in ipairs(bone_names(choice)) do
+					if not seen[name] and #hidden < fx.MAX_BONES then
+						seen[name], hidden[#hidden + 1], changed = true, name, true
+					end
+				end
+			end
+			if #choices == 0 then remaining[part] = nil end
+		end
+	end
+	-- Keep the stock remaining-choice table usable, including an empty table when every choice is gone.
+	if took then mod.saveBones(obj, remaining) end
+	if not changed then return end
+	local name = obj:name()
+	se_save_var(obj:id(), name, BONE_KEY, { name = name, bones = table.concat(hidden, ",") })
+	mod.switchBones(obj, hidden, false)
+	fx.keep_bones(obj, hidden, true)
+end
+
+local function install_skinning()
+	local mod, loot = core.mod("immersive_skinning"), core.mod("ui_mutant_loot")
+	if not mod then return end
+	local has_bones, load_bones = core.wrap(mod, "loadBones", "Immersive Skinning authority chooses bones",
+		nil, "immersive_skinning", { required = true })
+	local class = loot and loot.UIMutantLoot
+	local has_loot = core.wrap(loot, "UIMutantLoot", "Immersive Skinning mutant loot", nil, "ui_mutant_loot",
+		{ required = true, present = class ~= nil })
+	if not (has_bones and has_loot) then return end
+	local world = core.mod("coop_core_world_mloot")
+	local close = world and core.upvalue(world.on_game_start, "on_mloot_close")
+	local locks = core.upvalue(close, "locks")
+	local used = setmetatable({}, { __mode = "k" })
+	local transaction, wrapped_loot
+
+	core.set_limit(CUT, 16, 8)
+	core.on(CUT, function(t, from)
+		local id_ok = core.object_id(t.i)
+		local obj = id_ok and fx.corpse(t.i)
+		local lock = obj and locks and locks[obj:id()]
+		local valid = lock and lock.peer == from and coop_mode.where(from) == "here" and fx.whole(t.q, 1, fx.MAX_SEQUENCE)
+		if not coop_trust.pass(CUT, valid == true, "peer %s, corpse %s: no matching skinning operation", tostring(from), tostring(t.i)) then return end
+		if not valid or (used[lock] or 0) >= t.q then return end
+		local remaining = load_bones(obj)
+		local parts, clean = {}, true
+		for k, v in pairs(t) do
+			if k:sub(1, 2) == "p:" then
+				local part = k:sub(3)
+				if fx.token(part) and fx.whole(v, 1, fx.MAX_BONES) then parts[part] = v else clean = false end
+			end
+		end
+		if not coop_trust.pass(CUT .. "_counts", clean, "peer %s, corpse %d: invalid part counts", tostring(from), t.i) then return end
+		used[lock] = t.q
+		cut_bones(mod, obj, remaining, parts)
+	end, "host")
+
+	local function flush(gui, tx)
+		if not tx or tx.gui ~= gui or tx.sent then return end
+		tx.sent = true
+		local id = core.hid(gui.id)
+		if not core.object_id(id) then return end
+		local counts, wire_counts = {}, { i = id, q = fx.serial() }
+		for part, before in pairs(tx.counts) do
+			local left = gui.loot and gui.loot[part]
+			local count = before - (left and left.count or 0)
+			if fx.token(part) and fx.whole(count, 1, fx.MAX_BONES) then counts[part], wire_counts["p:" .. part] = count, count end
+		end
+		if not next(counts) then return end
+		if coop_mode.leads_here() and coop_mode.actor_is_player() then
+			local obj = fx.corpse(id)
+			if obj then cut_bones(mod, obj, load_bones(obj), counts) end
+		elseif coop_mode.is_player_mirror() then
+			core.to_host(CUT, wire_counts)
+		end
+	end
+
+	local close_wrapped = core.wrap(class, "SetMutantState", "Immersive Skinning before corpse close", function(orig)
+		return function(gui, ...)
+			if core.active() then fx.run_effect("skinning close", flush, gui, transaction) end
+			return orig(gui, ...)
+		end
+	end, "ui_mutant_loot", { required = true })
+	local bones_wrapped = core.wrap(mod, "loadBones", "Immersive Skinning authority chooses bones", function(orig)
+		return function(...)
+			if transaction and core.active() then return {} end
+			return orig(...)
+		end
+	end, "immersive_skinning", { required = true })
+	local function finish_loot(gui, tx, prev, ok, ...)
+		transaction = prev
+		if not ok then error((...), 0) end
+		fx.run_effect("skinning loot", flush, gui, tx)
+		return ...
+	end
+	local function wrap_loot()
+		if wrapped_loot and class.Loot == wrapped_loot then return end
+		if core.wrap(class, "Loot", "Immersive Skinning loot counts", function(orig)
+			return function(gui, ...)
+				if not core.active() then return orig(gui, ...) end
+				local prev, tx = transaction, { gui = gui, counts = {} }
+				for part, entry in pairs(gui.loot or {}) do tx.counts[part] = entry.count end
+				transaction = tx
+				return finish_loot(gui, tx, prev, pcall(orig, gui, ...))
+			end
+		end, "ui_mutant_loot", { required = true }) then wrapped_loot = class.Loot end
+	end
+	local start_wrapped = core.wrap(mod, "on_game_start", "Immersive Skinning install loot hook", function(orig)
+		return function(...)
+			local function after(...)
+				fx.run_effect("skinning hook", wrap_loot)
+				return ...
+			end
+			return after(orig(...))
+		end
+	end, "immersive_skinning", { required = true })
+	if not (close_wrapped and bones_wrapped and start_wrapped) then return end
+	if core.fn(mod, "Loot") then wrap_loot() end
+
+	RegisterScriptCallback("monster_on_net_spawn", function(obj)
+		if not core.active() then return end
+		local id = core.hid(obj:id())
+		if not core.object_id(id) then return end
+		if coop_mode.leads_here() and not obj:alive() then
+			local bones = hidden_bones(mod, obj, load_bones(obj))
+			if #bones > 0 then
+				mod.switchBones(obj, bones, false)
+				fx.keep_bones(obj, bones, true)
+			end
+		end
+	end)
+end
+
+function on_game_start()
+	if installed or not core.engine() then return end
+	installed = true
+	fx.run_effect("skinning", install_skinning)
+end
