@@ -26,6 +26,8 @@ local EV_SET = "coop_fac" -- host -> client(s): the group's faction (k = set: it
 local EV_ASK = "coop_fac_req" -- client -> host: which faction is the group in (read-only)
 local ASK_RETRY_MS = 10000
 local ANSWER_GAP_MS = 2000
+local REQUEST_ID_MAX = 0xffffffff
+local SYNC_STASH = "faction_sync"
 local NICK_MAX = 32
 -- gameplay_disguise.possible_factions (gameplay_disguise.script:166-179)
 local FACTIONS = {
@@ -37,8 +39,8 @@ local CHANGED = "coop_faction_changed" -- script callback (peer, character_id, o
 
 local stock_set = nil -- set_actor_true_community as it was
 local installed = false
-local cl = { known = false, next_ask = 0 } -- client: the group's faction was answered in this Lua state
-local answered = {} -- host: peer -> time of the last answer
+local cl -- the client's sync state, restored from the session stash when Lua is rebuilt
+local answered = {} -- host: one request ID and timestamp per playing peer
 local registered_flow -- optional faction change flow, installed by the answering layer
 local stats = { changes = 0, applied = 0, refused = 0, blocked = 0, answers = 0, errors = 0, boot = 0 }
 
@@ -219,6 +221,12 @@ local function request_ok(name, ok, fmt, ...)
 	return ok
 end
 
+local function send_word(t, peer)
+	local request = t.k == "sync" and answered[peer]
+	if request then t.r = request.id end
+	return send(EV_SET, encode(t), peer)
+end
+
 local function host_on_ask(payload, from)
 	local valid = type(from) == "number" and from > 0 and from < 0xffffffff and from % 1 == 0
 		and coop_mode.seat_plays(from)
@@ -226,21 +234,50 @@ local function host_on_ask(payload, from)
 	if not authority() then return end
 	local flow = faction_flow()
 	if not (flow or group_mode()) then return end
+	local id = decode(payload).r
+	if id ~= nil and not request_ok("faction_request_id", coop_util.in_range(id, 1, REQUEST_ID_MAX) and id % 1 == 0,
+		"peer %d sent an invalid faction request ID", from) then return end
 	local t = time_global()
-	local last = answered[from]
-	if not request_ok("faction_request_rate", not last or t < last or t - last >= ANSWER_GAP_MS,
-		"peer %d asked for a faction too soon", from) then return end
-	answered[from] = t
+	local previous = answered[from]
+	local last = previous and previous.at
+	local ready = not last or t < last or t - last >= ANSWER_GAP_MS
+	-- Drain a queued retry as the same request when it arrives alongside its original.
+	if id ~= nil and previous and id == previous.id then
+		if not ready then return end
+	elseif not request_ok("faction_request_rate", ready, "peer %d asked for a faction too soon", from) then
+		return
+	end
+	if not previous then
+		for peer in pairs(answered) do
+			if not coop_mode.seat_plays(peer) then answered[peer] = nil end
+		end
+	end
+	answered[from] = { at = t, id = id }
 	if flow then return flow.answer(payload, from) end
 	local f = group_faction()
 	if not f then return end
 	stats.answers = stats.answers + 1
-	send(EV_SET, encode({ k = "sync", f = f }), from)
+	send_word({ k = "sync", f = f }, from)
 end
 
 -------------------------------------------------------------------------------
 -- Client
 -------------------------------------------------------------------------------
+local function client_sync()
+	if not cl then
+		cl = decode(coop_util.call(api.stash_get, SYNC_STASH))
+		cl.next_ask = cl.next_ask or 0
+	end
+	return cl
+end
+
+local function keep_sync(s)
+	-- A level load can rebuild Lua while the transport still holds the request or its answer.
+	if api.stash_set and not api.stash_set(SYNC_STASH, encode({ id = s.id, pending = s.pending, next_ask = s.next_ask })) then
+		log("! the faction request state was not kept for a level load")
+	end
+end
+
 -- Does this character have to move to f? Its true faction, or (not in a disguise) its community, is another one.
 local function differs(f)
 	if true_faction() ~= f then return true end
@@ -283,29 +320,44 @@ local function on_word(payload, from)
 		return
 	end
 	if t.k == "sync" then
-		cl.known = true
+		local s = client_sync()
+		if t.r ~= (s.pending and s.id or nil) then return end
+		s.known, s.pending, s.next_ask = true, nil, time_global() + ANSWER_GAP_MS
+		keep_sync(s)
 		if client_apply(f) and not flow then tip(text("st_coop_faction_away", faction_name(f))) end
 	elseif flow then
 		flow.on_word(t)
 	elseif t.k == "set" then
-		cl.known = true
+		local s = client_sync()
+		s.known = not s.pending
 		client_apply(f)
 		tip(text("st_coop_faction_group_joined", cut(t.n), faction_name(f)))
 	end
 end
 
 local function actor_on_update()
-	if cl.known or not coop_mode or not coop_mode.is_player_mirror() or coop_util.call(api.is_live) ~= true then return end
+	if not coop_mode or not coop_mode.is_player_mirror() then
+		cl = nil
+		return
+	end
+	if (cl and cl.known) or coop_util.call(api.is_live) ~= true then return end
+	local s = client_sync()
+	local t = time_global()
+	if t < s.next_ask then return end
 	local flow = faction_flow()
 	if not (flow or group_mode()) then return end
-	local t = time_global()
-	if t < cl.next_ask then return end
-	cl.next_ask = t + ASK_RETRY_MS
-	send(EV_ASK, flow and flow.make_request() or "", 0)
+	local request = flow and decode(flow.make_request()) or {}
+	request.r = s.pending and s.id or (s.id or 0) % REQUEST_ID_MAX + 1
+	s.next_ask = t + ASK_RETRY_MS
+	if send(EV_ASK, encode(request), 0) then
+		s.id, s.pending = request.r, true
+		keep_sync(s)
+	end
 end
 
 local function reset_sync()
-	cl.known, cl.next_ask = false, 0
+	-- The outstanding request or the last reply's cooldown still covers this connection.
+	if cl then cl.known = false end
 end
 
 -- coop_tasks: the world records a forwarded effect; its recipient runs it in scope.
@@ -329,7 +381,7 @@ function register_faction_change_flow(flow)
 	if coop_mode.set_faction_change_flow then coop_mode.set_faction_change_flow(flow) end
 	return {
 		log = log, request_ok = request_ok, known = known,
-		encode = encode, decode = decode, send_word = function(t, peer) return send(EV_SET, encode(t), peer) end,
+		encode = encode, decode = decode, send_word = send_word,
 		actor_faction = actor_faction, true_faction = true_faction, char_of = char_of, reset_sync = reset_sync,
 		cut = cut, tip = tip, text = text, nick_of = nick_of, faction_name = faction_name, stats = stats,
 	}

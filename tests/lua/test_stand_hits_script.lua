@@ -1,14 +1,13 @@
--- Stand probe coop_zz_hits.script (hits_group, hits_server): the hits a player's rifle needs to kill a pseudodog, counted where
--- hits apply, against single player. The shooter gets the rifle and its ammo from the debug (single player: the same stock
--- calls), moves to a spot with nobody near it (the debug's tp; single player: the stock teleport), gets the dog from the debug
--- 15 m away at a vertex point, waits until it stands, and fires the game's own shots aimed at its chest; the process where
--- hits apply holds the dog still against the stock monster binder (which releases a capture while the monster has an enemy),
--- counts the shooter's hits apart from anybody else's, and writes the line the scenario compares at its death.
+-- Stand probe coop_zz_hits.script (hits_group, hits_server): the shooter takes the same firing line as single player and
+-- fires real rifle shots at fresh targets. The process where hits apply holds each dog and records its first impact for the
+-- same-bone comparison. The stock binder model also checks that the capture prevents the dogs from charging the shooter.
 local probe = dofile("tests/lua/support/stand_probe.lua")
 local check, case, vec = probe.check, probe.case, probe.vec
 
 local DOG, RIFLE, AMMO = "pseudodog_normal", "wpn_ak74", "ammo_5.45x39_fmj"
 local CLEAR_M = 100
+local RANGE = vec(-82.6, -21.7, -225.4)
+local TARGET = vec(-68.6, -21.5, -231.0)
 
 local function object(id, section, pos)
 	local o = { alive_now = true, pos = pos or vec(0, 0, 0), health = 1 }
@@ -60,6 +59,7 @@ local function fixture(line, opts)
 		d.get_script = function() return d.captured end
 		d.action = function() return d.act end
 		d.set_enemy_callback = function(_, fn) d.enemy_cb = fn end
+		if opts.patrol then d.captured, d.act = true, "patrol" end
 		-- the engine's enemy choice: the shooter's character near it, unless its enemy callback says he is none
 		d.get_enemy = function()
 			local target = w.shooter_body or actor
@@ -73,7 +73,9 @@ local function fixture(line, opts)
 	end
 	w.wild_dog = function(id, pos) return dog(id, pos, true) end
 	local function dog_at(pos, online)
-		w.dog = dog(300, pos, online)
+		local id = 300 + (w.dogs_spawned or 0)
+		w.dogs_spawned, w.target_presses = id - 299, 0
+		w.dog = dog(id, pos, online)
 		return w.dog
 	end
 	w.dog_at = dog_at
@@ -105,6 +107,8 @@ local function fixture(line, opts)
 		db = { actor = actor },
 		key_bindings = { kWPN_FIRE = 5, kWPN_RELOAD = 6 },
 		bind_to_dik = function(a, index) return index == -1 and 1000 + a or 0 end,
+		coop_util = { module = function(name) return name == "grok_bo" and opts.grok_bo or nil end },
+		se_load_var = opts.se_load_var,
 		IsStalker = function(o) return o:section() == "stalker" end,
 		IsMonster = function(o) return o:section() == DOG or o:section() == "flesh" end,
 		IsAnomaly = function(o) return o:section():find("^zone_") ~= nil end,
@@ -122,17 +126,18 @@ local function fixture(line, opts)
 			press_action = function(key)
 				if key ~= 1005 then return end
 				w.presses = w.presses + 1
+				w.target_presses = (w.target_presses or 0) + 1
 				-- a shot that hits: where hits apply the engine runs the monster's hit callback with the shooter
 				local hit, death = env.f.callbacks.monster_on_hit_callback, env.f.callbacks.monster_on_death_callback
 				local d = w.dog
 				if d and d.alive_now and hit then
 					d.health = d.health - 0.2
 					hit(d, 0.2, vec(), w.shooter_body or actor, 12)
-					if w.presses >= w.kill_after then
+					if w.target_presses >= w.kill_after then
 						d.alive_now = false
 						death(d, w.shooter_body or actor)
 					end
-				elseif d and d.alive_now and w.presses >= w.kill_after then
+				elseif d and d.alive_now and w.target_presses >= w.kill_after then
 					d.alive_now = false -- the decider's death reaches the shooter's machine
 				end
 			end,
@@ -144,12 +149,16 @@ local function fixture(line, opts)
 			return dog_at(pos, true)
 		end,
 		xr_logic = {
-			mob_capture = function(o, reset) o.captured = reset end,
+			mob_capture = function(o, reset) o.captured, o.act = true, not reset and o.act or nil end,
 			mob_release = function(o) o.captured, o.act = false, nil end,
 		},
 		anim = setmetatable({ stand_idle = 1 }, { __call = function(_, x) return { anim = x } end }),
 		cond = setmetatable({ time_end = 2 }, { __call = function(_, x, ms) return { cond = x, ms = ms } end }),
-		action = function(o) o.act = true end,
+		look = setmetatable({ direction = 3 }, { __call = function(_, kind, facing)
+			assert(kind == 3)
+			return facing
+		end }),
+		action = function(o, _, facing) o.act, o.facing = true, facing end,
 		axr_main = { config = { w_value = function(_, a, b, c) w.mcm = { a, b, c } end, save = function() w.saved = true end } },
 		coop = {
 			is_live = function() return true end,
@@ -222,13 +231,13 @@ end
 case("single player: the whole count", function()
 	local f = fixture("-fsltx fsgame_s.ltx -zz_hits sp -silent_error_mode -start server(all/single/alife/new) client(localhost)")
 	village(f)
-	local wild = f.w.wild_dog(301, vec(0, 0, 25)) -- a dog of the map near the start
+	local wild = f.w.wild_dog(399, vec(0, 0, 25)) -- a dog of the map near the start
 	check(f.has("[hits-stand] armed: shooter where hits apply") and f.callbacks.monster_on_hit_callback ~= nil,
 		"single player: the shooter, and the hits apply here")
 	check(f.w.mcm and f.w.mcm[2] == "npe/general/enable" and f.w.mcm[3] == false and f.w.saved, "G.A.M.M.A.'s tutorials off")
 	f.run(19000)
 	check(#f.w.created == 0 and #f.w.tps == 0, "nothing before 20 s")
-	check(f.has("[hits-stand] authority holds the dog 301 at 25.0 m"), "a dog near the shooter is held where hits apply")
+	check(f.has("[hits-stand] authority holds the dog 399 at 25.0 m"), "a dog near the shooter is held where hits apply")
 	f.run(2000)
 	check(f.w.created[1] == RIFLE and f.w.created[2] == AMMO and f.w.created[3] == AMMO and #f.w.runs == 0,
 		"the rifle and two boxes of its ammo by the stock calls, not the session's debug")
@@ -237,24 +246,25 @@ case("single player: the whole count", function()
 	local spot = vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z)
 	check(nearest_creature(f, spot) > CLEAR_M, "to a spot with nobody within 100 m (" .. nearest_creature(f, spot) .. " m)")
 	check(f.until_(function() return f.w.alife ~= nil end, 8000), "the dog is made once the spot is seen empty")
-	check(f.has("[hits-stand] the spot 0.0 0.3 150.0 is empty: nobody within 100 m, no anomaly within 25 m"), "the spot is named")
-	check(f.has("[hits-stand] authority lets the dog 301 go: 125 m from the shooter"), "the map's dog is let go once he moved")
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is empty: nobody within 100 m, no anomaly within 25 m"), "the spot is named")
+	check(f.has("[hits-stand] authority lets the dog 399 go: 265 m from the shooter"), "the map's dog is let go once he moved")
 	check(wild.captured == false and wild.enemy_cb == nil, "released to its own AI")
 	check(f.w.alife.sec == DOG and f.w.alife.lv == 42 and f.w.alife.gv == 7, "the dog by the stock call at the vertex")
-	check(math.abs(f.w.dog.pos:distance_to(f.w.actor.pos) - 15) < 0.01, "15 m from the shooter")
+	check(math.abs(f.w.dog.pos:distance_to(f.w.actor.pos) - 15.08) < 0.01, "15 m from the shooter")
 	f.run(500)
-	check(f.w.dog.captured == true and f.w.dog.act == true and f.has("[hits-stand] authority holds the dog 300 at 15.0 m from the shooter, difficulty 1"),
+	check(f.w.dog.captured == true and f.w.dog.act == true and f.has("[hits-stand] authority holds the dog 300 at 15.1 m from the shooter, difficulty 1"),
 		"held still where hits apply")
+	check(f.w.dog.facing:distance_to(vec(0.371391, 0, 0.928477)) < 0.00001, "the authority turns the target broadside to the firing line")
 	check(f.w.dog.enemy_cb ~= nil and f.w.dog.enemy_cb(f.w.dog, f.w.actor) == false and f.w.dog.get_enemy() == nil,
 		"the held dog judges nobody its enemy")
 	f.run(2500)
-	check(f.has("[hits-stand] the dog 300 stands at 15.0 m") and f.w.released == 0, "the binder keeps the capture: it stands, the shots start")
-	f.run(10000)
-	check(f.w.presses == 5 and f.w.looks >= 5 and f.w.look and math.abs(f.w.look.y - 0.9) < 0.01, "five shots, each aimed at the chest")
-	check(f.has("[hits-stand] hit 5 by the shooter: 0.2000 off, bone 12"), "each hit of the shooter counted")
-	check(f.has("[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 15.0 m, difficulty 1"), "the count at the death")
-	f.run(4000)
-	check(f.has("[hits-stand] shooter done: 5 shot(s)") and not f.has("FAIL"), "done")
+	check(f.has("[hits-stand] the dog 300 stands at 15.1 m") and f.w.released == 0, "the binder keeps the capture: it stands, the shots start")
+	f.run(52000)
+	check(f.w.presses == 25 and f.w.looks >= 25 and f.w.look and math.abs(f.w.look.y - (TARGET.y + 0.6)) < 0.01,
+		"five shots per dog, each aimed at the chest")
+	check(f.count("[hits-stand] hit 5 by the shooter: 0.200000 off, bone 12") == 5, "each hit of the shooter counted")
+	check(f.count("[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 15.1 m, difficulty 1") == 5, "the count at each death")
+	check(f.count(", sample target ") == 5 and f.has("[hits-stand] shooter done: 25 shot(s) on 5 target(s)") and not f.has("FAIL"), "done")
 end)
 
 case("the binder model: a capture alone does not hold a dog that has an enemy", function()
@@ -281,17 +291,16 @@ case("a session's shooter", function()
 	local tp = f.w.requests[1]
 	check(tp and tp.name == "coop.dbg.self" and tp.args.cmd == "tp" and tp.args.v == 1 and #f.w.tps == 1 and f.w.tps[1].how == "debug",
 		"he moves by the debug's tp")
-	check(tp and tp.args.x == 0 and math.abs(tp.args.y - 0.3) < 0.01 and tp.args.z == 150, "to the same spot as single player's")
+	check(tp and vec(tp.args.x, tp.args.y, tp.args.z):distance_to(RANGE) < 0.01, "to the same spot as single player's")
 	check(f.has("[hits-stand] tp answer: true teleported"), "the answer is logged")
 	check(f.until_(function() return #f.w.requests >= 2 end, 8000), "then the dog is asked")
 	local r = f.w.requests[2]
 	check(r and r.name == "coop.dbg.spawn" and r.args.cmd == "spawn_object" and r.args.sec == DOG and r.args.at == "point"
-		and r.args.lv == 42 and r.args.v == 1 and r.args.z == 165, "the dog from the debug at the vertex point 15 m from the spot")
-	f.run(100)
-	f.w.dog.captured = true -- held by the decider: it stands
-	f.run(3000)
-	f.run(10000)
-	check(f.w.presses == 5 and f.has("[hits-stand] the dog is dead on the shooter's machine after 5 shot(s)"), "it shoots until the dog dies")
+		and r.args.lv == 42 and r.args.v == 1 and vec(r.args.x, r.args.y, r.args.z):distance_to(TARGET) < 0.01, "the dog from the debug at the vertex point 15 m from the spot")
+	f.run(55000)
+	check(f.w.presses == 25 and f.count("[hits-stand] the dog is dead on the shooter's machine after 5 shot(s)") == 5,
+		"the shooter fires five times per dog until all five targets die")
+	check(f.has("shooter done: 25 shot(s) on 5 target(s)"), "the session shooter finishes all five trials")
 end)
 
 case("a spot that is not empty once he is there", function()
@@ -300,27 +309,27 @@ case("a spot that is not empty once he is there", function()
 	local came = false
 	f.w.on_frame = function()
 		-- a stalker of the map comes online near the first spot once he arrives
-		if not came and #f.w.tps == 1 and f.w.actor.pos.z > 100 then
+		if not came and #f.w.tps == 1 and f.w.actor.pos:distance_to(RANGE) < 0.01 then
 			came = true
-			f.w.add(object(777, "stalker", vec(0, 0, 190)))
+			f.w.add(object(777, "stalker", vec(RANGE.x, RANGE.y, RANGE.z + 40)))
 		end
 	end
 	f.run(22000)
 	check(f.until_(function() return #f.w.tps == 2 end, 10000), "he moves on to another spot")
-	check(f.has("[hits-stand] the spot 0.0 0.3 150.0 is not empty: stalker 777 at 40 m"), "the first spot is named with who is there")
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is not empty: stalker 777 at 40 m"), "the first spot is named with who is there")
 	local spot = vec(f.w.tps[2].x, f.w.tps[2].y, f.w.tps[2].z)
 	check(nearest_creature(f, spot) > CLEAR_M, "the next spot has nobody within 100 m (" .. nearest_creature(f, spot) .. " m)")
 	check(f.until_(function() return f.w.alife ~= nil end, 8000), "and the dog comes there")
-	check(math.abs(f.w.dog.pos:distance_to(f.w.actor.pos) - 15) < 0.01 and not f.has("FAIL"), "15 m from him")
+	check(math.abs(f.w.dog.pos:distance_to(f.w.actor.pos) - 15.08) < 0.01 and not f.has("FAIL"), "15 m from him")
 end)
 
 case("an anomaly by the dog's point", function()
 	local f = fixture("-zz_hits sp")
 	-- 28 m from the first spot (far enough for it), 13 m from the dog's point there
-	f.w.add(object(800, "zone_mine_field", vec(6, 0, 177)))
+	f.w.add(object(800, "zone_mine_field", vec(TARGET.x + 13, TARGET.y, TARGET.z)))
 	f.run(22000)
 	f.until_(function() return #f.w.tps == 2 end, 10000)
-	check(f.has("[hits-stand] the spot 0.0 0.3 150.0 is not empty: the anomaly zone_mine_field 800 at 13 m"), "the anomaly is named")
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is not empty: the anomaly zone_mine_field 800 at 13 m"), "the anomaly is named")
 	check(#f.w.tps == 2, "he moves on")
 	check(f.until_(function() return f.w.alife ~= nil end, 8000) and not f.has("FAIL"), "the dog comes at the next spot")
 end)
@@ -328,7 +337,7 @@ end)
 case("nowhere empty", function()
 	local f = fixture("-zz_hits sp")
 	local follower = f.w.add(object(900, "flesh"))
-	f.w.on_frame = function() follower.pos = vec(f.w.actor.pos.x + 10, 0, f.w.actor.pos.z) end -- a flesh wherever he goes
+	f.w.on_frame = function() follower.pos = vec(f.w.actor.pos.x + 10, f.w.actor.pos.y, f.w.actor.pos.z) end -- a flesh wherever he goes
 	f.run(90000)
 	check(#f.w.tps == 6 and f.has("[hits-stand] FAIL clear: no empty spot: 6 tried, the last one: flesh 900 at 10 m"),
 		"six spots and every one has somebody: fails by name (" .. tostring(f.last("FAIL")) .. ")")
@@ -338,7 +347,7 @@ end)
 case("a move that does not come", function()
 	local f = fixture("-fsltx fsgame_t.ltx -coop_nick hits_tester -coop_probe hitsp", { tp_moves = false })
 	f.run(40000)
-	check(f.has("[hits-stand] FAIL clear: the move to 0.0 0.3 150.0 did not come in 15 s (he is at 0.0 0.0 0.0)"),
+	check(f.has("[hits-stand] FAIL clear: the move to -82.6 -21.7 -225.4 did not come in 15 s (he is at 0.0 0.0 0.0)"),
 		"a tp that never moves him fails by name (" .. tostring(f.last("FAIL")) .. ")")
 end)
 
@@ -394,6 +403,108 @@ case("a dog that does not die", function()
 	local f = fixture("-zz_hits sp", { kill_after = 1000 })
 	f.run(90000)
 	check(f.has("[hits-stand] FAIL fire: the dog is alive after 40 shots") and f.w.presses == 40, "40 shots and alive: fails by name")
+end)
+
+local function deciding_hit_samples(mode, line)
+	local body = object(50, "coop_player_avatar", vec(0, 0, 0))
+	local players = { { id = 2, nick = "hits_tester", avatar_id = 50, is_self = false } }
+	local f = fixture(line, { players = players, patrol = true })
+	f.w.add(body)
+	f.w.shooter_body = body
+	local hit, death = f.callbacks.monster_on_hit_callback, f.callbacks.monster_on_death_callback
+	for i = 1, 5 do
+		local d = f.w.wild_dog(400 + i, vec(0, 0, 15))
+		d.health = 0.794723
+		body.pos = vec(0, 0, -0.125)
+		hit(d, 0.205277, vec(), body, 12)
+		hit(d, 0.103456, vec(), body, 23)
+		local second = f.last("hit 2 by the shooter: 0.103456 off, bone 23")
+		check(second and not second:find(", sample target ", 1, true), mode .. ": the different second hit is never a sample")
+		check(d.facing and d.facing:distance_to(vec(0.371391, 0, 0.928477)) < 0.00001,
+			mode .. ": the fixture displaces the previous patrol with a broadside view")
+		check(f.has("0.205277 off, bone 12, health 0.794723, dist 15.125000 m, ammo " .. AMMO .. ", sample target " .. (400 + i)),
+			mode .. ": fresh target " .. i .. " records actual impact and distance on the decider")
+		hit(d, 1, vec(), body, "from_death_callback")
+		d.alive_now = false
+		death(d, body)
+		check(f.has("difficulty 1, target " .. (400 + i)), mode .. ": the death summary names its sampled target " .. i)
+		f.run(50)
+	end
+	check(f.count(", sample target ") == 5, mode .. ": five fresh targets yield five samples, one each")
+	check(f.count(", barrel ") == 0, mode .. ": stock Anomaly samples omit the barrel field")
+	check(f.count("bone from_death_callback") == 0, mode .. ": synthetic deaths are excluded from damage")
+	check(f.count("[hits-stand] dead after ") == 5, mode .. ": every death still has a diagnostic")
+	local d = f.w.wild_dog(410, vec(0, 0, 15))
+	local stranger = object(77, "stalker")
+	hit(d, 0.205277, vec(), body, 12)
+	hit(d, 1, vec(), stranger, "from_death_callback")
+	d.alive_now = false
+	death(d, stranger)
+	check(f.has("dead after 1 hit(s) by the shooter, 1 by others"), mode .. ": a lethal outside hit still contaminates the trial")
+	check(f.count("bone from_death_callback") == 0, mode .. ": a lethal outside hit is not a damage sample")
+	local immune = f.w.wild_dog(411, vec(0, 0, 15))
+	hit(immune, 0, vec(), body, 12)
+	check(f.has("0.000000 off, bone 12, health 1.000000, dist 15.125000 m, ammo " .. AMMO .. ", sample target 411"),
+		mode .. ": a numeric impact with zero health loss is still a measurement")
+end
+
+case("Co-op collects fresh-target samples on the playing host", function()
+	deciding_hit_samples("Co-op", "-fsltx fsgame_h.ltx -coop_host 1 -coop_probe hitsh")
+end)
+
+case("Server collects fresh-target samples on the player's map server", function()
+	deciding_hit_samples("Server", "-fsltx fsgame_ms1.ltx -coop_mapserver 1")
+end)
+
+local function barrel_sample(mode, line)
+	local single = line == "-zz_hits sp"
+	local shooter_id = single and 0 or 50
+	local players = { { id = 2, nick = "hits_tester", avatar_id = shooter_id, is_self = false } }
+	local f = fixture(line, { players = players, grok_bo = {}, se_load_var = function(id, name, key)
+		if id == 80 and name == RIFLE .. "80" and key == "parts" then return { barrel_545 = 50, bolt = 98 } end
+	end })
+	local body = single and f.w.actor or f.w.add(object(shooter_id, "coop_player_avatar"))
+	f.w.shooter_body = body
+	local rifle = f.w.add(object(80, RIFLE))
+	body.active_item = function() return object(81, RIFLE) end
+	local before, hit, death = f.callbacks.monster_on_before_hit, f.callbacks.monster_on_hit_callback, f.callbacks.monster_on_death_callback
+	check(f.has("[hits-stand] ballistics grok_bo"), mode .. ": the decider declares that barrel readings are required")
+	local d = f.w.wild_dog(390, vec(0, 0, 15))
+	if before then before(d, { draftsman = body, weapon_id = rifle:id() }, 12) end
+	hit(d, 0.205277, vec(), body, 12)
+	check(f.has(", sample target 390, barrel 0.724864"), mode .. ": the first impact records the actual hit rifle's corrected barrel condition")
+	d.alive_now = false
+	death(d, body)
+	local missing = f.w.wild_dog(391, vec(0, 0, 15))
+	if before then before(missing, { draftsman = body, weapon_id = 99 }, 12) end
+	hit(missing, 0.205277, vec(), body, 12)
+	check(f.has(", sample target 391, barrel unavailable"), mode .. ": an unreadable hit weapon gives no barrel reading")
+end
+
+case("single player reads the barrel used on impact", function()
+	barrel_sample("Single player", "-zz_hits sp")
+end)
+
+case("Co-op measures the remote rifle on the playing host", function()
+	barrel_sample("Co-op", "-fsltx fsgame_h.ltx -coop_host 1 -coop_probe hitsh")
+end)
+
+case("Server measures the remote rifle on the player's map server", function()
+	barrel_sample("Server", "-fsltx fsgame_ms1.ltx -coop_mapserver 1")
+end)
+
+case("the two session shooters share single player's firing line", function()
+	local single = fixture("-zz_hits sp")
+	local coop = fixture("-coop_connect 127.0.0.1:28000 -coop_probe hitsp", { decider_makes_dog = true })
+	local server = fixture("-coop_connect 127.0.0.1:28000 -coop_operator token -coop_probe hitsp", { decider_makes_dog = true })
+	for i, f in ipairs({ single, coop, server }) do
+		f.w.actor.pos = vec(10 * i, 0, 20 * i)
+		f.cam_dir = vec(i, 0, 3 - i)
+		f.run(28000)
+	end
+	local placement = "firing line shooter -82.600 -21.700 -225.400, target -68.600 -21.500 -231.000"
+	check(single.has(placement) and coop.has(placement), "Co-op: actual initial position and camera heading do not change the firing line")
+	check(single.has(placement) and server.has(placement), "Server: actual initial position and camera heading do not change the firing line")
 end)
 
 probe.summary()

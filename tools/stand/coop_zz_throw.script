@@ -122,8 +122,13 @@ local function press(t)
 	step.before = free_bolts(step.origin)
 	step.presses = step.presses + 1
 	step.pressed_at, step.released = t, false
-	level.press_action(fire_key())
-	out("%s press %d at %.1f s after live: hand %s %d", step.name, step.presses, (t - live_at) / 1000, bolt:section(), bolt:id())
+	local section, id = bolt:section(), bolt:id()
+	local key = fire_key()
+	local lease_pending
+	if step.name == "early" then lease_pending = coop.lease_waiting(id) end
+	level.press_action(key)
+	local lease = step.name == "early" and (" lease_pending=" .. tostring(lease_pending == true)) or ""
+	out("%s press %d at %.1f s after live: hand %s %d%s", step.name, step.presses, (t - live_at) / 1000, section, id, lease)
 end
 
 local function run_step(t)

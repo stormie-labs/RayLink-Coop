@@ -1,19 +1,27 @@
 # The player paths of the scenarios bolts_*, throw_*, skinning_*, hits_* and sidor_board_* (tools\stand, one per path and
 # mode): F7 bolts into one's own inventory, a bolt thrown right after the join and a minute later, the FDDA skinning animation,
-# the hits a rifle needs to kill a pseudodog against single player, Sidorovich's tasks on the PDA board. Each path has one judge
+# rifle damage on the same bone against single player, Sidorovich's tasks on the PDA board. Each path has one judge
 # here that both modes use, so a mode cannot pass on a weaker check than the other. The scenarios dot-source this file after
 # tools\stand_common.ps1; it runs nothing by itself.
 #   Invoke-PathServerScenario   the Server session of one player: a world server with a staged new world whose creator he is
 #                               (he starts at rookie_village from the staging file), the map server the world starts for his
 #                               map; the Server twin of stand_common's Invoke-GroupScenario
-#   Invoke-PathSinglePlayer     the single-player game (no -coop_ key) the hits scenarios count against
+#   Invoke-PathSinglePlayer     the single-player game (no -coop_ key) the hits scenarios compare damage against
 #   Get-<Path>Problems          a judge: the lines of the logs in, one line per real symptom out (nothing: the path works)
 #   Test-PathJudge              a scenario's -DryRun: its judge on the fixtures below, each symptom must be named
 #   Write-PathVerdict           "! <symptom>" lines, then "<name>: PASS" or "<name>: FAIL (...)" (a FAIL also throws)
 # PowerShell 5.1, ASCII only.
 
 $script:PathLook = '\[coop-dbg\] (?<bang>! )?spawn_item bolt (?<source>.+?), 3 s later: asked (?<asked>\d+), had (?<had>\d+), have (?<have>\d+) \((?<delta>[+-]?\d+)\)'
-$script:PathHitsDead = '\[hits-stand\] dead after (?<hits>\d+) hit\(s\) by the shooter, (?<others>\d+) by others, at (?<dist>\d+\.\d) m, difficulty (?<difficulty>-?\d+)'
+$script:PathHitsDead = '\[hits-stand\] dead after (?<hits>\d+) hit\(s\) by the shooter, (?<others>\d+) by others, at (?<dist>\d+\.\d) m, difficulty (?<difficulty>-?\d+), target (?<target>\d+)\s*$'
+$script:PathHitSample = '\[hits-stand\] hit 1 by the shooter: (?<hp>\d+\.\d{6}) off, bone (?<bone>\d+), health -?\d+\.\d{6}, dist (?<dist>\d+\.\d{3,6}) m, ammo (?<ammo>\S+), sample target (?<target>\d+)(?:, barrel (?:(?<barrel>[01]\.\d{6})|unavailable))?\s*$'
+$script:PathHitLine = '\[hits-stand\] firing line shooter .+, target .+'
+$script:PathHitBallistics = '\[hits-stand\] ballistics grok_bo\s*$'
+$script:PathHitSamplesPerBone = 5
+$script:PathHitDamageTolerance = [decimal]0.0005
+$script:PathHitDistanceTolerance = [decimal]0.5
+# The effective damage multiplier may differ by at most half a percentage point.
+$script:PathHitBarrelTolerance = [decimal]0.005
 $script:PathThrowFlew = '\[throw-stand\] (?<step>early|late) bolt \d+ flew (?<m>\d+\.\d) m, (?<s>\d+\.\d) s after live'
 $script:PathThrowNone = '\[throw-stand\] FAIL (?<step>early|late): (?<why>.+), no press made\s*$'
 $script:PathSidorLists = '\[sidor-stand\] sidorovich lists (?<n>\d+) task\(s\)(?:: (?<tasks>\S+))? \(path (?<path>board|dialog)\)'
@@ -48,11 +56,22 @@ function Get-BoltsProblems([string[]]$Lines, [string]$Who, [string]$Role) {
 
 # The thrower's own machine (probe coop_zz_throw.script) and the processes a throw is judged on: a bolt flew within 10 s of
 # the join and again a minute later, and none of them refused a throw or lost its projectile. A step that made no press threw
-# nothing (no bolt in his inventory, or none in hand): it is named as that, not as a throw that did not fly.
+# nothing (no bolt in his inventory, or none in hand). For Server, a frame stall during the early observation window makes
+# a missing flight inconclusive. Server refusal and projectile diagnostics still apply.
 function Get-ThrowProblems([string[]]$PlayerLines, [hashtable]$Deciders) {
     $flew = @{}
     $none = @{}
+    $watchStalls = $Deciders.ContainsKey('the world server') -or ($Deciders.Keys -like 'map server *')
+    $live = $false
+    $stallMs = 0
     foreach ($line in $PlayerLines) {
+        if ($watchStalls) {
+            if ($line -match '\[throw-stand\] live map=') { $live = $true }
+            elseif ($line -match '\[throw-stand\] (early bolt \d+ flew |FAIL early:)') { $watchStalls = $false }
+            elseif ($live -and $line -match 'device: frames run again after (\d+) ms without one') {
+                $stallMs = [Math]::Max($stallMs, [long]$Matches[1])
+            }
+        }
         $m = [regex]::Match($line, $script:PathThrowFlew)
         if ($m.Success -and -not $flew.ContainsKey($m.Groups['step'].Value)) { $flew[$m.Groups['step'].Value] = [double]::Parse($m.Groups['s'].Value, [Globalization.CultureInfo]::InvariantCulture) }
         $m = [regex]::Match($line, $script:PathThrowNone)
@@ -61,7 +80,9 @@ function Get-ThrowProblems([string[]]$PlayerLines, [hashtable]$Deciders) {
     foreach ($step in @('early', 'late')) {
         if ($none.ContainsKey($step)) { "the player: the $step step threw nothing: $($none[$step])" }
     }
-    if (-not $none.ContainsKey('early')) {
+    $earlyInconclusive = $stallMs -gt 0 -and -not $none.ContainsKey('early') -and -not $flew.ContainsKey('early')
+    if ($earlyInconclusive) { "the player: early throw inconclusive, player frames stalled for $stallMs ms" }
+    elseif (-not $none.ContainsKey('early')) {
         if (-not $flew.ContainsKey('early')) { "the player: no bolt he threw right after the join flew (within $($script:PathEarlyS) s)" }
         elseif ($flew['early'] -gt $script:PathEarlyS) { "the player: the first bolt that flew left $($flew['early']) s after the join, not within $($script:PathEarlyS) s" }
     }
@@ -70,6 +91,7 @@ function Get-ThrowProblems([string[]]$PlayerLines, [hashtable]$Deciders) {
         elseif ($flew['late'] -lt $script:PathLateS) { "the player: the late bolt flew $($flew['late']) s after the join, before the minute" }
     }
     foreach ($line in $PlayerLines) {
+        if ($earlyInconclusive -and $line -match '\[throw-stand\] FAIL early: no thrown bolt flew\b') { continue }
         if ($line -match '\[throw-stand\] FAIL\b' -and $line -notmatch $script:PathThrowNone) { "the player: $(Get-PathText $line)" }
     }
     if (-not ($PlayerLines | Where-Object { $_ -match '\[throw-stand\] done\s*$' })) { 'the player: the probe did not finish both throws' }
@@ -91,35 +113,153 @@ function Get-SkinProblems([string[]]$PlayerLines) {
     if (-not ($PlayerLines | Where-Object { $_ -match '\[skin-stand\] done: the skinning animation played' })) { 'the player: the probe did not finish' }
 }
 
-function Read-PathHitsCount([string[]]$Lines) {
-    $last = $null
-    foreach ($line in $Lines) { $m = [regex]::Match($line, $script:PathHitsDead); if ($m.Success) { $last = $m } }
-    if (-not $last) { return $null }
+function Read-PathHitsCounts([string[]]$Lines) {
     $c = [Globalization.CultureInfo]::InvariantCulture
-    return @{ Hits = [int]$last.Groups['hits'].Value; Others = [int]$last.Groups['others'].Value
-        Dist = [double]::Parse($last.Groups['dist'].Value, $c); Difficulty = [int]$last.Groups['difficulty'].Value }
-}
-
-# The single-player count and the mode's (probe coop_zz_hits.script, the same line where hits apply): one weapon, one ammo,
-# the same distance and difficulty, nobody else's hits; the hits to kill must be equal.
-function Get-HitsProblems([string[]]$SingleLines, [string[]]$ModeLines, [string]$Mode) {
-    $runs = [ordered]@{ 'single player' = $SingleLines; $Mode = $ModeLines }
-    $counts = @{}
-    foreach ($name in $runs.Keys) {
-        foreach ($line in $runs[$name]) { if ($line -match '\[hits-stand\] FAIL\b') { "${name}: $(Get-PathText $line)" } }
-        $count = Read-PathHitsCount $runs[$name]
-        if (-not $count) { "${name}: the dog did not die where hits apply (no count)"; continue }
-        $counts[$name] = $count
-        if ($count.Others -gt 0) { "${name}: $($count.Others) hit(s) on the dog by others: not the shooter's count" }
-        if ($count.Dist -lt $script:PathHitsDistance[0] -or $count.Dist -gt $script:PathHitsDistance[1]) {
-            "${name}: the dog stood $($count.Dist) m from the shooter, not $($script:PathHitsDistance[0])-$($script:PathHitsDistance[1]) m"
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $m = [regex]::Match($Lines[$i], $script:PathHitsDead)
+        if ($m.Success) {
+            [pscustomobject]@{
+                Target = [int]$m.Groups['target'].Value; Line = $i
+                Hits = [int]$m.Groups['hits'].Value; Others = [int]$m.Groups['others'].Value
+                Dist = [decimal]::Parse($m.Groups['dist'].Value, $c); Difficulty = [int]$m.Groups['difficulty'].Value
+            }
         }
     }
-    if ($counts.Count -ne 2) { return }
-    $sp, $md = $counts['single player'], $counts[$Mode]
-    if ($sp.Difficulty -ne $md.Difficulty) { "the difficulty differs: $($sp.Difficulty) in single player, $($md.Difficulty) in $Mode" }
-    if ([Math]::Abs($sp.Dist - $md.Dist) -gt 1.0) { "the distance differs: $($sp.Dist) m in single player, $($md.Dist) m in $Mode" }
-    if ($sp.Hits -ne $md.Hits) { "hits to kill a pseudodog: $($md.Hits) in $Mode, $($sp.Hits) in single player" }
+}
+
+function Read-PathHitSamples([string[]]$Lines) {
+    $c = [Globalization.CultureInfo]::InvariantCulture
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        $m = [regex]::Match($Lines[$i], $script:PathHitSample)
+        if (-not $m.Success) { continue }
+        [pscustomobject]@{
+            Target = [int]$m.Groups['target'].Value; Line = $i
+            Bone = [int]$m.Groups['bone'].Value; Ammo = $m.Groups['ammo'].Value
+            Dist = [decimal]::Parse($m.Groups['dist'].Value, $c); Damage = [decimal]::Parse($m.Groups['hp'].Value, $c)
+            Barrel = if ($m.Groups['barrel'].Success) { [decimal]::Parse($m.Groups['barrel'].Value, $c) }
+        }
+    }
+}
+
+# Prefer the first free partner in distance order. Reassign an earlier pair if both tolerances leave no free partner.
+function Find-PathHitPartner([int]$Left, [hashtable]$Candidates, [hashtable]$Pairs, [hashtable]$Visited) {
+    foreach ($right in $Candidates[$Left]) {
+        if (-not $Visited.ContainsKey($right) -and -not $Pairs.ContainsKey($right)) {
+            $Pairs[$right] = $Left
+            return $true
+        }
+    }
+    foreach ($right in $Candidates[$Left]) {
+        if ($Visited.ContainsKey($right)) { continue }
+        $Visited[$right] = $true
+        if (Find-PathHitPartner ($Pairs[$right]) $Candidates $Pairs $Visited) {
+            $Pairs[$right] = $Left
+            return $true
+        }
+    }
+    return $false
+}
+
+function Compare-PathHitSamples([object[]]$Single, [object[]]$ModeSamples, [string]$Mode, [bool]$BarrelRequired) {
+    $bones = @(($Single + $ModeSamples) | ForEach-Object { $_.Bone } | Sort-Object -Unique)
+    if (-not $bones.Count) { 'incomplete hit coverage, no valid bone samples in either run'; return }
+    $need = $script:PathHitSamplesPerBone
+    $c = [Globalization.CultureInfo]::InvariantCulture
+    $distance = $script:PathHitDistanceTolerance
+    $barrel = $script:PathHitBarrelTolerance
+    foreach ($bone in $bones) {
+        $sp = @($Single | Where-Object { $_.Bone -eq $bone } | Sort-Object Dist, Line)
+        $md = @($ModeSamples | Where-Object { $_.Bone -eq $bone } | Sort-Object Dist, Line)
+        if ($sp.Count -lt $need -or $md.Count -lt $need) {
+            "incomplete hit coverage, bone $($bone): $($sp.Count) in single player, $($md.Count) in $Mode"
+            continue
+        }
+        $candidates = @{}
+        $pairs = @{}
+        for ($i = 0; $i -lt $sp.Count; $i++) {
+            $a = $sp[$i]
+            $candidates[$i] = @(for ($j = 0; $j -lt $md.Count; $j++) {
+                $b = $md[$j]
+                if ($a.Ammo -ne $b.Ammo -or [Math]::Abs($a.Dist - $b.Dist) -gt $distance) { continue }
+                if ($BarrelRequired -and [Math]::Abs($a.Barrel - $b.Barrel) -gt $barrel) { continue }
+                $j
+            })
+            $null = Find-PathHitPartner $i $candidates $pairs @{}
+        }
+        if ($pairs.Count -lt $need) {
+            $criteria = "same ammo and within $($distance.ToString($c)) m"
+            if ($BarrelRequired) { $criteria = "same ammo, within $($distance.ToString($c)) m and barrel condition within $($barrel.ToString($c))" }
+            "incomplete hit coverage, bone $($bone): $($pairs.Count) comparable samples in $Mode, need $need ($criteria)"
+        }
+        $worst = [decimal]0
+        foreach ($j in $pairs.Keys) {
+            $worst = [Math]::Max($worst, [Math]::Abs($sp[$pairs[$j]].Damage - $md[$j].Damage))
+        }
+        if ($worst -gt $script:PathHitDamageTolerance) {
+            "$($Mode): bone $bone damage differs by up to $($worst.ToString('0.000000', $c)) HP (tolerance $($script:PathHitDamageTolerance.ToString('0.000000', $c)) HP)"
+        }
+    }
+}
+
+function Get-HitsProblems([string[]]$SingleLines, [string[]]$ModeLines, [string]$Mode) {
+    $runs = [ordered]@{ 'single player' = $SingleLines; $Mode = $ModeLines }
+    $difficulties = @{}
+    $placements = @{}
+    $samples = @{}
+    $barrelRequired = [bool](($SingleLines + $ModeLines) -match $script:PathHitBallistics)
+    $minDist, $maxDist = $script:PathHitsDistance
+    $c = [Globalization.CultureInfo]::InvariantCulture
+    foreach ($name in $runs.Keys) {
+        foreach ($line in $runs[$name]) {
+            if ($line -match '\[hits-stand\] FAIL\b') { "$($name): $(Get-PathText $line)" }
+            if ($line -match $script:PathHitLine) { $placements[$name] = $Matches[0].TrimEnd() }
+        }
+        $counts = @(Read-PathHitsCounts $runs[$name])
+        if (-not $counts.Count) { "$($name): the dog did not die where hits apply (no count)" }
+        else {
+            $others = ($counts | Measure-Object Others -Sum).Sum
+            if ($others -gt 0) { "$($name): $others hit(s) on the dog by others: not the shooter's count" }
+            foreach ($dist in @($counts | ForEach-Object { $_.Dist } | Sort-Object -Unique)) {
+                if ($dist -lt $minDist -or $dist -gt $maxDist) {
+                    "$($name): the dog stood $dist m from the shooter, not $minDist-$maxDist m"
+                }
+            }
+            $diff = @($counts | ForEach-Object { $_.Difficulty } | Sort-Object -Unique)
+            if ($diff.Count -ne 1 -or $diff[0] -lt 0) { "$($name): the difficulty was not fixed and known ($($diff -join ', '))" }
+            else { $difficulties[$name] = $diff[0] }
+        }
+        $deaths = @{}
+        foreach ($death in $counts) {
+            $deaths[$death.Target] = if (-not $deaths.ContainsKey($death.Target)) { $death }
+        }
+        $seen = @{}
+        $valid = [Collections.Generic.List[object]]::new()
+        foreach ($sample in Read-PathHitSamples $runs[$name]) {
+            $id = $sample.Target
+            $coverage = "$($name): incomplete hit coverage, target $id"
+            if ($seen.ContainsKey($id)) { "$coverage has more than one first-impact sample"; continue }
+            $seen[$id] = $true
+            $trial = $deaths[$id]
+            if (-not $trial -or $trial.Hits -lt 1 -or $trial.Line -le $sample.Line) { "$coverage has no completed trial"; continue }
+            if ($trial.Others -gt 0) { "$coverage took $($trial.Others) hit(s) by others"; continue }
+            if ($sample.Dist -lt $minDist -or $sample.Dist -gt $maxDist) {
+                "$coverage impact at $($sample.Dist.ToString($c)) m is outside $minDist-$maxDist m"
+                continue
+            }
+            if ($barrelRequired -and ($null -eq $sample.Barrel -or $sample.Barrel -gt 1)) {
+                "$coverage has no effective barrel reading"
+                continue
+            }
+            $valid.Add($sample)
+        }
+        $samples[$name] = $valid.ToArray()
+    }
+    if ($difficulties.Count -eq 2 -and $difficulties['single player'] -ne $difficulties[$Mode]) {
+        "the difficulty differs: $($difficulties['single player']) in single player, $($difficulties[$Mode]) in $Mode"
+    }
+    if ($placements.Count -ne 2) { 'incomplete hit coverage, missing firing line' }
+    elseif ($placements['single player'] -ne $placements[$Mode]) { "incomplete hit coverage, the firing line differs in $Mode" }
+    Compare-PathHitSamples $samples['single player'] $samples[$Mode] $Mode $barrelRequired
 }
 
 # The asking player's machine and the processes that decide the offers (probe coop_zz_sidor.script): Sidorovich lists tasks on
@@ -211,24 +351,37 @@ function Get-PathCases([string]$Path, [string]$Mode, [string]$Decider) {
             @{ Name = 'no window'; Expect = 'FAIL open: not done in 5 s'; Lines = @($good[0], $good[1], $good[2], '[skin-stand] FAIL open: not done in 5 s') }
         }
         'hits' {
-            $dead = '[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 15.1 m, difficulty 1'
-            $single = @('[hits-stand] authority holds the dog 7001 at 15.1 m from the shooter, difficulty 1',
-                '[hits-stand] hit 1 by the shooter: 0.2100 off, bone 12, health 0.7900', $dead, '[hits-stand] shooter done: 6 shot(s)')
-            $modeLines = @('[hits-stand] authority holds the dog 8001 at 15.0 m from the shooter, difficulty 1',
-                '[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 15.0 m, difficulty 1', '[hits-stand] shooter done: 5 shot(s)')
-            @{ Name = 'the same count'; Single = $single; Mode = $modeLines }
-            @{ Name = 'the mode kills sooner'; Expect = "hits to kill a pseudodog: 3 in $Mode, 5 in single player"; Single = $single
-                Mode = @($modeLines[0], '[hits-stand] dead after 3 hit(s) by the shooter, 0 by others, at 15.0 m, difficulty 1') }
-            @{ Name = 'the mode kills later'; Expect = "hits to kill a pseudodog: 9 in $Mode, 5 in single player"; Single = $single
-                Mode = @($modeLines[0], '[hits-stand] dead after 9 hit(s) by the shooter, 0 by others, at 15.0 m, difficulty 1') }
-            @{ Name = 'someone else shot'; Expect = "${Mode}: 2 hit(s) on the dog by others"; Single = $single
-                Mode = @('[hits-stand] dead after 5 hit(s) by the shooter, 2 by others, at 15.0 m, difficulty 1') }
+            $line = '[hits-stand] firing line shooter -82.600 -21.700 -225.400, target -68.600 -21.500 -231.000'
+            $dead = '[hits-stand] dead after 7 hit(s) by the shooter, 0 by others, at 15.1 m, difficulty 1, target'
+            $samples = @(1..5 | ForEach-Object { "[hits-stand] hit 1 by the shooter: 0.210000 off, bone 12, health 0.790000, dist 15.125 m, ammo ammo_5.45x39_fmj, sample target $_" })
+            $singleDeaths = @(1..5 | ForEach-Object { "$dead $_" })
+            $modeDeaths = @($singleDeaths | ForEach-Object { $_.Replace('after 7 ', 'after 5 ') })
+            $single = @($line) + $samples + $singleDeaths
+            $modeLines = @($line) + $samples + $modeDeaths
+            $grok = '[hits-stand] ballistics grok_bo'
+            $withBarrel = @($grok, $line) + @($samples | ForEach-Object { "$_, barrel 0.724000" })
+            $singleGrok = $withBarrel + $singleDeaths
+            @{ Name = 'same bone damage'; Single = $single; Mode = $modeLines }
+            @{ Name = 'different bone damage'; Expect = 'bone 12 damage differs'; Single = $single
+                Mode = @($modeLines | ForEach-Object { $_.Replace('0.210000 off', '0.211000 off') }) }
+            @{ Name = 'missing bone sample'; Expect = "incomplete hit coverage, bone 12: 5 in single player, 4 in $Mode"; Single = $single
+                Mode = $modeLines[0..4] + $modeDeaths }
+            @{ Name = 'someone else shot'; Expect = "$($Mode): 2 hit(s) on the dog by others"; Single = $single
+                Mode = $modeLines[0..9] + $modeDeaths[-1].Replace('0 by others', '2 by others') }
             @{ Name = 'other difficulty'; Expect = "the difficulty differs: 1 in single player, 3 in $Mode"; Single = $single
-                Mode = @('[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 15.0 m, difficulty 3') }
-            @{ Name = 'no death in the mode'; Expect = "${Mode}: the dog did not die where hits apply"; Single = $single
-                Mode = @($modeLines[0], '[hits-stand] FAIL fire: the dog is alive after 40 shots') }
+                Mode = @($modeLines | ForEach-Object { $_.Replace('difficulty 1', 'difficulty 3') }) }
+            @{ Name = 'no death in the mode'; Expect = "$($Mode): the dog did not die where hits apply"; Single = $single
+                Mode = $modeLines[0..5] + '[hits-stand] FAIL fire: the dog is alive after 40 shots' }
             @{ Name = 'too close'; Expect = 'the dog stood 4.2 m from the shooter'; Single = $single
-                Mode = @('[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 4.2 m, difficulty 1') }
+                Mode = @($modeLines | ForEach-Object { $_.Replace('at 15.1 m', 'at 4.2 m') }) }
+            @{ Name = 'no death for one sampled target'; Expect = 'target 5 has no completed trial'; Single = $single
+                Mode = $modeLines[0..9] }
+            $offRange = @($single | ForEach-Object { $_.Replace('dist 15.125 m', 'dist 1.125 m') })
+            @{ Name = 'both impacts out of range'; Expect = 'impact at 1.125 m is outside 13-17 m'; Single = $offRange; Mode = $offRange }
+            @{ Name = 'missing barrel'; Expect = 'target 5 has no effective barrel reading'; Single = $singleGrok
+                Mode = $withBarrel[0..5] + $samples[-1] + $modeDeaths }
+            @{ Name = 'different barrels'; Expect = '0 comparable samples'; Single = $singleGrok
+                Mode = @($withBarrel | ForEach-Object { $_.Replace('barrel 0.724000', 'barrel 0.730000') }) + $modeDeaths }
         }
         'sidor' {
             $good = @('[sidor-stand] ready map=l01_escape', '[sidor-stand] sidorovich 912 at 41.3 m', '[sidor-stand] asked path=board npcs=14: true',

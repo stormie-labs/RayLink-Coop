@@ -28,6 +28,11 @@ local function valid_facts(t)
 		and text(t.message, 4000) and text(t.caption, 512) and text(t.icon, 128)
 end
 
+local function has_channel(manager, channel)
+	local queue = manager.queue
+	return type(queue and queue[channel]) == "table"
+end
+
 local function valid_request(t)
 	return integer(t.token, 0x7fffffff) and integer(t.kind, #GENERATORS)
 		and (t.reaction == nil or (t.reaction == true and t.kind == ACTIVITY))
@@ -111,9 +116,8 @@ local function world_handler(cm, cls)
 		if not allowed(job ~= nil and job.bridge == from and job.token == t.token and job.until_ms >= time_global()
 			and still_on_map(job),
 			"news_facts_request", "news facts do not match a current request from map peer %s", tostring(from)) then return end
-		local queue = job.manager.queue
-		if not allowed(queue ~= nil and type(queue[t.channel]) == "table", "news_facts_channel",
-			"news facts from map peer %s name an unavailable channel", tostring(from)) then return end
+		if not coop_trust.guard("news_facts_channel", has_channel(job.manager, t.channel),
+			"news facts from map peer %s name unavailable channel %s", tostring(from), t.channel) then return end
 		jobs[key] = nil
 		local record = { Mg = t.message, Se = t.caption, Ic = t.icon, Snd = t.reaction and "beep_1" or GENERATORS[t.kind][2], It = "npc" }
 		if t.kind == ACTIVITY and not t.reaction then
@@ -169,6 +173,7 @@ local function map_handler(cm, mod, cls)
 		local manager = mod.get_dynamic_news()
 		if not manager then return end
 		if t.reaction then
+			if not has_channel(manager, context.channel) then return end
 			local reply = observe_reaction(mod, manager, context)
 			if reply then report(t, context.channel, reply) end
 			return
@@ -177,7 +182,9 @@ local function map_handler(cm, mod, cls)
 		-- message fields in place of enqueueing. The world owns the queue, display time and delivery.
 		local channel, record
 		local sampler = setmetatable({ PushToChannel = function(_, name, entry)
-			channel, record = name, entry
+			if has_channel(manager, name) then
+				channel, record = name, entry
+			end
 		end }, { __index = function(_, key) return manager[key] end })
 		generate(sampler)
 		if not (record and report(t, channel, record)) then return end

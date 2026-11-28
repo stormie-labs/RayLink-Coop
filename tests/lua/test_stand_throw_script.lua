@@ -31,6 +31,7 @@ local function fixture(line)
 			press_action = function(key)
 				if key ~= FIRE then return end
 				w.presses = w.presses + 1
+				if w.pending_at_press then w.pending_at_press() end
 				if w.flies then
 					-- the decider's projectile reaches the thrower's machine at his hand and flies off
 					local o = bolt(900 + w.presses)
@@ -41,7 +42,10 @@ local function fixture(line)
 			end,
 			release_action = function(key) if key == FIRE then w.releases = w.releases + 1 end end,
 		},
-		coop = { is_live = function() return true end },
+		coop = { is_live = function() return true end, lease_waiting = function(id)
+			w.sampled = id
+			return w.pending == true
+		end },
 		coop_debug_client = { run = function(id, ctx) w.asks[#w.asks + 1] = { id = id, sec = ctx.sec, n = ctx.n, at = ctx.at } return true end },
 	})
 	f.w = w
@@ -132,6 +136,23 @@ case("the late bolt from the debug", function()
 	-- the debug's bolt never came here: the late step threw nothing, and says so after the debug's time too
 	check(f.has("FAIL late: no bolt in the inventory within 20 s, no press made") and not f.has("FAIL late: no bolt in the inventory within 10 s"),
 		"the late step gets the debug's time too, and says so (" .. tostring(f.last("FAIL")) .. ")")
+end)
+
+case("the Server player's early presses sample the hand bolt lease", function()
+	local f = fixture("-coop_connect 127.0.0.1:28000 -coop_operator token -coop_probe throwp")
+	f.w.flies, f.w.pending = false, true
+	local sampled_before_press
+	f.w.pending_at_press = function()
+		sampled_before_press = f.w.sampled
+		f.w.sampled, f.w.pending = nil, false
+	end
+	f.run(1000)
+	check(sampled_before_press == 77 and f.last("early press 1"):find("hand bolt 77 lease_pending=true", 1, true),
+		"Server: first early press samples the pending hand bolt before the action")
+	f.w.flies = true
+	f.run(1500)
+	check(sampled_before_press == 77 and f.last("early press 2"):find("hand bolt 77 lease_pending=false", 1, true)
+		and f.has("early bolt 902 flew"), "Server: retry samples the confirmed lease and observes a flight")
 end)
 
 probe.summary()

@@ -14,6 +14,7 @@ local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local BS = string.char(92)
 local actor = make_actor(vec3(0, 0, 0))
@@ -85,13 +86,20 @@ lam2 = {
 	log = function() end,
 }
 
--- The engine gives a created part to the inventory later (a client: with the host's answer): hold it until arrive().
+-- Hold delayed parts until the decider's delivery reaches the player.
 local queued = {}
+local defer_give = true
 local stock_create = alife_create_item
 function alife_create_item(section, owner, props)
+	if props and props.cond_r then
+		-- Use the bottom of the requested condition range for a deterministic engine roll.
+		props = { cond = props.cond_r[1] / 100 }
+	end
 	local se = stock_create(section, owner, props)
-	queued[#queued + 1] = OBJ[se.id]
-	OBJ[se.id] = nil
+	if defer_give then
+		queued[#queued + 1] = OBJ[se.id]
+		OBJ[se.id] = nil
+	end
 	return se
 end
 local function arrive(obj)
@@ -247,6 +255,88 @@ local function skins(who)
 		mode .. ": " .. who .. " - the window's own part still animates once")
 end
 
+local function check_loot_error(who, creator)
+	local original_degradate = item_knife.degradate
+	local original_global = alife_create_item
+	item_knife.degradate = function()
+		error("knife wear failed", 0)
+	end
+	local ok, err = pcall(open_and_loot, corpse(), { "meat" })
+	item_knife.degradate = original_degradate
+	check(not ok and err == "knife wear failed" and rawget(ui_mutant_loot, "alife_create_item") == creator
+		and alife_create_item == original_global, mode .. ": " .. who .. " restores the creator when Loot throws")
+end
+
+local function gamma_creator()
+	-- Load the condition setup in its own module so it captures the engine creator at load time.
+	local path = gamma_path("zz_item_artefact")
+	local file = assert(io.open(path, "rb"))
+	local src = file:read("*a")
+	file:close()
+	local first = assert(src:find("local knifesm =", 1, true))
+	local _, last = src:find("ui_mutant_loot.alife_create_item = new_create_part", first, true)
+	local chunk = assert(loadstring(src:sub(first, assert(last)), "@" .. path))
+	setfenv(chunk, setmetatable({}, { __index = _G }))()
+	return rawget(ui_mutant_loot, "alife_create_item")
+end
+
+local function skins_with_gamma(who, delayed)
+	local _, knife = spawn("wpn_knife4", actor:position(), actor:id())
+	local create = gamma_creator()
+	ui_mutant_loot.item_prop_table = {}
+	defer_give = delayed
+	local body = corpse()
+	local before = #CREATED
+	open_and_loot(body, { "meat" })
+	local made = CREATED[before + 1]
+	check(#CREATED == before + 1 and made.sec == "meat" and made.parent == actor:id() and made.cond == 0.55,
+		mode .. ": " .. who .. " creates one part with GAMMA's knife-derived condition")
+	check(rawget(ui_mutant_loot, "alife_create_item") == create,
+		mode .. ": " .. who .. " restores GAMMA's module creator after Loot")
+	if delayed then
+		tick()
+		check(count_actions("skin") == 0, mode .. ": " .. who .. " waits for the host's part")
+		arrive_all()
+	end
+	tick()
+	local part = made and level.object_by_id(made.id)
+	if part then
+		SendScriptCallback("actor_on_item_take", part)
+	end
+	tick()
+	check(count_actions("skin") == 1 and count_actions("skin", body) == 1,
+		mode .. ": " .. who .. " queues exactly one mutant_skin for the GAMMA corpse")
+
+	check_loot_error(who, create)
+	ui_mutant_loot.alife_create_item = nil
+	ui_mutant_loot.item_prop_table = nil
+	defer_give = true
+	release_id(knife:id())
+end
+
+local function skins_with_stock()
+	-- The same module lookup must fall through to the engine creator for the stock Loot method.
+	local wrapped = ui_mutant_loot.UIMutantLoot.Loot
+	assert(mod_chunk(stock_script("ui_mutant_loot"), { "function UIMutantLoot:Loot(loot_all)" }, "ui_mutant_loot", "return true"))
+	IS.Loot = ui_mutant_loot.UIMutantLoot.Loot
+	ui_mutant_loot.UIMutantLoot.Loot = wrapped
+	ui_mutant_loot.item_prop_table = { cond_r = { 30, 70 }, cond_ct = "part", cond_cr = { 0.5, 0.75, 1 } }
+
+	local body = corpse()
+	local before = #CREATED
+	open_and_loot(body, { "meat" })
+	arrive_all()
+	local made = CREATED[before + 1]
+	check(#CREATED == before + 1 and made.sec == "meat" and made.parent == actor:id() and made.cond == 0.30
+		and count_actions("skin") == 1 and count_actions("skin", body) == 1
+		and rawget(ui_mutant_loot, "alife_create_item") == nil,
+		mode .. ": stock Anomaly Loot keeps the global fallback and queues one skin action")
+	check_loot_error("stock Anomaly Loot", nil)
+
+	ui_mutant_loot.item_prop_table = nil
+	IS.Loot = stock_loot
+end
+
 local function never_animates(who)
 	local body = corpse()
 	open_and_loot(body, { "meat" })
@@ -257,6 +347,8 @@ end
 
 if mode == "hostplay" then
 	skins("Coop host player")
+	skins_with_gamma("Co-op host", false)
+	skins_with_stock()
 elseif mode == "srv_map" then
 	never_animates("Server, the map server's own actor")
 elseif mode == "srv_world" then
@@ -271,6 +363,9 @@ if mode == "hostplay" or mode == "srv_map" then
 		is_player_mirror = function() return true end, decides_world = function() return false end,
 	})
 	skins(mode == "hostplay" and "Coop client" or "Server player's machine")
+	if mode == "hostplay" then
+		skins_with_gamma("remote Co-op player", true)
+	end
 elseif mode == "none" then
 	local body = corpse()
 	open_and_loot(body, { "meat", "meat" })

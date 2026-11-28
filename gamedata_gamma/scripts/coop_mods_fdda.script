@@ -463,7 +463,9 @@ local function install_skinning(mcm)
 			UnregisterScriptCallback("actor_on_item_take", mod.actor_on_item_take)
 			local corpse = self.id and level.object_by_id(self.id)
 			local actor = db.actor
-			local create = rawget(_G, "alife_create_item")
+			-- Resolve the creator through the loot module because its own field can override the global.
+			local previous = rawget(ui, "alife_create_item")
+			local create = ui.alife_create_item
 			if not (corpse and actor and coop_mode.actor_is_player() and mcm.get_config("skinning/enable")
 				and type(create) == "function") then return orig(self, ...) end
 			local op = {
@@ -472,7 +474,7 @@ local function install_skinning(mcm)
 				animate = animate, first = first, target = target, parts = {}, queued = {}, next = 1, create = create, lost = {},
 			}
 			for _, why in ipairs(LOST) do op.lost[why] = 0 end
-			rawset(_G, "alife_create_item", function(section, owner, ...)
+			rawset(ui, "alife_create_item", function(section, owner, ...)
 				-- A give of this window is made by a method running on it: its caller's first local is this `self`. Not
 				-- `orig`: G.A.M.M.A. wraps Loot before us (Immersive Skinning, coop_world_fx_mods), so the caller is the
 				-- stock Loot at the bottom of the chain. Nested callbacks (even for the same section) are
@@ -490,7 +492,7 @@ local function install_skinning(mcm)
 				return made
 			end)
 			local result = core.pack(pcall(orig, self, ...))
-			rawset(_G, "alife_create_item", create)
+			rawset(ui, "alife_create_item", previous)
 			if next(op.parts) or op.queued[1] then
 				skin_ops[#skin_ops + 1] = op
 				if not skin_subscribed then

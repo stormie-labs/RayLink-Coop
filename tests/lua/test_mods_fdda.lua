@@ -66,11 +66,12 @@ lam2 = {
 
 local queued = {}
 local defer_give = false
-ui_mutant_loot = { start = function() end, UIMutantLoot = {} }
+ui_mutant_loot = setmetatable({ start = function() end, UIMutantLoot = {} }, { __index = _G })
 function ui_mutant_loot.UIMutantLoot:Loot()
 	for _, section in ipairs(self.sections) do alife_create_item(section, db.actor) end
 	SendScriptCallback("GUI_on_hide", "UIMutantLoot")
 end
+setfenv(ui_mutant_loot.UIMutantLoot.Loot, ui_mutant_loot)
 local stock_create, stock_release, stock_alife = alife_create_item, alife_release, alife
 local fail_create, fail_release, creates = false, false, 0
 local fail_give = nil -- a section whose create gives nothing back (an engine refusal of the give)
@@ -292,9 +293,13 @@ local function close_animation()
 		if action.name == "close_wait" and action.on_exit then action:on_exit() end
 	end
 end
-local function count_actions(name)
+local function count_actions(name, target)
 	local n = 0
-	for _, action in ipairs(actions) do if action.name == name then n = n + 1 end end
+	for _, action in ipairs(actions) do
+		if action.name == name and (target == nil or rawequal(action.target, target)) then
+			n = n + 1
+		end
+	end
 	return n
 end
 local function loot(corpse, sections)
@@ -642,6 +647,69 @@ elseif mode == "none" then
 	actions = {}
 	loot(item("dead_boar"), { "meat" })
 	check(count_actions("close_wait") == 1, "single player uses original skinning subscription timer")
+end
+
+if mode == "srv_map" then
+	local function server_skinning(label, leased_id, lease_at_click)
+		local creates_on_map = {}
+		local lease = lease_at_click and leased_id or nil
+		local pending = true
+		local part
+		coop.lease_ids = function() return lease and 1 or 0 end
+		coop.lease_waiting = function(id) return pending and id == leased_id end
+		-- The creator captures the engine give and the map server's confirmation arrives separately.
+		local function map_create(section, owner)
+			local id = lease
+			lease = nil
+			local se, obj = spawn(section, owner:position(), owner:id(), { id = id })
+			creates_on_map[#creates_on_map + 1] = se
+			OBJ[se.id] = nil
+			if id then
+				part = obj
+				return se
+			end
+		end
+		local function create_part(section, owner)
+			return map_create(section, owner)
+		end
+		ui_mutant_loot.alife_create_item = create_part
+
+		actions = {}
+		local body = item("dead_boar")
+		loot(body, { "meat" })
+		check(ui_mutant_loot.GUI.id == body:id() and rawget(ui_mutant_loot, "alife_create_item") == create_part,
+			label .. " restores the module creator for the matching loot window")
+		if not lease_at_click then
+			tick()
+			check(#creates_on_map == 0, label .. " waits for a lease before creating a part")
+			lease = leased_id
+			tick()
+		end
+		local made = creates_on_map[1]
+		check(#creates_on_map == 1 and made.id == leased_id and made._sec == "meat" and made.parent_id == actor:id(),
+			label .. " creates one part on the map server under the leased ID")
+
+		deliver(item("meat", actor:id()))
+		tick()
+		check(count_actions("skin") == 0, label .. " ignores an unrelated item of the same section")
+		if part then
+			deliver(part)
+		end
+		tick()
+		check(count_actions("skin") == 0, label .. " waits for confirmation of the provisional part")
+		pending = false
+		tick()
+		if part then
+			deliver(part)
+		end
+		tick()
+		check(#creates_on_map == 1 and count_actions("skin") == 1 and count_actions("skin", body) == 1,
+			label .. " queues exactly one mutant_skin for the matching corpse after confirmation")
+	end
+
+	server_skinning("Server with a lease at click", 6000, true)
+	server_skinning("Server with a lease after click", 6001, false)
+	ui_mutant_loot.alife_create_item = nil
 end
 
 done("mods_fdda@" .. mode)

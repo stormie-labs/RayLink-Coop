@@ -16,7 +16,7 @@ SOURCE = ROOT / "engine/src/xrGame/coop/coop_script.cpp"
 TYPES = ("struct Incoming", "struct Stats")
 METHODS = (
     "bool valid_name(", "void write_event(", "void deliver_later(",
-    "void host_relay(", "bool read_event(", "void server_on_script_event(",
+    "void host_relay(", "bool read_event(", "bool recently_left(", "void server_on_script_event(",
 )
 SCENARIOS = (
     "bridge-broadcast", "bridge-broadcast-no-players", "bridge-reserved-broadcast", "bridge-to-player",
