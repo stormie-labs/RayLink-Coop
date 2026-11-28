@@ -364,7 +364,8 @@ function Stop-StandClients([Diagnostics.Process[]]$Processes, [int]$WaitMs = 150
     }
     foreach ($process in $pending) {
         try {
-            if (-not $process.HasExited -and -not $process.WaitForExit($WaitMs)) { [int]$process.Id }
+            # HasExited can observe the exit code before Windows signals the process handle.
+            if (-not $process.WaitForExit($WaitMs)) { [int]$process.Id }
         } catch {
             [int]$process.Id
         }

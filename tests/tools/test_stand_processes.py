@@ -80,9 +80,54 @@ $events
 """
     )
     assert output == [
-        "kill 21", "kill 22", "kill 23", f"wait 21 {wait_ms}", f"wait 22 {wait_ms}",
+        "kill 21", "kill 22", "kill 23",
+        f"wait 21 {wait_ms}", f"wait 22 {wait_ms}", f"wait 23 {wait_ms}", f"wait 24 {wait_ms}",
         "failed=21", "foreign=False",
     ]
+
+
+def test_waits_for_both_group_processes_when_has_exited_is_early():
+    output = run_ps(
+        r"""
+$spec = @{ StopTimeoutMs = 30000 }
+$run = @{ GameHost = $null; Client = $null }
+try {
+    $exe = Join-Path $PSHOME 'powershell.exe'
+    $arguments = '-NoProfile -Command Start-Sleep -Seconds 60'
+    $run.GameHost = Start-Process $exe -ArgumentList $arguments -PassThru -WindowStyle Hidden
+    $run.Client = Start-Process $exe -ArgumentList $arguments -PassThru -WindowStyle Hidden
+    foreach ($p in @($run.Client, $run.GameHost)) {
+        $null = $p.Handle
+        $p | Add-Member NoteProperty KillRequested $false
+        # Model the exit code arriving before the handle is signaled, independent of timing.
+        $p | Add-Member ScriptProperty HasExited { $this.KillRequested -or $this.psbase.HasExited } -Force
+        $p | Add-Member ScriptMethod Kill {
+            $this.psbase.Kill()
+            $this.KillRequested = $true
+        } -Force
+        $p | Add-Member NoteProperty Waits ([Collections.Generic.List[int]]::new())
+        $p | Add-Member ScriptMethod WaitForExit {
+            param([int]$Milliseconds)
+            $this.Waits.Add($Milliseconds)
+            $this.psbase.WaitForExit($Milliseconds)
+        } -Force
+    }
+    $stuck = @(Stop-StandClients @($run.Client, $run.GameHost) -WaitMs $spec.StopTimeoutMs)
+    foreach ($p in @($run.Client, $run.GameHost)) {
+        "killed=$($p.KillRequested) waited=$($p.Waits -join ',')"
+    }
+    "stuck=$($stuck.Count)"
+} finally {
+    foreach ($p in @($run.Client, $run.GameHost)) {
+        if (-not $p) { continue }
+        if (-not $p.KillRequested -and -not $p.psbase.WaitForExit(0)) { $p.psbase.Kill() }
+        $null = $p.psbase.WaitForExit(3000)
+        $p.Dispose()
+    }
+}
+"""
+    )
+    assert output == ["killed=True waited=30000", "killed=True waited=30000", "stuck=0"]
 
 
 @pytest.mark.parametrize("mode", ["coop", "server", "server-stdout-bom"])
