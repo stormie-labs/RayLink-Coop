@@ -149,10 +149,9 @@ local function window_allows(box_id, it)
 end
 
 -------------------------------------------------------------------------------
-start_all()
+start_all() -- coop_mods_hf.on_game_start registers Hideout Furniture's stash capacity rule (stash_capacities exists)
 local callbacks_before = axr_main.count("ActorMenu_on_item_before_move")
 local wrapped_before = #coop_mods_core.wrapped
-load_script("coop_mods_move_limits")
 local registered = 0
 do
 	local reg = RegisterScriptCallback
@@ -167,6 +166,13 @@ print("== move limits: Hideout Furniture's stash capacity on the decider (" .. (
 check(type(M.admit) == "function" and type(M.add_rule) == "function", "the module offers admit and add_rule")
 check(M.has_rule("hf_capacity"), "the HF capacity rule is installed (stash_capacities exists)")
 check(#coop_mods_core.wrapped == wrapped_before, "nothing of the mod is wrapped: its window check stays the preview")
+do
+	local of_mod = {}
+	for _, label in ipairs(coop_mods_core.wrapped) do
+		if label:sub(1, #"stash_capacities.") == "stash_capacities." then of_mod[#of_mod + 1] = label end
+	end
+	check(#of_mod == 0, "no label in coop_mods_core.wrapped starts with stash_capacities. (" .. table.concat(of_mod, ", ") .. ")")
+end
 check(registered == 0, "the module registers no callback: nothing of it runs per frame, in a window or in single player")
 check(axr_main.count("ActorMenu_on_item_before_move") == callbacks_before + 1, "the only new window callback is the mod's own")
 
@@ -289,11 +295,33 @@ M.remove_rule("test_raise")
 M.remove_rule("test_no")
 check(not M.has_rule("test_raise") and not M.has_rule("test_no"), "rules are removed by name")
 check(M.has_rule("hf_capacity"), "the HF rule stays")
+-- add_rule's before: a rule added later is asked before the named one; an unknown name puts it last, as without one
+check(M.add_rule("test_late", function() return false, "late says no" end) == true
+	and M.add_rule("test_early", function() return false, "early says no" end, "test_late") == true, "two refusing rules")
+local _, why_first = M.admit(b6, i6:id(), 0, 0, 0)
+check(why_first == "early says no", "a rule added before another is asked first (" .. tostring(why_first) .. ")")
+M.remove_rule("test_early")
+check(M.add_rule("test_early", function() return false, "early says no" end, "no_such_rule") == true, "a before that names no rule")
+_, why_first = M.admit(b6, i6:id(), 0, 0, 0)
+check(why_first == "late says no", "it is asked last, as without before (" .. tostring(why_first) .. ")")
+M.remove_rule("test_early")
+M.remove_rule("test_late")
+
+-- Gadgets' showcase rule: its adapter starts after Hideout Furniture's and asks for its display rule before HF's capacity
+-- rule, the order the two had in one adapter (a display copy is refused as such, whatever the stash weighs)
+weapon_showcase = { spawn_displayed_item = function() end, remove_displayed_item = function() end,
+	respawn_weapon_displays = function() return true end }
+if our_file("scripts", "coop_mods_trade_computer.script") then load_script("coop_mods_trade_computer").on_game_start() end
+local order = coop_mods_core.upvalue(M.add_rule, "order")
+check(type(order) == "table" and order[1] == "hf_showcase_display" and order[2] == "hf_capacity" and #order == 2,
+	"add_rule with before keeps the display rule first (" .. table.concat(type(order) == "table" and order or {}, ", ") .. ")")
+M.remove_rule("hf_showcase_display")
+weapon_showcase = nil
 
 -- 7. without Hideout Furniture: no rule at all, every move goes on as in the stock game
 M.remove_rule("hf_capacity")
 stash_capacities = nil
-M.on_game_start()
+coop_mods_hf._test.install_stash_capacity()
 check(not M.has_rule("hf_capacity"), "no stash_capacities.script: the HF rule is not installed")
 check(M.admit(b6, i6:id(), 0, 0, 0) == nil, "no rule: nil (the engine moves as in the stock game)")
 done("mods_move_limits")

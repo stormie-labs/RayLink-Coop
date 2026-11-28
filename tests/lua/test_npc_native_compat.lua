@@ -23,15 +23,46 @@ local function boot(role)
 	local facade = load_script(M, "coop_mode")
 	modes.live(facade, function(name) return load_script(M, name) end)
 	load_script(M, "coop_mods_core")
-	local fh = io.open("gamedata/scripts/coop_npc_adapters.script", "r")
-	if fh then fh:close(); load_script(M, "coop_npc_adapters") end
+	if our_file("scripts", "coop_npc_adapters.script") then load_script(M, "coop_npc_adapters") end
 	return M, E, proxy, other
 end
 
+-- axr_main runs every script's on_game_start in file-name order: the adapters of the mods tested here, then coop_npc_compat.
+-- A second start of each must not wrap again.
+local ADAPTERS = { "coop_mods_gamma_ai_rework", "coop_mods_gamma_no_npc_ff" }
+-- Stealth Overhaul's player banks are its adapter's (gamedata_gamma), once that file exists
+if our_file("scripts", "coop_mods_stealth_overhaul.script") then ADAPTERS[#ADAPTERS + 1] = "coop_mods_stealth_overhaul" end
+
+-- The common NPC files name no script of the stealth mods: each has its own adapter (Stealth Overhaul, Weapon Cover Tilt,
+-- Stealth Kill Detection).
+do
+	local function source(name)
+		local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "rb"))
+		local s = fh:read("*a")
+		fh:close()
+		return s
+	end
+	for _, name in ipairs({ "coop_npc_compat", "coop_npc_adapters" }) do
+		local src, named = source(name), {}
+		for _, script in ipairs({ "stealth_mcm", "visual_memory_manager", "weapon_cover_tilt", "stealth_kill_detection" }) do
+			if src:find(script, 1, true) then named[#named + 1] = script end
+		end
+		check(#named == 0, name .. " names no Stealth, WCT or SKD script: " .. table.concat(named, ", "))
+	end
+end
 local function install(M)
 	local K = load_script(M, "coop_npc_compat")
+	local started = {}
+	for _, name in ipairs(ADAPTERS) do
+		local a = load_script(M, name)
+		a.on_game_start()
+		started[#started + 1] = a
+	end
 	K.on_game_start()
-	return K
+	return setmetatable({ on_game_start = function()
+		for _, a in ipairs(started) do a.on_game_start() end
+		K.on_game_start()
+	end }, { __index = K })
 end
 
 -- The private callback must be replaced in the startup closure AND an existing registration.
@@ -312,17 +343,87 @@ do
 	check(not M.reads, "trader uses packed modules without source rewrites")
 end
 
--- Keep the existing host-world silent-kill judge as the only proxy kill/stat path.
+-- K9: a heli's pick goes through the standing players in turns, those it sees first, then any it knows of; with nobody
+-- standing it forgets the enemy it had. Task adapters can call this public pick before compatibility startup.
+do
+	local M, E, proxy, other = boot()
+	local K = load_script(M, "coop_npc_compat")
+	local life = {}
+	E.coop.life_of = function(id) return life[id] or "alive" end
+	local aimed
+	local combat = { st = { enemy_id = 0 } }
+	function combat:set_enemy(o) aimed = o:id(); self.st.enemy_id = o:id() end
+	function combat:forget_enemy() self.st.enemy_id = nil; aimed = "forgot" end
+	local seen = { [501] = true }
+	local heli = { isVisible = function(_, o) return seen[o:id()] == true end }
+	local function aim()
+		aimed = nil
+		E.coop_npc_players.invalidate()
+		if type(K.aim_heli) ~= "function" then return end
+		local ok, target = pcall(K.aim_heli, combat, heli)
+		if not ok then return nil end
+		return target
+	end
+	local target = aim()
+	check(target == other and aimed == 501 and combat.coop_until == NOW + 10000,
+		"K9 aim_heli: the standing player it sees is the target, for one turn (" .. tostring(aimed) .. ")")
+	seen[500] = true
+	NOW = NOW + 1000
+	local second, third = aim(), nil
+	local second_aimed = aimed
+	third = aim()
+	check(second == other and second_aimed == 501 and third == proxy and aimed == 500,
+		"K9 aim_heli: the players it sees take turns (" .. tostring(second_aimed) .. ", " .. tostring(aimed) .. ")")
+	life[500], life[501] = "wounded", "dead"
+	seen[0] = true
+	target = aim()
+	check(target == E.db.actor and aimed == 0, "K9 aim_heli: a player who is down is no target: the next standing one")
+	seen = {}
+	life[0] = nil
+	life[501] = "alive"
+	target = aim()
+	check(target == other and aimed == 501, "K9 aim_heli: nobody in sight: a standing player it knows of")
+	life[0], life[500], life[501] = "dead", "dead", "spectating"
+	target = aim()
+	check(target == nil and aimed == "forgot" and combat.st.enemy_id == nil,
+		"K9 aim_heli: nobody stands: it forgets the enemy it had")
+	target = aim()
+	check(target == nil and aimed == nil, "K9 aim_heli: nobody stands and it had no enemy: nothing to forget")
+end
+
+-- The Skyfall task's heli aim is the task adapter's replacement (it calls aim_heli): compat leaves set_player_enemy alone.
+do
+	local M, E = boot()
+	local aim = function() return "stock" end
+	E.tasks_skyfall = { set_player_enemy = aim, get_dynamic_heli = function() end }
+	local K = install(M)
+	local listed = false
+	for _, a in ipairs(K._applied()) do
+		if a == "heli:skyfall" then listed = true end
+	end
+	check(E.tasks_skyfall.set_player_enemy == aim and not listed, "compat leaves the Skyfall heli's aim to the task adapter")
+end
+
+-- Keep the existing host-world silent-kill judge as the only proxy kill/stat path: Stealth Kill Detection's adapter
+-- credits the judge's silent kill of a player's character (coop_npc_world.on_silent_kill) to his statistics.
 do
 	local M, E, proxy = boot()
 	local hits = 0
 	local original = function() hits = hits + 1 end
 	E.stealth_kill_detection = {}
 	E.gameplay_silent_kills = { npc_on_before_hit = original }
-	local K = install(M)
+	local listeners = {}
+	E.coop_npc_world = { on_silent_kill = function(f) listeners[#listeners + 1] = f return true end }
+	load_script(M, "coop_credit")
+	local skd = our_file("scripts", "coop_mods_stealth_kill_detection.script")
+		and load_script(M, "coop_mods_stealth_kill_detection")
+	if skd then skd.on_game_start() end
+	install(M)
 	check(E.gameplay_silent_kills.npc_on_before_hit == original and not M.reads, "SKD host-only original is retained; proxy judge is not installed twice")
-	K.credit_silent_kill(proxy)
-	check(#M.sent == 1 and M.sent[1].target == 1 and hits == 0, "confirmed proxy silent kill credits its owner once without rerunning SKD")
+	check(#listeners == 1, "SKD's adapter listens to the judge's silent kills once (" .. #listeners .. ")")
+	if listeners[1] then listeners[1](proxy) end
+	check(#M.sent == 1 and M.sent[1].target == 1 and M.sent[1].name == "npc.stat" and hits == 0,
+		"confirmed proxy silent kill credits its owner once without rerunning SKD")
 end
 
 -- G.A.M.M.A. No NPC Friendly Fire zeroes a hit between friendly or neutral NPCs unless the shooter is db.actor. On the

@@ -62,6 +62,14 @@ end
 avatar.bone_position, host_avatar.bone_position = head, head
 local commander = spawn("companion", vec3(31, 2, 3))
 axr_companions = { companion_squads = { { commander_id = function() return commander.id end } } }
+-- The squad distance answers are the adapter's (coop_npc_companions_ui.companion_in_range, as in the game): the commander
+-- is the player's living companion, 30 m away.
+do
+	local obj = OBJ[commander.id]
+	obj._kind = "stalker"
+	obj.has_info = function(_, key) return key == "npcx_is_companion" end
+	db.storage[commander.id] = { object = obj }
+end
 level.name = function() return here end
 coop.is_live = function() return ready end
 coop.avatar_of = function(peer)
@@ -122,17 +130,21 @@ for _, callback in ipairs({ "actor_on_before_hit", "actor_on_before_death", "act
 	"ActorMenu_on_before_init_mode", "monster_on_loot_init" }) do
 	AddScriptCallback(callback)
 end
-start_all() -- includes the existing VAR standing guard from coop_mods_misc
+-- One adapter serves 479 Voiced Actor Refined: the standing guard at its on_game_start, the voice sharing at the first update.
+local ADAPTER = "coop_mods_voiced_actor_refined"
+check(our_file("scripts", ADAPTER .. ".script") ~= nil and our_file("scripts", "coop_mods_actor_voice.script") == nil
+	and our_file("scripts", "coop_mods_voice_fx.script") == nil and our_file("scripts", "coop_mods_misc.script") == nil,
+	"479 Voiced Actor Refined has one adapter: " .. ADAPTER)
+MODS_FILES[#MODS_FILES + 1] = ADAPTER
+table.sort(MODS_FILES)
+start_all()
+local standing = var.actor_speak_base
+check(standing ~= gunslinger_speak, "the standing guard is over the Gunslinger wrapper after the adapter's on_game_start")
 var.on_game_start()
 -- The direct calls below exercise the real speech chain. Its autonomous thinker
 -- also needs combat, gear and psy mods, which this harness does not load.
 UnregisterScriptCallback("actor_on_update", var.actor_on_update)
 local speak_before_share = var.actor_speak_base
-local file_handle = io.open("gamedata/scripts/coop_mods_actor_voice.script", "r")
-if file_handle then
-	file_handle:close()
-	load_script("coop_mods_actor_voice").on_game_start()
-end
 local function role(mode, play, self, where)
 	MODE, SELF = mode, self
 	modes.install(coop_mode, name, {

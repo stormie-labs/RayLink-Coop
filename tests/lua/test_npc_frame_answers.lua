@@ -28,7 +28,7 @@ end
 NOW = NOW + 1
 check(P.host_on() == true, "the host with a client: on")
 H.env.package = {}
-load_script(H, "coop_npc_idiots")
+load_script(H, "coop_mods_useful_idiots")
 check(H.env.coop_idiots_player_id(500) == true, "Co-op host: the remote player proxy counts as the actor")
 local first = asked
 for _ = 1, 50 do P.host_on() end
@@ -77,7 +77,7 @@ modes.install(load_script(M, "coop_mode"), "srv_map")
 load_script(M, "coop_npc_players")
 M.add(make_obj(500, 10, 0, 0, { _name = "proxy1" }))
 M.env.package = {}
-load_script(M, "coop_npc_idiots")
+load_script(M, "coop_mods_useful_idiots")
 check(M.env.coop_idiots_player_id(500) == true, "Server map: the remote player proxy counts as the actor")
 check(M.env.coop_idiots_player_id(7) == false, "Server map: an NPC keeps its own classification")
 

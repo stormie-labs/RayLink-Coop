@@ -1,0 +1,28 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	xcvb's Guards Spawner (guards_spawner): the squads the mod made since its level started, guards_spawner.guarded_smarts.
+	It is a table of the world's save, and the mod's on_enemy_eval reads it where the level is led. The adapter declares it
+	once with coop_mode.share_down: in a Server game the world server hands it to every map server (also to one that starts
+	later); in a Co-op game nobody reads the share, the table stays the host's own and nothing changes.
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local function guards() return coop_util.module("guards_spawner") end
+
+local function guards_get()
+	local g = guards()
+	return g and g.guarded_smarts or nil
+end
+
+local function guards_set(v)
+	local g = guards()
+	if g then g.guarded_smarts = v end
+end
+
+function on_game_start()
+	if not api then return end
+	coop_mode.share_down("guards", guards_get, guards_set, 15000)
+end
+
+_test = { get = guards_get, set = guards_set }

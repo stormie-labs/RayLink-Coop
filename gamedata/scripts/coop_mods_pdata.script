@@ -26,8 +26,17 @@
 	Single player and the host's own data are untouched.
 
 	API (call from on_game_start, before the save is read):
-	  coop_mods_pdata.register(key, { subs = {..} | nil, prime = { "module", ... } | nil, get = function | nil })
+	  coop_mods_pdata.register(key, { subs = {..} | nil, prime = { "module", ... } | nil, get = function | nil,
+	                                  fix = function(value) | nil })
+	  coop_mods_pdata.register_module(name, required) -> the number of keys the module's save_state writes
+	  coop_mods_pdata.on_loaded(label, function(m, passed)) -> false when the label is taken
+	  coop_mods_pdata.personal_state(tag, key, get, restore) -> false for a bad argument (a value a mod keeps in its locals)
+	  coop_mods_pdata.register_saved(name, save_name, keys, label) -> the number of keys (keys its own save function writes)
+	  coop_mods_pdata.bounded_number(v, low, high, fallback) -> a number of a personal record, bounded
 	  coop_mods_pdata.owns(key) -> true when this file carries the key (other per-player channels skip it)
+	The codec of the personal PDA state (any time): pda_id, pda_number, pda_copy, pda_table, pda_online, pda_object_name,
+	pda_translate -> the value, nil when its always-on guard drops it; pda_same_name, pda_same_object -> false when the
+	identity guard fails.
 --]]
 
 local api = rawget(_G, "coop")
@@ -41,8 +50,9 @@ local LOAD_TOKEN = "@load:" -- the stash token of a state kept for one load: "@l
 local KEPT_MS = 180000 -- a state kept for a load whose world never came (a transition called off): the reports go on after this
 local AVATAR_SECTION = "coop_player_avatar"
 
-local keys = {} -- key -> { subs = list|nil, prime = list|nil }
+local keys = {} -- key -> { subs = list|nil, prime = list|nil, get = function|nil, fix = function|nil }
 local order = {}
+local loaded = {} -- the post-load stage: { label, fn } in registration order
 
 local st = { token = nil, last = nil, next_report = 0, applied = 0, sent = 0, acks = 0, stored = 0, refused = 0,
 	kept = false, kept_at = 0, keeps = 0, -- kept: the stash holds the state a load starts with, nothing may replace it in this world
@@ -60,6 +70,9 @@ function register(key, opts)
 		subs = type(opts.subs) == "table" and opts.subs or nil,
 		prime = type(opts.prime) == "table" and opts.prime or nil,
 		get = type(opts.get) == "function" and opts.get or nil, -- current value when the mod keeps it elsewhere
+		-- a correction from the world (mods.pd_fix) reaches the mod through this, after the prime modules reloaded it:
+		-- a mod whose load_state cannot take a correction alone
+		fix = type(opts.fix) == "function" and opts.fix or nil,
 	}
 	return true
 end
@@ -96,6 +109,192 @@ function registered()
 	return order
 end
 
+-- The post-load stage, for an adapter that puts a mod's live variables in line with the keys after a load (the mod's
+-- own load_state cannot, or runs too late). fn(m, passed) runs once after every stock load of the script storage:
+-- passed is true when the pass below handled this table (a player's machine: the keys are now this player's, or the
+-- host's when his character is unknown), false when no pass did (the world's process loads its save as it is).
+-- Handlers run in registration order and each touches only its own mod's keys, so the order carries no meaning.
+function on_loaded(label, fn)
+	if type(label) ~= "string" or label == "" or type(fn) ~= "function" then return false end
+	for _, h in ipairs(loaded) do
+		if h.label == label then return false end
+	end
+	loaded[#loaded + 1] = { label = label, fn = fn }
+	return true
+end
+
+-- One failing handler is reported under its label and the others still run.
+local function run_loaded(m, passed)
+	for _, h in ipairs(loaded) do
+		local ok, e = pcall(h.fn, m, passed)
+		if not ok then core.report("pdata", h.label, e) end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Personal values a mod keeps outside m_data or in keys it writes itself
+-------------------------------------------------------------------------------
+-- A number of a personal record or of a mod's local: fallback when it is no number (nil, NaN, another type), else clamped
+-- to [low, high]. A saved record may hold anything: what reaches a console command or a time event is bounded.
+function bounded_number(v, low, high, fallback)
+	if type(v) ~= "number" or v ~= v then return fallback end
+	return math.max(low, math.min(high, v))
+end
+
+-- The listed keys a module's save function writes, read the way the mod saves them: that function (a module field, or a
+-- file local reached as an upvalue) run on a scratch table, so a value is exactly what its next save would write. No such
+-- function: nothing is registered (a key never reported is better left alone) and label says so; an absent module stays
+-- quiet. -> the number of keys registered
+function register_saved(name, save_name, keys, label)
+	local M = core.mod(name)
+	local save = M and (core.fn(M, save_name) or core.find_local(M, save_name))
+	if not core.wrap(M, save_name, label, nil, name, { required = false, present = type(save) == "function" }) then return 0 end
+	local n = 0
+	for _, key in ipairs(keys) do
+		if register(key, { get = function()
+			local t = {}
+			save(t)
+			return t[key]
+		end }) then n = n + 1 end
+	end
+	return n
+end
+
+-- Registration and getters do not depend on a local actor.
+local function personal_active()
+	return core.active() and coop_mode.actor_is_player()
+end
+
+-- A Co-op host starts its session after its level is up (coop_manager.cpp autostart waits for level_ready; the in-game
+-- Host comes later still) and its load_state comes before that: a record restored only at a load_state with a session
+-- never came back on a Co-op host, and its next save in the session wrote the mod's default over it. A save loaded
+-- without a session is kept, and its records are restored once this process has one: at the first update then, or at a
+-- save in the session that comes before it. A Co-op client joins before its level loads and a server's session starts
+-- before its Lua: their load_state has the session. Single player never has one: nothing is restored. The records are
+-- copied at the load: the table load_state gets is the game's m_data, the one every later save_state writes into
+-- (CALifeStorageManager_before_save), its other callbacks in pairs order. One copy serves every record; pdata's own frame
+-- handler restores it once the session runs.
+-- from: the m_data of that load, so that its keys go into one copy
+local late = { from = nil, save = nil, states = {} }
+
+-- true: no save waits any more. Once the session runs, as at a load_state with one: restored only for a player's actor.
+local function restore_late()
+	local m = late.save
+	if m == nil then return true end
+	if not core.active() then return false end
+	late.from, late.save = nil, nil
+	if not personal_active() then return true end
+	for _, s in ipairs(late.states) do
+		local ok, e = pcall(s.restore, m[s.key], m)
+		if not ok then core.report(s.tag, "late restore " .. s.key, e) end
+	end
+	return true
+end
+
+-- A value a mod keeps in its own locals (a cooldown, a gain, a history) is the player's own after a load. The key is
+-- registered as register(key, { get = get }) does; save_state writes get() into m[key] on a player's machine; load_state
+-- hands restore(m[key], m) the saved value, after the pass above replaced the world's values and before the mod's first
+-- use. tag: the adapter's, in its reports. -> false for a bad argument
+function personal_state(tag, key, get, restore)
+	if type(key) ~= "string" or type(get) ~= "function" or type(restore) ~= "function" then return false end
+	register(key, { get = get })
+	late.states[#late.states + 1] = { tag = tostring(tag), key = key, restore = restore }
+	RegisterScriptCallback("save_state", function(m)
+		if not personal_active() then return end
+		restore_late() -- the kept save's records first, never the defaults over them
+		m[key] = get()
+	end)
+	RegisterScriptCallback("load_state", function(m)
+		if not core.active() then
+			if late.from ~= m then late.from, late.save = m, {} end
+			late.save[key] = m[key]
+			return
+		end
+		late.from, late.save = nil, nil
+		if personal_active() then restore(m[key], m) end
+	end)
+	return true
+end
+
+-------------------------------------------------------------------------------
+-- Personal PDA state
+-------------------------------------------------------------------------------
+-- The codec of the personal PDA records the adapters carry here: every value read from a record, or from a mod's live
+-- table before it is reported, passes these guards. Codec bounds are always enforced: even trust's log mode cannot pass
+-- non-ids to the engine. These are representation/instance guards, not decisions about a player's object action.
+function pda_id(id)
+	local ok = core.object_id(id, true) ~= nil
+	-- an always-on guard (coop_trust.guard): dropped in every mode, its line says so
+	return coop_trust.guard("pda_id", ok, "invalid object id in personal PDA state") and id or nil
+end
+
+function pda_number(value)
+	if value == nil then return nil end
+	local ok = type(value) == "number" and value == value and math.abs(value) <= 1e12
+	return coop_trust.guard("pda_number", ok, "invalid number in personal PDA state") and value or nil
+end
+
+function pda_copy(v, depth)
+	local typ = type(v)
+	if typ == "boolean" or v == nil then return v end
+	if typ == "number" then
+		return pda_number(v)
+	elseif typ == "string" then
+		local ok = #v <= 4096
+		if coop_trust.guard("pda_text", ok, "oversized text in personal PDA state") then return v end
+	elseif typ == "table" and (depth or 0) < 6 then
+		local out, count = {}, 0
+		for k, value in pairs(v) do
+			count = count + 1
+			if count > 4096 then
+				coop_trust.guard("pda_table", false, "too many entries in personal PDA state")
+				break
+			end
+			if type(k) == "string" or type(k) == "number" then
+				local key = pda_copy(k, 6)
+				if key ~= nil then out[key] = pda_copy(value, (depth or 0) + 1) end
+			end
+		end
+		return out
+	end
+end
+
+function pda_table(value)
+	if value == nil then return nil end
+	local ok = type(value) == "table"
+	return coop_trust.guard("pda_table", ok, "invalid table in personal PDA state") and value or nil
+end
+
+function pda_online(id)
+	if not pda_id(id) then return nil end
+	local ok, obj = pcall(function() return level.object_by_id(id) end)
+	return ok and obj or nil
+end
+
+function pda_object_name(id)
+	local obj = pda_online(id)
+	if not obj then return nil end
+	local ok, name = pcall(function() return obj:name() end)
+	return ok and type(name) == "string" and name or nil
+end
+
+function pda_same_name(name, current)
+	-- identity is an always-on guard against recycled object ids; the engine gives a freed id to a new object in honest
+	-- play, and an adapter that checks its records often meets that: counted with no line
+	return coop_trust.guard("pda_identity", type(name) == "string" and current == name)
+end
+
+function pda_same_object(id, name)
+	local current = pda_object_name(id)
+	return current == nil or pda_same_name(name, current)
+end
+
+function pda_translate(id, to_world)
+	if not pda_id(id) then return nil end
+	if to_world then return pda_id(core.hid(id)) end
+	return pda_id(core.lid(id))
+end
+
 -------------------------------------------------------------------------------
 -- Client: restore at load, report on change
 -------------------------------------------------------------------------------
@@ -130,7 +329,7 @@ local function stash_data(saved_token)
 end
 
 -- m = the client's freshly read script storage (the host's save).
-function apply_loaded(m)
+local function substitute(m)
 	if type(m) ~= "table" or #order == 0 then
 		if type(m) == "table" then m[STORE] = nil end
 		return
@@ -174,6 +373,12 @@ function apply_loaded(m)
 	st.last = nil
 	st.applied = st.applied + 1
 	log("restored %d key(s) for character %d from %s", #order, my, src)
+end
+
+function apply_loaded(m)
+	substitute(m)
+	st.passed = m
+	run_loaded(m, true)
 end
 
 local function collect()
@@ -235,7 +440,7 @@ local function client_report(force)
 end
 
 -- Client: report now, when a mod's values just changed and must survive a level change in the next seconds (Body Health
--- System, coop_mods_misc). The same report as every 15 s: sent only when it differs, into the session stash too.
+-- System, coop_mods_voiced_actor_refined). The same report as every 15 s: sent only when it differs, into the session stash too.
 function report_now()
 	client_report(true)
 end
@@ -278,43 +483,6 @@ local function patch_report(s, key, value)
 	return core.ser(data)
 end
 
-local function tracker_local_id(id, names)
-	if type(id) ~= "number" or id < 0 or id >= 65535 or id ~= math.floor(id) then return nil end
-	local lid = core.lid(id)
-	local obj = lid and level.object_by_id(lid)
-	if obj and (type(names) ~= "table" or names[id] ~= obj:name()) then return nil end
-	return lid
-end
-
-local function fix_tracker(value)
-	local tracker = core.mod("ish_kill_tracker")
-	local load = core.fn(tracker, "load_state")
-	if not load then return end
-	local data = type(value) == "table" and value or {}
-	local meta = type(data._coop_pda_ids) == "table" and data._coop_pda_ids or {}
-	local bodies = {}
-	if type(data.tracked_bodies) == "table" then
-		for id, row in pairs(data.tracked_bodies) do
-			local lid = tracker_local_id(id, meta.body)
-			if lid and type(row) == "table" then
-				local local_row = {}
-				for k, v in pairs(row) do local_row[k] = v end
-				local_row.id = lid
-				local_row.killer_id = tracker_local_id(row.killer_id, meta.killer)
-				bodies[lid] = local_row
-			end
-		end
-	end
-	-- The tracker loader merges rows. A correction replaces the history,
-	-- including when it clears every row. Leave the PDA's other live keys alone.
-	local previous = tracker.tracked_bodies
-	tracker.tracked_bodies = {}
-	if not pcall(load, { milpda = { tracked_bodies = bodies } }) then
-		tracker.tracked_bodies = previous
-		log("! progress correction could not load the kill tracker")
-	end
-end
-
 local function apply_fix(t, from)
 	if from ~= 0 or st.foreign or not coop_mode.is_player_mirror() then return end
 	local key = t.k
@@ -332,19 +500,13 @@ local function apply_fix(t, from)
 	else
 		m[key] = value
 	end
-	if key == "milpda" then
-		fix_tracker(value)
-	else
-		for _, name in ipairs(spec.prime or {}) do
-			local mod = core.mod(name)
-			local load = core.fn(mod, "load_state")
-			if load and not pcall(load, m) then log("! progress correction could not load the mod") end
-			if name == "haru_skills" then
-				-- The load path sets skills_levels; on_game_load also rebuilds the live bonuses and defaults.
-				local rebuild = core.fn(mod, "on_game_load")
-				if rebuild and not pcall(rebuild) then log("! progress correction could not rebuild Haru bonuses") end
-			end
-		end
+	for _, name in ipairs(spec.prime or {}) do
+		local load = core.fn(core.mod(name), "load_state")
+		if load and not pcall(load, m) then log("! progress correction could not load the mod") end
+	end
+	if spec.fix then
+		local ok, e = pcall(spec.fix, value)
+		if not ok then core.report("pdata", key .. " correction", e) end
 	end
 
 	-- Patch the sent snapshot and also the stash, which may hold a newer
@@ -428,6 +590,7 @@ end
 -- Wiring
 -------------------------------------------------------------------------------
 local function actor_on_update()
+	if late.save ~= nil then restore_late() end -- a save loaded before the session: its records once the session runs
 	if core.is_client() then client_report(false) end
 end
 
@@ -436,10 +599,14 @@ local function install_load_hook()
 	return core.wrap(asm, "on_before_load_state", "alife_storage_manager.on_before_load_state", function(orig)
 		return function(...)
 			local r = orig(...)
+			local m = alife_storage_manager.get_state()
+			st.passed = nil
 			if core.world_client() then
-				local ok, e = pcall(apply_loaded, alife_storage_manager.get_state())
+				local ok, e = pcall(apply_loaded, m)
 				if not ok then core.report("pdata", "restore", e) end
 			end
+			-- The post-load stage of a load no pass handled: the adapters keep their mods' ordinary load in a session.
+			if core.active() and type(m) == "table" and st.passed ~= m then run_loaded(m, false) end
 			return r
 		end
 	end)

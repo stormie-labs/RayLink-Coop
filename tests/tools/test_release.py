@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -338,6 +339,10 @@ def package(tmp_path, files: dict, n=None, exe=b"MZ RayLink Engine b57\0", engin
                                                f"engine        {engine_label or n.exe_labels[0]}, commit {ENGINE[:7]}\n")
         z.writestr("fomod/info.xml", f"<fomod><Version>{n.version}</Version></fomod>")
         z.writestr("fomod/ModuleConfig.xml", "<config/>")
+        # the three parts and the launcher's line for each (tests/tools/test_package_parts.py pins that text)
+        z.writestr("Anomaly Coop - GAMMA/gamedata/", "")
+        z.writestr(release.PARTS_FILE,
+                   release.parts_text(["Anomaly Coop - Core", "Anomaly Coop - Engine", "Anomaly Coop - GAMMA"]))
         for name, data in files.items():
             z.writestr(name, data)
     return archive, n, exe_hash
@@ -454,7 +459,9 @@ def packaging_tree(work):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8")
     (root / "tools").mkdir()
-    shutil.copy2(ROOT / "tools" / "package.ps1", root / "tools")
+    # the packager, the declaration of the sets and the writer of raylink_parts.txt it runs, with what that imports
+    for tool in ("package.ps1", "sets.txt", "release.py", "check_sets.py", "check_layers.py"):
+        shutil.copy2(ROOT / "tools" / tool, root / "tools")
     return root
 
 
@@ -462,10 +469,12 @@ def pack_fixture(root, version, stamp, *extra):
     exe = root / "input.exe"
     exe.write_bytes(b"MZ\0" + stamp + b"\0RayLink Engine b999 - Fatal Error\0")
     powershell = shutil.which("powershell")
+    # PowerShell and the Python that writes raylink_parts.txt; no git
+    path = os.pathsep.join((str(Path(powershell).parent), str(Path(sys.executable).parent)))
     return subprocess.run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                            str(root / "tools" / "package.ps1"), "-Version", version, "-BuiltExe", str(exe),
                            "-Force", *extra], cwd=root, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=60, env=dict(os.environ, PATH=str(Path(powershell).parent)))
+                          errors="replace", timeout=60, env=dict(os.environ, PATH=path))
 
 
 needs_powershell = pytest.mark.skipif(shutil.which("powershell") is None, reason="needs Windows PowerShell")

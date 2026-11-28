@@ -254,7 +254,13 @@ local function stand(opts)
 		load_script(M, "coop_trust")
 		local mode = load_script(M, "coop_mode")
 		mode.on_game_start()
-		load_script(M, "coop_npc_companions").on_game_start()
+		local companions = load_script(M, "coop_npc_companions")
+		-- the adapters of the build's mods start before the companions (axr_main: file-name order) and set their hooks
+		for _, name in ipairs(opts.adapters or {}) do
+			if not M.env.coop_mods_core then load_script(M, "coop_mods_core") end
+			if our_file("scripts", name .. ".script") then load_script(M, name).on_game_start() end
+		end
+		companions.on_game_start()
 		load_script(M, "coop_srv_companions").on_game_start()
 		modes.live(mode, function(name) return load_script(M, name) end)
 	end

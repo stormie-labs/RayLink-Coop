@@ -1,0 +1,3 @@
+# a second common set
+common  common  gamedata
+shared  common  gamedata_gamma

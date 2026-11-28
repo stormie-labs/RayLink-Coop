@@ -1,0 +1,54 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	47- Powered Exos - arti: exo_powers.
+
+	The cooldown of the exo powers is the player's own after a load: the mod keeps it outside m_data (its on_cooldown local
+	and a time event), so a client would load the host's state. The remaining time is kept as a personal record (bounded
+	milliseconds, coop_mods_pdata.personal_state, which also brings it back on a Co-op host whose session starts after
+	the load) and restored at load_state, after coop_mods_pdata replaces the world's values and before the mod's first use.
+
+	The power and PSU of each exo device (item_exo_device) travel with the item as a rider of coop_economy_mdata, declared at
+	game start before the first load and inventory poll.
+--]]
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local OPTIONAL = { required = false }
+local REQUIRED = { required = true }
+
+local function install_cooldown()
+	local X = core.mod("exo_powers")
+	if not core.wrap(X, "<script>", "misc.exo_cooldown", nil, "exo_powers", OPTIONAL) then return end
+	local bounded_number = pdata.bounded_number
+	local deadline = 0
+	core.wrap(X, "deactivate_powers", "misc.exo_cooldown", function(orig) return function(seconds, ...)
+		if not core.active() then return orig(seconds, ...) end
+		local r = orig(seconds, ...)
+		deadline = time_global() + bounded_number(seconds, 0, 86400, 0) * 1000
+		return r
+	end end, "exo_powers", REQUIRED)
+	core.wrap(X, "reset_cooldown", "misc.exo_reset", function(orig) return function(...)
+		if core.active() then deadline = 0 end
+		return orig(...)
+	end end, "exo_powers", REQUIRED)
+	pdata.personal_state("powered_exos", "coop_misc_exo_cooldown_ms", function()
+		return bounded_number(deadline - time_global(), 0, 86400000, 0)
+	end, function(v)
+		local left = bounded_number(v, 0, 86400000, 0)
+		deadline = time_global() + left
+		local _, holder, index = core.find_local(X, "on_cooldown")
+		if holder then debug.setupvalue(holder, index, left > 0) end
+		RemoveTimeEvent("exo_powers", "deactivate_power")
+		if left > 0 then CreateTimeEvent("exo_powers", "deactivate_power", left / 1000, X.reset_cooldown) end
+	end)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	-- Powered Exos' power and PSU per device travel as an item rider of coop_economy_mdata
+	if rawget(_G, "item_exo_device") or coop_util.module("item_exo_device") then
+		coop_economy_mdata.declare_item_key("exo_devices")
+	end
+	core.install("powered_exos", "install_cooldown", install_cooldown)
+end

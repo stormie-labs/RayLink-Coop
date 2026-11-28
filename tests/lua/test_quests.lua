@@ -426,6 +426,17 @@ end
 check(Cm.env.xr_conditions.validate_smart_control_task() == false and Hm.env.xr_conditions.validate_smart_control_task() == true,
 	"host-cache precondition false on the client only")
 -- DAO flash mine
+do
+	local f = assert(io.open(assert(our_file("scripts", "coop_quests_story.script")), "rb"))
+	local src = f:read("*a")
+	f:close()
+	check(not src:find("drx_da_main", 1, true), "coop_quests_story names no DAO script")
+end
+local function start_dao(M)
+	load_script(M, "coop_mods_core")
+	load_script(M, "coop_mods_pdata")
+	load_script(M, "coop_mods_dao").on_game_start()
+end
 print("== DAO flash mine")
 local function dao(M)
 	M.env.drx_da_main = { anomalies_hit_functions = {
@@ -439,6 +450,7 @@ dao(Cm)
 for _, M in ipairs({ Hm, Cm }) do
 	local s = load_script(M, "coop_quests_story")
 	s.on_game_start()
+	start_dao(M)
 	fire(M, "actor_on_first_update")
 end
 local zone = Cm.new_obj(900, "zone_mine_flash", vec(0, 0, 0))
@@ -490,13 +502,14 @@ for _, M in ipairs({ Hm, Cm }) do
 	if M == Hm then M.env.RegisterScriptCallback("actor_on_update", host_anomaly) end
 	local s = load_script(M, "coop_quests_story")
 	s.on_game_start()
+	start_dao(M)
 	fire(M, "actor_on_first_update")
 end
 local again = Cd.callbacks.anomaly_900_update and Cd.callbacks.anomaly_900_update.func
 check(again ~= nil and again ~= level_anomaly and not has(Cm, "actor_on_update", level_anomaly) and has(Cm, "actor_on_update", again),
 	"client: a handler registered before the patch is registered again")
-check(again and source_of(again):find("coop_quests_story", 1, true) ~= nil,
-	"client: it is a function of coop_quests_story now (the router runs it here)")
+check(again and source_of(again):find("coop_mods_dao", 1, true) ~= nil,
+	"client: it is a function of coop_mods_dao (the router runs it here)")
 again()
 check(spawned_hits == 1, "client: it still calls DAO's own")
 check(Hd.callbacks.anomaly_900_update.func == host_anomaly and has(Hm, "actor_on_update", host_anomaly),
@@ -506,7 +519,7 @@ local resisted = 0
 local sphere = function(s_hit) resisted = resisted + 1 end
 Cd.register_callback("actor_on_before_hit", sphere, nil, "zone_mine_sphere")
 local reg = Cd.callbacks.zone_mine_sphere.func
-check(reg ~= sphere and source_of(reg):find("coop_quests_story", 1, true) ~= nil, "client: a behaviour's handler runs on this machine")
+check(reg ~= sphere and source_of(reg):find("coop_mods_dao", 1, true) ~= nil, "client: a behaviour's handler runs on this machine")
 fire(Cm, "actor_on_before_hit", { type = 6 }, 1, 0)
 check(resisted == 1, "client: the behaviour's effect reaches this player's hits")
 Hd.register_callback("actor_on_before_hit", sphere, nil, "zone_mine_sphere")

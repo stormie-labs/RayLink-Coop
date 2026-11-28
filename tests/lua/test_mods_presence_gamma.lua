@@ -164,9 +164,43 @@ RegisterScriptCallback("actor_on_update", tb.actor_on_update)
 RegisterScriptCallback("actor_on_first_update", mots.actor_on_first_update)
 RegisterScriptCallback("save_state", tb.save_state)
 RegisterScriptCallback("load_state", tb.load_state)
-local adapter = coop_mods_core.mod("coop_mods_presence_gamma")
-if adapter then adapter.on_game_start() end
+-- The per-frame handlers each adapter registers at its start and does not remove again: the parts of the old presence
+-- file add no periodic registration (every registration costs a router call each frame), so the Swamps hint scans in
+-- New Tasks' one handler and the RF scan in G.A.M.M.A. Economy's.
+local frame, starting = {}, nil
+local register, unregister = RegisterScriptCallback, UnregisterScriptCallback
+function RegisterScriptCallback(n, f)
+	if starting and n == "actor_on_update" then frame[f] = starting end
+	return register(n, f)
+end
+function UnregisterScriptCallback(n, f)
+	if n == "actor_on_update" then frame[f] = nil end
+	return unregister(n, f)
+end
+-- The adapters of these mods, in the order axr_main starts them (file names): DAO's Darkness (coop_mods_dao), the RF
+-- receiver of G.A.M.M.A. Economy (coop_mods_gamma_economy, another package's), the Swamps hint of New Tasks (coop_mods_nta).
+for _, name in ipairs({ "coop_mods_dao", "coop_mods_gamma_economy", "coop_mods_nta" }) do
+	local adapter = coop_mods_core.mod(name)
+	check(adapter ~= nil, "the adapter " .. name .. " is installed")
+	starting = name
+	if adapter then adapter.on_game_start() end
+	starting = nil
+end
+check(our_file("scripts", "coop_mods_presence_gamma.script") == nil, "no adapter serves several mods' presence rules")
 SendScriptCallback("actor_on_first_update")
+RegisterScriptCallback, UnregisterScriptCallback = register, unregister
+-- the kept handlers of the adapter; with `upvalue`, only the ones that name it directly
+local function kept(adapter, upvalue)
+	local n = 0
+	for f, owner in pairs(frame) do
+		if owner == adapter and (not upvalue or select(2, coop_mods_core.upvalue(f, upvalue)) ~= nil) then n = n + 1 end
+	end
+	return n
+end
+check(kept("coop_mods_nta") == 1, "New Tasks keeps one per-frame handler after the first update, the Swamps hint scan included")
+check(kept("coop_mods_nta", "hint_scan") == 1, "New Tasks' per-frame handler runs the Swamps hint scan")
+check(kept("coop_mods_gamma_economy", "rf_due") == 0, "the RF scan registers no per-frame handler of its own")
+check(kept("coop_mods_gamma_economy", "rf_tick") == 1, "G.A.M.M.A. Economy's per-frame handler runs the RF scan")
 
 local function tick(ms)
 	NOW = NOW + (ms or 2100)

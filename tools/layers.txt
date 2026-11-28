@@ -38,6 +38,9 @@ hostplay engine/src/xrEngine/hostplay/**
 # --- scripts --------------------------------------------------------------------------------------------------------
 srv gamedata/scripts/coop_srv_*.script
 hostplay gamedata/scripts/coop_hostplay_*.script
+# a build's set (tools/sets.txt): our scripts there take the layer of the same name in gamedata/scripts
+srv gamedata_gamma/scripts/coop_srv_*.script
+hostplay gamedata_gamma/scripts/coop_hostplay_*.script
 
 # --- gate only (S4 review A-S4C B2): both layers' boot and mode_of run in every process (the switchboard asks the
 # server layer first on every co-op host start), so a change to either needs both stands

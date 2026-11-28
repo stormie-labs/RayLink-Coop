@@ -81,7 +81,7 @@ function Get-ThrowProblems([string[]]$PlayerLines, [hashtable]$Deciders) {
 }
 
 # The skinner's machine (probe coop_zz_skin.script): FDDA's skinning animation started; a window that closed without it is
-# named by coop_mods_xchg_fdda's own line, which fails the path with its reason.
+# named by coop_mods_fdda's own line, which fails the path with its reason.
 function Get-SkinProblems([string[]]$PlayerLines) {
     $reasons = @($PlayerLines | Where-Object { $_ -match '\[coop-mods\] \[xchg_fdda\] skinning of body \S+: no animation' })
     foreach ($line in $reasons) { "the player: $(Get-PathText $line)" }

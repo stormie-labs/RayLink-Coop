@@ -25,9 +25,12 @@ local function setup(which)
 	end
 	load_script("coop_main")
 	load_script("coop_mode")
+	-- the world server has two map servers registered (0x101, 0x102): a map fact comes from one of them (coop_mode.from_level)
+	local bridges = which == "srv_world" and { [0x101] = true, [0x102] = true } or {}
 	modes.install(coop_mode, which, { where = here, seat_plays = function(peer)
 		return peer >= 1 and peer <= 3 or peer == 0 and which == "hostplay"
-	end, decider = function(peer) return here(peer) == "here" and "this" or "other" end })
+	end, decider = function(peer) return here(peer) == "here" and "this" or "other" end,
+		from_level = function(from) return bridges[from] == true end })
 	load_script("coop_mods_core")
 	load_script("coop_trust")
 	load_script("coop_mods_pdata")
@@ -101,6 +104,8 @@ local function radio(which, m, tick)
 			stock_actor = relation_registry.community_goodwill("stalker", 0)
 		end,
 	})
+	-- axr_main's file-name order: the packages' adapter (G.A.M.M.A. Economy) before the RF sources it follows.
+	load_script("coop_mods_gamma_economy").on_game_start()
 	load_script("coop_mods_radio").on_game_start()
 	tb.tb_relations.stalker[1] = 400 -- as if the legacy host-only threshold was read from a save
 	tb.checkrelationchange()
@@ -185,11 +190,9 @@ local function misc(which, m, actor, a, b, away, event, tick)
 	loot(921)
 	corpse.iterate_ruck = corpse.iterate_inventory
 
-	local adapter = io.open("gamedata/scripts/coop_credit_misc.script", "r")
-	if adapter then
-		adapter:close()
-		load_script("coop_credit_misc").on_game_start()
-	end
+	if our_file("scripts", "coop_credit_misc.script") then load_script("coop_credit_misc").on_game_start() end
+	-- Nimble's clear is G.A.M.M.A. Economy's: its adapter attaches once the mod is there.
+	coop_mods_gamma_economy._test.restart_nimble()
 	if which == "none" then
 		pda.discover_spots() medkit.broadcast(npc) nimbleclearinventory.release_itms()
 		check(stock_scans == 1 and stock_medkit == 1 and cleared_stock == 1,
@@ -203,6 +206,8 @@ local function misc(which, m, actor, a, b, away, event, tick)
 		event("g96_pda_fact", { c = 500, s = target }, 0x100)
 		event("g96_pda_fact", { c = 500, s = target }, 0x108)
 		check(ranks[500] == nil, "PDA rejects attestations outside the reserved bridge range")
+		event("g96_pda_fact", { c = 500, s = target }, 0x103)
+		check(ranks[500] == nil, "PDA rejects a reserved seat that is no registered map server")
 		event("g96_pda_fact", { c = 500, s = target }, 0x101)
 		SendScriptCallback("save_state", m)
 		SendScriptCallback("load_state", m)
@@ -213,6 +218,8 @@ local function misc(which, m, actor, a, b, away, event, tick)
 		pda.discover_spots() pda.discover_spots()
 		if which == "hostplay" then
 			check(ranks[500] == 10 and not ranks[501] and not ranks[502], "PDA shared unlock does not steal a local character's rank")
+			event("g96_pda_fact", { c = 501, s = target }, 0x101)
+			check(not ranks[501], "Co-op: a map fact from a reserved seat is refused (no map server sends one in Co-op)")
 			b._pos = vec3(4, 0, 0)
 			pda.discover_spots() pda.discover_spots()
 			check(ranks[500] == 10 and ranks[501] == 10 and shared[target], "PDA two personal visits give one +10 each")

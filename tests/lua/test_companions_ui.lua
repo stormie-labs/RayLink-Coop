@@ -1,4 +1,6 @@
--- G12-3: real VAR functions, local HUD callbacks, level-owned recovery/inventories.
+-- G12-3: real VAR functions, local HUD callbacks, level-owned recovery/inventories. The squad distance answers of
+-- agdd_voiced_actor come from the adapter of 479 Voiced Actor Refined (coop_mods_voiced_actor_refined), those of the stock
+-- axr_companions from coop_npc_companions_ui; both ask coop_npc_companions_ui.companion_in_range.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/script_sets.lua")
@@ -33,7 +35,10 @@ for _, name in ipairs(modes.names()) do
     ui_addon_companion_quick_menu = quick
     grok_companions_no_ammo = setmetatable({}, { __index = _G })
     real_function(corpus("grok_companions_no_ammo"), "unload_ammo", grok_companions_no_ammo)
+    local listed = #MODS_FILES
+    for _, n in ipairs(listed_present({ "coop_mods_voiced_actor_refined" })) do MODS_FILES[#MODS_FILES + 1] = n end
     start_all()
+    for i = #MODS_FILES, listed + 1, -1 do MODS_FILES[i] = nil end
     modes.install(coop_mode, name)
     coop_trust._test.reset({ default = "refuse" })
     local actor = make_actor(vec3(0, 0, 0))
@@ -89,9 +94,8 @@ for _, name in ipairs(modes.names()) do
     -- Registered by value before the adapter, as happens for optional mods.
     RegisterScriptCallback("GUI_on_show", grok_companions_no_ammo.unload_ammo)
     RegisterScriptCallback("on_key_press", quick.on_key_press)
-    local module_file = io.open("gamedata/scripts/coop_npc_companions_ui.script", "r")
     local ui = {}
-    if module_file then module_file:close(); ui = load_script("coop_npc_companions_ui") end
+    if our_file("scripts", "coop_npc_companions_ui.script") then ui = load_script("coop_npc_companions_ui") end
     if ui.on_game_start then ui.on_game_start(); ui.on_game_start() end
     local function fire(cb, ...) SendScriptCallback(cb, ...) end
     local function tick() NOW = NOW + 30001; fire("actor_on_update") end
@@ -271,5 +275,15 @@ for _, name in ipairs(modes.names()) do
             end
         end
     end
+end
+-- The companions' common UI names no mod's ammo rule: G.A.M.M.A. Economy's adapter attaches grok_companions_no_ammo and asks
+-- request_no_ammo (MOD-2).
+do
+	local path = our_file("scripts", "coop_npc_companions_ui.script")
+	local fh = path and io.open(path, "rb")
+	local text = fh and fh:read("*a") or ""
+	if fh then fh:close() end
+	check(path ~= nil and not text:find("grok_companions_no_ammo", 1, true),
+		"coop_npc_companions_ui names no G.A.M.M.A. Economy script")
 end
 done("companions_ui")

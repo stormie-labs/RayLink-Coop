@@ -1,4 +1,6 @@
--- G11-3. Exercise the winning GAMMA callbacks through the real mod/event helpers.
+-- G11-3. Exercise the winning GAMMA callbacks through the real mod/event helpers: the companion commands and wounds of 479
+-- Voiced Actor Refined (its adapter coop_mods_voiced_actor_refined) and the servo steps of Oleh's Extended MovementSFX
+-- (coop_mods_oleh_extended_movement_sfx).
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/script_sets.lua")
@@ -69,8 +71,9 @@ local function case(name)
         squad_of = function(obj) return squads[obj:id()] end,
         is_companion_squad = function(squad) return squad ~= nil end,
     }
-    corpus("coop_npc_companions", companions, "leader_of", "gamedata/scripts/")
-    coop_npc_companions = corpus("coop_npc_companions", companions, "follows", "gamedata/scripts/")
+    local ours = assert(our_file("scripts", "coop_npc_companions.script")):match("^(.*[/\\])")
+    corpus("coop_npc_companions", companions, "leader_of", ours)
+    coop_npc_companions = corpus("coop_npc_companions", companions, "follows", ours)
     local recruit = npc("recruit", 46, 36)
     local enemy = npc("enemy", 47, 38)
     local lines, intensity, prefix, shouts = {}, 0, "authority/", true
@@ -121,16 +124,18 @@ local function case(name)
 
     AddScriptCallback("npc_on_hit_callback")
     RegisterScriptCallback("npc_on_hit_callback", agdd_voiced_actor.npc_on_hit_callback)
-    MODS_FILES[#MODS_FILES + 1] = "coop_mods_voice_fx"
-    local file = io.open("gamedata/scripts/coop_mods_voice_fx.script", "r")
-    if file then file:close() else MODS_FILES[#MODS_FILES] = nil end
+    local listed = #MODS_FILES
+    for _, n in ipairs(listed_present({ "coop_mods_oleh_extended_movement_sfx", "coop_mods_voiced_actor_refined" })) do
+        MODS_FILES[#MODS_FILES + 1] = n
+    end
+    local file = #MODS_FILES > listed
     start_all()
     modes.install(coop_mode, name, {
         where = function(peer)
             return (peer == 1 or peer == 2 or (peer == 0 and name == "hostplay")) and "here" or "away"
         end,
     })
-    if file then MODS_FILES[#MODS_FILES] = nil end
+    for i = #MODS_FILES, listed + 1, -1 do MODS_FILES[i] = nil end
 
     local accepted = false
     -- It is the existing companion router's handler that decides whether the VAR setter runs.
@@ -169,7 +174,7 @@ local function case(name)
     end
     -- The adapter's table of last lines (companion id -> time) and the number of companions in it.
     local function remembered()
-        local install = coop_mods_core.upvalue(coop_mods_voice_fx.on_game_start, "install_wounds")
+        local install = coop_mods_core.upvalue(coop_mods_voiced_actor_refined.on_game_start, "install_wounds")
         local at = coop_mods_core.upvalue(coop_mods_core.upvalue(install, "on_npc_hit"), "wound_at")
         local count = 0
         for _ in pairs(at or {}) do count = count + 1 end

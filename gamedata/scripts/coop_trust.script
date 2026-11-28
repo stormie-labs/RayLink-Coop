@@ -76,6 +76,11 @@ function pass(name, ok, fmt, ...)
 	return not refuse
 end
 
+-- A map fact from a peer: log mode must still keep malformed values and non-authorities out of the state machine.
+function check_fact(verb, valid, from)
+	return pass(verb, valid, "invalid map fact from peer %s", tostring(from)) and valid
+end
+
 -- An always-on guard of data, not a check of a player's request. What fails is dropped in every mode, so its line says
 -- "dropped", never "would be refused: let through" (that would mislead the look at the [coop-trust] lines before a switch
 -- to "refuse"). Returns `ok`. Counted under `name` (status, coop_status: "[guard]"); "off" counts nothing.

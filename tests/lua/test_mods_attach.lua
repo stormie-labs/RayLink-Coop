@@ -67,7 +67,7 @@ check(inactive > 0 and startup_summary == 1 and lines(SUMMARY) == 1 and lines(ex
 check(startup_neutral == 0 and status_summary == 0,
 	"startup omits individual inactive lines and coop_status omits the startup summary")
 
-for _, name in ipairs({ "coop_mods_actor_voice", "coop_mods_combat_fixes", "coop_mods_travel_compat" }) do
+for _, name in ipairs({ "coop_mods_voiced_actor_refined", "coop_mods_dotmarks", "coop_mods_extra_level_transitions" }) do
 	local m = rawget(_G, name) or load_script(name)
 	m.on_game_start()
 end

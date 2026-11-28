@@ -1,0 +1,95 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 448- New Player Experience - strangerism: npe_events, npe_director. The board is populated when smart
+-- terrains register, including offline ones: "near a smart terrain" is the local player's view, on his own map. The
+-- tutorials a player was shown (npe_director) are his own record of coop_mods_pdata.
+-- Kill lessons (npe_director.Activate_contexts_on, label "npe_director.Activate_contexts_on (kill credit)"): NPE's stock
+-- death callbacks run on the map and disregard the killer, so in a session they activate nothing there; the map's
+-- decider credits a player's kill (its own death callbacks, and every kill coop_credit.player_kill reports, the silent
+-- ones too) to his machine, which activates the lesson once by his own setting (verb credit_npe_kill).
+
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+local OPTIONAL = { required = false }
+local NPE_KILL = "credit_npe_kill"
+local installed = {}
+local npe_original
+
+local function install_npe()
+	local mod = core.mod("npe_events")
+	core.wrap(mod, "on_near_smart_terrain", "npe_events.on_near_smart_terrain", function(orig)
+		return function(name, distance, ...)
+			if not core.active() then return orig(name, distance, ...) end
+			local actor = coop_mode.actor_is_player() and db.actor
+			local smart = SIMBOARD and SIMBOARD.smarts_by_names and SIMBOARD.smarts_by_names[name]
+			if not (actor and smart and smart.position) then return false end
+			local graph = game_graph()
+			local target, here = smart.m_game_vertex_id, actor:game_vertex_id()
+			if not (target and here and graph:valid_vertex_id(target) and graph:valid_vertex_id(here)) then return false end
+			if graph:vertex(target):level_id() ~= graph:vertex(here):level_id() then return false end
+			return smart.position:distance_to(actor:position()) < (distance or 50)
+		end
+	end, "npe_events", { required = false })
+end
+
+local function install_tutorials()
+	local npe = core.mod("npe_director")
+	if core.wrap(npe, "get_state", "misc.npe.get_state", nil, "npe_director", OPTIONAL) then
+		-- its save_state writes a line and the whole table to the log each time: the state is asked for directly
+		pdata.register("npe", { get = function() return { npe_state = npe.get_state() } end })
+		installed[#installed + 1] = "tutorials"
+	end
+end
+
+-- NPE's stock death callbacks run on the map and disregard the killer. Only the addressed
+-- owner's local activation queue should see a player kill. NPC and environmental kills have no owner.
+local function tell_npe(victim, character, monster)
+	if not (victim and character ~= nil and npe_original) then return end
+	local id = core.object_id(core.hid(victim:id()), true)
+	if id and coop_credit.once(id, NPE_KILL) then
+		coop_credit.send_stamped(character, NPE_KILL, { i = id, m = monster })
+	end
+end
+
+local function install_kill_credit()
+	local npe = core.mod("npe")
+	local director = core.mod("npe_director")
+	local events = npe and npe.EVENT
+	if not (events and events.NPC_KILLED and events.MUTANT_KILLED) then return end
+	local function matches(event, kind)
+		return event and event.name == kind.name and event.module == kind.module and event.handler
+			and event.handler.name == kind.handler.name and event.handler.module == kind.handler.module
+	end
+	local attached = core.wrap(director, "Activate_contexts_on", "npe_director.Activate_contexts_on (kill credit)", function(original)
+		npe_original = original
+		return function(event, ...)
+			if core.active() and (matches(event, events.NPC_KILLED) or matches(event, events.MUTANT_KILLED)) then return end
+			return original(event, ...)
+		end
+	end, "npe_director", { required = true })
+	if not attached then return end
+	coop_credit.on_owner(NPE_KILL, function(t)
+		if coop_credit.own_event(t) and core.object_id(t.i, true) and type(t.m) == "boolean"
+			and coop_credit.first_delivery(t, NPE_KILL) and director.Settings and director.Settings.enable then
+			npe_original(t.m and events.MUTANT_KILLED or events.NPC_KILLED)
+		end
+	end)
+	coop_credit.on_player_kill(tell_npe)
+	RegisterScriptCallback("npc_on_death_callback", function(victim, killer)
+		if coop_credit.judges_here() then tell_npe(victim, coop_credit.character_here(killer), false) end
+	end)
+	RegisterScriptCallback("monster_on_death_callback", function(victim, killer)
+		if coop_credit.judges_here() then tell_npe(victim, coop_credit.character_here(killer), true) end
+	end)
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("credit_events", "NPE", install_kill_credit)
+	core.install("npe", "install tutorials", install_tutorials)
+	core.install("world views", "install NPE", install_npe)
+	core.status_line("npe", function()
+		if installed[1] then return "installed: " .. table.concat(installed, ", ") end
+	end)
+end
+
+_test = {}

@@ -7,8 +7,8 @@
 	yourself", "nothing to loot", "decayed", "busy"); the player's window then works as usual, and on close he gives the
 	rest back ("core.mloot_close"). Any change of the looted flag there (its own player, its NPCs, a player's machine) goes
 	to all players ("core.mloot_edge").
-	FDDA (if installed): its HUD animation prefetch is skipped on a player's machine (it crashed the first update of a
-	joining player), and a granted window waits for the skinning animation before it counts as never opened.
+	A granted window waits for the skinning animation of the enhanced_animations library (if installed) before it counts
+	as never opened.
 	Everything here is a no-op outside a co-op session.
 
 	For other scripts:
@@ -313,18 +313,6 @@ local function install_mutant_loot()
 	end
 end
 
--- FDDA's HUD animation prefetch (only if the addon is installed) is off on a player's machine. At load: it must be off
--- before axr_main starts it, and the mode facade has no answer before its layers install.
-local function guard_fdda_prefetch()
-	if not (api and api.is_client()) then return end
-	local ok, m = pcall(function() return _G.ea_prefetcher end) -- loads the addon's script if it exists
-	if not (ok and type(m) == "table" and type(m.on_game_start) == "function") or m.__coop_core then return end
-	m.__coop_core = true
-	m.on_game_start = function()
-		log("FDDA animation prefetch skipped on a co-op client")
-	end
-end
-
 -------------------------------------------------------------------------------
 -- Update, callbacks
 -------------------------------------------------------------------------------
@@ -363,5 +351,3 @@ function on_game_start()
 	coop_main.add_level_handler(EV_MLOOT_CLOSE, on_mloot_close)
 	coop_main.add_event_handler(EV_MLOOT_EDGE, on_mloot_edge)
 end
-
-guard_fdda_prefetch()

@@ -71,8 +71,10 @@ if role == "srv_map" then
 end
 local X = load_script("coop_mods_xchg")
 X.on_game_start()
-local ok, adapter = pcall(load_script, "coop_mods_xchg_world")
-if ok then adapter.on_game_start() end
+-- Dot Marks' defuse is its adapter's; the stock itms_manager placement stays in the common exchange file. File-name order.
+for _, name in ipairs({ "coop_mods_dotmarks", "coop_mods_xchg_world" }) do
+	if our_file("scripts", name .. ".script") then load_script(name).on_game_start() end
+end
 local function tick(ms)
 	NOW = NOW + (ms or 50)
 	SendScriptCallback("actor_on_update")
@@ -230,6 +232,28 @@ if role == "hostplay" or role == "srv_map" then
 	tick()
 	check(answer(rear_quadrant).ok == true and not SE[diagonal], "placement accepts the rear-right heading above pi")
 
+	-- the placement runs the public helpers by their names: the adapters that call them share one rule
+	local W = coop_mods_xchg_world
+	local used, kept = {}, {}
+	for _, name in ipairs({ "requester_here", "placed_on_ground", "release_or_stuck" }) do
+		local f = W[name]
+		kept[name] = f
+		if type(f) == "function" then
+			W[name] = function(...)
+				used[name] = (used[name] or 0) + 1
+				return f(...)
+			end
+		end
+	end
+	local spied = spawn(PLACE, actor:position(), 500).id
+	local spied_op = request("item_place", spied, 1, place_data())
+	tick()
+	for name, f in pairs(kept) do W[name] = f end
+	check(answer(spied_op).ok == true and not SE[spied] and (used.requester_here or 0) > 0 and (used.placed_on_ground or 0) > 0
+		and used.release_or_stuck == 1,
+		"the placement runs requester_here, placed_on_ground and release_or_stuck by their public names ("
+		.. tostring(used.requester_here) .. ", " .. tostring(used.placed_on_ground) .. ", " .. tostring(used.release_or_stuck) .. ")")
+
 	if role == "srv_map" then
 		peer2_here = false
 		local here_mine = mine()
@@ -251,6 +275,46 @@ elseif role == "srv_world" then
 	check(#SENT == before + 2 and SENT[#SENT].name == "mods.xchg" and SENT[#SENT].target == mode.bridge
 		and coop_main.decode(SENT[#SENT].payload)._peer == 1 and SE[id] and SE[item] and #CREATED == 0,
 		"world server relays both kinds with the transport peer and never mutates the map objects")
+end
+
+-- The world exchange's helpers, public for the adapters whose mods place or take world items. Whether the requester is
+-- here is the mode's answer: on his map in Co-op and on a map server, never on the world server or without a session.
+do
+	local W = coop_mods_xchg_world
+	local ok, e = pcall(function()
+		local HERE = { hostplay = true, srv_map = true, srv_world = false, none = false }
+		local _, who = spawn("bread", vec3(20, 0, 0))
+		check((W.requester_here(1, who) and true or false) == HERE[role],
+			"requester_here: a requester with a living character counts as here only where the mode says so")
+		who._alive = false
+		check(not W.requester_here(1, who) and not W.requester_here(1, nil), "requester_here: never a dead character or none")
+		-- one name has one meaning: present already is the engine question level.present (a level is loaded)
+		check(W.present == nil, "the requester helper does not reuse the name present")
+		local ground = spawn("bread", vec3(21, 0, 0))
+		local carried = spawn("bread", vec3(21, 0, 0), 500)
+		check(W.placed_on_ground(ground, "bread") and not W.placed_on_ground(ground, "other")
+			and not W.placed_on_ground(carried, "bread") and not W.placed_on_ground(nil, "bread"),
+			"placed_on_ground: an object on the ground of that section only")
+		local release = alife_release_id
+		local refused = spawn("bread", vec3(21, 0, 0)).id
+		alife_release_id = function() return false end
+		local done_ok, why = W.release_or_stuck(refused, function() end)
+		alife_release_id = release
+		check(done_ok == false and why == "release" and SE[refused], "release_or_stuck: a refused release answers false, release")
+		local stuck_calls = 0
+		local function stuck() stuck_calls = stuck_calls + 1 end
+		local gone = spawn("bread", vec3(21, 0, 0)).id
+		check(W.release_or_stuck(gone, stuck) == true and not SE[gone], "release_or_stuck: the release runs at once")
+		tick()
+		check(stuck_calls == 0, "release_or_stuck: an object that went never calls on_stuck")
+		local held = spawn("bread", vec3(21, 0, 0)).id
+		alife_release_id = function(which) if which ~= held then return release(which) end return true end
+		W.release_or_stuck(held, stuck)
+		alife_release_id = release
+		tick(10001)
+		check(stuck_calls == 1 and SE[held], "release_or_stuck: an object still there after the wait calls on_stuck once")
+	end)
+	check(ok, "the world exchange's public helpers run (" .. tostring(e) .. ")")
 end
 
 if role == "hostplay" then

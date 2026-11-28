@@ -99,6 +99,14 @@ arti_jamming = { try_replace_part = function() end, is_barrel = function() retur
 z_auto_looter = { config = { delete_weapon = true }, handle_delete = function() end, handle_loot = function() end,
 	collect_items = function(c) local t = {} for id, se in pairs(SE) do if se.parent_id == c:id() then t[id] = true end end return t end }
 
+-- the field strip (zzzz_arti_jamming_repairs) is its mod's adapter's, coop_mods_momopate_barrel_condition: a gun being
+-- taken joins the take-first calls; the adapters start in the game's file-name order
+for _, adapter in ipairs({ "coop_mods_momopate_barrel_condition" }) do
+	local listed = false
+	for _, module in ipairs(MODS_FILES) do listed = listed or module == adapter end
+	if not listed then MODS_FILES[#MODS_FILES + 1] = adapter end
+end
+table.sort(MODS_FILES)
 start_all()
 -- 3DSS puts its detach wrapper in at its own first update, after coop_mods_items registered its callbacks
 RegisterScriptCallback("actor_on_first_update", function()
@@ -309,9 +317,12 @@ host_moves(out:id(), 0)
 tick(2500)
 check(last_move(out:id()).to == body:id(), "autolooter: the gun is given back (asked)")
 check(sent("mods.al_del") == nil, "autolooter: no delete while a gun of the body is out of it (in the bag, on its way back)")
+check(coop_mods_items.take_busy(body:id()) and not coop_mods_items.take_busy(box:id()),
+	"take_busy reports the container with a pending return")
 host_moves(out:id(), body:id())
 tick(3000)
 check(sent("mods.al_del") ~= nil, "autolooter: the delete goes once the gun is back")
+check(not coop_mods_items.take_busy(body:id()), "take_busy clears when the gun is back")
 
 -------------------------------------------------------------------------------
 -- outermost: a mod that wraps after the first update still runs on the taken gun (3DSS keeps a silencer's condition

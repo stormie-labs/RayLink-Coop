@@ -89,6 +89,7 @@ local forced = 0
 dropper.apply_force = function() forced = forced + 1 end
 dropper.on_game_start()
 load_script("coop_mods_items").on_game_start()
+load_script("coop_mods_model_dropper").on_game_start()
 SendScriptCallback("actor_on_first_update")
 
 local function cleanup_tick()

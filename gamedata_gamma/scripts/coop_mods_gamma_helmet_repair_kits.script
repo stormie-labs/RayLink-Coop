@@ -1,0 +1,23 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of G.A.M.M.A. Helmets need armor repair kits (outfit_drop_mcm). The mod gates the build's drop validator: it
+-- keeps a copy of death_manager.validate_drop (ValidateDrop, G.A.M.M.A. Economy's) and rolls its MCM chances before it.
+-- That copy runs with the rank of the player whose kill it is (coop_credit_rank.with_player_rank), so the unmodified
+-- MCM and rare-armour checks still run with their original odds.
+
+local core = coop_mods_core
+local started = false
+local SCRIPT = "outfit_drop_mcm"
+-- The stock joint stays off where the build replaces death_manager, so this point is the only one that scopes the rank:
+-- a missing script or function is a loud miss in the log and coop_status, never a silent one (MOD-8).
+local REQUIRED = { required = true }
+
+local function install_rank()
+	return core.wrap(core.mod(SCRIPT), "ValidateDrop", "g93.death_manager.validate_drop", coop_credit_rank.with_player_rank,
+		SCRIPT, REQUIRED)
+end
+
+function on_game_start()
+	if started or not rawget(_G, "coop") then return end
+	started = true
+	core.install("helmet_repair_kits", "progressive armour", install_rank)
+end

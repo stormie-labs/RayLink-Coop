@@ -30,7 +30,6 @@ COOP_FILES = {
 	"coop_mods_guard", -- client guards of mod item paths
 	"coop_mods_hf",
 	"coop_mods_items",
-	"coop_mods_mags",
 	"coop_mods_misc",
 	"coop_mods_nta",
 	"coop_mods_pdata",
@@ -39,8 +38,10 @@ COOP_FILES = {
 	"coop_mods_ammo", -- a client merges its own ammo packs as the host does
 	"coop_mods_speed", -- movement speed diagnostic, one line per 30 s for changes
 	"coop_npc_combat", -- combat_ignore / danger / wounded for every player
+	"coop_npc_adapters", -- coop_npc_compat installs it by name (coop_util.module), as in the game
 	"coop_npc_companions",
 	"coop_npc_compat",
+	"coop_npc_phantoms", -- coop_npc_compat installs it by name the same way
 	"coop_npc_disguise",
 	"coop_npc_effects",
 	"coop_npc_logic",
@@ -68,6 +69,7 @@ COOP_FILES = {
 	"coop_trade_window", -- the trade window's pricing step an adapter attaches to, loaded on the first use of its name
 	"coop_util", -- the Core's helpers: the engine loads it on the first use of its name
 	"coop_world_events", -- the world-only event list the bus asks on every event, loaded the same way
+	"coop_world_fx_mods",
 	"coop_env", -- the emission and the psi storm
 	"coop_hud_kit", -- the HUD's widget kit and its hold-a-key machine, loaded the same way
 	"coop_hud_hold",
@@ -83,3 +85,4 @@ for _, n in ipairs(COOP_FILES) do
 	if n:sub(1, 10) ~= "coop_mods_" then ROLE_FILES[#ROLE_FILES + 1] = n end
 end
 for _, n in ipairs(our_scripts("coop_mods_")) do ROLE_FILES[#ROLE_FILES + 1] = n end
+for _, n in ipairs(our_scripts("coop_artefacts_reinvention_")) do ROLE_FILES[#ROLE_FILES + 1] = n end

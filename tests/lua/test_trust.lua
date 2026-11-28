@@ -1,5 +1,6 @@
 -- coop_trust.script: a failed check of a client's request is counted and logged; "log" lets it through, "refuse" refuses,
 -- "off" does not run it (TZ v2 section 6.4: a new check runs one Dev build in "log"). Run: tools\test_lua.cmd trust
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 PASSES, FAILS = 0, 0
 local function check(cond, text)
 	if cond then
@@ -17,7 +18,7 @@ printf = function(fmt, ...) lines[#lines + 1] = string.format(fmt, ...) end
 local function load_module(ini)
 	ini_sys = ini
 	local env = setmetatable({}, { __index = _G })
-	local chunk = assert(loadfile("gamedata/scripts/coop_trust.script"))
+	local chunk = assert(loadfile(assert(our_file("scripts", "coop_trust.script"))))
 	setfenv(chunk, env)
 	chunk()
 	return env
@@ -43,6 +44,25 @@ do
 		"log: it says what it would have refused and for whom")
 	local c = t.status().task_complete
 	check(c.checked == 2 and c.failed == 1 and c.refused == 0, "the counters: 2 checked, 1 failed, 0 refused")
+end
+
+-- Map facts keep the trust log and counter while rejecting invalid data.
+do
+	lines = {}
+	local t = load_module(fake_ini(nil))
+	local verb = "map_fact"
+	check(t.check_fact and t.check_fact(verb, false, 7) == false, "check_fact: log mode rejects an invalid map fact")
+	local c = t.status()[verb]
+	check(c and c.checked == 1 and c.failed == 1 and c.refused == 0, "check_fact: one failure is counted under the verb")
+	check(#lines == 1 and lines[1]:find("invalid map fact from peer 7", 1, true) ~= nil,
+		"check_fact: the log identifies the peer")
+	check(t.check_fact and t.check_fact(verb, "x", 7) == "x", "check_fact: a valid map fact keeps its value")
+	for _, adapter in ipairs({ "coop_mods_gamma_economy", "coop_mods_nta" }) do
+		local fh = assert(io.open(assert(our_file("scripts", adapter .. ".script")), "r"))
+		local source = fh:read("*a")
+		fh:close()
+		check(not source:find("function%s+check_fact%s*%("), adapter .. ": uses the shared map fact check")
+	end
 end
 
 -- refuse and off, per check
@@ -90,19 +110,31 @@ do
 	local found = false
 	for _, l in ipairs(lines) do if l:find("pda_identity [guard]", 1, true) and l:find("dropped 50", 1, true) then found = true end end
 	check(found, "coop_status names a guard as one")
-	-- the data guards of the personal PDA state and the helmet id use it, not pass
-	for _, f in ipairs({ "coop_mods_pdata_pda", "coop_mods_misc" }) do
-		local fh = assert(io.open("gamedata/scripts/" .. f .. ".script", "r"))
+	-- the data guards of the personal PDA state live in the codec of coop_mods_pdata (pda_*), which the adapters of Milspec
+	-- PDA and of the dot marks call; the helmet id's are FDDA's adapter's (its former name only while the new one is not on
+	-- disk). They use guard, never pass: a file marked true holds its guards, every listed file passes none of this data
+	-- through coop_trust.pass. A missing file fails.
+	local fdda = our_file("scripts", "coop_mods_fdda.script") and "coop_mods_fdda" or "coop_mods_xchg_fdda"
+	for _, g in ipairs({ { "coop_mods_pdata", "pda_", true }, { "coop_mods_milspec_pda", "pda_" }, { "coop_mods_dotmarks", "pda_" },
+		{ fdda, "mods_misc_helmet_id", true } }) do
+		local f, event, holds = g[1], g[2], g[3]
+		local fh = assert(io.open(assert(our_file("scripts", f .. ".script"), f), "r"))
 		local text = fh:read("*a")
 		fh:close()
-		check(not text:find('coop_trust.pass("pda_', 1, true) and not text:find('coop_trust.pass("mods_misc_helmet_id"', 1, true)
-			and text:find("coop_trust.guard(", 1, true) ~= nil, f .. ": its data guards are coop_trust.guard")
+		local no_pass = not text:find('coop_trust.pass("pda_', 1, true) and not text:find('coop_trust.pass("mods_misc_helmet_id"', 1, true)
+		if holds then
+			check(no_pass and text:find('coop_trust.guard("' .. event, 1, true) ~= nil,
+				f .. ": its data guards (" .. event .. ") are coop_trust.guard")
+		else
+			check(no_pass, f .. ": its PDA data never goes through coop_trust.pass")
+		end
 	end
 end
 
 -- the shipped settings: a new check starts in "log"
 do
-	local fh = io.open("gamedata/configs/mod_system_coop_trust.ltx", "r")
+	local path = our_file("configs", "mod_system_coop_trust.ltx")
+	local fh = path and io.open(path, "r")
 	check(fh ~= nil, "the settings file is shipped")
 	if fh then
 		local text = fh:read("*a")

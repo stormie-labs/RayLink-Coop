@@ -1,0 +1,29 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	110- SortingPlus - RavenAscendant: zzz_rax_sortingplus_mcm.
+
+	The sorting favourites and junk are the player's own after a load: a client loads the host's save at every world load,
+	so these m_data keys would come back as the host's. Each is read the way the mod saves it: its own save_state (a file
+	local, reached as an upvalue) run on a scratch table, so the value is exactly what its next save would write. The keys
+	are section names. The auto looter reads the favourites at its own load_state.
+--]]
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local SCRIPT, SAVE = "zzz_rax_sortingplus_mcm", "save_state"
+local KEYS = { "rax_favorite_itms", "rax_junk_itms" }
+
+local count = 0
+
+local function install_prefs()
+	count = pdata.register_saved(SCRIPT, SAVE, KEYS, "misc.prefs." .. SCRIPT .. "." .. SAVE)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("sorting_plus", "install_prefs", install_prefs)
+	core.status_line("sorting_plus", function()
+		if count > 0 then return "installed: prefs(" .. count .. " keys)" end
+	end)
+end

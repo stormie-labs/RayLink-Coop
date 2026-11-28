@@ -11,6 +11,9 @@ if source then
 	setfenv(assert(loadstring(source:read("*a"), "@grok_doom_weapons_inspect.script")), grok_doom_weapons_inspect)()
 	source:close()
 end
+-- the mod's own adapter keeps the history as personal data; it starts with the others, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_doom_inspect" })) do MODS_FILES[#MODS_FILES + 1] = n end
+table.sort(MODS_FILES)
 start_all()
 if real_mod then grok_doom_weapons_inspect.on_game_start() end
 

@@ -1,0 +1,21 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 121- He is with me - RavenAscendant: he_is_with_me (escorteval, the rule its on_game_start registers for
+-- on_enemy_eval). The rule asks "the actor" whether a companion or the one it judges is an enemy; in a session that is the
+-- companion's leader, not this process's actor. The rule is offered to the companions (coop_npc_companions.offer_enemy_eval,
+-- rank 2), which run it as the leader from their start on; Useful Idiots' replacement of it is offered first (rank 1,
+-- coop_mods_useful_idiots) and takes this slot too when it put its own function there.
+
+local core = coop_mods_core
+local started = false
+
+function on_game_start()
+	if started or not rawget(_G, "coop") then return end
+	started = true
+	local mod = core.mod("he_is_with_me")
+	if not mod then return end
+	-- loud when the rule is gone from the mod (MOD-8)
+	if not core.wrap(mod, "escorteval", "he_is_with_me.escorteval", nil, "he_is_with_me", { required = true }) then return end
+	core.install("he_is_with_me", "enemy rule", coop_npc_companions.offer_enemy_eval, mod, "escorteval", 2)
+end
+
+_test = {}

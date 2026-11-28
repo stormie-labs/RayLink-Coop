@@ -1,0 +1,13 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of Darkasleif's Stop Selling Documents: its dialogs, the stock script the mod replaces. The stock joint of
+-- coop_mods_fixes (dialogs.actor_true_isg: where the world is decided, a player of the ISG counts as well) attaches to
+-- this version here, under its own label; the common file attaches the same body to the stock dialogs only.
+-- No event verbs, nothing saved.
+
+local core = coop_mods_core
+
+-- on_game_start must not throw (axr_main runs them in one unprotected loop).
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("stop_selling_documents", "dialogs", function() coop_mods_fixes.attach_true_isg({ required = false }) end)
+end

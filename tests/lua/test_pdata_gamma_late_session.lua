@@ -1,6 +1,6 @@
 -- A co-op host starts its session after its level is up (coop_manager.cpp autostart waits for level_ready; the in-game Host
--- comes later still), and its save loads before that too (load_state comes before the first update). coop_mods_pdata_gamma
--- read the host's last-selected trader of each GAMMA trading computer only in that load_state and only with a session: the
+-- comes later still), and its save loads before that too (load_state comes before the first update). The trading computer's
+-- adapter (coop_mods_trade_computer) read the host's last-selected trader of each GAMMA trading computer only in that load_state and only with a session: the
 -- choices were dropped, the session fell back to the furniture's stock value (stale: in a session the stock setter is
 -- bypassed) and the next save wrote the empty table, so the loss was permanent. Runs under every answer set
 -- (tests\lua\support\modes.lua): the Server's processes and single player keep the stock accessors.
@@ -52,7 +52,7 @@ start_all()
 modes.install(coop_mode, mode)
 bind_trading_computer = computer_module()
 local computer = bind_trading_computer
-load_script("coop_mods_pdata_gamma").on_game_start()
+load_script("coop_mods_trade_computer").on_game_start()
 local CHOICES = "coop_gamma_trading_choices"
 local function load(m) alife_storage_manager.CALifeStorageManager_load(m) end
 local function save()

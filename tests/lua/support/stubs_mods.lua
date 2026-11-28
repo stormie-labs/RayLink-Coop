@@ -498,9 +498,25 @@ function from_script(script, body)
 	return f()
 end
 
--- Loads coop_main + the listed coop_mods_* that are on disk and runs their on_game_start in file order.
-MODS_LISTED = { "coop_mods_core", "coop_mods_guard", "coop_mods_hf", "coop_mods_items", "coop_mods_mags", "coop_mods_misc",
-	"coop_mods_nta", "coop_mods_pdata", "coop_mods_perks", "coop_mods_radio" }
+-- Loads coop_main + the listed coop_mods_* that are on disk and runs their on_game_start in file order (coop_mods_core
+-- first). An adapter that takes a block over from a listed file is listed too, so a test that starts them all keeps the
+-- block; a name whose file is not there yet is dropped (listed_present).
+MODS_LISTED = { "coop_mods_core", "coop_mods_autolooter", "coop_mods_doom_inspect", "coop_mods_dotmarks",
+	"coop_mods_fair_fast_travel", "coop_mods_fixes", "coop_mods_gamma_actor_damage_balancer",
+	"coop_mods_gamma_artefacts_reinvention", "coop_mods_gamma_close_quarter_combat", "coop_mods_gamma_cooking_overhaul",
+	"coop_mods_gamma_economy", "coop_mods_gamma_keybinds_fixes", "coop_mods_gamma_quests_rebalance",
+	"coop_mods_gamma_quick_action_wheel", "coop_mods_gamma_radiation_effects", "coop_mods_gamma_rare_stashes",
+	"coop_mods_gamma_sin_mutants", "coop_mods_gamma_skill_system", "coop_mods_gamma_starting_loadouts",
+	"coop_mods_gamma_unjam_reload", "coop_mods_gamma_zcp", "coop_mods_guard", "coop_mods_guitar_animation",
+	"coop_mods_he_is_with_me", "coop_mods_hf", "coop_mods_immersive_skinning", "coop_mods_indirect_parts_favoriter",
+	"coop_mods_items", "coop_mods_milspec_pda", "coop_mods_model_dropper", "coop_mods_momopate_barrel_condition",
+	"coop_mods_momopate_improved_pulses", "coop_mods_new_storylines", "coop_mods_npe", "coop_mods_nta",
+	"coop_mods_oleh_extended_movement_sfx", "coop_mods_paw", "coop_mods_pba_less_artys", "coop_mods_pdata",
+	"coop_mods_perks", "coop_mods_powered_exos", "coop_mods_radio", "coop_mods_remember_belt",
+	"coop_mods_screen_space_shaders", "coop_mods_serious_workshop", "coop_mods_sorting_plus",
+	"coop_mods_stealth_kill_detection", "coop_mods_stealth_overhaul", "coop_mods_stop_selling_documents",
+	"coop_mods_tasks_qol", "coop_mods_useful_idiots", "coop_mods_weapon_cover_tilt", "coop_mods_xcv_phantoms",
+	"coop_mods_xcv_phantoms_fix", "coop_mods_zone_keeper" }
 MODS_FILES = listed_present(MODS_LISTED)
 -- the mode facade and its layers (docs\MODES.md section 4), loaded and started as axr_main does in the game
 MODE_FILES = { "coop_hostplay_mode", "coop_mode", "coop_srv_mode" }

@@ -1,0 +1,50 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	G.A.M.M.A. Close Quarter Combat (grok_bo): Grok's stalker hit (grok_bo.npc_on_before_hit, rewritten by coop_npc_compat).
+	A forwarded axe wound keeps the power of its impact: the rewrite reads it through the 281- Axes Remodel adapter
+	(coop_mods_axes_remodel.axe_base_power). It is registered when this file loads: axr_main loads all modules before
+	calling on_game_start, so the substitution is in before NPC compat compiles the handler and Grok registers it,
+	regardless of callback start order. (momo's multi-hit fix sits inside the damage balancer's handler: it is in that
+	mod's adapter, coop_mods_gamma_actor_damage_balancer, with every other step on that handler.)
+	Grok's ballistics replace Perk-Based Artefacts' stalker before-hit callback and supply the hit to its death perks: the
+	Artefacts Reinvention part is told so at start (ballistics_hits).
+--]]
+
+local core = coop_mods_core
+
+local function register_grok_axe_rewrite()
+	local label = "combat_fixes.grok_axe_rewrite"
+	local adapter = core.mod("coop_mods_axes_remodel")
+	local axes, axes_script = nil, nil
+	if adapter then axes, axes_script = adapter.detect(label) end
+	if not axes then return end
+	local compat = core.mod("coop_npc_compat")
+	if not core.wrap(compat, "<script>", label .. ".compat", nil, "coop_npc_compat", { required = true }) then return end
+	local registered, rewrites = core.wrap(compat, "_function_rewrites", label, nil, "coop_npc_compat", { required = true })
+	if not registered then return end
+	local read_power = 'local wpn_hit_power = ui_wpn_params.read_float(sec, "", "hit_power")'
+	for _, rewrite in ipairs(rewrites()) do
+		if rewrite.module == "grok_bo" and rewrite.name == "npc_on_before_hit" then
+			for _, pair in ipairs(rewrite) do
+				if pair[1] == read_power then return end
+			end
+			rewrite[#rewrite + 1] = { read_power, read_power ..
+				"\n\tif surrender_bonus == 0 then wpn_hit_power = coop_mods_axes_remodel.axe_base_power(shit, sec, wpn_hit_power) end" }
+			return
+		end
+	end
+	core.wrap(axes, "grok_bo.npc_on_before_hit", label, nil, axes_script,
+		{ required = true, present = false, reason = "rewrite entry unavailable" })
+end
+
+-- At start only the word to the perks' part: the rewrite is registered when this file loads (below).
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("combat_fixes", "ballistics hits", function()
+		coop_artefacts_reinvention_perks.ballistics_hits(core.mod("grok_bo") ~= nil)
+	end)
+end
+
+core.install("combat_fixes", "register Grok axe rewrite", register_grok_axe_rewrite)
+
+_test = { register_grok_axe_rewrite = register_grok_axe_rewrite }

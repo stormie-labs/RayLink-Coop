@@ -9,7 +9,7 @@
 	between its create and its release stops on a Lua error (the router's pcall) with the create already sent:
 	"created, never released". Every guard checks the role at call time (inert in single player and on the host, also
 	after a disconnect) and is installed on a client only, at its first update, outermost: later wrappers (3DSS hooks at
-	actor_on_first_update, Mags Redux at load) are wrapped again on the next check (once a second).
+	actor_on_first_update) are wrapped again on the next check (once a second).
 
 	C1  weapon variant swap (alife_clone_weapon: the scoped weapon is another section, GAMMA / 3DSS). _g_patches'
 	    version registers the clone first and indexes register's answer (nil without an id) before it releases the old

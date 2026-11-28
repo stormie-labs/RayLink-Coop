@@ -1,0 +1,102 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	382- Guitar Animation - Daiviey: guitar_anim, harmonica_anim.
+
+	The song is heard at the player's character everywhere: the mod's HUD entry points (draw -> play -> holster_guitar ->
+	restore, including harmonica's own holster_guitar spelling) feed the bounded native coop.instrument state. NPC world
+	poses and attachments are the engine's original NPC assets. Attached when this file loads (before any on_game_start:
+	the song functions may be captured by other mods at their start) and again at on_game_start, once.
+--]]
+local api = rawget(_G, "coop")
+local core = coop_mods_core
+
+local tonumber, type, pcall = tonumber, type, pcall
+
+local OPTIONAL = { required = false }
+
+local function native_instrument(kind, phase, track, length)
+	if not core.active() then return false end
+	local ok, accepted = pcall(api.instrument, kind, phase, track or 0, length or 0)
+	return ok and accepted == true
+end
+
+local function announcing(kind)
+	return function(orig) return function(...)
+		if not core.active() then return orig(...) end
+		local real = _G.sound_object
+		local native, fallback_play
+		local proxy = setmetatable({}, {
+			__call = function(_, name, ...)
+				local s = real(name, ...)
+				local prefix = kind == 1 and "^music\\guitar_(%d+)$" or "^music\\harmonica_(%d+)$"
+				local n = type(name) == "string" and tonumber(name:match(prefix))
+				if s and n and n >= 1 and n <= (kind == 1 and 28 or 5) then
+					local function play(method, ...)
+						local ok, length = pcall(function() return s:length() end)
+						if ok and type(length) == "number" and length > 0 and length <= 600000 and
+							native_instrument(kind, 2, n, math.floor(length)) then
+							local args = core.pack(...)
+							fallback_play = function() return s[method](s, unpack(args, 1, args.n)) end
+							native = true
+							return
+						end
+						return s[method](s, ...)
+					end
+					return setmetatable({
+						play = function(_, ...) return play("play", ...) end,
+						play_no_feedback = function(_, ...) return play("play_no_feedback", ...) end,
+						play_at_pos = function(_, ...) return play("play_at_pos", ...) end,
+					}, { __index = function(_, k)
+						local value = s[k]
+						if type(value) == "function" then return function(_, ...) return value(s, ...) end end
+						return value
+					end })
+				end
+				return s
+			end,
+			__index = function(_, k) return real[k] end,
+		})
+		_G.sound_object = proxy
+		local res = core.pack(pcall(orig, ...))
+		_G.sound_object = real
+		if not res[1] then
+			if native then
+				native_instrument(kind, 0)
+				if fallback_play then pcall(fallback_play) end
+			end
+			error(res[2], 0)
+		end
+		return unpack(res, 2, res.n)
+	end end
+end
+
+local guitar_done = false
+local function install_guitar()
+	if guitar_done or not api then return end
+	guitar_done = true
+	for _, spec in ipairs({ { "guitar_anim", "guitar", 1 }, { "harmonica_anim", "harmonica", 2 } }) do
+		local mod, name, kind = core.mod(spec[1]), spec[2], spec[3]
+		core.wrap(mod, "play_" .. name, spec[1] .. ".play", announcing(kind), spec[1], OPTIONAL)
+		for _, action in ipairs({ { "draw_" .. name, 1 }, { "holster_guitar", 3 }, { "restore", 0 } }) do
+			local phase = action[2]
+			core.wrap(mod, action[1], spec[1] .. "." .. action[1], function(orig)
+				return function(...)
+					native_instrument(kind, phase)
+					return orig(...)
+				end
+			end, spec[1], OPTIONAL)
+		end
+	end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not api then return end
+	core.install("guitar_animation", "install_guitar", install_guitar)
+	core.status_line("guitar_animation", function()
+		if core.mod("guitar_anim") or core.mod("harmonica_anim") then return "installed: guitar_anim" end
+	end)
+end
+
+-- Load time (before any on_game_start): the song functions may be captured by other mods at their start.
+if api then core.install("guitar_animation", "guitar patch", install_guitar) end

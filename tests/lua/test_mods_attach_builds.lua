@@ -1,25 +1,24 @@
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/mod_source.lua")
 
-local adapters = {}
-local files = assert(io.popen("dir /b /on gamedata\\scripts\\coop_mods_*.script"))
-for line in files:lines() do
-	local name = line:match("^(coop_mods_[%w_]+)%.script%s*$")
-	if name then adapters[#adapters + 1] = name end
-end
-files:close()
-assert(#adapters > 1, "cannot enumerate the adapters")
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_scripts
 
-local function install_stock(env, gamma)
-	-- The harness supplies the stock exports used during startup. Keep pack overrides in the lazy loader.
+-- the adapters each build installs: a plain install the common set's, G.A.M.M.A. its own set's too (tools\sets.txt)
+local ADAPTERS = { vanilla = our_scripts("coop_mods_", "anomaly"), gamma = our_scripts("coop_mods_", "gamma") }
+assert(#ADAPTERS.vanilla > 1 and #ADAPTERS.gamma > #ADAPTERS.vanilla, "cannot enumerate the adapters")
+
+-- The stock exports a plain install's adapters use during startup; pack overrides stay in the lazy loader. A joint with a
+-- stock script is common code, since a plain install runs that script too: the plain install's run checks that its
+-- adapters read every export listed here, so a joint moved to a build's set fails there. A fresh table per build: the
+-- adapters wrap into it.
+local function stock_modules()
 	local function noop() end
-	local stock = {
+	return {
 		actor_status_sleep = {},
 		axr_companions = { is_assigned_item = noop, OnItemAfterMove = noop },
 		bind_container = { access_inventory = noop, containers = {} },
 		bind_stalker = { actor_binder = { load = noop, load_state = noop } },
 		death_manager = { create_release_item = noop },
-		game_fast_travel = { update_settings = noop },
 		game_relations = { reset_all_relations = noop },
 		inventory_upgrades = { save_state = noop, has_repair_info = noop },
 		item_backpack = { actor_on_item_use = noop, actor_on_item_take_from_box = noop, UICreateStash = { OnAccept = noop } },
@@ -32,17 +31,55 @@ local function install_stock(env, gamma)
 		tasks_guide = { is_guider_companion = noop, is_not_guider_companion = noop },
 		ui_options = { cont_vid_mode = noop },
 		ui_pda_radio_tab = { radio_ch = {}, radio_session = {} },
-		ui_sleep_dialog = { UISleep = { TestAndShow = noop, OnButtonSleep = noop } },
+		-- the stock sleep has no Immersive Sleep: the joint of coop_mods_fixes stays inactive and reads no class
+		ui_sleep_dialog = {},
 		utils_item = { detach_addon = noop },
 		xr_corpse_detection = { set_valuable_loot = noop },
 	}
-	for name, module in pairs(stock) do
-		if not gamma or not have_file(gamma .. "/" .. name .. ".script") then env[name] = module end
+end
+
+-- the names "module.export" of every export of stock_modules(), sorted
+local function stock_exports()
+	local out = {}
+	for name, module in pairs(stock_modules()) do
+		for key in pairs(module) do out[#out + 1] = name .. "." .. key end
+	end
+	table.sort(out)
+	return out
+end
+
+-- A view of a stock module that notes in reads every export an adapter reads or writes ("module.export"); one view per
+-- table, so a class keeps its identity.
+local function recorded(path, t, reads, views)
+	if views[t] then return views[t] end
+	local view = setmetatable({}, {
+		__index = function(_, k)
+			local key = path .. "." .. tostring(k)
+			reads[key] = true
+			local v = t[k]
+			if type(v) == "table" then return recorded(key, v, reads, views) end
+			return v
+		end,
+		__newindex = function(_, k, v)
+			reads[path .. "." .. tostring(k)] = true
+			t[k] = v
+		end,
+	})
+	views[t] = view
+	return view
+end
+
+local function install_stock(env, gamma, reads)
+	local views = {}
+	for name, module in pairs(stock_modules()) do
+		if not gamma or not have_file(gamma .. "/" .. name .. ".script") then
+			env[name] = reads and recorded(name, module, reads, views) or module
+		end
 	end
 	env.spairs = pairs
 end
 
-local function new_build(gamma)
+local function new_build(gamma, reads)
 	-- Each build needs its own globals, callbacks and ledger so lazy loading cannot leak mods between builds.
 	local env = {}
 	for key, value in pairs(_G) do env[key] = value end
@@ -51,8 +88,8 @@ local function new_build(gamma)
 	env.MODS_SCRIPT_DIR = gamma
 	env.dofile = function(path) return setfenv(assert(loadfile(path)), env)() end
 	env.dofile("tests/lua/support/stubs_mods.lua")
-	env.MODS_FILES = adapters
-	install_stock(env, gamma)
+	env.MODS_FILES = gamma and ADAPTERS.gamma or ADAPTERS.vanilla
+	install_stock(env, gamma, reads)
 	env.make_actor(env.vec3(0, 0, 0))
 	return env
 end
@@ -109,7 +146,16 @@ local function check_vanilla_status(env)
 		.. status_total .. " status entries, " .. individual .. " individual startup lines)")
 end
 
-local function run_build(build, mode, env)
+local function check_plain_joints(env, reads)
+	local exports, unread = stock_exports(), {}
+	for _, export in ipairs(exports) do
+		if not reads[export] then unread[#unread + 1] = export end
+	end
+	env.check(#unread == 0, "vanilla: the adapters of a plain install read every stock export it has (" .. #exports
+		.. " exports; unread: " .. table.concat(unread, ", ") .. ")")
+end
+
+local function run_build(build, mode, env, reads)
 	print("== attachment startup: " .. build .. " / " .. mode)
 	local startup, marked = {}, {}
 	local marked_count = 0
@@ -134,7 +180,7 @@ local function run_build(build, mode, env)
 	env.printe = env.printf
 	env.start_all(function(facade) modes.install(facade, mode) end)
 	env.printf, env.printe = printf, printf
-	for _, adapter in ipairs(adapters) do
+	for _, adapter in ipairs(env.MODS_FILES) do
 		local records = startup[adapter] or {}
 		print(string.format("%s (%d)", adapter, #records))
 		for _, record in ipairs(records) do print("  " .. record) end
@@ -151,6 +197,7 @@ local function run_build(build, mode, env)
 	env.check(marked_count == 0 and missed == 0, build .. ": no marked startup logs or missed attachment points ("
 		.. marked_count .. " marked lines, " .. missed .. " final ledger misses)")
 	if build == "vanilla" then check_vanilla_status(env) end
+	if reads then check_plain_joints(env, reads) end
 	passes, fails = passes + env.PASSES, fails + env.FAILS
 end
 
@@ -173,7 +220,8 @@ local function gamma_build()
 end
 
 for _, mode in ipairs(modes.names()) do
-	run_build("vanilla", mode, new_build())
+	local reads = {}
+	run_build("vanilla", mode, new_build(nil, reads), reads)
 	local gamma, reason = gamma_build()
 	if gamma then
 		run_build("G.A.M.M.A.", mode, gamma)

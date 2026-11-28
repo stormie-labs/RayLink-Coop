@@ -2,11 +2,11 @@
 -- skinning of a mutant a player killed, the game's own way. The mutant comes from the debug (spawn_object at a point 3 m from
 -- him, then kill); his machine sends the stock "the actor uses the body" callback (bind_monster sends it on the use key), the
 -- loot window opens, its "loot all" button makes the parts, and FDDA (liz_fdda_redone_mutant_skinning) adds its "mutant_skin"
--- animation to lam2 once the first part is in his inventory (coop_mods_xchg_fdda waits for it there). The probe watches lam2's
+-- animation to lam2 once the first part is in his inventory (coop_mods_fdda waits for it there). The probe watches lam2's
 -- queue for that animation and for its start.
 -- A process started with `-coop_probe skinp` (the Co-op client, the Server player) writes "[skin-stand] <step>", "done" at the
 -- end and "FAIL <step>: ..." for a step that did not happen in its time. A window that closes without the animation is named by
--- coop_mods_xchg_fdda itself: "[coop-mods] [xchg_fdda] skinning of body <id>: no animation, ...".
+-- coop_mods_fdda itself: "[coop-mods] [xchg_fdda] skinning of body <id>: no animation, ...".
 
 local MUTANT = "flesh_normal"
 local KNIFE = "wpn_knife"

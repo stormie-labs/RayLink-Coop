@@ -1,0 +1,3 @@
+# a build set: its part goes into the build the set is named after
+shared  common  gamedata
+raid    build   gamedata_gamma  tools/builds/raid.txt

@@ -1,0 +1,197 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- 52- Perk-Based Artefacts - Demonized, "less artefacts in stashes": attaches to zz_treasure_manager_pba_less_artys
+-- (physic_object_on_use_callback, clean_artys).
+-- PBA keeps its own eligibility and loot roll. Only its scheduling and completion change, on the process that writes
+-- the box (the co-op host, a map server in the Server mode; the same wrapper runs on both):
+--   a client's first opening reaches that process as container_opened (the engine hears of the search window, see
+--   coop_mods_items), and the clean runs LESS_ARTYS_DELAY later, once the treasure the opening asked for is in the box.
+
+local api = rawget(_G, "coop")
+
+local tostring, type, pairs, pcall = tostring, type, pairs, pcall
+
+local core = coop_mods_core
+local TAG = "pba_less_artys"
+local PBA = "zz_treasure_manager_pba_less_artys"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
+local installed_boxes = false
+
+-- PBA's clean would remove players' items in a session through two holes, both closed here:
+--   (A) a client's first opening reaches the writer as container_opened, and the clean runs LESS_ARTYS_DELAY (1 s)
+--       later, once the treasure the opening asked for is in the box. A junk artefact (af_chelust) the
+--       player put in within that second would be cleaned with it. The clean releases no item a player's character let go of
+--       in the last PUT_KEEP_MS: a box takes nothing from a player before it is opened, so such an item came in after the
+--       opening (or was taken out and put back). Everything else - what lay in the box, the treasure and the loot created
+--       for the opening, an NPC's - goes through PBA's own kind check and roll as in the stock; a kept item still uses its
+--       roll, so the others' chances do not move. A snapshot of the box at the opening would miss that treasure: it is
+--       asked for by another message and may come in after container_opened.
+--   (B) a player's death stash (coop_death_stash, the stock backpack stash container) is not in player_created_stashes,
+--       so the host's first opening would clean the junk artefacts out of it. It is never cleaned,
+--       on any path, and not put into PBA's table (its id is reused once the stash is gone).
+-- One line in the game log per kept item / per death stash, next to the item journal's lines:
+--   [coop-items] box <id> (<name>): kept <section> (id <id>) from the PBA less-artefacts clean: <nick> let it go N ms before the clean
+--   [coop-items] death stash <id> (<name>): the PBA less-artefacts clean is not run on a player's death stash; ...
+-- s: a client's box asks for its treasure at the same time, that goes through the world server. What a player puts in
+-- within this second is kept by the clean (guard_release); a death stash is never cleaned.
+local LESS_ARTYS_DELAY = 1
+local PUT_KEEP_MS = 60000 -- the clean runs about 1 s after the opening it is for; a stall of the game is far shorter
+local PUT_PRUNE_MIN = 256
+local puts, put_count, put_prune_at = {}, 0, PUT_PRUNE_MIN -- item id -> { at = time_global(), peer = peer }
+local death_noted = {} -- death stash ids whose line is written
+
+-- A player's character let go of `item` (the drop callback fires while the item still has its old parent).
+local function note_put(owner_id, item)
+	if not (core.active() and item and core.is_player(owner_id)) then return end
+	local id = item:id()
+	if type(id) ~= "number" then return end
+	local now = time_global()
+	if puts[id] == nil then put_count = put_count + 1 end
+	puts[id] = { at = now, peer = core.peer_of(owner_id) }
+	if put_count < put_prune_at then return end
+	for k, v in pairs(puts) do
+		if now - v.at > PUT_KEEP_MS then
+			puts[k] = nil
+			put_count = put_count - 1
+		end
+	end
+	put_prune_at = math.max(PUT_PRUNE_MIN, put_count * 2)
+end
+
+local installed_puts = false
+local function install_puts()
+	if installed_puts then return end
+	installed_puts = true
+	RegisterScriptCallback("actor_on_item_drop", function(item)
+		local ok, err = pcall(note_put, 0, item)
+		if not ok then core.report(TAG, "note a player's put", err) end
+	end)
+	RegisterScriptCallback("npc_on_item_drop", function(npc, item)
+		local ok, err = pcall(function() note_put(npc:id(), item) end)
+		if not ok then core.report(TAG, "note a player's put", err) end
+	end)
+end
+
+local function section_of(id)
+	local ok, sec = pcall(function()
+		local obj = level.object_by_id(id)
+		if obj then return obj:section() end
+		local se = alife():object(id)
+		return se and se:section_name()
+	end)
+	return ok and sec or "?"
+end
+
+-- PBA's alife_release_id while it cleans box `box_id`: a player's put is kept and written, the rest goes on to `release`.
+local function guard_release(box_id, box_name, release)
+	return function(id, ...)
+		local put = type(id) == "number" and puts[id]
+		local age = put and time_global() - put.at
+		if not (age and age <= PUT_KEEP_MS) then return release(id, ...) end -- a tail call: the journal still names PBA
+		local who = put.peer ~= nil and core.nick_of(put.peer) or nil
+		printf("[coop-items] box %d (%s): kept %s (id %d) from the PBA less-artefacts clean: %s let it go %d ms before the clean",
+			box_id, tostring(box_name), tostring(section_of(id)), id, tostring(who or ("peer " .. tostring(put.peer))), age)
+	end
+end
+
+local function skip_death_stash(box)
+	local id = box:id()
+	if death_noted[id] then return end
+	death_noted[id] = true
+	local n, list = 0, {}
+	local is_af = rawget(_G, "IsArtefact")
+	pcall(function()
+		box:iterate_inventory_box(function(_, item)
+			n = n + 1
+			if is_af and is_af(item) and #list < 16 then list[#list + 1] = item:section() .. "#" .. item:id() end
+		end, box)
+	end)
+	printf("[coop-items] death stash %d (%s): the PBA less-artefacts clean is not run on a player's death stash; %d item(s) in it, artefacts: %s",
+		id, tostring(box:name()), n, #list > 0 and table.concat(list, " ") or "-")
+end
+
+-- Retain the stock PBA callback and the closure carrying its settings/junk rules.
+-- Intercept only its scheduling call, and postpone the stock callback's box mark
+-- in the actual table read by save_state and by the world-state sharing layer.
+local function install_boxes()
+	if installed_boxes then return end
+	local mod = core.mod(PBA)
+	local ok, clean = core.wrap(mod, "clean_artys", PBA .. ".clean_artys", nil, PBA, OPTIONAL)
+	if not ok then return end
+	local sequence = 0
+	local pending = setmetatable({}, { __mode = "k" })
+	installed_boxes = core.wrap(mod, "physic_object_on_use_callback", PBA .. ".physic_object_on_use_callback", function(orig)
+		return function(box, ...)
+			if box and box:section() == coop_death.STASH_SECTION then -- (B): single player too (a co-op world opened without a session)
+				if not core.active() or coop_mode.writes(box:id()) then skip_death_stash(box) end
+				return
+			end
+			if not core.active() then return orig(box, ...) end
+			local id, name = box:id(), box:name()
+			if not coop_mode.writes(id) then return end
+			local boxes = core.find_local(mod, "boxes")
+			if not boxes then return end
+			local queued = pending[boxes]
+			if not queued then queued = {}; pending[boxes] = queued end
+			if queued[id] then return end
+
+			local env = getfenv(clean)
+			local saved, schedule = rawget(env, "CreateTimeEvent"), env.CreateTimeEvent
+			rawset(env, "CreateTimeEvent", function(group, action, delay, callback, ...)
+				if group ~= "pba_less_artys" or action ~= "pba_less_artys" then
+					return schedule(group, action, delay, callback, ...)
+				end
+				sequence = sequence + 1
+				schedule(group, tostring(id) .. ":" .. sequence, delay, function(...)
+					queued[id] = nil
+					local current = level.object_by_id(id)
+					if boxes[id] or not (coop_mode.writes(id) and current and current:name() == name
+						and core.find_local(mod, "boxes") == boxes) then return true end
+					-- (A): PBA's own global, shadowed in its module for this one call (as CreateTimeEvent above)
+					local release = rawget(env, "alife_release_id")
+					rawset(env, "alife_release_id", guard_release(id, name, release or env.alife_release_id))
+					local ok, complete = pcall(callback, ...)
+					rawset(env, "alife_release_id", release)
+					if ok and complete then boxes[id] = true end
+					if not ok then core.report(TAG, "clean treasure box", complete) end
+					return true
+				end, ...)
+				queued[id] = true
+			end)
+			local ok, err = pcall(orig, box, ...)
+			rawset(env, "CreateTimeEvent", saved)
+			if queued[id] then boxes[id] = nil end
+			if not ok then core.report(TAG, "queue treasure box", err) end
+		end
+	end, PBA, REQUIRED)
+end
+
+-- A client's window: the writer of the box runs PBA's callback for the opening, after the delay above. The callback is
+-- taken by value once the wrapper above is in.
+local function install_opened()
+	local ready, less_artys = core.wrap(core.mod(PBA), "physic_object_on_use_callback",
+		PBA .. ".physic_object_on_use_callback", nil, PBA, OPTIONAL)
+	if not ready then return end
+	core.listen("container_opened", function(_, id)
+		if not coop_mode.writes(id) then return end
+		CreateTimeEvent("coop_mods_box", "less_artys_" .. id, LESS_ARTYS_DELAY, function()
+			if not coop_mode.writes(id) then return true end
+			local box = level.object_by_id(id)
+			local ok, e = pcall(function() return box and box:section() ~= coop_death.STASH_SECTION and less_artys(box) end)
+			if not ok then core.report(TAG, "less artefacts", e) end
+			return true
+		end)
+	end)
+end
+
+-- axr_main loads every script before it starts any of them. Install the PBA
+-- wrapper before the opening listener takes the box callback in its start hook.
+if api then core.install(TAG, "wrap treasure boxes", install_boxes) end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	core.install(TAG, "wrap treasure boxes", install_boxes)
+	core.install(TAG, "install_box_rolls", install_opened)
+	if installed_boxes then core.install(TAG, "watch players' puts into boxes", install_puts) end
+end

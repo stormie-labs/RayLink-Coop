@@ -4,10 +4,12 @@ MODE = which
 dofile("tests/lua/support/stubs_mods.lua")
 
 -- fake mods (present before the start, like real scripts)
-EF_LIVE = { XP = 0 }
-experience_core = { save_state = function(m)
-	m.experience_framework_savedata = m.experience_framework_savedata or {}
-	m.experience_framework_savedata.XP = EF_LIVE.XP
+-- A key with sub-keys of its own, registered by this test (an isolated registry key): XP is the player's part, nls_storage
+-- the world's.
+SUBS_LIVE = { XP = 0 }
+subs_fixture = { save_state = function(m)
+	m.subs_fixture_savedata = m.subs_fixture_savedata or {}
+	m.subs_fixture_savedata.XP = SUBS_LIVE.XP
 end }
 wd_core = {}
 -- New Player Experience keeps what it has shown in the save (npe_director.save_state: m.npe.npe_state[deck][set].played),
@@ -27,16 +29,35 @@ game_fast_travel = { save_state = function(m)
 	m.fast_travel_system = { spawned_travel_zones = { 11, 12 }, zone_spawn_version = 3, survival_paused = false, stored_satiety = 1,
 		locations_found = FFT_LIVE.locations_found, cooldowns = FFT_LIVE.cooldowns }
 end }
-haru_skills = { creature_on_before_hit = function() end }
+-- Haru's skills: a world correction of skills_levels reads them again (load_state) and rebuilds their bonuses (on_game_load)
+HARU_CALLS = {}
+local function haru_strength(m)
+	local s = m and m.skills_levels
+	return type(s) == "table" and s.strength or nil
+end
+haru_skills = { creature_on_before_hit = function() end,
+	load_state = function(m) HARU_CALLS[#HARU_CALLS + 1] = "load:" .. tostring(haru_strength(m)) end,
+	on_game_load = function()
+		HARU_CALLS[#HARU_CALLS + 1] = "rebuild:" .. tostring(haru_strength(alife_storage_manager.get_state()))
+	end,
+}
 perk_based_artefacts = { process_artefacts = function() end }
+
+-- the adapters that register the tutorials', the fast travel and the skills keys (by their names: the harness list does not
+-- name them)
+for _, n in ipairs(listed_present({ "coop_mods_fair_fast_travel", "coop_mods_gamma_skill_system", "coop_mods_npe" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 
 if which == "client" then
 	print("== pdata (client)")
 	make_actor()
 	start_all()
 	local P = coop_mods_pdata
-	check(P.owns("experience_framework_savedata") and P.owns("skills_levels")
-		and P.owns("perk_based_artefacts_cooldowns"), "mod keys registered (EF, skills, PBA)")
+	P.register("subs_fixture_savedata", { subs = { "XP" }, prime = { "subs_fixture" } })
+	check(P.owns("subs_fixture_savedata") and P.owns("skills_levels")
+		and P.owns("perk_based_artefacts_cooldowns"), "keys registered (a key with sub-keys, skills, PBA)")
 	check(not P.owns("wd_bracer_worn"), "Wearable Devices is not adapted (clean room, 2026-10-29)")
 	check(not P.owns("sleep") and not P.owns("RF_freq"), "stock keys left to coop_economy_mdata")
 	-- Owner 2026-11-16: "the tutorial menu starts again and again, after a level change I am taught everything anew, as if the
@@ -46,7 +67,7 @@ if which == "client" then
 
 	-- 1. first join: no record for this character -> the host's values are dropped
 	local save = {
-		experience_framework_savedata = { XP = 999, nls_storage = { npc = 3 } }, -- the host's XP
+		subs_fixture_savedata = { XP = 999, nls_storage = { npc = 3 } }, -- the host's XP
 		skills_levels = { strength = 9 },
 		npe = { npe_state = { gamma = { gun = { played = true } } } }, -- the host's (a world server's: nobody played anything)
 		fast_travel_system = { spawned_travel_zones = { 11, 12 }, zone_spawn_version = 3, locations_found = 7, cooldowns = { ft = 900 } },
@@ -59,11 +80,11 @@ if which == "client" then
 		perk_based_artefacts_lucifer_condition = 0.3,
 	}
 	local seen_at_load
-	RegisterScriptCallback("load_state", function(m) seen_at_load = { xp = m.experience_framework_savedata.XP, sk = m.skills_levels } end)
+	RegisterScriptCallback("load_state", function(m) seen_at_load = { xp = m.subs_fixture_savedata.XP, sk = m.skills_levels } end)
 	alife_storage_manager.CALifeStorageManager_load(save)
 	local m = alife_storage_manager.get_state()
 	check(m.skills_levels == nil, "new player: the host's values are not taken")
-	check(m.experience_framework_savedata.XP == nil and m.experience_framework_savedata.nls_storage.npc == 3,
+	check(m.subs_fixture_savedata.XP == nil and m.subs_fixture_savedata.nls_storage.npc == 3,
 		"sub-keys: player part cleared, world part (nls_storage) kept")
 	check(seen_at_load and seen_at_load.xp == nil and seen_at_load.sk == nil, "load_state already saw the player's values")
 	check(m.coop_mods_pdata == nil, "other players' records dropped on the client")
@@ -79,7 +100,7 @@ if which == "client" then
 		"fast travel: the zones spawned in the world stay the host's")
 
 	-- 2. report
-	EF_LIVE.XP = 42
+	SUBS_LIVE.XP = 42
 	m.skills_levels = { strength = 2 }
 	SENT = {}
 	NOW = NOW + 20000
@@ -87,8 +108,8 @@ if which == "client" then
 	local piece, raw = sent("mods.pd")
 	check(piece and raw.target == 0, "report sent to the host")
 	local d = coop_mods_core.deser(piece.d)
-	check(d and d.experience_framework_savedata.XP == 42 and d.skills_levels.strength == 2, "report carries primed values")
-	check(d.experience_framework_savedata.nls_storage == nil, "report carries only the listed sub-keys")
+	check(d and d.subs_fixture_savedata.XP == 42 and d.skills_levels.strength == 2, "report carries primed values")
+	check(d.subs_fixture_savedata.nls_storage == nil, "report carries only the listed sub-keys")
 	check(d.npe and d.npe.npe_state.gamma.gun.played == false, "the report carries the tutorials' state as the mod saves it")
 	check(d.fast_travel_system and d.fast_travel_system.cooldowns.ft == 0 and d.fast_travel_system.spawned_travel_zones == nil,
 		"and the player's part of the fast travel state, without the world's zones")
@@ -104,17 +125,17 @@ if which == "client" then
 
 	-- 3. level change in the same session: the stash builds on the host's record -> stash wins
 	m.skills_levels = { strength = 5 } -- not reported yet
-	local s5 = coop_mods_core.ser({ skills_levels = { strength = 5 }, experience_framework_savedata = { XP = 43 } })
+	local s5 = coop_mods_core.ser({ skills_levels = { strength = 5 }, subs_fixture_savedata = { XP = 43 } })
 	STASH.coop_mods_pdata = "TOK1|" .. s5
 	alife_storage_manager.CALifeStorageManager_load({
-		skills_levels = { strength = 9 }, experience_framework_savedata = { XP = 999 },
+		skills_levels = { strength = 9 }, subs_fixture_savedata = { XP = 999 },
 		coop_mods_pdata = { ["500"] = { t = "TOK1", d = { skills_levels = { strength = 2 } } } },
 	})
 	m = alife_storage_manager.get_state()
-	check(m.skills_levels.strength == 5 and m.experience_framework_savedata.XP == 43, "same lineage: the newer session data wins")
+	check(m.skills_levels.strength == 5 and m.subs_fixture_savedata.XP == 43, "same lineage: the newer session data wins")
 
 	-- 3'. perk artefacts across a level change: his own statuses and Lucifer condition, not the host's
-	STASH.coop_mods_pdata = "TOK1|" .. coop_mods_core.ser({ skills_levels = { strength = 5 }, experience_framework_savedata = { XP = 43 },
+	STASH.coop_mods_pdata = "TOK1|" .. coop_mods_core.ser({ skills_levels = { strength = 5 }, subs_fixture_savedata = { XP = 43 },
 		perk_based_artefacts_status_effects = { af_moh = { time = 60 } }, perk_based_artefacts_lucifer_condition = 0.8 })
 	alife_storage_manager.CALifeStorageManager_load({
 		perk_based_artefacts_status_effects = { af_lucifer_overcharge = { time = 1800 } }, perk_based_artefacts_lucifer_condition = 0.3,
@@ -157,7 +178,7 @@ if which == "client" then
 	coop.world_epoch = function() return world_epoch end
 	local leaving_seen
 	RegisterScriptCallback("coop_on_world_leaving", function(epoch) leaving_seen = epoch end)
-	EF_LIVE.XP = 77 -- changed 3 s ago: the 15 s report has not come yet
+	SUBS_LIVE.XP = 77 -- changed 3 s ago: the 15 s report has not come yet
 	m.skills_levels = { strength = 6 }
 	SENT = {}
 	coop_main.on_world_leaving(5)
@@ -172,16 +193,16 @@ if which == "client" then
 	check(sent("mods.pd") == nil and STASH.coop_mods_pdata:sub(1, 8) == "@load:5|", "no report after it in this world")
 	world_epoch = 5
 	alife_storage_manager.CALifeStorageManager_load({
-		skills_levels = { strength = 9 }, experience_framework_savedata = { XP = 999 },
+		skills_levels = { strength = 9 }, subs_fixture_savedata = { XP = 999 },
 		-- the host stored the older report under a new token after the client's last ack: the tokens do not match
-		coop_mods_pdata = { ["500"] = { t = "TOK2", d = { skills_levels = { strength = 5 }, experience_framework_savedata = { XP = 43 } } } },
+		coop_mods_pdata = { ["500"] = { t = "TOK2", d = { skills_levels = { strength = 5 }, subs_fixture_savedata = { XP = 43 } } } },
 	})
 	m = alife_storage_manager.get_state()
-	check(m.skills_levels.strength == 6 and m.experience_framework_savedata.XP == 77,
+	check(m.skills_levels.strength == 6 and m.subs_fixture_savedata.XP == 77,
 		"the state kept at the start of the load is what the player has after it (" .. tostring(m.skills_levels and m.skills_levels.strength) .. ")")
 	check(STASH.coop_mods_pdata:sub(1, 5) == "TOK2|", "from then on the stash builds on the save's record again")
 	SENT = {}
-	EF_LIVE.XP = 78
+	SUBS_LIVE.XP = 78
 	NOW = NOW + 20000
 	SendScriptCallback("actor_on_update")
 	check(sent("mods.pd") ~= nil, "and the reports go on in the new world")
@@ -189,7 +210,7 @@ if which == "client" then
 	-- again ("script event 'mods.pd' from #2 dropped: sender is not in the world yet"). It was this machine's last report,
 	-- the state kept for the load equals it, and nothing changed after the load: the first report of the new world must go
 	-- all the same, or the world's record misses it until the next change.
-	EF_LIVE.XP = 79
+	SUBS_LIVE.XP = 79
 	SENT = {}
 	NOW = NOW + 20000
 	SendScriptCallback("actor_on_update")
@@ -198,17 +219,17 @@ if which == "client" then
 	SENT = {}
 	coop_main.on_world_leaving(6)
 	alife_storage_manager.CALifeStorageManager_load({
-		skills_levels = { strength = 9 }, experience_framework_savedata = { XP = 999 },
-		coop_mods_pdata = { ["500"] = { t = "TOK2", d = { skills_levels = { strength = 6 }, experience_framework_savedata = { XP = 78 } } } },
+		skills_levels = { strength = 9 }, subs_fixture_savedata = { XP = 999 },
+		coop_mods_pdata = { ["500"] = { t = "TOK2", d = { skills_levels = { strength = 6 }, subs_fixture_savedata = { XP = 78 } } } },
 	})
 	m = alife_storage_manager.get_state()
-	check(m.experience_framework_savedata.XP == 79, "the state kept as he left is what he has after the load")
+	check(m.subs_fixture_savedata.XP == 79, "the state kept as he left is what he has after the load")
 	SENT = {}
 	NOW = NOW + 20000
 	SendScriptCallback("actor_on_update")
 	local again = sent("mods.pd")
 	local da = again and coop_mods_core.deser(again.d)
-	check(da and da.experience_framework_savedata.XP == 79,
+	check(da and da.subs_fixture_savedata.XP == 79,
 		"nothing changed since the dropped report: the first report of the new world still goes")
 	-- kept for another world (the host loaded a save while this one was coming): not this world's
 	STASH.coop_mods_pdata = "@load:9|" .. s5
@@ -222,7 +243,7 @@ if which == "client" then
 	coop.world_epoch = nil
 
 	-- 3c. a kept state whose load never came (a transition called off): after KEPT_MS the reports go on
-	EF_LIVE.XP = 90
+	SUBS_LIVE.XP = 90
 	coop_main.on_world_leaving(6)
 	SENT = {}
 	NOW = NOW + 20000
@@ -235,7 +256,7 @@ if which == "client" then
 	do
 		local real_hid = coop_mods_core.hid
 		coop_mods_core.hid = function() return 0 end
-		alife_storage_manager.CALifeStorageManager_load({ skills_levels = { strength = 9 }, experience_framework_savedata = { XP = 999 } })
+		alife_storage_manager.CALifeStorageManager_load({ skills_levels = { strength = 9 }, subs_fixture_savedata = { XP = 999 } })
 		coop_mods_core.hid = real_hid
 		SENT = {}
 		NOW = NOW + 20000
@@ -253,6 +274,23 @@ if which == "client" then
 	})
 	m = alife_storage_manager.get_state()
 	check(m.skills_levels.strength == 1, "other lineage: the record from the save wins")
+
+	-- 4b. a world correction of his skills (mods.pd_fix): the mod reads them again (load_state, the key's prime), then the
+	-- skill system adapter has it rebuild the bonuses they give (haru_skills.on_game_load), as a load does
+	local function correct_skills(strength)
+		coop_main.on_event("mods.pd_fix", coop_main.encode({ k = "skills_levels", v = coop_mods_core.ser({ strength = strength }) }), 0)
+	end
+	HARU_CALLS = {}
+	correct_skills(4)
+	check(table.concat(HARU_CALLS, ",") == "load:4,rebuild:4",
+		"a skills correction reloads his skills, then rebuilds Haru's bonuses from them (" .. table.concat(HARU_CALLS, ",") .. ")")
+	local rebuild = haru_skills.on_game_load
+	haru_skills.on_game_load = function() error("rebuild broke", 0) end
+	correct_skills(3)
+	check(log_has("progress correction could not rebuild Haru bonuses") ~= nil
+		and alife_storage_manager.get_state().skills_levels.strength == 3,
+		"a rebuild that fails is said in the log, and the corrected skills stay")
+	haru_skills.on_game_load = rebuild
 
 	-- 5. single player is untouched
 	MODE = "sp"

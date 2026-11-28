@@ -1,13 +1,16 @@
--- Anomaly Coop: generates gamedata\configs\coop_route_stock.ltx and coop_route_gamma.ltx (rulings F2-28, F2-29):
--- a script that calls world functions does not run on a client, as before F2 T10.
+-- Anomaly Coop: generates gamedata\configs\coop_route_stock.ltx and gamedata_gamma\configs\coop_route_gamma.ltx (rulings
+-- F2-28, F2-29): a script that calls world functions does not run on a client, as before F2 T10. The GAMMA list lies in
+-- the build's set (tools\sets.txt): the launcher installs it with that build only.
 -- Usage (repository root; tools\test_lua.cmd builds the runner):
 --   set GAMMA_SCRIPTS=E:\AnomalyCoopGamma\gamedata\scripts&& temp\lua\runlua.exe tools\gen_route_world.lua
 -- STOCK_SCRIPTS (default ..\anomaly-ref\unpacked\scripts, the unpacked Anomaly 1.5.3 db) overlaid by
--- engine\gamedata\scripts (monolith) and gamedata\scripts (ours) gives the stock set; GAMMA_SCRIPTS is GAMMA's loose
--- scripts folder (without it only coop_route_stock.ltx is written).
+-- engine\gamedata\scripts (monolith) and gamedata\scripts (ours, the common set) gives the stock set; the scripts of a
+-- build's set are never stock. GAMMA_SCRIPTS is GAMMA's loose scripts folder (without it only coop_route_stock.ltx is
+-- written).
 -- A script (key as the engine's routes::script_key gives it) is written "= host" when
 --   1. its file calls a WORLD function below (a plain, case-sensitive substring);
---   2. it has no [route_scripts] rule of its own in the other configs\coop_route*.ltx / coop_compat_*.ltx;
+--   2. it has no [route_scripts] rule of its own in the other coop_route*.ltx / coop_compat_*.ltx of the configs folders of
+--      every set (gamedata\configs, gamedata_gamma\configs: the route stub reads them all);
 --   3. the Lua filter before F2 T10 did not run it on a client: it keyed a file by its base name and took that name's
 --      [route_scripts] rule (the same entries now; its blocked is host), a name without a rule was host.
 -- Registrations do not matter for the choice (a function is routed by the file that defines it, whoever registers it,
@@ -18,6 +21,7 @@
 -- route_shim_generated_lists_do_not_shadow_rules check fails when a hand rule matches a generated key, review N1).
 local BS = string.char(92)
 local CFG = "gamedata" .. BS .. "configs" .. BS
+local CFG_GAMMA = "gamedata_gamma" .. BS .. "configs" .. BS
 local OUT_STOCK, OUT_GAMMA = "coop_route_stock.ltx", "coop_route_gamma.ltx"
 
 local function env_dir(name, default)
@@ -133,7 +137,7 @@ local function survey(files, skip_keys)
 	return rows, #keys, with_world, with_rule
 end
 
-local function write(name, title, source_line, rows, scanned, with_world, with_rule)
+local function write(folder, name, title, source_line, rows, scanned, with_world, with_rule)
 	local out = {}
 	local function add(s) out[#out + 1] = s end
 	local literal = 0
@@ -167,11 +171,11 @@ local function write(name, title, source_line, rows, scanned, with_world, with_r
 		add(string.format("%-40s = host   ; %3d | %s%s", r.key, r.calls, #regs > 0 and table.concat(regs, " ") or "-", more))
 	end
 	add("")
-	local fh = assert(io.open(CFG .. name, "wb"))
+	local fh = assert(io.open(folder .. name, "wb"))
 	fh:write(table.concat(out, "\n"))
 	fh:close()
 	print(string.format("%s: %d scripts = host (%d scanned, %d with world calls, %d of those have a rule, %d register "
-		.. "a handler literally)", CFG .. name, #rows, scanned, with_world, with_rule, literal))
+		.. "a handler literally)", folder .. name, #rows, scanned, with_world, with_rule, literal))
 end
 
 -- stock: the db, then monolith's and our loose scripts over it
@@ -186,7 +190,7 @@ if n < 100 then
 	os.exit(4)
 end
 local stock_rows, s_scanned, s_world, s_rule = survey(stock_files, {})
-write(OUT_STOCK, "stock Anomaly scripts", STOCK .. " + engine\\gamedata\\scripts + gamedata\\scripts", stock_rows,
+write(CFG, OUT_STOCK, "stock Anomaly scripts", STOCK .. " + engine\\gamedata\\scripts + gamedata\\scripts", stock_rows,
 	s_scanned, s_world, s_rule)
 
 if not GAMMA then
@@ -198,5 +202,5 @@ for _, path in ipairs(list(GAMMA, true)) do gamma_files[coop_native.script_key("
 local in_stock = {}
 for _, r in ipairs(stock_rows) do in_stock[r.key] = true end
 local gamma_rows, g_scanned, g_world, g_rule = survey(gamma_files, in_stock)
-write(OUT_GAMMA, "GAMMA's loose scripts", GAMMA .. " (keys already in " .. OUT_STOCK .. " left out)", gamma_rows,
+write(CFG_GAMMA, OUT_GAMMA, "GAMMA's loose scripts", GAMMA .. " (keys already in " .. OUT_STOCK .. " left out)", gamma_rows,
 	g_scanned, g_world, g_rule)

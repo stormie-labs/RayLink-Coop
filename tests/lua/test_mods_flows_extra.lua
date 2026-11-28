@@ -126,7 +126,16 @@ zzzz_arti_jamming_repairs = { is_part = function() return true end,
 arti_jamming = { try_replace_part = function() ORIG_REPLACE = true end, is_barrel = function(s) return s == "barrel" end, reset_cgd = function() end }
 haru_quick_action_wheel_mcm = { TAB_MANAGER = { classes = { item = { is_obj = true }, action = {} } } }
 
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
+-- the tick service of the harvester's watch (coop_route.every), started as coop_route's own on_game_start does in the game
+local route = rawget(_G, "coop_route") or load_script("coop_route")
+route.on_game_start()
 local C = coop_mods_core
 SendScriptCallback("actor_on_first_update")
 SendScriptCallback("actor_on_update")

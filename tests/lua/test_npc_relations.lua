@@ -187,16 +187,64 @@ for _, role in ipairs(names) do
 	AddScriptCallback("on_enemy_eval")
 	AddScriptCallback("physic_object_on_hit_callback")
 	if role ~= "srv_map" then tasks_skyfall.on_game_start() end
-	if role == "hostplay" or role == "srv_world" then load_script("coop_mods_nta").on_game_start() end
+	-- The task adapter starts on every process, as in the game: the Skyfall task's character hooks are its own, on the
+	-- relations' questions (K8).
+	if role ~= "none" then load_script("coop_mods_nta").on_game_start() end
+	-- Sin's adapter starts before coop_npc_relations in the game's file-name order and asks the relations' questions.
+	if our_file("scripts", "coop_mods_gamma_sin_mutants.script") then load_script("coop_mods_gamma_sin_mutants").on_game_start() end
 	-- A missing adapter gives real behavioural red failures, not a missing-file exception.
-	local f = io.open("gamedata/scripts/coop_npc_relations.script", "r")
 	local adapter = {}
-	if f then f:close(); adapter = load_script("coop_npc_relations"); adapter.on_game_start() end
+	if our_file("scripts", "coop_npc_relations.script") then adapter = load_script("coop_npc_relations"); adapter.on_game_start() end
 	if role == "srv_map" then tasks_skyfall.on_game_start() end
 	local leads = role == "hostplay" or role == "srv_map"
 	local active = role ~= "none"
 	local function clear() for k in pairs(writes) do writes[k] = nil end end
 	local function has(src, cid, value) return writes[src .. ":" .. cid] == value end
+
+	-- The common relations file names no script of the Skyfall task or of Sin: their adapters hold those hooks.
+	local relations_source = read("gamedata/scripts/coop_npc_relations.script")
+	check(not relations_source:find("tasks_skyfall", 1, true) and not relations_source:find("grok_sin_allied_to_mutants", 1, true),
+		role .. " coop_npc_relations names no Skyfall or Sin script")
+	-- K8: the relations' questions about a character are public; the adapters of the Skyfall and Sin mods ask them.
+	if active then
+		check(type(adapter.is_character) == "function" and adapter.is_character(500) == true
+			and adapter.is_character(600) == true, role .. " K8 is_character: a seated player's character is one")
+		check(type(adapter.is_character) == "function" and adapter.is_character(101) == false
+			and adapter.is_character(nil) == false, role .. " K8 is_character: an NPC or no id is none")
+		check(type(adapter.character_faction) == "function" and adapter.character_faction(600) == "freedom"
+			and adapter.character_faction(500) == "greh", role .. " K8 character_faction names the character's faction")
+		if leads then
+			check(type(adapter.character_body) == "function" and adapter.character_body(500) == a,
+				role .. " K8 character_body: the character's body on this map")
+			local as, scene
+			local back = type(adapter.as_character) == "function" and adapter.as_character(500, function(x)
+				as, scene = coop_tasks.personal_character(), db.actor:id()
+				return x
+			end, "ran")
+			check(back == "ran" and as == 500 and scene == 500 and db.actor:id() == 0 and personal == nil,
+				role .. " K8 as_character runs as that character and gives the scene back")
+		end
+		-- a save loaded before the session waits; the first enter_session in the session reads it, and only once
+		local record = { [200] = { all = "friend", chars = { [600] = "enemy" } } }
+		local session_is = coop.is_active
+		coop.is_active = function() return false end
+		adapter.load_state({ coop_npc_relations_v1 = record })
+		local off = type(adapter.enter_session) == "function" and adapter.enter_session()
+		coop.is_active = session_is
+		local on = type(adapter.enter_session) == "function" and adapter.enter_session()
+		record[200].chars[600] = "neutral" -- read already: what the save held at the load stays
+		local first = {}; adapter.save_state(first)
+		local p = first.coop_npc_relations_v1 and first.coop_npc_relations_v1[200]
+		check(off == false and on == true and p and p.all == "friend" and p.chars[600] == "enemy",
+			role .. " K8 enter_session reads a save loaded before the session (" .. tostring(off) .. ", " .. tostring(on) .. ")")
+		adapter.set_squad_relation_for(q, "friend", 600)
+		if type(adapter.enter_session) == "function" then adapter.enter_session() end
+		local second = {}; adapter.save_state(second)
+		p = second.coop_npc_relations_v1 and second.coop_npc_relations_v1[200]
+		check(p and p.chars[600] == "friend", role .. " K8 enter_session reads that save once: a later choice stays")
+		adapter.load_state({})
+		clear()
+	end
 
 	-- m07: explicit audience includes offline recipients and late participants.
 	q:set_squad_relation("friend")

@@ -48,18 +48,16 @@ coop.levels = {
 	map_servers = function() return { { bridge = BRIDGE_A }, { bridge = BRIDGE_B } } end,
 }
 
--- Follow axr_main's game-start order. The missing adapter leaves the stock callbacks in place
--- so the red run sees the actual local toggle / missing request behavior.
-local adapter = io.open("gamedata/scripts/coop_mods_hf_toggles.script", "r")
-if adapter then
-	adapter:close()
-	for i, name in ipairs(MODS_FILES) do
-		if name == "coop_mods_hf" then
-			table.insert(MODS_FILES, i + 1, "coop_mods_hf_toggles")
-			break
-		end
-	end
+-- axr_main's game-start order (MODS_FILES, the set folders' coop_mods_* in name order): the alarm is Gadgets' adapter's
+-- (coop_mods_trade_computer), the fan the Expansion's (coop_mods_hf_expansion); both use Hideout Furniture's toggle.
+check(our_file("scripts", "coop_mods_trade_computer.script") and our_file("scripts", "coop_mods_hf_expansion.script")
+	and not our_file("scripts", "coop_mods_hf_toggles.script"), "each device's toggle is in its own mod's adapter")
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
 end
+table.sort(MODS_FILES)
 start_all()
 
 -- Dot Marks stores this function while scanning, then invokes the saved function on key release.

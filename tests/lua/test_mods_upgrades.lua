@@ -31,9 +31,7 @@ load_script("coop_mods_core")
 local function install(mod)
 	inventory_upgrades = mod
 	-- Before the implementation exists, run the stock behaviour so RED proves the queue/flag bug.
-	local file = io.open("gamedata/scripts/coop_mods_upgrades.script", "rb")
-	if not file then return nil end
-	file:close()
+	if not our_file("scripts", "coop_mods_upgrades.script") then return nil end
 	local adapter = load_script("coop_mods_upgrades")
 	adapter.on_game_start()
 	return adapter

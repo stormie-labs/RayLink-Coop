@@ -119,6 +119,8 @@ for _, mode in ipairs(modes.names()) do
 	monster_callbacks()
 	-- GAMMA's grok_bo deliberately disables this handler; a callback swap cannot restore it.
 	grok_bo = {}
+	-- Momopate's tweaks are installed: their claw, sandstone and lighthouse functions above are its file's
+	momopate_pba_tweaks = {}
 	pba.npc_on_death_callback = function() end
 	-- The real world helper calls sim:create, bypassing _G.alife_create.
 	local real_create_item_calls = 0
@@ -133,7 +135,11 @@ for _, mode in ipairs(modes.names()) do
 	load_script("coop_main")
 	load_script("coop_mode")
 	load_script("coop_mods_core")
-	load_script("coop_mods_perks")
+	-- the adapters on the perks, in file-name order as axr_main starts them: the balancer's (Momopate's tweaks), the mod's
+	-- one adapter (G.A.M.M.A. Artefacts Reinvention), Close Quarter Combat's (Grok's ballistics)
+	local ADAPTERS = { "coop_mods_gamma_actor_damage_balancer", "coop_mods_gamma_artefacts_reinvention",
+		"coop_mods_gamma_close_quarter_combat" }
+	for _, n in ipairs(ADAPTERS) do load_script(n) end
 	AddScriptCallback("npc_on_death_callback")
 	AddScriptCallback("npc_on_before_hit")
 	AddScriptCallback("monster_on_before_hit")
@@ -143,8 +149,21 @@ for _, mode in ipairs(modes.names()) do
 	coop_main.on_game_start()
 	modes.install(coop_mode, mode)
 	coop_mods_core.on_game_start()
-	coop_mods_perks.on_game_start()
-	coop_mods_perks.on_game_start() -- also verifies an adapter cannot install duplicate callbacks/wrappers
+	local attached = {}
+	local wrap = coop_mods_core.wrap
+	coop_mods_core.wrap = function(tbl, key, label, make, ...)
+		if make and (key == "on_death" or tbl == pba.artefact_on_npc_death_functions) then
+			attached[label] = debug.getinfo(2, "S").source
+		end
+		return wrap(tbl, key, label, make, ...)
+	end
+	for _, n in ipairs(ADAPTERS) do _G[n].on_game_start() end
+	coop_mods_gamma_artefacts_reinvention.on_game_start() -- also verifies an adapter cannot install duplicate callbacks/wrappers
+	coop_mods_core.wrap = wrap
+	for _, label in ipairs({ "pba.claw_death", "pba.dragon_death", "pba.money_death" }) do
+		check(attached[label] and attached[label]:match("coop_mods_gamma_artefacts_reinvention%.script$"),
+			mode .. ": the adapter attaches " .. label .. " (" .. tostring(attached[label]) .. ")")
+	end
 	local original_report = coop_mods_core.report
 	coop_mods_core.report = function(...) errors = errors + 1; return original_report(...) end
 	local function equip(...)
@@ -422,7 +441,7 @@ for _, mode in ipairs(modes.names()) do
 				return base_props.af_kogot:on_death(actor, 2, {}, {}, victim, who, h, b)
 			end }
 		perk_based_artefacts = base_mod
-		load_script("coop_mods_perks").on_game_start()
+		load_script("coop_mods_gamma_artefacts_reinvention").on_game_start()
 		SENT = {}
 		local base_body = corpse()
 		base_mod.process_artefacts(base_mod.artefact_on_monster_death_functions, base_body, actor, { type = 1 }, 2)
@@ -433,5 +452,26 @@ for _, mode in ipairs(modes.names()) do
 	end
 	check(registered.perk_based_artefacts_cooldowns and registered.perk_based_artefacts_lucifer_condition,
 		"existing saved player keys still registered")
+	check(not registered.skills_levels, "the PBA adapter registers no Skill System key")
+
+	-- G.A.M.M.A. Skill System Balance (haru_skills) has its own adapter: the leader gives no skill experience for another
+	-- player's hit; the mod's handler registered by value is swapped for the wrapped one at the first update.
+	SKILL_XP = 0
+	modes.install(coop_mode, mode)
+	haru_skills = { creature_on_before_hit = from_script("haru_skills", "return function() SKILL_XP = SKILL_XP + 1 end") }
+	AddScriptCallback("npc_on_before_hit")
+	RegisterScriptCallback("npc_on_before_hit", haru_skills.creature_on_before_hit)
+	local present = our_file("scripts", "coop_mods_gamma_skill_system.script") ~= nil
+	check(present, "skills: the adapter coop_mods_gamma_skill_system is installed")
+	if present then load_script("coop_mods_gamma_skill_system").on_game_start() end
+	check(registered.skills_levels, "skills: skills_levels is a player's own key")
+	SendScriptCallback("actor_on_update")
+	local _, target = spawn("stalker", vec3(1, 0, 0), nil, { kind = "stalker" })
+	local skip = coop_mods_core.active() and coop_mode.leads_here()
+	print("skills: leads here " .. tostring(skip))
+	SendScriptCallback("npc_on_before_hit", target, { draftsman = other }, 1, {})
+	check(SKILL_XP == (skip and 0 or 1), "skills: another player's hit gives the leader no experience (" .. SKILL_XP .. ")")
+	SendScriptCallback("npc_on_before_hit", target, { draftsman = actor }, 1, {})
+	check(SKILL_XP == (skip and 1 or 2), "skills: the own hit still counts, through the swapped handler")
 	done("mods_perks_death " .. mode)
 end

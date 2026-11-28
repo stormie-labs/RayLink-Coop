@@ -192,6 +192,8 @@ function utils_ui.UIHint() return { Update = function(_, txt) HINT = txt end } e
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
 load_module("coop_util") -- again, now that `coop` stands in: the engine has it before any script
+load_module("coop_economy_core")
+load_module("coop_economy_mdata") -- a character made before the world gets his kit's bolts in his record there
 local mc = load_module("coop_menu_char")
 check(coop_main.handlers["menu.char_offer"] and coop_main.handlers["menu.new_character"]
 	and coop_main.handlers["menu.char_result"], "event handlers registered at load")
@@ -670,7 +672,15 @@ SE[500] = {}
 
 SE_OBJ = {}
 function alife_object(id) return SE_OBJ[id] end
-SE_OBJ[900] = { id = 900, position = { x = 106.27, y = -2.86, z = -1.75 }, m_level_vertex_id = 436975, m_game_vertex_id = 440 }
+-- the world's m_data: the players' records (coop_peer_mdata) of coop_economy_mdata
+STORAGE = {}
+alife_storage_manager = { get_state = function() return STORAGE end }
+-- a server object of a player's character: its name is the section's with the id, as the engine names a new entity
+local function character_se(id)
+	return { id = id, name = function() return string.format("coop_player_avatar%04d", id) end }
+end
+SE_OBJ[900] = character_se(900)
+SE_OBJ[900].position, SE_OBJ[900].m_level_vertex_id, SE_OBJ[900].m_game_vertex_id = { x = 106.27, y = -2.86, z = -1.75 }, 436975, 440
 CALLBACKS.se_stalker_on_spawn({ id = 900, section_name = function() return "coop_player_avatar" end,
 	name = function() return "coop_player_avatar0900" end })
 check(mc.is_new(900), "the engine's spawn marks it new")
@@ -691,6 +701,14 @@ for _, c in ipairs(CREATED) do made[#made + 1] = c.sec .. (c.ammo and ("x" .. c.
 local made_s = table.concat(made, ",")
 check(made_s:find("trenchcoat_outfit", 1, true) and made_s:find("wpn_ak74_old", 1, true)
 	and made_s:find("ammo_5.45x39_fmjx30", 1, true), "faction kit + bought + ammo (" .. made_s .. ")")
+local rec900 = STORAGE.coop_peer_mdata and STORAGE.coop_peer_mdata[900]
+local kit_bolt -- the bolt of the bandit kit (the stock bolt class: bolt, bolt_bullet)
+for _, s in ipairs(mc.read_kit("bandit", 1).free) do
+	if s == "bolt" or s == "bolt_bullet" then kit_bolt = s end
+end
+check(kit_bolt and not ("," .. made_s .. ","):find("," .. kit_bolt .. ",", 1, true) and rec900
+	and rec900.keys.bolt_slot == kit_bolt,
+	"the kit's bolt is not made into the offline character: it is in his bolts record, in the slot (" .. tostring(kit_bolt) .. ")")
 check(#RELEASED == 0, "nothing released by Lua: the engine strips the profile's supplies before")
 check(#MONEY_CALLS == 1 and MONEY_CALLS[1].fn == "money_set" and MONEY_CALLS[1].peer == 1 and MONEY_CALLS[1].n == 1000
 	and MONEY_CALLS[1].ok, "the faction's money on the host ledger")
@@ -1337,7 +1355,7 @@ CALLBACKS = {}
 local mb = load_module("coop_menu_char")
 mb.on_game_start()
 -- a client's character made before the world: the engine passes kit = false (coop_hardcore_new_kit off)
-SE_OBJ[910] = { id = 910 }
+SE_OBJ[910] = character_se(910)
 CALLBACKS.se_stalker_on_spawn({ id = 910, section_name = function() return "coop_player_avatar" end,
 	name = function() return "coop_player_avatar0910" end })
 for i = #MONEY_CALLS, 1, -1 do MONEY_CALLS[i] = nil end
@@ -1347,7 +1365,7 @@ check(okb == true and moneyb == 0 and givenb == 0 and #CREATED == 0, "no kit: no
 check(#MONEY_CALLS == 1 and MONEY_CALLS[1].fn == "money_set" and MONEY_CALLS[1].peer == 1 and MONEY_CALLS[1].n == 0
 	and MONEY_CALLS[1].ok, "no faction money: his balance on the ledger is 0")
 check(not mb.is_new(910) and SE[910].coop_new_char_hook == nil, "made: not new, and no mods' starter kit either")
-SE_OBJ[911] = { id = 911 }
+SE_OBJ[911] = character_se(911)
 CALLBACKS.se_stalker_on_spawn({ id = 911, section_name = function() return "coop_player_avatar" end,
 	name = function() return "coop_player_avatar0911" end })
 for i = #MONEY_CALLS, 1, -1 do MONEY_CALLS[i] = nil end

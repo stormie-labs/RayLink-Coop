@@ -1,0 +1,45 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	330- Personal Adjustable Waypoint - Catspaw: tasks_placeable_waypoints, ui_paw_reticle.
+
+	The waypoint task is personal (coop_tasks.set_local_task, needs coop.story_local_task in the engine): given, checked
+	and finished on this machine only. The reticle names a player's character by the player's nick. The PDA pins are drawn
+	by coop_hud_markers.
+--]]
+local core = coop_mods_core
+
+local pcall = pcall
+
+local installed = false
+
+local function install_paw()
+	if not core.wrap(core.mod("tasks_placeable_waypoints"), "<script>", "misc.paw", nil,
+		"tasks_placeable_waypoints", { required = false }) then return end
+	-- Personal task: given, checked and finished on this machine only (quests group, coop_tasks).
+	local ct = core.mod("coop_tasks")
+	local ok = ct and type(ct.set_local_task) == "function" and ct.set_local_task("task_placeable_waypoint")
+	if not ok then core.log("paw", "the waypoint task could not be made personal: it is handled like a group task") end
+	local r = core.mod("ui_paw_reticle")
+	core.wrap(r and r.UIPAWReticle, "GetTargetName", "ui_paw_reticle.UIPAWReticle.GetTargetName", function(orig)
+		return function(self, obj, ...)
+			if core.active() and obj then
+				local got, id = pcall(function() return obj:id() end)
+				if got and core.is_remote_player(id) then
+					local nick = core.nick_of(core.peer_of(id))
+					if nick and nick ~= "" then return nick end
+				end
+			end
+			return orig(self, obj, ...)
+		end
+	end, "ui_paw_reticle", { required = true })
+	installed = true
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("paw", "install_paw", install_paw)
+	core.status_line("paw", function()
+		if installed then return "installed: paw" end
+	end)
+end

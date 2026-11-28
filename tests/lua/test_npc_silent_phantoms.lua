@@ -94,6 +94,24 @@ local function boot(set, avatars, answers)
 	return M, E
 end
 
+-- The phantom mods start in file-name order. NPC compatibility startup binds the stock phantoms and runs the
+-- registered squad attachment after companions.
+local function install_phantoms(M, applied)
+	local adapters = {}
+	local compat = load_script(M, "coop_npc_compat")
+	load_script(M, "coop_npc_phantoms")
+	for _, name in ipairs({ "coop_mods_gamma_psy_rework", "coop_mods_xcv_phantoms", "coop_mods_xcv_phantoms_fix" }) do
+		local a = load_script(M, name)
+		a.on_game_start()
+		adapters[#adapters + 1] = a
+	end
+	compat.on_game_start()
+	for _, a in ipairs(adapters) do
+		for _, entry in ipairs(a._test.applied()) do applied[#applied + 1] = entry end
+	end
+	for _, entry in ipairs(compat._applied()) do applied[#applied + 1] = entry end
+end
+
 local function silent_case(set, local_killer, split)
 	local M, E = boot(set, { [0] = 0, [1] = 500, [2] = 501 }, split and {
 		where = function(peer) return peer == 1 and "here" or "away" end,
@@ -194,7 +212,7 @@ local function phantoms_case(set, scenario)
 	end
 	xcv.on_game_start()
 	local applied = {}
-	load_script(M, "coop_npc_phantoms").install(E.coop_npc_players, applied)
+	install_phantoms(M, applied)
 	local label = set .. "/" .. scenario
 	local routed = E.coop_route.handlers_of("actor_on_update", "xcv_phantoms_fix")
 	check(#routed == 1 and routed[1] == xcv.actor_on_update, label .. ": one handler keeps the override's route")
@@ -261,7 +279,7 @@ local function unlocalized_case(set)
 	end
 	xcv.on_game_start()
 	local applied = {}
-	load_script(M, "coop_npc_phantoms").install(E.coop_npc_players, applied)
+	install_phantoms(M, applied)
 	local warned = false
 	for _, line in ipairs(M.log) do
 		if tostring(line):find("cannot resolve private XCV spawn settings", 1, true) then warned = true end

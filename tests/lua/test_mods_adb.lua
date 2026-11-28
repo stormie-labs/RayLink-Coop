@@ -1,5 +1,5 @@
--- Grok's actor damage balancer in a session (coop_mods_misc install_adb): it counts the armour and the body part, and it stops at
--- a bullet whose weapon is not on this machine. Run: tools\test_lua.cmd mods_adb
+-- Grok's actor damage balancer in a session (its adapter coop_mods_gamma_actor_damage_balancer, the step install_adb): it counts
+-- the armour and the body part, and it stops at a bullet whose weapon is not on this machine. Run: tools\test_lua.cmd mods_adb
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
@@ -29,8 +29,8 @@ end
 RegisterScriptCallback("actor_on_before_hit", g.actor_on_before_hit)
 
 modes.live(load_script("coop_mode"), load_script)
-load_script("coop_mods_misc")
-coop_mods_misc.on_game_start()
+load_script("coop_mods_gamma_actor_damage_balancer")
+coop_mods_gamma_actor_damage_balancer.on_game_start()
 local on_hit = g.actor_on_before_hit
 
 local _, gun = spawn("wpn_ak74", vec3(1, 0, 0), nil, { id = 700 })

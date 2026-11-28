@@ -17,6 +17,9 @@
 	  others()                -> { game_object, ... } other players' characters here (alive, cached per frame)
 	  is_other_here(id)       -> id is one of others() (one table lookup)
 	  everyone()              -> db.actor (if alive) + others() (cached per frame, do not modify)
+	  standing_on(map)        -> a fresh { { obj, peer }, ... } in the order of everyone(): the players whose seat plays,
+	                             who stand on this process's map (coop_mode.where "here") and on their feet (standing), and
+	                             whose character's game vertex lies on the level named `map` (the records nearest_among takes)
 	  peer_of(obj_or_id)      -> peer id of the player that object stands for, or nil
 	  object_of_peer(peer)    -> that player's character on this machine (db.actor for self), or nil
 	  avatar_of_peer(peer)    -> the id of his character, also of one standing on another level; nil if he is not in the session
@@ -254,6 +257,20 @@ function standing(obj_or_id)
 		if ok and type(life) == "string" then return life == "alive" end
 	end
 	return true
+end
+
+-- The players who can act on one map: seated, on this process's map and on their feet. The map is picked by the level of each
+-- character's game vertex, so the answer is the same on the host and on a map server.
+function standing_on(map)
+	local out = {}
+	for _, obj in ipairs(everyone()) do
+		local peer = peer_of(obj)
+		if peer ~= nil and coop_mode.seat_plays(peer) and coop_mode.where(peer) == "here" and standing(obj)
+			and coop_util.level_of_gvid(obj:game_vertex_id(), true) == map then
+			out[#out + 1] = { obj = obj, peer = peer }
+		end
+	end
+	return out
 end
 
 -------------------------------------------------------------------------------

@@ -91,14 +91,13 @@ local THROUGH_CALLER = {
 	end,
 }
 
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- set_folders, our_scripts
+-- our scripts of every set folder (tools\sets.txt): gamedata\scripts and a build's set, each as "<folder>/scripts/<name>"
 local function script_list()
 	local names = {}
-	local pipe = assert(io.popen("dir /b gamedata\\scripts\\coop_*.script 2>nul"))
-	for line in pipe:lines() do
-		line = line:gsub("\r", "")
-		if line ~= "" then names[#names + 1] = line end
+	for _, folder in ipairs(set_folders()) do
+		for _, m in ipairs(our_scripts("coop_", nil, { folder })) do names[#names + 1] = folder .. "/scripts/" .. m .. ".script" end
 	end
-	pipe:close()
 	return names
 end
 
@@ -150,8 +149,9 @@ do
 	local total, seen = 0, {}
 	local list = script_list()
 	check(#list > 50, "the scripts are found (" .. #list .. ")")
-	for _, name in ipairs(list) do
-		local src = read("gamedata/scripts/" .. name)
+	for _, path in ipairs(list) do
+		local name = path:match("([^/]+)$")
+		local src = read(path)
 		for _, s in ipairs(src and sites_of(src) or {}) do
 			total = total + 1
 			local key = name .. ":" .. s.fn
@@ -191,7 +191,8 @@ end
 
 print("== server clients have no playing world host")
 for _, name in ipairs({ "coop_world_fight", "coop_npc_effects", "coop_world_weather" }) do
-	local src = read("gamedata/scripts/" .. name .. ".script") or ""
+	local path = our_file("scripts", name .. ".script")
+	local src = path and read(path) or ""
 	check(src:find("group_travels()", 1, true) ~= nil and src:find("led_by_host_process", 1, true) == nil,
 		name .. ": uses group travel policy for the host's shared effects")
 end

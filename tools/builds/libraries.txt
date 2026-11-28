@@ -1,0 +1,14 @@
+# Library scripts of the builds' provider maps (tools/check_sets.py): many mods call them and no mod owns them, so a
+# file that names one serves no mod by it for the rules S2 and S3 (S1 and S4 count them). One row: <script> <why>.
+# A row names a script of a map; a script that becomes some mod's own leaves this list.
+ui_mcm                       the settings menu every mod registers its options with (MCM)
+demonized_time_events        the timed-event queue many mods schedule their delayed work in
+custom_functor_autoinject    the inventory context-menu registry many mods add their entries to
+demonized_geometry_ray       the ray-cast helper many mods measure distances and cover with
+enhanced_animations          the HUD animation player that FDDA and the animation mods play through
+speed                        the movement speed registry every speed-changing mod writes its factor to
+trader_autoinject            the trader stock registry the weapon packs and many mods add their items to
+nta_utils                    the task helpers of the New Tasks family, shared by its task packs
+new_tasks_addon_tasks_utils  the task helpers of the New Tasks addon, shared by its task packs
+oleh_sound_utils             the sound helpers Oleh's sound mods and the footstep mods play through
+utils_catspaw_taskmonitor    Catspaw's task monitor, shared by Milspec PDA and Interaction Dot Marks

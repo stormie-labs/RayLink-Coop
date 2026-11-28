@@ -76,14 +76,18 @@ local function boot(role, peer, avatars, answers, overrides)
 	load_script(M, "coop_trust")
 	load_script(M, "coop_npc_players")
 	load_script(M, "coop_npc_adapters")
-	local facts_file = io.open("gamedata/scripts/coop_npc_stealth_facts.script", "r")
-	if facts_file then
-		facts_file:close()
-		load_script(M, "coop_npc_stealth_facts")
-	end
+	if our_file("scripts", "coop_npc_stealth_facts.script") then load_script(M, "coop_npc_stealth_facts") end
 	E.coop_main.callback_registered = function(name, f)
 		for _, callback in ipairs(M.callbacks[name] or {}) do if callback == f then return true end end
 		return false
+	end
+	E.UnregisterScriptCallback = function(name, f)
+		local list = M.callbacks[name] or {}
+		for i = #list, 1, -1 do if list[i] == f then table.remove(list, i) end end
+	end
+	-- the adapters of Stealth Overhaul and Weapon Cover Tilt start before coop_npc_compat in the game's file-name order
+	for _, name in ipairs({ "coop_mods_stealth_overhaul", "coop_mods_weapon_cover_tilt" }) do
+		if our_file("scripts", name .. ".script") then load_script(M, name).on_game_start() end
 	end
 	load_script(M, "coop_npc_compat").on_game_start()
 	-- The meeting wrapper starts after compat in the game's alphabetic startup.
@@ -319,6 +323,68 @@ for _, set in ipairs(modes.names()) do
 		fire(single, gun(single, 81, false))
 		check(observe(single, npc, who) > previous and #single.sent == 0, "Single player keeps stock shot and sends no events")
 	end
+end
+
+-- K10: Stealth Overhaul's adapter asks for the motion and shot facts, Weapon Cover Tilt's for the manual tilt; each fact
+-- installs once, and the callbacks the facts share are registered once, whichever adapter asks first.
+local SHARED = { "actor_on_update", "load_state", "coop_on_world_leaving", "coop_world_back", "on_level_changing",
+	"actor_on_net_destroy", "npc_on_net_destroy" }
+local function facts_alone()
+	reset_world()
+	local M = machine("host", 0, avatars)
+	load_script(M, "coop_mode")
+	local C = load_script(M, "coop_mods_core")
+	load_script(M, "coop_trust")
+	load_script(M, "coop_npc_players")
+	local verbs, real_on = {}, C.on
+	C.on = function(verb, ...)
+		verbs[verb] = (verbs[verb] or 0) + 1
+		return real_on(verb, ...)
+	end
+	local F = our_file("scripts", "coop_npc_stealth_facts.script") and load_script(M, "coop_npc_stealth_facts") or {}
+	local function shared_once()
+		local counts = {}
+		for _, name in ipairs(SHARED) do
+			local n = #(M.callbacks[name] or {})
+			if n ~= 1 then counts[#counts + 1] = name .. " " .. n end
+		end
+		return #counts == 0, table.concat(counts, ", ")
+	end
+	local function call(name, ...)
+		if type(F[name]) ~= "function" then return "no " .. name end
+		return F[name](...)
+	end
+	return M, verbs, shared_once, call
+end
+local WCT = { is_tilt_enabled = function() return true end, is_tilt_key_pressed = function() return false end }
+do
+	local M, verbs, shared_once, call = facts_alone()
+	local t1, t2, m1, m2 = call("install_tilt", WCT), call("install_tilt", WCT), call("install_motion"), call("install_motion")
+	local once, counts = shared_once()
+	check(t1 == true and t2 == true and m1 == true and m2 == true and once,
+		"K10 tilt first, then motion, each twice: the shared callbacks once (" .. tostring(t1) .. ", " .. tostring(m1) .. ") "
+		.. counts)
+	check(#(M.callbacks.actor_on_weapon_fired or {}) == 1 and verbs.sf_motion == 1 and verbs.sf_shot == 1 and verbs.sf_wct == 1,
+		"K10 each fact's verbs and the shot callback once")
+end
+do
+	local M, verbs, shared_once, call = facts_alone()
+	local m1, t1 = call("install_motion"), call("install_tilt", WCT)
+	check(m1 == true and t1 == true and shared_once() and #(M.callbacks.actor_on_weapon_fired or {}) == 1
+		and verbs.sf_motion == 1 and verbs.sf_wct == 1, "K10 motion first, then tilt: the shared callbacks once")
+end
+do
+	local M, verbs, shared_once, call = facts_alone()
+	local t1 = call("install_tilt", WCT)
+	check(t1 == true and shared_once() and not M.callbacks.actor_on_weapon_fired and verbs.sf_motion == nil
+		and verbs.sf_shot == nil and verbs.sf_wct == 1, "K10 the tilt alone: no motion verbs and no shot callback")
+end
+do
+	local M, verbs, _, call = facts_alone()
+	local t1, t2 = call("install_tilt", { is_tilt_enabled = function() return true end }), call("install_tilt", nil)
+	local none = next(verbs) == nil
+	for _, name in ipairs(SHARED) do none = none and M.callbacks[name] == nil end
+	check(t1 == false and t2 == false and none, "K10 a tilt mod without its two functions installs nothing")
 end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

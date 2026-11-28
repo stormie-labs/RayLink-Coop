@@ -1,0 +1,336 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 413- Milspec PDA - Catspaw: item_milpda (faction progress, found PDAs) and ish_kill_tracker (tracked bodies).
+-- The player's PDA history is personal state carried by coop_mods_pdata under the key milpda.
+-- Co-op: the host owns the world, pdata carries each client's personal history.
+-- Server: the world owner keeps pdata; each player's mirror resolves its own local ids.
+-- No object actions or new messages: the existing pdata channel supplies the record before load_state.
+-- fd.reset/unlocked/tod use persistent game seconds (utils_catspaw_common.get_time_elapsed), not time_global.
+-- The kill tracker's own saved keys are personal too (coop_mods_pdata.register_module), and it names a player's character
+-- by the player's nick (ish_kill_tracker.safename).
+
+local ID_META = "_coop_pda_ids"
+local FACTION_NUMBERS = { "req", "progress", "reset", "unlocked", "unlocked_c" }
+local installed = {}
+local defaults = {}
+local names = { pda = {}, body = {}, killer = {} }
+local body_records = {}
+local next_validation = 0
+
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+local OPTIONAL = { required = false }
+local status_items = {}
+
+-- Every value read from a record or from the mods' tables passes the codec of coop_mods_pdata (pda_*): its guards are
+-- always on, even trust's log mode cannot pass a non-id to the engine.
+
+local function remembered(kind, id)
+	local name = names[kind][id]
+	if name ~= nil then return name end
+	return pdata.pda_object_name(id)
+end
+
+local function body_name(id, row)
+	if body_records[id] ~= row then
+		body_records[id] = row
+		names.body[id] = pdata.pda_object_name(id) or false
+	end
+	return names.body[id]
+end
+
+local function mil_get()
+	local item, tracker = core.mod("item_milpda"), core.mod("ish_kill_tracker")
+	local out = { faction_data = pdata.pda_copy(pdata.pda_table(item and item.fd) or {}), found_npc_pda = {}, tracked_bodies = {} }
+	local meta = { version = 1, pda = {}, body = {}, killer = {} }
+	for id, value in pairs(pdata.pda_table(item and item.found_npc_pda) or {}) do
+		local hid = pdata.pda_translate(id, true)
+		local name = remembered("pda", id)
+		if hid and value == true and pdata.pda_same_object(id, name) then
+			out.found_npc_pda[hid], meta.pda[hid] = true, pdata.pda_copy(name)
+			names.pda[id] = name
+		end
+	end
+	for id, value in pairs(pdata.pda_table(tracker and tracker.tracked_bodies) or {}) do
+		local hid = pdata.pda_translate(id, true)
+		local name = body_name(id, value)
+		if hid and type(value) == "table" and pdata.pda_same_object(id, name) then
+			local row = pdata.pda_copy(value)
+			row.id = hid
+			row.killer_id = pdata.pda_translate(value.killer_id, true)
+			out.tracked_bodies[hid], meta.body[hid] = row, pdata.pda_copy(name)
+			names.body[id] = name
+			if row.killer_id then
+				local kname = remembered("killer", value.killer_id)
+				meta.killer[row.killer_id] = pdata.pda_copy(kname)
+				names.killer[value.killer_id] = kname
+			end
+		end
+	end
+	out[ID_META] = meta
+	return out
+end
+
+local function restore_factions(value)
+	local out = pdata.pda_copy(defaults)
+	for faction, row in pairs(pdata.pda_copy(pdata.pda_table(value)) or {}) do
+		if type(faction) == "string" and pdata.pda_table(row) then
+			for _, field in ipairs(FACTION_NUMBERS) do row[field] = pdata.pda_number(row[field]) end
+			local current = out[faction] or {}
+			for field, v in pairs(row) do current[field] = v end
+			out[faction] = current
+		end
+	end
+	return out
+end
+
+local function mil_restore(m, selected)
+	local item, tracker = core.mod("item_milpda"), core.mod("ish_kill_tracker")
+	local state = pdata.pda_table(m.milpda) or {}
+	local personal = selected and state or {}
+	local meta = pdata.pda_table(personal[ID_META]) or {}
+	local found, bodies = {}, {}
+	local restored_names = { pda = {}, body = {}, killer = {} }
+	body_records = {}
+	for id, value in pairs(pdata.pda_table(personal.found_npc_pda) or {}) do
+		local lid = pdata.pda_translate(id, false)
+		local name = type(meta.pda) == "table" and meta.pda[id] or nil
+		if lid and value == true and pdata.pda_same_object(lid, name) then
+			found[lid], restored_names.pda[lid] = true, pdata.pda_copy(name) or false
+		end
+	end
+	for id, value in pairs(pdata.pda_table(personal.tracked_bodies) or {}) do
+		local lid = pdata.pda_translate(id, false)
+		local name = type(meta.body) == "table" and meta.body[id] or nil
+		if lid and type(value) == "table" and pdata.pda_same_object(lid, name) then
+			local row = pdata.pda_copy(value)
+			row.id = lid
+			row.tod, row.typ, row.ktyp = pdata.pda_number(row.tod), pdata.pda_number(row.typ), pdata.pda_number(row.ktyp)
+			row.killer_id = pdata.pda_translate(value.killer_id, false)
+			local kname = type(meta.killer) == "table" and meta.killer[value.killer_id] or nil
+			if row.killer_id and not pdata.pda_same_object(row.killer_id, kname) then row.killer_id = nil end
+			bodies[lid], restored_names.body[lid], body_records[lid] = row, pdata.pda_copy(name) or false, row
+			if row.killer_id then restored_names.killer[row.killer_id] = pdata.pda_copy(kname) end
+		end
+	end
+	names = restored_names
+	state.faction_data = restore_factions(personal.faction_data)
+	state.found_npc_pda, state.tracked_bodies = found, bodies
+	state[ID_META] = nil
+	m.milpda = state
+	if item then item.fd, item.found_npc_pda = state.faction_data, found end
+	if tracker then tracker.tracked_bodies = bodies end -- replace, including an explicitly empty history
+end
+
+-- A host player's ordinary save has native ids already. pdata's selected client record is restored
+-- separately; this path also makes the original tracker replace its table on ordinary world loads.
+local function raw_restore(m)
+	local state = pdata.pda_table(m.milpda) or {}
+	state.faction_data = pdata.pda_copy(pdata.pda_table(state.faction_data)) or pdata.pda_copy(defaults)
+	state.found_npc_pda = pdata.pda_copy(pdata.pda_table(state.found_npc_pda)) or {}
+	state.tracked_bodies = pdata.pda_copy(pdata.pda_table(state.tracked_bodies)) or {}
+	m.milpda = state
+	local item, tracker = core.mod("item_milpda"), core.mod("ish_kill_tracker")
+	if item then item.fd, item.found_npc_pda = state.faction_data, state.found_npc_pda end
+	if tracker then tracker.tracked_bodies = state.tracked_bodies end
+	names, body_records = { pda = {}, body = {}, killer = {} }, {}
+end
+
+-- The post-load stage (coop_mods_pdata.on_loaded): the selected client record after the pass, the ordinary load otherwise.
+local function after_load(m, passed)
+	if not (installed.mil and core.active() and type(m) == "table") then return end
+	if not passed then return raw_restore(m) end
+	-- pdata leaves the world's values in place if the avatar is unresolved.
+	local avatar = core.hid(0)
+	mil_restore(m, type(avatar) == "number" and avatar ~= 0)
+end
+
+local function validate_current()
+	local item, tracker = core.mod("item_milpda"), core.mod("ish_kill_tracker")
+	for id in pairs(pdata.pda_table(item and item.found_npc_pda) or {}) do
+		local name = remembered("pda", id)
+		if not pdata.pda_same_object(id, name) then
+			item.found_npc_pda[id], names.pda[id] = nil, nil
+		else
+			names.pda[id] = name or false
+		end
+	end
+	for id, row in pairs(pdata.pda_table(tracker and tracker.tracked_bodies) or {}) do
+		if not pdata.pda_same_object(id, body_name(id, row)) then
+			tracker.tracked_bodies[id], names.body[id], body_records[id] = nil, nil, nil
+		end
+	end
+end
+
+local function actor_on_update()
+	if not core.active() or time_global() < next_validation then return end
+	next_validation = time_global() + 1000
+	validate_current()
+end
+
+local function tracker_local_id(id, meta_names)
+	if type(id) ~= "number" or id < 0 or id >= 65535 or id ~= math.floor(id) then return nil end
+	local lid = core.lid(id)
+	local obj = lid and level.object_by_id(lid)
+	if obj and (type(meta_names) ~= "table" or meta_names[id] ~= obj:name()) then return nil end
+	return lid
+end
+
+-- A world correction of milpda (mods.pd_fix): the tracker loader merges rows, the correction replaces its history.
+local function fix_tracker(value)
+	local tracker = core.mod("ish_kill_tracker")
+	local load = core.fn(tracker, "load_state")
+	if not load then return end
+	local data = type(value) == "table" and value or {}
+	local meta = type(data._coop_pda_ids) == "table" and data._coop_pda_ids or {}
+	local bodies = {}
+	if type(data.tracked_bodies) == "table" then
+		for id, row in pairs(data.tracked_bodies) do
+			local lid = tracker_local_id(id, meta.body)
+			if lid and type(row) == "table" then
+				local local_row = {}
+				for k, v in pairs(row) do local_row[k] = v end
+				local_row.id = lid
+				local_row.killer_id = tracker_local_id(row.killer_id, meta.killer)
+				bodies[lid] = local_row
+			end
+		end
+	end
+	-- The tracker loader merges rows. A correction replaces the history,
+	-- including when it clears every row. Leave the PDA's other live keys alone.
+	local previous = tracker.tracked_bodies
+	tracker.tracked_bodies = {}
+	if not pcall(load, { milpda = { tracked_bodies = bodies } }) then
+		tracker.tracked_bodies = previous
+		core.log("pdata", "! progress correction could not load the kill tracker")
+	end
+end
+
+local function register_mil()
+	pdata.register("milpda", { subs = { "faction_data", "found_npc_pda", "tracked_bodies", ID_META }, get = mil_get,
+		fix = fix_tracker })
+end
+
+local function install_mil()
+	if installed.mil then return end
+	local item, tracker = core.mod("item_milpda"), core.mod("ish_kill_tracker")
+	local item_ok = core.wrap(item, "<script>", "pda.item_milpda", nil, "item_milpda", { required = false })
+	local tracker_ok = core.wrap(tracker, "<script>", "pda.ish_kill_tracker", nil, "ish_kill_tracker", { required = false })
+	if not (item_ok or tracker_ok) then return end
+	defaults = pdata.pda_copy(item and item.fd or {})
+	for i, module in ipairs({ item or false, tracker or false }) do
+		local name = i == 1 and "item_milpda" or "ish_kill_tracker"
+		core.wrap(module, "save_state", "pda." .. name .. ".save_state", function(orig)
+			return function(data, ...)
+				if not core.active() then return orig(data, ...) end
+				data.milpda = type(data.milpda) == "table" and data.milpda or {}
+				local result = orig(data, ...)
+				if item then data.milpda.faction_data, data.milpda.found_npc_pda = item.fd, item.found_npc_pda end
+				data.milpda.tracked_bodies = tracker and tracker.tracked_bodies or {}
+				return result
+			end
+		end, name)
+	end
+	core.wrap(item, "check_for_pda_progress", "pda.item_milpda.check_for_pda_progress", function(orig)
+		return function(obj, ...)
+			if not (core.active() and obj) then return orig(obj, ...) end
+			local id = type(obj.id) == "function" and obj:id() or obj.id
+			if not pdata.pda_id(id) then return orig(obj, ...) end
+			local found = item.found_npc_pda
+			local name, previous = obj:name(), names.pda[id]
+			-- The pickup can arrive before the periodic validator or even before level lookup sees the item.
+			if found[id] and previous ~= nil and not pdata.pda_same_name(previous, name) then
+				found[id], names.pda[id] = nil, nil
+			end
+			local result = orig(obj, ...)
+			names.pda[id] = found[id] and name or nil
+			return result
+		end
+	end, "item_milpda")
+	core.wrap(tracker, "invalid_body_record", "pda.ish_kill_tracker.invalid_body_record", function(orig)
+		return function(id, row, ...)
+			if not core.active() then return orig(id, row, ...) end
+			if row and body_records[id] == row then
+				if not pdata.pda_same_object(id, names.body[id]) then return true end
+				-- Let stock check expiry and corpse state whenever ALife can see the body.
+				if not alife_object(id) and not pdata.pda_online(id) then return false end
+			end
+			return orig(id, row, ...)
+		end
+	end, "ish_kill_tracker")
+	local old_first = item and core.fn(item, "actor_on_first_update")
+	if core.wrap(item, "actor_on_first_update", "pda.item_milpda.actor_on_first_update", function(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+			validate_current()
+			local offline = {}
+			for id, value in pairs(item.found_npc_pda or {}) do
+				if not pdata.pda_online(id) then offline[id], item.found_npc_pda[id] = value, nil end
+			end
+			local ok, result = pcall(orig, ...)
+			for id, value in pairs(offline) do item.found_npc_pda[id] = value end
+			if not ok then error(result, 0) end
+			return result
+		end
+	end, "item_milpda") then core.swap_callback("actor_on_first_update", old_first, item.actor_on_first_update) end
+	-- The kill tracker's discovery (register_module("ish_kill_tracker"), which registers milpda without its subs and ids)
+	-- may run after this file. Keep this explicit provider in either startup order.
+	core.wrap(pdata, "register_module", "pda.register_module", function(orig)
+		return function(name, ...)
+			local result = orig(name, ...)
+			if name == "ish_kill_tracker" then register_mil() end
+			return result
+		end
+	end)
+	installed.mil = true
+end
+
+-- The kill tracker's per-player keys (its save_state), found by coop_mods_pdata.register_module.
+local function install_tracker_keys()
+	if core.wrap(core.mod("ish_kill_tracker"), "<script>", "misc.kill_tracker", nil, "ish_kill_tracker", OPTIONAL) then
+		local n = pdata.register_module("ish_kill_tracker")
+		status_items[#status_items + 1] = "kill_tracker(" .. n .. " keys)"
+	end
+end
+
+-- The nick of a player's character.
+local function install_kill_tracker()
+	local ikt = core.mod("ish_kill_tracker")
+	core.wrap(ikt, "safename", "ish_kill_tracker.safename", function(orig)
+		return function(obj, ...)
+			if core.active() and obj then
+				local ok, id = pcall(function() return obj:id() end)
+				if ok and core.is_remote_player(id) then
+					local nick = core.nick_of(core.peer_of(id))
+					if nick and nick ~= "" then return nick end
+				end
+			end
+			return orig(obj, ...)
+		end
+	end)
+end
+
+local function install_restore()
+	if not installed.restore then
+		pdata.on_loaded("item_milpda.pdata_restore", after_load)
+		installed.restore = true
+	end
+	-- The 1 s identity check needs a Milspec PDA script: a build without the mod registers no tick.
+	if installed.mil and not installed.tick then
+		installed.tick = true
+		RegisterScriptCallback("actor_on_update", actor_on_update)
+	end
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	-- The world-side pdata receiver filters by this registry, even without any player UI loaded.
+	for _, step in ipairs({ install_tracker_keys, install_kill_tracker, register_mil, install_mil, install_restore }) do
+		local ok, err = pcall(step)
+		if not ok then core.report("pdata_pda", "start", err) end
+	end
+	core.status_line("milspec_pda", function()
+		if status_items[1] then return "installed: " .. table.concat(status_items, ", ") end
+	end)
+end
+
+_test = { fix_tracker = fix_tracker, after_load = after_load }

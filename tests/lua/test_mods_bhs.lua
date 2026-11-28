@@ -4,6 +4,16 @@
 local which = MODE_ARG or "client"
 MODE = which == "vanilla" and "client" or which
 dofile("tests/lua/support/stubs_mods.lua")
+-- The adapters of the injuries, respawn and drain code (the harness list names only some adapters), started in file-name
+-- order as axr_main does: the drain diagnostic, the Psy rework and radiation adapters, 479 Voiced Actor Refined. A name
+-- the harness list has already is started once.
+local listed = {}
+for _, n in ipairs(MODS_FILES) do listed[n] = true end
+for _, n in ipairs(listed_present({ "coop_debug_drain", "coop_mods_gamma_psy_rework", "coop_mods_gamma_radiation_effects",
+	"coop_mods_voiced_actor_refined" })) do
+	if not listed[n] then MODS_FILES[#MODS_FILES + 1], listed[n] = n, true end
+end
+table.sort(MODS_FILES)
 
 local PARTS = { "head", "torso", "leftarm", "rightarm", "leftleg", "rightleg" }
 local KEY = "coop_bhs_parts"

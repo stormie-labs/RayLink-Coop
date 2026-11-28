@@ -122,6 +122,35 @@ for _, mode in ipairs({ "client", "host" }) do
 		SendScriptCallback("actor_on_update")
 		check(RAN.own == 3, tag .. ": and from then on runs at its new period")
 
+		print("== route_counts_tick_done " .. tag)
+		-- a one-off retry: it returns true once its job is done and leaves the service, as a time event that returns true
+		local done_at = 2
+		local retry = from_script("some_unknown_mod", "return function() RAN.retry = (RAN.retry or 0) + 1; return RAN.retry >= " .. done_at .. " end")
+		local beside = from_script("some_unknown_mod", "return function() RAN.beside = (RAN.beside or 0) + 1 end")
+		check(coop_route.every(100, retry) == true and coop_route.every(100, beside) == true, tag .. ": a retry and a tick beside it")
+		for _ = 1, 4 do
+			NOW = NOW + 100
+			SendScriptCallback("actor_on_update")
+		end
+		check(RAN.retry == done_at, tag .. ": the retry stops once it returned true (ran " .. tostring(RAN.retry) .. "x)")
+		check(RAN.beside == 4, tag .. ": the tick beside it goes on (ran " .. tostring(RAN.beside) .. "x)")
+		check(axr_main.count("actor_on_update") == 1, tag .. ": still one actor_on_update")
+		check(coop_route.every(100, retry) == true, tag .. ": a tick that left can be asked for again")
+		NOW = NOW + 100
+		SendScriptCallback("actor_on_update")
+		check(RAN.retry == done_at + 1, tag .. ": and runs again (ran " .. tostring(RAN.retry) .. "x)")
+		local skipped_retry = from_script("treasure_manager", "return function() RAN.host_retry = (RAN.host_retry or 0) + 1; return true end")
+		coop_route.every(100, skipped_retry)
+		for _ = 1, 2 do
+			NOW = NOW + 100
+			SendScriptCallback("actor_on_update")
+		end
+		if mode == "client" then
+			check(RAN.host_retry == nil, tag .. ": a host tick skipped on a client never ran, so it never said it was done")
+		else
+			check(RAN.host_retry == 1, tag .. ": a host tick that is done leaves at once (ran " .. tostring(RAN.host_retry) .. "x)")
+		end
+
 		print("== route_counts_flush_tick " .. tag)
 		local before = engine_counts("owner")
 		NOW = NOW + 1000

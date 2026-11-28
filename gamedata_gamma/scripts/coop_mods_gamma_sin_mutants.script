@@ -1,0 +1,84 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Adapter of G.A.M.M.A. Sin and Mutants are Allies (grok_sin_allied_to_mutants) for several players. The mod's script
+	stays as it is: no module is reexecuted.
+
+	  - monster_on_before_hit (registered by value, label npcrel.sin_shooter): a Sin player's character that shoots a
+	    mutant breaks the pact of its pack in the mod's own table void_pact, on the decider of the mutant's level.
+	  - on_enemy_eval (registered by value, label npcrel.sin_behaviour): a mutant and a Sin player's character keep the
+	    pact or, once it is broken, the mutant judges him as the mod judges the actor; the decider of the level judges.
+	A player's character is a character the relations know (coop_npc_relations.is_character). Outside a session the
+	mod runs as it is.
+	Status: the attached points under tag gamma_sin_mutants; a changed mod is said in the log and in coop_status.
+--]]
+
+local TAG = "gamma_sin_mutants"
+local SCRIPT = "grok_sin_allied_to_mutants"
+local installed = false
+local applied = {} -- what got installed, for coop_status
+local C, P
+
+-- A handler the mod registered by value: wrapped in its module, and its registration swapped in place.
+local function attach(m, key, label, make)
+	local wrapped, old = C.wrap(m, key, label, make, SCRIPT)
+	if wrapped then
+		C.swap_callback(key, old, m[key])
+		applied[#applied + 1] = key
+	end
+end
+
+-- The relations' questions are asked of coop_npc_relations at each call: the one module the game loads by its name.
+local function install_sin(m)
+	attach(m, "monster_on_before_hit", "npcrel.sin_shooter", function(original)
+		return function(npc, hit, ...)
+			if not coop_npc_relations.enter_session() then return original(npc, hit, ...) end
+			if not coop_mode.leads_here() then return end
+			local who = hit and hit.draftsman
+			if not (npc and IsMonster(npc) and who and P.is_player_id(who:id())) then return end
+			local cid = C.hid(who:id())
+			if not coop_npc_relations.is_character(cid)
+				or coop_util.bare_faction(coop_npc_player_community(who)) ~= "greh" then return end
+			m.void_pact = m.void_pact or {}
+			m.void_pact[npc:id()] = true
+			local squad = get_object_squad(npc)
+			if squad then for member in squad:squad_members() do m.void_pact[member.id] = true end end
+		end
+	end)
+	attach(m, "on_enemy_eval", "npcrel.sin_behaviour", function(original)
+		return function(npc, enemy, flags, ...)
+			if not coop_npc_relations.enter_session() then return original(npc, enemy, flags, ...) end
+			if not coop_mode.leads_here() then return end
+			local mutant, player
+			if npc and enemy and IsMonster(npc) then mutant, player = npc, enemy
+			elseif npc and enemy and IsMonster(enemy) then mutant, player = enemy, npc end
+			if player and P.is_player_id(player:id()) then
+				if not coop_npc_relations.is_character(C.hid(player:id()))
+					or coop_util.bare_faction(coop_npc_player_community(player)) ~= "greh" then return end
+				if m.void_pact and m.void_pact[mutant:id()] then flags.override = false
+				else flags.override, flags.result = true, false end
+				return
+			end
+			return original(npc, enemy, flags, ...)
+		end
+	end)
+end
+
+local function status()
+	return "active: " .. (#applied > 0 and table.concat(applied, ", ") or "nothing (mod changed)")
+end
+
+function on_game_start()
+	if installed or not rawget(_G, "coop") then return end
+	installed = true
+	C, P = coop_mods_core, coop_npc_players
+	local m = C.mod(SCRIPT)
+	if not m then return end
+	C.status_line(TAG, status)
+	-- a fault keeps the line the relations wrote for this step
+	local ok, err = pcall(install_sin, m)
+	if not ok then printf("! [coop-npc-relations] %s: %s", "Sin", tostring(err)) end
+end
+
+_test = {
+	applied = function() return applied end,
+}

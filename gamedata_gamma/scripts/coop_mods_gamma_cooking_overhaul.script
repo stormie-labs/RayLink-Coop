@@ -1,0 +1,124 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- G.A.M.M.A. Cooking Overhaul: attaches to campfire_placeable (actor_on_item_use, place_campfire, gather_wood,
+-- prepare_campfire).
+-- Placing: a client may create items only in its own inventory, a campfire is a world object:
+--   mods.cf_place  client -> host { i item }  the stock's own place_campfire with the client's character as the actor; the item is
+--                  spent when the campfire stands, a refusal loses nothing.
+-- Gathering wood and preparing a campfire take no shared time: the game clock is the world's, not one player's.
+-- The item use and placement attach before the time-neutral gather and prepare.
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
+
+local core = coop_mods_core
+local TAG = "cooking_overhaul"
+local function log(fmt, ...) core.log(TAG, fmt, ...) end
+
+local installed = {}
+local st = { cf = 0, refused = 0 }
+
+local function refuse(what, from, why)
+	st.refused = st.refused + 1
+	log("%s from #%s refused: %s", what, tostring(from), why)
+end
+
+-- A released campfire item stays spent until its object is gone (coop_mods_core.spend / spent): the online release queues
+-- GE_DESTROY, a replayed request would use it again. Not server_entity_on_unregister: for a campfire item (II_FOOD) the
+-- stock alife_release sends it at the release itself, before the GE_DESTROY it queues, which would reopen the replay window.
+
+-------------------------------------------------------------------------------
+-- Placeable campfire
+-------------------------------------------------------------------------------
+local CAMPFIRE_ITEM = "itm_campfire"
+
+local function install_campfire()
+	local cp = core.mod("campfire_placeable")
+	local policy = { required = false }
+	local place_ready = core.wrap(cp, "place_campfire", "campfire_placeable.place_campfire", nil, "campfire_placeable", policy)
+	local use_ready = core.wrap(cp, "actor_on_item_use", "campfire_placeable.actor_on_item_use", nil, "campfire_placeable", policy)
+	if not (place_ready and use_ready) then return end
+	installed[#installed + 1] = "campfire"
+	local item_id = nil -- a client: the item that waits for its fade
+	-- Here because a host-only script of the stock does not run on a client. The stock's check of the ground, tip, fade and time, without
+	-- its release: the authority spends the item when the campfire stands.
+	local use_wrapped, use_old = core.wrap(cp, "actor_on_item_use", "campfire_placeable.actor_on_item_use", function(orig)
+		return function(obj, ...)
+			if not (core.active() and obj and obj:section() == CAMPFIRE_ITEM) or coop_mode.writes(obj:id()) then return orig(obj, ...) end
+			if not coop_mode.is_player_mirror() then return end
+			local release = rawget(cp, "alife_release")
+			cp.alife_release = function(item) item_id = item:id() end
+			local ok, e = pcall(orig, obj, ...)
+			cp.alife_release = release
+			if not ok then error(e, 0) end
+		end
+	end)
+	if use_wrapped then core.swap_callback("actor_on_item_use", use_old, cp.actor_on_item_use) end
+	local _, place = core.wrap(cp, "place_campfire", "campfire_placeable.place_campfire", function(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+			local actor = db.actor
+			if actor and coop_mode.writes(actor:id()) and (coop_mode.actor_is_player() or core.identity_obj()) then return orig(...) end
+			if not coop_mode.is_player_mirror() then return end
+			if item_id then core.to_host("cf_place", { i = core.hid(item_id) }) end
+			item_id = nil
+			return true
+		end
+	end)
+	core.on("cf_place", function(t, from)
+		local who = core.avatar(from)
+		local iid = core.lid(tonumber(t.i))
+		local se = type(iid) == "number" and iid < 65535 and alife_object(iid)
+		if not (who and se and se:section_name() == CAMPFIRE_ITEM and core.root_of(iid) == who:id()) then
+			return refuse("cf_place", from, "no campfire in the player's inventory")
+		end
+		if not coop_mode.writes(iid) then return refuse("cf_place", from, "another writer owns the campfire") end
+		if core.spent(iid) then return refuse("cf_place", from, "the item is spent already") end
+		local ok, e = core.as_player(who, place) -- the spot is 2 m ahead of that character
+		if not ok then return core.report(TAG, "campfire", e) end
+		core.spend(iid)
+		alife_release_id(iid)
+		st.cf = st.cf + 1
+	end, "host")
+	core.set_limit("cf_place", 3, 1)
+end
+
+-------------------------------------------------------------------------------
+-- Gathering wood, preparing a campfire: no shared time
+-------------------------------------------------------------------------------
+local function finish_campfire(cp, saved, ok, ...)
+	cp.level = saved
+	if not ok then error((...), 0) end
+	return ...
+end
+
+local function install_gather()
+	local cp = core.mod("campfire_placeable")
+	local policy = { required = false }
+	for _, key in ipairs({ "gather_wood", "prepare_campfire" }) do
+		core.wrap(cp, key, "campfire_placeable." .. key, function(orig)
+			return function(...)
+				if not core.active() then return orig(...) end
+				-- Only these synchronous calls skip time. Keep the stock items,
+				-- fades, cooldown and the existing mods.cf_place placement path.
+				local saved = rawget(cp, "level")
+				cp.level = setmetatable({ change_game_time = function() end }, { __index = cp.level })
+				return finish_campfire(cp, saved, pcall(orig, ...))
+			end
+		end, "campfire_placeable", policy)
+	end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+local started = false
+function on_game_start()
+	if started or not api then return end
+	started = true
+	core.install(TAG, "install_campfire", install_campfire)
+	core.install(TAG, "campfire", install_gather)
+	if #installed == 0 then return end
+	core.status_line(TAG, function()
+		return string.format("%s | campfires %d | refused %d", table.concat(installed, ", "), st.cf, st.refused)
+	end)
+end

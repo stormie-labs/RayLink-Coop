@@ -154,6 +154,13 @@ local function build_fft(M, build)
 	return m
 end
 
+-- A build's adapter of Fair Fast Travel (coop_mods_fair_fast_travel) starts before the companions (axr_main: file-name order):
+-- its trip rule and the wrap of FFT's walk over the stock table are the companions' hooks. A plain install has no such adapter.
+local function fft_adapter(M)
+	if not M.env.coop_mods_core then load_script(M, "coop_mods_core") end
+	if our_file("scripts", "coop_mods_fair_fast_travel.script") then load_script(M, "coop_mods_fair_fast_travel").on_game_start() end
+end
+
 -- Squads on the host: 300 (member 201) A's, follows; 330 (231) A's, told to wait; 340 (241) A's, may not teleport (a hostage, the
 -- Fanatic); 310 (211) B's; 320 (221) the host's own. Members stand at x = 50..58, the host at 0, A at 5, B at 6.
 local function stand(opts)
@@ -190,6 +197,9 @@ local function stand(opts)
 	W.CH = load_script(H, "coop_npc_companions")
 	W.CA = load_script(A, "coop_npc_companions")
 	W.CB = load_script(B, "coop_npc_companions")
+	if not opts.plain then
+		for _, M in ipairs({ H, A, B }) do fft_adapter(M) end
+	end
 	W.CH.on_game_start()
 	W.CA.on_game_start()
 	W.CB.on_game_start()
@@ -343,7 +353,7 @@ end
 
 print("== a plain install (the stock game_fast_travel): a trip on his map brings nobody")
 do
-	local W = stand({ env = stock_fft })
+	local W = stand({ env = stock_fft, plain = true })
 	local H, A = W.H, W.A
 	check(H.env.game_fast_travel.companions_travel_with_actor == nil, "the stock script offers no companion switch")
 	place(A, A.env.db.actor, 1000)
@@ -357,6 +367,18 @@ do
 	place(H, H.env.db.actor, 2000)
 	W.CH.bring_mine()
 	check(at(W[221], 58) and W[221].placed == nil, "the host's own squad stays too")
+end
+
+print("== Fair Fast Travel without its adapter: the companions attach nothing to it and bring nobody")
+do
+	local raw
+	local W = stand({ env = function(M) raw = raw or {}; raw[M] = fft(M, true).bring_companions_to_actor end, plain = true })
+	local H, A = W.H, W.A
+	check(H.env.game_fast_travel.bring_companions_to_actor == raw[H] and A.env.game_fast_travel.bring_companions_to_actor == raw[A],
+		"FFT's walk over the stock table is not wrapped by the companions")
+	place(A, A.env.db.actor, 1000)
+	W.CA.bring_mine()
+	check(#sent_named(A, "npc.comp_bring") == 0, "no trip rule set: the client asks nothing")
 end
 
 print("== a build's game_fast_travel: its own switch decides")
@@ -476,6 +498,7 @@ do
 	local m301 = npc(Mk, 301, 50)
 	m301:give_info_portion("npcx_is_companion")
 	local CH, CM, CB = load_script(H, "coop_npc_companions"), load_script(Mk, "coop_npc_companions"), load_script(B, "coop_npc_companions")
+	for _, M in ipairs({ H, Mk, B }) do fft_adapter(M) end
 	CH.on_game_start()
 	CM.on_game_start()
 	CB.on_game_start()

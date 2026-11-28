@@ -22,7 +22,11 @@ local function setup(nclients, with_mods_core)
 		modes.live(load_script(W, "coop_mode"), function(name) return load_script(W, name) end)
 		if with_mods_core ~= false then load_script(W, "coop_mods_core") end
 	end
-	for p, W in pairs(WORLDS) do start_world(W) end
+	for p, W in pairs(WORLDS) do
+		start_world(W)
+		-- Hideout Furniture's workbench links: its adapter registers the world key at game start, as here
+		W.coop_economy_mdata.register_world_key("workshop_stashes")
+	end
 	return WORLDS[0], WORLDS[1], WORLDS[2]
 end
 

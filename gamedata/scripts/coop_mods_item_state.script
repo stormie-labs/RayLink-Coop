@@ -6,14 +6,14 @@
 -- not a missing entry, so an old owner's Lua table cannot resurrect a cleared jam.
 -- A client's move of its weapon carries the riders (carry / carried, coop_requests.cpp), and engine ticks
 -- (coop.event_tick / coop.released_after) keep a rider of a released weapon off a same-name replacement.
+-- This file is the mechanism and names no mod: a mod's rider, the wraps that observe and capture its changes and the
+-- readers of the parts are its adapter's (add_rider, observe, capture_rider, the parts hooks below). An adapter that
+-- sorts before this file registers its rider at its start, before the riders install here; a later one at once.
 
 local function C() return coop_mods_core end
-local specs = {
-	{ key = "coop_weapon_camo", module = "z_3dss_gamma_camo_system", field = "selected_by_weapon" },
-	{ key = "coop_weapon_jam", module = "arti_jamming", field = "jammed_guns" },
-}
+-- The riders in registration order: { key, module, field, label, copy, live, refresh } (add_rider).
+local specs = {}
 local specs_by_key = {}
-for _, s in ipairs(specs) do specs_by_key[s.key] = s end
 -- since[id]: the engine tick from which this script holds state for the id's current instance.
 local seen, pending, retired, since = {}, {}, {}, {}
 local applying, installed = false, false
@@ -67,18 +67,12 @@ local function carrier_text(...)
 	return ok and text or "(no facts: " .. tostring(text) .. ")"
 end
 
+-- The mod's live table of the rider (weapon id -> its state): the rider's own reader, else the mod's field.
 local function live(s)
 	local mod = C().mod(s.module)
 	if not mod then return nil end
-	if s.field == "jammed_guns" then return mod.jammed_guns end
-	-- The mod's public snapshot exposes the live selections reference, including
-	-- after load_state replaces it. Avoid an upvalue scan for each inventory item.
-	if mod.save_state then
-		local snapshot = {}
-		mod.save_state(snapshot)
-		local state = snapshot.z_3dss_gamma_camo_system
-		return state and state.selections
-	end
+	if s.live then return s.live(mod) end
+	return mod[s.field]
 end
 
 -- Same precedence as coop_economy_mdata.item_instance, with the saved name available
@@ -100,24 +94,6 @@ local function same_item(id, a, b)
 	if a == b then return true end
 	local em = C().mod("coop_economy_mdata")
 	return em ~= nil and type(em.same_item) == "function" and em.same_item(a, b, C().hid(id)) == true
-end
-
-local function copy_state(s, value)
-	if s.field == "jammed_guns" then
-		if value == nil or value == 0 then return 0 end
-		if type(value) == "number" and value >= 1 and value <= 4 and value == math.floor(value) then return value end
-		return nil
-	end
-	if value == nil or value == false then return false end
-	if type(value) ~= "table" then return nil end
-	local out = {}
-	for k, v in pairs(value) do
-		if (k ~= "file" and k ~= "section" and k ~= "sp34_variant") or type(v) ~= "string" or #v > 256 or #v == 0 then return nil end
-		out[k] = v
-	end
-	if (out.file == nil) ~= (out.section == nil) then return nil end
-	if out.sp34_variant and out.sp34_variant ~= "fde" and out.sp34_variant ~= "black" then return nil end
-	return out
 end
 
 -- The engine released the instance this script held state for, and unregister_item never ran here: drop it as
@@ -165,23 +141,17 @@ local function store(s, id, value)
 	end
 end
 
-local function refresh(id)
-	local mod = C().mod(specs[1].module)
+-- A rider whose state shows on the weapon (s.refresh): the mod draws the weapon's state again. True when it did.
+local function refresh(s, id)
+	local mod = C().mod(s.module)
 	local obj = level.object_by_id(id)
-	if obj and mod and mod.refresh_camo then
-		if not mod.refresh_camo(obj) then
-			local apply_default = C().find_local(mod, "apply_selected")
-			if apply_default then apply_default(obj) end
-		end
-		return true
-	end
-	return false
+	return obj ~= nil and mod ~= nil and s.refresh(mod, obj) == true
 end
 
 local function checked_state(s, id, record)
 	local valid = type(id) == "number" and id > 0 and id < 65535 and id == math.floor(id)
 		and type(record) == "table" and type(record.instance) == "string" and #record.instance > 0 and #record.instance <= 256
-	local state = valid and record.state ~= nil and copy_state(s, record.state)
+	local state = valid and record.state ~= nil and s.copy(record.state)
 	valid = valid and record.state ~= nil and state ~= nil
 	if valid then
 		for field in pairs(record) do
@@ -238,7 +208,7 @@ local function apply(s, id, record)
 	if state == false or state == 0 then tbl[id] = nil end
 	applying = false
 	seen[id] = current
-	if s ~= specs[1] or refresh(id) then
+	if not s.refresh or refresh(s, id) then
 		pending[id][s.key] = nil
 		if not next(pending[id]) then pending[id] = nil end
 	end
@@ -341,8 +311,9 @@ local function restore(id)
 	end
 end
 
--- m: the storage, when the caller has it.
-local function observe(id, m)
+-- A weapon is looked at (before a change of a rider, at a take, in the inventory walk): a new instance under its id drops
+-- the old one's live state and gets its own saved riders. m: the storage, when the caller has it.
+function observe(id, m)
 	m = m or data()
 	fresh(id)
 	local current = instance(id, m)
@@ -363,7 +334,7 @@ local function owns(id)
 	return coop_mode.actor_is_player() and db.actor and C().root_of(id) == db.actor:id()
 end
 
--- WPO uses the stock SE field so saves, clone/initial snapshots and live changes
+-- The parts live in the stock SE field so saves, clone/initial snapshots and live changes
 -- all refer to the same parts. A mirror can edit its carried weapon's existing
 -- state, but only the process running the map can initialize that state.
 local PARTS = "parts"
@@ -420,7 +391,9 @@ local function valid_parts(value)
 	return true
 end
 
-local function request_parts(obj, again)
+-- Asks the authority for the item's parts (flushed once a frame, a whole page in one ask). Shares the ask that is out for
+-- the same instance in the same holder unless `again`. -> the ask, or false when the item cannot be asked for.
+function ask_parts(obj, again)
 	local id = obj:id()
 	local name = obj:name()
 	local holder = C().root_of(id)
@@ -466,30 +439,44 @@ local function flush_parts_queries()
 end
 
 -- The item's parts are not known on this player's machine yet: a reader that indexes them would fail here.
-local function parts_missing(obj)
+function parts_missing(obj)
 	return parts_eval ~= nil and obj ~= nil and C().active() and coop_mode.is_player_mirror() and has_parts(obj)
 		and not read_parts(obj:id())
 end
 
 -- A reader that waited for the parts of an item the authority refused: told, as a refused action is.
-local function say_unknown()
-	local msg = C().text("st_coop_guard_failed", "Co-op: this action could not be done on a client.")
-	if db.actor and news_manager and news_manager.send_tip then pcall(news_manager.send_tip, db.actor, msg, nil, "swiss_knife", 6000) end
+function say_unknown()
+	coop_economy_core.tip(C().text("st_coop_guard_failed", "Co-op: this action could not be done on a client."), 6000, "swiss_knife")
 end
 
 -- A read the player started (an action, a gun taken in hand) asks again even while an ask is out: that one may be lost.
 -- Cells and other passive reads share the ask that is out.
-local function ask_now(obj)
-	return request_parts(obj, true)
+function ask_parts_now(obj)
+	return ask_parts(obj, true)
 end
 
-local function parts_gui()
+-- The ask that is out for the item's current instance (sent or waiting for this frame's flush), or nil.
+function asking_parts(id)
+	local asked = parts_asked[id]
+	if asked and not released_since(id, asked.tick) then return asked end
+	return nil
+end
+
+-- The table the parts module gives for the item, nil when it is no table (or the read raised: a stale object).
+function parts_of(obj)
+	local ok, parts = pcall(item_parts.get_parts_con, obj)
+	return ok and type(parts) == "table" and parts or nil
+end
+
+-- The inventory window while it is shown, or nil.
+function parts_gui()
 	local inv = rawget(_G, "ui_inventory")
 	local gui = inv and inv.GUI
 	return gui and gui:IsShown() and type(gui.CC) == "table" and gui or nil
 end
 
-local function has_parts_cell(id, gui)
+-- The shown inventory (gui, or the one shown now) has a cell of the item.
+function parts_shown(id, gui)
 	gui = gui or parts_gui()
 	if not gui then return false end
 	for _, cc in pairs(gui.CC) do
@@ -500,13 +487,13 @@ local function has_parts_cell(id, gui)
 end
 
 -- Runs f(obj) once the parts of `obj` are known on this machine: at once when they are (or the item has none, or this
--- process is no player's mirror). A reader of G.A.M.M.A. that indexes the table goes through here (a disassembly, the
+-- process is no player's mirror). A reader that indexes the table goes through here (a disassembly, the
 -- workshop's scheme, a field strip): it never gets a stand-in table, it waits for the authority's (asked for now), and a
 -- refusal ends it with a word. One round trip at most: the authority gives a player's item its table as he gets it
 -- (player_takes). Returns what f returns when it ran now.
 function with_parts(obj, f)
 	if not parts_missing(obj) then return f(obj) end
-	if not ask_now(obj) then return say_unknown() end
+	if not ask_parts_now(obj) then return say_unknown() end
 	local id = obj:id()
 	local list = parts_after[id]
 	if not list then
@@ -541,8 +528,8 @@ local function ask_again(id)
 	local asked = parts_asked[id]
 	local obj = asked and level.object_by_id(id)
 	if obj and obj:name() == asked.name and not released_since(id, asked.tick) and has_parts(obj) and not read_parts(id)
-		and (not asked.refused or parts_after[id] or has_parts_cell(id)) then
-		if ask_now(obj) then return end
+		and (not asked.refused or parts_after[id] or parts_shown(id)) then
+		if ask_parts_now(obj) then return end
 	end
 	parts_asked[id], parts_queries[id] = nil, nil
 end
@@ -582,12 +569,12 @@ local function evaluate_parts(obj, ...)
 	if not coop_mode.is_player_mirror() then return end
 	local id = obj:id()
 	if read_parts(id) then
-		-- GAMMA keeps an existing table in step with the item's condition (armour re-evaluates, a weapon returns at
+		-- The parts module keeps an existing table in step with the item's condition (armour re-evaluates, a weapon returns at
 		-- once). The condition of what this player carries is his word, so his machine does that edit, as with a strip.
 		if owns(id) then return parts_eval(obj, ...) end
 		return
 	end
-	if has_parts(obj) then request_parts(obj) end
+	if has_parts(obj) then ask_parts(obj) end
 end
 
 -- The parts this authority has of item `id`, to one player. fill: only where his machine has none (an answer to his ask).
@@ -711,120 +698,14 @@ local function parts_changed(id, key)
 	parts_dirty[id] = true
 end
 
-local function bind_parts_jamming(jam)
-	local function active_gun()
-		return db.actor and db.actor.active_item and db.actor:active_item()
-	end
-	local function missing_state(gun)
-		return C().active() and coop_mode.is_player_mirror() and gun and jam.has_parts(gun) and not read_parts(gun:id())
-	end
-	local wrapped = C().wrap(jam, "unjam", "item_state.parts_unjam", function(orig)
-		return function(wpn, ...)
-			local gun = wpn or active_gun()
-			if not missing_state(gun) then return orig(wpn, ...) end
-			local explicit, n, args = wpn ~= nil, select("#", ...), { ... }
-			return with_parts(gun, function(item)
-				local current = not explicit and active_gun()
-				if owns(item:id()) and (explicit or current and current:id() == item:id()) then
-					return orig(item, unpack(args, 1, n))
-				end
-			end)
-		end
-	end, "arti_jamming", { required = false })
-	-- The inventory's custom action retained the old function at the mod's start.
-	if wrapped then
-		local _, add_functor = C().wrap(C().mod("custom_functor_autoinject"), "add_functor", "item_state.parts_unjam",
-			nil, "custom_functor_autoinject", { required = true })
-		local _, check_unjam = C().wrap(jam, "check_unjam", "item_state.parts_unjam", nil, "arti_jamming", { required = true })
-		local _, string_unjam = C().wrap(jam, "string_unjam", "item_state.parts_unjam", nil, "arti_jamming", { required = true })
-		if add_functor and check_unjam and string_unjam then
-			add_functor("arti_unjam", check_unjam, string_unjam, nil, jam.unjam, false)
-		end
-	end
-	local update_jam = C().fn(jam, "actor_on_update") or C().find_local(jam, "actor_on_update")
-	if not C().wrap(jam, "actor_on_update", "item_state.parts_unjam", nil, "arti_jamming",
-		{ required = true, present = type(update_jam) == "function" }) then return end
-	-- arti_jamming keeps the gun in hand as its update last read it (cgd): the shot and jam callbacks use it. While the
-	-- gun in hand has no parts here that update does not run, so GAMMA's own reset (as after a repair) takes the previous
-	-- gun's data off it. The gun is asked for when it is taken in hand; after a refusal, again on the next equip or shot.
-	local waiting_gun
-	local function wait_for(gun)
-		local id = gun:id()
-		if waiting_gun == id then return end
-		waiting_gun = id
-		ask_now(gun)
-		local current = C().fn(jam, "current_id") and jam.current_id()
-		if current ~= nil and current ~= 0 and C().fn(jam, "reset_cgd") then jam.reset_cgd() end
-	end
-	C().swap_callback("actor_on_update", update_jam, function(...)
-		local gun = active_gun()
-		if missing_state(gun) then return wait_for(gun) end
-		waiting_gun = nil
-		return update_jam(...)
-	end)
-	RegisterScriptCallback("actor_on_weapon_before_fire", function()
-		local gun = active_gun()
-		if not missing_state(gun) then return end
-		local asked = parts_asked[gun:id()]
-		if asked and asked.shot and not asked.refused and asked.name == gun:name()
-			and not released_since(gun:id(), asked.tick) then return end
-		local query = ask_now(gun)
-		if query then query.shot = true end
-	end)
-end
-
-local function bind_favorite_parts()
-	local favorite = C().mod("indirect_parts_favoriter")
-	local wrapped = C().wrap(favorite, "init_favorite_parts_menu", "item_state.parts_favorite_menu", function(orig)
-		return function(obj, bag, mode)
-			if not parts_missing(obj) then return orig(obj, bag, mode) end
-			local gui = parts_gui()
-			return with_parts(obj, function(item)
-				if gui and parts_gui() == gui and has_parts_cell(item:id(), gui) then return orig(item, bag, mode) end
-			end)
-		end
-	end, "indirect_parts_favoriter", { required = false })
-	C().wrap(favorite, "act_favorite_part", "item_state.parts_favorite_action", function(orig)
-		return function(id, sec, mode)
-			if not (C().active() and coop_mode.is_player_mirror() and (mode == 2 or mode == 3)) then return orig(id, sec, mode) end
-			local obj = level.object_by_id(id)
-			if not obj then return say_unknown() end
-			return with_parts(obj, function(item) return orig(item:id(), sec, mode) end)
-		end
-	end, "indirect_parts_favoriter", { required = false })
-	-- Refresh the action registered by value with the inventory's custom functors.
-	if wrapped then
-		local ready, start = C().wrap(favorite, "on_game_start", "item_state.parts_favorite_menu",
-			nil, "indirect_parts_favoriter", { required = true })
-		if ready then start() end
-	end
-end
-
--- Readers of G.A.M.M.A. that index the parts table of an item at once, without a check. Bound at the first update: the
--- mods that replace them (item_parts_repair_notifications and its zzzz_ twin, the workshop's nearby-stashes patch) have
--- done so at their load by then; coop_mods_items puts its take-first wrappers around these again, outermost.
-local AUTOLOOTER_READS = { -- the option that makes the filter read the parts: { config key, options table, value }
-	cond_weapon_disassemble = { "disassemble_weapon", "disassemble_weapon_options", "with_usable_barrel" },
-	cond_armor_disassemble = { "disassemble_armor", "disassemble_armor_options", "with_usable_parts" },
-}
-
+-- A disassembly of an own item (by hand, or a mod's after coop_mods_items has taken it) waits for its parts. Bound at the
+-- first update: a mod that replaces these functions of the parts module has done so at its load by then; coop_mods_items
+-- puts its take-first wrappers around these again, outermost. Every other reader of the parts belongs to its mod's adapter,
+-- which binds it at its own first update with the hooks of this file.
 local readers_bound = false
 local function bind_parts_readers(parts)
 	if readers_bound then return end
 	readers_bound = true
-	bind_favorite_parts()
-	-- Not tasks_fetch's reward (tasks_fetch.script:185): a turn-in ends on the deciding side only (coop_tasks), and the router
-	-- keeps the mod's timer there by the chunk of its function (tasks_fetch = host). A coop_* wrapper of it runs everywhere.
-	C().wrap(C().mod("NimbleTrade"), "has_bad_part", "item_state.parts_nimble", function(orig)
-		return function(minimum, obj, ...)
-			if parts_missing(obj) then
-				request_parts(obj)
-				return true -- Nimble's good_gun negates this predicate.
-			end
-			return orig(minimum, obj, ...)
-		end
-	end, "NimbleTrade", { required = false })
-	-- A disassembly of an own item (by hand, or the Autolooter's after coop_mods_items has taken it) waits for its parts.
 	for _, key in ipairs({ "disassembly_weapon", "disassembly_outfit" }) do
 		C().wrap(parts, key, "item_state.parts_" .. key, function(orig)
 			return function(obj, obj_d, ...)
@@ -840,74 +721,12 @@ local function bind_parts_readers(parts)
 			end
 		end, "item_parts", { required = true })
 	end
-	-- The workshop's parts scheme (ui_workshop.script:594 parts_con[...]) is drawn when the selected item's parts are here,
-	-- and only while it is still the selected one.
-	local ws = C().mod("ui_workshop")
-	local ok, repair = C().install("item_state", "resolve workshop repair", function() return ws and ws.UIWorkshopRepair end)
-	local workshop_required = parts ~= nil
-	if ok and repair then
-		-- drawn[page]: the item whose scheme the page shows (false: none drawn, the selected item's parts are awaited). While
-		-- they are, the page still shows the scheme of the item selected before, and WPO's Repair writes the page's scheme into
-		-- the selected item (zzzz_arti_jamming_repairs Repair: item_parts.set_parts_con(id, ...)): a table this machine made up.
-		local drawn = setmetatable({}, { __mode = "k" })
-		local function selected(page)
-			local got, obj = pcall(function() return page.CC["inventory"]:GetCell_Selected(true) end)
-			return got and obj or nil
-		end
-		C().wrap(repair, "ListPartScheme", "item_state.parts_workshop", function(orig)
-			return function(page, ...)
-				local obj = selected(page)
-				if not obj then return orig(page, ...) end
-				local id, n, args = obj:id(), select("#", ...), { ... }
-				if parts_missing(obj) then drawn[page] = false end
-				return with_parts(obj, function()
-					local now = selected(page)
-					if now and now:id() == id then
-						drawn[page] = id
-						return orig(page, unpack(args, 1, n))
-					end
-				end)
-			end
-		end, "ui_workshop", { required = workshop_required })
-		-- A repair goes to the item whose scheme is on the page, never to another one (a player's machine only).
-		C().wrap(repair, "Repair", "item_state.parts_workshop_repair", function(orig)
-			return function(page, ...)
-				local shown = drawn[page]
-				local obj = shown ~= nil and C().active() and coop_mode.is_player_mirror() and selected(page)
-				if obj and obj:id() ~= shown then return say_unknown() end
-				return orig(page, ...)
-			end
-		end, "ui_workshop", { required = workshop_required })
-	else
-		local policy = { required = workshop_required, reason = ok and "UIWorkshopRepair unavailable" or tostring(repair), logged = not ok }
-		C().wrap(nil, "UIWorkshopRepair.ListPartScheme", "item_state.parts_workshop", nil, "ui_workshop", policy)
-		C().wrap(nil, "UIWorkshopRepair.Repair", "item_state.parts_workshop_repair", nil, "ui_workshop", policy)
-	end
-	-- The Autolooter's disassembly filters (z_auto_looter cond_*_disassemble) read the parts of loot with the options that
-	-- ask for usable parts: loot whose parts are not here is not taken apart this time (asked for; the next run decides).
-	local al = C().mod("z_auto_looter")
-	for key, how in pairs(AUTOLOOTER_READS) do
-		C().wrap(al, key, "item_state.parts_" .. key, function(orig)
-			return function(obj, ...)
-				if parts_missing(obj) then
-					local cfg = type(al.config) == "table" and al.config or nil
-					local mcm = C().mod("auto_looter_mcm")
-					local options = mcm and type(mcm[how[2]]) == "table" and mcm[how[2]] or nil
-					if not (cfg and options) or cfg[how[1]] == options[how[3]] then
-						request_parts(obj)
-						return false
-					end
-				end
-				return orig(obj, ...)
-			end
-		end, "z_auto_looter", { required = false })
-	end
 end
 
 -- The authority of the map (the co-op host; the map server of the level): an item comes into a player's character here,
 -- whatever brought it (a take of loot, a pickup, a purchase, a reward or a craft product created for him). Single player
 -- rolls its parts right then (item_parts actor_on_item_take); a player's machine never rolls, so the authority does it
--- here, with GAMMA's own roll from this machine's condition, and sends the table in this frame, with the item's move. A
+-- here, with the parts module's own roll from this machine's condition, and sends the table in this frame, with the item's move. A
 -- table that exists is never rolled again (his machine keeps an own item's table in step with its wear). In the server
 -- mode the world server has no player's map and no game object of his items: an item it creates for him gets its table
 -- on the map server of his map, when the item comes into his character there.
@@ -996,7 +815,7 @@ function census_text()
 		.. "%d stamped", n, with, n - with, without.bodies, without.npcs, without.boxes, without.ground, without.players, stamped)
 end
 
-function install_parts(parts, jam, at_first_update)
+function install_parts(parts, at_first_update)
 	if parts_eval then return end
 	C().wrap(parts, "evaluate_parts", "item_state.parts", function(orig)
 		parts_eval = orig
@@ -1053,7 +872,7 @@ function install_parts(parts, jam, at_first_update)
 			parts_after[id] = nil
 			say_unknown()
 		end
-		if parts_after[id] or has_parts_cell(id) then
+		if parts_after[id] or parts_shown(id) then
 			asked.refused = true
 		else
 			parts_asked[id] = nil
@@ -1077,12 +896,12 @@ function install_parts(parts, jam, at_first_update)
 	C().status_line("wpo", status_text)
 	C().status_line("wpo_census", census_text)
 	RegisterScriptCallback("actor_on_update", flush_parts_queries)
-	local function bind_readers()
-		bind_parts_jamming(jam)
-		bind_parts_readers(parts)
-	end
 	-- The callback list is already being dispatched when the parts module arrives at the first update.
-	if at_first_update then bind_readers() else RegisterScriptCallback("actor_on_first_update", bind_readers) end
+	if at_first_update then
+		bind_parts_readers(parts)
+	else
+		RegisterScriptCallback("actor_on_first_update", function() bind_parts_readers(parts) end)
+	end
 end
 
 local function capture(s, id, npc)
@@ -1091,7 +910,7 @@ local function capture(s, id, npc)
 	if em and em.clone_pending and em.clone_pending(id) then return end
 	local stamp, tbl, m = instance(id), live(s), data()
 	if not stamp or type(tbl) ~= "table" or not m then return end
-	local state = copy_state(s, tbl[id])
+	local state = s.copy(tbl[id])
 	if state == nil then return end
 	local previous = m[s.key] and m[s.key][id]
 	if not previous and (state == false or state == 0) then return end
@@ -1107,12 +926,21 @@ local function capture(s, id, npc)
 	if flush_se and coop_economy_core.live() then flush_se() end
 end
 
+-- An adapter's change of its rider's state on the weapon `id`: kept, saved and sent as the weapon's record (npc: a weapon
+-- the authority of the map changed in an NPC's hands). Call observe(id) before the change.
+function capture_rider(key, id, npc)
+	local s = specs_by_key[key]
+	if s then capture(s, id, npc) end
+end
+
 local function sync_item(obj)
 	if not C().active() or not obj or not obj.id then return end
 	local id = obj:id()
 	observe(id)
 	restore(id)
-	refresh(id)
+	for _, s in ipairs(specs) do
+		if s.refresh then refresh(s, id) end
+	end
 	if parts_eval and coop_mode.is_player_mirror() and owns(id) then evaluate_parts(obj) end
 end
 
@@ -1209,45 +1037,49 @@ local function update()
 	capture_inventory()
 end
 
-local function wrap_change(s, name, active_weapon)
-	local mod = C().mod(s.module)
-	local wrapped, original = C().wrap(mod, name, "item_state." .. s.module .. "." .. name, function(orig)
-		return function(obj, ...)
-			if not C().active() then return orig(obj, ...) end
-			local target = not active_weapon and obj or nil
-			if not target and db.actor and db.actor.active_item then target = db.actor:active_item() end
-			local id = type(target) == "number" and target or target and target:id()
-			if id then observe(id) end
-			local result = orig(obj, ...)
-			capture(s, id)
-			return result
+-- The economy carries a rider's records as an item key (coop_economy_mdata.declare_item_key). em: the economy once the
+-- riders are installed here, so a rider an adapter adds later is declared at once.
+local riders_em
+local function declare(s)
+	local em = riders_em
+	em.declare_item_key(s.key, { apply = function(id, value)
+		if not C().active() then return end
+		-- nil: the economy has no rider of this weapon. clone_activate gives it for a weapon spawned or cloned with none
+		-- (every mirrored weapon spawn carries a clone initial), carry_release for a kept clear. A peer's malformed
+		-- rider never gets here as nil: admit_riders checks the wire before the economy. So no trust check (it would
+		-- log "invalid weapon rider" once per weapon of a trader's restock); the SE copy decides.
+		if value ~= nil and apply(s, id, value) then
+			-- A newer admitted item rider also supersedes an already queued SE value.
+			if coop_mode.decides_world() and not em.clone_pending(id) then em.apply_se(id, s.key, value) end
+			return
 		end
-	end, s.module, { required = false })
-	if wrapped and active_weapon then C().swap_callback(name, original, mod[name]) end
+		-- item_store has already replaced the saved rider. Recover the
+		-- SE copy so a bad update can't erase the rider's state on the next load.
+		local m = data()
+		if m then restore_se(s, id, m) end
+	end })
 end
 
-local function install_mods()
-	local camo = C().mod(specs[1].module)
-	if camo then
-		wrap_change(specs[1], "select_camo")
-		C().wrap(camo, "assign_drop_camo", "item_state.npc_camo", function(orig)
-			return function(obj, ...)
-				if not C().active() then return orig(obj, ...) end
-				if not coop_mode.leads_here() then return false end
-				if obj then observe(obj:id()) end
-				local result = orig(obj, ...)
-				if obj then capture(specs[1], obj:id(), true) end
-				return result
-			end
-		end, specs[1].module, { required = false })
-	else
-		C().wrap(camo, "select_camo", "item_state." .. specs[1].module .. ".select_camo",
-			nil, specs[1].module, { required = false })
-		C().wrap(camo, "assign_drop_camo", "item_state.npc_camo", nil, specs[1].module, { required = false })
+-- An adapter's rider: spec = { key = the saved and wire name of its records, module = its mod's script, field = the mod's
+-- table of weapon id -> state (or live(mod) returns that table), copy(value) -> a copy of a valid state (its clear
+-- included) or nil for a value no record may carry, refresh(mod, obj) -> true when the mod drew the weapon's state again
+-- (a rider that shows on the weapon; optional), label = the rider's name in the log }. One adapter per key: a taken key
+-- is refused, loudly. -> false for a taken key or an incomplete spec.
+function add_rider(spec)
+	if type(spec) ~= "table" or type(spec.key) ~= "string" or spec.key == "" or type(spec.module) ~= "string"
+		or type(spec.copy) ~= "function" or (type(spec.field) ~= "string" and type(spec.live) ~= "function")
+		or (spec.refresh ~= nil and type(spec.refresh) ~= "function") then return false end
+	if specs_by_key[spec.key] then
+		C().log("item_state", "! rider %s (%s) refused: the key is a rider of %s already", spec.key, tostring(spec.label),
+			specs_by_key[spec.key].module)
+		return false
 	end
-	for _, name in ipairs({ "set_jam_status", "unset", "timed_unjam" }) do wrap_change(specs[2], name) end
-	for _, name in ipairs({ "unjam", "unjam_replace" }) do wrap_change(specs[2], name) end
-	wrap_change(specs[2], "actor_on_weapon_jammed", true)
+	local s = { key = spec.key, module = spec.module, field = spec.field, label = spec.label, copy = spec.copy,
+		live = spec.live, refresh = spec.refresh }
+	specs[#specs + 1] = s
+	specs_by_key[s.key] = s
+	if riders_em then declare(s) end
+	return true
 end
 
 local function install_riders()
@@ -1266,24 +1098,8 @@ local function install_riders()
 		{ required = true, present = not not se_sig, logged = true })
 	local se_signatures = assert(se_sig, "economy SE signatures se_sig missing")
 	em.admit(admit_riders)
-	for _, s in ipairs(specs) do
-		em.declare_item_key(s.key, { apply = function(id, value)
-			if not C().active() then return end
-			-- nil: the economy has no rider of this weapon. clone_activate gives it for a weapon spawned or cloned with none
-			-- (every mirrored weapon spawn carries a clone initial), carry_release for a kept clear. A peer's malformed
-			-- rider never gets here as nil: admit_riders checks the wire before the economy. So no trust check (it would
-			-- log "invalid weapon rider" once per weapon of a trader's restock); the SE copy decides.
-			if value ~= nil and apply(s, id, value) then
-				-- A newer admitted item rider also supersedes an already queued SE value.
-				if coop_mode.decides_world() and not em.clone_pending(id) then em.apply_se(id, s.key, value) end
-				return
-			end
-			-- item_store has already replaced the saved rider. Recover the
-			-- SE copy so a bad update can't erase the jam on the next load.
-			local m = data()
-			if m then restore_se(s, id, m) end
-		end })
-	end
+	riders_em = em
+	for _, s in ipairs(specs) do declare(s) end
 	em.on_se_value(function(id, key)
 		if not coop_mode.decides_world() then return end
 		local s = specs_by_key[key]
@@ -1372,7 +1188,7 @@ function carry(id)
 	for _, s in ipairs(specs) do
 		capture(s, id) -- a direct write of the mod's table in this frame, before the next poll saw it
 		local record = type(m[s.key]) == "table" and m[s.key][id]
-		if type(record) == "table" and same_item(id, record.instance, stamp) and copy_state(s, record.state) ~= nil then
+		if type(record) == "table" and same_item(id, record.instance, stamp) and s.copy(record.state) ~= nil then
 			local packed = ec.pack(record)
 			if type(packed) == "string" and #packed <= MAX_PACKED then
 				n = n + 1
@@ -1463,7 +1279,6 @@ end
 function on_game_start()
 	if installed then return end
 	installed = true
-	step("mods", install_mods)
 	step("riders", install_riders)
 	step("callbacks", function()
 		RegisterScriptCallback("actor_on_update", function() step("update", update) end)
@@ -1473,6 +1288,5 @@ function on_game_start()
 		RegisterScriptCallback("game_object_on_net_spawn", sync_item)
 		RegisterScriptCallback("server_entity_on_unregister", unregister_item)
 		RegisterScriptCallback("actor_on_item_take", sync_item)
-		RegisterScriptCallback("actor_on_weapon_jammed_wpo", function(obj) if obj then capture(specs[2], obj:id()) end end)
 	end)
 end

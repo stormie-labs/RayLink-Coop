@@ -25,6 +25,8 @@
 		                                    has loaded (coop_mode.decides_world or leads_here). World logic runs here
 		live_mirror()                       a session is running, this process is a player's machine
 		                                    (coop_mode.is_player_mirror) and it is in the world (coop.is_live)
+		decided_here(peer) -> bool          that seat plays, its player stands on this process's map and this process
+		                                    decides for him (coop_mode.seat_plays, where == "here", decider == "this")
 	Text (each caller keeps its fallback):
 		tr(id, fallback)                    the string table's text; fallback (or id) when it has no such id. "" is a text
 		tr_nonempty(id, fallback)           as tr, an empty text counts as missing too
@@ -44,7 +46,8 @@
 	Game data:
 		bare_faction(f) -> string | nil     "actor_stalker" and "stalker" are one faction: the name without "actor_"; nil for
 		                                    anything that is not a name (a non-string, "", "actor_")
-		level_of_gvid(gvid) -> number | nil the level id of a game vertex
+		level_of_gvid(gvid[, as_name])     the level id of a game vertex; as_name: the level's name (alife():level_name)
+		                                    instead. nil when the vertex is invalid or no number, or the engine raises
 		option(name, def) -> v              the game option `name` (ui_options.get) once the options script is loaded; def
 		                                    when it is not, the read raises or the option has no value (false is a value)
 	Storage:
@@ -175,6 +178,12 @@ function live_mirror()
 	return active() and coop_mode.is_player_mirror() and api.is_live()
 end
 
+-- A question about a player, not about this process (decides_in_session is that one): his seat plays, he stands on the map
+-- this process has loaded, and this process decides for him.
+function decided_here(peer)
+	return coop_mode.seat_plays(peer) and coop_mode.where(peer) == "here" and coop_mode.decider(peer) == "this"
+end
+
 -------------------------------------------------------------------------------
 -- Text
 -------------------------------------------------------------------------------
@@ -298,16 +307,19 @@ function bare_faction(f)
 	return f ~= "" and f or nil
 end
 
-local function level_id_of(gvid)
+local function level_id_of(gvid, as_name)
 	local graph = game_graph and game_graph()
 	if not (graph and graph:valid_vertex_id(gvid)) then return nil end
-	return graph:vertex(gvid):level_id()
+	local id = graph:vertex(gvid):level_id()
+	if not as_name then return id end
+	if id == nil then return nil end
+	return alife():level_name(id)
 end
 
-function level_of_gvid(gvid)
+function level_of_gvid(gvid, as_name)
 	if type(gvid) ~= "number" then return nil end
-	local ok, lid = pcall(level_id_of, gvid)
-	if ok then return lid end
+	local ok, v = pcall(level_id_of, gvid, as_name)
+	if ok then return v end
 	return nil
 end
 

@@ -57,6 +57,9 @@
 	   the items loose, with no trace in the world: that drop mark lives as long as this Lua state does (it survives a level
 	   change, not a reconnect): known limit.
 	   A spot of that type that is already on the object (a quest mark of a mod) is left as it is and not removed by us.
+
+	For other scripts: coop_death.STASH_SECTION, the section of the bag at a fallen player's body. This script makes the bags,
+	so the name lives here; a caller reads the field when it asks (coop_death.STASH_SECTION), never a copy taken at load.
 ]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -80,7 +83,7 @@ local NEWS_MS = 15000
 
 -- marks
 local MARKER_SPOT = "secondary_task_location" -- stock, has a level_map and a mini_map entry
-local STASH_SECTION = "coop_death_stash"
+STASH_SECTION = "coop_death_stash"
 local NO_PARENT = 65535
 local MARKER_POLL_MS = 1000
 local MAX_MARKERS = 64

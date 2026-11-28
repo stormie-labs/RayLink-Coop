@@ -5,10 +5,15 @@ MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 print("== every script under the engine's header")
 
-local list = io.popen("dir /b gamedata\\scripts\\coop_*.script")
+-- our scripts of every set folder (tools\sets.txt): gamedata\scripts and a build's set
+local list = {}
+for _, folder in ipairs(set_folders()) do
+	for _, m in ipairs(our_scripts("coop_", nil, { folder })) do list[#list + 1] = { folder = folder, name = m .. ".script" } end
+end
 local n, biggest = 0, 0
-for name in list:lines() do
-	local f = assert(io.open("gamedata/scripts/" .. name, "rb"))
+for _, file in ipairs(list) do
+	local name = file.name
+	local f = assert(io.open(file.folder .. "/scripts/" .. name, "rb"))
 	local text = f:read("*a")
 	f:close()
 	local module_name = name:gsub("%.script$", "")
@@ -18,7 +23,6 @@ for name in list:lines() do
 	n = n + 1
 	check(fn ~= nil, name .. " compiles under the engine's header: " .. tostring(err))
 end
-list:close()
 check(n > 50, "the list of scripts is not empty: " .. n)
 
 print(string.format("%d passed, %d failed", PASSES or 0, FAILS or 0))

@@ -68,12 +68,10 @@ local function load_fake(name, src)
 end
 
 local function load_adapter()
-	local fh = io.open(ROOT .. "scripts/" .. ADAPTER .. ".script", "r")
-	if not fh then
+	if not our_file("scripts", ADAPTER .. ".script") then
 		rawset(_G, ADAPTER, nil)
 		return nil
 	end
-	fh:close()
 	return load_script(ADAPTER)
 end
 

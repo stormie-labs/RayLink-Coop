@@ -251,7 +251,7 @@ if name == "hostplay" or name == "srv_map" then
 	-- 8b. these checks refuse in every trust mode: coop_trust guards them, so no shipped policy row names them and the real
 	-- coop_trust's line says "dropped", never "would be refused: let through"
 	local shipped = { default = "log" }
-	local fh = io.open("gamedata/configs/mod_system_coop_trust.ltx", "r")
+	local fh = io.open(assert(our_file("configs", "mod_system_coop_trust.ltx")), "r")
 	local text = fh and fh:read("*a") or ""
 	if fh then fh:close() end
 	for key, value in (text:match("%[coop_trust%]([^%[]*)") or ""):gmatch("\n([%w_]+)%s*=%s*(%w+)") do shipped[key] = value end

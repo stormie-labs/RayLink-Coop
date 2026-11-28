@@ -39,8 +39,6 @@ zz_glowstick_mcm = { spawn_glowstick = rec("spawn_glowstick", "gs"), glowstick_b
 model_dropper_mcm = { spawn_object = rec("drop", "dropped") }
 z_auto_looter = { handle_delete = rec("al_delete"), config = { delete_misc = true } }
 grok_stashes_on_corpses = { npc_on_use = rec("gso") }
-magazines = { eject_magazine = rec("eject"), func_unload_ammo = rec("unload"), on_item_drag_dropped = rec("drag") }
-magazine_binder = { set_data = rec("set_data"), get_data = function() return {} end }
 ish_kill_tracker = { safename = rec("safename", "Zone") }
 ui_sleep_dialog = { get_immersive_sleep_hours = function() end, UISleep = { TestAndShow = rec("test_and_show"), OnButtonSleep = rec("sleep_btn") } }
 actor_status_sleep = { get_last_sleep = function() return 1234 end }
@@ -67,8 +65,6 @@ z_auto_looter.handle_delete({})
 check(last() == "al_delete", "autolooter delete passes through")
 grok_stashes_on_corpses.npc_on_use({})
 check(last() == "gso", "corpse stash passes through")
-magazines.eject_magazine({})
-check(last() == "eject", "magazine eject passes through")
 check(ish_kill_tracker.safename({ id = function() return 500 end }) == "Zone", "kill tracker name passes through")
 ui_sleep_dialog.UISleep.TestAndShow({})
 check(last() == "test_and_show" and actor_status_sleep.get_last_sleep() == 1234, "sleep dialog passes through, sleepiness untouched")

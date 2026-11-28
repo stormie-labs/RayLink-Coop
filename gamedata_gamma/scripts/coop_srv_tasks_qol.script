@@ -1,0 +1,93 @@
+-- Сервер (srv): 463- Tasks QoL Pack's north picker (blacklist_helper) on both servers of a session (docs/MODES.md).
+-- The vendor decides from the actor's faction whether a task giver offers northern tasks. On a server the offer is
+-- made for the requesting player: his true faction is scoped into the vendor's lookup for the one offer, and the
+-- vendors' caches of the pick (coop_srv_quests_stock.VENDOR_CACHES) are kept per faction, so one player's pick never
+-- answers another's. The world server knows every player's faction; a map server takes the factions of its map's
+-- players from the map rosters the world sends (coop_srv_quests_stock) and holds a request until its roster names the
+-- requester.
+
+local TAG = "srv_tasks_qol"
+
+-- a map server: the requester's true faction by this map's roster, nil while the roster does not name him
+local function map_faction(peer)
+	local roster = coop_srv_quests_stock.map_roster()
+	if type(roster) ~= "table" then return nil end
+	for _, player in ipairs(coop_mods_core.players()) do
+		if player.id == peer then
+			local faction = roster[player.avatar_id]
+			if type(faction) == "string" and faction ~= "" then return faction end
+			return nil
+		end
+	end
+end
+
+local function install_north_picker(C, world)
+	local helper = C.mod("blacklist_helper")
+	local offers = C.mod("coop_quests_offer")
+	if not (helper and offers and offers.requester and type(helper.ShouldBlacklistNorth) == "function") then return end
+	local faction_of
+	if world then
+		faction_of = function(peer) return coop_faction.faction_of(peer) end
+	else
+		faction_of = map_faction
+		C.wrap(offers, "request_ready", TAG .. ".north_roster", function(original)
+			return function(peer) return original(peer) and faction_of(peer) ~= nil end
+		end)
+	end
+	local stock = coop_srv_quests_stock
+	local live = world and stock.world_live or stock.map_live
+	-- Keep the vendor's immune factions and its own story gate. Only its faction lookup is scoped.
+	C.wrap(helper, "ShouldBlacklistNorth", TAG .. ".north_faction", function(original)
+		local env = getfenv(original)
+		setfenv(original, setmetatable({ get_actor_true_community = function(...)
+			local peer = live() and offers.requester()
+			return (peer and faction_of(peer)) or env.get_actor_true_community(...)
+		end }, { __index = env }))
+		return original
+	end)
+	local slots, scoped, last_faction, last_blocked
+	C.wrap(offers, "with_talk", TAG .. ".north_picker_cache", function(original)
+		return function(...)
+			local peer = live() and offers.requester()
+			if not peer then return original(...) end
+			local faction, blocked = faction_of(peer), helper.ShouldBlacklistNorth()
+			if not slots then
+				slots = {}
+				for _, row in ipairs(stock.VENDOR_CACHES) do
+					local cache, holder, index = stock.vendor_cache(row)
+					if type(cache) == "table" then slots[#slots + 1] = { holder, index } end
+				end
+			end
+			if not scoped or faction ~= last_faction or blocked ~= last_blocked then
+				scoped, last_faction, last_blocked = { blacklist = {} }, faction, blocked
+				for i = 1, #slots do scoped[i] = {} end
+			end
+			local old = { blacklist = helper.TaskBlacklist }
+			helper.TaskBlacklist = scoped.blacklist
+			for i, slot in ipairs(slots) do
+				local _, value = debug.getupvalue(slot[1], slot[2])
+				old[i] = value
+				debug.setupvalue(slot[1], slot[2], scoped[i])
+			end
+			-- with_talk returns a protected-call result. Restore stock caches on either return path.
+			local function restore(called, ...)
+				for i, slot in ipairs(slots) do debug.setupvalue(slot[1], slot[2], old[i]) end
+				helper.TaskBlacklist = old.blacklist
+				if not called then error((...), 0) end
+				return ...
+			end
+			return restore(pcall(original, ...))
+		end
+	end)
+end
+
+function on_game_start()
+	coop_mode.when_srv(function()
+		local C = coop_mods_core
+		local world = coop_mode.decides_world()
+		if not world and not coop_mode.leads_here() then return end
+		-- The world sends the rosters its map servers' pickers read.
+		C.install(TAG, "map rosters", coop_srv_quests_stock.share_rosters)
+		C.install(TAG, "install north picker", install_north_picker, C, world)
+	end)
+end

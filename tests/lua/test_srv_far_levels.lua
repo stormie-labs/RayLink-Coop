@@ -26,12 +26,15 @@ local function world(M)
 		map_servers = function() return M.bridges end,
 		carried = function() return {} end,
 	}
-	e.coop_mods_core = { find_local = function() end, swap_callback = function(name, old, new) M.swapped = { name, old, new } end }
+	-- the adapters of DAO and the Guards Spawner declare their tables; their mod attachments find no mod here
+	e.coop_mods_core = { find_local = function() end, swap_callback = function(name, old, new) M.swapped = { name, old, new } end,
+		install = function(_, _, f, ...) return pcall(f, ...) end, mod = function() return nil end,
+		wrap = function() return false end, log = function() end }
 	e.level.name = function() return M.level_name end
 end
 
 local SCRIPTS = { "coop_trust", "coop_quests_core", "coop_srv_levels_share", "coop_srv_quests_far", "coop_srv_levels_tables",
-	"coop_tasks", "coop_quests_story", "coop_srv_quests_story" }
+	"coop_tasks", "coop_quests_story", "coop_srv_quests_story", "coop_mods_dao", "coop_mods_guards_spawner" }
 
 local function boot(M)
 	load_script(M, "coop_mode")

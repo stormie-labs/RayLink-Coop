@@ -1,4 +1,6 @@
--- Dev 57 G15-3. NTA callback and task fixtures follow the active GAMMA scripts.
+-- Dev 57 G15-3. NTA callback and task fixtures follow the active GAMMA scripts. The helpers of nta_utils are the Tasks
+-- QoL adapter's (coop_mods_tasks_qol), loaded beside NTA's as axr_main starts them; Skyfall's character hooks and its
+-- heli turns are NTA's (on coop_npc_relations and coop_npc_compat.aim_heli).
 local modes = dofile("tests/lua/support/modes.lua")
 local role = modes.names()[1]
 MODE = role == "none" and "sp" or (role == "srv_map" and "client" or "host")
@@ -112,6 +114,8 @@ tasks_skyfall = from_script("tasks_skyfall", [[
 			db.actor:set_community_goodwill("army", -3000)
 		end
 		function m.blow_static_heli() blew(); state.static_heli_id = nil end
+		function m.set_player_enemy() STOCK_AIMS = (STOCK_AIMS or 0) + 1 end
+		function m.get_dynamic_heli() return SKY_HELI end
 		function m.physic_object_on_hit_callback(obj, _, _, who)
 			if obj:id() ~= state.static_heli_id then return end
 			if who:section() == "actor" or (patched and coop.peer_of_avatar(who:id())) then
@@ -192,10 +196,20 @@ if role == "srv_world" then
 	far[500], far[600] = shooter, second
 	OBJ[500], OBJ[600], OBJ[heli:id()] = nil, nil, nil
 end
-coop_quests_core = {
-	at_home = function(f, ...) return f(...) end,
-	with_level_of = function(_, f, ...) return f(...) end,
-	far_body = function(_, id) return far[id] end,
+-- the quests core: its nearest character as it is; its level scopes and far bodies as this world has them
+coop_quests_core = load_script("coop_quests_core")
+coop_quests_core.at_home = function(f, ...) return f(...) end
+coop_quests_core.with_level_of = function(_, f, ...) return f(...) end
+coop_quests_core.far_body = function(_, id) return far[id] end
+
+-- the heli of Skyfall's fight: its combat takes the enemy it is given, the heli sees everybody
+local AIMED = {}
+local combat = { st = {} }
+function combat:set_enemy(target) self.st.enemy_id = target:id(); AIMED[#AIMED + 1] = target:id() end
+function combat:forget_enemy() self.st.enemy_id = nil; AIMED[#AIMED + 1] = "none" end
+SKY_HELI = {
+	binded_object = function() return { st = { combat = combat } } end,
+	get_helicopter = function() return { isVisible = function() return true end } end,
 }
 
 load_script("coop_main").on_game_start()
@@ -208,10 +222,70 @@ modes.install(coop_mode, role, role == "srv_map" and {
 load_script("coop_mods_core").on_game_start()
 local nta = load_script("coop_mods_nta")
 nta.on_game_start()
+local qol = our_file("scripts", "coop_mods_tasks_qol.script") and load_script("coop_mods_tasks_qol")
+if qol then qol.on_game_start() end
+check(qol ~= nil, role .. ": the Tasks QoL adapter is there for the helpers of nta_utils")
 RegisterScriptCallback(hit_cb, tasks_skyfall.physic_object_on_hit_callback)
 RegisterScriptCallback(choose_cb, tasks_mirage.npc_on_choose_weapon)
-load_script("coop_npc_relations").on_game_start() -- G13-2 also wraps the registered Skyfall handler.
+load_script("coop_npc_compat").on_game_start()
+load_script("coop_npc_relations").on_game_start()
 SendScriptCallback("actor_on_first_update")
+
+print("== " .. role .. ": NTA names none of New Storylines' scripts and no stock joint (their adapters have them)")
+do
+	local fh = assert(io.open(our_file("scripts", "coop_mods_nta.script"), "rb"))
+	local src = fh:read("*a")
+	fh:close()
+	local names = {}
+	for line in io.lines("tools/builds/gamma-b61.txt") do
+		local script, mod = line:match("^script%s+([%w_]+)%s*|%s*([^|]-)%s*|")
+		if script and mod:find("^197%-") then names[#names + 1] = script end
+	end
+	check(#names >= 3, role .. ": the provider map names New Storylines' scripts (" .. #names .. ")")
+	local named = {}
+	for _, n in ipairs(names) do
+		if src:find("[^%w_]" .. n .. "[^%w_]") then named[#named + 1] = n end
+	end
+	for _, n in ipairs({ "dialogs_lostzone", "actor_true_isg", "lttz_set_squad_enemy_to_actor" }) do
+		if src:find(n, 1, true) then named[#named + 1] = n end
+	end
+	check(#named == 0, role .. ": NTA names " .. (#named == 0 and "none" or table.concat(named, ", ")))
+end
+
+print("== " .. role .. ": Skyfall's character hooks and its heli are NTA's")
+do
+	local C = coop_mods_core
+	local function from_nta(f)
+		local info = type(f) == "function" and debug.getinfo(f, "S")
+		return info and tostring(info.source):find("coop_mods_nta.script", 1, true) ~= nil
+	end
+	local function times(label)
+		local n = 0
+		for _, l in ipairs(C.wrapped) do if l == label then n = n + 1 end end
+		return n
+	end
+	check(from_nta(tasks_skyfall.is_enemies_with_military) and times("npcrel.skyfall_character") == 1,
+		role .. ": the participant of a pass is a relations character, NTA's hook once (" .. times("npcrel.skyfall_character") .. ")")
+	check(times("npcrel.skyfall_hit_shooter") == 1, role .. ": the shooter of a hit, NTA's hook once (" ..
+		times("npcrel.skyfall_hit_shooter") .. ")")
+	check(from_nta(tasks_skyfall.set_player_enemy), role .. ": the heli's aim is NTA's replacement")
+	-- three status checks, each after the turn of the last target: the next standing player each time
+	for _ = 1, 3 do
+		NOW = NOW + 20000
+		tasks_skyfall.set_player_enemy()
+	end
+	if role == "none" then
+		check(STOCK_AIMS == 3 and #AIMED == 0, "single player: the stock aim (" .. tostring(STOCK_AIMS) .. ")")
+	else
+		local want = ({ hostplay = "0,500,600", srv_map = "500,600,500", srv_world = "" })[role]
+		check(table.concat(AIMED, ",") == want, role .. ": the heli turns through the standing players it knows ("
+			.. table.concat(AIMED, ",") .. ", " .. want .. ")")
+		check(STOCK_AIMS == nil, role .. ": the stock aim at db.actor does not run (" .. tostring(STOCK_AIMS) .. ")")
+		AIMED = {}
+		tasks_skyfall.set_player_enemy()
+		check(#AIMED == 0, role .. ": a standing player keeps the heli for his turn (" .. table.concat(AIMED, ",") .. ")")
+	end
+end
 
 local function hit(who) SendScriptCallback(hit_cb, heli, 1, nil, who, 0) end
 local function choose(npc)

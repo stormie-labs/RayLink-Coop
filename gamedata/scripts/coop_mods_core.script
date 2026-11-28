@@ -23,16 +23,27 @@
 	           policy.stock = "<stock script>" marks a joint with a stock Anomaly script: where the build replaces that
 	           script the point is not attached and is a neutral status row (counted in the startup summary, never "! ").
 	           replaces_stock(script) -> true when this build replaces the stock script with a mod's version
-	           upvalue(f, name) / find_local(module, name) -> value, holder, index (file locals of a script)
+	           upvalue(f, name, depth?) / find_local(module, name) -> value, holder, index (file locals of a script). depth n:
+	           also the functions f keeps as upvalues, depth first, each once, at most n levels below f (find_local: 1)
+	           wrap_upvalue(fn, holder, index, label, make) -> wrapper | nil   wrap(), then the wrapper into the upvalue slot
 	Ids:       object_id(v, allow_zero, coerce) -> id | nil   a whole number 1..65534 (0..65534 with allow_zero; with
 	           coerce a string is read as a number first)
 	           wire_id(v) -> local id | nil   an object id a client sent: 1..65534 in host numbering, as a local id here
 	Players:   players() self_peer() avatar(peer) peer_of(id) is_player(id) is_remote_player(id)
 	           player_objects() -> { {peer=, obj=}, ... } (online characters on this machine)
-	           all_players() -> the same with a player on another level as coop_quests_core far_body
+	           all_players(opts?) -> the same with a player on another level as coop_quests_core far_body. opts: others (not
+	           this machine's actor), alive (obj:alive()), standing (coop_npc_players.standing: on his feet)
+	           any_player_of(faction) -> true when a character of all_players() is of that faction ("army", no "actor_")
+	           plays_on_map(character, map) -> true when that character (host numbering) is a seated player on map, not joining
 	           nearest_player(pos) -> obj, dist_sqr      root_of(id) -> top parent id
 	           near(obj, who, dist) -> true when the two objects are at most dist metres apart
 	           holder_peer(item_id) -> peer that carries the item (root parent is a player character)
+	Items:     actor_carries(id) -> true when the item is in this machine's actor's bag, belt or slots (not the actor)
+	           holder_box(obj) -> the inventory box, or the dead body that is no player's, holding obj; nil otherwise
+	           stash_section(id) -> the section the stock backpack stash book holds for id, or nil
+	           spend(id) / spent(id)   a source a request released (its GE_DESTROY is queued): a replay is refused while it is
+	           marked; the decider forgets it once its object is gone, a load forgets them all
+	           WORK_REACH   metres from a player to a box, a corpse or a weapon he works with
 	Identity:  as_player(obj, f, ...) -> pcall results, db.actor = obj for one synchronous call (host only)
 	           identity_peer() -> peer of the swapped identity inside such a call, else nil
 	Network:   on(verb, f, side)     f(t, from): t = decoded flat table; side:
@@ -368,8 +379,7 @@ function swap_callback(name, old, new, label)
 	if listed then attached(listed, step, label) end
 end
 
-function upvalue(f, name)
-	if type(f) ~= "function" then return nil end
+local function own_upvalue(f, name)
 	for i = 1, 255 do
 		local n, v = debug.getupvalue(f, i)
 		if n == nil then return nil end
@@ -378,19 +388,40 @@ function upvalue(f, name)
 	return nil
 end
 
--- Upvalue `name` of f, or of a function f keeps as an upvalue (a wrapper around the original).
-local function upvalue_deep(f, name)
-	local val, holder, idx = upvalue(f, name)
-	if holder then return val, holder, idx end
+-- The functions f keeps as upvalues, depth first in upvalue order, each once (seen), at most `depth` levels below f.
+local function upvalue_below(f, name, depth, seen)
 	for i = 1, 255 do
-		local n, v = debug.getupvalue(f, i)
-		if n == nil then break end
-		if type(v) == "function" then
-			val, holder, idx = upvalue(v, name)
-			if holder then return val, holder, idx end
+		local n, child = debug.getupvalue(f, i)
+		if n == nil then return nil end
+		if type(child) == "function" and not seen[child] then
+			seen[child] = true
+			local v, holder, index = own_upvalue(child, name)
+			if holder then return v, holder, index end
+			if depth > 1 then
+				v, holder, index = upvalue_below(child, name, depth - 1, seen)
+				if holder then return v, holder, index end
+			end
 		end
 	end
 	return nil
+end
+
+-- Upvalue `name` of f; with depth n also of the functions behind it (wrappers around the original keep it as an upvalue).
+function upvalue(f, name, depth)
+	if type(f) ~= "function" then return nil end
+	local v, holder, index = own_upvalue(f, name)
+	if holder then return v, holder, index end
+	if type(depth) ~= "number" or depth < 1 then return nil end
+	return upvalue_below(f, name, depth, { [f] = true })
+end
+
+-- A private function of a mod, reached through its upvalue slot: wrapped like a module function (listed under label), then
+-- put back into the slot, so every caller of the slot and the callback that holds it keep their place and priority.
+function wrap_upvalue(fn, holder, index, label, make)
+	local slot = { fn = fn }
+	if not wrap(slot, "fn", label, make) then return nil end
+	debug.setupvalue(holder, index, slot.fn)
+	return slot.fn
 end
 
 -- A file local of a script: looked up as an upvalue of the module's functions and class methods
@@ -409,7 +440,7 @@ function find_local(module, name)
 		end
 	end
 	for _, f in ipairs(fns) do
-		local val, holder, idx = upvalue_deep(f, name)
+		local val, holder, idx = upvalue(f, name, 1)
 		if holder then return val, holder, idx end
 	end
 	return nil
@@ -507,8 +538,7 @@ function player_objects()
 	return out
 end
 
-function all_players()
-	local out = player_objects()
+local function with_far_players(out)
 	local qc = mod("coop_quests_core")
 	if not (qc and qc.far_body and active()) then return out end
 	for _, p in ipairs(players()) do
@@ -518,6 +548,49 @@ function all_players()
 		end
 	end
 	return out
+end
+
+-- opts (optional), each a filter: others leaves out this machine's actor (by id: game objects have no == in luabind), alive
+-- keeps obj:alive(), standing keeps coop_npc_players.standing (the engine keeps a downed player alive).
+local function picked(p, opts)
+	if opts.others then
+		local actor = db.actor
+		if actor and p.obj:id() == actor:id() then return false end
+	end
+	if opts.alive and not p.obj:alive() then return false end
+	if opts.standing and not coop_npc_players.standing(p.obj) then return false end
+	return true
+end
+
+function all_players(opts)
+	local out = with_far_players(player_objects())
+	if type(opts) ~= "table" then return out end
+	local kept = {}
+	for _, p in ipairs(out) do
+		if picked(p, opts) then kept[#kept + 1] = p end
+	end
+	return kept
+end
+
+-- A faction the way task scripts name it: "actor_army" and "army" are one (coop_util.bare_faction).
+function any_player_of(faction)
+	for _, p in ipairs(all_players()) do
+		if coop_util.bare_faction(character_community(p.obj)) == faction then return true end
+	end
+	return false
+end
+
+-- A character id in host numbering (a map fact names him so): his player's row says which level he is on; a joining
+-- player's level is not his yet.
+function plays_on_map(character, map)
+	if not object_id(character) then return false end
+	local id = lid(character)
+	if not id then return false end
+	for _, p in ipairs(players()) do
+		if p.avatar_id == id and p.level ~= nil and coop_mode.seat_plays(p.id)
+			and coop_mode.where(p.id) ~= "joining" and alife():level_name(p.level) == map then return true end
+	end
+	return false
 end
 
 local function dist_sqr_to(obj, pos) return obj:position():distance_to_sqr(pos) end
@@ -556,6 +629,55 @@ function holder_peer(item_id)
 	local r = root_of(item_id)
 	if r == nil or r == item_id then return nil end
 	return peer_of(r)
+end
+
+-------------------------------------------------------------------------------
+-- Items: what a player works with, and the sources a request used up
+-------------------------------------------------------------------------------
+WORK_REACH = 12 -- metres from a player to a box, a corpse or a weapon he works with
+
+-- In this machine's actor's bag, belt or slots: the actor is its top parent (and the item is not the actor).
+function actor_carries(id)
+	return type(id) == "number" and id ~= 0 and root_of(id) == 0
+end
+
+local function parent_of(obj) return obj:parent() end
+
+-- The box or the dead body (not a player's) that holds obj. The parent is read under pcall: a stale object raises.
+function holder_box(obj)
+	local ok, p = pcall(parent_of, obj)
+	if not (ok and p) or p:id() == 0 then return nil end
+	if IsInvbox(p) then return p end
+	if (IsStalker(p) or IsMonster(p)) and not p:alive() and not is_player(p:id()) then return p end
+	return nil
+end
+
+-- The stock backpack stash book (item_backpack keeps it in the save): the section a player's stash box was made of.
+function stash_section(id)
+	local book = alife_storage_manager.get_state().player_created_stashes
+	return type(book) == "table" and book[id] or nil
+end
+
+-- An online release queues GE_DESTROY: until the object is gone a replayed request would use it again. One set for every
+-- adapter; the decider prunes it in this file's frame handler, a load empties it.
+local spent_ids = {}
+
+function spend(id)
+	spent_ids[id] = true
+end
+
+function spent(id)
+	return id ~= nil and spent_ids[id] == true
+end
+
+local function prune_spent()
+	for id in pairs(spent_ids) do
+		if not alife_object(id) then spent_ids[id] = nil end
+	end
+end
+
+local function forget_spent()
+	spent_ids = {}
 end
 
 -------------------------------------------------------------------------------
@@ -949,6 +1071,8 @@ end
 --   coop_mods_core.on_container_opened(peer, container_id)          host, a client opened a box or a corpse
 --   coop_mods_core.on_new_character(peer)                           host, a player joined with a new character
 --   coop_mods_core.on_avatar_step(avatar_id, material, power, move_state)   any machine, footstep of an avatar
+--   coop_mods_core.on_corpse_used(npc, who)                          the corpse's decider, after a player's search of it:
+--                                                                    listen("corpse_used", f) gets f(npc, who)
 -------------------------------------------------------------------------------
 local listeners = {} -- name -> { f, ... }
 
@@ -1012,6 +1136,11 @@ end
 
 function on_avatar_step(avatar_id, material, power, move_state)
 	if active() and tonumber(avatar_id) then fire("avatar_step", tonumber(avatar_id), material, power, move_state) end
+end
+
+-- A corpse a player searched (who: his character on the decider): the use callback the stock gives the actor alone.
+function on_corpse_used(npc, who)
+	if active() then fire("corpse_used", npc, who) end
 end
 
 -------------------------------------------------------------------------------
@@ -1099,6 +1228,7 @@ local function actor_on_update()
 	-- Every script's on_game_start has run by the first update: the inactive points are summed up once, here, and not
 	-- from a hook in a stock script that a build of mods may replace.
 	if not startup_finished then finish_startup() end
+	if next(spent_ids) and (coop_mode.decides_world() or coop_mode.leads_here()) then prune_spent() end
 	if active() then respawn_poll() end
 end
 
@@ -1108,6 +1238,7 @@ function on_game_start()
 	on("fx", on_fx, "client")
 	on("tp", on_tp, "player") -- a client's machine and the host player's half of the host's process alike
 	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("load_state", forget_spent)
 	-- engine notifications; coop_main creates the callback names at load
 	RegisterScriptCallback("coop_actor_revived", on_actor_revived)
 	RegisterScriptCallback("coop_respawned", on_actor_respawned)

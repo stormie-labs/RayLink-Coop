@@ -828,7 +828,7 @@ do
 	end
 	check(#found == 1 and found[1] == "tasks_mystery_of_the_swamps.script",
 		"only Mystery of the Swamps (its ghost's blow): " .. table.concat(found, ", "))
-	local fh = assert(io.open("gamedata" .. BS .. "scripts" .. BS .. "coop_mods_nta.script", "rb"))
+	local fh = assert(io.open(assert(our_file("scripts", "coop_mods_nta.script")), "rb"))
 	local nta = fh:read("*a")
 	fh:close()
 	check(nta:find("\"spawn_garbage_ghost\"", 1, true) ~= nil and nta:find("as_player(who, cb)", 1, true) ~= nil,

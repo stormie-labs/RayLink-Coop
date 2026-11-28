@@ -51,8 +51,11 @@ function se_save_var(id, name, var, val) SE[id] = SE[id] or {}; SE[id][var] = va
 function se_load_var(id, name, var) return SE[id] and SE[id][var] end
 CREATED = {}
 function alife_create_item(sec, se, t) CREATED[#CREATED + 1] = { sec = sec, parent = se.id, ammo = t and t.ammo }; return { id = 9000 + #CREATED } end
-SE_OBJ = { [900] = { id = 900 } }
+SE_OBJ = { [900] = { id = 900, name = function() return "coop_player_avatar0900" end } }
 function alife_object(id) return SE_OBJ[id] end
+-- the world's m_data: the players' records (coop_peer_mdata) of coop_economy_mdata
+STORAGE = {}
+alife_storage_manager = { get_state = function() return STORAGE end }
 level = { object_by_id = function() return nil end, present = function() return false end }
 ECO = 1
 game_difficulties = { get_eco_factor = function(k) return k == "type" and ECO or nil end }
@@ -63,6 +66,8 @@ axr_main = { config = config_stub() }
 
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
+load_module("coop_economy_core")
+load_module("coop_economy_mdata") -- a character made before the world gets his kit's bolts in his record there
 local mc = load_module("coop_menu_char")
 local function reset()
 	CREATED = {}
@@ -112,6 +117,15 @@ check(given == #CREATED, "the count of what was given")
 check(not s:find("no_such_item", 1, true) and log_has("no_such_item"), "a section the game does not have is skipped with a log line")
 check(#MONEY_CALLS == 1 and MONEY_CALLS[1].n == 12345 and MONEY_CALLS[1].peer == 1, "the ledger gets the record's money")
 check(SE[900].coop_new_char == nil, "NEW_VAR cleared: never offered in the world")
+
+print("== a bolt of his list goes into his bolts record, not into his offline character")
+CREATOR = { loadout = { "wpn_pm", "bolt" }, money = 100, map = "", bare = false, used = false }
+reset()
+ok = mc.host_make_character(1, 900, "bandit", "", true, true)
+local keys = STORAGE.coop_peer_mdata and STORAGE.coop_peer_mdata[900] and STORAGE.coop_peer_mdata[900].keys or {}
+check(ok == true and made():match("^wpn_pm,ammo_9x18_fmjx%d+$") ~= nil and keys.bolt_slot == "bolt"
+	and next(keys.bolts or { 1 }) == nil,
+	"his pistol and its ammo are made, his bolt is in his record, in the slot: " .. made())
 
 print("== bare: nothing but the money")
 CREATOR = { loadout = {}, money = 700, map = "", bare = true, used = false }

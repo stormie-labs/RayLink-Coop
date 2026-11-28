@@ -1,0 +1,16 @@
+; Anomaly Coop - F3a multilevel, the domain `level` (docs\SPLIT_LEVELS.md section 4), for the G.A.M.M.A. mods' scripts: what an
+; object online on a level does runs on the process that computes that level (configs\coop_compat_split_levels.ltx says the
+; rule and the stock lines). No routes: these lines name, among what runs on the host, what is the behaviour of an online
+; object (xrCoop\coop_routes.h Table::level_behaviour). With coop_split_levels off nothing changes.
+
+[level_scripts]
+; the exo loot the traders of a level stock (trader_on_restock)
+exo_loot               = level
+; GAMMA's rules on NPCs online on the level; each reads sim:actor() for the level it is on, a map server's ghost stands on its own
+grok_no_npc_friendly_fire = level
+grok_nes               = level
+grok_no_north_faction_in_south = level
+grok_sniper_remover    = level
+xcv_phantoms           = level
+xcv_phantoms_fix       = level
+grok_artefacts_random_spawner = level

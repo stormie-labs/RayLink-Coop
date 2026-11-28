@@ -5,6 +5,7 @@
 -- Run: tools\test_lua.cmd hud_glare   (VERBOSE=1 for logs)
 dofile("tests/lua/support/luabind_like.lua")
 local ROOT = "gamedata/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- set_folders, our_file
 
 FAILS, PASSES = 0, 0
 local function check(cond, what)
@@ -195,7 +196,7 @@ local function machine(opts)
 		env.coop = api
 	end
 	for _, name in ipairs({ "coop_util", "coop_hud_kit", "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_hud_glare" }) do
-		local src = assert(readfile(ROOT .. "scripts/" .. name .. ".script"), "no " .. name .. ".script")
+		local src = assert(readfile(assert(our_file("scripts", name .. ".script"), "no " .. name .. ".script")))
 		local mod = setmetatable({}, { __index = env })
 		env[name] = mod
 		local f = assert(loadstring(src, "@" .. name .. ".script"))
@@ -638,11 +639,18 @@ end
 section("the route: every machine runs it", function()
 	local main = readfile(ROOT .. "configs/coop_route.ltx")
 	check(ltx_section(main, "route_scripts")["coop_*"] == "view", "coop_* = view: host and clients")
-	local pipe = io.popen("dir /b gamedata\\configs\\coop_route*.ltx 2>nul")
+	-- the route tables of every set folder (tools\sets.txt): the common ones and a build's
+	local tables = {}
+	for _, folder in ipairs(set_folders()) do
+		local pipe = io.popen("dir /b " .. folder .. "\\configs\\coop_route*.ltx 2>nul")
+		for name in pipe:lines() do tables[#tables + 1] = { folder = folder, name = name:gsub("\r", "") } end
+		pipe:close()
+	end
 	local n = 0
-	for line in pipe:lines() do
+	for _, t in ipairs(tables) do
+		local line = t.name
 		n = n + 1
-		local raw = readfile(ROOT .. "configs/" .. line:gsub("\r", ""))
+		local raw = readfile(t.folder .. "/configs/" .. line)
 		for key in pairs(ltx_section(raw, "route_scripts")) do
 			local stem = key:gsub("%*$", "")
 			if key ~= "coop_*" and ("coop_hud_glare"):sub(1, #stem) == stem then
@@ -652,7 +660,6 @@ section("the route: every machine runs it", function()
 		local forced = ltx_section(raw, "route_callbacks_forced")
 		check(forced.actor_on_update == nil and forced.actor_on_net_destroy == nil, line .. ": its callbacks are not forced")
 	end
-	pipe:close()
 	check(n >= 2, "the route files were read (" .. n .. ")")
 end)
 

@@ -39,9 +39,16 @@ check(runs_on_map_server("time_event", "release_item_manager"), "release_item_ma
 check(runs_on_map_server("actor_on_update", "logic_enforcer"), "logic_enforcer: the logic of an NPC online here")
 
 print("== wrappers of a host-only callback, 6")
-for _, cb in ipairs({ "npc_on_hit_callback", "npc_on_before_hit" }) do
-	check(domain_on_map_server(cb, "coop_npc_adapters") == "level", cb .. "@coop_npc_adapters runs where it wraps")
-	check(not coop_native.runs_here(domain_on_map_server(cb, "coop_npc_adapters"), false), cb .. "@coop_npc_adapters: never on a client")
+for _, pair in ipairs({
+	{ "npc_on_hit_callback", "coop_mods_gamma_ai_rework" },
+	{ "npc_on_before_hit", "coop_mods_gamma_no_npc_ff" },
+	{ "npc_on_before_hit", "coop_mods_peace_zone" },
+	{ "monster_on_update", "coop_mods_xcv_phantoms" },
+	{ "npc_on_before_hit", "coop_mods_stealth_overhaul" },
+}) do
+	local cb, adapter = pair[1], pair[2]
+	check(domain_on_map_server(cb, adapter) == "level", cb .. "@" .. adapter .. " runs where it wraps")
+	check(not coop_native.runs_here(domain_on_map_server(cb, adapter), false), cb .. "@" .. adapter .. ": never on a client")
 end
 check(domain_on_map_server("monster_on_update", "coop_npc_phantoms") == "level", "monster_on_update@coop_npc_phantoms")
 for _, cb in ipairs({ "npc_on_update", "npc_on_hit_callback", "anomaly_on_before_activate", "game_object_on_net_spawn",
