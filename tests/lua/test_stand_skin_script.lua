@@ -170,47 +170,117 @@ local function use_probe_body(f)
 	return body
 end
 
-local function empty_roll_for_player(mode, line)
+case("only the fresh UI roll for the probe corpse can seed loot", function()
+	local f = fixture({ knife = true })
+	local ui = f.env.ui_mutant_loot
+	local body = use_probe_body(f)
+	local outside = object(701, "flesh_normal")
+	local other, creating, npc_roll, missing, loot, repeated = {}, {}, {}, {}, {}, {}
+	ui.loot_mutant("flesh_normal", 1, other, nil, true, outside)
+	ui.loot_mutant("flesh_normal", 1, creating, f.env.db.actor, false, body)
+	ui.loot_mutant("flesh_normal", 1, npc_roll, f.env.db.actor, true, body)
+	ui.loot_mutant("flesh_normal", 1, missing, nil, true, nil)
+	ui.loot_mutant("flesh_normal", 1, loot, nil, true, body)
+	ui.loot_mutant("flesh_normal", 1, repeated, nil, true, body)
+	check(f.w.rolls == 6 and not next(other) and not next(creating) and not next(npc_roll) and not next(missing),
+		"original rolls run and unrelated rolls stay empty")
+	check(loot.mutant_part_flesh_meat and loot.mutant_part_flesh_meat.count == 1, "the fresh UI roll yields one meat part")
+	check(not next(repeated), "the probe corpse can only receive one filler roll")
+end)
+
+local function grant_after_use(mode, line)
 	local f = fixture({ knife = true, line = line })
 	local ui = f.env.ui_mutant_loot
-	local outside = object(701, "flesh_normal")
-	local other, same_id, creating, repeated = {}, {}, {}, {}
-	local loot = { mutant_part_flesh_eye = { count = 0 } }
-	f.w.on_use = function(body, actor)
-		ui.loot_mutant("flesh_normal", 1, other, actor, true, outside)
-		ui.loot_mutant("flesh_normal", 1, same_id, nil, true, object(700, "flesh_normal"))
-		ui.loot_mutant("flesh_normal", 1, creating, actor, false, body)
-		ui.loot_mutant("flesh_normal", 1, loot, nil, true, body)
-		ui.loot_mutant("flesh_normal", 1, repeated, nil, true, body)
+	local use_handle, reply, loot
+	local handles = {}
+	local game_object = newproxy(true)
+	local mt = getmetatable(game_object)
+	mt.__index = function(handle, key) return handles[handle][key] end
+	mt.__eq = function()
+		error("No such operator [__eq] defined in class [game_object]", 0)
 	end
-	local body = use_probe_body(f)
-	check(f.w.rolls == 5 and not next(other) and not next(creating), mode .. ": original rolls run and unrelated rolls stay empty")
-	check(not next(same_id), mode .. ": a different corpse with ID 700 cannot consume the probe roll")
-	check(not next(repeated), mode .. ": the probe corpse can only receive one filler roll")
-	check(loot.mutant_part_flesh_meat and loot.mutant_part_flesh_meat.count == 1, mode .. ": the granted empty roll yields one meat part")
+	local lookup = f.env.level.object_by_id
+	f.env.level.object_by_id = function(id)
+		local o = lookup(id)
+		if not o then return nil end
+		local handle = newproxy(game_object)
+		handles[handle] = o
+		return handle
+	end
+	f.w.on_use = function(body) use_handle = body end
 
-	f.w.shown, ui.GUI.id = true, outside:id()
+	-- Exercise the real grant receiver with the UI's fresh-roll call.
+	local core = setmetatable({
+		coop = { to_local_id = function(id) return id == 4700 and 700 or nil end },
+		coop_main = {
+			decode = function(payload) return payload end,
+			add_level_handler = function() end,
+			add_event_handler = function(name, fn)
+				if name == "core.mloot_state" then reply = fn end
+			end,
+		},
+		coop_util = {
+			logger = function() return function() end end,
+			add_status = function() end,
+			live_mirror = function() return true end,
+			decides_in_session = function() return false end,
+		},
+		RegisterScriptCallback = function() end,
+		level = f.env.level,
+		ui_mutant_loot = ui,
+		save_var = function() end,
+		se_save_var = function() end,
+		time_global = f.env.time_global,
+		clsid = { crow = -1 },
+	}, { __index = _G })
+	ui.UIMutantLoot = {}
+	ui.start = function(body, id, section, clsid)
+		assert(id == 700 and body:id() == use_handle:id() and not rawequal(use_handle, body))
+		loot = { mutant_part_flesh_eye = { count = 0 } }
+		ui.loot_mutant(section, clsid, loot, nil, true, body)
+		ui.GUI.id = id
+		f.w.shown = (loot.mutant_part_flesh_meat or {}).count == 1
+	end
+	core._G = core
+	setfenv(assert(loadfile("gamedata/scripts/coop_core_world_mloot.script")), core)()
+	core.on_game_start()
+
+	local body = use_probe_body(f)
+	body.name = function() return "flesh_normal_700" end
+	body.clsid = function() return 1 end
+	check(use_handle and use_handle:id() == 700 and not f.w.shown and not f.w.rolls,
+		mode .. ": the use precedes the grant and roll")
+	f.w.shown, ui.GUI.id = true, 701
 	f.run(500)
 	check(f.w.looted == 0, mode .. ": Loot All waits for the probe corpse's window")
-	if loot.mutant_part_flesh_meat then ui.GUI.id = body:id() end
+	f.w.shown = false
+
+	local ok, err = pcall(reply, { id = 4700, v = 4 }, 0)
+	check(ok, mode .. ": delayed grant runs the fresh roll" .. (ok and "" or " (" .. tostring(err) .. ")"))
+	local part = loot and loot.mutant_part_flesh_meat
+	check(f.w.rolls == 1 and part and part.count == 1,
+		mode .. ": the granted empty roll yields one meat part")
 	f.run(500)
+	check(f.has("the loot window is open for body 700"), mode .. ": the matching window opens")
 	if f.w.queued[1] then f.w.queued[1]:on_enter() end
 	f.run(500)
 	check(f.w.looted == 1 and f.count("animation mutant_skin plays for body 700") == 1
-		and f.has("done: the skinning animation played"), mode .. ": the correct window loots and animates once")
+		and f.has("done: the skinning animation played"), mode .. ": Loot All and the animation run once")
+	if not f.has("done: the skinning animation played") then return end
+
 	local reused, after_done = object(700, "flesh_normal"), {}
 	reused.alive_now = false
 	f.w.byid[700] = reused
-	ui.loot_mutant("flesh_normal", 1, after_done, nil, true, reused)
+	ui.loot_mutant("flesh_normal", 1, after_done, nil, true, f.env.level.object_by_id(700))
 	check(not next(after_done), mode .. ": a later corpse reusing ID 700 stays empty after completion")
 end
 
 case("Co-op player fills an empty roll after the host grants use", function()
-	empty_roll_for_player("Co-op", "-coop_connect 127.0.0.1:28000 -coop_probe skinp")
+	grant_after_use("Co-op", "-coop_connect 127.0.0.1:28000 -coop_probe skinp")
 end)
 
 case("Server player fills an empty roll after the map server grants use", function()
-	empty_roll_for_player("Server", "-coop_connect 127.0.0.1:28000 -coop_operator token -coop_probe skinp")
+	grant_after_use("Server", "-coop_connect 127.0.0.1:28000 -coop_operator token -coop_probe skinp")
 end)
 
 case("the roll hook cannot attach", function()
@@ -225,11 +295,11 @@ case("an existing positive roll is preserved", function()
 	local f = fixture({ knife = true, roll = 2 })
 	local body = use_probe_body(f)
 	local loot = {}
-	f.env.ui_mutant_loot.loot_mutant("flesh_normal", 1, loot, f.env.db.actor, true, body)
+	f.env.ui_mutant_loot.loot_mutant("flesh_normal", 1, loot, nil, true, body)
 	check(loot.mutant_part_flesh_eye.count == 2 and not loot.mutant_part_flesh_meat, "a positive roll does not get a filler part")
 	f.w.roll_override = 0
 	local second = {}
-	f.env.ui_mutant_loot.loot_mutant("flesh_normal", 1, second, f.env.db.actor, true, body)
+	f.env.ui_mutant_loot.loot_mutant("flesh_normal", 1, second, nil, true, body)
 	check(not second.mutant_part_flesh_meat, "a positive fresh roll also consumes the authorization")
 end)
 

@@ -23,7 +23,7 @@ local NO_VERTEX = 4294967295
 local t0, next_poll, finished = nil, 0, false
 local step, step_until, asked -- the step running, its deadline, whether it asked the debug already
 local point, mutant_id, loot_at, played_at
-local loot_body, loot_until
+local loot_body_id, loot_until
 local before = {}
 
 local function out(fmt, ...)
@@ -40,7 +40,7 @@ end
 
 local function finish()
 	finished = true
-	loot_body, loot_until = nil, nil
+	loot_body_id, loot_until = nil, nil
 end
 
 local function fail(why)
@@ -118,11 +118,11 @@ end
 local function ensure_probe_loot()
 	return coop_mods_core.wrap(ui_mutant_loot, "loot_mutant", "stand.skin_loot", function(roll)
 		return function(section, clsid, loot, npc, dont_create, victim)
-			if loot_body and now() >= loot_until then loot_body, loot_until = nil, nil end
-			if not (loot_body and victim == loot_body and dont_create == true) then
+			if loot_body_id and now() >= loot_until then loot_body_id, loot_until = nil, nil end
+			if not (loot_body_id and dont_create == true and npc == nil and victim and victim:id() == loot_body_id) then
 				return roll(section, clsid, loot, npc, dont_create, victim)
 			end
-			loot_body, loot_until = nil, nil
+			loot_body_id, loot_until = nil, nil
 			roll(section, clsid, loot, npc, dont_create, victim)
 			for _, part in pairs(loot) do
 				if part.count > 0 then return end
@@ -189,7 +189,7 @@ function steps.settle(t)
 	if not body then return fail("the body " .. mutant_id .. " is gone") end
 	if not ensure_probe_loot() then return fail("ui_mutant_loot.loot_mutant is not here") end
 	go("open")
-	loot_body, loot_until = body, step_until
+	loot_body_id, loot_until = mutant_id, step_until
 	SendScriptCallback("monster_on_actor_use_callback", body, db.actor)
 	out("the body %d is used", mutant_id)
 end
