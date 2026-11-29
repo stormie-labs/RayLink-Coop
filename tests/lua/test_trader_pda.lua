@@ -12,6 +12,7 @@ local function cell()
 		position = { x = 115, y = 95 }, size = { x = 45, y = 16 },
 		SetText = function(self, text) self.text = text end,
 		GetWndPos = function(self) return self.position end,
+		GetWidth = function(self) return self.size.x end,
 		GetHeight = function(self) return self.size.y end,
 		SetWndPos = function(self, position) self.position = position end,
 		SetWndSize = function(self, size) self.size = size end,
@@ -164,13 +165,16 @@ geometry:Reset()
 check(geometry.coop_goodwill_note and geometry.coop_goodwill_note.text:find("Counted 3", 1, true),
 	"participant count is legible below the matrix, not squeezed into each cell")
 local first, next_row, next_column = geometry.relations[1][0], geometry.relations[1][1], geometry.relations[2][0]
+check(first.position.x + first.size.x / 2 == next_row.position.x + next_row.size.x / 2,
+	"the widened goodwill cell shares the stock relation cell's horizontal center")
 check(first.position.y >= row_lines[1] + 1 and first.position.y + first.size.y <= row_lines[2],
 	"34-high resized cell stays inside the actual XML row dividers")
 check(first.position.y + first.size.y <= next_row.position.y and first.position.x + first.size.x <= next_column.position.x,
 	"actual InitControls leaves neighboring row and column cells clear")
-local first_y = first.position.y
+local first_x, first_y = first.position.x, first.position.y
 geometry:Reset()
-check(first.position.y == first_y, "repeated Reset/autoupdate never drifts the centered cell")
+check(first.position.x == first_x and first.position.y == first_y,
+	"repeated Reset/autoupdate never drifts the centered cell")
 
 -- Actual GAMMA Letterica glyph widths, including Cyrillic. Native wrapping reserves one o glyph.
 local font = dofile("tests/lua/support/font_letterica.lua")
