@@ -543,6 +543,7 @@ STATUS srvm wrapped dynamic_news_manager.CompanionAboutActor
 STATUS srvm wrapped dynamic_news_manager.TickTask
 STATUS srvm wrapped dynamic_news_manager.GossipBounty
 STATUS srvm wrapped dynamic_news_manager.PushToChannel
+STATUS srvm wrapped ammo_maker.breakdown
 STATUS srvm wrapped Grok armour exchange
 STATUS srvm wrapped ui_hud_dotmarks.help_wounded_stalker
 STATUS srvm wrapped drx_da_main.change_psy_health
