@@ -190,8 +190,7 @@ function host.aud_sees(id, peer)
 	if not rec then return true end
 	if type(peer) ~= "number" then return false end
 	if coop_mode.from_level(peer) then return true end
-	if peer == 0 and coop_mode.decides_world() and not coop_mode.seat_plays(0) then return false end
-	if peer ~= 0 and not api.is_player_peer(peer) then return false end
+	if not coop_mode.seat_plays(peer) then return false end
 	local c = character_of(peer)
 	return c ~= nil and rec.inn[c] == true
 end
@@ -792,14 +791,19 @@ local function register_events()
 	local cm = coop_main
 	cm.add_event_handler(EV_REQ, guarded("task request", coop_tasks_requests.host_on_request))
 	cm.add_event_handler(EV_SYNC, guarded("task sync", function(_, from)
-		if world_active() and type(from) == "number" and from ~= 0 and (api.is_player_peer(from) or coop_mode.from_level(from)) then
-			-- split levels: a character the tasks of now have not judged yet (a late joiner) is judged once, here
-			local aud = task_audience()
-			local gained = api.is_player_peer(from) and aud and aud.judge_new and aud.judge_new(character_of(from)) == true
-			coop_tasks_mirror.host_full_sync(from)
-			if gained and type(api.story_resend_tasks) == "function" then pcall(api.story_resend_tasks, from) end
+		if not world_active() or type(from) ~= "number" or from == 0 then return end
+		local player = coop_mode.seat_plays(from)
+		if player or coop_mode.from_level(from) then
 			local rg = coop_reward_group
 			local id = rg and rg.id_of(from)
+			local complete = true
+			local audience = player and task_audience()
+			if audience then
+				complete = audience.sync_join(from)
+				-- Nil means no matching current avatar or live join; false keeps the reply unmarked for retry.
+				if complete == nil then return end
+			end
+			coop_tasks_mirror.host_full_sync(from, complete)
 			if id then host.char_of[from] = id end
 			local e = id and rg.take(id)
 			if e then coop_tasks_rewards.send_reward(from, { k = "away", m = e.m, c = e.c, x = e.x, i = rg.items_text(e.i) }) end

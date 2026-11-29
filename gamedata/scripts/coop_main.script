@@ -384,6 +384,7 @@ route.declare("coop_on_chat")
 --   coop_on_container_opened(peer, container_id)       host, a client opened a box or a corpse
 --   coop_avatar_step(avatar_id, material, power, move_state)   any machine, a player's proxy stepped
 route.declare("coop_actor_revived")
+route.declare("coop_player_ready") -- The world decider has completed this player's join (peer, avatar_id, generation).
 route.declare("coop_on_container_opened")
 route.declare("coop_avatar_step")
 route.declare("coop_respawned") -- coop_death adds it at its own start: a subscriber that starts earlier would be lost
