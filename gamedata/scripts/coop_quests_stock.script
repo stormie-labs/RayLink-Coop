@@ -1,5 +1,5 @@
 -- Ядро: без проверок режима (docs/MODES.md)
--- Stock Top-10 and smart capture functors. The task manager's world authority
+-- Stock task preparation, Top-10 and smart capture functors. The task manager's world authority
 -- owns the ranking and task state. The mode facade supplies player placement.
 
 local TAG = "quests_stock"
@@ -183,6 +183,32 @@ local function skip_saved_player_targets(id)
 		for i = #targets, count + 1, -1 do targets[i] = nil end
 		save_var(db.actor, id, targets)
 	end
+end
+
+local function valid_mutant_roll(roll)
+	return type(roll) == "table" and type(roll.mutant_id) == "number" and alife_object(roll.mutant_id) ~= nil
+end
+
+local function prepare_mutant_data(id, giver)
+	local stock = coop_util.module("tasks_recover_mutant_data")
+	if not stock then return false end
+	local state = {}
+	stock.save_state(state)
+	if valid_mutant_roll(state.recover_mutant_data_mdata[id]) then return true end
+
+	local npc = giver and level.object_by_id(giver) or nil
+	return valid_mutant_roll(xr_conditions.recover_mutant_data_precondition(db.actor, npc, { id }))
+end
+
+local issue_preparers = {
+	yan_stalker_sakharov_task_4 = prepare_mutant_data,
+}
+
+-- The stock constructor needs the roll on the deciding process, whose offer may have come from another process.
+-- The caller already runs in the requester's level scope.
+function prepare_issue(id, giver)
+	local prepare = issue_preparers[id]
+	return not prepare or prepare(id, giver)
 end
 
 local function install_issue_gate()
