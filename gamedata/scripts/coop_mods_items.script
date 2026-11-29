@@ -587,6 +587,11 @@ local function take_first(what, obj, back, call, final)
 	cont:transfer_item(obj, db.actor)
 	take_wait(id)
 end
+getfenv(1).take_first = take_first
+
+function take_pending(id)
+	return TK.jobs[id] ~= nil
+end
 
 -- coop_mods_guard: a scope variant's detach of a gun in a box or a body goes through take first (the guard checks the
 -- swap again on the taken gun, inside the deferred call). True when this file takes that item first.

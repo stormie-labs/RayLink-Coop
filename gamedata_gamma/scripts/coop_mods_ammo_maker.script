@@ -1,0 +1,38 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of G.A.M.M.A. Arti Recipes Overhaul (ammo_maker).
+-- Take box ammo before breaking it down, because a player mirror can receive parts but cannot release box ammo.
+
+local core = coop_mods_core
+local started = false
+
+local function install()
+	local attached = core.wrap(core.mod("ammo_maker"), "breakdown", "ammo_maker.breakdown", function(orig)
+		return function(ammo, tool, batch)
+			if not (ammo and core.active() and db.actor and coop_mode.actor_is_player()) then
+				return orig(ammo, tool, batch)
+			end
+			local id = ammo:id()
+			-- ALife can show bag ownership before the online parent changes, so the queued take must finish first.
+			if not batch and coop_mods_items.take_pending(id) then
+				return
+			end
+			if coop_mode.writes(id) or core.actor_carries(id) or not core.holder_box(ammo) then
+				return orig(ammo, tool, batch)
+			end
+			return coop_mods_items.take_first("ammo breakdown", ammo, false, function(item)
+				return orig(item, tool, batch)
+			end, true)
+		end
+	end, "ammo_maker", { required = true })
+	if not attached then
+		return
+	end
+	started = true
+end
+
+function on_game_start()
+	if started or not rawget(_G, "coop") then
+		return
+	end
+	core.install("ammo_maker", "install breakdown", install)
+end
