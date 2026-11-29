@@ -14,6 +14,7 @@
 #include "coop_owner_rules.h" // pure (TZ R32 W8.2): owner::CounterHistory
 #include "coop_wire.h"
 #include "coop_replacement.h"
+#include "coop_spawn_commit_rules.h"
 #include "coop_writer_rules.h" // pure (R32 W1/W2a): writer::WriteOp, writer::is_unit, kNoLevel
 
 using u8 = std::uint8_t;
@@ -215,6 +216,12 @@ bool host_records() { return false; }
 enum class HostEventKind { Released };
 struct HostEvent { HostEventKind kind; u16 id; bool online; };
 std::vector<HostEvent> g_host_events;
+class CSE_ALifeDynamicObject;
+namespace coop::spawn_commit {
+template<class K, class V> using xr_map = std::map<K, V>;
+// SPAWN_COMMIT_RELEASE
+}
+namespace spawn_commit = coop::spawn_commit;
 // RELEASE_HOOK
 Reason host_destroy(const Req&, u16 id) {
     if (fail_source && id == 800) return Reason::Engine;

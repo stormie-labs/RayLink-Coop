@@ -112,6 +112,7 @@ def pause_runner(module_work):
             declaration(manager, "constexpr u32 kHostSilenceLeaveMs"),
         ]),
         "sound_pause_phase.inc": definition(manager, "void Manager::set_phase(Phase p)"),
+        "sound_pause_session.inc": definition(ENGINE / "xrCoop", "void Session::begin_world_join()"),
         "sound_pause_silence.inc": "\n".join([
             declaration(manager, "SilencePause g_silence"),
             declaration(manager, "u32 g_silence_shown"),

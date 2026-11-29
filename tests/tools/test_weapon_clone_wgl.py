@@ -6,7 +6,7 @@ import subprocess
 import pytest
 
 import check_gates
-from native_slice import ROOT, build, definition
+from native_slice import ROOT, build, declaration, definition
 
 
 @pytest.fixture(scope="module")
@@ -36,6 +36,12 @@ def clone_runner(module_work):
     source = source.replace("// PROXY_ITEMS", definition(items, "struct ProxyItems") + ";")
     source = source.replace("// ITEM_METHODS", methods)
     source = source.replace("// CLONE_METHOD", requests + "\n" + definition(game / "coop/coop_requests_lua.cpp", "CSE_Abstract* lua_clone("))
+    spawn_commit = game / "coop/coop_spawn_commit.cpp"
+    source = source.replace("// SPAWN_COMMIT_RELEASE", "\n".join([
+        definition(spawn_commit, "struct Pending") + ";",
+        declaration(spawn_commit, "xr_map<u16, Pending> g_pending"),
+        definition(game / "coop", "void forget(u16 id)\n{"),
+    ]))
     source = source.replace("// RELEASE_HOOK", definition(game / "coop/coop_entities.cpp", "void host_on_entity_released("))
     # the writer gate's target kinds (pure coop_writer_gate.h) and the script gate's own helpers before the gated methods.
     calls_path = ROOT / "engine/src/xrCoop/coop_writer_gate.h"
