@@ -128,12 +128,14 @@ alife_object = function(id) return RECORDS[id] end
 
 local PLAYERS = { { id = 0, is_self = true, avatar_id = 0 }, { id = 1, is_self = false, avatar_id = 500 } }
 local SET = nil
+local world_writes = true
 coop.is_active = function() return SET ~= "none" end
 coop.is_host = function() return SET == "srv_world" or SET == "hostplay" end -- the world's role: the world server, the co-op host
 coop.is_client = function() return false end
 coop.is_dedicated = function() return SET == "srv_world" end
 coop.is_map_server = function() return SET == "srv_map" end
 coop.self_id = function() return 0 end
+coop.writes = function() return world_writes end
 coop.players = function() return PLAYERS end
 coop.avatar_of = function(peer) return peer == 1 and 500 or nil end
 coop.levels = {
@@ -151,8 +153,9 @@ coop_main = {
 	encode = function(t) return t end,
 	decode = function(s) return s end,
 }
-local CLOCK = 1000
+local CLOCK, EPOCH = 1000, 1
 time_global = function() return CLOCK end
+coop.world_epoch = function() return EPOCH end
 AddScriptCallback("server_entity_on_unregister") -- the stubs' axr_main knows only a few callbacks
 
 -- A fresh process of the set: its own level, db and loaded scripts (each script installs its views once per table).
@@ -161,7 +164,7 @@ local function boot(set)
 	reset_world()
 	HANDLERS = {}
 	SENT = {}
-	CLOCK = 1000
+	CLOCK, EPOCH = 1000, 1
 	srv = SRV
 	hit = STOCK_HIT
 	alife = function() return SIM end
@@ -415,6 +418,83 @@ local function world_server()
 	check(#KILLS == 1 and KILLS[1].id == 600 and not RECORDS[600].alive(), "the corpse died once, through srv.kill_record: " .. #KILLS)
 	check(SIM:has_info(650, "mutant_to_kill"), "the critter's record has the info")
 	check(far.orders_held() == 0, "nothing held: the checks see a dead corpse and the info: " .. far.orders_held())
+
+	print("== a silent writer still owns the kill after the retry budget")
+	world_writes = false
+	RECORDS[600].alive = alive_fn(true)
+	KILLS, SENT = {}, {}
+	far.order(600, "kill")
+	for _ = 1, 8 do
+		CLOCK = CLOCK + 4000
+		far._test.tick()
+	end
+	check(qs(far_do("kill", 600)) == 1 and #far_do("kill", 600) == 5, "send budget is bounded and retries reuse the order number")
+	check(far.orders_held() == 1 and #KILLS == 0 and RECORDS[600].alive(), "a silent writer keeps the kill off the world record")
+	local servers = MAP_SERVERS
+	MAP_SERVERS = {}
+	far._test.tick()
+	check(far.orders_held() == 1 and #KILLS == 0, "losing the bridge does not return ownership")
+	MAP_SERVERS = servers
+	world_writes = true
+	far._test.tick()
+	far._test.tick()
+	check(far.orders_held() == 0 and #KILLS == 1 and not RECORDS[600].alive(), "ownership returned: world commits the death once")
+
+	print("== unregister cancels held orders for that target before its id is reused")
+	do
+		world_writes = false
+		KILLS, SENT = {}, {}
+		far.order(600, "kill")
+		far.order(600, "info", "old_incarnation")
+		far.order(620, "health", 0.5)
+		for _ = 1, 4 do
+			CLOCK = CLOCK + 4000
+			far._test.tick()
+		end
+		check(#far_do("kill", 600) == 5 and #far_do("info", 600) == 5, "kill and info are still held after their last send")
+		local old = RECORDS[600]
+		SendScriptCallback("server_entity_on_unregister", old)
+		SendScriptCallback("server_entity_on_unregister", old)
+		RECORDS[600] = { id = 600, m_game_vertex_id = 20, parent_id = 65535, online = false, alive = alive_fn(true) }
+		check(far.orders_held() == 1, "unregister cancels both target orders but leaves the other target")
+		world_writes = true
+		CLOCK = CLOCK + 4000
+		far._test.tick()
+		check(#KILLS == 0 and RECORDS[600].alive() and not SIM:has_info(600, "old_incarnation"),
+			"neither old order falls back onto the reused id")
+		far.order(600, "kill")
+		check(#far_do("kill", 600) == 6 and qs(far_do("kill", 600)) == 2, "an order for the replacement gets a fresh number")
+		HANDLERS["quests.far_ack"]({ q = far_do("kill", 600)[6] and far_do("kill", 600)[6].q, r = 1 }, 0x101)
+		RECORDS[600] = old
+	end
+
+	print("== epoch change cancels held orders before fallback, new orders, or an old acknowledgement")
+	do
+		KILLS, SENT = {}, {}
+		far.order(620, "info", "old_epoch")
+		for _ = 1, 4 do
+			CLOCK = CLOCK + 4000
+			far._test.tick()
+		end
+		EPOCH = EPOCH + 1
+		CLOCK = CLOCK + 4000
+		far._test.tick()
+		check(far.orders_held() == 0 and not SIM:has_info(620, "old_epoch"), "epoch change discards the exhausted order before fallback")
+		check(not far.object(620):has_info("old_epoch"), "old order's info is not visible in the new epoch")
+		far.order(620, "kill")
+		local old_q = far_do("kill", 620)[1].q
+		EPOCH = EPOCH + 1
+		far.order(620, "kill")
+		local latest = far_do("kill", 620)[2]
+		check(latest and latest.q ~= old_q, "same order after epoch change is sent under a fresh number")
+		HANDLERS["quests.far_ack"]({ q = old_q, r = 1 }, 0x101)
+		check(far.orders_held() == 1, "a late acknowledgement cannot finish the new epoch's order")
+		EPOCH = EPOCH + 1
+		HANDLERS["quests.far_ack"]({ q = latest and latest.q, r = 1 }, 0x101)
+		check(far.orders_held() == 0, "epoch change also invalidates when an acknowledgement arrives before the tick")
+		far.print_status()
+		check(LOG[#LOG]:find("invalidated 5", 1, true) ~= nil, "far status counts each invalidated order once")
+	end
 
 	print("== a map server that answers at once (r = 1): the info it gave is the stand-in's, the stock's guard holds")
 	-- the world's record does not learn an info a map server gives (no caller of LevelSide::level_info_up yet): has_info of the
