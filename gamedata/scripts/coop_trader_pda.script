@@ -72,8 +72,10 @@ function apply(window)
 		local cell = window.relations and window.relations[i] and window.relations[i][0]
 		if cell then
 			local position = cell:GetWndPos()
-			cell:SetWndPos(vector2():set(position.x, position.y + (cell:GetHeight() - 34) / 2))
-			cell:SetWndSize(vector2():set(75, 34))
+			local width = 75
+			local x = position.x + (cell:GetWidth() - width) / 2
+			cell:SetWndPos(vector2():set(x, position.y + (cell:GetHeight() - 34) / 2))
+			cell:SetWndSize(vector2():set(width, 34))
 			cell:SetTextComplexMode(true)
 			cell:SetFont(GetFontLetterica16Russian())
 			local personal = goodwill(faction, actor_id)

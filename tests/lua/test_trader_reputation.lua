@@ -124,6 +124,7 @@ local av, ac = A.coop_trader_reputation.average("stalker")
 check(hv == av and hc == ac, "client PDA and host supply selector use one authoritative view")
 local pda_cell = {
 	GetWndPos = function() return { x = 115, y = 95 } end,
+	GetWidth = function() return 45 end,
 	GetHeight = function() return 16 end,
 	SetWndPos = function() end,
 	SetText = function(self, text) self.text = text end,
