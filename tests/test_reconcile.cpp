@@ -866,7 +866,9 @@ TEST(reconcile_r32_client_on_spawn_compares_the_section_of_a_known_id)
 	CHECK(body.find("world::is_player_character(known)") != npos); // kind 0: never replaced
 	// the copy's object goes the way an EntityDestroy takes it
 	const std::string destroy = between(src, "void client_on_destroy(PeerId, Reader& r)", "\n}\n");
-	CHECK(destroy.find("client_remove(id);") != npos);
+	CHECK(destroy.find("client_apply_mirror_remove(id);") != npos);
+	const std::string apply = between(src, "void client_apply_mirror_remove(u16 id)", "\n}\n");
+	CHECK(apply.find("client_remove(id);") != npos);
 }
 
 // npc-alife F4: a squad from the wire is whole when every listed id is here.
@@ -974,8 +976,10 @@ TEST(reconcile_destroy_forgets_pending_parent_and_death)
 {
 	const std::string entities = entities_source();
 	const std::string destroy = between(entities, "void client_on_destroy(PeerId, Reader& r)", "\n}\n");
-	const size_t forget = destroy.find("events::client_forget(id);");
-	const size_t remove = destroy.find("client_remove(id);");
+	CHECK(destroy.find("client_apply_mirror_remove(id);") != npos);
+	const std::string apply = between(entities, "void client_apply_mirror_remove(u16 id)", "\n}\n");
+	const size_t forget = apply.find("events::client_forget(id);");
+	const size_t remove = apply.find("client_remove(id);");
 	CHECK(forget != npos && remove != npos && forget < remove);
 
 	const std::string events = game_source("coop_events.cpp");

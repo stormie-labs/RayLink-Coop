@@ -375,6 +375,19 @@ TEST(handler_tables_split_by_sender)
 	// the scan sees the modules (25 files, 74 types on 2026-10-24): a broken scan is no pass
 	CHECK(files >= 25);
 	CHECK(types.size() >= 74);
+	for (const Msg type : {Msg::StateDump, Msg::OnlineSetComplete})
+	{
+		CHECK_EQ(msg_sender(type), MsgSender::HostOnly);
+		bool entity_client_handler = false;
+		for (const Table& t : tables)
+		{
+			if (!t.server && t.file == "coop_entities.cpp" && t.types.count(uint16_t(type)))
+			{
+				entity_client_handler = true;
+			}
+		}
+		CHECK(entity_client_handler);
+	}
 	const std::vector<std::string> rules = table_problems(tables);
 	problems.insert(problems.end(), rules.begin(), rules.end());
 	for (const std::string& p : problems)

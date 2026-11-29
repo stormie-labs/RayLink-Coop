@@ -142,6 +142,7 @@ constexpr Row kExpected[] = {
 	{Msg::DebugState, kWorld}, // protocol 29: the server's debug
 	{Msg::StateDumpRequest, kMap},
 	{Msg::StateDump, kMap},
+	{Msg::OnlineSetComplete, kMap},
 	// F3a: the world server and the players
 	{Msg::LevelMap, kWorld},
 	{Msg::LevelMove, kWorld},
