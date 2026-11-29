@@ -3,6 +3,11 @@
 #include "coop_online_reconcile_rules.h"
 #include "coop_world_gate.h"
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string_view>
+
 using namespace coop;
 using namespace coop::online_reconcile;
 using namespace coop::wgate;
@@ -82,4 +87,45 @@ TEST(online_reconcile_overflow_never_completes_partial_join)
 	CHECK(join_action(true, false) == JoinAction::Flush);
 	CHECK(join_action(false, true) == JoinAction::Rejoin);
 	CHECK(join_action(true, true) == JoinAction::Rejoin);
+}
+
+namespace
+{
+std::string entities_source()
+{
+	const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
+	std::ifstream in(root / "engine/src/xrGame/coop/coop_entities.cpp", std::ios::binary);
+	REQUIRE(in.is_open());
+	return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+std::string_view function_body(const std::string& source, std::string_view signature)
+{
+	const size_t first = source.find(signature);
+	REQUIRE(first != std::string::npos);
+	// The closing brace of a top-level function starts in the first column.
+	const size_t end = source.find("\n}", first);
+	REQUIRE(end != std::string::npos);
+	return std::string_view(source).substr(first, end - first);
+}
+}
+
+TEST(online_reconcile_authority_sends_completion_after_positive_switches)
+{
+	const auto source = entities_source();
+	const auto body = function_body(source, "void host_send_online_to(");
+	const auto positive = body.find("net::host_send(to, Msg::EntitySwitch");
+	const auto complete = body.find("net::host_send(to, Msg::OnlineSetComplete");
+	CHECK(complete != std::string_view::npos && positive < complete);
+}
+
+TEST(online_reconcile_client_applies_only_offline_switches_after_the_fence)
+{
+	const auto source = entities_source();
+	const auto body = function_body(source, "bool client_online_set_complete(");
+	const auto fence = body.find("accept_online_set(epoch, level)");
+	const auto offline = body.find("client_apply_mirror_offline(");
+	CHECK(offline != std::string_view::npos && fence < offline);
+	CHECK(body.find("online_reconcile::switch_offline(") != std::string_view::npos);
+	CHECK(body.find("client_remove(") == std::string_view::npos);
 }
