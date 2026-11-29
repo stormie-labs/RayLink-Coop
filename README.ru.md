@@ -7,8 +7,7 @@
 <p align="center">Кооператив для <b>S.T.A.L.K.E.R. Anomaly 1.5.3</b> и <b>G.A.M.M.A.</b> на движке RayLink Engine: вся Зона, сюжет и задания — вместе.</p>
 
 <p align="center">
-  <a href="https://github.com/stormie-labs/RayLink-Launcher/releases/latest/download/RayLinkSetup.exe"><b>Скачать RayLink Launcher</b></a>
-  &nbsp;·&nbsp; <a href="https://github.com/stormie-labs/RayLink-Coop/releases">Сборки</a>
+  <a href="https://github.com/stormie-labs/RayLink-Launcher"><b>Скачать и установить RayLink Launcher</b></a>
   &nbsp;·&nbsp; <a href="https://discord.gg/QuYN4CtJTz"><b>Discord</b></a>
 </p>
 
@@ -34,18 +33,11 @@
 - **Жизнь группы.** Быстрое перемещение всей группой, общий сон, голосование за пропуск времени, награды за задания по правилу хоста, передача денег и предметов друг другу.
 - **Обычная Anomaly или G.A.M.M.A.** Лаунчер готовит папку игры из ваших же установок; хост и группа играют на одинаковых файлах.
 
-## Как начать
+## Установка и обновления
 
-1. **Установите [RayLink Launcher](https://github.com/stormie-labs/RayLink-Launcher/releases/latest/download/RayLinkSetup.exe)** и добавьте свою Anomaly 1.5.3 (для G.A.M.M.A. — папку Mod Organizer) — или выберите **«Скачать»**, и лаунчер сам установит Anomaly или всю G.A.M.M.A.
-2. **Нажмите «Играть».** Лаунчер скачает сборку кооператива и подготовит отдельную папку игры.
-3. **Создайте игру или подключитесь** в самой игре: главное меню → «Кооператив». У всей группы должна быть одна и та же сборка.
+Лаунчер устанавливает и обновляет RayLink для Anomaly и G.A.M.M.A. Установщик `RayLinkSetup.exe` и инструкция находятся на [странице RayLink Launcher](https://github.com/stormie-labs/RayLink-Launcher/blob/main/README.ru.md).
 
-Сборки выходят в двух каналах, канал выбирается в настройках лаунчера:
-
-| Канал | Для кого |
-|---|---|
-| **Stable** | для всех; основная сборка |
-| **Dev** | для тестеров; новое раньше всех, может ломаться |
+Здесь лежат скрипты, конфиги, интерфейс кооператива и патчи совместимости. Архивы в релизах содержат сборки, которые скачивает лаунчер. Канал **Stable** или **Dev** выбирается в настройках лаунчера. У всех участников сессии должна быть одна сборка.
 
 ## Документы
 

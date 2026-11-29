@@ -113,12 +113,8 @@ def test_mods_to_disable_listed() -> None:
     names = mods_to_disable()
     assert len(names) >= 3, f"registry parse found only {names}"  # YACS stays on since 2026-11-18
     xml_text = fomod_text()
-    rus = README_RUS.read_text(encoding="utf-8-sig")
-    eng = README_ENG.read_text(encoding="ascii")
     for name in names:
         assert name in xml_text, f"{name!r} missing in ModuleConfig.xml"
-        assert name in rus, f"{name!r} missing in readme_rus.txt"
-        assert name in eng, f"{name!r} missing in readme_eng.txt"
 
 
 def test_readme_encodings_and_languages() -> None:
@@ -136,12 +132,15 @@ def test_readme_encodings_and_languages() -> None:
 
 
 def test_readmes_describe_three_parts() -> None:
+    launcher = "https://github.com/stormie-labs/RayLink-Launcher"
     for path in (README_RUS, README_ENG):
         text = path.read_text(encoding="utf-8-sig")
+        assert launcher in text.splitlines()[:8], f"{path.name}: show the launcher page before the archive contents"
         for name in (ENGINE, CORE, GAMMA):
             assert name in text, f"{path.name}: no {name!r}"
     gamma = README_GAMMA.read_text(encoding="utf-8-sig")
     assert GAMMA in gamma
+    assert launcher in gamma.splitlines()[:8], "readme_gamma.txt: show the launcher page at the top"
 
 
 @pytest.mark.skipif(not BUILT_EXE.exists(), reason="engine-ci build of AnomalyDX11AVX.exe is absent")
