@@ -6,9 +6,11 @@
 #include "srv/coop_levels_wire.h"
 #include "coop_mirror.h"
 #include "coop_reconcile.h"
+#include "coop_spawn_commit_rules.h"
 
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string_view>
 
@@ -26,6 +28,7 @@ using coop::kHostPeer;
 using u8 = uint8_t;
 using u16 = uint16_t;
 using u32 = uint32_t;
+using u64 = uint64_t;
 using LPCSTR = const char*;
 using string64 = char[64];
 template <typename T> using xr_vector = std::vector<T>;
@@ -66,8 +69,13 @@ struct CSE_ALifeDynamicObject : CSE_Abstract
 	void Spawn_Read(NET_Packet&) {}
 };
 struct CSE_ALifeCreatureActor : CSE_ALifeDynamicObject {};
-struct CSE_ALifeOnlineOfflineGroup : CSE_ALifeDynamicObject {};
-template <typename T> T smart_cast(CSE_Abstract* p) { return dynamic_cast<T>(p); }
+struct CSE_ALifeMonsterAbstract : CSE_ALifeDynamicObject { u16 m_group_id = kNoId; };
+struct CSE_ALifeOnlineOfflineGroup : CSE_ALifeDynamicObject
+{
+	std::map<u16, CSE_ALifeMonsterAbstract*> members;
+	const auto& squad_members() const { return members; }
+};
+template <typename T, typename U> T smart_cast(U* p) { return dynamic_cast<T>(p); }
 
 struct FixtureAlife
 {
@@ -214,6 +222,18 @@ namespace world
 {
 bool is_player_proxy(u16 id) { return id == kOldParent; }
 bool is_player_character(const CSE_Abstract*) { return false; }
+// PRODUCTION_ALIFE_ENTITY
+}
+namespace spawn_commit
+{
+using coop::spawn_commit::Attempt;
+using coop::spawn_commit::published_online;
+namespace
+{
+template <typename K, typename V> using xr_map = std::map<K, V>;
+// PRODUCTION_COMMIT_STATE
+}
+// PRODUCTION_COMMIT_HOOKS
 }
 namespace writing { bool writes(u16) { return false; } }
 namespace net { void client_send(coop::Msg, const Writer&) {} }

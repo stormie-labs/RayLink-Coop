@@ -11,7 +11,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests" / "tools"))
-from native_slice import block, build, scratch  # noqa: E402
+from native_slice import block, build, declaration, definition, scratch  # noqa: E402
 ENGINE = ROOT / "engine"
 SOURCE = ENGINE / "src/xrGame/coop"
 COOP = ENGINE / "src/xrCoop"
@@ -28,11 +28,24 @@ def fixture(source):
     level_mode = source("srv/coop_srv_mode.cpp")
     dispatch = definitions(level_mode, "void level_entity_up(", indent="\t")
     xfer = source("srv/coop_levels_xfer.cpp")
+    spawn_commit = source("coop_spawn_commit.cpp")
     parts = {
         "OBSERVER": definitions(source("coop_alife.cpp"), "float observer_distance("),
         "APPLY": definitions(entities, "bool client_applying(", "ClientApply::ClientApply(", "ClientApply::~ClientApply("),
         "SPAWN": definitions(entities, "bool online_here(", "bool read_packet(", "void read_placement(",
                              "void client_on_spawn("),
+        "ALIFE_ENTITY": definition(source("coop_world.cpp"), "CSE_Abstract* alife_entity("),
+        "COMMIT_STATE": "\n\n".join([
+            definition(spawn_commit, "struct Pending") + ";",
+            declaration(spawn_commit, "xr_map<u16, Pending> g_pending"),
+            *(definition(spawn_commit, signature) for signature in (
+                "Pending* pending(u16 id)", "Pending* pending(const CSE_ALifeDynamicObject* e)",
+                "CSE_ALifeOnlineOfflineGroup* squad_of(", "bool has_pending_member(",
+            )),
+        ]),
+        "COMMIT_HOOKS": "\n\n".join(definition(spawn_commit, signature) for signature in (
+            "void forget(u16 id)\n{", "bool online_for_publication(",
+        )),
         "ENTITY_HOOKS": definitions(entities, "bool host_records(", "void host_on_entity_registered(",
                                     "void host_on_entity_released("),
         "EVENT_RECORDS": definitions(events, "struct ParentChange", "struct Death"),

@@ -23,8 +23,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
+#include "coop_world_gate.h"
 
 using u8 = std::uint8_t;
 using u16 = std::uint16_t;
@@ -302,11 +304,20 @@ void say_n(const char*, const char*, u32) {}
 u64 g_now = 1000;
 class Session
 {
+	struct Impl
+	{
+		online_reconcile::MarkerFence m_online_set_fence;
+		wgate::HoldQueue m_held;
+	};
+	std::unique_ptr<Impl> m = std::make_unique<Impl>();
+
 public:
 	u32 silent = 0; // since the host was last heard
 	u32 ms_since_host_heard() const { return silent; }
+	void begin_world_join();
 	void drop_silent_host();
 };
+#include "sound_pause_session.inc"
 class Manager
 {
 public:
