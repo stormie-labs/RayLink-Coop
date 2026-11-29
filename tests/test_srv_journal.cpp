@@ -198,6 +198,11 @@ std::vector<jr::Entry> every_op()
 		REQUIRE(jr::body_entry(Head::Flushed, b, e));
 		out.push_back(e);
 	}
+	{
+		jr::Entry e;
+		REQUIRE(jr::body_entry(Head::FreshJoin, jr::FreshJoinBody{3, 42}, e));
+		out.push_back(e);
+	}
 	return out;
 }
 
@@ -249,6 +254,25 @@ TEST(srv_journal_batcher_numbers_from_one_and_reset_starts_again)
 	CHECK(b.empty());
 	b.add(destroy_of(0x9004));
 	CHECK_EQ(b.take().at(0).seq, 1u);
+}
+
+TEST(srv_journal_fresh_join_has_exact_wire_and_rejects_non_player_or_missing_level)
+{
+	jr::Entry e;
+	REQUIRE(jr::body_entry(Head::FreshJoin, jr::FreshJoinBody{3, 42}, e));
+	const std::vector<uint8_t> bytes{3, 0, 0, 0, 42, 0};
+	CHECK(e.body == bytes);
+	Reader r(e.body.data(), e.body.size());
+	jr::FreshJoinBody body;
+	REQUIRE(jr::reads_whole(r, body));
+	CHECK_EQ(body.peer, 3u);
+	CHECK_EQ(body.level, uint16_t(42));
+	CHECK(!jr::body_ok(Head::FreshJoin, bytes.data(), bytes.size() - 1));
+	e.body.push_back(1);
+	CHECK(!jr::body_ok(Head::FreshJoin, e.body));
+	CHECK(!jr::body_entry(Head::FreshJoin, jr::FreshJoinBody{kHostPeer, 42}, e));
+	CHECK(!jr::body_entry(Head::FreshJoin, jr::FreshJoinBody{kMaxPeerSlots, 42}, e));
+	CHECK(!jr::body_entry(Head::FreshJoin, jr::FreshJoinBody{3, wire::kNoLevel}, e));
 }
 
 TEST(srv_journal_batcher_refuses_an_entry_the_world_would_refuse_whole)
@@ -1655,6 +1679,23 @@ bool before(std::string_view body, std::string_view first, std::string_view seco
 	return at != std::string_view::npos && body.find(first) < at;
 }
 } // namespace
+
+TEST(srv_journal_fresh_join_flows_from_map_overflow_to_world_seat_reset)
+{
+	const std::string map = engine_code("xrGame/coop/srv/coop_mapserver.cpp");
+	const auto report = body_of(map, "void", "report_join_overflows");
+	CHECK(before(report, "net::host_queue_overflow(peer)", "levels::journal_fresh_join(peer, me.args.level)"));
+	CHECK(body_of(map, "void", "server_frame").find("report_join_overflows()") != std::string_view::npos);
+	const std::string xfer = xfer_code();
+	const auto queue = body_of(xfer, "bool", "journal_fresh_join");
+	CHECK(before(queue, "client_flush_up()", "g.batch.add("));
+	const std::string alife = engine_code("xrGame/coop/srv/coop_levels_alife.cpp");
+	const auto apply = body_of(alife, "ApplyVerdict", "apply_entry");
+	CHECK(before(apply, "mapserver::bridge_of(level) != author", "join::host_rejoin_peer("));
+	CHECK(before(apply, "level_of_player(body.peer) != level", "join::host_rejoin_peer("));
+	CHECK(before(apply, "join::host_rejoin_peer(", "host_player_moves(body.peer, level)"));
+	CHECK(before(apply, "host_player_moves(body.peer, level)", "host_send_map_now()"));
+}
 
 TEST(srv_journal_engine_glue)
 {
