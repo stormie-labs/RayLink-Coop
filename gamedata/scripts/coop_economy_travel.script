@@ -517,12 +517,90 @@ local function patch_teleport_actor()
 end
 
 local orig_open_route = nil
+local route_spot_ini, route_spot_ids
+local route_spots_pending = true
+local missing_route_spots = 0
+local logged_missing_route_spots = {}
+
+local function reset_route_spots()
+	route_spot_ini, route_spot_ids = nil, nil
+	route_spots_pending = true
+	missing_route_spots, logged_missing_route_spots = 0, {}
+end
+
+local function reconcile_route_spot(name)
+	local id = route_spot_ids[name]
+	if not id then return end
+	local spot = route_spot_ini:r_string_ex(name, "spot")
+	-- Keep the same order as restrictor registration: the stock default check also records discovered routes.
+	local opened = txr_routes.scan_route(name) or mlr_utils.load_var("routes_" .. name)
+		or alife_storage_manager.get_state().opened_routes
+	local present = level.map_has_object_spot(id, spot) ~= 0
+	if opened and not present then
+		local hint = route_spot_ini:line_exist(name, "hint") and route_spot_ini:r_string_ex(name, "hint")
+		level.map_add_object_spot_ser(id, spot, hint and game.translate_string(hint) or "")
+	elseif not opened and present then
+		level.map_remove_object_spot(id, spot)
+	end
+end
+
+local function reconcile_route_spots()
+	if not coop_mode.decides_world() then return end
+	local sim = alife()
+	if not sim then return end
+	-- Registration can precede the saved Open Routes flag. Rebuild only after the world has loaded.
+	route_spot_ini = ini_file("sr_teleport_sections.ltx")
+	route_spot_ids = {}
+	route_spot_ini:section_for_each(function(name)
+		if route_spot_ini:line_exist(name, "spot") and route_spot_ini:r_string_ex(name, "spot") then
+			route_spot_ids[name] = false
+		end
+		return false
+	end)
+	sim:iterate_objects(function(se)
+		local name = se:name()
+		if route_spot_ids[name] == false then route_spot_ids[name] = se.id end
+		return false
+	end)
+	missing_route_spots = 0
+	for name, id in pairs(route_spot_ids) do
+		if id then
+			reconcile_route_spot(name)
+		else
+			missing_route_spots = missing_route_spots + 1
+			if not logged_missing_route_spots[name] then
+				logged_missing_route_spots[name] = true
+				core.log("! route spot %s: restrictor missing in ALife", name)
+			end
+		end
+	end
+	route_spots_pending = false
+end
+
+local function open_route_with_spots(a, b, no_msg, ...)
+	local was_open
+	if route_spot_ids and not route_spots_pending and coop_mode.decides_world() then
+		local names = txr_routes.get_route(a, b)
+		if names then
+			was_open = {}
+			for _, name in ipairs(names) do was_open[name] = not not mlr_utils.load_var("routes_" .. name) end
+		end
+	end
+	local result = orig_open_route(a, b, no_msg, ...)
+	if was_open then
+		for name, before in pairs(was_open) do
+			local opened = mlr_utils.load_var("routes_" .. name)
+			if not before and opened then reconcile_route_spot(name) end
+		end
+	end
+	return result
+end
 
 -- Opens a route here without announcing it again (silent, as the stock bulk opening does).
 local function open_route_local(a, b)
 	if not orig_open_route then return false end
 	applying_route = true
-	local ok, err = pcall(orig_open_route, a, b, true)
+	local ok, err = pcall(open_route_with_spots, a, b, true)
 	applying_route = false
 	if not ok then core.log("! route %s-%s: %s", a, b, tostring(err)) end
 	return ok
@@ -531,10 +609,9 @@ end
 local function patch_routes()
 	local tr = coop_util.module("txr_routes")
 	if not (tr and type(tr.open_route) == "function") then return end
-	local orig = tr.open_route
-	orig_open_route = orig
+	orig_open_route = tr.open_route
 	tr.open_route = function(m1, m2, no_msg, ...)
-		local r = orig(m1, m2, no_msg, ...)
+		local r = open_route_with_spots(m1, m2, no_msg, ...)
 		if not applying_route and core.live() and type(m1) == "string" and type(m2) == "string" and core.others_count() > 0 then
 			stats.routes_out = stats.routes_out + 1
 			if core.owns_world() then
@@ -698,6 +775,7 @@ end
 -- Update, status, start
 -------------------------------------------------------------------------------
 local function actor_on_update()
+	if route_spots_pending and orig_open_route then reconcile_route_spots() end
 	local ok, err = pcall(visit_tick)
 	if not ok and visits.errors < 3 then
 		visits.errors = visits.errors + 1
@@ -710,15 +788,19 @@ local function actor_on_update()
 end
 
 function print_status()
-	core.log("travel: teleports sent %d, followed %d, not followed %d, relayed %d | trips offered here %d, yes %d, no %d | routes out %d, in %d",
+	core.log("travel: teleports sent %d, followed %d, not followed %d, relayed %d | trips offered here %d, yes %d, no %d | routes out %d, in %d | route spots missing %d",
 		stats.sent, stats.applied, stats.skipped, stats.relayed, stats.offered, stats.accepted, stats.declined, stats.routes_out,
-		stats.routes_in)
+		stats.routes_in, missing_route_spots)
 end
 
 function on_game_start()
 	if not core.engine() then return end
 	coop_util.start_step("coop_economy_travel", "install", install)
 	register_events()
+	if orig_open_route then
+		RegisterScriptCallback("on_game_load", function() route_spots_pending = true end)
+		RegisterScriptCallback("actor_on_net_destroy", reset_route_spots)
+	end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	-- this script starts before game_fast_travel: a callback nobody has declared yet takes no listener (axr_main), so it is
 	-- declared here as well; the fast travel handler sends it (see before_fast_travel)

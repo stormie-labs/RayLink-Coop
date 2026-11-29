@@ -283,8 +283,21 @@ function make_world(peer)
 		map_remove_object_spot = function() end,
 	}
 	W.vector = function() return vec() end
+	-- The default test world has no configured route spots; route tests supply their own sections.
+	W.ini_file = function(name)
+		assert(name == "sr_teleport_sections.ltx", "unexpected economy INI: " .. tostring(name))
+		return { section_for_each = function() end }
+	end
 	W.alife = function()
-		return { object = function(_, id) return W.SE[id] end, actor = function() return { position = POS[W.PEER] } end }
+		return {
+			object = function(_, id) return W.SE[id] end,
+			actor = function() return { position = POS[W.PEER] } end,
+			iterate_objects = function(_, f)
+				for _, se in pairs(W.SE) do
+					if f(se) then break end
+				end
+			end,
+		}
 	end
 	W.alife_object = function(id) return W.SE[id] end
 	W.game = {
