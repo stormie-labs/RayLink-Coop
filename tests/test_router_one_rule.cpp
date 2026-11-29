@@ -131,12 +131,12 @@ TEST(route_of_and_rule_of_are_one_rule_in_the_source)
 	// reader of the script key
 	CHECK_EQ(count_of(code, "g.table.route("), size_t(0));
 	CHECK_EQ(count_of(code, "level_behaviour("), size_t(0));
-	CHECK_EQ(count_of(code, "g.table.rule(callback, script)"), size_t(2));
+	CHECK_EQ(count_of(code, "g.table.rule("), size_t(2));
 	CHECK_EQ(count_of(code, "lua_getinfo(L, \">S\""), size_t(1));
 	// the cache holds the table's answers only
 	const std::string cached = body_of(code, "Domain route_of(");
 	REQUIRE(!cached.empty());
-	CHECK(cached.find("g.table.rule(callback, script)") != std::string::npos);
+	CHECK(cached.find("g.table.rule(callback, script, event_id)") != std::string::npos);
 	CHECK_EQ(count_of(cached, "g.cache.emplace("), size_t(1));
 	// of and rule_of: one function, which answers the table's rule (cached or not) for every input, an empty callback too
 	CHECK(code.find("{\"of\", &l_rule<true>},") != std::string::npos);
@@ -144,8 +144,8 @@ TEST(route_of_and_rule_of_are_one_rule_in_the_source)
 	const std::string answer = body_of(code, "int l_rule(lua_State* L)");
 	REQUIRE(!answer.empty());
 	CHECK(answer.find("script_of(L, 2)") != std::string::npos);
-	CHECK(answer.find("d = route_of(callback, script);") != std::string::npos);
-	CHECK(answer.find("d = g.table.rule(callback, script);") != std::string::npos);
+	CHECK(answer.find("d = route_of(callback, script, event_id);") != std::string::npos);
+	CHECK(answer.find("d = g.table.rule(callback, script, event_id);") != std::string::npos);
 	// rule_of has no side effect: only of (Traced) touches the cache and the routed totals
 	CHECK(answer.find("const bool traced = Traced && !callback.empty();") != std::string::npos);
 	CHECK_EQ(count_of(answer, "g.routed["), size_t(1));
