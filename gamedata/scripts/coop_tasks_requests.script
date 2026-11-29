@@ -192,6 +192,12 @@ function ops.give(tm, id, t, from)
 	-- as far as they are what the host offered him (host.give_offer, check task_give_offer); the bounty target
 	-- too, only the offers of his giver, and with no offer, a pick the task's own generator can make (host.give_own)
 	local own, put, gbt, drop = host.give_offer(id, from, vars, t, bt)
+	local giver = tonumber(t.g) -- host numbering == local numbering on the host
+	local stock = coop_util.module("coop_quests_stock")
+	if stock and not stock.prepare_issue(id, giver) then
+		log("#%s: give '%s' refused: no eligible task target", tostring(from), id)
+		return false
+	end
 	for k, v in pairs(put) do
 		host.give_vars, host.var_foreign = own[k] == true, own[k] ~= true
 		save_var(db.actor, k, v)
@@ -204,7 +210,6 @@ function ops.give(tm, id, t, from)
 	host.give_vars, host.var_foreign = nil, nil
 	local b = bounties()
 	if b and gbt ~= nil then b[id] = gbt or nil end
-	local giver = tonumber(t.g) -- host numbering == local numbering on the host
 	host.taker[id] = from
 	host.given_by[id] = from
 	host.given_at[id] = { peer = from, at = now() }
