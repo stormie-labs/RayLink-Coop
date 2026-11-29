@@ -53,6 +53,16 @@ function V:set(x, y, z)
 end
 function V:distance_to_sqr(o) return (self.x - o.x) ^ 2 + (self.y - o.y) ^ 2 + (self.z - o.z) ^ 2 end
 function V:distance_to(o) return math.sqrt(self:distance_to_sqr(o)) end
+function V:getH()
+	local x, z = self.x, self.z
+	local eps = 1e-7
+	if math.abs(z) < eps then
+		if math.abs(x) < eps then return 0 end
+		return x > 0 and -math.pi / 2 or math.pi / 2
+	end
+	local h = -math.atan(x / z)
+	return z < 0 and h + math.pi or h
+end
 function vec3(x, y, z) return vector():set(x, y, z) end
 
 -------------------------------------------------------------------------------
