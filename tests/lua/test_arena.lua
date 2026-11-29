@@ -16,6 +16,7 @@ local SR, SPAM = 913, 914 -- Arnie's monster fight (the old arena): restrictors 
 local THIRD = 501 -- a third player's character (group entry)
 local AWAY = 502 -- a fourth player, on another map (split levels)
 local ARENA = "l05_bar"
+local OUTFIT_SLOT = 7
 local IN_ARENA = vec(153, -19, 103) -- where the cutscene puts the fighter
 local DOOR = vec(150, 0.4, 75) -- t_walk_2
 local BET_SPOT_X, BET_OUT_X = 139.61517333984, 150.249435424805
@@ -27,6 +28,14 @@ local KITS = {
 local W -- the world: items (host ids; a client sees the same ids, his own character swapped 0 <-> 500)
 START_AS_IS = false
 local H, Cm, HA, CA -- machines and their coop_arena
+local returns = setmetatable({}, { __mode = "k" })
+
+local function load_arena(M)
+	local R = load_script(M, "coop_arena_returns")
+	local A = load_script(M, "coop_arena")
+	returns[A] = R
+	return A
+end
 
 local function new_item(section, parent, by)
 	W.next_id = W.next_id + 1
@@ -54,12 +63,16 @@ local function holder(M, o, host_id)
 	end
 	function o:iterate_inventory(f) self:inventory_for_each(function(it) f(nil, it) end) end
 	function o:iterate_inventory_box(f, arg) self:inventory_for_each(function(it) f(arg, it) end) end
+	function o:item_in_slot(slot)
+		for _, it in pairs(W.items) do if it._parent == host_id and it._slot == slot then return it end end
+	end
 	function o:transfer_item(item, to)
 		if M.mirror then
 			-- a client's own move is a request the host checks (reach, rate): the test counts it, the world does not change
 			M.requests = (M.requests or 0) + 1
 			return
 		end
+		if W.refuse and W.refuse(host_id, item, to._host_id) then return end
 		W.moves = W.moves + 1
 		-- a lagging client still sees the item where it was until the move reaches him
 		if W.lagging and W.client_seen[item._id] == nil then W.client_seen[item._id] = item._parent end
@@ -111,6 +124,7 @@ local function stock(M)
 	local xe = E.xr_effects
 	-- xr_effects.disable_ui: this machine's UI off (the trigger's sr_idle@wait_N; the group's start)
 	function xe.disable_ui() M.ui_off = (M.ui_off or 0) + 1 end
+	function xe.enable_ui() M.ui_on = (M.ui_on or 0) + 1 end
 	-- sr_idle.action_idle:update: the trigger's on_timer 1000 runs here
 	E.sr_idle = { action_idle = { update = function(self) M.idle_updates = (M.idle_updates or 0) + 1 end } }
 	-- xr_effects.script:5984
@@ -283,7 +297,15 @@ end
 
 local function env(M, level_name)
 	local E = M.env
+	E.alife = function()
+		return { level_name = function(_, id) return id == 2 and ARENA or "l01_escape" end }
+	end
+	E.coop.sync = { player_digest = function(peer)
+		if peer == M.peer and peer > 0 then return string.format("%064x", peer == 2 and THIRD or PROXY) end
+	end }
 	E.has_alife_info = function(i) return W.infos[i] == true end
+	E.disable_info = function(i) W.infos[i] = nil end
+	E.safe_release_manager = { release = function(t) M.released[#M.released + 1] = t.id end }
 	E.get_story_object_id = function(s) if s == "bar_arena_manager" then return MANAGER end end
 	E.get_story_object = function(s)
 		if s == "bar_arena_inventory_box" then return M.objects[BOX1] end
@@ -418,17 +440,33 @@ local function setup(opts)
 		return npc == MANAGER and t ~= nil and NOW - t <= ms
 	end
 	-- the gear: the host's and the client's (in his character on the host)
-	for _, s in ipairs({ "exo_outfit", "wpn_ak74", "helm_sphere", "medkit", "bread" }) do new_item(s, 0, "start") end
+	for _, s in ipairs({ "exo_outfit", "wpn_ak74", "helm_sphere", "medkit", "bread" }) do
+		local item = new_item(s, 0, "start")
+		if s == "exo_outfit" then item._slot = OUTFIT_SLOT end
+	end
 	for _, s in ipairs({ "stalker_outfit", "wpn_abakan", "helm_tactic", "ammo_5.45x39_fmj", "bandage", "detector_bear" }) do
-		new_item(s, PROXY, "start")
+		local item = new_item(s, PROXY, "start")
+		if s == "stalker_outfit" then item._slot = OUTFIT_SLOT end
 	end
 	W.created = {}
 	Cm = client_machine()
-	HA = load_script(H, "coop_arena")
-	CA = load_script(Cm, "coop_arena")
+	HA = load_arena(H)
+	load_script(H, "coop_encounters")
+	CA = load_arena(Cm)
+	local first_ledger
+	if map then
+		H.env.coop_quests_core = {
+			share_up = function() end,
+			share_down = function(name, _, set) if name == "arena_ledger" then first_ledger = set end end,
+		}
+	end
 	if opts.before_start then opts.before_start() end
 	HA.on_game_start()
 	CA.on_game_start()
+	if first_ledger and not opts.wait_for_ledger then
+		first_ledger({ list = {} })
+		H.env.RegisterScriptCallback("load_state", function() first_ledger({ list = {} }) end)
+	end
 	-- the level loads: the arena zone's binder spawns (coop_arena keeps it); zone_before: it spawned before coop_arena's wrapper
 	if not opts.zone_before then H.zone:net_spawn() end
 	return H, Cm
@@ -486,7 +524,7 @@ local function start(n)
 end
 
 local function ledger_for(A, id)
-	for _, rec in pairs(A._state().ledger) do
+	for _, rec in pairs(returns[A]._test.state().ledger) do
 		if rec.id == id then return rec end
 	end
 end
@@ -508,6 +546,365 @@ local function at(o, v) return o._pos:distance_to(v) < 0.01 end
 local function released(M, id)
 	for _, r in ipairs(M.released) do if r == id then return true end end
 	return false
+end
+
+local function ran_count(M, action)
+	local n = 0
+	for _, ran in ipairs(M.ran) do if ran == action then n = n + 1 end end
+	return n
+end
+
+local function arena_trigger(section)
+	local st = { section = section, active_section = section, activation_time = NOW - 1000, ini = {
+		section_exist = function(_, name) return name == "sr_cutscene@fight_1" end,
+	} }
+	H.env.db.storage[TRIG], H.env.db.zone_by_name.bar_arena_triger = st, H.objects[TRIG]
+	H.env.xr_logic.switch_to_section = function(_, _, target) st.section, st.active_section = target, target end
+	return st
+end
+
+local function relay_exit_ack(M, player, sent, peer)
+	local message = M.env.coop_main.decode(sent.payload)
+	for _, f in ipairs(player.handlers["arena.go"] or {}) do f(sent.payload, 0) end
+	local answers = sent_named(player, "arena.out")
+	local ack = answers[#answers]
+	if not ack then return false end
+	local t = player.env.coop_main.decode(ack.payload)
+	if not message.exit_id or t.exit_id ~= message.exit_id or t.character ~= message.character or t.ack ~= message.f then return false end
+	t._peer = peer
+	for _, f in ipairs(M.handlers["arena.out"] or {}) do f(M.env.coop_main.encode(t), 0) end
+	return true
+end
+
+for _, id in ipairs({ 0, PROXY }) do
+	local bout, label = id == 0 and 1 or 3, id == 0 and "Co-op host" or "Co-op guest"
+	print("== " .. label .. ": a refused outfit return waits for retry")
+	setup()
+	local owner, player = H.objects[id], id == 0 and H or Cm
+	local outfit = assert(owner:item_in_slot(OUTFIT_SLOT))
+	local gear, other = owned(id), id == 0 and PROXY or 0
+	local other_gear = owned(other)
+	W.talked[player.peer] = NOW
+	start(bout)
+	local attempts, successes = 0, 0
+	W.refuse = function(from, item, to)
+		if from == BOX1 and item:id() == outfit:id() and to == id then
+			attempts = attempts + 1
+			if attempts == 1 then return true end
+			successes = successes + 1
+		end
+	end
+	local created = #W.created
+	win(bout)
+	local rec = ledger_for(HA, id)
+	check(rec and same(rec.items, { outfit:id() }) and same(owned(BOX1), { outfit:id() }), label .. ": only the refused outfit stays pending")
+	local moves = W.moves
+	tick(H)
+	pump()
+	check(attempts == 2 and successes == 1 and W.moves == moves + 1, label .. ": retry moves only the pending outfit")
+	check(same(owned(id), gear) and same(owned(other), other_gear) and not ledger_for(HA, id), label .. ": the original returns once, then its row clears")
+	tick(H)
+	pump()
+	local outs = 0
+	for _, ran in ipairs(player.ran) do if ran == "out" then outs = outs + 1 end end
+	check(outs == 1 and #W.created == created and attempts == 2, label .. ": no replay or new item after the return")
+
+	print("== " .. label .. ": an authority-refused strip cancels admission")
+	setup()
+	owner, player = H.objects[id], id == 0 and H or Cm
+	outfit, gear, other_gear = assert(owner:item_in_slot(OUTFIT_SLOT)), owned(id), owned(other)
+	W.refuse = function(from, item, to) return from == id and item:id() == outfit:id() and to == BOX1 end
+	W.talked[player.peer] = NOW
+	start(bout)
+	rec = ledger_for(HA, id)
+	check(rec and same(rec.items, owned(BOX1)) and outfit._parent == id, label .. ": strip records only confirmed box-1 moves")
+	tick(H, 2000)
+	pump()
+	check(#player.ran == 0 and (player.cut_in or 0) == 0, label .. ": unconfirmed strip does not start the kit or cutscene")
+	tick(H)
+	pump()
+	tick(player)
+	pump()
+	check(#player.ran == 0 and (player.cut_in or 0) == 0 and #W.created == 0, label .. ": authority cancels at the deadline without a teleport")
+	check(same(owned(id), gear) and same(owned(other), other_gear) and not ledger_for(HA, id), label .. ": canceled entry gives back stowed gear and clears its row")
+
+	print("== " .. label .. ": the authority confirms a delayed strip")
+	setup()
+	owner, player = H.objects[id], id == 0 and H or Cm
+	outfit = assert(owner:item_in_slot(OUTFIT_SLOT))
+	W.refuse = function(from, item, to) return from == id and item:id() == outfit:id() and to == BOX1 end
+	W.talked[player.peer] = NOW
+	start(bout)
+	check(#player.ran == 0 and (player.cut_in or 0) == 0, label .. ": cutscene waits for authority confirmation")
+	outfit._parent = BOX1
+	tick(H, 3000)
+	pump()
+	player.cut:update()
+	player.cut:update()
+	rec = ledger_for(HA, id)
+	local recorded = {}
+	for _, iid in ipairs(rec and rec.items or {}) do recorded[#recorded + 1] = iid end
+	table.sort(recorded)
+	check(player.ran[1] == "in" and player.cut_in == 1 and rec and same(recorded, owned(BOX1)),
+		label .. ": delayed confirmation admits once and records the outfit")
+
+	print("== " .. label .. ": last cancellation holds gear and aborts the round")
+	setup()
+	owner, player = H.objects[id], id == 0 and H or Cm
+	outfit, gear = assert(owner:item_in_slot(OUTFIT_SLOT)), owned(id)
+	W.refuse = function(from, item, to)
+		if from == id and item:id() == outfit:id() and to == BOX1 then outfit._parent = nil return true end
+	end
+	W.talked[player.peer] = NOW
+	start(bout)
+	local st = arena_trigger("sr_cutscene@fight_" .. bout)
+	H.zone.saved_obj = { [OPPONENT] = true, [outfit:id()] = true }
+	W.infos["bar_arena_fight_" .. bout .. "_stalker_1_die"] = true
+	tick(H, 3000)
+	pump()
+	tick(H)
+	rec = ledger_for(HA, id)
+	check(rec and same(rec.strip or {}, { outfit:id() }) and #rec.items == 0, label .. ": canceled strip keeps its unresolved ID")
+	check(not W.infos["bar_arena_fight_" .. bout] and not W.infos.bar_arena_fight and not W.infos.bar_arena_fight_begin
+		and not W.infos["bar_arena_fight_" .. bout .. "_stalker_1_die"] and st.active_section == "sr_idle@idle"
+		and HA._state().fight == nil and released(H, OPPONENT), label .. ": last cancellation resets the trigger and removes opponents")
+	check(not released(H, outfit:id()) and not W.infos["bar_arena_fight_" .. bout .. "_done"]
+		and not W.infos["bar_arena_fight_" .. bout .. "_reward"] and #player.ran == 0, label .. ": abort protects the original without starting or paying a round")
+	outfit._parent = BOX1
+	tick(H)
+	pump()
+	check(same(owned(id), gear) and not ledger_for(HA, id) and #player.ran == 0, label .. ": a late strip is returned without admission")
+
+	print("== " .. label .. ": revive retries an unacknowledged exit")
+	setup()
+	owner, player = H.objects[id], id == 0 and H or Cm
+	W.talked[player.peer] = NOW
+	start(bout)
+	local life = "dead"
+	H.env.coop.life_of = function(i) return i == id and life or "alive" end
+	player.env.coop.life_of = function(i) return i == 0 and life or "alive" end
+	win(bout)
+	check(ran_count(player, "out") == 0 and ledger_for(HA, id), label .. ": dead fighter cannot acknowledge an exit")
+	life = "alive"
+	player.fire("coop_respawned", "pit")
+	pump()
+	tick(H)
+	pump()
+	check(ran_count(player, "out") == 1 and not ledger_for(HA, id), label .. ": revive applies the exit and clears the completed row")
+	if id ~= 0 then
+		for _, s in ipairs(sent_named(H, "arena.go")) do
+			if H.env.coop_main.decode(s.payload).f == "out" then
+				for _, handler in ipairs(player.handlers["arena.go"]) do handler(s.payload, 0) end
+			end
+		end
+	end
+	tick(H, 60000)
+	pump()
+	check(ran_count(player, "out") == 1, label .. ": duplicate delivery does not reapply an acknowledged exit")
+end
+
+print("== mixed group: cancellation does not abort another fighter")
+do
+	setup()
+	H.env.db.actor._pos, H.objects[PROXY]._pos = NEAR_ARNIE, NEAR_ARNIE
+	local outfit = assert(H.objects[PROXY]:item_in_slot(OUTFIT_SLOT))
+	W.refuse = function(from, item, to) return from == PROXY and to == BOX1 and item:id() == outfit:id() end
+	W.talked[0] = NOW
+	start(3)
+	local st = arena_trigger("sr_cutscene@fight_3")
+	tick(H, 3000)
+	pump()
+	tick(H)
+	local f = HA._state().fight
+	check(f and same(f.ids, { 0 }) and W.infos.bar_arena_fight_3 and st.active_section == "sr_cutscene@fight_3"
+		and ran_count(H, "in") == 1 and ran_count(Cm, "in") == 0 and not ledger_for(HA, PROXY), "mixed group: only admitted fighter continues")
+end
+
+print("== Co-op re-entry with fast return debt")
+do
+	setup()
+	local outfit = assert(H.objects[PROXY]:item_in_slot(OUTFIT_SLOT))
+	local gear = owned(PROXY)
+	W.talked[1] = NOW
+	start(3)
+	W.refuse = function(from, item, to) return from == BOX1 and item:id() == outfit:id() and to == PROXY end
+	win(3)
+	local due = ledger_for(HA, PROXY).retries[outfit:id()].at
+	Cm.env.db.actor._pos, H.objects[PROXY]._pos = NEAR_ARNIE, NEAR_ARNIE
+	W.infos.bar_arena_fight_3 = nil
+	W.talked[1] = NOW
+	local moves, made = W.moves, #W.created
+	start(1)
+	local rec = ledger_for(HA, PROXY)
+	check(rec and same(owned(BOX1), gear) and W.moves > moves and #W.created > made and Cm.cut_in == 2
+		and rec.debt and rec.debt[outfit:id()] and rec.retries[outfit:id()].at == due and not rec.strip,
+		"re-entry admits with separate fast debt and preserves the retry deadline")
+	W.refuse = nil
+	tick(H)
+	pump()
+	check(outfit._parent == BOX1, "no return transfers during the new fight")
+	win(1)
+	check(same(owned(PROXY), gear) and not ledger_for(HA, PROXY), "the next exit returns both the old debt and the new gear")
+end
+
+do
+	for _, spec in ipairs({ { 0, "Co-op host" }, { PROXY, "Co-op guest" }, { PROXY, "Server", "srv_map" } }) do
+		local id, label, answer = unpack(spec)
+		print("== " .. label .. ": fast and slow return schedules")
+		for _, mode in ipairs({ "retry", "reconcile", "re-enter" }) do
+			setup({ answer = answer })
+			local player = id == 0 and H or Cm
+			if answer then
+				local send = H.env.coop.send_event
+				H.env.coop.send_event = function(name, payload, target)
+					local r = send(name, payload, target)
+					if name == "arena.go" and target == 1 then QUEUE[#QUEUE].from = 0 end
+					return r
+				end
+				local send_player = Cm.env.coop.send_event
+				Cm.env.coop.send_event = function(name, payload, target)
+					local r = send_player(name, payload, target)
+					if name == "arena.out" and target == 0 then
+						local t = H.env.coop_main.decode(payload)
+						t._peer = 1
+						local q = QUEUE[#QUEUE]
+						q.from, q.target, q.payload = 0, BRIDGE, H.env.coop_main.encode(t)
+					end
+					return r
+				end
+			end
+			local outfit = assert(H.objects[id]:item_in_slot(OUTFIT_SLOT))
+			local gear = owned(id)
+			W.talked[player.peer] = NOW
+			start(3)
+			H.objects[id]._pos = IN_ARENA
+			local n = 0
+			W.refuse = function(from, item, to)
+				if from == BOX1 and to == id and item:id() == outfit:id() then n = n + 1; return n <= 5 end
+			end
+			win(3)
+			for _ = 1, 4 do tick(H); pump() end
+			check(n == 5 and outfit._parent == BOX1 and ledger_for(HA, id), label .. ": five transfer calls start slow retry")
+			if mode == "retry" then
+				local lines = 0
+				for _, line in ipairs(H.log) do
+					if line:find("slow retry", 1, true) and line:find("item " .. outfit:id() .. " of " .. H.objects[id]:name(), 1, true)
+						and line:find(outfit:section(), 1, true) then lines = lines + 1 end
+				end
+				check(lines == 1 and HA.print_status():find("slow returns 1", 1, true), label .. ": slow transition logs item, section and owner once")
+				tick(H, 59000)
+				check(n == 5, label .. ": transfer waits for 60 seconds")
+				tick(H, 1000)
+				check(n == 6 and same(owned(id), gear), label .. ": slow retry returns the outfit once")
+			elseif mode == "reconcile" then
+				outfit._parent = id
+				tick(H)
+				local rec = ledger_for(HA, id)
+				check(n == 5 and (not rec or #rec.items == 0), label .. ": authority reconciles before the slow deadline without a transfer")
+			else
+				W.infos.bar_arena_fight_3 = nil
+				H.objects[id]._pos, player.env.db.actor._pos = NEAR_ARNIE, NEAR_ARNIE
+				W.talked[player.peer] = NOW
+				start(1)
+				local rec = ledger_for(HA, id)
+				local ids = {}
+				for _, iid in ipairs(rec and rec.items or {}) do ids[#ids + 1] = iid end
+				table.sort(ids)
+				check(n == 5 and same(ids, gear), label .. ": slow retry allows re-entry and keeps each original once")
+				win(1)
+				check(n == 6 and same(owned(id), gear), label .. ": next exit returns old and new stow together")
+			end
+		end
+	end
+end
+
+do
+	for _, spec in ipairs({ { 0, "Co-op host" }, { PROXY, "Co-op guest" }, { PROXY, "Server", "srv_map" } }) do
+		local id, label, answer = unpack(spec)
+		print("== " .. label .. ": originals are protected in death cleanup and stock purge")
+		setup({ answer = answer })
+		local owner = H.objects[id]
+		local outfit = assert(owner:item_in_slot(OUTFIT_SLOT))
+		local in_stash = W.items[owned(id)[2]]
+		W.talked[id == 0 and 0 or 1] = NOW
+		start(3)
+		owner._pos = IN_ARENA
+		outfit._parent, in_stash._parent = id, BODY
+		local kit, stash_kit = new_item("wpn_knife", id, "world"), new_item("ammo_9x18_pmm", BODY, "world")
+		tick(H)
+		H.env.coop.life_of = function(i) return i == id and "dead" or "alive" end
+		H.fire("coop_death_marker", id, BODY, "drop")
+		tick(H)
+		check(outfit._parent == id and in_stash._parent == BODY and kit._parent == BOX2 and stash_kit._parent == BOX2,
+			label .. ": death takes only kit from fighter and stash")
+		H.zone.saved_obj = { [in_stash:id()] = true, [OPPONENT] = true }
+		H.zone:purge_items()
+		check(not released(H, in_stash:id()) and released(H, OPPONENT), label .. ": stock purge protects a recorded item under custody")
+
+		print("== " .. label .. ": capacity is checked before stow")
+		setup({ answer = answer })
+		local gear, carried = owned(id), {}
+		for i = 1, H.env.coop_util.MAX_PEER do
+			carried[i] = { id = i + 1000, character = "other:" .. i, kind = "fight", items = { i + 4000 } }
+		end
+		H.fire("load_state", { coop_arena = { ledger = carried } })
+		W.talked[id == 0 and 0 or 1] = NOW
+		start(3)
+		local n = 0
+		for _ in pairs(returns[HA]._test.state().ledger) do n = n + 1 end
+		check(same(owned(id), gear) and n == #carried and not ledger_for(HA, id) and HA.print_status():find("ledger refused 1", 1, true),
+			label .. ": full ledger refuses entry without moving gear or evicting an old row")
+		local player = id == 0 and H or Cm
+		if answer then
+			for _, s in ipairs(sent_named(H, "arena.go")) do
+				if s.target == 1 then
+					for _, f in ipairs(Cm.handlers["arena.go"] or {}) do f(s.payload, 0) end
+				end
+			end
+		end
+		check(player.ui_on == 1 and #player.tips == 1 and player.tips[1].id == "st_coop_arena_ledger_full",
+			label .. ": full ledger restores the fighter UI and sends one targeted refusal")
+		setup({ answer = answer })
+		H.fire("load_state", { coop_arena = { ledger = carried } })
+		player, gear = id == 0 and H or Cm, owned(id)
+		if id == 0 then
+			H.env.dialogs_mlr.teleport_for_totaliz(H.env.db.actor, nil)
+		elseif answer then
+			for _, f in ipairs(H.handlers["arena.bet"] or {}) do f(H.env.coop_main.encode({ _peer = 1 }), 0) end
+			local sent = sent_named(H, "arena.go")
+			if sent[#sent] then
+				for _, f in ipairs(Cm.handlers["arena.go"] or {}) do f(sent[#sent].payload, 0) end
+			end
+		else
+			Cm.env.dialogs_mlr.teleport_for_totaliz(Cm.env.db.actor, nil)
+		end
+		pump()
+		check(same(owned(id), gear) and ran_count(player, "bet in") == 0 and #player.tips == 1
+			and player.tips[1].id == "st_coop_arena_ledger_full" and not player.ui_on,
+			label .. ": full ledger refuses bet without taking items or changing fight UI")
+	end
+end
+
+for _, answer in ipairs({ "hostplay", "srv_map" }) do
+	setup({ answer = answer, third = answer == "srv_map" })
+	local a, b = answer == "srv_map" and PROXY or 0, answer == "srv_map" and THIRD or PROXY
+	local oa, ob = H.objects[a], H.objects[b]
+	oa._pos, ob._pos = NEAR_ARNIE, NEAR_ARNIE
+	local xa = assert(oa:item_in_slot(OUTFIT_SLOT))
+	local xb = ob:item_in_slot(OUTFIT_SLOT) or new_item("exo_outfit", b, "start")
+	W.talked[a == 0 and 0 or 1] = NOW
+	start(3)
+	oa._pos, ob._pos = IN_ARENA, IN_ARENA
+	xa._parent, xb._parent = a, b
+	local ka, kb = new_item("wpn_knife", a, "world"), new_item("wpn_knife", b, "world")
+	local sa, sb = new_item("ammo_9x18_pmm", BODY, "world"), new_item("bread", BODY, "world")
+	tick(H)
+	H.env.coop.life_of = function() return "dead" end
+	H.fire("coop_death_marker", a, BODY, "drop")
+	H.fire("coop_death_marker", b, BODY, "drop")
+	tick(H)
+	check(xa._parent == a and xb._parent == b and ka._parent == BOX2 and kb._parent == BOX2 and sa._parent == BOX2 and sb._parent == BOX2,
+		answer .. ": same-tick deaths protect both originals while clearing both kits and stash")
 end
 
 -- The Bar's real arena zones (all.spawn of the stand, R88): two script_zones with [arena_zone], bar_arena (the pit, a box
@@ -628,7 +1025,9 @@ do
 	local moves = W.moves
 	Cm.fire("coop_respawned", "camp")
 	pump()
-	check(W.moves == moves and #sent_named(Cm, "arena.out") == 1, "once")
+	local asks = 0
+	for _, s in ipairs(sent_named(Cm, "arena.out")) do if next(Cm.env.coop_main.decode(s.payload)) == nil then asks = asks + 1 end end
+	check(W.moves == moves and asks == 1 and ran_count(Cm, "out") == 1, "one return request and one applied exit")
 end
 
 print("== the host falls in the fight and respawns")
@@ -746,10 +1145,10 @@ do
 	-- he rejoins: his Lua state is new, his flag comes from the world he loads (a per-player key)
 	H.objects[PROXY] = proxy
 	Cm = client_machine()
-	CA = load_script(Cm, "coop_arena")
+	CA = load_arena(Cm)
 	CA.on_game_start()
 	Cm.fire("load_state", { coop_arena_gear = true, coop_arena = md.coop_arena })
-	check(CA._state().mine == "fight" and next(CA._state().ledger) == nil, "his flag is back; the host's ledger is not his")
+	check(CA._state().mine == "fight" and next(returns[CA]._test.state().ledger) == nil, "his flag is back; the host's ledger is not his")
 	Cm.fire("actor_on_first_update")
 	pump()
 	check(same(owned(PROXY), client_gear) and #owned(BOX1) == 0, "back on the Bar with no fight: his gear comes back")
@@ -766,7 +1165,7 @@ do
 	HA.fight_over()
 	Cm = client_machine()
 	Cm.level_name = "l01_escape"
-	CA = load_script(Cm, "coop_arena")
+	CA = load_arena(Cm)
 	CA.on_game_start()
 	Cm.fire("load_state", { coop_arena_gear = true })
 	Cm.fire("actor_on_first_update")
@@ -867,7 +1266,7 @@ do
 	H.objects[BOX1] = nil
 	W.talked[1] = NOW
 	start(3)
-	check(#HA._state().ledger == 0 and next(HA._state().ledger) == nil, "no box: no ledger")
+	check(#returns[HA]._test.state().ledger == 0 and next(returns[HA]._test.state().ledger) == nil, "no box: no ledger")
 	win(3)
 	check(at(Cm.env.db.actor, DOOR), "no box: a fighter who reached the pit can still leave it after the win")
 	local kept = 0
@@ -1059,7 +1458,8 @@ do
 	env(Wd, "fake_start")
 	host_alife(Wd)
 	share_stub(Wd)
-	local WA = load_script(Wd, "coop_arena")
+	local WA = load_arena(Wd)
+	local WE = load_script(Wd, "coop_encounters")
 	WA.on_game_start()
 	-- the map server of the Bar
 	local function map_server()
@@ -1076,7 +1476,7 @@ do
 		env(Mk)
 		host_alife(Mk)
 		share_stub(Mk)
-		local A = load_script(Mk, "coop_arena")
+		local A = load_arena(Mk)
 		A.on_game_start()
 		Mk.zone:net_spawn()
 		return Mk, A
@@ -1086,10 +1486,20 @@ do
 	for _, s in ipairs({ "stalker_outfit", "wpn_abakan", "helm_tactic" }) do Mk.objects[new_item(s, PROXY, "start")._id] = W.items[W.next_id] end
 	local gear = owned(PROXY)
 	W.infos.bar_arena_fight_3 = true
+	local st = arena_trigger("sr_idle@wait_3")
+	st.activation_time = NOW
+	Mk.env.sr_idle.action_idle.update({ st = st, object = Mk.objects[TRIG] })
+	check((Mk.idle_updates or 0) == 0 and st.active_section == "sr_idle@wait_3" and same(owned(PROXY), gear),
+		"Server: stock trigger waits before the first snapshot without taking gear")
+	local empty = Wd.downs.arena_ledger.get()
+	check(empty and type(empty.list) == "table" and #empty.list == 0, "Server: the world explicitly supplies an empty first snapshot")
+	Mk.downs.arena_ledger.set(empty or { list = {} })
+	Mk.env.sr_idle.action_idle.update({ st = st, object = Mk.objects[TRIG] })
+	check(Mk.idle_updates == 1, "Server: stock trigger can advance after the empty snapshot")
 	Mk.env.xr_effects.bar_arena_teleport(Mk.env.db.actor, Mk.objects[TRIG])
 	check(same(owned(BOX1), gear), "his gear in box 1 on the map server")
 	local up = Mk.ups.arena_ledger.get()
-	check(up and up.based == false and #up.list == 1, "the map server tells the world server its ledger (before it heard the world's copy)")
+	check(up and up.based == true and #up.list == 1, "the map server tells the world server its ledger after the snapshot")
 	Wd.ups.arena_ledger.set(up, 2)
 	local first_echo = Wd.downs.arena_ledger.get()
 	local md = {}
@@ -1100,7 +1510,12 @@ do
 	MACHINES[BRIDGE] = nil
 	local Mk2, MA2 = map_server()
 	H = Mk2
-	check(next(MA2._state().ledger) == nil, "a new map server knows nothing")
+	check(next(returns[MA2]._test.state().ledger) == nil, "a new map server knows nothing")
+	local restart_st = arena_trigger("sr_idle@wait_3")
+	restart_st.activation_time = NOW
+	Mk2.env.sr_idle.action_idle.update({ st = restart_st, object = Mk2.objects[TRIG] })
+	check((Mk2.idle_updates or 0) == 0 and restart_st.active_section == "sr_idle@wait_3" and same(owned(BOX1), gear),
+		"Server: replacement trigger waits while the world still holds the original row")
 	Mk2.downs.arena_ledger.set(Wd.downs.arena_ledger.get())
 	check(ledger_for(MA2, PROXY) and #ledger_for(MA2, PROXY).items == 3, "it takes the world's copy")
 	Mk2.downs.arena_ledger.set({ list = {} })
@@ -1110,13 +1525,14 @@ do
 	local up2 = Mk2.ups.arena_ledger.get()
 	check(up2 and up2.based == true and #up2.list == 0, "the empty ledger goes up as the truth")
 	Wd.ups.arena_ledger.set(up2, 2)
-	check(#WA._state().world_copy == 0, "the world server's copy is empty again")
+	check(#returns[WA]._test.state().world_copy == 0, "the world server's copy is empty again")
 
 	-- V3: an arena return before the Bar receives its first echo. The flush and the delayed echo
 	-- must both preserve the deletion, even though the first up already advertised the row.
 	local Mk3, MA3 = map_server()
 	H = Mk3
-	Mk3.env.xr_effects.bar_arena_teleport(Mk3.env.db.actor, Mk3.objects[TRIG])
+	for _, iid in ipairs(gear) do W.items[iid]._parent = BOX1 end
+	Mk3.fire("load_state", { coop_arena = { ledger = first_echo.list } })
 	Wd.ups.arena_ledger.set(Mk3.ups.arena_ledger.get(), 2)
 	local stale = Wd.downs.arena_ledger.get()
 	for _, f in ipairs(Mk3.handlers["arena.out"] or {}) do f(Mk3.env.coop_main.encode({ _peer = 1 }), 0) end
@@ -1127,12 +1543,13 @@ do
 	local sent_before = #sent_named(Mk3, "arena.go")
 	Mk3.downs.arena_ledger.set(stale)
 	tick(Mk3, 16000)
-	check(next(MA3._state().ledger) == nil and #sent_named(Mk3, "arena.go") == sent_before and same(owned(PROXY), gear),
+	check(next(returns[MA3]._test.state().ledger) == nil and #sent_named(Mk3, "arena.go") == sent_before and same(owned(PROXY), gear),
 		"V3: a delayed echo cannot give back the same gear or send a second way out")
 
 	-- V4: model W6 applying the Bar's save_state before load_state on the next map server.
 	local Mk4, MA4 = map_server()
 	H = Mk4
+	Mk4.downs.arena_ledger.set(Wd.downs.arena_ledger.get())
 	Mk4.env.xr_effects.bar_arena_teleport(Mk4.env.db.actor, Mk4.objects[TRIG])
 	local kit = new_item("wpn_bm16", PROXY, "client")
 	for _, f in ipairs(Mk4.handlers["arena.kit"] or {}) do
@@ -1158,6 +1575,11 @@ do
 	Mk5.env.xr_effects.bar_arena_teleport_2(Mk5.env.db.actor, nil)
 	check(outside._parent == PROXY and kit._parent == BOX2 and #owned(BOX1) == 0,
 		"V4: restored custody returns the kit and preserves an outside pickup when the fight ends")
+	local exits = sent_named(Mk5, "arena.go")
+	local client = client_machine()
+	local client_arena = load_arena(client)
+	client_arena.on_game_start()
+	if exits[#exits] then relay_exit_ack(Mk5, client, exits[#exits], 1) end
 
 	W.infos.bar_arena_fight_3_done = nil
 	Mk5.env.xr_effects.bar_arena_teleport(Mk5.env.db.actor, Mk5.objects[TRIG])
@@ -1168,6 +1590,125 @@ do
 	check(#Wd.downs.arena_ledger.get().list == 0, "V5: the world server clears the retired character from its copy")
 	Wd.ups.arena_ledger.set(before_retire, 2)
 	check(#Wd.downs.arena_ledger.get().list == 0, "V5: an old Bar share cannot recreate the ledger of a released character")
+
+	print("== Server: a refused outfit return survives the Bar map server handoff")
+	MACHINES[BRIDGE] = nil
+	local Mk6, MA6 = map_server()
+	H = Mk6
+	local outfit = new_item("exo_outfit", PROXY, "start")
+	new_item("wpn_abakan", PROXY, "start")
+	gear = owned(PROXY)
+	outfit._slot = OUTFIT_SLOT
+	check(Mk6.objects[PROXY]:item_in_slot(OUTFIT_SLOT):id() == outfit:id(), "Server: the original outfit is equipped before entry")
+	Mk6.downs.arena_ledger.set(Wd.downs.arena_ledger.get())
+	Mk6.env.xr_effects.bar_arena_teleport(Mk6.env.db.actor, Mk6.objects[TRIG])
+	Mk6.objects[PROXY]._pos = IN_ARENA
+	W.refuse = function(from, item, to) return from == BOX1 and item:id() == outfit:id() and to == PROXY end
+	W.infos.bar_arena_fight_3_done = true
+	Mk6.env.xr_effects.bar_arena_teleport_2(Mk6.env.db.actor, nil)
+	local pending = ledger_for(MA6, PROXY)
+	check(pending and same(pending.items, { outfit:id() }), "Server: the map server retains the refused outfit in the row")
+	Wd.ups.arena_ledger.set(Mk6.ups.arena_ledger.get(), 2)
+	MACHINES[BRIDGE] = nil
+	local Mk7, MA7 = map_server()
+	H = Mk7
+	Mk7.downs.arena_ledger.set(Wd.downs.arena_ledger.get())
+	pending = ledger_for(MA7, PROXY)
+	check(pending and same(pending.items, { outfit:id() }), "Server: only the pending outfit is carried through the world ledger")
+	W.refuse = nil
+	local moves = W.moves
+	tick(Mk7)
+	check(same(owned(PROXY), gear) and W.moves == moves + 1, "Server: the next Bar map server returns the original once")
+	local due = ledger_for(MA7, PROXY)
+	check(due and #due.items == 0, "Server: exit stays due after gear return and handoff")
+	exits = sent_named(Mk7, "arena.go")
+	local pending_exit = exits[#exits]
+	if pending_exit then
+		local t = Mk7.env.coop_main.decode(pending_exit.payload)
+		for _, f in ipairs(Mk7.handlers["arena.out"] or {}) do
+			f(Mk7.env.coop_main.encode({ _peer = 1, exit_id = (t.exit_id or 0) + 1, character = t.character, ack = "out" }), 0)
+		end
+		local ack_count, out_count = #sent_named(client, "arena.out"), ran_count(client, "out")
+		t.character = tostring(PROXY) .. ":" .. string.rep("f", 64)
+		for _, f in ipairs(client.handlers["arena.go"] or {}) do f(client.env.coop_main.encode(t), 0) end
+		check(#sent_named(client, "arena.out") == ack_count and ran_count(client, "out") == out_count,
+			"Server: wrong local character neither applies nor acknowledges exit")
+	end
+	check(ledger_for(MA7, PROXY), "Server: wrong-round acknowledgment cannot clear exit")
+	local applied = pending_exit and relay_exit_ack(Mk7, client, pending_exit, 1)
+	check(applied and not ledger_for(MA7, PROXY), "Server: successful local application acknowledges the matching exit")
+	if pending_exit then relay_exit_ack(Mk7, client, pending_exit, 1) end
+	check(ran_count(client, "out") == 2, "Server: duplicate exit is not applied again")
+	local sent = #sent_named(Mk7, "arena.go")
+	Wd.ups.arena_ledger.set(Mk7.ups.arena_ledger.get(), 2)
+	tick(Mk7)
+	check(#Wd.downs.arena_ledger.get().list == 0 and W.moves == moves + 1 and #sent_named(Mk7, "arena.go") == sent,
+		"Server: the completed row clears upstream and cannot replay its exit")
+
+	print("== Server: last cancellation asks the world to abort before start")
+	local Mk8, MA8 = map_server()
+	H = Mk8
+	Mk8.downs.arena_ledger.set(Wd.downs.arena_ledger.get())
+	W.infos.bar_arena_fight_3_done = nil
+	W.infos.bar_arena_fight_3, W.infos.bar_arena_fight = true, true
+	W.refuse = function(from, item, to) return from == PROXY and to == BOX1 and item:id() == outfit:id() end
+	Mk8.env.xr_effects.bar_arena_teleport(Mk8.env.db.actor, Mk8.objects[TRIG])
+	local abort_st = arena_trigger("sr_cutscene@fight_3")
+	tick(Mk8, 3000)
+	tick(Mk8)
+	local abort_up = Mk8.ups.arena_ledger.get()
+	check(abort_up and W.infos.bar_arena_fight_3 and abort_st.active_section == "sr_cutscene@fight_3", "Server: Bar holds trigger until world answers")
+	local function down() return Wd.downs.arena_ledger.get() end
+	local before = down()
+	Wd.ups.arena_ledger.set({ list = {}, based = true, serial = before.serial + 100, bout = 3,
+		abort = { n = 3, round = before.serial + 100, attempt = before.serial + 100 } }, 1)
+	check(down().serial == before.serial and down().attempt == before.attempt and down().decision == before.decision and W.infos.bar_arena_fight_3,
+		"Server: wrong-level ledger share cannot write serial, attempt or flags")
+	Wd.ups.arena_ledger.set({ list = before.list, based = true, serial = before.serial, bout = 3,
+		abort = { n = 3, attempt = before.serial + 1 } }, 2)
+	check(down().attempt == before.attempt and down().decision and down().decision.result == "rejected-stale"
+		and W.infos.bar_arena_fight_3, "Server: unknown attempt cannot issue its own world grant")
+	if abort_up then Wd.ups.arena_ledger.set(abort_up, 2) end
+	local grant = down()
+	check(grant.attempt and grant.attempt.n == 3 and grant.attempt.id == grant.serial and not grant.decision
+		and W.infos.bar_arena_fight_3, "Server: abort without an attempt waits for the world grant")
+	Mk8.downs.arena_ledger.set(grant)
+	local echoed = Mk8.ups.arena_ledger.get()
+	check(echoed and echoed.abort and echoed.abort.attempt == (grant.attempt or {}).id,
+		"Server: grant changes the next outgoing snapshot despite identical-snapshot suppression")
+	if echoed then
+		local marker = echoed.abort or {}
+		Wd.ups.arena_ledger.set({ list = echoed.list, based = true, serial = echoed.serial, bout = 3,
+			abort = { n = 3, attempt = (marker.attempt or 1) + 1 } }, 2)
+		check(down().decision and down().decision.result == "rejected-stale" and W.infos.bar_arena_fight_3,
+			"Server: unknown attempt cannot mutate the live bout")
+		Wd.ups.arena_ledger.set(echoed, 2)
+		Wd.ups.arena_ledger.set(echoed, 2)
+	end
+	local accepted = down()
+	check(accepted.decision and accepted.decision.result == "accepted", "Server: world repeats the accepted decision idempotently")
+	Mk8.downs.arena_ledger.set(accepted)
+	tick(Mk8)
+	check(not W.infos.bar_arena_fight_3 and not W.infos.bar_arena_fight and not W.infos.bar_arena_fight_begin
+		and not W.infos.bar_arena_fight_3_done and not W.infos.bar_arena_fight_3_reward
+		and abort_st.active_section == "sr_idle@idle" and not MA8._state().fight, "Server: world resets canceled round without start, win or reward")
+
+	local Mk9 = map_server()
+	H = Mk9
+	Mk9.downs.arena_ledger.set(down())
+	W.infos.bar_arena_fight_3, W.infos.bar_arena_fight = true, true
+	Mk9.env.xr_effects.bar_arena_teleport(Mk9.env.db.actor, Mk9.objects[TRIG])
+	local live_st = arena_trigger("sr_cutscene@fight_3")
+	Wd.ups.arena_ledger.set(Mk9.ups.arena_ledger.get(), 2)
+	Mk9.downs.arena_ledger.set(down())
+	tick(Mk9, 3000)
+	W.infos.bar_arena_fight_begin = true
+	Wd.ups.arena_ledger.set(Mk9.ups.arena_ledger.get(), 2)
+	check(down().decision and down().decision.result == "rejected-started", "Server: abort cannot reset a bout already started in the world")
+	Mk9.downs.arena_ledger.set(down())
+	tick(Mk9)
+	check(W.infos.bar_arena_fight_3 and W.infos.bar_arena_fight_begin and live_st.active_section == "sr_cutscene@fight_3"
+		and not Mk9.ups.arena_ledger.get().abort, "Server: rejection releases the hold without resetting the live bout")
 end
 
 -------------------------------------------------------------------------------
@@ -1522,7 +2063,7 @@ do
 	H.env.db.zone_by_name.bar_arena_sr = sr
 	H.env.db.storage[SR] = { active_section = "sr_idle@nil", ini = make_ini({ ["sr_idle@fight"] = {}, ["sr_idle@nil"] = {} }) }
 	H.env.xr_logic.switch_to_section = function() H.sp_switched = true end
-	HA = load_script(H, "coop_arena")
+	HA = load_arena(H)
 	HA.on_game_start()
 	H.env.db.actor._alive = false
 	check(H.env.xr_conditions.actor_dead(H.env.db.actor, sr) == true, "the old arena's death condition is stock")
@@ -1567,8 +2108,14 @@ do
 	host_alife(H)
 	for _, s in ipairs({ "stalker_outfit", "wpn_abakan" }) do new_item(s, PROXY, "start") end
 	local gear = owned(PROXY)
-	HA = load_script(H, "coop_arena")
+	HA = load_arena(H)
+	local apply_snapshot
+	H.env.coop_quests_core = {
+		share_up = function() end,
+		share_down = function(name, _, set) if name == "arena_ledger" then apply_snapshot = set end end,
+	}
 	HA.on_game_start()
+	apply_snapshot({ list = {} })
 	W.infos.bar_arena_fight_3 = true
 	local aud = H.rule(H.objects[TRIG])
 	check(aud and aud[PROXY] == true and aud[0] == nil, "the map server picks the player at Arnie, never its ghost")
@@ -1991,7 +2538,7 @@ do
 	local gs = stock_statistics(H)
 	stock_prizes(H)
 	traits(H.env.db.actor, 0)
-	HA = load_script(H, "coop_arena")
+	HA = load_arena(H)
 	HA.on_game_start()
 	H.env.dialogs_bar.new_arena_give_reward(H.env.db.actor, nil)
 	check(H.env.db.actor._money == 1000 and W.infos.bar_arena_fight == nil and gs.actor_statistics.arena_battles.count == 1,
@@ -2381,7 +2928,7 @@ do
 	holder(Wd, Wd.env.db.actor, 0)
 	env(Wd, "fake_start")
 	host_alife(Wd)
-	local WA = load_script(Wd, "coop_arena")
+	local WA = load_arena(Wd)
 	WA.on_game_start()
 	W.infos.bar_arena_fight_1, W.infos.bar_arena_fight = true, true -- a fight runs on the Bar's map server
 	for _, f in ipairs(Wd.handlers["arena.start"] or {}) do f(Wd.env.coop_main.encode({}), 1) end
@@ -2452,7 +2999,7 @@ end
 
 for _, answer in ipairs(modes.names()) do
 	if answer == "hostplay" or answer == "srv_map" then
-		print("== " .. answer .. ": give-back after a refused box-2 move")
+		print("== " .. answer .. ": exit protects a recorded original and bounds retries")
 		local fighter, parent, bout
 		if answer == "hostplay" then
 			setup()
@@ -2477,24 +3024,30 @@ for _, answer in ipairs(modes.names()) do
 		end
 		local owner = H.objects[fighter]
 		local transfer_item = owner.transfer_item
-		local refused = false
+		local attempted = false
 		function owner:transfer_item(it, to)
 			if it:id() == iid and to:id() == BOX2 then -- server ownership already changed
-				refused = true
+				attempted = true
 				return
 			end
 			transfer_item(self, it, to)
 		end
 		H.zone.saved_obj = { [iid] = true, [OPPONENT] = true }
 		win(bout)
-		check(refused and released(H, OPPONENT), answer .. ": the refused transfer is followed by the arena purge")
-		check(not released(H, iid), answer .. ": the purge leaves the other player's item intact")
+		check(not attempted and released(H, OPPONENT), answer .. ": the recorded original is not swept into box 2, the opponent is purged")
+		for _ = 1, 20 do tick(H) end
+		check(not attempted and not released(H, iid), answer .. ": retries and purge leave the other player's item intact")
 		local detail = false
 		for _, line in ipairs(H.log) do
-			if line:find("item " .. iid .. " of ", 1, true) and line:find("not given back", 1, true)
-				and line:find(item:section(), 1, true) and line:find("parent " .. parent, 1, true) then detail = true end
+			if line:find("item " .. iid .. " of " .. owner:name(), 1, true)
+				and (line:find("giving up", 1, true) or line:find("slow retry", 1, true)) then detail = true end
 		end
-		check(detail, answer .. ": the give-back line names the section and current server parent")
+		check(not detail and HA.print_status():find("slow returns 0", 1, true),
+			answer .. ": a different authoritative owner spends no transfer attempts")
+		local logs, moves = #H.log, W.moves
+		for _ = 1, 20 do tick(H) end
+		check(ledger_for(HA, fighter) and same(ledger_for(HA, fighter).items, { iid }) and #H.log == logs and W.moves == moves,
+			answer .. ": another owner's outfit stays pending without transfer or diagnostic spam")
 	end
 end
 
@@ -3425,6 +3978,15 @@ do
 		return n
 	end
 	local function never_came(n) return lines_with(H, "the commentator's end never came: the way out after " .. LATE[n] .. " s") end
+	local function apply_server_exits()
+		local third = machine("client", 2, { [0] = 0, [1] = PROXY, [2] = THIRD })
+		third.to_host = function(id) return id == 0 and THIRD or id end
+		env(third)
+		load_arena(third).on_game_start()
+		for _, s in ipairs(sent_named(H, "arena.go")) do
+			if H.env.coop_main.decode(s.payload).f == "out" then relay_exit_ack(H, s.target == 1 and Cm or third, s, s.target) end
+		end
+	end
 	local function wait_s(s)
 		for _ = 1, s do tick(H) end
 		pump()
@@ -3609,6 +4171,7 @@ do
 			wait_s(1)
 			check(never_came(3) == 1 and outs_to(1) == 1 and outs_to(2) == 1,
 				"server: 10 s: one line in the map server's log, each fighter's way out once (" .. outs_to(1) .. ", " .. outs_to(2) .. ")")
+			apply_server_exits()
 			check(same(owned(PROXY), client_gear) and #owned(BOX1) == 0 and ledger_for(HA, PROXY) == nil and ledger_for(HA, THIRD) == nil,
 				"server: the client has exactly his own gear back, box 1 is empty")
 			check(HA._state().fight == nil and W.infos.bar_arena_fight_3 == nil, "server: the record is over, bar_arena_fight_3 is taken off")
@@ -3626,6 +4189,7 @@ do
 			pump()
 			check(outs_to(1) == 1 and outs_to(2) == 1 and same(owned(PROXY), client_gear) and #owned(BOX1) == 0,
 				"server: the commentator's way out for both")
+			apply_server_exits()
 			wait_s(60)
 			check(never_came(3) == 0 and outs_to(1) == 1 and outs_to(2) == 1 and same(owned(PROXY), client_gear),
 				"server: a minute on: no second way out, no line")

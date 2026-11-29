@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the Bar arena and the totalizator in a session (gamedata\scripts\coop_arena.script).
 
@@ -39,15 +40,15 @@
 	    not the way out of a fight taken since.
 	  - His gear: the authority moves it, and keeps a ledger per character (the ids; the ids of the kit his machine made; saved with
 	    the host's world, and with split levels carried through the world server, the server's share "arena_ledger", coop_srv_levels_share):
-	      in   his whole inventory into box 1;
-	      out  into box 2 what the arena gave him: everything he holds in the arena or at the end of a bet; outside the pit
-	           only the kit, by its ids (what he found outside stays his, also for a fighter never seen inside). The arena's
-	           purge (not while another player's fight runs, nor for one never seen inside); the ids of his ledger from box 1
-	           back to him. No box 1 here: the ledger waits. A row of an older save (the avatar id alone) is the character's
-	           that holds the id when it is first looked at; an id with no player character then makes it an orphan for good.
+	      in   record only confirmed moves to box 1. If any strip is unconfirmed at the deadline, cancel admission and keep
+	           unresolved ids until the authority sees them in box 1 or with the fighter. Without box 1, entry stows nothing.
+	      out  into box 2 what the arena gave him: everything in the pit or at the end of a bet, only the recorded kit outside.
+	           Exit, death cleanup and purge leave originals under custody alone. Return the originals from box 1: five fast
+	           attempts per item, then one per minute, with ownership checked even between attempts. Exit waits for player acknowledgment.
+	           A legacy row belongs to the character that first holds its id; an id with no character then makes it an orphan.
 	    Then his own machine runs the stock call for the rest (the kit, the screen, the way in or out), with both story boxes
-	    hidden (get_story_object answers nil for them) and the purge left out: the boxes are the authority's. The way in waits
-	    until the moved gear has left his machine (IN_WAIT_MS). Equipment wrappers run there as in single player and what
+	    hidden (get_story_object answers nil for them) and the purge left out: the boxes are the authority's. After admission,
+	    the local way in waits for the inventory view, but view lag alone cannot cancel entry. Equipment wrappers run as in single player and what
 	    they make is the kit (arena.kit). Our wrapper must stay outermost so equipment changes still run on the fighter.
 	  - A bet at the totalizator is the same: in from the dialog (the bettor asks, arena.bet; refused while his gear is in a box
 	    already), out from the totalizator's restrictor, for every bettor of the ledger. Stock moves the bettor inside its box
@@ -81,7 +82,7 @@
 	  arena.go   authority -> player   { f = "in" | "out" | "slot" | "bet_in" | "bet_out" | "none" | "tip" | "stat", a = argument }
 	             (tip: a = the line's string id; to, s, st, sid = the rest of news_manager.send_tip)
 	  arena.bet  bettor -> authority   { }
-	  arena.out  player -> authority   { }  his gear back
+	  arena.out  player -> authority   { } requests gear back; { round, ack } confirms a locally applied exit
 	  arena.cut  fighter -> authority  { }  his cutscene ended
 	  arena.kit  player -> authority   { i = "id,id,..." }  what his stock call made (the kit)
 	  arena.prize player -> authority  { k = "new" | "old" }  he collects a prize at Arnie
@@ -96,8 +97,7 @@ local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber,
 
 local TAG = "arena"
 local ARENA_LEVEL = "l05_bar"
-local AVATAR_SECTION = "coop_player_avatar"
-local BOX_IN, BOX_OUT = "bar_arena_inventory_box", "bar_arena_inventory_box_2"
+local R = coop_arena_returns
 local MANAGER = "bar_arena_manager"
 -- m around Arnie, straight, where the authority sees the players: who stands there when the starter's key is held goes in. All.spawn:
 -- Arnie (149, 1, 72); the totalizator 4.2 m, t_walk_2 (out of the pit) 1.3 m, the old arena's door 8.5 m, the pit's t_way 22.5 m.
@@ -119,8 +119,6 @@ local BET_LV, BET_GV = 37564, 1710
 
 local P -- coop_npc_players
 
-local ledger = {} -- authority: character key -> { id = avatar id, character = key, kind, items, kit, at, ... }
-local cleared = {} -- returns made before the first down share: skip its stale rows and send their removal even with no rows left
 local fight = nil -- authority: { id = the starter's avatar id (the taker, or who took the key over), n = the fight, ids = the
 --   fighters (the starter first; nil while held), hold = the group gathers at Arnie, board = { [id] = what he was told last },
 --   passed = the key went to another player, cuts = { [id] = his cutscene ended } }
@@ -136,10 +134,11 @@ local invite_spot = nil -- this player: the id of Arnie with the invitation's ma
 local board = nil -- this player: what the authority told him of the gathering at Arnie (coop_hud_arena shows it)
 local passing = false -- the stock chain runs for this machine's own player: our wrappers let it through
 local arena_zone = nil -- the binder of the arena zone here (xr_zones.arena_zone_binder): its object answers inside()
-local got_down = false -- the map server of the Bar: the world server's copy of the ledger came (split levels)
-local world_copy = nil -- the world server: the ledger of the Bar's map server, kept in its save (split levels)
+local last_abort = 0
+local aborting = nil -- Bar: hold the trigger until the active round flags clear
+local bar_attempt, world_attempt, world_decision
 local OURS = {} -- our wrapper functions
-local stats = { stowed = 0, returned = 0, to_box2 = 0, missing = 0, players_kept = 0, still_cuts = 0, rewrapped = 0, errors = 0,
+local stats = { stowed = 0, returned = 0, to_box2 = 0, missing = 0, slow_returns = 0, ledger_refused = 0, players_kept = 0, still_cuts = 0, rewrapped = 0, errors = 0,
 	tips = 0, tip_wraps = 0, prizes = 0, prize_asks = 0, rep_lines = 0, fell = 0, zone = "-", other_zones = 0, starts = 0, refused = 0 }
 
 local function report(what, err)
@@ -168,6 +167,7 @@ local function id_of(o)
 end
 
 local go -- to the player whose character is `id` (below)
+local fighting_life
 
 local function own_id() return db.actor and id_of(db.actor) or nil end
 
@@ -307,10 +307,13 @@ function clear()
 end
 
 -- The trigger waiting for the end of a fight (sr_idle@wait_finish) goes back to its start: the fight can be asked for again.
-function to_start()
+function to_start(aborted)
 	for _, zone in pairs(db.zone_by_name or {}) do
 		local st = db.storage[zone:id()]
-		if st and st.ini and st.active_section == "sr_idle@wait_finish" and st.ini:section_exist("sr_cutscene@fight_1") then
+		local section = st and st.active_section
+		if st and st.ini and (section == "sr_idle@wait_finish" or (aborted and
+			(section == "sr_cutscene@fight_" .. aborted or section == "sr_idle@wait_" .. aborted)))
+			and st.ini:section_exist("sr_cutscene@fight_1") then
 			xr_logic.switch_to_section(zone, st.ini, "sr_idle@idle")
 			return
 		end
@@ -339,136 +342,6 @@ local function audience_rule(npc)
 	return set
 end
 
--------------------------------------------------------------------------------
--- The gear (authority)
--------------------------------------------------------------------------------
-local function parent_id(item)
-	local ok, p = pcall(item.parent, item)
-	return ok and p and id_of(p) or nil
-end
-
--- A script transfer can be refused while the online inventory still shows its old holder.
-local function item_place(id, item)
-	local se = alife_object(id)
-	if se and type(se.parent_id) == "number" then return se.parent_id, se end
-	return item and parent_id(item), se
-end
-
-local function items_of(o)
-	local list = {}
-	o:inventory_for_each(function(item) list[#list + 1] = item end)
-	return list
-end
-
-local function avatar_key(obj)
-	local ini = obj and obj:spawn_ini()
-	if ini and ini:section_exist("coop") and ini:line_exist("coop", "key") then
-		local key = ini:r_string("coop", "key")
-		if type(key) == "string" and key ~= "" then return key end
-	end
-end
-
-local function character_key(id)
-	if id == nil then return nil end
-	if id == 0 then return coop_mode.actor_is_player() and "actor" or nil end
-	-- The live object's ini has the join key even if ALife cached its ini before the engine set custom data.
-	local o = obj_of(id)
-	if o and o:section() ~= AVATAR_SECTION then return nil end
-	local key = avatar_key(o) or avatar_key(alife_object(id))
-	return key and (tostring(id) .. ":" .. key) or nil
-end
-
-local function row_key(r)
-	if type(r) == "table" and type(r.id) == "number" and type(r.items) == "table" then
-		return type(r.character) == "string" and r.character or ("legacy:" .. r.id)
-	end
-end
-
-local function clear_record(key)
-	ledger[key] = nil
-	if not got_down and not coop_mode.decides_world() then cleared[key] = true end
-end
-
--- A row of a save made before the ledger was keyed by character names only the avatar id ("legacy:<id>"). The save that holds it
--- holds that id's character too, so the row is the character's under that id when it is first looked at (his gear waits in
--- box 1). An id that names no player character then (a retirement released it) makes the row an orphan for good: a later
--- character under that id never gets it. A character whose join key cannot be read yet is looked at again.
-local function adopt_legacy(id, key)
-	local lk = "legacy:" .. tostring(id)
-	local old = ledger[lk]
-	if not old or old.orphan then return nil end
-	if not key then
-		local se = id ~= 0 and alife_object(id)
-		if not (se and se:section_name() == AVATAR_SECTION) then
-			old.orphan = true
-			P.log(TAG, "! a ledger row of an older save names character %s, who is not in the world: it stays in the save", tostring(id))
-		end
-		return nil
-	end
-	if ledger[key] then return nil end
-	clear_record(lk)
-	old.character = key
-	ledger[key] = old
-	P.log(TAG, "a ledger row of an older save is character %s's: %d thing(s) of his wait in %s", tostring(id), #old.items, BOX_IN)
-	return old
-end
-
-local function record_of(id)
-	if id == nil then return nil, nil end
-	local key = character_key(id)
-	local rec = key and ledger[key]
-	if not rec then rec = adopt_legacy(id, key) end
-	return rec, key
-end
-
--- The rows as a list: a loop over it may look a row up (record_of adopts an older save's row under another key).
-local function rows()
-	local list = {}
-	for _, rec in pairs(ledger) do list[#list + 1] = rec end
-	return list
-end
-
--- Once after rows came in (a load, the world's copy): every older save's row is decided while the world it came with is here.
-local legacy_due = false
-local function legacy_tick()
-	if not legacy_due then return end
-	legacy_due = false
-	for _, rec in ipairs(rows()) do
-		if not rec.character and not rec.orphan then
-			record_of(rec.id)
-			-- his key is not readable yet, or a newer row of his is open: looked at again
-			if not rec.character and not rec.orphan then legacy_due = true end
-		end
-	end
-end
-
--- His whole inventory into box 1, the ids into his ledger. -> the ids moved now ("1,2,3"), nil: there is no box here, he
--- keeps his gear.
-local function stow(o, kind)
-	local box = get_story_object(BOX_IN)
-	if not box then
-		P.log(TAG, "! %s is not here: %s keeps his gear", BOX_IN, tostring(o:name()))
-		return nil
-	end
-	local id = id_of(o)
-	local rec, key = record_of(id)
-	if not key then
-		P.log(TAG, "! no character key for %s: his gear stays with him", tostring(id))
-		return nil
-	end
-	rec = rec or { id = id, character = key, items = {}, kit = {} }
-	rec.kind, rec.at = kind, time_global()
-	local moved = {}
-	for _, item in ipairs(items_of(o)) do
-		o:transfer_item(item, box)
-		moved[#moved + 1] = id_of(item)
-		rec.items[#rec.items + 1] = moved[#moved]
-		stats.stowed = stats.stowed + 1
-	end
-	ledger[key], cleared[key] = rec, nil
-	return table.concat(moved, ",")
-end
-
 -- The arena's leftovers go, unless another player's fight runs there now (its opponents are in the zone too).
 local function purge(for_id)
 	if fight and not is_fighter(for_id) and fight_running() then return end
@@ -485,66 +358,6 @@ local function in_arena(o)
 	if not z then return nil end
 	local ok, r = pcall(z.inside, z, o:position())
 	return ok and r == true
-end
-
--- Return the gear and say whether this character needs the arena exit. False: he or box 1 is unavailable. The kit his machine
--- reported goes into box 2 by its ids wherever he stands (it is the arena's, also for one who never reached the pit).
-local function give_back(id, bet_end)
-	local o = obj_of(id)
-	if not o then return false end
-	local rec, key = record_of(id)
-	if not rec then return true, in_arena(o) end
-	local box = get_story_object(BOX_IN)
-	if not box then return false end -- box 1 is not online here: his ledger waits
-	local all = bet_end or in_arena(o)
-	local custody = all or rec.kind == "bet" or rec.inside or rec.loose or rec.fell or rec.cut
-	local kit = {}
-	for _, k in ipairs(rec.kit or {}) do kit[k] = true end
-	local box2 = get_story_object(BOX_OUT)
-	local taken, back = 0, 0
-	if box2 then
-		local box2_id = id_of(box2)
-		for _, item in ipairs(items_of(o)) do
-			local iid = id_of(item)
-			if all or kit[iid] then
-				o:transfer_item(item, box2)
-				local at, se = item_place(iid, item)
-				if at == box2_id then
-					stats.to_box2 = stats.to_box2 + 1
-					taken = taken + 1
-				else
-					P.log(TAG, "item %s of %s (section %s, parent %s) is not in %s: not moved",
-						tostring(iid), tostring(o:name()), tostring(se and se:section_name() or item:section()), tostring(at), BOX_OUT)
-				end
-			end
-		end
-	end
-	if custody then purge(id) end
-	local box_id = id_of(box)
-	for _, iid in ipairs(rec.items) do
-		local item = level.object_by_id(iid)
-		local at, se = item_place(iid, item)
-		if item and box_id and at == box_id then
-			box:transfer_item(item, o)
-			at, se = item_place(iid, item)
-			if at == id then
-				stats.returned = stats.returned + 1
-				back = back + 1
-			end
-		end
-		if at ~= id then
-			stats.missing = stats.missing + 1
-			local section = se and se:section_name() or item and item:section()
-			P.log(TAG, "%sitem %s of %s (section %s, parent %s) is not in %s: not given back",
-				P.is_player_id(at) and "" or "! ", tostring(iid), tostring(o:name()), tostring(section), tostring(at), BOX_IN)
-		end
-	end
-	-- one line a give back: what stayed with a player after the arena is read from the log
-	P.log(TAG, "%s: %d of his own given back, %d of the arena's into %s (%s)%s", tostring(o:name()), back, taken, BOX_OUT,
-		all and "everything he held" or (custody and "the kit by its ids" or "never entered the pit: the kit by its ids"),
-		box2 and "" or ": ! that box is not here, nothing was taken")
-	clear_record(key)
-	return true, custody
 end
 
 -------------------------------------------------------------------------------
@@ -579,7 +392,7 @@ local function run_local(tbl, key, ...)
 	_G.alife_create, _G.alife_create_item = w_ac, w_aci
 	local gso = _G.get_story_object
 	local function hidden(sid, ...)
-		if sid == BOX_IN or sid == BOX_OUT then return nil end
+		if sid == R.BOX_IN or sid == R.BOX_OUT then return nil end
 		if type(gso) == "function" then return gso(sid, ...) end
 		return nil
 	end
@@ -621,7 +434,7 @@ local function still_mine(ids)
 	local me = own_id()
 	for _, id in ipairs(ids) do
 		local item = level.object_by_id(P.to_local(id))
-		if item and parent_id(item) == me then return true end
+		if item and R.parent_id(item) == me then return true end
 	end
 	return false
 end
@@ -647,6 +460,26 @@ local function id_list(s)
 	return ids
 end
 
+-- Stock exit paths exist only on the Bar.
+local function play_exit(what)
+	if level.name() ~= ARENA_LEVEL then return true end
+	local key = what == "out" and "bar_arena_teleport_2" or "teleport_for_totaliz_out"
+	local ok = run_local(coop_util.module("xr_effects"), key, db.actor, nil)
+	return ok
+end
+
+local function finish_exit()
+	fighting, waiting_in, spot_k = false, nil, 0
+	set_mine(false)
+end
+
+local function show_refusal(reason)
+	if reason ~= "ledger_full" or not coop_mode.actor_is_player() then return end
+	local nm = coop_util.module("news_manager")
+	local send = nm and coop_mods_core.fn(nm, "send_tip")
+	if send then send(db.actor, "st_coop_arena_ledger_full", nil, "arena") end
+end
+
 local PLAY = {
 	["in"] = function(a, t)
 		fighting = true
@@ -656,10 +489,8 @@ local PLAY = {
 		wait_tick()
 	end,
 	out = function()
-		fighting, waiting_in, spot_k = false, nil, 0
-		set_mine(false)
-		-- the way out reads the arena's paths: on another map he only has his gear back
-		if level.name() == ARENA_LEVEL then run_local(coop_util.module("xr_effects"), "bar_arena_teleport_2", db.actor, nil) end
+		finish_exit()
+		play_exit("out")
 	end,
 	slot = function(a) run_local(coop_util.module("xr_effects"), "bar_arena_weapon_slot", db.actor, nil, { a }) end,
 	bet_in = function(a)
@@ -670,12 +501,15 @@ local PLAY = {
 	end,
 	bet_out = function()
 		set_mine(false)
-		if level.name() == ARENA_LEVEL then run_local(coop_util.module("xr_effects"), "teleport_for_totaliz_out", db.actor, nil) end
+		play_exit("bet_out")
 	end,
-	none = function()
+	none = function(a, t)
 		fighting, waiting_in, spot_k = false, nil, 0
 		set_mine(false)
+		if a == "cancel_in" then run_local(coop_util.module("xr_effects"), "enable_ui", db.actor, nil) end
+		if t then show_refusal(t.refusal) end
 	end,
+	refused = show_refusal,
 	-- a line of the monster fight (a = its string id): on this screen, with the stock sender (sound, icon, PDA)
 	tip = function(a, t)
 		if type(a) ~= "string" or a:sub(1, 10) ~= "bar_arena_" then return end
@@ -699,6 +533,9 @@ local PLAY = {
 local function play(what, a, t)
 	local f = PLAY[what]
 	if not (f and db.actor) then return end
+	if t and (t.exit_id ~= nil or t.character ~= nil) and (what == "out" or what == "bet_out") then
+		return R.apply_exit(what, t.character, t.exit_id)
+	end
 	local ok, err = pcall(f, a, t)
 	if not ok then report("play " .. tostring(what), err) end
 end
@@ -720,7 +557,7 @@ end
 -- While the group gathers nobody fights yet: the record stays and the trigger stays held (patch_idle). Ending it would let the trigger's
 -- timer go, and route_in would take the player picked anew alone, without his key (the starter's character left the world,
 -- nobody stood at Arnie). The key goes to who stands at Arnie (pass_key), else it waits.
-local function remove_fighter(id)
+local function remove_fighter(id, keep_empty)
 	if fight and fight.hold then
 		if id == fight.id then
 			P.log(TAG, "fight %d: its starter %s is out while the group gathers: it waits for a key at Arnie", fight.n, tostring(id))
@@ -730,28 +567,43 @@ local function remove_fighter(id)
 	if fight and is_fighter(id) then
 		local left = {}
 		for _, f in ipairs(fighters()) do if f ~= id then left[#left + 1] = f end end
-		if #left == 0 then
+		if #left == 0 and not keep_empty then
 			fight_over()
 		else
-			fight.ids, fight.id = left, left[1] -- the others fight on
+			fight.ids, fight.id = left, left[1] or fight.id -- the others fight on
 			P.log(TAG, "fight %d: character %s is out, %d fighter(s) left", fight.n, tostring(id), #left)
 		end
 	end
 end
 
 local function out_of(id)
-	local rec = record_of(id)
+	local rec = R.record_of(id)
 	remove_fighter(id)
 	if not rec then return go(id, "none") end
-	local what = rec.kind == "bet" and "bet_out" or "out"
-	local ok, exit = give_back(id)
-	if ok then go(id, exit and what or "none") end
+	rec.offer_at = nil
+	R.give_back(id)
+end
+
+local function cancel_entry(id, rec, refusal)
+	if fight and not fight.hold and is_fighter(id) then
+		remove_fighter(id, true)
+		fighters_of[fight.n] = fight.ids
+		if #fight.ids == 0 then
+			aborting = { n = fight.n, attempt = bar_attempt and bar_attempt.n == fight.n and bar_attempt.id or nil }
+		end
+	end
+	if rec then
+		rec.cancelled = true
+		if R.record_of(id) ~= rec or not obj_of(id) then return end
+	end
+	go(id, "none", "cancel_in", refusal and { refusal = refusal }) -- No exit teleport is due.
+	if rec then R.give_back(id) end
 end
 
 -- His cutscene ended: it put him into the pit. The arena's custody (the way out, everything he holds there is the arena's) even
 -- with no zone known here.
 local function cut_seen(id)
-	local rec = record_of(id)
+	local rec = R.record_of(id)
 	if rec and rec.kind == "fight" and not rec.cut then
 		rec.cut = true
 		P.log(TAG, "character %s: his cutscene put him into the pit", tostring(id))
@@ -759,28 +611,34 @@ local function cut_seen(id)
 end
 
 add_kit = function(id, made)
-	local rec = record_of(id)
+	local rec = R.record_of(id)
 	if not (rec and type(made) == "table") then return end
 	rec.kit = rec.kit or {}
 	for _, k in ipairs(made) do rec.kit[#rec.kit + 1] = k end
 	P.log(TAG, "the arena's kit of character %s: %d thing(s) told, %d known", tostring(id), #made, #rec.kit)
 end
 
--- The authority, every tick: a ledger whose player stands here and has nothing of his running (his fight, a totalizator
--- battle) is given back even when his own ask never came (sent before his game was live, lost with a crash).
+-- On each authority tick, reconcile unresolved ownership and retry actual box transfers. After five failed calls per item,
+-- slow retry runs every minute. An unacknowledged exit stays due independently of gear and transfer attempts.
 local function heal_tick(now)
 	if level.name() ~= ARENA_LEVEL then return end
-	for _, rec in pairs(ledger) do
+	for _, rec in R.each_row() do
 		local id = rec.id
 		local o = obj_of(id)
-		if o and rec.character and now - rec.at >= HEAL_GRACE_MS and P.standing(id) and character_key(id) == rec.character then
-			-- A fighter stranded outside before entering can recover his gear even while the round goes on; one whose cutscene
-			-- ended (it put him into the pit) is in the fight.
-			local busy = (rec.kind == "fight" and is_fighter(id) and (rec.inside or rec.cut or in_arena(o) ~= false))
-				or (rec.kind == "bet" and has_alife_info("begin_the_battle"))
-			if not busy then
-				P.log(TAG, "the gear of character %s waited: given back", tostring(id))
-				return out_of(id) -- one a tick: out_of changes the ledger
+		if o and rec.character and R.character_key(id) == rec.character then
+			if rec.returning or rec.cancelled then
+				R.give_back(id)
+			elseif rec.kind == "fight" and rec.strip then
+				if not (fight and fight.pending and fight.pending[id]) then return cancel_entry(id, rec) end
+			elseif now - rec.at >= HEAL_GRACE_MS and P.standing(id) then
+				-- A fighter stranded outside before entering can recover his gear even while the round goes on; one whose cutscene
+				-- ended (it put him into the pit) is in the fight.
+				local busy = (rec.kind == "fight" and is_fighter(id) and (rec.inside or rec.cut or in_arena(o) ~= false))
+					or (rec.kind == "bet" and has_alife_info("begin_the_battle"))
+				if not busy then
+					P.log(TAG, "the gear of character %s waited: given back", tostring(id))
+					return out_of(id) -- one a tick: out_of changes the ledger
+				end
 			end
 		end
 	end
@@ -798,26 +656,62 @@ end
 -------------------------------------------------------------------------------
 -- The trigger's way in (sr_idle@wait_N): the authority.
 local function route_in(_, npc)
-	if not authority() then return end
+	if not authority() or aborting or R.waiting_for_snapshot() then return end
 	local f = current(npc)
 	if f and f.hold then -- the trigger went on by another road: the taker alone
 		gather_tick(true)
 	end
-	local any = false
+	if not f or f.pending then return end
+	f.pending = {} -- At most one admission per chosen fighter, for this round only.
 	for k, id in ipairs(fighters()) do
 		local o = obj_of(id)
-		if o then
-			any = true
-			go(id, "in", stow(o, "fight") or "", { k = k - 1 })
+		local rec = o and R.record_of(id)
+		if R.blocks_stow(rec) then
+			P.log(TAG, "! fight entry refused for character %s: his previous gear return is not finished", tostring(id))
+			cancel_entry(id)
+			out_of(id)
+		elseif o then
+			local moved, row, refusal = R.stow(o, "fight")
+			if row and row.strip then
+				f.pending[id] = { rec = row, spot = k - 1 }
+			elseif moved then
+				go(id, "in", moved, { k = k - 1 })
+			else
+				cancel_entry(id, nil, refusal)
+			end
+		else
+			cancel_entry(id)
 		end
 	end
-	if not any then P.log(TAG, "! fight %s starts with no fighter here", tostring(fight_running())) end
+end
+
+local function admission_tick(now)
+	if not (fight and fight.pending and next(fight.pending)) or level.name() ~= ARENA_LEVEL then return end
+	for id, entry in pairs(fight.pending) do
+		local rec = entry.rec
+		if now - rec.at >= IN_WAIT_MS then
+			fight.pending[id] = nil
+			if R.record_of(id) == rec then
+				local ready = R.confirm_stow(rec)
+				if ready and obj_of(id) and is_fighter(id) and P.standing(id) then
+					go(id, "in", table.concat(rec.items, ","), { k = entry.spot })
+				else
+					P.log(TAG, "! fight entry canceled for character %s: strip not confirmed for admission", tostring(id))
+					cancel_entry(id, rec)
+				end
+			else
+				cancel_entry(id, rec)
+			end
+		end
+	end
 end
 
 -- The trigger's weapon slot (sr_idle@fight): the fighter's.
 local function route_slot(_, _, p)
 	if not (authority() and fight) then return end
-	for _, id in ipairs(fighters()) do go(id, "slot", type(p) == "table" and p[1] or nil) end
+	for _, id in ipairs(fighters()) do
+		if not (fight.pending and fight.pending[id]) then go(id, "slot", type(p) == "table" and p[1] or nil) end
+	end
 end
 
 -- The commentator's way out (a won fight): the fighter's. With no record of the fight (it was lost: a world whose record did not
@@ -833,24 +727,26 @@ local function route_out()
 	if fight then
 		ids = fighters()
 	else
-		for _, rec in ipairs(rows()) do
-			if rec.kind == "fight" and record_of(rec.id) == rec then ids[#ids + 1] = rec.id end
+		for _, rec in ipairs(R.rows()) do
+			if rec.kind == "fight" and R.record_of(rec.id) == rec then ids[#ids + 1] = rec.id end
 		end
 	end
 	fight_over()
 	for _, id in ipairs(ids) do
-		local ok, exit = give_back(id)
-		if ok then go(id, exit and "out" or "none") end
+		local _, action = R.give_back(id)
+		if action then go(id, action) end
 	end
 end
 
 -- A bet takes the gear of a player whose gear is in no box already and who fights no fight.
 local function bet_of(id, o)
-	if record_of(id) or is_fighter(id) then
+	if aborting or R.waiting_for_snapshot() then return end
+	if R.record_of(id) or is_fighter(id) then
 		P.log(TAG, "! a bet of character %s refused: his gear is in the box already", tostring(id))
 		return
 	end
-	go(id, "bet_in", stow(o, "bet") and 1 or 0)
+	local moved, _, refused = R.stow(o, "bet")
+	if refused then go(id, "refused", refused) else go(id, "bet_in", moved and 1 or 0) end
 end
 
 -- The bet (a dialog action on the bettor's machine).
@@ -867,12 +763,13 @@ end
 local function route_bet_out()
 	if not authority() then return end
 	local ids = {}
-	for _, rec in ipairs(rows()) do
-		if rec.kind == "bet" and obj_of(rec.id) and record_of(rec.id) == rec then ids[#ids + 1] = rec.id end
+	for _, rec in ipairs(R.rows()) do
+		if rec.kind == "bet" and obj_of(rec.id) and R.record_of(rec.id) == rec then ids[#ids + 1] = rec.id end
 	end
 	if #ids == 0 then purge() end -- stock: the arena's leftovers go
 	for _, id in ipairs(ids) do
-		if give_back(id, true) then go(id, "bet_out") end
+		local _, action = R.give_back(id, true)
+		if action then go(id, action) end
 	end
 end
 
@@ -1052,7 +949,7 @@ local function is_pit_logic(npc)
 end
 
 -- In the fight: alive or down (a teammate may still lift him). Without the engine's answer: alive.
-local function fighting_life(id)
+fighting_life = function(id)
 	local api = rawget(_G, "coop")
 	if not (api and api.life_of) then return true end
 	local ok, l = pcall(api.life_of, id)
@@ -1372,11 +1269,13 @@ local function patch_idle()
 		end
 	end
 	local w = function(self, ...)
+		local sec = self and self.st and self.st.section
+		if session() and authority() and type(sec) == "string" and sec:find("^sr_idle@wait_%d") and is_trigger(self.object)
+			and (aborting or R.waiting_for_snapshot()) then return end
 		if fight and fight.hold then
 			if session() and authority() and self and is_trigger(self.object) then return end
 			return upd(self, ...)
 		end
-		local sec = self and self.st and self.st.section
 		if type(sec) == "string" and sec:find("^sr_idle@wait_%d") and session() and authority() and is_trigger(self.object) then
 			local n = fight_running()
 			if n and sec == "sr_idle@wait_" .. n and not (fight and fight.n == n and fight.ids) then
@@ -1665,7 +1564,11 @@ local function patch_cutscene()
 		if session() and is_trigger(self.object) then
 			if authority() then current(self.object) end
 			local me = fighting
-			if authority() and fight then me = is_fighter(own_id()) and coop_mode.actor_is_player() end
+			if authority() and fight then
+				local id = own_id()
+				local rec = R.record_of(id)
+				me = coop_mode.actor_is_player() and is_fighter(id) and not (rec and rec.strip)
+			end
 			if not me then
 				self.state = "run"
 				self.coop_still = time_global()
@@ -1680,7 +1583,10 @@ local function patch_cutscene()
 		return zone_enter(self, ...)
 	end
 	local function upd(self, ...)
+		if aborting and is_trigger(self.object) then return end
 		if self.coop_still then
+			-- A delayed authority admission starts this held cutscene once; a rejected fighter never enters.
+			if fighting and not self.coop_said then return enter(self, ...) end
 			if authority() and (cut_done or time_global() - self.coop_still >= CUT_WAIT_MS) then
 				if not self.coop_said then -- when the opponents are let go, and by what
 					self.coop_said = true
@@ -1749,11 +1655,12 @@ local function patch_zone()
 	local w = function(self, ...)
 		if not arena_zone then take_zone(self) end
 		if session() and type(self.saved_obj) == "table" then
+			local protected = R.originals()
 			for id in pairs(self.saved_obj) do
 				if P.is_player_id(id) then
 					self.saved_obj[id] = nil
 					stats.players_kept = stats.players_kept + 1
-				elseif P.is_player_id(item_place(id)) then
+				elseif protected[id] or P.is_player_id(R.item_place(id)) then
 					self.saved_obj[id] = nil -- the zone can still remember an item picked up by a player
 				end
 			end
@@ -1781,38 +1688,43 @@ local stashes = {} -- death stash id -> the time it was told
 -- rejoin somewhere else): then he walks free with what he has, and a later death is not the arena's.
 local function fall_tick(now)
 	if level.name() ~= ARENA_LEVEL then return end
-	local box2 = get_story_object(BOX_OUT)
-	for _, rec in pairs(ledger) do
+	local box2 = get_story_object(R.BOX_OUT)
+	local protected
+	for _, rec in R.each_row() do
 		local id = rec.id
-		local o = rec.kind == "fight" and not rec.fell and obj_of(id)
-		if o and rec.character and character_key(id) == rec.character then
+		local o = rec.kind == "fight" and not (rec.fell or rec.strip or rec.cancelled or (rec.returning and not rec.exit)) and obj_of(id)
+		if o and rec.character and R.character_key(id) == rec.character then
 			local inside = in_arena(o)
 			if fighting_life(id) then
 				if inside then rec.inside, rec.loose = true, nil elseif rec.inside and inside == false then rec.loose = true end
 			elseif box2 and (inside or (inside == nil and (rec.inside or rec.cut) and not rec.loose)) then
+				protected = protected or R.originals()
 				local n = 0
-				for _, item in ipairs(items_of(o)) do
-					o:transfer_item(item, box2)
-					n = n + 1
+				for _, item in ipairs(R.items_of(o)) do
+					if not protected[id_of(item)] then
+						o:transfer_item(item, box2)
+						n = n + 1
+					end
 				end
 				rec.fell = true
 				stats.fell, stats.to_box2 = stats.fell + 1, stats.to_box2 + n
-				P.log(TAG, "%s fell in the arena: %d thing(s) he held there go into %s", tostring(o:name()), n, BOX_OUT)
+				P.log(TAG, "%s fell in the arena: %d thing(s) he held there go into %s", tostring(o:name()), n, R.BOX_OUT)
 			end
 		end
 	end
 	for sid, at in pairs(stashes) do
 		local box = level.object_by_id(sid)
 		if box and box2 then
+			protected = protected or R.originals()
 			local list = {}
 			local ok, err = pcall(function()
-				box:iterate_inventory_box(function(_, item) list[#list + 1] = item end, box)
+				box:iterate_inventory_box(function(_, item) if not protected[id_of(item)] then list[#list + 1] = item end end, box)
 				for _, item in ipairs(list) do box:transfer_item(item, box2) end
 			end)
 			if not ok then report("the stash of a death in the arena", err) end
 			if ok and #list > 0 then
 				stats.to_box2 = stats.to_box2 + #list
-				P.log(TAG, "the stash %s of a death in the arena: %d thing(s) go into %s", tostring(sid), #list, BOX_OUT)
+				P.log(TAG, "the stash %s of a death in the arena: %d thing(s) go into %s", tostring(sid), #list, R.BOX_OUT)
 			end
 		end
 		if now - at >= STASH_WATCH_MS then stashes[sid] = nil end
@@ -1823,7 +1735,7 @@ end
 -- died in the arena.
 local function on_death_marker(player, stash)
 	if type(stash) ~= "number" or level.name() ~= ARENA_LEVEL or not authority() then return end
-	local rec = record_of(player)
+	local rec = R.record_of(player)
 	local o = obj_of(player)
 	local inside = o and in_arena(o)
 	if rec and rec.kind == "fight" and (rec.fell or inside or (inside == nil and (rec.inside or rec.cut) and not rec.loose)) then
@@ -1832,19 +1744,13 @@ local function on_death_marker(player, stash)
 end
 
 local function forget_character(id)
-	for key, rec in pairs(ledger) do
-		if rec.id == id then clear_record(key) end
-	end
-	for i = #(world_copy or {}), 1, -1 do
-		local rec = world_copy[i]
-		if type(rec) == "table" and rec.id == id then table.remove(world_copy, i) end
-	end
+	R.forget_character(id)
 	remove_fighter(id)
 end
 
 -- A disconnected avatar goes offline. Its ALife entity is unregistered when the character is retired.
 local function on_avatar_unregister(se)
-	if authority() and se:section_name() == AVATAR_SECTION then forget_character(se.id) end
+	if authority() and se:section_name() == R.AVATAR_SECTION then forget_character(se.id) end
 end
 
 -- The host's new life reuses the actor, so there is no ALife unregister for it.
@@ -1964,8 +1870,11 @@ local function register_events()
 		if not coop_trust.pass("arena.kit", valid, "invalid arena kit from peer %s", tostring(from)) or not valid then return end
 		add_kit(id, made)
 	end, "host", TAG)
-	P.on("arena.out", function(_, from)
+	P.on("arena.out", function(t, from)
 		local id = P.avatar_of_peer(from)
+		if t.ack ~= nil or t.exit_id ~= nil or t.character ~= nil then
+			return R.acknowledge_exit(id, t.character, t.exit_id, t.ack, from)
+		end
 		if id ~= nil then out_of(id) end
 	end, "host", TAG)
 	P.on("arena.cut", function(_, from)
@@ -1989,122 +1898,103 @@ local function register_events()
 	end, "host", TAG)
 end
 
-local function ledger_list()
-	local list = {}
-	for _, rec in pairs(ledger) do
-		list[#list + 1] = { id = rec.id, character = rec.character, kind = rec.kind, items = rec.items, kit = rec.kit,
-			inside = rec.inside, loose = rec.loose, fell = rec.fell, cut = rec.cut, orphan = rec.orphan }
-	end
-	table.sort(list, function(a, b) return row_key(a) < row_key(b) end)
-	return list
-end
-
-local function numbers(t)
-	local out = {}
-	if type(t) == "table" then
-		for _, v in ipairs(t) do
-			if type(v) == "number" then out[#out + 1] = v end
-		end
-	end
-	return out
-end
-
--- Records from a save or from another process; `only_new`: what is here already stays.
-local function take_list(list, only_new)
-	for _, r in ipairs(type(list) == "table" and list or {}) do
-		local key = row_key(r)
-		if key and not (only_new and (ledger[key] or cleared[key])) then
-			ledger[key] = { id = r.id, character = r.character, kind = r.kind == "bet" and "bet" or "fight",
-				items = numbers(r.items), kit = numbers(r.kit), at = time_global(),
-				inside = r.inside == true or nil, loose = r.loose == true or nil, fell = r.fell == true or nil,
-				cut = r.cut == true or nil, orphan = r.orphan == true or nil }
-			if not r.character then legacy_due = true end
-		end
-	end
-end
-
 local function save_state(m_data)
 	m_data.coop_arena_gear = (mine == "fight" and true) or mine or nil
-	if P.is_client() then return end
 	local prizes = {}
-	for n, ids in pairs(fighters_of) do prizes[#prizes + 1] = { n = n, ids = ids } end
-	local keep = next(ledger) or fight or pit or (world_copy and #world_copy > 0) or #prizes > 0 or pit_won
+	if not P.is_client() then
+		for n, ids in pairs(fighters_of) do prizes[#prizes + 1] = { n = n, ids = ids } end
+	end
 	local fsave = fight and { id = fight.id, n = fight.n, ids = fight.ids, hold = fight.hold or nil } or nil
-	m_data.coop_arena = keep and { ledger = ledger_list(), fight = fsave, split = world_copy, pit = pit, prizes = prizes,
-		pit_won = pit_won } or nil
+	local round_state = { fight = fsave, pit = pit, prizes = prizes, pit_won = pit_won, last_abort = last_abort, aborting = aborting,
+		bar_attempt = bar_attempt, world_attempt = world_attempt, world_decision = world_decision }
+	local keep = fight or pit or #prizes > 0 or pit_won
+	R.save_state(m_data, round_state, keep)
 end
 
 local function load_state(m_data)
 	local g = m_data.coop_arena_gear
 	mine = (g == true and "fight") or (g == "bet" and "bet") or false
 	local a = m_data.coop_arena
-	ledger, fight, cut_done, world_copy, pit, fighters_of, pit_won = {}, nil, false, nil, nil, {}, nil
-	cleared, got_down = {}, false
+	R.load_state(m_data)
+	fight, cut_done, pit, fighters_of, pit_won = nil, false, nil, {}, nil
+	last_abort, aborting = 0, nil
+	bar_attempt, world_attempt, world_decision = nil, nil, nil
 	pit_fresh = true
 	-- the ledger is the world's: a client loads the host's world, it is not his
 	if type(a) ~= "table" or P.is_client() then return end
-	take_list(a.ledger)
+	last_abort = tonumber(a.last_abort) or 0
+	aborting = a.aborting
+	bar_attempt, world_attempt, world_decision = a.bar_attempt, a.world_attempt, a.world_decision
 	if type(a.fight) == "table" and type(a.fight.id) == "number" then
 		fight = { id = a.fight.id, n = a.fight.n }
-		local ids = numbers(a.fight.ids)
+		local ids = R.numbers(a.fight.ids)
 		-- the group still gathers: it waits for its starter's key, as before the save. An older save keeps neither for a
 		-- gathering, nor for its one fighter: the trigger tells which (still in sr_idle@wait_N: patch_idle)
-		if #ids > 0 then
+		if type(a.fight.ids) == "table" then
 			fight.ids = ids
 		elseif a.fight.hold == true then
 			fight.hold, fight.board = true, {}
 		end
 	end
-	if type(a.split) == "table" then world_copy = a.split end
 	if type(a.pit) == "table" and type(a.pit.id) == "number" then pit = { id = a.pit.id } end
 	for _, r in ipairs(type(a.prizes) == "table" and a.prizes or {}) do
-		if type(r) == "table" and type(r.n) == "number" then fighters_of[r.n] = numbers(r.ids) end
+		if type(r) == "table" and type(r.n) == "number" then fighters_of[r.n] = R.numbers(r.ids) end
 	end
 	if type(a.pit_won) == "number" then pit_won = a.pit_won end
 end
 
--- Split levels: a map server leads the Bar, writes nothing into the save and stops when its level is empty. Its ledger goes up to
--- the world server (kept in its save) and comes down to the next map server of the Bar, which takes the records it has none of.
-local function share_ledger()
-	coop_mode.share_up("arena_ledger", function()
-		if level.name() ~= ARENA_LEVEL or not (got_down or next(ledger) or next(cleared)) then return nil end
-		local removed = {}
-		for key in pairs(cleared) do removed[#removed + 1] = key end
-		table.sort(removed)
-		return { list = ledger_list(), based = got_down, removed = removed }
-	end, function(t)
-		if type(t) ~= "table" or type(t.list) ~= "table" then return end
-		-- Before the first echo, merge the Bar's changes with the rows it has not seen yet.
-		local by, list = {}, {}
-		if not t.based then
-			for _, r in ipairs(world_copy or {}) do
-				local key = row_key(r)
-				if key then by[key] = r end
-			end
-		end
-		for _, key in ipairs(type(t.removed) == "table" and t.removed or {}) do
-			if type(key) == "string" then by[key] = nil end
-		end
-		for _, r in ipairs(t.list) do
-			local key = row_key(r)
-			local se = key and alife_object(r.id)
-			if se and se:section_name() == AVATAR_SECTION then
-				local owner = avatar_key(se)
-				if not r.character or not owner or key == tostring(r.id) .. ":" .. owner then by[key] = r end
-			end
-		end
-		for _, r in pairs(by) do list[#list + 1] = r end
-		table.sort(list, function(a, b) return row_key(a) < row_key(b) end)
-		world_copy = list
-	end)
-	coop_mode.share_down("arena_ledger", function()
-		return world_copy and { list = world_copy } or nil
-	end, function(t)
-		if got_down or level.name() ~= ARENA_LEVEL or type(t) ~= "table" then return end
-		got_down = true
-		take_list(t.list, true)
-		cleared = {}
-	end)
+local function abort_offer()
+	local n = aborting and aborting.n or (fight and not has_alife_info("bar_arena_fight_begin") and fight.n) or nil
+	return n, aborting and { n = aborting.n, attempt = aborting.attempt } or nil
+end
+
+local function abort_answer()
+	return world_attempt, world_decision
+end
+
+-- Grant before deciding so an early abort can echo the attempt in a changed snapshot.
+local function decide_abort(bout, marker)
+	local current = fight_running()
+	local started = has_alife_info("bar_arena_fight_begin")
+	if marker == nil and world_attempt and current ~= world_attempt.n then world_attempt = nil end
+	local needs_grant = marker == nil or (type(marker) == "table" and marker.attempt == nil)
+	if needs_grant and type(bout) == "number" and bout == current and not started and
+		(not world_attempt or world_attempt.n ~= bout or (world_attempt.result and marker == nil)) then
+		world_attempt = { n = bout, id = R.next_round() }
+		world_decision = nil
+	end
+	if type(marker) ~= "table" or type(marker.n) ~= "number" or type(marker.attempt) ~= "number" then return end
+	local matches = world_attempt and marker.n == world_attempt.n and marker.attempt == world_attempt.id
+	local result
+	if matches and world_attempt.result then
+		result = world_attempt.result
+	elseif not matches or marker.n ~= current then
+		result = "rejected-stale"
+	elseif started then
+		result = "rejected-started"
+		world_attempt.result = result
+	else
+		result = "accepted"
+		world_attempt.result = result
+		coop_encounters.arena_reset(marker.n)
+	end
+	world_decision = { n = marker.n, attempt = marker.attempt, result = result }
+end
+
+local function receive_abort(attempt, decision)
+	local n = aborting and aborting.n or fight and fight.n
+	if type(attempt) == "table" and attempt.n == n and type(attempt.id) == "number" and attempt.id > last_abort then
+		if not bar_attempt or attempt.id >= bar_attempt.id then bar_attempt = attempt end
+		if aborting and not aborting.attempt then aborting.attempt = attempt.id end
+	end
+	if not (aborting and aborting.attempt and type(decision) == "table"
+		and decision.n == aborting.n and decision.attempt == aborting.attempt) then return end
+	if decision.result == "accepted" then
+		aborting.accepted = true
+	elseif decision.result == "rejected-stale" or decision.result == "rejected-started" then
+		last_abort = math.max(last_abort, aborting.attempt)
+		aborting, bar_attempt = nil, nil
+	end
 end
 
 local next_tick = 0
@@ -2125,13 +2015,31 @@ local function actor_on_update()
 	ensure_outer()
 	rep_tick()
 	if fighting and not fight_running() then fighting = false end
-	if session() and authority() then
+	if level.name() ~= ARENA_LEVEL then
+		if fight then fight.won = nil end
+		return
+	end
+	if authority() then
+		if aborting then
+			local n = aborting.n
+			if coop_mode.decides_world() then
+				coop_encounters.arena_reset(n)
+				aborting = nil
+			elseif aborting.accepted and not has_alife_info("bar_arena_fight_" .. n) and not has_alife_info("bar_arena_fight_begin") then
+				clear()
+				to_start(n)
+				last_abort = math.max(last_abort, aborting.attempt)
+				aborting, bar_attempt = nil, nil
+			end
+		end
 		if fight and fight.hold then
 			local okg, errg = pcall(gather_tick)
 			if not okg then report("gather", errg) end
 		end
-		local okl, errl = pcall(legacy_tick)
+		local okl, errl = pcall(R.legacy_tick)
 		if not okl then report("an older save's ledger", errl) end
+		local oka, erra = pcall(admission_tick, now)
+		if not oka then report("fight admission", erra) end
 		-- before the heal: a fighter who is dead is no "player standing here with nothing running"
 		local okf, errf = pcall(fall_tick, now)
 		if not okf then report("a fighter's fall", errf) end
@@ -2154,18 +2062,17 @@ local function actor_on_first_update()
 end
 
 function print_status()
-	local n = 0
-	for _ in pairs(ledger) do n = n + 1 end
-	return string.format("ledger %d, fight %s%s, zone %s (other arena zones %d), keys at Arnie %d (refused %d), stowed %d, returned %d, to box 2 %d (fighters fell %d), missing %d, players kept %d, still cutscenes %d, rewrapped %d, lines to a fighter %d, prizes %d (asked %d), reputation lines %d, errors %d",
+	local n = R.count_rows()
+	return string.format("ledger %d, fight %s%s, zone %s (other arena zones %d), keys at Arnie %d (refused %d), stowed %d, returned %d, to box 2 %d (fighters fell %d), missing %d, slow returns %d, ledger refused %d, players kept %d, still cutscenes %d, rewrapped %d, lines to a fighter %d, prizes %d (asked %d), reputation lines %d, errors %d",
 		n, fight and tostring(fight.n) or "-", fight and fight.hold and " (gathers)" or "", stats.zone, stats.other_zones, stats.starts,
-		stats.refused, stats.stowed, stats.returned, stats.to_box2, stats.fell, stats.missing, stats.players_kept,
+		stats.refused, stats.stowed, stats.returned, stats.to_box2, stats.fell, stats.missing, stats.slow_returns, stats.ledger_refused, stats.players_kept,
 		stats.still_cuts, stats.rewrapped, stats.tips, stats.prizes, stats.prize_asks, stats.rep_lines, stats.errors)
 end
 
 -- Tests and diagnostics.
 function _state()
-	return { ledger = ledger, fight = fight, mine = mine, fighting = fighting, stats = stats, cut_done = cut_done, world_copy = world_copy,
-		got_down = got_down, pit = pit, prizes = fighters_of, pit_won = pit_won }
+	return { fight = fight, mine = mine, fighting = fighting, stats = stats, cut_done = cut_done,
+		pit = pit, prizes = fighters_of, pit_won = pit_won }
 end
 
 function on_game_start()
@@ -2181,7 +2088,10 @@ function on_game_start()
 	end
 	local logic = coop_util.module("coop_npc_logic")
 	if logic and logic.add_audience_rule then logic.add_audience_rule(audience_rule) end
-	local ok, err = pcall(share_ledger)
+	local ok, err = pcall(R.install, { id_of = id_of, obj_of = obj_of, own_id = own_id, in_arena = in_arena,
+		purge = purge, go = go, fighting_life = fighting_life, play_exit = play_exit, finish_exit = finish_exit,
+		authority = authority, tick_ms = TICK_MS, abort_offer = abort_offer, abort_answer = abort_answer,
+		decide_abort = decide_abort, receive_abort = receive_abort }, stats)
 	if not ok then report("share", err) end
 	register_events()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
