@@ -142,10 +142,12 @@ local function host_shared_full(peer)
 	local groups = pair_groups(entries)
 	if #groups == 0 then groups[1] = {} end
 	host.shared_gen = host.shared_gen + 1
+	local sent = true
 	for i, group in ipairs(groups) do
 		local head = pack({ _f = host.shared_gen, _p = i, _n = #groups })
-		send(EV_VARS, #group > 0 and (head .. ";" .. group_text(group)) or head, peer)
+		if not send(EV_VARS, #group > 0 and (head .. ";" .. group_text(group)) or head, peer) then sent = false end
 	end
+	return sent
 end
 
 function host_scan(force)
@@ -177,8 +179,8 @@ function host_scan(force)
 	host_shared_delta(shared)
 end
 
--- The digest list in parts: "<list>/<part>/<parts>|id:digest,id:digest...". A client acts on a list that came whole.
-function host_list(target)
+-- Digest parts: "[S]<list>/<part>/<parts>|id:digest,...". Only the last part of a complete sync reply carries S.
+function host_list(target, sync_reply)
 	local m = task_audience()
 	if target == -1 and m and m.any and m.any() then
 		-- tasks with an audience: a list per player without what he may not see, the bridges get them all
@@ -195,7 +197,10 @@ function host_list(target)
 	for i = 1, parts do
 		local items = {}
 		for j = (i - 1) * LIST_IDS + 1, math.min(i * LIST_IDS, #list) do items[#items + 1] = list[j] end
-		send(EV_LIST, string_format("%d/%d/%d|%s", host.list_gen, i, parts, table_concat(items, ",")), target)
+		local marker = sync_reply and i == parts and "S" or ""
+		if not send(EV_LIST, string_format("%s%d/%d/%d|%s", marker, host.list_gen, i, parts, table_concat(items, ",")), target) then
+			sync_reply = false
+		end
 	end
 	stats.lists = stats.lists + 1
 end
@@ -210,28 +215,26 @@ function host_send_state(id, peer)
 	stats.state_out = stats.state_out + 1
 end
 
-function host_full_sync(peer)
+function host_full_sync(peer, sync_reply)
 	host_scan(false) -- everybody gets pending changes first, so host.sent is current
 	local tm = tmgr()
 	if not tm then return end
+	local states_sent = true
 	for id in pairs(host.sent) do
 		if host.aud_sees(id, peer) then
-			send(EV_STATE, host.sent[id], peer)
+			if not send(EV_STATE, host.sent[id], peer) then states_sent = false end
 			stats.state_out = stats.state_out + 1
 		end
 	end
-	host_shared_full(peer)
-	host_list(peer) -- his list drops on his machine what he may no longer see
+	local shared_sent = host_shared_full(peer)
+	host_list(peer, sync_reply and states_sent and shared_sent) -- his list drops on his machine what he may no longer see
 	stats.syncs = stats.syncs + 1
 end
 
--- Host: the audience of some task changed for player `peer` (coop_srv_task_audience: a faction change): his Lua tasks and the
--- engine's task list again, as he may see them now.
+-- Host: refresh the player's Lua mirror after the changed native audiences and task list have been sent.
 function audience_resync(peer)
-	if not world_active() or type(peer) ~= "number" or peer == 0 or not api.is_player_peer(peer) then return false end
+	if not world_active() or type(peer) ~= "number" or peer == 0 or not coop_mode.seat_plays(peer) then return false end
 	host_full_sync(peer)
-	local resend = api.story_resend_tasks
-	if type(resend) == "function" then pcall(resend, peer) end
 	return true
 end
 
@@ -605,6 +608,7 @@ local function client_route_var(k, v)
 end
 
 function client_request_sync()
+	cl.synced = false
 	cl.next_sync = now() + SYNC_RETRY_MS
 	send(EV_SYNC, "", 0)
 end
@@ -612,7 +616,7 @@ end
 function client_on_list(payload)
 	local tm = tmgr()
 	if not tm or type(tm.task_info) ~= "table" then return end
-	local gen, part, parts, items = tostring(payload):match("^(%d+)/(%d+)/(%d+)|(.*)$")
+	local kind, gen, part, parts, items = tostring(payload):match("^(S?)(%d+)/(%d+)/(%d+)|(.*)$")
 	gen, part, parts = tonumber(gen), tonumber(part), tonumber(parts)
 	if not (gen and part and parts) then return end
 	local list = cl.list
@@ -642,7 +646,7 @@ function client_on_list(payload)
 		end
 	end
 	for _, id in ipairs(drop) do forget_task(tm, id) end
-	cl.synced = true
+	if kind == "S" then cl.synced = not differ end
 	if differ and now() >= cl.next_sync then client_request_sync() end
 end
 

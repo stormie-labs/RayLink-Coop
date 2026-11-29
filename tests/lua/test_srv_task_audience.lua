@@ -16,6 +16,8 @@ local W = {
 	fac = { [509] = "stalker", [500] = "dolg", [501] = "dolg", [502] = "stalker", [503] = "dolg" },
 	rel = {}, gw = {},
 	eng = {}, eng_calls = 0, resent = {},
+	joined = {}, serial = 0,
+	session = 1, world = 1, installs = {},
 	members = { { id = 500, peer = 1, in_world = true }, { id = 501, peer = 2, in_world = true },
 		{ id = 509, peer = 9, in_world = true } },
 }
@@ -33,6 +35,13 @@ end
 e.ini_sys.r_bool_ex = function(_, sec, key, def) return def end
 e.coop.is_dedicated = function() return W.split end
 e.coop.members = function() return W.members end
+e.coop.join_generation = function(peer) return W.joined[peer] or 0 end
+e.coop.session_identity = function() return W.session, W.world end
+local function finish_join(peer)
+	W.serial = W.serial + 1
+	W.joined[peer] = W.serial
+	return W.serial
+end
 e.coop.levels = {
 	split = function() return W.split end,
 	my_level = function() return 7 end,
@@ -42,6 +51,11 @@ e.coop.levels = {
 }
 local function engine_binding(id, t)
 	W.eng_calls = W.eng_calls + 1
+	W.installs[id] = (W.installs[id] or 0) + 1
+	if W.fail_push == id then
+		W.fail_push = nil
+		return false
+	end
 	if t == nil then
 		W.eng[id] = nil
 		return true
@@ -56,11 +70,20 @@ end
 e.coop.story_task_audience = engine_binding
 e.coop.story_resend_tasks = function(peer)
 	W.resent[#W.resent + 1] = peer
-	return true
+	return W.resend_ready ~= false
 end
 e.AddScriptCallback = function() end
--- the router's declare (coop_route.script): every machine of this test finds it
-coop_route = { declare = function() return true end }
+local function stub_route(M)
+	M.env.coop_route = {
+		declare = function() return true end,
+		every = function(ms, fn)
+			M.audience_tick, M.audience_ms = fn, ms
+			M.env.RegisterScriptCallback("actor_on_update", fn)
+			return true
+		end,
+	}
+end
+stub_route(Hm)
 
 -- coop_faction's contract (gamedata\scripts\coop_faction.script header): split_mode, faction_of_character
 e.coop_faction = {
@@ -373,44 +396,78 @@ end
 -- ---------------------------------------------------------------- late joiner
 print("== a late joiner is judged once at his join, per character")
 do
+	local not_ready = #Hm.sent
+	Hm.handlers.coop_tl_req("", 3)
+	check(#Hm.sent == not_ready, "a peer slot with no current avatar cannot complete sync")
 	Hm.players[#Hm.players + 1] = { id = 3, avatar_id = 502 } -- C, a stalker
 	W.members[#W.members + 1] = { id = 502, peer = 3, in_world = true }
 	body_record(502, 30)
 	local mark = #Hm.sent
 	tick(Hm)
 	check(targets("coop_tl", "t_side1", 1)[3] == nil and AUD.record("t_side1").inn[502] == nil, "unjudged: nothing yet")
+	finish_join(3)
+	local function got_sync_reply(from)
+		for i = from + 1, #Hm.sent do
+			local s = Hm.sent[i]
+			if s.name == "coop_tl_list" and s.target == 3 and s.payload:sub(1, 1) == "S" then return true end
+		end
+		return false
+	end
+	W.resend_ready = false
+	local first_reply = #Hm.sent
 	Hm.handlers.coop_tl_req("", 3)
 	check(AUD.record("t_side1").inn[502] == true and AUD.record("drx_sl_bar_task_1").out[502] == true, "judged at his first sync")
-	check(W.resent[#W.resent] == 3, "the engine sends him his task list again")
+	check(W.resent[#W.resent] == 3, "the engine tries sending him his task list")
+	check(not got_sync_reply(first_reply), "an engine list that could not be sent does not close the sync")
 	check(same(W.eng.t_side1, { 509, 501, 502 }), "and has him in the audience")
 	check(targets("coop_tl", "t_side1", mark + 1)[3] == 1, "his sync has the side task")
 	check(targets("coop_tl", "drx_sl_bar_task_1", mark + 1)[3] == nil, "not the dolg storyline")
+	W.resend_ready = true
+	local attempts, retry_reply = #W.resent, #Hm.sent
+	Hm.handlers.coop_tl_req("", 3)
+	check(#W.resent == attempts + 1 and W.resent[#W.resent] == 3, "retry sends the engine list even after admission")
+	check(got_sync_reply(retry_reply), "ready engine and Lua lists complete the sync")
+	W.resend_ready = nil
 	-- a reconnect: the same character on another peer slot is not judged again
 	Hm.players[#Hm.players] = { id = 4, avatar_id = 502 }
 	W.members[#W.members] = { id = 502, peer = 4, in_world = true }
+	W.joined[3] = nil
+	finish_join(4)
 	W.rel["bandit>stalker"] = -2000 -- would be out now
 	local n = #W.resent
 	mark = #Hm.sent
 	Hm.handlers.coop_tl_req("", 4)
-	check(#W.resent == n, "nothing new to judge: no resend")
-	check(AUD.record("t_side1").inn[502] == true and targets("coop_tl", "t_side1", mark + 1)[4] == 1, "kept over the reconnect")
+	check(#W.resent == n + 1 and W.resent[#W.resent] == 4, "a reconnect starts a fresh native list without rejudging")
+	n = #W.resent
+	Hm.handlers.coop_tl_req("", 4)
+	check(#W.resent == n, "nothing new to judge in the same join: no duplicate resend")
+	check(AUD.record("t_side1").inn[502] == true and targets("coop_tl", "t_side1", mark + 1)[4] == 2, "kept over the reconnect and retry")
 	W.rel["bandit>stalker"] = nil
 end
 
 -- ---------------------------------------------------------------- faction change
 print("== a faction change moves only the storyline tasks of that character")
 do
+	finish_join(2)
+	tick(Hm)
 	W.fac[501] = "stalker"
-	local mark = #Hm.sent
+	local mark, attempts = #Hm.sent, #W.resent
+	W.fail_push = "lttz_hb_task"
 	fire(Hm, "coop_faction_changed", 2, 501, "dolg", "stalker")
+	check(#W.resent == attempts, "sent join: faction change does not resend inline")
+	tick(Hm)
+	check(#W.resent == attempts, "sent join: a failed changed audience delays the refresh")
+	tick(Hm)
 	check(AUD.record("drx_sl_bar_task_1").out[501] == true, "B left the dolg storyline")
 	check(AUD.record("lttz_hb_task").inn[501] == true, "and joined the stalkers'")
 	check(AUD.record("t_side1").inn[501] == true and AUD.record("t_gw").inn[501] == true, "side tasks stay as they were")
 	check(AUD.record(CF).out[501] == true, "a cf task stays its taker's")
-	check(W.resent[#W.resent] == 2, "the engine sends him his list again")
+	check(#W.resent == attempts + 1 and W.resent[#W.resent] == 2, "the engine sends one refresh after the audience is installed")
 	check(listed_to(2, "lttz_hb_task", mark + 1) and not listed_to(2, "drx_sl_bar_task_1", mark + 1), "his Lua list follows")
 	check(targets("coop_tl", "lttz_hb_task", mark + 1)[2] == 1, "the state of the task he gained")
 	check(not set(W.eng.drx_sl_bar_task_1)[501] and set(W.eng.lttz_hb_task)[501], "the engine's entries follow")
+	tick(Hm)
+	check(#W.resent == attempts + 1, "the installed refresh is not repeated")
 end
 
 -- ---------------------------------------------------------------- rewards
@@ -543,6 +600,7 @@ do
 	Hm.players[#Hm.players + 1] = { id = 5, avatar_id = 504 }
 	W.members[#W.members + 1] = { id = 504, peer = 5, in_world = true }
 	body_record(504, 40)
+	finish_join(5)
 	Hm.handlers.coop_tl_req("", 5)
 	check(AUD.record("t_run").inn[504] == true and set(W.eng.t_run)[504] == true, "a running task: the late joiner is judged in")
 	check(AUD.record("t_fin1") ~= nil and AUD.record("t_fin1").inn[504] == nil and W.eng.t_fin1 ~= nil and not set(W.eng.t_fin1)[504],
@@ -641,6 +699,7 @@ do
 	W.fac[504] = "stalker"
 	local n = #W.resent
 	fire(Hm, "coop_faction_changed", 5, 504, nil, "stalker") -- coop_faction after the bootstrap claim: old = nil
+	tick(Hm)
 	check(AUD.record("lttz_hb_d5").inn[504] == true and set(W.eng.lttz_hb_d5)[504] == true, "now in")
 	check(#W.resent == n + 1 and W.resent[#W.resent] == 5, "and his list is sent again")
 end
@@ -660,10 +719,327 @@ do
 	check(W.eng_calls == n, "once")
 end
 
+local function join_fixture(peer, character)
+	W.fac[character] = "dolg"
+	body_record(character, 40)
+	Hm.players[#Hm.players + 1] = { id = peer, avatar_id = character }
+	W.members[#W.members + 1] = { id = character, peer = peer, in_world = true }
+	return finish_join(peer)
+end
+
+local function leave_fixture()
+	W.joined[Hm.players[#Hm.players].id] = nil
+	Hm.players[#Hm.players] = nil
+	W.members[#W.members] = nil
+end
+
+local function sync_reply_since(mark, peer)
+	for i = mark + 1, #Hm.sent do
+		local s = Hm.sent[i]
+		if s.name == "coop_tl_list" and s.target == peer and s.payload:sub(1, 1) == "S" then return true end
+	end
+	return false
+end
+
+print("== Server join: the ready event admits eligible tasks without the first Lua request")
+do
+	local ids = { "join_unrestricted", "join_own", "join_friendly", "join_hostile", "drx_sl_join_story" }
+	local peer, character = 6, 506
+	for _, id in ipairs(ids) do Hm.ini[id] = {} end
+	give(1, ids[1], nil)
+	give(1, ids[2], 700)
+	AUD.on_give(ids[2], 700, character) -- This is a returning character's own task from a hostile giver.
+	give(1, ids[3], 706)
+	give(1, ids[4], 700)
+	give(1, ids[5], nil)
+	local generation = join_fixture(peer, character)
+	local function native_ids()
+		local out = {}
+		for _, id in ipairs(ids) do
+			if Hm.engine_tasks[id] and (not W.eng[id] or set(W.eng[id])[character]) then out[#out + 1] = id end
+		end
+		return out
+	end
+	check(same(native_ids(), { ids[1], ids[2] }), "the first native list lacks the unjudged friendly and faction tasks")
+	local C = machine("client", peer)
+	C.env.coop.send_event("coop_tl_req", "", 0)
+	local dropped = table.remove(QUEUE)
+	check(dropped and dropped.name == "coop_tl_req" and dropped.from == peer, "the first Lua request is lost")
+	local resend, sent = e.coop.story_resend_tasks, {}
+	e.coop.story_resend_tasks = function(to)
+		sent[#sent + 1] = { peer = to, ids = native_ids() }
+		return resend(to)
+	end
+	fire(Hm, "coop_player_ready", peer, character, generation)
+	check(#sent == 0, "ready only wakes the tick, it does not send inline")
+	tick(Hm)
+	check(AUD.sees_character(ids[3], character) and AUD.sees_character(ids[5], character), "ready admits the friendly and matching faction tasks")
+	check(AUD.record(ids[4]).out[character] == true, "ready judges the hostile task out")
+	check(#sent == 1 and sent[1].peer == peer
+		and same(sent[1].ids, { ids[1], ids[2], ids[3], ids[5] }), "ready requests a native list with exactly the eligible ids")
+	local mark = #Hm.sent
+	Hm.handlers.coop_tl_req("", peer)
+	check(sync_reply_since(mark, peer) and #sent == 1, "the retry completes Lua sync without duplicating the successful native resend")
+	fire(Hm, "coop_player_ready", peer, character, generation)
+	tick(Hm)
+	check(#sent == 1, "duplicate ready callback cannot send for the same generation")
+	e.coop.story_resend_tasks = resend
+	leave_fixture()
+	for _, id in ipairs(ids) do finish_task(id) end
+end
+
+print("== Server join: a refused audience push leaves admission pending")
+do
+	local peer, character, id = 7, 507, "join_refused_push"
+	Hm.ini[id] = {}
+	give(1, id, 706)
+	join_fixture(peer, character)
+	W.fail_push = id
+	local mark, attempts = #Hm.sent, #W.resent
+	Hm.handlers.coop_tl_req("", peer)
+	check(not AUD.sees_character(id, character) and not set(W.eng[id])[character], "refused membership is not committed in Lua or native")
+	check(not sync_reply_since(mark, peer) and #W.resent == attempts, "a failed push neither completes sync nor resends a partial native list")
+	tick(Hm)
+	check(AUD.sees_character(id, character) and set(W.eng[id])[character] and #W.resent == attempts + 1,
+		"the tick retries a failed audience push without another client request")
+	mark = #Hm.sent
+	Hm.handlers.coop_tl_req("", peer)
+	check(AUD.sees_character(id, character) and set(W.eng[id])[character], "retry pushes the missing membership and admits the character")
+	check(sync_reply_since(mark, peer) and #W.resent == attempts + 1, "retry resends the native list then completes sync")
+	leave_fixture()
+	finish_task(id)
+end
+
+print("== Server join: request-first, same-slot reconnect and map move")
+do
+	local peer, character = 6, 506
+	local generation = join_fixture(peer, character)
+	local attempts, mark = #W.resent, #Hm.sent
+	Hm.handlers.coop_tl_req("", peer)
+	check(#W.resent == attempts + 1 and sync_reply_since(mark, peer), "request-first sends once before the ready callback")
+	attempts = #W.resent
+	fire(Hm, "coop_player_ready", peer, character, generation)
+	tick(Hm)
+	check(#W.resent == attempts, "ready after a request does not send a second native list")
+	leave_fixture()
+	local rejoin = join_fixture(peer, character)
+	attempts = #W.resent
+	tick(Hm)
+	check(#W.resent == attempts + 1 and W.resent[#W.resent] == peer,
+		"tick detects same-slot reconnect even without a departure tick or a current ready callback")
+	local move = finish_join(peer)
+	attempts = #W.resent
+	fire(Hm, "coop_player_ready", peer, character, rejoin)
+	fire(Hm, "coop_player_ready", peer, character, move)
+	check(#W.resent == attempts, "stale or current ready callback cannot send inline on a map move")
+	tick(Hm)
+	check(#W.resent == attempts + 1, "map move sends once for the new generation")
+	attempts = #W.resent
+	Hm.handlers.coop_tl_req("", peer)
+	check(#W.resent == attempts, "request after map move cannot repeat the native list")
+	leave_fixture()
+end
+
+print("== Server join: a lost ready callback and request cannot bypass saved audience restoration")
+do
+	local peer, character, id = 6, 506, "join_saved_audience"
+	Hm.ini[id] = {}
+	give(1, id, 700)
+	local saved = {}
+	fire(Hm, "save_state", saved)
+	local old_joined = W.joined
+	W.joined, W.eng = {}, {} -- The old world is gone, and its peers are not live in the replacement yet.
+	W.world = W.world + 1
+	fire(Hm, "load_state", saved)
+	join_fixture(peer, character)
+	local resend, attempts, seen = e.coop.story_resend_tasks, #W.resent, nil
+	e.coop.story_resend_tasks = function(to)
+		if to == peer then seen = W.eng[id] end
+		return resend(to)
+	end
+	W.fail_push = id
+	local valid = W.installs.t_run or 0
+	tick(Hm)
+	check(#W.resent == attempts and W.eng[id] == nil, "failed restore prevents native resend")
+	tick(Hm)
+	check(#W.resent == attempts + 1 and seen and not set(seen)[character],
+		"tick retries saved audiences before sending one filtered list, with no callback or request")
+	check(W.installs.t_run == valid + 1, "a successful restore record is not installed again during another record's retry")
+	tick(Hm)
+	check(#W.resent == attempts + 1, "the world replacement join is not sent again")
+	e.coop.story_resend_tasks = resend
+	leave_fixture()
+	W.joined = old_joined
+	finish_task(id)
+end
+
+local function resend_status()
+	AUD.print_status()
+	for i = #Hm.log, 1, -1 do
+		local n, failed, dropped = Hm.log[i]:match("native join resends: pending (%d+), failed (%d+), dropped (%d+)")
+		if n then return tonumber(n), tonumber(failed), tonumber(dropped) end
+	end
+end
+
+print("== Server join: pending native resends have a lifetime and a cap")
+do
+	local saved = {}
+	CT.save_effects(saved)
+	CT.load_effects(saved)
+	local players, members, joined = Hm.players, W.members, W.joined
+	Hm.players, W.members, W.joined = {}, {}, {}
+	Hm.active = false
+	tick(Hm)
+	Hm.active = true
+	tick(Hm)
+	local id = "join_pending"
+	Hm.ini[id] = {}
+	AUD.on_give(id, 706, 500)
+	local cap = e.coop_util.MAX_PEER
+	local is_player = e.coop.is_player_peer
+	e.coop.is_player_peer = function(peer) return peer == cap + 1 or is_player(peer) end
+	W.resend_ready = false
+	for peer = 1, cap + 1 do
+		join_fixture(peer, 600 + peer)
+		Hm.handlers.coop_tl_req("", peer)
+	end
+	local pending, failed, dropped = resend_status()
+	check(pending == cap, "the pending native resend table stops at the player cap")
+	check(failed == cap and dropped == 1,
+		"coop_status counts native resend failures and cap drops")
+	check(not AUD.sees_character(id, 600 + cap + 1), "overflow leaves the new character unjudged for a later retry")
+	leave_fixture()
+	W.joined[cap] = nil -- Native live join is gone even if the roster row and avatar linger.
+	tick(Hm)
+	check(resend_status() == cap - 1, "departure releases one pending slot without avatar polling")
+	Hm.active = false
+	tick(Hm)
+	pending, failed, dropped = resend_status()
+	check(pending == 0, "session end clears all pending resends")
+	check(failed == 0 and dropped == 0, "session end resets resend counters")
+	Hm.active = true
+	W.resend_ready = nil
+	e.coop.is_player_peer = is_player
+	Hm.players, W.members, W.joined = players, members, joined
+	AUD.drop(id)
+end
+
+print("== Server join: a missing native list export is not sync success")
+do
+	tick(Hm) -- Restore the audience after the preceding session reset before testing the resend export.
+	local peer, character, id = 8, 508, "join_missing_export"
+	AUD.on_give(id, 706, 500)
+	join_fixture(peer, character)
+	local resend = e.coop.story_resend_tasks
+	e.coop.story_resend_tasks = nil
+	local mark = #Hm.sent
+	Hm.handlers.coop_tl_req("", peer)
+	check(not sync_reply_since(mark, peer), "missing native resend export does not complete sync")
+	e.coop.story_resend_tasks = resend
+	mark = #Hm.sent
+	Hm.handlers.coop_tl_req("", peer)
+	check(sync_reply_since(mark, peer), "retry with the native resend export completes sync")
+	leave_fixture()
+	AUD.drop(id)
+end
+
+print("== Server join: faction bootstrap and oversized saved audiences precede the first list")
+do
+	local peer, character, taker = 6, 506, 900
+	local story, large = "drx_sl_bootstrap", "join_large_audience"
+	Hm.ini[story], Hm.ini[large] = {}, {}
+	give(1, story, nil)
+	give(1, large, 706)
+	local saved_order = { taker, character, 500 }
+	for id = 862, 801, -1 do saved_order[#saved_order + 1] = id end
+	local old_joined = W.joined
+	W.joined, W.eng = {}, {}
+	W.world = W.world + 1
+	fire(Hm, "load_state", { coop_task_audience = {
+		[story] = { k = "story", sf = "dolg", t = 500, i = { 500 }, o = { character } },
+		[large] = { k = "side", gf = "stalker", t = taker, i = saved_order, o = {} },
+	} })
+	join_fixture(peer, character)
+	W.fac[character] = "dolg"
+	local resend, attempts, seen = e.coop.story_resend_tasks, #W.resent, nil
+	e.coop.story_resend_tasks = function(to)
+		if to == peer then seen = { story = W.eng[story], large = W.eng[large] } end
+		return resend(to)
+	end
+	local large_installs, story_installs = W.installs[large] or 0, W.installs[story] or 0
+	fire(Hm, "coop_faction_changed", peer, character, nil, "dolg")
+	check(#W.resent == attempts, "older character's first faction report does not send a premature list")
+	tick(Hm)
+	check(#W.resent == attempts + 1 and seen and set(seen.story)[character], "first list includes the installed bootstrap audience")
+	local chosen = seen and set(seen.large) or {}
+	check(seen and seen.large and #seen.large == 64 and chosen[taker] and chosen[character] and chosen[500]
+		and chosen[862] and not chosen[801], "65-member record keeps taker, seated players and remaining members in saved order")
+	check(W.installs[large] == large_installs + 1 and W.installs[story] == story_installs + 1,
+		"valid and trimmed audiences install once")
+	local mark = #Hm.sent
+	Hm.handlers.coop_tl_req("", peer)
+	check(sync_reply_since(mark, peer) and #W.resent == attempts + 1, "trimmed restoration allows S without a second native list")
+	tick(Hm)
+	check(count_log("audience '" .. large .. "' trimmed: dropped 1") == 1, "the trim logs one loss for this task")
+	AUD.print_status()
+	check(has_log(Hm, "trimmed audience members 1"), "status counts trimmed audience members")
+	e.coop.story_resend_tasks = resend
+	leave_fixture()
+	W.joined = old_joined
+	finish_task(story)
+	finish_task(large)
+end
+
+print("== Server join: restart without an inactive tick invalidates sent generations")
+do
+	local peer, character, id = 6, 506, "join_session_identity"
+	Hm.ini[id] = {}
+	give(1, id, 700)
+	local generation = join_fixture(peer, character)
+	tick(Hm)
+	local old_joined, attempts = W.joined, #W.resent
+	Hm.active = false
+	W.session = W.session + 1
+	W.joined, W.eng = { [peer] = generation }, {} -- Numerical join serial is reused in the new session.
+	Hm.active = true
+	local mark = #Hm.sent
+	Hm.handlers.coop_tl_req("", peer)
+	check(not sync_reply_since(mark, peer), "request sees the new session before the audience tick")
+	tick(Hm)
+	check(W.eng[id] and #W.resent == attempts + 1, "same-world restart restores audiences and sends a new list")
+	tick(Hm)
+	check(#W.resent == attempts + 1, "same-world restart sends once")
+	leave_fixture()
+	old_joined[peer] = nil
+	W.joined = old_joined
+	finish_task(id)
+end
+
+print("== Server join: idle audience tick uses bounded slots and no roster or avatar lookup")
+do
+	join_fixture(6, 506)
+	tick(Hm)
+	local getter, avatar_of, players = e.coop.join_generation, e.coop.avatar_of, e.coop.players
+	local reads, avatars, rosters = {}, 0, 0
+	e.coop.join_generation = function(peer) reads[peer] = (reads[peer] or 0) + 1; return getter(peer) end
+	e.coop.avatar_of = function(peer) avatars = avatars + 1; return avatar_of(peer) end
+	e.coop.players = function() rosters = rosters + 1; return players() end
+	check(Hm.audience_ms == 250, "Server audience uses the route tick at 250 ms")
+	if Hm.audience_tick then Hm.audience_tick() else tick(Hm) end
+	local cap = e.coop_util.MAX_PEER
+	local bounded = reads[0] == nil and reads[cap + 1] == nil
+	for peer = 1, cap do bounded = bounded and reads[peer] == 1 end
+	check(bounded, "each player slot is checked exactly once, including empty slots")
+	check(avatars == 0 and rosters == 0, "an idle audience tick reads no roster or avatar")
+	e.coop.join_generation, e.coop.avatar_of, e.coop.players = getter, avatar_of, players
+	leave_fixture()
+end
+
 -- ---------------------------------------------------------------- S4: the co-op, a world server's late start
 print("== S4: in the co-op the audience registers nothing and coop_tasks sees none")
 do
 	local C = machine("host", 0)
+	stub_route(C)
 	local ce = C.env
 	C.players = { { id = 1, avatar_id = 500 } }
 	ce.coop.levels = { split = function() return false end, my_level = function() return 7 end, map_servers = function() return {} end }
@@ -682,20 +1058,30 @@ do
 	check(ce.coop_quests_core.part("audience") == nil, "no part for the Core")
 	ce.coop_tasks.on_game_start()
 	check(ce.coop_tasks.task_audience() == nil, "coop_tasks: no audience, every task is everybody's")
+	local resends = 0
+	local identity_reads = 0
+	ce.coop.session_identity = function() identity_reads = identity_reads + 1; return 2, 1 end
+	ce.coop.story_resend_tasks = function() resends = resends + 1; return true end
+	fire(C, "coop_player_ready", 1, 500)
+	check(resends == 0, "the ready event does not run Server admission in Co-op")
 	tick(C)
 	check(ce.coop_quests_core.part("audience") == nil, "a frame of the co-op runs nothing of it")
+	check(not C.audience_tick and identity_reads == 0, "Co-op does not schedule or read Server audience state")
 end
 
 -- A-S4D (the lead's option (a)): the server layer answers in a -coop_dedicated process from its start, before its session
 -- (the session starts after the world is up): its when_srv runs at load, before the stock load sends load_state.
 local function world_before_session(m_data)
 	local S = machine("host", 0)
+	stub_route(S)
 	local se = S.env
 	local on = false -- the session: the world server starts it after its world is up
 	se.coop.is_active = function() return on end
 	se.coop.is_dedicated = function() return true end
 	se.coop.levels = { split = function() return on end, my_level = function() return 7 end, map_servers = function() return {} end }
 	se.coop.story_task_audience = function() return true end
+	se.coop.session_identity = function() return 1, 1 end
+	se.coop.join_generation = function() return 0 end
 	se.coop_faction = { split_mode = function() return on end, faction_of_character = function() return nil end }
 	se.alife_storage_manager = { get_state = function() return m_data end }
 	start_modes(S)

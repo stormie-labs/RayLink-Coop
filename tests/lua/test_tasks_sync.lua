@@ -103,7 +103,79 @@ Cm.actor._pos = vec(100, 0, 0)
 boot(Hm)
 boot(Cm)
 
+print("== Co-op join: first task sync survives an early roster and a lost request")
+do
+	local event = "coop_tl_req"
+	local before = count_sent(Cm, event)
+	fire(Hm, "coop_player_ready", 1, 500, 1)
+	Hm.env.coop_tasks_mirror.host_list(1)
+	pump()
+	tick(Cm)
+	check(count_sent(Cm, event) == before + 1, "an unsolicited roster does not complete the first sync")
+	local dropped = 0
+	for i = #QUEUE, 1, -1 do
+		if QUEUE[i].name == event and QUEUE[i].from == 1 then
+			table.remove(QUEUE, i)
+			dropped = dropped + 1
+		end
+	end
+	check(dropped == 1, "the first Co-op request was dropped")
+	Hm.env.coop_tasks_mirror.host_list(1)
+	pump()
+	NOW = NOW + 11000
+	tick(Cm)
+	check(count_sent(Cm, event) == before + 2, "another roster does not suppress retry after a lost request")
+	pump()
+	NOW = NOW + 11000
+	tick(Cm)
+	check(count_sent(Cm, event) == before + 2, "a complete sync reply stops retries")
+	pump()
+end
+
 local HP, CP = Hm.env.db.storage[0].pstor, Cm.env.db.storage[0].pstor
+
+print("== Co-op join: a refused reply send keeps sync pending")
+do
+	Hm.ini.join_reply, Cm.ini.join_reply = {}, {}
+	Hm.tm:give_task("join_reply", 9)
+	tick(Hm)
+	pump()
+	local function marked_since(mark)
+		for i = mark + 1, #Hm.sent do
+			local s = Hm.sent[i]
+			if s.target == 1 and s.name == "coop_tl_list" and s.payload:sub(1, 1) == "S" then return true end
+		end
+		return false
+	end
+	for _, refused in ipairs({ "coop_tv", "coop_tl" }) do
+		local send_event = Hm.env.coop.send_event
+		local refused_once = false
+		Hm.env.coop.send_event = function(name, payload, target)
+			if not refused_once and name == refused and target == 1 then
+				refused_once = true
+				return false
+			end
+			return send_event(name, payload, target)
+		end
+		local mark, before = #Hm.sent, count_sent(Cm, "coop_tl_req")
+		Cm.env.coop_tasks_mirror.client_request_sync()
+		pump()
+		check(refused_once and not marked_since(mark), refused .. " refusal leaves the reply unmarked")
+		Hm.env.coop.send_event = send_event
+		mark = #Hm.sent
+		NOW = NOW + 11000
+		tick(Cm)
+		pump()
+		check(count_sent(Cm, "coop_tl_req") == before + 2 and marked_since(mark), refused .. " retry receives a complete marked reply")
+		NOW = NOW + 11000
+		tick(Cm)
+		check(count_sent(Cm, "coop_tl_req") == before + 2, refused .. " complete reply stops the retry")
+		pump()
+	end
+	Hm.tm.task_info.join_reply, Hm.engine_tasks.join_reply = nil, nil
+	tick(Hm)
+	pump()
+end
 
 -- CGameTaskManager::UpdateTasks
 local function engine_check(M)

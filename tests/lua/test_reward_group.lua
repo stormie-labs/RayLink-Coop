@@ -335,6 +335,7 @@ check(n and n.m == 1010 and n.c == 3, "1010 RU (what really came), 3 tasks")
 check(n and n.i.medkit == 2 and n.i.bread == 1, "every item by name, across a save and a load")
 
 Hm.members = { { id = 500, peer = 1, in_world = true }, { id = 501, peer = 2, in_world = true } }
+Hm.players[3] = { id = 2, is_self = false, avatar_id = 501 }
 fresh()
 Hm.handlers.coop_tl_req("", 2)
 pump()
@@ -350,6 +351,7 @@ check(Hm.env.coop_reward_group.peek(501) == nil, "the note is gone")
 
 print("== the client shows the note")
 Hm.members = { { id = 500, peer = 1, in_world = true }, { id = 501 } }
+Hm.players[3] = nil
 Hm.env.coop_reward_group.note(500, "m", 1500)
 Hm.env.coop_reward_group.note_item(500, "medkit", 2)
 Hm.env.coop_reward_group.note_item(500, "bread", 1)

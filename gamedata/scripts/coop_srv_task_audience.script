@@ -14,8 +14,9 @@
 	  - storyline task (drx_sl_*, lttz_*): in iff the character's true faction is the task's (coop_srv_storyline.owner_of_task, else
 	    the taker's). The taker is in.
 	  - change-faction task (drx_sl_*_cf_task_*): the taker alone.
-	A character who joins later is judged at his first sync for the tasks that exist then; a faction change re-judges only
-	the storyline tasks for that character. A later change of goodwill re-judges nothing.
+	A character who joins later is judged after the saved audiences are restored. The world sends one native list per join;
+	the ready event, a task sync request and the world tick all use the same join record. A faction change re-judges only the
+	storyline tasks for that character. A later change of goodwill re-judges nothing.
 	The record is pushed to the engine (coop.story_task_audience), which then sends the task's engine messages only to the
 	audience; coop_tasks sends its own Lua messages, takes requests and shares rewards by it.
 
@@ -29,7 +30,7 @@
 		on_give(id, giver, taker_character)      a task is being given: (re)computes its record and pushes it
 		record(id) -> record | nil               { k, gf, sf, t = taker character, inn = { [c] = true }, out = { [c] = true } }
 		sees_character(id, c) -> bool            no record: true
-		judge_new(c) -> changed (bool)           a character's first look at the tasks of now (late joiner)
+		sync_join(peer) -> bool | nil            true when no join work remains; nil means no matching current avatar or live join
 		drop(id) / prune(task_info)              the task ended: its record is marked finished and KEPT (see below)
 		any() -> bool                            at least one record of a running task is in use
 	A finished task stays in the engine's journal for ever (its task manager never erases one), so its record and its engine
@@ -58,12 +59,19 @@ local FACTIONS = {
 FINISHED_MAX = 2000 -- finished records kept at most (module field: a test may lower it)
 
 local aud = {} -- task id -> record
-local need_push = false -- records came from a save: the engine's table is empty (story::reset), push on the first tick
-local was_on = false -- on() at the last tick: off -> on is a session (re)started, the engine's table is empty then too
+local need_push = false -- At least one audience needs a native install.
+local was_on = false -- The audience tick has run for this session and world.
+local session_serial, world_generation
 local seq = 0 -- the number of the last finished record (saved in each record as n)
 local said_off = false
 local listening = false
 local stats = { made = 0, none = 0, finished = 0, dropped = 0, pushed = 0, refused = 0, late = 0, moved = 0 }
+local JOIN_MAX = coop_util.MAX_PEER
+local MEMBER_MAX = 64 -- Native task_audience::kMaxMembers.
+local joins = {} -- Fixed slots, reused across joins and sessions.
+for peer = 1, JOIN_MAX do joins[peer] = { generation = 0 } end
+local join_failed, join_dropped, members_dropped = 0, 0, 0
+local all_members, trimmed_members, kept_members = {}, {}, {} -- Scratch for synchronous native installs.
 
 local log = coop_util.logger(TAG)
 
@@ -198,18 +206,48 @@ local function characters()
 	return ids
 end
 
+local function keep_member(rec, c)
+	if c ~= nil and rec.inn[c] and not kept_members[c] and #trimmed_members < MEMBER_MAX then
+		kept_members[c] = true
+		trimmed_members[#trimmed_members + 1] = c
+	end
+end
+
 local function members(rec)
-	local list = {}
-	for c in pairs(rec.inn) do list[#list + 1] = c end
-	table_sort(list)
-	return list
+	for c in pairs(rec.inn) do all_members[#all_members + 1] = c end
+	if #all_members <= MEMBER_MAX then return all_members, 0 end
+	keep_member(rec, rec.t)
+	for peer = 1, JOIN_MAX do keep_member(rec, api.avatar_of(peer)) end
+	if rec.order then
+		for _, c in ipairs(rec.order) do keep_member(rec, c) end
+	end
+	if #trimmed_members < MEMBER_MAX then
+		table_sort(all_members)
+		for _, c in ipairs(all_members) do keep_member(rec, c) end
+	end
+	return trimmed_members, #all_members - #trimmed_members
 end
 
 local function push(id)
 	local rec = aud[id]
 	local ok, res
 	if rec then
-		ok, res = pcall(api.story_task_audience, id, members(rec))
+		local list, dropped = members(rec)
+		ok, res = pcall(api.story_task_audience, id, list)
+		if ok and res == true and dropped > 0 then
+			for _, c in ipairs(all_members) do
+				if not kept_members[c] then rec.inn[c], rec.out[c] = nil, true end
+			end
+			members_dropped = members_dropped + dropped
+			if not rec.trim_logged then
+				rec.trim_logged = true
+				log("! audience '%s' trimmed: dropped %d", id, dropped)
+			end
+		end
+		for i = #all_members, 1, -1 do all_members[i] = nil end
+		for i = #trimmed_members, 1, -1 do
+			kept_members[trimmed_members[i]], trimmed_members[i] = nil, nil
+		end
 	else
 		ok, res = pcall(api.story_task_audience, id, nil)
 	end
@@ -281,21 +319,89 @@ function sees_character(id, c)
 end
 
 -- A character seen for the first time by the tasks of now (a late joiner): judged once, kept (a reconnect keeps him).
-function judge_new(c)
-	if type(c) ~= "number" or not on() then return false end
-	local changed = false
+local function judge_new(c)
+	local ok = true
 	for id, rec in pairs(aud) do
 		-- a finished task is not judged for him: he never had it (unjudged = out)
 		if not rec.fin and not rec.inn[c] and not rec.out[c] then
 			judge(rec, c)
-			stats.late = stats.late + 1
-			if rec.inn[c] then
-				changed = true
-				push(id)
+			if rec.inn[c] and not push(id) then
+				rec.inn[c] = nil -- Keep this task unjudged until the engine accepts the audience.
+				ok = false
+			else
+				stats.late = stats.late + 1
 			end
 		end
 	end
-	return changed
+	return ok
+end
+
+local function reset_joins()
+	for peer = 1, JOIN_MAX do
+		local rec = joins[peer]
+		rec.generation, rec.sent, rec.refresh = 0, false, false
+	end
+	join_failed, join_dropped, members_dropped = 0, 0, 0
+end
+
+local function check_session()
+	local serial, world = api.session_identity()
+	if serial == session_serial and world == world_generation then return end
+	session_serial, world_generation = serial, world
+	reset_joins()
+	was_on = false
+	need_push = next(aud) ~= nil
+	for _, rec in pairs(aud) do rec.pending = true end
+end
+
+local function observe_join(peer, generation)
+	local rec = joins[peer]
+	if not rec then
+		join_dropped = join_dropped + 1
+		if join_dropped == 1 then log("! native join resend refused: #%d is outside the %d player slots", peer, JOIN_MAX) end
+		return nil
+	end
+	if rec.generation ~= generation then rec.generation, rec.sent, rec.refresh = generation, false, false end
+	return rec
+end
+
+local function advance_join(peer, rec)
+	if rec.sent and not rec.refresh then return true end
+	if not was_on or need_push then return false end
+	if not rec.sent then
+		local character = api.avatar_of(peer)
+		if type(character) ~= "number" or character <= 0 then return nil end
+		if not judge_new(character) then return false end
+	end
+	local ok, sent = pcall(api.story_resend_tasks, peer)
+	if not ok or sent ~= true then
+		join_failed = join_failed + 1
+		if join_failed == 1 then log("! native join resend for #%d deferred: %s", peer, tostring(sent)) end
+		return false
+	end
+	rec.sent = true
+	if rec.refresh then
+		rec.refresh = false
+		coop_tasks_mirror.audience_resync(peer)
+	end
+	return true
+end
+
+function sync_join(peer)
+	if not on() then return true end
+	check_session()
+	local generation = api.join_generation(peer)
+	if generation == 0 then return nil end
+	local rec = observe_join(peer, generation)
+	if not rec then return false end
+	return advance_join(peer, rec)
+end
+
+local function on_player_ready(peer, character, generation)
+	if not on() or not coop_mode.seat_plays(peer) or generation == 0 or api.join_generation(peer) ~= generation then return end
+	if api.avatar_of(peer) ~= character then return end
+	check_session()
+	observe_join(peer, generation)
 end
 
 -- More than FINISHED_MAX finished records: the oldest finished go, with their engine entries (those tasks are shown to
@@ -340,6 +446,7 @@ end
 -- coop_faction_changed: only the storyline tasks are judged again for that character.
 local function on_faction_changed(peer, c, old, new)
 	if type(c) ~= "number" or not on() then return end
+	check_session()
 	local changed = false
 	for id, rec in pairs(aud) do
 		if rec.k == "story" and not rec.fin then -- a finished task stays as it ended
@@ -348,15 +455,16 @@ local function on_faction_changed(peer, c, old, new)
 			if was ~= (rec.inn[c] == true) then
 				changed = true
 				stats.moved = stats.moved + 1
-				push(id)
+				rec.pending = true
+				need_push = true
 			end
 		end
 	end
 	if changed and type(peer) == "number" and peer > 0 then
-		local mirror = mod("coop_tasks_mirror")
-		if mirror and type(mirror.audience_resync) == "function" then
-			local ok, err = pcall(mirror.audience_resync, peer)
-			if not ok then log("! resync of #%s: %s", tostring(peer), tostring(err)) end
+		local generation = api.join_generation(peer)
+		if generation ~= 0 then
+			local join = observe_join(peer, generation)
+			if join then join.refresh = true end
 		end
 	end
 end
@@ -382,8 +490,11 @@ local function save_state(m_data)
 end
 
 local function load_state(m_data)
+	reset_joins()
 	aud = {}
 	seq = 0
+	was_on = false
+	need_push = false
 	local s = m_data[STORE]
 	if type(s) ~= "table" then return end
 	for id, e in pairs(s) do
@@ -393,29 +504,43 @@ local function load_state(m_data)
 				rec.fin, rec.n = true, tonumber(e.n) or 0
 				if rec.n > seq then seq = rec.n end
 			end
-			for _, c in ipairs(type(e.i) == "table" and e.i or {}) do if type(c) == "number" then rec.inn[c] = true end end
+			if type(e.i) == "table" then
+				rec.order = e.i
+				for _, c in ipairs(e.i) do if type(c) == "number" then rec.inn[c] = true end end
+			end
 			for _, c in ipairs(type(e.o) == "table" and e.o or {}) do if type(c) == "number" then rec.out[c] = true end end
+			rec.pending = true
 			aud[id] = rec
 		end
 	end
 	need_push = next(aud) ~= nil
 end
 
--- The engine's table is empty after a load (story::reset) and whenever a session starts: everything is pushed again on the
--- first tick after a load and whenever this module goes from off to on (a session started again without a reload).
-local function actor_on_update()
-	local now_on = on()
-	local came_on = now_on and not was_on
-	was_on = now_on
-	if not now_on or not (need_push or came_on) then return end
-	local why = need_push and "the load" or "the session started"
-	need_push = false
-	local n = 0
-	for id in pairs(aud) do
-		push(id)
-		n = n + 1
+-- Finish pending native installs before a join or refresh can send a filtered list.
+local function tick()
+	if not on() then
+		if session_serial ~= nil then reset_joins() end
+		session_serial, world_generation = nil, nil
+		was_on = false
+		return
 	end
-	if n > 0 then log("%d task audiences given to the engine again after %s", n, why) end
+	check_session()
+	was_on = true
+	if need_push then
+		local pending = false
+		for id, rec in pairs(aud) do
+			if rec.pending then
+				rec.pending = not push(id)
+				if rec.pending then pending = true end
+			end
+		end
+		need_push = pending
+	end
+	for peer = 1, JOIN_MAX do
+		local generation = api.join_generation(peer)
+		local rec = observe_join(peer, generation)
+		if generation ~= 0 and (not rec.sent or rec.refresh) and not need_push then advance_join(peer, rec) end
+	end
 end
 
 function print_status()
@@ -427,6 +552,12 @@ function print_status()
 	log("%s | %d records (%d finished); made %d, none %d, finished %d, dropped by the bound %d, pushed %d, refused %d, late judged %d, moved %d",
 		on() and "on" or "off", n, f, stats.made, stats.none, stats.finished, stats.dropped, stats.pushed, stats.refused, stats.late,
 		stats.moved)
+	local pending = 0
+	for _, rec in ipairs(joins) do
+		if rec.generation ~= 0 and (not rec.sent or rec.refresh) then pending = pending + 1 end
+	end
+	log("native join resends: pending %d, failed %d, dropped %d", pending, join_failed, join_dropped)
+	log("trimmed audience members %d", members_dropped)
 end
 
 function on_game_start()
@@ -436,6 +567,7 @@ function on_game_start()
 		printf("%s %s", TAG, "the engine has no coop.story_task_audience: every task is shown to everybody")
 	end
 	coop_mode.when_srv(function()
+		coop_util.add_status("coop_srv_task_audience", 201)
 		local function listen()
 			if listening then return end
 			listening = true
@@ -450,9 +582,10 @@ function on_game_start()
 
 		RegisterScriptCallback("save_state", save_state)
 		RegisterScriptCallback("load_state", load_state)
+		RegisterScriptCallback("coop_player_ready", on_player_ready)
 		-- the world server loads its save before its session starts, and so before this: what that save brought
 		coop_mode.late_load(load_state)
-		RegisterScriptCallback("actor_on_update", actor_on_update)
+		coop_route.every(250, tick)
 		-- coop_faction declares its callback in its own on_game_start: listen once the game runs, whatever the order of scripts
 		coop_mode.at_first_update(listen)
 		coop_quests_core.set_part("audience", coop_srv_task_audience)
