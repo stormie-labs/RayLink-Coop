@@ -59,3 +59,7 @@ hf_map_objects                   = host   ; furniture spawned from the mod's own
 smr_loot                         = host   ; Zone Customization Project bonus loot (coop_mods_gamma_zcp)
 smr_amain_mcm                    = host
 grok_stashes_on_corpses          = host   ; Stash Overhaul corpse stash rolls (coop_mods_gamma_rare_stashes routes a client's search)
+
+[route_pairs]
+; Green Dragon recovery clears the local player's speed modifier; other DAO timers keep level authority.
+time_event@drx_da_main#zone_mine_green_dragon_speed = owner

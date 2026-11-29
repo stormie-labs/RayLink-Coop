@@ -1,9 +1,9 @@
 -- Anomaly Coop test stand-ins: the engine's callback router API `coop.route` (coop_router.cpp register_lua, F2 T10),
 -- built over the runner's native module coop_native (tests/lua/native_coop.cpp), so the script keys, the route table
 -- and the counters are the engine's own C++ (coop_routes.h). Not shipped.
---   coop.route.of(callback, func) -> domain, script   script key of debug.getinfo(func, "S").source; "[C]" for a C
+--   coop.route.of(callback, func[, event_id]) -> domain, script   script key of debug.getinfo(func, "S").source; "[C]" for a C
 --                                                     function, "?" for a non-function
---   coop.route.rule_of(callback, func) -> domain, script   as of, without counting
+--   coop.route.rule_of(callback, func[, event_id]) -> domain, script   as of, without counting
 --   coop.route.runs(domain) -> bool                   outside a session (is_active() false) every domain runs
 --   coop.route.note(domain, outcome[, script[, callback]])   outcome "ran" | "skipped" | "error" (coop_native.note)
 --   coop.route.note_batch({ {domain, outcome, count[, script[, callback]]}, ... }) -> rows counted
@@ -27,6 +27,7 @@ ROUTE_SKIP_FILES = ROUTE_SKIP_FILES or {}
 ROUTE_LEVEL_SCRIPTS = {}
 ROUTE_LEVEL_CALLBACKS = {}
 local loaded = false
+local event_pairs = {}
 
 local BS = string.char(92)
 setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- set_folders
@@ -97,6 +98,7 @@ function route_stub_load()
 	coop_native.reset()
 	ROUTE_NONE_FUNCTIONS, ROUTE_FILES, ROUTE_ERRORS, ROUTE_SCRIPT_RULES, ROUTE_FORCED = {}, {}, {}, {}, {}
 	ROUTE_LEVEL_SCRIPTS, ROUTE_LEVEL_CALLBACKS = {}, {}
+	event_pairs = {}
 	local files = {}
 	for _, name in ipairs(route_files()) do
 		if not ROUTE_SKIP_FILES[name] then files[#files + 1] = name end
@@ -108,6 +110,14 @@ function route_stub_load()
 				local map = {}
 				for _, l in ipairs(lines) do
 					map[l[1]] = l[2]
+					local pair, event_id
+					if sec == "route_pairs" then pair, event_id = l[1]:match("^([^#]+)#([^#]+)$") end
+					if event_id then
+						-- Model the optional event ID in Lua so this test does not need a rebuilt native runner.
+						event_pairs[pair:lower()] = event_pairs[pair:lower()] or {}
+						local domain = l[2]:lower()
+						event_pairs[pair:lower()][event_id] = domain == "blocked" and "none" or domain
+					end
 					if sec == "route_scripts" then ROUTE_SCRIPT_RULES[l[1]:lower()] = l[2]:lower() end
 					if sec == "route_callbacks_forced" then ROUTE_FORCED[l[1]:lower()] = l[2]:lower() end
 				end
@@ -134,6 +144,11 @@ local function script_of(f)
 	return coop_native.script_key(info.source or "")
 end
 
+local function domain_of(callback, script, event_id)
+	local qualified = type(event_id) == "string" and event_pairs[callback:lower() .. "@" .. script:lower()]
+	return qualified and qualified[event_id] or coop_native.route(callback, script)
+end
+
 -- install_route_stubs(coop_table [, opts])
 --   opts.is_host    function() -> bool (default coop.is_host)
 --   opts.is_active  function() -> bool (default coop.is_active, true when missing)
@@ -153,19 +168,19 @@ function install_route_stubs(c, opts)
 		return ask("is_active", true)
 	end
 	c.route = {
-		of = function(callback, f)
+		of = function(callback, f, event_id)
 			if type(callback) ~= "string" then return nil end
 			if not loaded then route_stub_load() end
 			ROUTE_CALLS.of = ROUTE_CALLS.of + 1
 			local script = script_of(f)
-			return coop_native.route(callback, script), script
+			return domain_of(callback, script, event_id), script
 		end,
 		-- the same answer as of, asked by a script about itself: not counted as a routed handler
-		rule_of = function(callback, f)
+		rule_of = function(callback, f, event_id)
 			if type(callback) ~= "string" then return nil end
 			if not loaded then route_stub_load() end
 			local script = script_of(f)
-			return coop_native.route(callback, script), script
+			return domain_of(callback, script, event_id), script
 		end,
 		runs = function(domain)
 			ROUTE_CALLS.runs = ROUTE_CALLS.runs + 1
