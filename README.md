@@ -7,8 +7,7 @@
 <p align="center">Co-op for <b>S.T.A.L.K.E.R. Anomaly 1.5.3</b> and <b>G.A.M.M.A.</b> on the RayLink Engine: the whole Zone, its story and its tasks, together.</p>
 
 <p align="center">
-  <a href="https://github.com/stormie-labs/RayLink-Launcher/releases/latest/download/RayLinkSetup.exe"><b>Download RayLink Launcher</b></a>
-  &nbsp;·&nbsp; <a href="https://github.com/stormie-labs/RayLink-Coop/releases">Builds</a>
+  <a href="https://github.com/stormie-labs/RayLink-Launcher"><b>Download and install RayLink Launcher</b></a>
   &nbsp;·&nbsp; <a href="https://discord.gg/QuYN4CtJTz"><b>Discord</b></a>
 </p>
 
@@ -34,18 +33,11 @@
 - **Group life.** Fast travel as a group, a shared sleep, votes on skipping time, task rewards split the way the host set, money and items passed between players.
 - **Vanilla Anomaly or G.A.M.M.A.** The launcher prepares the game folder from your own installs; the host and the group play on the same files.
 
-## How to start
+## Installation and updates
 
-1. **Install [RayLink Launcher](https://github.com/stormie-labs/RayLink-Launcher/releases/latest/download/RayLinkSetup.exe)** and add your Anomaly 1.5.3 (and, for G.A.M.M.A., your Mod Organizer folder) — or pick **Download**, and the launcher installs Anomaly or the whole G.A.M.M.A. for you.
-2. **Press Play.** The launcher downloads this co-op build and prepares a separate game folder.
-3. **Host or join in the game:** Main menu → Co-op. Everyone in the group needs the same build.
+The launcher installs and updates RayLink for Anomaly and G.A.M.M.A. Get `RayLinkSetup.exe` and the installation guide from the [RayLink Launcher page](https://github.com/stormie-labs/RayLink-Launcher).
 
-Builds come in two channels, picked in the launcher's settings:
-
-| Channel | For whom |
-|---|---|
-| **Stable** | everyone; the main build |
-| **Dev** | testers; new features first, may break |
+This repository contains the co-op scripts, configs, UI, and compatibility patches. Its release archives supply the builds used by the launcher. Choose **Stable** or **Dev** in the launcher's settings. Everyone in a session needs the same build.
 
 ## Guides
 
