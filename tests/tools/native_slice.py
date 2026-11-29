@@ -107,6 +107,10 @@ def msvc_env() -> dict[str, str]:
     done = subprocess.run(f'cmd /d /c "call "{vcvars}" >nul && set"', capture_output=True, text=True, errors="replace",
                           stdin=subprocess.DEVNULL, timeout=600)
     env = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line and not line.startswith("="))
+    if "PATH" not in env:
+        path_key = next((key for key in env if key.upper() == "PATH"), None)
+        if path_key is not None:
+            env["PATH"] = env.pop(path_key)
     assert done.returncode == 0 and "VCToolsInstallDir" in env, f"vcvars64.bat failed: {done.stdout}{done.stderr}"
     return env
 
