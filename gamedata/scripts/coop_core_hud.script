@@ -68,6 +68,7 @@ local players = coop_util.players
 
 local EV_STATUS = "core.status"
 local STATUS_COORD_MAX = 1000000 -- same world coordinate bound as coop_main's environment reports
+local STATUS_YAW_MAX = 2 * math.pi
 local STATUS_MS = 1000 -- check own status this often
 local STATUS_KEEPALIVE_MS = 5000 -- resend an unchanged status
 local PANEL_MS = 500 -- party panel refresh (2 Hz)
@@ -158,11 +159,13 @@ local function send_status(tg)
 		local b = allies().engine_bleed(0)
 		if b then t.b = math_min(b, 3600) end
 	end
-	-- When the world seat is away, mirrors need the player's reported position to move his offline record.
+	-- When the world seat is away, observers without a live body need the player's position and rendered heading.
+	-- The actor's transform includes strafe yaw, which is part of the heading the arrow shows.
 	if coop_mode.where(0) == "away" then
 		local pos = actor:position()
 		t.x, t.y, t.z = math_floor(pos.x + 0.5), math_floor(pos.y + 0.5), math_floor(pos.z + 0.5)
 		t.l, t.g = actor:level_vertex_id(), actor:game_vertex_id()
+		t.yaw = math_floor(actor:direction():getH() * 100 + 0.5) / 100
 	end
 	local payload = codec().encode(t)
 	if payload == sent.payload and tg - sent.at < STATUS_KEEPALIVE_MS then return end
@@ -217,6 +220,10 @@ local function on_status(payload, from)
 		local lv, gv = status_number(t.l, 0, 0xffffffff), status_number(t.g, 0, 0xfffe)
 		if x and y and z and lv and lv == math_floor(lv) and gv and gv == math_floor(gv) then
 			st.x, st.y, st.z, st.l, st.g = x, y, z, lv, gv
+			if t.yaw ~= nil then
+				st.yaw = status_number(t.yaw, -STATUS_YAW_MAX, STATUS_YAW_MAX)
+				if st.yaw == nil then audit_status_refusal(from, "invalid yaw") end
+			end
 		else
 			audit_status_refusal(from, "invalid position or vertex")
 		end
@@ -352,7 +359,7 @@ function place_far(list)
 		local st = v.far_id and status[v.peer]
 		if st and st.g and far_placed[v.peer] ~= st then
 			far_placed[v.peer] = st
-			pcall(place, v.far_id, st.x, st.y, st.z, st.l, st.g)
+			pcall(place, v.far_id, st.x, st.y, st.z, st.l, st.g, st.yaw)
 		end
 	end
 end

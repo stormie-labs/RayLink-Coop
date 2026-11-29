@@ -20,10 +20,11 @@ coop.spot_is_local = function() return true end
 coop.levels = {
 	my_level = function() return "l01_escape" end,
 	level_of_player = function(peer) return peer == PEER and "l02_garbage" or nil end,
-	far_place = function(id, x, y, z, node, graph)
+	far_place = function(id, x, y, z, node, graph, yaw)
 		assert(SE[id] and not OBJ[id], "far_place needs an offline record")
 		SE[id].position = vec3(x, y, z)
 		SE[id].m_level_vertex_id, SE[id].m_game_vertex_id = node, graph
+		if yaw ~= nil then SE[id].o_Angle.y = yaw end
 		moves = moves + 1
 	end,
 }
@@ -53,14 +54,17 @@ function get_hud() return { AddDialogToRender = function() end, RemoveDialogToRe
 
 levels.on_game_start()
 modes.each(facade, function(name, set)
-	if name ~= "srv_world" and name ~= "srv_map" then return end
+	if name == "none" then return end
 	rows[2], friend.elsewhere, SE[AVATAR], OBJ[AVATAR], moves = friend, nil, nil, nil, 0
+	SENT = {}
 	local main = load_script("coop_main")
 	-- The server layer's answer for a mirror that sees its friend on another
 	-- map. Keep the engine's private elsewhere field out of the HUD fixture.
 	local where = "away"
-	set.where = function(peer) return peer == PEER and where or "here" end
-	set.hook = server_layer.hook
+	if name ~= "hostplay" then
+		set.where = function(peer) return peer == PEER and where or server_layer.where(peer) end
+		set.hook = server_layer.hook
+	end
 	coop.is_player = set.actor_is_player
 	local map = load_script("coop_allies_map")
 	local hud = load_script("coop_core_hud")
@@ -70,13 +74,37 @@ modes.each(facade, function(name, set)
 		update_hud()
 	end
 
-	main.on_event("core.status", main.encode({ h = 1, s = "alive", x = 12, y = 3, z = -25, l = 171, g = 82 }), PEER)
+	local actor = make_actor()
+	actor.health = 0.75
+	actor.character_icon = function() return "" end
+	actor.character_community = function() return "stalker" end
+	actor.direction = function()
+		local dir = vec3(1, 0, 0)
+		dir.getH = function(self) return -math.atan2(self.x, self.z) end
+		return dir
+	end
+	if name == "hostplay" then
+		update()
+		local payload = sent("core.status")
+		check(payload and payload.h == 0.75 and payload.yaw == nil and payload.g == nil,
+			"Co-op same-map status carries health without offline placement fields")
+		return
+	end
+
+	local function report(t)
+		main.on_event("core.status", main.encode(t), PEER)
+	end
+	report({ h = 1, s = "alive", x = 12, y = 3, z = -25, l = 171, g = 82, yaw = -1.57 })
 	local record = spawn("stalker", vec3(0, 0, 0), nil, { id = AVATAR, offline = true })
+	record.o_Angle = vec3(0, 0.5, 0)
 	update()
 	check(not next(spots) and moves == 0, "the headless server does not place PDA spots")
 	SE[AVATAR] = nil
 	coop.is_player = function() return true end
 	update()
+	local payload = sent("core.status")
+	check(payload and payload.g == 8 and payload.yaw == -1.57 and payload.h == 0.75,
+		"away status carries rounded body yaw in radians without replacing health")
 	check(spots[AVATAR] == nil and moves == 0, "away friend without an ALife record has no PDA spot")
 	SE[AVATAR] = record
 	update()
@@ -87,17 +115,27 @@ modes.each(facade, function(name, set)
 	check(spot and spot.at_graph == 82 and record.m_level_vertex_id == 171 and record.position.x == 12
 		and record.position.y == 3 and record.position.z == -25, "first spot uses the reported position on the destination graph")
 	check(moves == 1, "the pending placement applies when the mirror record arrives")
+	check(record.o_Angle.y == -1.57, "observer passes the report's yaw to far_place")
 	update()
 	check(moves == 1 and spots[AVATAR] == spot, "unchanged status neither relocates nor duplicates the spot")
 
-	where, friend.elsewhere = "here", true
+	local previous_yaw = record.o_Angle.y
+	report({ h = 1, s = "alive", x = 13, y = 3, z = -25, l = 171, g = 82 })
 	update()
+	check(moves == 2 and record.position.x == 13 and record.o_Angle.y == previous_yaw,
+		"a report without yaw still places the offline record and keeps its angle")
+
+	where, friend.elsewhere = "here", true
+	report({ h = 1, s = "alive", x = 70, y = 3, z = -25, l = 171, g = 82, yaw = 1.57 })
+	update()
+	check(moves == 2 and record.position.x == 13 and record.o_Angle.y == previous_yaw,
+		"a late away report cannot place the record after the mode says here")
 	check(spots[AVATAR] == nil, "no far mark once the mode says here and the online avatar is still loading")
 	local _, online = spawn("stalker", vec3(6, 0, 0), nil, { id = AVATAR })
 	online.character_icon = function() return "" end
 	update()
 	spot = spots[AVATAR]
-	check(spot and spot.kind == "coop_ally_2" and not spot.hint:find("On another map", 1, true) and moves == 1,
+	check(spot and spot.kind == "coop_ally_2" and not spot.hint:find("On another map", 1, true) and moves == 2,
 		"the online avatar gets the local mark without another far placement")
 	rows[2] = nil
 	update()
