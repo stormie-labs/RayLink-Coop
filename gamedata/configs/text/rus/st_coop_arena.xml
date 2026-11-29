@@ -43,4 +43,7 @@
 	<string id="st_coop_arena_passed">
 		<text>Ѕой %s на арене теперь начинаете вы: удерживайте [$$ACTION_USE$$] у јрни.</text>
 	</string>
+	<string id="st_coop_arena_ledger_full">
+		<text>јрена: список сданных вещей переполнен, бой сейчас начать нельз€.</text>
+	</string>
 </string_table>

@@ -43,4 +43,7 @@
 	<string id="st_coop_arena_passed">
 		<text>Arena fight %s is yours to start now: hold [$$ACTION_USE$$] at Arnie.</text>
 	</string>
+	<string id="st_coop_arena_ledger_full">
+		<text>Arena: the stored gear list is full, the fight cannot start now.</text>
+	</string>
 </string_table>

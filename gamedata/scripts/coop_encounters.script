@@ -302,16 +302,17 @@ end
 local function arena_on() return arena_fight() ~= nil end
 
 -- What stands on the Bar is coop_arena's (clear, to_start): the authority of the Bar does it.
-local function arena_reset()
-	local n = arena_fight()
+function arena_reset(aborted)
+	local n = aborted or arena_fight()
 	local bridge = level.name() ~= ARENA_LEVEL and bridge_of(ARENA_LEVEL) or nil
 	if bridge then coop_mods_core.send("enc_arena", { n = n }, bridge) else coop_arena.clear() end
 	disable_info("bar_arena_fight_begin")
+	if aborted then disable_info("bar_arena_fight") end
 	if n then
 		disable_info("bar_arena_fight_" .. n)
 		for i = 1, ARENA_OPPONENTS do disable_info(string.format("bar_arena_fight_%d_stalker_%d_die", n, i)) end
 	end
-	if not bridge then coop_arena.to_start() end
+	if not bridge then coop_arena.to_start(aborted) end
 end
 
 -- A map server: the fight is off. The infos come by another road: back at sr_idle@idle with one of them still here the trigger would start
