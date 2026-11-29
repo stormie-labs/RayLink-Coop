@@ -216,8 +216,9 @@ TEST(mode_hooks_stock_files_ask_the_mode)
 	const std::string on = collapse(body_of(sw, R"(void\s+CALifeSwitchManager::switch_online)"));
 	CHECK(has(on, "if (coop::mode().online_elsewhere(object->ID)) return; object->switch_online();"));
 	const std::string off = collapse(body_of(sw, R"(void\s+CALifeSwitchManager::switch_offline)"));
-	CHECK(has(off, "if (coop::mode().online_elsewhere(object->ID)) return; object->switch_offline(); "
-	               "coop::entities::host_on_switch(object, false); coop::mode().switched_offline(object->ID);"));
+	CHECK(has(off, "if (coop::mode().online_elsewhere(object->ID)) return; "
+	               "const bool publish = coop::spawn_commit::needs_offline_publication(object); object->switch_offline(); "
+	               "coop::spawn_commit::stock_offline(object, publish); coop::mode().switched_offline(object->ID);"));
 
 	const std::string up = code_of(read_text(src + kStockHooks[1]));
 	CHECK(has(collapse(body_of(up, R"(void\s+CALifeUpdateManager::update_scheduled)")),
