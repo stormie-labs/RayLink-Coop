@@ -22,13 +22,14 @@ local function clock()
 end
 
 local function key_of(id, player)
+	-- Use the session identity even when the player's world object or its parsed spawn data is unavailable.
+	local sync = api.sync
+	if sync and type(sync.player_digest) == "function" then
+		local ok, key = pcall(sync.player_digest, player.id)
+		if ok and state().valid_key(key) then return key end
+	end
+	if player.is_self then return nil end
 	local ok, key = pcall(function()
-		-- Native actor 0 has no key line. Resolve its actual player identity through the public API.
-		if player.is_self then
-			local sync = api.sync
-			if sync and type(sync.player_digest) == "function" then return sync.player_digest(player.id) end
-			return nil
-		end
 		local entity = alife_object(id)
 		local ini = entity and entity:spawn_ini()
 		if ini and ini:section_exist("coop") and ini:line_exist("coop", "key") then return ini:r_string("coop", "key") end
