@@ -72,3 +72,25 @@ TEST(route_rule_of_an_empty_table_is_the_route)
 	for (const char* callback : {"npc_on_update", "actor_on_update", "save_state", "on_key_press", "a_mods_own_callback", ""})
 		CHECK(t.rule(callback, "some_mod") == t.route(callback, "some_mod"));
 }
+
+TEST(route_rule_checks_exact_timer_id_before_the_pair)
+{
+	Table t;
+	std::vector<std::string> errors;
+	const std::vector<std::pair<std::string, std::string>> pairs = {
+		{"time_event@field", "level"}, {"time_event@field#Recover", "owner"},
+		{"time_event@field#reset", "none"}};
+	for (const Override& o : parse_section("route_pairs", pairs, &errors))
+	{
+		t.add(o);
+	}
+	CHECK(errors.empty());
+	CHECK_EQ(t.rule("TIME_EVENT", "FIELD", "Recover"), Domain::Owner);
+	CHECK_EQ(t.rule("time_event", "field", "reset"), Domain::None);
+	CHECK_EQ(t.rule("time_event", "field", "Recover_later"), Domain::Level);
+	CHECK_EQ(t.rule("time_event", "field", "recover"), Domain::Level);
+	CHECK_EQ(t.rule("time_event", "field", ""), Domain::Level);
+	CHECK_EQ(t.rule("time_event", "field"), Domain::Level);
+	CHECK_EQ(t.rule("unique_call", "field", "reset"), Domain::Owner);
+	CHECK_EQ(t.rule("time_event", "other_field", "reset"), Domain::Owner);
+}

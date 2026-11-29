@@ -102,8 +102,8 @@ local origin = setmetatable({}, { __mode = "k" }) -- wrapper -> { fn = handler, 
 local handler_dom = setmetatable({}, { __mode = "k" }) -- handler function (the method of an object) -> domain
 local wrapped = {} -- callback -> { [handler] = wrapper }
 local uc_wrap = setmetatable({}, { __mode = "kv" }) -- AddUniqueCall: function -> wrapper
-local te_wrap = {} -- CreateTimeEvent: kept scope -> { function -> wrapper } (weak): one wrapper per function and scope
-local te_route = setmetatable({}, { __mode = "k" }) -- CreateTimeEvent: function -> { domain, script } of its time_event route
+local te_wrap = {} -- CreateTimeEvent: scope and route -> { function -> wrapper } (weak)
+local te_route = setmetatable({}, { __mode = "k" }) -- CreateTimeEvent: function -> last event ID and its route
 local te_registrars = setmetatable({}, { __mode = "kv" }) -- registrar or its wrapper -> routed registrar
 local uc_add_w, uc_rem_w -- our current replacements of the unique call globals
 
@@ -315,8 +315,8 @@ function inherit_source(wrapper, original)
 end
 
 -- domain, script of f for a callback; nil when the engine does not answer (the handler then stays as it is)
-local function route_of(callback, f)
-	local ok, d, script = pcall(route.of, callback, source[f] or f)
+local function route_of(callback, f, event_id)
+	local ok, d, script = pcall(route.of, callback, source[f] or f, event_id)
 	if ok and type(d) == "string" and counts[d] then return d, script or "?" end
 	stats.unrouted = stats.unrouted + 1
 	return nil
@@ -468,22 +468,24 @@ local function wrap_unique(f)
 	return w
 end
 
--- CreateTimeEvent: one wrapper per function and kept scope (time events are keyed by their ids, not by the function), routed by the
--- function's own script; a broken one returns true: it is removed.
-local function wrap_time_event(f)
+-- One closure can serve events with different routes. Keep only its last lookup, and share wrappers only within a route and scope.
+local function wrap_time_event(f, event_id)
+	if type(event_id) ~= "string" or event_id == "" then event_id = nil end
 	local r = te_route[f]
-	if not r then
-		local d, script = route_of("time_event", f)
+	if not r or r.event_id ~= event_id then
+		local d, script = route_of("time_event", f, event_id)
 		if not d then return nil end
-		r = { d, script }
+		r = r or {}
+		r.domain, r.script, r.event_id = d, script, event_id
 		te_route[f] = r
 	end
-	local d, script = r[1], r[2]
+	local d, script = r.domain, r.script
 	local kept = kept_scope(scope_now(), d)
-	local cache = te_wrap[kept]
+	local key = kept .. ":" .. d
+	local cache = te_wrap[key]
 	if not cache then
 		cache = setmetatable({}, { __mode = "kv" })
-		te_wrap[kept] = cache
+		te_wrap[key] = cache
 	end
 	local w = cache[f]
 	if w then return w end
@@ -500,7 +502,7 @@ local function wrap_time_event_registrar(create)
 	if not w then
 		w = function(ev_id, act_id, timer, f, ...)
 			if type(f) == "function" and not wrappers[f] then
-				f = wrap_time_event(f) or f
+				f = wrap_time_event(f, ev_id) or f
 			end
 			return create(ev_id, act_id, timer, f, ...)
 		end
