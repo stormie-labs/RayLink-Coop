@@ -105,6 +105,8 @@ Hm.my_level, Cm.my_level, Ms.my_level = 1, 2, 2
 world(Hm); world(Cm); world(Ms)
 Hm.env.coop.is_dedicated = function() return true end
 Ms.env.coop.is_map_server = function() return true end
+Hm.env.coop.writes = function() return false end
+Ms.env.coop.writes = function() return true end
 -- the stock reward of the map server's copy of a condlist: its ghost's, never run in a session (the world pays the share)
 Ms.env.xr_effects.reward_item = function() Ms.stock_rewards = (Ms.stock_rewards or 0) + 1 end
 
@@ -427,6 +429,31 @@ NOW = NOW + 4000
 Hm.env.coop_srv_quests_far._test.tick()
 pump()
 check(killed == 1 and far.orders_held() == held, "it came online: the next try finds it")
+
+print("== a failed far kill answers failure and retries the same order")
+do
+	local attempts, kills = 0, 0
+	Ms.ObjMT.kill = function()
+		attempts = attempts + 1
+		if attempts == 1 then error("kill failed before applying", 0) end
+		kills = kills + 1
+	end
+	far.order(700, "kill")
+	local order = Hm.env.coop_main.decode(Hm.sent[#Hm.sent].payload)
+	pump()
+	local ack = Ms.env.coop_main.decode(Ms.sent[#Ms.sent].payload)
+	check(ack.q == order.q and ack.r == 0, "caught execution error returns far_ack r = 0")
+	check(attempts == 1 and kills == 0 and far.orders_held() == held + 1, "world retains the failed kill")
+	NOW = NOW + 4000
+	far._test.tick()
+	pump()
+	ack = Ms.env.coop_main.decode(Ms.sent[#Ms.sent].payload)
+	check(ack.q == order.q and ack.r == 1 and kills == 1 and attempts == 2 and far.orders_held() == held,
+		"retry succeeds under the same number and clears the order")
+	Ms.handlers["quests.far_do"](Ms.env.coop_main.encode(order), 0)
+	pump()
+	check(attempts == 2, "duplicate after success does not execute again")
+end
 
 print("== the host's move: the world server's numbers are new, the map server's memory of them goes")
 do

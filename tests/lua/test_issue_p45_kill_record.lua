@@ -101,6 +101,7 @@ hit = STOCK_HIT
 local PLAYERS = { { id = 0, is_self = true, avatar_id = 0 }, { id = 1, is_self = false, avatar_id = 500 } }
 coop.players = function() return PLAYERS end
 coop.avatar_of = function(peer) return peer == 1 and 500 or nil end
+coop.writes = function() return true end -- These fallback cases use records under world ownership.
 local MAP_SERVERS = { { bridge = 0x101, level = 2 } }
 coop.levels = {
 	split = function() return true end,

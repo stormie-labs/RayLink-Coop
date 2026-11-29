@@ -63,7 +63,7 @@ local log = coop_util.logger("[coop] far:")
 local split, world_server, map_server = coop_srv_roles.split, coop_srv_roles.world_server, coop_srv_roles.map_server
 
 local stats = { scopes = 0, orders = 0, repeats = 0, superseded = 0, acks = 0, on_record = 0, dropped = 0, deaths = 0,
-	hits_out = 0, hits_in = 0, leaks = 0 }
+	hits_out = 0, hits_in = 0, leaks = 0, kill_retries = 0, kill_waits = 0, invalidated = 0 }
 
 local scope = nil -- the far view that is open
 -- (anomalies, inside_zones, alife, CreateTimeEvent, hit): the stock's globals a far view swaps. Set from coop_mode.when_srv (on_game_start):
@@ -670,6 +670,7 @@ end
 -- Orders
 -------------------------------------------------------------------------------
 local orders = {} -- world server: number -> { id, verb, a, b, c, bridge, sent, sends, key, setting }
+local orders_epoch = nil
 local next_order = 0
 local done = {} -- map server: number -> true, the last ones
 local done_list = {}
@@ -708,21 +709,48 @@ local function setting_of(key, id, verb, a, b, c)
 	return table.concat({ arg_key(id), name, arg_key(side) }, "|")
 end
 
--- The order is no longer held: answered, carried out, dropped or superseded.
+-- The order is no longer held: answered, carried out, dropped, superseded or invalidated.
 local function forget(q)
 	local o = orders[q]
 	orders[q] = nil
 	if o and o.setting and newest[o.setting] == q then newest[o.setting] = nil end
 end
 
+local function invalidate_orders(id)
+	for q, o in pairs(orders) do
+		if id == nil or o.id == id then
+			forget(q)
+			stats.invalidated = stats.invalidated + 1
+		end
+	end
+end
+
+local function sync_orders_epoch()
+	local epoch = api.world_epoch and api.world_epoch() or nil
+	if orders_epoch == epoch then return false end
+	orders_epoch = epoch
+	-- Target ids and optimistic info are local to one world. Keep order numbers unique for late acknowledgements.
+	invalidate_orders()
+	infos_given = {}
+	return true
+end
+
 local function send_order(q, o)
 	o.sent = time_global()
 	o.sends = o.sends + 1
+	if o.verb == "kill" and o.sends > 1 then stats.kill_retries = stats.kill_retries + 1 end
 	qc().send("far_do", { q = q, i = o.id, v = o.verb, a = o.a, b = o.b, c = o.c }, o.bridge)
+end
+
+local function order_bridge(o)
+	local l = levels()
+	local holder = o.verb == "kill" and l and l.holder_of and l.holder_of(o.id)
+	return holder or bridge_of_level(level_of_id(o.id))
 end
 
 function order(id, verb, a, b, c)
 	if not (set_world and world_server()) then return false end
+	sync_orders_epoch()
 	if (verb == "info" or verb == "uninfo") and type(id) == "number" and type(a) == "string" then
 		local g = infos_given[id] or {}
 		infos_given[id] = g
@@ -739,7 +767,7 @@ function order(id, verb, a, b, c)
 	next_order = next_order + 1
 	local o = { id = id, verb = verb, a = a, b = b, c = c, sends = 0, key = key, setting = setting }
 	stats.orders = stats.orders + 1
-	o.bridge = bridge_of_level(level_of_id(id))
+	o.bridge = order_bridge(o)
 	if previous then
 		forget(q)
 		stats.superseded = stats.superseded + 1
@@ -834,13 +862,17 @@ local function carry_out(q, o, why)
 	stats.on_record = stats.on_record + 1
 	local ok, err
 	if real then ok, err = pcall(f, real, o) else ok, err = pcall(f, se, o) end
-	if not ok then qc().report(TAG, "order " .. o.verb, err) end
+	if not ok then
+		qc().report(TAG, "order " .. o.verb, err)
+		return
+	end
 	printf("[coop] far: order %s on %s carried out here (%s)", o.verb, tostring(o.id), why)
 end
 
 -- The orders of this tick, oldest first: carrying one out runs the stock (on_death and the tasks' relay, the unregister callbacks), which
 -- may give new ones, and a table must not grow while pairs walks it. A new one waits for the next tick.
 local function orders_tick(now)
+	sync_orders_epoch()
 	local due = {}
 	for q in pairs(orders) do due[#due + 1] = q end
 	table.sort(due)
@@ -850,6 +882,17 @@ local function orders_tick(now)
 			-- carried out, answered or superseded meanwhile
 		elseif not alife_object(o.id) then
 			carry_out(q, o, "gone")
+		elseif o.verb == "kill" and not coop_mode.writes(o.id) then
+			-- Losing the bridge or exhausting retries does not return the record to the world writer.
+			local bridge = order_bridge(o)
+			if bridge and o.sends < MAX_SENDS and (not o.sent or now - o.sent >= RESEND_MS) then
+				o.bridge = bridge
+				send_order(q, o)
+			elseif not o.waiting_for_writer and (not bridge or o.sends >= MAX_SENDS) then
+				o.waiting_for_writer = true
+				stats.kill_waits = stats.kill_waits + 1
+				printf("[coop] far: kill on %s held for its writer after %d sends", tostring(o.id), o.sends)
+			end
 		elseif obj_of(o.id) then
 			carry_out(q, o, "it came home")
 		else
@@ -876,18 +919,23 @@ local function on_do(t, from)
 	local q = tonumber(t.q)
 	if not q then return end
 	if done[q] then return qc().send("far_ack", { q = q, r = 1 }, 0) end
-	local obj = obj_of(tonumber(t.i))
-	if not obj then
+	local id = tonumber(t.i)
+	if t.v == "kill" and not coop_mode.writes(id) then return qc().send("far_ack", { q = q, r = 0 }, 0) end
+	local obj = obj_of(id)
+	local ok, err
+	if obj then
+		local f = DO[t.v]
+		if not f then return qc().send("far_ack", { q = q, r = 0 }, 0) end
+		ok, err = pcall(f, obj, t)
+	else
 		-- not online there: a squad and a held object of that level are still the map server's to release
-		local se = t.v == "release" and alife_object(tonumber(t.i))
+		local se = t.v == "release" and record(id)
 		if not se then return qc().send("far_ack", { q = q, r = 0 }, 0) end
-		safe_release_manager.release(se)
-		return qc().send("far_ack", { q = q, r = 1 }, 0)
+		ok, err = pcall(safe_release_manager.release, se)
 	end
-	local f = DO[t.v]
-	if f then
-		local ok, err = pcall(f, obj, t)
-		if not ok then qc().report(TAG, "order " .. tostring(t.v), err) end
+	if not ok then
+		qc().report(TAG, "order " .. tostring(t.v), err)
+		return qc().send("far_ack", { q = q, r = 0 }, 0)
 	end
 	done[q] = true
 	done_list[#done_list + 1] = q
@@ -899,9 +947,9 @@ local function on_ack(t, from)
 	if not (world_server() and coop_mode.from_level(from)) then return end
 	local q = tonumber(t.q)
 	local o = q and orders[q]
-	if not o then return end
+	if not o or sync_orders_epoch() then return end
 	stats.acks = stats.acks + 1
-	-- not online there yet: the tick asks again, a player near it brings it online; when it never comes the record takes the order
+	-- A failed attempt stays pending; only a successful acknowledgement ends it.
 	if t.r == 1 then forget(q) end
 end
 
@@ -1003,7 +1051,10 @@ function on_death(victim, killer)
 end
 
 local function on_unregister(se)
-	if se and se.id then heard[se.id], infos_given[se.id] = nil, nil end
+	local id = se and se.id
+	if not id then return end
+	heard[id], infos_given[id] = nil, nil
+	invalidate_orders(id)
 end
 
 local function on_vehicle_death(t, from)
@@ -1142,9 +1193,9 @@ local function tick()
 end
 
 function print_status()
-	qc().log(TAG, "scopes %d | orders %d, repeats while held %d, superseded %d, answered %d, on records %d, dropped %d, held now %d | deaths relayed %d | hits out %d, in %d | leaks %d",
-		stats.scopes, stats.orders, stats.repeats, stats.superseded, stats.acks, stats.on_record, stats.dropped, orders_held(),
-		stats.deaths, stats.hits_out, stats.hits_in, stats.leaks)
+	qc().log(TAG, "scopes %d | orders %d, repeats while held %d, superseded %d, answered %d, on records %d, dropped %d, invalidated %d, held now %d | deaths relayed %d | hits out %d, in %d | leaks %d | kill retries %d, held for writer %d",
+		stats.scopes, stats.orders, stats.repeats, stats.superseded, stats.acks, stats.on_record, stats.dropped, stats.invalidated, orders_held(),
+		stats.deaths, stats.hits_out, stats.hits_in, stats.leaks, stats.kill_retries, stats.kill_waits)
 end
 
 -- Everything that registers, patches the stock or swaps its globals runs from coop_mode.when_srv: nothing of it in the co-op.
