@@ -238,6 +238,26 @@ local function squad_at(id)
 	return se and se.clsid and se:clsid() == clsid.online_offline_group_s and se or nil
 end
 
+-- Completion can follow STATE_Read, which assigned the smart before all members existed.
+local function on_squad_complete(id)
+	if not map_server() or not coop_mode.leads_here() then return end
+	local squad = squad_at(id)
+	local row = squad and SIMBOARD and SIMBOARD.smarts[squad.smart_id]
+	if not row then return end
+	if not row.squads[squad.id] then
+		SIMBOARD:assign_squad_to_smart(squad, squad.smart_id)
+		return
+	end
+	local smart = row.smrt
+	for member in squad:squad_members() do
+		local obj = alife_object(member.id)
+		if obj and not smart.npc_info[obj.id] and not smart.arriving_npc[obj.id]
+			and not (smart.npc_to_register and smart.npc_to_register[obj.id]) then
+			smart:register_npc(obj)
+		end
+	end
+end
+
 -- What sim_squad_scripted keeps between updates and no packet carries while it lives.
 local function mind_of(se)
 	return {
@@ -301,6 +321,8 @@ function on_game_start()
 		coop_main.add_event_handler(EV_TARGETS, on_targets)
 		coop_main.add_event_handler(EV_CACHES, on_caches)
 		coop_main.add_event_handler(EV_ORDERS, on_orders)
+		AddScriptCallback("coop_squad_complete")
+		RegisterScriptCallback("coop_squad_complete", on_squad_complete)
 		RegisterScriptCallback("actor_on_update", on_update)
 		coop_quests_core.set_part("brain", coop_srv_levels_brain)
 	end)

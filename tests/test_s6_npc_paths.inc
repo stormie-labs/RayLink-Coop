@@ -97,7 +97,12 @@ struct FixtureAlife
 	CSE_ALifeDynamicObject* ID_to_entity(u16) { return nullptr; }
 	bool IsFreeID(u16) { return true; }
 	u16 PerformIDgen(u16 id) { return id; }
-	void register_object(CSE_ALifeDynamicObject* e, bool) { registered.emplace(e->ID, e); }
+	void register_object(CSE_ALifeDynamicObject* e, bool)
+	{
+		if (smart_cast<CSE_ALifeOnlineOfflineGroup*>(e))
+			e->m_tGraphID = kNoId; // on_before_register leaves an unbound squad outside the graph
+		registered.emplace(e->ID, e);
+	}
 	void switch_online(CSE_ALifeDynamicObject* e) { ++switches; e->m_bOnline = true; }
 };
 
@@ -426,6 +431,17 @@ constexpr Expected none{20.f, 0, vote, vote, false, false};
 	}
 MODE_CASES(NPC_PATHS)
 #undef NPC_PATHS
+
+TEST(npc_s6_a_wire_squad_keeps_its_map_on_the_map_server)
+{
+	process("map_server", true);
+	check_spawn(0, Placement::Offline, true, 1);
+	CHECK_EQ(alife.object(kSpawn, true)->m_tGraphID, u16{1});
+
+	process("coop_client", true);
+	check_spawn(0, Placement::Offline, true, 1);
+	CHECK_EQ(alife.object(kSpawn, true)->m_tGraphID, kNoId);
+}
 
 TEST(npc_s6_reports_map_server_during_world_apply)
 {
