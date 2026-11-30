@@ -715,10 +715,42 @@ def public_engine_main(run: Runner, root: pathlib.Path, stable: bool) -> str:
     return main
 
 
+def private_coop_path(path: str) -> bool:
+    allowed = {"docs/COOP_API.md", "docs/debug.md", "docs/debug.ru.md",
+               "docs/game-settings.md", "docs/game-settings.ru.md"}
+    first = path.split("/", 1)[0].lower()
+    return (first in {".claude", ".codex", ".opencode", ".agents"}
+            or path.lower().startswith("tests/tools/fixtures/schedule/build-57/")
+            or (first == "docs" and path not in allowed)
+            or ("/" not in path and pathlib.PurePosixPath(path).suffix.lower()
+                in {".md", ".rst", ".adoc", ".pdf", ".doc", ".docx", ".odt"}
+                and path not in {"README.md", "README.ru.md"}))
+
+
+def check_public_sources(root: pathlib.Path, verified: dict, run: Runner) -> None:
+    history = must(run, ["git", "-c", "core.quotePath=false", "log", "--full-history", "--diff-merges=separate",
+                         "--root", "--no-renames",
+                         "--format=", "--name-only", "-z", verified["project"]], root)
+    for path in history.split("\0"):
+        path = path.lstrip("\n")
+        if private_coop_path(path):
+            raise Refused(f"internal path in Coop history: {path}")
+    tree = must(run, ["git", "-c", "core.quotePath=false", "ls-tree", "-rz", "--name-only",
+                      verified["engine"]], root / "engine")
+    for path in tree.split("\0"):
+        lower = path.lower()
+        if lower in {"headless_audit.md", "src/xrgame/coop/readme.md", "agents.md", "claude.md", "tz.md", "spec.md",
+                     "design.md", "modlog.md", "docs/code_rules.md", "docs/testers.md"} or lower.startswith(
+                         ("docs/plans/", "docs/reviews/", "logic-md/", "temp/")):
+            raise Refused(f"internal path in Engine tree: {path}")
+
+
 def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step]:
     work = root / n.work
     verified = load_verified(n, root, run)
     engine = root / "engine"
+    if not dry_run:
+        check_public_sources(root, verified, run)
     if dry_run:
         snapshot = "<snapshot of the engine tree on the public main>"
         print(f"would check: {n.channel} release tags of {COOP_REPO} (the gated range starts at the last published one"

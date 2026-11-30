@@ -83,6 +83,9 @@ class Fake:
             return done(args, self.untracked if "--untracked-files=all" in args else "")  # clean trees
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             return done(args, "", 0 if args[3] == args[4] or (args[3], args[4]) in self.ancestors else 1)
+        if args[:4] in (["git", "-c", "core.quotePath=false", "log"],
+                        ["git", "-c", "core.quotePath=false", "ls-tree"]):
+            return done(args)
         network = args[:2] in (["git", "ls-remote"], ["git", "push"], ["gh", "api"], ["gh", "release"]) \
             or args[:2] == ["git", "commit-tree"]
         if network and not self.network:
@@ -1341,3 +1344,59 @@ def test_round8_publish_github_says_why_a_point_build_is_no_stable_build(tmp_pat
     code, out, calls = publish_github(tmp_path, BUILD="57.1")
     assert code == 2 and calls == [], out + str(calls)
     assert "whole number" in out and "release.py --channel dev --build 57.1" in out, out
+
+
+@pytest.mark.parametrize("path", ["TZ.md", "PRIVATE.PDF", "docs/TESTERS.md", ".codex/config",
+                                  "tests/tools/fixtures/schedule/build-57/plan.json"])
+def test_docguard_private_coop(path):
+    assert release.private_coop_path(path)
+
+@pytest.mark.parametrize("path", ["README.md", "README.ru.md", "docs/COOP_API.md", "docs/debug.md",
+                                  "docs/debug.ru.md", "docs/game-settings.md", "docs/game-settings.ru.md", "src/foo.md"])
+def test_docguard_public_coop(path):
+    assert not release.private_coop_path(path)
+
+@pytest.mark.parametrize("repo,path", [("coop", "TZ.md"), ("engine", "HEADLESS_AUDIT.md"),
+                                       ("engine", "src/xrGame/coop/README.md"), ("engine", "temp/notes.txt")])
+def test_docguard_draft_refuses_before_network(tmp_path, repo, path):
+    n = release.names_for("dev", "57")
+    verified(tmp_path, n)
+    fake = Fake(tmp_path, network=False)
+    def runner(args, cwd):
+        if args[:5] == ["git", "-c", "core.quotePath=false", "log", "--full-history"]:
+            fake.calls.append(args)
+            return done(args, path + "\0" if repo == "coop" else "README.md\0")
+        if args[:4] == ["git", "-c", "core.quotePath=false", "ls-tree"]:
+            fake.calls.append(args)
+            return done(args, path + "\0" if repo == "engine" else "")
+        return fake(args, cwd)
+    with pytest.raises(release.Refused, match=re.escape(path)):
+        release.draft(n, tmp_path, runner, dry_run=False)
+    assert not any(c[:2] in (["git", "ls-remote"], ["git", "push"], ["gh", "api"], ["gh", "release"])
+                   or c[:2] == ["git", "commit-tree"] for c in fake.calls)
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_docguard_checks_private_path_added_only_by_merge(tmp_path, deleted):
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+                                        *args], cwd=tmp_path, stderr=subprocess.STDOUT, text=True).strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "log.diffMerges", "off")
+    git("commit", "-qm", "start", "--allow-empty")
+    git("switch", "-c", "side")
+    git("commit", "-qm", "side", "--allow-empty")
+    git("switch", "main")
+    git("merge", "--no-ff", "--no-commit", "side")
+    note = tmp_path / "TZ.md"
+    note.write_text("fixture", encoding="utf-8")
+    git("add", "TZ.md")
+    git("commit", "-qm", "add note inside merge")
+    if deleted:
+        git("rm", "TZ.md")
+        git("commit", "-qm", "delete note")
+
+    sha = git("rev-parse", "HEAD")
+    with pytest.raises(release.Refused, match="internal path in Coop history: TZ.md"):
+        release.check_public_sources(tmp_path, {"project": sha, "engine": ENGINE}, release.default_runner)
