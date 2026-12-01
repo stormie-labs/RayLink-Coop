@@ -495,6 +495,94 @@ function pump.up_set(v)
 	if type(v) == "table" and type(v.c) == "number" and v.a == true then pump.hostile[v.c] = true end
 end
 
+-- GAMMA's repeatable Radio Silence keeps a private per-task spawn latch across
+-- completions. Reset only after acceptance, never on_job_descr (merely an offer).
+local function patch_radio_silence()
+	local id = "simulation_task_52"
+	local function authority()
+		return qc.active() and (coop_mode.decides_world() or coop_mode.leads_here())
+	end
+	local tsf = coop_util.module("task_status_functor")
+	local fate = tsf and tsf.fate_task
+	if type(fate) ~= "function" then return end
+	local dead
+	if debug and debug.getupvalue then
+		for i = 1, 255 do
+			local name, value = debug.getupvalue(fate, i)
+			if not name then break end
+			if name == "is_dead_spawned" and type(value) == "table" then dead = value break end
+		end
+	end
+	if not dead then qc.log(TAG, "! Radio Silence spawn latch unavailable; repeat spawning cannot be repaired") end
+	local function reset_repeat()
+		for _, suffix in ipairs({ "_dead_spawned", "_item_spawned", "_target_found" }) do
+			db.actor:disable_info_portion(id .. suffix)
+		end
+		if dead then dead[id] = nil end
+	end
+	tsf.fate_task = function(tsk, task_id, ...)
+		if task_id == id and authority() and tsk then
+			local var = load_var(db.actor, id)
+			-- Migrate a saved broken repeat, including the false stage 4. A
+			-- real spawn leaves a target/corpse list; while its timers are still
+			-- queued it has ONLY the private latch. That latch alone must never
+			-- restart the quest and create a second squad on the next check.
+			if type(var) == "table" and var.item_2_id == nil and var.target_id == nil
+				and (var.dead_npcs == nil or (type(var.dead_npcs) == "table" and next(var.dead_npcs) == nil))
+				and (tsk.stage == 0 or tsk.stage == 1 or tsk.stage == 2 or tsk.stage == 4)
+				and db.actor:get_task(id, true)
+				and (has_alife_info(id .. "_target_found") or has_alife_info(id .. "_dead_spawned")
+					or has_alife_info(id .. "_item_spawned")) then
+				reset_repeat()
+				tsk.stage = 0
+			end
+			-- An active save with an actual target retains all progress. The stock
+			-- treats a stale found flag plus NO new PDA id as already delivered.
+			if (tsk.stage == 0 or tsk.stage == 1) and type(var) == "table"
+				and var.item_2_id == nil and has_alife_info(id .. "_target_found") then
+				db.actor:disable_info_portion(id .. "_target_found")
+			end
+		end
+		return fate(tsk, task_id, ...)
+	end
+	local tm = coop_util.module("task_manager")
+	local cls = tm and tm.CRandomTask
+	if cls and type(cls.give_task) == "function" then
+		local give = cls.give_task
+		cls.give_task = function(self, task_id, ...)
+			local fresh = task_id == id and authority() and not db.actor:get_task(id, true)
+			local result = { give(self, task_id, ...) }
+			if fresh and db.actor:get_task(id, true) then
+				local var = load_var(db.actor, id)
+				if type(var) == "table" and var.item_2_id == nil and var.target_id == nil then
+					reset_repeat()
+				end
+			end
+			return unpack(result)
+		end
+	end
+	local xe = coop_util.module("xr_effects")
+	if xe and type(xe.remove_quest_item) == "function" then
+		local remove = xe.remove_quest_item
+		xe.remove_quest_item = function(actor, npc, p, ...)
+			if not (type(p) == "table" and p[1] == id and authority()) then return remove(actor, npc, p, ...) end
+			local var = load_var(db.actor, id)
+			if type(var) ~= "table" then return end
+			-- The stock requires an online object. A remote/offline PDA can
+			-- survive pstor_reset, losing its only reliable identity. Use the
+			-- saved server id AND section; never search inventories by section.
+			for _, n in ipairs({ "1", "2" }) do
+				local item_id, sec = var["item_" .. n .. "_id"], var["item_" .. n .. "_sec"]
+				local se = type(item_id) == "number" and alife_object(item_id)
+				if se and type(sec) == "string" and se:section_name() == sec then
+					alife_release_id(item_id)
+					news_manager.relocate_item(db.actor, "out", sec, 1)
+				end
+			end
+		end
+	end
+end
+
 local function patch_task_types()
 	local tsf = coop_util.module("task_status_functor")
 	local tf = coop_util.module("task_functor")
@@ -873,6 +961,7 @@ local function install()
 	for _, s in ipairs({
 		{ "check_task", patch_check_task }, { "has_item_by_id", patch_has_item_by_id },
 		{ "conditions", patch_conditions }, { "dialog conditions", patch_dialog_conditions }, { "host data conditions", patch_host_data_conditions }, { "task types", patch_task_types },
+		{ "Radio Silence", patch_radio_silence },
 		{ "pump stage 2", pump.install_stage_two },
 		{ "client removal", patch_client_removal }, { "client relocate", patch_client_relocate },
 	}) do
