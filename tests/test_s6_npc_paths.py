@@ -5,6 +5,7 @@ parity against engine HEAD, or --source-dir for a copy with probe edits.
 """
 
 import argparse
+import posixpath
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +30,8 @@ def fixture(source):
     dispatch = definitions(level_mode, "void level_entity_up(", indent="\t")
     xfer = source("srv/coop_levels_xfer.cpp")
     spawn_commit = source("coop_spawn_commit.cpp")
+    process_spawn = source("../xrServer_process_spawn.cpp")
+    spawn_send = process_spawn[process_spawn.index("NET_Packet Packet;"):process_spawn.index("\n\tif (!tpExistedEntity)", process_spawn.index("NET_Packet Packet;"))]
     parts = {
         "OBSERVER": definitions(source("coop_alife.cpp"), "float observer_distance("),
         "APPLY": definitions(entities, "bool client_applying(", "ClientApply::ClientApply(", "ClientApply::~ClientApply("),
@@ -38,14 +41,34 @@ def fixture(source):
         "COMMIT_STATE": "\n\n".join([
             definition(spawn_commit, "struct Pending") + ";",
             declaration(spawn_commit, "xr_map<u16, Pending> g_pending"),
+            declaration(spawn_commit, "u64 g_token"),
+            declaration(spawn_commit, "constexpr u64 kMaxWaitMs"),
+            declaration(spawn_commit, "constexpr u64 kTrailerMagic"),
+            declaration(spawn_commit, "constexpr u32 kTrailerSize"),
+            definition(spawn_commit, "struct Ticket") + ";",
             *(definition(spawn_commit, signature) for signature in (
                 "Pending* pending(u16 id)", "Pending* pending(const CSE_ALifeDynamicObject* e)",
-                "CSE_ALifeOnlineOfflineGroup* squad_of(", "bool has_pending_member(",
+                "CSE_ALifeOnlineOfflineGroup* squad_of(", "u64 begin(", "Ticket ticket(", "void report(",
+                "Result body_result(", "bool has_pending_member(", "void log_failure(", "void finish_squad(",
             )),
         ]),
-        "COMMIT_HOOKS": "\n\n".join(definition(spawn_commit, signature) for signature in (
-            "void forget(u16 id)\n{", "bool online_for_publication(",
-        )),
+        "COMMIT_DECLARATIONS": "\n\n".join([
+            definition(source("coop_spawn_commit.h"), "class SwitchScope") + ";",
+            definition(source("coop_spawn_commit.h"), "class Receipt") + ";",
+            declaration(source("coop_spawn_commit.h"), "bool stamp_local_spawn("),
+        ]),
+        "COMMIT_HOOKS": "\n\n".join([
+            *(definition(spawn_commit, signature) for signature in (
+                "SwitchScope::SwitchScope(CSE_ALifeDynamicObject*", "SwitchScope::SwitchScope(CSE_ALifeOnlineOfflineGroup*",
+                "SwitchScope::~SwitchScope(", "bool stamp_local_spawn(", "void discard(", "Receipt::Receipt(",
+                "Receipt::~Receipt(", "bool Receipt::no_factory(", "bool Receipt::bad_read(", "void Receipt::defer(",
+                "void forget(u16 id)\n{", "bool online_for_publication(", "void reset()", "void frame()",
+            )),
+            *(definition(spawn_commit, signature) for signature in ("bool defer_local_spawn(",) if signature in spawn_commit),
+        ]),
+        "STOCK_SEND": spawn_send.replace("coop::spawn_commit::", "npc_fixture::spawn_commit::"),
+        "CONNECT_SPAWN": definition(source("../xrServer_CL_connect.cpp"), "void xrServer::Perform_connect_spawn(").replace(
+            "coop::spawn_commit::", "npc_fixture::spawn_commit::"),
         "ENTITY_HOOKS": definitions(entities, "bool host_records(", "void host_on_entity_registered(",
                                     "void host_on_entity_released("),
         "EVENT_RECORDS": definitions(events, "struct ParentChange", "struct Death"),
@@ -78,7 +101,7 @@ def main():
 
     def source(name):
         if args.head:
-            path = f"src/xrGame/coop/{name}"
+            path = posixpath.normpath(f"src/xrGame/coop/{name}")
             data = subprocess.check_output(["git", "-C", str(ENGINE), "show", f"HEAD:{path}"])
             return data.decode("utf-8-sig").replace("\r\n", "\n")
         return (args.source_dir / name).read_text(encoding="utf-8-sig")

@@ -9,6 +9,7 @@
 #include "coop_spawn_commit_rules.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <optional>
@@ -39,6 +40,10 @@ namespace reconcile = coop::reconcile;
 constexpr u16 kActor = 0, kNoId = 0xffff;
 constexpr u16 kSpawn = 100, kReleased = 101, kItem = 102, kOldParent = 103, kNewParent = 104, kVictim = 105, kKiller = 106;
 constexpr float flt_max = std::numeric_limits<float>::max();
+constexpr u32 NET_PacketSizeLimit = 256;
+constexpr bool TRUE = true, FALSE = false;
+constexpr u16 M_SPAWN_UPDATE = 1, M_SPAWN_OBJECT_PHANTOM = 2, M_SPAWN_OBJECT_ASPLAYER = 4;
+#define VERIFY(value) CHECK(value)
 
 struct Fvector
 {
@@ -49,21 +54,49 @@ struct Fvector
 
 struct NET_Packet
 {
-	struct { u8 data[32]; u16 count; } B{};
+	struct { u8 data[NET_PacketSizeLimit]; u16 count; } B{};
 	u32 r_pos = 0;
+	template <typename T> void write(T value) { std::memcpy(B.data + B.count, &value, sizeof(value)); B.count += sizeof(value); }
+	void w_u64(u64 value) { write(value); }
+	void w_u16(u16 value) { write(value); }
 	void r_begin(u16& type) { type = 0; }
 	void r_stringZ(string64& section) { std::copy_n("fixture", sizeof("fixture"), section); }
 };
 
-struct CSE_Abstract { virtual ~CSE_Abstract() = default; };
-struct CSE_ALifeDynamicObject : CSE_Abstract
+struct ClientID { u32 value = 0; void set(u32 id) { value = id; } };
+struct Flags16
 {
+	u16 value = 0;
+	bool is(u16 flag) const { return (value & flag) != 0; }
+	void set(u16 flag, bool on) { value = on ? value | flag : value & ~flag; }
+};
+struct xrClientData;
+struct CSE_Abstract
+{
+	virtual ~CSE_Abstract() = default;
 	u16 ID = kNoId, ID_Parent = kNoId, m_tGraphID = kNoId;
+	xrClientData* owner = nullptr;
+	bool net_Processed = false;
+	Flags16 s_flags;
+	u16 spawn_size = sizeof(u16);
+	void Spawn_Write(NET_Packet& packet, bool) { packet.B.count = 0; packet.w_u16(ID); packet.B.count = spawn_size; }
+	void UPDATE_Write(NET_Packet&) {}
+	void set_name_replace(const char*) {}
+};
+struct CSE_ALifeObject : CSE_Abstract
+{
+	std::vector<u8> client_data;
+	bool keep_saved_data_anyway() const { return false; }
+};
+struct CSE_ALifeDynamicObject : CSE_ALifeObject
+{
 	u32 m_tNodeID = 0;
 	bool m_bOnline = false;
 	std::string s_name = "fixture";
 	Fvector o_Position, o_Angle;
 	xr_vector<u16> children;
+	u32 rollbacks = 0;
+	void switch_offline() { ++rollbacks; m_bOnline = false; }
 	virtual LPCSTR __stdcall name() const { return s_name.c_str(); }
 	const char* name_replace() const { return "fixture"; }
 	void Spawn_Read(NET_Packet&) {}
@@ -75,6 +108,31 @@ struct CSE_ALifeOnlineOfflineGroup : CSE_ALifeDynamicObject
 	std::map<u16, CSE_ALifeMonsterAbstract*> members;
 	const auto& squad_members() const { return members; }
 };
+struct ClientState { const char* getName() const { return "fixture"; } };
+struct xrClientData { ClientID ID; CSE_Abstract* owner = nullptr; ClientState* ps = nullptr; };
+u32 net_flags(bool, bool) { return 0; }
+bool psNET_direct_connect = false;
+struct xrServer
+{
+	xrClientData local{{1}}, remote{{2}};
+	std::map<u16, CSE_Abstract*> entities;
+	xr_vector<u16> conn_spawned_ids;
+	std::vector<std::pair<u32, NET_Packet>> sent;
+	xrClientData* GetServerClient() { return &local; }
+	CSE_Abstract* ID_to_entity(u16 id) const
+	{
+		const auto it = entities.find(id);
+		return it == entities.end() ? nullptr : it->second;
+	}
+	void SendTo(ClientID client, const NET_Packet& packet, u32) { sent.emplace_back(client.value, packet); }
+	void SendBroadcast(ClientID client, const NET_Packet& packet, u32) { sent.emplace_back(client.value, packet); }
+	void initial_spawn(CSE_Abstract* E, xrClientData* CL);
+	void Perform_connect_spawn(CSE_Abstract* E, xrClientData* CL, NET_Packet& P);
+} server;
+struct FixtureLevel { bool bReady = false; xrServer* Server = &server; };
+FixtureLevel level;
+FixtureLevel* g_pGameLevel = &level;
+FixtureLevel& Level() { return *g_pGameLevel; }
 template <typename T, typename U> T smart_cast(U* p) { return dynamic_cast<T>(p); }
 
 struct FixtureAlife
@@ -121,8 +179,9 @@ struct Manager
 {
 	bool running = false;
 	uint8_t roles = 0;
+	u32 clock = 0;
 	bool active() const { return running; }
-	unsigned now_ms() const { return 0; }
+	u32 now_ms() const { return clock; }
 };
 Manager& mgr() { static Manager manager; return manager; }
 bool is_map_server() { return coop::has(mgr().roles, coop::ProcessRole::MapServer); }
@@ -208,6 +267,7 @@ struct Mode
 	std::optional<t::FakeMode> answers;
 	bool decides_world() const { return answers->decides_world(); }
 	bool leads_level() const { return answers->leads_level(); }
+	bool decides_here() const { return decides_world() || leads_level(); }
 	Where where(PeerId peer) const { return answers->where(peer); }
 	LevelSide* level() { return answers->level() ? &map_side : nullptr; }
 	bool online_elsewhere(u16 id) const { return answers->online_elsewhere(id); }
@@ -231,8 +291,18 @@ bool is_player_character(const CSE_Abstract*) { return false; }
 }
 namespace spawn_commit
 {
-using coop::spawn_commit::Attempt;
-using coop::spawn_commit::published_online;
+using namespace coop::spawn_commit;
+// PRODUCTION_COMMIT_DECLARATIONS
+void forget(u16 id);
+}
+namespace entities
+{
+bool game_object_here(u16 id);
+void host_on_switch(CSE_ALifeDynamicObject* entity, bool online);
+}
+void F_entity_Destroy(CSE_Abstract* e) { CHECK(e == nullptr); }
+namespace spawn_commit
+{
 namespace
 {
 template <typename K, typename V> using xr_map = std::map<K, V>;
@@ -240,6 +310,11 @@ template <typename K, typename V> using xr_map = std::map<K, V>;
 }
 // PRODUCTION_COMMIT_HOOKS
 }
+void xrServer::initial_spawn(CSE_Abstract* E, xrClientData* CL)
+{
+	// PRODUCTION_STOCK_SEND
+}
+// PRODUCTION_CONNECT_SPAWN
 namespace writing { bool writes(u16) { return false; } }
 namespace net { void client_send(coop::Msg, const Writer&) {} }
 namespace requests
@@ -261,12 +336,14 @@ bool spawn_group = false;
 CSE_ALifeDynamicObject normal_spawn;
 CSE_ALifeOnlineOfflineGroup group_spawn;
 CSE_Abstract* F_entity_Create(const char*) { return spawn_group ? &group_spawn : &normal_spawn; }
-void F_entity_Destroy(CSE_Abstract* e) { CHECK(e == nullptr); }
 void apply_update(CSE_ALifeDynamicObject*, const NET_Packet&) {}
 void bring_child_online(CSE_ALifeDynamicObject* e) { alife.switch_online(e); }
 void client_on_destroy(PeerId, Reader&) { CHECK(false); }
 // every fixture spawn is new here: nothing is replaced, every clone state is empty
-bool game_object_here(u16) { return false; }
+std::set<u16> local_bodies;
+std::vector<std::pair<u16, bool>> switch_reports;
+bool game_object_here(u16 id) { return local_bodies.count(id) != 0; }
+void host_on_switch(CSE_ALifeDynamicObject* e, bool online) { switch_reports.emplace_back(e->ID, online); }
 void client_remove(u16) { CHECK(false); }
 void squads_made_whole(const CSE_ALifeDynamicObject*) {}
 bool mirror_log_allowed() { return false; }
@@ -461,6 +538,303 @@ TEST(npc_s6_observer_coop_host_startup)
 TEST(npc_s6_observer_world_server_startup)
 {
 	check_observer("world_server", false, flt_max, false, 0);
+}
+
+void prepare_commit(const char* name, CSE_ALifeDynamicObject& e)
+{
+	process(name, std::string_view(name) != "none");
+	spawn_commit::reset();
+	server = {};
+	level = {};
+	psNET_direct_connect = false;
+	entities::local_bodies.clear();
+	entities::switch_reports.clear();
+	e.ID = kSpawn;
+	e.m_bOnline = true;
+	alife.registered[e.ID] = &e;
+	server.entities[e.ID] = &e;
+}
+
+NET_Packet connect_spawn(CSE_Abstract& e, bool local)
+{
+	server.conn_spawned_ids.clear();
+	e.net_Processed = false; // SendConnectionData resets this for each connecting client.
+	NET_Packet packet;
+	server.Perform_connect_spawn(&e, local ? &server.local : &server.remote, packet);
+	return packet;
+}
+
+void check_deferred_initial(const char* name)
+{
+	CSE_ALifeDynamicObject e;
+	prepare_commit(name, e);
+	{
+		spawn_commit::SwitchScope scope(&e, true);
+		server.initial_spawn(&e, nullptr); // SLS_Default runs before the local client exists.
+	}
+	REQUIRE(spawn_commit::pending(&e) != nullptr);
+	CHECK_EQ(spawn_commit::body_result(&e), spawn_commit::Result::Wait);
+	CHECK(!spawn_commit::online_for_publication(&e, true));
+	CHECK(server.sent.empty());
+	connect_spawn(e, true); // Connection packets still obey the level-ready guard.
+	CHECK(server.sent.empty());
+	CHECK(!spawn_commit::pending(&e)->stamped);
+	level.bReady = true;
+	e.spawn_size = NET_PacketSizeLimit - spawn_commit::kTrailerSize;
+	connect_spawn(e, true);
+	CHECK(server.sent.empty());
+	CHECK(!spawn_commit::pending(&e)->stamped);
+	e.spawn_size = sizeof(u16);
+	CSE_ALifeDynamicObject replacement;
+	replacement.ID = e.ID;
+	alife.registered[e.ID] = &replacement;
+	connect_spawn(e, true);
+	CHECK(server.sent.empty());
+	CHECK(!spawn_commit::pending(&e)->stamped);
+	alife.registered[e.ID] = &e;
+	server.entities[e.ID] = &replacement;
+	connect_spawn(e, true);
+	CHECK(server.sent.empty());
+	CHECK(!spawn_commit::pending(&e)->stamped);
+	server.entities[e.ID] = &e;
+	mgr().clock = spawn_commit::kMaxWaitMs - 1;
+	spawn_commit::frame();
+	REQUIRE(spawn_commit::pending(&e) != nullptr);
+	const u64 token = spawn_commit::pending(&e)->attempt.token;
+	level.bReady = true; // Load precedes net_start_client6's request for connection data.
+	psNET_direct_connect = true; // A remote connection never borrows the direct client's receipt.
+	const auto remote = connect_spawn(e, false);
+	CHECK_EQ(spawn_commit::ticket(remote).token, u64{0});
+	CHECK(!spawn_commit::pending(&e)->stamped);
+	CHECK_EQ(spawn_commit::pending(&e)->attempt.token, token);
+	NET_Packet packet = connect_spawn(e, true);
+	CHECK_EQ(spawn_commit::ticket(packet).token, token);
+	CHECK(spawn_commit::pending(&e)->stamped);
+	CHECK_EQ(spawn_commit::pending(&e)->started, mgr().clock);
+	mgr().clock = spawn_commit::kMaxWaitMs + 1;
+	spawn_commit::frame(); // The receipt deadline starts when the actual local packet was queued.
+	CHECK(e.m_bOnline);
+	REQUIRE(spawn_commit::pending(&e) != nullptr);
+	CHECK(entities::switch_reports.empty());
+	{
+		spawn_commit::Receipt receipt(packet);
+		CHECK(!receipt.stale());
+		entities::local_bodies.insert(e.ID);
+		receipt.succeed();
+	}
+	spawn_commit::frame();
+	CHECK(e.m_bOnline);
+	CHECK_EQ(e.rollbacks, u32{0});
+	CHECK_EQ(entities::switch_reports.size(), size_t{1});
+	CHECK(spawn_commit::online_for_publication(&e, true));
+	spawn_commit::frame();
+	CHECK_EQ(entities::switch_reports.size(), size_t{1});
+}
+
+TEST(npc_initial_spawn_connects_on_coop_host) { check_deferred_initial("coop_host"); }
+TEST(npc_initial_spawn_connects_on_map_server) { check_deferred_initial("map_server"); }
+
+void check_commit_failures(const char* name)
+{
+	for (bool connect : {false, true})
+	{
+		CSE_ALifeDynamicObject e;
+		prepare_commit(name, e);
+		{
+			spawn_commit::SwitchScope scope(&e, true);
+			server.initial_spawn(&e, nullptr);
+		}
+		if (connect)
+		{
+			level.bReady = true;
+			mgr().clock = 25;
+			connect_spawn(e, true);
+		}
+		mgr().clock += spawn_commit::kMaxWaitMs;
+		spawn_commit::frame();
+		CHECK(!e.m_bOnline);
+		CHECK_EQ(e.rollbacks, u32{1});
+		CHECK(entities::switch_reports.empty());
+		CHECK(spawn_commit::g_pending.empty());
+	}
+	for (u8 outcome : {u8{0}, u8{1}, u8{2}, u8{3}})
+	{
+		CSE_ALifeDynamicObject e;
+		prepare_commit(name, e);
+		level.bReady = true;
+		{
+			spawn_commit::SwitchScope scope(&e, true);
+			if (outcome != 3)
+			{
+				server.initial_spawn(&e, &server.local);
+			}
+		}
+		if (outcome != 3)
+		{
+			REQUIRE(!server.sent.empty());
+			NET_Packet packet = server.sent.front().second;
+			REQUIRE(spawn_commit::ticket(packet).token != 0);
+			if (outcome == 2)
+			{
+				spawn_commit::discard(packet);
+			}
+			else
+			{
+				spawn_commit::Receipt receipt(packet);
+				CHECK(!receipt.stale());
+				if (outcome == 1)
+				{
+					receipt.succeed(); // A successful receipt without a real body still fails closed.
+				}
+			}
+		}
+		spawn_commit::frame();
+		CHECK(!e.m_bOnline);
+		CHECK_EQ(e.rollbacks, u32{1});
+		CHECK(entities::switch_reports.empty());
+	}
+}
+
+TEST(npc_commit_failures_stay_closed_on_coop_host) { check_commit_failures("coop_host"); }
+TEST(npc_commit_failures_stay_closed_on_map_server) { check_commit_failures("map_server"); }
+
+void check_stale_and_retry(const char* name)
+{
+	CSE_ALifeDynamicObject e;
+	prepare_commit(name, e);
+	level.bReady = true;
+	{
+		spawn_commit::SwitchScope scope(&e, true);
+		server.initial_spawn(&e, &server.local);
+	}
+	REQUIRE(!server.sent.empty());
+	NET_Packet old = server.sent.front().second;
+	const u64 old_token = spawn_commit::ticket(old).token;
+	REQUIRE(old_token != 0);
+	spawn_commit::forget(e.ID);
+	server.sent.clear();
+	level.bReady = false;
+	{
+		spawn_commit::SwitchScope scope(&e, true);
+		server.initial_spawn(&e, nullptr);
+	}
+	REQUIRE(spawn_commit::pending(&e) != nullptr);
+	CHECK(spawn_commit::pending(&e)->attempt.token != old_token);
+	{
+		spawn_commit::Receipt stale(old);
+		CHECK(stale.stale());
+		stale.succeed();
+	}
+	CHECK_EQ(spawn_commit::body_result(&e), spawn_commit::Result::Wait);
+	level.bReady = true;
+	NET_Packet fresh = connect_spawn(e, true);
+	{
+		spawn_commit::Receipt receipt(fresh);
+		CHECK(!receipt.stale());
+		receipt.defer();
+	}
+	CHECK_EQ(spawn_commit::body_result(&e), spawn_commit::Result::Wait);
+	{
+		spawn_commit::Receipt receipt(fresh);
+		CHECK(!receipt.stale());
+		entities::local_bodies.insert(e.ID);
+		receipt.succeed();
+	}
+	spawn_commit::frame();
+	CHECK(e.m_bOnline);
+	CHECK_EQ(entities::switch_reports.size(), size_t{1});
+	spawn_commit::reset();
+	{ spawn_commit::Receipt stale(fresh); CHECK(stale.stale()); }
+}
+
+TEST(npc_stale_receipt_cannot_finish_retry_on_coop_host) { check_stale_and_retry("coop_host"); }
+TEST(npc_stale_receipt_cannot_finish_retry_on_map_server) { check_stale_and_retry("map_server"); }
+
+void check_deferred_squad(const char* name, bool failed_member)
+{
+	CSE_ALifeOnlineOfflineGroup squad;
+	prepare_commit(name, squad);
+	CSE_ALifeMonsterAbstract first, last;
+	first.ID = kItem;
+	last.ID = kReleased;
+	first.m_bOnline = last.m_bOnline = true;
+	first.m_group_id = last.m_group_id = squad.ID;
+	squad.members = {{first.ID, &first}, {last.ID, &last}};
+	for (auto* e : {&first, &last})
+	{
+		alife.registered[e->ID] = e;
+		server.entities[e->ID] = e;
+	}
+	{
+		spawn_commit::SwitchScope group_scope(&squad);
+		for (auto* e : {&first, &last})
+		{
+			spawn_commit::SwitchScope member_scope(e, false);
+			server.initial_spawn(e, nullptr);
+		}
+	}
+	spawn_commit::frame();
+	CHECK_EQ(squad.rollbacks, u32{0});
+	CHECK(entities::switch_reports.empty());
+	level.bReady = true;
+	for (auto* e : {&first, &last})
+	{
+		NET_Packet packet = connect_spawn(*e, true);
+		{
+			spawn_commit::Receipt receipt(packet);
+			CHECK(!receipt.stale());
+			if (!failed_member || e == &first)
+			{
+				entities::local_bodies.insert(e->ID);
+				receipt.succeed();
+			}
+		}
+		spawn_commit::frame();
+		if (e == &first)
+		{
+			CHECK(entities::switch_reports.empty());
+			CHECK_EQ(squad.rollbacks, u32{0});
+		}
+	}
+	CHECK_EQ(squad.rollbacks, failed_member ? u32{1} : u32{0});
+	CHECK_EQ(entities::switch_reports.size(), failed_member ? size_t{0} : size_t{1});
+	CHECK(spawn_commit::g_pending.empty());
+}
+
+TEST(npc_initial_squad_waits_for_all_bodies_on_coop_host)
+{
+	check_deferred_squad("coop_host", false);
+	check_deferred_squad("coop_host", true);
+}
+
+TEST(npc_initial_squad_waits_for_all_bodies_on_map_server)
+{
+	check_deferred_squad("map_server", false);
+	check_deferred_squad("map_server", true);
+}
+
+TEST(npc_untracked_stock_spawn_keeps_connection_bytes)
+{
+	for (const char* name : {"none", "coop_host", "map_server"})
+	{
+		CSE_ALifeDynamicObject e, tracked;
+		prepare_commit(name, e);
+		if (mgr().active())
+		{
+			tracked.ID = kReleased;
+			spawn_commit::SwitchScope scope(&tracked, true);
+			server.initial_spawn(&tracked, nullptr);
+		}
+		server.sent.clear();
+		server.initial_spawn(&e, nullptr);
+		REQUIRE(server.sent.size() == 1);
+		CHECK_EQ(server.sent.front().second.B.count, sizeof(u16));
+		NET_Packet local = connect_spawn(e, true);
+		CHECK_EQ(local.B.count, sizeof(u16));
+		NET_Packet remote = connect_spawn(e, false);
+		CHECK_EQ(remote.B.count, sizeof(u16));
+	}
+	spawn_commit::reset();
 }
 } // namespace npc_fixture
 
