@@ -169,11 +169,55 @@ local function matches_instance(id, current, record, wire_stamp)
 	return coop_trust.pass("item_state_instance", matches, "item %s: weapon instance changed", tostring(id)) and matches
 end
 
+-- The bounds of the codec (coop_mods_core.ser): a table this deep, or more pairs than this in one value, never travels.
+local SER_DEPTH, SER_ITEMS = 12, 50000
+
+-- Proves `a` and `b` travel as the same value through the codec, whatever order pairs walks them in, without
+-- serializing either: numbers (not NaN), strings, booleans and tables of them under the codec's bounds. used: the pairs
+-- counted so far. -> the pairs counted, or false when equality is not proven (a difference, or what the codec would drop
+-- or refuse: another type, a NaN, a key of another type, the bounds); the caller then asks the codec.
+local function proven_equal(a, b, depth, used)
+	local ta = type(a)
+	if ta ~= "table" then
+		return (ta == "string" or ta == "boolean" or (ta == "number" and a == a)) and a == b and used
+	end
+	if type(b) ~= "table" or depth >= SER_DEPTH then return false end
+	local keys = 0
+	for k, x in pairs(a) do
+		local tk = type(k)
+		if tk ~= "number" and tk ~= "string" and tk ~= "boolean" then return false end
+		used = used + 1
+		if used > SER_ITEMS then return false end
+		used = proven_equal(x, rawget(b, k), depth + 1, used)
+		if not used then return false end
+		keys = keys + 1
+	end
+	for _ in pairs(b) do
+		keys = keys - 1
+		if keys < 0 then return false end
+	end
+	return keys == 0 and used
+end
+
+-- Records `a` and `b` carry the same: proven above, else as the codec writes them.
+local function same_records(a, b)
+	return proven_equal(a, b, 0, 0) ~= false or C().ser(a) == C().ser(b)
+end
+
+-- The stored record `previous` is { instance = stamp, state = state } as capture would write it: proven without
+-- building that record (two fields, two of the codec's pairs).
+local function holds_record(previous, stamp, state)
+	if type(previous) ~= "table" or type(stamp) ~= "string" or rawget(previous, "instance") ~= stamp then return false end
+	local fields = 0
+	for _ in pairs(previous) do fields = fields + 1 end
+	return fields == 2 and proven_equal(rawget(previous, "state"), state, 1, 2) ~= false
+end
+
 -- This process keeps exactly this record for the weapon already.
 local function same_record(s, id, record)
 	local m = data()
 	local current = m and type(m[s.key]) == "table" and m[s.key][id]
-	return type(current) == "table" and C().ser(current) == C().ser(record)
+	return type(current) == "table" and same_records(current, record)
 end
 
 local function apply(s, id, record)
@@ -914,6 +958,8 @@ local function capture(s, id, npc)
 	if state == nil then return end
 	local previous = m[s.key] and m[s.key][id]
 	if not previous and (state == false or state == 0) then return end
+	-- The usual frame: the walk finds the rider as it is stored, and nothing is built or serialized.
+	if previous and holds_record(previous, stamp, state) then return end
 	local record = { instance = stamp, state = state }
 	if previous and C().ser(previous) == C().ser(record) then return end
 	store(s, id, record)
@@ -1290,3 +1336,5 @@ function on_game_start()
 		RegisterScriptCallback("actor_on_item_take", sync_item)
 	end)
 end
+
+_test = { same_records = same_records }
