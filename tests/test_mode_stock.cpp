@@ -124,6 +124,37 @@ TEST(mode_stock_render_uses_the_flag_set_before_the_session)
 	CHECK(contains(level, "if (spawn_antifreeze && g_bootComplete && (!g_dedicated_server || g_actor))"));
 }
 
+// A server's process (world or map server) must start where Windows gives it no display output: a disconnected session, a
+// machine without a monitor. Asking the adapter for an output is fatal there, so its WARP device, which takes no adapter and
+// no output, is made before CreateD3D (the only caller of the output enumeration), and the mode list it fills reads the
+// output only when there is one. The player's game keeps the stock order.
+TEST(mode_stock_headless_device_needs_no_display_output)
+{
+	const std::string hw = stock_source("Layers/xrRenderDX10/dx10HW.cpp");
+	const auto create = block(hw, "void CHW::CreateDevice(HWND hwnd, bool move_window)", "\n}");
+	check_order(create, {"m_move_window = move_window;", "if (g_dedicated_server)", "CreateHeadless();", "return;",
+	                        "CreateD3D();", "R_CHK(m_pAdapter->GetDesc(&Desc));"});
+	const auto headless_branch = create.substr(0, create.find("CreateHeadless();"));
+	CHECK(!contains(headless_branch, "CreateD3D();"));
+	const auto headless = block(hw, "void CHW::CreateHeadless()", "\n}");
+	for (const char* display : {"CreateD3D(", "EnumOutputs(", "AcquireDefaultOutput(", "SelectAdapterAndOutput(", "m_pAdapter"})
+	{
+		if (contains(headless, display))
+			t::report_failure(__FILE__, __LINE__, std::string("CHW::CreateHeadless asks for a display: ") + display);
+	}
+	check_order(headless, {"D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP,", "fill_vid_mode_list(this);"});
+	// the definition is the last mention: the declaration comes first
+	const auto definition = hw.rfind("void fill_vid_mode_list(CHW* _hw)");
+	REQUIRE(definition != std::string::npos);
+	const auto modes = block(std::string_view(hw).substr(definition), "void fill_vid_mode_list(CHW* _hw)", "\n}");
+	CHECK(!contains(modes, "VERIFY(_hw->m_pOutput);"));
+	check_order(modes, {"if (_hw->m_pOutput)", "_hw->m_pOutput->GetDisplayModeList(format, flags, &num, 0);",
+	                       "_hw->m_pOutput->GetDisplayModeList(format, flags, &num, &modes.front());",
+	                       "vid_mode_token = xr_alloc<xr_token>(_cnt);", "vid_mode_token[_cnt - 1].name = NULL;"});
+	// the player's game: the output stays required, as in stock
+	check_order(block(hw, "void CHW::AcquireDefaultOutput()", "\n}"), {"R_CHK(m_pAdapter->EnumOutputs(0, &m_pOutput));"});
+}
+
 TEST(mode_stock_coop_pump_joins_before_engine_teardown)
 {
 	const std::string boot = stock_source("xrEngine/x_ray.cpp");
