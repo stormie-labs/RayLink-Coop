@@ -904,15 +904,23 @@ local function patch_guide_timers()
 				peer = character and ct().peer_for_character(character) or nil
 				job.coop_participants = job.coop_participants or ct().participant_ids()
 				local group = job.coop_participants
-				if peer == 0 or name == "squad_on_npc_death" or name == "complete" then
+				if name == "squad_on_npc_death" or name == "complete" then
 					return ct().with_participants(group, peer, f, ...)
 				end
+				-- Stock pays the fine as db.actor's transfer to itself, which moves nothing: every fine goes through the
+				-- ledger, the host's too. A seat that plays nobody has no money to lose.
+				local nobody = character == 0 and not coop_mode.seat_plays(0)
 				local dl = coop_util.module("dialogs")
 				local relocate = dl.relocate_money
 				dl.relocate_money = function(who, n, typ, ...)
 					if typ ~= "out" then return relocate(who, n, typ, ...) end
+					-- stock passes the whole balance when it is below the fine: a broke taker owes nothing, which is no error
+					if nobody or n == 0 then return end
 					if not coop_tasks_rewards.fine_character(character, n) then
 						qc.report(TAG, name, "missing fine recipient")
+					elseif character == 0 then
+						-- the ledger's money line goes to a client's machine only: the host's own is the stock one
+						news_manager.relocate_money(db.actor, "out", n)
 					end
 				end
 				local ok, err = qc.with_actor({ money = function()

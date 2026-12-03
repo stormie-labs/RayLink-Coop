@@ -285,11 +285,15 @@ local function host_box(t, from)
 	if not (obj and who and core.near(obj, who, NEAR) and coop_mode.writes(owner)) then
 		refuse("hf_box " .. tostring(kind), from, "unknown, far, or another writer's furniture")
 	else
+		-- The wire names an object in host numbering, or -1: a resolver id that names no object never goes out.
 		local ok, id = pcall(resolve, obj)
-		if ok and type(id) == "number" then
-			box = id
+		local wire = ok and core.object_id(core.hid(core.object_id(id)))
+		if wire then
+			box = wire
 			st.box = st.box + 1
-		elseif not ok then
+		elseif ok then
+			refuse("hf_box " .. kind, from, "the resolver named no object: " .. tostring(id))
+		else
 			core.report("hf", "box " .. kind, id)
 		end
 	end
@@ -297,17 +301,18 @@ local function host_box(t, from)
 end
 
 local function client_box_answer(t)
-	local kind, owner, box = t.k, core.lid(tonumber(t.o)), tonumber(t.b)
+	local kind, owner = t.k, request_id(t.o)
 	if type(kind) ~= "string" or not owner then return end
 	local key = kind .. ":" .. tostring(owner)
 	local w = waiting[key]
 	waiting[key] = nil
-	if not box or box < 0 or box >= 65535 then
+	-- Only an id that maps to an object here is cached and opened: -1, an invalid id and the actor pair (local 0) are refusals.
+	local box = request_id(t.b)
+	if not box then
 		core.hud("st_coop_mods_hf_box_refused", "The host could not open this storage.")
 		return
 	end
-	box = core.lid(box)
-	if kind == "harvester" and harvester and box then harvester.set_mapping(owner, box) end
+	if kind == "harvester" and harvester then harvester.set_mapping(owner, box) end
 	local tname = link_tables[kind]
 	if tname then
 		local m = alife_storage_manager.get_state()
