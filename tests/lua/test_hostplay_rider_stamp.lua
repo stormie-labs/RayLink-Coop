@@ -22,6 +22,7 @@ local function corpus(w, name)
 	local path = build_script("gamma", name)
 	local f = assert(io.open(path, "r"), path)
 	local src = f:read("*a") f:close()
+	load_build_libraries(w, path, src)
 	local module = setmetatable({}, { __index = w })
 	w[name] = module
 	local chunk = assert(loadstring(src, "@corpus/" .. name .. ".script"))

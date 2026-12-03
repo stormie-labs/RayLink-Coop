@@ -236,8 +236,14 @@ do
 	local fh = assert(io.open(our_file("scripts", "coop_mods_nta.script"), "rb"))
 	local src = fh:read("*a")
 	fh:close()
+	-- the provider map tools/sets.txt declares for the gamma build, not a fixed snapshot of it
+	local map
+	for line in io.lines("tools/sets.txt") do
+		map = map or line:gsub("#.*$", ""):match("^%s*gamma%s+build%s+%S+%s+(%S+)%s*$")
+	end
+	check(map ~= nil, role .. ": tools/sets.txt declares the provider map of the gamma build")
 	local names = {}
-	for line in io.lines("tools/builds/gamma-b61.txt") do
+	for line in io.lines((assert(map, "tools/sets.txt has no provider map of the gamma build"))) do
 		local script, mod = line:match("^script%s+([%w_]+)%s*|%s*([^|]-)%s*|")
 		if script and mod:find("^197%-") then names[#names + 1] = script end
 	end

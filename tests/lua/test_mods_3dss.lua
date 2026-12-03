@@ -25,6 +25,8 @@ INI[scope_section] = { s3ds_image_type = 2 }
 INI[sil_section] = { silencer_condition_per_shot = 0.05 }
 INI[cell] = {}
 INI[thermal_key] = { battery_section = cell }
+-- CInifile::line_exist over the same table: the newer 3DSS library z_3dss_s3ds_config asks it before an s3ds_ key
+function ini_sys:line_exist(s, k) local t = INI[s]; return t ~= nil and t[k] ~= nil end
 function ini_file_ex() return { collect_section = function() return {} end } end
 function IsItem(kind, section) return kind == "sil" and section == sil_section end
 function IsWeapon(obj) return obj and obj._weapon == true end
@@ -86,6 +88,7 @@ local function corpus(name)
 	local fh = assert(io.open(path, "rb"), path)
 	local source = fh:read("*a"):gsub("^\239\187\191", "")
 	fh:close()
+	load_build_libraries(_G, path, source)
 	local fn = assert(loadstring(source, "@" .. path))
 	local mod = setmetatable({}, { __index = _G })
 	_G[name] = mod

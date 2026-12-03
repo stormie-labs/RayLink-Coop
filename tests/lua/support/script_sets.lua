@@ -168,6 +168,35 @@ function build_input_dir(build)
 	return input_dir(build:upper() .. "_SCRIPTS")
 end
 
+-- The shared libraries of a build's mods: scripts that only define functions (and their file locals) for other mod
+-- scripts to call by namespace. The game loads a namespace on its first use (CScriptStorage); the corpus loaders of the
+-- tests run one file each, so they load the libraries a real script names before running it.
+local BUILD_LIBRARIES = { "z_3dss_shared", "z_3dss_s3ds_config" }
+
+-- load_build_libraries(root, path, source): before a test runs the real mod script source read from path, loads into
+-- root (the environment its module looks up) every library of BUILD_LIBRARIES the source names and root lacks. The
+-- library is the file beside the script, as the merged scripts of the build lie: a newer build's script that names it
+-- runs on the real library, an older script that never names it loads nothing (the older build has no such file), and a
+-- script that names an absent library is an error naming both files, never a silent skip or a stand-in.
+function load_build_libraries(root, path, source)
+	local dir = path:match("^(.*[/" .. BS .. "])") or ""
+	for _, name in ipairs(BUILD_LIBRARIES) do
+		if rawget(root, name) == nil and source:find("%f[%w_]" .. name .. "%f[^%w_]") then
+			local lib = dir .. name .. ".script"
+			local fh = io.open(lib, "rb")
+			if not fh then
+				error(path .. " calls the library " .. name .. ", but " .. lib .. " is missing beside it", 2)
+			end
+			local text = fh:read("*a"):gsub("^\239\187\191", "")
+			fh:close()
+			local module = setmetatable({}, { __index = root })
+			setfenv(assert(loadstring(text, "@" .. lib)), module)()
+			rawset(root, name, module)
+			taken(name, lib, "library")
+		end
+	end
+end
+
 -- The names (lower case, sorted) of every script starting with prefix that the variant of this run has: the stock ones,
 -- the engine layer's, and a build's provided ones. game_script resolves each of them.
 function game_script_names(prefix)

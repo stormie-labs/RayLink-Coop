@@ -142,7 +142,25 @@ local REWRITES = {
 	-- The clone hook already migrates canted state to the returned id, with a matching-base check. These later
 	-- inventory scans also assign that same entry to unrelated weapons of the same section, even on a refused clone.
 	-- Both modules install their hooks after this startup rewrite, preserving the existing clone wrapper chain.
+	-- The newer version scans with a claimable() test, but a refused clone leaves the entry on the old id, so a
+	-- same-section sibling still takes it: the same scans go, and the clone hook stays the only migration.
 	scripted_canted_irons = {
+		newer = {
+			{ [[			if (entry or standard) and new_sec then
+				CreateTimeEvent("scripted_canted_irons", "attach_scope_" .. old_id, 0, function()
+					migrate_to_inventory_weapon(old_id, new_sec, entry, standard)
+					return true
+				end)
+			end
+]], "" },
+			{ [[			if (entry or standard) and base_sec then
+				CreateTimeEvent("scripted_canted_irons", "detach_scope_" .. old_id, 0, function()
+					migrate_to_inventory_weapon(old_id, base_sec, entry, standard)
+					return true
+				end)
+			end
+]], "" },
+		},
 		{ [[			local entry = (not blocked_by_scope) and current_entry
 			local new_sec = entry and ((get_wpn_base(weapon) or weapon:section()) .. "_" .. item:section())
 ]], "" },
@@ -206,6 +224,18 @@ function rewrite_text(src, pairs_list)
 		for _ = 1, n do src = replace_plain(src, from, to) end
 	end
 	return src
+end
+
+-- Pure part, testable: a recipe may carry `newer`, the exact pairs for a later upstream version of the same script.
+-- Each version must match whole (rewrite_text); returns out, nil, the pairs used, or nil + the first version's reason.
+function rewrite_version(src, recipe)
+	local out, why = rewrite_text(src, recipe)
+	if out then return out, nil, recipe end
+	if recipe.newer then
+		local newer = rewrite_text(src, recipe.newer)
+		if newer then return newer, nil, recipe.newer end
+	end
+	return nil, why
 end
 
 local function read_script(name, archive)
@@ -293,7 +323,7 @@ local function apply_rewrite(name, list)
 		log("rewrite %s skipped: not a loose file", name)
 		return
 	end
-	local out, why = rewrite_text(src, list)
+	local out, why, used = rewrite_version(src, list)
 	if not out then
 		log("rewrite %s skipped (another version of the script): %s", name, why)
 		return
@@ -308,7 +338,7 @@ local function apply_rewrite(name, list)
 		coop_tasks_rewards.forward_allow(CIVIL_WAR_REWARD)
 	end
 	applied[#applied + 1] = "rewrite:" .. name
-	log("rewrite %s applied (%d change(s))", name, #list)
+	log("rewrite %s applied (%d change(s))", name, #used)
 end
 
 function _rerun(name, m, src, path) return rerun(name, m, src, path) end

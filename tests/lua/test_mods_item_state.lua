@@ -3,14 +3,17 @@
 -- G3-1c: the engine's part (riders carried by a move, ticks of arrivals and releases) is modelled below and runs always.
 dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua") -- load_build_libraries
 local CAMO, JAM = "coop_weapon_camo", "coop_weapon_jam"
 local RIDER_ADAPTERS = { "coop_mods_3dss", "coop_mods_gamma_unjam_reload" } -- in file-name order, as axr_main starts them
 
 local function corpus(w, name)
 	local file = name .. ".script"
 	local gamma = assert(os.getenv("GAMMA_SCRIPTS"), "real GAMMA scripts required (GAMMA_SCRIPTS)")
-	local f = assert(io.open(gamma .. "/" .. file, "r"))
+	local path = gamma .. "/" .. file
+	local f = assert(io.open(path, "r"), path)
 	local src = f:read("*a") f:close()
+	load_build_libraries(w, path, src)
 	local module = setmetatable({}, { __index = w })
 	w[name] = module
 	local chunk = assert(loadstring(src, "@corpus/" .. name .. ".script"))
