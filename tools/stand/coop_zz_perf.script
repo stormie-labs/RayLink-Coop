@@ -44,7 +44,7 @@ local function actor_on_update()
 	if now < next_at then return end
 	next_at = now + EVERY_MS
 	n = n + 1
-	printf("[coop-perf] sample %d", n)
+	printf("[coop-perf] sample " .. n) -- preformatted: the stand's printf prints only its first argument
 	run("coop_mapserver_stats")
 	if n % 3 == 0 then run("coop_status") end -- the scripts' own lines: hud frame, route timing
 	if n == 1 then run("coop_ini_stats") end -- where the items of the configs live
