@@ -5,6 +5,7 @@
 
 #include "coop_log_keep.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -107,4 +108,64 @@ TEST(log_keep_a_newer_second_launch_sorts_after_its_first)
 	    "xray_bob_2026-10-02_12-00-00.log"};
 	const std::vector<std::string> gone = log_keep::to_prune(names, "xray_bob", 2);
 	CHECK(gone.size() == 1 && gone[0] == "xray_bob_2026-10-01_12-00-00.log");
+}
+
+// The log of the first death of a series of map-server deaths is kept apart (srv/coop_mapserver.cpp keep_first_crash_log): its
+// name is no archive's, so the archives' pruning never takes it, however many restarts the series runs.
+TEST(log_keep_the_first_crash_of_a_series_is_never_pruned_as_an_archive)
+{
+	const std::string first = log_keep::first_crash_name("xray_bob", log_keep::Stamp{2026, 10, 1, 9, 0, 0});
+	CHECK_EQ(first, std::string("xray_bob_2026-10-01_09-00-00_first_crash.log"));
+	CHECK(!log_keep::is_archive_of(first, "xray_bob"));
+	CHECK(log_keep::is_first_crash_of(first, "xray_bob"));
+	CHECK(log_keep::is_first_crash_of("XRAY_BOB_2026-10-01_09-00-00_2_FIRST_CRASH.LOG", "xray_bob"));
+	CHECK(!log_keep::is_first_crash_of("xray_bob_2026-10-01_09-00-00.log", "xray_bob"));
+	CHECK(!log_keep::is_first_crash_of("xray_alice_2026-10-01_09-00-00_first_crash.log", "xray_bob"));
+	CHECK(!log_keep::is_first_crash_of("xray_bob_first_crash.log", "xray_bob"));
+	CHECK(!log_keep::is_first_crash_of("_first_crash.log", "xray_bob"));
+	// twelve restarts after it: the archives lose their two oldest, the first crash stays
+	std::vector<std::string> names{first};
+	for (int minute = 1; minute <= 12; ++minute)
+		names.push_back(log_keep::archive_name("xray_bob", log_keep::Stamp{2026, 10, 1, 9, minute, 0}));
+	const std::vector<std::string> gone = log_keep::to_prune(names, "xray_bob");
+	CHECK_EQ(gone.size(), size_t(2));
+	CHECK(std::find(gone.begin(), gone.end(), first) == gone.end());
+	CHECK(log_keep::first_crashes_to_prune(names, "xray_bob").empty());
+}
+
+// Only the newest kKeepFirstCrashes first-crash logs of one log stay; archives and other logs are none of their business.
+TEST(log_keep_keeps_the_newest_first_crashes)
+{
+	CHECK_EQ(log_keep::kKeepFirstCrashes, size_t(5));
+	std::vector<std::string> names;
+	for (int day = 1; day <= 7; ++day)
+		names.push_back(log_keep::first_crash_name("xray_bob", log_keep::Stamp{2026, 10, day, 12, 0, 0}));
+	names.push_back(log_keep::first_crash_name("xray_bob", log_keep::Stamp{2026, 10, 7, 12, 0, 0}, 2)); // the same second, later
+	names.push_back(log_keep::archive_name("xray_bob", log_keep::Stamp{2026, 9, 1, 0, 0, 0}));
+	names.push_back("xray_alice_2026-09-01_00-00-00_first_crash.log");
+	std::swap(names[0], names[5]);
+	const std::vector<std::string> gone = log_keep::first_crashes_to_prune(names, "xray_bob");
+	const std::set<std::string> got(gone.begin(), gone.end());
+	const std::set<std::string> want{"xray_bob_2026-10-01_12-00-00_first_crash.log",
+	    "xray_bob_2026-10-02_12-00-00_first_crash.log", "xray_bob_2026-10-03_12-00-00_first_crash.log"};
+	CHECK(got == want);
+	CHECK(log_keep::first_crashes_to_prune(names, "xray_bob", 8).empty());
+	// a free name in the same second goes on with _2 .. _9, as the archives do
+	const std::set<std::string> taken{"xray_bob_2026-10-07_12-00-00_first_crash.log"};
+	CHECK_EQ(log_keep::free_name("xray_bob", log_keep::Stamp{2026, 10, 7, 12, 0, 0},
+	             [&taken](const std::string& n) { return taken.count(n) != 0; }, log_keep::kFirstCrashTag),
+	    std::string("xray_bob_2026-10-07_12-00-00_2_first_crash.log"));
+}
+
+// A map server writes the log of the same name as its world server, under its own data folder.
+TEST(log_keep_the_same_log_under_another_root)
+{
+	CHECK_EQ(log_keep::rebased("D:\\G\\gamma_world\\logs\\xray_bob.log", "D:\\G\\gamma_world\\", "D:\\G\\appdata_ms1\\"),
+	    std::string("D:\\G\\appdata_ms1\\logs\\xray_bob.log"));
+	CHECK_EQ(log_keep::rebased("d:\\g\\GAMMA_WORLD\\logs\\xray_bob.log", "D:\\G\\gamma_world", "D:\\G\\appdata_ms1"),
+	    std::string("D:\\G\\appdata_ms1\\logs\\xray_bob.log")); // letter case, no trailing separator
+	CHECK_EQ(log_keep::rebased("D:\\G\\gamma_world2\\logs\\x.log", "D:\\G\\gamma_world\\", "D:\\G\\ms1\\"), std::string()); // a sibling
+	CHECK_EQ(log_keep::rebased("E:\\logs\\x.log", "D:\\G\\gamma_world\\", "D:\\G\\ms1\\"), std::string()); // logs kept elsewhere
+	CHECK_EQ(log_keep::rebased("D:\\G\\gamma_world\\", "D:\\G\\gamma_world\\", "D:\\G\\ms1\\"), std::string()); // no file
+	CHECK_EQ(log_keep::rebased("x.log", "", "D:\\G\\ms1\\"), std::string());
 }
