@@ -820,6 +820,15 @@ local function now_ms()
 	return tg and tg() or nil
 end
 
+-- Whether this exe makes an engine profile_timer. The engine's is a luabind class, callable but not of type "function", so
+-- it is tried once, not typed; one that is missing or fails to make a timer counts as none.
+local function has_profile_timer()
+	local make = rawget(_G, "profile_timer")
+	if make == nil then return false end
+	local ok, t = pcall(make)
+	return ok and t ~= nil
+end
+
 -- timing(true | false) -> whether timing is on now; timing() only asks. On starts a new window (timing_reset). Off without the
 -- engine's profile_timer.
 function timing(on)
@@ -827,7 +836,7 @@ function timing(on)
 	on = on == true
 	if on == timing_on then return timing_on end
 	if on then
-		if type(rawget(_G, "profile_timer")) ~= "function" then
+		if not has_profile_timer() then
 			log("! timing: no profile_timer in this exe")
 			return false
 		end

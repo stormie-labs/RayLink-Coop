@@ -170,4 +170,143 @@ boot("client", modes.names()[1])
 profile_timer = nil
 check(coop_route.timing(true) == false and coop_route.timing() == false, "an exe without profile_timer: timing stays off")
 
+-- The engine's profile_timer is a luabind class (script_engine_script.cpp class_<profile_timer_script>): callable, but its
+-- type is not "function". A callable stand-in that makes a timer is the engine's; one whose call fails is a broken one.
+local function callable_timer() return setmetatable({}, { __call = function() return fake_profile_timer() end }) end
+local function broken_timer() return setmetatable({}, { __call = function() error("no profile_timer here", 0) end }) end
+
+local function logged(from, text)
+	for i = from + 1, #LOG do
+		if LOG[i]:find(text, 1, true) then return LOG[i] end
+	end
+	return nil
+end
+
+-- the stand probe tools\stand\coop_zz_perf_items.script, loaded as CScriptStorage loads a script (its own module)
+local function load_probe()
+	local fh = assert(io.open("tools/stand/coop_zz_perf_items.script", "r"))
+	local src = fh:read("*a")
+	fh:close()
+	local header = 'local this = {} coop_zz_perf_items = this setmetatable(this, {__index = _G}) setfenv(1, this) '
+	assert(loadstring(header .. src, "@D:\\Games\\Anomaly\\gamedata\\scripts\\coop_zz_perf_items.script"))()
+	return coop_zz_perf_items
+end
+
+-- axr_main's callback table as stock Anomaly keeps it: handler -> true, walked by pairs (axr_main.make_callback)
+local function stock_values(name)
+	local list = coop_route.intercepts()[name]
+	for k in pairs(list) do list[k] = true end
+	return list
+end
+
+local function stock_send(name, ...)
+	local list = coop_route.intercepts()[name]
+	local keys = {}
+	for k in pairs(list) do keys[#keys + 1] = k end
+	for _, fu in ipairs(keys) do
+		if list[fu] then fu(...) end
+	end
+end
+
+for _, mode in ipairs({ "client", "host" }) do
+	for _, set in ipairs(modes.names()) do
+		local tag = mode .. "/" .. set
+
+		print("== route_timing_callable_profile_timer " .. tag)
+		boot(mode, set)
+		local s = scene()
+		local answer_off = play(s)
+		boot(mode, set)
+		s = scene()
+		profile_timer = callable_timer()
+		check(coop_route.timing(true) == true, tag .. ": the engine's profile_timer (a callable class, not a function): timing on")
+		check(play(s) == answer_off, tag .. ": on with the callable timer, every answer is the same")
+		local h = find(coop_route.timing_top(), "route", "actor_on_item_use@some_unknown_mod")
+		check(h and h.calls == 3 and math.abs(h.ms - 0.75) < 1e-9,
+			tag .. ": the callable timer times the handler (got " .. (h and (h.calls .. ", " .. h.ms) or "none") .. ")")
+		check(coop_route.timing(false) == false, tag .. ": the callable timer: timing switches off")
+
+		print("== route_timing_broken_profile_timer " .. tag)
+		boot(mode, set)
+		s = scene()
+		profile_timer = broken_timer()
+		local before = #LOG
+		check(coop_route.timing(true) == false and coop_route.timing() == false,
+			tag .. ": a profile_timer that cannot make a timer: timing stays off")
+		check(logged(before, "no profile_timer") ~= nil, tag .. ": a broken profile_timer is told as a missing one")
+		check(fake_mod_timing.f == s.mod_fn and coop_mode.leads_here == s.leads_here,
+			tag .. ": a broken profile_timer swaps nothing")
+		check(play(s) == answer_off and #coop_route.timing_top() == 0, tag .. ": a broken profile_timer counts nothing")
+
+		for _, kind in ipairs({ "function", "callable", "broken", "missing" }) do
+			print("== perf_items_probe_" .. kind .. " " .. tag)
+			boot(mode, set)
+			AddScriptCallback("actor_on_first_update")
+			command_line = function() return "-coop_perf -coop_perf_items" end
+			profile_timer = ({ ["function"] = fake_profile_timer, callable = callable_timer(), broken = broken_timer() })[kind]
+			local runs, other_runs = 0, 0
+			ITEM_STATE_STEP = function() runs = runs + 1; TICK = TICK + 100 end
+			-- written as coop_mods_item_state writes its handlers: a closure over its local update, run through step
+			local handler = from_script("coop_mods_item_state", "local function update() return ITEM_STATE_STEP() end "
+				.. "local function step(name, f) f() end return function() step(\"update\", update) end")
+			RegisterScriptCallback("actor_on_update", handler)
+			local other = function() other_runs = other_runs + 1 end
+			RegisterScriptCallback("actor_on_update", other)
+			local probe = load_probe()
+			-- the stand's printf: the format is printed as it is, further arguments are dropped
+			local probe_lines = {}
+			probe.printf = function(fmt)
+				LOG[#LOG + 1] = fmt
+				probe_lines[#probe_lines + 1] = fmt
+			end
+			probe.on_game_start()
+			local list = stock_values("actor_on_update")
+			stock_values("actor_on_first_update")
+			local keys_before = {}
+			for k in pairs(list) do keys_before[k] = true end
+			before = #LOG
+			stock_send("actor_on_first_update")
+			local swapped = 0
+			for k, v in pairs(list) do
+				if not keys_before[k] then
+					swapped = swapped + 1
+					check(v == true, tag .. ": the timed copy keeps the stock value of its entry")
+				end
+			end
+			local works = kind == "function" or kind == "callable"
+			if works then
+				check(swapped == 1 and logged(before, "timing 1 actor_on_update handler(s) of coop_mods_item_state") ~= nil,
+					tag .. ": " .. kind .. " timer: the probe finds the one item_state handler and swaps it")
+			else
+				check(swapped == 0 and logged(before, "no profile_timer in this exe") ~= nil,
+					tag .. ": " .. kind .. " timer: the probe says so and swaps nothing")
+			end
+			stock_send("actor_on_update") -- the warm-up starts
+			NOW = NOW + 20000
+			stock_send("actor_on_update") -- the window starts
+			for _ = 1, 4 do stock_send("actor_on_update") end
+			NOW = NOW + 10000
+			before = #LOG
+			stock_send("actor_on_update")
+			check(runs == 7 and other_runs == 7, tag .. ": " .. kind .. " timer: every handler still runs once per update ("
+				.. runs .. ", " .. other_runs .. ")")
+			local line = logged(before, "item_state actor_on_update update:")
+			if works then
+				-- the probe's own handler and the timed one share a tick in pairs order: the edges count 4 to 6 calls
+				local ms, calls = (line or ""):match("update: ([%d.]+) ms, (%d+) calls")
+				calls = tonumber(calls)
+				check(calls and calls >= 4 and calls <= 6 and math.abs(tonumber(ms) - calls * 0.1) < 1e-9,
+					tag .. ": " .. kind .. " timer: the handler is labelled update and timed over the window (" .. tostring(line) .. ")")
+			else
+				check(line == nil, tag .. ": " .. kind .. " timer: no timing line")
+			end
+			check(#probe_lines > 0, tag .. ": " .. kind .. " timer: the probe logs through a one-argument printf")
+			for _, l in ipairs(probe_lines) do
+				check(not l:find("%", 1, true), tag .. ": " .. kind .. " timer: no unformatted placeholder: " .. l)
+			end
+			command_line = nil
+		end
+	end
+end
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))
