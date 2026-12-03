@@ -36,6 +36,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')  # Write-Stand*, Copy-Stand*, Remove-Stand*: never write through a hard link
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $cp1251 = [Text.Encoding]::GetEncoding(1251)
+$utf8 = [Text.UTF8Encoding]::new($false)  # the record and the summary: as [IO.File]::WriteAllLines wrote them
 $Owner = 'raylink_perf_single.owner'  # the mark of a folder this scenario made: anything without it is not touched
 $FsName = 'fsgame_perf.ltx'
 $DataName = 'appdata_perf'
@@ -230,8 +231,8 @@ function Restore-PerfStand([string]$StandRoot, [string]$OutRoot, [string]$Pendin
         if ((Get-PerfFileHash $p.path) -eq $p.hash) { Remove-StandFile -Path $p.path }
         else { Write-Host "perf_single: left $($p.path): not the copy this scenario put in" }
     }
-    [IO.File]::Delete($Pending)
-    if ($rec.backup) { [IO.File]::Delete($rec.backup) }
+    Remove-StandFile -Path $Pending
+    if ($rec.backup) { Remove-StandFile -Path $rec.backup }
     return $true
 }
 
@@ -379,11 +380,11 @@ try {
         # the stand's axr_options.ltx: copied out and recorded before it changes
         $optionsExisted = Test-Path -LiteralPath $options -PathType Leaf
         $backup = Join-Path $OutDir "perf_single_options_$token.ltx"
-        if ($optionsExisted) { Copy-Item -LiteralPath $options -Destination $backup }
+        if ($optionsExisted) { Copy-StandFile -From $options -To $backup }
         $record = @("stand=$Stand", "options_backup=$(if ($optionsExisted) { $backup })", "options_existed=$([int]$optionsExisted)")
         $ours = if ($Items) { $Probes } else { @($Probes[0]) }
         $record += @($ours | ForEach-Object { "probe=$(Join-Path $scripts $_)|$(Get-PerfFileHash (Join-Path $PSScriptRoot $_))" })
-        [IO.File]::WriteAllLines($pending, [string[]]$record)
+        Write-StandLines -Path $pending -Lines $record -Encoding $utf8
         $installed = $true
         $lines = [Collections.Generic.List[string]]::new()
         if ($optionsExisted) { $lines.AddRange([string[]][IO.File]::ReadAllLines($options, $cp1251)) }
@@ -421,10 +422,10 @@ try {
     finally {
         $failures = @(Close-PerfRun $game $installed $Stand $OutDir $pending $options $scripts)
         if (Test-Path -LiteralPath $log -PathType Leaf) {
-            Copy-Item -LiteralPath $log -Destination $logCopy -Force
+            Copy-StandFile -From $log -To $logCopy
             try {
                 $summary = @(Get-PerfSummary $logCopy $Need) + "  settings: $($settings -join '; '); user.ltx $userHash; exe $exePath; args $arguments"
-                [IO.File]::WriteAllLines([IO.Path]::ChangeExtension($logCopy, '.summary.txt'), [string[]]$summary)
+                Write-StandLines -Path ([IO.Path]::ChangeExtension($logCopy, '.summary.txt')) -Lines $summary -Encoding $utf8
                 $summary | ForEach-Object { Write-Host $_ }
             } catch { if (-not $why) { $why = "$_" } }
             # PASS only for the run asked for: its role and keys in the game's own log, the whole window measured
