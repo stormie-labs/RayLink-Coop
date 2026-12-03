@@ -708,8 +708,9 @@ TEST(reconcile_host_runs_after_the_events_went_out)
 {
 	const std::string src = game_source("coop_sync.cpp");
 	const std::string body = between(src, "kFrame[] = {", "};"); // the frame pass of the module table
-	const size_t events = body.find("&events::frame}");
-	const size_t reconcile = body.find("&entities::reconcile_frame}");
+	// a row is {gate, step, timed part} (xrCoop/coop_frame_costs.h)
+	const size_t events = body.find("&events::frame,");
+	const size_t reconcile = body.find("&entities::reconcile_frame,");
 	CHECK(events != npos);
 	CHECK(reconcile != npos);
 	CHECK(events < reconcile); // a hash counts what the frame's flush has told the clients
