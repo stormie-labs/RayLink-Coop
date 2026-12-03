@@ -519,13 +519,36 @@ end
 local orig_open_route = nil
 local route_spot_ini, route_spot_ids
 local route_spots_pending = true
-local missing_route_spots = 0
+local missing_route_spots, unused_route_spots = 0, 0
 local logged_missing_route_spots = {}
 
 local function reset_route_spots()
 	route_spot_ini, route_spot_ids = nil, nil
 	route_spots_pending = true
-	missing_route_spots, logged_missing_route_spots = 0, {}
+	missing_route_spots, unused_route_spots, logged_missing_route_spots = 0, 0, {}
+end
+
+-- The teleport sections some route of the txr_routes graph uses, or nil when the graph is absent, broken or has a listed
+-- pair without names: then no definition can be called unused.
+local function routed_sections()
+	local list_map, get_route = txr_routes.list_map, txr_routes.get_route
+	if type(list_map) ~= "function" or type(get_route) ~= "function" then return nil end
+	local ok, adjacency = pcall(list_map, false, true, false)
+	if not ok or type(adjacency) ~= "table" then return nil end
+	local used, routes = {}, 0
+	for a, targets in pairs(adjacency) do
+		if type(a) ~= "string" or type(targets) ~= "table" then return nil end
+		for _, b in pairs(targets) do
+			local okr, names = pcall(get_route, a, b)
+			if not okr or type(names) ~= "table" or #names == 0 then return nil end
+			for _, name in pairs(names) do
+				if type(name) ~= "string" then return nil end
+				used[name] = true
+			end
+			routes = routes + 1
+		end
+	end
+	return routes > 0 and used or nil
 end
 
 local function reconcile_route_spot(name)
@@ -562,15 +585,28 @@ local function reconcile_route_spots()
 		if route_spot_ids[name] == false then route_spot_ids[name] = se.id end
 		return false
 	end)
-	missing_route_spots = 0
+	missing_route_spots, unused_route_spots = 0, 0
+	local routed = false
 	for name, id in pairs(route_spot_ids) do
 		if id then
 			reconcile_route_spot(name)
 		else
-			missing_route_spots = missing_route_spots + 1
-			if not logged_missing_route_spots[name] then
-				logged_missing_route_spots[name] = true
-				core.log("! route spot %s: restrictor missing in ALife", name)
+			-- A definition without a restrictor is optional only when the complete route graph does not use it.
+			if routed == false then routed = routed_sections() end
+			local unused = routed and not routed[name]
+			if unused then
+				unused_route_spots = unused_route_spots + 1
+			else
+				missing_route_spots = missing_route_spots + 1
+			end
+			local kind = unused and "unused" or "missing"
+			if logged_missing_route_spots[name] ~= kind then
+				logged_missing_route_spots[name] = kind
+				if unused then
+					core.log("route spot %s: no restrictor in ALife and no route uses it", name)
+				else
+					core.log("! route spot %s: restrictor missing in ALife", name)
+				end
 			end
 		end
 	end
@@ -788,9 +824,9 @@ local function actor_on_update()
 end
 
 function print_status()
-	core.log("travel: teleports sent %d, followed %d, not followed %d, relayed %d | trips offered here %d, yes %d, no %d | routes out %d, in %d | route spots missing %d",
+	core.log("travel: teleports sent %d, followed %d, not followed %d, relayed %d | trips offered here %d, yes %d, no %d | routes out %d, in %d | route spots missing %d, unused %d",
 		stats.sent, stats.applied, stats.skipped, stats.relayed, stats.offered, stats.accepted, stats.declined, stats.routes_out,
-		stats.routes_in, missing_route_spots)
+		stats.routes_in, missing_route_spots, unused_route_spots)
 end
 
 function on_game_start()

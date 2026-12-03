@@ -8,8 +8,16 @@ local CLOSED = "gen_space_restrictor_to_aes2"
 local REVERSE = "aes2_space_restrictor_to_gen"
 local MISSING = "missing_route"
 local NO_SPOT = "route_without_spot"
+-- Two definitions of the real GAMMA sr_teleport_sections.ltx that have a spot but neither a restrictor in ALife nor a
+-- place in the txr_routes graph: optional, never a missing required transition.
+local UNUSED_A, UNUSED_B = "mar_teleport_from_base_to_north", "mar_teleport_to_base"
+-- A present restrictor with a spot that the graph does not list (a local teleport): reconciled like any other.
+local UNLISTED = "route_spot_unlisted"
+-- The synthetic missing required route is really declared in the graph, between two test-only maps, so it stays a
+-- required transition once the graph is consulted.
+local MAP_A, MAP_B = "route_test_a", "route_test_b"
 local DEFAULT_ID, CLOSED_ID, REVERSE_ID = 10, 11, 12
-local PREFIX_ID, SECTION_ID, NO_SPOT_ID, UNRESOLVED = 13, 14, 15, 65535
+local PREFIX_ID, SECTION_ID, NO_SPOT_ID, UNLISTED_ID, UNRESOLVED = 13, 14, 15, 16, 65535
 local SPOT, HINT = "level_changer", "st_route_test"
 local sections = {
 	[DEFAULT] = { spot = SPOT, hint = HINT },
@@ -17,10 +25,17 @@ local sections = {
 	[REVERSE] = { spot = SPOT, hint = HINT },
 	[MISSING] = { spot = SPOT },
 	[NO_SPOT] = { hint = HINT },
+	[UNUSED_A] = { spot = SPOT, hint = HINT },
+	[UNUSED_B] = { spot = SPOT, hint = HINT },
+	[UNLISTED] = { spot = SPOT, hint = HINT },
 }
 local ids = { [DEFAULT] = DEFAULT_ID, [CLOSED] = CLOSED_ID, [REVERSE] = REVERSE_ID }
 
-local function setup(mode, omit_hint)
+-- opts: omit_hint, graph ("broken" when txr_routes.list_map throws, "incomplete" when get_route has no names for one
+-- listed pair, "absent" when txr_routes has no list_map), unlisted (UNLISTED has its restrictor in ALife)
+local function setup(mode, opts)
+	opts = opts or {}
+	local omit_hint = opts.omit_hint
 	local decider = mode == "hostplay" or mode == "srv_world"
 	local peer = decider and 0 or 1
 	BRIDGES, PLAYERS, WORLDS, QUEUE = {}, { [0] = { proxy = 0 }, [1] = { proxy = 501 } }, {}, {}
@@ -54,6 +69,7 @@ local function setup(mode, omit_hint)
 	add_entity(W, PREFIX_ID, "space_restrictor").name = function() return CLOSED .. "_extra" end
 	add_entity(W, SECTION_ID, MISSING)
 	add_entity(W, NO_SPOT_ID, "space_restrictor").name = function() return NO_SPOT end
+	if opts.unlisted then add_entity(W, UNLISTED_ID, "space_restrictor").name = function() return UNLISTED end end
 	local sim = W.alife()
 	function sim:iterate_objects(f)
 		W.WALKS = W.WALKS + 1
@@ -80,6 +96,18 @@ local function setup(mode, omit_hint)
 	W.txr_routes.scan_route = function(name)
 		W.SCANS[#W.SCANS + 1] = name
 		return scan(name)
+	end
+	W.txr_routes.routes[MAP_A] = { [MAP_B] = { MISSING } }
+	if opts.graph == "absent" then
+		W.txr_routes.list_map = nil
+	elseif opts.graph == "broken" then
+		W.txr_routes.list_map = function() error("route graph unavailable") end
+	elseif opts.graph == "incomplete" then
+		local get_route = W.txr_routes.get_route
+		W.txr_routes.get_route = function(a, b)
+			if a == MAP_A or b == MAP_A then return nil end
+			return get_route(a, b)
+		end
 	end
 	modes.install(load_script(W, "coop_mode"), mode)
 	load_script(W, "coop_economy_core")
@@ -123,6 +151,12 @@ for _, mode in ipairs(modes.names()) do
 		check(W.WALKS == 1, "first and ordinary updates do not run a second ALife pass")
 		W.coop_economy_travel.print_status()
 		check(log_count(W, MISSING) == 1 and has(W.LOG, "route spots missing 1"), "missing restrictor logged once and counted in status")
+		check(has(W.LOG, "! route spot " .. MISSING .. ":"), "a missing route the graph declares stays a warning")
+		check(has(W.LOG, "route spots missing 1, unused 3"), "definitions no route uses are counted apart from missing ones")
+		for _, name in ipairs({ UNUSED_A, UNUSED_B, UNLISTED }) do
+			check(log_count(W, name) == 1 and not has(W.LOG, "! route spot " .. name),
+				name .. " without a restrictor or a route is one note, not a warning")
+		end
 
 		section(mode .. ": reload preserves existing spots")
 		W.SPOTS[CLOSED_ID], W.SPOTS[REVERSE_ID] = { spot = SPOT }, { spot = SPOT }
@@ -130,6 +164,30 @@ for _, mode in ipairs(modes.names()) do
 		first_update(W, true)
 		check(W.WALKS == 1 and #W.ADDS == 0 and #W.REMOVES == 0, "load reconciles once without re-adding or removing saved spots")
 		check(log_count(W, MISSING) == 1, "reload does not log the same missing restrictor again")
+		check(log_count(W, UNUSED_A) == 1 and log_count(W, UNUSED_B) == 1, "reload does not repeat the unused notes")
+
+		section(mode .. ": present restrictor the graph does not list")
+		W = setup(mode, { unlisted = true })
+		W.coop_economy_travel.on_game_start()
+		first_update(W, true)
+		W.coop_economy_travel.print_status()
+		check(W.WALKS == 1 and W.SPOTS[UNLISTED_ID] and W.SPOTS[UNLISTED_ID].hint == "translated " .. HINT,
+			"an unlisted present restrictor is reconciled as before")
+		check(log_count(W, UNLISTED) == 0 and has(W.LOG, "route spots missing 1, unused 2"),
+			"a present restrictor is neither missing nor unused")
+
+		for _, graph in ipairs({ "absent", "broken", "incomplete" }) do
+			section(mode .. ": route graph " .. graph)
+			W = setup(mode, { graph = graph })
+			W.coop_economy_travel.on_game_start()
+			first_update(W, true)
+			W.coop_economy_travel.print_status()
+			check(W.WALKS == 1 and W.SPOTS[CLOSED_ID], "reconciles present spots with one ALife pass")
+			check(has(W.LOG, "route spots missing 4, unused 0"), "uncertain graph: every missing definition counts as missing")
+			for _, name in ipairs({ MISSING, UNUSED_A, UNUSED_B, UNLISTED }) do
+				check(log_count(W, name) == 1 and has(W.LOG, "! route spot " .. name .. ":"), name .. " keeps its warning")
+			end
+		end
 
 		section(mode .. ": fresh world with Open Routes off")
 		W = setup(mode)
@@ -185,7 +243,7 @@ for _, mode in ipairs(modes.names()) do
 			"direct open adds exactly the missing spot without walking ALife")
 
 		section(mode .. ": route spot without a configured hint")
-		W = setup(mode, true)
+		W = setup(mode, { omit_hint = true })
 		W.coop_economy_travel.on_game_start()
 		local ok, err = pcall(first_update, W, true)
 		check(ok and W.SPOTS[REVERSE_ID] and W.SPOTS[REVERSE_ID].hint == "", "missing hint is passed as an empty string"
