@@ -247,6 +247,23 @@ def test_recovery_puts_back_what_a_broken_run_left(work, hashed):
 
 
 @needs_powershell
+def test_recovery_removes_a_read_only_record_and_copy(work):
+    """The record and the copy go through Remove-StandFile: a read-only attribute does not leave them behind."""
+    b = Broken(work, hashed=True)
+    for p in (b.pending, b.backup):
+        p.chmod(0o444)
+    try:
+        done = b.recover(ok=False)
+        assert done.returncode == 0 and "recovered" in done.stdout, done.stdout + done.stderr
+        assert b.options.read_text(encoding="cp1251") == OWN_OPTIONS
+        assert not b.pending.exists() and not b.backup.exists()
+    finally:
+        for p in (b.pending, b.backup):
+            if p.exists():
+                p.chmod(0o644)
+
+
+@needs_powershell
 def test_recovery_of_a_previous_record_whose_run_stopped_before_the_items_probe(work):
     b = Broken(work, hashed=False, installed=PROBES[:1])
     b.recover()
