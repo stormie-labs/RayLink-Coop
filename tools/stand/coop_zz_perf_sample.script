@@ -1,0 +1,193 @@
+-- Stand-only probe (docs\MEASURE.md); never shipped: a stand scenario copies it into the stand's gamedata\scripts and
+-- removes it after the run. Armed only by the key -coop_perf_sample; runs once and leaves no state behind.
+-- It samples where the Lua VM spends the frame with the engine's own LuaJIT sampler, jit.profile (backported in
+-- engine\src\3rd party\luajit-2: lib_jit.c, lj_profile.c; present only in a profiler-enabled exe). FIRST_MS after the
+-- first actor update it starts the sampler every INTERVAL_MS, keeps WINDOW_MS, stops it and writes the report to the log
+-- as one-argument printf lines (the stand's printf drops further arguments), then unregisters itself.
+--
+-- Units and how to read them:
+-- * A sample is one tick of the sampler's timer thread: wall-clock time, about INTERVAL_MS each, for the whole process
+--   (rendering, AI, physics and Lua alike). "ms per sample" in the head line is the window divided by the samples.
+-- * The VM state is taken when the tick fires: I interpreted Lua, N JIT-compiled Lua, C a C function called from Lua or
+--   the engine outside Lua (LuaJIT does not tell them apart), G the garbage collector, J the JIT compiler.
+-- * The stack is read later, at the next interpreted bytecode. The state share holds; the stack of an N sample names the
+--   function where the interpreter resumed after the trace, which can be another function than the trace's own (a hot
+--   compiled loop shows up under the next interpreted function), so N stacks are hints only. A C sample shows the Lua
+--   code that ran next: a C function's own frame is gone by then, its Lua callers are what remains (C samples keep
+--   DEPTH_C frames, the rest DEPTH); for the engine outside Lua that is the next script callback, not a cause. Ticks that pile up before any bytecode runs arrive together
+--   as one delivery: samples minus deliveries is time when no Lua bytecode ran.
+-- * Locations are "name@script:line" where line is the line the function is defined on, not the line being run.
+-- * Shares are of all samples ("pct", the log is kept free of percent signs).
+--
+-- Limitations: jit.profile is one sampler per process. It refuses to start while jit.allocprof runs (told and skipped);
+-- the probe also stays off while a debug hook is set (a debugger or hook-based profiler). A jit.profile started by
+-- another script cannot be seen from Lua: starting would take it over, and no game or mod script of the build uses it.
+-- Each delivery aborts a trace being recorded, so heavy sampling slows the JIT slightly: 10 ms keeps that low.
+
+local FIRST_MS = 20000 -- the level's own start-up is not what is measured (as coop_zz_perf)
+local WINDOW_MS = 35000
+local INTERVAL_MS = 10
+local DEPTH = 3 -- the leaf and two callers
+local DEPTH_C = 5 -- a C sample's own frame is gone: more callers locate it
+local MAX_KEYS = 2048 -- distinct stacks (and leaves) kept; samples over it are counted, not kept
+local TOP_STACKS = 25
+local TOP_LEAVES = 15
+local TAG = "[coop-perf-sample] "
+local STATES = {
+	{ "I", "interpreted Lua" },
+	{ "N", "JIT-compiled Lua" },
+	{ "C", "C function or engine outside Lua" },
+	{ "G", "garbage collector" },
+	{ "J", "JIT compiler" },
+}
+
+local started, armed_at, done
+local profile -- the jit.profile module while sampling
+local total, deliveries, over_stacks, over_leaves = 0, 0, 0, 0
+local states = {} -- vmstate -> { samples, deliveries }
+local stacks, n_stacks = {}, 0 -- "state stack" -> { samples, deliveries }
+local leaves, n_leaves = {}, 0 -- leaf location -> { samples, deliveries }
+
+local function has_key(key)
+	local ok, line = pcall(command_line)
+	if not (ok and type(line) == "string") then return false end
+	return (" " .. line .. " "):find(" " .. key .. " ", 1, true) ~= nil
+end
+
+local function count(map, key, samples, n, over)
+	local e = map[key]
+	if e == nil then
+		if n >= MAX_KEYS then return n, over + samples end
+		e = { 0, 0 }
+		map[key] = e
+		n = n + 1
+	end
+	e[1] = e[1] + samples
+	e[2] = e[2] + 1
+	return n, over
+end
+
+local function record(thread, samples, vmstate)
+	samples = tonumber(samples) or 1
+	vmstate = type(vmstate) == "string" and vmstate or "?"
+	total = total + samples
+	deliveries = deliveries + 1
+	local s = states[vmstate]
+	if s == nil then
+		s = { 0, 0 }
+		states[vmstate] = s
+	end
+	s[1] = s[1] + samples
+	s[2] = s[2] + 1
+	local ok, stack = pcall(profile.dumpstack, thread, "", vmstate == "C" and DEPTH_C or DEPTH)
+	if not (ok and type(stack) == "string" and stack ~= "") then stack = "?" end
+	n_stacks, over_stacks = count(stacks, vmstate .. " " .. stack, samples, n_stacks, over_stacks)
+	n_leaves, over_leaves = count(leaves, stack:match("^[^;]*"), samples, n_leaves, over_leaves)
+end
+
+-- runs inside the sampler's own thread: an error there ends the process (lib_jit.c jit_profile_callback), so none escapes
+local function on_sample(thread, samples, vmstate)
+	pcall(record, thread, samples, vmstate)
+end
+
+local function pct(n)
+	return total > 0 and n * 100 / total or 0
+end
+
+local function sorted(map)
+	local list = {}
+	for k, e in pairs(map) do list[#list + 1] = { k, e[1], e[2] } end
+	table.sort(list, function(a, b)
+		if a[2] ~= b[2] then return a[2] > b[2] end
+		return a[1] < b[1]
+	end)
+	return list
+end
+
+local function report(window_ms, cut)
+	printf(string.format("%swindow %.1f s%s, interval %d ms, %d samples in %d deliveries, %.2f ms per sample, "
+		.. "%d samples with no bytecode run, %d samples over the stack limit, %d over the leaf limit",
+		TAG, window_ms / 1000, cut and " (cut short: the actor left)" or "", INTERVAL_MS, total, deliveries,
+		total > 0 and window_ms / total or 0, total - deliveries, over_stacks, over_leaves))
+	for _, st in ipairs(STATES) do
+		local e = states[st[1]] or { 0, 0 }
+		printf(string.format("%sstate %s %s: %d samples, %.1f pct, %d deliveries", TAG, st[1], st[2], e[1], pct(e[1]), e[2]))
+	end
+	for i, e in ipairs(sorted(stacks)) do
+		if i > TOP_STACKS then break end
+		printf(string.format("%sstack %d: %.1f pct, %d samples, %d deliveries: %s", TAG, i, pct(e[2]), e[2], e[3], e[1]))
+	end
+	for i, e in ipairs(sorted(leaves)) do
+		if i > TOP_LEAVES then break end
+		printf(string.format("%sleaf %d: %.1f pct, %d samples, %d deliveries: %s", TAG, i, pct(e[2]), e[2], e[3], e[1]))
+	end
+	printf(TAG .. "done")
+	pcall(function() get_console():execute("flush") end)
+end
+
+local actor_on_update, actor_on_net_destroy
+
+local function leave()
+	done = true
+	UnregisterScriptCallback("actor_on_update", actor_on_update)
+	UnregisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+end
+
+local function finish(now, cut)
+	pcall(profile.stop)
+	profile = nil
+	report(now - armed_at, cut)
+	stacks, leaves, states = {}, {}, {}
+	leave()
+end
+
+local function sampler()
+	local loaded = type(package) == "table" and type(package.loaded) == "table" and package.loaded["jit.profile"]
+	if type(loaded) == "table" then return loaded end
+	local ok, m = pcall(require, "jit.profile")
+	return ok and type(m) == "table" and m or nil
+end
+
+local function arm(now)
+	local m = sampler()
+	if not (m and type(m.start) == "function" and type(m.stop) == "function" and type(m.dumpstack) == "function") then
+		printf(TAG .. "! jit.profile unavailable in this exe: no sampling")
+		return leave()
+	end
+	local hook, mask = debug.gethook()
+	if hook ~= nil or (type(mask) == "string" and mask ~= "") then
+		printf(TAG .. "! a debug hook is set (debugger or another profiler): no sampling")
+		return leave()
+	end
+	local ok, err = pcall(m.start, "i" .. INTERVAL_MS, on_sample)
+	if not ok then
+		printf(TAG .. "! jit.profile did not start: " .. tostring(err))
+		return leave()
+	end
+	profile = m
+	armed_at = now
+	printf(string.format("%ssampling every %d ms for %.0f s", TAG, INTERVAL_MS, WINDOW_MS / 1000))
+end
+
+actor_on_update = function()
+	if done then return end
+	local now = time_global()
+	started = started or now
+	if not armed_at then
+		if now - started >= FIRST_MS then arm(now) end
+		return
+	end
+	if now - armed_at >= WINDOW_MS then finish(now, false) end
+end
+
+actor_on_net_destroy = function()
+	if profile then finish(time_global(), true) end
+end
+
+function on_game_start()
+	if not has_key("-coop_perf_sample") then return end
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+end
+
+_test = { MAX_KEYS = MAX_KEYS, TOP_STACKS = TOP_STACKS, TOP_LEAVES = TOP_LEAVES }
