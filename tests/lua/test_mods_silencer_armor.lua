@@ -10,6 +10,7 @@ local function corpus(name)
 	local file = assert(io.open(path, "rb"), path)
 	local source = file:read("*a"):gsub("^\239\187\191", "")
 	file:close()
+	load_build_libraries(_G, path, source)
 	local mod = setmetatable({}, { __index = _G })
 	_G[name] = mod
 	setfenv(assert(loadstring(source, "@" .. path)), mod)()
