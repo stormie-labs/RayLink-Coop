@@ -37,9 +37,11 @@
 	    (mods.sleepy client -> host, mods.sleepy_max host -> all).
 	Level environment (level_environment): its rain drop settings (r2_drops_control) are the player's own after a load,
 	    as bounded numbers only: the stock interpolates them into a console command.
-	Psy health (arszi_psy): a co-op respawn is a fresh body (coop_mods_core "actor_respawned"). At psy health 0 or below
-	    arszi_psy kills the actor and the stock never respawns, so a player killed by psi would die again at his respawn
-	    point: the respawn gives him psy health 1, a fresh stage and no psy effects.
+	Psy health (arszi_psy): at psy health 0 arszi_psy kills the actor and the stock never respawns, so a player killed by
+	    psi would die again at his respawn point: a co-op respawn (coop_mods_core "actor_respawned") gives him psy health 1,
+	    a fresh stage and no psy effects. Its death scene (input taken, the actor marked for NPCs) is made to end in a game
+	    over; for a player the session keeps alive it ends at the refused kill, at a revive ("actor_revived") and at a
+	    respawn, and a lethal psy health of a player kept alive is lifted to a floor.
 --]]
 
 local tostring, tonumber, type, pairs, ipairs, pcall, rawget = tostring, tonumber, type, pairs, ipairs, pcall, rawget
@@ -48,7 +50,7 @@ local core = coop_mods_core
 local pdata = coop_mods_pdata
 
 local said = {}
-local stats = { vid = 0, spairs = 0, guide = 0, relations = 0 }
+local stats = { vid = 0, spairs = 0, guide = 0, relations = 0, psy = 0 }
 local installed = {}
 
 local function once(key, fmt, ...)
@@ -380,25 +382,141 @@ local function install_level_environment()
 end
 
 -------------------------------------------------------------------------------
--- Psy health: a co-op respawn is a fresh body
+-- Psy health: the death scene ends for a player the session keeps alive
 -------------------------------------------------------------------------------
--- The members used here are the stock's, and a build that replaces arszi_psy keeps them: the reset is the same in a plain
--- install and in a build. Without set_psy_health nothing is reset.
-local function psy_fresh()
-	local ap = core.mod("arszi_psy")
-	if not (ap and core.fn(ap, "set_psy_health")) then return end
-	ap.set_psy_health(1)
-	if core.fn(ap, "on_game_load") then pcall(ap.on_game_load) end -- its stage and death-scene counter
+-- The stock's death scene (manage_zombification) starts at psy health 0: it takes the input (level.disable_input), marks
+-- the actor (psy_death_scene: on_enemy_eval keeps every NPC off him) and counts its updates; at the 25th it kills him, gives
+-- the input back and drops the mark. It is made to end in a game over: only on_game_load resets the count. In a session the
+-- engine refuses that kill (the player goes down) and the stock goes on: while the psy health stays at 0 or below, every
+-- update takes the input and marks him again (its stage flips 2 -> 3), and the count, past 25, never meets 25 again. Where
+-- the psy health climbs above 0 during the scene the stock skips it: the count stops with the input taken. Nothing else
+-- gives the input back, so the scene ends here in the session's ways: at a refused kill or a stopped count (a tick of the
+-- coop_route service: no event reports either, the scene lives in the stock's file locals), at a revive, at a respawn.
+-- The members used are the stock's, and a build that replaces arszi_psy keeps them; a version without the scene never
+-- marks nor counts, and only its psy health is reset. Without set_psy_health nothing is reset.
+local PSY_SCRIPT = "arszi_psy"
+local PSY_SCENE_KILL = 25 -- the stock scene's update that kills
+local PSY_LETHAL = 0.001 -- at or below it a version of arszi_psy kills: the stock's scene starts at 0, a build's at 0.001
+local PSY_FLOOR = 0.3 -- a lethal psy health of a player kept alive (revived, or his kill refused) is lifted to it
+local PSY_GUARD_MS = 500
+
+-- arszi_psy's file locals: upvalue slots of its functions, found once per module and read at each call (load_state
+-- replaces psy_table); a module field where a build unlocalized the local.
+local psy_slots = setmetatable({}, { __mode = "k" }) -- module -> { name -> { holder, index } or false }
+
+local function psy_local(ap, name)
+	local slots = psy_slots[ap]
+	if not slots then
+		slots = {}
+		psy_slots[ap] = slots
+	end
+	local s = slots[name]
+	if s == nil then
+		local _, holder, index = core.find_local(ap, name)
+		s = holder and { holder, index } or false
+		slots[name] = s
+	end
+	if s then
+		local _, v = debug.getupvalue(s[1], s[2])
+		return v
+	end
+	return rawget(ap, name)
+end
+
+-- The scene's state: arszi's psy table (it holds the mark) and the count of the scene's updates.
+local function psy_scene(ap)
+	local t, n = psy_local(ap, "psy_table"), psy_local(ap, "arszi_wait_seconds_ingame")
+	return type(t) == "table" and t or nil, type(n) == "number" and n or 0
+end
+
+-- Ends the scene: its stage and count (on_game_load), its effects, its mark. The input is given back only where the scene
+-- holds it: the stock sets the mark when it takes the input and drops it when it gives the input back.
+local function psy_end_scene(ap, t)
+	local held = t ~= nil and t.psy_death_scene ~= nil
+	if core.fn(ap, "on_game_load") then pcall(ap.on_game_load) end
 	if core.fn(ap, "remove_all_psy_ppe_effects") then pcall(ap.remove_all_psy_ppe_effects) end
-	-- the psy table is a per-player key of coop_economy_mdata (polled every 15 s): to the host now
+	if t then t.psy_death_scene = nil end
+	if held then level.enable_input() end
+	return held
+end
+
+-- The psy table is a per-player key of coop_economy_mdata (polled every 15 s): a reset goes to the host now.
+local function psy_report()
 	local em = rawget(_G, "coop_economy_mdata")
 	if core.live_client() and em and type(em.send_player_keys) == "function" then pcall(em.send_player_keys) end
+end
+
+-- A lethal psy health of a player kept alive: lifted to the floor, or the stock would start the scene again (or a build's
+-- version put him down again) at its next update. Psy damage that is not lethal stays his.
+local function psy_lift(ap)
+	local psy = core.fn(ap, "get_psy_health") and ap.get_psy_health()
+	if type(psy) == "number" and psy <= PSY_LETHAL then
+		ap.set_psy_health(PSY_FLOOR)
+		return true, psy
+	end
+	return false, psy
+end
+
+local function psy_ended(why, psy, n, held)
+	stats.psy = stats.psy + 1
+	core.log("fixes", "arszi_psy at %s: psy health %s, scene count %d, input %s", why, tostring(psy), n,
+		held and "given back" or "not taken")
+	psy_report()
+end
+
+-- A respawn is a fresh body: psy health 1 and no scene.
+local function psy_fresh()
+	local ap = core.mod(PSY_SCRIPT)
+	if not (ap and core.fn(ap, "set_psy_health")) then return end
+	local t = psy_scene(ap)
+	ap.set_psy_health(1)
+	psy_end_scene(ap, t)
+	psy_report()
 end
 
 local function psy_on_respawned()
 	if not db.actor then return end
 	local ok, e = pcall(psy_fresh)
 	if not ok then core.report("respawn", "psy", e) end
+end
+
+-- A revive ends a running scene (psi took him while he was down) and lifts a lethal psy health.
+local function psy_revived()
+	local ap = core.mod(PSY_SCRIPT)
+	if not (ap and core.fn(ap, "set_psy_health")) then return end
+	local t, n = psy_scene(ap)
+	local lifted, psy = psy_lift(ap)
+	if not (lifted or n > 0 or (t and t.psy_death_scene)) then return end
+	psy_ended("a revive", psy, n, psy_end_scene(ap, t))
+end
+
+local function psy_on_revived()
+	if not db.actor then return end
+	local ok, e = pcall(psy_revived)
+	if not ok then core.report("revive", "psy", e) end
+end
+
+-- A tick of the coop_route service: a scene whose kill was refused or whose count stopped ends. While no scene runs it
+-- reads two upvalues; the session is asked only about such a scene (in single player the stock's kill ended the game).
+local function psy_guard()
+	local ap = core.mod(PSY_SCRIPT)
+	if not ap then return end
+	local t, n = psy_scene(ap)
+	if n < PSY_SCENE_KILL then
+		local psy = t and t.psy_death_scene and t.actor_psy_health
+		if not (type(psy) == "number" and psy > 0) then return end -- no scene, or a running one: its kill ends it
+	end
+	if not (db.actor and core.active()) then return end
+	local _, psy = psy_lift(ap)
+	psy_ended(n < PSY_SCENE_KILL and "a stopped death scene" or "a refused psy kill", psy, n, psy_end_scene(ap, t))
+end
+
+local function install_psy()
+	-- The respawn resets keep one order: the injuries (an adapter listening when its file loads, before any on_game_start),
+	-- this one, then the radiation (an adapter's on_game_start, after this file's by name).
+	core.listen("actor_respawned", psy_on_respawned)
+	core.listen("actor_revived", psy_on_revived)
+	coop_route.every(PSY_GUARD_MS, psy_guard)
 end
 
 -------------------------------------------------------------------------------
@@ -620,15 +738,14 @@ function on_game_start()
 	core.install("fixes", "dialogs_lostzone", attach_squad_enemy, { stock = "dialogs_lostzone", required = false })
 	core.install("fixes", "dialogs_lostzone ISG", attach_isg_check, { stock = "dialogs_lostzone", required = false })
 	core.install("fixes", "item_device", attach_device_restore, { stock = "item_device", required = false })
-	-- The respawn resets keep one order: the injuries (an adapter listening when its file loads, before any on_game_start),
-	-- this one, then the radiation (an adapter's on_game_start, after this file's by name).
-	core.listen("actor_respawned", psy_on_respawned)
+	core.install("fixes", "arszi_psy", install_psy)
 	-- coop_status: "spairs" counts the loops over a missing table on a client (a WPO tooltip of an item whose parts are not
 	-- here: zzzz_arti_jamming_repairs.script:614/792)
 	core.status_line("fixes", status_text)
 end
 
 function status_text()
-	return string.format("installed: %s | vid %d, spairs %d, guide %d, relation resets %d",
-		#installed > 0 and table.concat(installed, ", ") or "none", stats.vid, stats.spairs, stats.guide, stats.relations)
+	return string.format("installed: %s | vid %d, spairs %d, guide %d, relation resets %d, psy scenes ended %d",
+		#installed > 0 and table.concat(installed, ", ") or "none", stats.vid, stats.spairs, stats.guide, stats.relations,
+		stats.psy)
 end

@@ -3,7 +3,8 @@
 -- so the mods never reset what killed him: the BHS parts (head/torso at zero: the mod sets health to -1) and arszi_psy's psy
 -- health (at or below 0.001 it sets health to 0 every in-game second). Every respawn (camp: coop_respawned; a new character
 -- of a hardcore run and a lost callback: the life going from respawning/dead/spectating to alive) gives them back, in the
--- mod, in the pstor and in the per-player records; a teammate's revive keeps the damage. Run as client (default) or host.
+-- mod, in the pstor and in the per-player records; a teammate's revive keeps the damage (only a lethal psy health is
+-- lifted, to a floor). Run as client (default) or host.
 local which = MODE_ARG or "client"
 MODE = which
 dofile("tests/lua/support/stubs_mods.lua")
@@ -186,7 +187,7 @@ end
 SendScriptCallback("coop_respawned", "campfire", 60, 10, 0, 1)
 check(fresh_count() == 1, "a repeated order of the same respawn is not a second fresh body")
 
--- 3. a teammate's revive is NOT a respawn: the damage stays (only head/torso are lifted off zero by the revive itself)
+-- 3. a teammate's revive is NOT a respawn: the damage stays (head/torso and a lethal psy health are only lifted off zero)
 NOW = NOW + 60000
 hurt()
 LIFE = "wounded"
@@ -196,7 +197,8 @@ SendScriptCallback("coop_actor_revived", 1, nil)
 SendScriptCallback("actor_on_update")
 check(B.health.leftleg == 2 and B.health.rightarm == 3 and B.timedhp.rightarm == 2, "revive: the limbs keep their damage")
 check(B.health.head == 1 and B.health.torso == 1, "revive: head and torso just above zero (the revive's own rule)")
-check(A.get_psy_health() == -0.6, "revive: the psy health is not this file's to reset")
+check(A.get_psy_health() == 0.3, "revive: a lethal psy health is lifted to 0.3, not reset to 1 (" ..
+	tostring(A.get_psy_health()) .. ")")
 check(fresh_count() == 1, "revive: no fresh body")
 
 -- 4. a new character after a hardcore run (no coop_respawned): the life goes respawning -> alive
