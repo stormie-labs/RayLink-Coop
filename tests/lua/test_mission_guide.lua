@@ -52,9 +52,19 @@ local function setup_world(M)
 	M.npc = M.new_obj(700, "stalker_guide", vec(5, 0, 0), { _stalker = true })
 	e.db.storage[700] = { object = M.npc }
 	e.dialogs = e.dialogs or {}
+	-- the engine's transfer to oneself moves nothing; to another character it moves the money
+	M.ObjMT.transfer_money = function(self, n, to)
+		if to:id() == self:id() then return end
+		self._money = (self._money or 0) - n
+	end
+	-- the stock "out" (dialogs.script relocate_money): the actor's transfer to the victim and a news line
 	e.dialogs.relocate_money = function(who, n, typ)
 		M.money_moves = M.money_moves or {}
 		M.money_moves[#M.money_moves + 1] = { who = who:id(), n = n, typ = typ }
+		if typ == "out" then
+			e.db.actor:transfer_money(n, who)
+			e.news_manager.relocate_money(e.db.actor, typ, n)
+		end
 	end
 	e.news_manager = e.news_manager or {}
 	e.news_manager.send_tip = function(_, str) M.tips = M.tips or {}; M.tips[#M.tips + 1] = str end
@@ -153,14 +163,31 @@ before_h, before_c = Hm.reputation, Cm.reputation
 Hm.env.tasks_guide.squad_on_npc_death(); pump()
 check(Hm.reputation == before_h - 1000 and Cm.reputation == before_c - 1000 and Hm.escort_deaths == 1,
 	"escort death penalty reaches both participants while the death handler runs once")
+-- The host ledger: peer 0's money is the host's own actor (coop_money.cpp holder_of), a client's is his proxy's.
+-- coop.money_grant never takes below 0. The guide passes db.actor as relocate_money's victim: the stock "out" alone moves
+-- nothing (setup_world).
+local ledger = { [1] = 2000 }
 local grants = {}
-Hm.env.coop.money_grant = function(peer, n) grants[#grants + 1] = { peer, n } return true end
-Hm.env.coop.money_of = function(peer) return peer == 1 and 2000 or nil end
+Hm.env.coop.money_of = function(peer) if peer == 0 then return Hm.actor._money end return ledger[peer] end
+Hm.env.coop.money_grant = function(peer, n)
+	local have = Hm.env.coop.money_of(peer)
+	if have == nil then return false, "no character" end
+	grants[#grants + 1] = { peer, n }
+	if peer == 0 then Hm.actor._money = math.max(0, have + n) else ledger[peer] = math.max(0, have + n) end
+	return true
+end
+local function host_news_out()
+	local n = 0
+	for _, line in ipairs(Hm.money_news) do if line:find("^out:") then n = n + 1 end end
+	return n
+end
 Hm.actor._money = 0
 Hm.env.tasks_guide.fail_complete_late()
+pump()
 check(Hm.failed == 1, "the stock function ran")
 check(#grants == 1 and grants[1][1] == 1 and grants[1][2] == -1500, "the fine is the taker's, against his ledger")
-check(Hm.money_moves == nil or #Hm.money_moves == 0, "the host's money is untouched")
+check(ledger[1] == 500, "his balance lost the fine once")
+check(Hm.actor._money == 0 and (Hm.money_moves == nil or #Hm.money_moves == 0), "the host's money is untouched")
 
 print("== a taker on a map server's level: no object of his here, the fine is still his")
 guid_h = Hm.guide.offer()
@@ -171,22 +198,71 @@ far_job.coop_character = 500
 local far_body = Hm.objects[500]
 Hm.objects[500] = nil
 Hm.actor._money = 5000
+ledger[1] = 2000
 Hm.money_moves = {}
 grants = {}
 Hm.env.tasks_guide.fail_complete_late()
 Hm.objects[500] = far_body
 check(#grants == 1 and grants[1][1] == 1 and grants[1][2] == -1500, "the fine comes from him")
-check(#Hm.money_moves == 0, "the host pays nothing")
+check(ledger[1] == 500 and Hm.actor._money == 5000 and #Hm.money_moves == 0, "the host pays nothing")
 
-print("== a host's own job: stock")
+print("== co-op: the host's own late job costs the host once, with the news line")
 guid_h = Hm.guide.offer()
 Hm.env.tasks_guide.activate()
 local job = Hm.guide.job()
+check(job.coop_taker == 0 and job.coop_character == 0, "the host took it: his own character")
 job.squad_id, job.neustoika = 901, 100
 Hm.actor._money = 500
+ledger[1] = 2000
+grants = {}
+local news_before = host_news_out()
+Hm.env.tasks_guide.fail_complete_late()
+pump()
+check(Hm.actor._money == 400, "the host's balance lost the fine: 500 -> " .. tostring(Hm.actor._money))
+check(#grants == 1 and grants[1][1] == 0 and grants[1][2] == -100, "one charge, on the host's ledger")
+check(ledger[1] == 2000, "the guest pays nothing for the host's job")
+check(host_news_out() - news_before == 1, "one \"money out\" line on the host's PDA")
+
+print("== co-op: the host's late job when he has less than the fine")
+Hm.env.tasks_guide.activate()
+job = Hm.guide.job()
+job.squad_id, job.neustoika = 904, 1500
+Hm.actor._money = 300
 grants = {}
 Hm.env.tasks_guide.fail_complete_late()
-check(#grants == 0 and Hm.money_moves and Hm.money_moves[1].typ == "out", "no taker: the stock fine on the host")
+pump()
+check(Hm.actor._money == 0 and #grants == 1 and grants[1][2] == -300, "all he has goes, once")
+
+print("== co-op: the host's late job when he has no money: nothing to take, nothing to report")
+Hm.env.tasks_guide.activate()
+job = Hm.guide.job()
+job.squad_id, job.neustoika = 908, 500
+Hm.actor._money, ledger[1] = 0, 2000
+grants = {}
+local errors_before, out_before = Hm.env.coop_quests_core.error_count(), host_news_out()
+Hm.env.tasks_guide.fail_complete_late()
+pump()
+check(Hm.guide.job().squad_id == nil, "the stock function still ends the job")
+check(#grants == 0 and Hm.actor._money == 0 and ledger[1] == 2000, "no charge on anyone")
+check(Hm.env.coop_quests_core.error_count() == errors_before, "no \"missing fine recipient\" for a zero fine")
+check(host_news_out() == out_before, "no \"money out\" line for nothing")
+
+print("== co-op: an offline guest's fine waits for him")
+Hm.env.tasks_guide.activate()
+job = Hm.guide.job()
+job.squad_id, job.neustoika, job.coop_taker, job.coop_character = 905, 700, 1, 500
+local online = Hm.players
+Hm.players = { online[1] }
+Hm.actor._money, ledger[1] = 900, 2000
+grants = {}
+Hm.env.tasks_guide.fail_complete_late()
+pump()
+check(#grants == 0 and Hm.actor._money == 900 and ledger[1] == 2000, "nobody pays while he is away")
+Hm.players = online
+Hm.env.coop_tasks_rewards.flush_fines()
+check(#grants == 1 and grants[1][1] == 1 and grants[1][2] == -700 and ledger[1] == 1300, "his return pays it once")
+Hm.env.coop_tasks_rewards.flush_fines()
+check(#grants == 1, "and never again")
 
 print("== the client's turn-in pays him")
 Hm.env.tasks_guide.activate()
@@ -243,6 +319,49 @@ Hm.env.task_status_functor.spy_task_status_functor = function() seen = Hm.env.db
 Hm.tm:give_task("spy_t", 700)
 Hm.tm.task_info.spy_t:check_task(Hm.tm)
 check(seen and seen.x == 4, "the task reads the client near the spy, not the far host")
+
+print("== server: a late job nobody's character took fines nobody; the world server's ghost keeps its money")
+local modes = dofile("tests/lua/support/modes.lua")
+modes.install(Hm.env.coop_mode, "srv_world")
+Hm.env.tasks_guide.activate()
+job = Hm.guide.job()
+job.squad_id, job.neustoika, job.coop_taker, job.coop_character = 906, 100, 0, 0
+Hm.actor._money, ledger[1] = 500, 2000
+grants = {}
+Hm.money_moves = {}
+local server_news = #Hm.money_news
+Hm.env.tasks_guide.fail_complete_late()
+pump()
+check(Hm.failed ~= nil and Hm.guide.job().squad_id == nil, "the stock function still ends the job")
+check(#grants == 0 and Hm.actor._money == 500 and ledger[1] == 2000, "no charge on the ghost or anyone")
+check(#Hm.money_news == server_news, "no money line for a ghost")
+
+print("== server: a player's late job is his fine, as in the co-op")
+Hm.env.tasks_guide.activate()
+job = Hm.guide.job()
+job.squad_id, job.neustoika, job.coop_taker, job.coop_character = 907, 600, 1, 500
+grants = {}
+Hm.env.tasks_guide.fail_complete_late()
+pump()
+check(#grants == 1 and grants[1][1] == 1 and grants[1][2] == -600 and ledger[1] == 1400, "the player pays it once")
+check(Hm.actor._money == 500, "the ghost pays nothing")
+
+print("== server: a player with no money: nothing to take, nothing to report")
+Hm.env.tasks_guide.activate()
+job = Hm.guide.job()
+job.squad_id, job.neustoika, job.coop_taker, job.coop_character = 909, 600, 1, 500
+ledger[1] = 0
+grants = {}
+Hm.money_moves = {}
+local srv_errors, srv_news = Hm.env.coop_quests_core.error_count(), #Hm.money_news
+Hm.env.tasks_guide.fail_complete_late()
+pump()
+check(Hm.guide.job().squad_id == nil, "the stock function still ends the job")
+check(#grants == 0 and ledger[1] == 0 and Hm.actor._money == 500, "no charge on him or the ghost")
+check(Hm.env.coop_quests_core.error_count() == srv_errors, "no \"missing fine recipient\" for a zero fine")
+check(#Hm.money_news == srv_news and #Hm.money_moves == 0, "no money line and no stock transfer")
+Hm.env.coop_tasks_rewards.flush_fines()
+check(#grants == 0, "and nothing owed for later")
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 if FAILS > 0 then os.exit(1) end

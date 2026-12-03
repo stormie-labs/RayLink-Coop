@@ -18,7 +18,8 @@
 	         - the readiness check: task_status_functor.actor_has_fetch_item (stage 1 when the group has as many as the task asks),
 	         - the hand-over check: coop_tasks' host.fetch_units, which its item_short asks for a client's turn-in,
 	         - the collection: the delayed reward moves the acceptable items of the other players into this process's actor (the
-	           turning-in player's first), the mod's timer then sees them first and nothing it may not take.
+	           turning-in player's first); once they are there (the engine's move lands a frame later) the mod's timer sees them
+	           first and nothing it may not take.
 	       A quick slot holds a section, not an item: there is no quick-slot item to leave out (the mod leaves out the belt only).
 	       The take goes through coop_quests_trust.check_take / note_take (coop_trust check quest_take).
 
@@ -46,7 +47,8 @@ local string_format, math_max = string.format, math.max
 
 local TAG = "fetch"
 local KEY = "delay_reward" -- the mod's timer (tasks_fetch.script fetch_reward_and_remove)
-local WAIT_MS = 3000 -- a hand-over waits this long (from the hand-over) for the belt reports it asked for
+local WAIT_MS = 3000 -- a hand-over waits this long (from the hand-over) for the belt reports it asked for, then for its items
+local SCAN_MS = 250 -- a hand-over waiting for a record's new item walks this actor's inventory at most this often
 local ASK_MS = 2000 -- the readiness check asks a player about a section again after this long
 local READY_MS = 10000 -- a belt report counts for the readiness and hand-over checks this long
 local ASK_TTL_MS = 10000 -- an unanswered ask expires, then its sender is remembered for one more TTL
@@ -62,7 +64,7 @@ local MIN_COND = { -- the stock actor_has_fetch_item asks for a condition on the
 }
 
 local stats = { handovers = 0, rekeyed = 0, rescoped = 0, ready = 0, asks = 0, reports = 0, stale = 0, late = 0, moved = 0,
-	unknown = 0, refused = 0 }
+	unknown = 0, refused = 0, unarrived = 0 }
 local handover_seq = 0
 local ask_seq = 0
 local ask_n = 0
@@ -445,9 +447,43 @@ local function units_all(obj, sec, multi)
 	return n
 end
 
+-- Items chosen by a hand-over that has not run the mod's timer yet: id -> that hand-over. Another hand-over in the same seconds
+-- neither chooses them again (a moved item is still in its holder's inventory until the move lands) nor takes them.
+local reserved = {}
+
+local function reserve(ho, id, how)
+	reserved[id] = ho
+	ho.take[id] = how
+end
+
+-- Drops ho's reservations, and any of a hand-over whose event is gone (older than its wait can last); ho nil: only those.
+local function unreserve(ho)
+	for id, owner in pairs(reserved) do
+		if owner == ho or time_global() - (owner.gathered_at or 0) > 4 * WAIT_MS then reserved[id] = nil end
+	end
+end
+
+local function free(item)
+	local ok, id = pcall(item.id, item)
+	return ok and reserved[id] == nil
+end
+
+-- A character whose items are an ALife record (coop_quests_core far body): its move releases the item and makes a new one in the
+-- actor, with a new id this script is not told.
+local function is_record(obj)
+	return type(obj) == "table" and rawget(obj, "far") == true
+end
+
+-- The id of what alife_create_item returned (a server object or a game object), nil: unknown.
+local function made_id(r)
+	if r == nil then return nil end
+	local ok, id = pcall(function() return type(r.id) == "number" and r.id or r:id() end)
+	return ok and tonumber(id) or nil
+end
+
 -- Moves up to `left` units of the acceptable items of holder h into this process's actor. Returns the units, the ids moved
--- go into `moved`.
-local function move_from(h, ho, left, moved)
+-- go into ho.expect (a record's move into ho.respawn: its new item's id is not known).
+local function move_from(h, ho, left)
 	local a = db.actor
 	local sec = ho.sec
 	local belt = belt_of(h, sec, ho)
@@ -460,21 +496,32 @@ local function move_from(h, ho, left, moved)
 		return 0
 	end
 	local min_cond, multi = MIN_COND[ho.task], multi_of(sec)
-	local items, got = {}, 0
+	local items, per, got = {}, {}, 0
 	pcall(function()
 		h.obj:iterate_inventory(function(_, item)
-			if got < left then
+			if got < left and free(item) then
 				local u = acceptable(item, sec, belt, min_cond, multi)
 				if u > 0 then
 					items[#items + 1] = item
+					per[#items] = u
 					got = got + u
 				end
 			end
 		end, nil)
 	end)
-	for _, item in ipairs(items) do
+	local record = is_record(h.obj)
+	got = 0
+	for i, item in ipairs(items) do
 		local okid, id = pcall(item.id, item)
-		if pcall(h.obj.transfer_item, h.obj, item, a) and okid then moved[id] = true end
+		if pcall(h.obj.transfer_item, h.obj, item, a) then
+			got = got + per[i]
+			if record then
+				ho.respawn = ho.respawn + 1
+			elseif okid then
+				reserved[id] = ho
+				ho.expect[id] = true
+			end
+		end
 	end
 	stats.moved = stats.moved + #items
 	return got
@@ -482,22 +529,38 @@ end
 
 -- The acceptable items of the group come to this process's actor before the mod's timer collects there: the turning-in player's
 -- first, then what this process's own player holds (the timer takes it where it is), then the others; an artefact asked for may
--- sit in a container another player carries. Returns the set of ids moved.
+-- sit in a container another player carries. What the hand-over chose goes into ho.take (id -> "own"), what is on its way into
+-- ho.expect (ids) and ho.respawn (new items of unknown id); ho.seen: the ids of the section this actor had before.
 local function gather(ho, need)
 	local sec = ho.sec
 	local left = need
-	local moved = {}
+	ho.take, ho.expect, ho.respawn, ho.seen, ho.scan_at = {}, {}, 0, {}, 0
+	unreserve(nil)
 	local list = holders(live_peer(ho.char) or ho.peer)
 	local min_cond, multi = MIN_COND[ho.task], multi_of(sec)
+	local a = db.actor
+	if a then
+		pcall(function()
+			a:iterate_inventory(function(_, item) if item:section() == sec then ho.seen[item:id()] = true end end, nil)
+		end)
+	end
 	for _, h in ipairs(list) do
 		if left <= 0 then break end
 		if h.self then
 			local belt = own_belt(h.obj)
 			pcall(function()
-				h.obj:iterate_inventory(function(_, item) left = left - acceptable(item, sec, belt, min_cond, multi) end, nil)
+				h.obj:iterate_inventory(function(_, item)
+					if left > 0 and free(item) then
+						local u = acceptable(item, sec, belt, min_cond, multi)
+						if u > 0 then
+							reserve(ho, item:id(), "own")
+							left = left - u
+						end
+					end
+				end, nil)
 			end)
 		else
-			left = left - move_from(h, ho, left, moved)
+			left = left - move_from(h, ho, left)
 		end
 	end
 	if left > 0 and not min_cond and sec:find("af_", 1, true) then
@@ -508,36 +571,73 @@ local function gather(ho, need)
 			if not h.self then c, cont = container_of(h.obj, sec) end
 			if c then
 				-- the artefact into this actor, the empty container back to its owner: outside the reward's item routing
+				local made
 				local ok, err = pcall(t.with_recipient, 0, function()
 					alife_release_id(c:id())
-					alife_create_item(sec, db.actor)
+					made = made_id(alife_create_item(sec, db.actor))
 					alife_create_item(cont, h.obj)
 				end)
-				if not ok then coop_mods_core.report(TAG, "container", err) end
+				if not ok then
+					coop_mods_core.report(TAG, "container", err)
+				elseif made then
+					reserved[made] = ho
+					ho.expect[made] = true
+				else
+					ho.respawn = ho.respawn + 1
+				end
 				left = left - 1
 			end
 		end
 	end
-	return moved
 end
 
--- f(...) with db.actor:iterate_inventory showing the items moved for it first, then this actor's own acceptable ones, and no
--- other item of the section: the mod's timer takes exactly what the criterion allows.
-local function with_order(ho, moved, f, ...)
+-- True when everything ho is waiting for is in actor `a`; what came goes into ho.take. A moved item keeps its id: its parent is
+-- asked, no inventory walk. A record's new item is one of the section this actor did not have before and no other hand-over
+-- chose: the inventory is walked for it at most every SCAN_MS.
+local function arrived(ho, a)
+	local aid = a:id()
+	for id in pairs(ho.expect) do
+		local o = level.object_by_id(id)
+		local ok, p = false, nil
+		if o then ok, p = pcall(o.parent, o) end
+		if ok and p and p:id() == aid then
+			ho.expect[id] = nil
+			ho.take[id] = "brought"
+		end
+	end
+	if ho.respawn > 0 and time_global() - ho.scan_at >= SCAN_MS then
+		ho.scan_at = time_global()
+		pcall(function()
+			a:iterate_inventory(function(_, item)
+				if ho.respawn <= 0 then return true end
+				local id = item:id()
+				if item:section() == ho.sec and not ho.seen[id] and reserved[id] == nil then
+					reserve(ho, id, "brought")
+					ho.respawn = ho.respawn - 1
+				end
+			end, nil)
+		end)
+	end
+	return next(ho.expect) == nil and ho.respawn <= 0
+end
+
+-- f(...) with db.actor:iterate_inventory showing the items brought for hand-over ho first, then this actor's own ones it chose,
+-- and nothing else: the mod's timer takes exactly what the criterion allowed, never an item in place of one that did not come.
+local function with_order(ho, f, ...)
 	local qc = coop_util.module("coop_quests_core")
 	local a = db.actor
 	if not (a and qc and type(qc.with_actor) == "function") then return f(...) end
 	local real = a.iterate_inventory
-	local sec, min_cond, multi = ho.sec, MIN_COND[ho.task], multi_of(ho.sec)
+	local take = ho.take
 	local fields = {
 		iterate_inventory = function(me, fn, x)
-			local belt = own_belt(me) or {}
 			local first, rest = {}, {}
 			real(me, function(_, item)
 				local ok, id = pcall(item.id, item)
-				if ok and moved[id] then
+				local how = ok and take[id]
+				if how == "brought" then
 					first[#first + 1] = item
-				elseif acceptable(item, sec, belt, min_cond, multi) > 0 then
+				elseif how == "own" then
 					rest[#rest + 1] = item
 				end
 			end, nil)
@@ -551,29 +651,47 @@ local function with_order(ho, moved, f, ...)
 end
 
 -- The delayed reward of hand-over `ho`, when its reports are in: the take's check, the items brought, the mod's timer.
+-- The engine moves an item between inventories and makes a new one with events of a later frame (CScriptGameObject::TransferItem;
+-- a record's move is a release and a spawn), so the items brought are not in this actor in the frame of the move. The mod's timer
+-- walks this actor: it runs once the items brought are here (false keeps the event for the next frame), at the latest WAIT_MS after
+-- the move, then with what came: it never takes another item in place of one that did not come. Run in the frame of the move, it
+-- found none of them: no pay, or this process's own player's items taken in their place, and the items brought stayed here.
 local function finish(ho, f, ...)
 	ho.done = true
 	if not ho.sec then return f(...) end
-	local need = math_max(1, tonumber((fact_of(ho.var .. "_count"))) or ho.need or 1)
 	local qt = coop_util.module("coop_quests_trust")
-	local ticket = nil
-	if qt and type(qt.check_take) == "function" then
-		local okc, pass, tk = pcall(qt.check_take, ho.peer or 0, ho.sec, need, "quest_take")
-		if okc and pass == false then
-			stats.refused = stats.refused + 1
-			coop_mods_core.log(TAG, "hand-over %d of task %s: the take of %d x %s is refused (coop_trust quest_take)", ho.id, ho.task, need,
-				ho.sec)
-			return true
-		end
-		ticket = okc and tk or nil
-	end
-	local moved = gather(ho, need)
 	local multi = multi_of(ho.sec)
 	local a = db.actor
+	if not ho.gathered then
+		local need = math_max(1, tonumber((fact_of(ho.var .. "_count"))) or ho.need or 1)
+		if qt and type(qt.check_take) == "function" then
+			local okc, pass, tk = pcall(qt.check_take, ho.peer or 0, ho.sec, need, "quest_take")
+			if okc and pass == false then
+				stats.refused = stats.refused + 1
+				coop_mods_core.log(TAG, "hand-over %d of task %s: the take of %d x %s is refused (coop_trust quest_take)", ho.id, ho.task,
+					need, ho.sec)
+				return true
+			end
+			ho.ticket = okc and tk or nil
+		end
+		ho.gathered, ho.gathered_at = true, time_global()
+		gather(ho, need)
+	end
+	if a and not arrived(ho, a) then
+		if time_global() - ho.gathered_at < WAIT_MS then return false end
+		local missing = ho.respawn
+		for _ in pairs(ho.expect) do missing = missing + 1 end
+		stats.unarrived = stats.unarrived + missing
+		coop_mods_core.log(TAG, "hand-over %d of task %s: the items of %s brought did not all reach this actor in %d ms (%d missing): "
+			.. "only what came is handed over", ho.id, ho.task, ho.sec, WAIT_MS, missing)
+	end
 	local before = a and units_all(a, ho.sec, multi) or 0
-	local res = { pcall(with_order, ho, moved, f, ...) }
+	local res = { pcall(with_order, ho, f, ...) }
+	unreserve(ho)
 	local after = a and units_all(a, ho.sec, multi) or 0
-	if ticket and qt and type(qt.note_take) == "function" and before > after then pcall(qt.note_take, ticket, ho.sec, before - after) end
+	if ho.ticket and qt and type(qt.note_take) == "function" and before > after then
+		pcall(qt.note_take, ho.ticket, ho.sec, before - after)
+	end
 	if not res[1] then error(res[2], 0) end
 	return unpack(res, 2)
 end
@@ -585,7 +703,7 @@ end
 -- then runs in its context.
 local function delayed(ho, f)
 	return function(...)
-		if ho.waiting > 0 and time_global() - ho.at < WAIT_MS then return false end
+		if not ho.gathered and ho.waiting > 0 and time_global() - ho.at < WAIT_MS then return false end
 		return run_for(ho, finish, ho, f, ...)
 	end
 end
@@ -670,9 +788,9 @@ end
 
 local function status_text()
 	return string_format("hand-overs %d (own timer keys %d, run again for their character %d, takes refused %d), readiness checks %d, "
-		.. "belt asks %d, reports %d (stale %d, late %d), items moved %d, holders without a report %d", stats.handovers,
-		stats.rekeyed, stats.rescoped, stats.refused, stats.ready, stats.asks, stats.reports, stats.stale, stats.late, stats.moved,
-		stats.unknown)
+		.. "belt asks %d, reports %d (stale %d, late %d), items moved %d (not arrived in time %d), holders without a report %d",
+		stats.handovers, stats.rekeyed, stats.rescoped, stats.refused, stats.ready, stats.asks, stats.reports, stats.stale, stats.late,
+		stats.moved, stats.unarrived, stats.unknown)
 end
 
 function on_game_start()
