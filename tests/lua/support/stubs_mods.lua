@@ -368,7 +368,10 @@ coop = {
 	send_chat = function() return true end,
 	stash_set = function(k, v) STASH[k] = v; return true end,
 	stash_get = function(k) return STASH[k] end,
+	-- the decider's links of a box to the furniture it is reached through (coop_requests_moves.cpp lua_reach_through)
+	items = { reach_through = function(box, through) REACH_LINKS[box] = through; return true end },
 }
+REACH_LINKS = {}
 -- F2 T10: coop.route (the engine's callback router) over coop_native, rules from configs\coop_route*.ltx
 dofile("tests/lua/support/stubs.d/route.lua")
 

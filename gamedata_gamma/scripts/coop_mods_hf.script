@@ -30,7 +30,9 @@
 	  mods.hf_piano_play player -> decider of his map { o, i instrument, n note, v volume }   a key of the piano
 	  mods.hf_piano_note decider -> players of the map { o, i, n, v }   the note for the other listeners
 	The host checks that the requester's character is near the furniture and, for placing, that the item is in
-	the requester's inventory and places exactly the section the item names.
+	the requester's inventory and places exactly the section the item names. A hidden box it answers lies 50 m under its
+	furniture: the decider links the box to the furniture (coop.items.reach_through), so the engine measures the player's
+	moves into and out of the box at the furniture.
 --]]
 
 local api = rawget(_G, "coop")
@@ -291,6 +293,14 @@ local function host_box(t, from)
 		if wire then
 			box = wire
 			st.box = st.box + 1
+			-- The box lies 50 m under the furniture (the mods' CreateStash); the engine measures the player's moves into and
+			-- out of it, and the removal of an item inside it, at the furniture he was just checked to stand at. Without the
+			-- link every such move is refused as too far; the box is still answered (he sees what is in it).
+			local box_here = core.object_id(id)
+			if not api.items.reach_through(box_here, owner) then
+				core.report("hf", "box reach " .. kind, "the engine kept no link of box " .. tostring(box_here) .. " to " ..
+					tostring(owner) .. ": the player's moves into it are refused as too far")
+			end
 		elseif ok then
 			refuse("hf_box " .. kind, from, "the resolver named no object: " .. tostring(id))
 		else
