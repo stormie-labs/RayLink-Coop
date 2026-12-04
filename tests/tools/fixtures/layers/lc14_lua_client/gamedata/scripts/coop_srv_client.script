@@ -1,0 +1,6 @@
+-- Сервер (srv): the server layer may ask its own role
+local c = coop.is_client
+
+function mirror()
+	return api.is_client() and c ~= nil
+end

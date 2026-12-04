@@ -7,7 +7,8 @@ tools/check_gates.py imports it for core_reach: a srv or hostplay file that Яд
 calls, names in Lua, in a C++ string or in a config, declares extern, owns the class of; static initializers) counts as
 Ядро for the gate, and so does everything a reached file reaches in turn (to a fixed point).
 
-  python -I tools/check_layers.py [--root DIR] [--mod-names PATH] [--write-allow [--reset-ceiling]] [--top N]
+  python -I tools/check_layers.py [--root DIR] [--mod-names PATH] [--write-allow [--reset-ceiling [--introduce RULE]]]
+                                  [--top N]
 
 Inputs (under <root>/tools unless given): layers.txt (the layer of every file; its `stock-list` row names the list of
 GSC files, tools/stock_files.txt), layers_allow.txt (today's violations: a ceiling that only goes down), srv_entry.txt
@@ -44,7 +45,8 @@ Rules (ids as in docs/MODES.md section 5):
       a value `local s = srv`, _G.srv, _G["srv"], rawget(_G, "srv")) and dedicated_new_world; a stock script's use is
       L5, the co-op layer's L3, the server layer's own
   L2  Ядро uses an overloaded role: C++ is_host( is_client( is_map_authority( has_role(ProcessRole::WorldClient);
-      Lua is_world_server( is_host(; and wrappers of those (taint as L1)
+      Lua is_world_server( is_host( is_client( and an alias of one (`local c = coop.is_client`); and wrappers of those
+      (taint as L1); a role as a value (`pcall(api.is_client)`) is tools/layers/lua_rules.py's
   L3  a reference across layers: Ядро or stock -> srv / hostplay, srv <-> hostplay. C++ #include of a file of that
       layer (an #include of a macro is refused in Ядро: it cannot be resolved), a call of a server entry point
       (srv_entry.txt) or of any function defined only in a file of that layer, a string that names a script of that
@@ -88,6 +90,10 @@ Rules (ids as in docs/MODES.md section 5):
       SESSION_SRV_FROZEN (a list that only shrinks); coop_session.cpp/.h are the class itself
   L12 engine C++ in any layer names a mod in code or a literal: a coop_mods_ literal, a name in mod_names.txt, or a
       P106 debt token within its scope. The inventory is generated separately by tools/gen_mod_names.py.
+  L13-L22 the Lua rules of tools/layers/lua_rules.py (its docstring holds each): bridge numbers (L13), facade answer
+      pairs and the level API in Ядро (L14), mod names in common scripts (L15), the layer label on line 1 (L16), an
+      adapter's own machinery (L17), source rewriting (L18), adapter module names (L19), one mod function wrapped from
+      two files (L20), adapters patching our modules (L21), srv scripts calling api.is_host( (L22)
 Comments are not code; string contents are not code either (L6, L8, the command-line keys and the Lua module
 references and mod names read them).
 
@@ -97,7 +103,9 @@ allowed fails on every line of it; found less often is a stale entry (a warning:
 The sum of the counts may not exceed the ceiling. --write-allow rewrites the list from the tree (sorted, so the same
 tree always gives the same file) and sets the ceiling to the new sum; it refuses a new entry or a raised count, and a
 higher ceiling, unless --reset-ceiling is given too (only the lead does that, after reviewing the added entries): a
-dropped line cannot be traded for a new one.
+dropped line cannot be traded for a new one. A refuse-new row (lua_rules.refuses_new: L19, L20, L21, an L18 row of a
+file outside the adapters with no L18 row yet) enters even then only with --introduce RULE (the run that lands the
+rule and freezes today's debt).
 No `layer-ok` marker exists: an exception is an allow-list entry under the ceiling, visible in review.
 
 Output: one line per violation `path:line: [Ln] text — why`, warnings, then
@@ -116,6 +124,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Iterable, Iterator, NamedTuple, Optional, Sequence
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # -I leaves the script's folder out
+from layers import allow as allow_list  # noqa: E402
+from layers import lua_rules  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LAYERS = ("core", "hostplay", "srv", "stock", "dying")
@@ -252,7 +264,7 @@ LUA_MODE = re.compile(
 LUA_SRV = re.compile(LUA_SRV_TABLE)
 CPP_ROLE = re.compile(r"\bis_host\s*\(|\bis_client\s*\(|\bis_map_authority\s*\("
                       r"|\bhas_role\s*\(\s*ProcessRole\s*::\s*WorldClient\b")
-LUA_ROLE = re.compile(r"\bis_world_server\s*\(|\bis_host\s*\(")
+LUA_ROLE = re.compile(r"\bis_world_server\s*\(|\bis_host\s*\(|\bis_client\s*\(")
 STOCK_HOOK = re.compile(r"\bcoop_console\s*::")
 TOMBSTONE = re.compile(
     r"coop_soft_move|\bsoftmove\s*::|\bstory_together\b|coop_world_wait|coop_world_server\.h|\bHostProcess\b"
@@ -328,7 +340,7 @@ LIT_LUA_MODE = ("is_map_server", "is_dedicated", "split", "levels", "actor_is_no
                 "story_together", "on_host_level", "led_by_host_process", "host_character_elsewhere", "body_facts",
                 "ghost_actor", "is_bridge", "world_server_now", "-coop_", "dedicated_new_world", "srv")
 LIT_CPP_ROLE = ("is_host", "is_client", "is_map_authority", "has_role")
-LIT_LUA_ROLE = ("is_world_server", "is_host")
+LIT_LUA_ROLE = ("is_world_server", "is_host", "is_client")
 LIT_STOCK = ("coop", "has_role", "split", "story_together", "ghost_actor", "on_host_level", "host_character_elsewhere",
              "body_facts", "led_by_host_process", "is_bridge", "leads_my_level", "world_server_now")
 LIT_TOMBSTONE = ("coop_soft_move", "softmove", "story_together", "coop_world_wait", "coop_world_server.h", "HostProcess",
@@ -361,8 +373,24 @@ WHY = {
            "srv::SessionSrv (docs/MODES.md §4; never an allow entry, SESSION_SRV_FROZEN only shrinks)",
     "L12": "the engine knows no mod (TZ P106): a mod's names, data and formulas live in its adapter "
            "gamedata/scripts/coop_mods_*.script; give the engine a generic mechanism the adapter registers with",
+    "L13": "a bridge or map-server number in Lua; ask coop_mode.from_level(from), a srv file takes a bridge from "
+           "levels.map_servers() (CODE_RULES LAYER-4)",
+    "L14": "Ядро asks the engine's level API or a pair of facade answers that only one kind of process passes; ask "
+           "one facade question (CODE_RULES LAYER-1, BUG-11, LUA-11)",
+    "L15": "a common script names a mod; the owner gives a hook and the adapter registers in it (CODE_RULES MOD-2)",
+    "L16": "line 1 of a script is the label of its layer (CODE_RULES LUA-7, docs/MODES.md §2)",
+    "L17": "an adapter's own network verb, identity swap, reach-in or wrap; their number only goes down (CODE_RULES "
+           "MOD-3, MOD-4)",
+    "L18": "a mod's source is never rewritten or reloaded at run time (CODE_RULES MOD-6)",
+    "L19": "the adapter names a script that is no mod of tools/mod_names.txt, no stock script and none of ours "
+           "(CODE_RULES MOD-7)",
+    "L20": "one mod function is wrapped from two files: one mod, one adapter, one wrap (CODE_RULES MOD-3)",
+    "L21": "an adapter wraps or patches our module; it registers in the module's declared hook (CODE_RULES MOD-5)",
+    "L22": "the srv layer calls the overloaded api.is_host(; take the role from coop_mode or coop_srv_roles "
+           "(CODE_RULES LAYER-5)",
 }
-ALLOWABLE = frozenset({"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L9C", "L12"})
+ALLOWABLE = frozenset({"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L9C", "L12", "L13", "L14", "L15", "L16",
+                       "L17", "L18", "L19", "L20", "L21", "L22"})
 
 
 def rule_order(rule: str) -> tuple[int, str]:
@@ -1383,7 +1411,7 @@ def taint_lua(sources: list[Source]) -> tuple[dict[str, dict[str, Taint]], dict[
                 if name in in_file[src.path]:
                     continue
                 rule = "L1" if LUA_MODE.search(expr) else (
-                    "L2" if re.search(r"\bis_world_server\b|\bis_host\b", expr) else None)
+                    "L2" if re.search(r"\bis_world_server\b|\bis_host\b|\bis_client\b", expr) else None)
                 if rule is None and src.lines()[line - 1].startswith("local"):
                     # file level only (a function's own `local orig = cls.update` is another name):
                     # `local f = wrapper` (a tainted name of this file) or `local f = coop_x.wrapper` (of another)
@@ -1589,15 +1617,13 @@ def srv_refs(src: Source, line: str, defs: Defs, exclusive: bool) -> list[tuple[
             out.append((key, defs.srv[key]))
     visible = src.visible() | {""}
     for m in CALL_TOKEN.finditer(line):
-        if m.group(1) is not None:
-            continue
         nm = m.group(3)
         if nm not in defs.names:
             continue
-        before = line[:m.start()].rstrip()
-        if before.endswith((".", "->", ":")):
+        before = line[:m.start(3)]
+        if before.rstrip().endswith((".", "->", "::")):
             continue
-        if is_definition(line[:m.start()]):
+        if is_definition(before):
             continue
         if exclusive and any((ns, nm) in defs.other for ns in visible):
             continue  # an Ядро function of the same name is nearer (not exclusive: an overload may be the srv one, C9)
@@ -2566,7 +2592,8 @@ def scan_model(model: Model, keys: list[tuple[int, str, str]], keys_path: str) -
                                               for v in variants) if t), None)
                         if t:
                             add("L2", number, f"calls a wrapper: {t.origin}")
-                        elif number in alias_lines and re.search(r"\bis_world_server\b|\bis_host\b", line):
+                        elif number in alias_lines and re.search(r"\bis_world_server\b|\bis_host\b|\bis_client\b",
+                                                                 line):
                             add("L2", number, "an alias of a role")
                 if layer == "stock":
                     # a stock-patch script runs in every process: a mode name in it is a stock hook (as L5 in C++)
@@ -3090,8 +3117,9 @@ def format_allow(found: dict[Key, list[Finding]]) -> str:
         f"# ceiling: {total}\n"
         "# Today's violations of the layer rules (tools/check_layers.py, docs/MODES.md section 5).\n"
         "# rule|path|code of the line, comments dropped, white space collapsed|count. The ceiling only goes down:\n"
-        "# a migration step deletes lines here and lowers the ceiling in the same commit (python -I tools\\check_layers.py\n"
-        "# --write-allow). Any change to a file listed here is an Ядро change (critique H9, tools/check_gates.py).\n"
+        "# lower the rows and their ceiling together. Re-freeze from the repository root:\n"
+        "# python -B -I tools/check_layers.py --root . --write-allow\n"
+        "# The gate treats any change to a listed file as a Core change.\n"
     )
     return header + "".join(e + "\n" for e in entries)
 
@@ -3126,6 +3154,8 @@ def main(argv: Optional[Sequence[str]] = None, model: Optional[Model] = None) ->
     ap.add_argument("--write-allow", action="store_true", help="rewrite the allow list from the tree, ceiling = its sum")
     ap.add_argument("--reset-ceiling", action="store_true",
                     help="with --write-allow: accept new entries and let the ceiling go up (the lead, after review)")
+    ap.add_argument("--introduce", action="append", default=[], metavar="RULE",
+                    help="with --reset-ceiling: the run that lands a refuse-new rule takes today's rows of it")
     ap.add_argument("--top", type=int, default=0, help="also print the N Ядро files with the most allowed lines")
     args = ap.parse_args(argv)
 
@@ -3156,6 +3186,8 @@ def main(argv: Optional[Sequence[str]] = None, model: Optional[Model] = None) ->
         findings, sources = scan(root, layers, srv_entry, keys, keys_rel)
     mod_hits, mod_warnings = mod_findings(sources, mods)
     findings.extend(mod_hits)
+    lua_hits = lua_rules.scan(root, sources, layers.layer_of, mods, stock_script_names(root), findings)
+    findings.extend(Finding(*h) for h in lua_hits)
     findings, frozen_warnings = apply_session_frozen(findings, root)
     found = group(findings)
     total = sum(len(v) for v in found.values())
@@ -3176,6 +3208,14 @@ def main(argv: Optional[Sequence[str]] = None, model: Optional[Model] = None) ->
             if ceiling is not None and total > ceiling:
                 print(f"check_layers: refusing --write-allow: {total} violation(s) > ceiling {ceiling}. Fix the new "
                       f"ones, or (the lead, after review) add --reset-ceiling")
+                return 1
+        else:
+            refused = allow_list.write_refusals({k: len(v) for k, v in found.items()}, allowed, ceiling, True,
+                                                frozen=lua_rules.refuses_new(allowed), introduce=args.introduce)
+            if refused:
+                for line in refused:
+                    print(line)
+                print(f"check_layers: refusing --write-allow: {len(refused)} row(s) of refuse-new rules")
                 return 1
         allow_path.write_text(format_allow(found), encoding="utf-8", newline="\n")
         print(f"check_layers: wrote {allow_path} ({len(found)} entries, ceiling {total})")

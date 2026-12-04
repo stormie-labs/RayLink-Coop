@@ -1,0 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function speak()
+	if not coop_mode.leads_here() or coop_mode.decides_world() then return end
+	return coop_mode.leads_here() == false and coop_mode.decides_world()
+end
+
+return speak

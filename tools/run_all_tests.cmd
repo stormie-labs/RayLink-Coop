@@ -1,5 +1,6 @@
 @echo off
-rem Run the acceptance suites in docs/MODES.md section 10. The layer check runs once for the suite runners.
+rem Run the acceptance suites in docs/MODES.md section 10. The layer and hygiene checks (tools\check_layers.py and
+rem tools\check_static.py on one model: check_gates.py --checks) run once, first; a failure stops the run.
 rem Python tools run after the native and Lua suites have produced their prerequisites.
 rem Run external-input comparisons separately with python -B -m pytest -m external_input tests/tools.
 rem The gate writes tests.ok only for green suites, clean and unchanged HEADs, and a fresh Lua runner.
@@ -22,8 +23,12 @@ type "%STATE%"
 
 set "COOP_LAYERS_CHECKED="
 if /i "%COOP_SKIP_LAYERS%"=="1" goto layers_done
-python -I "%ROOT%\tools\check_layers.py" --root "%ROOT%"
-if not errorlevel 1 set "COOP_LAYERS_CHECKED=1"
+python -I "%ROOT%\tools\check_gates.py" --checks --root "%ROOT%"
+if errorlevel 1 (
+	echo [run_all_tests] the layer and hygiene checks failed ^(above^): no suite runs, no tests.ok
+	exit /b 1
+)
+set "COOP_LAYERS_CHECKED=1"
 :layers_done
 
 call "%ROOT%\tools\build_tests.cmd"

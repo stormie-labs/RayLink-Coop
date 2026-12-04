@@ -1,0 +1,39 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local core = coop_mods_core
+local function C() return coop_mods_core end
+
+local function on_freq(t, from)
+	if not coop_trust.guard("rf_freq", from == 0, "a client asks the host") then return end
+	coop_trust.pass("rf_freq", t)
+end
+
+function on_game_start()
+	core.on("rf_freq", on_freq, "host")
+	C().to_peer(from, "rf_freq", { f = 1 })
+	core.as_player(obj, on_freq)
+	coop_mods_move_limits.add_rule("radio", on_freq)
+	C().wrap(core.mod("mod_x"), "g", "radio_x.g", function(orig) return orig end)
+	core.wrap(core.mod("mod_x"), "<script>", "radio_x", nil, "mod_x", { required = false })
+	core.wrap(core.mod("mod_x"), "h", "radio_x.h", nil, "mod_x", { required = true })
+	coop_mode.publish("rf_state", {})
+	core.status_line("radio_x", on_freq)
+end
+
+function to_all(verb, t) return verb, t end
+
+local on = core.on
+local w = core.wrap
+
+function more()
+	on("rf_more", on_freq, "player")
+	core:on("rf_colon", on_freq)
+	pcall(core.to_peer, 1, "rf_more", {})
+	local n, v = debug.getupvalue(on_freq, 1)
+	debug.setupvalue(on_freq, 1, v)
+	coop_main.add_event_handler("rf_raw", on_freq)
+	coop_mode.on_level_request("rf_level", on_freq)
+	core.swap_callback("actor_on_update", on_freq, more)
+	w(core.mod("mod_x"), "k", "radio_x.k", function(orig) return orig end)
+	core["to_host"]("rf_index", {})
+	return n, core.on, "core.to_peer("
+end

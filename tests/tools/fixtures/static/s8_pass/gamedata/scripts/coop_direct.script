@@ -1,0 +1,10 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function pass(name, ok, fmt, ...)
+	return coop_trust.pass(name, ok == true, fmt, ...)
+end
+
+function addon(name)
+	local ok, m = pcall(function() return _G[name] end)
+	return ok and m or nil
+end
+local text = "pcall(function() return _G.coop_trust end)"

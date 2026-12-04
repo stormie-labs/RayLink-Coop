@@ -1,0 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local api = rawget(_G, "coop")
+
+function quiet(payload)
+	local ok = pcall(api.send_event, "coop_s29_c", payload, -1)
+	return ok
+end

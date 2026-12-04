@@ -1,5 +1,7 @@
 """Synthetic repositories, files and commands shared by the gate tests."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,6 +15,29 @@ from pathlib import Path
 from native_slice import ROOT
 
 import check_gates as gates
+import ci_sync as ci_tool
+
+# the checkers of the code rules and their packages: a fake repository that runs a checker needs its packages too
+CHECKERS = ("check_layers.py", "check_static.py")
+CHECKER_PACKAGES = ("layers", "static_rules")
+# the tools another tool imports: the gate compares engine-ci with engine HEAD through tools/ci_sync.py
+TOOL_IMPORTS = {"check_gates.py": ("ci_sync.py",)}
+# what tools/ci_sync.py needs of an engine: the build number header and an ignored build output folder
+ENGINE_CI_FILES = {".gitignore": "_build/\n", ci_tool.BUILD_HEADER: "#pragma once\n#define RAYLINK_BUILD 0\n"}
+
+
+def copy_tools(root: Path, *names: str) -> None:
+    """Copy tools/<name> into a fake repository; a checker brings its packages (tools/layers, tools/static_rules), a
+    tool the tools it imports."""
+    (root / "tools").mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+        for imported in TOOL_IMPORTS.get(name, ()):
+            shutil.copy2(ROOT / "tools" / imported, root / "tools" / imported)
+        if name in CHECKERS:
+            for package in CHECKER_PACKAGES:
+                shutil.copytree(ROOT / "tools" / package, root / "tools" / package, dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("__pycache__"))
 
 
 LAYERS = """\
@@ -83,6 +108,15 @@ def sh(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
+def freeze_checks(root: Path) -> None:
+    """Take a fake repository's findings of both checkers as its allow lists (the lead's --write-allow --reset-ceiling
+    on a tree that lands a checker): a run of T on it then judges only what changes after."""
+    for checker in CHECKERS:
+        done = subprocess.run([sys.executable, "-I", str(root / "tools" / checker), "--root", str(root), "--write-allow",
+                               "--reset-ceiling"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
 def write(base: Path, rel: str, text: str) -> None:
     path = base / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +143,7 @@ def prepare_repos(work: Path) -> None:
     engine.mkdir(parents=True)
     init(root)
     init(engine)
-    write(root, ".gitignore", "engine/\nengine-ci/\ntemp/\n")
+    write(root, ".gitignore", "engine/\nengine-ci/\ntemp/\n__pycache__/\n")
     write(root, "tools/layers.txt", LAYERS)
     write(root, "tools/layers_allow.txt", ALLOW)
     write(root, "tools/srv_entry.txt", "online_at_server\n")
@@ -119,8 +153,11 @@ def prepare_repos(work: Path) -> None:
         write(root, rel, text)
     for rel, text in FILES.items():
         write(engine, rel[len("engine/"):], text)
-    commit(root, "base")
+    for rel, text in ENGINE_CI_FILES.items():
+        write(engine, rel, text)
     commit(engine, "base")
+    write(root, "tools/fork_base.txt", sh(engine, "rev-parse", "HEAD") + "\n")  # the fake engine's own fork base
+    commit(root, "base")
     sh(root, "tag", "base")
     sh(engine, "tag", "base")
     stand = work / "stand"
@@ -170,17 +207,12 @@ def run(root: Path, exe: Path, capsys, *args: str) -> tuple[int, str]:
 
 
 def ci_sync(engine: Path, ci: Path, build: int = 0) -> None:
-    """Populate a synthetic CI worktree from the committed sources and set its build number."""
+    """engine-ci as the lead keeps it: a detached linked worktree of engine, advanced to engine HEAD by tools/ci_sync.py
+    itself (the checkout, the build number, the leftovers of past checkouts removed). Its report is not the test's."""
     if not ci.exists():
         sh(engine, "worktree", "add", "-q", "--detach", str(ci), "HEAD")
-    for rel, _ in gates.tree_blobs(engine, "HEAD", ["src"]):
-        data = subprocess.run(["git", "-C", str(engine), "show", f"HEAD:{rel}"], capture_output=True).stdout
-        if rel == gates.CI_BUILD_HEADER:
-            data = re.sub(rb"#define RAYLINK_BUILD \d+", b"#define RAYLINK_BUILD %d" % build, data)
-        target = ci / rel
-        if not target.is_file() or target.read_bytes() != data:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+    with contextlib.redirect_stdout(io.StringIO()):
+        ci_tool.sync(engine, ci, build=build, dry=False)
 
 
 def ci_exe(ci: Path, exe: Path, data: bytes = b"MZ the stand exe") -> None:
@@ -215,11 +247,10 @@ def prepare_scenario_repo(work: Path) -> None:
     engine.mkdir(parents=True)
     init(root)
     init(engine)
-    write(root, ".gitignore", "engine/\nengine-ci/\ntemp/\ngamedata/scripts/coop_local.script\n")
+    write(root, ".gitignore", "engine/\nengine-ci/\ntemp/\n__pycache__/\ngamedata/scripts/coop_local.script\n")
     (root / "tools" / "stand").mkdir(parents=True)
-    for name in ("check_gates.py", "check_layers.py", "stand_common.ps1", "stand_hostplay.ps1", "stand_srv.ps1",
-                 "ded_check.ps1", "mo2_stand.py"):
-        shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+    copy_tools(root, "check_gates.py", "check_layers.py", "stand_common.ps1", "stand_hostplay.ps1", "stand_srv.ps1",
+               "ded_check.ps1", "mo2_stand.py")
     for path in STAND.iterdir():
         if path.is_file():
             shutil.copy2(path, root / "tools" / "stand" / path.name)
@@ -230,8 +261,11 @@ def prepare_scenario_repo(work: Path) -> None:
     write(engine, "gamedata/configs/mod_by_engine.ltx", "[engine]\n")
     write(engine, "gamedata/configs/mod_by_a_mod.ltx", "[engine]\n")
     write(engine, "src/x.cpp", "int x;\n")
-    commit(root, "base")
+    for rel, text in ENGINE_CI_FILES.items():
+        write(engine, rel, text)
     commit(engine, "base")
+    write(root, "tools/fork_base.txt", sh(engine, "rev-parse", "HEAD") + "\n")  # the fake engine's own fork base
+    commit(root, "base")
     write(root, "gamedata/scripts/coop_local.script", "-- ignored, never committed\n")
     stand = work / "stand"
     (stand / "gamedata" / "configs").mkdir(parents=True)

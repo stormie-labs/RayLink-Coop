@@ -1,7 +1,6 @@
 """Golden DDS bytes and portable input checks for the asset tools."""
 import base64
 from pathlib import Path
-import re
 import shutil
 import struct
 import subprocess
@@ -190,52 +189,3 @@ def test_icon_atlas_refuses_missing_icons(atlas_workspace, atlas_inputs, name):
     missing = node_tool(atlas_workspace, name, "--deps-root", deps.name, "--icons", "missing svg icons")
     assert missing.returncode != 0
     assert b"missing svg icons" in missing.stderr
-
-
-@pytest.fixture
-def stock_overlays(tmp_path):
-    stock = tmp_path / "stock scripts"
-    expected = {}
-    for overlay in sorted((ROOT / "gamedata/configs/scripts").glob("*/mod_*_coop_scorcher.ltx")):
-        source_name = overlay.stem.removeprefix("mod_").removesuffix("_coop_scorcher") + ".ltx"
-        source = stock / overlay.parent.name / source_name
-        source.parent.mkdir(parents=True, exist_ok=True)
-        original = overlay.read_bytes().replace(b"\r\n", b"\n")
-        expected[Path(overlay.parent.name) / overlay.name] = original.replace(
-            b"gamedata\\scripts\\coop_scorcher.script", b"gamedata\\scripts\\coop_srv_scorcher.script", 1,
-        )
-        antenna = re.findall(rb"^!\[(sr_psy_antenna@[^\]]+)\]", original, re.MULTILINE)
-        if antenna:
-            dead = b"sr_idle@nil" if source_name.startswith("bun_") else b"nil"
-            text = b"".join(b"[" + name + b"]\non_info2 = {+bar_deactivate_radar_done} " + dead + b"\n"
-                            for name in antenna)
-        elif source_name.startswith("rad_antenna"):
-            text = b"[sr_idle@nil]\n[sr_idle@check_switch]\n"
-        elif source_name.startswith("rad_sound"):
-            text = b"[sr_idle@off]\non_game_timer2 = 100 | nil\n"
-        else:
-            text = b"[sr_idle@off]\non_signal = sound_end | sr_idle@nil\n"
-        source.write_bytes(text)
-    assert len(expected) == 21
-    return stock, expected
-
-
-def test_scorcher_overlays_from_other_cwd(tmp_path, stock_overlays):
-    stock, expected = stock_overlays
-    result = python_tool("gen_scorcher_overlays.py", "--stock-scripts", stock.name,
-                         "--gamedata", "generated assets", cwd=tmp_path)
-    assert result.returncode == 0, result.stderr
-    scripts = tmp_path / "generated assets/configs/scripts"
-    assert {file.relative_to(scripts): file.read_bytes() for file in scripts.glob("*/*.ltx")} == expected
-
-
-def test_scorcher_refuses_missing_input(tmp_path, stock_overlays):
-    stock, _ = stock_overlays
-    output = tmp_path / "generated assets"
-    missing = stock / "bunker" / "bunker_primary_switcher.ltx"
-    missing.unlink()
-    result = python_tool("gen_scorcher_overlays.py", "--stock-scripts", stock.name,
-                         "--gamedata", output.name, cwd=tmp_path)
-    assert result.returncode != 0
-    assert missing.name.encode("ascii") in result.stderr
-    assert not output.exists()

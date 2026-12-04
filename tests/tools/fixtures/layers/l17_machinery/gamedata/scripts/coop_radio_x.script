@@ -1,0 +1,5 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function on_game_start()
+	coop_mods_core.on("rf_freq", print, "host")
+	coop_mode.publish("rf_state", {})
+end

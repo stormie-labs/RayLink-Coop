@@ -1,0 +1,3 @@
+# Layer and hygiene checks read miniature engine trees as fixture data.
+!/layers/*/engine/
+!/static/*/engine/

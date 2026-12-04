@@ -19,6 +19,7 @@ import pytest
 import check_gates
 import release
 from conftest import ROOT
+from gate_support import copy_tools
 
 PROJECT, ENGINE = "1" * 40, "2" * 40
 EXE_SHA, ZIP_SHA = "3" * 64, "4" * 64
@@ -478,8 +479,7 @@ def packaging_tree(work):
         path.write_text(body, encoding="utf-8")
     (root / "tools").mkdir()
     # the packager, the declaration of the sets and the writer of raylink_parts.txt it runs, with what that imports
-    for tool in ("package.ps1", "sets.txt", "release.py", "check_sets.py", "check_layers.py"):
-        shutil.copy2(ROOT / "tools" / tool, root / "tools")
+    copy_tools(root, "package.ps1", "sets.txt", "release.py", "check_sets.py", "check_layers.py")
     return root
 
 
@@ -533,10 +533,9 @@ def test_packaging_keeps_output_in_the_callers_contained_directory(packaging_tre
 
 
 
-# --- the owner's waiver (TZ.md Р24, 2026-11-21) -------------------------------------------------------------------------
-# "если все четко просто выпустишь по окончанию этих тестов": Dev 57 goes out after a stand round whose marks did not match
-# HEAD (probe fixes made during the round). --owner-waiver <row> waives the stand and tests marks only, and only for a
-# decision row of TZ.md; the exe must still be engine-ci's build of engine HEAD, and the waiver goes into verified.json.
+# --- the owner's waiver -----------------------------------------------------------------------------------------------
+# --owner-waiver <row> names an owner's decision row of TZ.md and waives only the stand and test marks.
+# The executable must still be built from engine HEAD by engine-ci. The waiver is recorded in verified.json.
 
 def tz_with(root, row="Р24"):
     (root / "TZ.md").write_text(f"| № | Решение | Слова владельца |\n|---|---|---|\n| {row} | выпуск | «...» |\n",
@@ -1154,11 +1153,11 @@ def test_the_publish_detector_sees_every_form(text, sends):
     ("urllib.request.urlopen(url)", False),
     ("& gh @('release', 'view', $tag)", False),
 ])
-def test_round8_the_publish_detector_sees_more_forms(text, sends):
+def test_publish_detector_recognizes_cli_and_http_writes(text, sends):
     assert publishes(text) == sends
 
 
-def test_round8_a_tool_without_a_suffix_is_read(tmp_path):
+def test_publish_detector_reads_extensionless_tools(tmp_path):
     tools = tmp_path / "tools"
     (tools / "sub").mkdir(parents=True)
     (tools / "publish").write_text("#!/bin/sh\ngh release create b57 a.zip\n", encoding="utf-8")
@@ -1350,9 +1349,8 @@ def test_publish_github_refuses_bad_input_before_anything_runs(tmp_path, env):
     assert "Nothing was published" in out, out
 
 
-def test_round8_publish_github_says_why_a_point_build_is_no_stable_build(tmp_path):
-    # the review of round 7, R5: the refusal of BUILD=57.1 pointed only to Dev. release.py itself refuses a Stable
-    # point build (names_for: "a Stable build is a whole number"), so the script says that rule and the Dev command
+def test_publish_github_refuses_stable_point_builds_and_shows_the_dev_command(tmp_path):
+    # A Stable build must be a whole number. The script must explain the rule and give the Dev command.
     with pytest.raises(release.Refused, match="whole number"):
         release.names_for("stable", "57.1")
     assert release.names_for("dev", "57.1").tag == "dev-57.1"

@@ -1,0 +1,12 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local host_on = false
+
+function _set_host_on(v)
+	host_on = v
+end
+
+function _state()
+	return host_on
+end
+
+_mine = {}

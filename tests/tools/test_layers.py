@@ -8,7 +8,6 @@ overlays are the second review's attacks (temp/modes_review2/new_attacks.py: N2-
 Run: python -m pytest tests\\tools\\test_layers.py -q
 """
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,45 +16,7 @@ import pytest
 
 import check_layers as check
 from conftest import ROOT
-
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "layers"
-SCRIPT = ROOT / "tools" / "check_layers.py"
-LINE = re.compile(r"^(?P<path>[^\s:][^:]*):(?P<line>\d+): \[(?P<rule>L\d+C?)\] ")
-MOD_NAMES = (
-    "script drx_da_main fixture\n"
-    "script z_3dss_silencer_condition fixture\n"
-    "script arm fixture\n"
-    "script larp fixture\n"
-    "ignore larp\n"
-    "name DAO\n"
-)
-
-
-def make(work: Path, *overlays: str) -> Path:
-    root = work / "tree"
-    shutil.copytree(FIXTURES / "clean", root)
-    (root / "tools/mod_names.txt").write_text(MOD_NAMES, encoding="utf-8")
-    for name in overlays:
-        shutil.copytree(FIXTURES / name, root, dirs_exist_ok=True)
-    return root
-
-
-def run(root: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> tuple[int, str]:
-    code = check.main(["--root", str(root), *extra])
-    return code, capsys.readouterr().out
-
-
-def violations(out: str) -> list[tuple[str, int, str]]:
-    found = []
-    for line in out.splitlines():
-        m = LINE.match(line)
-        if m:
-            found.append((m.group("path"), int(m.group("line")), m.group("rule")))
-    return found
-
-
-def rules(out: str) -> set[str]:
-    return {rule for _, _, rule in violations(out)}
+from layers_support import FIXTURES, SCRIPT, make, run, violations
 
 
 # --- the clean tree ---------------------------------------------------------------------------------------------------
@@ -185,7 +146,7 @@ XS = "gamedata/scripts/coop_x.script"
     ("rv_l3a_include_macro", {(X, 3, "L3")}),                    # #include HDR
     ("rv_l4b_default_in_cpp", {(X, 4, "L4")}),                   # a bool mode default in a .cpp
 ])
-def test_review_hole_is_caught(work, capsys, overlay, expected):
+def test_layer_rules_cover_indirect_references_and_mode_predicates(work, capsys, overlay, expected):
     code, out = run(make(work, overlay), capsys)
     assert code == 1, out
     assert expected <= set(violations(out)), out
@@ -621,7 +582,7 @@ drx_da_main2; my_drx_da_main; "drx_da_mainx"; arm; larp; dao; coop_mods_count;
 def test_l12_scans_only_engine_cpp_under_src_outside_third_party(work, capsys):
     root = tree(work, {
         "engine/gamedata/scripts/mod.script": 'local name = "drx_da_main"\n',
-        "gamedata/scripts/coop_mods_fixture.script": 'local name = "drx_da_main"\n',
+        "gamedata/scripts/coop_mods_fixture.script": '-- Ядро: без проверок режима (docs/MODES.md)\nlocal name = "drx_da_main"\n',
         "engine/src/3rd party/mod.cpp": "drx_da_main::tick();\n",
         "tests/test_srv_mod.cpp": 'constexpr auto name = "drx_da_main";\n',
     })
@@ -864,7 +825,7 @@ def test_l12_real_mod_names_exclude_stock_scripts_ignoring_case():
 FAR_CFG = "-- Ядро: limits\nmax_squads = 4\n\nfunction may_spawn(n)\n\treturn n < max_squads\nend\n"
 
 
-def test_x2_a_load_time_helper_patching_its_parameter_is_l9(work, capsys):
+def test_a_load_time_helper_patching_its_parameter_is_l9(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_srv_far_board.script":
                        "-- srv: far squads keep their targets\n"
                        "local function wrap(tbl, key, fn)\n\tlocal base = tbl[key]\n"
@@ -877,7 +838,7 @@ def test_x2_a_load_time_helper_patching_its_parameter_is_l9(work, capsys):
     assert "sim_board" in out
 
 
-def test_x3_x4_a_copy_of_a_foreign_table_through_rawget_or_a_file_level_global_is_not_own(work, capsys):
+def test_l9_a_foreign_table_alias_through_rawget_or_a_file_global_stays_foreign(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_far_cfg.script": FAR_CFG,
                        "gamedata/scripts/coop_srv_far_cfg.script":
                        "-- srv: the world server's limits\nlocal cfg = rawget(_G, \"coop_far_cfg\")\n"
@@ -894,7 +855,7 @@ def test_x3_x4_a_copy_of_a_foreign_table_through_rawget_or_a_file_level_global_i
     assert found(out, "coop_srv_far_cfg2.script") == [9, 10], out  # 11, 12: its own tables
 
 
-def test_x5_x6_a_function_literal_run_at_load_is_load_time(work, capsys):
+def test_l9_an_immediately_called_function_literal_runs_at_load_time(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_srv_far_hud2.script":
                        "-- srv: no map spots for far players\nlocal started = (function()\n"
                        "\tcoop_items.set_spots_enabled(false)\n\texec_console_cmd(\"ai_use_old_vision 1\")\n"
@@ -913,7 +874,7 @@ def test_x5_x6_a_function_literal_run_at_load_is_load_time(work, capsys):
     assert found(out, "coop_srv_far_names.script") == [3, 4, 6], out
 
 
-def test_x7_core_building_a_script_name_is_l3(work, capsys):
+def test_core_building_a_script_name_is_l3(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_price_kinds.script":
                        "-- Ядро\nlocal KINDS = { \"group\", \"srv_far\" }\nfunction factor(item)\n\tlocal f = 1\n"
                        "\tfor _, kind in ipairs(KINDS) do\n\t\tlocal m = rawget(_G, \"coop_\" .. kind .. \"_prices\")\n"
@@ -1027,7 +988,7 @@ F2_H11 = ("// Ядро\nnamespace coop\n{\nvoid boot()\n{\n\tstatic coop::Layer*
           "\ts_srv->boot_frame();\n}\n}\n")
 
 
-def test_r8_core_asking_the_mode_interface_is_l1(work, capsys):
+def test_core_asking_the_mode_interface_is_l1(work, capsys):
     root = tree(work, {X: F2_NET})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -1036,7 +997,7 @@ def test_r8_core_asking_the_mode_interface_is_l1(work, capsys):
     assert "the session's mode" in out
 
 
-def test_r8_the_mode_interface_is_asked_only_in_the_starts_split_and_roles_of(work, capsys):
+def test_l1_mode_interface_exemptions_are_local_to_start_split_and_roles(work, capsys):
     root = tree(work, {MGR: F2_MGR, LEVELS: F2_LEVELS})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -1045,7 +1006,7 @@ def test_r8_the_mode_interface_is_asked_only_in_the_starts_split_and_roles_of(wo
     assert found(out, "coop_levels.cpp", "L1") == [4, 12], out
 
 
-def test_r8_the_words_own_definitions_pass_and_a_new_user_beside_them_fails(work, capsys):
+def test_l1_allows_mode_vocabulary_definitions_but_refuses_new_callers(work, capsys):
     root = tree(work, {"engine/src/xrCoop/coop_roles.h": F2_ROLES, "engine/src/xrCoop/coop_protocol.cpp": F2_PROTOCOL,
                        "engine/src/xrGame/coop/srv/coop_srv_mode.cpp": F2_SRV_MODE})
     code, out = run(root, capsys)
@@ -1055,15 +1016,36 @@ def test_r8_the_words_own_definitions_pass_and_a_new_user_beside_them_fails(work
     assert not found(out, "coop_srv_mode.cpp", "L1"), out  # a srv file may ask what it likes
 
 
-def test_r8_h11_a_brace_initialized_address_of_a_srv_function_is_l3(work, capsys):
+def test_a_brace_initialized_address_of_a_srv_function_is_l3(work, capsys):
     root = tree(work, {X: F2_H11, "engine/src/xrGame/coop/srv/coop_srv_mode.cpp": F2_SRV_MODE})
     code, out = run(root, capsys)
     assert code == 1 and found(out, "coop_x.cpp", "L3") == [6], out
 
 
-def test_r8_the_frozen_lists_only_name_their_functions():
-    # the exemptions are functions of named files (review A-S4C F2: only split() and roles_of, plus the starts the
-    # switchboard serves and the words' own definitions); a list entry is never a whole file
+def test_core_range_for_call_to_srv_function_is_l3(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tree(work, {
+        X: (
+            "std::vector<int> srv_fn(int);\n"
+            "namespace ns { void srv_fn(int); }\n"
+            "struct Obj { void srv_fn(); };\n"
+            "void read_squads(int x, Obj obj, Obj* ptr)\n"
+            "{\n"
+            "\tns::srv_fn(x);\n"
+            "\tobj.srv_fn();\n"
+            "\tptr->srv_fn();\n"
+            "\tfor (auto s : srv_fn(x)) {}\n"
+            "}\n"
+        ),
+        "engine/src/xrGame/coop/srv/coop_range.cpp": "std::vector<int> srv_fn(int) { return {}; }\n",
+    })
+    code, out = run(root, capsys)
+    assert found(out, "coop_x.cpp", "L3") == [9], out
+    assert code == 1, out
+
+
+def test_l1_frozen_mode_interface_exemptions_name_specific_functions():
+    # Exemptions name functions in specific files: split(), roles_of, the switchboard's start functions and the
+    # interface definitions.
     for (path, qual, name), kinds in check.IFACE_ALLOWED.items():
         assert path == path.lower() and path.startswith("engine/src/") and name and kinds, (path, qual, name)
         assert kinds <= set(check.IFACE_KINDS), kinds
@@ -1098,7 +1080,7 @@ B4_QC = ("-- Ядро\nlocal held = { parts = {} }\nfunction set_part(name, t) h
          "function is_server() return part(\"far\") ~= nil end\n")                         # 6
 
 
-def test_r8_lua_a_server_part_used_as_a_mode_test_is_l1(work, capsys):
+def test_lua_a_server_part_used_as_a_mode_test_is_l1(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_x.script": B4_CORE, "gamedata/scripts/coop_quests_core.script": B4_QC})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -1126,7 +1108,7 @@ SESSION_SELF = ("// Ядро\nnamespace coop\n{\nvoid Session::Impl::bridge_join
                 "\tif (m_self.on_bridge_joined)\n\t\tm_self.on_bridge_joined(id);\n}\n}\n")
 
 
-def test_r8_core_calling_the_server_members_of_session_is_l11(work, capsys):
+def test_core_calling_the_server_members_of_session_is_l11(work, capsys):
     root = tree(work, {X: H2_CORE, "engine/src/xrCoop/coop_session.cpp": SESSION_SELF})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -1140,7 +1122,7 @@ def frozen_tree(work: Path, path: str, code_line: str, times: int) -> Path:
     return tree(work, {path: "// Ядро\nnamespace coop\n{\nvoid f()\n{\n" + body + "}\n}\n"})
 
 
-def test_r8_l11_is_never_allowed_and_the_frozen_callers_pass_once(work, capsys):
+def test_l11_frozen_session_callers_pass_the_rule_and_cannot_be_allowlisted(work, capsys):
     assert "L11" not in check.ALLOWABLE
     for k, (path, code_line) in enumerate(sorted(check.SESSION_SRV_FROZEN)):
         name = path.rsplit("/", 1)[-1]
@@ -1166,7 +1148,7 @@ SESSION_SRV_TODAY = {
 }
 
 
-def test_r8_the_frozen_session_callers_only_shrink():
+def test_l11_frozen_session_callers_only_shrink():
     assert set(check.SESSION_SRV_FROZEN) <= SESSION_SRV_TODAY
     assert all(n == 1 for n in check.SESSION_SRV_FROZEN.values())
 

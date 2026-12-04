@@ -1,0 +1,3 @@
+# The GSC engine as imported: engine commit ad9d8416 (the last commit before our work; tools/stock_files.txt
+# lists its files). tools/check_static.py measures our additions to a stock file as the diff against it.
+ad9d8416

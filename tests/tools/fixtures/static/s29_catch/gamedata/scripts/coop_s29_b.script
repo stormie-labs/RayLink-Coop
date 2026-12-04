@@ -1,0 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function relay(payload)
+	return send_event ("coop_s29_b", payload, -1)
+end

@@ -1,0 +1,14 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local trust = function(name, ok) return ok end
+
+function on_status(from, ok)
+	local good, r = xpcall(coop_trust.pass, print, "s30_status", ok)
+	if coop_trust then coop_trust.pass("s30_log", false, "peer %s", tostring(from)) end
+	coop_trust.pass("s30_drop", false, "peer %s", tostring(from))
+	return good and r and trust("s30_x", ok)
+end
+
+local function checked(name, ok)
+	if not coop_trust.pass(name, ok) then return false end
+return ok
+end

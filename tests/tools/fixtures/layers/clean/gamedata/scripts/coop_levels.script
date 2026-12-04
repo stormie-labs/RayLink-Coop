@@ -1,4 +1,4 @@
--- srv: the world server's levels
+-- Сервер (srv): the world server's levels
 local KEY = "c|coop_world_server"
 
 local function on_map()

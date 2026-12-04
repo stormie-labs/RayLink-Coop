@@ -1,4 +1,4 @@
--- srv: lookups at load are fine
+-- Сервер (srv): lookups at load are fine
 local ini = rawget(_G, "coop_srv_far_cfg")
 local fmt = string.format("%d", 3)
 local n = tonumber("4") or math.max(1, 2)

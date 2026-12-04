@@ -1,0 +1,6 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local ROTATE = { xcv_phantoms = true }
+
+function holder()
+	return ROTATE, C().mod("grok_bo")
+end
