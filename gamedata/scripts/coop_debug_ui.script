@@ -1493,6 +1493,7 @@ function UICoopDebug:Page_me(p)
 		end }
 	end
 	local tp = { { b = self:ActionBtn(p, "tp_point") } }
+	tp[#tp + 1] = { b = self:ActionBtn(p, "unstuck") }
 	-- the other players, by node (the host's numbering of players is the node)
 	local n = 0
 	pcall(function()
@@ -1511,11 +1512,13 @@ function UICoopDebug:Page_me(p)
 		l:SetText(tr("st_coop_dbg_tp_alone"))
 		tp[#tp + 1] = { w = 240, place = function(x, y, w, h) ui:place(l, x, y, w, h) end }
 	end
+	local quick = self:ActionItems(p, "spawn", "quick")
+	quick[#quick + 1] = { b = self:ActionBtn(p, "workshop") }
 	self:FlowPage("me", {
 		{ head = "st_coop_dbg_g_flags", items = flags },
 		{ head = "st_coop_dbg_g_money", items = self:ActionItems(p, "me", "money") },
 		{ head = "st_coop_dbg_g_tp", items = tp },
-		{ head = "st_coop_dbg_g_quick", items = self:ActionItems(p, "spawn", "quick") },
+		{ head = "st_coop_dbg_g_quick", items = quick },
 	})
 end
 
@@ -1871,6 +1874,21 @@ function UICoopDebug:OnAction(id)
 		else
 			self:ShowConfirm(id, ctx)
 		end
+		return
+	end
+	if id == "workshop" then
+		client().run(id, ctx, function(ok)
+			if not ok or win ~= self or not client().active() or not client().allowed(a) then return end
+			close()
+			-- The stock launcher is disabled in a session. The workshop factory shows and registers its dialog.
+			local opened, dialog = pcall(function()
+				return ui_workshop.get_workshop_ui(nil, nil, { true, true, true, true, true }, true)
+			end)
+			if not opened or not dialog then
+				client().add_line(tr("st_coop_dbg_err_failed"), "err", client().label_of(a))
+				if not opened then log("workshop: %s", tostring(dialog)) end
+			end
+		end)
 		return
 	end
 	client().run(id, ctx)
