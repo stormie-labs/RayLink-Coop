@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+import check_gates
 import release
 from conftest import ROOT
 
@@ -229,6 +230,20 @@ def test_verify_refuses_when_check_layers_fails(tmp_path):
         release.verify(release.names_for("dev", "57"), tmp_path, "dev-42.1", tmp_path / "x.exe", fake)
     assert [c[:3] for c in fake.calls][0] == ["git", "tag", "--list"]
     assert "check_gates.py" in " ".join(fake.calls[1]) and "--layers" in fake.calls[1] and len(fake.calls) == 2
+
+
+@pytest.mark.parametrize("explicit_exe", [False, True])
+def test_verify_passes_selected_stand_and_exe_to_check_gates(tmp_path, explicit_exe):
+    stand = tmp_path / "custom stand"
+    exe = tmp_path / "override.exe" if explicit_exe else check_gates.stand_exe(stand)
+    args = ["--channel", "dev", "--build", "57", "verify", "--stand", str(stand)]
+    if explicit_exe:
+        args.extend(["--exe", str(exe)])
+    fake = Fake(gates=1)
+    assert release.main(args, fake, tmp_path) == 1
+    gate = next(call for call in fake.calls if "--release" in call)
+    assert gate[gate.index("--stand") + 1] == str(stand)
+    assert gate[gate.index("--exe") + 1] == str(exe)
 
 
 def test_verify_refuses_without_the_stand_marks(tmp_path):
