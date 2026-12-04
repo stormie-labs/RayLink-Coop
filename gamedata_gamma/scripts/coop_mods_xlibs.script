@@ -1,0 +1,138 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	482- Xlib - damian_sirbu (xlibs): xinventory and xobject. xlibs by Damian Sirbu,
+	https://github.com/damiansirbu-stalker; this adapter only wraps its functions and carries none of its code.
+
+	The family of NPC inventory mods built on it (AlifeBalance's inventory balance, AlifeGuard's inventory guard,
+	AlifePlus trade, barter, market and loot trim) removes items with xinventory.release_item, release_item_id and
+	xobject.release and moves them with xinventory.transfer_item. Those mods skip only db.actor, so another player's
+	character (a stalker of section coop_player_avatar on the deciding process, a puppet on a client) is one more NPC to
+	them: his PDA, backpack and food over their caps were released and his client lost them. A player's things leave him
+	only by his own choice: what another player's character holds (or the character itself) is neither released nor
+	moved, and that character is handed nothing. A refused call answers false (release: nothing), the mod's "not done".
+	NPCs and this process's own actor (the host's or a client's player, a server's ghost) keep the mod's behaviour.
+	A character whose player is away has no peer and is known by its section; outside a session a co-op save still
+	holds such characters.
+--]]
+local core = coop_mods_core
+
+local INVENTORY, OBJECT = "xinventory", "xobject"
+local AVATAR_SECTION = "coop_player_avatar"
+local OPTIONAL = { required = false }
+-- Each point keeps a player's things: a function the library no longer has is a loud miss, never a silent one.
+local REQUIRED = { required = true }
+local TOLD = 5 -- refusals named in the log; the rest are counted in coop_status
+
+local started = false
+local points = {}
+local kept = 0
+
+local function call_id(obj) return obj:id() end
+
+local function id_of(obj)
+	if not obj then return nil end
+	local ok, id = pcall(call_id, obj)
+	return ok and type(id) == "number" and id or nil
+end
+
+-- Another player's character: a seated one has his peer; one whose player is away has none and is known by its section.
+-- This process's own actor (id 0) is never one.
+local function others_character(id)
+	if type(id) ~= "number" or id == 0 or id >= 65535 then return false end
+	local peer = core.peer_of(id)
+	if peer ~= nil then return peer ~= core.self_peer() end
+	local sim = alife()
+	local se = sim and sim:object(id)
+	return se ~= nil and se ~= false and se:section_name() == AVATAR_SECTION
+end
+
+-- The id of another player's character that holds this object or is it, or nil.
+local function others_holder(id)
+	if type(id) ~= "number" then return nil end
+	local root = core.root_of(id)
+	if others_character(root) then return root end
+	return nil
+end
+
+local function refuse(what, id, character)
+	kept = kept + 1
+	if kept <= TOLD then
+		local sim = alife()
+		local se = sim and type(id) == "number" and sim:object(id)
+		core.log("xlibs", "%s refused: %s [%s] stays with player character [%s] (peer %s)", what,
+			se and se:section_name() or "?", tostring(id), tostring(character), tostring(core.peer_of(character)))
+	end
+	return false
+end
+
+local function guard_release(orig)
+	return function(item, ...)
+		local id = id_of(item)
+		local who = others_holder(id)
+		if who then return refuse("release_item", id, who) end
+		return orig(item, ...)
+	end
+end
+
+local function guard_release_id(orig)
+	return function(id, ...)
+		local who = others_holder(id)
+		if who then return refuse("release_item_id", id, who) end
+		return orig(id, ...)
+	end
+end
+
+local function guard_transfer(orig)
+	return function(from_npc, item, to_npc, ...)
+		local id = id_of(item)
+		local who = others_holder(id)
+		if not who then
+			local to = id_of(to_npc)
+			if others_character(to) then who = to end
+		end
+		if who then return refuse("transfer_item", id, who) end
+		return orig(from_npc, item, to_npc, ...)
+	end
+end
+
+local function guard_object_release(orig)
+	return function(se_obj, ...)
+		local id = se_obj and se_obj.id
+		local who = others_holder(id)
+		if who then
+			refuse("xobject.release", id, who)
+			return
+		end
+		return orig(se_obj, ...)
+	end
+end
+
+local function attach(tbl, key, label, make, script)
+	if core.wrap(tbl, key, label, make, script, REQUIRED) then points[#points + 1] = key end
+end
+
+local function install_guard()
+	local inv = core.mod(INVENTORY)
+	if core.wrap(inv, "<script>", "xinventory", nil, INVENTORY, OPTIONAL) then
+		attach(inv, "release_item", "xinventory.release_item", guard_release, INVENTORY)
+		attach(inv, "release_item_id", "xinventory.release_item_id", guard_release_id, INVENTORY)
+		attach(inv, "transfer_item", "xinventory.transfer_item", guard_transfer, INVENTORY)
+	end
+	local obj = core.mod(OBJECT)
+	if core.wrap(obj, "<script>", "xobject", nil, OBJECT, OPTIONAL) then
+		attach(obj, "release", "xobject.release", guard_object_release, OBJECT)
+	end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if started or not rawget(_G, "coop") then return end
+	started = true
+	core.install("xlibs", "player inventory guard", install_guard)
+	core.status_line("xlibs", function()
+		if #points == 0 then return nil end
+		return string.format("installed: %s; kept with players: %d", table.concat(points, ", "), kept)
+	end)
+end
+
+_test = { kept = function() return kept end, points = function() return points end }
