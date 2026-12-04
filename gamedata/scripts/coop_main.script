@@ -305,7 +305,7 @@ local function context_now()
 	local mode_context = answer and answer()
 	local role = mode_context and mode_context.role or (coop_mode.decides_world() and "host" or "client")
 	local list = {}
-	if not coop_mode.leads_for_world_elsewhere() then -- the map only has copies
+	if not (mode_context and mode_context.own_tasks == false) then -- the mode layer says when the tasks here are copies
 		local tm = rawget(_G, "task_manager") or task_manager
 		local mgr = tm and tm.get_task_manager and tm.get_task_manager()
 		if mgr and type(mgr.task_info) == "table" then

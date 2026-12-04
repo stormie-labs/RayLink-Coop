@@ -151,9 +151,11 @@ local HOOK_OF_ENGINE = { -- coop.levels.*
 local HOOK_MADE = {
 	-- the server's level names and gates (coop_srv_levels: name, elsewhere, map_of, ...)
 	["levels.module"] = function() return mod("coop_srv_levels") end,
-	-- the launcher's error context: the role and the split of this process
+	-- the launcher's error context: the role and the split of this process, and whether its task list is its own (a map
+	-- server holds only copies of the world's tasks)
 	["context"] = function()
-		return { role = map_server() and "mapserver" or world_server() and "host" or "client", split = true }
+		local map = map_server()
+		return { role = map and "mapserver" or world_server() and "host" or "client", split = true, own_tasks = not map }
 	end,
 }
 
