@@ -1,5 +1,5 @@
-# The one-process frame benchmark of the stand (docs\MEASURE.md): a single player game (-Role solo) or a Co-op host with no
-# client (-Role host), a new game in the rookie village from a fresh profile of its own (fsgame_perf.ltx, appdata_perf seeded
+# The stand frame benchmark (docs\MEASURE.md): a single player game (-Role solo) or a Co-op host with an optional
+# client (-Role host -Guest), a new game in the rookie village from a fresh profile of its own (fsgame_perf.ltx, appdata_perf seeded
 # with the stand's appdata\user.ltx only, the same fixed settings for both roles), the exe from an isolated copy of the
 # stand's bin (bin_perf) or a test exe the caller puts inside the stand. coop_zz_perf.script logs coop_mapserver_stats every
 # 10 s after 20 s of warm-up and coop_status every 30 s; -Lua adds coop_route's timing, -Items the item_state handlers
@@ -7,7 +7,7 @@
 # The summary's worst frame leaves out the windows the probe marked with one of its own dumps (coop_status and the like stall
 # the frame they run in); it lists them with their own worst.
 #   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Role solo -Label new [-Lua] [-Items] [-Exe <exe in the stand>]
-#   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Role host -Label new [-Lua] [-Items] [-Exe <exe in the stand>]
+#   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Role host -Label new [-Guest] [-Move] [-Lua] [-Items] [-Exe <exe in the stand>]
 #   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Summarize <log>[,<log>...]   one line per run
 #   ... -Summarize <log> -Role solo|host [-WindowS <s>] [-Port <p>] [-Lua] [-Items]   also checks it as a run's log (PASS/FAIL)
 #   -DryRun prints the plan and writes nothing; -RecoverOnly puts back what a broken run left in the stand (no game running).
@@ -21,7 +21,9 @@ param(
     [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Label = 'perf',
     [string]$Exe = '',                    # a test exe inside the stand (not its bin); default: the copy bin_perf of bin
     [switch]$Lua,                         # -coop_perf_lua: coop_route's timing for the window
-    [switch]$Items,                       # -coop_perf_items: the item_state actor_on_update handlers timed by name
+    [switch]$Items,                       # -coop_perf_items: inventory and spawn handlers timed by name
+    [switch]$Guest,                       # host with one live client in its own seeded profile
+    [switch]$Move,                        # alternate between the two graph positions every ten seconds
     [switch]$NoSound,
     [string]$Faction = 'stalker',
     [string]$Map = 'rookie_village',
@@ -42,6 +44,9 @@ $utf8 = [Text.UTF8Encoding]::new($false)  # the record and the summary: as [IO.F
 $Owner = 'raylink_perf_single.owner'  # the mark of a folder this scenario made: anything without it is not touched
 $FsName = 'fsgame_perf.ltx'
 $DataName = 'appdata_perf'
+$GuestFsName = 'fsgame_perf_guest.ltx'
+$GuestDataName = 'appdata_perf_guest'
+$LivePattern = '\[coop\] phase loading-world -> live\b'
 $BinName = 'bin_perf'
 $ExeName = 'AnomalyCoopDX11AVX.exe'
 $Probes = @('coop_zz_perf.script', 'coop_zz_perf_items.script')
@@ -86,7 +91,8 @@ function Get-PerfCommandKeys([string[]]$Lines) {
 }
 
 # What keeps a run's log from being the run asked for: its role and keys by the command line, the whole window measured.
-function Get-PerfProblems([string[]]$Lines, [string]$Role, [int]$Port, [int]$Need, [bool]$WithLua, [bool]$WithItems) {
+function Get-PerfProblems([string[]]$Lines, [string]$Role, [int]$Port, [int]$Need, [bool]$WithLua, [bool]$WithItems,
+    [bool]$WithGuest, [bool]$WithMove, [string[]]$GuestLines) {
     $problems = [Collections.Generic.List[string]]::new()
     $keys = Get-PerfCommandKeys $Lines
     if ($null -eq $keys) {
@@ -98,21 +104,39 @@ function Get-PerfProblems([string[]]$Lines, [string]$Role, [int]$Port, [int]$Nee
         $anyHost = $keys -match ' -coop_(host|connect)\b'
         if ($Role -eq 'host' -and -not $hostKeys) { $problems.Add("not the role host: no '-coop_nick perf_host -coop_host $Port'") }
         if ($Role -eq 'solo' -and $anyHost) { $problems.Add('not the role solo: the command line has Co-op session keys') }
-        foreach ($pair in @(@('-coop_perf_lua', $WithLua), @('-coop_perf_items', $WithItems))) {
+        foreach ($pair in @(@('-coop_perf_lua', $WithLua), @('-coop_perf_items', $WithItems),
+                @('-coop_perf_wait_peer', $WithGuest), @('-coop_perf_move', $WithMove))) {
             $has = $keys -match " $($pair[0]) "
             if ($has -ne $pair[1]) { $problems.Add("$($pair[0]) $(if ($pair[1]) { 'asked for but not' } else { 'not asked for but' }) in the command line") }
         }
+    }
+    if ($WithGuest) {
+        foreach ($loss in ($Lines -match '\[coop-perf\] guest lost after sample \d+\s*$')) {
+            if ($loss -match 'after sample (\d+)\s*$' -and [int]$Matches[1] -lt $Need) {
+                $problems.Add("guest left during the measured window after sample $($Matches[1])")
+                break
+            }
+        }
+        if (-not ($GuestLines -match $LivePattern)) { $problems.Add('guest log has no live transition') }
+        if (-not ($Lines -match "\[coop-perf\] guest live through sample $Need\s*$")) {
+            $problems.Add("no continuously live guest through sample $Need")
+        }
+    }
+    if ($WithMove -and -not ($Lines -match '\[coop-perf\] move a=<[^>]+> b=<[^>]+>\s*$')) {
+        $problems.Add('no move endpoints in the measured log')
     }
     $got = (Get-PerfSamples $Lines $Need).list.Count
     if ($got -lt $Need) { $problems.Add("the window has $got of $Need samples ($($Need * 10) s asked for)") }
     return $problems
 }
 
-function Get-PerfSummary([string]$Path, [int]$Need = 0) {
-    $lines = @(Read-StandLogLines $Path $cp1251)
-    $name = [IO.Path]::GetFileNameWithoutExtension($Path)
-    if (-not ($lines -match '\[coop-perf\] sample 1\s*$')) { throw "${name}: no window samples (no '[coop-perf] sample 1' line)" }
-    $window = Get-PerfSamples $lines $Need
+function Get-PerfGuestLog([string]$Path) {
+    if ([IO.Path]::GetFileName($Path) -match '_perf_single_host\.log$') {
+        return $Path -replace '_perf_single_host\.log$', '_perf_single_guest.log'
+    }
+}
+
+function Format-PerfFrames($window, [string]$name) {
     # worst: of the windows the probe's own dumps did not stall (of all of them when every window has one)
     $n = 0; $frames = 0; $total = 0.0; $worst = 0; $clean = -1; $lo = [double]::MaxValue; $hi = 0.0
     $dumped = [Collections.Generic.List[string]]::new()
@@ -123,17 +147,43 @@ function Get-PerfSummary([string]$Path, [int]$Need = 0) {
         else { $clean = [Math]::Max($clean, $s.worst) }
         $lo = [Math]::Min($lo, $s.avg); $hi = [Math]::Max($hi, $s.avg)
     }
-    $parts = $window.parts
     if ($n -eq 0 -or $frames -eq 0) { throw "${name}: no window samples (no stats line after '[coop-perf] sample 1')" }
     $mean = $total / $frames
-    $out = [Collections.Generic.List[string]]::new()
-    $out.Add([string]::Format($inv, '{0}: samples {1}, frames {2}, avg {3:0.00} ms ({4:0.0} fps), worst {5} ms, sample avg {6:0.0}..{7:0.0} ms',
-        $name, $n, $frames, $mean, (1000.0 / $mean), $(if ($clean -ge 0) { $clean } else { $worst }), $lo, $hi))
+    [string]::Format($inv, '{0}: samples {1}, frames {2}, avg {3:0.00} ms ({4:0.0} fps), worst {5} ms, sample avg {6:0.0}..{7:0.0} ms',
+        $name, $n, $frames, $mean, (1000.0 / $mean), $(if ($clean -ge 0) { $clean } else { $worst }), $lo, $hi)
     if ($dumped.Count) {
         $head = if ($clean -ge 0) { 'probe dumps left out of worst' } else { 'probe dumps in every window, worst is over all of them' }
-        $out.Add("  ${head}: $($dumped -join '; ')")
+        "  ${head}: $($dumped -join '; ')"
     }
+}
+
+function Get-PerfSummary([string]$Path, [int]$Need = 0) {
+    $lines = @(Read-StandLogLines $Path $cp1251)
+    $name = [IO.Path]::GetFileNameWithoutExtension($Path)
+    if (-not ($lines -match '\[coop-perf\] sample 1\s*$')) { throw "${name}: no window samples (no '[coop-perf] sample 1' line)" }
+    $window = Get-PerfSamples $lines $Need
+    $out = [Collections.Generic.List[string]]::new()
+    $out.AddRange([string[]]@(Format-PerfFrames $window $name))
+    $parts = $window.parts
     if ($parts) { $out.Add('  ' + $parts.Trim()) }
+    $errors = @($lines | Where-Object { $_ -match 'LUA error|SCRIPT ERROR' }).Count
+    if ($Need) {
+        # Shutdown may add another sample. Keep the item totals and status book of the requested window.
+        $end = [Array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match "\[coop-perf\] sample $($Need + 1)\s*$" })
+        if ($end -gt 0) { $lines = $lines[0..($end - 1)] }
+    }
+    $book = $false; $entities = ''; $snapshots = ''
+    foreach ($line in $lines) {
+        if ($line -match '\[coop\]\s+sync frame costs\b') {
+            $book = $true; $entities = ''; $snapshots = ''
+        } elseif ($book -and $line -match '\[coop\]\s+entities\s+\d+ runs, .*peak ([0-9.]+) ms') {
+            $entities = "entities peak $($Matches[1]) ms"
+        } elseif ($book -and $line -match '\[coop\]\s+(snapshots\s+\d+ runs, .*peak [0-9.]+ ms)') {
+            $snapshots = $Matches[1]
+        }
+    }
+    if ($snapshots) { $out.Add("  sync frame costs: $snapshots") }
+    if ($entities) { $out.Add("  $entities") }
     # coop_route's timing: the last block coop_status printed
     $top = -1
     for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match '\[coop-route\] timing by ms #1 ') { $top = $i; break } }
@@ -143,18 +193,29 @@ function Get-PerfSummary([string]$Path, [int]$Need = 0) {
     # the item_state handlers: the last line of each
     $items = [ordered]@{}
     foreach ($line in $lines) {
-        $m = [regex]::Match($line, '\[coop-perf-items\] item_state \S+ (.+?): ')
+        $m = [regex]::Match($line, '\[coop-perf-items\] item_state (\S+ .+?): ')
         if ($m.Success) { $items[$m.Groups[1].Value] = $line.Trim() }
         elseif ($line -match '\[coop-perf-items\] !') { $items['!'] = $line.Trim() }
     }
     foreach ($v in $items.Values) { if ($v -notmatch '\[coop-perf-items\] !') { $out.Add('  ' + $v) } }
     $keys = Get-PerfCommandKeys $lines
+    if ($keys -match ' -coop_perf_wait_peer ') {
+        $guestPath = Get-PerfGuestLog $Path
+        if ($guestPath -and (Test-Path -LiteralPath $guestPath -PathType Leaf)) {
+            $guestLines = @(Read-StandLogLines $guestPath $cp1251)
+            $guestWindow = Get-PerfSamples $guestLines $Need
+            if ($guestWindow.list.Count) {
+                $guestSummary = @(Format-PerfFrames $guestWindow 'guest frame')
+                $out.Add("  $($guestSummary[0])")
+            }
+        }
+    }
     $hasItems = @($items.Keys | Where-Object { $_ -ne '!' }).Count -gt 0
+    if ($hasItems -and $items.Contains('!')) { $out.Add('  ' + $items['!']) }
     if (-not $hasItems -and ($items.Contains('!') -or ($keys -and $keys -match ' -coop_perf_items '))) {
         $reason = if ($items.Contains('!')) { $items['!'] -replace '^.*\[coop-perf-items\] !\s*', '' } else { 'no [coop-perf-items] line in the log' }
         $out.Add("  item_state timing: missing ($reason)")
     }
-    $errors = @($lines | Where-Object { $_ -match 'LUA error|SCRIPT ERROR' }).Count
     $out.Add("  lua errors in the log: $errors")
     return $out
 }
@@ -189,7 +250,7 @@ function Read-PerfPending([string]$File, [string]$StandRoot, [string]$OutRoot, [
     $entries = [Collections.Generic.List[object]]::new()
     foreach ($line in [IO.File]::ReadAllLines($File)) {
         if (-not $line.Trim()) { continue }
-        $m = [regex]::Match($line, '^(stand|options_backup|options_existed|probe)=(.*)$')
+        $m = [regex]::Match($line, '^(stand|options_backup|options_existed|probe|guest_label)=(.*)$')
         if (-not $m.Success) { throw "the pending record $File has a line it does not know: '$line'" }
         $k = $m.Groups[1].Value; $v = $m.Groups[2].Value
         if ($k -ne 'probe') {
@@ -234,7 +295,16 @@ function Read-PerfPending([string]$File, [string]$StandRoot, [string]$OutRoot, [
         throw "the pending record $File names a copy of axr_options.ltx the stand never had"
     }
     Assert-PerfPlainFile $Options
-    return [pscustomobject]@{ backup = $backup; probes = $entries }
+    $profiles = @()
+    if ($rec.ContainsKey('guest_label')) {
+        if ($rec.guest_label -cnotmatch '^[A-Za-z0-9_.-]+$') { throw 'bad guest_label in the pending record' }
+        foreach ($roleName in 'host', 'guest') {
+            $profile = Get-PerfProfile $StandRoot $roleName
+            Assert-PerfProfile $profile $OutRoot
+            $profiles += $profile
+        }
+    }
+    return [pscustomobject]@{ backup = $backup; probes = $entries; profiles = $profiles; label = $rec.guest_label }
 }
 
 # What a broken run left: the stand's axr_options.ltx back from its copy, the probes it put in gone (a probe that is not the
@@ -244,6 +314,16 @@ function Restore-PerfStand([string]$StandRoot, [string]$OutRoot, [string]$Pendin
     Assert-NoJunction -Dir $OutRoot
     if (-not (Test-Path -LiteralPath $Pending -PathType Leaf)) { return $false }
     $rec = Read-PerfPending $Pending $StandRoot $OutRoot $Options $Scripts
+    foreach ($profile in $rec.profiles) {
+        Assert-NoJunction -Dir ([IO.Path]::GetDirectoryName($profile.log))
+        Assert-PerfPlainFile $profile.log
+    }
+    foreach ($profile in $rec.profiles) {
+        if (Test-Path -LiteralPath $profile.log -PathType Leaf) {
+            Copy-StandFile -From $profile.log -To (Join-Path $OutRoot "$($rec.label)_perf_single_$($profile.role).log")
+        }
+    }
+    foreach ($profile in $rec.profiles) { Remove-PerfProfile $profile }
     if ($rec.backup) { Copy-StandFile -From $rec.backup -To $Options } else { Remove-StandFile -Path $Options }
     foreach ($p in $rec.probes) {
         if (-not (Test-Path -LiteralPath $p.path -PathType Leaf)) { continue }
@@ -266,6 +346,41 @@ function Assert-PerfOwned([string]$Dir) {
     }
 }
 
+function Get-PerfProfile([string]$StandRoot, [string]$RoleName) {
+    $dn = if ($RoleName -eq 'guest') { $GuestDataName } else { $DataName }
+    $fn = if ($RoleName -eq 'guest') { $GuestFsName } else { $FsName }
+    $dir = Join-Path $StandRoot $dn
+    return [pscustomobject]@{ role = $RoleName; data = $dir; fs = (Join-Path $StandRoot $fn)
+        log = (Join-Path $dir ('logs\xray_' + $env:USERNAME + '.log')) }
+}
+
+function Assert-PerfProfile($Profile, [string]$OutRoot) {
+    Assert-NoJunction -Dir $Profile.data
+    Assert-PerfPlainFile $Profile.fs
+    Assert-PerfPlainFile (Join-Path $Profile.data $Owner)
+    Assert-PerfOwned $Profile.data
+    if ((Test-Path -LiteralPath $Profile.fs) -and -not (Test-Path -LiteralPath (Join-Path $Profile.data $Owner) -PathType Leaf)) {
+        throw "$($Profile.fs) is not made by perf_single: it is left alone"
+    }
+    if ((Test-PerfSamePath $Profile.data $OutRoot) -or -not (Test-StandForeignPath $OutRoot $Profile.data)) {
+        throw "the output folder is inside a disposable perf profile: $OutRoot"
+    }
+}
+
+function Remove-PerfProfile($Profile) {
+    Remove-StandFile -Path $Profile.fs
+    if (Test-Path -LiteralPath $Profile.data) {
+        try { Remove-StandTree -Dir $Profile.data }
+        finally {
+            if (Test-Path -LiteralPath $Profile.data) {
+                # Remove-StandTree can leave locked files. Keep ownership evidence for the retry.
+                New-PerfOwnedDir $Profile.data
+                throw "profile cleanup incomplete: $($Profile.data)"
+            }
+        }
+    }
+}
+
 function New-PerfOwnedDir([string]$Dir) {
     Assert-NoJunction -Dir $Dir
     New-Item -ItemType Directory -Force -Path $Dir | Out-Null
@@ -275,14 +390,15 @@ function New-PerfOwnedDir([string]$Dir) {
 # The end of a run: the game it started stopped (asked to close first, its log is flushed), then the stand put back. While
 # any game runs, its own that did not stop or another, the stand stays as it is and the record stays for -RecoverOnly.
 function Close-PerfRun([Diagnostics.Process]$Game, [bool]$Installed, [string]$StandRoot, [string]$OutRoot, [string]$Pending,
-    [string]$Options, [string]$Scripts, [int]$CloseMs = 20000) {
+    [string]$Options, [string]$Scripts, [int]$CloseMs = 20000, [Diagnostics.Process]$GuestGame = $null) {
     $failures = @()
     $stopped = $true
-    if ($Game) {
+    foreach ($child in @($Game, $GuestGame)) {
+        if (-not $child) { continue }
         try {
-            if (-not $Game.HasExited) {
-                try { $null = $Game.CloseMainWindow(); $null = $Game.WaitForExit($CloseMs) } catch { }
-                $stuck = @(Stop-StandClients @($Game) -WaitMs 15000)
+            if (-not $child.HasExited) {
+                try { $null = $child.CloseMainWindow(); $null = $child.WaitForExit($CloseMs) } catch { }
+                $stuck = @(Stop-StandClients @($child) -WaitMs 15000)
                 if ($stuck) { $stopped = $false; $failures += "process $($stuck -join ', ') did not stop" }
             }
         } catch { $stopped = $false; $failures += "the game was not stopped: $_" }
@@ -300,13 +416,15 @@ function Close-PerfRun([Diagnostics.Process]$Game, [bool]$Installed, [string]$St
 if ($MyInvocation.InvocationName -eq '.') { return }  # dot-sourced by its tests: the functions only, nothing runs
 
 try {
+    if ($Guest -and $Role -ne 'host') { throw '-Guest requires -Role host' }
     if ($Summarize) {
         $problems = @()
         foreach ($log in ($Summarize -split ',')) {
             $path = Get-StandFullPath $log.Trim()
             Get-PerfSummary $path $(if ($Role) { $Need } else { 0 }) | ForEach-Object { Write-Host $_ }
             if ($Role) {
-                $problems += @(Get-PerfProblems @(Read-StandLogLines $path $cp1251) $Role $Port $Need $Lua.IsPresent $Items.IsPresent |
+                $guestLines = if ($Guest) { Read-StandLogLines (Get-PerfGuestLog $path) $cp1251 }
+                $problems += @(Get-PerfProblems @(Read-StandLogLines $path $cp1251) $Role $Port $Need $Lua.IsPresent $Items.IsPresent $Guest.IsPresent $Move.IsPresent $guestLines |
                     ForEach-Object { "$([IO.Path]::GetFileName($path)): $_" })
             }
         }
@@ -333,11 +451,12 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $Stand 'fsgame.ltx') -PathType Leaf)) { throw "no fsgame.ltx in $Stand" }
     $seedUser = Join-Path $Stand 'appdata\user.ltx'
     if (-not (Test-Path -LiteralPath $seedUser -PathType Leaf)) { throw "no appdata\user.ltx in $Stand (the seed of the test profile's settings)" }
-    $data = Join-Path $Stand $DataName
-    $fs = Join-Path $Stand $FsName
-    Assert-PerfOwned $data
-    if ((Test-Path -LiteralPath $fs) -and -not (Test-Path -LiteralPath (Join-Path $data $Owner) -PathType Leaf)) {
-        throw "$fs is not made by perf_single (no $Owner in $DataName): it is left alone"
+    $primary = Get-PerfProfile $Stand $Role
+    Assert-PerfProfile $primary $OutDir
+    $data = $primary.data
+    if ($Guest) {
+        $clientProfile = Get-PerfProfile $Stand 'guest'
+        Assert-PerfProfile $clientProfile $OutDir
     }
     $bin = Join-Path $Stand 'bin'
     if ($Exe) {
@@ -355,14 +474,23 @@ try {
     }
     $hostKeys = if ($Role -eq 'host') { " -coop_nick perf_host -coop_host $Port" } else { '' }
     $keys = ' -coop_perf' + $(if ($Lua) { ' -coop_perf_lua' } else { '' }) + $(if ($Items) { ' -coop_perf_items' } else { '' })
+    if ($Move) { $keys += ' -coop_perf_move' }
+    if ($Guest) { $keys += ' -coop_perf_wait_peer' }
     $arguments = "-fsltx $FsName$hostKeys -silent_error_mode$(if ($NoSound) { ' -nosound' } else { '' })$keys -start server(all/single/alife/new) client(localhost)"
-    $log = Join-Path $data ('logs\xray_' + $env:USERNAME + '.log')
+    $log = $primary.log
     $logCopy = Join-Path $OutDir "$($Label)_perf_single_$Role.log"
     $settings = 'g_always_active on', 'keypress_on_start off', 'rs_v_sync off'
     $plan = [ordered]@{
         role = $Role; label = $Label; exe = $exePath; bin_copy = $binCopy; fsltx = $FsName; appdata = $data
         args = $arguments; map = $Map; faction = $Faction; window_s = $WindowS; samples = $Need; settings = ($settings -join '; ')
         log = $log; log_copy = $logCopy
+    }
+    if ($Guest) {
+        $guestArgs = "-fsltx $GuestFsName -coop_nick perf_guest -coop_autochoose $Faction -coop_connect 127.0.0.1:$Port -silent_error_mode$(if ($NoSound) { ' -nosound' }) -coop_perf"
+        $guestCopy = Join-Path $OutDir "$($Label)_perf_single_guest.log"
+        $plan.guest_args = $guestArgs
+        $plan.guest_appdata = $clientProfile.data
+        $plan.guest_log_copy = $guestCopy
     }
     foreach ($k in $plan.Keys) { Write-Output "$k=$($plan[$k])" }
     if ($DryRun) { Write-Host 'perf_single: dry run, nothing written'; return }
@@ -379,23 +507,13 @@ try {
 
     $token = [Guid]::NewGuid().ToString('N').Substring(0, 12)
     $game = $null
+    $guestGame = $null
     $installed = $false
     $why = ''
     try {
         # the profile: fresh every run, made under its mark before anything goes into it
-        if (Test-Path -LiteralPath $data) { Remove-StandTree -Dir $data }
-        Remove-StandFile -Path $fs
-        New-PerfOwnedDir $data
-        $null = New-StandTestProfile $Stand 'fsgame.ltx' 'appdata' $FsName $DataName -SeedConfigOnly -EditUser {
-            param([string[]]$SeedLines)
-            @($SeedLines | Where-Object { $_ -notmatch '^\s*(coop_nick|g_always_active|keypress_on_start|rs_v_sync)\s' }) + $settings
-        }
-        Remove-StandFile -Path (Join-Path $data 'axr_options.ltx')  # only user.ltx is seeded
-        $userHash = (Get-PerfFileHash (Join-Path $data 'user.ltx')).Substring(0, 12)
-        if ($binCopy -ne 'none') {
-            if (-not (Test-Path -LiteralPath $binDir)) { New-PerfOwnedDir $binDir }
-            Copy-StandTree -From $bin -To $binDir -Mirror -ExcludeFiles @($Owner)
-        }
+        Remove-PerfProfile $primary
+        if ($Guest) { Remove-PerfProfile $clientProfile }
         # the stand's axr_options.ltx: copied out and recorded before it changes
         $optionsExisted = Test-Path -LiteralPath $options -PathType Leaf
         $backup = Join-Path $OutDir "perf_single_options_$token.ltx"
@@ -403,8 +521,24 @@ try {
         $record = @("stand=$Stand", "options_backup=$(if ($optionsExisted) { $backup })", "options_existed=$([int]$optionsExisted)")
         $ours = if ($Items) { $Probes } else { @($Probes[0]) }
         $record += @($ours | ForEach-Object { "probe=$(Join-Path $scripts $_)|$(Get-PerfFileHash (Join-Path $PSScriptRoot $_))" })
+        if ($Guest) { $record += "guest_label=$Label" }
         Write-StandLines -Path $pending -Lines $record -Encoding $utf8
         $installed = $true
+        New-PerfOwnedDir $data
+        $null = New-StandTestProfile $Stand 'fsgame.ltx' 'appdata' $FsName $DataName -SeedConfigOnly -EditUser {
+            param([string[]]$SeedLines)
+            @($SeedLines | Where-Object { $_ -notmatch '^\s*(coop_nick|g_always_active|keypress_on_start|rs_v_sync)\s' }) + $settings
+        }
+        Remove-StandFile -Path (Join-Path $data 'axr_options.ltx')  # only user.ltx is seeded
+        if ($Guest) {
+            New-PerfOwnedDir $clientProfile.data
+            $null = New-StandTestProfile $Stand $FsName $DataName $GuestFsName $GuestDataName -SeedConfigOnly
+        }
+        $userHash = (Get-PerfFileHash (Join-Path $data 'user.ltx')).Substring(0, 12)
+        if ($binCopy -ne 'none') {
+            if (-not (Test-Path -LiteralPath $binDir)) { New-PerfOwnedDir $binDir }
+            Copy-StandTree -From $bin -To $binDir -Mirror -ExcludeFiles @($Owner)
+        }
         $lines = [Collections.Generic.List[string]]::new()
         if ($optionsExisted) { $lines.AddRange([string[]][IO.File]::ReadAllLines($options, $cp1251)) }
         $start = $lines.FindIndex([Predicate[string]] { param($l) $l -match '^\[character_creation\]' })
@@ -425,7 +559,22 @@ try {
 
         $game = Start-StandServer -Stand $Stand -Exe $exePath -Arguments $arguments
         Write-Host ("{0} {1}: pid {2}, started {3:HH:mm:ss}" -f $Label, $Role, $game.Id, (Get-Date))
-        if (-not ([bool](Wait-StandLogLine $log '\[coop-perf\] armed' ([datetime]::UtcNow.AddSeconds($StartTimeoutS)) -PollMs 2000 -Processes $game))) {
+        $processes = @($game)
+        if ($Guest) {
+            $hostDeadline = [datetime]::UtcNow.AddSeconds($StartTimeoutS)
+            if (-not (Wait-StandLogLine $log '\[coop-perf\] host world ready' $hostDeadline -PollMs 2000 -Processes $game)) {
+                throw 'host did not enter its world before guest startup'
+            }
+            if (-not (Wait-StandHostPort $game $Port $hostDeadline -RequireOwner)) {
+                throw "host did not open UDP $Port before guest startup"
+            }
+            $guestGame = Start-StandServer -Stand $Stand -Exe $exePath -Arguments $guestArgs
+            $processes += $guestGame
+            if (-not (Wait-StandLogLine $clientProfile.log $LivePattern ([datetime]::UtcNow.AddSeconds($StartTimeoutS)) -PollMs 2000 -Processes $processes)) {
+                throw "guest did not reach live in $StartTimeoutS s"
+            }
+        }
+        if (-not ([bool](Wait-StandLogLine $log '\[coop-perf\] armed' ([datetime]::UtcNow.AddSeconds($StartTimeoutS)) -PollMs 2000 -Processes $processes))) {
             throw $(if ($game.HasExited) { "the game exited before the window ($($game.ExitCode))" } else { "no '[coop-perf] armed' in $StartTimeoutS s" })
         }
         if ($Role -eq 'host' -and -not (Get-NetUDPEndpoint -LocalPort $Port -OwningProcess $game.Id -ErrorAction SilentlyContinue)) {
@@ -433,22 +582,30 @@ try {
         }
         Write-Host ("{0} {1}: in the world, measuring {2} s ({3} samples) from {4:HH:mm:ss}" -f $Label, $Role, $WindowS, $Need, (Get-Date))
         # the window ends with its last sample in the log (the probe flushes after each), not by the clock
-        if (-not ([bool](Wait-StandLogLine $log "\[coop-perf\] sample $Need\s*$" ([datetime]::UtcNow.AddSeconds($WindowS + 60)) -PollMs 2000 -Processes $game))) {
+        $lastSample = if ($Guest) { "\[coop-perf\] guest live through sample $Need\s*$|\[coop-perf\] guest lost after sample" }
+                      else { "\[coop-perf\] sample $Need\s*$" }
+        if (-not ([bool](Wait-StandLogLine $log $lastSample ([datetime]::UtcNow.AddSeconds($WindowS + 60)) -PollMs 2000 -Processes $processes))) {
             throw $(if ($game.HasExited) { "the game exited during the window ($($game.ExitCode))" } else { "no '[coop-perf] sample $Need' in $($WindowS + 60) s" })
         }
     }
     catch { $why = Hide-Hex "$_" }
     finally {
-        $failures = @(Close-PerfRun $game $installed $Stand $OutDir $pending $options $scripts)
-        if (Test-Path -LiteralPath $log -PathType Leaf) {
-            Copy-StandFile -From $log -To $logCopy
+        $hadHostLog = Test-Path -LiteralPath $log -PathType Leaf
+        $hadGuestLog = $Guest -and (Test-Path -LiteralPath $clientProfile.log -PathType Leaf)
+        $failures = @(Close-PerfRun $game $installed $Stand $OutDir $pending $options $scripts -GuestGame $guestGame)
+        # Guest recovery archives both logs before removing the profiles.
+        $available = if ($Guest) { $hadHostLog -and $game -and -not $failures -and (Test-Path -LiteralPath $logCopy -PathType Leaf) }
+                     else { Test-Path -LiteralPath $log -PathType Leaf }
+        if ($available) {
+            if (-not $Guest) { Copy-StandFile -From $log -To $logCopy }
             try {
                 $summary = @(Get-PerfSummary $logCopy $Need) + "  settings: $($settings -join '; '); user.ltx $userHash; exe $exePath; args $arguments"
                 Write-StandLines -Path ([IO.Path]::ChangeExtension($logCopy, '.summary.txt')) -Lines $summary -Encoding $utf8
                 $summary | ForEach-Object { Write-Host $_ }
             } catch { if (-not $why) { $why = "$_" } }
             # PASS only for the run asked for: its role and keys in the game's own log, the whole window measured
-            $failures += @(Get-PerfProblems @(Read-StandLogLines $logCopy $cp1251) $Role $Port $Need $Lua.IsPresent $Items.IsPresent)
+            $guestLines = if ($hadGuestLog -and $guestGame) { Read-StandLogLines $guestCopy $cp1251 }
+            $failures += @(Get-PerfProblems @(Read-StandLogLines $logCopy $cp1251) $Role $Port $Need $Lua.IsPresent $Items.IsPresent $Guest.IsPresent $Move.IsPresent $guestLines)
         } elseif (-not $why) { $why = "no log at $log" }
         if ($failures) { $why = (@($why) + $failures | Where-Object { $_ }) -join '; ' }
     }

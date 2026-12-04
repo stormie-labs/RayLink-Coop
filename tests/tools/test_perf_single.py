@@ -1,8 +1,8 @@
-"""tools/stand/perf_single.ps1: the one-process frame benchmark of the stand (docs/MEASURE.md), a single player game or a
-Co-op host with no client, both from a fresh profile of their own on the same settings. Its plan (-DryRun), its profile
+"""tools/stand/perf_single.ps1 benchmarks a solo game or a Co-op host with an optional guest from fresh profiles. Its plan (-DryRun), its profile
 safety, its recovery after a broken run (-RecoverOnly), its summary of a run's log (-Summarize) and its check of a run's
 log (-Summarize with -Role) on a fixture stand; the stand-only probe tools/stand/coop_zz_perf_items.script by its text."""
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -322,6 +322,7 @@ BAD_RECORDS = {
     "probe_outside_the_scripts": lambda b, _: b.lines.append(f"probe={b.stand / PROBES[0]}"),
     "probe_twice": lambda b, _: b.lines.append(b.lines[3]),
     "probe_hash_malformed": lambda b, _: b.lines.__setitem__(3, f"probe={b.probes[0]}|zz"),
+    "guest_archive_outside": lambda b, _: b.lines.append(r"guest_label=..\outside"),
     "unknown_key": lambda b, _: b.lines.append("extra=1"),
     "stand_twice": lambda b, _: b.lines.append(b.lines[0]),
     "malformed_line": lambda b, _: b.lines.append("garbage"),
@@ -555,10 +556,125 @@ def test_missing_item_timing_is_reported_and_does_not_fail_the_run(work, probe_l
     assert done.stdout.rstrip().endswith("perf_single: PASS")
 
 
+@needs_powershell
+@pytest.mark.parametrize(("role", "options"), [
+    ("host", ["-Guest"]), ("solo", ["-Move"]), ("host", ["-Items"]), ("host", ["-Guest", "-Move", "-Items"]),
+])
+def test_guest_move_items_plan_writes_nothing(work, role, options):
+    stand = make_stand(work)
+    before = snapshot(work)
+    p = plan(stand, work / "out", "-Role", role, "-Port", "28001", "-Faction", "ecolog", "-Label", "bar", *options)
+    assert snapshot(work) == before and not (work / "out").exists()
+    for option, key in [("-Move", "-coop_perf_move"), ("-Items", "-coop_perf_items"), ("-Guest", "-coop_perf_wait_peer")]:
+        assert (key in p["args"].split()) == (option in options)
+    if "-Guest" in options:
+        assert p["guest_appdata"] == str(stand / "appdata_perf_guest")
+        assert "-fsltx fsgame_perf_guest.ltx -coop_nick perf_guest -coop_autochoose ecolog -coop_connect 127.0.0.1:28001" in p["guest_args"]
+        assert p["guest_log_copy"] == str(work / "out" / "bar_perf_single_guest.log")
+        assert "-coop_perf" in p["guest_args"].split() and "-coop_perf_move" not in p["guest_args"]
+    else:
+        assert "guest_args" not in p
+
+
+@needs_powershell
+def test_guest_requires_host(work):
+    stand = make_stand(work)
+    done = run("-Stand", str(stand), "-Role", "solo", "-Guest", "-DryRun", ok=False)
+    assert done.returncode and "-Guest requires -Role host" in done.stdout
+
+
+GUEST_KEYS = HOST_LINE.replace("-coop_perf ", "-coop_perf -coop_perf_wait_peer -coop_perf_move ")
+LIVE = "[coop] phase loading-world -> live\n"
+MOVE = "[coop-perf] move a=<0.0,0.0,0.0> b=<150.0,0.0,0.0>\n"
+THROUGH = "[coop-perf] guest live through sample 2\n"
+BOOK = ("[coop]   sync frame costs (this session): 1000 frames, 0.120 ms avg, peak 3.123 ms\n"
+        "[coop]     entities  1000 runs, 0.010 ms avg per run, 0.010 ms per frame, peak 1.400 ms\n"
+        "[coop]     snapshots  120 runs, 0.050 ms avg per run, 0.005 ms per frame, peak 0.900 ms\n")
+
+
+@needs_powershell
+def test_guest_summary_uses_last_book_and_companion_frames(work):
+    path = write_log(work, GUEST_KEYS + LOG + MOVE + THROUGH + BOOK.replace("120 runs", "99 runs") + BOOK)
+    write_log(work, LIVE + LOG.replace("worst 48 ms", "worst 89 ms"), "b61_perf_single_guest.log")
+    out = run("-Summarize", str(path), "-Role", "host", "-WindowS", "20", "-Guest", "-Move").stdout
+    assert "120 runs, 0.050 ms avg per run" in out and "peak 0.900 ms" in out and "99 runs" not in out
+    assert "entities peak 1.400 ms" in out
+    assert re.search(r"guest.*avg 13\.33 ms.*worst 89 ms", out)
+    assert out.rstrip().endswith("perf_single: PASS")
+
+
+@needs_powershell
+@pytest.mark.parametrize(("guest_lines", "host_evidence", "why"), [
+    ("", MOVE + THROUGH, "guest"), (LIVE, MOVE, "guest"), (LIVE, THROUGH, "move"),
+    (LIVE, MOVE + THROUGH.replace("sample 2", "sample 1"), "guest"),
+])
+def test_guest_or_move_missing_evidence_fails(work, guest_lines, host_evidence, why):
+    path = write_log(work, GUEST_KEYS + LOG + host_evidence)
+    if guest_lines:
+        write_log(work, guest_lines, "b61_perf_single_guest.log")
+    done = run("-Summarize", str(path), "-Role", "host", "-WindowS", "20", "-Guest", "-Move", ok=False)
+    assert done.returncode and why in done.stdout.rstrip().splitlines()[-1]
+
+
+@needs_powershell
+@pytest.mark.parametrize(("at_sample", "passed"), [(1, False), (2, True)])
+def test_guest_loss_invalidates_only_the_measured_window(work, at_sample, passed):
+    loss = f"[coop-perf] guest lost after sample {at_sample}\n"
+    evidence = loss + THROUGH if at_sample == 1 else THROUGH + loss
+    path = write_log(work, GUEST_KEYS + LOG + MOVE + evidence)
+    write_log(work, LIVE, "b61_perf_single_guest.log")
+    done = run("-Summarize", str(path), "-Role", "host", "-WindowS", "20", "-Guest", "-Move", ok=False)
+    assert (done.returncode == 0) == passed, done.stdout
+
+
+@needs_powershell
+def test_unowned_guest_profile_blocks_recovery_before_any_changes(work):
+    b = Broken(work, hashed=True)
+    b.lines.append("guest_label=bar")
+    b.write()
+    (b.stand / "appdata_perf_guest").mkdir()
+    before = snapshot(b.stand, b.out)
+    done = b.recover(ok=False)
+    assert done.returncode and "not made by perf_single" in done.stdout
+    assert snapshot(b.stand, b.out) == before
+
+
+@needs_powershell
+@pytest.mark.parametrize("guest_created", [True, False])
+def test_guest_recovery_archives_logs_and_removes_only_owned_profiles(work, guest_created):
+    b = Broken(work, hashed=True)
+    b.lines.append("guest_label=bar")
+    b.write()
+    for suffix, role in [("", "host"), ("_guest", "guest")]:
+        if role == "guest" and not guest_created:
+            continue
+        data = b.stand / ("appdata_perf" + suffix)
+        (data / "logs").mkdir(parents=True)
+        (data / "raylink_perf_single.owner").write_text("perf_single\n")
+        (data / "logs" / ("xray_" + os.environ["USERNAME"] + ".log")).write_text(role)
+        (b.stand / ("fsgame_perf" + suffix + ".ltx")).write_text(FSGAME)
+    b.recover()
+    assert not any(b.stand.glob("appdata_perf*")) and not any(b.stand.glob("fsgame_perf*"))
+    assert (b.out / "bar_perf_single_host.log").read_text() == "host"
+    if guest_created:
+        assert (b.out / "bar_perf_single_guest.log").read_text() == "guest"
+    assert not b.pending.exists() and b.unrelated.exists()
+
+
+def test_probe_guest_warmup_movement_and_spawn_bursts():
+    runner = ROOT / "temp" / "lua" / "runlua.exe"
+    if not runner.is_file():
+        pytest.skip("the engine Lua test runner is unavailable")
+    fixture = Path(__file__).parent / "fixtures" / "perf_single" / "window.lua"
+    done = subprocess.run([str(runner), str(fixture)], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_probe_times_item_state_handlers_by_name_without_touching_the_dispatch_it_runs_in():
     text = PROBE.read_text(encoding="utf-8")
     assert text.splitlines()[0].startswith("--")
-    assert 'handlers_from("actor_on_update", "coop_mods_item_state")' in text
+    assert 'handlers_from(callback, "coop_mods_item_state")' in text
+    assert '"actor_on_update", "game_object_on_net_spawn"' in text
     # the swap happens on actor_on_first_update: never while axr_main walks the actor_on_update table
     assert re.search(r'RegisterScriptCallback\("actor_on_first_update"', text)
     assert "pcall(" in text and "error(" in text, "a failing handler raises its own error again"
