@@ -68,10 +68,7 @@ local GIVE_BACK_MS = 1500 -- the item the engine ate is created again; the claim
 
 stats = { claims = 0, given_back = 0, return_failed = 0, registered = 0, reconciled = 0 }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
-	printf("[coop-tent-guard] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-tent-guard]")
 
 local function checkpoints()
 	return rawget(_G, "coop_checkpoints") or coop_checkpoints

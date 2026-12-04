@@ -1120,7 +1120,38 @@ local function string_ids(lang)
 	pipe:close()
 	return ids
 end
-local need = sc.text_ids()
+local catalog_ids = {}
+local function require_catalog_id(id)
+	if id and id:match("^st_coop_game_") then catalog_ids[id] = true end
+end
+for _, tab in ipairs(sc.TABS) do require_catalog_id("st_coop_game_tab_" .. tab) end
+for _, key in ipairs(sc.keys()) do
+	local item = sc.item(key)
+	require_catalog_id(item.text)
+	require_catalog_id(item.note)
+	for _, choice in ipairs(item.values) do require_catalog_id(choice[2]) end
+end
+local need = {}
+local valid_catalog_ids = true
+for id in pairs(catalog_ids) do
+	need[#need + 1] = id
+	if not id:match("^st_coop_game_[%w_]+$") then valid_catalog_ids = false end
+end
+table.sort(need)
+check(valid_catalog_ids and #need > 150, "the settings catalog uses plain string ids")
+local current_catalog_ids = {
+	"st_coop_game_join_spawn", "st_coop_game_loot_claim", "st_coop_game_npc_finish_downed", "st_coop_game_join_spawn_host",
+	"st_coop_game_join_spawn_faction_start", "st_coop_game_tab_death", "st_coop_game_tab_other", "st_coop_game_on", "st_coop_game_off",
+	"st_coop_game_death_mode", "st_coop_game_death_mode_hardcore", "st_coop_game_revive_health_0_75",
+	"st_coop_game_applies_next_emission", "st_coop_game_applies_new_levels", "st_coop_game_emission_fate_turn_to_zombie",
+	"st_coop_game_autosave_interval_0",
+}
+for _, id in ipairs(current_catalog_ids) do
+	check(catalog_ids[id], "the settings catalog names " .. id)
+end
+for _, id in ipairs({ "split_levels", "story_together", "world_server", "world_server_hint" }) do
+	check(not catalog_ids["st_coop_game_" .. id], "the settings catalog omits " .. id)
+end
 for _, id in ipairs({ "st_coop_opt_game_note", "st_coop_opt_machine_note", "st_coop_opt_locked_note", "st_coop_opt_personal_note", "st_coop_game_migrated",
 	"st_coop_game_title", "st_coop_game_created_only", "st_coop_game_applies_on_load", "st_coop_game_applies_next_weather",
 	"st_coop_game_saved", "st_coop_game_running", "st_coop_game_old_save", "st_coop_game_take_machine",

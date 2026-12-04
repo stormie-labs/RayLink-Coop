@@ -3,7 +3,7 @@
 -- chooses its Contacts tab. Restore the loaded world's mode on every machine.
 
 local function saved_mode()
-	local storage = coop_mods_core.mod("alife_storage_manager")
+	local storage = coop_util.module("alife_storage_manager")
 	local get_state = coop_mods_core.fn(storage, "get_state")
 	if not get_state then return false end
 	local ok, state = pcall(get_state)

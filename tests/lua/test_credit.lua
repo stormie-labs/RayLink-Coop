@@ -292,7 +292,8 @@ local function test_owner(role)
 			check(C.on_owner("bad verb!", function() end) == false and C.on_owner("g9u", nil) == false,
 				role.label .. ": on_owner refuses a bad verb or handler")
 			local before = #SENT
-			check(C.to_owner(0, "g9t", { a = 7 }) == false and #SENT == before and C.held_count() == 0,
+			local held_before = C.stats.held
+			check(C.to_owner(0, "g9t", { a = 7 }) == false and #SENT == before and C.stats.held == held_before,
 				role.label .. ": a player's machine sends nothing to itself (and holds nothing)")
 			return
 		end
@@ -331,15 +332,17 @@ local function test_owner(role)
 		check(#SENT == before + 1 and SENT[#SENT].target == 1, role.label .. ": ... and sent once he is in the world")
 		-- dropped after the timeout, bounded per character
 		before = #SENT
+		local held, dropped = C.stats.held, C.stats.dropped
 		for i = 1, 40 do C.to_owner(700, "g9t", { a = i }) end
-		check(C.held_count(700) == 32, role.label .. ": at most 32 messages wait for one character")
+		check(#SENT == before and C.stats.held - held == 40 and C.stats.dropped - dropped == 8,
+			role.label .. ": at most 32 messages wait for one character")
 		NOW = NOW + 600001
 		SendScriptCallback("actor_on_update")
 		W.seats[#W.seats + 1] = { id = 4, avatar = 700 }
 		coop_npc_players.invalidate()
 		NOW = NOW + 1500
 		SendScriptCallback("actor_on_update")
-		check(#SENT == before and C.held_count(700) == 0, role.label .. ": held messages are dropped after the timeout")
+		check(#SENT == before and C.stats.dropped - dropped == 40, role.label .. ": held messages are dropped after the timeout")
 		check(C.to_owner(-1, "g9t", {}) == false and C.to_owner(1.5, "g9t", {}) == false and C.to_owner(70000, "g9t", {}) == false
 			and C.to_owner("500", "g9t", {}) == false and C.to_owner(500, "bad verb", {}) == false
 			and C.to_owner(500, "g9t", "x") == false and C.to_owner(500, "g9t", { s = string.rep("x", 16000) }) == false,

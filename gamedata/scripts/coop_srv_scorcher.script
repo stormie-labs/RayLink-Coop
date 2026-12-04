@@ -183,7 +183,12 @@ function rearm()
 				local obj = level.object_by_id(id)
 				if obj then
 					local ok, err = pcall(xl.switch_to_section, obj, st.ini, to)
-					if ok then n = n + 1 else stats.errors = stats.errors + 1; log("! re-arm %s: %s", tostring(id), tostring(err)) end
+					if ok then
+						n = n + 1
+					else
+						stats.errors = stats.errors + 1
+						log("! re-arm %s: %s", tostring(id), tostring(err))
+					end
 				end
 			elseif st.ini_filename == SWITCH_FILE and st.ini then
 				-- the switch shows the world's state (a refused report, or a save from before the mod)
@@ -273,9 +278,18 @@ end
 -- Condlist functions
 -------------------------------------------------------------------------------
 function c_split_mode() return split() end
-function c_ready() if not split() then return true end return ready() end
-function c_can_off() if not split() then return true end return is_on() and ready() end
-function c_can_on() if not split() then return false end return not is_on() and ready() end
+function c_ready()
+	if not split() then return true end
+	return ready()
+end
+function c_can_off()
+	if not split() then return true end
+	return is_on() and ready()
+end
+function c_can_on()
+	if not split() then return false end
+	return not is_on() and ready()
+end
 function c_locked() return split() and S.locked == true end
 
 -- this machine's actor is a player of Monolith (a map server's or a dedicated world server's actor is nobody)

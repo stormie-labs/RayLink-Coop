@@ -138,7 +138,8 @@ do
 	check(leader_ok(B, SULTAN, start_dlg(SULTAN)) == true, "boris (bandit, client): Sultan's is open")
 	check(leader_ok(B, PETRENKO, start_dlg(PETRENKO)) == false, "boris: Petrenko's is closed")
 	check(leader_ok(L, SID, start_dlg(SID)) == true and leader_ok(L, PETRENKO, start_dlg(PETRENKO)) == false
-		and sl.claim_of(SID) == "stalker" and sl.claim_of(PETRENKO) == "dolg",
+		and sl.with_chain("stalker", leader_ok, Hm, SID, start_dlg(SID)) == true
+		and sl.with_chain("dolg", leader_ok, Hm, PETRENKO, start_dlg(PETRENKO)) == true,
 		"loner client: Sidorovich yes, Petrenko no, matching the world's claims")
 	local loner_dialog = L.env.coop_srv_storyline.dlg_leader
 	check(loner_dialog(L.actor, npc(L, SULTAN), nil) == false and loner_dialog(L.actor, npc(L, SID), nil) == true,

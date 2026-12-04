@@ -34,7 +34,6 @@
 
 	For other scripts:
 		coop_hud_revive.current() -> the last coop.revive_progress() table, nil while nothing is held
-		coop_hud_revive.get_window() -> the overlay while it is on the HUD
 		coop_hud_revive.layout() -> the sizes in force
 --]]
 
@@ -576,10 +575,6 @@ function UICoopRevive:Update()
 		stats.errors = stats.errors + 1
 		log("! revive overlay frame failed: %s", tostring(err))
 	end
-end
-
-function get_window()
-	return WIN
 end
 
 function current()

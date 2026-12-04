@@ -15,8 +15,6 @@ local api = rawget(_G, "coop")
 local type, ipairs, pcall = type, ipairs, pcall
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("nta", fmt, ...) end
-
 local POLL_MS = 5000
 local POLL_INV_MS = 1000
 
@@ -91,7 +89,7 @@ local function hidden_threat_again()
 		if update then
 			disable_info("hidden_threat_disabled")
 			CreateTimeEvent("cycle", "stht_update", 5, update)
-			log("hidden threat: enabled for the army player")
+			core.log("nta", "hidden threat: enabled for the army player")
 		end
 	end
 end

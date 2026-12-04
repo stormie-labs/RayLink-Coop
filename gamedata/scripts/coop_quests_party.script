@@ -441,7 +441,7 @@ function pump.install_stage_two()
 	local tsf = coop_util.module("task_status_functor")
 	local status = tsf and tsf.gd_task_status_functor
 	if type(status) ~= "function" then return end
-	local psd = coop_mods_core.mod("tasks_pump_station_defense")
+	local psd = coop_util.module("tasks_pump_station_defense")
 	if not coop_mods_core.fn(psd, "start_message") then return end
 	local stages = coop_mods_core.find_local({ status }, "f_stage")
 	coop_mods_core.wrap(stages, 2, "tasks_pump_station_defense.stage_2", function(orig)

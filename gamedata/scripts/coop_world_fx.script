@@ -596,4 +596,4 @@ function on_game_start()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 end
 
-function _stats() return stats end
+local function _stats() return stats end

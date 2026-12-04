@@ -8,8 +8,6 @@ local searches = {} -- corpse id -> generation and first confirmed searcher's ch
 local settles = {} -- what each adapter does with a settled corpse: f(npc, character), in the order they asked
 local installed = false
 
-local function C() return coop_mods_core end
-
 local function corpse_ok(npc)
 	return npc and IsStalker(npc) and not npc:alive()
 end
@@ -22,7 +20,7 @@ end
 -- Another process's word about corpse `id`. The flags only grow: a stale copy never
 -- reopens a settled corpse. On a name mismatch (an id used again) the writer's word wins (`theirs`), else ours stays.
 local function merge_search(id, e, theirs)
-	if not (C().object_id(id, true, true) and type(e) == "table" and type(e.name) == "string") then return end
+	if not (coop_mods_core.object_id(id, true, true) and type(e) == "table" and type(e.name) == "string") then return end
 	local mine = searches[id]
 	if mine ~= nil and mine.name ~= e.name then
 		if not theirs then return end
@@ -34,7 +32,7 @@ local function merge_search(id, e, theirs)
 	end
 	if e.generated == true then mine.generated = true end
 	if e.done == true then mine.done = true end
-	if mine.character == nil and C().object_id(e.character, true, true) then mine.character = e.character end
+	if mine.character == nil and coop_mods_core.object_id(e.character, true, true) then mine.character = e.character end
 end
 
 -- Server: the corpse writer is a map server, whose own save never reaches the world's, and a fresh map server loads the
@@ -97,15 +95,15 @@ end
 
 -- -> false when the stock death manager has no loot generation to pair a search with
 local function install_search()
-	local death = C().mod("death_manager")
-	if not C().fn(death, "create_release_item") then return false end
-	C().listen("container_opened", function(peer, id)
-		if not C().active() then return end
-		local seat, body_id = coop_economy_core.int(peer, 0, 65534), C().object_id(id, true, true)
+	local death = coop_util.module("death_manager")
+	if not coop_mods_core.fn(death, "create_release_item") then return false end
+	coop_mods_core.listen("container_opened", function(peer, id)
+		if not coop_mods_core.active() then return end
+		local seat, body_id = coop_economy_core.int(peer, 0, 65534), coop_mods_core.object_id(id, true, true)
 		local npc = body_id and body_id > 0 and level.object_by_id(body_id)
 		-- Boxes open through the same callback: they are no corpse search.
 		if not corpse_ok(npc) or not coop_mode.writes(body_id) then return end
-		local local_player = seat and coop_util.decided_here(seat) and C().avatar(seat)
+		local local_player = seat and coop_util.decided_here(seat) and coop_mods_core.avatar(seat)
 		local character, owner
 		if local_player then character, owner = coop_credit.who(local_player) end
 		local valid = character ~= nil and owner == seat and local_player:alive()
@@ -115,7 +113,7 @@ local function install_search()
 		confirm(npc, character)
 	end)
 	RegisterScriptCallback("GUI_on_show", function(name)
-		if not (name == "UIInventory" and C().active() and coop_mode.actor_is_player()) then return end
+		if not (name == "UIInventory" and coop_mods_core.active() and coop_mode.actor_is_player()) then return end
 		local gui = ui_inventory and ui_inventory.GUI
 		local npc = gui and gui.mode == "loot" and gui.npc_id and level.object_by_id(gui.npc_id)
 		if corpse_ok(npc) and coop_mode.writes(npc:id()) then confirm(npc, 0) end
@@ -127,9 +125,9 @@ local function install_search()
 		searches = m and type(m.coop_haru_searches) == "table" and m.coop_haru_searches or {}
 	end)
 
-	C().wrap(death, "create_release_item", "g93.death_manager.create_release_item", function(orig)
+	coop_mods_core.wrap(death, "create_release_item", "g93.death_manager.create_release_item", function(orig)
 		return function(npc, ...)
-			if not (C().active() and corpse_ok(npc)) then return orig(npc, ...) end
+			if not (coop_mods_core.active() and corpse_ok(npc)) then return orig(npc, ...) end
 			local id, name = npc:id(), npc:name()
 			if not coop_mode.writes(id) then return end
 			if se_load_var(id, name, "death_dropped") then return orig(npc, ...) end

@@ -28,8 +28,6 @@ local local_pulses, pulses_seen, local_mechanisms, local_carcasses = {}, {}, {},
 local local_psi
 local installed = false
 
-local function C() return coop_mods_core end
-
 function run_effect(name, f, ...)
 	local ok, err = pcall(f, ...)
 	if not ok then printf("[coop-fxm] %s: %s", name, tostring(err)) end
@@ -69,7 +67,7 @@ end
 local function record(data) return { data = data, sent = {} } end
 
 local function lookup(id)
-	local lid = C().lid(id)
+	local lid = coop_mods_core.lid(id)
 	return lid and level.object_by_id(lid)
 end
 
@@ -78,8 +76,8 @@ local function viewers(map, rows)
 	local local_map = coop_mode.leads_here() and level.name() == map
 	local world = not local_map and coop_mode.decides_world() and alife()
 	local out = {}
-	for _, peer in ipairs(rows or C().players()) do
-		if not peer.is_self and peer.id ~= C().self_peer() and peer.avatar_id ~= nil then
+	for _, peer in ipairs(rows or coop_mods_core.players()) do
+		if not peer.is_self and peer.id ~= coop_mods_core.self_peer() and peer.avatar_id ~= nil then
 			local here = local_map and coop_mode.where(peer.id) == "here"
 			if here or (world and peer.level ~= nil and world:level_name(peer.level) == map) then out[peer.id] = true end
 		end
@@ -91,26 +89,26 @@ local function publish(rec, live)
 	local t = {}
 	for k, v in pairs(rec.data) do t[k] = v end
 	t.age = math.max(0, time_global() - t.start)
-	local rows = C().players()
+	local rows = coop_mods_core.players()
 	local peers = viewers(t.m, rows)
 	-- A world effect can use the shared publish path when the entire remote roster is already on its map.
 	if live and t.k == "psi" and coop_mode.decides_world() and coop_mode.leads_here() and next(peers) then
 		local all_here = true
 		for _, peer in ipairs(rows) do
-			if not peer.is_self and peer.id ~= C().self_peer() and not peers[peer.id] then all_here = false end
+			if not peer.is_self and peer.id ~= coop_mods_core.self_peer() and not peers[peer.id] then all_here = false end
 		end
-		if all_here and C().publish(EVENT, t) then
+		if all_here and coop_mods_core.publish(EVENT, t) then
 			for peer in pairs(peers) do rec.sent[peer] = true end
 			return
 		end
 	end
 	for peer in pairs(peers) do
-		if C().to_peer(peer, EVENT, t) then rec.sent[peer] = true end
+		if coop_mods_core.to_peer(peer, EVENT, t) then rec.sent[peer] = true end
 	end
 end
 
 local function snapshot(now)
-	local rows, by_map, budget = C().players(), {}, {}
+	local rows, by_map, budget = coop_mods_core.players(), {}, {}
 	local function send(rec, phase)
 		local t = rec.data
 		local peers = by_map[t.m]
@@ -126,7 +124,7 @@ local function snapshot(now)
 				for k, v in pairs(t) do data[k] = v end
 				data.age, data.phase = math.max(0, now - t.start), phase or data.phase
 				if phase == "hum" then data.cue = nil end
-				if C().to_peer(peer, EVENT, data) then rec.sent[peer] = true end
+				if coop_mods_core.to_peer(peer, EVENT, data) then rec.sent[peer] = true end
 				budget[peer] = left - 1
 			end
 		end
@@ -239,7 +237,7 @@ local function tick_bones()
 end
 
 local function receive(t)
-	if not (C().active() and coop_mode.is_player_mirror() and t.m == level.name()
+	if not (coop_mods_core.active() and coop_mode.is_player_mirror() and t.m == level.name()
 		and whole(t.q, 1, MAX_SEQUENCE) and type(t.age) == "number" and t.age >= 0) then return end
 	local now = time_global()
 	if t.k == "pulse" then
@@ -290,7 +288,7 @@ function show_pulse(pos)
 end
 
 local function camera(on)
-	local api = C().engine()
+	local api = coop_mods_core.engine()
 	local sync = api and api.sync
 	if not sync then return end
 	local data = { k = on and "cam" or "uncam", n = PSI_CAM, i = PSI_ID, l = false }
@@ -334,10 +332,10 @@ local function task_done(pp, cam, ok, ...)
 end
 
 local function install_psi()
-	local mod = C().mod("task_status_functor")
-	C().wrap(mod, "special_steps_for_lostzone_tasks", "task_status_functor Sabaoth effectors", function(orig)
+	local mod = coop_util.module("task_status_functor")
+	coop_mods_core.wrap(mod, "special_steps_for_lostzone_tasks", "task_status_functor Sabaoth effectors", function(orig)
 		return function(task, id, ...)
-			if id ~= ASSAULT or not C().active() then return orig(task, id, ...) end
+			if id ~= ASSAULT or not coop_mods_core.active() then return orig(task, id, ...) end
 			local real = mod.level
 			local pp, cam
 			local show = coop_mode.actor_is_player() and not coop_mode.is_player_mirror() and level.name() == HOSPITAL
@@ -362,8 +360,8 @@ local function install_psi()
 end
 
 local function mechanism_start(binder, spec, paths, live)
-	if not (C().active() and coop_mode.leads_here() and binder.object) then return end
-	local id = C().hid(binder.object:id())
+	if not (coop_mods_core.active() and coop_mode.leads_here() and binder.object) then return end
+	local id = coop_mods_core.hid(binder.object:id())
 	if not object_id(id) or (not live and mechanisms[id]) then return end
 	local cue, hum = spec.path(binder, paths, "start"), spec.path(binder, paths, "idle")
 	if not (cue or hum) then return end
@@ -378,8 +376,8 @@ local function mechanism_start(binder, spec, paths, live)
 end
 
 local function mechanism_stop(binder, spec, paths, edge)
-	if not (C().active() and coop_mode.leads_here() and binder.object) then return end
-	local id = C().hid(binder.object:id())
+	if not (coop_mods_core.active() and coop_mode.leads_here() and binder.object) then return end
+	local id = coop_mods_core.hid(binder.object:id())
 	if not (id and mechanisms[id]) then return end
 	mechanisms[id] = nil
 	local cue = edge and spec.path(binder, paths, edge)
@@ -393,13 +391,13 @@ local function mechanism_result(after, ok, ...)
 end
 
 local function install_mechanism(spec)
-	local mod = C().mod(spec.module)
+	local mod = coop_util.module(spec.module)
 	local cls = mod and mod[spec.class]
 	local paths = setmetatable({}, { __mode = "k" })
 	local function wrap(key, after, captures)
-		C().wrap(cls, key, spec.module .. "." .. key, function(orig)
+		coop_mods_core.wrap(cls, key, spec.module .. "." .. key, function(orig)
 			return function(self, ...)
-				if not (C().active() and coop_mode.leads_here()) then return orig(self, ...) end
+				if not (coop_mods_core.active() and coop_mode.leads_here()) then return orig(self, ...) end
 				local function done(result)
 					if after then after(self, result) end
 				end
@@ -426,9 +424,9 @@ local function install_mechanism(spec)
 	wrap("anim_forward", start)
 	wrap("anim_backward", start)
 	wrap("anim_stop", function(binder) mechanism_stop(binder, spec, paths, "stop") end)
-	C().wrap(cls, "animation_end_callback", spec.module .. ".animation_end_callback", function(orig)
+	coop_mods_core.wrap(cls, "animation_end_callback", spec.module .. ".animation_end_callback", function(orig)
 		return function(self, ended, ...)
-			if not (C().active() and coop_mode.leads_here()) then return orig(self, ended, ...) end
+			if not (coop_mods_core.active() and coop_mode.leads_here()) then return orig(self, ended, ...) end
 			local function done()
 				if spec.end_cue == "down" or ended then mechanism_stop(self, spec, paths, spec.end_cue) end
 			end
@@ -465,7 +463,7 @@ local function install_door()
 end
 
 function keep_bones(obj, bones, live)
-	local id = C().hid(obj:id())
+	local id = coop_mods_core.hid(obj:id())
 	if not object_id(id) or #bones == 0 then return end
 	local rec = record(wire("bones", level.name(), { i = id, name = obj:name(), bones = table.concat(bones, ",") }))
 	carcasses[id] = rec
@@ -479,8 +477,8 @@ end
 
 -- A carcass that comes online here: a viewer applies its record again (the leader's own record is the adapter's).
 local function carcass_spawned(obj)
-	if not C().active() then return end
-	local id = C().hid(obj:id())
+	if not coop_mods_core.active() then return end
+	local id = coop_mods_core.hid(obj:id())
 	if not object_id(id) then return end
 	if not (coop_mode.leads_here() and not obj:alive()) and local_carcasses[id] then local_carcasses[id].applied = false end
 end
@@ -501,7 +499,7 @@ local function clear_view()
 end
 
 local function update()
-	if not C().active() then return end
+	if not coop_mods_core.active() then return end
 	local now = time_global()
 	if coop_mode.is_player_mirror() then
 		tick_pulses(now)
@@ -518,7 +516,7 @@ end
 function on_game_start()
 	if installed then return end
 	installed = true
-	run_effect("relay", function() C().on(EVENT, receive, "player") end)
+	run_effect("relay", function() coop_mods_core.on(EVENT, receive, "player") end)
 	run_effect("Sabaoth", install_psi)
 	run_effect("bridge", install_bridge)
 	run_effect("Lab X8 door", install_door)
@@ -526,6 +524,6 @@ function on_game_start()
 		RegisterScriptCallback("actor_on_update", function() run_effect("update", update) end)
 		RegisterScriptCallback("actor_on_net_destroy", function() run_effect("view cleanup", clear_view) end)
 		RegisterScriptCallback("monster_on_net_spawn", carcass_spawned)
-		RegisterScriptCallback("monster_on_net_destroy", function(obj) drop_bones(C().hid(obj:id())) end)
+		RegisterScriptCallback("monster_on_net_destroy", function(obj) drop_bones(coop_mods_core.hid(obj:id())) end)
 	end)
 end

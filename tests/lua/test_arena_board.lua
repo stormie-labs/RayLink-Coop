@@ -44,7 +44,7 @@ B.on_game_start()
 local function frame(ms)
 	NOW = NOW + (ms or 0)
 	E.SendScriptCallback("actor_on_update")
-	local w = B.get_window()
+	local w = next(ui.dialogs)
 	if w then w:Update() end
 	return w
 end
@@ -277,7 +277,7 @@ print("== outside a session: no overlay")
 do
 	M.set_session(false)
 	frame(100)
-	check(B.get_window() == nil, "the overlay is off")
+	check(next(ui.dialogs) == nil, "the overlay is off")
 	M.set_session(true)
 end
 

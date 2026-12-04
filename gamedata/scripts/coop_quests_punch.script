@@ -289,7 +289,7 @@ end
 local function install()
 	if installed then return end
 	installed = true
-	local xe = coop_mods_core.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	local ok = xe and coop_mods_core.wrap(xe, "actor_punch", "xr_effects.actor_punch (the robbed player)", function(orig)
 		stock_punch = orig
 		return effect
@@ -302,11 +302,11 @@ local function install()
 	punches[effect] = true -- a list loaded after this install holds the wrapper
 	local patched = 0
 	for _, name in ipairs(LISTS) do
-		local list = coop_mods_core.mod(name)
+		local list = coop_util.module(name)
 		local anims = list and rawget(list, "animations")
 		if type(anims) == "table" then patched = patched + patch_entries(anims, punches, {}, 0) end
 	end
-	local sm = coop_mods_core.mod("state_mgr")
+	local sm = coop_util.module("state_mgr")
 	local kept_ok = sm and coop_mods_core.wrap(sm, "set_state", "state_mgr.set_state (the punch's victim)", set_state_of)
 	coop_mods_core.log(TAG, "the punch lands on the robbed player: %d entries of the animation lists%s", patched,
 		kept_ok and "" or ", ! state_mgr.set_state not found: no victim is kept")

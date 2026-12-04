@@ -55,7 +55,7 @@ local function sync_stored_rule(state)
 end
 
 local function stored_rule()
-	local storage = coop_mods_core.mod("alife_storage_manager")
+	local storage = coop_util.module("alife_storage_manager")
 	if storage and storage.get_state then return sync_stored_rule(storage.get_state()) end
 end
 
@@ -86,7 +86,7 @@ local function install_snapshot()
 		return function(self, section, ...)
 			local entries = original(self, section, ...)
 			if section == "options" and coop_mode.decides_world() then
-				local axr = coop_mods_core.mod("axr_main")
+				local axr = coop_util.module("axr_main")
 				if axr and rawequal(self, axr.config) and type(entries) == "table" then
 					local value = snapshot_value()
 					entries[OPTION] = value ~= nil and tostring(value) or nil
@@ -146,7 +146,7 @@ local function install_config_save()
 end
 
 local function register_callbacks()
-	settings = coop_mods_core.mod("coop_settings")
+	settings = coop_util.module("coop_settings")
 	RegisterScriptCallback("load_state", on_load)
 	RegisterScriptCallback("save_state", on_save)
 	RegisterScriptCallback("on_option_change", sync_player)

@@ -28,7 +28,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 local TAG = "disguise"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_STATE, EV_METER, EV_EXPOSE = "npc.disg", "npc.disg_meter", "npc.disg_expose"
@@ -278,7 +277,7 @@ local function expose(s, peer, npc, comm, is_enem)
 	s.high = { v = 0, id = false }
 	stats.exposed = stats.exposed + 1
 	P.send(EV_EXPOSE, { c = comm, e = is_enem and true or false, r = rep, n = npc:character_name(), ic = npc:character_icon() }, peer)
-	log("player #%s exposed by %s (%s)", tostring(peer), npc:name(), comm)
+	P.log(TAG, "player #%s exposed by %s (%s)", tostring(peer), npc:name(), comm)
 end
 
 function opt_alife_dynamic_relations()
@@ -494,7 +493,7 @@ local function on_zoom() if P.live_player_mirror() then mine.spike = math.max(mi
 function print_status()
 	local n = 0
 	for _ in pairs(players_state) do n = n + 1 end
-	log("installed %s | reports out %d in %d, players tracked %d, meters %d, exposed %d | errors %d",
+	P.log(TAG, "installed %s | reports out %d in %d, players tracked %d, meters %d, exposed %d | errors %d",
 		tostring(installed), stats.reports_out, stats.reports_in, n, stats.meters, stats.exposed, P.error_count(TAG))
 end
 
@@ -528,4 +527,4 @@ end
 function _players_state() return players_state end
 function _mine() return mine end
 function _npc_on_update(npc) return npc_on_update(npc) end
-function _host_tick(now) return host_tick(now) end
+local function _host_tick(now) return host_tick(now) end

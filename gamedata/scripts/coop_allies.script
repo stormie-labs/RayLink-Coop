@@ -100,11 +100,6 @@ local function pal()
 	return palette
 end
 
-function reload_palette()
-	palette = nil
-	return pal()
-end
-
 function slot(peer)
 	peer = tonumber(peer) or 0
 	return math_floor(peer) % SLOTS

@@ -50,7 +50,10 @@ end
 -- may already have been taken for it. The host's save keeps what waits (save_effects).
 local function send_effect(peer, t)
 	local key = effect_key(peer)
-	if key == nil then report("effect", "recipient character is unknown"); return end
+	if key == nil then
+		report("effect", "recipient character is unknown")
+		return
+	end
 	-- split levels: the world records a player's own faction change itself (coop_faction.on_forward; nothing on a map server)
 	local cf = t.k == "fx" and _G.coop_faction
 	if type(cf) == "table" and type(cf.on_forward) == "function" then
@@ -70,7 +73,10 @@ local function send_effect(peer, t)
 		host.fx_wait[key] = wait
 	end
 	wait[#wait + 1] = { q = t.q, s = s }
-	if event then send(event, s, target); return end
+	if event then
+		send(event, s, target)
+		return
+	end
 	local online = peer_for_character(key)
 	if online and online ~= 0 and send(EV_REWARD, s, online) then stats.rewards_routed = stats.rewards_routed + 1 end
 end

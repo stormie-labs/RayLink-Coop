@@ -189,7 +189,10 @@ local function hint(id, h)
 		if hint_count >= MAX_HINTS then
 			local t = now()
 			for k, v in pairs(hints) do
-				if t - v.at > HINT_MS then hints[k] = nil; hint_count = hint_count - 1 end
+				if t - v.at > HINT_MS then
+					hints[k] = nil
+					hint_count = hint_count - 1
+				end
 			end
 			if hint_count >= MAX_HINTS then hints, hint_count = {}, 0 end
 		end
@@ -274,8 +277,18 @@ end
 local function difference(before, after)
 	local a, b = counts(before), counts(after)
 	local secs, seen = {}, {}
-	for sec in pairs(a) do if not seen[sec] then seen[sec] = true; secs[#secs + 1] = sec end end
-	for sec in pairs(b) do if not seen[sec] then seen[sec] = true; secs[#secs + 1] = sec end end
+	for sec in pairs(a) do
+		if not seen[sec] then
+			seen[sec] = true
+			secs[#secs + 1] = sec
+		end
+	end
+	for sec in pairs(b) do
+		if not seen[sec] then
+			seen[sec] = true
+			secs[#secs + 1] = sec
+		end
+	end
 	table_sort(secs)
 	local lost, gained = {}, {}
 	for _, sec in ipairs(secs) do

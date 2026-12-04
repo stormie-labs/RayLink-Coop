@@ -19,8 +19,6 @@ local api = rawget(_G, "coop")
 
 local core = coop_mods_core
 local pdata = coop_mods_pdata
-local function log(fmt, ...) core.log("radio", fmt, ...) end
-
 local CORPSE_REACH_SQ = 5 * 5 -- same remote interaction allowance as coop_loot_claim
 local installed = {}
 
@@ -152,7 +150,7 @@ local function pkg_client_follow()
 				local follow = { tb_target_item = id, tb_freq = target.freq, tb_package_in_level = alife():level_name(level_id),
 					tb_package_active = true, tb_badguy_spawned = true, tb_scan_time = 4000 } -- the ambush is the host's
 				for field, value in pairs(follow) do tb[field] = value end
-				log("following the host's package %d", id)
+				core.log("radio", "following the host's package %d", id)
 				return
 			end
 		end
@@ -196,7 +194,7 @@ local function pkg_host_check()
 	if not se then return end
 	local root = core.root_of(id)
 	if root == id or not core.is_remote_player(root) then return end
-	log("package %d picked up by player #%s, closed", id, tostring(core.peer_of(root)))
+	core.log("radio", "package %d picked up by player #%s, closed", id, tostring(core.peer_of(root)))
 	if IR then IR.clear_target(id) end
 	RemoveTimeEvent(id, "remind_about_radio_package")
 	pkg_clear_local()

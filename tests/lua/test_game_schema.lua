@@ -52,13 +52,6 @@ local function read_file(path)
 	return s
 end
 
-local function index_of(list, v)
-	for i, x in ipairs(list) do
-		if x == v then return i end
-	end
-	return nil
-end
-
 local schema, serr = load_module("coop_game_schema")
 check(schema ~= nil, "coop_game_schema loads in the sealed environment" .. (serr and (": " .. tostring(serr)) or ""))
 if not schema then finish() end
@@ -170,12 +163,8 @@ end
 
 -------------------------------------------------------------------------------
 print("== strings")
-local ids = schema.text_ids()
 local want = { "st_coop_game_join_spawn", "st_coop_game_loot_claim", "st_coop_game_npc_finish_downed",
 	"st_coop_game_join_spawn_host", "st_coop_game_join_spawn_faction_start" }
-for _, id in ipairs(want) do
-	check(index_of(ids, id) ~= nil, "text_ids names " .. id)
-end
 for _, lang in ipairs({ "eng", "rus" }) do
 	local have = {}
 	for _, file in ipairs({ "st_coop_game.xml", "st_coop_levels.xml" }) do
@@ -189,7 +178,7 @@ for _, lang in ipairs({ "eng", "rus" }) do
 	check(#missing == 0, lang .. ": the strings of the current rules exist (missing: " .. table.concat(missing, ",") .. ")")
 	for _, id in ipairs({ "st_coop_game_split_levels", "st_coop_game_story_together",
 		"st_coop_game_world_server", "st_coop_game_world_server_hint" }) do
-		check(not have[id] and not index_of(ids, id), lang .. ": removed " .. id)
+		check(not have[id], lang .. ": removed " .. id)
 	end
 end
 

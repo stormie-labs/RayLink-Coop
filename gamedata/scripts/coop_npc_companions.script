@@ -95,7 +95,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber,
 local TAG = "companions"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_CMD, EV_INFO = "npc.comp", "npc.comp_info"
@@ -631,7 +630,7 @@ local function host_on_cmd(t, from)
 			-- a story's line comes out of a talk with it: the dialog's name is a client's word
 			if not talked_recently(from, npc, squad) then
 				stats.refused_talk = stats.refused_talk + 1
-				log("dismissal of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
+				P.log(TAG, "dismissal of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
 					tostring(npc:id()), tostring(from), RECRUIT_TALK_MS)
 				return
 			end
@@ -640,7 +639,7 @@ local function host_on_cmd(t, from)
 	-- a recruit only right after this player's talk with the NPC or its squad
 	if (kind == "add" or kind == "one") and not talked_recently(from, npc, squad) then
 		stats.refused_talk = stats.refused_talk + 1
-		log("recruit of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
+		P.log(TAG, "recruit of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
 			tostring(npc:id()), tostring(from), RECRUIT_TALK_MS)
 		return
 	end
@@ -786,7 +785,7 @@ end
 local function host_lead(from, act, npc_id, to)
 	local function refuse(why, about)
 		stats.lead_refused = stats.lead_refused + 1
-		log("%s of %s by player #%s refused: %s", tostring(act), tostring(npc_id), tostring(from), why)
+		P.log(TAG, "%s of %s by player #%s refused: %s", tostring(act), tostring(npc_id), tostring(from), why)
 		tell(from, "st_coop_comp_refused_" .. why, nil, nil, about)
 	end
 	local npc = level.object_by_id(npc_id)
@@ -811,7 +810,7 @@ local function host_lead(from, act, npc_id, to)
 	if not who then return refuse("player") end
 	leaders[squad.id] = target ~= P.self_peer() and who or nil
 	stats.lead = stats.lead + 1
-	log("squad %s (%s): control %s -> player #%s", tostring(squad.id), npc:name(), tostring(holder), tostring(target))
+	P.log(TAG, "squad %s (%s): control %s -> player #%s", tostring(squad.id), npc:name(), tostring(holder), tostring(target))
 	push_squad(squad, target)
 	local name = npc:character_name()
 	if act == "give" then
@@ -1008,7 +1007,7 @@ function offer_enemy_eval(module, key, rank)
 		return false
 	end
 	if enemy_rule_patched then
-		log("! the enemy rule %s came after the companions started: not run as the leader", key)
+		P.log(TAG, "! the enemy rule %s came after the companions started: not run as the leader", key)
 		return false
 	end
 	enemy_offers[#enemy_offers + 1] = { module = module, key = key, rank = rank }
@@ -1594,7 +1593,7 @@ end
 function print_status()
 	local n = 0
 	for _ in pairs(leaders) do n = n + 1 end
-	log("installed %s | squads led by clients %d | orders out %d in %d refused %d, recruits without a talk %d | flags out %d in %d | follow ticks %d, recalls %d | control changed %d refused %d | go-to %d | brought after a trip %d | errors %d",
+	P.log(TAG, "installed %s | squads led by clients %d | orders out %d in %d refused %d, recruits without a talk %d | flags out %d in %d | follow ticks %d, recalls %d | control changed %d refused %d | go-to %d | brought after a trip %d | errors %d",
 		tostring(installed), n, stats.cmd_out, stats.cmd_in, stats.refused, stats.refused_talk, stats.info_out, stats.info_in,
 		stats.follow, stats.recall, stats.lead, stats.lead_refused, stats.go, stats.bring, P.error_count(TAG))
 end
@@ -1646,7 +1645,7 @@ function set_transfer_hooks(hooks)
 	}
 end
 
-function _follow_tick() if transfer then transfer.follow_tick() end end
+local function _follow_tick() if transfer then transfer.follow_tick() end end
 function _leaders() return leaders end
 function _stats() return stats end
 function _bring_wait() return bring_wait end

@@ -25,7 +25,6 @@
 local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("perks", fmt, ...) end
 local pba = nil -- the mod's module, handed in by the adapter
 local allowed = nil -- host: sections a death perk may ask for
 
@@ -135,7 +134,7 @@ function death_rewrite(orig, label, changes)
 	for _, change in ipairs(changes) do
 		local a, b = text:find(change[1], 1, true)
 		if not a or text:find(change[1], b + 1, true) then
-			log("rewrite %s skipped: changed mod function", label)
+			core.log("perks", "rewrite %s skipped: changed mod function", label)
 			return
 		end
 		text = text:sub(1, a - 1) .. change[2] .. text:sub(b + 1)
@@ -229,12 +228,18 @@ function host_corpse(t, from)
 	local id = bounded and core.lid(wire)
 	bounded = bounded and type(id) == "number" and id > 0 and id < 65535 and id == math.floor(id)
 	local accept_id = coop_trust.pass("pba_corpse_id", bounded, "corpse id from #%s is outside object bounds", tostring(from))
-	if not accept_id or not bounded then st.corpse_refused = st.corpse_refused + 1; return end
+	if not accept_id or not bounded then
+		st.corpse_refused = st.corpse_refused + 1
+		return
+	end
 	local victim = level.object_by_id(id)
 	local who = core.avatar(from)
 	local present = victim and who and (IsStalker(victim) or IsMonster(victim)) and not victim:alive()
 	local accept_body = coop_trust.pass("pba_corpse_body", present, "corpse %s from #%s is not an available dead creature", tostring(id), tostring(from))
-	if not accept_body or not present then st.corpse_refused = st.corpse_refused + 1; return end
+	if not accept_body or not present then
+		st.corpse_refused = st.corpse_refused + 1
+		return
+	end
 	local body = db.storage[id]
 	local killer = body and body.death_by_id == who:id()
 	local accept_killer = coop_trust.pass("pba_corpse_killer", killer, "corpse %s was not killed by requester #%s", tostring(id), tostring(from))

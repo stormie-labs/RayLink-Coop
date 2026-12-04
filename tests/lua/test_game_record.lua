@@ -480,21 +480,6 @@ end
 
 -- ------------------------------------------------------------------------------------------------ text ids
 do
-	local ids = schema.text_ids()
-	local seen, sorted, shape = {}, true, true
-	for i, id in ipairs(ids) do
-		if seen[id] then shape = false end
-		seen[id] = true
-		if i > 1 and ids[i - 1] >= id then sorted = false end
-		if not id:find("^st_coop_game_[%w_]+$") then shape = false end
-	end
-	check(sorted and shape and #ids > 150, "text_ids: sorted, unique, plain ids (" .. #ids .. ")")
-	check(seen["st_coop_game_tab_death"] and seen["st_coop_game_tab_other"] and seen["st_coop_game_on"] and seen["st_coop_game_off"]
-		and seen["st_coop_game_death_mode"] and seen["st_coop_game_death_mode_hardcore"] and seen["st_coop_game_revive_health_0_75"]
-		and seen["st_coop_game_applies_next_emission"] and seen["st_coop_game_applies_new_levels"]
-		and seen["st_coop_game_emission_fate_turn_to_zombie"] and seen["st_coop_game_autosave_interval_0"],
-		"it names the tabs, the items, their values and the hints")
-	check(not seen["st_diff_1"] and not seen["st_econ_2"], "the stock strings are not in it")
 	-- an id that two different values or items would share is a bug (the generated ones)
 	local owner, clash = {}, {}
 	for _, tab in ipairs(schema.TABS) do

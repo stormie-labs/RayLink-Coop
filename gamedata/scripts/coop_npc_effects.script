@@ -49,7 +49,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 local TAG = "effects"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_SND, EV_LOOP, EV_CFX, EV_LOOPS = "npc.snd", "npc.loop", "npc.cfx", "npc.loops"
@@ -499,7 +498,7 @@ end
 
 local function host_on_ana(t, from)
 	ana_peers[from] = (t.on == true) and (time_global() + ANA_MAX_MS) or nil
-	log("anabiotic: player #%d %s", from, t.on == true and "falls asleep" or "woke up")
+	P.log(TAG, "anabiotic: player #%d %s", from, t.on == true and "falls asleep" or "woke up")
 end
 
 local function emission_on()
@@ -520,7 +519,7 @@ local function ana_poll(now)
 		ana.on, ana.seen, ana.used_at = false, false, nil
 		if has_alife_info("anabiotic_in_process") then hold_local(disable_info, "anabiotic_in_process") end
 		ana_tell(false)
-		log("anabiotic: woke up (%s)", busy and "time cap" or "emission over")
+		P.log(TAG, "anabiotic: woke up (%s)", busy and "time cap" or "emission over")
 	end
 end
 
@@ -582,7 +581,7 @@ function on_actor_revived()
 		if ap.remove_all_psy_ppe_effects then pcall(ap.remove_all_psy_ppe_effects) end
 		level.enable_input()
 		stats.psy_floor = stats.psy_floor + 1
-		log("revived: psy health %.3f -> %.2f", psy, PSY_FLOOR)
+		P.log(TAG, "revived: psy health %.3f -> %.2f", psy, PSY_FLOOR)
 	end
 end
 
@@ -641,7 +640,7 @@ local function actor_on_update()
 end
 
 function print_status()
-	log("installed %s | voices out %d in %d (stopped %d), loops out %d in %d, effects out %d in %d | anabiotic %d (holding %s), psy floor %d | errors %d",
+	P.log(TAG, "installed %s | voices out %d in %d (stopped %d), loops out %d in %d, effects out %d in %d | anabiotic %d (holding %s), psy floor %d | errors %d",
 		tostring(installed), stats.snd_out, stats.snd_in, stats.snd_stop_in, stats.loop_out, stats.loop_in, stats.cfx_out, stats.cfx_in,
 		stats.anabiotic, tostring(ana.on), stats.psy_floor, P.error_count(TAG))
 end
@@ -675,4 +674,4 @@ function on_game_start()
 	RegisterScriptCallback("coop_actor_revived", engine_revived)
 end
 
-function _stats() return stats end
+local function _stats() return stats end

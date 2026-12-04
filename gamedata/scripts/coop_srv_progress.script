@@ -102,7 +102,7 @@ function on_game_start()
 	if not api then return end
 	coop_mode.when_srv(function()
 		local C = coop_mods_core
-		local P = C.mod("coop_progress_check")
+		local P = coop_util.module("coop_progress_check")
 		if not P then return end
 		local function step(label, f)
 			local ok, err = pcall(f)

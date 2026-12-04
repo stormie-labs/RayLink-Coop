@@ -32,7 +32,6 @@
 			f(t, from) for to_owner's verb on the player's own machine (coop_mods_core.on(verb, f, "player")): it runs only
 			for an event of the world (from == 0; what a map server tells a player comes through the world), on a client
 			and on the co-op host's process.
-		held_count([character]) -> number   messages waiting (for one character, or in all)
 	Event credit (kills, hits, loot rolls seen by the map's decider, played on the player's own machine):
 		judges_here() -> bool                a session runs and this process leads its map: it sees the event and credits it
 		character_here(obj) -> character | nil   who(obj) when that player stands on this process's map (coop_mode.where)
@@ -274,12 +273,6 @@ local function flush(now)
 		end
 		if not list[1] then held[character] = nil end
 	end
-end
-
-function held_count(character)
-	if character == nil then return held_all end
-	local list = held[character]
-	return list and #list or 0
 end
 
 function on_owner(verb, f)

@@ -86,8 +86,15 @@ local SHARE = {
 	end,
 	reward_exact_money = function(p) return tonumber(p[1]) or 1 end,
 	reward_item = function(p) return 0, { p[1] } end,
-	reward_random_item = function(p) if #p > 0 then return 0, { p[math_random(#p)] } end return 0 end,
-	give_actor = function(p) local t = {} for _, v in pairs(p) do t[#t + 1] = v end return 0, t end,
+	reward_random_item = function(p)
+		if #p > 0 then return 0, { p[math_random(#p)] } end
+		return 0
+	end,
+	give_actor = function(p)
+		local t = {}
+		for _, v in pairs(p) do t[#t + 1] = v end
+		return 0, t
+	end,
 	give_letter = function(p) return 0, { p[1] } end,
 	drx_sl_reward_random_rifle = "relay",
 	drx_sl_reward_random_artefact = "relay",

@@ -46,7 +46,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber,
 local TAG = "meet"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_TALK, EV_WND, EV_HEAL = "npc.talk", "npc.wnd", "npc.heal"
@@ -437,7 +436,7 @@ local function learn(npc)
 		decided = "stock"
 	end
 	if decided then
-		log("talk rules: the running xr_meet %s the stock use rules (%d samples, %d of them talkable against use = false)",
+		P.log(TAG, "talk rules: the running xr_meet %s the stock use rules (%d samples, %d of them talkable against use = false)",
 			decided == "ignored" and "IGNORES" or "applies", soft.n, soft.votes)
 		soft.mode, soft.n, soft.votes = decided, 0, 0
 	end
@@ -728,7 +727,7 @@ local function install()
 			m.process_npc_usability = process_npc_usability
 		end
 	else
-		log("! xr_meet classes not found: meetings stay single-player")
+		P.log(TAG, "! xr_meet classes not found: meetings stay single-player")
 	end
 	if xr_conditions and type(xr_conditions.actor_is_safemode) == "function" then
 		orig.safemode = xr_conditions.actor_is_safemode
@@ -764,12 +763,12 @@ local function actor_on_update()
 end
 
 function print_status()
-	log("installed %s | greetings for proxies %d | talk flags out %d in %d, wounded out %d in %d, help-wounded out %d in %d | errors %d",
+	P.log(TAG, "installed %s | greetings for proxies %d | talk flags out %d in %d, wounded out %d in %d, help-wounded out %d in %d | errors %d",
 		tostring(installed), stats.greet, stats.talk_out, stats.talk_in, stats.wnd_out, stats.wnd_in, stats.heal_out,
 		stats.heal_in, P.error_count(TAG))
-	log("proxies seen by meeting NPCs %d, meetings with a client %d, held for a client's talk %d, own meet defaults %d",
+	P.log(TAG, "proxies seen by meeting NPCs %d, meetings with a client %d, held for a client's talk %d, own meet defaults %d",
 		stats.seen, stats.met, stats.talks, stats.own_cfg)
-	log("stock use rules for clients: %s (window %d samples, %d against use = false)",
+	P.log(TAG, "stock use rules for clients: %s (window %d samples, %d against use = false)",
 		soft.mode == "ignored" and "ignored (the running xr_meet does not apply them)"
 		or soft.mode == "stock" and "applied (the running xr_meet applies them)" or "not known yet, applied", soft.n, soft.votes)
 end
@@ -788,7 +787,7 @@ function on_game_start()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 end
 
-function _stats() return stats end
+local function _stats() return stats end
 function _soft() return soft end
 function _client_on_talk(t) client_on_talk(t) end
 function _talk_state(npc, who) return talk_state(npc, who) end

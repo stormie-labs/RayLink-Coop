@@ -70,7 +70,6 @@ local api = rawget(_G, "coop")
 local tostring, type, ipairs, pcall, select, unpack = tostring, type, ipairs, pcall, select, unpack
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("guard", fmt, ...) end
 
 -- The input lock of af_inspect: in single player it lasts the slot switch (hide the weapon, draw the item: about 1-2
 -- s); a client adds the round trip of the item's request. 5 s covers a slow link and is short for a stuck player.
@@ -313,7 +312,7 @@ local function fit_tick(now)
 			elseif source_here == true and clone_here == false then
 				fits[id] = nil
 				stats.fits_refused = stats.fits_refused + 1
-				log("%s %d stays: the host refused the weapon's new variant %d (the engine took it back)", f.sec, id, f.clone)
+				core.log("guard", "%s %d stays: the host refused the weapon's new variant %d (the engine took it back)", f.sec, id, f.clone)
 				tell(TXT_FIT_REFUSED)
 			end
 		end
@@ -497,10 +496,16 @@ local function watched(f, self, ...)
 	local items = rawget(_G, "utils_item")
 	local discharge = type(items) == "table" and items.discharge or nil
 	if type(rel) == "function" then
-		rawset(_G, "alife_release", function(x, ...) note(x); return rel(x, ...) end)
+		rawset(_G, "alife_release", function(x, ...)
+			note(x)
+			return rel(x, ...)
+		end)
 	end
 	if type(rel_id) == "function" then
-		rawset(_G, "alife_release_id", function(x, ...) note(x); return rel_id(x, ...) end)
+		rawset(_G, "alife_release_id", function(x, ...)
+			note(x)
+			return rel_id(x, ...)
+		end)
 	end
 	if type(create) == "function" then
 		rawset(_G, "alife_create_item", function(sec, parent, ...)
@@ -509,7 +514,10 @@ local function watched(f, self, ...)
 		end)
 	end
 	if type(discharge) == "function" then
-		items.discharge = function(...) rec.uses = rec.uses + 1; return discharge(...) end
+		items.discharge = function(...)
+			rec.uses = rec.uses + 1
+			return discharge(...)
+		end
 	end
 	local res = core.pack(pcall(f, self, ...))
 	if type(rel) == "function" then rawset(_G, "alife_release", rel) end
@@ -562,7 +570,7 @@ local function settle_tick(now)
 	if next(s.ids) ~= nil then
 		if now < s.deadline then return end
 		settling = nil -- as before this guard kept the window: it closes, the next action is up to the player
-		log("the host did not take the ingredients of a crafting action in %d ms: the window is closed", SETTLE_MAX_MS)
+		core.log("guard", "the host did not take the ingredients of a crafting action in %d ms: the window is closed", SETTLE_MAX_MS)
 		if settling_shown(s) then settling_close(s) end
 		return
 	end
@@ -640,7 +648,7 @@ local function inspect_tick(now)
 			pcall(level.enable_input)
 			m.af_anim_item, m.active_slot = nil, nil
 			stats.inspect_timeouts = stats.inspect_timeouts + 1
-			log("af_inspect: %s did not arrive in %d ms, the input is back", watch.item, INSPECT_TIMEOUT_MS)
+			core.log("guard", "af_inspect: %s did not arrive in %d ms, the input is back", watch.item, INSPECT_TIMEOUT_MS)
 			tell(TXT_INSPECT)
 			late = { item = watch.item, deadline = now + INSPECT_LATE_MS }
 			watch = nil
@@ -777,7 +785,7 @@ local function tell_stash()
 	local now = time_global()
 	if now < next_stash_tell then return end
 	next_stash_tell = now + STASH_TELL_GAP_MS
-	log("stash ingredients refused on a client: the backpack only (#%d)", stats.stashes)
+	core.log("guard", "stash ingredients refused on a client: the backpack only (#%d)", stats.stashes)
 	core.hud(TXT_STASH[1], TXT_STASH[2])
 end
 
@@ -849,7 +857,7 @@ local function ensure(g)
 	if g.n >= MAX_REWRAPS then
 		if not g.gave_up then
 			g.gave_up = true
-			log("! %s keeps being replaced, left as it is after %d wraps", g.label, g.n)
+			core.log("guard", "! %s keeps being replaced, left as it is after %d wraps", g.label, g.n)
 		end
 		return
 	end
@@ -866,7 +874,7 @@ local function ensure(g)
 		local list = core.wrapped
 		if type(list) == "table" then list[#list + 1] = g.label end
 	else
-		log("%s was wrapped by a later script: the guard is outermost again (#%d)", g.label, g.n)
+		core.log("guard", "%s was wrapped by a later script: the guard is outermost again (#%d)", g.label, g.n)
 	end
 end
 

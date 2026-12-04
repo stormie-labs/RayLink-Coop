@@ -9,14 +9,12 @@ local tostring, tonumber, type = tostring, tonumber, type
 
 local core = coop_mods_core
 local TAG = "rare_stashes"
-local function log(fmt, ...) core.log(TAG, fmt, ...) end
-
 local installed = {}
 local st = { gso = 0, refused = 0 }
 
 local function refuse(what, from, why)
 	st.refused = st.refused + 1
-	log("%s from #%s refused: %s", what, tostring(from), why)
+	core.log(TAG, "%s from #%s refused: %s", what, tostring(from), why)
 end
 
 local gso_served = {}

@@ -10,7 +10,6 @@
 --]]
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("combat", fmt, ...) end
 local installed, started = false, false
 local startup_install = true
 local RETRY_MS = 1000
@@ -43,7 +42,7 @@ local function install_pulse()
 			baf.pAno_light, baf.pAno_article_distance = pa.light, article or defaults.article
 			local ok, result = pcall(baf.pulse_anomaly_hit, pos)
 			baf.pAno_light, baf.pAno_article_distance = light, article
-			if not ok then log("! mod pulse hit failed: %s", tostring(result)) end
+			if not ok then core.log("combat", "! mod pulse hit failed: %s", tostring(result)) end
 			return true
 		end
 	end)

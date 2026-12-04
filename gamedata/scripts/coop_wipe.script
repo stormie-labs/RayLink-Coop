@@ -50,10 +50,7 @@ local PENDING_TTL_MS = 120000 -- the engine normally handles a forced status wit
 local rules = nil -- { default = , by_functor = {}, by_prefix = { { prefix =, action = }, ... }, by_id = {}, penalties = { name = true } }
 local pending = {} -- task id -> { tsk = the CGeneralTask cancelled by a wipe, since = time_global() }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
-	printf("[coop-wipe] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-wipe]")
 
 local function trim(s)
 	return (s:gsub("^%s+", ""):gsub("%s+$", ""))

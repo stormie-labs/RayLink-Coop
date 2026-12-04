@@ -12,17 +12,13 @@ local CARD_OPTIONS = {
 	card_game_21_save_rate = "coop/coop_player/mtop_save_rate",
 	card_game_21_increasing = "coop/coop_player/mtop_increasing",
 }
-local function start_step(name, f)
-	local ok, err = pcall(f)
-	if not ok then printf("! [coop_settings_mods] %s failed: %s", name, tostring(err)) end
-end
 
 -- Wrap the local loader, including callbacks already registered by value. Keep the original loader:
 -- it alone knows SMR's module list, missing-key defaults and persist-override behaviour.
 local function install_smr()
 	if installed.smr then return end
-	local m = coop_mods_core.mod("smr_config")
-	local ui = coop_mods_core.mod("ui_mcm")
+	local m = coop_util.module("smr_config")
+	local ui = coop_util.module("ui_mcm")
 	if not (m and ui) then return end
 	local load, holder, index = coop_mods_core.find_local(m, "load_state")
 	if type(load) ~= "function" or not holder then return end
@@ -53,12 +49,12 @@ local dao_load
 local function refresh_dao()
 	if not coop_mods_core.active() or not dao_load then return end
 	-- load_settings only rebuilds defaults + ui_mcm values. on_option_change also changes world anomalies.
-	start_step("DAO cache", dao_load)
+	coop_util.start_step("coop_settings_mods", "DAO cache", dao_load)
 end
 
 local function install_dao()
 	if installed.dao then return end
-	local m = coop_mods_core.mod("drx_da_main")
+	local m = coop_util.module("drx_da_main")
 	if not m then return end
 	local load = coop_mods_core.find_local(m, "load_settings")
 	if type(load) ~= "function" then return end
@@ -92,7 +88,7 @@ end
 
 local function install_mtop()
 	if installed.mtop then return end
-	local m = coop_mods_core.mod("ui_mod_elements")
+	local m = coop_util.module("ui_mod_elements")
 	if not (m and m.card_game_21_point) then return end
 	coop_mods_core.wrap(m, "info_get_boolean", "settings.mtop.read", function(orig)
 		return function(info, inversion, ...)
@@ -129,7 +125,7 @@ local NICK_NOTE = { id = "player_name", type = "desc", text = "st_coop_menu_nick
 
 local function install_nick()
 	if installed.nick then return end
-	local m = coop_mods_core.mod("ui_options")
+	local m = coop_util.module("ui_options")
 	if not (m and m.UIOptions) then return end
 	coop_mods_core.wrap(m.UIOptions, "Register_Input", "settings.nick.input", function(orig)
 		return function(self, xml, handler, path, id, row, ...)
@@ -145,8 +141,8 @@ end
 
 function on_game_start()
 	-- axr_main invokes startup scripts without protection; one absent/outdated mod must not stop the others.
-	start_step("SMR", install_smr)
-	start_step("DAO", install_dao)
-	start_step("MTOP", install_mtop)
-	start_step("nick", install_nick)
+	coop_util.start_step("coop_settings_mods", "SMR", install_smr)
+	coop_util.start_step("coop_settings_mods", "DAO", install_dao)
+	coop_util.start_step("coop_settings_mods", "MTOP", install_mtop)
+	coop_util.start_step("coop_settings_mods", "nick", install_nick)
 end

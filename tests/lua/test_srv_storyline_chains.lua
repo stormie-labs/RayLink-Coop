@@ -55,6 +55,16 @@ local function world(split, opts)
 end
 
 local function chain(M, f, k) return pstor(M)[k .. "@" .. f] end
+local function chain_saved(faction)
+	local state = Hm.storage_state.coop_storyline
+	local chains = state and state.chains
+	return chains ~= nil and chains[faction] == true
+end
+local function holds_leader(faction, leader)
+	local storyline = Hm.env.coop_srv_storyline
+	local dialog = "drx_sl_" .. leader .. "_game_start_dialog_1"
+	return storyline.with_chain(faction, storyline.dlg_leader, Hm.actor, nil, dialog)
+end
 local function snapshot(M, f)
 	local t = {}
 	for _, k in ipairs(KEYS) do t[k] = pstor(M)[f and (k .. "@" .. f) or k] end
@@ -114,14 +124,14 @@ do
 	check(not bare_keys(Hm), "the bare keys of the older save are gone")
 	check(chain(Hm, "stalker", "drx_sl_total_task_number") == 9 and chain(Hm, "stalker", "drx_sl_current_honcho") == SID,
 		"they are the world faction's (stalker) chain")
-	check(sl.has_chain("stalker") and sl.has_chain("dolg") and sl.has_chain("bandit"), "chains: stalker, dolg (anna), bandit (boris)")
+	check(chain_saved("stalker") and chain_saved("dolg") and chain_saved("bandit"), "chains: stalker, dolg (anna), bandit (boris)")
 	check(chain(Hm, "dolg", "drx_sl_current_honcho") == PETRENKO and Hm.infos["drx_sl_start_game_" .. PETRENKO] == true,
 		"Duty's chain starts at Petrenko")
 	check(chain(Hm, "bandit", "drx_sl_current_honcho") == SULTAN and Hm.infos["drx_sl_start_game_" .. SULTAN] == true,
 		"the bandits' chain starts at Sultan")
 	local n = chain(Hm, "dolg", "drx_sl_total_task_number")
 	check(type(n) == "number" and n >= 8 and n <= 12 and chain(Hm, "dolg", "drx_sl_current_task_number") == 1, "Duty: 8-12 tasks, at 1")
-	check(sl.claim_of(SID) == "stalker" and sl.claim_of(PETRENKO) == "dolg" and sl.claim_of(SULTAN) == "bandit", "the leaders are claimed")
+	check(holds_leader("stalker", SID) and holds_leader("dolg", PETRENKO) and holds_leader("bandit", SULTAN), "the leaders are claimed")
 	check(sl.client_may_write("drx_sl_current_honcho@dolg") == false and sl.client_may_write("drx_sl_current_task") == false
 		and sl.client_may_write("drx_sl_task_giver_77") == true, "client_may_write: no chain key, other drx_sl keys yes")
 	check(Hm.storage_state.coop_storyline.migrated == true, "the migration is recorded")
@@ -142,14 +152,14 @@ end
 
 section("a new world (no bare keys): the world faction's chain is set up by the authority")
 do
-	local sl = world(true)
-	check(sl.has_chain("stalker") and chain(Hm, "stalker", "drx_sl_current_honcho") == SID, "stalker chain at Sidorovich")
+	world(true)
+	check(chain_saved("stalker") and chain(Hm, "stalker", "drx_sl_current_honcho") == SID, "stalker chain at Sidorovich")
 	check(Hm.infos["drx_sl_start_game_" .. SID] == true, "his start info is given")
 end
 
 section("dedicated world retries chain installation after a refused session start")
 do
-	local sl = world(true, { delay_session = true })
+	world(true, { delay_session = true })
 	local e = Hm.env
 	local first_frame = NOW
 	check(e.coop_mode.decides_world() and not e.coop.is_active(), "the world server layer answered before the session")
@@ -169,9 +179,9 @@ do
 	check(e.load_var ~= Hm.stock_fn.load_var, "the next retry installs the chain wrappers")
 	local wrapped = e.load_var
 	frame(8999)
-	check(not sl.has_chain("stalker"), "chain setup preserves the delay for stock questline initialization")
+	check(not chain_saved("stalker"), "chain setup preserves the delay for stock questline initialization")
 	frame(9000)
-	check(sl.has_chain("stalker") and sl.has_chain("dolg") and sl.has_chain("bandit"),
+	check(chain_saved("stalker") and chain_saved("dolg") and chain_saved("bandit"),
 		"the running session has a chain for the world and both player factions")
 	frame(11000)
 	check(e.load_var == wrapped, "later ticks keep the installed wrapper")
@@ -181,13 +191,13 @@ section("the shared start leaders: renegade after bandit, isg after killer")
 do
 	FACTIONS_OF = { [501] = "killer", [502] = "bandit" }
 	local sl = world(true, { alive = { [NOAH] = true, [SULTAN] = true, [DUSHMAN] = true } })
-	check(chain(Hm, "killer", "drx_sl_current_honcho") == DUSHMAN and sl.claim_of(DUSHMAN) == "killer", "the killers hold Dushman")
+	check(chain(Hm, "killer", "drx_sl_current_honcho") == DUSHMAN and holds_leader("killer", DUSHMAN), "the killers hold Dushman")
 	-- boris joins the Renegades: Sultan is the bandits'
 	Hm.storage_state.coop_faction.chars[502] = { f = "renegade" }
 	Hm.env.SendScriptCallback("coop_faction_changed", 2, 502, "bandit", "renegade")
-	check(sl.has_chain("renegade"), "the Renegades' chain is set up when their first player appears")
+	check(chain_saved("renegade"), "the Renegades' chain is set up when their first player appears")
 	local h = chain(Hm, "renegade", "drx_sl_current_honcho")
-	check(h ~= SULTAN and sl.claim_of(SULTAN) == "bandit", "the Renegades do not take Sultan (" .. tostring(h) .. ")")
+	check(h ~= SULTAN and holds_leader("bandit", SULTAN), "the Renegades do not take Sultan (" .. tostring(h) .. ")")
 	local t = chain(Hm, "renegade", "drx_sl_current_task")
 	check(t == "drx_sl_" .. tostring(h) .. "_meet_task_1" and Hm.tm.task_info[t] ~= nil and sl.owner_of_task(t) == "renegade",
 		"they go straight to a meet task, theirs")
@@ -196,7 +206,7 @@ do
 		"the bandits keep Sultan and his start info")
 	Hm.storage_state.coop_faction.chars[501] = { f = "isg" }
 	Hm.env.SendScriptCallback("coop_faction_changed", 1, 501, "killer", "isg")
-	check(chain(Hm, "isg", "drx_sl_current_honcho") ~= DUSHMAN and sl.claim_of(DUSHMAN) == "killer", "ISG does not take Dushman")
+	check(chain(Hm, "isg", "drx_sl_current_honcho") ~= DUSHMAN and holds_leader("killer", DUSHMAN), "ISG does not take Dushman")
 	FACTIONS_OF = { [501] = "dolg", [502] = "bandit" }
 end
 
@@ -356,8 +366,8 @@ do
 	check(snapshot(Hm, "dolg").drx_sl_current_honcho == nil and snapshot(Hm, "dolg").drx_sl_total_task_number == nil, "Duty's keys are gone")
 	check(same(snapshot(Hm, "stalker"), s4) or chain(Hm, "stalker", "drx_sl_current_honcho") == SID, "the loners' keys stand")
 	check(Hm.infos["drx_sl_meet_honcho_" .. dh] == nil and Hm.infos["drx_sl_meet_honcho_" .. SID] == true, "only Duty's leader info is off")
-	check(not sl.has_chain("dolg") and sl.has_chain("stalker"), "Duty has no chain, the loners keep theirs")
-	check(sl.claim_of(dh) == nil and sl.claim_of(SID) == "stalker", "Duty's claim is gone")
+	check(not chain_saved("dolg") and chain_saved("stalker"), "Duty has no chain, the loners keep theirs")
+	check(not holds_leader("dolg", dh) and holds_leader("stalker", SID), "Duty's claim is gone")
 end
 
 section("the Wish Granter: an endgame turn-in asks the world, the task is the sender's chain's")
@@ -453,7 +463,7 @@ end
 
 section("D6: the stock keys restored from a per-faction save keep their progress on reimport")
 do
-	local sl = world(true, { old = { drx_sl_total_task_number = 9, drx_sl_current_task_number = 1, drx_sl_current_honcho = SID,
+	world(true, { old = { drx_sl_total_task_number = 9, drx_sl_current_task_number = 1, drx_sl_current_honcho = SID,
 		drx_sl_start_task = "drx_sl_esc_m_trader_start_game_1" } })
 	check(chain(Hm, "stalker", "drx_sl_current_task_number") == 1 and not bare_keys(Hm), "migrated")
 	local server_pstor, server_storyline = pstor(Hm), Hm.storage_state.coop_storyline
@@ -466,12 +476,12 @@ do
 		"and the suffixed copies are gone")
 	pstor(Hm).drx_sl_current_task_number = 5 -- the shared world plays on (the stock writes the bare keys)
 	local co_op_pstor, co_op_storyline = pstor(Hm), Hm.storage_state.coop_storyline
-	sl = world(true, { load = function(M)
+	world(true, { load = function(M)
 		M.env.db.storage[0].pstor = co_op_pstor
 		M.storage_state.coop_storyline = co_op_storyline
 	end })
 	check(chain(Hm, "stalker", "drx_sl_current_task_number") == 5, "the progress of the shared world is the world faction's chain")
-	check(not bare_keys(Hm) and sl.has_chain("stalker"), "migrated again")
+	check(not bare_keys(Hm) and chain_saved("stalker"), "migrated again")
 end
 
 section("group mode (no split levels): every key name and stock call as today")

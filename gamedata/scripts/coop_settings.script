@@ -35,7 +35,6 @@
 
 	For other scripts:
 		coop_settings.owner_of(store, path) -> "host" | "player"   (store "options" / "mcm")
-		coop_settings.is_host_owned(store, path)
 		coop_settings.is_game_owned(store, path) -> bool   (store "options" / "mcm" or the source "o" / "m")
 		coop_settings.host_value(store, path) -> raw string or nil (client, host's value)
 		coop_settings.rule("economy/<id>") -> the session rule (defaults: coop_game_schema o|coop/coop_session/<id>)
@@ -66,10 +65,7 @@ local STORAGE_KEYS = { "trader_buy_condition_override" }
 -------------------------------------------------------------------------------
 -- Logging, counters, module access
 -------------------------------------------------------------------------------
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-settings] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-settings]")
 
 local stats = {
 	full_in = 0, delta_in = 0, requests = 0, -- client
@@ -269,10 +265,6 @@ end
 -- store: "options" (stock menu) or "mcm"
 function owner_of(store, path)
 	return owner_src(SRC_OF[store] or store, path)
-end
-
-function is_host_owned(store, path)
-	return owner_of(store, path) == "host"
 end
 
 -- What a game owns (Ruling GS-1): the host's options that an explicit host list names. A client takes every host-owned

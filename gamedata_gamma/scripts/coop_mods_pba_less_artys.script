@@ -131,7 +131,10 @@ local function install_boxes()
 			local boxes = core.find_local(mod, "boxes")
 			if not boxes then return end
 			local queued = pending[boxes]
-			if not queued then queued = {}; pending[boxes] = queued end
+			if not queued then
+				queued = {}
+				pending[boxes] = queued
+			end
 			if queued[id] then return end
 
 			local env = getfenv(clean)

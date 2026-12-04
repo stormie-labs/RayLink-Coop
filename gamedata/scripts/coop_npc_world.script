@@ -54,7 +54,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber,
 local TAG = "world"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_MINE, EV_PULSE, EV_FIRE, EV_ISND = "npc.mine", "npc.pulse", "npc.fire", "npc.isnd"
@@ -132,7 +131,7 @@ local function client_on_mine_ok(t)
 	else
 		mine_item.waiting[id] = nil -- "took": the host's removal reaches us; "no": refused, the item stays
 		if t.r == "no" then
-			log("! the host refused the mine of item %d: the item stays", id)
+			P.log(TAG, "! the host refused the mine of item %d: the item stays", id)
 		else
 			mine_item.spent[id] = time_global() + mine_item.ACK_MS -- not planted again before the host's removal arrives
 		end
@@ -142,7 +141,7 @@ end
 local function client_mines_tick(now)
 	for id, deadline in pairs(mine_item.waiting) do
 		if now >= deadline then
-			log("no answer to the mine of item %d in %d s: removed here (the answer was lost?)", id, mine_item.ACK_MS / 1000)
+			P.log(TAG, "no answer to the mine of item %d in %d s: removed here (the answer was lost?)", id, mine_item.ACK_MS / 1000)
 			client_drop_item(id)
 		end
 	end
@@ -713,7 +712,7 @@ end
 
 local function install_silent_kills()
 	local C = coop_mods_core
-	local sk = C.mod("gameplay_silent_kills")
+	local sk = coop_util.module("gameplay_silent_kills")
 	if not sk then return end
 	local _, holder, index = C.find_local(sk, "M")
 	if not holder then return end
@@ -868,7 +867,7 @@ end
 function print_status()
 	local n = 0
 	for _ in pairs(mines) do n = n + 1 end
-	log("installed %s | mines out %d in %d armed %d blasts %d (as the planter %d) blamed %d | pulses %d in %d | campfire out %d in %d | music %d | silent kills %d alerts %d | zone artefacts released to players %d | errors %d",
+	P.log(TAG, "installed %s | mines out %d in %d armed %d blasts %d (as the planter %d) blamed %d | pulses %d in %d | campfire out %d in %d | music %d | silent kills %d alerts %d | zone artefacts released to players %d | errors %d",
 		tostring(installed), stats.mines_out, stats.mines_in, n, stats.blasts, stats.as_planter, stats.blame, stats.pulses, stats.pulses_in,
 		stats.fire_out, stats.fire_in, stats.music, stats.silent, stats.alerts, stats.artefacts, P.error_count(TAG))
 end

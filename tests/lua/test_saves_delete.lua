@@ -234,7 +234,7 @@ G.scan_step(2) -- the folder is read over several frames
 local listed = #G.saves_of("g1")
 G.forget("coop_auto_g1_1")
 G.forget("my_save")
-G.scan_finish()
+while not G.scan_step(1) do end -- the rest of the folder
 local names = {}
 for _, e in ipairs(G.saves_of("g1")) do names[#names + 1] = e.name end
 table.sort(names)

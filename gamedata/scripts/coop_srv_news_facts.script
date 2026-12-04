@@ -202,7 +202,7 @@ function on_game_start()
 		coop_world_events.reserve(SAMPLE)
 		local world = coop_mode.decides_world()
 		if not world and not coop_mode.leads_here() then return end
-		local mod = coop_mods_core.mod("dynamic_news_manager")
+		local mod = coop_util.module("dynamic_news_manager")
 		local cls = mod and mod.DynamicNewsManager
 		if not cls then return end
 		if world then

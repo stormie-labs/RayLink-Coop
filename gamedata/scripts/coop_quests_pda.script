@@ -283,7 +283,7 @@ end
 local function displayed_pda_id()
 	local actor = db.actor
 	local obj = actor and (actor:active_item() or actor:item_in_slot(14))
-	local dev = coop_mods_core.mod("item_device")
+	local dev = coop_util.module("item_device")
 	local sections = dev and dev.device_npc_pda
 	return obj and type(sections) == "table" and sections[obj:section()] and obj:id()
 end
@@ -381,7 +381,7 @@ local function ensure_pda_info(id, for_view)
 end
 
 local function patch_npc_pda()
-	local tab = coop_mods_core and coop_mods_core.mod("ui_pda_npc_tab")
+	local tab = coop_mods_core and coop_util.module("ui_pda_npc_tab")
 	if not tab then return end
 	coop_mods_core.wrap(tab, "register_pda", "pda.register", function(reg)
 		return function(npc, pda_sec, pda_id, ...)
@@ -440,7 +440,7 @@ end
 -- Client took an NPC PDA it has no messages for: ask the host now, before it is read.
 local function client_item_take(item)
 	if not (coop_util.active() and item and coop_mode and coop_mode.is_player_mirror()) then return end
-	local dev = coop_mods_core.mod("item_device")
+	local dev = coop_util.module("item_device")
 	local secs = type(dev) == "table" and dev.device_npc_pda
 	if not (type(secs) == "table" and secs[item:section()]) then return end
 	ensure_pda_info(item:id(), false)
