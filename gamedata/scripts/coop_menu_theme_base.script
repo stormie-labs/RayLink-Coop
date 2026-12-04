@@ -143,7 +143,7 @@ DEFAULTS = {
 			fold_w = 160, more_y = 30, more_line = 24,
 			gap_h = 26, gap_minutes = 30, -- the line between two rows: the day when it changes, a time without saves longer than this
 			item_w = 468, row_h = 46, rows = 14, row_pad = 14, time_w = 94, time_gap = 12, loc_w = 220, bullet = 11, bullet_line = 1.5, bullet_x = 35, more_gap = 2,
-			thumb_h = 138, note_y = 149, note_h = 30, roll_y = 184, roll_h = 48, roll_w = 212, roll_notch = 10, more_h = 242, right = 64 },
+			thumb_h = 138, note_y = 149, note_h = 30, roll_y = 184, roll_h = 48, roll_w = 212, roll_notch = 10, del_w = 150, more_h = 242, right = 64 },
 		bar = { h = 84, pad = 48, dot = 12, status_x = 26, status_w = 760, status_two = 22, status_gap = 4, error_h = 48,
 			field_x = 1103, field_w = 290, field_h = 48, field_pad = 16, go_x = 1405, go_w = 106, label_w = 300, label_gap = 12,
 			hint_x = 1523, hint_w = 240, hint_h = 44, close_w = 120, recent_h = 40, chevron = 20, chevron_x = 10, chevron_hit = 18 },

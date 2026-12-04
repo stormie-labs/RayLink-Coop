@@ -3,7 +3,9 @@
 	Installed by modxml_coop_menu.on_xml_read (dxml start-up), before ui_options builds its tree.
 
 	Player group (every player sets their own; coop_settings.ltx: coop/coop_player/* = player):
-		nickname (console coop_nick), port for hosting ([options] coop/coop_player/host_port, read by coop_menu),
+		a line that says where the co-op name comes from: it is the launcher profile's name, which the launcher sets at every
+		start (-coop_nick, coop_nick in user.ltx), so a field here could not keep what was typed,
+		port for hosting ([options] coop/coop_player/host_port, read by coop_menu),
 		names above players and their distance (coop_nametags, coop_nametags_dist),
 		party panel / player markers / chat feed on the HUD (W5: applied to coop_core_hud / coop_core_chat),
 		HUD v2 (docs\HUD_V2.md): compass bar on/off and its field of view 120 / 160 / 200 (coop_hud_compass), a line
@@ -49,7 +51,7 @@ function build_page()
 		id = "coop", gr = {
 			{ id = "coop_player", sh = true, gr = {
 				slide("coop_player", "ui_options_slider_player"),
-				{ id = "nick", type = "input", val = 0, cmd = "coop_nick" },
+				{ id = "nick_note", type = "desc", text = "st_coop_menu_nick_note", clr = { 255, 200, 200, 200 } },
 				{ id = "host_port", type = "input", val = 2, min = 1, max = 65535, def = 27960 },
 				check("nametags", "coop_nametags"),
 				check("nametags_dist", "coop_nametags_dist"),

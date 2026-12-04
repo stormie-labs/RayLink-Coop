@@ -1,7 +1,8 @@
 --[[
 	Anomaly Coop: the journal of a world's saves, $game_saves$\<id>.csaves.json, for the launcher's chronicle (owner 2026-11-13: the
 	launcher lists the saves of a world and starts from any of them). A save itself says where and when it was made only in its
-	.scoc, which is marshal: the launcher cannot read it. coop_game_settings adds a line here for every save of the running game.
+	.scoc, which is marshal: the launcher cannot read it. coop_game_settings adds a line here for every save of the running game;
+	coop_saves takes out the lines of a save deleted from the Co-op window (drop).
 
 	The file is one JSON object in UTF-8, an entry per line (the game reads its own file back by lines: it has no JSON reader):
 		{"format":1,"id":"<id>","saves":[
@@ -84,6 +85,17 @@ function merge(lines, line, max)
 	out[#out + 1] = line
 	max = tonumber(max) or MAX
 	while #out > max do table.remove(out, 1) end
+	return out
+end
+
+-- `lines` without the entries of the save `stem`, deleted from the Co-op window (coop_saves.delete); a new list.
+function drop(lines, stem)
+	local j = json()
+	local key = type(stem) == "string" and stem ~= "" and j and j.str(stem) or nil
+	local out = {}
+	for _, line in ipairs(type(lines) == "table" and lines or {}) do
+		if not key or stem_key(line) ~= key then out[#out + 1] = line end
+	end
 	return out
 end
 

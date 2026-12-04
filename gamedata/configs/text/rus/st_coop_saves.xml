@@ -66,4 +66,22 @@
 	<string id="st_coop_saves_not_alive">
 		<text>Кооп: нельзя сохраняться, пока вы ранены или мертвы.</text>
 	</string>
+	<string id="st_coop_saves_delete_failed_in_session">
+		<text>Нельзя удалять сохранения, пока идёт сессия или ждёт загрузки мира.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_running">
+		<text>Эта игра запущена: сначала выйдите из неё в главное меню.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_bad_name">
+		<text>Этот файл нельзя удалить отсюда.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_not_of_game">
+		<text>Это сохранение другой игры.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_missing">
+		<text>Файла сохранения уже нет.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_locked">
+		<text>Файл сохранения не удаётся удалить (он занят или только для чтения).</text>
+	</string>
 </string_table>

@@ -13,6 +13,7 @@
 	  scan_step([n]) -> done, touched       reads the blocks of the next n files (no n: for a share of a frame); touched = { [id] = true }
 	  scan_until_usable(id) -> save|nil     reads up to the newest good save of a game, for a click that needs it
 	  scan_finish()                         the rest at once, for a click that needs the answer
+	  forget(name)                          a save deleted from the window (coop_saves.delete) leaves the lists
 	  saves_of(id) -> { { name, t, stamp, size, damaged, level, level_text, game_time, real_time, players, legacy }, ... } newest first
 	  usable(id) -> the newest save that can be loaded
 	  legacy_step(id) -> true when an old save was read
@@ -267,6 +268,24 @@ end
 
 function scan_finish()
 	if not scan_done() then scan_step(#S.files) end
+end
+
+-- A save deleted from the window (coop_saves.delete) leaves the lists, read already or still to read, so the window does not
+-- list a file that is gone until its next scan_begin.
+function forget(name)
+	if type(name) ~= "string" then return end
+	local key = name:lower()
+	for i = #S.files, 1, -1 do
+		if S.files[i].name:lower() == key then
+			table.remove(S.files, i)
+			if i < S.next then S.next = S.next - 1 end
+		end
+	end
+	for _, list in pairs(S.by_game) do
+		for i = #list, 1, -1 do
+			if list[i].name:lower() == key then table.remove(list, i) end
+		end
+	end
 end
 
 function saves_of(id)

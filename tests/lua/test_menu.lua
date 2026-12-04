@@ -194,7 +194,7 @@ check(#r == 5 and r[1] == "6.6.6.6" and r[4] == "1.1.1.1" and r[5] == "3.3.3.3",
 check(axr_main.config.data["coop_menu&recent"]:find("|", 1, true) ~= nil, "recent stored in [coop_menu]")
 check(m.get_nick() == "winuser", "nick falls back to the engine's effective nick")
 CONSOLE.coop_nick = "Strelok"
-check(m.get_nick() == "Strelok", "nick from the console variable the options page sets")
+check(m.get_nick() == "Strelok", "nick from the console variable the launcher sets")
 
 print("== coop_menu: texts")
 check(m.phase_text({ phase = "off" }) == "No session running", "phase off")
@@ -292,7 +292,7 @@ check(#MISSING_PATHS == 0, "every xml path exists in ui_coop_chronicle.xml (" ..
 check(LOG and not log_has("tick failed") and not log_has("refresh failed"), "nothing failed so far")
 check(SAVES_LISTED == 1 and BLOCK_READS == 0, "opening reads the folder once and no save: it never stalls")
 check(dlg.edit_address.text == "6.6.6.6", "the address field holds the last address")
-check(dlg.who.text == "Strelok", "the nick is a small line; it is set on the options page")
+check(dlg.who.text == "Strelok", "the nick is a small line; the launcher's profile sets it")
 check(dlg.games[1].title == "With Kent" and dlg.game.id == "g1", "the newest game is selected")
 frames(dlg, 1)
 check(BLOCK_READS == 2, "the saves are read a couple per frame")
@@ -627,6 +627,91 @@ do -- a click before the scan is done still gets the right save
 	INFO.pending_host = nil
 end
 
+print("== deleting a save, outside a session")
+-- the rules of coop_saves.delete_refusal and delete (tested on a modelled folder in test_saves_delete.lua); the folder here
+-- loses the save as the real delete makes it
+DELETED, DELETE_RESULT, HOLD = {}, true, {}
+coop_saves.delete_refusal = function(id)
+	if INFO.active or INFO.pending_host ~= nil then return "in_session" end
+	if LEVEL and RUNNING == id then return "running" end
+	return nil
+end
+coop_saves.delete = function(name, id)
+	DELETED[#DELETED + 1] = name .. "|" .. tostring(id)
+	local refusal = coop_saves.delete_refusal(id)
+	if refusal then return false, refusal end
+	if DELETE_RESULT ~= true then return false, DELETE_RESULT end
+	for i = #SAVES, 1, -1 do
+		if SAVES[i].file == name .. ".scop" then table.remove(SAVES, i) end
+	end
+	BLOCKS[name] = nil
+	return true
+end
+local function timeline_pick(i)
+	open_window()
+	frames(dlg, 8)
+	click(dlg, "btn_tile")
+	frames(dlg, 1, 3000)
+	click(dlg, "btn_tl_" .. i)
+	frames(dlg, 1, 1000)
+end
+standard_games()
+timeline_pick(2)
+check(flat_shown(dlg.del) and dlg.btn_delete.enabled and flat_shown(dlg.roll), "the picked save has Delete beside Go back")
+click(dlg, "btn_delete")
+check(dlg.modal == "delete" and #DELETED == 0, "a question first")
+check(dlg.modal_title.text == STRINGS.st_coop_menu_delete_title and dlg.modal_text.text:find("29 Oct, 22:53, Swamps", 1, true)
+	and not dlg.edit_title.shown, "it names the save by its day, time and place; no field (" .. tostring(dlg.modal_text.text) .. ")")
+check(dlg.modal_ok_text.text == STRINGS.st_coop_menu_delete and #HOLD == 0, "the button says Delete; the autosaves are not held (none run)")
+click(dlg, "btn_modal_no")
+check(dlg.modal == nil and #DELETED == 0 and #dlg.saves == 5, "No: nothing is deleted")
+click(dlg, "btn_delete")
+DELETE_RESULT = "locked"
+click(dlg, "btn_modal_ok")
+check(DELETED[1] == "coop_auto_g1_2|g1" and dlg.local_error == STRINGS.st_coop_saves_delete_failed_locked and #dlg.saves == 5,
+	"a delete that fails says why, the row stays")
+dlg.local_error = nil
+DELETE_RESULT = true
+click(dlg, "btn_delete")
+dlg:OnKeyboard(DIK_keys.DIK_RETURN, ui_events.WINDOW_KEY_PRESSED)
+check(DELETED[2] == "coop_auto_g1_2|g1" and dlg.modal == nil and dlg.shown and dlg.local_error == nil,
+	"yes (Enter as the button): coop_saves.delete of that save of the game on the screen; the window stays")
+check(#dlg.saves == 4 and dlg.saves[2].name == "coop_auto_g1_3" and dlg.pick == 2, "the row is gone, the next older save is picked")
+frames(dlg, 1, 1000)
+check(dlg.tl_rows[2].time.text == "22:45" and dlg.rows[1].hist_n.text == "4" and dlg.tile_count.text == "Saves: 4",
+	"the timeline, the rail and the tile count four")
+click(dlg, "btn_tl_4")
+frames(dlg, 1, 1000)
+click(dlg, "btn_delete")
+click(dlg, "btn_modal_ok")
+check(DELETED[3] == "coop_auto_g1_5|g1" and #dlg.saves == 3 and dlg.pick == 3, "the oldest goes: the new oldest is picked")
+check(not log_has("tick failed") and not log_has("refresh failed"), "nothing failed")
+-- a session that starts under the question: delete asks again
+click(dlg, "btn_delete")
+INFO.pending_host = 27961
+click(dlg, "btn_modal_ok")
+check(DELETED[4] == "coop_auto_g1_4|g1" and #dlg.saves == 3 and dlg.local_error == STRINGS.st_coop_saves_delete_failed_in_session,
+	"a host that began to wait under the question: refused, and said why")
+dlg.local_error = nil
+frames(dlg, 1, 300)
+check(flat_hidden(dlg.del) and flat_shown(dlg.roll), "and Delete is gone while he waits")
+INFO.pending_host = nil
+-- the game that is loaded keeps its saves; another game's go
+standard_games()
+LEVEL, RUNNING = true, "g1"
+db.actor = { alive = function() return true end }
+timeline_pick(2)
+check(flat_hidden(dlg.del) and dlg.btn_delete.enabled == false, "a save of the loaded game: no Delete")
+click(dlg, "btn_fold")
+click(dlg, "btn_row_2")
+frames(dlg, 1, 1000)
+click(dlg, "btn_tile")
+frames(dlg, 1, 3000)
+check(dlg.game.id == "g2" and flat_shown(dlg.del), "a save of another game: Delete")
+LEVEL, RUNNING = false, nil
+db.actor = nil
+DELETED = {}
+
 print("== new game: a name, then the stock screen")
 standard_games()
 open_window()
@@ -764,7 +849,8 @@ dlg.edit_address.text = "10.0.0.7:28001"
 CONSOLE.coop_nick = "bad;nick"
 click(dlg, "btn_connect")
 check(dlg.local_error == STRINGS.st_coop_menu_err_nick and CALLS[#CALLS] ~= "connect 10.0.0.7:28001", "an unusable nick refused: the error says where to set it")
-check(STRINGS.st_coop_menu_err_nick:find("options", 1, true) ~= nil, "on the options page")
+check(STRINGS.st_coop_menu_err_nick:find("launcher", 1, true) ~= nil and STRINGS.st_coop_menu_err_nick:find("options", 1, true) == nil,
+	"in the launcher's profile: no page of the game sets the name")
 CONSOLE.coop_nick = "Mechenyi"
 click(dlg, "btn_connect")
 check(CALLS[#CALLS] == "connect 10.0.0.7:28001", "connect")
@@ -892,6 +978,7 @@ check(dlg.tl_block.shown, "the host has the timeline")
 click(dlg, "btn_tl_2")
 frames(dlg, 1, 1000)
 check(flat_shown(dlg.roll), "and can go back")
+check(flat_hidden(dlg.del) and dlg.btn_delete.enabled == false, "but deletes no save in a session")
 RESTORED, HOLD, RINGS = {}, {}, {}
 click(dlg, "btn_roll")
 check(dlg.modal == "confirm" and #RESTORED == 0, "a question first")

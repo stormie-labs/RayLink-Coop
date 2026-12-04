@@ -25,7 +25,8 @@
 	Per-player storage (never shared with the host): appdata\axr_options.ltx
 		[options] coop/coop_player/host_port   (set on the co-op options page, coop_menu_options)
 		[coop_menu] recent = addr|addr|...     (last 5 addresses this player connected to)
-	The nickname is the engine's console variable coop_nick (user.ltx), set on the co-op options page too.
+	The nickname is the engine's console variable coop_nick: the launcher sets it from its profile at every start (-coop_nick,
+	user.ltx), so no page of the game edits it.
 
 	Main menu changes (all no-ops without a session): the Co-op button, and "Quit game" / "Quit to Windows"
 	close the co-op session first (graceful goodbye instead of a timeout for the others).
@@ -33,6 +34,8 @@
 	F3 (saves, scripts\coop_saves.script): nobody saves or loads by hand in a session; the host goes back from the timeline, with a
 	confirmation, through coop_saves.restore. A session that the host starts under this window (the in-game menu was opened
 	before it) ends the old menu when the window is closed, because the old list still has the Save / Load entries.
+	Out of a session a save of the timeline can be deleted, with a confirmation, through coop_saves.delete: never in a session
+	and never a save of the loaded game (coop_saves.delete_refusal), so the way back of a game in play stays.
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -749,6 +752,19 @@ function UICoopMenu:BuildTimeline()
 	self.ui:on_hover(self.btn_roll, function(on)
 		self.ui:swap_role(self.more_items, on and "accent" or "accent_hi", on and "accent_hi" or "accent")
 	end)
+	-- Delete: at the other end of the row from Go back, a frame and not a fill, so the two are never taken for each other
+	local dx = B.item_w - B.row_pad - B.del_w
+	local del_items = {}
+	local del_line = self.ui:outline(m, dx, B.roll_y, B.del_w, B.roll_h, "line", del_items)
+	local del_cap = self.ui:label(m, dx, B.roll_y, B.del_w, B.roll_h, "go", "c", del_items)
+	del_cap:SetText(tr("st_coop_menu_delete"))
+	for _, it in ipairs(del_items) do self.more_items[#self.more_items + 1] = it end
+	self.btn_delete = self.ui:hit(m, dx, B.roll_y, B.del_w, B.roll_h, "btn_delete")
+	self.del = { list = { del_line[1], del_line[2], del_line[3], del_line[4], del_cap, self.btn_delete }, btn = self.btn_delete }
+	-- not "accent": Go back's hover swaps every accent of the block, and the two hovers can change in one frame
+	self.ui:on_hover(self.btn_delete, function(on)
+		self.ui:swap_role(del_items, on and "line" or "dim", on and "dim" or "line")
+	end)
 	m:Show(false)
 	g:Show(false)
 end
@@ -911,6 +927,7 @@ function UICoopMenu:InitCallBacks()
 	self:AddCallback("btn_gear", E, self.OnGear, self)
 	self:AddCallback("btn_host_now", E, self.OnHostNow, self)
 	self:AddCallback("btn_roll", E, self.OnRoll, self)
+	self:AddCallback("btn_delete", E, self.OnDelete, self)
 	self:AddCallback("btn_connect", E, self.OnConnect, self)
 	self:AddCallback("btn_disconnect", E, self.OnDisconnect, self)
 	self:AddCallback("btn_steam_invite", E, self.OnSteamInvite, self)
@@ -1609,6 +1626,19 @@ function UICoopMenu:BindMore()
 		self.note:SetText(tr("st_coop_menu_note_back", e.t or ""))
 	end
 	set_control(self.roll, can, can)
+	self:BindDelete()
+end
+
+-- Delete: a save of a game of this machine, out of a session and not of the loaded game (coop_saves.delete_refusal); the
+-- operator's rows are the world server's autosaves, not files here. Every Refresh too: a host may start to wait for a load
+-- with the window open, and that changes no row.
+function UICoopMenu:BindDelete()
+	if not self.del then return end -- the timeline is not built yet
+	local e = self.saves[self.pick]
+	local sv = saves()
+	local del = e ~= nil and self.game ~= nil and not self.game.operator and not e.server and sv ~= nil and sv.delete_refusal ~= nil
+		and sv.delete_refusal(self.game.id) == nil
+	set_control(self.del, del, del)
 end
 
 function UICoopMenu:PickSave(i, now)
@@ -1799,6 +1829,7 @@ function UICoopMenu:Refresh(info)
 		self:BindRail(info)
 		self:BindMore()
 	end
+	self:BindDelete()
 
 	-- the title: Play while there is no session; the game of a session belongs to its host
 	local g = self.game
@@ -2008,13 +2039,28 @@ function UICoopMenu:OnModalOk()
 		self:CloseModal()
 		self.local_error = sv and sv.text and sv.text("restore_failed_" .. tostring(why)) or tostring(why)
 		self:Refresh()
+	elseif kind == "delete" then
+		local e, id = self.confirm_save, self.sel_id
+		self:CloseModal()
+		local sv = saves()
+		if not (e and id and sv and sv.delete) then return end
+		local ok, why = sv.delete(e.name, id) -- asks delete_refusal again: a session may have started under the dialog
+		if not ok then
+			self.local_error = sv.text and sv.text("delete_failed_" .. tostring(why)) or tostring(why)
+			return self:Refresh()
+		end
+		G.forget(e.name)
+		self.pick = max(1, min(self.pick, #self.saves))
+		self.prev_pick = nil
+		self:BindData(now_ms())
+		self:Refresh()
 	end
 end
 
 -------------------------------------------------------------------------------
 -- What the player does: the session
 -------------------------------------------------------------------------------
--- The nick and the port live on the options page; false (and the error shown) when they cannot be used.
+-- The nick comes from the launcher's profile, the port from the options page; false (and the error shown) when they cannot be used.
 function UICoopMenu:ApplyNick()
 	if check_nick(get_nick()) then return true end
 	self.local_error = tr("st_coop_menu_err_nick")
@@ -2203,6 +2249,18 @@ function UICoopMenu:OnRoll()
 	if sv and sv.hold then sv.hold(true) end
 	self:ShowModal("confirm", tr("st_coop_menu_confirm_title"), tr("st_coop_menu_confirm_text", e.t or "", plain(e.level_text or "")),
 		tr("st_coop_menu_roll"), false)
+end
+
+-- Delete the picked save: asks first, names the save by its day, time and place.
+function UICoopMenu:OnDelete()
+	self.local_error = nil
+	local e = self.saves[self.pick]
+	if not (e and self.game) or self.game.operator or e.server then return end
+	local what = G.day_time_text(e.stamp)
+	local where = plain(e.level_text or "")
+	if where ~= "" then what = what .. ", " .. where end
+	self.confirm_save = e
+	self:ShowModal("delete", tr("st_coop_menu_delete_title"), tr("st_coop_menu_delete_text", what), tr("st_coop_menu_delete"), false)
 end
 
 function UICoopMenu:OnCancelPending()
