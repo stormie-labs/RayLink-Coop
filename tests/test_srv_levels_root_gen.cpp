@@ -301,12 +301,11 @@ TEST(srv_levels_root_gen_a_record_the_world_killed_itself_keeps_the_hold)
 	check_taken(r.accepts(H::Parent, Kind::Resident, Kind::Resident, kLone));
 }
 
-// (7) A member counts as its squad on both sides (review of Р68-2): both read the root and its kind with writing::root_facts_of
-// (the world in root_seen, the map server in held_gen_of), so a member's root is its squad (writer::root_of) and the kind is the
-// squad's own row, a unit, whatever the member is. A player's character in a squad A holds (no script puts one there today) and the
-// gun he carries are named with the squad's hold G on both sides. The kind read off the member (the map server before the review:
-// a character) names 0, and the world refuses the entry as "another object". The engine's wiring is not in this exe: what is
-// checked here is the rule both sides now share.
+// (7) A member counts as its squad on both sides: both read the root and its kind with writing::root_facts_of (the world in
+// root_seen, the map server in held_gen_of), so a member's root is its squad and the kind is the squad's row, a unit. A player's
+// character in a squad A holds, and the gun he carries, are named with the squad's hold on both sides; the kind read off the
+// member (a character) names 0, and the world refuses the entry as "another object". The engine's wiring is not in this exe:
+// the test checks the rule both sides share.
 TEST(srv_levels_root_gen_a_member_counts_as_its_squad_on_both_sides)
 {
 	Rig r;

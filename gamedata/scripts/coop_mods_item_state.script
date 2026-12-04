@@ -10,7 +10,6 @@
 -- readers of the parts are its adapter's (add_rider, observe, capture_rider, the parts hooks below). An adapter that
 -- sorts before this file registers its rider at its start, before the riders install here; a later one at once.
 
-local function C() return coop_mods_core end
 -- The riders in registration order: { key, module, field, label, copy, live, refresh } (add_rider).
 local specs = {}
 local specs_by_key = {}
@@ -24,7 +23,7 @@ local receive_item, flush_se
 local MAX_CARRY, MAX_PACKED = 4096, 2048 -- riders::kMaxCarry (engine/src/xrCoop/coop_item_rider_rules.h), one rider
 
 local function data()
-	local asm = C().mod("alife_storage_manager")
+	local asm = coop_mods_core.mod("alife_storage_manager")
 	return asm and asm.get_state and asm.get_state() or nil
 end
 
@@ -54,7 +53,7 @@ local function carrier_facts(id, hid, avatar, path)
 	local sim = alife()
 	local se = sim and sim:object(id)
 	local parent = se and se.parent_id
-	local root = C().mod("coop_economy_core").root_of(hid)
+	local root = coop_mods_core.mod("coop_economy_core").root_of(hid)
 	local root_se = root and sim and sim:object(root)
 	local last = carried_at[hid]
 	return string.format("[%s] parent %s, root %s [%s], his character %s, %s rider, %s",
@@ -70,7 +69,7 @@ end
 
 -- The mod's live table of the rider (weapon id -> its state): the rider's own reader, else the mod's field.
 local function live(s)
-	local mod = C().mod(s.module)
+	local mod = coop_mods_core.mod(s.module)
 	if not mod then return nil end
 	if s.live then return s.live(mod) end
 	return mod[s.field]
@@ -96,8 +95,8 @@ end
 local function same_item(id, a, b)
 	if a == nil or b == nil then return false end
 	if a == b then return true end
-	local em = C().mod("coop_economy_mdata")
-	return em ~= nil and type(em.same_item) == "function" and em.same_item(a, b, C().hid(id)) == true
+	local em = coop_mods_core.mod("coop_economy_mdata")
+	return em ~= nil and type(em.same_item) == "function" and em.same_item(a, b, coop_mods_core.hid(id)) == true
 end
 
 -- The engine released the instance this script held state for, and unregister_item never ran here: drop it as
@@ -123,7 +122,7 @@ local function fresh(id)
 	if t ~= nil and not stale then return false end -- the usual answer: one engine call
 	local _, now = ticks()
 	if stale then
-		local em = C().mod("coop_economy_mdata")
+		local em = coop_mods_core.mod("coop_economy_mdata")
 		if em and em.clone_pending and em.clone_pending(id) then
 			since[id] = now
 			return false
@@ -147,7 +146,7 @@ end
 
 -- A rider whose state shows on the weapon (s.refresh): the mod draws the weapon's state again. True when it did.
 local function refresh(s, id)
-	local mod = C().mod(s.module)
+	local mod = coop_mods_core.mod(s.module)
 	local obj = level.object_by_id(id)
 	return obj ~= nil and mod ~= nil and s.refresh(mod, obj) == true
 end
@@ -205,7 +204,7 @@ end
 
 -- Records `a` and `b` carry the same: proven above, else as the codec writes them.
 local function same_records(a, b)
-	return proven_equal(a, b, 0, 0) ~= false or C().ser(a) == C().ser(b)
+	return proven_equal(a, b, 0, 0) ~= false or coop_mods_core.ser(a) == coop_mods_core.ser(b)
 end
 
 -- The stored record `previous` is { instance = stamp, state = state } as capture would write it: proven without
@@ -225,13 +224,13 @@ local function same_record(s, id, record)
 end
 
 local function apply(s, id, record)
-	if not C().active() then return end
+	if not coop_mods_core.active() then return end
 	local state = checked_state(s, id, record)
 	if state == nil then return false end
 	-- A record of the instance the engine released here: never for the replacement.
 	if fresh(id) then return false end
 	local current = instance(id)
-	local em = C().mod("coop_economy_mdata")
+	local em = coop_mods_core.mod("coop_economy_mdata")
 	-- The clone transaction deliberately replaces the source's stamp. Its rider has
 	-- already passed clone_stage; bind it to the target before the object appears.
 	if em and em.clone_pending and em.clone_pending(id) and current then
@@ -264,7 +263,7 @@ local function apply(s, id, record)
 end
 
 local function receive_se(s, id, hid, record, packed, from, world)
-	local em = C().mod("coop_economy_mdata")
+	local em = coop_mods_core.mod("coop_economy_mdata")
 	-- The economy holds a player's update when it has no ALife entity to check.
 	-- Its SE listener will run if ownership is established when the entity appears.
 	if (world and from < 0x100 and not alife_object(id)) or em.clone_pending(id) then return end
@@ -282,12 +281,12 @@ end
 -- before the economy stores, queues or relays them. Other riders and SE vars in the same batch keep their ordinary handler.
 -- Returns what runs once the economy has stored the batch.
 local function admit_riders(kind, t, from)
-	if not C().active() then return end
+	if not coop_mods_core.active() then return end
 	local world = coop_mode.decides_world()
 	local source = type(from) == "number" and from == math.floor(from) and from >= 0 and from <= 65535
 		and ((world and from > 0) or (not world and from == 0))
 	local allowed = coop_trust.pass("item_state_sender", source, "weapon rider: unexpected transport sender %s", tostring(from)) and source
-	local ec = C().mod("coop_economy_core")
+	local ec = coop_mods_core.mod("coop_economy_core")
 	local n = ec.int(t.n, 0, 2000)
 	if not coop_trust.pass("item_state_batch", n ~= nil, "weapon rider: invalid batch size") or not n then return end
 	local received, admitted = {}, {}
@@ -302,7 +301,7 @@ local function admit_riders(kind, t, from)
 			if allowed and not (kind == "imd" and packed == "_") then
 				local wire_ok = hid ~= nil and type(packed) == "string" and #packed <= MAX_PACKED
 				if coop_trust.pass("item_state_wire", wire_ok, "weapon rider: invalid id or payload") and wire_ok then
-					local id = C().lid(hid)
+					local id = coop_mods_core.lid(hid)
 					local record, err = ec.unpack(packed)
 					local decoded = err == nil
 					valid = coop_trust.pass("item_state_wire", decoded, "item %s: invalid rider encoding", tostring(hid))
@@ -384,7 +383,7 @@ function observe(id, m)
 end
 
 local function owns(id)
-	return coop_mode.actor_is_player() and db.actor and C().root_of(id) == db.actor:id()
+	return coop_mode.actor_is_player() and db.actor and coop_mods_core.root_of(id) == db.actor:id()
 end
 
 -- The parts live in the stock SE field so saves, clone/initial snapshots and live changes
@@ -392,6 +391,7 @@ end
 -- state, but only the process running the map can initialize that state.
 local PARTS = "parts"
 local MAX_PART_QUERIES = 64
+local NO_MAP = "this process leads no map"
 local parts_asked, parts_queries, parts_dirty, parts_waiting = {}, {}, {}, {}
 -- parts_after[id]: readers of this machine waiting for the item's parts ({ f, name }); routes[peer] (the world): the
 -- process that led that player's map when last seen (0: none)
@@ -409,7 +409,7 @@ local wpo_said = { n = 0, quiet = 0, until_ms = 0 }
 local function wpo_say(fmt, ...)
 	local t = time_global()
 	if t >= wpo_said.until_ms then
-		if wpo_said.quiet > 0 then C().log("wpo", "%d more lines of the last minute not written", wpo_said.quiet) end
+		if wpo_said.quiet > 0 then coop_mods_core.log("wpo", "%d more lines of the last minute not written", wpo_said.quiet) end
 		wpo_said.n, wpo_said.quiet, wpo_said.until_ms = 0, 0, t + 60000
 	end
 	if wpo_said.n >= WPO_SAY_MAX then
@@ -417,11 +417,11 @@ local function wpo_say(fmt, ...)
 		return
 	end
 	wpo_said.n = wpo_said.n + 1
-	C().log("wpo", fmt, ...)
+	coop_mods_core.log("wpo", fmt, ...)
 end
 
 local function has_parts(obj)
-	local im = C().mod("itms_manager")
+	local im = coop_mods_core.mod("itms_manager")
 	local ini = im and im.ini_parts
 	if not ini then return true end
 	local sec = obj:section()
@@ -449,11 +449,11 @@ end
 function ask_parts(obj, again)
 	local id = obj:id()
 	local name = obj:name()
-	local holder = C().root_of(id)
+	local holder = coop_mods_core.root_of(id)
 	local asked = parts_asked[id]
 	if not again and asked and not asked.refused and asked.name == name and asked.holder == holder
 		and not released_since(id, asked.tick) then return asked end
-	local hid = C().hid(id)
+	local hid = coop_mods_core.hid(id)
 	if not hid or #name > 256 then return false end
 	local _, now = ticks()
 	parts_seq = parts_seq + 1
@@ -465,7 +465,7 @@ function ask_parts(obj, again)
 end
 
 local function flush_parts_queries()
-	if not C().active() or not next(parts_queries) then return end
+	if not coop_mods_core.active() or not next(parts_queries) then return end
 	-- One inventory draw can ask for a whole trader page. A request per
 	-- cell exhausts the verb's burst allowance and leaves later cells blank.
 	local t, ids, bytes = { n = 0 }, {}, 0
@@ -479,7 +479,7 @@ local function flush_parts_queries()
 			t["w" .. t.n], t["s" .. t.n], t["q" .. t.n], ids[t.n] = query.w, query.name, query.q, id
 		end
 	end
-	if t.n > 0 and C().to_host("wpo_eval", t) then
+	if t.n > 0 and coop_mods_core.to_host("wpo_eval", t) then
 		for _, id in ipairs(ids) do
 			local query = parts_queries[id]
 			query.sent = true
@@ -493,13 +493,13 @@ end
 
 -- The item's parts are not known on this player's machine yet: a reader that indexes them would fail here.
 function parts_missing(obj)
-	return parts_eval ~= nil and obj ~= nil and C().active() and coop_mode.is_player_mirror() and has_parts(obj)
+	return parts_eval ~= nil and obj ~= nil and coop_mods_core.active() and coop_mode.is_player_mirror() and has_parts(obj)
 		and not read_parts(obj:id())
 end
 
 -- A reader that waited for the parts of an item the authority refused: told, as a refused action is.
 function say_unknown()
-	coop_economy_core.tip(C().text("st_coop_guard_failed", "Co-op: this action could not be done on a client."), 6000, "swiss_knife")
+	coop_economy_core.tip(coop_mods_core.text("st_coop_guard_failed", "Co-op: this action could not be done on a client."), 6000, "swiss_knife")
 end
 
 -- A read the player started (an action, a gun taken in hand) asks again even while an ask is out: that one may be lost.
@@ -569,7 +569,7 @@ local function run_after()
 		for _, e in ipairs(list) do
 			if obj and obj:name() == e.name then
 				local ok, err = pcall(e.f, obj)
-				if not ok then C().report("item_state", "parts reader", err) end
+				if not ok then coop_mods_core.report("item_state", "parts reader", err) end
 			end
 		end
 	end
@@ -609,14 +609,14 @@ local function watch_routes()
 			local ok, b = pcall(bridge_of, p.id)
 			b = ok and tonumber(b) or 0
 			now[p.id] = b
-			if routes[p.id] ~= nil and routes[p.id] ~= b then C().to_peer(p.id, "wpo_eval_again", { r = b }) end
+			if routes[p.id] ~= nil and routes[p.id] ~= b then coop_mods_core.to_peer(p.id, "wpo_eval_again", { r = b }) end
 		end
 	end
 	routes, routes_spare = now, routes
 end
 
 local function evaluate_parts(obj, ...)
-	if not C().active() then return parts_eval(obj, ...) end
+	if not coop_mods_core.active() then return parts_eval(obj, ...) end
 	if not obj then return end
 	if coop_mode.leads_here() then return parts_eval(obj, ...) end
 	if not coop_mode.is_player_mirror() then return end
@@ -646,14 +646,14 @@ end
 local function answer_parts(t, from)
 	local hid = tonumber(t.w)
 	if not (hid and hid > 0 and hid < 65535 and hid % 1 == 0 and type(t.name) == "string") then return end
-	local id = C().lid(hid)
+	local id = coop_mods_core.lid(hid)
 	if not id then return end
 	local se = alife_object(id)
 	local obj = level.object_by_id(id)
-	local who = C().avatar(from)
+	local who = coop_mods_core.avatar(from)
 	local why -- why it is refused, for the log and coop_status
 	if not coop_mode.leads_here() then
-		why = "this process leads no map"
+		why = NO_MAP
 	elseif not se then
 		why = "no such item here"
 	elseif not who then
@@ -661,11 +661,11 @@ local function answer_parts(t, from)
 	elseif se:name() ~= t.name then
 		why = "another item under this id"
 	else
-		local root = C().root_of(id)
+		local root = coop_mods_core.root_of(id)
 		local at = level.object_by_id(root) or obj
 		if root == who:id() or (at and at:position():distance_to_sqr(who:position()) <= 12 * 12) then
 			local known = read_parts(id)
-			local em = C().mod("coop_economy_mdata")
+			local em = coop_mods_core.mod("coop_economy_mdata")
 			local cloning = em and em.clone_pending and em.clone_pending(id)
 			if not known and obj and has_parts(obj) and not cloning then
 				-- The first roll goes to everybody on the SE lane in this frame, the asker too, once: a second copy (a
@@ -698,21 +698,21 @@ local function answer_parts(t, from)
 			why = "his character is farther than 12 m"
 		end
 	end
-	-- The world authority can receive the ask itself while there is no map route for this player.
-	local unrouted = coop_mode.decides_world() and not coop_mode.leads_here()
+	-- A refusal from the world authority that leads no map means the player has no map route.
+	local unrouted = why == NO_MAP and coop_mode.decides_world()
 	wpo.denied = wpo.denied + 1
 	wpo.why[why] = (wpo.why[why] or 0) + 1
 	wpo_say("answer to peer %s: %d [%s] refused: %s%s", tostring(from), hid, t.name, why, unrouted and " (no map route)" or "")
-	C().to_peer(from, "wpo_eval_no", { w = hid, name = t.name, q = t.q, unrouted = unrouted or nil })
+	coop_mods_core.to_peer(from, "wpo_eval_no", { w = hid, name = t.name, q = t.q, unrouted = unrouted or nil })
 end
 
 local function answer_online_parts()
 	for id, waiting in pairs(parts_waiting) do
 		-- an asker who is no longer on this map hears a refusal: he asks again where he is when he reads the item
 		for peer, t in pairs(waiting.peers) do
-			if not C().avatar(peer) then
+			if not coop_mods_core.avatar(peer) then
 				waiting.peers[peer] = nil
-				C().to_peer(peer, "wpo_eval_no", t)
+				coop_mods_core.to_peer(peer, "wpo_eval_no", t)
 			end
 		end
 		local se = alife_object(id)
@@ -723,7 +723,7 @@ local function answer_online_parts()
 		elseif replaced or level.object_by_id(id) then
 			parts_waiting[id] = nil
 			for peer, t in pairs(waiting.peers) do
-				if replaced then C().to_peer(peer, "wpo_eval_no", t) else answer_parts(t, peer) end
+				if replaced then coop_mods_core.to_peer(peer, "wpo_eval_no", t) else answer_parts(t, peer) end
 			end
 		end
 	end
@@ -736,7 +736,7 @@ local function refresh_parts_cell(id)
 	if not obj then return end
 	for _, cc in pairs(gui.CC) do
 		local ok, err = pcall(function() if cc:GetCell_ID(id) then cc:UpdateItem(obj) end end)
-		if not ok then C().report("item_state", "parts cell", err) end
+		if not ok then coop_mods_core.report("item_state", "parts cell", err) end
 	end
 end
 
@@ -760,9 +760,9 @@ local function bind_parts_readers(parts)
 	if readers_bound then return end
 	readers_bound = true
 	for _, key in ipairs({ "disassembly_weapon", "disassembly_outfit" }) do
-		C().wrap(parts, key, "item_state.parts_" .. key, function(orig)
+		coop_mods_core.wrap(parts, key, "item_state.parts_" .. key, function(orig)
 			return function(obj, obj_d, ...)
-				if not (C().active() and type(obj) ~= "number" and obj and obj.id and owns(obj:id())) then
+				if not (coop_mods_core.active() and type(obj) ~= "number" and obj and obj.id and owns(obj:id())) then
 					return orig(obj, obj_d, ...)
 				end
 				local n, args, tool = select("#", ...), { ... }, obj_d and obj_d:id()
@@ -784,13 +784,13 @@ end
 -- mode the world server has no player's map and no game object of his items: an item it creates for him gets its table
 -- on the map server of his map, when the item comes into his character there.
 local function player_takes(npc, obj)
-	if not (parts_eval and npc and obj and C().active() and coop_mode.leads_here()) then return end
-	if not C().is_remote_player(npc:id()) then return end
+	if not (parts_eval and npc and obj and coop_mods_core.active() and coop_mode.leads_here()) then return end
+	if not coop_mods_core.is_remote_player(npc:id()) then return end
 	local id = obj:id()
-	local em = C().mod("coop_economy_mdata")
+	local em = coop_mods_core.mod("coop_economy_mdata")
 	if read_parts(id) or (em and em.clone_pending and em.clone_pending(id)) or not has_parts(obj) then return end
 	local ok, err = pcall(parts_eval, obj)
-	if not ok then return C().report("item_state", "parts on take", err) end
+	if not ok then return coop_mods_core.report("item_state", "parts on take", err) end
 	if flush_se and coop_economy_core.live() then flush_se() end
 end
 
@@ -825,7 +825,7 @@ end
 -- such a box counted as a body, one error per item. So the game object is not asked.
 local function census_holder(id, root)
 	if root == id then return "ground" end
-	if C().is_player(root) then return "players" end
+	if coop_mods_core.is_player(root) then return "players" end
 	local se = alife_object(root)
 	if se and type(se.alive) == "function" then
 		local ok, v = pcall(se.alive, se)
@@ -836,7 +836,7 @@ local function census_holder(id, root)
 end
 
 function census_text()
-	local im = C().mod("itms_manager")
+	local im = coop_mods_core.mod("itms_manager")
 	local ini = im and im.ini_parts
 	if not ini then return "no parts lists (Weapon Parts Overhaul is not here)" end
 	local m = data()
@@ -858,7 +858,7 @@ function census_text()
 				if read_parts(id) then
 					with = with + 1
 				else
-					local kind = census_holder(id, C().root_of(id) or id)
+					local kind = census_holder(id, coop_mods_core.root_of(id) or id)
 					without[kind] = without[kind] + 1
 				end
 			end
@@ -870,14 +870,14 @@ end
 
 function install_parts(parts, at_first_update)
 	if parts_eval then return end
-	C().wrap(parts, "evaluate_parts", "item_state.parts", function(orig)
+	coop_mods_core.wrap(parts, "evaluate_parts", "item_state.parts", function(orig)
 		parts_eval = orig
 		return evaluate_parts
 	end, "item_parts", { required = true })
-	C().wrap(parts, "get_parts_con", "item_state.parts_read", function(orig)
+	coop_mods_core.wrap(parts, "get_parts_con", "item_state.parts_read", function(orig)
 		return function(obj, id, ...)
 			local value = orig(obj, id, ...)
-			if type(value) ~= "table" or not C().active() or not coop_mode.is_player_mirror()
+			if type(value) ~= "table" or not coop_mods_core.active() or not coop_mode.is_player_mirror()
 				or owns(obj and obj:id() or id) then return value end
 			-- Focus and tooltip mods also obtain this table. Their in-place
 			-- edits must not change the mirror of a world-owned item.
@@ -886,21 +886,21 @@ function install_parts(parts, at_first_update)
 			return copy
 		end
 	end, "item_parts", { required = true })
-	local em = C().mod("coop_economy_mdata")
+	local em = coop_mods_core.mod("coop_economy_mdata")
 	if em then em.on_se_value(parts_changed) end
 	local function batch_size(t)
 		local n = tonumber(t.n)
 		if not n or n % 1 ~= 0 or n < 1 or n > MAX_PART_QUERIES then return nil end
 		return n
 	end
-	C().on("wpo_eval", function(t, from)
+	coop_mods_core.on("wpo_eval", function(t, from)
 		local n = batch_size(t)
 		if not n then return end
 		for i = 1, n do answer_parts({ w = t["w" .. i], name = t["s" .. i], q = t["q" .. i] }, from) end
 	end, "host")
 	-- An ask the flood limit drops is refused like any other: the asker's ask is released and he asks again when he
 	-- reads the item next. Silent, it stayed asked, and the item never got its parts on his machine.
-	C().set_limit("wpo_eval", 20, 10, function(t, from)
+	coop_mods_core.set_limit("wpo_eval", 20, 10, function(t, from)
 		local n = batch_size(t)
 		if not n then return end
 		local no = { n = n }
@@ -908,11 +908,11 @@ function install_parts(parts, at_first_update)
 		wpo.denied = wpo.denied + n
 		wpo.why["over the ask limit"] = (wpo.why["over the ask limit"] or 0) + n
 		wpo_say("answer to peer %s: %d asks refused: over the ask limit", tostring(from), n)
-		C().to_peer(from, "wpo_eval_no", no)
+		coop_mods_core.to_peer(from, "wpo_eval_no", no)
 	end)
 	-- A refusal only ends the ask it answers. Keep the demand of open cells and readers waiting for a map route.
 	local function release_ask(hid, name, q, unrouted)
-		local id = C().lid(tonumber(hid))
+		local id = coop_mods_core.lid(tonumber(hid))
 		local asked = id and parts_asked[id]
 		if not (asked and asked.sent and not asked.refused and asked.name == name) then return end
 		if q == nil then
@@ -931,7 +931,7 @@ function install_parts(parts, at_first_update)
 			parts_asked[id] = nil
 		end
 	end
-	C().on("wpo_eval_no", function(t)
+	coop_mods_core.on("wpo_eval_no", function(t)
 		if t.n == nil then return release_ask(t.w, t.name, t.q, t.unrouted == true) end
 		local n = batch_size(t)
 		if not n then return end
@@ -939,15 +939,15 @@ function install_parts(parts, at_first_update)
 	end, "client")
 	-- Lost asks: asked again on events. The world says his map is led by another process now; the
 	-- world is back after its move; the item came online on his machine.
-	C().on("wpo_eval_again", ask_all_again, "client")
+	coop_mods_core.on("wpo_eval_again", ask_all_again, "client")
 	RegisterScriptCallback("coop_world_back", ask_all_again)
 	RegisterScriptCallback("game_object_on_net_spawn", function(obj)
 		local id = obj and obj:id()
 		if id and parts_asked[id] and coop_mode.is_player_mirror() then ask_again(id) end
 	end)
 	RegisterScriptCallback("npc_on_item_take", player_takes)
-	C().status_line("wpo", status_text)
-	C().status_line("wpo_census", census_text)
+	coop_mods_core.status_line("wpo", status_text)
+	coop_mods_core.status_line("wpo_census", census_text)
 	RegisterScriptCallback("actor_on_update", flush_parts_queries)
 	-- The callback list is already being dispatched when the parts module arrives at the first update.
 	if at_first_update then
@@ -958,8 +958,8 @@ function install_parts(parts, at_first_update)
 end
 
 local function capture(s, id, npc)
-	if applying or not C().active() or not id or not (owns(id) or (npc and coop_mode.leads_here())) then return end
-	local em = C().mod("coop_economy_mdata")
+	if applying or not coop_mods_core.active() or not id or not (owns(id) or (npc and coop_mode.leads_here())) then return end
+	local em = coop_mods_core.mod("coop_economy_mdata")
 	if em and em.clone_pending and em.clone_pending(id) then return end
 	local stamp, tbl, m = instance(id), live(s), data()
 	if not stamp or type(tbl) ~= "table" or not m then return end
@@ -970,7 +970,7 @@ local function capture(s, id, npc)
 	-- The usual frame: the walk finds the rider as it is stored, and nothing is built or serialized.
 	if previous and holds_record(previous, stamp, state) then return end
 	local record = { instance = stamp, state = state }
-	if previous and C().ser(previous) == C().ser(record) then return end
+	if previous and coop_mods_core.ser(previous) == coop_mods_core.ser(record) then return end
 	store(s, id, record)
 	seen[id] = stamp
 	-- The existing channel checks sender/ownership/instance, bounds its payload and
@@ -1002,7 +1002,7 @@ local function sync(obj, id)
 end
 
 local function sync_item(obj)
-	if not C().active() or not obj or not obj.id then return end
+	if not coop_mods_core.active() or not obj or not obj.id then return end
 	sync(obj, obj:id())
 end
 
@@ -1026,7 +1026,7 @@ end
 -- bookkeeping of the id's tick (fresh) and the parts check, and skips the rest. Anything else, and an object that cannot
 -- tell its class, takes the whole sync.
 local function sync_spawned(obj)
-	if not C().active() or not obj or not obj.id then return end
+	if not coop_mods_core.active() or not obj or not obj.id then return end
 	local id = obj:id()
 	if obj.is_inventory_item and not obj:is_inventory_item() then
 		walk_stats.online_others = walk_stats.online_others + 1
@@ -1043,7 +1043,7 @@ local function sync_spawned(obj)
 end
 
 local function unregister_item(se)
-	if not C().active() or not se or not se.id then return end
+	if not coop_mods_core.active() or not se or not se.id then return end
 	local id = se.id
 	parts_asked[id], parts_queries[id], parts_dirty[id], parts_after[id] = nil, nil, nil, nil
 	if coop_economy_mdata.clone_pending(id) then
@@ -1122,7 +1122,7 @@ local function walk_item(_, obj)
 end
 
 local function capture_inventory()
-	if not C().active() or not coop_mode.actor_is_player() or not db.actor then return end
+	if not coop_mods_core.active() or not coop_mode.actor_is_player() or not db.actor then return end
 	walk_m = data()
 	for i, s in ipairs(specs) do walk_live[i] = live(s) end
 	local serial = release_serial()
@@ -1143,7 +1143,7 @@ function walk_status_text()
 end
 
 local function restore_all()
-	if not C().active() then return end
+	if not coop_mods_core.active() then return end
 	local current = data()
 	local epoch = storage_epoch(current)
 	if restored_epoch ~= 0 and restored_epoch ~= epoch then
@@ -1159,7 +1159,7 @@ local function restore_all()
 end
 
 local function update()
-	if not C().active() then return end
+	if not coop_mods_core.active() then return end
 	if restored_epoch ~= storage_epoch(data()) then restore_all() end
 	if next(parts_waiting) then answer_online_parts() end
 	watch_routes()
@@ -1193,7 +1193,7 @@ local riders_em
 local function declare(s)
 	local em = riders_em
 	em.declare_item_key(s.key, { apply = function(id, value)
-		if not C().active() then return end
+		if not coop_mods_core.active() then return end
 		-- nil: the economy has no rider of this weapon. clone_activate gives it for a weapon spawned or cloned with none
 		-- (every mirrored weapon spawn carries a clone initial), carry_release for a kept clear. A peer's malformed
 		-- rider never gets here as nil: admit_riders checks the wire before the economy. So no trust check (it would
@@ -1221,7 +1221,7 @@ function add_rider(spec)
 		or type(spec.copy) ~= "function" or (type(spec.field) ~= "string" and type(spec.live) ~= "function")
 		or (spec.refresh ~= nil and type(spec.refresh) ~= "function") then return false end
 	if specs_by_key[spec.key] then
-		C().log("item_state", "! rider %s (%s) refused: the key is a rider of %s already", spec.key, tostring(spec.label),
+		coop_mods_core.log("item_state", "! rider %s (%s) refused: the key is a rider of %s already", spec.key, tostring(spec.label),
 			specs_by_key[spec.key].module)
 		return false
 	end
@@ -1234,18 +1234,18 @@ function add_rider(spec)
 end
 
 local function install_riders()
-	local em = C().mod("coop_economy_mdata")
-	if not C().wrap(em, "<script>", "item_state.riders", nil, "coop_economy_mdata", { required = true }) then return end
-	local on_imd = C().find_local(em, "on_imd")
-	C().wrap(em, "on_imd", "item_state.riders", nil, "coop_economy_mdata",
+	local em = coop_mods_core.mod("coop_economy_mdata")
+	if not coop_mods_core.wrap(em, "<script>", "item_state.riders", nil, "coop_economy_mdata", { required = true }) then return end
+	local on_imd = coop_mods_core.find_local(em, "on_imd")
+	coop_mods_core.wrap(em, "on_imd", "item_state.riders", nil, "coop_economy_mdata",
 		{ required = true, present = not not on_imd, logged = true })
 	receive_item = assert(on_imd, "economy item receiver on_imd missing")
-	local se_flush = C().find_local(em, "se_flush")
-	C().wrap(em, "se_flush", "item_state.riders", nil, "coop_economy_mdata",
+	local se_flush = coop_mods_core.find_local(em, "se_flush")
+	coop_mods_core.wrap(em, "se_flush", "item_state.riders", nil, "coop_economy_mdata",
 		{ required = true, present = not not se_flush, logged = true })
 	flush_se = assert(se_flush, "economy SE flush se_flush missing")
-	local se_sig = C().upvalue(em.apply_se, "se_sig")
-	C().wrap(em, "se_sig", "item_state.riders", nil, "coop_economy_mdata",
+	local se_sig = coop_mods_core.upvalue(em.apply_se, "se_sig")
+	coop_mods_core.wrap(em, "se_sig", "item_state.riders", nil, "coop_economy_mdata",
 		{ required = true, present = not not se_sig, logged = true })
 	local se_signatures = assert(se_sig, "economy SE signatures se_sig missing")
 	em.admit(admit_riders)
@@ -1257,10 +1257,10 @@ local function install_riders()
 		if not s then return end
 		local m = data()
 		local value = m and m.se_object and m.se_object[id] and m.se_object[id][key]
-		local ec = C().mod("coop_economy_core")
+		local ec = coop_mods_core.mod("coop_economy_core")
 		-- SE retries write their queued value without updating the signature.
 		-- Keep the last admitted value of this instance in both save tables.
-		local packed = se_signatures[tostring(C().hid(id)) .. "\0" .. key]
+		local packed = se_signatures[tostring(coop_mods_core.hid(id)) .. "\0" .. key]
 		if packed and type(value) == "table" and packed ~= ec.pack(value) then
 			local latest = ec.unpack(packed)
 			if type(latest) == "table" and same_item(id, latest.instance, value.instance) and apply(s, id, latest) then
@@ -1271,10 +1271,10 @@ local function install_riders()
 		end
 		if apply(s, id, value) then store(s, id, value) end
 	end)
-	C().wrap(em, "clone_finish", "item_state.clone_finish", function(orig)
+	coop_mods_core.wrap(em, "clone_finish", "item_state.clone_finish", function(orig)
 		return function(target, accepted)
 			local finished = orig(target, accepted)
-			if finished and next(clone_releases) and C().active() then
+			if finished and next(clone_releases) and coop_mods_core.active() then
 				local epoch = storage_epoch(data())
 				for id, registered_epoch in pairs(clone_releases) do
 					if not em.clone_pending(id) then
@@ -1291,15 +1291,15 @@ local function install_riders()
 			return finished
 		end
 	end)
-	C().wrap(em, "clone_export", "item_state.clone_export", function(orig)
+	coop_mods_core.wrap(em, "clone_export", "item_state.clone_export", function(orig)
 		return function(id, ...)
-			if not C().active() then return orig(id, ...) end
+			if not coop_mods_core.active() then return orig(id, ...) end
 			if not em.clone_pending(id) then observe(id) end
 			for _, s in ipairs(specs) do capture(s, id) end
 			local before = instance(id)
 			local packed = orig(id, ...)
 			local stamp = instance(id)
-			if C().active() and packed and stamp and stamp ~= before then
+			if coop_mods_core.active() and packed and stamp and stamp ~= before then
 				-- clone_export(id, stamp) has just given the SAME source an instance.
 				-- Rebase before exporting again, including a later rejected transaction.
 				local m = data()
@@ -1317,9 +1317,9 @@ local function install_riders()
 			return packed
 		end
 	end)
-	C().wrap(em, "after_clone", "item_state.after_clone", function(orig)
+	coop_mods_core.wrap(em, "after_clone", "item_state.after_clone", function(orig)
 		return function(old_id, new_id, ...)
-			if C().active() and new_id and not em.clone_pending(new_id) then
+			if coop_mods_core.active() and new_id and not em.clone_pending(new_id) then
 				local m, stamp = data(), instance(new_id)
 				local source_stamp = old_id and (instance(old_id) or seen[old_id])
 				local released = old_id and not alife_object(old_id) and retired[old_id]
@@ -1351,8 +1351,8 @@ end
 -- coop_requests.cpp send_action, on a client: the weapon `id` (local) leaves this character in a ReqDrop / ReqTransfer.
 -- The text goes with the request; nil: nothing to carry.
 function carry(id)
-	if not C().active() or type(id) ~= "number" then return nil end
-	local m, ec, cm = data(), C().mod("coop_economy_core"), C().mod("coop_main")
+	if not coop_mods_core.active() or type(id) ~= "number" then return nil end
+	local m, ec, cm = data(), coop_mods_core.mod("coop_economy_core"), coop_mods_core.mod("coop_main")
 	local stamp = instance(id)
 	if not (m and ec and cm and stamp) then return nil end
 	local t, n = {}, 0
@@ -1363,7 +1363,7 @@ function carry(id)
 			local packed = ec.pack(record)
 			if type(packed) == "string" and #packed <= MAX_PACKED then
 				n = n + 1
-				t["i" .. n], t["k" .. n], t["d" .. n], t["x" .. n] = C().hid(id), s.key, packed, stamp
+				t["i" .. n], t["k" .. n], t["d" .. n], t["x" .. n] = coop_mods_core.hid(id), s.key, packed, stamp
 			end
 		end
 	end
@@ -1385,8 +1385,8 @@ end
 -- host keeps and relays it, a map server's goes up to the world server, which keeps and relays a map's facts.
 -- True when a rider was written.
 function carried(hid, from, text, holder)
-	if not C().active() then return false end
-	local ec, cm, em = C().mod("coop_economy_core"), C().mod("coop_main"), C().mod("coop_economy_mdata")
+	if not coop_mods_core.active() then return false end
+	local ec, cm, em = coop_mods_core.mod("coop_economy_core"), coop_mods_core.mod("coop_main"), coop_mods_core.mod("coop_economy_mdata")
 	local args = ec ~= nil and cm ~= nil and em ~= nil and type(text) == "string" and #text <= MAX_CARRY
 		and ec.int(hid, 1, 65534) ~= nil and ec.int(from, 0, 65535) ~= nil and (holder == nil or ec.int(holder, 0, 65534) ~= nil)
 	if not coop_trust.pass("item_state_carry", args, "weapon rider carry: invalid request") or not args then return false end
@@ -1396,7 +1396,7 @@ function carried(hid, from, text, holder)
 	end
 	local owner = holder ~= nil and ec.root_of(hid) == holder
 	if not coop_trust.pass("item_state_owner", owner, "item %s: sender %s is not its carrier: %s", tostring(hid),
-		tostring(from), not owner and carrier_text(C().lid(hid), hid, holder, "carry") or "") or not owner then
+		tostring(from), not owner and carrier_text(coop_mods_core.lid(hid), hid, holder, "carry") or "") or not owner then
 		return false
 	end
 	if not carried_at[hid] then
@@ -1408,7 +1408,7 @@ function carried(hid, from, text, holder)
 	t = decoded and type(t) == "table" and t or {}
 	local n = ec.int(t.n, t.parts ~= nil and 0 or 1, #specs)
 	if not coop_trust.pass("item_state_batch", n ~= nil, "weapon rider carry: invalid batch size") or not n then return false end
-	local id, written = C().lid(hid), false
+	local id, written = coop_mods_core.lid(hid), false
 	if em.clone_pending(id) then return false end
 	for i = 1, n do
 		local s, packed, stamp = specs_by_key[t["k" .. i]], t["d" .. i], t["x" .. i]
@@ -1444,13 +1444,17 @@ end
 
 local function step(name, f)
 	local ok, err = pcall(f)
-	if not ok then C().report("item_state", name, err) end
+	if not ok then coop_mods_core.report("item_state", name, err) end
 end
 
 function on_game_start()
 	if installed then return end
 	installed = true
 	step("riders", install_riders)
+	step("hooks", function()
+		coop_mods_core.bind_hook("rider_carry", "coop_mods_item_state.carry", "item_state.rider_carry")
+		coop_mods_core.bind_hook("rider_carried", "coop_mods_item_state.carried", "item_state.rider_carried")
+	end)
 	step("callbacks", function()
 		RegisterScriptCallback("actor_on_update", function() step("update", update) end)
 		RegisterScriptCallback("actor_on_first_update", function() step("restore", restore_all) end)
@@ -1459,7 +1463,7 @@ function on_game_start()
 		RegisterScriptCallback("game_object_on_net_spawn", sync_spawned)
 		RegisterScriptCallback("server_entity_on_unregister", unregister_item)
 		RegisterScriptCallback("actor_on_item_take", sync_item)
-		C().status_line("item_walk", walk_status_text)
+		coop_mods_core.status_line("item_walk", walk_status_text)
 	end)
 end
 

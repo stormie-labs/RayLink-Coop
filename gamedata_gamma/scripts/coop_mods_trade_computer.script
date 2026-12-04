@@ -53,8 +53,6 @@ local tostring, tonumber, type, pcall, pairs, next = tostring, tonumber, type, p
 local math_floor, math_huge = math.floor, math.huge
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("tcomp", fmt, ...) end
-
 local MODULE = "bind_trading_computer"
 local UI_MODULE = "ui_trading_computer"
 local BINDING = "bind_trading_computer.init"
@@ -175,7 +173,7 @@ end
 -------------------------------------------------------------------------------
 local function refuse(from, why, trader_id)
 	st.refused = st.refused + 1
-	log("permit for player #%s refused: %s", tostring(from), why)
+	core.log("tcomp", "permit for player #%s refused: %s", tostring(from), why)
 	return core.to_peer(from, "tcomp_permit_r", { ok = false, t = trader_id and core.hid(trader_id) or nil, r = why })
 end
 
@@ -201,7 +199,7 @@ local function host_permit(t, from)
 	if not checked("tcomp_permit_signal", not blocked(), from, cid) then return refuse(from, "signal", tid) end
 	grants[from] = { c = cid, t = tid, at = time_global(), avatar = player:id() }
 	st.granted = st.granted + 1
-	log("player #%s may trade with %s through computer %s", tostring(from), tostring(tid), tostring(cid))
+	core.log("tcomp", "player #%s may trade with %s through computer %s", tostring(from), tostring(tid), tostring(cid))
 	return core.to_peer(from, "tcomp_permit_r", { ok = true, c = core.hid(cid), t = core.hid(tid), ttl = PERMIT_MS })
 end
 
@@ -264,7 +262,7 @@ local function on_answer(t)
 	if trader ~= p.t then return end -- an answer about another trader
 	if t.ok ~= true then
 		pending = nil
-		log("trade with %s through a computer refused by the decider: %s", tostring(p.t), REASONS[t.r] or "?")
+		core.log("tcomp", "trade with %s through a computer refused by the decider: %s", tostring(p.t), REASONS[t.r] or "?")
 		return core.hud("st_coop_trade_no_trader", "Trade failed: the trader does not trade now")
 	end
 	if request_id(t.c) ~= p.c then return end
@@ -830,7 +828,10 @@ local function respawn_own_displays(ws, orig, ...)
 		local writes = coop_mode.writes(case_id)
 		if writes then
 			for _, world_id in pairs(items) do
-				if alife_object(world_id) and not coop_mode.writes(world_id) then writes = false; break end
+				if alife_object(world_id) and not coop_mode.writes(world_id) then
+					writes = false
+					break
+				end
 			end
 		end
 		if writes then
@@ -974,6 +975,10 @@ function on_game_start()
 		core.wrap(m, "open_trade_by_id", MODULE .. ".open_trade_by_id", nil, MODULE, { required = false })
 		return
 	end
+	core.install("trade_computer", "hooks", function()
+		core.bind_hook("trade_grant", "coop_mods_trade_computer.take_grant", "trade_computer.trade_grant")
+		core.bind_hook("trade_window", "coop_mods_trade_computer.window_grant", "trade_computer.trade_window")
+	end)
 	core.install("trade_computer", "install_open", install_open, m)
 	core.install("trade_computer", "install_ui", install_ui)
 	core.install("trade_computer", "handlers", function()

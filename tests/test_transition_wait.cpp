@@ -1348,13 +1348,13 @@ TEST(together_the_leading_exit_is_known_before_the_tick)
 	transition::Board b;
 	uint32_t goal = 0;
 	CHECK(!b.leading(goal));
-	b.claim(2, transition::goal_of_exit(70), 2000);
-	b.claim(1, transition::goal_of_exit(90), 3000);
+	b.claim(2, uint32_t(70), 2000);
+	b.claim(1, uint32_t(90), 3000);
 	CHECK(b.leading(goal));
-	CHECK_EQ(goal, transition::goal_of_exit(70));
+	CHECK_EQ(goal, uint32_t(70));
 	CHECK(b.release(2));
 	CHECK(b.leading(goal));
-	CHECK_EQ(goal, transition::goal_of_exit(90));
+	CHECK_EQ(goal, uint32_t(90));
 }
 
 TEST(transition_a_trip_that_waits_has_no_limit)

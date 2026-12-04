@@ -1,13 +1,17 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - shared helpers for third-party mod patches (gamedata\scripts\coop_mods_core.script).
 
 	Every coop_mods_*.script builds on this file. Nothing here changes the game by itself: it only offers
 	helpers, and every helper is inert outside a co-op session (single player behaves like stock).
 
-	Session:   active() is_client() live_client() world_client()
-	           is_client() identifies a player's mirror; world_client() includes every non-deciding process in a session.
+	Session:   active() live_player_mirror() world_client()
+	           live_player_mirror() requires an active session and a live player mirror.
 	Start:     install(tag, what, f, ...) -> ok, result   one step of an adapter's start, protected; a fault is counted
 	           and logged by report (axr_main runs every on_game_start in one unprotected loop)
+	           bind_hook(point, "module.fn", label) -> bool   the adapter answers one of the engine's points (coop.bind_hook,
+	           xrCoop/coop_lua_hooks.h); not bound: a loud line and a coop_status row, and the engine keeps its own rule there
+	           engine_refused(point, label, why)   a log line and a coop_status row for a missing or refused registration
 	Modules:   mod(name) -> module table or nil (a missing addon is not an error; the file is checked first)
 	           fn(tbl, key) -> function or nil
 	           wrap(tbl, key, label, make, script?, policy?) -> true, orig   (tbl[key] = make(orig); listed in coop_status).
@@ -135,12 +139,18 @@ function world_client()
 	return active() and api.is_client() == true
 end
 
+function live_player_mirror()
+	return active() and coop_mode.is_player_mirror() and api.is_live() == true
+end
+
+-- The names is_client and live_client stay while scripts outside this file still call them; they answer as
+-- coop_mode.is_player_mirror and live_player_mirror.
 function is_client()
 	return coop_mode.is_player_mirror()
 end
 
 function live_client()
-	return active() and is_client() and api.is_live() == true
+	return live_player_mirror()
 end
 
 function engine()
@@ -404,6 +414,30 @@ local function upvalue_below(f, name, depth, seen)
 		end
 	end
 	return nil
+end
+
+-- Record a refused engine registration in the log and in coop_status.
+function engine_refused(point, label, why)
+	not_attached(nil, tostring(point), tostring(label), nil, {}, tostring(why))
+end
+
+-- Bind an adapter function only when it exists, so the engine can use its own rule if the joint is missing.
+function bind_hook(point, path, label)
+	local point_name = tostring(point)
+	label = label or ("bind_hook." .. point_name)
+	local m, f
+	if type(path) == "string" then m, f = path:match("^([^.]+)%.([^.]+)$") end
+	local module = m and _G[m]
+	if type(module) ~= "table" or type(module[f]) ~= "function" then
+		not_attached(nil, point_name, label, nil, {}, "no function at " .. tostring(path))
+		return false
+	end
+	local bind = api and api.bind_hook
+	local ok, why = false, "the engine has no coop.bind_hook"
+	if type(bind) == "function" then ok, why = bind(point, path) end
+	if ok == true then return true end
+	engine_refused(point, label, "the engine did not bind " .. path .. " to its point " .. point_name .. " (" .. tostring(why) .. ")")
+	return false
 end
 
 -- Upvalue `name` of f; with depth n also of the functions behind it (wrappers around the original keep it as an upvalue).
@@ -756,7 +790,7 @@ end
 -- This process has a player of its own: a client's machine, or the host's process (the host player). A map server's and the dedicated
 -- host's actor is a ghost.
 local function own_player()
-	if is_client() then return true end
+	if coop_mode.is_player_mirror() then return true end
 	return coop_mode.decides_world() and coop_mode.actor_is_player()
 end
 
@@ -1179,7 +1213,7 @@ end
 
 function print_status()
 	log("core", "role %s | events sent %d (failed %d), received %d (rejected %d, rate-limited %d), big %d (dropped %d), errors %d",
-		(coop_mode.decides_world() or coop_mode.leads_here()) and "host" or is_client() and "client" or "off", stats.sent, stats.send_failed, stats.received,
+		(coop_mode.decides_world() or coop_mode.leads_here()) and "host" or coop_mode.is_player_mirror() and "client" or "off", stats.sent, stats.send_failed, stats.received,
 		stats.rejected, stats.limited, stats.big_in, stats.big_dropped, stats.errors)
 	local tags = {}
 	for tag in pairs(status_lines) do tags[#tags + 1] = tag end

@@ -3,8 +3,8 @@
 	330- Personal Adjustable Waypoint - Catspaw: tasks_placeable_waypoints, ui_paw_reticle.
 
 	The waypoint task is personal (coop_tasks.set_local_task, needs coop.story_local_task in the engine): given, checked
-	and finished on this machine only. The reticle names a player's character by the player's nick. The PDA pins are drawn
-	by coop_hud_markers.
+	and finished on this machine only. The reticle names a player's character by the player's nick. The adapter supplies
+	the current PDA pins to the HUD marker source.
 --]]
 local core = coop_mods_core
 
@@ -15,6 +15,14 @@ local installed = false
 local function install_paw()
 	if not core.wrap(core.mod("tasks_placeable_waypoints"), "<script>", "misc.paw", nil,
 		"tasks_placeable_waypoints", { required = false }) then return end
+	-- The engine creates waypoint zones only for the player who places them.
+	local personal = coop.personal_section
+	local kept, why = false, "the engine has no coop.personal_section"
+	if type(personal) == "function" then kept, why = personal("script_zone") end
+	if kept ~= true then
+		core.engine_refused("personal_section", "paw.personal_section",
+			"script_zone could not be made personal (coop.personal_section): a client's map pins answer nil (" .. tostring(why) .. ")")
+	end
 	-- Personal task: given, checked and finished on this machine only (quests group, coop_tasks).
 	local ct = core.mod("coop_tasks")
 	local ok = ct and type(ct.set_local_task) == "function" and ct.set_local_task("task_placeable_waypoint")
@@ -35,9 +43,28 @@ local function install_paw()
 	installed = true
 end
 
--- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+local function pin_rows()
+	local paw = core.mod("tasks_placeable_waypoints")
+	local pins = paw and paw.pins
+	if type(pins) ~= "table" then return nil end
+	local rows = {}
+	for id, pin in pairs(pins) do
+		if type(pin) == "table" then
+			local c = pin.custom_colors and type(pin.colors) == "table" and pin.colors
+			rows[#rows + 1] = { id = id, icon = type(pin.icon) == "string" and pin.icon or nil, name = pin.name,
+				rgb = c and tonumber(c.r) and { c.r, c.g, c.b } or nil }
+		end
+	end
+	return rows
+end
+
+-- Startup installs the optional HUD source before the first marker refresh.
 function on_game_start()
 	if not rawget(_G, "coop") then return end
+	local hud = core.mod("coop_hud_markers")
+	if hud and not (type(hud.add_pin_source) == "function" and hud.add_pin_source("paw", pin_rows)) then
+		core.log("paw", "the HUD cannot register the pin source")
+	end
 	core.install("paw", "install_paw", install_paw)
 	core.status_line("paw", function()
 		if installed then return "installed: paw" end

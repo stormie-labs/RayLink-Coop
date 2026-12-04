@@ -326,7 +326,7 @@ TEST(member_bind_takes_a_member_out_of_its_old_squad_first)
 {
 	const std::string journal = squad_journal_code();
 	const std::string bind = body_of(journal, "bool CSE_ALifeOnlineOfflineGroup::coop_bind_members(bool forget)");
-	const size_t other = bind.find("if (monster->m_group_id != 0xffff && monster->m_group_id != ID)");
+	const size_t other = bind.find("if (monster->m_group_id != coop::kNoId && monster->m_group_id != ID)");
 	const size_t leave = bind.find("old->coop_leave_member(monster->ID);");
 	const size_t bound = bind.find("monster->m_group_id = ID;");
 	CHECK(other != npos);
@@ -501,7 +501,7 @@ TEST(repair_only_a_map_server_compares_the_mapless_view)
 	for (const char* name : {"coop_client", "server_client", "map_server"})
 	{
 		t::FakeMode m(t::mode_case(name));
-		const bool mapless = m.leads_level(); // coop_entities.cpp compares_mapless()
+		const bool mapless = m.leads_level(); // coop_roster.cpp selects the mapless view
 		const bool map_server = !std::strcmp(name, "map_server");
 		CHECK_EQ(std::string(name) + (mapless ? " mapless" : " every fact"), std::string(name) + (map_server ? " mapless" : " every fact"));
 	}
