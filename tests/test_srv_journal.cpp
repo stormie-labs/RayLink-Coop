@@ -868,7 +868,7 @@ struct MapServer
 		return it == held.end() ? 0 : it->second;
 	}
 	// held_gen_of: the root and its kind as the world reads them (root_facts_of: up the holders, then a creature's squad), and the
-	// hold of that root (levels::root_gen, Р68-3)
+	// hold of that root (levels::root_gen, R68-3)
 	uint32_t held_gen_of(uint16_t id)
 	{
 		const w::RootFacts r = reg.root(id);

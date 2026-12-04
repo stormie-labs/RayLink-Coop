@@ -276,7 +276,7 @@ WAIVED_LINE = re.compile(r"missing|does not count|stale|FAIL|refused", re.I)
 
 
 def check_waiver(root: pathlib.Path, waiver: str) -> None:
-    """An owner's waiver names a decision row of TZ.md (`| Р24 | ...`): the owner's words, in the project's own record."""
+    """An owner's waiver names a decision row of TZ.md (`| R24 | ...`): the owner's words, in the project's own record."""
     if not OWNER_WAIVER.match(waiver):
         raise Refused(f"--owner-waiver {waiver!r}: the waiver is a decision row of TZ.md, like Р24")
     tz = root / "TZ.md"
@@ -291,7 +291,7 @@ def gate_checks(run: Runner, root: pathlib.Path, since: str, exe: pathlib.Path,
     check_layers on it before the gate; exit 3: the layer check failed): the lines to show, and what an owner's waiver
     waived. Raises Refused when either fails. --release: the release rule (both stand marks and tests.ok whatever the
     files' layers) and the exe built from engine HEAD.
-    An owner's waiver (TZ.md Р24, 2026-11-21: Dev 57 after a stand round whose marks did not match HEAD) waives the
+    An owner's waiver (TZ.md R24, 2026-11-21: Dev 57 after a stand round whose marks did not match HEAD) waives the
     marks only: the layers still decide, and the exe must still be engine-ci's build of engine HEAD (--exe-source)."""
     if stand is None:
         import check_gates

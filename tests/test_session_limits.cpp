@@ -2266,9 +2266,10 @@ TEST(session_content_equal_rules_need_no_round_trip)
 
 TEST(session_content_union_compares_only_remaining_files)
 {
+	const uint16_t ports[3] = {t::port(37191), t::port(37192), t::port(37193)};
 	for (int scenario = 0; scenario < 3; ++scenario)
 	{
-		const uint16_t port = t::port(uint16_t(37191 + scenario));
+		const uint16_t port = ports[scenario];
 		Node host("Host", port), client("Client", port);
 		host.cfg.mode = SessionMode::Server;
 		host.cfg.host_plays = false;

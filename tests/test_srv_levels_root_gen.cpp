@@ -1,4 +1,4 @@
-// Anomaly Coop unit tests: the generation at the root of an object (TZ Р68-3, Р68-2; Р32 A6, A16, §8a A17), xrCoop/srv/
+// Anomaly Coop unit tests: the generation at the root of an object (TZ R68-3, R68-2; R32 A6, A16, §8a A17), xrCoop/srv/
 // coop_levels_root_gen.h. A map server names the root of every per-object entry with the gen its Holder holds that root under
 // (srv/coop_levels_xfer.cpp held_gen_of -> root_gen); the world checks it with the gen its Keeper says that sender holds it under
 // (srv/coop_levels_alife.cpp same_as -> root_gen). Both read the root and its kind with writing::root_facts_of. The Keeper and the
@@ -195,7 +195,7 @@ TEST(srv_levels_root_gen_the_hold_names_a_unit_and_its_body_alike)
 {
 	uint32_t held = 7u; // not a constant: the checks run at run time (C4127)
 	CHECK_EQ(root_gen(Kind::Unit, held), held);
-	CHECK_EQ(root_gen(Kind::Resident, held), held); // Р68-3: the body of a held unit that died
+	CHECK_EQ(root_gen(Kind::Resident, held), held); // R68-3: the body of a held unit that died
 	CHECK_EQ(root_gen(Kind::None, held), held);
 	CHECK_EQ(root_gen(Kind::Character, held), 0u);
 	for (const Kind k : {Kind::Unit, Kind::Resident, Kind::None, Kind::Character})

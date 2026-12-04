@@ -1,4 +1,4 @@
-// Anomaly Coop unit tests: the kind of a root and the writer answers of the server's processes (TZ Р32, temp/r30/design/R32-final.md
+// Anomaly Coop unit tests: the kind of a root and the writer answers of the server's processes (TZ R32, temp/r30/design/R32-final.md
 // §1 W1.2, §8a A3-A6; review R32 W1 B1-B4). The pure parts of xrCoop/coop_writer_rules.h and xrCoop/srv/coop_writer_seats.h that the engine's answers call:
 //   kind_of            what writing::root_facts_of names a root (coop_writer.cpp), from what it reads of the ALife object;
 //   world_seat         what WorldServerMode::writer_of asks the rule with (coop_srv_mode.cpp world_writer_of), from its tables;
