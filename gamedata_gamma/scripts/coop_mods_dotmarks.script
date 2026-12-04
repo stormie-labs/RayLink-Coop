@@ -47,7 +47,6 @@ local P -- coop_npc_players
 -- mods.combat_heal {a=origin,q=sequence,n=NPC host id}; mods.combat_heal_r {q,n,ok}.
 -- The item's uses reach the player through the item's own replication; the receipt records the statistic once.
 
-local function log(fmt, ...) core.log("combat", fmt, ...) end
 local pending = {}
 local healing = {} -- [local NPC id] = transaction waiting for its medkit_script to attach
 local help_next_install = 0
@@ -92,7 +91,7 @@ local function finish_heal(tx, success)
 	healing[tx.target] = nil
 	if not success and tx.created then
 		local ok, err = pcall(alife_release_id, tx.created)
-		if not ok then log("! wounded help cleanup failed: %s", tostring(err)) end
+		if not ok then core.log("combat", "! wounded help cleanup failed: %s", tostring(err)) end
 	end
 	tx.answer.ok = success
 	coop_ops_done.record(tx.op, tx.answer)
@@ -109,13 +108,13 @@ local function complete_heal(tx, item)
 			tx.npc_heal({ i = tx.target, k = "medkit" }, tx.from)
 		end
 	end)
-	if not ok then log("! wounded help failed: %s", tostring(err)) end
+	if not ok then core.log("combat", "! wounded help failed: %s", tostring(err)) end
 	local spent = item:get_remaining_uses() == uses - 1
 	local success = spent and tx.wm.can_use_medkit == true
 	if success then
 		if uses == 1 then
 			local released, release_err = pcall(alife_release_id, item_id)
-			if not released then log("! empty medkit cleanup failed: %s", tostring(release_err)) end
+			if not released then core.log("combat", "! empty medkit cleanup failed: %s", tostring(release_err)) end
 		end
 	elseif spent then
 		item:set_remaining_uses(uses)
@@ -157,7 +156,7 @@ local function heal(t, from)
 	local meet = core.mod("coop_npc_meet")
 	local npc_heal = meet and core.find_local(meet, "host_on_heal")
 	if type(npc_heal) ~= "function" then
-		log("! npc.heal unavailable; wounded help skipped")
+		core.log("combat", "! npc.heal unavailable; wounded help skipped")
 		return refuse()
 	end
 	local tx = { from = from, target = target, who = who:id(), item = item:id(),
@@ -165,7 +164,7 @@ local function heal(t, from)
 	healing[target] = tx
 	if npc:object("medkit_script") then return complete_heal(tx, item) end
 	local ok, created = pcall(alife_create_item, "medkit_script", npc)
-	if not ok then log("! wounded help item creation failed: %s", tostring(created)) end
+	if not ok then core.log("combat", "! wounded help item creation failed: %s", tostring(created)) end
 	if not (ok and created) then return finish_heal(tx, false) end
 	tx.created = created.id
 	if npc:object("medkit_script") then return complete_heal(tx, item) end
@@ -235,7 +234,7 @@ local function help_update()
 		for _, tx in pairs(healing) do
 			local ok, err = pcall(advance_heal, tx)
 			if not ok then
-				log("! wounded help update failed: %s", tostring(err))
+				core.log("combat", "! wounded help update failed: %s", tostring(err))
 				finish_heal(tx, false)
 			end
 		end
@@ -598,7 +597,7 @@ local function patch_mines(dm)
 	local f = dm.replace_invitem_with_bomb
 	if type(f) ~= "function" then return end
 	dm.replace_invitem_with_bomb = function(used_id, mode, delay)
-		if not P.client_live() then return f(used_id, mode, delay) end
+		if not P.live_player_mirror() then return f(used_id, mode, delay) end
 		local obj = level.object_by_id(used_id)
 		local tm = coop_util.module("txr_mines")
 		if not (obj and mode and tm and tm.plant_bomb) then return end

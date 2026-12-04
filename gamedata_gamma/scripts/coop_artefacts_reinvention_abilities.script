@@ -72,7 +72,6 @@ local type, pairs, ipairs, pcall, tostring, tonumber, next, select = type, pairs
 local math_floor, math_min, math_max = math.floor, math.min, math.max
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("perk_abilities", fmt, ...) end
 local pba = nil -- the mod's module, handed in by the adapter
 
 VERB = "pba_cmd"
@@ -572,7 +571,7 @@ local function reaction(real, ...)
 		local o = db.actor and db.actor:object(LUCIFER)
 		lucifer = o and o:id()
 	end)
-	if not cmd("blow", 0, { ids = lucifer and { lucifer } or nil }) then log("! the death lamp's explosion could not be asked for") end
+	if not cmd("blow", 0, { ids = lucifer and { lucifer } or nil }) then core.log("perk_abilities", "! the death lamp's explosion could not be asked for") end
 	st.reactions = st.reactions + 1
 	local create, timer = _G.alife_create_item, _G.CreateTimeEvent
 	local placeholder = {}

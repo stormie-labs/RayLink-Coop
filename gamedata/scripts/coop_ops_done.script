@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Core, R32 W7. The deciding process saves terminal answers and publishes them through the mode.
 -- A retry is identified by the character's world object id and a sequence, never by its peer slot.
 local api = rawget(_G, "coop")

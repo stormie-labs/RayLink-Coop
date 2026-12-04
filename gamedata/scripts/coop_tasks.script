@@ -57,7 +57,6 @@
 	  coop_tasks.recipient(task_id) -> peer that would get the reward now (host only)
 	  coop_tasks.taker(task_id) -> peer that took the task (host only; 0 = the host)
 	  coop_tasks.reward_peer() -> client peer that gets the effects being run now, or nil (host only)
-	  coop_tasks.active_of(peer) -> the task that player has as his active one (host only, nil: none reported)
 	  coop_tasks.run_as(peer, fn, ...) -> runs fn as a request of that player (host: gives / turn-ins
 	    inside belong to that player)
 	  coop_tasks.with_task_owner(task_id, fn, ...) -> runs fn with the companions it adds and the effects keyed to the actor going
@@ -93,7 +92,7 @@ local B = coop_tasks_base
 local EVERYONE_SHARED, EV_ACK, EV_LIST, EV_NEWS, EV_REQ, EV_REWARD = B.EVERYONE_SHARED, B.EV_ACK, B.EV_LIST, B.EV_NEWS, B.EV_REQ, B.EV_REWARD
 local EV_STATE, EV_SYNC, EV_VAR, EV_VARS, avatar_obj, client_live = B.EV_STATE, B.EV_SYNC, B.EV_VAR, B.EV_VARS, B.avatar_obj, B.client_live
 local has_clients, host, is_local, is_task, ledger_money, local_tasks = B.has_clients, B.host, B.is_local, B.is_task, B.ledger_money, B.local_tasks
-local log, mirrors_tasks, now, players, report, reward_mode = B.log, B.mirrors_tasks, B.now, B.players, B.report, B.reward_mode
+local log, now, players, report, reward_mode = B.log, B.now, B.players, B.report, B.reward_mode
 local self_peer, send, stats, tmgr, world_active = B.self_peer, B.send, B.stats, B.tmgr, B.world_active
 
 local SCAN_MS = 500
@@ -357,10 +356,6 @@ function personal_character()
 	return host.ctx and host.ctx.character
 end
 
-function active_of(peer)
-	return host.active[peer]
-end
-
 -- True while a task's rewards / status effects are being handed out (they belong to one player).
 function in_reward_scope()
 	return host.ctx ~= nil
@@ -520,7 +515,7 @@ local function patch_task_manager()
 	patch_method("give_task", function(orig)
 		return function(self, id, giver, ...)
 			if is_local(id) then return orig(self, id, giver, ...) end
-			if mirrors_tasks() then
+			if coop_mode.follows_world() then
 				if not client_live() then return end -- loading the host's world: the host has it already
 				local ok, res = pcall(coop_tasks_mirror.client_give, self, id, giver)
 				if ok and res then return end
@@ -587,7 +582,7 @@ local function patch_task_manager()
 		patch_method(name, function(orig)
 			return function(self, id, ...)
 				if is_local(id) then return orig(self, id, ...) end
-				if mirrors_tasks() then
+				if coop_mode.follows_world() then
 					if client_live() then
 						local ok, err = pcall(coop_tasks_mirror.client_finish, self, id, op)
 						if not ok then report(name .. " " .. tostring(id), err) end
@@ -612,7 +607,7 @@ local function patch_task_manager()
 	-- Personal tasks are checked where they are.
 	patch_method("update", function(orig)
 		return function(self, ...)
-			if mirrors_tasks() then
+			if coop_mode.follows_world() then
 				if next(local_tasks) and type(self.task_info) == "table" then
 					for id, tsk in pairs(self.task_info) do
 						if is_local(id) and not coop_tasks_mirror.stub_data(tsk) and type(tsk.check_task) == "function" then
@@ -629,14 +624,14 @@ local function patch_task_manager()
 	for _, name in ipairs({ "task_complete", "task_fail" }) do
 		patch_method(name, function(orig)
 			return function(self, id, ...)
-				if mirrors_tasks() and not is_local(id) then return false end
+				if coop_mode.follows_world() and not is_local(id) then return false end
 				return orig(self, id, ...)
 			end
 		end)
 		local f = mod[name]
 		if type(f) == "function" then
 			mod[name] = function(id, ...)
-				if mirrors_tasks() and not is_local(id) then return false end
+				if coop_mode.follows_world() and not is_local(id) then return false end
 				return f(id, ...)
 			end
 		end
@@ -645,7 +640,7 @@ local function patch_task_manager()
 	local cb = mod.task_callback
 	if type(cb) == "function" then
 		mod.task_callback = function(tsk, state)
-			if mirrors_tasks() then
+			if coop_mode.follows_world() then
 				local ok, id = pcall(function() return tsk:get_id() end)
 				if ok and is_local(id) then return cb(tsk, state) end
 				return -- results come from the host (silently, see coop_story)
@@ -812,10 +807,10 @@ local function register_events()
 		end
 	end))
 	cm.add_event_handler(EV_STATE, guarded("task state", function(payload, from)
-		if from == 0 and mirrors_tasks() then coop_tasks_mirror.client_apply_state(payload) end
+		if from == 0 and coop_mode.follows_world() then coop_tasks_mirror.client_apply_state(payload) end
 	end))
 	cm.add_event_handler(EV_LIST, guarded("task list", function(payload, from)
-		if from == 0 and mirrors_tasks() then coop_tasks_mirror.client_on_list(payload) end
+		if from == 0 and coop_mode.follows_world() then coop_tasks_mirror.client_on_list(payload) end
 	end))
 	cm.add_event_handler(EV_REWARD, guarded("task reward", coop_tasks_mirror.client_on_reward))
 	cm.add_event_handler(EV_NEWS, guarded("task news", coop_tasks_news.client_on_news))
@@ -823,13 +818,13 @@ local function register_events()
 	cm.add_event_handler(EV_ACK, guarded("effect answer", coop_tasks_rewards.host_on_effect_ack))
 	-- (a map server's personal effects, coop_rep_map / coop_rep_map_ack: coop_srv_tasks)
 	cm.add_event_handler(EV_VARS, guarded("shared vars", function(payload, from)
-		if from == 0 and mirrors_tasks() then coop_tasks_mirror.client_apply_shared(payload) end
+		if from == 0 and coop_mode.follows_world() then coop_tasks_mirror.client_apply_shared(payload) end
 	end))
 end
 
 -- Host: effects nobody answered yet, in the save: a restart of the host must not lose what was already paid for.
 function save_effects(m_data)
-	if mirrors_tasks() then
+	if coop_mode.follows_world() then
 		coop_tasks_mirror.save_answered(m_data)
 		return
 	end
@@ -846,7 +841,7 @@ function save_effects(m_data)
 end
 
 function load_effects(m_data)
-	if mirrors_tasks() then
+	if coop_mode.follows_world() then
 		coop_tasks_mirror.load_answered(m_data)
 		return
 	end
@@ -866,7 +861,7 @@ function load_effects(m_data)
 end
 
 function print_status()
-	local role = not api and "no engine API" or world_active() and "host" or mirrors_tasks() and "client" or "off"
+	local role = not api and "no engine API" or world_active() and "host" or coop_mode.follows_world() and "client" or "off"
 	local n_stub, n_real = 0, 0
 	local tm = tmgr()
 	if tm and type(tm.task_info) == "table" then

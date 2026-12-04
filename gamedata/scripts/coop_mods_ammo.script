@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - a client merges its own ammo packs the way the host does (gamedata\scripts\coop_mods_ammo.script).
 
@@ -40,7 +41,6 @@ local tostring, type, pairs, ipairs, pcall, rawget, rawset = tostring, type, pai
 local math_ceil, math_min, table_sort = math.ceil, math.min, table.sort
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("ammo", fmt, ...) end
 
 local SETTLE_MS = 2000 -- a pack just taken: the host's late world-loot count (a round trip) comes first
 local KEEP_MS = 60000  -- a release the host has not answered / a pack that stays busy this long is left as it is
@@ -63,7 +63,7 @@ local next_tick = 0
 -- A live client with its own character: not single player, not the host, not a map server (is_client is false there)
 -- and not the world server.
 local function live_client_with_actor()
-	return core.live_client() and db.actor ~= nil
+	return core.live_player_mirror() and db.actor ~= nil
 end
 
 local function id_of(x)
@@ -309,7 +309,7 @@ local function tick(now)
 		elseif now > l.giveup then
 			leaving[id] = nil -- the host kept it: it still holds its rounds, nothing was added for them
 			stats.dropped = stats.dropped + 1
-			log("a pack [%s] (%s) the host did not take in %d s keeps its rounds", tostring(l.from), tostring(id), KEEP_MS / 1000)
+			core.log("ammo", "a pack [%s] (%s) the host did not take in %d s keeps its rounds", tostring(l.from), tostring(id), KEEP_MS / 1000)
 		else
 			local obj = level.object_by_id(id)
 			if obj then

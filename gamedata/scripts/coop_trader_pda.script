@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Personal and group numbers in the existing faction-goodwill cells; below the matrix the formula of the session rule
 -- trader_rep and the nicks of the counted players; with "best", pointing at a group value shows whose value it is.
 local api = rawget(_G, "coop")

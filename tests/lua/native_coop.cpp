@@ -21,6 +21,7 @@
 //   coop_native.fn_drop(ref), coop_native.fn_same(ref, f) -> boolean
 //   coop_native.fn_call_named(module, fn, ...) -> as fn_call, <module>.<fn> by name (luafn::call_named, luafn::traceback the
 //                                                 handler); kind "missing" for no such module or function
+//   coop_native.fn_call_hook(point, path, ...) -> as fn_call_named, with a local binding for module.fn, or nil for an unbound point
 //   coop_native.fn_call_path(path, ...)        -> as fn_call, the function at a dotted path (luafn::call_path, no handler); kind
 //                                                 "missing" for no function there or a lookup that raised; raises when the call
 //                                                 left the stack unbalanced
@@ -295,6 +296,32 @@ int l_fn_call_named(lua_State* L)
 	return fn_answer(L, f, slot, error);
 }
 
+int l_fn_call_hook(lua_State* L)
+{
+	const char* point = luaL_checkstring(L, 1);
+	const char* path = luaL_optstring(L, 2, nullptr);
+	coop::lua_hooks::Hook hook = coop::lua_hooks::Hook::TradeGrant;
+	if (!coop::lua_hooks::hook_of(point, hook))
+		return luaL_argerror(L, 1, "no such point");
+	coop::lua_hooks::Table hooks;
+	if (path && !coop::lua_hooks::bound_ok(hooks.bind(point, path)))
+		return luaL_argerror(L, 2, "not module.fn");
+	const int top = lua_gettop(L);
+	const int nargs = top > 2 ? top - 2 : 0;
+	lua_pushnil(L); // the first result goes here
+	const int slot = lua_gettop(L);
+	std::string error;
+	const coop::luafn::Fail f = coop::luafn::call_hook(
+	    L, hooks, hook, &coop::luafn::traceback,
+	    [&](lua_State* S) {
+		    for (int i = 0; i < nargs; ++i)
+			    lua_pushvalue(S, 3 + i);
+		    return nargs;
+	    },
+	    1, [&](lua_State* S) { lua_replace(S, slot); }, error);
+	return fn_answer(L, f, slot, error);
+}
+
 int l_fn_call_path(lua_State* L)
 {
 	const char* path = luaL_checkstring(L, 1);
@@ -532,6 +559,7 @@ extern "C" int luaopen_coop_native(lua_State* L)
 		{"fn_drop", l_fn_drop},
 		{"fn_same", l_fn_same},
 		{"fn_call_named", l_fn_call_named},
+		{"fn_call_hook", l_fn_call_hook},
 	{"fn_call_path", l_fn_call_path},
 		{"fill", l_fill},
 		{"fill_global", l_fill_global},

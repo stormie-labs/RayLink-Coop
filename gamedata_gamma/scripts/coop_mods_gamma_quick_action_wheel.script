@@ -96,7 +96,7 @@ end
 
 -- Wheel entries that name an item by id: the item must be in this player's own inventory.
 local function qaw_drop_lost_entries()
-	if not core.is_client() then return end
+	if not coop_mode.is_player_mirror() then return end
 	local qaw = alife_storage_manager.get_state().haru_qaw
 	local mcm = core.mod(SCRIPT)
 	local tm = mcm and mcm.TAB_MANAGER
@@ -122,7 +122,7 @@ local function qaw_drop_lost_entries()
 end
 
 local function actor_on_first_update()
-	if core.is_client() then
+	if coop_mode.is_player_mirror() then
 		local ok, e = pcall(qaw_drop_lost_entries)
 		if not ok then core.report("qaw", "drop lost entries", e) end
 	end

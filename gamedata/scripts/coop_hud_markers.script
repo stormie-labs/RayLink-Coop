@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the HUD: the marker data of the core (gamedata\scripts\coop_hud_markers.script). Spec: docs\HUD_V2.md.
 

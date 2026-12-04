@@ -4,7 +4,7 @@ dofile("tests/lua/support/stubs_mods.lua")
 
 local function noop() end
 local requests = 0
-coop_npc_players = { client_live = function() return true end }
+coop_npc_players = { live_player_mirror = function() return true end }
 coop_npc_companions = {
 	set_travel_rule = noop,
 	bring_now = function() requests = requests + 1 end,

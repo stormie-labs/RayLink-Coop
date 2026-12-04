@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - co-op debug: the world server's side (gamedata\scripts\coop_debug_server.script), docs\DEBUG_DESIGN.md B.5-B.7.
 

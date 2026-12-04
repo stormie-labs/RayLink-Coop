@@ -594,7 +594,7 @@ do
 	check(Cm.active_task == Cm.engine_tasks.t_b, "the one who took it gets it as his active task")
 	-- the host learns it (guider spots)
 	pump()
-	check(Hm.env.coop_tasks.active_of(1) == "t_b", "the host knows the client's active task")
+	check(Hm.env.coop_tasks_base.host.active[1] == "t_b", "the host knows the client's active task")
 	for _, id in ipairs({ "t_a", "t_b" }) do
 		Hm.tm.task_info[id] = nil
 		Hm.engine_tasks[id] = nil

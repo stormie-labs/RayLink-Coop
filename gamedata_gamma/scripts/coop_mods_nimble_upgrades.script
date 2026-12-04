@@ -104,19 +104,13 @@ stats = { asked = 0, done = 0, told = 0, timeouts = 0, ignored = 0, foreign = 0,
 
 local core = coop_mods_core
 local xchg = coop_mods_xchg
-local function log(fmt, ...) core.log("xchg_nimble", fmt, ...) end
-
 local function trust_pass(name, ok, fmt, ...)
-	local found, t = pcall(function() return coop_trust end)
-	if not (found and type(t) == "table" and type(t.pass) == "function") then return true end
-	local good, res = pcall(t.pass, name, ok, fmt, ...)
+	local good, res = pcall(coop_trust.pass, name, ok, fmt, ...)
 	return not good or res ~= false
 end
 
 local function trust_guard(name, ok, fmt, ...)
-	local found, t = pcall(function() return coop_trust end)
-	if not (found and type(t) == "table" and type(t.guard) == "function") then return ok == true end
-	local good, res = pcall(t.guard, name, ok, fmt, ...)
+	local good, res = pcall(coop_trust.guard, name, ok, fmt, ...)
 	if not good then return ok == true end
 	return res == true
 end
@@ -223,9 +217,9 @@ local function commit_after_refund(peer, origin, saved)
 	local player = peer_for(origin, peer)
 	if player ~= nil and grant(player, -saved.m) then
 		stats.retaken = stats.retaken + 1
-		log("a commit came after the hold of character %d went back: its price is taken again", origin)
+		core.log("xchg_nimble", "a commit came after the hold of character %d went back: its price is taken again", origin)
 	else
-		log("! a commit came after the hold of character %d went back: its price could not be taken again", origin)
+		core.log("xchg_nimble", "! a commit came after the hold of character %d went back: its price could not be taken again", origin)
 	end
 end
 
@@ -556,7 +550,7 @@ local function close_orphans()
 		end
 		if h.orphan and settle(nil, h.op, false, h.origin) then
 			stats.orphaned = stats.orphaned + 1
-			log("a hold of character %d had no player left to finish it: given back", h.origin)
+			core.log("xchg_nimble", "a hold of character %d had no player left to finish it: given back", h.origin)
 		end
 	end
 end
@@ -648,7 +642,7 @@ local FAILED = { "st_coop_trade_failed", "Trade failed: the goods are no longer 
 local function tell(why)
 	local t = TEXT[why] or FAILED
 	stats.told = stats.told + 1
-	log("an upgrade was not made: %s", word(why, "refused"))
+	core.log("xchg_nimble", "an upgrade was not made: %s", word(why, "refused"))
 	core.hud(t[1], t[2])
 end
 
@@ -748,7 +742,7 @@ local function start(kind, f, first, second)
 	if busy() then
 		stats.ignored = stats.ignored + 1
 		if stats.ignored <= 3 or stats.ignored % 50 == 0 then
-			log("an upgrade while another one is on its way: ignored (#%d)", stats.ignored)
+			core.log("xchg_nimble", "an upgrade while another one is on its way: ignored (#%d)", stats.ignored)
 		end
 		return
 	end
@@ -758,7 +752,7 @@ local function start(kind, f, first, second)
 	local plan = plan_of(kind, calls)
 	if not plan then
 		stats.foreign = stats.foreign + 1
-		log("! NimbleTrade.%s_requested does what this file does not know: left to the mod", kind)
+		core.log("xchg_nimble", "! NimbleTrade.%s_requested does what this file does not know: left to the mod", kind)
 		return f(first, second)
 	end
 	local gun = gun_of(plan.from)

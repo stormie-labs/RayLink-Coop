@@ -1,4 +1,4 @@
--- Сервер: окно эвакуации у выбранного игрока, решение у сервера мира (docs/MODES.md)
+-- Сервер (srv): окно эвакуации у выбранного игрока, решение у сервера мира (docs/MODES.md)
 -- The map reports the scene and its user; the world has the roster and the story registry.
 local TAG = "srv_freeplay"
 local OFFER = "fp_offer"
@@ -24,7 +24,7 @@ end
 
 local function scene_context(actor, npc)
 	local C = coop_mods_core
-	local logic, players = C.mod("coop_npc_logic"), C.mod("coop_npc_players")
+	local logic, players = coop_util.module("coop_npc_logic"), coop_util.module("coop_npc_players")
 	local user = logic and logic.user_of(npc)
 	local peer = players and (user and players.peer_of(user) or players.peer_of(actor)) or C.identity_peer()
 	local scene_level = level_of(npc)
@@ -80,7 +80,7 @@ function on_game_start()
 			if not ok then C.report(TAG, "register scene report", err) end
 		end
 		local ok, err = pcall(function()
-			local effects = C.mod("xr_effects")
+			local effects = coop_util.module("xr_effects")
 			if not effects then return end
 			installed = C.wrap(effects, "show_freeplay_dialog", TAG, function(original)
 				return function(actor, npc, p)

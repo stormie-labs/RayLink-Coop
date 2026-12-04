@@ -21,8 +21,6 @@ local help = nil -- ZCP's file-local get_help_target_id
 local installed = false
 local seeks = 0
 
-local function C() return coop_mods_core end
-
 -- A downed player is still present: the record's own life, as coop_npc_compat record_is_alive.
 local function record_alive(se)
 	local ok, alive = pcall(se.alive, se)
@@ -91,12 +89,12 @@ end
 
 local function make_update(gu)
 	return function(self, ...)
-		if not C().active() or coop_mode.is_player_mirror() then return gu(self, ...) end
+		if not coop_mods_core.active() or coop_mode.is_player_mirror() then return gu(self, ...) end
 		if not seek_sends(self, 0) then return gu(self, ...) end
 
 		local ok, d = pcall(nearest_distance, self)
 		if not ok then
-			C().report(TAG, "nearest player", d)
+			coop_mods_core.report(TAG, "nearest player", d)
 			return gu(self, ...)
 		end
 		if d < math_huge and seek_sends(self, d) then seeks = seeks + 1 end
@@ -109,16 +107,16 @@ end
 
 local function install()
 	if installed then return end
-	local squads = C().mod("sim_squad_scripted")
+	local squads = coop_util.module("sim_squad_scripted")
 	local cls = squads and squads.sim_squad_scripted
-	local gu = cls and C().fn(cls, "generic_update")
+	local gu = cls and coop_mods_core.fn(cls, "generic_update")
 	if not gu then return end
 	help = upvalue_in(gu, "get_help_target_id", 1)
 	if not help then
-		C().log(TAG, "sim_squad_scripted has no get_help_target_id under generic_update: squads seek as they are")
+		coop_mods_core.log(TAG, "sim_squad_scripted has no get_help_target_id under generic_update: squads seek as they are")
 		return
 	end
-	installed = C().wrap(cls, "generic_update", "npc.sim_target.generic_update", make_update)
+	installed = coop_mods_core.wrap(cls, "generic_update", "npc.sim_target.generic_update", make_update)
 end
 
 function status()
@@ -127,7 +125,7 @@ end
 
 local function start()
 	install()
-	if installed then C().status_line(TAG, status) end
+	if installed then coop_mods_core.status_line(TAG, status) end
 end
 
 function on_game_start()

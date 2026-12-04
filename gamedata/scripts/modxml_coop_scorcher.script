@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the Brain Scorcher for two sides: the dialogs (gamedata\scripts\modxml_coop_scorcher.script).
 	The modxml_ prefix makes dxml_core load this script and call on_xml_read() at script start-up, before the engine reads the

@@ -145,6 +145,9 @@ function time_global() return NOW end
 
 -- coop engine API
 SENT = {}
+HOOKS = {} -- coop.bind_hook: point -> "module.fn"
+PERSONAL = {} -- coop.personal_section
+LOOP_RULES = {} -- coop.loop_path_rule: section -> rule
 coop = {
 	is_active = function() return true end,
 	is_host = function() return MODE == "host" end,
@@ -164,6 +167,9 @@ coop = {
 		return true
 	end,
 	send_chat = function() return true end,
+	bind_hook = function(point, path) HOOKS[point] = path; return true end,
+	personal_section = function(section) PERSONAL[section] = true; return true end,
+	loop_path_rule = function(section, rule) LOOP_RULES[section] = rule; return true end,
 }
 
 -- axr_main core, same structure as the shipped one (local intercepts + next_index, priority order)

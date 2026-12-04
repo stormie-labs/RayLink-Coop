@@ -599,7 +599,7 @@ local class_patched = false
 local function install_manager_class()
 	if class_patched then return end
 	local mods = coop_util.module("coop_mods_core")
-	local mod = (mods and mods.mod or coop_util.module)("dynamic_news_manager")
+	local mod = coop_util.module("dynamic_news_manager")
 	local ok, cls = pcall(function() return mod and mod.DynamicNewsManager end)
 	if not (ok and cls) then
 		news_report.class = "DynamicNewsManager not found"

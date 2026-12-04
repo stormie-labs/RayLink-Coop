@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the co-op debug window (gamedata\scripts\coop_debug_ui.script), docs\DEBUG_DESIGN.md B.8 and D
 
@@ -88,7 +89,6 @@ local function client()
 	return C
 end
 
-local function tr(id) return client().tr(id) end
 local function trf(id, ...) return client().trf(id, ...) end
 
 -- A client that holds the host's rights on a world server (the operator): the server's debug is switched by
@@ -113,7 +113,7 @@ local function safe(f, ...)
 end
 
 local function text_or_none(v)
-	if v == nil or v == "" then return tr("st_coop_dbg_v_none") end
+	if v == nil or v == "" then return coop_util.tr("st_coop_dbg_v_none") end
 	return tostring(v)
 end
 
@@ -290,16 +290,6 @@ cats("consumables", { "i_medical", "II_BANDG", "II_MEDKI", "II_ANTIR", "i_food",
 	"i_mutant_cooked", "i_mutant_raw" })
 cats("addons", { "w_misc", "WP_SCOPE", "WP_SILEN", "WP_GLAUN", "S_WPN_MISC", "i_upgrade" })
 
--- the object groups of the stock spawner, when the server's registry (coop_debug_cmds.OBJECT_CLASSES) cannot be read
-OBJECT_GROUP_OF = { AI_STL_S = "npc", AI_TRD_S = "npc", ON_OFF_S = "squad", C_HLCP_S = "vehicle", C_NIVA = "vehicle", SCRPTCAR = "vehicle",
-	O_PHYSIC = "physic", O_DSTRBL = "physic", O_PHYS_S = "physic", O_DSTR_S = "physic", S_INVBOX = "physic", O_INVBOX = "physic",
-	S_EXPLO = "physic", II_EXPLO = "physic" }
-for _, c in ipairs({ "SM_KAR", "SM_BLOOD", "SM_BOARW", "SM_BURER", "SM_CAT_S", "SM_CHIMS", "SM_CONTR", "SM_DOG_S", "SM_FLESH", "SM_IZLOM",
-	"SM_GIANT", "SM_POLTR", "SM_P_DOG", "SM_DOG_P", "SM_DOG_F", "SM_SNORK", "SM_TUSHK", "SM_ZOMBI", "SM_RAT", "SM_KARLIK", "SM_LURKER",
-	"SM_PSYSUCKER" }) do OBJECT_GROUP_OF[c] = "npc" end
-for _, c in ipairs({ "ZS_MBALD", "ZS_GALAN", "ZS_MINCE", "ZS_RADIO", "ZS_TORRD", "ZS_NGRAV", "Z_MBALD", "Z_RADIO", "Z_CFIRE", "Z_NOGRAV",
-	"Z_TORRID", "Z_RUSTYH", "ZS_BFUZZ", "ZS_AMEBA" }) do OBJECT_GROUP_OF[c] = "anomaly" end
-
 CATS = {
 	items = { "all", "fav", "weapons", "ammo", "outfits", "artefacts", "consumables", "addons", "other" },
 	npc = { "all", "fav", "squads_stalker", "squads_mutant", "stalkers", "mutants", "anomalies", "objects" },
@@ -316,15 +306,6 @@ local function lower(s) return (tostring(s or ""):lower():gsub("[\192-\223\168]"
 local catalog_cache = {}
 
 function reset_catalogs() catalog_cache = {} end
-
-local function registry()
-	local r = rawget(_G, "coop_debug_cmds")
-	if r == nil then
-		local ok, m = pcall(function() return coop_debug_cmds end)
-		r = ok and m or nil
-	end
-	return type(r) == "table" and r or nil
-end
 
 local function ini_str(sec, key)
 	local ok, v = pcall(function() return ini_sys:r_string_ex(sec, key) end)
@@ -357,9 +338,8 @@ end
 
 local function build_world_catalogs()
 	local items, npc = {}, {}
-	local R = registry()
-	local item_ok = R and type(R.ITEM_CLASSES) == "table" and R.ITEM_CLASSES or ITEM_CAT_OF
-	local obj_group = R and type(R.OBJECT_CLASSES) == "table" and R.OBJECT_CLASSES or OBJECT_GROUP_OF
+	local registry = coop_debug_cmds
+	local item_ok, obj_group = registry.ITEM_CLASSES, registry.OBJECT_CLASSES
 	local banned = blacklisted()
 	local sfind = string.find
 	pcall(function()
@@ -373,7 +353,7 @@ local function build_world_catalogs()
 				local desc = ini_str(sec, "description")
 				if desc and desc:find("st_dxr_addon_scope_", 1, true) then cat = "addons" end
 				local nid = ini_str(sec, "inv_name_short") or ini_str(sec, "inv_name")
-				local name = nid and tr(nid) or sec
+				local name = nid and coop_util.tr(nid) or sec
 				local e = entry("item", sec, name, cat)
 				local gw, gh = ini_num(sec, "inv_grid_width"), ini_num(sec, "inv_grid_height")
 				if gw and gh and gw > 0 and gh > 0 then
@@ -458,7 +438,10 @@ function filter(kind, cat, query, sort)
 	if sort == "section" then
 		table.sort(out, function(a, b) return a.sec < b.sec end)
 	else
-		table.sort(out, function(a, b) if a.lname ~= b.lname then return a.lname < b.lname end return a.sec < b.sec end)
+		table.sort(out, function(a, b)
+			if a.lname ~= b.lname then return a.lname < b.lname end
+			return a.sec < b.sec
+		end)
 	end
 	return out
 end
@@ -746,13 +729,13 @@ end
 function UICoopDebug:BuildTitle()
 	local ui, g = self.ui, self.g
 	self.title = self:Label(g, "small", "text")
-	self.title:SetText(tr("st_coop_dbg_title"))
+	self.title:SetText(coop_util.tr("st_coop_dbg_title"))
 	self.state_dot = ui:box(g, 0, 0, 8, 8, "idle")
 	self.state_text = self:Label(g, "small", "dim")
 	if self.operator then
 		self.toggle = self:Btn(g, "btn_server_toggle", "", "ghost", self.OnServerToggle)
 	end
-	self.gear = self:Btn(g, "btn_settings", tr("st_coop_dbg_set_btn"), "ghost", self.OnSettings)
+	self.gear = self:Btn(g, "btn_settings", coop_util.tr("st_coop_dbg_set_btn"), "ghost", self.OnSettings)
 	self.close_btn = self:Btn(g, "btn_close", "X", "ghost", function() close() end)
 end
 
@@ -766,7 +749,7 @@ function UICoopDebug:LayoutTitle(w)
 	x = x - GAP - gw
 	self:PlaceBtn(self.gear, x, y, gw, h)
 	if self.toggle then
-		local tw = max(button_w(tr("st_coop_dbg_btn_off"), D.font), button_w(tr("st_coop_dbg_btn_on"), D.font), button_w(tr("st_coop_dbg_btn_wait"), D.font))
+		local tw = max(button_w(coop_util.tr("st_coop_dbg_btn_off"), D.font), button_w(coop_util.tr("st_coop_dbg_btn_on"), D.font), button_w(coop_util.tr("st_coop_dbg_btn_wait"), D.font))
 		x = x - GAP - tw
 		self:PlaceBtn(self.toggle, x, y, tw, h)
 	end
@@ -784,19 +767,19 @@ function UICoopDebug:BindHeader()
 	local pending = cl.toggle_pending()
 	local role, text, short
 	if pending then
-		role, text, short = "wait", tr("st_coop_dbg_state_pending"), tr("st_coop_dbg_head_wait")
+		role, text, short = "wait", coop_util.tr("st_coop_dbg_state_pending"), coop_util.tr("st_coop_dbg_head_wait")
 	elseif not st.known then
-		role, text, short = "error", tr("st_coop_dbg_state_off"), tr("st_coop_dbg_head_none")
+		role, text, short = "error", coop_util.tr("st_coop_dbg_state_off"), coop_util.tr("st_coop_dbg_head_none")
 	elseif st.on then
-		role, text, short = "live", tr("st_coop_dbg_state_on"), tr("st_coop_dbg_head_on")
+		role, text, short = "live", coop_util.tr("st_coop_dbg_state_on"), coop_util.tr("st_coop_dbg_head_on")
 	else
-		role, text, short = "idle", tr("st_coop_dbg_state_off"), tr("st_coop_dbg_head_off")
+		role, text, short = "idle", coop_util.tr("st_coop_dbg_state_off"), coop_util.tr("st_coop_dbg_head_off")
 	end
 	self.state_dot:SetTextureColor(self.ui:color(role))
 	self.state_word = text
 	self.state_text:SetText(short)
 	if self.toggle then
-		self:SetBtnText(self.toggle, tr(pending and "st_coop_dbg_btn_wait" or (st.on and "st_coop_dbg_btn_off" or "st_coop_dbg_btn_on")))
+		self:SetBtnText(self.toggle, coop_util.tr(pending and "st_coop_dbg_btn_wait" or (st.on and "st_coop_dbg_btn_off" or "st_coop_dbg_btn_on")))
 		self:EnableBtn(self.toggle, not pending)
 	end
 end
@@ -822,7 +805,7 @@ function UICoopDebug:BuildTabs()
 	for _, id in ipairs(self.page_list) do
 		local t = { id = id }
 		t.bar = self.ui:box(g, 0, 0, 2, 8, "accent")
-		t.b = self:Btn(g, "btn_page_" .. id, tr("st_coop_dbg_page_" .. id), "ghost", function() self:select_page(id) end, "l")
+		t.b = self:Btn(g, "btn_page_" .. id, coop_util.tr("st_coop_dbg_page_" .. id), "ghost", function() self:select_page(id) end, "l")
 		self.tabs[#self.tabs + 1] = t
 	end
 end
@@ -913,7 +896,7 @@ function UICoopDebug:FlowPage(id, groups, top)
 	for i, gr in ipairs(groups) do
 		if gr.head then
 			heads[i] = self:Label(self.pages[id], "small", "faint")
-			heads[i]:SetText(tr(gr.head))
+			heads[i]:SetText(coop_util.tr(gr.head))
 			heads[i].rule = self.ui:box(self.pages[id], 0, 0, 8, 1, "line")
 		end
 	end
@@ -971,7 +954,7 @@ end
 -- a labelled value: "key  value" on one line, the label takes `kw`
 function UICoopDebug:KeyValue(parent, key_id, kw)
 	local kv = { k = self:Label(parent, "small", "faint"), v = self:Label(parent, "small", "text") }
-	kv.k:SetText(tr(key_id))
+	kv.k:SetText(coop_util.tr(key_id))
 	kv.place = function(x, y, w, h)
 		self.ui:place(kv.k, x, y, kw, h)
 		self.ui:place(kv.v, x + kw, y, max(10, w - kw), h)
@@ -987,7 +970,7 @@ function UICoopDebug:Card(p, title_id, keys, lines)
 	local c = { vals = {}, kv = {}, lines = {} }
 	c.bg = ui:box(p, 0, 0, 8, 8, "btn")
 	c.title = self:Label(p, "small", "accent")
-	c.title:SetText(coop_menu_kit.spaced(tr(title_id)))
+	c.title:SetText(coop_menu_kit.spaced(coop_util.tr(title_id)))
 	for i, k in ipairs(keys or {}) do
 		local kv = self:KeyValue(p, "st_coop_dbg_k_" .. k, 92)
 		c.kv[i] = kv
@@ -1001,8 +984,14 @@ function UICoopDebug:Card(p, title_id, keys, lines)
 		ui:place(c.bg, x, y, w, h)
 		ui:place(c.title, x + 12, y + 6, w - 24, 22)
 		local ry = y + 32
-		for _, kv in ipairs(c.kv) do kv.place(x + 12, ry, w - 24, 20); ry = ry + 20 end
-		for _, l in ipairs(c.lines) do ui:place(l, x + 12, ry, w - 24, 20); ry = ry + 20 end
+		for _, kv in ipairs(c.kv) do
+			kv.place(x + 12, ry, w - 24, 20)
+			ry = ry + 20
+		end
+		for _, l in ipairs(c.lines) do
+			ui:place(l, x + 12, ry, w - 24, 20)
+			ry = ry + 20
+		end
 		for _, e in ipairs(c.extra) do e(x, y, w, h, vis) end
 	end
 	return c
@@ -1027,7 +1016,7 @@ function UICoopDebug:Page_overview(p)
 			bx = bx + bw + GAP
 		end
 	end
-	local rec = self:Btn(p, "btn_record_pos", tr("st_coop_dbg_record"), "ghost", self.OnRecordPosition)
+	local rec = self:Btn(p, "btn_record_pos", coop_util.tr("st_coop_dbg_record"), "ghost", self.OnRecordPosition)
 	self.c_place.h = self.c_place.h + self.D.btn + 6
 	self.c_place.extra[1] = function(x, y, w, h, vis)
 		self:ShowBtn(rec, vis)
@@ -1060,14 +1049,14 @@ function UICoopDebug:CatalogPage(p, pid, kind)
 	-- search
 	L.field = ui:box(p, 0, 0, 8, 8, "field")
 	L.hint = self:Label(p, "small", "faint")
-	L.hint:SetText(tr("st_coop_dbg_search_hint"))
+	L.hint:SetText(coop_util.tr("st_coop_dbg_search_hint"))
 	L.edit = self:xml_edit(p)
 	L.sort = self:Btn(p, "btn_sort_" .. pid, "", "chip", function() self:OnSort() end)
 	L.count = self:Label(p, "small", "faint", "r")
 	-- categories
 	L.cats = {}
 	for _, c in ipairs(CATS[kind]) do
-		local b = self:Btn(p, "btn_cat_" .. pid .. "_" .. c, tr("st_coop_dbg_cat_" .. c), "chip", function() self:OnCategory(pid, c) end)
+		local b = self:Btn(p, "btn_cat_" .. pid .. "_" .. c, coop_util.tr("st_coop_dbg_cat_" .. c), "chip", function() self:OnCategory(pid, c) end)
 		b.cat = c
 		L.cats[#L.cats + 1] = b
 	end
@@ -1084,9 +1073,9 @@ function UICoopDebug:CatalogPage(p, pid, kind)
 	L.d_sec = self:Label(p, "small", "faint")
 	L.d_cat = self:Label(p, "small", "dim")
 	L.d_count_h = self:Label(p, "small", "faint")
-	L.d_count_h:SetText(tr("st_coop_dbg_g_count"))
+	L.d_count_h:SetText(coop_util.tr("st_coop_dbg_g_count"))
 	L.d_where_h = self:Label(p, "small", "faint")
-	L.d_where_h:SetText(tr("st_coop_dbg_g_where"))
+	L.d_where_h:SetText(coop_util.tr("st_coop_dbg_g_where"))
 	L.counts = {}
 	for i, n in ipairs(COUNTS) do
 		L.counts[i] = self:Btn(p, "btn_n_" .. pid .. "_" .. n, tostring(n), "chip", function() self:OnCount(n) end)
@@ -1094,14 +1083,14 @@ function UICoopDebug:CatalogPage(p, pid, kind)
 	end
 	L.where = {}
 	for _, at in ipairs({ "inv", "point", "near" }) do
-		local b = self:Btn(p, "btn_where_" .. pid .. "_" .. at, tr("st_coop_dbg_at_" .. at), "chip", function() self:OnWhere(at) end)
+		local b = self:Btn(p, "btn_where_" .. pid .. "_" .. at, coop_util.tr("st_coop_dbg_at_" .. at), "chip", function() self:OnWhere(at) end)
 		b.at = at
 		L.where[#L.where + 1] = b
 	end
 	L.go = self:Btn(p, "btn_go_" .. pid, "", "primary", function() self:OnCatalogGo(pid) end)
 	L.fav = self:Btn(p, "btn_fav_" .. pid, "", "ghost", function() self:OnFav(pid) end)
 	L.pick_hint = self:Label(p, "small", "faint")
-	L.pick_hint:SetText(tr("st_coop_dbg_det_pick"))
+	L.pick_hint:SetText(coop_util.tr("st_coop_dbg_det_pick"))
 	self.page_layout[pid] = function(w, h) self:LayoutCatalog(L, w, h) end
 end
 
@@ -1180,8 +1169,8 @@ function UICoopDebug:LayoutCatalog(L, w, h)
 	local lw = w - dw - GAP * 2
 	-- the toolbar: search, count, sort
 	local sw = self:BtnW(L.sort, 70)
-	self:SetBtnText(L.sort, tr(self.S.sort == "section" and "st_coop_dbg_sort_section" or "st_coop_dbg_sort_name"))
-	sw = max(sw, button_w(tr("st_coop_dbg_sort_section"), D.font), button_w(tr("st_coop_dbg_sort_name"), D.font))
+	self:SetBtnText(L.sort, coop_util.tr(self.S.sort == "section" and "st_coop_dbg_sort_section" or "st_coop_dbg_sort_name"))
+	sw = max(sw, button_w(coop_util.tr("st_coop_dbg_sort_section"), D.font), button_w(coop_util.tr("st_coop_dbg_sort_name"), D.font))
 	ui:place(L.field, 0, 0, lw - sw - GAP, D.btn)
 	ui:place(L.hint, 10, 0, lw - sw - GAP - 90, D.btn)
 	ui:place(L.edit, 10, 0, lw - sw - GAP - 90, D.btn)
@@ -1220,7 +1209,7 @@ function UICoopDebug:BindCatalog(L)
 	local list = self:CatalogList(L)
 	local favs = fav_set()
 	L.count:SetText(tostring(#list))
-	L.empty:SetText(tr(L.kind == "favs" and "st_coop_dbg_empty_favs" or "st_coop_dbg_empty_list"))
+	L.empty:SetText(coop_util.tr(L.kind == "favs" and "st_coop_dbg_empty_favs" or "st_coop_dbg_empty_list"))
 	L.empty:Show(#list == 0)
 	L.scroll = max(0, min(L.scroll, max(0, #list - L.vis)))
 	local b = L.box
@@ -1254,7 +1243,7 @@ function UICoopDebug:BindCatalog(L)
 			ui:place(r.sub, b.w - subw - 22, y, subw, D.row)
 			ui:place(r.star, b.w - 16, y + floor(D.row / 2) - 2, 5, 5)
 			r.name:SetText(e.name)
-			r.sub:SetText(e.kind == "level" and e.sec or (L.kind == "favs" and tr("st_coop_dbg_cat_" .. e.cat) or e.sec))
+			r.sub:SetText(e.kind == "level" and e.sec or (L.kind == "favs" and coop_util.tr("st_coop_dbg_cat_" .. e.cat) or e.sec))
 		else
 			r.icon:Show(false)
 		end
@@ -1303,7 +1292,7 @@ function UICoopDebug:BindDetails(L)
 	ui:place(L.d_sec, x, y + 24, w, 20)
 	L.d_sec:SetText(e.sec)
 	ui:place(L.d_cat, x, y + 44, w, 20)
-	L.d_cat:SetText(tr("st_coop_dbg_cat_" .. e.cat))
+	L.d_cat:SetText(coop_util.tr("st_coop_dbg_cat_" .. e.cat))
 	y = y + 72
 	if show_n then
 		ui:place(L.d_count_h, x, y, w, 20)
@@ -1333,9 +1322,9 @@ function UICoopDebug:BindDetails(L)
 		end
 		y = y + used + 14
 	end
-	local go_text = e.kind == "level" and tr("st_coop_dbg_level_go_btn") or tr("st_coop_dbg_spawn_go")
+	local go_text = e.kind == "level" and coop_util.tr("st_coop_dbg_level_go_btn") or coop_util.tr("st_coop_dbg_spawn_go")
 	self:SetBtnText(L.go, go_text)
-	self:SetBtnText(L.fav, tr(fav_set()[e.key] and "st_coop_dbg_fav_on" or "st_coop_dbg_fav_add"))
+	self:SetBtnText(L.fav, coop_util.tr(fav_set()[e.key] and "st_coop_dbg_fav_on" or "st_coop_dbg_fav_add"))
 	self:SelectBtn(L.fav, fav_set()[e.key] == true)
 	local gh = D.btn + 4
 	local by = max(y, d.y + d.h - 12 - gh - GAP - D.btn)
@@ -1448,7 +1437,7 @@ function UICoopDebug:Page_target(p)
 	local fitems = {}
 	self.faction_btns = {}
 	for _, f in ipairs(FACTIONS) do
-		local b = self:Btn(p, "btn_faction_" .. f, tr(f), "chip", function() self:OnFaction(f) end)
+		local b = self:Btn(p, "btn_faction_" .. f, coop_util.tr(f), "chip", function() self:OnFaction(f) end)
 		b.faction = f
 		self.faction_btns[#self.faction_btns + 1] = b
 		self.target_buttons[#self.target_buttons + 1] = b
@@ -1508,7 +1497,7 @@ function UICoopDebug:Page_me(p)
 	end)
 	if n == 0 then
 		local l = self:Label(p, "small", "faint")
-		l:SetText(tr("st_coop_dbg_tp_alone"))
+		l:SetText(coop_util.tr("st_coop_dbg_tp_alone"))
 		tp[#tp + 1] = { w = 240, place = function(x, y, w, h) ui:place(l, x, y, w, h) end }
 	end
 	self:FlowPage("me", {
@@ -1552,12 +1541,12 @@ function UICoopDebug:Page_world(p)
 	speed[#speed + 1] = { b = self:ActionBtn(p, "time_factor") }
 	local weather = {}
 	for i, wname in ipairs(WEATHERS) do
-		weather[#weather + 1] = { b = self:Btn(p, "btn_weather_" .. i, tr("st_coop_dbg_w_" .. wname), "ghost", function() self:OnWeather(i) end) }
+		weather[#weather + 1] = { b = self:Btn(p, "btn_weather_" .. i, coop_util.tr("st_coop_dbg_w_" .. wname), "ghost", function() self:OnWeather(i) end) }
 	end
 	-- info portion: typed, the server's limit 64 characters
 	local field = ui:box(p, 0, 0, 8, 8, "field")
 	self.info_hint = self:Label(p, "small", "faint")
-	self.info_hint:SetText(tr("st_coop_dbg_info_hint"))
+	self.info_hint:SetText(coop_util.tr("st_coop_dbg_info_hint"))
 	self.info_edit = self:xml_edit(p)
 	local info = { { w = function(w) return min(w, 320) end, place = function(x, y, w, h)
 		ui:place(field, x, y, w, h)
@@ -1581,9 +1570,9 @@ end
 function UICoopDebug:Page_help(p)
 	local ui = self.ui
 	local h1 = self:Label(p, "small", "faint")
-	h1:SetText(tr(self.on and "st_coop_dbg_help_on_title" or "st_coop_dbg_help_off_title"))
+	h1:SetText(coop_util.tr(self.on and "st_coop_dbg_help_on_title" or "st_coop_dbg_help_off_title"))
 	local lines = {}
-	if not self.on then lines[#lines + 1] = tr(self.operator and "st_coop_dbg_help_off_operator" or "st_coop_dbg_help_off") end
+	if not self.on then lines[#lines + 1] = coop_util.tr(self.operator and "st_coop_dbg_help_off_operator" or "st_coop_dbg_help_off") end
 	for _, page in ipairs({ "target", "spawn", "me", "world" }) do
 		local names, seen = {}, {}
 		for _, a in ipairs(client().ACTIONS) do
@@ -1592,15 +1581,15 @@ function UICoopDebug:Page_help(p)
 				names[#names + 1] = client().label_of(a)
 			end
 		end
-		lines[#lines + 1] = tr("st_coop_dbg_page_" .. page) .. ": " .. table.concat(names, ", ")
+		lines[#lines + 1] = coop_util.tr("st_coop_dbg_page_" .. page) .. ": " .. table.concat(names, ", ")
 	end
-	lines[#lines + 1] = tr("st_coop_dbg_help_window")
+	lines[#lines + 1] = coop_util.tr("st_coop_dbg_help_window")
 	local left = ui:label(p, 0, 0, 8, 8, self:St("small", "dim"), "m")
 	left:SetText(table.concat(lines, " \\n \\n"))
 	local h2 = self:Label(p, "small", "faint")
-	h2:SetText(tr("st_coop_dbg_help_console_title"))
+	h2:SetText(coop_util.tr("st_coop_dbg_help_console_title"))
 	local right = ui:label(p, 0, 0, 8, 8, self:St("small", "dim"), "m")
-	right:SetText(tr("st_coop_dbg_help_console"))
+	right:SetText(coop_util.tr("st_coop_dbg_help_console"))
 	self.page_layout.help = function(w, h)
 		local two = w >= 560
 		local cw = two and floor((w - 24) / 2) or w
@@ -1618,9 +1607,9 @@ end
 function UICoopDebug:BuildFeed()
 	local g = self.g
 	self.feed_head = self:Label(g, "small", "faint")
-	self.feed_head:SetText(tr("st_coop_dbg_feed"))
+	self.feed_head:SetText(coop_util.tr("st_coop_dbg_feed"))
 	self.feed_keys = self:Label(g, "small", "faint", "r")
-	self.feed_keys:SetText(tr("st_coop_dbg_keys"))
+	self.feed_keys:SetText(coop_util.tr("st_coop_dbg_keys"))
 	self.feed_rows = {}
 	for i = 1, 6 do
 		local r = {}
@@ -1631,7 +1620,7 @@ function UICoopDebug:BuildFeed()
 		self.feed_rows[i] = r
 	end
 	self.feed_empty = self:Label(g, "small", "faint")
-	self.feed_empty:SetText(tr("st_coop_dbg_feed_empty"))
+	self.feed_empty:SetText(coop_util.tr("st_coop_dbg_feed_empty"))
 end
 
 function UICoopDebug:LayoutFeed()
@@ -1689,7 +1678,7 @@ function UICoopDebug:BuildPopover()
 	P.edge = ui:outline(P.root, 0, 0, 8, 8, "edge")
 	local function row(label_id, choices, get, set, note)
 		local r = { label = self:Label(P.root, "small", "dim"), btns = {}, get = get }
-		r.label:SetText(tr(label_id))
+		r.label:SetText(coop_util.tr(label_id))
 		for _, c in ipairs(choices) do
 			local b = self:Btn(P.root, "btn_set_" .. c.id, c.text, "chip", function()
 				set(c.v)
@@ -1700,29 +1689,40 @@ function UICoopDebug:BuildPopover()
 		end
 		if note then
 			r.note = self:Label(P.root, "small", "faint")
-			r.note:SetText(tr(note))
+			r.note:SetText(coop_util.tr(note))
 		end
 		P.rows[#P.rows + 1] = r
 		return r
 	end
 	local op = {}
 	for _, v in ipairs(OPACITY_STEPS) do op[#op + 1] = { id = "op_" .. v, text = v .. "%", v = v } end
-	row("st_coop_dbg_set_opacity", op, function() return self.S.opacity end, function(v) self.S.opacity = v; save_settings(); self:ApplyGlass() end)
-	local bl = { { id = "blur_0", text = tr("st_coop_dbg_set_off"), v = 0 } }
-	for i = 1, 3 do bl[#bl + 1] = { id = "blur_" .. i, text = tr("st_coop_dbg_set_blur_" .. i), v = i } end
-	P.blur = row("st_coop_dbg_set_blur", bl, function() return self.S.blur end, function(v) self.S.blur = v; save_settings(); self:ApplyGlass() end,
+	row("st_coop_dbg_set_opacity", op, function() return self.S.opacity end, function(v)
+		self.S.opacity = v
+		save_settings()
+		self:ApplyGlass()
+	end)
+	local bl = { { id = "blur_0", text = coop_util.tr("st_coop_dbg_set_off"), v = 0 } }
+	for i = 1, 3 do bl[#bl + 1] = { id = "blur_" .. i, text = coop_util.tr("st_coop_dbg_set_blur_" .. i), v = i } end
+	P.blur = row("st_coop_dbg_set_blur", bl, function() return self.S.blur end, function(v)
+		self.S.blur = v
+		save_settings()
+		self:ApplyGlass()
+	end,
 		"st_coop_dbg_set_blur_na")
 	local dn = {}
-	for _, d in ipairs({ "compact", "normal", "large" }) do dn[#dn + 1] = { id = "dens_" .. d, text = tr("st_coop_dbg_set_dens_" .. d), v = d } end
+	for _, d in ipairs({ "compact", "normal", "large" }) do dn[#dn + 1] = { id = "dens_" .. d, text = coop_util.tr("st_coop_dbg_set_dens_" .. d), v = d } end
 	row("st_coop_dbg_set_density", dn, function() return self.S.density end, function(v)
 		if self.S.density == v then return end
 		self.S.density = v
 		save_settings()
 		self.reopen = true -- every size changes: the window is built again after this click
 	end)
-	local onoff = function(id) return { { id = id .. "_1", text = tr("st_coop_dbg_set_on"), v = true }, { id = id .. "_0", text = tr("st_coop_dbg_set_off"), v = false } } end
-	row("st_coop_dbg_set_confirm", onoff("confirm"), function() return self.S.confirm end, function(v) self.S.confirm = v; save_settings() end)
-	P.reset = self:Btn(P.root, "btn_set_reset", tr("st_coop_dbg_set_reset"), "ghost", self.OnResetWindow)
+	local onoff = function(id) return { { id = id .. "_1", text = coop_util.tr("st_coop_dbg_set_on"), v = true }, { id = id .. "_0", text = coop_util.tr("st_coop_dbg_set_off"), v = false } } end
+	row("st_coop_dbg_set_confirm", onoff("confirm"), function() return self.S.confirm end, function(v)
+		self.S.confirm = v
+		save_settings()
+	end)
+	P.reset = self:Btn(P.root, "btn_set_reset", coop_util.tr("st_coop_dbg_set_reset"), "ghost", self.OnResetWindow)
 	P.root:Show(false)
 end
 
@@ -1795,8 +1795,8 @@ function UICoopDebug:BuildModal()
 	self.modal_edge = ui:outline(root, 0, 0, 8, 8, "error")
 	self.modal_title = self:Label(root, "body", "text")
 	self.modal_text = ui:label(root, 0, 0, 8, 8, self:St("small", "dim"), "m")
-	self.modal_ok = self:Btn(root, "btn_modal_ok", tr("st_coop_dbg_confirm_ok"), "primary", self.OnModalOk)
-	self.modal_no = self:Btn(root, "btn_modal_no", tr("st_coop_dbg_cancel"), "ghost", self.CloseModal)
+	self.modal_ok = self:Btn(root, "btn_modal_ok", coop_util.tr("st_coop_dbg_confirm_ok"), "primary", self.OnModalOk)
+	self.modal_no = self:Btn(root, "btn_modal_no", coop_util.tr("st_coop_dbg_cancel"), "ghost", self.CloseModal)
 	self:ShowModalParts(false)
 end
 
@@ -1827,7 +1827,7 @@ function UICoopDebug:ShowConfirm(id, ctx)
 	local a = client().action(id)
 	self.modal, self.modal_ctx = id, ctx
 	self.modal_title:SetText(trf("st_coop_dbg_confirm_title", client().label_of(a)))
-	local what = tr("st_coop_dbg_confirm_" .. id)
+	local what = coop_util.tr("st_coop_dbg_confirm_" .. id)
 	if id == "release" or id == "inv_clear" then
 		local o = client().object_by_id(ctx.target_id)
 		local name = o and safe(function() return o:name() end)
@@ -1908,7 +1908,7 @@ function UICoopDebug:OnRecordPosition()
 			tostring(a:level_vertex_id()), tostring(a:game_vertex_id())))
 		f:close()
 	end)
-	client().add_line(tr(ok and "st_coop_dbg_recorded" or "st_coop_dbg_err_failed"), ok and "ok" or "err", tr("st_coop_dbg_record"))
+	client().add_line(coop_util.tr(ok and "st_coop_dbg_recorded" or "st_coop_dbg_err_failed"), ok and "ok" or "err", coop_util.tr("st_coop_dbg_record"))
 end
 
 -------------------------------------------------------------------------------
@@ -1931,8 +1931,8 @@ function UICoopDebug:BindMe()
 	for _, r in ipairs(self.flag_rows) do
 		local on = client().flag_on(r.id)
 		r.dot:SetTextureColor(self.ui:color(on and "live" or "idle"))
-		r.state:SetText(tr(on and "st_coop_dbg_flag_on" or "st_coop_dbg_flag_off"))
-		self:SetBtnText(r.btn, tr(on and "st_coop_dbg_btn_off" or "st_coop_dbg_btn_on"))
+		r.state:SetText(coop_util.tr(on and "st_coop_dbg_flag_on" or "st_coop_dbg_flag_off"))
+		self:SetBtnText(r.btn, coop_util.tr(on and "st_coop_dbg_btn_off" or "st_coop_dbg_btn_on"))
 	end
 end
 
@@ -1946,8 +1946,8 @@ function UICoopDebug:BindTarget()
 			self.t_meta:SetText(trf("st_coop_dbg_target_meta", text_or_none(cl.get_target_id()),
 				text_or_none(cl.host_id(o)), text_or_none(safe(function() return o:section() end))))
 		else
-			self.t_name:SetText(tr("st_coop_dbg_no_target"))
-			self.t_meta:SetText(tr("st_coop_dbg_no_target_hint"))
+			self.t_name:SetText(coop_util.tr("st_coop_dbg_no_target"))
+			self.t_meta:SetText(coop_util.tr("st_coop_dbg_no_target_hint"))
 		end
 		for _, b in ipairs(self.target_buttons or {}) do self:EnableBtn(b, has) end
 		if self.actions.faction then self:EnableBtn(self.actions.faction, has and self.faction ~= nil) end
@@ -1972,7 +1972,7 @@ function UICoopDebug:BindOverview()
 		v.faction:SetText(text_or_none(safe(function() return o:character_community() end)))
 		v.rank:SetText(text_or_none(safe(function() return o:character_rank() end)))
 		local rel = safe(function() return o:relation(db.actor) end)
-		v.relation:SetText(RELATIONS[rel] and tr(RELATIONS[rel]) or text_or_none(nil))
+		v.relation:SetText(RELATIONS[rel] and coop_util.tr(RELATIONS[rel]) or text_or_none(nil))
 		v.squad:SetText(text_or_none(safe(function()
 			local sq = get_object_squad(o)
 			if not sq then return nil end
@@ -1982,7 +1982,7 @@ function UICoopDebug:BindOverview()
 		v.story:SetText(text_or_none(safe(function() return get_object_story_id(id) end)))
 	else
 		for _, l in pairs(v) do l:SetText(text_or_none(nil)) end
-		v.name:SetText(tr("st_coop_dbg_no_target"))
+		v.name:SetText(coop_util.tr("st_coop_dbg_no_target"))
 	end
 
 	-- T10: the target's things, counted by section (own mirror)
@@ -1991,7 +1991,10 @@ function UICoopDebug:BindOverview()
 		pcall(function()
 			o:iterate_inventory(function(_, item)
 				local s = item:section()
-				if not counts[s] then counts[s] = 0; order[#order + 1] = s end
+				if not counts[s] then
+					counts[s] = 0
+					order[#order + 1] = s
+				end
 				counts[s] = counts[s] + 1
 			end)
 		end)
@@ -2004,7 +2007,7 @@ function UICoopDebug:BindOverview()
 		elseif s then
 			l:SetText(s .. "  x" .. counts[s])
 		else
-			l:SetText(i == 1 and tr("st_coop_dbg_items_none") or "")
+			l:SetText(i == 1 and coop_util.tr("st_coop_dbg_items_none") or "")
 		end
 	end
 
@@ -2050,9 +2053,9 @@ function UICoopDebug:BindOverview()
 			local life = safe(function() return coop.life_of(pl.id) end)
 			local standing = life == nil or life == "alive" or life == 0
 			l:SetText(trf("st_coop_dbg_player_line", tostring(pl.nick), tostring(pl.id), text_or_none(lvl),
-				tr(standing and "st_coop_dbg_v_standing" or "st_coop_dbg_v_down"), tostring(pl.rtt or 0)))
+				coop_util.tr(standing and "st_coop_dbg_v_standing" or "st_coop_dbg_v_down"), tostring(pl.rtt or 0)))
 		else
-			l:SetText(i == 1 and tr("st_coop_dbg_v_none") or "")
+			l:SetText(i == 1 and coop_util.tr("st_coop_dbg_v_none") or "")
 		end
 	end
 
@@ -2065,8 +2068,8 @@ function UICoopDebug:BindOverview()
 	wv.weather:SetText(text_or_none(safe(function() return level.get_weather() end)))
 	local surge = safe(function() return surge_manager.get_surge_manager().started end)
 	local psi = safe(function() return psi_storm_manager.get_psi_storm_manager().started end)
-	wv.emission:SetText(tr(surge and "st_coop_dbg_v_active" or "st_coop_dbg_v_calm"))
-	wv.psi:SetText(tr(psi and "st_coop_dbg_v_active" or "st_coop_dbg_v_calm"))
+	wv.emission:SetText(coop_util.tr(surge and "st_coop_dbg_v_active" or "st_coop_dbg_v_calm"))
+	wv.psi:SetText(coop_util.tr(psi and "st_coop_dbg_v_active" or "st_coop_dbg_v_calm"))
 end
 
 function UICoopDebug:Refresh()

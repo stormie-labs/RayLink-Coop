@@ -1,3 +1,4 @@
+-- Сервер (srv): слой режима Сервер (docs/MODES.md)
 -- Server layer: map facts for mines and distance-based bribe cancellations.
 -- Co-op already ticks and saves these records in the same host process. In Server,
 -- the map owns the live mine and distance checks, and the world owns the save.
@@ -173,13 +174,13 @@ local function bribe_cancels_set(payload, level_id)
 		end
 	end
 	if changed then
-		local bribe = coop_mods_core.mod("xr_bribe")
+		local bribe = coop_util.module("xr_bribe")
 		if bribe and bribe.try_to_toggle then bribe.try_to_toggle(false) end
 	end
 end
 
 local function install_bribe()
-	local bribe = coop_mods_core.mod("xr_bribe")
+	local bribe = coop_util.module("xr_bribe")
 	if not bribe then return end
 	local _, holder, index = coop_mods_core.find_local(bribe, "M_DATA")
 	if not holder then return end

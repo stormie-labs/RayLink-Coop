@@ -124,7 +124,7 @@ local function stock_shape(m)
 end
 
 local function attach()
-	local m = core.mod("game_fast_travel")
+	local m = coop_util.module("game_fast_travel")
 	local policy = { stock = SCRIPT }
 	if not stock_shape(m) then
 		policy.inactive, policy.reason = true, "game_fast_travel is not the stock script"

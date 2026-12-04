@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - "give how many" (gamedata\scripts\coop_economy_give.script)
 	A player uses a slider to select how many units to give from a multi-unit item.

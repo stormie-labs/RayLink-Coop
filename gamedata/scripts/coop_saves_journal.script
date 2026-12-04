@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop: the journal of a world's saves, $game_saves$\<id>.csaves.json, for the launcher's chronicle (owner 2026-11-13: the
 	launcher lists the saves of a world and starts from any of them). A save itself says where and when it was made only in its

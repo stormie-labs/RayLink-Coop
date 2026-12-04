@@ -155,6 +155,7 @@ end
 
 local modes = dofile("tests/lua/support/modes.lua")
 local function start_mode(W)
+	load_module(W, "coop_util")
 	modes.live(load_module(W, "coop_mode"), function(name) return load_module(W, name) end)
 end
 

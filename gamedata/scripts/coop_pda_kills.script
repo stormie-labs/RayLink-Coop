@@ -23,7 +23,7 @@ end
 
 function on_game_start()
 	if installed or not rawget(_G, "coop") then return end
-	local gs = coop_mods_core.mod("game_statistics")
+	local gs = coop_util.module("game_statistics")
 	if not (gs and gs.increment_statistic and gs.increment_npc_statistic) then return end
 
 	-- G9-1 also redirects proxy stats. Install it first so these five stats take just one route regardless

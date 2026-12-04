@@ -86,8 +86,15 @@ local SHARE = {
 	end,
 	reward_exact_money = function(p) return tonumber(p[1]) or 1 end,
 	reward_item = function(p) return 0, { p[1] } end,
-	reward_random_item = function(p) if #p > 0 then return 0, { p[math_random(#p)] } end return 0 end,
-	give_actor = function(p) local t = {} for _, v in pairs(p) do t[#t + 1] = v end return 0, t end,
+	reward_random_item = function(p)
+		if #p > 0 then return 0, { p[math_random(#p)] } end
+		return 0
+	end,
+	give_actor = function(p)
+		local t = {}
+		for _, v in pairs(p) do t[#t + 1] = v end
+		return 0, t
+	end,
 	give_letter = function(p) return 0, { p[1] } end,
 	drx_sl_reward_random_rifle = "relay",
 	drx_sl_reward_random_artefact = "relay",
@@ -195,7 +202,7 @@ local function patch_condlist_effects()
 		if type(orig) == "function" then
 			xe[name] = function(actor, npc, p, ...)
 				if not coop_util.active() then return orig(actor, npc, p, ...) end
-				if qc.is_client() then
+				if coop_mode.is_player_mirror() then
 					if qc.in_condlist() then
 						stats.suppressed = stats.suppressed + 1
 						return
@@ -264,7 +271,7 @@ end
 
 -- Client: a story effect for this player's own actor (rank, reputation, random rifle, ...).
 local function client_on_relay(t, from)
-	if from ~= 0 or not qc.is_client() or type(t.f) ~= "string" or SHARE[t.f] ~= "relay" then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() or type(t.f) ~= "string" or SHARE[t.f] ~= "relay" then return end
 	local f = xr_effects[t.f]
 	if type(f) == "function" then f(db.actor, nil, params_of(t)) end
 end
@@ -320,9 +327,9 @@ local function patch_host_effects()
 			fx_orig[name] = raw
 			local orig = noted_run(name, raw)
 			xe[name] = function(actor, npc, p, ...)
-				if not qc.is_client() then return orig(actor, npc, p, ...) end
+				if not coop_mode.is_player_mirror() then return orig(actor, npc, p, ...) end
 				if qc.in_condlist() then return end -- the host's logic makes it
-				if qc.client_live() then
+				if qc.live_player_mirror() then
 					local t = params_flat(p, { f = name, n = npc_host_id(actor, npc) })
 					if qc.request_host_action("fx", t) then stats.forwarded = stats.forwarded + 1 end
 				end
@@ -337,9 +344,9 @@ local function patch_host_effects()
 		local own = noted_run("mlr_spawn_item", function(_, _, p, ...) return raw(p[1], ...) end)
 		local function orig(name, ...) return own(nil, nil, { name }, ...) end
 		mu.spawn_item = function(name, ...)
-			if not qc.is_client() then return orig(name, ...) end
+			if not coop_mode.is_player_mirror() then return orig(name, ...) end
 			if qc.in_condlist() then return end
-			if qc.client_live() and type(name) == "string" then
+			if qc.live_player_mirror() and type(name) == "string" then
 				qc.request_host_action("fx", { f = "mlr_spawn_item", p1 = name })
 				stats.forwarded = stats.forwarded + 1
 			end
@@ -353,7 +360,7 @@ local function patch_host_effects()
 		local own = noted_run("fanat_training_2", function(_, _, _, ...) return raw(...) end)
 		local function orig(...) return own(nil, nil, nil, ...) end
 		dm.give_task_fanat_training_2 = function(...)
-			if not qc.client_live() then return orig(...) end
+			if not qc.live_player_mirror() then return orig(...) end
 			-- the task and the artefact in Fanatic's stash: the host does both, the task is this player's
 			qc.request_host_action("fx", { f = "fanat_training_2" })
 			stats.forwarded = stats.forwarded + 1
@@ -367,7 +374,7 @@ local function patch_host_effects()
 		local own = noted_run("isg_companion_squad", function(_, _, _, ...) return raw(...) end)
 		local function orig(...) return own(nil, nil, nil, ...) end
 		dl.spawn_pass_hall_isg_companion_squad = function(...)
-			if not qc.client_live() then return orig(...) end
+			if not qc.live_player_mirror() then return orig(...) end
 			-- Crossfire (dialogs_lostzone_hb.xml): the squad is the host's to make, nothing retries a refused one
 			qc.request_host_action("fx", { f = "isg_companion_squad" })
 			stats.forwarded = stats.forwarded + 1
@@ -434,7 +441,7 @@ local function patch_client_guards()
 			local orig = xe[name]
 			if type(orig) == "function" then
 				xe[name] = function(...)
-					if qc.is_client() then
+					if coop_mode.is_player_mirror() then
 						stats.guards = stats.guards + 1
 						return ret or nil
 					end
@@ -448,7 +455,7 @@ local function patch_client_guards()
 			local orig = xc[name]
 			if type(orig) == "function" then
 				xc[name] = function(...)
-					if qc.is_client() then return false end
+					if coop_mode.is_player_mirror() then return false end
 					return orig(...)
 				end
 			end
@@ -507,7 +514,7 @@ local function patch_helmets()
 		if type(orig) == "function" then
 			dy[fname] = function(...)
 				local r = orig(...)
-				if qc.client_live() then
+				if qc.live_player_mirror() then
 					qc.request_host_action("helmet", { k = kind })
 				elseif qc.host_party() then
 					host_share_helmet(kind, coop_util.self_peer())
@@ -550,7 +557,7 @@ local function patch_new_storylines()
 	local client_side = xe.ht_add_mine
 	local own_mine = noted_run("ht_add_mine", mine) -- the host's own mine counts once per world
 	xe.ht_add_mine = function(actor, npc, p, ...)
-		if qc.is_client() then return client_side(actor, npc, p, ...) end
+		if coop_mode.is_player_mirror() then return client_side(actor, npc, p, ...) end
 		return own_mine(actor, npc, p)
 	end
 end

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - task rewards for the whole group (gamedata\scripts\coop_reward_group.script). Host only.
 	Test: tests\lua\test_reward_group.lua. Handed out by coop_tasks.

@@ -1,4 +1,4 @@
--- Ядро: без проверок режима (docs/MODES.md).
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Personal drug timers and base portrait: joints with the stock alife_storage_manager, bind_stalker,
 -- bind_stalker_ext and surge_manager. Each player supplies their own pdata. A server ghost supplies none.
 --   player_actor() -> this process's character in a session when it is a player's, else nil (a server ghost, single player)

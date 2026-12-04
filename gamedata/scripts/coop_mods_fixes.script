@@ -211,7 +211,7 @@ local function empty_iter() return nil end
 
 local function spairs_guard(name, orig)
 	return function(t, ...)
-		if t ~= nil or not core.is_client() then return orig(t, ...) end
+		if t ~= nil or not coop_mode.is_player_mirror() then return orig(t, ...) end
 		stats.spairs = stats.spairs + 1
 		local info = debug.getinfo(2, "Sl")
 		local at = info and (tostring(info.short_src) .. ":" .. tostring(info.currentline)) or "?"
@@ -341,7 +341,7 @@ function guard_relations()
 	local m = core.mod("game_relations")
 	if not core.wrap(m, "reset_all_relations", "game_relations.reset_all_relations", function(stock)
 		return function()
-			if core.is_client() then
+			if coop_mode.is_player_mirror() then
 				once("relations client", "game_relations.reset_all_relations: nothing is written on a client, the table is the host's")
 				return
 			end
@@ -443,7 +443,7 @@ end
 -- The psy table is a per-player key of coop_economy_mdata (polled every 15 s): a reset goes to the host now.
 local function psy_report()
 	local em = rawget(_G, "coop_economy_mdata")
-	if core.live_client() and em and type(em.send_player_keys) == "function" then pcall(em.send_player_keys) end
+	if core.live_player_mirror() and em and type(em.send_player_keys) == "function" then pcall(em.send_player_keys) end
 end
 
 -- A lethal psy health of a player kept alive: lifted to the floor, or the stock would start the scene again (or a build's
@@ -568,7 +568,7 @@ local function sleep_tick()
 			sleep.pushed = q
 			core.to_all("sleepy_max", { v = q })
 		end
-	elseif core.live_client() then
+	elseif core.live_player_mirror() then
 		local q = quant(own_sleepiness())
 		if q ~= sleep.sent then
 			sleep.sent = q

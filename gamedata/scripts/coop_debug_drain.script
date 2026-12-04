@@ -22,7 +22,6 @@ local tostring, tonumber, type, ipairs, pcall = tostring, tonumber, type, ipairs
 
 local core = coop_mods_core
 
-local function log(tag, fmt, ...) core.log(tag, fmt, ...) end
 
 local DRAIN_MS, DRAIN_MIN = 15000, 0.005
 local drain = { start = nil, health = nil, hits = 0, lines = 0, apply = "none", apply_at = nil }
@@ -57,7 +56,7 @@ local function vitals_text()
 		v = ok and tonumber(v) or nil
 		return v and string.format("%.3f", v) or "?"
 	end
-	local ap = core.mod("arszi_psy")
+	local ap = coop_util.module("arszi_psy")
 	local ok_psy, psy = pcall(function() return ap and ap.get_psy_health and ap.get_psy_health() end)
 	local health = body_parts()
 	local parts = health and string.format("%s/%s", tostring(health.head), tostring(health.torso)) or "-"
@@ -86,7 +85,7 @@ local function respawn_after()
 	if not db.actor then return end
 	fresh.count = fresh.count + 1
 	note_apply("respawn: a fresh body")
-	log("respawn", "fresh body: before %s | after %s", before, vitals_text())
+	core.log("respawn", "fresh body: before %s | after %s", before, vitals_text())
 end
 
 -- Every on_game_start has run by the first update: the closing listener goes after every adapter's reset. A respawn that came
@@ -160,7 +159,7 @@ local function drain_line(fell)
 		return num(ok and v or nil)
 	end
 	local function call(modname, f)
-		local m = core.mod(modname)
+		local m = coop_util.module(modname)
 		if not (m and core.fn(m, f)) then return "-" end
 		local ok, v = pcall(m[f])
 		return ok and v ~= nil and tostring(v) or "-"
@@ -185,10 +184,10 @@ local function drain_line(fell)
 	local satiety = field("satiety")
 	local ok_sat, sat = pcall(function() return a:cast_Actor():conditions():GetSatiety() end)
 	if ok_sat and type(sat) == "number" then satiety = string.format("%.3f", sat) end
-	local ap = core.mod("arszi_psy")
+	local ap = coop_util.module("arszi_psy")
 	local ok_psy, psy = pcall(function() return ap and ap.get_psy_health and ap.get_psy_health() end)
 	drain.lines = drain.lines + 1
-	log("drain", "health %s fell %.3f in %d s with no hit: psy %s (arszi %s), BHS hp/timed %s, sprint %s, satiety %s, thirst %s, "
+	core.log("drain", "health %s fell %.3f in %d s with no hit: psy %s (arszi %s), BHS hp/timed %s, sprint %s, satiety %s, thirst %s, "
 		.. "sleepiness %s, radiation %s, bleeding %s; %s; players: %s; last co-op apply: %s%s", field("health"), fell, DRAIN_MS / 1000,
 		field("psy_health"), ok_psy and type(psy) == "number" and string.format("%.3f", psy) or "-", parts, sprint, satiety,
 		call("actor_status_thirst", "get_last_drink"), call("actor_status_sleep", "get_last_sleep"), field("radiation"),

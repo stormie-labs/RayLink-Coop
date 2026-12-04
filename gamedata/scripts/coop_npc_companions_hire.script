@@ -227,7 +227,7 @@ function room_on_decider(full, from, npc, dialog)
 	if kind == "squad" and not HIRE_DIALOGS[dialog] then return true end
 	if not (started and kind and npc) then return true end
 	local core = coop_mods_core
-	local m = core.mod(kind == "one" and IRC or "dialogs_axr_companion")
+	local m = coop_util.module(kind == "one" and IRC or "dialogs_axr_companion")
 	local f = m and core.fn(m, kind == "one" and "is_room_for_one_in_actor_squad" or "is_room_in_actor_squad")
 	if not f then return true end -- no such rule in this game
 	asking = from
@@ -292,7 +292,7 @@ end
 -- A file local of txr_paid_companions on this process (its dialog_squad, its money_N_base).
 local function stock_local(name)
 	local core = coop_mods_core
-	local m = core.mod(TP)
+	local m = coop_util.module(TP)
 	if not m then return nil end
 	return (core.find_local(m, name))
 end
@@ -380,7 +380,7 @@ end
 -- honest player never sends one (the paid dialog wants is_not_actor_companion): an always-on guard.
 function paid_register(from, npc, squad)
 	local days = paid_days(from, npc)
-	local tp = coop_mods_core.mod(TP)
+	local tp = coop_util.module(TP)
 	local book = tp and tp.paid_companions
 	local running = days == nil and squad ~= nil and type(book) == "table" and book[squad.id] ~= nil
 	return coop_trust.guard("comp_paid_renew", not running, "contract of %s by player #%s: a register with nothing paid, the running one stays",
@@ -394,7 +394,7 @@ end
 -- it broke (then the second value is true, reported).
 local function ask(script, name, actor, npc, who)
 	local core = coop_mods_core
-	local m = core.mod(script)
+	local m = coop_util.module(script)
 	local f = m and core.fn(m, name)
 	if not f then return nil end
 	local ok, res
@@ -503,7 +503,7 @@ function recruit_one(full, t, from, npc)
 		return
 	end
 	local core = coop_mods_core
-	local util = core.mod("stalker_cloning_utility")
+	local util = coop_util.module("stalker_cloning_utility")
 	local clone = util and core.fn(util, "clone_stalker")
 	if not clone then return end
 	local paid, price, who = nil, nil, nil
@@ -588,7 +588,7 @@ end
 -------------------------------------------------------------------------------
 local function install_count()
 	local core = coop_mods_core
-	local ac = core.mod("axr_companions")
+	local ac = coop_util.module("axr_companions")
 	if ac then core.wrap(ac, "get_companion_count", "axr_companions.get_companion_count (companions per player)", counting) end
 end
 

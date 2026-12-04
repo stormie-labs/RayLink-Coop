@@ -198,7 +198,7 @@ local function install(visual)
 	if not scoped then return end
 	local attached, hit = C.wrap(visual, "npc_on_before_hit", BANKS, function(original)
 		return function(npc, h, ...)
-			if P.is_client() then return end
+			if coop_mode.is_player_mirror() then return end
 			if not P.host_on() then return original(npc, h, ...) end
 			return scoped(h and h.draftsman, false, original, npc, h, ...)
 		end

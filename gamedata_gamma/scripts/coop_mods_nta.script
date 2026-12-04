@@ -40,8 +40,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 
 local core = coop_mods_core
 local function world_active() return core.active() and coop_mode.decides_world() end
-local function log(fmt, ...) core.log("nta", fmt, ...) end
-
 -- The tasks whose status functor is evaluated for the group: tasks_<task>.script puts <task>_task_status_functor into
 -- task_status_functor.
 local GROUP_TASKS = { "house_of_horrors", "no_step_back", "hold_the_ground", "big_game", "baba_yaga", "mirage", "nta_stash" }
@@ -159,7 +157,7 @@ local function party_functor(name, orig)
 				core.report("nta", name, r2)
 			elseif tsk.stage ~= pre then
 				st.party_stage = st.party_stage + 1
-				log("%s: stage %s -> %s by player #%s", task_id, tostring(pre), tostring(tsk.stage), tostring(p.peer))
+				core.log("nta", "%s: stage %s -> %s by player #%s", task_id, tostring(pre), tostring(tsk.stage), tostring(p.peer))
 				pass_stage = nil
 				if r2 == "fail" then return nil end
 				return r2
@@ -262,9 +260,9 @@ local function teleport_wrapper(label, dest_of, forced_from)
 			if ok and dest then
 				core.teleport(peer, dest)
 				st.teleports = st.teleports + 1
-				log("%s: player #%s moved", label, tostring(peer))
+				core.log("nta", "%s: player #%s moved", label, tostring(peer))
 			else
-				log("! %s: destination unknown, player #%s not moved", label, tostring(peer))
+				core.log("nta", "! %s: destination unknown, player #%s not moved", label, tostring(peer))
 			end
 		end
 	end
@@ -365,7 +363,10 @@ local function sample_mirage(mi, npc)
 	if not (nu and nu.actor_on_level(nu.levels.zaton)) then return end
 	local id = npc:id()
 	local who = mirage_player(true)
-	if not who then mirage_weapons[id] = nil; return end
+	if not who then
+		mirage_weapons[id] = nil
+		return
+	end
 	local item = who:active_item()
 	local sec = item and IsWeapon(item) and not nu.is_melee(item) and item:section() or "wpn_pkp"
 	local visual = visual_base[who:get_visual_name()]
@@ -542,7 +543,7 @@ end
 
 local function on_kill_order()
 	if not db.actor then return end
-	log("killed by Prometheus' revenge")
+	core.log("nta", "killed by Prometheus' revenge")
 	db.actor:kill(db.actor)
 end
 
@@ -1081,7 +1082,7 @@ local function late_install()
 	if late_done then return end
 	late_done = true
 	local ok, n = pcall(install_functors)
-	if not ok then core.report("nta", "functors", n) else log("%d task functor(s) evaluated for the group", n) end
+	if not ok then core.report("nta", "functors", n) else core.log("nta", "%d task functor(s) evaluated for the group", n) end
 	ok, n = pcall(rebind_living_fire)
 	if not ok then core.report("nta", "living fire", n) end
 	-- The character checks wrap the group checks, so an explicitly selected actor is never substituted.

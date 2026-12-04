@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - movement speed diagnostic (gamedata\scripts\coop_mods_speed.script).
 

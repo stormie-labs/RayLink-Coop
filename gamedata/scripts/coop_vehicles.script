@@ -65,7 +65,7 @@ local function install_level_change()
 	local core = coop_mods_core
 	-- axr_main can have loaded the module under the VFS's lowercase filename.
 	local name = rawget(_G, "levelchangecars") and "levelchangecars" or "LevelChangeCars"
-	local cars = core.mod(name)
+	local cars = coop_util.module(name)
 	local wrapped, original = core.wrap(cars, changing, "LevelChangeCars before level change", function(orig)
 		return function(...)
 			local vehicle = player_vehicle()

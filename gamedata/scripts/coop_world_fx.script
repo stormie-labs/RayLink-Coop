@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - world group: what host-side scripts draw and play reaches the clients (coop_world_fx.script)
 
@@ -537,7 +538,7 @@ end
 
 local function on_effect(f, what)
 	return function(args, from)
-		if from ~= 0 or not P.is_client() then return end
+		if from ~= 0 or not coop_mode.is_player_mirror() then return end
 		local ok, err = pcall(f, args)
 		if not ok then report(what, err) end
 	end
@@ -595,4 +596,4 @@ function on_game_start()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 end
 
-function _stats() return stats end
+local function _stats() return stats end

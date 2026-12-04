@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the ranking list of the PDA "Statistics" tab on a client (gamedata\scripts\coop_pda_rankings.script)
 
@@ -45,7 +46,7 @@ local function report(what, err)
 	qc.report(TAG, what, err)
 end
 
-local function live_client() return qc.client_live() end
+
 
 local function request()
 	if not db.actor then return end
@@ -60,7 +61,7 @@ end
 -- Every answer to this client (ours or coop_quests_pda's): the list is complete when all its parts are in. Only the host
 -- answers (from == 0); the payload is read for its part numbers only, coop_quests_pda takes the list itself.
 local function on_rank(t, from)
-	if from ~= 0 or not qc.is_client() then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() then return end
 	local q, k, m = tonumber(t.q), tonumber(t.k), tonumber(t.m)
 	if not (q and k and m and m >= 1 and m <= 20 and k >= 1 and k <= m) then return end
 	if not state.parts or state.parts.q ~= q then state.parts = { q = q, got = 0, m = m } end
@@ -104,7 +105,7 @@ local function install()
 	end
 	local inner = p.coc_rankings_can_show
 	p.coc_rankings_can_show = function(index, ...)
-		if not live_client() then return inner(index, ...) end
+		if not qc.live_player_mirror() then return inner(index, ...) end
 		local now = time_global()
 		if index == 1 and (now - state.last_call > GAP_MS or now - state.last_req >= REFRESH_MS) then
 			request()

@@ -18,14 +18,12 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 
 local core = coop_mods_core
 local TAG = "starting_loadouts"
-local function log(fmt, ...) core.log(TAG, fmt, ...) end
-
 local installed = {}
 local st = { gs_throw = 0, gs_pick = 0, refused = 0 }
 
 local function refuse(what, from, why)
 	st.refused = st.refused + 1
-	log("%s from #%s refused: %s", what, tostring(from), why)
+	core.log(TAG, "%s from #%s refused: %s", what, tostring(from), why)
 end
 
 -- A released glowstick stays spent until its object is gone (coop_mods_core.spend / spent): the online release queues
@@ -119,7 +117,11 @@ local function host_gs_throw(t, from)
 	local lv, gv = who:level_vertex_id(), who:game_vertex_id() -- never taken from the network
 	local pos = vector():set(x, y, z)
 	if not (pos:distance_to_sqr(who:position()) <= 9) then return refuse("gs_throw", from, "not at the player") end -- NaN too
-	local function unit(v) v = tonumber(v) or 0 if v ~= v then return 0 end return math.max(-1, math.min(1, v)) end
+	local function unit(v)
+		v = tonumber(v) or 0
+		if v ~= v then return 0 end
+		return math.max(-1, math.min(1, v))
+	end
 	local dir = vector():set(unit(t.dx), unit(t.dy), unit(t.dz))
 	local charge = math.max(0, math.min(1, tonumber(t.c) or 0.01))
 	local iid = core.lid(tonumber(t.i))
@@ -164,7 +166,7 @@ local function host_gs_pick(t, from)
 end
 
 local function client_gs_key(key)
-	if not (core.live_client() and db.actor) then return end
+	if not (core.live_player_mirror() and db.actor) then return end
 	if dik_to_bind(key) ~= key_bindings.kUSE then return end
 	if _GUIs and not is_empty(_GUIs) then return end
 	if not game.hud_motion_allowed() or game.only_movekeys_allowed() then return end
@@ -256,7 +258,7 @@ local function await_client()
 	if settled then return true end
 	if coop_mode.decides_world() or coop_mode.leads_here() then
 		settled = true
-	elseif core.is_client() then
+	elseif coop_mode.is_player_mirror() then
 		settled = true
 		local ok, e = pcall(gs_clear_local_table)
 		if not ok then core.report(TAG, "glowstick table", e) end
@@ -298,11 +300,14 @@ local function install_cleanup()
 				if state.done then return true end
 				-- The first stock pass schedules the second even when its inventory is empty.
 				-- Only short-circuit on an empty inventory after running the original once.
-				if actor and state.next_try and not has_knife(actor) then state.done = true; return true end
+				if actor and state.next_try and not has_knife(actor) then
+					state.done = true
+					return true
+				end
 				local now = time_global()
 				if now - state.started >= WAIT_MS then
 					state.done = true
-					log("%s: removal still unconfirmed after %d ms", key, WAIT_MS)
+					core.log(TAG, "%s: removal still unconfirmed after %d ms", key, WAIT_MS)
 					return true
 				end
 				if not actor then return false end -- Live can precede the Lua actor
@@ -313,7 +318,10 @@ local function install_cleanup()
 				if not ok then core.report(TAG, key, err) end
 				-- A release call's return is not an acknowledgement. Several objects
 				-- may share a section; continue until the inventory confirms all gone.
-				if not has_knife(actor) then state.done = true; return true end
+				if not has_knife(actor) then
+					state.done = true
+					return true
+				end
 				return false
 			end
 		end, CLEANUP_MOD, { required = true })

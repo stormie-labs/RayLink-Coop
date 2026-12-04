@@ -1,7 +1,6 @@
--- Anomaly Coop: the code scope the callback router keeps for the engine's writer gate (TZ Р32, temp\r30\design\R32-final.md §1 W2a,
--- §6 test_route_scope.lua): every wrapper of gamedata\scripts\coop_route.script is registered with its domain and stays on the Lua
--- stack while its handler runs, so the engine reads the scope of a script write from the live stack (coop_router.cpp l_scope,
--- writer_refuses). A time event and a unique call keep the scope of the code that set them: "a timer set in host code keeps host".
+-- The callback router registers each wrapper with its domain and keeps it on the Lua stack while the handler runs.
+-- The engine's writer gate reads the scope of the write from the live stack (coop_router.cpp l_scope, writer_refuses).
+-- A time event or unique call keeps the scope of the code that sets it.
 -- The engine half is stood in below exactly as coop_router.cpp does it (a weak table wrapper -> domain; the innermost registered
 -- frame wins). Run: tools\test_lua.cmd route_scope
 

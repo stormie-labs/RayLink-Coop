@@ -21,7 +21,7 @@
 	    wrappers swap _G.save_var for the time of the stock call (above whatever chain is installed), so neither order routes
 	    a chain key to the authority.
 	  - Info names cannot be namespaced (condlists and dialog XML read them raw): they are kept from colliding by LEADER
-	    CLAIMS. claim_of(H) = the faction whose chain has H as its current leader or holds an open drx_sl_<H>_* task. The
+	    CLAIMS. A faction claims its current leader and the leaders of its open drx_sl_<H>_* tasks. The
 	    co-op meet_random_honcho(faction) skips leaders claimed by another faction and tests enemies against the chain's
 	    faction; setup_chain skips a start leader claimed by another faction (Sultan: bandit / renegade, Dushman: killer /
 	    isg) and goes straight to a meet task.
@@ -47,11 +47,8 @@
 		coop_srv_storyline.chains_on() -> bool
 		coop_srv_storyline.with_chain(faction, fn, ...) -> fn's results   (authority with chains on; else fn(...) as it is)
 		coop_srv_storyline.owner_of_task(task_id) -> faction | nil          (authority with chains on; nil elsewhere)
-		coop_srv_storyline.claim_of(honcho) -> faction | nil                (authority with chains on; nil elsewhere)
-		coop_srv_storyline.has_chain(faction) -> bool                       (authority with chains on)
 		coop_srv_storyline.setup_chain(faction) -> bool, cancel_chain(faction) -> bool   (authority with chains on)
 		coop_srv_storyline.meet_random_honcho(faction)                      (authority, inside or outside with_chain)
-		coop_srv_storyline.run_for_task(task_id, peer, fn, ...)             (authority: fn under the task's owner, else peer's faction)
 		coop_srv_storyline.client_may_write(key) -> bool                    (authority: may a client's coop_tvd write this pstor key)
 		coop_srv_storyline.may_take(task_id, peer) -> bool                  (authority: may this player take this task; for coop_tasks)
 	  coop_tasks asks the last two as coop_conditions_stock.client_may_write / may_take: these go over them from when_srv.
@@ -291,11 +288,6 @@ function client_may_write(k)
 	return not KEYS[base] and k:find("@", 1, true) == nil
 end
 
-function has_chain(f)
-	local s = auth_on() and store(false)
-	return s and s.chains[f] == true or false
-end
-
 local function chain_list()
 	local s = store(false)
 	local out = {}
@@ -319,11 +311,6 @@ local function claim_raw(h)
 		end
 	end
 	return nil
-end
-
-function claim_of(h)
-	if not auth_on() then return nil end
-	return claim_raw(h)
 end
 
 local function claimed_by_other(h, f)
@@ -609,16 +596,6 @@ local function chain_for_effect()
 		if known(f) then return f end
 	end
 	return world_faction()
-end
-
-function run_for_task(id, peer, fn, ...)
-	if not auth_on() then return fn(...) end
-	local f = owner_of_task(id)
-	if not f then
-		local cf = mod("coop_faction")
-		f = cf and type(peer) == "number" and call(cf.faction_of, peer) or nil
-	end
-	return with_chain(known(f) and f or world_faction(), fn, ...)
 end
 
 -------------------------------------------------------------------------------

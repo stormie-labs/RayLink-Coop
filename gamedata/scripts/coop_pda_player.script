@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - PDA data that is the player's own and lives in the script storage (gamedata\scripts\coop_pda_player.script)
 

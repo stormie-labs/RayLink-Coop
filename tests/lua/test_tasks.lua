@@ -26,7 +26,9 @@ local function machine(role, self_peer)
 	local M = { role = role, self_peer = self_peer, log = {}, handlers = {}, sent = {} }
 	-- The engine loads the common helpers and task parts into this machine on first use.
 	local env = setmetatable({}, { __index = function(_, k)
-		if type(k) == "string" and (k == "coop_util" or k == "coop_codec" or k:find("^coop_tasks_")) then return M.load(k) end
+		if type(k) == "string" and (k == "coop_util" or k == "coop_codec" or k == "coop_trust" or k:find("^coop_tasks_")) then
+			return M.load(k)
+		end
 		return _G[k]
 	end })
 	env._G = env

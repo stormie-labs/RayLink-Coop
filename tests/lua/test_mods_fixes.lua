@@ -50,13 +50,13 @@ local function logged(pat)
 end
 coop = {}
 CLIENT = false
--- the real adapter core (its log, wrap and install), with the question of the machine kind answered by the test
+coop_mode = { is_player_mirror = function() return CLIENT end }
+-- Use the real adapter core and supply the facade answer from the fixture.
 do
 	local f = assert(loadfile(assert(our_file("scripts", "coop_mods_core.script"))))
 	local m = setmetatable({}, { __index = _G })
 	setfenv(f, m)
 	f()
-	m.is_client = function() return CLIENT end
 	coop_mods_core = m
 end
 CALLBACKS = {}

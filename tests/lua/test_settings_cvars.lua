@@ -96,6 +96,7 @@ local function make_world(set, peer, cvar, saved, level_name, stash)
 	}
 	w.axr_main = { config = setmetatable({ data = { options = {}, mcm = {} } }, { __index = w.ini_file_ex }) }
 
+	load_script(w, "coop_util")
 	local facade = load_script(w, "coop_mode")
 	local answers = { applies = function() return w.active end }
 	if w.coop.is_client() then

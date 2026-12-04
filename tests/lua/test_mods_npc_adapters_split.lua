@@ -190,7 +190,7 @@ for _, name in ipairs(ADAPTERS) do
 end
 
 -- The adapters of the stealth, tilt, silent kill and Sin mods, moved out of the NPC group's common files. Stealth
--- Overhaul's player banks keep the NPC group's own questions of their exact move (coop_npc_players.host_on, is_client).
+-- Overhaul's player banks ask the world owner and the facade's player-mirror question.
 local FACADE_ONLY = { coop_mods_gamma_sin_mutants = true, coop_mods_stealth_kill_detection = true,
 	coop_mods_weapon_cover_tilt = true }
 for _, name in ipairs(NEW_ADAPTERS) do

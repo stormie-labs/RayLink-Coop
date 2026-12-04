@@ -752,7 +752,7 @@ end
 
 -- The bet (a dialog action on the bettor's machine).
 local function route_bet()
-	if P.is_client() then
+	if coop_mode.is_player_mirror() then
 		P.send("arena.bet", {}, 0)
 		return
 	end
@@ -1576,7 +1576,7 @@ local function patch_cutscene()
 				stats.still_cuts = stats.still_cuts + 1
 				return
 			end
-			self.coop_tell = P.is_client() or nil
+			self.coop_tell = coop_mode.is_player_mirror() or nil
 			local r = zone_enter(self, ...)
 			own_spot()
 			return r
@@ -1908,7 +1908,7 @@ end
 local function save_state(m_data)
 	m_data.coop_arena_gear = (mine == "fight" and true) or mine or nil
 	local prizes = {}
-	if not P.is_client() then
+	if not coop_mode.is_player_mirror() then
 		for n, ids in pairs(fighters_of) do prizes[#prizes + 1] = { n = n, ids = ids } end
 	end
 	local fsave = fight and { id = fight.id, n = fight.n, ids = fight.ids, hold = fight.hold or nil } or nil
@@ -1928,7 +1928,7 @@ local function load_state(m_data)
 	bar_attempt, world_attempt, world_decision = nil, nil, nil
 	pit_fresh = true
 	-- the ledger is the world's: a client loads the host's world, it is not his
-	if type(a) ~= "table" or P.is_client() then return end
+	if type(a) ~= "table" or coop_mode.is_player_mirror() then return end
 	last_abort = tonumber(a.last_abort) or 0
 	aborting = a.aborting
 	bar_attempt, world_attempt, world_decision = a.bar_attempt, a.world_attempt, a.world_decision

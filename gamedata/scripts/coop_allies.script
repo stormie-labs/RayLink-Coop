@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - allies UI (W6): player colours and the state of other players (gamedata\scripts\coop_allies.script)
 
@@ -97,11 +98,6 @@ end
 local function pal()
 	if not palette then palette = load_palette() end
 	return palette
-end
-
-function reload_palette()
-	palette = nil
-	return pal()
 end
 
 function slot(peer)

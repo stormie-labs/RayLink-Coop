@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the client of the co-op debug (gamedata\scripts\coop_debug_client.script), docs\DEBUG_DESIGN.md B.5, B.8, C, D
 
@@ -34,24 +35,15 @@ local function log(fmt, ...)
 	pcall(pf, "%s", "[coop-dbg] " .. (ok and line or tostring(fmt)))
 end
 
-function tr(id)
-	local g = rawget(_G, "game")
-	if g and type(g.translate_string) == "function" then
-		local ok, s = pcall(g.translate_string, id)
-		if ok and type(s) == "string" then return s end
-	end
-	return id
-end
-
 -- a translated line with arguments; a broken format shows the id's text as it is
 function trf(id, ...)
-	local s = tr(id)
+	local s = coop_util.tr(id)
 	local ok, out = pcall(string.format, s, ...)
 	return ok and out or s
 end
 
 local function has_text(id)
-	return tr(id) ~= id
+	return coop_util.tr(id) ~= id
 end
 
 local function now()
@@ -176,9 +168,9 @@ function object_by_id(id)
 	return ok and obj or nil
 end
 
--- The object under the crosshair when F7 was pressed (o1 of the stock), and the one before (o2).
--- An engine wrapper can be freed between frames. Keep only the local ids and resolve them at the point of use.
-local target_id, previous_id
+-- The object under the crosshair when F7 was pressed.
+-- An engine wrapper can be freed between frames. Keep its local id and resolve it at the point of use.
+local target_id
 
 function capture_target()
 	local ok, id = pcall(function()
@@ -186,7 +178,6 @@ function capture_target()
 		return obj and object_id(obj)
 	end)
 	id = ok and id or nil
-	if id ~= target_id then previous_id = target_id end
 	target_id = id
 	return id
 end
@@ -199,10 +190,6 @@ function get_target()
 	return object_by_id(target_id)
 end
 
-function get_previous()
-	return object_by_id(previous_id)
-end
-
 -- the id of an object in the host's numbering (the request names objects so)
 function host_id(obj)
 	local id = obj and object_id(obj)
@@ -212,66 +199,17 @@ function host_id(obj)
 	return ok and h or nil
 end
 
--- The command registry shared with the server (coop_debug_cmds, package 2): its class tables say what the stock spawners spawn.
-local function registry()
-	local r = rawget(_G, "coop_debug_cmds")
-	if r == nil then
-		local ok, m = pcall(function() return coop_debug_cmds end)
-		r = ok and m or nil
-	end
-	return type(r) == "table" and r or nil
-end
-
--- item | object | nil (no such section, or nothing the spawners spawn). The registry's classes when it is there (the server
--- checks with the same ones), else an inventory weight makes an item.
+-- Classify sections using the same stock spawner classes as the server.
 function section_kind(sec)
 	if type(sec) ~= "string" or sec == "" or #sec > 64 then return nil end
 	local ok, kind = pcall(function()
 		if not ini_sys:section_exist(sec) then return nil end
-		local R = registry()
-		if R and type(R.section_class) == "function" and type(R.object_group) == "function" and type(R.ITEM_CLASSES) == "table" then
-			if R.object_group(sec) then return "object" end
-			local c = R.section_class(sec)
-			return c and R.ITEM_CLASSES[c] and "item" or nil
-		end
-		if ini_sys:line_exist(sec, "inv_weight") then return "item" end
-		return "object"
+		local registry = coop_debug_cmds
+		if registry.object_group(sec) then return "object" end
+		local c = registry.section_class(sec)
+		return c and registry.ITEM_CLASSES[c] and "item" or nil
 	end)
 	return ok and kind or nil
-end
-
--- Sections of the system ini that have a class, built once.
-local section_index = nil
-
-local function sections()
-	if section_index then return section_index end
-	section_index = {}
-	pcall(function()
-		ini_sys:section_for_each(function(s)
-			if ini_sys:line_exist(s, "class") and section_kind(s) then section_index[#section_index + 1] = s end
-		end)
-	end)
-	table.sort(section_index)
-	return section_index
-end
-
--- Up to `limit` sections whose name has `text` in it: where it is found first, then the shorter name, then by name.
-function find_sections(text, limit)
-	local q = type(text) == "string" and text:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
-	if #q < 2 then return {} end
-	local hits = {}
-	for _, s in ipairs(sections()) do
-		local at = s:lower():find(q, 1, true)
-		if at then hits[#hits + 1] = { s = s, at = at } end
-	end
-	table.sort(hits, function(a, b)
-		if a.at ~= b.at then return a.at < b.at end
-		if #a.s ~= #b.s then return #a.s < #b.s end
-		return a.s < b.s
-	end)
-	local out = {}
-	for i = 1, min(limit or 8, #hits) do out[i] = hits[i].s end
-	return out
 end
 
 -------------------------------------------------------------------------------
@@ -289,7 +227,11 @@ local function need_target(ctx, extra)
 end
 
 local function fixed(extra)
-	return function() local a = {}; for k, v in pairs(extra or {}) do a[k] = v end; return a end
+	return function()
+		local a = {}
+		for k, v in pairs(extra or {}) do a[k] = v end
+		return a
+	end
 end
 
 local function with_target(extra)
@@ -495,11 +437,11 @@ local ENGINE_CODES = { ["rate limited"] = "rate_limited", ["not in the world"] =
 function error_text(raw, detail)
 	local s = tostring(raw or "")
 	local c2, why = s:match("^([%w_]+)%s*:%s*(.+)$")
-	if c2 and has_text("st_coop_dbg_err_" .. c2:lower()) then return tr("st_coop_dbg_err_" .. c2:lower()) .. ": " .. why end
+	if c2 and has_text("st_coop_dbg_err_" .. c2:lower()) then return coop_util.tr("st_coop_dbg_err_" .. c2:lower()) .. ": " .. why end
 	local code = ENGINE_CODES[s:lower()] or s:lower():gsub("[%s%-]+", "_")
 	local id = "st_coop_dbg_err_" .. code
 	if code ~= "" and has_text(id) then
-		local t = tr(id)
+		local t = coop_util.tr(id)
 		if type(detail) == "string" and detail ~= "" and detail ~= s then t = t .. ": " .. detail end
 		return t
 	end
@@ -510,9 +452,9 @@ end
 function answer(ok, res)
 	if ok then
 		local msg = type(res) == "table" and res.msg or res
-		if msg == "forwarded" then return tr("st_coop_dbg_forwarded"), "pending" end
-		if type(msg) == "string" and msg ~= "" then return tr(msg), "ok" end
-		return tr("st_coop_dbg_ok"), "ok"
+		if msg == "forwarded" then return coop_util.tr("st_coop_dbg_forwarded"), "pending" end
+		if type(msg) == "string" and msg ~= "" then return coop_util.tr(msg), "ok" end
+		return coop_util.tr("st_coop_dbg_ok"), "ok"
 	end
 	local raw, detail = res, nil
 	if type(res) == "table" then
@@ -564,7 +506,7 @@ local function set_line(e, text, kind)
 end
 
 function label_of(a)
-	return tr("st_coop_dbg_a_" .. a.id)
+	return coop_util.tr("st_coop_dbg_a_" .. a.id)
 end
 
 -------------------------------------------------------------------------------
@@ -718,7 +660,7 @@ function run(id, ctx, cb, confirmed)
 		if type(d.park_own) ~= "function" then return refuse("no_engine") end
 		local ok, taken = pcall(d.park_own)
 		if not (ok and type(taken) == "number" and taken > 0) then return refuse("failed") end
-		add_line(tr("st_coop_dbg_ok"), "ok", label)
+		add_line(coop_util.tr("st_coop_dbg_ok"), "ok", label)
 		if cb then pcall(cb, true, "own") end
 		return true
 	end
@@ -730,7 +672,7 @@ function run(id, ctx, cb, confirmed)
 	if a.confirm then args.ok = true end
 	local sync = api and api.sync
 	if not (type(sync) == "table" and type(sync.request) == "function") then return refuse("no_engine") end
-	local e = add_line(tr("st_coop_dbg_sent"), "pending", label)
+	local e = add_line(coop_util.tr("st_coop_dbg_sent"), "pending", label)
 	local w = watch_start(args)
 	local ok, sent, err = pcall(sync.request, "coop.dbg." .. a.cls, args, function(ok2, res)
 		local text, kind = answer(ok2, res)
@@ -790,7 +732,7 @@ end
 function on_debug_changed(on, source)
 	toggle_wait = nil
 	if not active() then return end
-	add_line(tr(state().on and "st_coop_dbg_now_on" or "st_coop_dbg_now_off"), "info")
+	add_line(coop_util.tr(state().on and "st_coop_dbg_now_on" or "st_coop_dbg_now_off"), "info")
 	local ui = rawget(_G, "coop_debug_ui")
 	if type(ui) == "table" and type(ui.on_state_changed) == "function" then pcall(ui.on_state_changed) end
 end
@@ -806,7 +748,7 @@ function on_note(payload, from)
 	if type(t) ~= "table" then return end
 	local good = t.ok == true or t.ok == 1 or t.ok == "1" or t.ok == "true"
 	if good then
-		add_line(type(t.msg) == "string" and t.msg ~= "" and tr(t.msg) or tr("st_coop_dbg_ok"), "ok")
+		add_line(type(t.msg) == "string" and t.msg ~= "" and coop_util.tr(t.msg) or coop_util.tr("st_coop_dbg_ok"), "ok")
 	else
 		add_line(error_text(t.code or t.msg), "err")
 	end
@@ -834,7 +776,7 @@ end
 -- Closed before the order's jump and on both stock level-change callbacks
 -- (a level changer walked with the window open, a story teleport).
 function close_window()
-	target_id, previous_id = nil, nil
+	target_id = nil
 	local ui = rawget(_G, "coop_debug_ui")
 	if ui and type(ui.close) == "function" then pcall(ui.close) end
 end

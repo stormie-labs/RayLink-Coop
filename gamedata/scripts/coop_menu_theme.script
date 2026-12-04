@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the look of the co-op window in plain Anomaly. A pack has its own file at this path in its own layer (G.A.M.M.A.:
 	gamedata_gamma\scripts\coop_menu_theme.script); no code changes for that. A plain table and nothing else; a field that is

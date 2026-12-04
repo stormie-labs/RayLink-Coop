@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - core group: who is where (gamedata\scripts\coop_core_hud.script); the team panel is described in
 	docs\HUD_V2.md. Layout configs\ui\ui_coop_core.xml (team_row), textures
@@ -421,7 +422,7 @@ local TEX_OLD = {
 }
 local h3_present -- nil: not looked yet
 
--- Is the Visor atlas there (looked once per Lua state)? set_atlas3(bool | nil) tells it (tests), nil looks again.
+-- Cache the Visor atlas probe for this Lua state.
 function atlas3()
 	if h3_present == nil then
 		local ok, yes = pcall(function()
@@ -435,10 +436,6 @@ function atlas3()
 		h3_present = ok and yes == true
 	end
 	return h3_present
-end
-
-function set_atlas3(on)
-	h3_present = on
 end
 
 -- The stock health bar of a companion row (team_row:hp): its position, set only when it changes.
