@@ -88,10 +88,13 @@ TEST(rep_log_stalker_torso_fallback_is_plain_and_logs_each_visual_and_motion_onc
 	CHECK(torso.find("no_object_animation(body_state())") != std::string::npos);
 }
 
-TEST(rep_log_script_animation_assert_names_the_item_model_and_animation_section)
+// A script animation whose item model has no fitting motion does not stop the game; its log line names the animation's own
+// section and item model, not the weapon's.
+TEST(rep_log_script_animation_missing_motion_names_the_item_model_and_animation_section)
 {
 	const auto anim = section(game_source("player_hud.cpp"), "u32 player_hud::script_anim_play(", "void player_hud::");
 	CHECK(anim.find("r_string(section, \"item_visual\")") != std::string::npos);
 	CHECK(anim.find("r_string(m_sect_name, \"item_visual\")") == std::string::npos);
-	CHECK(std::regex_search(anim, std::regex(R"(R_ASSERT4\(M2.valid\(\), "[^"]+\[idle\]", section, item_visual)")));
+	CHECK(anim.find("R_ASSERT4(M2.valid()") == std::string::npos);
+	CHECK(std::regex_search(anim, std::regex(R"(item_motion\(script_anim_item_model, [^;]+, section, item_visual)")));
 }
