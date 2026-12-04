@@ -66,8 +66,10 @@ local function install_stove()
 	hf.add_box("stove", resolve, "stove_stashes")
 	core.wrap(us, "start_dialog", "ui_stove_furniture.start_dialog", function(orig)
 		return function(obj_id, ...)
-			if core.is_client() and type(obj_id) == "number" and not hf.box_link("stove", obj_id) then
-				hf.box_ask("stove", obj_id, nil) -- the link is known before a button needs it
+			-- Asked at every dialog start, also when the link is known here: the answer is what makes the decider measure
+			-- this player's moves from the stove's box at the stove, and cooking takes materials from that box.
+			if core.is_client() and type(obj_id) == "number" then
+				hf.box_ask("stove", obj_id, nil)
 			end
 			return orig(obj_id, ...)
 		end
