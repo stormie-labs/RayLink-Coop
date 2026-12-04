@@ -42,7 +42,9 @@ def test_coop_launch_requires_explicit_game_dir(work):
            "a", "-ExeName", f"{work.name}-missing.exe", "-NoStart"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     assert r.returncode != 0
-    assert "GameDir" in r.stdout + r.stderr, r.stdout + r.stderr
+    # PowerShell wraps its error text at the host's width, and where it wraps depends on the script's path length
+    # ("...missing mandatory parameters: Ga<newline>meDir."): compare without whitespace.
+    assert "GameDir" in "".join((r.stdout + r.stderr).split()), r.stdout + r.stderr
 
 
 def test_no_start_prints_the_command(work):

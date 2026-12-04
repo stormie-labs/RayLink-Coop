@@ -1,0 +1,4 @@
+-- stock: a patched stock script runs in every process
+function on_game_start()
+	if srv and srv.split() then return end
+end
