@@ -24,7 +24,8 @@ end
 local function fixture(line, opts)
 	opts = opts or {}
 	local w = { inv = {}, objects = {}, byid = {}, runs = {}, requests = {}, created = {}, presses = 0, looks = 0, tps = {},
-		kill_after = opts.kill_after or 5, mag = opts.mag or 30, ammo_type = opts.ammo_type or 0, released = 0 }
+		kill_after = opts.kill_after or 5, mag = opts.mag or 30, ammo_type = opts.ammo_type or 0, released = 0,
+		sent_away = {} }
 	local env = {}
 	local actor = object(0, "actor", vec(0, 0, 0))
 	actor.object = function(_, sec) return w.inv[sec] end
@@ -164,11 +165,18 @@ local function fixture(line, opts)
 		axr_main = { config = { w_value = function(_, a, b, c) w.mcm = { a, b, c } end, save = function() w.saved = true end } },
 		coop = {
 			is_live = function() return true end,
+			to_host_id = function(id) return id end,
 			debug = { state = function() return { on = true } end },
 			players = function() return opts.players or {} end,
 			sync = { request = function(name, args, cb)
 				w.requests[#w.requests + 1] = { name = name, args = args }
-				if name == "coop.dbg.self" and args.cmd == "tp" then
+				if name == "coop.dbg.target" and args.cmd == "release" then
+					-- the debug's release: the authority takes the object out of the world
+					w.sent_away[#w.sent_away + 1] = args
+					local o = opts.release_works and w.byid[args.t]
+					if o then o.alive_now = false end
+					cb(opts.release_works == true, opts.release_works and "deleted" or "refused")
+				elseif name == "coop.dbg.self" and args.cmd == "tp" then
 					w.tps[#w.tps + 1] = { x = args.x, y = args.y, z = args.z, how = "debug" }
 					if opts.tp_moves ~= false then actor.pos = vec(args.x, args.y, args.z) end
 					cb(opts.tp_moves ~= false, "teleported")
@@ -360,7 +368,7 @@ case("somebody by the first spot who walks away: the session's shooter waits and
 	walker.pos = vec(RANGE.x + 300, RANGE.y, RANGE.z) -- it walks off
 	check(f.until_(function() return #f.w.tps == 1 end, 1500), "he goes there within a look of it leaving")
 	check(vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z):distance_to(RANGE) < 0.01, "to the first spot, the one single player takes")
-	check(f.until_(function() return #f.w.requests >= 2 end, 8000), "the dog is asked there")
+	check(f.until_(function() return f.w.requests[#f.w.requests].name == "coop.dbg.spawn" end, 8000), "the dog is asked there")
 	check(f.has(FIRST_LINE) and f.count(" waits: ") == 1 and not f.has("is passed over") and not f.has("is not empty")
 		and not f.has("FAIL"), "single player's firing line, the wait named once")
 end)
@@ -433,6 +441,36 @@ case("single player without the co-op module", function()
 		"the map's stalkers are judged without coop.players (" .. tostring(f.last("FAIL")) .. ")")
 	walker.alive_now = false
 	check(f.until_(function() return f.w.alife ~= nil end, 8000) and f.has(FIRST_LINE) and not f.has("FAIL"), "and the first spot is his")
+end)
+
+case("single player: somebody by the first spot is taken out of the world, and the first spot is his", function()
+	local f = fixture("-zz_hits sp")
+	village(f)
+	local out = {}
+	f.env.alife_release_id = function(id) out[#out + 1] = id f.w.byid[id].alive_now = false end
+	f.w.add(object(785, "pseudodog_grey_weak", vec(RANGE.x, RANGE.y, RANGE.z + 61)))
+	f.env.IsMonster = function(o) return o:section() == DOG or o:section() == "flesh" or o:section() == "pseudodog_grey_weak" end
+	f.run(21000)
+	check(#out == 1 and out[1] == 785
+		and f.has("[hits-stand] pseudodog_grey_weak 785 at 61 m is taken out (single player): true nil"),
+		"the stock release takes it out, named (" .. tostring(f.last("taken out")) .. ")")
+	check(f.until_(function() return f.w.alife ~= nil end, 10000) and #f.w.tps == 1
+		and vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z):distance_to(RANGE) < 0.01, "he takes the first spot, the dog comes")
+	check(f.has(FIRST_LINE) and not f.has("is passed over") and not f.has("FAIL"), "single player's firing line")
+end)
+
+case("a session's shooter asks the debug to take somebody out by the first spot", function()
+	local f = fixture("-fsltx fsgame_t.ltx -coop_nick hits_tester -coop_probe hitsp", { decider_makes_dog = true, release_works = true })
+	village(f)
+	f.w.add(object(786, "stalker", vec(RANGE.x, RANGE.y, RANGE.z + 40)))
+	f.run(21000)
+	local r = f.w.sent_away[1]
+	check(#f.w.sent_away == 1 and r.cmd == "release" and r.t == 786 and r.ok == true and r.v == 1,
+		"one release of the stalker, confirmed, by its host id")
+	check(f.has("[hits-stand] release answer for 786: true deleted"), "the answer is logged")
+	check(f.until_(function() return f.w.requests[#f.w.requests].name == "coop.dbg.spawn" end, 10000) and #f.w.tps == 1
+		and vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z):distance_to(RANGE) < 0.01, "he takes the first spot, the dog is asked")
+	check(f.has(FIRST_LINE) and not f.has("is passed over") and not f.has("FAIL"), "single player's firing line")
 end)
 
 case("an anomaly by a spot passes it over at once", function()
