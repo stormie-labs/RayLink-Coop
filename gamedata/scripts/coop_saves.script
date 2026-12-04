@@ -44,7 +44,12 @@
 	  coop_saves.restore(name[, game_id]) -> true | false, why   host only, in a session: "load <name>". Without game_id only an
 	      autosave; with it also any save whose block says that game (the timeline of the Co-op window).
 	      why = not_host | bad_name | missing | damaged
-	  coop_saves.hold(on)                            renews or lets go the pause of the autosaves (see below)
+	  coop_saves.delete_refusal(game_id) -> nil | why   why the saves of that game cannot be deleted now: in_session (a session,
+	      or a host that waits for a save to load) | running (that game is loaded)
+	  coop_saves.delete(name, game_id) -> true | false, why   out of a session, from the Co-op window after its confirmation: the
+	      .scop, .scoc and .dds of one save whose block says that game, and its line of the game's journal; the card and the
+	      other saves stay. why = in_session | running | bad_name | missing | not_of_game | locked
+	  coop_saves.hold(on)                          renews or lets go the pause of the autosaves (see below)
 	  coop_saves.open_restore(owner) -> window       opens the list over the Co-op window `owner`
 	  coop_saves.text(key, ...)                      the string st_coop_saves_<key> with %s filled in order
 
@@ -419,6 +424,92 @@ function restore(name, game_id)
 	log("the host restores %s", name)
 	exec_console_cmd("load " .. name)
 	hold(false)
+	return true
+end
+
+-------------------------------------------------------------------------------
+-- Deleting one save from the Co-op window
+-------------------------------------------------------------------------------
+-- The files of one save: the engine's .scop, Anomaly's Lua block .scoc, the picture the Load dialog shows.
+local SAVE_FILES = { EXT, ".scoc", ".dds" }
+local TEMP_STEMS = { coop_auto_tmp = true, coop_auto_bak = true } -- a save on its way to its slot (coop_autosave.cpp)
+
+-- A save's name as the folder lists it: no folder, no drive, no wild card, no "..", not a temporary name.
+local function plain_stem(s)
+	return type(s) == "string" and s ~= "" and #s <= 200 and not s:find("[\\/:%*%?\"<>|%c]") and not s:find("..", 1, true)
+		and not TEMP_STEMS[s:lower()]
+end
+
+-- Why the saves of game `game_id` cannot be deleted now, or nil. A session (host or client) and a host that waits for a save
+-- to load need the saves of their game, and a loaded game goes back to its own: those stay.
+function delete_refusal(game_id)
+	if coop_util.active() then return "in_session" end
+	if type(api) == "table" and type(api.session_info) == "function" then
+		local ok, info = pcall(api.session_info)
+		if ok and type(info) == "table" and info.pending_host ~= nil then return "in_session" end
+	end
+	local gs = coop_util.module("coop_game_settings")
+	local lv = rawget(_G, "level")
+	if not (gs and type(gs.running_id) == "function" and type(lv) == "table" and type(lv.present) == "function") then return nil end
+	local okl, loaded = pcall(lv.present)
+	if not (okl and loaded) then return nil end
+	local okr, running = pcall(gs.running_id)
+	if okr and running ~= nil and running == game_id then return "running" end
+	return nil
+end
+
+-- Lua writes the .scoc with io.open, past the engine's index of the folder; the engine deletes only what that index knows.
+local function rescan_saves(fs)
+	pcall(function()
+		fs:rescan_path("$game_saves$")
+		fs:rescan_pathes()
+	end)
+end
+
+-- The line of the save in its game's journal for the launcher (coop_saves_journal); a failure is a line of the log only.
+local function journal_drop(game_id, stem)
+	local j = coop_util.module("coop_saves_journal")
+	if not (j and j.drop and type(game_id) == "string" and game_id:find("^[%w_%-]+$")) then return end
+	local okp, dir = pcall(function() return getFS():update_path("$game_saves$", "") end)
+	if not (okp and type(dir) == "string" and dir ~= "") then return end
+	local path = dir .. game_id .. j.FILE_EXT
+	local f = io.open(path, "rb")
+	if not f then return end -- a game without a journal
+	local okr, text = pcall(f.read, f, "*a")
+	pcall(f.close, f)
+	local lines = j.lines_of(okr and text or nil)
+	local kept = j.drop(lines, stem)
+	if #kept == #lines then return end
+	local out = io.open(path, "wb")
+	local okw = out and pcall(out.write, out, j.encode(game_id, kept))
+	if out then pcall(out.close, out) end
+	if not okw then log("! the journal of game %s keeps the line of %s: it cannot be written", game_id, stem) end
+end
+
+-- Deletes one save of game `game_id`: its files and its line of the game's journal, nothing else (the game's card stays, so
+-- do its other saves). -> true | false, why
+--   why = in_session | running (delete_refusal) | bad_name | missing | not_of_game | locked (the .scop is in use or read-only:
+--   the save stays whole)
+function delete(name, game_id)
+	local refusal = delete_refusal(game_id)
+	if refusal then return false, refusal end
+	if not plain_stem(name) then return false, "bad_name" end
+	if not find_save(name) then return false, "missing" end
+	if not save_of_game(name, game_id) then return false, "not_of_game" end
+	local fs = getFS()
+	rescan_saves(fs)
+	fs:file_delete("$game_saves$", name .. EXT)
+	rescan_saves(fs)
+	if fs:exist("$game_saves$", name .. EXT) then
+		log("! the save %s of game %s cannot be deleted (in use or read-only)", name, tostring(game_id))
+		return false, "locked"
+	end
+	for i = 2, #SAVE_FILES do
+		local file = name .. SAVE_FILES[i]
+		if fs:exist("$game_saves$", file) then fs:file_delete("$game_saves$", file) end
+	end
+	journal_drop(game_id, name)
+	log("the save %s of game %s is deleted", name, tostring(game_id))
 	return true
 end
 

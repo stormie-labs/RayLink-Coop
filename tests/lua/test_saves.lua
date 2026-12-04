@@ -727,7 +727,7 @@ for _, lang in ipairs({ "eng", "rus" }) do
 		check(raw:sub(1, #HEADER) == HEADER, lang .. ": windows-1251 header")
 		check(not raw:gsub("\r\n", ""):find("\n", 1, true), lang .. ": CRLF line ends only")
 		local t, n = strings_of(path)
-		check(n == 21, lang .. ": " .. n .. " strings")
+		check(n == 27, lang .. ": " .. n .. " strings")
 		for id, text in pairs(t) do
 			(lang == "eng" and eng_ids or rus_ids)[id] = true
 			if text:find("^%s*$") then check(false, lang .. ": " .. id .. " is empty") end
@@ -770,6 +770,10 @@ check(n_used >= 6 and #absent == 0, n_used .. " ids used by the scripts and layo
 -- the failure reasons restore() can give all have a string
 for _, why in ipairs({ "not_host", "bad_name", "missing", "damaged" }) do
 	check(eng_ids["st_coop_saves_restore_failed_" .. why], "string for the restore failure '" .. why .. "'")
+end
+-- and the reasons delete() can give (the Co-op window shows them)
+for _, why in ipairs({ "in_session", "running", "bad_name", "not_of_game", "missing", "locked" }) do
+	check(eng_ids["st_coop_saves_delete_failed_" .. why], "string for the delete failure '" .. why .. "'")
 end
 
 print("== domains")

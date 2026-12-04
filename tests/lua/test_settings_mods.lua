@@ -58,7 +58,6 @@ local PERSONAL = {
 }
 local SMR_PERSONAL = { "SMR/smr_loot/send_message", "SMR/smr_amain/smr_debug_log", "SMR/smr_amain/glitched_pda" }
 local NAME_PATH = "gameplay/general/player_name"
-local NICK_PATH = "coop/coop_player/nick"
 
 local function make_world(role, index, saved, stash, adapter_first)
 	local W = setmetatable({}, { __index = _G })
@@ -203,6 +202,9 @@ local function make_world(role, index, saved, stash, adapter_first)
 	setfenv(assert(loadstring(between(UIO, "function UIOptions:GetValue(", "function UIOptions:GetContent("))), opts)()
 	setfenv(assert(loadstring(between(UIO, "function UIOptions:GetOption(", "function UIOptions:UpdatePending("))), opts)()
 	setfenv(assert(loadstring(between(UIO, "function UIOptions:On_Accept()", "function UIOptions:On_Cancel()"))), opts)()
+	setfenv(assert(loadstring(between(UIO, "function UIOptions:Register_Desc(", "function UIOptions:Register_Check("))), opts)()
+	W.game = setmetatable({ translate_string = function(id) return "<" .. id .. ">" end }, { __index = game })
+	W.vector2 = function() return { set = function(v) return v end } end
 	local actual_cache = menu_cls.CacheValue
 	function menu_cls:CacheValue(path, opt, value, v)
 		if v.type == "input" or v.cmd then return actual_cache(self, path, opt, value, v) end
@@ -252,15 +254,23 @@ local function make_world(role, index, saved, stash, adapter_first)
 		return o
 	end
 	W.new_menu = function(store)
-		return setmetatable({ controls = {}, _Cap = {}, Register = function(self, c, id) self.controls[id] = c end,
-			xml = { InitEditBox = function()
-				return { GetHeight = function() return 1 end, SetText = function(c, s) c.text = s end,
-					GetText = function(c) return c.text end }
-			end },
+		local menu = { controls = {}, _Cap = {}, descs = {}, Register = function(self, c, id) self.controls[id] = c end,
 			AddCallback = function(self, id, event, cb, ctx)
 				if event == W.ui_events.EDIT_TEXT_COMMIT then self.last_input = id; self.controls[id].commit = function() cb(ctx) end end
 			end,
-			On_Cancel = function() end }, { __index = store == "mcm" and W.ui_mcm.UIMCM or menu_cls })
+			On_Cancel = function() end }
+		menu.xml = { InitEditBox = function()
+				return { GetHeight = function() return 1 end, SetText = function(c, s) c.text = s end,
+					GetText = function(c) return c.text end }
+			end,
+			-- a text of the page (Register_Desc): what it says is kept
+			InitTextWnd = function()
+				local d = { SetText = function(c, s) c.text = s end, AdjustHeightToText = function() end, SetWndSize = function() end,
+					GetWidth = function() return 1 end, GetHeight = function() return 1 end, SetTextColor = function() end }
+				menu.descs[#menu.descs + 1] = d
+				return d
+			end }
+		return setmetatable(menu, { __index = store == "mcm" and W.ui_mcm.UIMCM or menu_cls })
 	end
 	module(W, "coop_mode", read("gamedata/scripts/coop_mode.script"))
 	if mirror then
@@ -359,34 +369,32 @@ for _, role in ipairs(roles) do
 	expect(W, W.INFO_WRITES - before == (role == "none" and 2 or 0), "MTOP Update has no world writes in a session")
 	W.ui_mod_elements.info_give_on_boolean(true, "unrelated_info")
 	expect(W, W.INFO_WRITES - before == (role == "none" and 3 or 1), "MTOP unrelated infos unchanged")
+	-- The co-op name is the launcher profile's (coop_nick, set at every start): no page of the game edits it. Alone, the stock
+	-- name row renames the character as before; in a session it says where the name comes from and has no field.
 	W.data.options[NAME_PATH] = "OfflineName"
 	local menu, general = W.new_menu(), { gr = { W.name_row } }
 	menu:Reset_opt(general, "gameplay/general")
-	local first_id = menu.last_input
-	expect(W, menu.controls[first_id]:GetText() == (role == "none" and "Character" or "RayNick"),
-		"name field displays the current nickname only in session")
-	if role ~= "none" then
-		menu:Reset_opt(W.nick_page, "coop/coop_player")
-		local nick = menu.controls[menu.last_input]
-		nick:SetText("FirstNick")
-		nick.commit()
-		menu:Reset_opt(general, "gameplay/general")
-		expect(W, menu.controls[menu.last_input]:GetText() == "FirstNick", "both nick fields share pending edits")
-		menu:Reset_opt(general, "gameplay/general")
-		expect(W, menu.last_input ~= first_id, "re-created nick input has a new callback ID")
+	if role == "none" then
+		local input = menu.controls[menu.last_input]
+		expect(W, input ~= nil and input:GetText() == "Character", "alone: the stock name field shows the character's name")
+		input:SetText("NewName")
+		input.commit()
+		menu:On_Accept()
+		expect(W, W.RENAMES == 1 and W.character_name == "NewName", "alone: the stock name apply renames the character")
+	else
+		expect(W, menu.last_input == nil, "in a session the name row has no field")
+		expect(W, #menu.descs == 1 and menu.descs[1].text == W.game.translate_string("st_coop_menu_nick_note"),
+			"in a session the name row says where the co-op name comes from")
+		menu:On_Accept()
+		expect(W, W.RENAMES == 0, "in a session nothing renames the character locally")
 	end
-	local input = menu.controls[menu.last_input]
-	input:SetText("NewNick")
-	input.commit()
-	menu:On_Accept()
-	expect(W, W.RENAMES == (role == "none" and 1 or 0), "name apply never renames a session character locally")
-	expect(W, role == "none" or W.nick == "NewNick", "name apply uses coop_nick")
-	expect(W, W.data.options[NAME_PATH] == "OfflineName", "name apply preserves the offline name option")
-	if role ~= "none" then
-		local nick_writes = 0
-		for _, cmd in ipairs(W.commands) do if cmd:match("^coop_nick ") then nick_writes = nick_writes + 1 end end
-		expect(W, nick_writes == 1, "applying edits made in both nick fields runs one console command")
+	local nick_writes = 0
+	for _, cmd in ipairs(W.commands) do if cmd:match("^coop_nick") then nick_writes = nick_writes + 1 end end
+	expect(W, nick_writes == 0, "no option of the game writes coop_nick")
+	for _, row in ipairs(W.nick_page.gr) do
+		expect(W, row.cmd ~= "coop_nick" and row.type ~= "input" or row.id == "host_port", "the co-op page has no name field (" .. tostring(row.id) .. ")")
 	end
+	expect(W, W.data.options[NAME_PATH] == "OfflineName", "the offline name option stays")
 	expect(W, W.name_row.cmd == nil and W.name_row.curr ~= nil, "shared name definition remains unchanged")
 	W.persist_override = true
 	W.data.mcm[SMR_PERSONAL[1]] = "false"

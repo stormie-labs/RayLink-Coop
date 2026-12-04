@@ -226,6 +226,12 @@ check(dlg.tl_block.shown, "the operator has the timeline")
 click(dlg, "btn_tl_2")
 frames(dlg, 1, 1000)
 check(flat_shown(dlg.roll), "and can go back")
+coop_saves.delete_refusal = function() return nil end -- even when the saves would allow it: the rows are not files here
+dlg:Refresh()
+check(not dlg.del.btn.shown and not dlg.del.list[1].shown and dlg.btn_delete.enabled == false, "but deletes none: the rows are the world server's autosaves")
+dlg:OnDelete()
+check(dlg.modal == nil, "and a stray click asks nothing")
+coop_saves.delete_refusal = nil
 click(dlg, "btn_roll")
 check(dlg.modal == "confirm" and #OPS == 1, "a question first, nothing sent")
 check(dlg.modal_text.text:find("21:30", 1, true) ~= nil, "it names the save")
