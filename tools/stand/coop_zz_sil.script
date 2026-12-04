@@ -79,7 +79,7 @@ local function ask(sec)
 end
 
 local function is_live()
-	local ok, yes = pcall(function() return coop_mods_core.live_client() end)
+	local ok, yes = pcall(function() return coop_mods_core.live_player_mirror() end)
 	return ok and yes
 end
 
