@@ -1,7 +1,8 @@
 -- Anomaly Coop: deleting one co-op save from the Co-op window (coop_saves.delete, coop_games.forget, the journal's line).
 -- A save is its three files in the saves folder: the engine's .scop, Anomaly's Lua block .scoc, the picture .dds. Deleting it
 -- takes those three and its line of the game's journal (<id>.csaves.json), and nothing else: the other saves of the game, the
--- saves of other games, the old ring, the cards. Never in a session, never while a host waits for a load, never a save of the
+-- saves of other games, the old ring, the cards. The card's owner is told after the files are gone (its last save may name this
+-- one: test_game_settings, "a deleted save"). Never in a session, never while a host waits for a load, never a save of the
 -- game that is loaded: those saves are the way back of a game in play.
 -- The engine's file index is modelled: it knows what went through FS, and a .scoc written by Lua's io.open only after a rescan,
 -- so a delete that does not rescan first leaves the .scoc behind.
@@ -82,12 +83,17 @@ coop = {
 LEVEL, RUNNING = false, nil
 level = { present = function() return LEVEL end }
 BLOCKS = {} -- stem -> game id, as the .scoc's block says
+CARD_TOLD = {} -- every coop_game_settings.save_deleted(id, stem): "id|stem|<the .scop was still on the disk>"
 coop_game_settings = {
 	running_id = function() return RUNNING end,
 	game_of_save = function(stem)
 		if not DISK[stem:lower() .. ".scoc"] then return nil end
 		local id = BLOCKS[stem:lower()]
 		return id, id and { id = id } or nil
+	end,
+	save_deleted = function(id, stem)
+		CARD_TOLD[#CARD_TOLD + 1] = tostring(id) .. "|" .. tostring(stem) .. "|" .. tostring(DISK[tostring(stem):lower() .. ".scop"] ~= nil)
+		return true
 	end,
 }
 load_module("coop_json_card")
@@ -123,6 +129,7 @@ local function world()
 	-- the blocks of the last session were written by io.open after the last rescan: the index does not know them
 	INDEX["coop_auto_g1_2.scoc"], INDEX["coop_auto_g1_3.scoc"] = nil, nil
 	INFO, LEVEL, RUNNING = { active = false }, false, nil
+	CARD_TOLD = {}
 end
 local function snapshot()
 	local t = {}
@@ -157,8 +164,11 @@ check(table.concat(gone, ",") == "coop_auto_g1_2.dds,coop_auto_g1_2.scoc,coop_au
 check(stems_of("g1") == "coop_auto_g1_1,coop_auto_g1_3,my_save", "its line left the game's journal, the others stay in order (" .. stems_of("g1") .. ")")
 check(DISK["g2.csaves.json"] == before["g2.csaves.json"] and DISK["g1.cgame"] == "card" and DISK["g1.cgame.json"] == "{}",
 	"another game's journal and the cards are untouched")
+check(table.concat(CARD_TOLD, ",") == "g1|coop_auto_g1_2|false",
+	"the card's owner is told once, after the files are gone: its last save may have to follow (" .. table.concat(CARD_TOLD, ",") .. ")")
 ok = sv.delete("my_save", "g1")
 check(ok == true and not DISK["my_save.scop"] and stems_of("g1") == "coop_auto_g1_1,coop_auto_g1_3", "a save made under its own name goes the same way")
+check(CARD_TOLD[2] == "g1|my_save|false", "and its card's owner is told too")
 
 print("== a game whose journal is missing: the files go, nothing is written")
 world()
@@ -170,9 +180,11 @@ check(ok == true and not DISK["coop_auto_g1_1.scop"] and DISK["g1.csaves.json"] 
 print("== refused: nothing on the disk changes")
 local function refused(name, id, want, what)
 	before = snapshot()
+	local told = #CARD_TOLD
 	local r_ok, r_why = sv.delete(name, id)
 	local same, diff = same_disk(before)
 	check(r_ok == false and r_why == want and same, what .. " (" .. tostring(r_why) .. (same and "" or ", changed " .. tostring(diff)) .. ")")
+	check(#CARD_TOLD == told, what .. ": the card is not touched")
 end
 world()
 INFO = { active = true }
@@ -208,6 +220,7 @@ LOCKED["coop_auto_g1_2.scop"] = true
 before = snapshot()
 ok, why = sv.delete("coop_auto_g1_2", "g1")
 check(ok == false and why == "locked" and same_disk(before), "refused as locked; its block, picture and journal line stay")
+check(#CARD_TOLD == 0, "and the card still names it: the save is still there")
 for _, key in ipairs({ "in_session", "running", "bad_name", "not_of_game", "missing", "locked" }) do
 	local s = sv.text("delete_failed_" .. key)
 	check(type(s) == "string" and s ~= "st_coop_saves_delete_failed_" .. key, "the reason " .. key .. " has a text")

@@ -50,7 +50,9 @@ end
 INFO = { phase = "off", active = false, host = false, client = false, live = false, self_id = -1, nick = "winuser",
 	max_players = 8, default_port = 27960, players = {} }
 CALLS = {}
+PREPARED = 0 -- coop.prepare_session(): the window tells the engine a session may come (the manifest is read ahead)
 coop = {
+	prepare_session = function() PREPARED = PREPARED + 1 end,
 	is_active = function() return INFO.active end,
 	is_host = function() return INFO.host end,
 	is_client = function() return INFO.client end,
@@ -284,10 +286,13 @@ check(ok_gs_win and type(gs_win) == "table" and type(gs_win.open) == "function",
 standard_games()
 m.on_main_menu_init(MENU)
 check(MENU.cb["btn_coop#17"] and MENU.cb["msg_box#30"] and MENU.cb["msg_box#31"], "main menu callbacks registered")
+check(PREPARED == 0, "the main menu alone tells the engine nothing: a game that never opens the window reads no manifest ahead")
 SAVES_LISTED, BLOCK_READS = 0, 0
 open_window()
 local dlg = MENU.coop_menu_dlg
 check(dlg ~= nil and dlg.shown and not MENU.shown, "Co-op opens the window over the hidden main menu")
+check(PREPARED == 1, "opening the window tells the engine once that a session may come (coop.prepare_session): "
+	.. tostring(PREPARED))
 check(#MISSING_PATHS == 0, "every xml path exists in ui_coop_chronicle.xml (" .. table.concat(MISSING_PATHS, ", ") .. ")")
 check(LOG and not log_has("tick failed") and not log_has("refresh failed"), "nothing failed so far")
 check(SAVES_LISTED == 1 and BLOCK_READS == 0, "opening reads the folder once and no save: it never stalls")
@@ -563,10 +568,19 @@ do
 	local tex = dlg.hero.tex
 	check(tex and tex:find("k00_marsh", 1, true), "the art of the game")
 	dlg:Close()
+	local prepared = PREPARED
 	open_window()
 	check(dlg.hero.tex == tex, "opening again keeps it while the saves are being read")
+	check(PREPARED == prepared + 1, "every opening tells the engine once (it starts its readers once per process)")
 	frames(dlg, 8)
 	check(dlg.hero.tex == tex, "and after")
+	check(PREPARED == prepared + 1, "the window's frames do not ask again")
+	dlg:Close()
+	local engine_prepare = coop.prepare_session
+	coop.prepare_session = nil
+	open_window()
+	check(dlg.shown, "an exe without coop.prepare_session opens the window all the same")
+	coop.prepare_session = engine_prepare
 end
 
 print("== Play and going back, outside a session")

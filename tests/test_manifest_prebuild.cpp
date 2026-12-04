@@ -520,6 +520,47 @@ TEST(manifest_prebuild_wiring_in_the_manager)
 	CHECK(src.find("u64 size_hash(") == std::string::npos);
 }
 
+// A session chosen in the co-op window has no key on the command line, so frame() does not know it comes. The window asks the engine
+// when it opens (coop.prepare_session(), scripts\coop_menu.script open): the readers start then, so the session's manifest() finds
+// them done or nearly. The call only starts them (once per process, the same start_text_sizes()); frame() still asks session_ahead(),
+// so a game that never opens the window reads nothing.
+TEST(manifest_prebuild_the_coop_window_starts_the_readers)
+{
+	std::string path = __FILE__;
+	path.resize(path.find_last_of("\\/") + 1);
+	const auto read = [&](const char* file) {
+		std::ifstream in(path + "../engine/src/xrGame/coop/" + file, std::ios::binary);
+		REQUIRE(in.good());
+		return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	};
+	const auto body = [](const std::string& src, const char* head) {
+		const size_t at = src.find(head);
+		REQUIRE(at != std::string::npos);
+		const size_t end = src.find("\n}", at);
+		REQUIRE(end != std::string::npos);
+		return src.substr(at, end - at);
+	};
+	const std::string header = read("coop_manager.h");
+	const std::string manager = read("coop_manager.cpp");
+	const std::string script = read("coop_script.cpp");
+
+	const size_t open = header.find("public:");
+	const size_t closed = header.find("private:", open);
+	const size_t decl = header.find("void prepare_session();");
+	CHECK(decl != std::string::npos && decl > open && decl < closed); // the Manager's, for coop_script.cpp
+
+	const std::string prepare = body(manager, "void Manager::prepare_session()");
+	CHECK(prepare.find("start_text_sizes();") != std::string::npos);
+	CHECK(prepare.find("session_ahead") == std::string::npos); // the window says a session may come: no other question
+	CHECK(prepare.find("g_text_sizes.wait") == std::string::npos); // never waits: the window opens at once
+	CHECK(body(manager, "void Manager::frame()").find("if (session_ahead())") != std::string::npos); // unchanged for the rest
+
+	const std::string lua = body(script, "int l_prepare_session(lua_State*)");
+	CHECK(lua.find("mgr().prepare_session();") != std::string::npos);
+	CHECK(lua.find("return 0;") != std::string::npos);
+	CHECK(script.find("{\"prepare_session\", &l_prepare_session}") != std::string::npos);
+}
+
 // COOP_MANIFEST_TREE=<gamedata>: both builds on a real tree, with times. Skipped without it.
 TEST(manifest_prebuild_on_tree)
 {
