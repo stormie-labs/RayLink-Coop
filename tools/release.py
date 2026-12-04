@@ -2,10 +2,10 @@
 audit_package.py and temp/dev-42.1/{verify,publish,finish}.py).
 
   python -I tools/release.py --channel dev --build 57 prepare
-  python -I tools/release.py --channel dev --build 57 verify [--since dev-42.1 [--since-override]] [--exe PATH]
+  python -I tools/release.py --channel dev --build 57 verify [--since dev-42.1 [--since-override]] [--stand DIR] [--exe PATH]
   python -I tools/release.py --channel dev --build 57 draft   [--dry-run]
   python -I tools/release.py --channel dev --build 57 publish [--dry-run]
-  python -I tools/release.py --channel stable --build 57 stable-release [--launcher-root PATH]
+  python -I tools/release.py --channel stable --build 57 stable-release [--stand DIR] [--exe PATH] [--launcher-root PATH]
 
 Channels (the owner's words: a new build goes to Dev first, to Stable only on a separate word; every build ships only on
 the owner's word for that build, CLAUDE.md):
@@ -69,7 +69,6 @@ ORG = "stormie-labs"
 COOP_REPO, ENGINE_REPO = "RayLink-Coop", "RayLink-Engine"
 LAUNCHER_REPO, LAUNCHER_SOURCE_REPO = "RayLink-Launcher", "RayLink-Launcher-Source"
 EXE_NAME = "AnomalyCoopDX11AVX.exe"
-DEFAULT_EXE = ROOT / "engine-ci" / "_build" / "_game" / "bin_dbg" / "AnomalyDX11AVX.exe"
 PROTOCOL_HEADER = ROOT / "engine" / "src" / "xrCoop" / "coop_protocol.h"
 SECRET_PATTERNS = [rb"gh[pousr]_[A-Za-z0-9]{30,}", rb"github_pat_[A-Za-z0-9_]{40,}",
                    rb"sk-(?:proj-)?[A-Za-z0-9_-]{40,}", rb"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"]
@@ -287,15 +286,18 @@ def check_waiver(root: pathlib.Path, waiver: str) -> None:
 
 
 def gate_checks(run: Runner, root: pathlib.Path, since: str, exe: pathlib.Path,
-                waiver: Optional[str] = None) -> tuple[list[str], str]:
+                waiver: Optional[str] = None, *, stand: Optional[pathlib.Path] = None) -> tuple[list[str], str]:
     """check_layers and check_gates, first, in one process (check_gates --layers builds the layer model once and runs
     check_layers on it before the gate; exit 3: the layer check failed): the lines to show, and what an owner's waiver
     waived. Raises Refused when either fails. --release: the release rule (both stand marks and tests.ok whatever the
     files' layers) and the exe built from engine HEAD.
     An owner's waiver (TZ.md Р24, 2026-11-21: Dev 57 after a stand round whose marks did not match HEAD) waives the
     marks only: the layers still decide, and the exe must still be engine-ci's build of engine HEAD (--exe-source)."""
+    if stand is None:
+        import check_gates
+        stand = check_gates.DEFAULT_STAND
     gates = run([sys.executable, "-I", str(root / "tools" / "check_gates.py"), f"{since}..HEAD", "--release", "--layers",
-                 "--root", str(root), "--exe", str(exe)], root)
+                 "--root", str(root), "--stand", str(stand), "--exe", str(exe)], root)
     out = gates.stdout or ""
     layer_lines = [l for l in out.splitlines() if l.startswith("check_layers:")]
     shown = [scrub(layer_lines[-1])] if layer_lines else []
@@ -515,7 +517,8 @@ def choose_since(n: Names, run: Runner, root: pathlib.Path, since: Optional[str]
 
 
 def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path, run: Runner = default_runner,
-           archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None) -> dict:
+           archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
+           *, stand: Optional[pathlib.Path] = None) -> dict:
     work = root / n.work
     if waiver:
         check_waiver(root, waiver)
@@ -530,7 +533,7 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
             shutil.copy2(exe, asset)
         judged = asset
     before = sha256(judged.read_bytes()) if judged.is_file() else None
-    shown, waived = gate_checks(run, root, since, judged, waiver)
+    shown, waived = gate_checks(run, root, since, judged, waiver, stand=stand)
     for line in shown:
         print("verify:", line)
     engine = root / "engine"
@@ -852,10 +855,10 @@ def publish_launcher(run: Runner, root: pathlib.Path, launcher_root: pathlib.Pat
 
 def stable_release(n: Names, root: pathlib.Path, run: Runner, since: Optional[str], exe: pathlib.Path,
                    archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
-                   launcher_root: Optional[pathlib.Path] = None) -> None:
+                   launcher_root: Optional[pathlib.Path] = None, *, stand: Optional[pathlib.Path] = None) -> None:
     if n.channel != "stable":
         raise Refused("stable-release requires --channel stable")
-    verify(n, root, since, exe, run, archive, since_override, waiver)
+    verify(n, root, since, exe, run, archive, since_override, waiver, stand=stand)
     if run(["gh", "auth", "status", "--hostname", "github.com"], root).returncode != 0:
         raise Refused("gh is not logged in to github.com: run gh auth login")
     must(run, ["gh", "auth", "setup-git", "--hostname", "github.com"], root)
@@ -890,6 +893,8 @@ def prepare(n: Names, root: pathlib.Path) -> pathlib.Path:
 
 
 def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, root: pathlib.Path = ROOT) -> int:
+    import check_gates
+
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("--channel", required=True, choices=["stable", "dev"])
     ap.add_argument("--build", required=True, help="57, or 42.1 for a dev point build")
@@ -898,7 +903,8 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
     ap.add_argument("--since-override", action="store_true",
                     help="gate from an older --since than the last release tag of the channel: widens the gated range "
                          "(an ancestor of that tag only; printed, recorded)")
-    ap.add_argument("--exe", default=str(DEFAULT_EXE), help="the exe being released")
+    ap.add_argument("--stand", type=pathlib.Path, default=check_gates.DEFAULT_STAND, help="the stand whose marks count")
+    ap.add_argument("--exe", type=pathlib.Path, help="the exe being released (defaults to the selected stand's exe)")
     ap.add_argument("--owner-waiver", metavar="ROW",
                     help="verify: the owner's decision row of TZ.md (Р24) that waives the stand and tests marks; the "
                          "layers and the exe built from engine HEAD still decide (printed, recorded in verified.json)")
@@ -907,6 +913,7 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
     ap.add_argument("--launcher-root", type=pathlib.Path, help="stable-release: also build the launcher and push its private source")
     ap.add_argument("command", choices=["prepare", "verify", "draft", "publish", "stable-release"])
     args = ap.parse_args(argv)
+    exe = args.exe or check_gates.stand_exe(args.stand)
     try:
         n = names_for(args.channel, args.build, args.title)
         if args.since_override and not args.since:
@@ -919,14 +926,14 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
         if args.command == "prepare":
             prepare(n, root)
         elif args.command == "verify":
-            verify(n, root, args.since, pathlib.Path(args.exe), run, archive, args.since_override, args.owner_waiver)
+            verify(n, root, args.since, exe, run, archive, args.since_override, args.owner_waiver, stand=args.stand)
         elif args.command == "draft":
             draft(n, root, run, args.dry_run)
         elif args.command == "publish":
             publish(n, root, run, args.dry_run)
         else:
-            stable_release(n, root, run, args.since, pathlib.Path(args.exe), archive, args.since_override,
-                           args.owner_waiver, args.launcher_root)
+            stable_release(n, root, run, args.since, exe, archive, args.since_override,
+                           args.owner_waiver, args.launcher_root, stand=args.stand)
     except Refused as error:
         print(f"release: refused: {scrub(str(error))}")
         return 1
