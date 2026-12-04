@@ -16,6 +16,7 @@ local specs = {}
 local specs_by_key = {}
 -- since[id]: the engine tick from which this script holds state for the id's current instance.
 local seen, pending, retired, since = {}, {}, {}, {}
+local clone_releases = {} -- unregistered ids still held by a clone transaction
 local applying, installed = false, false
 local storage_epoch = coop_util.storage_epoch
 local restored_epoch = 0
@@ -1005,10 +1006,7 @@ local function sync_item(obj)
 	sync(obj, obj:id())
 end
 
--- This script holds something of the id: it has seen an instance under it, waits to apply a rider to it, or has a
--- rider record of it in the storage or in its SE copy.
-local function holds(id)
-	if seen[id] ~= nil or pending[id] ~= nil then return true end
+local function has_saved_rider(id)
 	local m = data()
 	if not m then return false end
 	local se = m.se_object and m.se_object[id]
@@ -1016,6 +1014,10 @@ local function holds(id)
 		if (m[s.key] and m[s.key][id] ~= nil) or (se and se[s.key] ~= nil) then return true end
 	end
 	return false
+end
+
+local function holds(id)
+	return seen[id] ~= nil or pending[id] ~= nil or has_saved_rider(id)
 end
 
 -- Every object that comes online (game_object_on_net_spawn: NPCs, monsters, anomalies, physics objects too). The riders
@@ -1044,16 +1046,19 @@ local function unregister_item(se)
 	if not C().active() or not se or not se.id then return end
 	local id = se.id
 	parts_asked[id], parts_queries[id], parts_dirty[id], parts_after[id] = nil, nil, nil, nil
-	-- Seen here: what this script keeps of the id from now on (a clone's source) is kept on purpose.
-	local _, now = ticks()
-	since[id] = now
-	if coop_economy_mdata.clone_pending(id) then return end
+	if coop_economy_mdata.clone_pending(id) then
+		-- A staged clone still owns the source riders across this release.
+		local _, now = ticks()
+		since[id] = now
+		clone_releases[id] = storage_epoch(data())
+		return
+	end
+	since[id], clone_releases[id] = nil, nil
 	local m = data()
-	if not m then return end
-	local stamp = instance(id) or seen[id] or se:name()
+	local stamp = m and (instance(id, m) or seen[id] or se:name())
 	retired[id] = nil
 	for _, s in ipairs(specs) do
-		local records = m[s.key]
+		local records = m and m[s.key]
 		local record = records and records[id]
 		if type(record) == "table" and same_item(id, record.instance, stamp) then
 			-- Stock alife_clone_weapon unregisters before after_clone. Keep
@@ -1144,7 +1149,7 @@ local function restore_all()
 	if restored_epoch ~= 0 and restored_epoch ~= epoch then
 		parts_asked, parts_queries, parts_dirty, parts_waiting, parts_after, routes = {}, {}, {}, {}, {}, {}
 	end
-	seen, pending, retired, since = {}, {}, {}, {}
+	seen, pending, retired, since, clone_releases = {}, {}, {}, {}, {}
 	restored_epoch = epoch
 	local ids = {}
 	for _, s in ipairs(specs) do
@@ -1265,6 +1270,26 @@ local function install_riders()
 			end
 		end
 		if apply(s, id, value) then store(s, id, value) end
+	end)
+	C().wrap(em, "clone_finish", "item_state.clone_finish", function(orig)
+		return function(target, accepted)
+			local finished = orig(target, accepted)
+			if finished and next(clone_releases) and C().active() then
+				local epoch = storage_epoch(data())
+				for id, registered_epoch in pairs(clone_releases) do
+					if not em.clone_pending(id) then
+						clone_releases[id] = nil
+						-- Commit retires the source. Rollback may restore an earlier rider under the target id.
+						if registered_epoch == epoch and not alife_object(id) then
+							local discarded = accepted and id ~= target
+								or not accepted and id == target and not has_saved_rider(id)
+							if discarded then forget(id) end
+						end
+					end
+				end
+			end
+			return finished
+		end
 	end)
 	C().wrap(em, "clone_export", "item_state.clone_export", function(orig)
 		return function(id, ...)
