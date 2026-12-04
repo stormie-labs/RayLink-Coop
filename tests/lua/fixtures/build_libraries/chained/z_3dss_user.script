@@ -1,0 +1,2 @@
+-- fixture: a mod script that calls a library which itself calls another library at load
+function run(x) return z_3d_scopes_mcm.get_config(x) end

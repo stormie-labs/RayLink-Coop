@@ -121,6 +121,16 @@ SendScriptCallback("actor_on_first_update")
 tick()
 local battery = assert(functors["3dss_remove_thermal_battery"])
 
+-- Every attach point the adapter takes in the two real 3DSS scripts is in place on these sources: coop_status has no
+-- "mod changed" line for them (a point a version does not have is listed as inactive, never as a miss).
+local missed = {}
+for _, e in ipairs(coop_mods_core.unattached) do
+	if (e.mod == "z_3dss_thermal_battery" or e.mod == "z_3dss_silencer_condition") and tostring(e.message):sub(1, 1) == "!" then
+		missed[#missed + 1] = e.message
+	end
+end
+check(#missed == 0, name .. " every attach point in the 3DSS scripts is in place (" .. table.concat(missed, "; ") .. ")")
+
 local function request(source, seq, peer)
 	local t = { k = "3dss_batt", o = "1:0:" .. seq, key = source, src = source }
 	local transport = peer or 1
@@ -179,6 +189,21 @@ if name == "hostplay" or name == "srv_map" then
 		check(a.ok == false and close(get_charge(weapon, "main"), 0.48),
 			"srv_map m02:1 a peer whose body is on another map cannot debit the source here")
 	end
+
+	-- The 3DSS MCM switch "thermal battery feature" is each player's own setting: it gates the menu of the player who
+	-- asks. The authority's own switch, off, must not refuse that player's extraction.
+	local switched = item(500, scope_section)
+	charge(switched, "loose", 0.6)
+	ui_mcm = { get = function(path) if path == "3d_scopes/scope_settings/thermal_battery_enabled" then return false end end }
+	local made_before = #CREATED
+	a = request(switched:id(), 7)
+	local own_setting_kept = not (thermal.battery_enabled and thermal.battery_enabled())
+	ui_mcm = nil
+	made = CREATED[made_before + 1]
+	check(a.ok == true and #CREATED == made_before + 1 and made and made.sec == cell and close(made.cond, 0.6)
+		and get_charge(switched, "loose") == 0,
+		name .. " the authority's battery switch off keeps a player's extraction (" .. tostring(a.why) .. ")")
+	check(own_setting_kept, name .. " the authority's switch reads as its own setting again after the exchange")
 
 	-- Exercise the owner's UI from a player process after the role-specific authority checks.
 	MODE, SELF = "client", 1

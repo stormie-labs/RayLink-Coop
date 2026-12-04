@@ -4,6 +4,8 @@
 --   current     the script names the library and the library lies beside it: loaded once, the script runs on it
 --   historical  an older script that never names the library (no library beside it): nothing is loaded
 --   missing     the script names the library and it is not beside it: an error naming both, never a silent skip
+--   chained     the library names another library and reads the engine's key bindings at load: the other one loads
+--               first, the key bindings stay out of the test's globals
 -- Run: tools\test_lua.cmd build_libraries
 dofile("tests/lua/support/script_sets.lua")
 local PASSES, FAILS = 0, 0
@@ -57,6 +59,18 @@ do
 	check(err:find("z_3dss_shared.script", 1, true) ~= nil and err:find("z_3dss_user.script", 1, true) ~= nil,
 		"missing: the error names the library and the script that needs it (" .. err .. ")")
 	check(rawget(root, "z_3dss_shared") == nil, "missing: nothing stands in for the absent library")
+end
+
+do
+	local root = setmetatable({}, { __index = _G })
+	local user = load_user(root, "chained")
+	check(type(rawget(root, "z_3dss_shared")) == "table" and type(rawget(root, "z_3d_scopes_mcm")) == "table",
+		"chained: a library that names another one gets it first")
+	check(user.run("scale") == 6, "chained: the real script runs on the library that loaded on the other one")
+	check(user.run("laser_key") ~= nil and user.run("switch") ~= nil,
+		"chained: a library reads the engine's key bindings while it loads")
+	check(rawget(root, "key_bindings") == nil and rawget(root, "DIK_keys") == nil and rawget(root, "bind_to_dik") == nil,
+		"chained: the key bindings a library saw are not added to the test's globals")
 end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

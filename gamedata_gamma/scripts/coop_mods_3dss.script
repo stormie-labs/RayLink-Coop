@@ -2,7 +2,8 @@
 -- 410- 3DSS for GAMMA (z_3dss_thermal_battery, z_3dss_silencer_condition, scripted_canted_irons, z_mark_switch,
 -- magnifier_switch): battery extraction, canted scope removal, silencer installation and the item riders of the marks,
 -- canted sights and magnifier.
--- The player's level authority handles extraction. The other two actions use the native
+-- The player's level authority handles extraction, whatever its own MCM battery switch says (that switch is each
+-- player's setting). The other two actions use the native
 -- create/attach requests and keep the mod's condition transfer pending until they settle.
 -- The per-weapon states of the Mark Switch, the canted sights and the magnifier travel as item riders of
 -- coop_economy_mdata, declared at game start before the first load and inventory poll, only where the script is installed.
@@ -34,6 +35,35 @@ local function player()
 end
 
 local function report(step, err) core.report("xchg_3dss", step, err) end
+
+-- The mod's "thermal battery feature" switch (MCM) is each player's own setting: it decides whether that player's menu
+-- offers an extraction. While the decider serves a player's extraction it reads the battery whatever its own switch says.
+local serving = false
+local switch_wrapped = false
+
+local function install_switch(mod)
+	if switch_wrapped then return end
+	switch_wrapped = true
+	local label = "3DSS battery switch"
+	if not core.fn(mod, "battery_enabled") then
+		core.wrap(mod, "battery_enabled", label, nil, THERMAL, { inactive = true, reason = "no battery switch in this version" })
+		return
+	end
+	core.wrap(mod, "battery_enabled", label, function(orig)
+		return function(...)
+			if serving then return true end
+			return orig(...)
+		end
+	end, THERMAL, REQUIRED)
+end
+
+local function read_served(read, obj)
+	serving = true
+	local ok, value, slot, section = pcall(read, obj)
+	serving = false
+	if not ok then error(value, 0) end
+	return value, slot, section
+end
 
 -- 3DSS keeps its selection and state setters private. Use the same functions for
 -- built-in, main and canted sights, including its versioned loose-sight records.
@@ -113,6 +143,7 @@ local function thermal_helpers()
 	end
 	debug.setupvalue(read_holder, read_index, read_condition)
 	debug.setupvalue(loose_holder, loose_index, write_condition)
+	install_switch(mod)
 	return { mod = mod, label = label, action = action, read = read, loose = write_condition, slot = slot, entry = entry,
 		refresh = refresh }
 end
@@ -148,7 +179,7 @@ local function serve_battery()
 		end,
 		commit = function(_, from, _who, token)
 			local obj = token.obj
-			local value, slot, section = battery.read(obj)
+			local value, slot, section = read_served(battery.read, obj)
 			if not value then return false, "no charge" end
 			token.value, token.slot, token.section = value, slot, section
 			if slot then
