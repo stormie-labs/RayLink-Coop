@@ -173,7 +173,10 @@ ROLE = "client" -- "client" | "host"
 DEBUG = { on = false, source = 0 }
 OPERATOR = false
 FLAGS = 0
+ACTOR = nil -- coop.debug.state().actor: the god (1) and ammo (2) bits this machine's actor has; nil: an engine without the field
+PARK_CALLS = 0
 REQUESTS = {}
+local function has_bit(bits, bit) return type(bits) == "number" and math.floor(bits / bit) % 2 == 1 end
 coop = {
 	is_active = function() return SESSION end,
 	is_host = function() return ROLE == "host" end,
@@ -188,9 +191,19 @@ coop = {
 	to_host_id = function(id) return ROLE == "host" and id or id + 9000 end,
 	life_of = function() return "alive" end,
 	debug = {
-		state = function() return { on = DEBUG.on, source = DEBUG.source, serial = 1 } end,
+		state = function() return { on = DEBUG.on, source = DEBUG.source, serial = 1, actor = ACTOR } end,
 		flags = function(peer) return FLAGS end,
 		is_operator = function() return OPERATOR end,
+		-- the engine's rule (coop_debug_rules.h park_own): the actor's god and ammo the server's row did not set go off
+		park_own = function()
+			PARK_CALLS = PARK_CALLS + 1
+			local taken = 0
+			for _, bit in ipairs({ 1, 2 }) do
+				if has_bit(ACTOR, bit) and not has_bit(FLAGS, bit) then taken = taken + bit end
+			end
+			if taken > 0 then ACTOR = ACTOR - taken end
+			return taken
+		end,
 	},
 	sync = {
 		request = function(name, args, cb)
@@ -500,17 +513,20 @@ want = request_of("level", { level = "l02_garbage" })
 check(REQUESTS[1] and REQUESTS[1].args.cmd == "level" and same_args(REQUESTS[1].args, want.args), "a level: the same request the typed level sent")
 w:select_page("overview")
 
--- personal flags read the server's table: on -> the button turns it off
+-- personal flags: the server's god on my actor -> the button asks the server to turn it off
 REQUESTS = {}
-FLAGS = 1
+FLAGS, ACTOR = 1, 1
 w:select_page("me")
 click(w, "btn_act_god")
 check(REQUESTS[1].name == "coop.dbg.self" and REQUESTS[1].args.cmd == "god" and REQUESTS[1].args.on == false,
 	"god is on for me: the button asks to turn it off")
 REQUESTS = {}
-FLAGS = 0
+FLAGS, ACTOR = 0, 0
 click(w, "btn_act_god")
 check(REQUESTS[1].args.on == true, "god is off: the button asks to turn it on")
+ACTOR = nil -- an engine without the actor's bits: the server's row, as it was
+FLAGS = 1
+check(client.flag_on("god") and not client.flag_on("ammo"), "no actor bits from the engine: the server's row is shown")
 FLAGS = { invis = true }
 check(client.flag_on("invis") and not client.flag_on("god"), "flags as a table are read too")
 FLAGS = 0
@@ -545,6 +561,68 @@ w:select_page("target")
 click(w, "btn_act_release")
 check(w.modal == nil and REQUESTS[1] and REQUESTS[1].args.cmd == "release" and REQUESTS[1].args.ok == true, "confirmations off: sent at once, with ok=true")
 dui.get_settings().confirm = true
+
+-------------------------------------------------------------------------------
+-- The "Me" page shows god and ammo as the actor really has them, never "off" for an immortal actor (the server's row alone
+-- says off for a g_god of before the session, and a button built on it would ask the server to turn god ON). The player's own
+-- god goes off on his machine (coop.debug.park_own), the server's through the server.
+print("== the \"Me\" page: the actor's real god and ammo, and the button switches off what he has")
+local function flag_row(dlg, id)
+	for _, r in ipairs(dlg.flag_rows) do
+		if r.id == id then return r end
+	end
+end
+modes.each(coop_mode, function(mode)
+	for _, role in ipairs({ "client", "host" }) do
+		local tag = mode .. ", " .. role
+		reset()
+		ROLE, DEBUG.on, PARK_CALLS = role, true, 0
+		FLAGS, ACTOR = 0, 1 -- his own god: the server's row has none
+		local wm = press_f7()
+		wm:select_page("me")
+		wm:BindMe()
+		local god = flag_row(wm, "god")
+		check(client.flag_on("god") and god.state.text == EN.st_coop_dbg_flag_on and god.btn.label == EN.st_coop_dbg_btn_off,
+			tag .. ": the actor is god and the server's row is not: the page says on, with the button to turn it off")
+		check(not client.flag_on("ammo") and flag_row(wm, "ammo").state.text == EN.st_coop_dbg_flag_off, tag .. ": ammo off as the actor has it")
+		click(wm, "btn_act_god")
+		check(#REQUESTS == 0 and PARK_CALLS == 1 and ACTOR == 0,
+			tag .. ": his own god: the engine takes it off here (park_own), nothing goes to the server")
+		wm:BindMe()
+		check(god.state.text == EN.st_coop_dbg_flag_off and god.btn.label == EN.st_coop_dbg_btn_on, tag .. ": then the page says off")
+		-- the server's god and his own ammo: god through the server, ammo here
+		REQUESTS, PARK_CALLS = {}, 0
+		FLAGS, ACTOR = 1, 3
+		click(wm, "btn_act_god")
+		check(#REQUESTS == 1 and REQUESTS[1].name == "coop.dbg.self" and REQUESTS[1].args.cmd == "god" and REQUESTS[1].args.on == false
+			and PARK_CALLS == 0, tag .. ": the server's god: the server is asked to turn it off")
+		click(wm, "btn_act_ammo")
+		check(#REQUESTS == 1 and PARK_CALLS == 1 and ACTOR == 1, tag .. ": his own ammo beside the server's god: only the ammo goes, here")
+		-- the server's row says god, the actor has none yet: the page says what the actor has, the button asks for god
+		REQUESTS, PARK_CALLS = {}, 0
+		FLAGS, ACTOR = 1, 0
+		wm:BindMe()
+		check(god.state.text == EN.st_coop_dbg_flag_off, tag .. ": the row asks for god, the actor has none yet: off")
+		click(wm, "btn_act_god")
+		check(#REQUESTS == 1 and REQUESTS[1].args.on == true and PARK_CALLS == 0, tag .. ": and the button asks the server for god")
+		-- invisibility has no bit on the actor: the server's row
+		FLAGS, ACTOR = 4, 3
+		check(client.flag_on("invis"), tag .. ": invisible as the server's row says")
+		FLAGS, ACTOR = 0, 7
+		check(not client.flag_on("invis"), tag .. ": the actor's bits never say invisible")
+		-- the debug off: the window has no "Me" page, but the own god still goes off on this machine, and nothing asks the server
+		REQUESTS, PARK_CALLS = {}, 0
+		DEBUG.on = false
+		FLAGS, ACTOR = 0, 1
+		local ok_own = client.run("god")
+		check(ok_own == true and #REQUESTS == 0 and PARK_CALLS == 1 and ACTOR == 0, tag .. ": debug off: his own god goes off here")
+		check(select(2, client.run("god")) == "debug_off" and #REQUESTS == 0, tag .. ": debug off, no god on the actor: refused, as always")
+		DEBUG.on = true
+	end
+end)
+modes.live(coop_mode, load_module)
+reset()
+ROLE, FLAGS, ACTOR, PARK_CALLS = "client", 0, nil, 0
 
 -------------------------------------------------------------------------------
 print("== in a session nothing of the stock world runs here")

@@ -12,9 +12,10 @@
 	{ msg = ..., id = ... } or "forwarded" (a map server carries it out, its result comes as the event coop.dbg.note), or a refusal
 	code (st_coop_dbg_err_<code>). Ids of objects are in the host's numbering (coop.to_host_id), players are nodes.
 
-	Engine API used (DEBUG_DESIGN E, package 1), every call guarded: coop.debug.state() -> { on, source } (or on, source),
-	coop.debug.flags(peer) -> bits 1 god, 2 ammo, 4 invisible (or a table), coop.debug.is_operator(); the callback
-	coop_debug_changed(on, source). The operator's on/off button runs the server console command coop_debug on|off.
+	Engine API used (DEBUG_DESIGN E, package 1), every call guarded: coop.debug.state() -> { on, source, actor } (or on, source),
+	coop.debug.flags(peer) -> bits 1 god, 2 ammo, 4 invisible (or a table), coop.debug.is_operator(), coop.debug.park_own(); the
+	callback coop_debug_changed(on, source). The operator's on/off button runs the server console command coop_debug on|off.
+	The "Me" page shows god and ammo as this machine's actor has them (state().actor), not only as the server's row says (B.8).
 --]]
 
 local api = rawget(_G, "coop")
@@ -75,16 +76,18 @@ end
 local SOURCES = { [0] = "off", [1] = "key", [2] = "console", off = "off", key = "key", console = "console",
 	launch_key = "key", LaunchKey = "key", Console = "console", Off = "off" }
 
--- { on, source = off | key | console | none, known = the engine has coop.debug }
+-- { on, source = off | key | console | none, known = the engine has coop.debug, actor = the god (1) and ammo (2) bits this
+-- machine's actor has now, nil when the engine does not say }
 function state()
 	local d = dbg_api()
 	if not (d and type(d.state) == "function") then return { on = false, source = "none", known = false } end
 	local ok, a, b = pcall(d.state)
 	if not ok then return { on = false, source = "none", known = false } end
-	local on, src = a, b
-	if type(a) == "table" then on, src = a.on, a.source end
+	local on, src, actor = a, b, nil
+	if type(a) == "table" then on, src, actor = a.on, a.source, a.actor end
 	on = on == true or on == 1
-	return { on = on, source = SOURCES[src] or (on and "console" or "off"), known = true }
+	return { on = on, source = SOURCES[src] or (on and "console" or "off"), known = true,
+		actor = type(actor) == "number" and actor or nil }
 end
 
 function is_operator()
@@ -101,22 +104,46 @@ function self_peer()
 end
 
 local FLAG_BITS = { god = 1, ammo = 2, invis = 4 }
+-- the flags that live on this machine's own actor (AF_GODMODE, AF_UNLIMITEDAMMO); invisibility is the AI's, on the server
+local ACTOR_BITS = { god = 1, ammo = 2 }
+
+local function has_bit(bits, bit)
+	return floor(bits / bit) % 2 == 1
+end
 
 -- this player's personal flag, as the server's last DebugState says
-function flag_on(name)
+local function row_flag_on(name)
 	local d = dbg_api()
 	if not (d and type(d.flags) == "function") then return false end
 	local ok, f = pcall(d.flags, self_peer())
 	if not ok then return false end
 	if type(f) == "number" then
 		local bit = FLAG_BITS[name] or 0
-		return bit > 0 and floor(f / bit) % 2 == 1
+		return bit > 0 and has_bit(f, bit)
 	end
 	if type(f) == "table" then
 		if name == "invis" and f.invisible ~= nil then return f.invisible == true end
 		return f[name] == true
 	end
 	return false
+end
+
+-- this player's personal flag as it really is: god and ammo as his actor has them (the server's flag, or his own from before the
+-- session), invisibility as the server's row says. An engine that does not report the actor: the row.
+function flag_on(name)
+	local bit = ACTOR_BITS[name]
+	local actor = bit and state().actor
+	if actor then return has_bit(actor, bit) end
+	return row_flag_on(name)
+end
+
+-- Switching off a god or ammo that is the player's own (his actor has it, the server's row does not): the server has nothing to
+-- take, so this machine parks it as it does at the session's start (coop.debug.park_own) until the session's end.
+local function own_flag_off(a, ctx, st)
+	local bit = a.cls == "self" and ACTOR_BITS[a.cmd]
+	if not bit or not st.actor or not has_bit(st.actor, bit) then return false end
+	if ctx and ctx.on == true then return false end
+	return not row_flag_on(a.cmd)
 end
 
 -------------------------------------------------------------------------------
@@ -685,6 +712,16 @@ function run(id, ctx, cb, confirmed)
 	if not active() then return refuse("no_session") end
 	local st = state()
 	if not st.known and a.cls ~= "view" then return refuse("no_engine") end
+	-- the player's own flag goes off here, the server's debug on or off: nothing is asked of the server
+	if own_flag_off(a, ctx, st) then
+		local d = dbg_api()
+		if type(d.park_own) ~= "function" then return refuse("no_engine") end
+		local ok, taken = pcall(d.park_own)
+		if not (ok and type(taken) == "number" and taken > 0) then return refuse("failed") end
+		add_line(tr("st_coop_dbg_ok"), "ok", label)
+		if cb then pcall(cb, true, "own") end
+		return true
+	end
 	if not allowed(a, st) then return refuse("debug_off") end
 	if a.confirm and not confirmed then return false, "confirm" end
 	local args, why = a.build(ctx or {})
