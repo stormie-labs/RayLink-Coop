@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - allies UI (W6): other players on the minimap and the PDA map (gamedata\scripts\coop_allies_map.script)
 

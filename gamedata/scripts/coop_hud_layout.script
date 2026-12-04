@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the HUD: every size of the compass bar and the team panel, and the alphas of the bar, in one table
 	(gamedata\scripts\coop_hud_layout.script). Spec: docs\HUD_V2.md.

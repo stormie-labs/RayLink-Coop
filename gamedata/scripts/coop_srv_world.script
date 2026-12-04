@@ -1,4 +1,4 @@
--- Server (srv): the world keeps the emission schedule and the map servers apply its effects.
+-- Сервер (srv): the world keeps the emission schedule and the map servers apply its effects.
 -- One phase for the world (docs/SPLIT_LEVELS.md 7b). Each map server judges its own players.
 local api = rawget(_G, "coop")
 

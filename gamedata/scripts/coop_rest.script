@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the shared sleep on the Lua side (gamedata\scripts\coop_rest.script), F3 task 14.
 	Spec: docs\CHECKPOINTS_DEATH.md section 4. The engine keeps the rest of every player and skips the time for everybody

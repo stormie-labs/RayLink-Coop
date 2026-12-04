@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the waiting point of a level change (gamedata\scripts\coop_hud_transition.script). Picture:
 	docs\hud\transition_wait_mockup.png (the HUD's style: white, flat, 1 px shadow, the players' palette colours). Layout:

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: player helpers shared by every coop_npc_* script.
 
@@ -9,7 +10,7 @@
 	Outside a session every helper degrades to the single-player answer (db.actor only).
 
 	API (module coop_npc_players):
-	  active() is_client() client_live()
+	  active() live_player_mirror()
 	  host_on()               -> this process decides the world or leads its map, and another player is in the session
 	                             (kept for one frame)
 	  is_world_server() means it decides the world.
@@ -81,12 +82,8 @@ function is_world_server()
 	return active() and coop_mode.decides_world()
 end
 
-function is_client()
-	return coop_mode.is_player_mirror()
-end
-
-function client_live()
-	return is_client() and api.is_live() == true
+function live_player_mirror()
+	return coop_mode.is_player_mirror() and api.is_live() == true
 end
 
 function self_peer()

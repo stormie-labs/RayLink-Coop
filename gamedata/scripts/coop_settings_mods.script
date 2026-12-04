@@ -1,4 +1,4 @@
--- Ядро: без проверок режима (docs/MODES.md).
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Dev 57 G2-1: adapters for settings that bypass the normal option stores/cache refresh.
 -- Co-op: the host supplies world options; Server: the world supplies them through coop_settings.
 -- Every machine retains player options and refreshes only DAO's pure cache. No map facts are required.

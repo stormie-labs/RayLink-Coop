@@ -1,3 +1,4 @@
+-- Сервер (srv): слой режима Сервер (docs/MODES.md)
 -- Server layer: map facts for mines and distance-based bribe cancellations.
 -- Co-op already ticks and saves these records in the same host process. In Server,
 -- the map owns the live mine and distance checks, and the world owns the save.

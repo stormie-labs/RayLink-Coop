@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - core group: who is where (gamedata\scripts\coop_core_hud.script); the team panel is described in
 	docs\HUD_V2.md. Layout configs\ui\ui_coop_core.xml (team_row), textures

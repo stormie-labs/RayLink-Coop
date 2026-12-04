@@ -572,8 +572,7 @@ function on_game_start()
 			if listening then return end
 			listening = true
 			-- coop_route.declare avoids a duplicate warning when coop_faction also declares CHANGED.
-			local okr, route = pcall(function() return coop_route end)
-			if not (okr and type(route) == "table" and type(route.declare) == "function" and pcall(route.declare, CHANGED)) then
+			if not pcall(coop_route.declare, CHANGED) then
 				local add = rawget(_G, "AddScriptCallback") or AddScriptCallback
 				if type(add) == "function" then pcall(add, CHANGED) end
 			end

@@ -12,7 +12,7 @@ local B = coop_tasks_base
 local EV_ACK, EV_LIST, EV_REQ, EV_STATE, EV_SYNC, EV_VAR = B.EV_ACK, B.EV_LIST, B.EV_REQ, B.EV_STATE, B.EV_SYNC, B.EV_VAR
 local EV_VARS, actor_pstor, bounties, client_live, digest, esc = B.EV_VARS, B.actor_pstor, B.bounties, B.client_live, B.digest, B.esc
 local host, is_local, is_my_actor, is_shared_key, is_task_key, log = B.host, B.is_local, B.is_my_actor, B.is_shared_key, B.is_task_key, B.log
-local mirrors_tasks, now, pack, report, send, stats = B.mirrors_tasks, B.now, B.pack, B.report, B.send, B.stats
+local now, pack, report, send, stats = B.now, B.pack, B.report, B.send, B.stats
 local task_vars, tmgr, to_host_id, to_local_id, unesc, unpack_payload = B.task_vars, B.tmgr, B.to_host_id, B.to_local_id, B.unesc, B.unpack_payload
 local var_value_ok, world_active = B.var_value_ok, B.world_active
 local task_audience = coop_tasks.task_audience
@@ -827,7 +827,7 @@ local function prune_done(at_ms)
 end
 
 function client_on_reward(payload, from)
-	if from ~= 0 or not mirrors_tasks() then return end
+	if from ~= 0 or not coop_mode.follows_world() then return end
 	if not db.actor then
 		cl.synced = false -- an effect in this event is sent again on the next sync
 		return

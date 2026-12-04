@@ -702,7 +702,7 @@ end
 local function bhs_apply_own()
 	if not bhs_st.pending then return end
 	bhs_st.pending = false
-	if not core.is_client() then return end
+	if not coop_mode.is_player_mirror() then return end
 	local b = core.mod("zzz_player_injuries")
 	if not (bhs_tables(b) and db.actor) then return end
 	local own = bhs_st.own
@@ -724,7 +724,7 @@ local function bhs_apply_own()
 end
 
 local function bhs_tick()
-	if bhs_st.pending or not core.live_client() then return end
+	if bhs_st.pending or not core.live_player_mirror() then return end
 	local now = time_global()
 	if now < bhs_st.next then return end
 	bhs_st.next = now + BHS_TICK_MS
@@ -754,7 +754,7 @@ local function bhs_fresh()
 	-- The respawn came before the first update of a new world: the record that load brought is from before the death.
 	if bhs_st.pending then bhs_st.own = nil end
 	bhs_st.last = bhs_text(bhs_snapshot())
-	if core.live_client() then
+	if core.live_player_mirror() then
 		local ok, e = pcall(pdata.report_now)
 		if not ok then core.report("bhs", "report_now", e) end
 	end

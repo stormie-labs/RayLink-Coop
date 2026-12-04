@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - callback router, Lua half (gamedata\scripts\coop_route.script; docs\MOD_LAYER.md 2.2)
 

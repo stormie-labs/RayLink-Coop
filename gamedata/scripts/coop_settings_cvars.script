@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Progressive stamina uses a process-local CVar. The existing settings snapshot carries its
 -- value as the Modded Exes option, and each player's machine applies it to its own console.
 local CVAR = "g_progressive_stamina_cost"

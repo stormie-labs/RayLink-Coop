@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the net graph (gamedata\scripts\coop_hud_netgraph.script): a small CS2-style block at the top right of the
 	screen, switched on separately by the player's option (Options > Co-op > "Net graph", coop/coop_player/netgraph, off by

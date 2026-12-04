@@ -192,6 +192,7 @@ function utils_ui.UIHint() return { Update = function(_, txt) HINT = txt end } e
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
 load_module("coop_util") -- again, now that `coop` stands in: the engine has it before any script
+load_module("coop_allies")
 load_module("coop_economy_core")
 load_module("coop_economy_mdata") -- a character made before the world gets his kit's bolts in his record there
 local mc = load_module("coop_menu_char")

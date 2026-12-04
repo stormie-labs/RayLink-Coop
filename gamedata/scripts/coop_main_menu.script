@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the main menu "Halt" (gamedata\scripts\coop_main_menu.script)
 

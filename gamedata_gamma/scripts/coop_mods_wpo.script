@@ -94,13 +94,7 @@ local function player_holds(obj)
 		return holder and holder:id()
 	end)
 	if not (ok and type(id) == "number" and id ~= 0) then return false end
-	local players = rawget(_G, "coop_npc_players")
-	if players == nil then
-		local found, m = pcall(function() return coop_npc_players end)
-		players = found and m or nil
-	end
-	if not (type(players) == "table" and type(players.is_player_id) == "function") then return false end
-	local asked, yes = pcall(players.is_player_id, id)
+	local asked, yes = pcall(coop_npc_players.is_player_id, id)
 	return asked and yes == true
 end
 

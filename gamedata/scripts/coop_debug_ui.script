@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the co-op debug window (gamedata\scripts\coop_debug_ui.script), docs\DEBUG_DESIGN.md B.8 and D
 
@@ -290,16 +291,6 @@ cats("consumables", { "i_medical", "II_BANDG", "II_MEDKI", "II_ANTIR", "i_food",
 	"i_mutant_cooked", "i_mutant_raw" })
 cats("addons", { "w_misc", "WP_SCOPE", "WP_SILEN", "WP_GLAUN", "S_WPN_MISC", "i_upgrade" })
 
--- the object groups of the stock spawner, when the server's registry (coop_debug_cmds.OBJECT_CLASSES) cannot be read
-OBJECT_GROUP_OF = { AI_STL_S = "npc", AI_TRD_S = "npc", ON_OFF_S = "squad", C_HLCP_S = "vehicle", C_NIVA = "vehicle", SCRPTCAR = "vehicle",
-	O_PHYSIC = "physic", O_DSTRBL = "physic", O_PHYS_S = "physic", O_DSTR_S = "physic", S_INVBOX = "physic", O_INVBOX = "physic",
-	S_EXPLO = "physic", II_EXPLO = "physic" }
-for _, c in ipairs({ "SM_KAR", "SM_BLOOD", "SM_BOARW", "SM_BURER", "SM_CAT_S", "SM_CHIMS", "SM_CONTR", "SM_DOG_S", "SM_FLESH", "SM_IZLOM",
-	"SM_GIANT", "SM_POLTR", "SM_P_DOG", "SM_DOG_P", "SM_DOG_F", "SM_SNORK", "SM_TUSHK", "SM_ZOMBI", "SM_RAT", "SM_KARLIK", "SM_LURKER",
-	"SM_PSYSUCKER" }) do OBJECT_GROUP_OF[c] = "npc" end
-for _, c in ipairs({ "ZS_MBALD", "ZS_GALAN", "ZS_MINCE", "ZS_RADIO", "ZS_TORRD", "ZS_NGRAV", "Z_MBALD", "Z_RADIO", "Z_CFIRE", "Z_NOGRAV",
-	"Z_TORRID", "Z_RUSTYH", "ZS_BFUZZ", "ZS_AMEBA" }) do OBJECT_GROUP_OF[c] = "anomaly" end
-
 CATS = {
 	items = { "all", "fav", "weapons", "ammo", "outfits", "artefacts", "consumables", "addons", "other" },
 	npc = { "all", "fav", "squads_stalker", "squads_mutant", "stalkers", "mutants", "anomalies", "objects" },
@@ -316,15 +307,6 @@ local function lower(s) return (tostring(s or ""):lower():gsub("[\192-\223\168]"
 local catalog_cache = {}
 
 function reset_catalogs() catalog_cache = {} end
-
-local function registry()
-	local r = rawget(_G, "coop_debug_cmds")
-	if r == nil then
-		local ok, m = pcall(function() return coop_debug_cmds end)
-		r = ok and m or nil
-	end
-	return type(r) == "table" and r or nil
-end
 
 local function ini_str(sec, key)
 	local ok, v = pcall(function() return ini_sys:r_string_ex(sec, key) end)
@@ -357,9 +339,8 @@ end
 
 local function build_world_catalogs()
 	local items, npc = {}, {}
-	local R = registry()
-	local item_ok = R and type(R.ITEM_CLASSES) == "table" and R.ITEM_CLASSES or ITEM_CAT_OF
-	local obj_group = R and type(R.OBJECT_CLASSES) == "table" and R.OBJECT_CLASSES or OBJECT_GROUP_OF
+	local registry = coop_debug_cmds
+	local item_ok, obj_group = registry.ITEM_CLASSES, registry.OBJECT_CLASSES
 	local banned = blacklisted()
 	local sfind = string.find
 	pcall(function()

@@ -1,4 +1,4 @@
--- Server (srv): paid escort contracts and Agroprom Underground restrictions (docs/MODES.md).
+-- Сервер (srv): paid escort contracts and Agroprom Underground restrictions (docs/MODES.md).
 -- The world keeps the contract ledger and the stock transition choice. Map authorities report hires,
 -- apply the world's expiry decisions, and change the objects on their own maps.
 

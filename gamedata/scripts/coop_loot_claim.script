@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - foreign loot (gamedata\scripts\coop_loot_claim.script).
 
@@ -230,7 +231,7 @@ local function use_saved_claims()
 	if not saved_claims then return end
 	if coop_mode.decides_world() then
 		load_claims(saved_claims)
-	elseif qc.is_client() then
+	elseif coop_mode.is_player_mirror() then
 		ask.need = true
 	end
 	saved_claims = nil
@@ -564,7 +565,7 @@ local function host_on_deal(t, from)
 end
 
 local function from_host(from)
-	return from == 0 and qc.is_client()
+	return from == 0 and coop_mode.is_player_mirror()
 end
 
 local function client_on_say(t, from)
@@ -610,7 +611,7 @@ local function on_update()
 			next_scan = now + SCAN_MS
 			if next(claims) ~= nil then host_scan() end
 		end
-	elseif qc.client_live() and ask.need and ask.tries < ASK_TRIES and now >= ask.at then
+	elseif qc.live_player_mirror() and ask.need and ask.tries < ASK_TRIES and now >= ask.at then
 		ask.tries, ask.at = ask.tries + 1, now + ASK_MS
 		qc.send("loot_ask", {}, 0)
 	end
@@ -629,7 +630,7 @@ local function load_state(m_data)
 	saved_claims = nil
 	quotes, last_deal = {}, {}
 	ask.need, ask.tries, ask.at = false, 0, 0
-	if qc.is_client() then
+	if coop_mode.is_player_mirror() then
 		ask.need = true -- the host's table comes as an event; the one in this save may be old
 		return
 	end

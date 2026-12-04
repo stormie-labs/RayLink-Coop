@@ -111,7 +111,7 @@ end
 function old.leads_level()
 	return (coop ~= nil and coop.is_active()) and (coop_mode.decides_world() or coop_mode.leads_here())
 end
--- live_player of the world scripts (coop_core_world_news, _mloot, _stash, _trader); coop_mods_core:135 live_client asks the
+-- live_player of the world scripts (coop_core_world_news, _mloot, _stash, _trader); coop_mods_core.live_player_mirror asks the
 -- same three questions
 function old.live_player()
 	return (coop ~= nil and coop.is_active()) and coop_mode.is_player_mirror() and coop.is_live()

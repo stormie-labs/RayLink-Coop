@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Carry the stock mobile trader's window lifecycle to the decider of the player's map.
 -- The stock scheme owns one set of reaction fields per trader. A visit belongs to one transport peer.
 local core = coop_mods_core

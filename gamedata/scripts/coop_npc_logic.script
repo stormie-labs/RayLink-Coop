@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: xr_logic for several players (restrictors, actor conditions, actor effects).
 
@@ -501,7 +502,7 @@ function deliver(name, npc, p)
 		if name == "teleport_actor" then end_ride(npc) end
 		return aud[db.actor:id()] == true or ACTOR_FX[name] == "always", true
 	end
-	if P.is_client() then return true end -- a scheme's own call (sr_cutscene): this player's
+	if coop_mode.is_player_mirror() then return true end -- a scheme's own call (sr_cutscene): this player's
 	local _, frame = current(npc)
 	if not frame then return true end -- scheme-internal on the host: vanilla
 	local aud = frame.cut_audience or audience(npc, st)
@@ -802,7 +803,7 @@ local function try_switch(npc, st, actor)
 			if actor and l and has_actor_conds(st, l) and not is_local_restrictor(npc) then
 				return team_try_switch(npc, st, actor, l)
 			end
-		elseif P.is_client() then
+		elseif coop_mode.is_player_mirror() then
 			local ost = restrictor_st(npc)
 			if ost and ost.coop_local == false then return false end
 		end
@@ -933,7 +934,7 @@ local function switch_to_section(npc, ini, section)
 	if not (st and st.coop_local == false) then
 		return orig.switch(npc, ini, section)
 	end
-	if P.is_client() then
+	if coop_mode.is_player_mirror() then
 		if not applying then
 			stats.refused = stats.refused + 1
 			return false
@@ -954,7 +955,7 @@ end
 
 -- A client never runs the active= pick of a replicated restrictor: it takes the host's section.
 local function determine_section(npc, ini, section_logic, actor)
-	if installed and P.is_client() then
+	if installed and coop_mode.is_player_mirror() then
 		local st = db.storage[npc:id()]
 		if st and st.stype == STYPE_RESTRICTOR then
 			classify(st, ini)
@@ -1016,7 +1017,7 @@ local function initialize(obj, st, loaded, actor, stype)
 	if st.coop_local ~= false then return end
 	if P.host_on() or (st.coop_cutscene and coop_mode.leads_here()) then
 		broadcast_section(obj:id(), st.active_section)
-	elseif P.is_client() then
+	elseif coop_mode.is_player_mirror() then
 		local p = pending[obj:id()]
 		if p and try_apply(obj:id(), p.s, p.cut) then pending[obj:id()] = nil end
 	end
@@ -1141,7 +1142,7 @@ local function client_on_fx(t)
 	local name = t.f
 	if type(name) ~= "string" or not ACTOR_FX[name] or not db.actor then return end
 	local ready = not UI_FX[name]
-		or (P.client_live() and (UNLOCK_FX[name] and own_player(db.actor) or local_player_ui(db.actor)))
+		or (P.live_player_mirror() and (UNLOCK_FX[name] and own_player(db.actor) or local_player_ui(db.actor)))
 	if not ready and not TUTORIAL_FX[name] then return end -- run_routed_tutorial defers a stop, a start only cancels it
 	local f = xr_effects and xr_effects[name]
 	if type(f) ~= "function" then return end
@@ -1720,7 +1721,7 @@ local function patch_schemes()
 	if type(tu) == "function" and not orig.timer then
 		orig.timer = tu
 		timer.update = function(self, delta)
-			local st = installed and P.is_client() and restrictor_st(self.object)
+			local st = installed and coop_mode.is_player_mirror() and restrictor_st(self.object)
 			if st and st.coop_local == false and self.st then
 				local on_value = self.st.on_value
 				self.st.on_value = {}
@@ -1740,7 +1741,7 @@ local function patch_schemes()
 		if type(u) ~= "function" or orig[mod] then return end
 		orig[mod] = u
 		c.update = function(self, ...)
-			if installed and P.is_client() then return end
+			if installed and coop_mode.is_player_mirror() then return end
 			return u(self, ...)
 		end
 	end
@@ -1797,10 +1798,10 @@ local function actor_on_update()
 	next_tick = now + 250
 	if not installed then return end
 	if routed_tutorial and routed_tutorial.stop_pending and local_player_ui(db.actor)
-		and (not coop_mode.is_player_mirror() or P.client_live()) then
+		and (not coop_mode.is_player_mirror() or P.live_player_mirror()) then
 		run_routed_tutorial("stop_tutorial", routed_tutorial.source, xr_effects.stop_tutorial, db.actor, nil, {}, true)
 	end
-	if P.client_live() then
+	if P.live_player_mirror() then
 		if asked_at < 0 or (now - asked_at > 60000 and next(pending) ~= nil) then
 			asked_at = now
 			client_request(nil)

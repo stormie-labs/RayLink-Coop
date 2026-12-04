@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - world group: a fight is also heard by the player it is with (gamedata\scripts\coop_world_fight.script)
 
@@ -237,7 +238,7 @@ local function actor_on_update()
 	if now < next_tick then return end
 	next_tick = now + TICK_MS
 	local authority = P.active() and (coop_mode.decides_world() or coop_mode.leads_here())
-	local f = authority and host_tick or (P.client_live() and client_tick) or nil
+	local f = authority and host_tick or (P.live_player_mirror() and client_tick) or nil
 	if f then
 		local ok, err = pcall(f)
 		if not ok then report("tick", err) end

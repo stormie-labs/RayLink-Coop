@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - travelling as a group (gamedata\scripts\coop_economy_travel.script)
 
@@ -841,9 +842,8 @@ function on_game_start()
 	-- this script starts before game_fast_travel: a callback nobody has declared yet takes no listener (axr_main), so it is
 	-- declared here as well; the fast travel handler sends it (see before_fast_travel)
 	coop_util.start_step("coop_economy_travel", "fair fast travel", function()
-		-- If game_fast_travel loads first, coop_route.declare already knows the event.
-		local okr, route = pcall(function() return coop_route end)
-		if not (okr and type(route) == "table" and type(route.declare) == "function" and pcall(route.declare, "on_before_fast_travel")) then
+		-- A successful declaration call also covers an event that already exists.
+		if not pcall(coop_route.declare, "on_before_fast_travel") then
 			if type(AddScriptCallback) == "function" then AddScriptCallback("on_before_fast_travel") end
 		end
 		RegisterScriptCallback("on_before_fast_travel", before_fast_travel)

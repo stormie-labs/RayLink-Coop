@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - co-op debug: the command registry (gamedata\scripts\coop_debug_cmds.script), docs\DEBUG_DESIGN.md B.5, C.
 

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - message windows for the main menu and in-game UI
 	gamedata\scripts\coop_ui.script, layout configs\ui\ui_coop_diff.xml

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - tents and sleeping bags on a co-op machine: the adapter of the stock item_tent
 	(gamedata\scripts\coop_tent_guard.script). F3 hotfix (a client got a message), rewritten by F3 task 13 (a client asks the

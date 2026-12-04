@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Persistent faction goodwill snapshots, keyed by stable player digests.
 WINDOW = 72 * 60 * 60
 CLOCK = "game_calendar_seconds"

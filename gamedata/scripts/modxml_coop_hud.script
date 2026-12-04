@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - HUD v2 seams in the stock XML (gamedata\scripts\modxml_coop_hud.script). Spec: docs\HUD_V2.md, Пинг.
 	The modxml_ prefix is required: dxml_core loads modxml_*.script at script start-up (the cold-start main menu too) and

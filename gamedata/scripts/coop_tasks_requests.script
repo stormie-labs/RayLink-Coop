@@ -882,22 +882,16 @@ function ops.active(tm, id, t, from)
 end
 
 -------------------------------------------------------------------------------
--- Host: checks of a client's word, verdicts through coop_trust. In "log" a failed check is logged and the request goes on
--- exactly as before.
+-- The world decider checks task requests through coop_trust. In log mode a failed check is reported and the request proceeds.
 -------------------------------------------------------------------------------
--- coop_trust.pass(name, ok, fmt, ...); no coop_trust: through.
 function host.trust(name, ok, fmt, ...)
-	local okm, t = pcall(function() return coop_trust end)
-	if not (okm and type(t) == "table" and type(t.pass) == "function") then return true end
-	local good, res = pcall(t.pass, name, ok, fmt, ...)
+	local good, res = pcall(coop_trust.pass, name, ok, fmt, ...)
 	return not good or res ~= false
 end
 
--- coop_trust's setting of check `name` ("log" | "refuse" | "off"); no coop_trust: "log".
+-- The setting for this check is log, refuse or off.
 function host.trust_mode(name)
-	local okm, t = pcall(function() return coop_trust end)
-	if not (okm and type(t) == "table" and type(t.mode_of) == "function") then return "log" end
-	local good, mode = pcall(t.mode_of, name)
+	local good, mode = pcall(coop_trust.mode_of, name)
 	return good and (mode == "refuse" or mode == "off") and mode or "log"
 end
 

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the client of the co-op debug (gamedata\scripts\coop_debug_client.script), docs\DEBUG_DESIGN.md B.5, B.8, C, D
 
@@ -212,30 +213,15 @@ function host_id(obj)
 	return ok and h or nil
 end
 
--- The command registry shared with the server (coop_debug_cmds, package 2): its class tables say what the stock spawners spawn.
-local function registry()
-	local r = rawget(_G, "coop_debug_cmds")
-	if r == nil then
-		local ok, m = pcall(function() return coop_debug_cmds end)
-		r = ok and m or nil
-	end
-	return type(r) == "table" and r or nil
-end
-
--- item | object | nil (no such section, or nothing the spawners spawn). The registry's classes when it is there (the server
--- checks with the same ones), else an inventory weight makes an item.
+-- Classify sections using the same stock spawner classes as the server.
 function section_kind(sec)
 	if type(sec) ~= "string" or sec == "" or #sec > 64 then return nil end
 	local ok, kind = pcall(function()
 		if not ini_sys:section_exist(sec) then return nil end
-		local R = registry()
-		if R and type(R.section_class) == "function" and type(R.object_group) == "function" and type(R.ITEM_CLASSES) == "table" then
-			if R.object_group(sec) then return "object" end
-			local c = R.section_class(sec)
-			return c and R.ITEM_CLASSES[c] and "item" or nil
-		end
-		if ini_sys:line_exist(sec, "inv_weight") then return "item" end
-		return "object"
+		local registry = coop_debug_cmds
+		if registry.object_group(sec) then return "object" end
+		local c = registry.section_class(sec)
+		return c and registry.ITEM_CLASSES[c] and "item" or nil
 	end)
 	return ok and kind or nil
 end

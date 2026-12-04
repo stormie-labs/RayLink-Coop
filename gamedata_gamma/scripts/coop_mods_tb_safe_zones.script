@@ -6,12 +6,12 @@
 local function patch_tb()
 	local tb = coop_util.module("tb_coordinate_based_safe_zones") or coop_util.module("TB_Coordinate_Based_Safe_Zones")
 	if type(tb) ~= "table" then return end
-	local P = coop_npc_players
+
 	for _, name in ipairs({ "add_tiny_cubes_to_world", "remove_tiny_cubes_from_world", "addsafeicons", "removesafeicons" }) do
 		local f = tb[name]
 		if type(f) == "function" then
 			tb[name] = function(...)
-				if P.is_client() then return end
+				if coop_mode.is_player_mirror() then return end
 				return f(...)
 			end
 		end

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - checkpoints on the Lua side (gamedata\scripts\coop_checkpoints.script), F3 task 13.
 	Spec: docs\CHECKPOINTS_DEATH.md section 2. The engine keeps the checkpoints (coop_checkpoints.cpp, host decides) and puts

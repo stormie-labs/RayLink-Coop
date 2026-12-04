@@ -1,4 +1,4 @@
--- Server (srv): map observations for the world server's scheduled dynamic news.
+-- Сервер (srv): map observations for the world server's scheduled dynamic news.
 
 local api = rawget(_G, "coop")
 local SAMPLE, FACTS = "srv.news_sample", "srv.news_facts"

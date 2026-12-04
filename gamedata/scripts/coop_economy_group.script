@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - group actions and the shared clock (gamedata\scripts\coop_economy_group.script)
 

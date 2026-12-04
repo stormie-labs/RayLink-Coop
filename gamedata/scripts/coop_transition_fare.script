@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the fare of a level change from afar (gamedata\scripts\coop_transition_fare.script)
 
@@ -54,13 +55,6 @@ local function log(fmt, ...)
 	printf("[coop-eco] fare: %s", ok and line or tostring(fmt))
 end
 
-local function core()
-	local m = rawget(_G, "coop_economy_core")
-	if type(m) == "table" then return m end
-	local ok, v = pcall(function() return coop_economy_core end) -- loads the script
-	return ok and type(v) == "table" and v or nil
-end
-
 local function tr(id, fallback)
 	local g = rawget(_G, "game")
 	if g and g.translate_string then
@@ -71,14 +65,11 @@ local function tr(id, fallback)
 end
 
 local function say(text)
-	local c = core()
-	if not (c and c.tip and pcall(c.tip, text, 8000)) then log("%s", text) end
+	if not pcall(coop_economy_core.tip, text, 8000) then log("%s", text) end
 end
 
 local function rule(key)
-	local c = core()
-	if not (c and c.rule) then return nil end
-	local ok, v = pcall(c.rule, key)
+	local ok, v = pcall(coop_economy_core.rule, key)
 	if ok then return v end
 	return nil
 end
@@ -108,9 +99,7 @@ local function my_pos()
 end
 
 local function pos_of_peer(peer)
-	local c = core()
-	if not (c and c.player) then return nil end
-	local ok, p = pcall(c.player, peer)
+	local ok, p = pcall(coop_economy_core.player, peer)
 	return ok and type(p) == "table" and p.pos or nil
 end
 

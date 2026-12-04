@@ -27,7 +27,7 @@ HANDLED = {}
 MODE = "client"
 coop.is_map_server = function() return true end
 check(coop_mode.leads_here() and not coop_mode.decides_world(), "a map server leads its level, it is not the world server")
-check(C.is_client() == false and C.world_client() == true, "it is no mirror, and what it has of the world is a copy")
+check(coop_mode.is_player_mirror() == false and C.world_client() == true, "it is no mirror, and what it has of the world is a copy")
 coop_main.on_event("mods.lvl_req", passed, 0)
 check(#HANDLED == 1 and HANDLED[1].from == 1 and HANDLED[1].t._peer == nil, "on the map server it runs as if it came from him")
 HANDLED = {}

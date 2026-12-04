@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the item journal (gamedata\scripts\coop_item_journal.script). Diagnostics only: it changes nothing in the game.
 	Why: an item that leaves a player's inventory unseen (an artefact gone from the backpack) must be traceable to when and why.
