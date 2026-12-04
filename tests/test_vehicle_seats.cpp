@@ -420,20 +420,27 @@ TEST(vehicle_seats_ltx_reads_clean)
 	const std::string text = seats_project_file("gamedata/configs/coop_vehicles.ltx");
 	REQUIRE(!text.empty());
 	const std::map<std::string, Lines> ltx = read_ltx(text);
-	for (const char* need : {"veh_tr13", "veh_zaz_968", "veh_niva", "veh_uaz_01", "veh_uaz_02", "veh_kamaz", "veh_zaz", "veh_btr",
-	         "veh_uaz_buhanka", "veh_moskvich", "veh_zil_130", "veh_zil_131", "veh_kamaz_fura", "veh_laz", "veh_kavz", "veh_gaz",
-	         "veh_hl2baggi"})
+	const std::map<std::string, int> capacities = {
+		{"veh_niva", 5}, {"veh_uaz_01", 5}, {"veh_uaz_02", 5}, {"veh_uaz_buhanka", 4},
+		{"veh_zaz_968", 4}, {"veh_zaz", 4}, {"veh_moskvich", 5}, {"veh_tr13", 1},
+		{"veh_kamaz", 3}, {"veh_kamaz_fura", 3}, {"veh_zil_130", 3}, {"veh_zil_131", 2},
+		{"veh_gaz", 2}, {"veh_laz", 8}, {"veh_kavz", 6}, {"veh_hl2baggi", 2}, {"veh_btr", 5},
+	};
+	for (const auto& [need, capacity] : capacities)
 	{
 		auto it = ltx.find(need);
 		CHECK(it != ltx.end());
 		if (it == ltx.end())
 		{
-			std::printf("    no section [%s]\n", need);
+			std::printf("    no section [%s]\n", need.c_str());
 			continue;
 		}
 		const v::CarSeats s = parse(it->second);
+		if (s.count != capacity)
+			std::printf("    [%s] expected %d places, parsed %d\n", need.c_str(), capacity, int(s.count));
+		CHECK_EQ(int(s.count), capacity);
 		for (const std::string& e : s.errors)
-			std::printf("    [%s] %s\n", need, e.c_str());
+			std::printf("    [%s] %s\n", need.c_str(), e.c_str());
 		CHECK(s.errors.empty());
 		CHECK(it->second.count("seats") == 1);
 		// every line of the section is one the parser reads: a typo in a key is not a silent driver-alone car
@@ -447,20 +454,33 @@ TEST(vehicle_seats_ltx_reads_clean)
 				CHECK(k[5] >= '1' && k[5] < char('0' + s.count));
 		}
 	}
-	// the cars GAMMA spawns carry passengers, the tractor's cab is one place
-	auto count = [&ltx](const char* section)
-	{
-		auto it = ltx.find(section);
-		return it == ltx.end() ? 0 : int(parse(it->second).count);
-	};
-	for (const char* car : {"veh_niva", "veh_uaz_01", "veh_uaz_02", "veh_zaz_968", "veh_zaz", "veh_kamaz", "veh_btr"})
-		CHECK(count(car) >= 2);
-	CHECK_EQ(count("veh_tr13"), 1);
 	// no section names a car twice with different places
 	size_t sections = 0;
 	for (size_t at = text.find("\n["); at != std::string::npos; at = text.find("\n[", at + 1))
 		++sections;
 	CHECK_EQ(sections + (text[0] == '[' ? 1 : 0), ltx.size());
+}
+
+TEST(vehicle_seats_middle_rear_bench)
+{
+	const auto ltx = read_ltx(seats_project_file("gamedata/configs/coop_vehicles.ltx"));
+	for (const char* car : {"veh_niva", "veh_uaz_01", "veh_uaz_02", "veh_moskvich"})
+	{
+		const auto section = ltx.find(car);
+		REQUIRE(section != ltx.end());
+		const v::CarSeats seats = parse(section->second);
+		REQUIRE(seats.count == 5);
+		const auto& left = seats.seat[2];
+		const auto& right = seats.seat[3];
+		const auto& middle = seats.seat[4];
+		CHECK(middle.bone == left.bone && middle.bone == right.bone);
+		CHECK(near(middle.yaw_deg, left.yaw_deg) && near(middle.yaw_deg, right.yaw_deg));
+		CHECK(left.offset.x < middle.offset.x && middle.offset.x < right.offset.x);
+		CHECK(near(middle.offset.x, (left.offset.x + right.offset.x) * 0.5f));
+		CHECK(near(middle.offset.y, left.offset.y) && near(middle.offset.y, right.offset.y));
+		CHECK(near(middle.offset.z, left.offset.z) && near(middle.offset.z, right.offset.z));
+		CHECK(middle.exit_given && (middle.exit == left.exit || middle.exit == right.exit));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------- the engine, read from the source
