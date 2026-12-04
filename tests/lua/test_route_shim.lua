@@ -57,6 +57,7 @@ for _, mode in ipairs({ "client", "host" }) do
 		check(latest[1] == "actor_on_update@treasure_manager", "client: and it is the latest new skip")
 	else
 		check(RAN.tm == 1, "host: treasure_manager on actor_on_update runs")
+		coop_route.print_status() -- hands over the runs counted in Lua
 		local ran, skipped = coop_native.counts("host")
 		check(ran == 1 and skipped == 0, "host: counted as ran")
 	end

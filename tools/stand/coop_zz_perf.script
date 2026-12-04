@@ -5,6 +5,10 @@
 -- by the engine's own timers; coop_status every 30 s. With -coop_perf_lua also the Lua timing of coop_route (every routed
 -- handler and every wrapped mod function), switched on at the same moment, so its window is the
 -- frame's; coop_status prints its top lines.
+-- The probe's own dumps (coop_ini_stats, coop_memory_map, coop_status: hundreds of log lines on the main thread) stall the
+-- frame they run in, and that frame counts in the window after the sample whose statistics came just before. Each dump is
+-- timed and marked "[coop-perf] probe dump in window <k>: <command> took <ms> ms", so tools\stand\perf_single.ps1 leaves that
+-- window out of its worst frame instead of reporting the probe's own stall as the game's.
 
 -- With the exact token -coop_bench_toggle next to the exact -coop_perf, one solo process measures itself without and with
 -- a co-op session and no peer: after the statistics of samples 3, 6, 9 and 12 it hosts, leaves, hosts and leaves once each,
@@ -56,6 +60,24 @@ local function run(cmd)
 	pcall(function() get_console():execute(cmd) end)
 end
 
+-- A dump after the statistics of sample k, timed by the engine's profile_timer (a luabind class: tried, not typed; "?" without
+-- it) and marked with the window it stalls, k + 1.
+local function dump(cmd, k)
+	local make = rawget(_G, "profile_timer")
+	local made, timer = false, nil
+	if make ~= nil then made, timer = pcall(make) end
+	if made and timer ~= nil then
+		timer:start()
+		run(cmd)
+		timer:stop()
+	else
+		timer = nil
+		run(cmd)
+	end
+	local took = timer and string.format("%.1f", timer:time() / 1000) or "?"
+	printf(string.format("[coop-perf] probe dump in window %d: %s took %s ms", k + 1, cmd, took))
+end
+
 local function arm_lua_timing()
 	if not has_key("-coop_perf_lua") then return end
 	local route = rawget(_G, "coop_route")
@@ -83,9 +105,9 @@ local function actor_on_update()
 	n = n + 1
 	printf("[coop-perf] sample " .. n) -- preformatted: the stand's printf prints only its first argument
 	run("coop_mapserver_stats")
-	if n % 3 == 0 then run("coop_status") end -- the scripts' own lines: hud frame, route timing
-	if n == 1 then run("coop_ini_stats") end -- where the items of the configs live
-	if n == 2 then run("coop_memory_map") end -- what the process's memory is made of
+	if n % 3 == 0 then dump("coop_status", n) end -- the scripts' own lines: hud frame, route timing
+	if n == 1 then dump("coop_ini_stats", n) end -- where the items of the configs live
+	if n == 2 then dump("coop_memory_map", n) end -- what the process's memory is made of
 	local switch = bench and BENCH_SWITCH[n]
 	if switch then
 		BENCH_SWITCH[n] = nil -- once each

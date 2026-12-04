@@ -27,9 +27,9 @@
 	it is not called again. The 30th error of a script is told to the player once, as news (st_coop_route_mod_failing).
 	The host and single player keep the stock behaviour (no pcall).
 	Every call is counted by the engine's router counters, shown by coop_status: ran, skipped, error per domain, skips per
-	script. A skip and an error are told at once (coop.route.note); the runs of owner and view handlers are counted here and
-	handed over in one call (coop.route.note_batch) once a second and before this file's status line, so the engine's ran
-	counts of those two domains lag by at most a second.
+	script. A skip and an error are told at once (coop.route.note); the runs of every domain are counted here and handed over
+	in one call (coop.route.note_batch) once a second and before this file's status line, so the engine's ran counts lag by at
+	most a second. A host, level or none handler still asks coop.route.runs on every call: that answer is the decision.
 
 	Code scope: the engine's writer gate asks which code a script write comes from. Every
 	wrapper is registered with the engine (coop.route.scoped(wrapper, domain)) and stays on the Lua stack while its handler runs
@@ -111,10 +111,11 @@ local counts = { host = 0, owner = 0, view = 0, none = 0, level = 0 } -- wrapper
 local stats = { rewrapped = 0, unrouted = 0, errors = 0 }
 local err_seen = {} -- script -> Lua errors caught on this machine
 
--- The domains that run on every machine in every phase (routes::runs_here): their wrappers count their runs here, in
--- `ran`, and flush() hands the counts to the engine.
+-- The domains that run on every machine in every phase (routes::runs_here): their wrappers do not ask whether they run.
+-- Every wrapper counts its runs here, in `ran` (an engine call per run would parse two names and take the router's lock
+-- on every call of every handler), and flush() hands the counts to the engine.
 local EVERYWHERE = { owner = true, view = true }
-local ran = { owner = 0, view = 0 }
+local ran = { host = 0, owner = 0, view = 0, none = 0, level = 0 }
 local kRowMax = 1048576 -- the most calls one row of coop.route.note_batch counts (coop_router.cpp kNoteBatchMax)
 local kFlushMs = 1000
 
@@ -282,14 +283,11 @@ local function guard(f, d, script, what, skip_ret, err_ret)
 	local everywhere = EVERYWHERE[d] == true
 	local rotate = (d == "host" or d == "level") and what == "actor_on_update" and ROTATE[script]
 	local w = function(...)
-		if everywhere then
-			ran[d] = ran[d] + 1
-		elseif not runs(d) or orphaned(d) then
+		if not everywhere and (not runs(d) or orphaned(d)) then
 			note(d, "skipped", script, what) -- per (callback, script)
 			return skip_ret
-		else
-			note(d, "ran")
 		end
+		ran[d] = ran[d] + 1
 		local h = f
 		if timing_on then
 			timed_f = timed_f or timed(clock("route", what .. "@" .. script), f)

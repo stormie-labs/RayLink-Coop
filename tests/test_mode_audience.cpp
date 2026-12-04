@@ -17,6 +17,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using namespace coop;
 
@@ -215,10 +216,97 @@ TEST(frame_costs_scope)
 	CHECK_EQ(all, uint64_t(1));
 }
 
+namespace
+{
+void audience_spin_us(uint64_t us)
+{
+	const uint64_t until = frame_costs::now_us() + us;
+	while (frame_costs::now_us() < until)
+	{
+	}
+}
+} // namespace
+
+TEST(frame_costs_step_clock_times_every_row_by_its_index)
+{
+	// A pass of four rows timed as sync::frame times its own: one clock read after each row that ran. The slow row is the one
+	// listed; a row that did not run has no sample; a row of a timed part also fills that part.
+	struct Row
+	{
+		const char* name;
+		frame_costs::Part part;
+		uint64_t spin_us;
+		bool runs;
+	};
+	const Row rows[] = {
+		{"quick", frame_costs::Part::None, 0, true},
+		{"slow", frame_costs::Part::None, 3000, true},
+		{"closed", frame_costs::Part::None, 5000, false},
+		{"objects", frame_costs::Part::Objects, 50, true},
+	};
+	const size_t n = sizeof(rows) / sizeof(rows[0]);
+	frame_costs::Book b;
+	for (int frame = 0; frame < 2; ++frame)
+	{
+		frame_costs::StepClock clock(b);
+		for (size_t i = 0; i < n; ++i)
+		{
+			if (!rows[i].runs)
+				continue;
+			audience_spin_us(rows[i].spin_us);
+			clock.done(i, rows[i].part);
+		}
+	}
+	CHECK_EQ(b.steps[0].samples, uint64_t(2));
+	CHECK_EQ(b.steps[1].samples, uint64_t(2));
+	CHECK_EQ(b.steps[2].samples, uint64_t(0)); // gated off: no sample
+	CHECK_EQ(b.steps[3].samples, uint64_t(2));
+	CHECK(b.steps[1].peak_us >= 3000);
+	CHECK(b.steps[1].total_us >= 6000);
+	CHECK_EQ(b[frame_costs::Part::Objects].samples, uint64_t(2)); // the timed part gets the row's own time
+	CHECK_EQ(b[frame_costs::Part::Objects].total_us, b.steps[3].total_us);
+	CHECK_EQ(b[frame_costs::Part::Frame].samples, uint64_t(0)); // the whole frame is timed by its own scope
+	std::string listed;
+	const size_t over = frame_costs::peak_steps(b, n,
+	    [&](size_t row, const frame_costs::Tally& t)
+	    {
+		    listed += rows[row].name;
+		    listed += ';';
+		    CHECK(t.peak_us > frame_costs::kStepPeakPrintUs);
+	    });
+	CHECK_EQ(over, size_t(1));
+	CHECK(listed == "slow;");
+	b[frame_costs::Part::Frame].add(10000);
+	b[frame_costs::Part::Frame].add(10000);
+	CHECK(b.per_frame_ms(b.steps[1]) >= 3.0); // two frames, 3 ms or more in each
+	b.reset();
+	for (size_t i = 0; i < frame_costs::kMaxSteps; ++i)
+		CHECK(b.steps[i].samples == 0 && b.steps[i].total_us == 0 && b.steps[i].peak_us == 0);
+}
+
+TEST(frame_costs_peak_steps_lists_only_a_peak_over_the_line)
+{
+	frame_costs::Book b;
+	b.steps[0].add(frame_costs::kStepPeakPrintUs); // exactly 1 ms: not over
+	b.steps[1].add(frame_costs::kStepPeakPrintUs + 1);
+	b.steps[2].add(200);
+	b.steps[2].add(32200); // one stall among quick runs: its peak names the row
+	b.steps[frame_costs::kMaxSteps - 1].add(90000); // past the rows asked about: not read
+	std::vector<size_t> rows;
+	const size_t over = frame_costs::peak_steps(b, 3, [&](size_t row, const frame_costs::Tally&) { rows.push_back(row); });
+	CHECK_EQ(over, size_t(2));
+	REQUIRE(rows.size() == 2);
+	CHECK_EQ(rows[0], size_t(1));
+	CHECK_EQ(rows[1], size_t(2));
+	// more rows asked about than the book holds: only the book's
+	CHECK_EQ(frame_costs::peak_steps(b, frame_costs::kMaxSteps + 10, [](size_t, const frame_costs::Tally&) {}), size_t(3));
+	CHECK(frame_costs::kStepPeakPrintUs == 1000);
+}
+
 TEST(frame_costs_wiring)
 {
-	// The session's frame times itself and the costly steps; the book is the session's (start and reset clear it); coop_status
-	// prints it once per call, no periodic line.
+	// The session's frame times itself and every row of its pass (a costly row also into its part); the book is the session's
+	// (start and reset clear it); coop_status prints it once per call, no periodic line, a row only when its peak passed 1 ms.
 	const std::string sync = audience_read("xrGame/coop/coop_sync.cpp");
 	REQUIRE(!sync.empty());
 	for (const char* row : {"&items::frame, frame_costs::Part::Items", "&entities::frame, frame_costs::Part::Entities",
@@ -229,6 +317,36 @@ TEST(frame_costs_wiring)
 	const std::string frame = audience_body(sync, "void frame()");
 	CHECK(frame.find("frame_costs::Part::Frame") != std::string::npos);
 	CHECK(frame.find("::Msg") == std::string::npos); // no line per frame
+	CHECK(frame.find("frame_costs::StepClock") != std::string::npos); // every row that ran is timed by its index
+	CHECK(frame.find(".done(row, step.part)") != std::string::npos);
+	CHECK(frame.find("open(step.gate, up, gap)") != std::string::npos); // the gates are the same
+	CHECK(sync.find("static_assert(std::size(kFrame) <= frame_costs::kMaxSteps") != std::string::npos);
+	// every row carries its name; a row that calls a function is named after it
+	const size_t table = sync.find("const FrameStep kFrame[] = {");
+	REQUIRE(table != std::string::npos);
+	const std::string rows = sync.substr(table, sync.find("};", table) - table);
+	size_t named = 0, at = 0;
+	while ((at = rows.find("\n\t{", at)) != std::string::npos)
+	{
+		at += 3;
+		const std::string row = rows.substr(at, rows.find('\n', at) - at);
+		REQUIRE(row.size() > 2 && row[0] == '"');
+		const std::string name = row.substr(1, row.find('"', 1) - 1);
+		CHECK(!name.empty());
+		const size_t fn = row.find(", &");
+		if (fn != std::string::npos)
+		{
+			CHECK(row.compare(fn + 3, name.size(), name) == 0);
+			CHECK(row[fn + 3 + name.size()] == ',' || row[fn + 3 + name.size()] == '}');
+		}
+		else
+			CHECK(row.find("[] {") != std::string::npos); // a lambda row: its name says what it calls
+		++named;
+	}
+	CHECK(named >= 30);
+	const std::string print = audience_body(sync, "void print_frame_costs()");
+	CHECK(print.find("frame_costs::peak_steps(") != std::string::npos);
+	CHECK(print.find("kFrame[row].name") != std::string::npos);
 	const std::string start = audience_body(sync, "const Step kSessionStart[]");
 	const std::string reset = audience_body(sync, "const Step kReset[]");
 	CHECK(start.find("&reset_frame_costs") != std::string::npos);
