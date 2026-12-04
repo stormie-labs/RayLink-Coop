@@ -1,0 +1,80 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Garbage Transition Point in Rostok CLOSER (lc_custom). The mod puts two shortcut objects on the map, lc_garbage_bar on
+	Garbage and lc_bar_garbage on Bar. Their logic (its configs\scripts\lc_base.ltx) runs lc_custom.teleport_actor once
+	"the actor" stands within 10 m: db.actor is put on the point and the level changes.
+
+	Each player's approach is his own. The adapter claims both objects with coop_npc_logic.add_own_player_rule (this
+	adapter and that Core hook are on the owner's approval list of new attachment points): a process that plays evaluates
+	them for its own player, as in single player, so the deciding process no longer fires its copy and moves its own player
+	when another player walks up; a process that plays nobody (a server, whose actor is a ghost) never fires them. A co-op
+	client's own level change then meets the session's rule that only the host moves the group.
+
+	The mod's wait section switches to a section of no scheme (on_timer = 5000| ph_i@idle): 5 s after firing, the object's
+	logic stops. In single player the level has changed by then. In a session the level change can wait for the group or be
+	refused, so a process that plays re-arms a stopped shortcut the way its logic starts, once its player is out of the
+	shortcut's reach: he walks into it again as into a level exit, and is not put back on the point while he stands there.
+	Single player keeps the mod's way.
+
+	No wrappers, no event verbs, nothing saved.
+--]]
+
+local core = coop_mods_core
+
+local MOD = "lc_custom"
+local TAG = "lc_custom"
+local SHORTCUTS = { "lc_garbage_bar", "lc_bar_garbage" } -- the mod's object sections, also their story ids
+local POINTS = { "actor_on_first_update", "teleport_actor" } -- the mod's spawn of the shortcuts, the effect they run
+local REARM_MS = 1000
+local REACH_SQR = 10 * 10 -- the mod's dist_to_actor_le(10) in lc_base.ltx
+
+local claimed = {} -- section -> true
+for _, section in ipairs(SHORTCUTS) do claimed[section] = true end
+local rearmed = 0
+local started = false
+
+local function each_player(npc)
+	return claimed[npc:section()] == true
+end
+
+-- A shortcut of this level whose logic stopped (its section is nil after the logic was set up) and whose reach the player
+-- has left: start it again.
+local function rearm()
+	local actor = db.actor
+	if not actor then return end
+	for _, section in ipairs(SHORTCUTS) do
+		local id = get_story_object_id(section)
+		local obj = id and level.object_by_id(id)
+		local st = obj and db.storage[id]
+		if st and st.ini and st.section_logic and st.active_section == nil
+			and actor:position():distance_to_sqr(obj:position()) > REACH_SQR then
+			local start = xr_logic.determine_section_to_activate(obj, st.ini, st.section_logic, db.actor)
+			if start ~= "nil" and xr_logic.switch_to_section(obj, st.ini, start) then rearmed = rearmed + 1 end
+		end
+	end
+end
+
+local function plays_in_session()
+	return core.active() and coop_mode.actor_is_player()
+end
+
+local function install(mod)
+	local shaped = true
+	for _, key in ipairs(POINTS) do
+		shaped = core.wrap(mod, key, MOD .. "." .. key, nil, MOD) and shaped
+	end
+	if not shaped then return end
+	assert(coop_npc_logic.add_own_player_rule(each_player), "own player rule registration refused")
+	coop_route.every(REARM_MS, rearm, plays_in_session)
+	core.status_line(TAG, function() return string.format("shortcuts each player's own, re-armed %d", rearmed) end)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if started or not rawget(_G, "coop") then return end
+	started = true
+	local mod = core.mod(MOD)
+	if core.wrap(mod, "<script>", MOD .. ".shortcuts", nil, MOD, { required = false }) then
+		core.install(TAG, "own player rule", install, mod)
+	end
+end

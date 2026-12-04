@@ -303,6 +303,29 @@ if name == "hostplay" then
 	lc.teleport_actor(actor, cross)
 	move_phase()
 	check(changes == before_changes + 1 and #tips == host_tips, "#444 the host can still use the cross-map extra transition")
+
+	-- G073: next to the cross-map transition the co-op client is told at once that only the host moves the group, instead
+	-- of a dialog whose yes is refused; the host still gets the dialog, and a same-map gate still asks the client.
+	actor._pos, shown = vec3(0, 0, 0), nil
+	local prompts, tips_before = sent_count(prompt), #tips
+	lc.handle_nearby_actor(actor, cross)
+	check(shown == cross and #tips == tips_before, "G073 the host next to the cross-map transition gets its dialog")
+	local _, client_prompt = sent(prompt)
+	check(sent_count(prompt) == prompts + 1 and client_prompt and client_prompt.target == 1,
+		"G073 the client next to it is prompted on his own machine")
+	set_role("client")
+	shown, tips_before = nil, #tips
+	if client_prompt then deliver(client_prompt, 0) end
+	check(shown == nil and #tips == tips_before + 1 and tips[#tips] == "Localized group move refusal",
+		"G073 the co-op client gets the host-only tip instead of the cross-map dialog")
+	set_role("hostplay")
+	lc.handle_nearby_actor(actor, gate)
+	local _, gate_prompt = sent(prompt)
+	set_role("client")
+	shown, tips_before = nil, #tips
+	if gate_prompt then deliver(gate_prompt, 0) end
+	check(shown == gate and #tips == tips_before, "G073 the co-op client still gets the same-map transition's dialog")
+	set_role("hostplay")
 elseif name == "srv_map" then
 	actor._pos = vec3(50, 0, 0)
 	check(xr_conditions.is_actor_inside_lc(actor, gate), "m31:5 transition detects the player next to it on a map server")
@@ -340,6 +363,16 @@ elseif name == "srv_map" then
 	move_phase()
 	check(changes == 1 and remote.applied == before_effects + 1 and #tips == 0,
 		"m31:5 the server player's cross-map trip keeps its effects and issues the move after the same delay")
+	-- G073: a Server player travels between maps himself, so his machine still asks before the cross-map trip.
+	set_role("srv_map")
+	local prompts = sent_count(prompt)
+	lc.handle_nearby_actor(actor, cross)
+	local _, cross_offer = sent(prompt)
+	set_role("srv_client")
+	actor._pos, shown = vec3(0, 0, 0), nil
+	local tips_before = #tips
+	if sent_count(prompt) > prompts and cross_offer then deliver(cross_offer, 0) end
+	check(shown == cross and #tips == tips_before, "G073 a Server client still gets the cross-map transition's dialog")
 	set_role("srv_map")
 	other_here = false
 	local before_effect = remote.applied
