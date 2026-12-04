@@ -78,7 +78,7 @@ TEST(session_end_a_client_lets_a_silent_host_go_at_its_own_limit)
 	CHECK(cl.disconnected); // at once: the manager calls it from its frame, between pumps
 	CHECK(t::now_ms() - t0 < 1000);
 	CHECK(!cl.s.is_active());
-	CHECK_EQ(cl.disc_reason, std::string("connection to host lost"));
+	CHECK_EQ(cl.disc_reason.find("connection to host lost: no answer from the host for "), size_t(0));
 	CHECK_EQ(cl.s.end_code(), std::string(kEndLost));
 }
 
