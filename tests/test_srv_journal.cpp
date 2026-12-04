@@ -713,7 +713,7 @@ struct World
 			s.map = w::MapLead{w::Lead::Leads, kMk};
 		return w::writer_of(r, kWorldServer, s);
 	}
-	// same_as: the hold of the root by the sender, whatever the root is now (levels::root_gen, Р68-3)
+	// same_as: the generation the sender holds the root under, whatever the root is now (levels::root_gen)
 	uint32_t gen_here(const w::RootFacts& r) const
 	{
 		const auto it = held.find(r.root);

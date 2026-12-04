@@ -60,12 +60,12 @@ TEST(npc_s6_placement_and_hashes_consume_mode_answers)
 
 TEST(npc_s6_world_authority_and_level_bridge_keep_their_paths)
 {
-	const std::string authority = "mode().decides_world() || mode().leads_level()";
+	const std::string authority = "mode().decides_here()";
 	for (const auto* file : {"coop_ai.cpp", "coop_entities.cpp", "coop_events.cpp", "coop_monster_fx.cpp", "coop_objects.cpp",
 	         "coop_players.cpp", "coop_presence.cpp"})
 	{
 		const auto code = source(file);
-		CHECK(code.find(authority) != std::string::npos || code.find("mode().decides_here()") != std::string::npos);
+		CHECK(code.find(authority) != std::string::npos);
 		CHECK(code.find("is_map_authority()") == std::string::npos);
 	}
 	const auto events = source("coop_events.cpp");
@@ -77,7 +77,7 @@ TEST(npc_s6_only_the_authority_without_the_map_consults_remote_seats)
 {
 	const auto alife = source("coop_alife.cpp");
 	const auto observer = body(alife, "float observer_distance(");
-	CHECK(observer.find("!current.decides_world() && !current.leads_level()") != std::string::npos);
+	CHECK(observer.find("!current.decides_here()") != std::string::npos);
 	CHECK(observer.find("check_remote_seats = !current.leads_level()") != std::string::npos);
 	CHECK(observer.find("check_remote_seats && current.where(peer) == Where::Away") != std::string::npos);
 	const auto players = source("coop_players.cpp");

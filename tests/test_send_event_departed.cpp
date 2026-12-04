@@ -414,7 +414,7 @@ fs::path build_slice()
 	{
 		std::ofstream functions(out / "send_event_functions.inc");
 		REQUIRE(functions.good());
-		for (const std::string_view head : {"bool valid_name(", "bool decides_world()"})
+		for (const std::string_view head : {"bool decides_world()"})
 		{
 			const size_t start = source.find(head);
 			REQUIRE(start != std::string::npos);

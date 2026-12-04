@@ -1067,12 +1067,11 @@ TEST(reconcile_r32_the_links_get_the_mapless_digest_and_a_map_server_compares_it
 	CHECK(host.find("reconcile::write(w, reconcile::hash_bucket(bucket, rows));") != npos);
 	CHECK(host.find("reconcile::write(links, reconcile::hash_bucket(bucket, mapless));") != npos);
 	// a copy with a map of its own compares the mapless view, its roster too; a mirror compares every fact as before
-	CHECK(between(src, "bool compares_mapless()", "\n").find("return mode().leads_level();") != npos);
 	const std::string hash = between(src, "void client_on_hash(PeerId, Reader& r)", "\n}\n");
-	CHECK(hash.find("const bool own_map = compares_mapless();") != npos);
+	CHECK(hash.find("const bool own_map = mode().leads_level();") != npos);
 	CHECK(hash.find("reconcile::hash_bucket(host.bucket, own_map ? mapless : rows) == host") != npos);
 	const std::string roster = between(src, "void client_on_roster(PeerId, Reader& r)", "\n}\n");
-	const size_t own = roster.find("const bool own_map = compares_mapless();");
+	const size_t own = roster.find("const bool own_map = mode().leads_level();");
 	const size_t host_rows = roster.find("h = reconcile::mapless(h);");
 	const size_t diffed = roster.find("reconcile::diff(host, own_map ? mapless : local)");
 	CHECK(own != npos && host_rows != npos && diffed != npos);
@@ -1107,7 +1106,7 @@ TEST(reconcile_r32_a_repeat_takes_state_and_versions_only_into_an_offline_copy)
 	CHECK(!repeat_takes_state(true, true));
 	const std::string src = entities_source();
 	const std::string body = between(src, "void client_on_spawn(PeerId, Reader& r)", "void client_on_destroy");
-	CHECK(body.find("reconcile::repeat_takes_state(writing::writes(id), game_object_here(id))") != npos);
+	CHECK(body.find("reconcile::repeat_takes_state(writing::writes(id), world::object_here(id) != nullptr)") != npos);
 }
 
 // Finding 7: another kind under an id this process writes is the world's word on an object this process released and made again (the

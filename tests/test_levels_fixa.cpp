@@ -132,7 +132,7 @@ TEST(levels_fixa_world_apply_glue)
 	// the member stays online elsewhere, out of the squad and out of this world's registries
 	const auto held = body_of(code, "bool", "CSE_ALifeOnlineOfflineGroup::coop_leave_member_held");
 	REQUIRE(!held.empty());
-	CHECK(has(held, "m->m_group_id = 0xffff"));
+	CHECK(has(held, "m->m_group_id = coop::kNoId"));
 	CHECK(has(held, "m->m_bOnline = true"));
 	CHECK(has(held, "m_members.erase(I)"));
 	CHECK(has(held, "scheduled().remove(m)"));
@@ -243,7 +243,7 @@ TEST(levels_fixa2_the_world_applies_a_left_by_its_plan)
 	const std::string code = engine_code(kAlife);
 	const auto leave = body_of(code, "bool", "leave_squad");
 	REQUIRE(!leave.empty());
-	CHECK(has(leave, "f.bound_elsewhere = member.m_group_id != 0xffff && member.m_group_id != squad.ID"));
+	CHECK(has(leave, "f.bound_elsewhere = member.m_group_id != coop::kNoId && member.m_group_id != squad.ID"));
 	CHECK(has(leave, "f.heal = origin == Origin::Heal"));
 	CHECK(before(leave, "accept::leave_plan(f)", "squad.coop_unlist_member(member.ID)"));
 	CHECK(has(leave, "case accept::Leave::Unlist: return squad.coop_unlist_member(member.ID)"));

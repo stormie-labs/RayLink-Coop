@@ -30,14 +30,13 @@ local api = rawget(_G, "coop")
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("items", fmt, ...) end
 
 local installed = {}
 local st = { stash = 0, stash_freed = 0, refused = 0 }
 
 local function refuse(what, from, why)
 	st.refused = st.refused + 1
-	log("%s from #%s refused: %s", what, tostring(from), why)
+	core.log("items", "%s from #%s refused: %s", what, tostring(from), why)
 end
 
 -------------------------------------------------------------------------------
@@ -135,7 +134,7 @@ local function stash_spot()
 	local section = "coop_backpack_stash"
 	local declared = ini_sys:section_exist(section) and ini_sys:r_string_ex(section, "stash_spot") or nil
 	if declared ~= nil and not (type(declared) == "string" and declared:match("^[%w_]+$")) then
-		log("! [%s] stash_spot = %s is no map spot type: the stock \"treasure\" is used", section, tostring(declared))
+		core.log("items", "! [%s] stash_spot = %s is no map spot type: the stock \"treasure\" is used", section, tostring(declared))
 		declared = nil
 	end
 	stash_spot_type = declared or "treasure"
@@ -554,7 +553,7 @@ local function take_wait(id)
 		if not obj or time_global() > deadline then
 			TK.jobs[id] = nil
 			TK.failed = TK.failed + 1
-			log("take first: %s %s was not taken (refused or gone)", job.what, tostring(id))
+			core.log("items", "take first: %s %s was not taken (refused or gone)", job.what, tostring(id))
 			if obj then coop_economy_core.tip(core.text("st_coop_mods_take_failed", "Co-op: could not take the item from the body or the box."), 6000, "swiss_knife") end
 			return true
 		end
@@ -596,7 +595,7 @@ end
 -- coop_mods_guard: a scope variant's detach of a gun in a box or a body goes through take first (the guard checks the
 -- swap again on the taken gun, inside the deferred call). True when this file takes that item first.
 function takes_first(obj)
-	return TK.mine["utils_item.detach_addon"] ~= nil and core.is_client() and obj ~= nil and not core.actor_carries(obj:id())
+	return TK.mine["utils_item.detach_addon"] ~= nil and coop_mode.is_player_mirror() and obj ~= nil and not core.actor_carries(obj:id())
 		and core.holder_box(obj) ~= nil
 end
 
@@ -860,6 +859,8 @@ function on_game_start()
 	core.install("items", "install_stash", install_stash)
 	core.install("items", "install_gun", install_gun)
 	core.install("items", "install_search_window", install_search_window)
+	core.install("items", "silencer_condition", core.bind_hook, "silencer_condition", "coop_mods_items.native_silencer_state",
+		"items.silencer_condition")
 	core.install("items", "install_silencer_snapshot", install_silencer_snapshot)
 	core.install("items", "install_take", install_take)
 	-- an owner booked for a stash or a workbench (here and by coop_mods_hf) goes with its object

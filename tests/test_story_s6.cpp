@@ -67,7 +67,7 @@ TEST(story_s6_routes_story_hashes_tasks_and_ghost_words_through_mode)
 
 TEST(story_s6_keeps_world_and_level_authority)
 {
-	const std::string authority = "mode().decides_world() || mode().leads_level()";
+	const std::string authority = "mode().decides_here()";
 	for (const char* filename : {"coop_dialog.cpp", "coop_lamps.cpp", "coop_sound.cpp", "coop_worldstate.cpp"})
 	{
 		const auto found = source(filename).find(authority);

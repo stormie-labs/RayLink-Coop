@@ -156,5 +156,6 @@ end
 
 function on_game_start()
 	started = true
+	core.install(TAG, "hooks", core.bind_hook, "move_rules", "coop_mods_move_limits.admit", TAG .. ".move_rules")
 	core.install(TAG, "status", function() core.status_line(TAG, status_text) end)
 end
