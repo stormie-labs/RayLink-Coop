@@ -75,6 +75,7 @@ local WRAP_LABEL_DELTAS = {
 	["xcv_phantoms.squad"] = 1, -- an attachment that moved from direct assignment to coop_mods_core.wrap reports its label (MOD-8)
 	["gamma_psy_rework.get_ppe_intensity"] = 1, -- an attachment that moved from direct assignment to coop_mods_core.wrap reports its label (MOD-8)
 	["misc.damage_balancer"] = 1, -- an attachment that moved from direct assignment to coop_mods_core.wrap reports its label (MOD-8)
+	["item_state.clone_finish"] = 1, -- the item-state adapter forgets an id a clone commit or rollback discarded, once the clone ends
 }
 
 -- 8. The status text of an adapter whose optional mod is absent from the build (coop_mods_core INACTIVE).
