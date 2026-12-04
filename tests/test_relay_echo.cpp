@@ -3,7 +3,7 @@
 //
 // Down: a fact a map server reported reaches every other copy once. The world applies it under the EchoOf of the reporting level; what
 // it records then (a holder change, a death) keeps that level until the frame's flush, when the scope is over (verify-replication's
-// trap): the flush sends it under that EchoOf again, so that level's players (levels::passes_to) and its map server (the mode's
+// trap): the flush sends it under that EchoOf again, so that level's players (the Server delivery filter) and its map server (the mode's
 // delivery, reconcile::echo_reaches) do not get back what they said. In Coop no EchoOf is ever opened: the flush is today's.
 //
 // Up: a member joined or left a squad on a map server (stock register_member / unregister_member): LevelSide::level_entity_up
@@ -154,6 +154,21 @@ std::string collapse(const std::string& s) { return std::regex_replace(s, std::r
 std::string srv_mode_code() { return code_of(project_file("engine/src/xrGame/coop/srv/coop_srv_mode.cpp")); }
 std::string levels_alife_code() { return code_of(project_file("engine/src/xrGame/coop/srv/coop_levels_alife.cpp")); }
 } // namespace
+
+TEST(relay_echo_server_filters_players_before_applying_message_scope)
+{
+	const std::string srv = srv_mode_code();
+	const std::string filter = collapse(body_of(srv, "bool passes_to(Msg type, PeerId peer)"));
+	CHECK(filter.find("const auto echo = levels::echo_now(); if (echo != kNoLevel && mgr().active() && mode().decides_world() && levels::level_of_player(peer) == echo) "
+	                  "return false; return level_passes(type, levels::split(), levels::on_host_level(peer));") != npos);
+	const std::string send = body_of(srv, "void to_players(Msg type, const Writer& payload, Lane lane, PeerId except)");
+	CHECK(send.find("p.id != except && p.state == PeerState::Joined && passes_to(type, p.id)") != npos);
+	const std::string stream = collapse(body_of(srv, "void stream_to_players(Msg type, const Writer& payload, PeerId except)"));
+	CHECK(stream.find("if (!levels::split()) { s.broadcast(Lane::Unreliable, type, payload, except); return; }") != npos);
+	CHECK(stream.find("p.id != except && p.state == PeerState::Joined && passes_to(type, p.id)") != npos);
+	const std::string core = code_of(project_file("engine/src/xrGame/coop/coop_levels.cpp"));
+	CHECK(core.find("passes_to(") == npos);
+}
 
 // The world server's delivery to its map servers (to_bridges: deliver and deliver_links) skips the bridge of the level whose report
 // the world applies now (the EchoOf it holds, or the one the flush opens again): that map server said it. Every other bridge gets it,
