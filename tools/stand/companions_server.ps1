@@ -2,7 +2,7 @@
 # The map servers prove the recruit and arrival. The restarted world checks load_state.
 # -DryRun checks the log parsing without opening a profile or starting a process.
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1, 65535)][int]$Port = 27991,
     [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Tag = 'b57',
     [ValidateRange(1, 3600)][int]$UpTimeoutS = 900,
@@ -62,7 +62,7 @@ if ($DryRun) {
 
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
 $Stand = (Get-StandFullPath $Stand).TrimEnd('\')
-foreach ($path in @('C:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
+foreach ($path in @('C:\RayLinkGames\GAMMA', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
     if (($Stand + '\').StartsWith($path + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'use the game-dev stand' }
 }
 Assert-NoJunction -Dir $Stand

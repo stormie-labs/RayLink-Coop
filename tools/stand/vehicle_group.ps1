@@ -1,7 +1,7 @@
 # Dev 57 F5-VEH-7, Co-op. The playing host decides the client's seat and simulates the car.
 # Run on the prepared stand through tools\stand_hostplay.ps1.
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27998,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 900,
@@ -86,7 +86,7 @@ function Keep-VehicleLog([string]$File, [string]$Label) {
 
 try {
     try {
-        if ($Stand -ne 'C:\RayLinkGames\GAMMA\game-dev') { throw 'use the game-dev stand' }
+        if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
         Assert-NoJunction -Dir $Stand
         if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
         if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }

@@ -1,7 +1,7 @@
 # Dev 57 SS. Start a dedicated world and two mirrors. One goes through a real
 # level changer, the other checks the resulting PDA spot without following.
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27994,
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
 $Stand = [System.IO.Path]::GetFullPath($Stand).TrimEnd('\')
-foreach ($dir in @('C:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
+foreach ($dir in @('C:\RayLinkGames\GAMMA', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
     if ($Stand.Equals($dir, [StringComparison]::OrdinalIgnoreCase) -or
         $Stand.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'use a dedicated test stand' }
 }

@@ -9,7 +9,7 @@
 # Steps: the host waits until a stands on the other level, then `save hybrid_b56`; the save files are copied with a README.
 # The last line is "hybrid_save: PASS" or "hybrid_save: FAIL (<why>)".
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27987,
     [string]$Tag = 'b56',
     [string]$Save = 'hybrid_b56',

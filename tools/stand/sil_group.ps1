@@ -2,7 +2,7 @@
 # coop_zz_sil.script checks the debug silencer given to the joining player (host h, client ag).
 #   powershell -ExecutionPolicy Bypass -File tools\stand\sil_group.ps1
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27986,
     [string]$Tag = 'b56',
     [string]$Faction = 'stalker',

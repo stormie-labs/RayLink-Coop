@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\stand\run_guarded.ps1 -Script sp_smoke.ps1 -Out b57_sp.out -ScriptArgs '-Tag b57'
 # The last line is "sp_smoke: PASS" or "sp_smoke: FAIL (<why>)".
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [string]$Tag = 'b57',
     [string]$Faction = 'stalker',
     [string]$Map = 'rookie_village',

@@ -3,7 +3,7 @@
 # server lights the campfires). Made from taskboard_ws.ps1.
 #   powershell -ExecutionPolicy Bypass -File tools\stand\base_server.ps1 [-Port 27988] [-Tag b57]
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27988,
     [string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,

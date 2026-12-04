@@ -68,7 +68,7 @@ if ($Profile) {
     throw "$TestRoot is a GAMMA stand built by mo2_stand.py (its files are hard links to the mods): use -Profile, or another -TestRoot for the stock stand"
 }
 
-# the launcher's stand (C:\RayLinkGames\GAMMA\game-dev, .raylink-stand.json) is hard links to C:\RayLinkGames\GAMMA\mo2\mods:
+# the launcher's stand (C:\RayLinkGames\stands\gamma-dev, .raylink-stand.json) is hard links to C:\RayLinkGames\GAMMA\mo2\mods:
 # deploy.ps1 never builds over it (robocopy /MIR would purge it); tools\stand\stand_head.py deploys HEAD there
 if (Test-Path -LiteralPath (Join-Path $TestRoot '.raylink-stand.json')) {
     throw "$TestRoot is the launcher's stand (.raylink-stand.json: hard links to the mods): deploy.ps1 never writes there; tools\stand\stand_head.py deploy puts HEAD on it"

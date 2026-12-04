@@ -1,6 +1,6 @@
 # Dev 57 A-S7, Server. Run through the stand guard. The other S7 scenarios load the helpers below.
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27990,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -545,7 +545,7 @@ function Clear-S7Logs($Context) {
 
 function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
     $standPath = (Get-StandFullPath $Stand).TrimEnd('\')
-    if ($standPath -ne 'C:\RayLinkGames\GAMMA\game-dev') { throw 'use the game-dev stand' }
+    if ($standPath -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
     Assert-NoJunction -Dir $standPath
     Assert-NoJunction -Dir (Join-Path $standPath 'bin')
     if (Get-Process -Name 'AnomalyCoop*','AnomalyDX*','RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }

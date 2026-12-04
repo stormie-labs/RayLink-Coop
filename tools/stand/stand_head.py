@@ -813,7 +813,7 @@ def check(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pat
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("command", choices=["deploy", "check", "profile", "links"])
-    ap.add_argument("--stand", required=True, help="the stand's game root (C:\\RayLinkGames\\GAMMA\\game-dev)")
+    ap.add_argument("--stand", required=True, help="the stand's game root (C:\\RayLinkGames\\stands\\gamma-dev)")
     ap.add_argument("--kind", choices=sorted(KIND_LAYERS), default=DEFAULT_KIND,
                     help="the build the stand runs: gamma (the launcher's stand) or anomaly (tools/anomaly_stand.py)")
     ap.add_argument("--backup", help="where replaced and removed files go (default temp/stand/head_backup, "

@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools/split_test.ps1 -World new      # a new world
 # Friends join the same world at this PC's address and -Port, as they join an ordinary host.
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateSet('new', 'last')][string]$World = 'last',
     [int]$Port = 27960,
     [string]$ClientFs = 'fsgame_a.ltx',   # the player's profile of this stand (the launcher writes it)
