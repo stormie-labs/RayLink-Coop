@@ -2,6 +2,7 @@
 // ALife storage and logging are local. Routing, queue writes, and the spawn handler come from production.
 #include "test_util.h"
 #include "support/fake_mode.h"
+#include "srv/coop_grant_rules.h"
 #include "srv/coop_levels_journal.h"
 #include "srv/coop_levels_wire.h"
 #include "coop_mirror.h"
@@ -9,13 +10,29 @@
 #include "coop_spawn_commit_rules.h"
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <optional>
 #include <string_view>
 
-void Msg(const char*, ...) {}
+// The production lines, as a stand's log would have them.
+std::vector<std::string> g_log;
+void Msg(const char* format, ...)
+{
+	char line[512];
+	va_list args;
+	va_start(args, format);
+	std::vsnprintf(line, sizeof(line), format, args);
+	va_end(args);
+	g_log.emplace_back(line);
+}
+
+size_t log_lines_with(std::string_view part)
+{
+	return size_t(std::count_if(g_log.begin(), g_log.end(), [part](const std::string& l) { return l.find(part) != std::string::npos; }));
+}
 
 namespace npc_fixture
 {
@@ -34,6 +51,7 @@ using LPCSTR = const char*;
 using string64 = char[64];
 template <typename T> using xr_vector = std::vector<T>;
 namespace wire = coop::levels::wire;
+namespace grant = coop::levels::grant;
 namespace mirror = coop::mirror;
 namespace reconcile = coop::reconcile;
 
@@ -106,7 +124,9 @@ struct CSE_ALifeMonsterAbstract : CSE_ALifeDynamicObject { u16 m_group_id = kNoI
 struct CSE_ALifeOnlineOfflineGroup : CSE_ALifeDynamicObject
 {
 	std::map<u16, CSE_ALifeMonsterAbstract*> members;
+	unsigned binds = 0;
 	const auto& squad_members() const { return members; }
+	void on_after_game_load(); // defined below the ALife
 };
 struct ClientState { const char* getName() const { return "fixture"; } };
 struct xrClientData { ClientID ID; CSE_Abstract* owner = nullptr; ClientState* ps = nullptr; };
@@ -141,6 +161,7 @@ struct FixtureAlife
 	std::map<u16, CSE_ALifeDynamicObject*> registered;
 	unsigned switches = 0;
 	unsigned object_reads = 0;
+	unsigned removes = 0, adds = 0;
 
 	FixtureAlife& graph() { return *this; }
 	FixtureAlife& objects() { return *this; }
@@ -162,9 +183,19 @@ struct FixtureAlife
 		registered.emplace(e->ID, e);
 	}
 	void switch_online(CSE_ALifeDynamicObject* e) { ++switches; e->m_bOnline = true; }
+	// CALifeSwitchManager's pair a squad's switch uses for each member (alife_switch_manager.cpp): defined below the commit hooks
+	void remove_online(CSE_ALifeDynamicObject* e, bool update_registries);
+	void add_online(CSE_ALifeDynamicObject* e, bool update_registries);
 };
 
 FixtureAlife alife;
+// The stock binding of a loaded squad: each member it lists is looked up and bound.
+void CSE_ALifeOnlineOfflineGroup::on_after_game_load()
+{
+	++binds;
+	for (auto& m : members)
+		m.second = smart_cast<CSE_ALifeMonsterAbstract*>(alife.object(m.first, true));
+}
 struct FixtureAi
 {
 	FixtureAlife& alife() { return npc_fixture::alife; }
@@ -246,6 +277,7 @@ journal::CreaturePlace place_of_creature(u16, journal::ObjectHead&)
 }
 void client_unadopt(u16) { CHECK(false); }
 // PRODUCTION_UP_HOOKS
+// PRODUCTION_BIND_SQUAD
 void up_member(u16, u16, bool) {}
 void up_item_facts(u16) {}
 u16 echo_now() { return reconcile::kNoEcho; }
@@ -315,6 +347,21 @@ void xrServer::initial_spawn(CSE_Abstract* E, xrClientData* CL)
 	// PRODUCTION_STOCK_SEND
 }
 // PRODUCTION_CONNECT_SPAWN
+// The stock pair: remove_online cancels the attempt first (forget) and takes the body; add_online seals a new attempt around
+// Process_spawn, with the local client of a level that is up.
+void FixtureAlife::remove_online(CSE_ALifeDynamicObject* e, bool)
+{
+	++removes;
+	spawn_commit::forget(e->ID);
+	e->m_bOnline = false;
+}
+void FixtureAlife::add_online(CSE_ALifeDynamicObject* e, bool update_registries)
+{
+	++adds;
+	spawn_commit::SwitchScope scope(e, update_registries);
+	e->m_bOnline = true;
+	npc_fixture::server.initial_spawn(e, &npc_fixture::server.local); // FixtureAlife::server() is the ALife's own accessor
+}
 namespace writing { bool writes(u16) { return false; } }
 namespace net { void client_send(coop::Msg, const Writer&) {} }
 namespace requests
@@ -549,6 +596,7 @@ void prepare_commit(const char* name, CSE_ALifeDynamicObject& e)
 	psNET_direct_connect = false;
 	entities::local_bodies.clear();
 	entities::switch_reports.clear();
+	g_log.clear();
 	e.ID = kSpawn;
 	e.m_bOnline = true;
 	alife.registered[e.ID] = &e;
@@ -656,7 +704,13 @@ void check_commit_failures(const char* name)
 		CHECK_EQ(e.rollbacks, u32{1});
 		CHECK(entities::switch_reports.empty());
 		CHECK(spawn_commit::g_pending.empty());
+		// The line names the cause a stand's log must tell apart: no connection spawn came, or the local level never answered
+		CHECK_EQ(log_lines_with(connect ? "has no committed body (no local answer in time); switching offline"
+		                                : "has no committed body (no local connection in time); switching offline"),
+		    size_t{1});
 	}
+	// outcome: 0 the local spawn failed, 1 its receipt said yes but no body is here, 2 the spawn queue dropped it, 3 nothing was sent
+	const char* const causes[] = {"(local spawn failed)", "(body gone)", "(dropped before spawn)", "(no local packet)"};
 	for (u8 outcome : {u8{0}, u8{1}, u8{2}, u8{3}})
 	{
 		CSE_ALifeDynamicObject e;
@@ -692,6 +746,27 @@ void check_commit_failures(const char* name)
 		CHECK(!e.m_bOnline);
 		CHECK_EQ(e.rollbacks, u32{1});
 		CHECK(entities::switch_reports.empty());
+		CHECK_EQ(log_lines_with(std::string("has no committed body ") + causes[outcome] + "; switching offline"), size_t{1});
+		CHECK_EQ(log_lines_with("has no committed body"), size_t{1});
+		// Never stuck: the rollback leaves no mark, the normal switch's next attempt commits and publishes it once
+		e.m_bOnline = true;
+		server.sent.clear();
+		{
+			spawn_commit::SwitchScope scope(&e, true);
+			server.initial_spawn(&e, &server.local);
+		}
+		REQUIRE(!server.sent.empty());
+		{
+			spawn_commit::Receipt receipt(server.sent.front().second);
+			CHECK(!receipt.stale());
+			entities::local_bodies.insert(e.ID);
+			receipt.succeed();
+		}
+		spawn_commit::frame();
+		CHECK(e.m_bOnline);
+		CHECK_EQ(e.rollbacks, u32{1});
+		CHECK_EQ(entities::switch_reports.size(), size_t{1});
+		CHECK(spawn_commit::g_pending.empty());
 	}
 }
 
@@ -750,11 +825,11 @@ void check_stale_and_retry(const char* name)
 TEST(npc_stale_receipt_cannot_finish_retry_on_coop_host) { check_stale_and_retry("coop_host"); }
 TEST(npc_stale_receipt_cannot_finish_retry_on_map_server) { check_stale_and_retry("map_server"); }
 
-void check_deferred_squad(const char* name, bool failed_member)
+// A bound squad of two online members, its ALife and server entities in place.
+void prepare_squad(const char* name, CSE_ALifeOnlineOfflineGroup& squad, CSE_ALifeMonsterAbstract& first,
+    CSE_ALifeMonsterAbstract& last)
 {
-	CSE_ALifeOnlineOfflineGroup squad;
 	prepare_commit(name, squad);
-	CSE_ALifeMonsterAbstract first, last;
 	first.ID = kItem;
 	last.ID = kReleased;
 	first.m_bOnline = last.m_bOnline = true;
@@ -765,6 +840,54 @@ void check_deferred_squad(const char* name, bool failed_member)
 		alife.registered[e->ID] = e;
 		server.entities[e->ID] = e;
 	}
+}
+
+// The tagged local packet of `id` sent last (the broadcast copy of a spawn carries no ticket).
+NET_Packet last_local_packet(u16 id)
+{
+	for (auto it = server.sent.rbegin(); it != server.sent.rend(); ++it)
+	{
+		const auto t = spawn_commit::ticket(it->second);
+		if (t.token && t.id == id)
+			return it->second;
+	}
+	return {};
+}
+
+// The local level's answer to the last packet of `id`: its body was made, or its spawn failed.
+void answer(u16 id, bool body)
+{
+	NET_Packet packet = last_local_packet(id);
+	REQUIRE(spawn_commit::ticket(packet).token != 0);
+	spawn_commit::Receipt receipt(packet);
+	CHECK(!receipt.stale());
+	if (body)
+	{
+		entities::local_bodies.insert(id);
+		receipt.succeed();
+	}
+}
+
+// The stock switch of a bound squad on a level that is up (CSE_ALifeOnlineOfflineGroup::switch_online: add_online of each member
+// without registries, inside the squad's scope).
+void switch_squad_online(CSE_ALifeOnlineOfflineGroup& squad)
+{
+	squad.m_bOnline = true;
+	spawn_commit::SwitchScope group_scope(&squad);
+	for (auto& m : squad.members)
+	{
+		spawn_commit::SwitchScope member_scope(m.second, false);
+		server.initial_spawn(m.second, &server.local);
+	}
+}
+
+constexpr u32 kRetries = 2; // the times a member without a body is spawned again while the rest of its squad keeps theirs
+
+void check_deferred_squad(const char* name, bool failed_member)
+{
+	CSE_ALifeOnlineOfflineGroup squad;
+	CSE_ALifeMonsterAbstract first, last;
+	prepare_squad(name, squad, first, last);
 	{
 		spawn_commit::SwitchScope group_scope(&squad);
 		for (auto* e : {&first, &last})
@@ -796,10 +919,143 @@ void check_deferred_squad(const char* name, bool failed_member)
 			CHECK_EQ(squad.rollbacks, u32{0});
 		}
 	}
-	CHECK_EQ(squad.rollbacks, failed_member ? u32{1} : u32{0});
-	CHECK_EQ(entities::switch_reports.size(), failed_member ? size_t{0} : size_t{1});
+	CHECK_EQ(squad.rollbacks, u32{0});
+	if (failed_member)
+	{
+		// The member that came keeps its body; the other one is spawned again with a fresh ticket, the squad still unpublished
+		CHECK_EQ(alife.removes, 1u);
+		CHECK_EQ(alife.adds, 1u);
+		CHECK(first.m_bOnline && last.m_bOnline && squad.m_bOnline);
+		CHECK(entities::switch_reports.empty());
+		answer(last.ID, true);
+		spawn_commit::frame();
+		CHECK_EQ(squad.rollbacks, u32{0});
+	}
+	REQUIRE(entities::switch_reports.size() == 1);
+	CHECK(entities::switch_reports.front() == std::make_pair(squad.ID, true));
 	CHECK(spawn_commit::g_pending.empty());
 }
+
+// A member whose body did not come is spawned again; the members that came keep theirs and the squad goes up once, whole.
+void check_squad_keeps_members_that_came(const char* name)
+{
+	CSE_ALifeOnlineOfflineGroup squad;
+	CSE_ALifeMonsterAbstract first, last;
+	prepare_squad(name, squad, first, last);
+	level.bReady = true;
+	switch_squad_online(squad);
+	const u64 old_token = spawn_commit::ticket(last_local_packet(last.ID)).token;
+	answer(first.ID, true);
+	answer(last.ID, false);
+	spawn_commit::frame();
+	CHECK_EQ(squad.rollbacks, u32{0});
+	CHECK(squad.m_bOnline && first.m_bOnline && last.m_bOnline);
+	CHECK_EQ(alife.removes, 1u); // the stock pair of the failed member only
+	CHECK_EQ(alife.adds, 1u);
+	CHECK(entities::switch_reports.empty());
+	CHECK(!spawn_commit::online_for_publication(&squad, true));
+	const u64 new_token = spawn_commit::ticket(last_local_packet(last.ID)).token;
+	CHECK(new_token != 0 && new_token != old_token);
+	CHECK_EQ(log_lines_with("has no body (local spawn failed); spawning it again, try 1 of 2"), size_t{1});
+	CHECK_EQ(log_lines_with("has no committed body"), size_t{0});
+	answer(last.ID, true);
+	spawn_commit::frame();
+	CHECK_EQ(squad.rollbacks, u32{0});
+	REQUIRE(entities::switch_reports.size() == 1);
+	CHECK(entities::switch_reports.front() == std::make_pair(squad.ID, true));
+	CHECK(spawn_commit::g_pending.empty());
+	CHECK(spawn_commit::online_for_publication(&squad, true));
+}
+
+// A member that never gets a body: past its retries the squad goes offline whole (a published squad is always whole), and the
+// normal switch's next attempt of the squad commits.
+void check_squad_member_out_of_retries(const char* name)
+{
+	CSE_ALifeOnlineOfflineGroup squad;
+	CSE_ALifeMonsterAbstract first, last;
+	prepare_squad(name, squad, first, last);
+	level.bReady = true;
+	switch_squad_online(squad);
+	answer(first.ID, true);
+	for (u32 attempt = 0; attempt <= kRetries; ++attempt)
+	{
+		answer(last.ID, false);
+		spawn_commit::frame();
+		if (attempt < kRetries)
+		{
+			CHECK_EQ(squad.rollbacks, u32{0});
+			CHECK_EQ(alife.adds, attempt + 1);
+		}
+	}
+	CHECK_EQ(squad.rollbacks, u32{1});
+	CHECK_EQ(alife.adds, kRetries);
+	CHECK(entities::switch_reports.empty());
+	CHECK(spawn_commit::g_pending.empty());
+	CHECK_EQ(log_lines_with("spawning it again"), size_t{kRetries});
+	CHECK_EQ(log_lines_with("has no committed body (local spawn failed); squad"), size_t{1});
+	CHECK_EQ(log_lines_with("switches offline whole, 1 of 2 member(s) had a body"), size_t{1});
+	switch_squad_online(squad);
+	answer(first.ID, true);
+	answer(last.ID, true);
+	spawn_commit::frame();
+	CHECK_EQ(squad.rollbacks, u32{1});
+	CHECK_EQ(entities::switch_reports.size(), size_t{1});
+	CHECK(spawn_commit::g_pending.empty());
+}
+
+// No member came: nothing to keep, the squad goes offline at once and the normal switch brings it again.
+void check_squad_without_bodies(const char* name)
+{
+	CSE_ALifeOnlineOfflineGroup squad;
+	CSE_ALifeMonsterAbstract first, last;
+	prepare_squad(name, squad, first, last);
+	level.bReady = true;
+	switch_squad_online(squad);
+	answer(first.ID, false);
+	answer(last.ID, false);
+	spawn_commit::frame();
+	CHECK_EQ(squad.rollbacks, u32{1});
+	CHECK_EQ(alife.adds, 0u);
+	CHECK(entities::switch_reports.empty());
+	CHECK(spawn_commit::g_pending.empty());
+	CHECK_EQ(log_lines_with("has no committed body (local spawn failed); squad"), size_t{2});
+}
+
+// A member joins a squad its players see already (register_member: the member's own switch, registries and all). Its failed
+// body is spawned again; the squad and its other member never leave the players' view.
+void check_join_of_published_squad(const char* name)
+{
+	CSE_ALifeOnlineOfflineGroup squad;
+	CSE_ALifeMonsterAbstract first, last;
+	prepare_squad(name, squad, first, last);
+	level.bReady = true;
+	entities::local_bodies.insert(first.ID);
+	{
+		spawn_commit::SwitchScope scope(&last, true);
+		server.initial_spawn(&last, &server.local);
+	}
+	CHECK(!spawn_commit::online_for_publication(&squad, true));
+	answer(last.ID, false);
+	spawn_commit::frame();
+	CHECK_EQ(squad.rollbacks, u32{0});
+	CHECK(entities::switch_reports.empty());
+	CHECK_EQ(alife.adds, 1u);
+	REQUIRE(spawn_commit::pending(&last) != nullptr); // still tracked with no squad switch in flight
+	answer(last.ID, true);
+	spawn_commit::frame();
+	CHECK(entities::switch_reports.empty()); // published with its squad already
+	CHECK(spawn_commit::g_pending.empty());
+	CHECK(spawn_commit::online_for_publication(&squad, true));
+}
+
+TEST(npc_squad_keeps_members_that_came_on_coop_host) { check_squad_keeps_members_that_came("coop_host"); }
+TEST(npc_squad_keeps_members_that_came_on_map_server) { check_squad_keeps_members_that_came("map_server"); }
+TEST(npc_squad_member_out_of_retries_on_coop_host) { check_squad_member_out_of_retries("coop_host"); }
+TEST(npc_squad_member_out_of_retries_on_map_server) { check_squad_member_out_of_retries("map_server"); }
+TEST(npc_squad_without_bodies_on_coop_host) { check_squad_without_bodies("coop_host"); }
+TEST(npc_squad_without_bodies_on_map_server) { check_squad_without_bodies("map_server"); }
+TEST(npc_join_of_published_squad_on_coop_host) { check_join_of_published_squad("coop_host"); }
+TEST(npc_join_of_published_squad_on_map_server) { check_join_of_published_squad("map_server"); }
 
 TEST(npc_initial_squad_waits_for_all_bodies_on_coop_host)
 {
@@ -811,6 +1067,47 @@ TEST(npc_initial_squad_waits_for_all_bodies_on_map_server)
 {
 	check_deferred_squad("map_server", false);
 	check_deferred_squad("map_server", true);
+}
+
+// A squad granted to a map server binds only once every member is here as a free offline creature; else the first member that is
+// not, and why, go back with the grant (srv/coop_levels_xfer.cpp client_events says it in the log).
+TEST(npc_grant_of_squad_names_the_member_that_keeps_it_unbound_on_map_server)
+{
+	process("map_server", true);
+	CSE_ALifeOnlineOfflineGroup squad;
+	CSE_ALifeMonsterAbstract first, last;
+	CSE_ALifeDynamicObject item;
+	squad.ID = kSpawn;
+	first.ID = kItem;
+	last.ID = kReleased;
+	item.ID = kReleased;
+	squad.members = {{first.ID, nullptr}, {last.ID, nullptr}};
+	alife.registered[first.ID] = &first;
+	u16 member = kNoId;
+	CHECK(levels::bind_squad(squad, member) == grant::Refusal::MemberAbsent);
+	CHECK_EQ(member, last.ID);
+	alife.registered[last.ID] = &last;
+	last.m_bOnline = true; // brought online here by a grant of its own
+	member = kNoId;
+	CHECK(levels::bind_squad(squad, member) == grant::Refusal::MemberOnline);
+	CHECK_EQ(member, last.ID);
+	CHECK_EQ(std::string(grant::refusal_text(grant::Refusal::MemberOnline)), std::string("is online here"));
+	last.m_bOnline = false;
+	last.ID_Parent = kNewParent;
+	CHECK(levels::bind_squad(squad, member) == grant::Refusal::MemberHeld);
+	last.ID_Parent = kNoId;
+	alife.registered[last.ID] = &item;
+	CHECK(levels::bind_squad(squad, member) == grant::Refusal::MemberNotCreature);
+	CHECK_EQ(squad.binds, 0u); // nothing is bound while one member is wrong
+	alife.registered[last.ID] = &last;
+	member = kNoId;
+	CHECK(levels::bind_squad(squad, member) == grant::Refusal::None);
+	CHECK_EQ(member, kNoId);
+	CHECK_EQ(squad.binds, 1u);
+	CHECK(squad.members.at(first.ID) == &first && squad.members.at(last.ID) == &last);
+	CHECK(levels::bind_squad(squad, member) == grant::Refusal::None); // bound already: not bound again
+	CHECK_EQ(squad.binds, 1u);
+	alife = {};
 }
 
 TEST(npc_untracked_stock_spawn_keeps_connection_bytes)
