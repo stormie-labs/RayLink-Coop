@@ -20,7 +20,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 using namespace coop;
@@ -172,6 +175,39 @@ std::atomic<int> g_background_off{0};
 void count_priority(bool background)
 {
 	(background ? g_background_on : g_background_off).fetch_add(1);
+}
+
+// A reader thread that runs out of memory: its call to go to the background throws, on the n-th call of all threads (from 0),
+// or on every call (g_throw_at < 0).
+std::atomic<int> g_priority_calls{0};
+std::atomic<int> g_throw_at{-1};
+void throwing_priority(bool background)
+{
+	if (!background)
+		return;
+	const int call = g_priority_calls.fetch_add(1);
+	if (g_throw_at.load() < 0 || call == g_throw_at.load())
+		throw std::bad_alloc();
+}
+
+// The system gives this many more threads (each call takes one), then none: false, or a throw of what std::thread throws then.
+std::atomic<int> g_threads_left{0};
+bool g_threads_throw = false;
+bool thread_room()
+{
+	if (g_threads_left.fetch_sub(1) > 0)
+		return true;
+	if (g_threads_throw)
+		throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+	return false;
+}
+
+// Waits for the readers to finish by themselves (nobody waits for them: they keep their background priority).
+bool readers_done(content::Prebuild& p)
+{
+	for (int i = 0; i < 5000 && !p.ready(); ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	return p.ready();
 }
 } // namespace
 
@@ -337,10 +373,107 @@ TEST(manifest_prebuild_priority_and_stop)
 	CHECK_EQ(g_background_off.load(), g_background_on.load());
 }
 
-// The game's side (xrGame/coop/coop_manager.cpp, not built here): the readers start on the first frame, before a start of
-// the frame can ask for the manifest; manifest() waits for them, then takes the engine's list as before and makes every
-// loose entry with loose_entry, reading a file the old way when there is no current record; the log line the stand reads
-// is the old one; the readers end with the game.
+// A reader that runs out of memory ends only its own part of the read-ahead: no std::terminate, no wait for ever. The files the
+// readers did not record are read at the manifest, the old way, so the manifest is the old one.
+TEST(manifest_prebuild_a_reader_that_throws_ends_nothing)
+{
+	const fs::path root = make_fixture("manifest_throws");
+	const std::vector<Listed> list = engine_list(root);
+	const Manifest before = old_manifest(root, list);
+
+	// Every thread throws: the walk itself fails. No record, every text file read now.
+	g_priority_calls = 0;
+	g_throw_at = -1;
+	{
+		content::Prebuild p;
+		p.start(root, 4, &throwing_priority);
+		REQUIRE(readers_done(p));
+		CHECK(p.wait().empty());
+		CHECK(p.stats().failed);
+		content::TextCounts counts;
+		const Manifest after = new_manifest(root, list, p.wait(), counts);
+		CHECK(same_entries(before, after));
+		CHECK_EQ(counts.read_now, uint32_t(9));
+	}
+	// One reader of several throws as it starts: the others read everything.
+	for (const int at : {1, 2})
+	{
+		g_priority_calls = 0;
+		g_throw_at = at;
+		content::Prebuild p;
+		p.start(root, 4, &throwing_priority);
+		REQUIRE(readers_done(p));
+		content::TextCounts counts;
+		const Manifest after = new_manifest(root, list, p.wait(), counts);
+		CHECK(same_entries(before, after));
+		CHECK_EQ(counts.recorded + counts.read_now, uint32_t(9));
+	}
+	g_throw_at = -1;
+}
+
+// The PC is out of commit: no thread can be made (std::thread throws). The read-ahead does not start, started() says so, wait()
+// returns at once with no record, and the manifest is the old serial read. A later start() starts nothing either.
+TEST(manifest_prebuild_without_a_thread_reads_the_old_way)
+{
+	const fs::path root = make_fixture("manifest_no_thread");
+	const std::vector<Listed> list = engine_list(root);
+	const Manifest before = old_manifest(root, list);
+	for (const bool throws : {false, true})
+	{
+		g_threads_left = 0;
+		g_threads_throw = throws;
+		content::Prebuild p;
+		p.start(root, 4, nullptr, &thread_room);
+		CHECK(!p.started());
+		CHECK(p.wait().empty());
+		CHECK(p.stats().failed);
+		content::TextCounts counts;
+		const Manifest after = new_manifest(root, list, p.wait(), counts);
+		CHECK(same_entries(before, after));
+		CHECK_EQ(counts.read_now, uint32_t(9));
+		g_threads_left = 100;
+		p.start(root, 4, nullptr, &thread_room); // once per Prebuild, failed or not
+		CHECK(!p.started());
+		p.stop();
+	}
+	g_threads_throw = false;
+}
+
+// Fewer threads than asked: the ones the system gives share the reads and the check, and the records are the same. A file
+// changed after its read is still caught by a check that runs on the owner's thread alone.
+TEST(manifest_prebuild_with_fewer_threads_than_asked)
+{
+	const fs::path root = make_fixture("manifest_few_threads");
+	for (const int threads : {1, 2})
+	{
+		for (const bool throws : {false, true})
+		{
+			g_threads_left = threads; // the reading thread (and one helper), then none: no helper for the check either
+			g_threads_throw = throws;
+			content::Prebuild p;
+			p.start(root, 4, nullptr, &thread_room);
+			REQUIRE(p.started());
+			REQUIRE(readers_done(p));
+			CHECK_EQ(p.stats().recorded, uint32_t(9));
+			write_file(root / "configs/system.ltx", throws ? "[a]\r\nb = 1\r\n" : "[a]\r\nb = 22\r\n\r\n");
+			const std::vector<Listed> list = engine_list(root);
+			content::TextCounts counts;
+			const Manifest after = new_manifest(root, list, p.wait(), counts);
+			CHECK(same_entries(old_manifest(root, list), after));
+			CHECK_EQ(p.stats().stale, uint32_t(1));
+			CHECK_EQ(counts.recorded, uint32_t(8));
+			CHECK_EQ(counts.read_now, uint32_t(1));
+			CHECK(p.stats().failed); // a helper was asked for and not given: the manifest's log says so
+		}
+	}
+	g_threads_throw = false;
+}
+
+// The game's side (xrGame/coop/coop_manager.cpp, not built here): the readers start ahead only in a process that opens or
+// joins a session by itself (a world server, a map server, -coop_host, -coop_connect, an invite), from the frame that knows it;
+// a game that plays alone reads nothing. manifest() starts them if nobody did and waits for them, then takes the engine's list as
+// before and makes every loose entry with loose_entry, reading a file the old way when there is no current record; the log line
+// the stand reads is the old one; a failure of the readers is one more line; the readers end with the game.
 TEST(manifest_prebuild_wiring_in_the_manager)
 {
 	std::string path = __FILE__;
@@ -368,17 +501,21 @@ TEST(manifest_prebuild_wiring_in_the_manager)
 	};
 
 	const std::string frame = body("void Manager::frame()");
-	CHECK(in_order(frame, {"start_text_sizes();", "autostart();"}));
+	CHECK(in_order(frame, {"autostart();", "if (session_ahead())", "start_text_sizes();"}));
+	CHECK(frame.find("start_text_sizes();") > frame.find("if (session_ahead())")); // never before the question
+	CHECK(body("bool session_ahead()").find("return g_auto.layer_owns || g_auto.host || !g_auto.connect.empty();") !=
+		std::string::npos);
 	CHECK(body("void Manager::app_end()").find("g_text_sizes.stop();") != std::string::npos);
 
 	const std::string made = body("const Manifest& Manager::manifest()");
 	CHECK(in_order(made, {"if (m_manifest_ready)", "return m_manifest;", "for (const auto& a : FS.m_archives)",
-		"e.hash = content::size_hash(a.size);", "g_text_sizes.wait()", "FS.file_list(files, \"$game_data$\", FS_ListFiles);",
+		"e.hash = content::size_hash(a.size);", "start_text_sizes();", "g_text_sizes.wait()",
+		"FS.file_list(files, \"$game_data$\", FS_ListFiles);",
 		"FS.r_open(\"$game_data$\", name.c_str())",
 		"size = long(manifest_lf_size(static_cast<const uint8_t*>(text->pointer()), size_t(text->length())));",
 		"for (const FS_File& f : files)", "if (f.attrib & FS_File::flVFS)",
 		"content::loose_entry(f.name.c_str(), f.size, ahead, read_now, e, counts)", "m_manifest_ready = true;",
-		"\"[coop] content manifest: %u entries, fingerprint %016llx, %u ms\"", "g_text_sizes.stop();"}));
+		"\"[coop] content manifest: %u entries, fingerprint %016llx, %u ms\"", "if (st.failed)", "g_text_sizes.stop();"}));
 	// one size hash for the whole manifest: the header's
 	CHECK(src.find("u64 size_hash(") == std::string::npos);
 }
