@@ -526,7 +526,7 @@ MODS_LISTED = { "coop_mods_core", "coop_mods_autolooter", "coop_mods_doom_inspec
 	"coop_mods_screen_space_shaders", "coop_mods_serious_workshop", "coop_mods_sorting_plus",
 	"coop_mods_stealth_kill_detection", "coop_mods_stealth_overhaul", "coop_mods_stop_selling_documents",
 	"coop_mods_tasks_qol", "coop_mods_useful_idiots", "coop_mods_weapon_cover_tilt", "coop_mods_xcv_phantoms",
-	"coop_mods_xcv_phantoms_fix", "coop_mods_zone_keeper" }
+	"coop_mods_xcv_phantoms_fix", "coop_mods_xlibs", "coop_mods_zone_keeper" }
 MODS_FILES = listed_present(MODS_LISTED)
 -- the mode facade and its layers (docs\MODES.md section 4), loaded and started as axr_main does in the game
 MODE_FILES = { "coop_hostplay_mode", "coop_mode", "coop_srv_mode" }
