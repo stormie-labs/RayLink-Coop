@@ -1,4 +1,4 @@
-# ceiling: 1231
+# ceiling: 1133
 # Today's violations of the layer rules (tools/check_layers.py, docs/MODES.md section 5).
 # rule|path|code of the line, comments dropped, white space collapsed|count. The ceiling only goes down:
 # lower the rows and their ceiling together. Re-freeze from the repository root:
@@ -936,102 +936,11 @@ L18|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|setfenv(orig, s
 L18|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|setfenv(update, previous)|1
 L18|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|setfenv(update, scoped)|1
 L18|gamedata_gamma/scripts/coop_srv_tasks_qol.script|setfenv(original, setmetatable({ get_actor_true_community = function(...)|1
-L19|gamedata/scripts/coop_mods_fixes.script|core.mod("dialogs_lostzone")|1
-L19|gamedata/scripts/coop_mods_fixes.script|local R = core.mod("level_environment")|1
-L19|gamedata/scripts/coop_mods_fixes.script|local ap = core.mod(PSY_SCRIPT)|3
-L19|gamedata/scripts/coop_mods_fixes.script|local dl = core.mod("dialogs_lostzone")|1
-L19|gamedata/scripts/coop_mods_fixes.script|local dlg, ass = core.mod("ui_sleep_dialog"), core.mod("actor_status_sleep")|2
-L19|gamedata/scripts/coop_mods_fixes.script|local m = core.mod("game_relations")|1
-L19|gamedata/scripts/coop_mods_fixes.script|local m = core.mod("tasks_guide")|1
-L19|gamedata/scripts/coop_mods_fixes.script|local mod = core.mod("item_device")|1
-L19|gamedata/scripts/coop_mods_fixes.script|local ok, e = pcall(isg_check, core.mod("dialogs_lostzone"))|1
-L19|gamedata/scripts/coop_mods_fixes.script|local uo = core.mod("ui_options")|1
-L19|gamedata/scripts/coop_mods_fixes.script|return core.wrap(core.mod("dialogs"), "actor_true_isg", joint_label("dialogs.actor_true_isg", policy), function(orig)|1
-L19|gamedata/scripts/coop_mods_fixes.script|return core.wrap(core.mod("xr_effects"), "lttz_set_squad_enemy_to_actor", label, function(orig)|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "item_parts.disassembly_weapon", tbl = module_of("item_parts"), key = "disassembly_weapon",|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "item_parts.func_disassembly", tbl = module_of("item_parts"), key = "func_disassembly",|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "itms_manager.create_item", tbl = module_of("itms_manager"), key = "create_item",|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "itms_manager.dropdrop_ArtyContainer", tbl = module_of("itms_manager"), key = "dropdrop_ArtyContainer", script = "itms_manager",|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "itms_manager.use_arty_container", tbl = module_of("itms_manager"), key = "use_arty_container", script = "itms_manager",|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "ui_workshop.get_workshop_ui", tbl = module_of("ui_workshop"), key = "get_workshop_ui",|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "utils_item.attach_addon", tbl = module_of("utils_item"), key = "attach_addon", script = "utils_item",|1
-L19|gamedata/scripts/coop_mods_guard.script|{ label = "utils_item.detach_addon", tbl = module_of("utils_item"), key = "detach_addon", script = "utils_item",|1
-L19|gamedata/scripts/coop_mods_item_state.script|local asm = coop_mods_core.mod("alife_storage_manager")|1
-L19|gamedata/scripts/coop_mods_item_state.script|local im = coop_mods_core.mod("itms_manager")|2
-L19|gamedata/scripts/coop_mods_items.script|core.wrap(core.mod("item_money"), "actor_on_loot_money", "item_money.actor_on_loot_money", function(orig)|1
-L19|gamedata/scripts/coop_mods_items.script|core.wrap(core.mod("itms_manager"), "use_deployable_mgun", "itms_manager.use_deployable_mgun", function(orig)|1
-L19|gamedata/scripts/coop_mods_items.script|if not core.wrap(core.mod("death_manager"), "create_release_item", "death_manager.create_release_item",|1
-L19|gamedata/scripts/coop_mods_items.script|local detach = core.wrap(core.mod("utils_item"), "detach_addon", "utils_item.detach_addon",|1
-L19|gamedata/scripts/coop_mods_items.script|local disassembly = core.wrap(core.mod("item_parts"), "disassembly_weapon", "item_parts.disassembly_weapon",|1
-L19|gamedata/scripts/coop_mods_items.script|local drops = core.fn(core.mod("guaranteed_loot"), "npc_on_use")|1
-L19|gamedata/scripts/coop_mods_items.script|local ib = core.mod("item_backpack")|2
-L19|gamedata/scripts/coop_mods_items.script|local money = core.fn(core.mod("item_money"), "actor_on_loot_money")|1
-L19|gamedata/scripts/coop_mods_mob_trade.script|local mod = core.mod("mob_trade")|1
-L19|gamedata/scripts/coop_mods_move_limits_companions.script|local mod = core.mod("axr_companions")|1
-L19|gamedata/scripts/coop_mods_pdata.script|local asm = core.mod("alife_storage_manager")|1
-L19|gamedata/scripts/coop_mods_pdata_actor.script|local asm = core.mod("alife_storage_manager")|1
-L19|gamedata/scripts/coop_mods_pdata_actor.script|local bs = core.mod("bind_stalker")|1
-L19|gamedata/scripts/coop_mods_pdata_actor.script|local ext = core.mod("bind_stalker_ext")|1
-L19|gamedata/scripts/coop_mods_pdata_actor.script|local sm = core.mod("surge_manager")|1
-L19|gamedata/scripts/coop_mods_radio.script|local IR = core.mod("item_radio")|1
-L19|gamedata/scripts/coop_mods_radio.script|local R = core.mod("ui_pda_radio_tab")|1
 L19|gamedata/scripts/coop_mods_speed.script|local M = core.mod("speed")|1
-L19|gamedata/scripts/coop_mods_start_guard.script|local mod = core.mod(WATER_MOD)|1
-L19|gamedata/scripts/coop_mods_upgrades.script|local mod = core.mod("inventory_upgrades")|1
-L19|gamedata/scripts/coop_mods_view_fixes.script|local mod = core.mod("xr_corpse_detection")|1
-L19|gamedata/scripts/coop_mods_xchg_stock.script|local binder = core.mod("bind_container")|1
-L19|gamedata_gamma/scripts/coop_mods_3dss.script|local inventory = core.mod("ui_inventory")|1
-L19|gamedata_gamma/scripts/coop_mods_3dss.script|local utils = core.mod(UTILS)|1
-L19|gamedata_gamma/scripts/coop_mods_autolooter.script|if readers_bound or not (state and core.mod("item_parts")) then return end|1
-L19|gamedata_gamma/scripts/coop_mods_dao.script|local bind = core.mod("bind_anomaly_field")|1
-L19|gamedata_gamma/scripts/coop_mods_dao.script|local psy = core.mod("arszi_psy")|1
-L19|gamedata_gamma/scripts/coop_mods_dotmarks.script|clean_stock_mine(core.mod("txr_mines"), id)|1
-L19|gamedata_gamma/scripts/coop_mods_dotmarks.script|local tm = coop_util.module("txr_mines")|1
-L19|gamedata_gamma/scripts/coop_mods_dotmarks.script|local tm = core.mod("txr_mines")|2
-L19|gamedata_gamma/scripts/coop_mods_emission_cover.script|local ac = core.mod("axr_companions")|1
-L19|gamedata_gamma/scripts/coop_mods_emission_cover.script|local sm = core.mod("surge_manager")|1
 L19|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|local fa = core.mod(CORE)|1
 L19|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|local tracker = core.mod(TRACKER)|1
-L19|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|if core.wrap(core.mod("game_fast_travel"), "<script>", "misc.fast_travel_state", nil, "game_fast_travel", REQUIRED) then|1
-L19|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|local mod = core.mod(script)|1
-L19|gamedata_gamma/scripts/coop_mods_fdda.script|local m = core.mod(DEVICE)|1
-L19|gamedata_gamma/scripts/coop_mods_fdda.script|local ui = core.mod(LOOT_UI)|1
-L19|gamedata_gamma/scripts/coop_mods_gamma_economy.script|local IR = core.mod("item_radio")|1
-L19|gamedata_gamma/scripts/coop_mods_gamma_economy.script|local inventory = core.mod("ui_inventory")|1
-L19|gamedata_gamma/scripts/coop_mods_gamma_economy.script|radio = core.mod("item_radio")|1
-L19|gamedata_gamma/scripts/coop_mods_gamma_psy_rework.script|local m, reports = C.mod(SCRIPT), C.mod("coop_economy_mdata")|1
-L19|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|if readers_bound or not (jam and state and core.mod("item_parts")) then return end|1
-L19|gamedata_gamma/scripts/coop_mods_hf.script|local ui = core.mod("ui_inventory")|1
-L19|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|local mod, loot = core.mod("immersive_skinning"), core.mod("ui_mutant_loot")|1
-L19|gamedata_gamma/scripts/coop_mods_indirect_parts_favoriter.script|if bound or not (state and core.mod("item_parts")) then return end|1
-L19|gamedata_gamma/scripts/coop_mods_keep_crafting_window.script|local ir = core.mod("item_repair")|1
-L19|gamedata_gamma/scripts/coop_mods_meat_spoiling.script|local asm = core.mod("alife_storage_manager")|1
-L19|gamedata_gamma/scripts/coop_mods_momopate_improved_pulses.script|local baf = core.mod("bind_anomaly_field")|1
-L19|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|if parts_reader_bound or not (state and core.mod("item_parts")) then return end|1
-L19|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|local d = core.mod("dialogs")|1
-L19|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|local nm = core.mod("news_manager")|1
-L19|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(core.mod("task_status_functor"), "skyfall_task_status_functor", "task_status_functor.skyfall_task_status_functor",|1
-L19|gamedata_gamma/scripts/coop_mods_nta.script|local disguise = core.mod("gameplay_disguise")|1
-L19|gamedata_gamma/scripts/coop_mods_nta.script|local effects = core.mod("xr_effects")|1
-L19|gamedata_gamma/scripts/coop_mods_nta.script|local news = core.mod("dynamic_news_helper")|1
-L19|gamedata_gamma/scripts/coop_mods_nta.script|local tsf = core.mod("task_status_functor")|1
-L19|gamedata_gamma/scripts/coop_mods_nta.script|swamps_nta, swamps_news = core.mod("nta_utils"), core.mod("dynamic_news_helper")|1
-L19|gamedata_gamma/scripts/coop_mods_preblowout.script|local mod = core.mod("surge_manager")|3
-L19|gamedata_gamma/scripts/coop_mods_serious_workshop.script|if parts_readers_bound or not (state and core.mod("item_parts")) then return end|1
-L19|gamedata_gamma/scripts/coop_mods_serious_workshop.script|local ws = core.mod("ui_workshop")|1
-L19|gamedata_gamma/scripts/coop_mods_stealth_kill_detection.script|local sk = core.mod("gameplay_silent_kills")|1
-L19|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local visual = C.mod(SCRIPT)|1
-L19|gamedata_gamma/scripts/coop_mods_trade_computer.script|local gr = core.mod("game_relations")|1
-L19|gamedata_gamma/scripts/coop_mods_trade_computer.script|local u = not trades and core.mod("utils_obj")|1
-L19|gamedata_gamma/scripts/coop_mods_trade_computer.script|local ui = core.mod("ui_inventory")|1
-L19|gamedata_gamma/scripts/coop_mods_useful_idiots.script|local ac = coop_mods_core.mod("axr_companions")|1
-L19|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local ac = core.mod("axr_companions")|1
-L19|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local ac, voiced = core.mod("axr_companions"), core.mod("agdd_voiced_actor")|1
-L19|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local has_dialogs = has_voice and core.wrap(core.mod("dialogs_axr_companion"), "<script>", label .. ".dialogs", nil,|1
-L19|gamedata_gamma/scripts/coop_mods_weapon_cover_tilt.script|if C.wrap(C.mod("xr_conditions"), "actor_is_safemode", "npc.wct_safemode", function(old)|1
 L19|gamedata_gamma/scripts/coop_mods_xlibs.script|local inv = core.mod(INVENTORY)|1
 L19|gamedata_gamma/scripts/coop_mods_xlibs.script|local obj = core.mod(OBJECT)|1
-L19|gamedata_gamma/scripts/coop_mods_zone_keeper.script|local ui = core.mod("utils_ui")|1
 L1|engine/src/xrCoop/coop_newchar.h|constexpr bool point_usable(bool valid, bool on_host_level, bool own_levels = kOwnLevels)|1
 L1|engine/src/xrCoop/coop_newchar.h|return valid && (on_host_level || own_levels);|1
 L1|engine/src/xrGame/coop/coop_ai.cpp|bool ghost(const CObject* obj) { return obj && ghost_actor() && obj == static_cast<const CObject*>(g_actor); }|1
@@ -1091,6 +1000,7 @@ L1|gamedata/scripts/coop_quests_core.script|local l = api.levels|1
 L1|gamedata/scripts/coop_reward_group.script|if api and api.is_dedicated and api.is_dedicated() then host_out = true end|1
 L1|gamedata_gamma/scripts/coop_mods_nta.script|local id = split and core.engine().levels.level_of_player(p.peer)|1
 L20|gamedata/scripts/coop_credit_loot.script|coop_mods_core.wrap(death, "create_release_item", "g93.death_manager.create_release_item", function(orig)|1
+L20|gamedata/scripts/coop_mods_items.script|core.wrap(death_manager, "create_release_item", "death_manager.create_release_item", function(orig)|1
 L20|gamedata/scripts/coop_mods_pdata.script|return core.wrap(asm, "on_before_load_state", "alife_storage_manager.on_before_load_state", function(orig)|1
 L20|gamedata/scripts/coop_mods_pdata_actor.script|core.wrap(asm, "on_before_load_state", "pdata_actor.before_load", function(orig)|1
 L20|gamedata/scripts/coop_npc_logic.script|coop_mods_core.wrap(mod, "init_target", "npc_logic:remark_init", function(stock)|1

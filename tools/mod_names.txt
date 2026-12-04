@@ -900,5 +900,3 @@ debt R2 call_trade_computer
 debt R2 computer engine/src/xrCoop/coop_trade_permit.h
 debt R2 computer engine/src/xrGame/coop/coop_trade.cpp
 debt R3 native_silencer_state
-debt R3 lua_silencer_state
-debt R4 script_zone engine/src/xrCoop/coop_local_zones.h
