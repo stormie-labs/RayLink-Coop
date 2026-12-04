@@ -279,7 +279,9 @@ local function host_generate(npc, is_sim)
 	return list, data
 end
 
-local last_req = {} -- "peer:npc" -> time
+local last_req = {} -- "peer:npc" -> time of his last request; an entry older than HOST_REQ_GAP refuses nothing
+local LAST_REQ_SWEEP_MS = 60000 -- the old entries go at most this often, at a request
+local last_req_sweep = 0
 
 -------------------------------------------------------------------------------
 -- Host: the offers made to each player
@@ -438,7 +440,14 @@ local function offer_here(t, from, relayed)
 	local av = qc.avatar_obj(from)
 	if relayed and not (av and from ~= 0 and from ~= coop_util.self_peer()) then return refuse("avatar") end
 	local max = t.b == true and board_dist() or MAX_DIST_DIALOG
-	last_req[key] = time_global()
+	local now = time_global()
+	if now >= last_req_sweep then
+		last_req_sweep = now + LAST_REQ_SWEEP_MS
+		for k, at in pairs(last_req) do
+			if now - at >= HOST_REQ_GAP then last_req[k] = nil end
+		end
+	end
+	last_req[key] = now
 	if av and npc:position():distance_to_sqr(av:position()) > max * max then return refuse("far") end
 	if not request_ready(from) then return refuse("faction") end
 

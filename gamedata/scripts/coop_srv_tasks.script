@@ -34,6 +34,13 @@ local api = rawget(_G, "coop")
 
 local FORWARDED = { "play_sound_on_actor", "actor_surge_immuned" }
 local RETRY_MS = 1000
+-- The world server keeps the key of each map server's effect it ran (map_seen, in the save), so an effect sent again runs
+-- once: a map server sends it again each second until the answer comes, and after a restart from its save. A key stays
+-- SEEN_KEEP_S of wall time, and at most SEEN_MAX keys stay (the oldest go first): the record grew by one key per effect
+-- for good. Looked over at most once per SEEN_PRUNE_MS, when a new key comes.
+local SEEN_KEEP_S = 2 * 24 * 3600
+local SEEN_MAX = 10000
+local SEEN_PRUNE_MS = 60000
 local MAX_PEER = 0xffff
 local MAX_PAYLOAD = 15800
 local MAX_PARAM = 256
@@ -52,7 +59,7 @@ local LOST_GIVES = {
 		ran = { "renegade_cs_story_squad_3_death", "cs_story_task0_ambush_renegade_done3" } },
 }
 
-local state = { started = false, healed = false, retry_at = 0, errors = 0 }
+local state = { started = false, healed = false, retry_at = 0, errors = 0, seen_prune_at = 0 }
 
 local log = coop_util.logger("[coop-tasks]")
 
@@ -235,6 +242,22 @@ local function valid_effect(effect)
 	return true
 end
 
+-- The keys older than SEEN_KEEP_S go, then the oldest beyond SEEN_MAX. A key saved without its time (true) counts from now.
+local function prune_seen(seen, now_s)
+	local kept = {}
+	for key, at in pairs(seen) do
+		if type(at) ~= "number" then
+			at = now_s
+			seen[key] = at
+		end
+		if now_s - at > SEEN_KEEP_S then seen[key] = nil else kept[#kept + 1] = key end
+	end
+	if #kept > SEEN_MAX then
+		table.sort(kept, function(a, b) return seen[a] < seen[b] end)
+		for i = 1, #kept - SEEN_MAX do seen[kept[i]] = nil end
+	end
+end
+
 -- World server: event coop_rep_map from a map server's bridge (the sender comes from the transport): k = "stat" | "fx" (an effect
 -- a player's machine runs), f its name, e the map server's epoch, q its number, i the character; the rest as coop_tasks sends it.
 local function on_map_effect(payload, from)
@@ -260,7 +283,13 @@ local function on_map_effect(payload, from)
 			effect.q, effect.e, effect.i = nil, nil, nil
 			coop_tasks_rewards.send_personal(effect)
 		end)
-		seen[key] = true
+		local now_s = os.time()
+		seen[key] = now_s
+		local t = time_global()
+		if t >= state.seen_prune_at then
+			state.seen_prune_at = t + SEEN_PRUNE_MS
+			prune_seen(seen, now_s)
+		end
 	end
 	-- answered also when it is nobody's: the map server stops sending it
 	send("coop_rep_map_ack", tostring(q), from)
@@ -563,4 +592,7 @@ end
 -- tests only
 _test = {
 	heal_once = heal_once,
+	SEEN_KEEP_S = SEEN_KEEP_S,
+	SEEN_MAX = SEEN_MAX,
+	SEEN_PRUNE_MS = SEEN_PRUNE_MS,
 }

@@ -144,8 +144,17 @@ local function after_load(m, passed)
 	mil_restore(m, type(avatar) == "number" and avatar ~= 0)
 end
 
+-- Where this process holds the ALife (the co-op host, a map server, the world server) a body that is not in it was
+-- released. A player's mirror has no ALife: there a body out of sight says nothing about the body.
+local function holds_alife()
+	return coop_mode.leads_here() or coop_mode.decides_world()
+end
+
+-- The stock purges tracked bodies only when the PDA's kill spots are shown or hidden. A map server's actor never opens a
+-- PDA, so this check also drops the row of a released body where the ALife is here, or every death of the session stays.
 local function validate_current()
 	local item, tracker = core.mod("item_milpda"), core.mod("ish_kill_tracker")
+	local judge = holds_alife()
 	for id in pairs(pdata.pda_table(item and item.found_npc_pda) or {}) do
 		local name = remembered("pda", id)
 		if not pdata.pda_same_object(id, name) then
@@ -155,7 +164,7 @@ local function validate_current()
 		end
 	end
 	for id, row in pairs(pdata.pda_table(tracker and tracker.tracked_bodies) or {}) do
-		if not pdata.pda_same_object(id, body_name(id, row)) then
+		if not pdata.pda_same_object(id, body_name(id, row)) or (judge and not alife_object(id)) then
 			tracker.tracked_bodies[id], names.body[id], body_records[id] = nil, nil, nil
 		end
 	end
@@ -251,8 +260,9 @@ local function install_mil()
 			if not core.active() then return orig(id, row, ...) end
 			if row and body_records[id] == row then
 				if not pdata.pda_same_object(id, names.body[id]) then return true end
-				-- Let stock check expiry and corpse state whenever ALife can see the body.
-				if not alife_object(id) and not pdata.pda_online(id) then return false end
+				-- Let stock check expiry and corpse state whenever ALife can see the body, and judge a released one where
+				-- the ALife is here.
+				if not holds_alife() and not alife_object(id) and not pdata.pda_online(id) then return false end
 			end
 			return orig(id, row, ...)
 		end
