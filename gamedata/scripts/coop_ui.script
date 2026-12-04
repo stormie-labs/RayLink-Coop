@@ -8,7 +8,7 @@
 			         key_path, log_path }
 			missing/extra/differ: first files of each list (the engine log has all of them)
 		coop_ui.on_session_end(info)   a client is back in the main menu from a session he did not leave himself
-			info = { code, text }: "host_left", "lost", "failed" or a refusal's name; text: the engine's own words
+			info = { code, text }: a connection stage, a session ending or a refusal's name; text: the engine's own words
 	For other scripts:
 		coop_ui.show(title, summary, lines, footer)   lines: { "text" | { text = "...", color = <argb> }, ... }
 
@@ -323,22 +323,37 @@ function on_rejected(info)
 	show(title, summary, lines, footer)
 end
 
--- The words for info.code: the host's Bye, the link gone, a join that broke down, else the name of a refusal after joining.
+-- Post-join rejections carry only code and text. The manifest and key path belong to on_rejected.
+local END_TITLES = {
+	host_left = { "st_coop_end_title_host_left", "The host stopped the game" },
+	lost = { "st_coop_end_title_lost", "Connection lost" },
+	failed = { "st_coop_end_title_failed", "The session was interrupted" },
+	no_response = { "st_coop_end_title_no_response", "No response from the host" },
+	no_welcome = { "st_coop_end_title_no_welcome", "Connection handshake did not finish" },
+	ContentMismatch = { "st_coop_ui_mods_title", "Your mod list differs from the host's" },
+	DuplicateKey = { "st_coop_ui_key_title", "Your player key matches another player's" },
+	None = { "st_coop_end_title_unspecified", "Connection ended without a reason" },
+	Unknown = { "st_coop_end_title_unknown", "Connection ended (%s)" },
+}
+
 local function session_end(info)
+	local code = tostring(info.code or "Unknown")
 	local text = tostring(info.text or "")
-	if info.code == "host_left" then
-		return T("st_coop_end_title_host_left", "The host stopped the game"),
-			T("st_coop_end_text_host_left", "The host ended the session, and you are back in the main menu."),
+	if TITLES[code] then return generic({ reason = code, text = text }) end
+	local entry = END_TITLES[code] or END_TITLES.Unknown
+	local title = T(entry[1], entry[2], code)
+	if code == "host_left" then
+		return title, T("st_coop_end_text_host_left", "The host ended the session, and you are back in the main menu."),
 			{ T("st_coop_end_hint_host_left", "To play on, join again once the host is back in the game.") }
-	elseif info.code == "lost" then
-		return T("st_coop_end_title_lost", "Connection lost"),
-			T("st_coop_end_text_lost", "The host stopped answering, and the connection was lost."),
+	elseif code == "lost" then
+		return title, T("st_coop_end_text_lost", "The host stopped answering, and the connection was lost."),
 			{ T("st_coop_end_hint_lost",
 				"The network may have dropped on your side or the host's, or the host's game may have closed. Join again once the host is back.") }
-	elseif info.code == "failed" then
-		return T("st_coop_end_title_failed", "The session was interrupted"), text
+	elseif code == "no_response" or code == "no_welcome" then
+		local summary = T("st_coop_menu_reason_" .. code, title)
+		return title, summary, text ~= "" and { text } or nil
 	end
-	return generic({ reason = info.code, text = text })
+	return title, text
 end
 
 -- Engine entry (coop_script.cpp): a session sent this client out of a world and the main menu is back.
@@ -451,3 +466,6 @@ function on_game_start()
 	local ok, err = pcall(patch_inventory)
 	if not ok then log("! inventory patch: %s", tostring(err)) end
 end
+
+-- Tests compare both sets of callback codes with their native producers.
+_test = { end_titles = END_TITLES, refusal_titles = TITLES }

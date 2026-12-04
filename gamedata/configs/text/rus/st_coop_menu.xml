@@ -142,6 +142,18 @@
 	<string id="st_coop_end_title_failed">
 		<text>Сессия прервана</text>
 	</string>
+	<string id="st_coop_end_title_no_response">
+		<text>Хост не отвечает</text>
+	</string>
+	<string id="st_coop_end_title_no_welcome">
+		<text>Не удалось завершить подключение к хосту</text>
+	</string>
+	<string id="st_coop_end_title_unspecified">
+		<text>Соединение завершено без указания причины</text>
+	</string>
+	<string id="st_coop_end_title_unknown">
+		<text>Соединение завершено (%s)</text>
+	</string>
 	<string id="st_coop_menu_pending_title">
 		<text>Ждём загрузки мира</text>
 	</string>

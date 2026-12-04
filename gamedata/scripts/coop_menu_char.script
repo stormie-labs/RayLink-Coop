@@ -325,6 +325,23 @@ local function ini_map()
 	return ini_map_cache
 end
 
+local starts_logged = false
+local MAX_START_NAMES = 10
+
+local function start_point(ini, id, value, story)
+	local fields = explode(value)
+	local marker = fields[2]
+	if (story and marker ~= "true" and marker ~= "false") or (not story and marker == "false") then
+		return nil, "story rule"
+	end
+	if type(id) ~= "string" or id == "" then return nil, "empty section id" end
+	if not ini:section_exist(id) then return nil, "missing section" end
+	local x, y, z = ini:r_float_ex(id, "x"), ini:r_float_ex(id, "y"), ini:r_float_ex(id, "z")
+	local lvid, gvid = ini:r_float_ex(id, "lvid"), ini:r_float_ex(id, "gvid")
+	if not (x and y and z and lvid and gvid) then return nil, "incomplete point" end
+	return { id = id, image = fields[1], x = x, y = y, z = z, lvid = math.floor(lvid), gvid = math.floor(gvid) }
+end
+
 -- The starts of a faction as the stock new game lists them (ui_mm_faction_select.script LoadMap, on_game_load):
 -- [<faction>_start_locations] id = picture_level[,story]. Story mode lists the ones marked true or false, a game
 -- without the story the ones not marked false. { {id, image, x, y, z, lvid, gvid}, ... } in the file's order.
@@ -332,19 +349,36 @@ function faction_starts(faction, story, ini)
 	ini = ini or ini_map()
 	local list = tostring(faction) .. "_start_locations"
 	local out = {}
-	if not ini:section_exist(list) then return out end
-	for i = 0, (ini:line_count(list) or 0) - 1 do
+	local exists = ini:section_exist(list)
+	local total = exists and ini:line_count(list) or 0
+	local reasons = not starts_logged and {} or nil
+	local dropped = 0
+	for i = 0, total - 1 do
 		local _, id, value = ini:r_line(list, i, "", "")
-		local t = explode(value)
-		local listed
-		if story then listed = t[2] == "true" or t[2] == "false" else listed = t[2] ~= "false" end
-		if listed and type(id) == "string" and id ~= "" and ini:section_exist(id) then
-			local x, y, z = ini:r_float_ex(id, "x"), ini:r_float_ex(id, "y"), ini:r_float_ex(id, "z")
-			local lvid, gvid = ini:r_float_ex(id, "lvid"), ini:r_float_ex(id, "gvid")
-			if x and y and z and lvid and gvid then
-				out[#out + 1] = { id = id, image = t[1], x = x, y = y, z = z, lvid = math.floor(lvid), gvid = math.floor(gvid) }
+		local point, reason = start_point(ini, id, value, story)
+		if point then
+			out[#out + 1] = point
+		elseif reasons then
+			dropped = dropped + 1
+			local names = reasons[reason] or {}
+			reasons[reason] = names
+			if dropped <= MAX_START_NAMES then
+				names[#names + 1] = type(id) == "string" and id ~= "" and id or "<unnamed>"
+			elseif names[#names] ~= "..." then
+				names[#names + 1] = "..."
 			end
 		end
+	end
+	if reasons then
+		local details = {}
+		for reason, names in pairs(reasons) do
+			details[#details + 1] = reason .. ": " .. table.concat(names, ", ")
+		end
+		table.sort(details)
+		if not exists then details[1] = "missing list: " .. list end
+		local suffix = #details > 0 and " (" .. table.concat(details, "; ") .. ")" or ""
+		printf("[coop] faction starts: kept %d, dropped %d%s", #out, dropped, suffix)
+		starts_logged = true
 	end
 	return out
 end
@@ -1527,6 +1561,7 @@ end
 
 -- The world arrives (or the session ended): the window closes.
 function join_closed(why)
+	starts_logged = false -- a new join can build its preview before a world loads
 	noted = {} -- the next offer's branches are logged again
 	auto_retried = false
 	join.choice = nil
@@ -1632,6 +1667,7 @@ local function actor_on_update()
 end
 
 function on_game_start()
+	starts_logged = false
 	if not api then return end
 	RegisterScriptCallback("se_stalker_on_spawn", se_stalker_on_spawn)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
