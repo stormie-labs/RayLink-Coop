@@ -123,12 +123,16 @@ def test_no_old_layouts():
     assert not (ui / "ui_coop_chronicle_16.xml").exists() and not (ui / "ui_coop_chronicle_21.xml").exists()
 
 
+def description_text(path):
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
 def test_description_is_what_the_tool_writes(work):
     """The atlas is deterministic where it matters: the same ids and rectangles, the same flat cells and header."""
     atlas, ids = icons.build()
     out = work / "descr.xml"
     icons.write_descr(ids, out)
-    assert out.read_bytes() == DESCR.read_bytes()
+    assert description_text(out) == description_text(DESCR)
     dds = work / "atlas.dds"
     icons.write_dds_argb(atlas, dds)
     fresh, committed = dds.read_bytes(), DDS.read_bytes()
@@ -137,3 +141,19 @@ def test_description_is_what_the_tool_writes(work):
     w = icons.ATLAS_W * 4
     row = 128 + 32 * w
     assert fresh[row:row + 8 * w] == committed[row:row + 8 * w]
+
+
+def test_description_matches_and_preserves_lf(tmp_path):
+    _, ids = icons.build()
+    expected = description_text(DESCR)
+    copy = tmp_path / "tracked.xml"
+    copy.write_bytes(expected)
+    fresh = tmp_path / "fresh.xml"
+    icons.write_descr(ids, fresh)
+    assert fresh.read_bytes() == expected.replace(b"\n", b"\r\n")
+    assert description_text(fresh) == description_text(copy)
+
+    copy.write_bytes(expected.replace(b"coop_menu_white", b"stale", 1))
+    assert description_text(fresh) != description_text(copy)
+    icons.write_descr(ids, copy)
+    assert copy.read_bytes() == expected

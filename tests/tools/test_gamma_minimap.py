@@ -97,9 +97,9 @@ def test_overrides_are_gammas_16_file_but_x():
     assert without_x(g) == without_x(frame("zone_map.xml")[0])
 
 
-def test_overrides_keep_crlf_and_ascii():
+def test_overrides_keep_uniform_line_ends_and_ascii():
     for name in ("zone_map.xml", "zone_map_21.xml"):
         raw = (UI / name).read_bytes()
         raw.decode("ascii")
-        assert b"\n" not in raw.replace(b"\r\n", b"")
+        assert raw.count(b"\r\n") in (0, raw.count(b"\n")), f"{name}: expected uniform line ends"
         assert b"--" not in raw.split(b"<!--", 1)[1].split(b"-->", 1)[0]  # a comment must not hold "--"

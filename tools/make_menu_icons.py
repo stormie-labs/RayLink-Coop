@@ -326,7 +326,12 @@ def write_descr(ids, path):
         lines.append('\t\t<texture id="%s" x="%d" y="%d" width="%d" height="%d"/>' % (tid, x, y, w, h))
     lines += ["\t</file>", "</w>"]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("cp1251"))
+    newline = "\r\n"
+    if path.is_file():
+        current = path.read_bytes()
+        if b"\n" in current and b"\r\n" not in current:
+            newline = "\n"
+    path.write_bytes((newline.join(lines) + newline).encode("cp1251"))
 
 
 def write_preview(atlas, path, scale=3):

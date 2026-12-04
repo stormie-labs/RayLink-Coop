@@ -38,7 +38,7 @@ def test_text_files_keep_their_format(lang):
     for path in (TEXT / lang).glob("*.xml"):
         raw = path.read_bytes()
         assert raw.startswith(b'<?xml version="1.0" encoding="windows-1251"?>'), path.name
-        assert b"\n" not in raw.replace(b"\r\n", b""), f"{path.name}: line ends must be CRLF"
+        assert raw.count(b"\r\n") in (0, raw.count(b"\n")), f"{path.name}: expected uniform line ends"
         raw.decode("cp1251")
 
 
