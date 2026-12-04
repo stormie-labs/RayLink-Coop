@@ -1549,6 +1549,8 @@ TEST(mode_map_server_gets_server_from_its_world_server)
 	// A map server knows its own kind from its command line; the Welcome of its world server (to a bridge, Hello role
 	// MapServer) says the session's mode as to any player. The host of its level (no transport) answers its world's mode.
 	Node world("server", t::port(37953)), ms("ms", t::port(37953));
+	world.cfg.content_rules.local = {"shaders\\"};
+	world.cfg.manifest.push_back({"gamedata\\shaders\\world.ps", 10});
 	world.cfg.host_plays = false;
 	world.cfg.mode = SessionMode::Server;
 	std::string err;
@@ -1562,6 +1564,7 @@ TEST(mode_map_server_gets_server_from_its_world_server)
 	REQUIRE(srv::SessionSrv(level).host_virtual(ms.cfg, ms.s, &err));
 	CHECK(level.session_mode() == SessionMode::None); // the level waits for its world's Welcome
 	REQUIRE(t::pump_until({&world.s, &ms.s}, 5000, [&] { return ms.welcomed && ms.s.is_active(); }));
+	CHECK_EQ(ms.s.stats(uint16_t(Msg::ContentFp)).sent_count, uint64_t(1));
 	CHECK(ms.welcome.mode == SessionMode::Server);
 	CHECK(ms.s.session_mode() == SessionMode::Server);
 	CHECK(srv::SessionSrv(world.s).bridges().size() == 1);
@@ -1619,7 +1622,7 @@ TEST(mode_protocol_32_client_is_refused)
 	Reader r(rj->payload.data(), rj->payload.size());
 	REQUIRE(rm.read(r));
 	CHECK(rm.reason == RejectReason::ProtocolMismatch);
-	CHECK(rm.text.find("version 36") != std::string::npos); // the host reports its own protocol version
+	CHECK(rm.text.find("version " + std::to_string(kProtocolVersion)) != std::string::npos); // the host reports its own protocol version
 	CHECK(rm.text.find("version 32") != std::string::npos);
 	CHECK(raw.find(Msg::Welcome) == nullptr);
 	CHECK(host.s.peers().empty());

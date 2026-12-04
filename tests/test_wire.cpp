@@ -512,13 +512,14 @@ TEST(handshake_structs_roundtrip)
 	for (size_t i = 0; i < h.key.size(); ++i)
 		h.key[i] = uint8_t(i * 3 + 1);
 	h.nick = "Strelok";
+	h.rules = {{"shaders\\"}, {"shaders\\keep.ps"}};
 	Writer w;
 	h.write(w);
 	HelloMsg h2;
 	Reader r(w.ptr(), w.size());
 	CHECK(h2.read(r));
 	CHECK(h2.protocol == 7 && h2.build_id == h.build_id && h2.content_fp == h.content_fp && h2.key == h.key &&
-		h2.nick == h.nick);
+		h2.nick == h.nick && h2.rules == h.rules);
 	Reader rt(w.ptr(), w.size() - 1);
 	HelloMsg h3;
 	CHECK(!h3.read(rt));
@@ -540,13 +541,14 @@ TEST(handshake_structs_roundtrip)
 	RejectMsg rj;
 	rj.reason = RejectReason::ContentMismatch;
 	rj.text = "files differ";
+	rj.rules = h.rules;
 	rj.host_manifest = t::sample_manifest();
 	Writer wr;
 	rj.write(wr);
 	RejectMsg rj2;
 	Reader rr(wr.ptr(), wr.size());
 	CHECK(rj2.read(rr));
-	CHECK(rj2.reason == RejectReason::ContentMismatch && rj2.text == "files differ");
+	CHECK(rj2.reason == RejectReason::ContentMismatch && rj2.text == "files differ" && rj2.rules == h.rules);
 	CHECK_EQ(rj2.host_manifest.size(), size_t(3));
 
 	// Manifest only travels with ContentMismatch.

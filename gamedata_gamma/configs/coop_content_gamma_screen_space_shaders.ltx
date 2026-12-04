@@ -1,0 +1,20 @@
+; RayLink content declaration (docs\COOP_API.md, 3.1): the files of a G.A.M.M.A. mod that other players may have
+; differently or not at all. The host and a joining player still compare every file no declaration names.
+; Screen Space Shaders: shaders, textures (never compared anyway), its effects with their MCM pages and texts.
+
+[content]
+name = 190- Screen Space Shaders 23 - Ascii1457
+
+[local]
+shaders\
+; the effects (ssfx_<effect>.script), their MCM pages (_mcm) and defaults (_settings): each player's own picture
+scripts\ssfx_*.script
+configs\text\*\ssfx_*.xml
+; grass bending around anomaly zones (bend_grass_* keys of the zone sections): drawing only
+configs\mod_system_sss_zones.ltx
+; the weather editor of its debug menu
+scripts\ui_debug_weather.script
+; its copy of the anomaly binder differs from the one it replaces only in what co-op decides on the host anyway:
+; the dynamic anomalies and the anomaly pulses (coop_npc_world wraps dyn_anomalies_update and pulse_anomaly_update,
+; coop_route_stock.ltx keeps the binder's callbacks on the host) and the brightness of the anomaly lights
+scripts\bind_anomaly_field.script
