@@ -18,6 +18,7 @@
 #include "support/fake_mode.h"
 #include "srv/coop_levels_accept.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -352,8 +353,10 @@ TEST(writer_gate_map_server_create_on_another_map_is_refused_in_both_settings)
 		const c::WriteFacts f{other, elsewhere, w::CodeScope::LevelCode, false, false, true};
 		CHECK(!c::refused_in_both_settings(f, w::WriteOp::Create, w::GateVerdict::Refuse));
 	}
-	// the engine fills it from the root's map (coop_router.cpp writer_refuses)
-	const std::string router = read_engine("xrGame/coop/coop_router.cpp");
+	// the engine fills it from the root's map (coop_router.cpp writer_refuses); searched with the line ends of the repository
+	// (a CRLF checkout has a carriage return before each line end)
+	std::string router = read_engine("xrGame/coop/coop_router.cpp");
+	router.erase(std::remove(router.begin(), router.end(), '\r'), router.end());
 	CHECK(router.find("const bool on_other_level = kind == writer::ProcessKind::Level && root.level != writer::kNoLevel && root.level != own;") !=
 	    std::string::npos);
 	CHECK(router.find("calls::is_ghost(root, mode().actor_is_player()), on_other_level,\n\t    target.kind != calls::Target::Object};") !=
