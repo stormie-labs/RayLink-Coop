@@ -1339,6 +1339,7 @@ TEST(connect_timeout_when_host_never_welcomes)
 	REQUIRE(fake.listen(t::port(37037)));
 	Node cl("Alice", t::port(37037));
 	cl.cfg.connect_timeout_ms = 1200;
+	cl.cfg.busy_host_wait_ms = 1200; // its transport answers: the door waits for a busy host no longer than its timeout here
 	std::string err;
 	const uint64_t t0 = t::now_ms();
 	REQUIRE(cl.connect(t::port(37037), &err));
@@ -1350,6 +1351,7 @@ TEST(connect_timeout_when_host_never_welcomes)
 	CHECK(cl.disc_reason.find("timeout") != std::string::npos);
 	CHECK(cl.disc_reason.find("Welcome") != std::string::npos);
 	CHECK(cl.disc_at - t0 >= 1100 && cl.disc_at - t0 <= 2200);
+	CHECK_EQ(cl.s.end_code(), std::string(kEndNoWelcome)); // the stage: the handshake
 	CHECK(cl.s.role() == Role::None);
 }
 

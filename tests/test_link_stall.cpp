@@ -105,7 +105,9 @@ void back_after_losing_the_link(Node& pl, const std::vector<Heard>& clock, uint6
 	CHECK(pl.s.ms_since_host_heard() >= 1500 - kSlackMs);
 	pl.s.drop_silent_host();
 	CHECK(pl.logged("client: the host has acknowledged nothing for"));
-	CHECK_EQ(pl.disc_reason, std::string("connection to host lost")); // what the player is told stays the same
+	// What the player is told: the link was lost in game, the host's silence, and that his own game had gone silent before it.
+	CHECK_EQ(pl.disc_reason.find("connection to host lost: no answer from the host for "), size_t(0));
+	CHECK(pl.disc_reason.find("; after it this game itself was silent for ") != std::string::npos);
 	CHECK_EQ(pl.s.end_code(), std::string(kEndLost));
 }
 
@@ -225,7 +227,7 @@ TEST(link_stall_coop_host_stall_past_the_clients_timeout_is_a_timeout_on_the_cli
 	REQUIRE(t::join(host, cl, port));
 	t::pump_for({&host.s, &cl.s}, 300);
 	REQUIRE(t::pump_until({&cl.s}, 15000, [&] { return cl.disconnected; })); // only the client pumps: the host is blocked
-	CHECK_EQ(cl.disc_reason, std::string("connection to host lost"));
+	CHECK_EQ(cl.disc_reason.find("connection to host lost: no answer from the host for 1 s"), size_t(0));
 	CHECK(cl.logged("timed out: nothing acknowledged for 1000 ms or more"));
 	CHECK(!cl.logged("was closed by the other side"));
 }
