@@ -627,15 +627,16 @@ local function bhs_clear_concussion(b)
 	level.remove_pp_effector(99133)
 end
 
-local function bhs_on_revived(reviver, section)
-	local b = core.mod("zzz_player_injuries")
-	if not (bhs_tables(b) and db.actor) then return end
-	bhs_clear_concussion(b)
-	-- The mod keeps the player down while head or torso is at zero.
-	if (b.health.head or 0) <= 0 then b.health.head = 1 end
-	if (b.health.torso or 0) <= 0 then b.health.torso = 1 end
+local function bhs_revive_dose(b, section)
 	local kit = type(b.medkits) == "table" and type(section) == "string" and b.medkits[section]
 	if type(kit) == "table" then
+		-- BHS converts temporary HP after filling the limb, then saves both values on the patient.
+		local use = core.upvalue(b.on_game_start, "actor_on_item_use", 1)
+		if type(use) == "function" then
+			use(nil, section)
+			return
+		end
+		-- Preserve the temporary dose when only the kit tables are exposed.
 		for _, k in ipairs(PARTS) do
 			local bonus = tonumber(kit[k])
 			local hp, max = tonumber(b.health[k]), tonumber(b.maxhp[k])
@@ -649,6 +650,16 @@ local function bhs_on_revived(reviver, section)
 		b.medkits.timedhealth = kit.timeregen
 	end
 	bhs_save(b)
+end
+
+local function bhs_on_revived(reviver, section)
+	local b = core.mod("zzz_player_injuries")
+	if not (bhs_tables(b) and db.actor) then return end
+	bhs_clear_concussion(b)
+	-- The mod keeps the player down while head or torso is at zero.
+	if (b.health.head or 0) <= 0 then b.health.head = 1 end
+	if (b.health.torso or 0) <= 0 then b.health.torso = 1 end
+	bhs_revive_dose(b, section)
 	log("bhs", "revived (%s): head %s, torso %s", tostring(section), tostring(b.health.head), tostring(b.health.torso))
 end
 

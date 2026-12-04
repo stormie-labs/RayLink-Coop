@@ -201,6 +201,7 @@ end
 -- Sets the partial packs to their targets (full boxes first) and puts the rest into new packs. Counts go down first:
 -- what they free (and the owed rounds) is all the rest may add, so a setter that fails loses or adds nothing.
 local function fill(sec, packs, total, box, now)
+	local changed = false
 	local pool, left = owed[sec] and owed[sec].n or 0, total
 	local targets = {}
 	for i, p in ipairs(packs) do
@@ -208,19 +209,27 @@ local function fill(sec, packs, total, box, now)
 		left = left - targets[i]
 	end
 	for i, p in ipairs(packs) do
-		if targets[i] < p.n and set_count(p.obj, targets[i]) then pool = pool + p.n - targets[i] end
+		if targets[i] < p.n and set_count(p.obj, targets[i]) then
+			pool = pool + p.n - targets[i]
+			changed = true
+		end
 	end
 	for i, p in ipairs(packs) do
 		local add = math_min(targets[i] - p.n, pool)
-		if add > 0 and set_count(p.obj, p.n + add) then pool = pool - add end
+		if add > 0 and set_count(p.obj, p.n + add) then
+			pool = pool - add
+			changed = true
+		end
 	end
 	while pool > 0 do
 		local n = math_min(box, pool)
 		if not create(sec, n) then break end
+		changed = true
 		pool = pool - n
 	end
 	-- a refused create (no leased id yet): the rounds stay owed and are tried again later, not on every tick
 	owed[sec] = pool > 0 and { n = pool, box = box, after = now + RETRY_MS } or nil
+	return changed
 end
 
 local function settle(sec, now)
@@ -263,7 +272,30 @@ local function settle(sec, now)
 		return
 	end
 	stats.merged = stats.merged + 1
-	fill(sec, packs, total, box, now)
+	return fill(sec, packs, total, box, now)
+end
+
+-- Selection caches both eligible pack IDs and the Create flag. Recount only the displayed recipe.
+local function refresh_recipe(changed)
+	local workshop = rawget(_G, "ui_workshop")
+	local gui = workshop and workshop.GUI
+	local page = gui and gui.dlg_craft
+	if not (page and gui:IsShown() and page:IsShown() and page.last_cont == "list" and page.last_idx) then return end
+	if not (page.craft_item_r and page.cap_components:IsShown()) then return end
+	-- An accepted craft disables its button while it waits for its own refresh.
+	if page.craft_allow_r and not page.btn_craft:IsEnabled() then return end
+	local cell = page.CC.list.cell[page.last_idx]
+	local recipes = page.recipes[page.last_type]
+	local recipe = recipes and recipes[page.selected_index]
+	if not (cell and cell:IsShown() and cell.flags.info == page.selected_index
+		and recipe and recipe.sec == page.craft_item_r[1]) then return end
+	for i = 1, 4 do
+		local part = recipe[i]
+		if part and changed[part[1]] then
+			page:On_CC_Mouse1("list", page.last_idx)
+			return
+		end
+	end
 end
 
 local function tick(now)
@@ -303,7 +335,10 @@ local function tick(now)
 	end
 	local list = dirty
 	dirty = {}
-	for sec in pairs(list) do settle(sec, now) end
+	for sec in pairs(list) do
+		if not settle(sec, now) then list[sec] = nil end
+	end
+	if bench_open and next(list) then refresh_recipe(list) end
 end
 
 local function catch_up()
