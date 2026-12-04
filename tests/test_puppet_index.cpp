@@ -7,7 +7,7 @@
 // The engine's object list (xrEngine/xr_object_list.cpp) is modelled operation by operation: the walk is objects_active, then
 // objects_sleeping. Create puts a new object at the end of objects_sleeping; o_activate takes it out of objects_sleeping (an
 // erase that keeps the others' order, o_remove) and puts it at the end of objects_active; o_sleep the other way; Destroy erases
-// it from the one that holds it. Each of the three puts gives the object its order, object_order::place, as CObjectList does.
+// it from the one that holds it. Each of the three puts gives the object its order, object_order::put, as CObjectList does.
 // The hooks: CLevel::g_sv_Spawn calls Create, then net_Spawn (CObject::net_Spawn activates the object), then on success
 // coop::remote::on_net_spawn, which adds a puppet-type object; CGameObject::net_Destroy removes it, before Destroy erases it
 // (the destroy queue, Unload, a failed net_Spawn). The class of an object decides is_puppet_type, so it never changes while
@@ -34,7 +34,7 @@ struct Obj
 	uint16_t id = 0xffff;
 	bool puppet = false; // remote::is_puppet_type: the class decides it
 	bool destroy = false; // getDestroy()
-	uint64_t order = 0; // CObject::o_order
+	uint64_t coop_o_order = 0; // CObject::coop_o_order
 	bool in_list = false;
 	bool queued = false;
 };
@@ -58,7 +58,7 @@ struct World
 	{
 		REQUIRE(!o->in_list);
 		sleeping.push_back(o);
-		o->order = object_order::place(serial, true);
+		object_order::put(o, serial, true);
 		o->in_list = true;
 	}
 	// CObjectList::o_activate / o_sleep
@@ -66,13 +66,13 @@ struct World
 	{
 		erase_one(sleeping, o);
 		active.push_back(o);
-		o->order = object_order::place(serial, false);
+		object_order::put(o, serial, false);
 	}
 	void sleep(Obj* o)
 	{
 		erase_one(active, o);
 		sleeping.push_back(o);
-		o->order = object_order::place(serial, true);
+		object_order::put(o, serial, true);
 	}
 	bool is_active(const Obj* o) const { return std::find(active.begin(), active.end(), o) != active.end(); }
 	// CObjectList::Destroy
@@ -166,7 +166,7 @@ struct World
 	std::vector<Obj*> round()
 	{
 		std::vector<Obj*> out;
-		for (const auto& e : index.ordered([](const Obj& o) { return o.order; }))
+		for (const auto& e : index.ordered([](const Obj& o) { return o.coop_o_order; }))
 			if (written(e.object))
 				out.push_back(e.object);
 		return out;
@@ -186,7 +186,7 @@ struct World
 	std::vector<Obj*> index_objects()
 	{
 		std::vector<Obj*> out;
-		for (const auto& e : index.ordered([](const Obj& o) { return o.order; }))
+		for (const auto& e : index.ordered([](const Obj& o) { return o.coop_o_order; }))
 			out.push_back(e.object);
 		return out;
 	}
@@ -231,6 +231,20 @@ TEST(puppet_index_order_rule_puts_active_before_sleeping)
 	CHECK((s1 & object_order::kSleeping) != 0);
 	CHECK((a1 & object_order::kSleeping) == 0);
 	CHECK_EQ(serial, uint64_t(4));
+}
+
+// CObjectList::Create calls object_order::put after `if (O) push_back(O)`, also with a null O (a failed create).
+TEST(puppet_index_put_gives_the_next_value_and_skips_a_null_object)
+{
+	uint64_t serial = 0;
+	Obj a, b;
+	object_order::put(&a, serial, true);
+	object_order::put(static_cast<Obj*>(nullptr), serial, true);
+	CHECK_EQ(serial, uint64_t(1)); // the null put moved nothing
+	object_order::put(&b, serial, false);
+	CHECK_EQ(a.coop_o_order, object_order::kSleeping | 1);
+	CHECK_EQ(b.coop_o_order, uint64_t(2));
+	CHECK(b.coop_o_order < a.coop_o_order); // objects_active before objects_sleeping
 }
 
 TEST(puppet_index_first_difference)
@@ -455,7 +469,7 @@ struct BObject
 	virtual BGame* cast_game_object() { return nullptr; }
 	uint32_t props = 0; // bit 0: getDestroy
 	uint16_t id = 0;
-	uint64_t order = 0;
+	uint64_t coop_o_order = 0;
 	bool destroyed() const { return (props & 1) != 0; }
 };
 struct BGame : BObject
@@ -514,7 +528,7 @@ void bench_walk(const std::vector<BObject*>& level, const std::map<uint16_t, int
 void bench_list(puppet_index::Index<BGame>& index, const std::map<uint16_t, int>& proxies, std::vector<BGame*>& out)
 {
 	out.clear();
-	for (const auto& e : index.ordered([](const BGame& g) { return g.order; }))
+	for (const auto& e : index.ordered([](const BGame& g) { return g.coop_o_order; }))
 	{
 		BGame* g = e.object;
 		if (g->destroyed() || proxies.find(g->id) != proxies.end())
@@ -551,7 +565,7 @@ TEST(puppet_index_walk_benchmark)
 		else o = new BItem;
 		owned.emplace_back(o);
 		o->id = uint16_t(i + 1);
-		o->order = object_order::place(serial, false);
+		object_order::put(o, serial, false);
 		level.push_back(o);
 		if (BGame* g = o->cast_game_object(); g && bench_is_puppet(g))
 		{
