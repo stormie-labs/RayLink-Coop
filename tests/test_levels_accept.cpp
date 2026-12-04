@@ -1,4 +1,4 @@
-// Anomaly Coop unit tests: the world's acceptance of a map server's journal (TZ Р32, temp/r30/design/R32-final.md §1 W2b, W3,
+// Anomaly Coop unit tests: the world's acceptance of a map server's journal (TZ R32, temp/r30/design/R32-final.md §1 W2b, W3,
 // §6 test_levels_accept.cpp; R32-addendum-gaps2.md P1): xrCoop/srv/coop_levels_accept.h over the writer rule of
 // xrCoop/coop_writer_rules.h, the way srv/coop_levels_alife.cpp host_apply_fact fills it on the world server.
 //

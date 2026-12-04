@@ -1,4 +1,4 @@
-// Anomaly Coop: the icon atlas of the HUD «Визор» (TZ Р55-Р70, temp/hud3/CONTRACT.md): textures\ui\coop\ui_coop_hud3.dds
+// Anomaly Coop: the icon atlas of the HUD «Vizor» (TZ R55-R70, temp/hud3/CONTRACT.md): textures\ui\coop\ui_coop_hud3.dds
 // (A8R8G8B8, one level) + configs\ui\textures_descr\ui_coop_hud3.xml. Icons come from the design's SVGs (white: the scripts
 // tint them with SetTextureColor), the service sprites (dot, cross, brackets, the panel bracket, pulse frames, white) are
 // drawn here. The launcher workspace supplies playwright-core for headless Edge.

@@ -1,4 +1,4 @@
-// Anomaly Coop unit tests: the writer gate on the script paths (TZ Р32, temp/r30/design/R32-final.md §1 W2a, W9; §6
+// Anomaly Coop unit tests: the writer gate on the script paths (TZ R32, temp/r30/design/R32-final.md §1 W2a, W9; §6
 // test_writer_gate.cpp; §8, §8a A8, A9) and W9's "no fallback" where an id is taken.
 //
 // - the golden table: today's calls::decide for the co-op host and a co-op client on every gated script write (alife():create,
