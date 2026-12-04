@@ -122,11 +122,6 @@ end
 
 local log = coop_util.logger("[coop-char]")
 
--- the menus' translation (coop_menu.tr), asked late: coop_menu loads on its first use
-local function tr(id, ...)
-	return coop_menu.tr(id, ...)
-end
-
 local function encode(t) return coop_main.encode(t) end
 local function decode(s) return coop_main.decode(s) end
 
@@ -453,7 +448,7 @@ end
 function host_news(peer, faction)
 	local nick = nick_of(peer)
 	pcall(function()
-		db.actor:give_game_news("Co-op", tr("st_coop_char_host_news", nick, game.translate_string("st_faction_" .. faction)),
+		db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_host_news", nick, game.translate_string("st_faction_" .. faction)),
 			"ui_iconsTotal_grouping", 0, 6000)
 	end)
 end
@@ -919,17 +914,17 @@ function UICoopNewChar:Fill(o)
 	-- (an old host) or one that has no kit shows stalker, never an empty faction.
 	self.faction = known_faction(o.faction) or "stalker"
 	self.btn_faction:Enable(false)
-	self.world:SetText(tr("st_coop_char_world_faction", game.translate_string("st_faction_" .. self.faction)))
+	self.world:SetText(coop_menu.tr("st_coop_char_world_faction", game.translate_string("st_faction_" .. self.faction)))
 	local nick = tostring(o.nick or "")
 	self.name:SetText(nick)
 	if o.bare then -- Ruling F3-10
-		self.info:SetText(tr("st_coop_char_world_info_bare"))
+		self.info:SetText(coop_menu.tr("st_coop_char_world_info_bare"))
 	else
-		self.info:SetText(tr(o.join and "st_coop_char_world_info_join" or "st_coop_char_world_info", host_nick(), nick))
+		self.info:SetText(coop_menu.tr(o.join and "st_coop_char_world_info_join" or "st_coop_char_world_info", host_nick(), nick))
 	end
-	self.btn_back:TextControl():SetText(tr(o.join and "st_coop_char_btn_leave" or "st_coop_char_btn_later"))
+	self.btn_back:TextControl():SetText(coop_menu.tr(o.join and "st_coop_char_btn_leave" or "st_coop_char_btn_later"))
 	if o.refusal then
-		self:SetStatus("bad", tr("st_coop_char_refused", tr("st_coop_char_reason_" .. o.refusal)))
+		self:SetStatus("bad", coop_menu.tr("st_coop_char_refused", coop_menu.tr("st_coop_char_reason_" .. o.refusal)))
 	else
 		self:SetStatus("ready")
 	end
@@ -965,9 +960,9 @@ function UICoopNewChar:UpdateStart()
 		self.start:SetText("")
 		self.where:SetText(C_VALUE .. tostring(main) .. (note and ("\\n" .. C_WAIT .. note) or ""))
 	elseif lvl_name and not o.join then
-		self.start:SetText(tr("st_coop_char_start", lvl_name))
+		self.start:SetText(coop_menu.tr("st_coop_char_start", lvl_name))
 	else
-		self.start:SetText(tr("st_coop_char_start_near"))
+		self.start:SetText(coop_menu.tr("st_coop_char_start_near"))
 	end
 end
 
@@ -975,9 +970,9 @@ end
 function UICoopNewChar:SetStatus(kind, text)
 	if kind == "ready" then
 		local join_mode = self.offer and self.offer.join
-		self.status:SetText(C_READY .. tr(join_mode and "st_coop_char_ready_join" or "st_coop_char_ready"))
+		self.status:SetText(C_READY .. coop_menu.tr(join_mode and "st_coop_char_ready_join" or "st_coop_char_ready"))
 	elseif kind == "waiting" then
-		self.status:SetText(C_WAIT .. tr("st_coop_char_waiting"))
+		self.status:SetText(C_WAIT .. coop_menu.tr("st_coop_char_waiting"))
 	else
 		self.status:SetText(C_BAD .. tostring(text or ""))
 	end
@@ -996,7 +991,7 @@ function UICoopNewChar:UpdateFacts()
 	}
 	local parts = {}
 	for _, row in ipairs(rows) do
-		parts[#parts + 1] = C_LABEL .. tr(row[1]) .. " " .. C_VALUE .. tostring(row[2])
+		parts[#parts + 1] = C_LABEL .. coop_menu.tr(row[1]) .. " " .. C_VALUE .. tostring(row[2])
 	end
 	self.facts:SetText(table.concat(parts, "\\n"))
 end
@@ -1128,7 +1123,7 @@ function UICoopNewChar:OnStart()
 	-- to the world server; the answer is menu.char_result for both.
 	local ok, why = api.send_event("menu.new_character", encode({ faction = self.faction, buy = buy }), HOST_PEER)
 	if not ok then
-		self:SetStatus("bad", tr("st_coop_char_refused", tostring(why)))
+		self:SetStatus("bad", coop_menu.tr("st_coop_char_refused", tostring(why)))
 		return
 	end
 	state.waiting = true
@@ -1150,7 +1145,7 @@ function UICoopNewChar:OnLater()
 	-- the host player's new character (F3a T6): his window comes back a minute after Later, as it always did
 	if self.offer and self.offer.renew then later_until = now_ms() + OFFER_EVERY_MS end
 	self:Close()
-	pcall(function() db.actor:give_game_news("Co-op", tr("st_coop_char_later_hint"), "ui_iconsTotal_grouping", 0, 5000) end)
+	pcall(function() db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_later_hint"), "ui_iconsTotal_grouping", 0, 5000) end)
 end
 
 function UICoopNewChar:Close()
@@ -1235,7 +1230,7 @@ function UICoopNewChar:Update()
 		end
 	end
 	-- the faction button is off: say why while the cursor is on it
-	self.hint_wnd:Update(cursor_on(self.btn_faction) and tr("st_coop_char_world_locked") or nil)
+	self.hint_wnd:Update(cursor_on(self.btn_faction) and coop_menu.tr("st_coop_char_world_locked") or nil)
 end
 
 function UICoopNewChar:OnKeyboard(dik, keyboard_action)
@@ -1332,12 +1327,12 @@ local function on_result(payload, from)
 		local money = math.floor(tonumber(t.money) or 0) -- for the log only: the host set it (coop.money_set)
 		if GUI then GUI:Close() end
 		local name = game.translate_string("st_faction_" .. t.faction)
-		pcall(function() db.actor:give_game_news("Co-op", tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
+		pcall(function() db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
 		log("new character set up: %s, %d item(s), money %d", t.faction, tonumber(t.items) or 0, money)
 		return
 	end
 	local reason = tostring(t.reason or "?")
-	local text = tr("st_coop_char_refused", tr("st_coop_char_reason_" .. reason))
+	local text = coop_menu.tr("st_coop_char_refused", coop_menu.tr("st_coop_char_reason_" .. reason))
 	log("host refused the choice: %s", reason)
 	if reason == "not_new" then
 		state.done = true
@@ -1412,13 +1407,13 @@ function where_text(faction, level, story, camp_on)
 				names[#names + 1] = n
 			end
 		end
-		return tr("st_coop_char_where_start", table.concat(names, " / "))
+		return coop_menu.tr("st_coop_char_where_start", table.concat(names, " / "))
 	elseif kind == "camp" then
-		return tr("st_coop_char_where_camp", game.translate_string("st_faction_" .. tostring(faction)))
+		return coop_menu.tr("st_coop_char_where_camp", game.translate_string("st_faction_" .. tostring(faction)))
 	elseif kind == "near" then
-		return tr("st_coop_char_where_near")
+		return coop_menu.tr("st_coop_char_where_near")
 	end
-	return tr("st_coop_char_where_camp_or_near")
+	return coop_menu.tr("st_coop_char_where_camp_or_near")
 end
 
 local function own_nick()
@@ -1617,7 +1612,7 @@ local function actor_on_update()
 		api.stash_set(STASH_JOINED, nil)
 		state.done = true
 		local name = game.translate_string("st_faction_" .. joined)
-		pcall(function() db.actor:give_game_news("Co-op", tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
+		pcall(function() db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
 		log("in the world as %s (chosen before it)", joined)
 	end
 	if state.show and not state.waiting and now_ms() >= later_until then

@@ -153,7 +153,7 @@ local function run(label, load_wpo)
 		local wpo_cost, wpo_status = utils_item.get_item_cost, utils_item.get_item_trade_status
 		check(getfenv(wpo_cost) == wpo and getfenv(wpo_status) == wpo, tag .. ": WPO's wrappers live in its namespace")
 		check(holder.install() == false, tag .. ": utils_ui not loaded yet: install() waits for it")
-		check(holder.is_ours(utils_item.get_item_cost) and holder.is_ours(utils_item.get_item_trade_status),
+		check(getfenv(utils_item.get_item_cost) == holder and getfenv(utils_item.get_item_trade_status) == holder,
 			tag .. ": utils_item's two functions are wrapped at once")
 		local ours_cost, ours_status = utils_item.get_item_cost, utils_item.get_item_trade_status
 		load_utils_ui()
@@ -169,7 +169,7 @@ local function run(label, load_wpo)
 		check(upvalue(holder_fn, "get_item_cost") == wpo_cost, tag .. ": utils_ui holds WPO's own price function")
 		check(holder.install() == true, tag .. ": install() with WPO and utils_ui loaded")
 		local cost, status = utils_item.get_item_cost, utils_item.get_item_trade_status
-		check(holder.is_ours(cost) and holder.is_ours(status), tag .. ": utils_item's price and status are the adapter's")
+		check(getfenv(cost) == holder and getfenv(status) == holder, tag .. ": utils_item's price and status are the adapter's")
 		check(upvalue(holder_fn, "get_item_cost") == cost and upvalue(holder_fn, "get_item_trade_status") == status,
 			tag .. ": utils_ui's file locals hold the same wrappers: the window and the decider count with one function")
 		check(holder.install() == true and utils_item.get_item_cost == cost and upvalue(holder_fn, "get_item_cost") == cost,
@@ -226,7 +226,7 @@ local function run(label, load_wpo)
 		load_wpo()
 		check(holder.install() == true and upvalue(holder_fn, "get_item_cost") == stock_cost
 			and upvalue(holder_fn, "get_item_trade_status") == stock_status, tag .. ": utils_ui's stock locals are left as they are")
-		check(holder.is_ours(utils_item.get_item_cost), tag .. ": utils_item's WPO function is wrapped")
+		check(getfenv(utils_item.get_item_cost) == holder, tag .. ": utils_item's WPO function is wrapped")
 		-- a mod wrapped WPO's function after it: not WPO's, left
 		holder = fresh()
 		load_wpo()
@@ -235,7 +235,7 @@ local function run(label, load_wpo)
 		utils_item.get_item_cost = other
 		load_utils_ui()
 		check(holder.install() == true and utils_item.get_item_cost == other, tag .. ": a function that is not WPO's is left")
-		check(holder.is_ours(utils_item.get_item_trade_status), tag .. ": the other one is still wrapped")
+		check(getfenv(utils_item.get_item_trade_status) == holder, tag .. ": the other one is still wrapped")
 
 		for _, o in ipairs({ mine, his, npcs, actors, busted_his, whole_his, nodata, worn_his, busted_actor, busted_trader }) do
 			PARTS[o:id()] = nil

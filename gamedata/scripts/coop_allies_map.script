@@ -185,19 +185,17 @@ local function drop(id)
 	placed[id] = nil
 end
 
-local function fmt_dist(d)
+function format_distance(d)
 	if not d then return nil end
 	if d < 100 then return string_format("%d", math_floor(d + 0.5)) .. " " .. tr("st_coop_allies_m", "m") end
 	if d < 1000 then return string_format("%d", math_floor(d / 10 + 0.5) * 10) .. " " .. tr("st_coop_allies_m", "m") end
 	return string_format("%.1f", d / 1000) .. " " .. tr("st_coop_allies_km", "km")
 end
-format_distance = fmt_dist
 
-local function fmt_time(sec)
+function format_time(sec)
 	sec = math.max(0, math_floor(sec))
 	return string_format("%d:%02d", math_floor(sec / 60), sec % 60)
 end
-format_time = fmt_time
 
 local STATE_TEXT = {
 	down = { "st_coop_allies_down", "NEEDS HELP" },
@@ -216,11 +214,11 @@ end
 function hint_of(v)
 	local allies = rawget(_G, "coop_allies") or coop_allies
 	local nick = tostring(v.nick or "?"):gsub("%%", "")
-	local line2 = fmt_dist(v.dist) or ""
+	local line2 = format_distance(v.dist) or ""
 	if v.far and v.elsewhere then line2 = v.elsewhere end
 	local st = state_text(v.state)
 	if st then
-		if v.state == "down" and v.bleed then st = st .. " " .. fmt_time(v.bleed) end
+		if v.state == "down" and v.bleed then st = st .. " " .. format_time(v.bleed) end
 		local r, g, b = allies.state_color(v.state)
 		if r then st = string_format("%%c[255,%d,%d,%d]%s%%c[default]", r, g, b, st) end
 		line2 = line2 ~= "" and (line2 .. " - " .. st) or st

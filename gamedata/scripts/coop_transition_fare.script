@@ -50,10 +50,7 @@ local seen = nil -- { key, askers = { peer, ... } }: who had asked for the trip 
 local cache = nil -- { at, key, dist, q }
 local stats = { agreed = 0, free = 0, refused = 0, paid = 0, paid_sum = 0, errors = 0 }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-eco] fare: %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-eco] fare:")
 
 local function tr(id, fallback)
 	local g = rawget(_G, "game")

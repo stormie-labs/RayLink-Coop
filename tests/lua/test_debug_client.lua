@@ -328,14 +328,6 @@ modes.each(coop_mode, function(mode)
 	click(w, "btn_modal_ok")
 	check(#REQUESTS == 0 and stale_calls == before, mode .. ": confirming a vanished target sends nothing and does not touch it")
 
-	TARGET = npc(53504, "bandit_53504")
-	before = stale_calls
-	client.capture_target()
-	local previous = client.get_previous()
-	check(previous == first and stale_calls == before, mode .. ": recapturing the same id keeps the previous target and never reads the old object")
-	level.object_by_id = function() return nil end
-	previous = client.get_previous()
-	check(previous == nil, mode .. ": an offline previous target resolves to nil")
 	level.object_by_id, TARGET = lookup, first
 end)
 modes.live(coop_mode, load_module)

@@ -65,10 +65,7 @@ local function coop_api()
 	return rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
 end
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-newgame] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-newgame]")
 
 -- a step that may fail must not stop the ones after it
 local function try(what, f, ...)

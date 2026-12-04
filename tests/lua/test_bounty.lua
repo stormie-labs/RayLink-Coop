@@ -438,7 +438,8 @@ local function coop_tests()
 		check(task.gvid == 10 and task.lvid == 100, "co-op unregister: reused id gets the stock task (" .. task.gvid .. "/" .. task.lvid .. ")")
 		check(target(sid) == nil, "co-op unregister: reused id has no bounty target (" .. tostring(target(sid)) .. ")")
 		if rawget(_G, ADAPTER) then
-			check(coop_bounty.squads_of(500)[sid] == nil, "co-op unregister: the client's record loses the released squad immediately")
+			local record = coop_bounty.records()[500]
+			check(not record or record.squads[sid] == nil, "co-op unregister: the client's record loses the released squad immediately")
 		end
 	end
 end

@@ -678,11 +678,6 @@ function note_run(f, t)
 	note_made(key)
 end
 
--- Was the thing of this ticket made for this world already?
-function was_made(ticket)
-	return type(ticket) == "string" and made[ticket] == true
-end
-
 local function save_state(m)
 	if type(m) ~= "table" then return end
 	local core = qc()

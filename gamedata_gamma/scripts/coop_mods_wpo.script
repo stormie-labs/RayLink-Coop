@@ -43,10 +43,7 @@ local wrappers = setmetatable({}, { __mode = "k" }) -- WPO's function -> our wra
 local ours = setmetatable({}, { __mode = "k" }) -- our wrapper -> true
 local done = false -- both places checked with a_wpo_parts and utils_ui loaded
 
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
-	printf("[coop-wpo-holder] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-wpo-holder]")
 
 local function report(what, err)
 	stats.errors = stats.errors + 1
@@ -236,11 +233,6 @@ function install()
 	if not holder then return false end
 	done = true
 	return true
-end
-
--- Ours: the function is a wrapper this script made (tests, coop_status).
-function is_ours(f)
-	return ours[f] == true
 end
 
 local function status()

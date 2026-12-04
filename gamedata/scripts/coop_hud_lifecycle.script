@@ -223,7 +223,7 @@ local KEY_WINDOWS = { "wnd", "drop", "frame", "textlabel", "text_bg", "text_fg",
 local function track_timed_prompts()
 	if tracking then return end
 	local core = coop_mods_core
-	local m = core and core.mod("ui_timed_prompt")
+	local m = core and coop_util.module("ui_timed_prompt")
 	if not (m and type(m.show_tutorial_prompt) == "function") then return end
 	tracking = core.wrap(m, "show_tutorial_prompt", "ui_timed_prompt.show_tutorial_prompt (HUD rebuild)", function(orig)
 		return function(...)
@@ -477,4 +477,4 @@ end
 function _contract()
 	return { dotmarks = DOTMARKS_WINDOWS, indicator = INDICATOR_WINDOWS, timed = TIMED_WINDOWS, key = KEY_WINDOWS }
 end
-function _state() return { started = started, tracking = tracking, timed = timed } end
+local function _state() return { started = started, tracking = tracking, timed = timed } end

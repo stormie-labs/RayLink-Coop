@@ -355,11 +355,9 @@ for s = 0, 7 do
 end
 check(not dup, "8 distinct colours")
 INI.data.coop_player_colors.color_2 = "garbage"
-A.reload_palette()
-r, g, b = A.slot_color(2)
+r, g, b = machine(3).allies.slot_color(2)
 check(r == 146 and g == 190 and b == 154, "broken ltx line -> built-in default")
 INI.data.coop_player_colors.color_2 = "146,190,154"
-A.reload_palette()
 
 -- ================================================================ map_spots.xml additions
 print("== spot xml")

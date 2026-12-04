@@ -68,7 +68,7 @@ local conditions = {
 }
 
 local function wrap_conditions()
-	local mod = coop_mods_core.mod("xr_conditions")
+	local mod = coop_util.module("xr_conditions")
 	for name, compare in pairs(conditions) do
 		coop_mods_core.wrap(mod, name, TAG .. "." .. name, function(original)
 			return function(actor, npc, args)
@@ -85,7 +85,7 @@ local function wrap_conditions()
 end
 
 local function wrap_monster()
-	local mod = coop_mods_core.mod("sr_monster")
+	local mod = coop_util.module("sr_monster")
 	coop_mods_core.wrap(mod and mod.fake_monster, "update", TAG .. ".sr_monster", function(original)
 		return function(self, ...)
 			if not coop_mods_core.active() then return original(self, ...) end
@@ -148,7 +148,7 @@ local function wave_distance(zone, online, points, players)
 end
 
 local function wrap_waves()
-	local effects = coop_mods_core.mod("xr_effects")
+	local effects = coop_util.module("xr_effects")
 	coop_mods_core.wrap(effects, "pri_a28_check_zones", TAG .. ".pri_a28_check_zones", function(original)
 		return function(...)
 			if not coop_mods_core.active() then return original(...) end
@@ -371,7 +371,10 @@ local function update_safespawn(mod)
 		arrival_due = now + 1000
 		return
 	end
-	if not coop_mode.actor_is_player() or now > arrival_due + 10000 then arrival_due = nil; return end
+	if not coop_mode.actor_is_player() or now > arrival_due + 10000 then
+		arrival_due = nil
+		return
+	end
 	local peer = coop_mods_core.self_peer()
 	local actor = local_player(peer)
 	local map = actor and map_of(actor:game_vertex_id())
@@ -387,7 +390,7 @@ local function update_safespawn(mod)
 end
 
 local function install_safespawn()
-	local mod = coop_mods_core.mod("safespawn")
+	local mod = coop_util.module("safespawn")
 	if not (mod and coop_mods_core.fn(mod, "get_config")) then return end
 	if not coop_mods_core.wrap(mod, "perform_silo", TAG .. ".safespawn", function(original)
 		return function(...)

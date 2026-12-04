@@ -705,7 +705,7 @@ local function report_guide_map()
 	local now = time_global()
 	if now < guide.next_report then return end
 	guide.next_report = now + GUIDE_TICK_MS
-	local m = coop_mods_core.mod("tasks_guide")
+	local m = coop_util.module("tasks_guide")
 	if not (m and type(m.ins_mass_onl) == "function") then return end
 	for _, p in ipairs(coop_util.players()) do
 		local npc, lid = local_guide_candidate(m, p.id)
@@ -762,10 +762,10 @@ end
 
 local function patch_guide_search()
 	if not coop_mode then return end
-	local m = coop_mods_core.mod("tasks_guide")
+	local m = coop_util.module("tasks_guide")
 	if not (m and type(m.prepare_follower) == "function" and type(m.ins_mass_onl) == "function") then return end
-	local dev = coop_mods_core.mod("item_device")
-	local news = coop_mods_core.mod("news_manager")
+	local dev = coop_util.module("item_device")
+	local news = coop_util.module("news_manager")
 	if not (dev and type(dev.is_pda_charged) == "function" and news and type(news.send_tip) == "function") then return end
 	coop_mods_core.wrap(dev, "is_pda_charged", "tasks_guide.search_pda", function(stock)
 		return function(...)

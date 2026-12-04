@@ -26,11 +26,6 @@ local K, G, UI -- coop_menu_kit, coop_games, coop_ui_kit: scripts, loaded by _G 
 
 local log = coop_util.logger("[coop-main-menu]")
 
--- the menus' translation (coop_menu.tr), asked late: coop_menu loads on its first use
-local function tr(id, ...)
-	return coop_menu.tr(id, ...)
-end
-
 local function level_loaded()
 	return level and level.present and level.present() and true or false
 end
@@ -67,8 +62,8 @@ local function coop_sub()
 	-- the session's seats in a session, else the co-op's (coop_menu.max_players); no number of its own
 	local ok, most = pcall(function() return coop_menu.max_players() end)
 	if not (ok and type(most) == "number") then return "" end
-	if games == 0 then return tr("st_coop_mm_sub_coop_none", most) end
-	return tr("st_coop_mm_sub_coop", games, most)
+	if games == 0 then return coop_menu.tr("st_coop_mm_sub_coop_none", most) end
+	return coop_menu.tr("st_coop_mm_sub_coop", games, most)
 end
 
 -- Both stock and MCM list btn_lastsave even without saves; their handler indexes
@@ -111,7 +106,7 @@ function View:read_items()
 	local level_art = self.in_level and G.art_of(level.name(), self.T.art) or nil
 	for _, it in ipairs(out) do
 		local sub_id = M.subs[it.name]
-		it.sub = sub_id and tr(sub_id) or ""
+		it.sub = sub_id and coop_menu.tr(sub_id) or ""
 		local place = nil
 		if it.name == "btn_lastsave" then
 			local text, save_level = last_save_sub()
@@ -119,7 +114,7 @@ function View:read_items()
 		elseif it.name == "btn_coop" then
 			it.sub = coop_sub()
 		end
-		if not self.in_level and M.captions[it.name] then it.caption = tr(M.captions[it.name]) end
+		if not self.in_level and M.captions[it.name] then it.caption = coop_menu.tr(M.captions[it.name]) end
 		it.art = level_art or (place and G.art_of(place, self.T.art)) or G.art_named(M.arts[it.name], self.T.art)
 	end
 	return out
@@ -213,7 +208,7 @@ function View:build_foot()
 	self.foot = {}
 	local version = ui:label(g, 0, 0, B.w, B.h, "mm_foot_on", "r", self.foot)
 	local flavor = rawget(_G, "anomaly_flavor") and anomaly_flavor.get_flavor and anomaly_flavor.get_flavor() or nil
-	local line = tr("ui_st_game_version")
+	local line = coop_menu.tr("ui_st_game_version")
 	if type(flavor) == "string" and flavor ~= "" then line = line .. " - " .. flavor end
 	version:SetText(line)
 	version:AdjustWidthToText()

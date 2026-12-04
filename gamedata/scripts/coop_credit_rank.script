@@ -28,7 +28,7 @@ function with_player_rank(orig)
 end
 
 local function install_rank()
-	local death = core.mod("death_manager")
+	local death = coop_util.module("death_manager")
 	if not death then return end
 	core.wrap(death, "validate_drop", "g93.death_manager.validate_drop", with_player_rank, nil, { stock = "death_manager" })
 end

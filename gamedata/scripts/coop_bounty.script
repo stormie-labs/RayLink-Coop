@@ -29,7 +29,6 @@
 	API:
 	  coop_bounty.target_of(squad_id) -> character id (this process's numbering), his peer | nil
 	  coop_bounty.targets_pending() -> true where this map needs its first target list from the decider
-	  coop_bounty.squads_of(character_id) -> { [squad id] = section } (a copy)
 	  coop_bounty.records() -> { [character id] = { last = CTime | nil, squads = { [squad id] = section } } } (a copy; only
 	                           the world's decider keeps them current, another process has what its load gave it)
 	  coop_bounty.position_of(character_id) -> position, game vertex, level vertex, level id | nil (his object here, else his record)
@@ -402,13 +401,6 @@ function target_of(sid)
 	return cid, coop_mods_core.peer_of(cid)
 end
 
-function squads_of(id)
-	local out = {}
-	local rec = book[id]
-	if rec then for sid, section in pairs(rec.squads) do out[sid] = section end end
-	return out
-end
-
 function records()
 	local out = {}
 	for id, rec in pairs(book) do
@@ -737,4 +729,4 @@ function on_game_start()
 end
 
 -- tests
-function _stats() return stats end
+local function _stats() return stats end

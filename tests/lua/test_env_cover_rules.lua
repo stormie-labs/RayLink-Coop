@@ -71,9 +71,9 @@ end
 coop = { players = function() return rows end }
 coop_mods_core = {
     active = function() return active end,
-    mod = function(name) return mods[name] end,
     status_line = function(tag, fn) status_lines[tag] = fn end,
 }
+coop_util = { module = function(name) return mods[name] end }
 local function body(x,y,z)
     local p = vector():set(x or 0, y or 0, z or 0)
     local id = next_body_id

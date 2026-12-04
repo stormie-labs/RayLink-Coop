@@ -8,7 +8,7 @@ local NO_BONE = 65535
 local core
 
 local function install_health()
-	local ui = core.mod("ui_enemy_health")
+	local ui = coop_util.module("ui_enemy_health")
 	if not core.fn(ui, "on_hit") then return end
 	local function receiver(verb)
 		coop_credit.on_owner(verb, function(t)

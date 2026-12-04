@@ -61,8 +61,6 @@ local st = { token = nil, last = nil, next_report = 0, applied = 0, sent = 0, ac
 
 local core = coop_mods_core
 
-local function log(fmt, ...) core.log("pdata", fmt, ...) end
-
 function register(key, opts)
 	if type(key) ~= "string" or key == "" or key == STORE then return false end
 	opts = type(opts) == "table" and opts or {}
@@ -337,7 +335,7 @@ local function substitute(m)
 	end
 	local my = core.hid(0)
 	if type(my) ~= "number" or my == 0 then
-		log("! own character id unknown: per-player mod data not restored")
+		core.log("pdata", "! own character id unknown: per-player mod data not restored")
 		m[STORE] = nil
 		-- The keys stay the host's then, and a report (or a state kept for a load) would write the
 		-- host's values into this player's record. Nothing of this world is reported.
@@ -373,7 +371,7 @@ local function substitute(m)
 	-- allymark: sent the moment before the trip, the world had the peer joining again), and the world's record would miss it.
 	st.last = nil
 	st.applied = st.applied + 1
-	log("restored %d key(s) for character %d from %s", #order, my, src)
+	core.log("pdata", "restored %d key(s) for character %d from %s", #order, my, src)
 end
 
 function apply_loaded(m)
@@ -459,13 +457,13 @@ function keep_for_load(epoch)
 	end
 	local ok, done = pcall(api.stash_set, STASH, LOAD_TOKEN .. string.format("%d", epoch) .. "|" .. s)
 	if not (ok and done) then
-		log("! the state for the load was not kept (the stash refused %d bytes): the last report is used", #s)
+		core.log("pdata", "! the state for the load was not kept (the stash refused %d bytes): the last report is used", #s)
 		return false
 	end
 	st.kept = true
 	st.kept_at = time_global()
 	st.keeps = st.keeps + 1
-	log("kept %d key(s) for the load into the world of epoch %d (%d bytes)", #order, epoch, #s)
+	core.log("pdata", "kept %d key(s) for the load into the world of epoch %d (%d bytes)", #order, epoch, #s)
 	return true
 end
 
@@ -503,7 +501,7 @@ local function apply_fix(t, from)
 	end
 	for _, name in ipairs(spec.prime or {}) do
 		local load = core.fn(core.mod(name), "load_state")
-		if load and not pcall(load, m) then log("! progress correction could not load the mod") end
+		if load and not pcall(load, m) then core.log("pdata", "! progress correction could not load the mod") end
 	end
 	if spec.fix then
 		local ok, e = pcall(spec.fix, value)

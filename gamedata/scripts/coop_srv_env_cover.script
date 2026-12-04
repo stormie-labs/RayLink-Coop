@@ -6,7 +6,7 @@ function on_game_start()
 	if not api then return end
 	coop_mode.when_srv(function()
 		if coop_mode.decides_world() or not coop_mode.leads_here() then return end
-		local cover = coop_mods_core.mod("coop_env_cover")
+		local cover = coop_util.module("coop_env_cover")
 		if not cover then return end
 		local sent_at = {}
 

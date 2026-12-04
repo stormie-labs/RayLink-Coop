@@ -101,8 +101,6 @@ local deal_at = -100000 -- player's machine: when USE last asked for a deal
 local stats = { claims = 0, freed = 0, dropped = 0, refused_near = 0, refused_far = 0, snaps_out = 0, snaps_in = 0,
 	friends = 0, quoted = 0, bought = 0, poor = 0 }
 
-local function log(fmt, ...) qc.log(TAG, fmt, ...) end
-
 -------------------------------------------------------------------------------
 -- Small helpers
 -------------------------------------------------------------------------------
@@ -181,7 +179,7 @@ local function release(vid, why)
 	if not remove(vid) then return end
 	stats.freed = stats.freed + 1
 	to_clients("loot_free", { v = vid })
-	log("body %d is free: %s", vid, why)
+	qc.log(TAG, "body %d is free: %s", vid, why)
 end
 
 -------------------------------------------------------------------------------
@@ -350,7 +348,7 @@ local function charge(peer, price)
 	end
 	local called, ok, why = pcall(grant, peer, -price)
 	if not (called and ok) then
-		log("! #%d could not pay %d RU: %s", peer, price, tostring(called and why or ok))
+		qc.log(TAG, "! #%d could not pay %d RU: %s", peer, price, tostring(called and why or ok))
 		return false
 	end
 	return true
@@ -399,7 +397,7 @@ local function decide(peer, vid)
 		end
 		if not charge(peer, q.p) then return nil end
 		stats.bought = stats.bought + 1
-		log("body %d is bought by #%d for %d RU", vid, peer, q.p)
+		qc.log(TAG, "body %d is bought by #%d for %d RU", vid, peer, q.p)
 		release(vid, "bought")
 		return answer(vid, row, "paid", q.p)
 	end
@@ -644,9 +642,9 @@ local function load_state(m_data)
 end
 
 function print_status()
-	log("rows %d | claims %d, freed %d, dropped %d | refused near %d, far %d | tables sent %d, received %d",
+	qc.log(TAG, "rows %d | claims %d, freed %d, dropped %d | refused near %d, far %d | tables sent %d, received %d",
 		count, stats.claims, stats.freed, stats.dropped, stats.refused_near, stats.refused_far, stats.snaps_out, stats.snaps_in)
-	log("deals | friends %d, quoted %d, bought %d, short of money %d", stats.friends, stats.quoted, stats.bought, stats.poor)
+	qc.log(TAG, "deals | friends %d, quoted %d, bought %d, short of money %d", stats.friends, stats.quoted, stats.bought, stats.poor)
 end
 
 -- Read by the tests: the killer of a body, or nil.

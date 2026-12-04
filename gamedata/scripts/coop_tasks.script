@@ -57,7 +57,6 @@
 	  coop_tasks.recipient(task_id) -> peer that would get the reward now (host only)
 	  coop_tasks.taker(task_id) -> peer that took the task (host only; 0 = the host)
 	  coop_tasks.reward_peer() -> client peer that gets the effects being run now, or nil (host only)
-	  coop_tasks.active_of(peer) -> the task that player has as his active one (host only, nil: none reported)
 	  coop_tasks.run_as(peer, fn, ...) -> runs fn as a request of that player (host: gives / turn-ins
 	    inside belong to that player)
 	  coop_tasks.with_task_owner(task_id, fn, ...) -> runs fn with the companions it adds and the effects keyed to the actor going
@@ -355,10 +354,6 @@ end
 
 function personal_character()
 	return host.ctx and host.ctx.character
-end
-
-function active_of(peer)
-	return host.active[peer]
 end
 
 -- True while a task's rewards / status effects are being handed out (they belong to one player).

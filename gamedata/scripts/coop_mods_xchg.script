@@ -68,7 +68,6 @@ stats = { asked = 0, answered = 0, timeouts = 0, late = 0, served = 0, repeats =
 	rolled_back = 0, errors = 0, dropped = 0, gone = 0, made = 0, watch_timeouts = 0 }
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("xchg", fmt, ...) end
 
 local function trust_pass(name, ok, fmt, ...)
 	local good, res = pcall(coop_trust.pass, name, ok, fmt, ...)
@@ -222,7 +221,7 @@ function serve(kind, spec)
 	for _, k in ipairs({ "check", "reserve", "rollback", "after_gone" }) do
 		if spec[k] ~= nil and type(spec[k]) ~= "function" then return false end
 	end
-	if served[kind] and served[kind] ~= spec then log("exchange %s is served by a new spec", kind) end
+	if served[kind] and served[kind] ~= spec then core.log("xchg", "exchange %s is served by a new spec", kind) end
 	served[kind] = spec
 	return true
 end

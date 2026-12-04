@@ -69,7 +69,6 @@ local string_format, table_concat = string.format, table.concat
 local TAG = "logic"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_SECTION, EV_REQ, EV_ALL, EV_FX = "npc.logic", "npc.logic_req", "npc.logic_all", "npc.fx"
@@ -1008,7 +1007,7 @@ local function initialize(obj, st, loaded, actor, stype)
 		end
 		if not loaded then
 			stats.healed = stats.healed + 1
-			log("logic heal: %s had a blank saved section, derived again", obj:name())
+			P.log(TAG, "logic heal: %s had a blank saved section, derived again", obj:name())
 		end
 	end
 	orig.initialize(obj, st, loaded, actor, stype)
@@ -1064,7 +1063,7 @@ try_apply = function(id, section, cut)
 	classify(st)
 	if st.coop_local then return true end
 	if section ~= "nil" and not st.ini:section_exist(section) then
-		log("! section %s of %s is unknown here, refused", tostring(section), tostring(id))
+		P.log(TAG, "! section %s of %s is unknown here, refused", tostring(section), tostring(id))
 		return true
 	end
 	local target = section ~= "nil" and section or nil
@@ -1383,7 +1382,7 @@ local function host_on_pad_code(t, from)
 	if not (obj and who and st and st.active_scheme == "ph_code") then return end
 	local reach = P.setting("pad_reach", 6)
 	if who:position():distance_to_sqr(obj:position()) > reach * reach then
-		log("! code from #%s refused: too far from %s", tostring(from), obj:name())
+		P.log(TAG, "! code from #%s refused: too far from %s", tostring(from), obj:name())
 		return
 	end
 	xr_logic.issue_event(obj, st[st.active_scheme], "OnNumberReceive", text)
@@ -1508,7 +1507,7 @@ local function patch_scene_transitions()
 end
 
 local function patch_cutscenes()
-	local mod = coop_mods_core.mod("sr_cutscene")
+	local mod = coop_util.module("sr_cutscene")
 	local action = mod and mod.action_cutscene
 	if not action then return end
 	coop_mods_core.wrap(action, "zone_enter", "npc_logic:cutscene_enter", function(stock)
@@ -1558,7 +1557,7 @@ local function patch_cutscenes()
 			if coop_mode.leads_here() or self.coop_playing then return stock(self, ...) end
 		end
 	end)
-	coop_mods_core.wrap(coop_mods_core.mod("xr_effects"), "stop_sr_cutscene", "npc_logic:cutscene_stop", function(stock)
+	coop_mods_core.wrap(coop_util.module("xr_effects"), "stop_sr_cutscene", "npc_logic:cutscene_stop", function(stock)
 		return function(actor, npc, ...)
 			local st = P.active() and storage_of(npc)
 			if not (st and managed_cutscene(npc, st, st.active_section)) then return stock(actor, npc, ...) end
@@ -1588,7 +1587,7 @@ local function actor_target(target)
 end
 
 local function patch_remarks()
-	local mod = coop_mods_core.mod("xr_remark")
+	local mod = coop_util.module("xr_remark")
 	if not mod then return end
 	coop_mods_core.wrap(mod, "init_target", "npc_logic:remark_init", function(stock)
 		return function(npc, target, ...)
@@ -1667,7 +1666,7 @@ local function ask_abuse(key)
 end
 
 local function patch_abuse()
-	local mod, meet = coop_mods_core.mod("xr_abuse"), coop_mods_core.mod("xr_meet")
+	local mod, meet = coop_util.module("xr_abuse"), coop_util.module("xr_meet")
 	local add = mod and coop_mods_core.fn(mod, "add_abuse")
 	if not (add and meet) then return end
 	coop_mods_core.wrap(meet, "notify_on_use", "npc_logic:abuse_notify", function(stock)
@@ -1698,7 +1697,7 @@ local function patch_abuse()
 				if id then
 					local actor = player_by_id(id)
 					if not actor then return end
-					local punch = coop_mods_core.mod("coop_quests_punch")
+					local punch = coop_util.module("coop_quests_punch")
 					if punch then punch.punch(id, self.object:id(), "keep") end
 					return P.with_identity(actor, stock, self, ...)
 				end
@@ -1755,7 +1754,7 @@ end
 local function install()
 	if installed then return end
 	if not (xr_logic and xr_logic.try_switch_to_another_section) then
-		log("! xr_logic not found: restrictor logic is single-player only")
+		P.log(TAG, "! xr_logic not found: restrictor logic is single-player only")
 		return
 	end
 	STYPE_RESTRICTOR = modules and modules.stype_restrictor or STYPE_RESTRICTOR
@@ -1862,7 +1861,7 @@ function print_status()
 	end
 	local n_pend = 0
 	for _ in pairs(pending) do n_pend = n_pend + 1 end
-	log("installed %s, restrictors replicated %d local %d | team switches %d, sections out %d in %d pending %d, refused %d | effects out %d in %d | healed %d | errors %d",
+	P.log(TAG, "installed %s, restrictors replicated %d local %d | team switches %d, sections out %d in %d pending %d, refused %d | effects out %d in %d | healed %d | errors %d",
 		tostring(installed), n_rep, n_loc, stats.switched_team, stats.sections_out, stats.sections_in, n_pend,
 		stats.refused, stats.fx_out, stats.fx_in, stats.healed, P.error_count(TAG))
 end

@@ -26,8 +26,6 @@ local OPTIONAL = { required = false }
 
 local installed = {}
 
-local function log(tag, fmt, ...) core.log(tag, fmt, ...) end
-
 -------------------------------------------------------------------------------
 -- Actor voice: every line the player says is heard at his head on the other machines
 -------------------------------------------------------------------------------
@@ -649,7 +647,7 @@ local function bhs_on_revived(reviver, section)
 		b.medkits.timedhealth = kit.timeregen
 	end
 	bhs_save(b)
-	log("bhs", "revived (%s): head %s, torso %s", tostring(section), tostring(b.health.head), tostring(b.health.torso))
+	core.log("bhs", "revived (%s): head %s, torso %s", tostring(section), tostring(b.health.head), tostring(b.health.torso))
 end
 
 -- The body parts are each player's own (otherwise a GAMMA client breaks a leg at a level change). The mod keeps them in
@@ -718,7 +716,7 @@ local function bhs_apply_own()
 	bhs_st.last = bhs_text(bhs_snapshot())
 	bhs_st.applied = bhs_st.applied + 1
 	coop_debug_drain.note_apply(own and "the world load: my BHS record" or "the world load: no BHS record, whole")
-	log("bhs", "my body parts (%s): head %s, torso %s, arms %s/%s, legs %s/%s", own and "mine" or "no record: whole",
+	core.log("bhs", "my body parts (%s): head %s, torso %s, arms %s/%s, legs %s/%s", own and "mine" or "no record: whole",
 		tostring(b.health.head), tostring(b.health.torso), tostring(b.health.leftarm), tostring(b.health.rightarm),
 		tostring(b.health.leftleg), tostring(b.health.rightleg))
 end
