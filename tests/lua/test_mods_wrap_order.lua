@@ -15,7 +15,9 @@
 --   5. a step that moved to another adapter is wrapped in that adapter's phase with the same label; on its slot it keeps
 --      its place among the other steps. A step whose old file this world never loads is new in the trace: the table
 --      OUTSIDE names it with that file;
---   7. the build declares four stock joints replaced and reports why the stock attachment stays off.
+--   7. the build declares four stock joints replaced and reports why the stock attachment stays off;
+--   8. an adapter of a mod the build ships disabled (its script is absent) reports itself inactive: nothing is wrapped,
+--      so the player sees no difference (INACTIVE_OPTIONAL).
 -- Anything else fails. A plain install's run checks that its five processes load no file of a build's set and wrap
 -- through none.
 dofile("tests/lua/support/w5/harness_w5.lua")
@@ -74,6 +76,9 @@ local WRAP_LABEL_DELTAS = {
 	["gamma_psy_rework.get_ppe_intensity"] = 1, -- an attachment that moved from direct assignment to coop_mods_core.wrap reports its label (MOD-8)
 	["misc.damage_balancer"] = 1, -- an attachment that moved from direct assignment to coop_mods_core.wrap reports its label (MOD-8)
 }
+
+-- 8. The status text of an adapter whose optional mod is absent from the build (coop_mods_core INACTIVE).
+local INACTIVE_OPTIONAL = " optional in this build: script absent, adapter inactive ("
 
 -- 7. The stock joint stays off where the build supplies its own script. A duplicate line is still a mismatch.
 local REPLACED_STOCK_JOINTS = {
@@ -305,7 +310,9 @@ local function compare(role, before, after, M)
 		then lost[#lost + 1] = text end
 	end
 	for text, n in pairs(after.other) do
-		local allowed = (before.other[text] or 0) + (REPLACED_STOCK_JOINTS[text] and 1 or 0)
+		-- 8. an inactive optional adapter wraps nothing: its one status line is no change for the player
+		local inactive = text:find(INACTIVE_OPTIONAL, 1, true) ~= nil
+		local allowed = (before.other[text] or 0) + (REPLACED_STOCK_JOINTS[text] and 1 or 0) + (inactive and n or 0)
 		if n > allowed then new[#new + 1] = text end
 	end
 	table.sort(lost)
