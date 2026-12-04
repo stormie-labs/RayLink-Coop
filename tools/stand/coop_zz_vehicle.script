@@ -8,6 +8,10 @@ local STEP_FILE = "zz_vehicle_step.txt"
 local POLL_MS, GRANT_MS, DRIVE_MS = 100, 5000, 3000
 -- xrCoop/coop_vehicle_rules.h kEnterMaxDistance: the decider measures the body to the car (coop_vehicles_seat.cpp).
 local ENTER_RANGE = 7
+-- The drive takes its origin with the car at rest on its wheels: still within REST_M for REST_MS. A car that came online
+-- in the ground is thrown up and lands seconds later, turned (Dev 73 probe: the origin 2.6 m above the ground, 3 s of
+-- forward moved it 4.7 m, 37 degrees off its lane; on the ground the same spot gives 23-26 m down the lane).
+local REST_M, REST_MS, REST_WAIT_MS = 0.03, 600, 10000
 local state = { index = 1, next_poll = 0 }
 local role, step_path
 
@@ -248,22 +252,36 @@ end
 
 function authority_steps.prepare(_, now)
 	local car = authority_car()
+	local p = car:position()
 	if not state.prepared then
 		start_engine(car:get_car())
-		state.prepared = now + 1000
+		state.prepared, state.rest_from, state.rest_at, state.rest_until = now + 1000, copy(p), now, now + REST_WAIT_MS
 		return
 	end
-	if now < state.prepared then return end
-	state.origin = copy(car:position())
-	out("drive origin=%.3f %.3f %.3f", state.origin.x, state.origin.y, state.origin.z)
+	if math.abs(p.y - state.rest_from.y) > REST_M or flat(p, state.rest_from) > REST_M then
+		state.rest_from, state.rest_at = copy(p), now
+	end
+	if now < state.prepared or now - state.rest_at < REST_MS then
+		assert(now <= state.rest_until, string.format("the car did not come to rest in %d ms: it is at %.3f %.3f %.3f",
+			REST_WAIT_MS, p.x, p.y, p.z))
+		return
+	end
+	-- Forward input is judged along the way the car faces at rest; the lane it was given is named beside it.
+	local dir, want = car:direction(), heading_forward(state.heading)
+	local len = math.sqrt(dir.x * dir.x + dir.z * dir.z)
+	assert(len > 0.5, string.format("the car at rest is not on its wheels: direction %.2f %.2f %.2f", dir.x, dir.y, dir.z))
+	state.origin, state.forward = copy(p), vector():set(dir.x / len, 0, dir.z / len)
+	out("drive origin=%.3f %.3f %.3f facing %.2f %.2f (its lane %.2f %.2f)", p.x, p.y, p.z, state.forward.x, state.forward.z,
+		want.x, want.z)
 	return status("driver")
 end
 
 function authority_steps.drive_sample()
 	local p = authority_car():position()
-	local moved = distance(p, state.origin)
-	-- Forward input must move the car down the lane that was checked.
-	local lane = heading_forward(state.heading)
+	-- Over the ground: a car that settles or rolls on a slope moves up and down too, and that is no drive.
+	local moved = flat(p, state.origin)
+	-- Forward input must move the car the way it faced at rest.
+	local lane = state.forward
 	local along = (p.x - state.origin.x) * lane.x + (p.z - state.origin.z) * lane.z
 	return measurement(moved >= 5 and along >= 0.8 * moved, "drive moved=%.3f pos=%.3f %.3f %.3f along=%.3f",
 		moved, p.x, p.y, p.z, along)
