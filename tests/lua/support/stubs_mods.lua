@@ -515,7 +515,7 @@ end
 -- first). An adapter that takes a block over from a listed file is listed too, so a test that starts them all keeps the
 -- block; a name whose file is not there yet is dropped (listed_present).
 MODS_LISTED = { "coop_mods_core", "coop_mods_autolooter", "coop_mods_doom_inspect", "coop_mods_dotmarks",
-	"coop_mods_fair_fast_travel", "coop_mods_fixes", "coop_mods_gamma_actor_damage_balancer",
+	"coop_mods_fair_autocomplete", "coop_mods_fair_fast_travel", "coop_mods_fixes", "coop_mods_gamma_actor_damage_balancer",
 	"coop_mods_gamma_artefacts_reinvention", "coop_mods_gamma_close_quarter_combat", "coop_mods_gamma_cooking_overhaul",
 	"coop_mods_gamma_economy", "coop_mods_gamma_keybinds_fixes", "coop_mods_gamma_quests_rebalance",
 	"coop_mods_gamma_quick_action_wheel", "coop_mods_gamma_radiation_effects", "coop_mods_gamma_rare_stashes",
