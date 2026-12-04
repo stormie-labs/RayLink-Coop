@@ -943,8 +943,33 @@ TEST(transition_a_client_that_flaps_stays_within_the_hosts_rate_row)
 
 // ---------------------------------------------------------------- the hold at the exit
 
-// Hold::step(waiting, in_zone, on_map, on_ground, pos, now, back): on_map is the AI map's box and the physics volume,
-// on_ground a walkable AI vertex under him (coop_arrival.h in_band).
+// Hold::step(seen, pos, now, back): what transition_step (coop_join_transition.cpp) sees of the player each frame. on_map is
+// the AI map's box and the physics volume, on_ground a walkable AI vertex under him (coop_arrival.h in_band), over_ground an
+// AI vertex in his column at or below him, supported his character standing on something, in_zone the board's zone_in (false
+// for one who is not up), alive survival's Alive.
+namespace
+{
+HoldSeen see(bool waiting, bool in_zone, bool on_map, bool on_ground)
+{
+	HoldSeen s;
+	s.waiting = waiting;
+	s.in_zone = in_zone;
+	s.alive = true;
+	s.on_map = on_map;
+	s.on_ground = on_ground;
+	s.over_ground = on_ground;
+	s.supported = true;
+	return s;
+}
+
+// The same frame with his character in the air.
+HoldSeen in_air(HoldSeen s)
+{
+	s.supported = false;
+	return s;
+}
+} // namespace
+
 TEST(transition_hold_puts_a_waiting_player_back_when_he_walks_off_the_map)
 {
 	Hold h;
@@ -952,11 +977,11 @@ TEST(transition_hold_puts_a_waiting_player_back_when_he_walks_off_the_map)
 	const float inside2[3] = {1.5f, 0.f, 2.5f};
 	const float out[3] = {40.f, 0.f, 9.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, inside, 1000, back));
-	CHECK(!h.step(true, true, true, true, inside2, 1016, back)); // the last good place moves with him
-	CHECK(h.step(true, true, false, false, out, 1032, back)); // in the zone but off the map: at once
+	CHECK(!h.step(see(true, true, true, true), inside, 1000, back));
+	CHECK(!h.step(see(true, true, true, true), inside2, 1016, back)); // the last good place moves with him
+	CHECK(h.step(see(true, true, false, false), out, 1032, back)); // in the zone but off the map: at once
 	CHECK(back[0] == inside2[0] && back[1] == inside2[1] && back[2] == inside2[2]);
-	CHECK(h.step(true, false, false, false, out, 1048, back)); // off the zone and the map
+	CHECK(h.step(see(true, false, false, false), out, 1048, back)); // off the zone and the map
 	CHECK(back[0] == inside2[0] && back[2] == inside2[2]);
 }
 
@@ -966,9 +991,9 @@ TEST(transition_hold_lets_him_walk_back_into_the_map)
 	const float inside[3] = {1.f, 0.f, 2.f};
 	const float map_only[3] = {-8.f, 0.f, 2.f}; // back in the level, out of the zone, while still counted as waiting
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, inside, 1000, back));
-	CHECK(!h.step(true, false, true, true, map_only, 1016, back));
-	CHECK(h.step(true, true, false, false, inside, 1032, back)); // the last good place is still the one in the zone
+	CHECK(!h.step(see(true, true, true, true), inside, 1000, back));
+	CHECK(!h.step(see(true, false, true, true), map_only, 1016, back));
+	CHECK(h.step(see(true, true, false, false), inside, 1032, back)); // the last good place is still the one in the zone
 	CHECK(back[0] == inside[0]);
 }
 
@@ -979,12 +1004,12 @@ TEST(transition_hold_lets_go_when_he_walks_back_into_the_level)
 	const float level[3] = {-8.f, 0.f, 2.f};
 	const float out[3] = {40.f, 0.f, 9.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, inside, 1000, back));
+	CHECK(!h.step(see(true, true, true, true), inside, 1000, back));
 	// out of the zone on walkable ground: he withdrew by walking away, the stock level edge again
-	CHECK(!h.step(false, false, true, true, level, 1016, back));
+	CHECK(!h.step(see(false, false, true, true), level, 1016, back));
 	CHECK(!h.armed());
-	CHECK(!h.step(false, false, false, false, out, 1032, back)); // and the memory went with it: nothing to put him back to
-	CHECK(!h.step(true, false, false, false, out, 1048, back));
+	CHECK(!h.step(see(false, false, false, false), out, 1032, back)); // and the memory went with it: nothing to put him back to
+	CHECK(!h.step(see(true, false, false, false), out, 1048, back));
 }
 
 TEST(transition_hold_ends_when_he_withdraws_at_the_exit)
@@ -993,10 +1018,39 @@ TEST(transition_hold_ends_when_he_withdraws_at_the_exit)
 	const float inside[3] = {1.f, 0.f, 2.f};
 	const float out[3] = {40.f, 0.f, 9.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, inside, 1000, back));
-	CHECK(!h.step(false, true, true, true, inside, 1016, back)); // in the zone, no longer waiting (the key, or he is down)
+	CHECK(!h.step(see(true, true, true, true), inside, 1000, back));
+	// in the zone, no longer waiting: he took it back with the key
+	CHECK(!h.step(see(false, true, true, true), inside, 1016, back));
 	CHECK(!h.armed());
-	CHECK(!h.step(false, false, false, false, out, 1032, back));
+	CHECK(!h.step(see(false, false, false, false), out, 1032, back));
+}
+
+// A player who goes down in the zone no longer waits, and transition_step passes the board's zone_in, which is false for one
+// who is not up: in_zone is false, not true. Wherever he lies (a cell of the zone without a vertex, his body falling where
+// nothing is under it) nothing is held and the memory is gone: a teammate revives him where he lies.
+TEST(transition_hold_lets_go_when_he_goes_down)
+{
+	Hold h;
+	const float inside[3] = {1.f, 0.f, 2.f};
+	const float lies[3] = {1.4f, -0.1f, 2.f}; // a cell of the zone with no vertex
+	const float below[3] = {6.f, -2.f, 2.f};
+	float back[3] = {0, 0, 0};
+	CHECK(!h.step(see(true, true, true, true), inside, 1000, back));
+	HoldSeen down = see(false, false, true, false);
+	down.alive = false;
+	for (uint64_t t = 1016; t <= 1016 + 4 * kHoldFallMs; t += 16)
+		CHECK(!h.step(down, lies, t, back));
+	CHECK(!h.armed());
+	HoldSeen dead = in_air(down); // his body slides off the edge: still nothing
+	for (uint64_t t = 3100; t <= 3100 + 4 * kHoldFallMs; t += 16)
+		CHECK(!h.step(dead, below, t, back));
+	CHECK(!h.armed());
+	// down at once in the air past the edge, while the hold was armed
+	Hold g;
+	CHECK(!g.step(see(true, true, true, true), inside, 1000, back));
+	for (uint64_t t = 1016; t <= 1016 + 4 * kHoldFallMs; t += 16)
+		CHECK(!g.step(dead, below, t, back));
+	CHECK(!g.armed());
 }
 
 TEST(transition_hold_without_a_good_place_does_nothing)
@@ -1004,51 +1058,75 @@ TEST(transition_hold_without_a_good_place_does_nothing)
 	Hold h;
 	const float out[3] = {40.f, 0.f, 9.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, false, false, out, 1000, back)); // the zone itself is off the map: no place to put him back to
+	// the zone itself is off the map: no place to put him back to
+	CHECK(!h.step(see(true, true, false, false), out, 1000, back));
 }
 
-// Inside the AI map's box and the physics volume a waiting player could walk past the visible geometry (the stock level
-// changer moves the actor at once, so the stock never needed a barrier there). Off walkable ground for kHoldOffGroundMs he is
-// put back to the last walkable place in the zone; a jump or a step over a gap is not held.
-TEST(transition_hold_puts_him_back_after_half_a_second_off_walkable_ground)
+// Inside the AI map's box and the physics volume a waiting player could walk on past the visible geometry (the stock level
+// changer moves the actor at once, so the stock never needed a barrier there) and fall out of the level: the boxes do not
+// limit the height. In the air below where he stood, with no AI vertex under him, for kHoldFallMs he is put back to the
+// last walkable place in the zone.
+TEST(transition_hold_puts_him_back_when_he_falls_off_the_edge_of_the_level)
 {
 	Hold h;
 	const float walkable[3] = {1.f, 0.f, 2.f};
-	const float past_edge[3] = {6.f, -0.5f, 2.f}; // in the zone and the boxes, no vertex under him
+	const float edge[3] = {5.5f, 0.f, 2.f}; // the last of the geometry, no vertex under it
+	const float past_edge[3] = {6.f, -0.5f, 2.f}; // in the zone and the boxes, nothing under him
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, walkable, 1000, back));
-	CHECK(!h.step(true, true, true, false, past_edge, 1016, back));
-	CHECK(!h.step(true, true, true, false, past_edge, 1016 + kHoldOffGroundMs - 1, back));
-	CHECK(h.step(true, true, true, false, past_edge, 1016 + kHoldOffGroundMs, back));
+	CHECK(!h.step(see(true, true, true, true), walkable, 1000, back));
+	CHECK(!h.step(see(true, true, true, false), edge, 1500, back));
+	const HoldSeen falls = in_air(see(true, true, true, false));
+	CHECK(!h.step(falls, past_edge, 1516, back));
+	CHECK(!h.step(falls, past_edge, 1516 + kHoldFallMs - 1, back));
+	CHECK(h.step(falls, past_edge, 1516 + kHoldFallMs, back));
 	CHECK(back[0] == walkable[0] && back[1] == walkable[1] && back[2] == walkable[2]);
 }
 
-TEST(transition_hold_a_short_step_off_the_ground_is_not_held)
+TEST(transition_hold_a_jump_is_not_held)
 {
+	// Where the AI map has no vertex (at a wall of the zone): a jump in place keeps him over where he stood, a step down off a
+	// ledge lands within kHoldFallMs.
 	Hold h;
 	const float walkable[3] = {1.f, 0.f, 2.f};
-	const float gap[3] = {2.f, 0.8f, 2.f}; // a jump: in the air over a gap of the AI map
+	const float wall[3] = {1.3f, 0.f, 2.f};
+	const float up[3] = {1.3f, 1.2f, 2.f};
+	const float down[3] = {1.3f, 0.05f, 2.f};
+	const float ledge_foot[3] = {1.6f, -0.6f, 2.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, walkable, 1000, back));
-	CHECK(!h.step(true, true, true, false, gap, 1100, back));
-	CHECK(!h.step(true, true, true, true, walkable, 1100 + kHoldOffGroundMs - 100, back)); // back on the ground: the count ends
-	CHECK(!h.step(true, true, true, false, gap, 1100 + kHoldOffGroundMs, back));
-	CHECK(!h.step(true, true, true, false, gap, 1100 + 2 * kHoldOffGroundMs - 1, back)); // a new count from his new step off
+	CHECK(!h.step(see(true, true, true, true), walkable, 1000, back));
+	CHECK(!h.step(see(true, true, true, false), wall, 1100, back));
+	const HoldSeen jump = in_air(see(true, true, true, false));
+	CHECK(!h.step(jump, up, 1200, back));
+	CHECK(!h.step(jump, up, 1200 + kHoldFallMs, back));
+	CHECK(!h.step(jump, down, 1200 + 2 * kHoldFallMs, back)); // coming down, still over the floor he jumped from
+	CHECK(!h.step(see(true, true, true, false), wall, 1200 + 2 * kHoldFallMs + 16, back)); // landed
+	CHECK(!h.step(jump, ledge_foot, 2400, back)); // off a ledge 0.6 m down: in the air under where he stood ...
+	CHECK(!h.step(jump, ledge_foot, 2400 + kHoldFallMs - 1, back));
+	CHECK(!h.step(see(true, true, true, false), ledge_foot, 2400 + kHoldFallMs, back)); // ... and on his feet in time
+	CHECK(!h.step(jump, ledge_foot, 2400 + kHoldFallMs + 16, back)); // in the air at the height he stood at: no fall
+	CHECK(!h.step(jump, ledge_foot, 2400 + 2 * kHoldFallMs, back));
 }
 
 TEST(transition_hold_catches_him_past_the_far_side_of_the_zone)
 {
 	// Through the zone and out of its far side: he no longer claims the exit, but he did not walk back into the level either.
+	// On the geometry there (no AI vertex) nothing moves him; a fall off it, or the edge of the map, puts him back.
 	Hold h;
 	const float walkable[3] = {1.f, 0.f, 2.f};
+	const float on_rock[3] = {11.f, 0.f, 2.f};
 	const float beyond[3] = {12.f, -3.f, 2.f};
+	const float far_out[3] = {40.f, 0.f, 2.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, walkable, 1000, back));
-	CHECK(!h.step(false, false, true, false, beyond, 1016, back));
+	CHECK(!h.step(see(true, true, true, true), walkable, 1000, back));
+	CHECK(!h.step(see(false, false, true, false), on_rock, 1016, back));
 	CHECK(h.armed());
-	CHECK(h.step(false, false, true, false, beyond, 1016 + kHoldOffGroundMs, back));
+	CHECK(!h.step(see(false, false, true, false), on_rock, 3000, back));
+	const HoldSeen falls = in_air(see(false, false, true, false));
+	CHECK(!h.step(falls, beyond, 3016, back));
+	CHECK(h.step(falls, beyond, 3016 + kHoldFallMs, back));
 	CHECK(back[0] == walkable[0] && back[2] == walkable[2]);
-	CHECK(h.step(false, false, false, false, beyond, 1600, back)); // past the boxes too: at once
+	CHECK(!h.step(see(false, false, true, false), on_rock, 3600, back));
+	CHECK(h.step(see(false, false, false, false), far_out, 3616, back)); // past the boxes: at once
 	CHECK(back[0] == walkable[0]);
 }
 
@@ -1059,9 +1137,9 @@ TEST(transition_hold_off_the_map_goes_back_to_the_last_walkable_place)
 	const float in_box[3] = {5.f, -1.f, 2.f}; // in the zone and the boxes, off walkable ground
 	const float out[3] = {40.f, 0.f, 9.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, true, walkable, 1000, back));
-	CHECK(!h.step(true, true, true, false, in_box, 1016, back));
-	CHECK(h.step(true, true, false, false, out, 1032, back));
+	CHECK(!h.step(see(true, true, true, true), walkable, 1000, back));
+	CHECK(!h.step(see(true, true, true, false), in_box, 1016, back));
+	CHECK(h.step(see(true, true, false, false), out, 1032, back));
 	CHECK(back[0] == walkable[0] && back[1] == walkable[1]);
 }
 
@@ -1073,10 +1151,55 @@ TEST(transition_hold_zone_without_walkable_ground_keeps_the_edge_of_the_map)
 	const float in_box2[3] = {6.f, -1.f, 2.f};
 	const float out[3] = {40.f, 0.f, 9.f};
 	float back[3] = {0, 0, 0};
-	CHECK(!h.step(true, true, true, false, in_box, 1000, back));
-	CHECK(!h.step(true, true, true, false, in_box2, 1000 + 4 * kHoldOffGroundMs, back));
-	CHECK(h.step(true, true, false, false, out, 1000 + 4 * kHoldOffGroundMs + 16, back));
+	CHECK(!h.step(see(true, true, true, false), in_box, 1000, back));
+	CHECK(!h.step(see(true, true, true, false), in_box2, 1000 + 4 * kHoldFallMs, back));
+	CHECK(h.step(see(true, true, false, false), out, 1000 + 4 * kHoldFallMs + 16, back));
 	CHECK(back[0] == in_box2[0]);
+}
+
+// What the hold must not change: a waiting player feels the stock level edge everywhere but past it. Standing where the AI
+// map has no vertex (against a wall, on a crate, on rocks) he stands on the level's geometry.
+TEST(transition_hold_lets_him_stand_where_the_ai_map_has_no_vertex)
+{
+	Hold h;
+	const float walkable[3] = {1.f, 0.f, 2.f};
+	const float wall[3] = {1.3f, 0.f, 2.f};
+	float back[3] = {0, 0, 0};
+	CHECK(!h.step(see(true, true, true, true), walkable, 1000, back));
+	for (uint64_t t = 1016; t <= 1016 + 10 * kHoldFallMs; t += 16)
+		CHECK(!h.step(see(true, true, true, false), wall, t, back));
+	CHECK(h.armed()); // he still waits: the edge of the map still holds
+}
+
+TEST(transition_hold_lets_him_leave_the_zone_sideways_onto_ground_without_a_vertex)
+{
+	// Out of the zone into the level over rocks the AI map has no vertex on: he withdrew, as the stock and the waiting before
+	// let him; the first walkable step forgets the hold.
+	Hold h;
+	const float walkable[3] = {1.f, 0.f, 2.f};
+	const float rocks[3] = {1.f, 0.4f, -3.f};
+	const float path[3] = {1.f, 0.f, -6.f};
+	float back[3] = {0, 0, 0};
+	CHECK(!h.step(see(true, true, true, true), walkable, 1000, back));
+	for (uint64_t t = 1016; t <= 1016 + 6 * kHoldFallMs; t += 16)
+		CHECK(!h.step(see(false, false, true, false), rocks, t, back));
+	CHECK(!h.step(see(false, false, true, true), path, 5000, back));
+	CHECK(!h.armed());
+}
+
+TEST(transition_hold_lets_a_drop_onto_the_levels_ground_end)
+{
+	// Off a 5 m ledge inside the zone: walkable ground lies under him, deeper than the band at first; the fall ends on the
+	// level, nothing holds him.
+	Hold h;
+	const float walkable[3] = {1.f, 5.f, 2.f};
+	const float falling[3] = {2.f, 3.5f, 2.f};
+	float back[3] = {0, 0, 0};
+	CHECK(!h.step(see(true, true, true, true), walkable, 1000, back));
+	HoldSeen drop = in_air(see(true, true, true, false));
+	drop.over_ground = true;
+	for (uint64_t t = 1016; t <= 1016 + 2 * kHoldFallMs; t += 16)
+		CHECK(!h.step(drop, falling, t, back));
 }
 
 // ---------------------------------------------------------------- what the player wants against what the host says
@@ -1846,6 +1969,29 @@ TEST(transition_route_restrictors_are_exits_in_the_source)
 	CHECK(step.find("transition::VoteRoute") != std::string::npos);
 	CHECK(step.find("transition::VoteConsent") != std::string::npos);
 	CHECK(body_of(join, "void transition_world_replaced(").find("g_board.routes.clear()") != std::string::npos);
+}
+
+// The wiring: the hold sees what the board sees (zone_in, false for one who is not up), his life and his character's footing.
+TEST(transition_hold_is_wired_with_his_life_and_footing_in_the_source)
+{
+	const std::string step = body_of(coop_join_source(), "void transition_step(");
+	REQUIRE(!step.empty());
+	CHECK(step.find("const bool alive = a->g_Alive() && survival::life_of(0) == survival::Life::Alive;") != std::string::npos);
+	CHECK(step.find("g_board.zone_in = touched != kNoId && alive") != std::string::npos);
+	const size_t seen = step.find("transition::HoldSeen seen;");
+	const size_t held = step.find("g_board.hold.step(seen, at, now, back)");
+	REQUIRE(seen != std::string::npos && held != std::string::npos && seen < held);
+	const std::string wiring = step.substr(seen, held - seen);
+	CHECK(wiring.find("seen.in_zone = g_board.zone_in;") != std::string::npos);
+	CHECK(wiring.find("seen.alive = alive;") != std::string::npos);
+	CHECK(wiring.find("seen.supported = stands(a);") != std::string::npos);
+	CHECK(wiring.find("ground::under(") != std::string::npos);
+	CHECK(wiring.find("arrival::in_band(") != std::string::npos);
+	// standing: the character's movement is not in the air (CActor::is_on_ground's test), or a vehicle carries him
+	const std::string stands = body_of(coop_join_source(), "bool stands(CActor* a)");
+	REQUIRE(!stands.empty());
+	CHECK(stands.find("a->Holder()") != std::string::npos);
+	CHECK(stands.find("Environment() != CPHMovementControl::peInAir") != std::string::npos);
 }
 
 // ---------------------------------------------------------------- F3a T8, fix round 1

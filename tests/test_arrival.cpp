@@ -394,6 +394,63 @@ TEST(arrival_settle_far_off_floor_is_not_the_ground)
 	CHECK(s.how == Settle::Vertex && near(s.at.x, 12.f) && near(s.at.y, 0.f));
 }
 
+// A checkpoint on an upper storey, a landing or a stair whose own floor has no vertex in the point's cell: the probe finds the
+// floor below in that cell, within the band. The vertex the point was stored with is on his floor: he comes back there, not
+// on the floor below (in another room, under the stairs).
+TEST(arrival_settle_a_landing_without_a_vertex_in_its_cell_keeps_his_floor)
+{
+	Floors f;
+	f.add(10.f, 20.f, 0.f); // the hall under the landing, 2.5 m down, in the point's cell
+	f.add(10.8f, 20.f, 2.5f); // the landing's vertex, one cell over
+	const Point own{10.85f, 2.5f, 20.05f};
+	const Settled s = settle(Point{10.f, 2.5f, 20.f}, f.fn(), &own, 4321);
+	CHECK(s.how == Settle::Vertex);
+	CHECK(near(s.at.x, 10.85f) && near(s.at.y, 2.5f) && near(s.at.z, 20.05f));
+	CHECK(s.vertex == 4321);
+	// a body that sank 0.3 m into that landing: the same
+	const Settled sunk = settle(Point{10.f, 2.2f, 20.f}, f.fn(), &own, 4321);
+	CHECK(sunk.how == Settle::Vertex && near(sunk.at.y, 2.5f));
+}
+
+TEST(arrival_settle_a_stair_without_a_vertex_in_its_cell_keeps_the_stair)
+{
+	// Half way up a stair (its cell has no stair vertex): the hall 1.6 m down is not his ground, the stair's vertex next to it
+	// (0.2 m under the point) is. Low on the stair the hall is the ground (a start 0.2 m over it clears the first step).
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	const Point stair{10.75f, 1.4f, 20.f};
+	const Settled mid = settle(Point{10.f, 1.6f, 20.f}, f.fn(), &stair, 99);
+	CHECK(mid.how == Settle::Vertex && near(mid.at.y, 1.4f) && near(mid.at.x, 10.75f));
+	const Point low_stair{10.75f, 0.2f, 20.f};
+	const Settled low = settle(Point{10.f, 0.3f, 20.f}, f.fn(), &low_stair, 99);
+	CHECK(low.how == Settle::Ground && near(low.at.x, 10.f) && near(low.at.y, 0.f));
+}
+
+TEST(arrival_settle_his_vertex_on_the_same_floor_leaves_the_ground_under_the_point)
+{
+	// A checkpoint taken on a crate 1.2 m over the hall, his vertex on the hall floor beside it: the ground under the point,
+	// where he stood (no move across the room to the vertex).
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	const Point own{12.f, 0.05f, 21.f};
+	const Settled s = settle(Point{10.f, 1.2f, 20.f}, f.fn(), &own, 7);
+	CHECK(s.how == Settle::Ground && near(s.at.x, 10.f) && near(s.at.y, 0.f) && near(s.at.z, 20.f));
+}
+
+TEST(arrival_settle_a_point_that_was_fine_moves_only_down_to_its_plane)
+{
+	// A checkpoint on the tread of a stair, 0.12 m over the plane of the stair's vertex in its cell (a vertex plane runs
+	// through the steps: a tread lies at most half a rise over it). It stays where it is across, its height is the plane's;
+	// the respawn's lift (0.2 m) starts the feet over the tread.
+	Floors f;
+	f.add(10.f, 20.f, 1.f);
+	const Point own{10.1f, 1.f, 20.1f};
+	const Settled s = settle(Point{10.f, 1.12f, 20.f}, f.fn(), &own, 11);
+	CHECK(s.how == Settle::Ground);
+	CHECK(near(s.at.x, 10.f) && near(s.at.z, 20.f) && near(s.at.y, 1.f));
+	CHECK(1.12f - s.at.y < kLift);
+}
+
 // ---------------------------------------------------------------- the guard of an arrival
 // Clients load 20-30 s and the running world let mutants kill them before they had control. From his WorldLoaded his
 // character is online on the level; until his own game runs (the catch-up of the join may stall it) nothing may hurt it.
