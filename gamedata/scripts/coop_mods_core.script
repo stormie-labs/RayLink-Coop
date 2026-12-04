@@ -143,16 +143,6 @@ function live_player_mirror()
 	return active() and coop_mode.is_player_mirror() and api.is_live() == true
 end
 
--- The names is_client and live_client stay while scripts outside this file still call them; they answer as
--- coop_mode.is_player_mirror and live_player_mirror.
-function is_client()
-	return coop_mode.is_player_mirror()
-end
-
-function live_client()
-	return live_player_mirror()
-end
-
 function engine()
 	return api
 end
