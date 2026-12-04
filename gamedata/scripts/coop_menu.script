@@ -953,7 +953,7 @@ function UICoopMenu:Reset()
 	self.edit_address:SetText(self.recent[1] or "")
 	for i, row in ipairs(self.recent_row) do row.text:SetText(self.recent[i] or "") end
 	self.recent_open = false
-	self.settings_win = coop_util.module("coop_game_settings_window") -- the settings of a game, when there is such a window
+	self.settings_win = coop_util.module("coop_game_settings_window") -- the window of a game's settings (the gear)
 	self:CloseModal()
 	self:SetOpen(false, now, true)
 
@@ -1825,9 +1825,12 @@ function UICoopMenu:players_key(info)
 	return table.concat(t, "\n")
 end
 
+-- The gear opens the settings of the game on the screen. The window says whether this process may change them: a world is
+-- changed where it is decided (the operator of a world server changes his world in the game's options instead).
 function UICoopMenu:RefreshGear(shown)
 	local win = self.settings_win
-	local can = shown and win ~= nil and type(win.open) == "function"
+	local can = shown and win ~= nil and type(win.open) == "function" and type(win.can_open) == "function"
+		and win.can_open(self.game) == true
 	set_control(self.gear, shown, can)
 	self.gear_ico:SetTextureColor(self.ui:color(can and "dim" or "faint"))
 end

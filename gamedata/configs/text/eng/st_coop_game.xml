@@ -730,6 +730,9 @@
 	<string id="st_coop_opt_machine_note">
 		<text>For co-op games these are the defaults for new games. A created game has its own settings.</text>
 	</string>
+	<string id="st_coop_opt_personal_note">
+		<text>Personal settings: they apply only to you. The host and the game do not change them.</text>
+	</string>
 	<string id="st_coop_game_wipe_tasks">
 		<text>Tasks when the whole group dies</text>
 	</string>
@@ -744,5 +747,221 @@
 	</string>
 	<string id="st_coop_game_transition_fare">
 		<text>Fare for going with the group from afar</text>
+	</string>
+	<string id="st_coop_game_game">
+		<text>Game:</text>
+	</string>
+	<string id="st_coop_game_save">
+		<text>Save</text>
+	</string>
+	<string id="st_coop_game_created_at">
+		<text>created %s</text>
+	</string>
+	<string id="st_coop_game_played_at">
+		<text>last played %s</text>
+	</string>
+	<string id="st_coop_game_desc_hint">
+		<text>Point at a setting to read what it does.</text>
+	</string>
+	<string id="st_coop_game_unchanged">
+		<text>Nothing has changed.</text>
+	</string>
+	<string id="st_coop_game_save_failed">
+		<text>Not saved: %s</text>
+	</string>
+	<string id="st_coop_game_host_only">
+		<text>Only the one who runs this world changes its settings: the host of the session.</text>
+	</string>
+	<string id="st_coop_game_take_machine_yes">
+		<text>Yes, replace them</text>
+	</string>
+	<string id="st_coop_game_take_failed">
+		<text>The options of this machine could not be taken.</text>
+	</string>
+	<string id="st_coop_game_took">
+		<text>Taken from this machine: %s option(s). They take effect the next time this game is loaded.</text>
+	</string>
+	<string id="st_coop_game_other">
+		<text>Other game options: %s, mod settings (MCM): %s. Taken from this machine on %s and kept with the game. The button below takes the current ones of this machine.</text>
+	</string>
+	<string id="st_coop_game_other_plain">
+		<text>Other game options: %s. Taken from this machine on %s and kept with the game. The button below takes the current ones of this machine.</text>
+	</string>
+	<string id="st_coop_game_factors_note">
+		<text>The multipliers are kept in the save and take effect the next time this game is loaded. A blank one: the game has not been loaded with it yet.</text>
+	</string>
+	<string id="st_coop_game_death_mode_desc">
+		<text>Camps: a dead player comes back at his own camp, the world goes on. Hardcore: death is final, the player comes back as a new character. Back to the last save: after 5 s the host loads the game's latest save and everyone rejoins.</text>
+	</string>
+	<string id="st_coop_game_death_drop_desc">
+		<text>A bag at the body: part of the backpack stays in a bag you can come back for. Whole backpack in a stash: all but worn and quest items go to a stash marked on the PDA. Gone for good: part is lost. Quest items are never lost.</text>
+	</string>
+	<string id="st_coop_game_death_share_desc">
+		<text>How much of the backpack falls or is lost: 200 % takes twice the usual share. Only for "A bag at the body" and "Gone for good".</text>
+	</string>
+	<string id="st_coop_game_respawn_delay_desc">
+		<text>How long a dead player waits before he comes back. Meanwhile he watches through a living ally's eyes and can chat.</text>
+	</string>
+	<string id="st_coop_game_contusion_desc">
+		<text>How many minutes after coming back the blur, the weakness and the lower stamina last.</text>
+	</string>
+	<string id="st_coop_game_death_money_desc">
+		<text>The share of his cash a player loses when he dies.</text>
+	</string>
+	<string id="st_coop_game_death_wear_desc">
+		<text>How much the weapons in the slots, the armour and the helmet wear out at each death.</text>
+	</string>
+	<string id="st_coop_game_death_rank_desc">
+		<text>The share of his rank a player loses when he dies.</text>
+	</string>
+	<string id="st_coop_game_hardcore_new_kit_desc">
+		<text>Hardcore: does the new character of a player whose character died get the starting kit and money of his faction. Off: he starts without them.</text>
+	</string>
+	<string id="st_coop_game_bleedout_desc">
+		<text>How long a wounded player lies bleeding before he dies. In that time a teammate can pick him up with a medkit.</text>
+	</string>
+	<string id="st_coop_game_revive_health_desc">
+		<text>The health a player has when a teammate picks him up.</text>
+	</string>
+	<string id="st_coop_game_checkpoints_group_desc">
+		<text>Every player has his own camp. On: everyone sees the camps of every player of the group. Off: only his own.</text>
+	</string>
+	<string id="st_coop_game_npc_finish_downed_desc">
+		<text>On: an enemy keeps shooting a wounded player on the ground. Off: it leaves him and turns to the others.</text>
+	</string>
+	<string id="st_coop_game_wipe_tasks_desc">
+		<text>When the whole group dies. Cancelled: the tasks that cannot go on are cancelled without a reputation penalty and can be taken again at once. Kept: no task is touched.</text>
+	</string>
+	<string id="st_coop_game_friendly_fire_desc">
+		<text>On: bullets and explosions hurt the other players of the group.</text>
+	</string>
+	<string id="st_coop_game_share_rewards_desc">
+		<text>Who gets the money and the items of a task: whoever turns it in; money split among those in the game now; split among everyone who played; or the full reward to everyone who played.</text>
+	</string>
+	<string id="st_coop_game_max_new_characters_desc">
+		<text>How many new characters can be made in this world.</text>
+	</string>
+	<string id="st_coop_game_join_spawn_desc">
+		<text>Where the new character of a player who joins for the first time appears: at his faction's base or next to the host.</text>
+	</string>
+	<string id="st_coop_game_party_fast_travel_desc">
+		<text>On: a fast travel (PDA map, backpack, guides) goes only when the whole group stands within the gathering radius, and takes everyone nearby along. Off: everyone travels alone.</text>
+	</string>
+	<string id="st_coop_game_transition_fare_desc">
+		<text>On: agreeing to follow the group to another level from far away costs the price of a fast travel over that distance, paid at the transition. Off: it is free.</text>
+	</string>
+	<string id="st_coop_game_gather_radius_desc">
+		<text>Within what distance of the traveller the whole group must stand for a group fast travel. Closer than this to the exit, going with the group to another level is free.</text>
+	</string>
+	<string id="st_coop_game_travel_takes_time_desc">
+		<text>On: a group travel moves the game time, as in single player. A travel alone does not move the shared time.</text>
+	</string>
+	<string id="st_coop_game_teleport_radius_desc">
+		<text>When a story teleport moves a player, the players within this distance of him go to the same point. 0: only he goes.</text>
+	</string>
+	<string id="st_coop_game_sleep_rule_desc">
+		<text>Who lets a player skip time with a waiting item. Vote: all the others must agree. Safe place, else vote: in a shelter or at a tent he decides himself. Everyone nearby: all stand within the radius below. The host decides: only the host skips time.</text>
+	</string>
+	<string id="st_coop_game_sleep_radius_desc">
+		<text>For "Everyone nearby": within what distance of the waiting player everyone must stand.</text>
+	</string>
+	<string id="st_coop_game_vote_timeout_desc">
+		<text>How long to wait for the answers to a vote on a time skip; no answer means no.</text>
+	</string>
+	<string id="st_coop_game_max_skip_hours_desc">
+		<text>How many hours can be skipped at once, by waiting or by travelling.</text>
+	</string>
+	<string id="st_coop_game_money_transfer_desc">
+		<text>Whether players can give each other money.</text>
+	</string>
+	<string id="st_coop_game_max_money_transfer_desc">
+		<text>How much money can be given at once.</text>
+	</string>
+	<string id="st_coop_game_give_radius_desc">
+		<text>The "Give to" item of the inventory menu shows for the players closer than this. Money can be given at any distance.</text>
+	</string>
+	<string id="st_coop_game_loot_claim_desc">
+		<text>On: a body is guarded by the living stalker who killed it, closer than 25 m he threatens you. Bodies killed by players, mutants or companions are free. Off: any body can be searched at once.</text>
+	</string>
+	<string id="st_coop_game_rep_share_desc">
+		<text>Who gets the reputation, the goodwill and the task count of a task turned in. Everyone in game: everyone who was in the game when it was taken or turned in. Only who took or turned it in: as in single player.</text>
+	</string>
+	<string id="st_coop_game_trader_rep_desc">
+		<text>Whose goodwill traders and mechanics use to decide what to sell and at what prices: the best player in the game, the mean of those in the game, or the mean of those seen in the last 72 game hours.</text>
+	</string>
+	<string id="st_coop_game_faction_desc">
+		<text>The world's faction: the story starts with it, and new players appear at its base. It is chosen when the game is created.</text>
+	</string>
+	<string id="st_coop_game_story_desc">
+		<text>Whether the main story is on. It is chosen when the game is created.</text>
+	</string>
+	<string id="st_coop_game_routes_desc">
+		<text>All level transitions are open from the start. It is chosen when the game is created.</text>
+	</string>
+	<string id="st_coop_game_alife_stalker_pop_desc">
+		<text>How many stalkers there are in the Zone. The first population is made once, when the game is created; later this is the refill rate.</text>
+	</string>
+	<string id="st_coop_game_alife_mutant_pop_desc">
+		<text>How many mutants there are in the Zone. The first population is made once, when the game is created; later this is the refill rate.</text>
+	</string>
+	<string id="st_coop_game_offline_combat_desc">
+		<text>Whether squads fight when no player is near: everywhere, only in smart terrains, or never.</text>
+	</string>
+	<string id="st_coop_game_excl_dist_desc">
+		<text>Squads never appear closer than this to a player. It takes effect from the next load.</text>
+	</string>
+	<string id="st_coop_game_dynamic_anomalies_desc">
+		<text>Anomalies change places after emissions. It takes effect from the next load.</text>
+	</string>
+	<string id="st_coop_game_dynamic_relations_desc">
+		<text>Relations between the factions change over time.</text>
+	</string>
+	<string id="st_coop_game_heli_spawn_desc">
+		<text>Whether helicopters patrol the Zone.</text>
+	</string>
+	<string id="st_coop_game_emission_state_desc">
+		<text>Whether emissions happen.</text>
+	</string>
+	<string id="st_coop_game_emission_frequency_desc">
+		<text>How often an emission comes. A change takes effect from the next emission.</text>
+	</string>
+	<string id="st_coop_game_emission_fate_desc">
+		<text>What an emission does to those not in cover.</text>
+	</string>
+	<string id="st_coop_game_emission_warning_desc">
+		<text>How an emission is announced.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_state_desc">
+		<text>Whether psi-storms happen.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_frequency_desc">
+		<text>How often a psi-storm comes. A change takes effect from the next storm.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_fate_desc">
+		<text>What a psi-storm does to those not in cover.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_warning_desc">
+		<text>How a psi-storm is announced.</text>
+	</string>
+	<string id="st_coop_game_anomaly_amount_modifier_desc">
+		<text>Dynamic Anomalies Overhaul: how many anomalies there are. It takes effect on new levels.</text>
+	</string>
+	<string id="st_coop_game_artefacts_spawn_chance_desc">
+		<text>Dynamic Anomalies Overhaul: the chance of an artefact in an anomaly. It takes effect on new levels.</text>
+	</string>
+	<string id="st_coop_game_disable_new_anomalies_desc">
+		<text>Dynamic Anomalies Overhaul: no new anomalies appear. It takes effect on new levels.</text>
+	</string>
+	<string id="st_coop_game_difficulty_desc">
+		<text>The stock preset of damage, accuracy and survival, chosen when the game is created. Its multipliers can be tuned later in the settings of the game.</text>
+	</string>
+	<string id="st_coop_game_economy_desc">
+		<text>The stock preset of prices, rewards and finds, chosen when the game is created. Its multipliers can be tuned later in the settings of the game.</text>
+	</string>
+	<string id="st_coop_game_autosave_interval_desc">
+		<text>How often the host saves the world. He also saves after a shared sleep and when a session ends.</text>
+	</string>
+	<string id="st_coop_game_autosave_count_desc">
+		<text>How many latest autosaves are kept; older ones are deleted.</text>
 	</string>
 </string_table>

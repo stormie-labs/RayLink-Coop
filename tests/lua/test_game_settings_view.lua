@@ -82,6 +82,7 @@ local function build(opts)
 		xml = xml, parent = parent, path = PREFIX, values = opts.values or {}, tabs = opts.tabs, existing = opts.existing,
 		external = opts.external or { faction = true, ["w|story"] = true, ["w|routes"] = true },
 		has_mcm = opts.has_mcm, pages = opts.pages, notes = opts.notes, on_change = opts.on_change,
+		rows = opts.rows, desc = opts.desc, on_hover = opts.on_hover,
 	}
 	if o.has_mcm == nil then o.has_mcm = function() return false end end
 	if opts.no_has_mcm then o.has_mcm = nil end
@@ -408,5 +409,101 @@ game = { translate_string = function() error("no string table") end }
 local ok_build, vt = pcall(build)
 check(ok_build and vt and vt:row("c|coop_death_mode").cap.text == "st_coop_game_death_mode", "the id is shown instead of the text, nothing throws")
 game = saved_game
+
+-- ------------------------------------------------------------------------------------------------ rows of the caller
+print("== rows of the caller's own (the save's difficulty factors)")
+TRN.own_hit, TRN.own_hit_desc, TRN.own_thirst, TRN.own_goodwill = "Hit power", "How hard the hits are.", "Thirst", "Goodwill"
+TRN.st_on, TRN.st_off = "on", "off"
+local function own_items()
+	return {
+		{ key = "g|hit_power", text = "own_hit", desc = "own_hit_desc", values = { { 0.5 }, { 1 }, { 1.5 } } },
+		{ key = "g|thirst", text = "own_thirst", desc = "own_thirst_desc", values = { { true, "st_on" }, { false, "st_off" } } },
+		{ key = "e|goodwill", text = "own_goodwill", values = { { 0.5 }, { 1 } } },
+	}
+end
+local vals = { ["g|hit_power"] = 1.5, ["g|thirst"] = false, ["w|difficulty"] = 2 }
+local vo, dlgo = build({ tabs = { "death", "difficulty" }, existing = true, values = vals, rows = { difficulty = own_items() } })
+local ro = vo:row("g|hit_power")
+check(ro ~= nil and #vo.rows.difficulty == 5 and vo.rows.difficulty[1].key == "w|difficulty" and vo.rows.difficulty[3] == ro,
+	"own rows come after the catalog's rows of their tab, in the caller's order")
+check(ro.cap.text == "Hit power" and texts(ro.list) == "0.5|1|1.5" and ro.list.text == "1.5", "caption from its string, the numbers as entries, the value shown")
+check(vo:row("g|thirst").list.text == "off", "a boolean shows its entry")
+check(ro.list.enabled and vo:row("g|thirst").list.enabled, "on an existing game a factor can be changed")
+check(vo:row("w|difficulty").list.enabled == false, "the preset chosen at creation cannot")
+local rg = vo:row("e|goodwill")
+check(rg.list.text == "" and rg.list.enabled == false, "a factor the game holds no value of: blank and disabled")
+pick(vo, dlgo, "g|hit_power", 2)
+check(vals["g|hit_power"] == 1 and type(vals["g|hit_power"]) == "number", "a pick writes the typed value, not a string")
+pick(vo, dlgo, "g|thirst", 1)
+check(vals["g|thirst"] == true, "a boolean too")
+vals["g|hit_power"] = 1.2345
+vo:refresh()
+check(ro.list.text == "1.2345" and texts(ro.list) == "0.5|1|1.2345|1.5", "a value outside the list is an entry of its own, in order")
+vals["g|hit_power"] = 1.0000001
+vo:refresh()
+check(ro.list.text == "1", "a value within the rounding of an entry is that entry")
+local outo = vo:collect()
+check(outo["g|thirst"] == true and outo["g|hit_power"] == 1.0000001 and outo["e|goodwill"] == nil, "collect() keeps the factors as they are")
+check(vo:set("g|hit_power", 0.5) and vals["g|hit_power"] == 0.5 and ro.list.text == "0.5", "set() of an own row")
+check(vo:get("g|hit_power") == 0.5 and vo:get("e|goodwill") == nil, "get() of an own row")
+check(vo:set("g|hit_power", "abc") == false and vals["g|hit_power"] == 0.5, "set() refuses a value that is no number or flag")
+local vn = build({ tabs = { "difficulty" }, existing = false, values = { ["g|hit_power"] = 1 }, rows = { difficulty = own_items() } })
+check(vn:row("g|hit_power").list.enabled == false, "a new game has no factors to change: the save makes them")
+
+print("== the description of a row")
+check(vo:describe("g|hit_power") == "How hard the hits are.", "an own row: its desc string")
+check(vo:describe("g|thirst") == "", "an own row whose desc string is missing: nothing")
+TRN.st_coop_game_respawn_delay_desc = "Seconds before a fallen player comes back."
+check(vo:describe("c|coop_respawn_delay") == TRN.st_coop_game_respawn_delay_desc, "a catalog row: <its caption string>_desc")
+check(vo:describe("c|coop_bleedout") == "" and vo:describe("nope") == "", "no string, an unknown key: nothing")
+local desc = rich_window("desc")
+local heard = {}
+local vd, dlgd = build({ tabs = { "death", "difficulty" }, existing = true, values = vals, rows = { difficulty = own_items() },
+	desc = desc, on_hover = function(key, text) heard[#heard + 1] = tostring(key) .. "=" .. text end })
+local r1 = vd:row("c|coop_respawn_delay")
+vd.scrolls.death.hot = true
+r1.row.hot = true
+vd:update()
+check(desc.text == TRN.st_coop_game_respawn_delay_desc and heard[#heard] == "c|coop_respawn_delay=" .. desc.text,
+	"the row under the cursor shows its description")
+local n_heard = #heard
+vd:update()
+check(#heard == n_heard, "once while the cursor stays on it")
+r1.row.hot = false
+vd:update()
+check(desc.text == TRN.st_coop_game_respawn_delay_desc, "the cursor off the rows: the last description stays")
+vd.scrolls.death.hot = false
+vd:row("c|coop_bleedout").row.hot = true
+vd:update()
+check(#heard == n_heard, "a row is not taken while the cursor is outside the scroll view (a row scrolled out of sight)")
+vd.scrolls.death.hot = true
+vd:update()
+check(heard[#heard] == "c|coop_bleedout=" and desc.text == "", "inside it the row is taken; a row without a description clears the text")
+vd:row("c|coop_bleedout").row.hot = false
+vd:select("difficulty")
+check(desc.text == "" and heard[#heard] == "nil=", "another tab clears it")
+pick(vd, dlgd, "g|hit_power", 1)
+check(desc.text == "How hard the hits are." and heard[#heard] == "g|hit_power=How hard the hits are.", "a pick shows the description of its row")
+local vq = build({ tabs = { "death" } })
+check(pcall(function() vq:update() end), "a view without a place for descriptions: update() is harmless")
+
+print("== every item of the catalog has a description, in both languages")
+do
+	for _, lang in ipairs({ "eng", "rus" }) do
+		local fh = assert(io.open(ROOT .. "configs/text/" .. lang .. "/st_coop_game.xml", "rb"))
+		local src = fh:read("*a")
+		fh:close()
+		local have = {}
+		for id, text in src:gmatch('<string id="([^"]+)">%s*<text>(.-)</text>') do have[id] = text end
+		local missing = {}
+		for _, tab in ipairs(sc.TABS) do
+			for _, it in ipairs(sc.items(tab)) do
+				local id = it.text .. "_desc"
+				if not have[id] or have[id]:find("^%s*$") then missing[#missing + 1] = id end
+			end
+		end
+		check(#missing == 0, lang .. ": st_coop_game.xml has <caption>_desc for every catalog item (" .. table.concat(missing, ", ") .. ")")
+	end
+end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))
