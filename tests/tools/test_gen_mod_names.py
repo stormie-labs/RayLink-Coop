@@ -71,6 +71,30 @@ def test_generator_filters_and_merges_idempotently(inventory: Path):
     assert result.returncode == 0 and path.read_bytes() == first, result.stdout + result.stderr
 
 
+def test_generator_skips_our_own_coop_layer_names(inventory: Path):
+    # A stand that still carries an old co-op layer: our scripts of an earlier build, renamed or removed since, are
+    # named like ours (check_layers.OUR_SCRIPT) but are no longer in the repository. They are not mod scripts: they
+    # never become rows, do not count as the stand's scripts, and a row an earlier run took from such a stand goes.
+    seed = (b"build fixture-b1 2026-11-25 old stand 10 1\n"
+            b"script coop_compat_old fixture-b1\nscript earlier_mod fixture-b1\n")
+    write(inventory, "tools/mod_names.txt", seed)
+    write(inventory, "gamedata/scripts/coop_current.script")
+    write(inventory, "gamedata_gamma/scripts/coop_mods_current.script")
+    for stem in ("coop_current", "coop_mods_current", "coop_removed_layer", "COOP_Upper_Case", "modxml_coop_old_dialogs",
+                 "coopish_mod", "modxml_other", "real_mod"):
+        write(inventory, f"stand scripts/{stem}.script")
+    result = generate(inventory)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "dropping 1 earlier row(s) named like ours: coop_compat_old" in result.stdout, result.stdout
+    lines =(inventory / "tools/mod_names.txt").read_bytes().splitlines()
+    assert [line for line in lines if line.startswith(b"script ")] == [
+        b"script coopish_mod fixture-b2", b"script earlier_mod fixture-b1", b"script modxml_other fixture-b2",
+        b"script real_mod fixture-b2",
+    ]
+    stand = (inventory / "stand scripts").resolve().as_posix().encode()
+    assert [line.split(None, 3)[3] for line in lines if line.startswith(b"build fixture-b2 ")] == [stand + b" 3 3"]
+
+
 @pytest.mark.parametrize("source", [b"clash_mod();\n", b'auto name = "clash_" "mod";\n'])
 def test_generator_refuses_new_nonstock_collision(inventory: Path, source: bytes):
     write(inventory, "stand scripts/clash_mod.script")

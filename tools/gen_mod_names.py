@@ -21,6 +21,12 @@ def script_stems(folder: Path) -> set[str]:
     return {path.stem for path in folder.glob("*.script") if path.is_file()}
 
 
+def named_like_ours(stem: str) -> bool:
+    """Our co-op layer's script name by the layer guard's own rule (coop_*, modxml_coop_*). A stand may still carry
+    our scripts of an earlier build that the repository has renamed or removed: they are ours, never a mod's."""
+    return layers.OUR_SCRIPT.fullmatch(stem + ".script") is not None
+
+
 def grep_import(engine: Path, commit: str, candidates: set[str], flags: Sequence[str]) -> str:
     if not candidates:
         return ""
@@ -75,11 +81,20 @@ def refresh(root: Path, stand: Path, stock: Path, build: str,
     previous = path.read_bytes().decode("utf-8") if path.is_file() else ""
     raw_lines = previous.splitlines(keepends=True)
     rows = layers.parse_mod_names(previous)
-    scripts = {row.token: row.build_or_debt for row in rows if row.kind == "script"}
+    # A row named like ours came from a stand that carried our own layer: it is not a mod script, so it goes.
+    stale = sorted(row.token for row in rows if row.kind == "script" and named_like_ours(row.token))
+    if stale:
+        print(f"gen_mod_names: dropping {len(stale)} earlier row(s) named like ours: {', '.join(stale)}")
+    scripts = {row.token: row.build_or_debt for row in rows
+               if row.kind == "script" and not named_like_ours(row.token)}
     builds = {row.token: raw_lines[row.line - 1].rstrip("\r\n") for row in rows if row.kind == "build"}
     hand_words = [row for row in rows if row.kind == "name" or (row.kind == "debt" and not row.scope)]
 
-    stand_stems = script_stems(stand)
+    # The stand's scripts are its mods' and stock's: our layer's scripts on it are left out, also from the counts.
+    stand_all = script_stems(stand)
+    stand_stems = {stem for stem in stand_all if not named_like_ours(stem)}
+    print(f"gen_mod_names: skipping {len(stand_all) - len(stand_stems)} stand script(s) named like ours "
+          "(check_layers.OUR_SCRIPT)")
     stock_stems = {stem.casefold() for stem in script_stems(stock)}
     local_stems = set().union(*(script_stems(root / folder)
                                 for folder in (*layers.STOCK_LUA_ROOTS, "gamedata/scripts")))
