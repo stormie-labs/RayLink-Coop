@@ -421,7 +421,7 @@ function Stop-StandServer([Diagnostics.Process]$Process, [string]$DumpName, [str
 }
 
 # ---- writing into a stand (TZ.md R21) -----------------------------------------------------------------------------------
-# The launcher builds the stand (C:\RayLinkGames\GAMMA\game-dev) from hard links to the mods' own files
+# The launcher builds the stand (C:\RayLinkGames\stands\gamma-dev) from hard links to the mods' own files
 # (C:\RayLinkGames\GAMMA\mo2\mods, about 60,700 of 61,800 files). Copy-Item -Force, [IO.File]::WriteAll*, Set-Content,
 # Out-File and robocopy write INTO an existing file: through a link that changes the mod's file for everything that
 # links it. Remove-Item -Force clears a read-only attribute, which every link shares. So every write into a stand

@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\stand\auto_world.ps1 -PrepareOnly
 #   powershell -ExecutionPolicy Bypass -File tools\stand\run_guarded.ps1 -Script auto_world.ps1 -Out auto_world.out
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [switch]$PrepareOnly,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Mode = 'new',
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Faction = 'stalker',

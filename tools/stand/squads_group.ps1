@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\stand\run_guarded.ps1 -Script squads_group.ps1 -Out b57_squads.out -ScriptArgs '-Tag b57'
 # The last line is "squads: PASS" or "squads: FAIL (<why>)".
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27986,
     [string]$Tag = 'b57',
     [string]$Faction = 'stalker',

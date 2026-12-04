@@ -8,7 +8,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\stand\run_guarded.ps1 -Script phantoms_server.ps1 -Out b57_phantoms.out -ScriptArgs '-Tag b57'
 # The last line is "phantoms: PASS" or "phantoms: FAIL (<why>)".
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27993,
     [string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,

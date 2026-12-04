@@ -2,12 +2,12 @@
 # steps are the same, -Stand names it), as tools\deploy.ps1 does for its stands:
 # fsgame_server.ltx (the stand's fsgame.ltx with appdata_server\) and appdata_server\ with a user.ltx and the files the
 # mods keep in appdata\. Safe to re-run: an existing user.ltx is kept.
-#   powershell -ExecutionPolicy Bypass -File tools/prepare_stand_server.ps1 -Stand C:\RayLinkGames\GAMMA\game-dev
+#   powershell -ExecutionPolicy Bypass -File tools/prepare_stand_server.ps1 -Stand C:\RayLinkGames\stands\gamma-dev
 # Hard links (TZ.md R21; review 5 of the layer guard, B1): the launcher builds the stand from hard links to the mods' own
 # files, so nothing here writes into an existing stand file. Write-StandText / Write-StandLines / Copy-StandTree of
 # tools\stand_common.ps1 put the bytes into a new file and give it the name (the old name is deleted, read-only-safe);
 # the mod keeps its file and its attribute. tests\tools\test_gates.py runs this on a stand of real hard links.
-param([string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev')
+param([string]$Stand = 'C:\RayLinkGames\stands\gamma-dev')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'stand_common.ps1')
 $cp1251 = [System.Text.Encoding]::GetEncoding(1251)

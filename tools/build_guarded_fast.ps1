@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\build_guarded_fast.ps1 -Log <build-log>
 param(
     [Parameter(Mandatory = $true)][string]$Log,
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateSet('DX11-AVX', 'ProfiledDX11')][string]$Configuration = 'DX11-AVX',
     [string]$MSBuild = $env:MSBUILD
 )

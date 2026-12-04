@@ -1,13 +1,13 @@
 # Stage 1 headless check of the dedicated host (docs/plans/2026-11-12-split-levels-no-reloads.md): a hidden server with a new world or
 # -coop_load last, commands through its stdin pipe, the pipe closed = save and quit. No player, no window.
-#   powershell -ExecutionPolicy Bypass -File tools/ded_check.ps1 -GameDir C:\RayLinkGames\GAMMA\game-dev -World new
-#   powershell -ExecutionPolicy Bypass -File tools/ded_check.ps1 -GameDir C:\RayLinkGames\GAMMA\game-dev -World last
+#   powershell -ExecutionPolicy Bypass -File tools/ded_check.ps1 -GameDir C:\RayLinkGames\stands\gamma-dev -World new
+#   powershell -ExecutionPolicy Bypass -File tools/ded_check.ps1 -GameDir C:\RayLinkGames\stands\gamma-dev -World last
 # Stage 2 (plan 2026-11-12-split-levels-native.md 6.3): with -coop_hidden the server's standard output is a pipe; the script waits for
 # "@rl phase ready" (and takes the port of "@rl ready port=") and for "@rl phase down" there. The log file stays the evidence printed
 # at the end; without -Hidden the server writes no stdout and the script waits on the log as before.
 # Exit code 0: every step passed (the last line is "PASS").
 param(
-    [string]$GameDir = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$GameDir = 'C:\RayLinkGames\stands\gamma-dev',
     [string]$Exe = 'bin\AnomalyCoopDX11AVX.exe',
     [ValidateSet('new', 'last')][string]$World = 'new',
     [int]$Port = 27960,

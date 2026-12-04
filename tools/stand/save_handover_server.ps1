@@ -1,6 +1,6 @@
 # Dev 57 A-S7, Server. Reload the exact save committed while the native transfer ledger was busy.
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27991,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,

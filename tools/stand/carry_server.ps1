@@ -2,7 +2,7 @@
 # (coop_zz_cs.script, role cs)? Made from base_server.ps1.
 #   powershell -ExecutionPolicy Bypass -File tools\stand\carry_server.ps1 [-Port 27989] [-Tag b56]
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27989,
     [string]$Tag = 'b56',
     [int]$UpTimeoutS = 600,

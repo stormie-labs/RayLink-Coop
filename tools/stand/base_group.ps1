@@ -2,7 +2,7 @@
 # "checkpoint updated" again at the same place (coop_zz_base.script, roles bh and bc). Made from carry_group.ps1.
 #   powershell -ExecutionPolicy Bypass -File tools\stand\base_group.ps1 [-Port 27987] [-Tag b57] [-Faction stalker] [-Map rookie_village]
 param(
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27987,
     [string]$Tag = 'b57',
     [string]$Faction = 'stalker',

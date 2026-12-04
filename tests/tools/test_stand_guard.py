@@ -16,7 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which("powershell")
 pytestmark = pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell required")
-STAND = r"C:\RayLinkGames\GAMMA\game-dev"
+STAND = r"C:\RayLinkGames\stands\gamma-dev"
 
 # name, game (Id, Path, HasExited or "throw"), the system's path for it, still alive by id, expected foreign
 CASES = (

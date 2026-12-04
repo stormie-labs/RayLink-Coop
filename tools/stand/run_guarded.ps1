@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Script,
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$ScriptArgs = '',
-    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     # outputs (the scenario's .out and .err): the repository's temp\stand, the run history (ignored)
     [string]$OutDir = (Join-Path $PSScriptRoot '..\..\temp\stand'),
     # the stand's build when run by hand (the runners set RAYLINK_STAND_KIND, which this process and the scenario inherit);
@@ -179,7 +179,7 @@ $stopped = $false
 $cleanup = ''
 try {
     if ([IO.Path]::GetFileName($Script) -in @('ms_crash_server.ps1','save_handover_server.ps1','soak_hour_server.ps1','creator10_server.ps1')) {
-        if ((Get-StandFullPath $Stand).TrimEnd('\') -ne 'C:\RayLinkGames\GAMMA\game-dev') { throw 'use the game-dev stand for S7' }
+        if ((Get-StandFullPath $Stand).TrimEnd('\') -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand for S7' }
         $mutex = [Threading.Mutex]::new($false, 'RayLink_A_S7_game_dev')
         try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
         if (-not $locked) { throw 'another S7 scenario owns the stand' }
