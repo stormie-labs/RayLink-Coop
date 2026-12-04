@@ -78,3 +78,39 @@ TEST(spawn_commit_publication_hides_pending_entities_and_members)
 	CHECK(!sc::published_online(false, false, false));
 	CHECK(sc::published_online(true, false, false));
 }
+
+// Members that came keep their bodies while a failed one is spawned again; a squad is decided whole only when no failed member may
+// be retried (none came, or one is past its retries, unbound or offline).
+TEST(spawn_commit_squad_retries_failed_members_and_keeps_the_rest)
+{
+	CHECK(sc::squad_step(true, 1, 0, 1) == sc::SquadStep::Wait);
+	CHECK(sc::squad_step(true, 0, 0, 0) == sc::SquadStep::Wait);
+	CHECK(sc::squad_step(false, 1, 0, 1) == sc::SquadStep::Retry);
+	CHECK(sc::squad_step(false, 2, 0, 3) == sc::SquadStep::Retry);
+	CHECK(sc::squad_step(false, 0, 0, 2) == sc::SquadStep::Commit); // every body came: published
+	CHECK(sc::squad_step(false, 2, 0, 0) == sc::SquadStep::Commit); // none came: offline at once, nothing to keep
+	CHECK(sc::squad_step(false, 2, 1, 1) == sc::SquadStep::Commit); // one may not be retried: offline whole
+	CHECK(sc::squad_step(false, 0, 0, 0) == sc::SquadStep::Commit); // no members at all
+}
+
+static_assert(sc::kMemberRetries == 2, "a member without a body is spawned again twice (tests/test_s6_npc_paths.inc kRetries)");
+
+TEST(spawn_commit_member_retries_are_bounded)
+{
+	CHECK(sc::member_retries(true, 0));
+	CHECK(sc::member_retries(true, sc::kMemberRetries - 1));
+	CHECK(!sc::member_retries(true, sc::kMemberRetries));
+	CHECK(!sc::member_retries(false, 0)); // offline in an online squad: only the squad's own switch brings it
+}
+
+// Each cause of a missing body has its own words in the failure line: a stand's log tells them apart.
+TEST(spawn_commit_failure_names_its_cause)
+{
+	CHECK_EQ(std::string(sc::why_text(sc::Why::NotSent)), std::string("no local packet"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::NoConnection)), std::string("no local connection in time"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Refused)), std::string("local spawn failed"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Dropped)), std::string("dropped before spawn"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Timeout)), std::string("no local answer in time"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Lost)), std::string("body gone"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::None)), std::string("unknown"));
+}

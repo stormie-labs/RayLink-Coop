@@ -48,8 +48,9 @@ def fixture(source):
             definition(spawn_commit, "struct Ticket") + ";",
             *(definition(spawn_commit, signature) for signature in (
                 "Pending* pending(u16 id)", "Pending* pending(const CSE_ALifeDynamicObject* e)",
-                "CSE_ALifeOnlineOfflineGroup* squad_of(", "u64 begin(", "Ticket ticket(", "void report(",
-                "Result body_result(", "bool has_pending_member(", "void log_failure(", "void finish_squad(",
+                "CSE_ALifeOnlineOfflineGroup* squad_of(", "u64 begin(", "Ticket ticket(", "void fail(", "void report(",
+                "Result body_result(", "bool has_pending_member(", "Why cause(", "u32 retries_of(", "void log_failure(",
+                "bool respawn_member(", "void finish_squad(",
             )),
         ]),
         "COMMIT_DECLARATIONS": "\n\n".join([
@@ -75,6 +76,7 @@ def fixture(source):
         "EVENT_HOOKS": definitions(events, "void host_on_parent_changed(", "void host_on_death("),
         "UP_RECORD": definitions(xfer, "struct Up", indent="\t"),
         "UP_HOOKS": definitions(xfer, "void up_spawned(", "void xfer_on_released(", "void up_parent(", "void up_died("),
+        "BIND_SQUAD": definition(source("srv/coop_levels_alife.cpp"), "grant::Refusal bind_squad("),
         "LEVEL_DISPATCH": dispatch,
     }
     cpp = FIXTURE.read_text(encoding="utf-8")
