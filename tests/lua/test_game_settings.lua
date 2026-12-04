@@ -934,6 +934,10 @@ local dm2 = new_dlg(MCMC)
 dm2:Reset_opt({ gr = { { id = "opt", type = "check" }, { id = "other_thing", type = "check" } } }, "unknown_mod")
 check(DRAWN.items[1] == "opt" and dm2.reg["unknown_mod/opt/1"].enabled == true,
 	"a page with only default-host MCM options: no note, no lock (GS-1)")
+local dp = new_dlg()
+dp:Reset_opt({ gr = { { id = "player_name", type = "input" } } }, "gameplay/general")
+check(DRAWN.items[1] == "desc:st_coop_opt_personal_note" and dp.reg["gameplay/general/player_name/1"].enabled == true,
+	"host in the game: a page of only the player's options says they are the player's own")
 -- edits are refused
 local menu = setmetatable({ pending = { SetText = function(_, t) end } }, { __index = UIO })
 UIO.CacheValue(menu, "gameplay/general", "max_tasks", 9)
@@ -1108,7 +1112,7 @@ local function string_ids(lang)
 	return ids
 end
 local need = sc.text_ids()
-for _, id in ipairs({ "st_coop_opt_game_note", "st_coop_opt_machine_note", "st_coop_opt_locked_note", "st_coop_game_migrated",
+for _, id in ipairs({ "st_coop_opt_game_note", "st_coop_opt_machine_note", "st_coop_opt_locked_note", "st_coop_opt_personal_note", "st_coop_game_migrated",
 	"st_coop_game_title", "st_coop_game_created_only", "st_coop_game_applies_on_load", "st_coop_game_applies_next_weather",
 	"st_coop_game_saved", "st_coop_game_running", "st_coop_game_old_save", "st_coop_game_take_machine",
 	"st_coop_game_take_machine_confirm" }) do

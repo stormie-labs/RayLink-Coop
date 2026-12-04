@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<!-- Anomaly Coop: the window of an existing game's settings (scripts\coop_game_settings_window.script; the tabs are
+     scripts\coop_game_settings_view.script). Opened by the gear of the Co-op window over the hidden Co-op window: a full-screen
+     backdrop (back) with a button that takes every click outside the panel (btn_gs_back), and the panel. Every node inside
+     <panel> is relative to it. From the top: the title, "Game:" with the list of the games and the line under it, the strip
+     of six tab buttons with the bar gs_tab_mark that the script moves under the open tab, the scroll view of the open tab
+     (14 rows of 24), the button of the Other tab over the free bottom of its page, the description of the row under the
+     cursor, then the status and Cancel / Save. The script tints the flat statics (coop_menu_white) with the colours of the
+     Co-op window's theme and draws the frame lines of the panel and of the outlined buttons from the boxes of these nodes.
+     A 3-state button keeps its template's size for its textures, so every button is a coop_menu_none button exactly over
+     the statics that show it. A combo box is 20 high whatever its node says (CUIComboBox CB_HEIGHT); list_length is how many
+     entries its drop-down shows. gs_row and gs_line are the containers of a row (caption + combo box) and of a line of text
+     in the scroll view; the nodes inside them are relative to the container, 22 narrower than the scroll view (its bar; 16 on the wide layout). -->
+
+<w>
+	<back x="0" y="0" width="1024" height="768" stretch="1"><texture>coop_menu_white</texture></back>
+	<btn_gs_back x="0" y="0" width="1024" height="768" stretch="1"><texture>coop_menu_none</texture></btn_gs_back>
+	<panel x="92" y="64" width="840" height="640">
+		<panel_bg x="0" y="0" width="840" height="640" stretch="1"><texture>coop_menu_white</texture></panel_bg>
+		<gs_line_tpl x="0" y="0" width="8" height="8" stretch="1"><texture>coop_menu_white</texture></gs_line_tpl>
+		<cap_gs_title x="24" y="16" width="600" height="30"><text font="graffiti22" align="l" vert_align="c"></text></cap_gs_title>
+		<cap_gs_game x="24" y="58" width="90" height="24"><text font="letterica18" align="l" vert_align="c"></text></cap_gs_game>
+		<list_gs_game x="118" y="60" width="460" height="20" list_length="8"><list_font r="236" g="230" b="216" font="letterica16"/><text_color><e r="236" g="230" b="216"/><d r="110" g="108" b="101"/></text_color></list_gs_game>
+		<text_gs_info x="24" y="88" width="792" height="20"><text complex_mode="0" font="letterica16" align="l" vert_align="c"></text></text_gs_info>
+		<btn_gs_tab_1 x="24" y="118" width="124" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_1>
+		<btn_gs_tab_2 x="152" y="118" width="142" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_2>
+		<btn_gs_tab_3 x="298" y="118" width="72" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_3>
+		<btn_gs_tab_4 x="374" y="118" width="164" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_4>
+		<btn_gs_tab_5 x="542" y="118" width="92" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_5>
+		<btn_gs_tab_6 x="638" y="118" width="80" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_6>
+		<gs_tab_mark x="24" y="140" width="124" height="2" stretch="1"><texture>coop_menu_white</texture></gs_tab_mark>
+		<gs_tabs_line x="24" y="142" width="792" height="1" stretch="1"><texture>coop_menu_white</texture></gs_tabs_line>
+		<scroll_gs x="24" y="150" width="792" height="336" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0"/>
+		<gs_row x="0" y="0" width="770" height="24"/>
+		<cap_gs_row x="2" y="2" width="380" height="20" stretch="1"><text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c"></text></cap_gs_row>
+		<list_gs_row x="388" y="2" width="380" height="20" list_length="8"><list_font r="236" g="230" b="216" font="letterica16"/><text_color><e r="236" g="230" b="216"/><d r="110" g="108" b="101"/></text_color></list_gs_row>
+		<gs_line x="0" y="0" width="770" height="24"/>
+		<text_gs_line x="2" y="0" width="766" height="20"><text complex_mode="1" r="170" g="170" b="170" align="l" vert_align="t" font="letterica16"/></text_gs_line>
+		<frame_gs_take x="24" y="446" width="300" height="32"/>
+		<cap_gs_take x="24" y="446" width="300" height="32"><text font="letterica16" align="c" vert_align="c"></text></cap_gs_take>
+		<btn_gs_take x="24" y="446" width="300" height="32" stretch="1"><texture>coop_menu_none</texture></btn_gs_take>
+		<gs_desc_line x="24" y="494" width="792" height="1" stretch="1"><texture>coop_menu_white</texture></gs_desc_line>
+		<text_gs_desc x="24" y="502" width="792" height="56"><text complex_mode="1" font="letterica16" align="l" vert_align="t"></text></text_gs_desc>
+		<text_gs_status x="24" y="574" width="480" height="54"><text complex_mode="1" font="letterica16" align="l" vert_align="t"></text></text_gs_status>
+		<frame_gs_cancel x="530" y="588" width="130" height="36"/>
+		<cap_gs_cancel x="530" y="588" width="130" height="36"><text font="letterica18" align="c" vert_align="c"></text></cap_gs_cancel>
+		<btn_gs_cancel x="530" y="588" width="130" height="36" stretch="1"><texture>coop_menu_none</texture></btn_gs_cancel>
+		<frame_gs_save x="672" y="588" width="144" height="36" stretch="1"><texture>coop_menu_white</texture></frame_gs_save>
+		<cap_gs_save x="672" y="588" width="144" height="36"><text font="letterica18" align="c" vert_align="c"></text></cap_gs_save>
+		<btn_gs_save x="672" y="588" width="144" height="36" stretch="1"><texture>coop_menu_none</texture></btn_gs_save>
+	</panel>
+</w>

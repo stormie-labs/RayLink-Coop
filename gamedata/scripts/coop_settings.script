@@ -1083,12 +1083,15 @@ end
 --   host     the options the host's game owns, in a level with the record; "set in the game's settings"
 --   machine  the main menu of a machine with the co-op exe: nothing is locked, the page says these are the machine's
 --            defaults for new games (a created game has its own); only the pages that have options a game owns
+-- In a client session and in the host's game, a page whose every option is the player's own says so instead: nothing on
+-- it comes from the host or the game, and nothing on it reaches another player.
 local LOCK_TYPES = { check = true, list = true, input = true, track = true, radio_h = true, radio_v = true }
 local LOCK_NOTES = {
 	client = { id = "coop_locked_note", type = "desc", text = "st_coop_opt_locked_note", clr = { 255, 230, 140, 90 } },
 	host = { id = "coop_locked_note", type = "desc", text = "st_coop_opt_game_note", clr = { 255, 230, 140, 90 } },
 	machine = { id = "coop_machine_note", type = "desc", text = "st_coop_opt_machine_note", clr = { 255, 200, 200, 200 } },
 }
+local PERSONAL_NOTE = { id = "coop_personal_note", type = "desc", text = "st_coop_opt_personal_note", clr = { 255, 200, 200, 200 } }
 local lock_stats = { pages = 0, controls = 0, errors = 0 }
 
 local function page_mode()
@@ -1119,6 +1122,19 @@ local function locked_keys(src, curr_tree, path, mode)
 	return out
 end
 
+-- A page with at least one option, every one of them the player's (the host owns the rest, the game only a part of it).
+local function personal_page(src, curr_tree, path)
+	local any = false
+	for i = 1, #curr_tree.gr do
+		local v = curr_tree.gr[i]
+		if type(v) == "table" and LOCK_TYPES[v.type] and type(v.id) == "string" then
+			if owner_src(src, path .. "/" .. v.id) ~= "player" then return false end
+			any = true
+		end
+	end
+	return any
+end
+
 -- Control ids are "<path>/<option>/<n>" (UIOptions:Stacker); _Track is keyed "<path>/<option>".
 local function lock_matches(id, keys)
 	for i = 1, #keys do
@@ -1136,10 +1152,12 @@ local function patch_option_lock(cls, src, what)
 	if not (ok and type(orig_reset) == "function") then return false end
 	cls.Reset_opt = function(self, curr_tree, path, flags, ...)
 		local mode = page_mode()
-		local keys = mode and type(curr_tree) == "table" and type(curr_tree.gr) == "table"
-			and type(path) == "string" and locked_keys(src, curr_tree, path, mode)
-		if not keys then return orig_reset(self, curr_tree, path, flags, ...) end
-		local note, lock = LOCK_NOTES[mode], mode ~= "machine"
+		local page = mode and type(curr_tree) == "table" and type(curr_tree.gr) == "table" and type(path) == "string"
+		local keys = page and locked_keys(src, curr_tree, path, mode)
+		local note = keys and LOCK_NOTES[mode]
+			or page and mode ~= "machine" and personal_page(src, curr_tree, path) and PERSONAL_NOTE
+		if not note then return orig_reset(self, curr_tree, path, flags, ...) end
+		local lock = keys and mode ~= "machine"
 		-- Register(ctrl, id) is the only place every control of the page passes through: shadow it for this render.
 		local captured = {}
 		local orig_register = self.Register
@@ -1159,6 +1177,7 @@ local function patch_option_lock(cls, src, what)
 			log("! %s: page %s failed to draw with the %s note: %s", what, path, mode, tostring(err))
 			return
 		end
+		if not keys then return end
 		lock_stats.pages = lock_stats.pages + 1
 		if not lock then return end
 		for _, c in ipairs(captured) do
@@ -1174,7 +1193,7 @@ local function patch_option_lock(cls, src, what)
 			end
 		end
 	end
-	log("%s: pages with locked options are shown with a note (client, the host's game, the main menu)", what)
+	log("%s: pages with locked options, and pages of the player's own options, are shown with a note (client, the host's game, the main menu)", what)
 	return true
 end
 

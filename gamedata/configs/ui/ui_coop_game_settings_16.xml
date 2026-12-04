@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<!-- Anomaly Coop: the window of an existing game's settings, 16:9 layout. Same nodes as ui_coop_game_settings.xml, in the same
+     order, at the same y and heights; x and widths are those of the 4:3 file times 0.75 (the glyphs keep their width on a
+     wide screen and the 1024-unit space is 4/3 wider), the panel centred again (x = 128 + 0.75 x); the full-screen backdrop
+     keeps 0..1024. Made from the 4:3 file by a script; edit that one and scale again. -->
+
+<w>
+	<back x="0" y="0" width="1024" height="768" stretch="1"><texture>coop_menu_white</texture></back>
+	<btn_gs_back x="0" y="0" width="1024" height="768" stretch="1"><texture>coop_menu_none</texture></btn_gs_back>
+	<panel x="197" y="64" width="630" height="640">
+		<panel_bg x="0" y="0" width="630" height="640" stretch="1"><texture>coop_menu_white</texture></panel_bg>
+		<gs_line_tpl x="0" y="0" width="6" height="8" stretch="1"><texture>coop_menu_white</texture></gs_line_tpl>
+		<cap_gs_title x="18" y="16" width="450" height="30"><text font="graffiti22" align="l" vert_align="c"></text></cap_gs_title>
+		<cap_gs_game x="18" y="58" width="68" height="24"><text font="letterica18" align="l" vert_align="c"></text></cap_gs_game>
+		<list_gs_game x="88" y="60" width="345" height="20" list_length="8"><list_font r="236" g="230" b="216" font="letterica16"/><text_color><e r="236" g="230" b="216"/><d r="110" g="108" b="101"/></text_color></list_gs_game>
+		<text_gs_info x="18" y="88" width="594" height="20"><text complex_mode="0" font="letterica16" align="l" vert_align="c"></text></text_gs_info>
+		<btn_gs_tab_1 x="18" y="118" width="93" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_1>
+		<btn_gs_tab_2 x="114" y="118" width="106" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_2>
+		<btn_gs_tab_3 x="224" y="118" width="54" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_3>
+		<btn_gs_tab_4 x="280" y="118" width="123" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_4>
+		<btn_gs_tab_5 x="406" y="118" width="69" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_5>
+		<btn_gs_tab_6 x="478" y="118" width="60" height="24" stretch="1"><text font="letterica16" align="c" vert_align="c" r="236" g="230" b="216" a="173"></text><texture>coop_menu_none</texture><text_color><e r="236" g="230" b="216" a="173"/><t r="236" g="230" b="216" a="255"/><d r="236" g="230" b="216" a="107"/><h r="236" g="230" b="216" a="255"/></text_color></btn_gs_tab_6>
+		<gs_tab_mark x="18" y="140" width="93" height="2" stretch="1"><texture>coop_menu_white</texture></gs_tab_mark>
+		<gs_tabs_line x="18" y="142" width="594" height="1" stretch="1"><texture>coop_menu_white</texture></gs_tabs_line>
+		<scroll_gs x="18" y="150" width="594" height="336" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0"/>
+		<gs_row x="0" y="0" width="578" height="24"/>
+		<cap_gs_row x="2" y="2" width="285" height="20" stretch="1"><text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c"></text></cap_gs_row>
+		<list_gs_row x="291" y="2" width="285" height="20" list_length="8"><list_font r="236" g="230" b="216" font="letterica16"/><text_color><e r="236" g="230" b="216"/><d r="110" g="108" b="101"/></text_color></list_gs_row>
+		<gs_line x="0" y="0" width="578" height="24"/>
+		<text_gs_line x="2" y="0" width="574" height="20"><text complex_mode="1" r="170" g="170" b="170" align="l" vert_align="t" font="letterica16"/></text_gs_line>
+		<frame_gs_take x="18" y="446" width="225" height="32"/>
+		<cap_gs_take x="18" y="446" width="225" height="32"><text font="letterica16" align="c" vert_align="c"></text></cap_gs_take>
+		<btn_gs_take x="18" y="446" width="225" height="32" stretch="1"><texture>coop_menu_none</texture></btn_gs_take>
+		<gs_desc_line x="18" y="494" width="594" height="1" stretch="1"><texture>coop_menu_white</texture></gs_desc_line>
+		<text_gs_desc x="18" y="502" width="594" height="56"><text complex_mode="1" font="letterica16" align="l" vert_align="t"></text></text_gs_desc>
+		<text_gs_status x="18" y="574" width="360" height="54"><text complex_mode="1" font="letterica16" align="l" vert_align="t"></text></text_gs_status>
+		<frame_gs_cancel x="398" y="588" width="98" height="36"/>
+		<cap_gs_cancel x="398" y="588" width="98" height="36"><text font="letterica18" align="c" vert_align="c"></text></cap_gs_cancel>
+		<btn_gs_cancel x="398" y="588" width="98" height="36" stretch="1"><texture>coop_menu_none</texture></btn_gs_cancel>
+		<frame_gs_save x="504" y="588" width="108" height="36" stretch="1"><texture>coop_menu_white</texture></frame_gs_save>
+		<cap_gs_save x="504" y="588" width="108" height="36"><text font="letterica18" align="c" vert_align="c"></text></cap_gs_save>
+		<btn_gs_save x="504" y="588" width="108" height="36" stretch="1"><texture>coop_menu_none</texture></btn_gs_save>
+	</panel>
+</w>

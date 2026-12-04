@@ -118,10 +118,18 @@ check(dlg.reg["gameplay/general/max_tasks/1"].enabled == false and dlg._Track["g
 	"host-owned track disabled")
 check(dlg.reg["gameplay/general/npc_loot/1"].enabled == false, "host-owned check disabled")
 check(dlg.reg["gameplay/general/player_name/1"].enabled == true, "player-owned option stays editable")
+check(DRAWN.items[2] == "slide", "a page with the host's options carries one note, the lock's")
 check(rawget(dlg, "Register") == UIO.Register, "Register shadow removed")
-local co = { gr = { { id = "nick", type = "input" }, { id = "host_port", type = "input" } } }
-dlg:Reset_opt(co, "coop/coop_player")
-check(DRAWN.items[1] == "nick" and dlg.reg["coop/coop_player/nick/1"].enabled, "co-op player page: no lock")
+local co = { presets = { "p9" }, gr = { { id = "nick", type = "input" }, { id = "host_port", type = "input" } } }
+local dp = new_dlg()
+dp:Reset_opt(co, "coop/coop_player")
+check(DRAWN.items[1] == "desc:st_coop_opt_personal_note" and DRAWN.items[2] == "nick",
+	"co-op player page: a note that every option on it is the player's own")
+check(dp.reg["coop/coop_player/nick/1"].enabled and dp.reg["coop/coop_player/host_port/1"].enabled and DRAWN.presets ~= nil,
+	"the player's page: nothing is disabled, the presets stay")
+check(#co.gr == 2 and co.gr[1].id == "nick" and rawget(dp, "Register") == nil, "shared tree restored, Register never shadowed")
+dlg:Reset_opt({ gr = { { id = "title", type = "slide" }, { id = "about", type = "desc", text = "x" } } }, "coop/coop_about")
+check(DRAWN.items[1] == "title", "a page without options has no note")
 local cs = { gr = { { id = "note", type = "desc", text = "st_coop_opt_session_note" }, { id = "friendly_fire", type = "check" } } }
 dlg:Reset_opt(cs, "coop/coop_session")
 check(DRAWN.items[1] == "desc:st_coop_opt_locked_note" and dlg.reg["coop/coop_session/friendly_fire/1"].enabled == false,
@@ -134,6 +142,8 @@ local dlg2 = new_dlg()
 dlg2:Reset_opt(tree, "gameplay/general")
 check(DRAWN.items[1] == "slide" and DRAWN.presets ~= nil and dlg2.reg["gameplay/general/max_tasks/1"].enabled,
 	"session over, still in the world (no record of a game): stock page")
+dlg2:Reset_opt(co, "coop/coop_player")
+check(DRAWN.items[1] == "nick", "session over: the player's page is the stock one too")
 
 print("== the main menu of a machine with the co-op exe: a note, no lock")
 IN_LEVEL = false

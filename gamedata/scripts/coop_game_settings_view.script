@@ -20,7 +20,20 @@
 		pages = { other = function() -> text },         a tab that is a text instead of rows (a string or a function)
 		notes = { saves = "<string id>" },              a text line after the rows of a tab
 		on_change = function(key, typed),               after a pick
+		rows = { difficulty = { own item, ... } },      rows of the caller's own after the catalog's rows of a tab
+		desc = text window,                             where the description of the row under the cursor goes
+		on_hover = function(key, text),                 the same for the caller (key nil: no row)
 	})
+
+	Own items are values the catalog does not list (the save's difficulty factors): { key, text = "<string id>",
+	desc = "<string id>" | nil, values = { { value [, "<string id>"] }, ... } }. Their values are kept typed (a number, a
+	boolean) as the record keeps them, a value outside the list becomes an entry of its own (numbers in order), a key without
+	a value shows a blank, disabled row, and on an existing game they can be changed (coop_game_schema.editable).
+
+	Descriptions. describe(key) is the text of <caption string>_desc of a catalog item, of `desc` of an own item ("" when there
+	is none). update(), called by the owner every frame, shows the description of the row under the cursor of the open tab:
+	the engine sends no hover event for these windows, so the cursor is asked, inside the open scroll view only (a row
+	scrolled out of sight may lie under another control). A pick shows the description of its row, a tab switch clears it.
 
 	Layout nodes (the layout file of the caller, relative to path): btn_gs_tab_1 .. btn_gs_tab_N (3t buttons, one per
 	tab), gs_tab_mark (a flat static, the bar that is moved under the open tab), scroll_gs (scroll view, one instance per
@@ -50,11 +63,15 @@
 
 	Fields of the view: tab, tabs, values, existing, rows[tab] = { rec, ... }, scrolls[tab], buttons[tab], mark, page_text[tab],
 	note_text[tab]; rec = { item, key, row, cap, list, name, entries }. Methods: select(tab), row(key), get(key), set(key,
-	value), enabled(key), set_existing(b), set_page(tab, text), refresh(), collect(), show(b).
+	value), enabled(key), set_existing(b), set_page(tab, text), refresh(), collect(), show(b), describe(key), update().
 --]]
 
 local tostring, tonumber, type, pairs, ipairs, pcall, setmetatable = tostring, tonumber, type, pairs, ipairs, pcall, setmetatable
 local string_format, math_floor, math_max, math_abs = string.format, math.floor, math.max, math.abs
+local table_insert = table.insert
+
+-- two numbers this close are one value of an own item (a factor the save keeps as a float)
+local SAME_NUMBER = 1e-6
 
 DEFAULT_TABS = { "death", "party", "world", "saves", "other" }
 
@@ -149,6 +166,31 @@ local function default_has_mcm(item)
 	return false
 end
 
+-- The value of an own item as one of its entries: an entry within the rounding of it, else a new entry (numbers in order);
+-- nil when it is none of a number or a flag.
+local function own_value(item, v)
+	if type(v) == "string" then
+		if v == "true" or v == "false" then v = v == "true" else v = tonumber(v) end
+	end
+	local t = type(v)
+	if t ~= "number" and t ~= "boolean" then return nil end
+	for _, e in ipairs(item.values) do
+		local x = e[1]
+		if x == v or (t == "number" and type(x) == "number" and math_abs(x - v) < SAME_NUMBER) then return x end
+	end
+	local at = #item.values + 1
+	if t == "number" then
+		for i, e in ipairs(item.values) do
+			if type(e[1]) == "number" and e[1] > v then
+				at = i
+				break
+			end
+		end
+	end
+	table_insert(item.values, at, { v })
+	return v
+end
+
 -------------------------------------------------------------------------------
 -- The view
 -------------------------------------------------------------------------------
@@ -165,10 +207,14 @@ function new(dlg, opts)
 		values = type(opts.values) == "table" and opts.values or {},
 		tabs = opts.tabs or DEFAULT_TABS, labels = opts.labels or {}, existing = opts.existing == true,
 		external = opts.external or {}, has_mcm = opts.has_mcm, pages = opts.pages or {}, notes = opts.notes or {},
-		on_change = opts.on_change,
+		on_change = opts.on_change, own = type(opts.rows) == "table" and opts.rows or {}, own_by_key = {}, desc = opts.desc,
+		on_hover = opts.on_hover, hot = nil,
 		tab = nil, mark = nil, rows = {}, rows_by_key = {}, scrolls = {}, buttons = {}, button_names = {}, page_text = {},
 		page_row = {}, note_text = {}, mcm_cache = {},
 	}, View)
+	for _, list in pairs(self.own) do
+		for _, item in ipairs(list) do self.own_by_key[item.key] = item end
+	end
 	self:build_strip()
 	for _, tab in ipairs(self.tabs) do self:build_tab(tab) end
 	self:update_states()
@@ -255,6 +301,11 @@ function View:build_tab(tab)
 				self.rows_by_key[item.key] = rec
 			end
 		end
+		for _, item in ipairs(self.own[tab] or {}) do
+			local rec = self:add_row(scroll, item)
+			self.rows[tab][#self.rows[tab] + 1] = rec
+			self.rows_by_key[item.key] = rec
+		end
 		if self.notes[tab] then
 			local _, wnd = self:add_line(scroll, tr(self.notes[tab]))
 			self.note_text[tab] = wnd
@@ -294,17 +345,21 @@ function View:fill(rec)
 		rec.list:AddItem(text, i)
 		if shown == nil and typed ~= nil and e[1] == typed then shown = text end
 	end
-	if shown == nil and rec.entries[1] then shown = entry_text(item, rec.entries[1]) end
+	-- an own item without a value shows nothing rather than a value the game does not hold
+	local blank = typed == nil and self.own_by_key[item.key] ~= nil
+	if shown == nil and rec.entries[1] and not blank then shown = entry_text(item, rec.entries[1]) end
 	rec.list:SetText(shown or "")
 end
 
 function View:on_pick(rec)
 	local e = rec.entries[rec.list:CurrentID()]
 	if not e then return end
-	local raw = schema().to_raw(rec.key, e[1])
+	local raw = e[1]
+	if not self.own_by_key[rec.key] then raw = schema().to_raw(rec.key, e[1]) end
 	if raw == nil then return end
 	self.values[rec.key] = raw
 	self:update_states()
+	self:show_desc(rec.key)
 	self:changed(rec.key, e[1])
 end
 
@@ -318,8 +373,15 @@ end
 -------------------------------------------------------------------------------
 -- Values and states
 -------------------------------------------------------------------------------
--- Typed value of a catalog key: the value of the table, the catalog's default when there is none or it is invalid.
+-- Typed value of a catalog key: the value of the table, the catalog's default when there is none or it is invalid. An own
+-- key: its value as one of its entries, nil when the table has none.
 function View:get(key)
+	local own = self.own_by_key[key]
+	if own then
+		local v = self.values[key]
+		if v == nil then return nil end
+		return own_value(own, v)
+	end
 	local sc = schema()
 	if sc.item(key) == nil then return nil end
 	local v
@@ -341,6 +403,7 @@ end
 
 function View:enabled(key)
 	local sc = schema()
+	if self.own_by_key[key] then return self.values[key] ~= nil and sc.editable(key, self.existing) end
 	local item = sc.item(key)
 	if not item then return false end
 	if not sc.editable(key, self.existing) then return false end
@@ -365,10 +428,15 @@ end
 -- Sets a value from outside (typed or raw); false when the key is not in the catalog or the value is not valid for it.
 function View:set(key, value)
 	local sc = schema()
-	if sc.item(key) == nil then return false end
-	local v = sc.normalize(key, value)
-	if v == nil then return false end
-	local raw = sc.to_raw(key, v)
+	local own = self.own_by_key[key]
+	local v, raw
+	if own then
+		v = own_value(own, value)
+		raw = v
+	elseif sc.item(key) ~= nil then
+		v = sc.normalize(key, value)
+		raw = v ~= nil and sc.to_raw(key, v) or nil
+	end
 	if raw == nil then return false end
 	self.values[key] = raw
 	local rec = self.rows_by_key[key]
@@ -408,6 +476,7 @@ function View:select(tab)
 	self.tab = tab
 	for _, t in ipairs(self.tabs) do self.scrolls[t]:Show(t == tab) end
 	self:place_mark(tab)
+	self:show_desc(nil)
 end
 
 -- The bar goes along the lower edge of the button of the open tab.
@@ -428,6 +497,52 @@ function View:show(on)
 		self.scrolls[t]:Show(on and t == self.tab)
 	end
 	if self.mark then self.mark:Show(on) end
+end
+
+-------------------------------------------------------------------------------
+-- Descriptions
+-------------------------------------------------------------------------------
+-- The description of a row: <caption string>_desc of a catalog item, `desc` of an own one; "" when there is no such string.
+function View:describe(key)
+	local own = self.own_by_key[key]
+	local id
+	if own then
+		id = own.desc
+	else
+		local item = schema().item(key)
+		id = item and type(item.text) == "string" and (item.text .. "_desc") or nil
+	end
+	if type(id) ~= "string" then return "" end
+	local text = tr(id)
+	if text == id then return "" end
+	return text
+end
+
+function View:show_desc(key)
+	self.hot = key
+	local text = key ~= nil and self:describe(key) or ""
+	if self.desc then
+		local ok, err = pcall(function() self.desc:SetText(text) end)
+		if not ok then log("! the description text failed: %s", tostring(err)) end
+	end
+	if self.on_hover then
+		local ok, err = pcall(self.on_hover, key, text)
+		if not ok then log("! on_hover(%s) failed: %s", tostring(key), tostring(err)) end
+	end
+end
+
+-- Every frame, from the owner: the row under the cursor in the open tab shows its description. The open scroll view is asked
+-- first (one question while the cursor is elsewhere); a row off the rows keeps the last description.
+function View:update()
+	local tab = self.tab
+	local scroll = tab and self.scrolls[tab]
+	if not (scroll and scroll:IsShown() and scroll:IsCursorOverWindow()) then return end
+	for _, rec in ipairs(self.rows[tab] or {}) do
+		if rec.row:IsCursorOverWindow() then
+			if rec.key ~= self.hot then self:show_desc(rec.key) end
+			return
+		end
+	end
 end
 
 -------------------------------------------------------------------------------

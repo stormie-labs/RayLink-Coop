@@ -277,6 +277,10 @@ end
 local function flat_shown(c) return c.btn.shown and c.list[1].shown end
 local function flat_hidden(c) return not c.btn.shown and not c.list[1].shown end
 
+-- the window of a game's settings is the real script: the gear is tested with what ships
+local ok_gs_win, gs_win = pcall(load_module, "coop_game_settings_window")
+check(ok_gs_win and type(gs_win) == "table" and type(gs_win.open) == "function", "the game settings window is there ("
+	.. tostring(not ok_gs_win and gs_win or "") .. ")")
 standard_games()
 m.on_main_menu_init(MENU)
 check(MENU.cb["btn_coop#17"] and MENU.cb["msg_box#30"] and MENU.cb["msg_box#31"], "main menu callbacks registered")
@@ -303,7 +307,14 @@ check(dlg.h1.text == "With Kent" and dlg.meta[1].text == "Swamps" and dlg.meta[2
 check(dlg.play_text.text == "PLAY" and dlg.btn_play.enabled, "Play")
 check(dlg.tile_loc.text == "Swamps" and dlg.tile_count.text == "Saves: 5", "the tile's caption")
 check(dlg.hero.layers[dlg.hero.on].tex and dlg.hero.layers[dlg.hero.on].tex:find("k00_marsh", 1, true), "the art of the newest level")
-check(dlg.btn_gear.enabled == false and dlg.gear.list[1].shown, "no game settings window yet: the gear stays, disabled")
+check(dlg.btn_gear.enabled == true and dlg.gear.list[1].shown, "the gear of the player's own game is enabled")
+if type(gs_win) == "table" then
+	local real_open, opened = gs_win.open, nil
+	gs_win.open = function(owner, id) opened = { owner = owner, id = id }; return {} end
+	click(dlg, "btn_gear")
+	gs_win.open = real_open
+	check(opened ~= nil and opened.owner == dlg and opened.id == "g1", "the gear opens the settings of the game on the screen, over this window")
+end
 do
 	-- live 2026-10-30: "Bolot." The engine cuts a text unless it is shorter than its window, and these windows are its width.
 	local cut = 0
@@ -833,6 +844,7 @@ INFO.players[2].rtt = 80
 NOW = NOW + 1000
 dlg:Update()
 check(dlg.rows[2].sub.text == "80 ms", "the ping follows")
+check(dlg.btn_gear.enabled == true, "the host of a session keeps the gear: he decides his world (the card applies at its next load)")
 
 print("== a session belongs to the running game")
 do
@@ -910,6 +922,7 @@ INFO = { phase = "live", active = true, client = true, host = false, address = "
 open_window()
 frames(dlg, 8)
 check(not dlg.title_block.shown and not dlg.clip.shown and not dlg.tile_block.shown, "a client: no game on the screen, no map")
+check(dlg.btn_gear.enabled == false, "and no gear: the world is the host's")
 check(dlg.rows[1].title.text == "boss" and dlg.status_phase.text == "In the host's world (10.0.0.7:28001)", "the players and the address")
 check(flat_shown(dlg.disconnect) and not dlg.edit_address.shown, "Disconnect")
 click(dlg, "btn_disconnect")
