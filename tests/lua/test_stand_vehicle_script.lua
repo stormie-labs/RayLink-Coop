@@ -469,6 +469,54 @@ case("A drive that leaves its lane sideways fails", function()
 	assert(f:has("FAIL drive_sample"))
 end)
 
+case("The drive's origin waits for a car thrown up at spawn to land and come to rest", function()
+	local f = fixture("h")
+	f:tick("ready")
+	f:tick("spawn 0.000 0.000 0.000")
+	f:tick("prepare")
+	-- thrown 2.5 m up, falling back for 2 s
+	for i = 1, 8 do
+		f.car_pos = {x = 6, y = 2.5 - i * 0.3, z = 0}
+		f:tick(nil, 250)
+		assert(not f:has("drive origin="), "an origin while the car falls: " .. table.concat(f.lines, " | "))
+	end
+	f.car_pos = {x = 6, y = 0.1, z = 0}
+	f:tick(nil, 250)
+	f:tick(nil, 250)
+	assert(not f:has("drive origin="), "an origin 250 ms after landing")
+	f:tick(nil, 400)
+	assert(f:has("drive origin=6.000 0.100 0.000 facing 1.00 0.00 (its lane 1.00 0.00)"), table.concat(f.lines, " | "))
+	f.car_pos = {x = 12, y = -1.9, z = 0}
+	f:tick("drive_sample")
+	assert(f:has("drive moved=6.000") and f:has("along=6.000") and not f:has("FAIL"), table.concat(f.lines, " | "))
+end)
+
+case("A car turned on landing is judged along the way it faces at rest", function()
+	local f = fixture("h")
+	f:tick("ready")
+	f:tick("spawn 0.000 0.000 0.000")
+	f:tick("prepare")
+	f.car_dir = {x = 0, y = 0.1, z = 1}
+	f:tick(nil, 1000)
+	assert(f:has("facing 0.00 1.00 (its lane 1.00 0.00)"), table.concat(f.lines, " | "))
+	f.car_pos = {x = 6, y = 0, z = 6}
+	f:tick("drive_sample")
+	assert(f:has("drive moved=6.000") and f:has("along=6.000") and not f:has("FAIL"), table.concat(f.lines, " | "))
+end)
+
+case("A car that never comes to rest fails prepare by name", function()
+	local f = fixture("h")
+	f:tick("ready")
+	f:tick("spawn 0.000 0.000 0.000")
+	f:tick("prepare")
+	for i = 1, 50 do
+		f.car_pos = {x = 6, y = (i % 2) * 0.2, z = 0}
+		f:tick(nil, 250)
+	end
+	assert(f:has("FAIL prepare") and f:has("did not come to rest in 10000 ms"), table.concat(f.lines, " | "))
+	assert(not f:has("drive origin="))
+end)
+
 for _, name in ipairs({"vehicle_group", "vehicle_server"}) do
 	case(name .. " has its own PASS and step-labelled FAIL output", function()
 		local file = assert(io.open(stand_dir .. name .. ".ps1", "r"))

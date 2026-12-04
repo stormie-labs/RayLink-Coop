@@ -152,6 +152,8 @@ try {
         $driverSeat = Wait-VehicleGrant 0 'seated'
         Set-VehicleStep 'prepare'
         Wait-VehicleSeatTable 'driver' $driverRow
+        # The authority takes the drive's origin once the car is at rest on its wheels (coop_zz_vehicle.script REST_*).
+        $null = Wait-VehicleLine $authorityLog "$($mark)drive origin=" 15
 
         Set-VehicleStep 'drive'
         $null = Wait-VehicleLine $clientLog '\[coop\] vehicle: drive 0x0001 for 3000 ms\s*$' 10 $driverSeat.LineNumber
