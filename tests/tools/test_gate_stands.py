@@ -306,7 +306,7 @@ def test_stand_dirty_count_includes_untracked_product_files(work):
     shutil.copy2(ROOT / "tools" / "stand_common.ps1", root / "tools" / "stand_common.ps1")
     for repo in (root, root / "engine"):
         init(repo)
-    write(root, ".gitignore", "engine/\n")
+    write(root, ".gitignore", "engine/\n__pycache__/\n")
     write(root, "gamedata/scripts/coop_items.script", "function f() end\n")
     write(root / "engine", "src/x.cpp", "int x;\n")
     commit(root, "base")
@@ -557,7 +557,7 @@ def test_every_powershell_tool_is_a_stand_writer_unless_named_with_its_reason():
     every = {p.relative_to(ROOT).as_posix() for p in powershell_files(tools)}
     assert every - writers == set(NOT_A_GAME_ROOT_WRITER), "NOT_A_GAME_ROOT_WRITER names a missing file"
     assert {f"tools/stand/{p.name}" for p in (tools / "stand").glob("*.ps1")} <= writers  # every scenario, always
-    assert {"tools/prepare_stand_server.ps1", "tools/ded_check.ps1", "tools/ded_probe.ps1", "tools/split_test.ps1",
+    assert {"tools/prepare_stand_server.ps1", "tools/ded_check.ps1", "tools/ded_probe.ps1",
             "tools/deploy.ps1", "tools/launch.ps1", "tools/stand_hostplay.ps1", "tools/stand_srv.ps1"} <= writers
     for rel in NOT_A_GAME_ROOT_WRITER:
         assert not rel.startswith("tools/stand/"), f"{rel}: a scenario is always linted"

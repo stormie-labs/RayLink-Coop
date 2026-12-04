@@ -1,0 +1,11 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function run(f)
+	local ok, r = pcall(f) if not ok then error(r) end
+end
+
+function run_traced(f)
+	local ok, err = xpcall(f, debug.traceback)
+	if not ok then
+		error(err)
+	end
+end

@@ -1,0 +1,5 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function to_peer(peer, verb, t) return peer, verb, t end
+function to_all(verb, t) return to_peer(0, verb, t) end
+function upvalue(f, name) local n, v = debug.getupvalue(f, 1) return n == name and v end
+function publish(verb, t) return coop_mode.publish(verb, t) end

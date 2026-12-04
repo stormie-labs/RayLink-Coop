@@ -1,0 +1,23 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local c = coop.is_client
+
+local function w()
+	return api.is_client()
+end
+
+function tick()
+	if api.is_client() and api.is_live() then
+		return w()
+	end
+	-- is_client() in a comment is not code
+	return c ~= nil and "is_client() in a string"
+end
+
+function probe()
+	if type(api.is_client) == "function" then
+		local ok, r = pcall(api.is_client)
+		return ok and r, t.is_client, "api.is_client"
+	end
+end
+
+local quest_client = qc.is_client

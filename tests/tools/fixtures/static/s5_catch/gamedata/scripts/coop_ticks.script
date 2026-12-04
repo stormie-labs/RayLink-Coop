@@ -1,0 +1,11 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function on_update() end
+local function on_npc(npc) end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", on_update)
+	CreateTimeEvent("coop_ticks", "first", 1, on_update)
+	AddUniqueCall(on_update)
+	RegisterScriptCallback("npc_on_update", on_npc)
+	RegisterScriptCallback("monster_on_update", function(m) end)
+end

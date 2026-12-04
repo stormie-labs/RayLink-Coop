@@ -1,0 +1,15 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local B = 0x101
+
+function on_event(from, peer, t)
+	if from < 0x100 then
+		return whole(from, 0x100, MAX_PEER)
+	end
+	if peer >= 256 then
+		return B
+	end
+	if coop_mode.from_level(from) then
+		return 0x1000
+	end
+	return from < 0xffffffff and "0x100 in a string" -- from < 0x100 in a comment
+end

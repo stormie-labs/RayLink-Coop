@@ -1,0 +1,30 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local players = coop_util.players
+
+local function by_name(a, b) return a.name < b.name end
+
+function sorted_names()
+	local list = players(); table.sort(list, by_name)
+	return list
+end
+
+function sorted_alias()
+	local list = coop_npc_players.everyone()
+	local same = list
+	table.sort(same, by_name)
+	return same
+end
+
+function sorted_call()
+	table.sort(coop_npc_players.others(), by_name)
+end
+
+function count()
+	return #api.players() + #coop.players()
+end
+
+local sort = table.sort
+function sorted_alias_call()
+	local list = players()
+	sort(list, by_name)
+end

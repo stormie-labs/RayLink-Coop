@@ -1,0 +1,16 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local api = rawget(_G, "coop")
+
+function is_mine(from)
+	return from == api.self_id()
+end
+
+-- a comment may say nick == me: it is no code
+function label(nick)
+	return "nick == " .. tostring(nick)
+end
+
+function check(nick)
+	if nick == nil or nick == "" then return end
+	return nick
+end

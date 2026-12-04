@@ -1,0 +1,36 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local core = coop_mods_core
+local util = coop_util
+local EV = "actor_on_update"
+local TAG = "hot_more"
+local every = coop_route.every
+
+local function sweep()
+	if not core.active() then return end
+end
+
+local function on_const()
+	local seen = {}
+end
+
+local function tick()
+	coop_mods_core.active()
+	xpcall(function() end, print)
+end
+
+local function on_alias()
+	return { util.now() }
+end
+
+local function cheap()
+	util.now()
+end
+
+function on_game_start()
+	core.install(TAG, "sweep", RegisterScriptCallback, "actor_on_update", sweep)
+	RegisterScriptCallback(EV, on_const)
+	coop_route.every(250, tick)
+	coop_route.every(500, function() return { 1 } end)
+	every(100, on_alias)
+	pcall(RegisterScriptCallback, "actor_on_update", cheap)
+end

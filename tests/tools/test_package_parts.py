@@ -21,6 +21,7 @@ import pytest
 
 import release
 from conftest import ROOT
+from gate_support import copy_tools
 
 FIXTURES = ROOT / "tests" / "tools" / "fixtures" / "package_parts"
 PARTS = "Anomaly Coop - Core/raylink_parts.txt"
@@ -65,8 +66,7 @@ def project(work: Path, sets: Optional[Path]) -> Path:
         put(root, name, body)
     (root / "tools").mkdir()
     # the packager and the writer of the parts text it runs, with what that writer imports
-    for tool in ("package.ps1", "release.py", "check_sets.py", "check_layers.py"):
-        shutil.copy2(ROOT / "tools" / tool, root / "tools")
+    copy_tools(root, "package.ps1", "release.py", "check_sets.py", "check_layers.py")
     if sets is not None:
         shutil.copy2(sets, root / "tools" / "sets.txt")
     return root

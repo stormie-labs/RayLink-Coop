@@ -1,0 +1,28 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function rewrite(path)
+	local fh = io.open(path, "rb")
+	local body = fh:read("*a")
+	fh:close()
+	local new = body:gsub("a", "b")
+	local chunk = loadstring(new, "@" .. path)
+	setfenv(chunk, {})
+	table.insert(package.loaders, 2, chunk)
+	local f = load("return 1")
+	return chunk, f, string.gsub(text, "x", "y")
+end
+
+local ls = loadstring
+local sf = setfenv
+
+local function more(src, path)
+	local a = ls(src)
+	sf(a, {})
+	local b = _G["loadstring"](src)
+	local c = package["searchers"]
+	local d = load(src)
+	local e = loadfile(path)
+	dofile(path)
+	return a, b, c, d, e
+end
+
+return rewrite, more

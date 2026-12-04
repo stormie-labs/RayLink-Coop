@@ -1,0 +1,9 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function by_name(a, b) return a.name < b.name end
+
+function sorted_pcall_copy()
+	local ok, list = pcall(api.players)
+	list = ok and copy_of(list) or {}
+	table.sort(list, by_name)
+	return list
+end

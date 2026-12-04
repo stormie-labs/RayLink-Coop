@@ -1,0 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function run()
+    return 1
+end

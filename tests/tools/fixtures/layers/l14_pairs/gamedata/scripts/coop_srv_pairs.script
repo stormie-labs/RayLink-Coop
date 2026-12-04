@@ -1,0 +1,14 @@
+-- Сервер (srv): a map server's own question
+function map_only()
+	return coop_mode.leads_here() and not coop_mode.decides_world() and api.levels.split()
+end
+
+local elsewhere = coop_mode.leads_for_world_elsewhere
+local function C() return coop_mode end
+
+function hidden_pair()
+	if coop_mode.leads_for_world_elsewhere() then return true end
+	local x = coop_mode.leads_for_world_elsewhere()
+	if elsewhere() then return x end
+	return C().leads_for_world_elsewhere()
+end

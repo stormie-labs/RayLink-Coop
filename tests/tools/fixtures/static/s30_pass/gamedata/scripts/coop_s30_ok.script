@@ -1,0 +1,25 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function pda_id(ok, id)
+	return coop_trust.guard("pda_id", ok, "invalid object id in personal PDA state") and id or nil
+end
+
+function on_request(from, valid)
+	if not coop_trust.pass("s30_sender", valid, "peer %s", tostring(from)) then return end
+	return apply(from)
+end
+
+function checked(name, ok)
+	if not coop_trust.pass(name, ok) then return false end
+	return apply(name)
+end
+
+function verdicts(name, ok)
+	local v = coop_trust.pass(name, ok)
+	if coop_trust.pass(name, ok) then v = true end
+	return v or coop_trust.pass(name, ok)
+end
+
+function other(name, ok, v)
+	if not coop_trust.pass(name, ok) then return false end
+	return v
+end

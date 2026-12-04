@@ -218,6 +218,18 @@ def test_obsolete_file_with_changed_bytes_is_preserved(trees, monkeypatch, capsy
     assert stale.read_bytes() == b"operator's local change\n"
 
 
+def test_delta_times_every_head_input_the_gate_holds_against_the_exe(trees, monkeypatch):
+    # check_gates.exe_source compares these times with the exe's: the project, its filters and the props included
+    engine, ci, old = trees
+    run_sync(monkeypatch, "--build", "5")
+    delta = ci_sync.source_delta(engine, ci, old)
+    assert delta.missing == delta.differs == delta.extra == ()
+    inputs = {name for name in git(engine, "ls-tree", "-r", "--name-only", old).splitlines()
+              if name.split("/")[0] in ci_sync.SOURCE_ROOTS}
+    assert set(delta.mtimes) == inputs and {PROJECT, PROJECT + ".filters", "src/Common.props"} <= inputs
+    assert all(delta.mtimes[name] == (ci / name).stat().st_mtime_ns for name in inputs)
+
+
 def test_gap_reads_source_hidden_from_git_diff_files(trees):
     engine, ci, old = trees
     rel = "src/Common.props"

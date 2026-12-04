@@ -1,0 +1,6 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function send(t)
+	coop_mods_core.on("s37_verb", send)
+	t.w = coop_mods_core.hid(t.id)
+	return coop_mods_core.to_host("s37_verb", t)
+end

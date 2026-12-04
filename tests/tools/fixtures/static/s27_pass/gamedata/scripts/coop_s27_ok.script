@@ -1,0 +1,46 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function C() return coop_mods_core end
+local rows = {}
+
+local function make(orig)
+	xr_effects.inner = function() end
+	return function(...)
+		return orig(...)
+	end
+end
+
+C().wrap(xr_effects, "foo", "x.foo", make)
+coop_mods_core.wrap(xr_conditions, "bar", "x.bar", function(orig)
+	xr_conditions.bar_seen = function() return true end
+	return orig
+end)
+coop_s27_ok.helper = function() end
+rows.draw = function() end
+xr_effects.count = 4
+_test = {}
+_test.reset = function() rows = {} end
+
+local function fill(t)
+	t.f = function() end
+end
+for _, m in ipairs(rows) do
+	m.f = function() end
+end
+local M = {}
+function M:init()
+	self.cb = function() end
+end
+class "UIX" (CUIScriptWnd)
+UIX.draw = function(self) end
+function UIX:__init() super()
+	self.on_draw = function() end
+end
+function make_state()
+	coop_s27_state = {}
+end
+coop_s27_state.f = function() end
+local I = coop_items
+local host = I.host
+function host.on_turn(id) end
+I.helper = function() end
+coop_items.direct = function() end

@@ -1,0 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function log(tag, fmt, ...) printf(fmt, ...) end
+local tr = function(id) return game.translate_string(id) end
+function start_step(tag, f) return pcall(f) end

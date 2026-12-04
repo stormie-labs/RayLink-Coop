@@ -1,0 +1,17 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local util = coop_util
+
+local function every(ms, fn) return fn end
+
+local function build()
+	return { util.now() }
+end
+
+local function cheap()
+	if util.idle() then return end
+end
+
+function on_game_start()
+	every(100, build)
+	coop_route.every(250, cheap)
+end

@@ -1,0 +1,21 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local core = coop_mods_core
+local m = coop_main
+
+function a()
+	local m = {}
+	m.x = 1
+	return m
+end
+
+function b() m.on_event = f end
+
+function c()
+	local q = coop_main
+	q.on_event = f
+end
+
+function d(m) m.on_event = 1 end
+function e(t) core.wrap(t, "fn", "scope.fn", function(o) return o end) end
+function g() local mm = coop_main end
+function h() core.wrap(mm, "on_event", "scope.ev", function(o) return o end) end

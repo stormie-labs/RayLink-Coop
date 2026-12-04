@@ -1,0 +1,11 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local ROTATE = { xcv_phantoms = true }
+
+function holder()
+	local h = module_of("coop_mods_wpo_holder")
+	local g = C().mod("grok_bo")
+	death_manager.create_release_item(h) -- xcv_phantoms in a comment
+	local larp = "larp"
+	local arm = 3
+	return ROTATE, g, larp, arm, "grok_bo inside a longer text"
+end

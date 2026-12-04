@@ -1,0 +1,15 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function by_name(a, b) return a.name < b.name end
+
+function sorted_pcall()
+	local ok, list = pcall(api.players)
+	if ok then table.sort(list, by_name) end
+end
+
+function sorted_flagged()
+	table.sort(coop_npc_players.others(true), by_name)
+end
+
+function count()
+	return #_G.api.players() + #api["players"]()
+end

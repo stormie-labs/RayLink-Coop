@@ -1,0 +1,8 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function module_of(name) return rawget(_G, name) end
+function log(tag, fmt, ...) printf(fmt, ...) end
+
+function mod(name)
+	local m = module_of(name)
+	return type(m) == "table" and m or nil
+end

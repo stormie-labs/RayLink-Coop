@@ -1,0 +1,10 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local handlers = {}
+
+function add_event_handler(name, f)
+	handlers[name] = f
+end
+
+function remove_event_handler(name, f)
+	if handlers[name] == f then handlers[name] = nil end
+end

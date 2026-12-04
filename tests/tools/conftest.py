@@ -10,6 +10,9 @@ from gate_support import prepare_repos, prepare_scenario_repo
 
 import check_gates as gates
 
+# Checker fixtures include Python source that pytest must treat as input data.
+collect_ignore = ["fixtures"]
+
 
 @pytest.fixture
 def work():

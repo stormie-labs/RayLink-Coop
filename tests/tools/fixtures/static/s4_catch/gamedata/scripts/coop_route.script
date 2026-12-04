@@ -1,0 +1,12 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function every(ms, fn)
+	return ms > 0 and fn ~= nil
+end
+
+local function flush()
+	local batch = {}
+end
+
+function init()
+	every(100, flush)
+end

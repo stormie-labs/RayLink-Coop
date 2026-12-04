@@ -1,0 +1,11 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function C() return coop_mods_core end
+local function log(fmt, ...) printf(fmt, ...) end
+local function tr(id) return game.translate_string(id) end
+local function start_step(tag, f) return pcall(f) end
+local function module_of(name) return rawget(_G, name) end
+
+function names()
+	local ok, list = pcall(api.players)
+	return ok and list or nil
+end

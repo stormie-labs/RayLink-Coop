@@ -1,6 +1,7 @@
 """The executable provenance and Lua runner inputs checked by the gate."""
 import hashlib
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -14,18 +15,26 @@ from gate_support import (
 )
 
 
+HEADER = "src/xrCore/raylink_build.h"
+PROJECT = "src/xrGame/xrGame.vcxproj"
+FILTERS = PROJECT + ".filters"
+PROPS = "src/Common.props"
+
+
 def built_from_head(root: Path, engine: Path, exe: Path) -> Path:
     """engine HEAD moved on from the commit engine-ci was checked out at (a file added, one edited, one deleted, the
-    build number header), then ci_sync and a build: the good state."""
+    build number header edited), then tools/ci_sync.py and a build: the good state."""
     ci = root / "engine-ci"
     ci_sync(engine, ci)
     write(engine, "src/xrGame/coop/coop_new.cpp", "int fresh() { return 1; }\n")
     write(engine, "src/xrGame/coop/coop_items.cpp", "int items() { return 7; }\n")
-    write(engine, "src/xrCore/raylink_build.h", "#pragma once\n#define RAYLINK_BUILD 0\n")
+    write(engine, HEADER, "#pragma once\n// the build number\n#define RAYLINK_BUILD 0\n")
     (engine / "src/xrGame/coop/coop_far.cpp").unlink()
     commit(engine, "work")
     ci_sync(engine, ci, build=57)
-    (ci / "src/xrGame/coop/coop_far.cpp").unlink()  # gone from HEAD: the good state has no copy of it either
+    assert sh(ci, "rev-parse", "HEAD") == sh(engine, "rev-parse", "HEAD")
+    assert not (ci / "src/xrGame/coop/coop_far.cpp").exists()  # the checkout removed what HEAD deleted
+    assert b"#define RAYLINK_BUILD 57\n" in (ci / HEADER).read_bytes()
     ci_exe(ci, exe)
     return ci
 
@@ -42,11 +51,13 @@ def test_exe_source_is_engine_head_for_engine_cis_build_of_heads_sources(repos, 
 @pytest.mark.parametrize(("case", "why"), [
     ("edited", "differs from engine HEAD in 1 file(s): src/xrGame/coop/coop_items.cpp"),
     ("lacks", "lacks 1 file(s) of engine HEAD: src/xrGame/coop/coop_new.cpp"),
-    ("extra", "holds 1 source file(s) engine HEAD does not have: src/xrGame/coop/coop_far.cpp"),
+    ("extra", "holds 1 build input(s) engine HEAD does not have: src/xrGame/coop/coop_far.cpp"),
     ("untracked_extra", "engine HEAD does not have: src/xrGame/coop/coop_stale.cpp"),
+    ("extra_props", "engine HEAD does not have: src/xrGame/coop_local.props"),
     ("synced_after", "changed after the exe was built: src/xrGame/coop/coop_items.cpp"),
     ("dirty", "engine/src has 1 uncommitted file(s)"),
     ("other_exe", "is not engine-ci's build"),
+    ("copy", "is not the engine worktree tools/ci_sync.py keeps"),
 ])
 def test_exe_source_names_why_the_exe_is_not_heads_build(repos, case, why):
     root, engine, exe = repos
@@ -58,10 +69,13 @@ def test_exe_source_names_why_the_exe_is_not_heads_build(repos, case, why):
         (ci / "src/xrGame/coop/coop_new.cpp").unlink()
         ci_exe(ci, exe)
     elif case == "extra":
-        write(ci, "src/xrGame/coop/coop_far.cpp", "int far_only() { return 3; }\n")  # tracked in engine-ci's index
+        write(ci, "src/xrGame/coop/coop_far.cpp", "int far_only() { return 3; }\n")  # deleted in HEAD, back as a copy
         ci_exe(ci, exe)
     elif case == "untracked_extra":
         write(ci, "src/xrGame/coop/coop_stale.cpp", "int stale() { return 1; }\n")
+        ci_exe(ci, exe)
+    elif case == "extra_props":
+        write(ci, "src/xrGame/coop_local.props", "<Project />\n")  # not a source, but MSBuild may import it
         ci_exe(ci, exe)
     elif case == "synced_after":
         target = ci / "src/xrGame/coop/coop_items.cpp"
@@ -69,6 +83,11 @@ def test_exe_source_names_why_the_exe_is_not_heads_build(repos, case, why):
         os.utime(target, (later, later))
     elif case == "dirty":
         write(engine, "src/xrGame/coop/coop_wip.cpp", "int wip() { return 1; }\n")
+    elif case == "copy":
+        # the same bytes without the worktree: git would answer for the mod repository around it and see no extra
+        copy = root / "engine-ci-copy"
+        shutil.copytree(ci, copy, ignore=shutil.ignore_patterns(".git"))
+        ci = copy
     else:
         exe.write_bytes(b"MZ another build")
     source, problems = gates.exe_source(engine, exe, ci)
@@ -93,12 +112,18 @@ VCXPROJ = ("<Project>\r\n  <ItemDefinitionGroup>\r\n    <PreprocessorDefinitions
            "    <ClCompile Include=\"coop\\coop_items.cpp\" />\r\n    <ClCompile Include=\"coop\\coop_levels.cpp\" />\r\n"
            "    <ClCompile Include=\"Level.cpp\" />\r\n  </ItemGroup>\r\n  <ItemGroup>\r\n"
            "    <ClInclude Include=\"coop\\coop_items.h\" />\r\n  </ItemGroup>\r\n</Project>\r\n")
+FILTERS_XML = ("<Project>\r\n  <ItemGroup>\r\n    <ClCompile Include=\"coop\\coop_items.cpp\">\r\n"
+               "      <Filter>coop</Filter>\r\n    </ClCompile>\r\n  </ItemGroup>\r\n</Project>\r\n")
+PROPS_XML = ("<Project>\r\n  <PropertyGroup>\r\n    <RayLinkProfile>off</RayLinkProfile>\r\n  </PropertyGroup>\r\n"
+             "</Project>\r\n")
 
 
 def built_with_project(root: Path, engine: Path, exe: Path) -> Path:
-    write(engine, "src/xrGame/xrGame.vcxproj", VCXPROJ)
+    write(engine, PROJECT, VCXPROJ)
+    write(engine, FILTERS, FILTERS_XML)
+    write(engine, PROPS, PROPS_XML)
     write(engine, "sdk/include/dx_extra.h", "#pragma once\n")
-    commit(engine, "the project file and the SDK")
+    commit(engine, "the project, its filters, the props and the SDK")
     return built_from_head(root, engine, exe)
 
 
@@ -106,8 +131,17 @@ def rebuild(ci: Path, exe: Path) -> None:
     ci_exe(ci, exe)
 
 
+def age_the_build(ci: Path) -> None:
+    """The build happened a while ago: every source is older than the exe, the exe older than now."""
+    past = time.time() - 600
+    for path in [p for tree in ("src", "sdk") for p in (ci / tree).rglob("*") if p.is_file()]:
+        os.utime(path, (past, past))
+    built = time.time() - 300
+    os.utime(ci.joinpath(*gates.CI_EXE), (built, built))
+
+
 def test_exe_source_stats_every_file_before_trusting_the_index(repos):
-    # E2: built from an uncommitted edit, then `git checkout` put the file back: it matches the index again
+    # built from an uncommitted edit, then `git checkout` put the file back: it matches the index again
     root, engine, exe = repos
     ci = built_with_project(root, engine, exe)
     assert gates.exe_source(engine, exe, ci)[1] == []
@@ -115,30 +149,28 @@ def test_exe_source_stats_every_file_before_trusting_the_index(repos):
     assert rel not in sh(ci, "status", "--porcelain")  # unchanged since engine-ci's checkout: the index shortcut
     write(ci, rel, "// an uncommitted edit of Ядро\n")
     rebuild(ci, exe)
-    # the build happened a while ago: every source is older than the exe, the exe older than now
-    past = time.time() - 600
-    for path in [p for tree in ("src", "sdk") for p in (ci / tree).rglob("*") if p.is_file()]:
-        os.utime(path, (past, past))
-    built = time.time() - 300
-    os.utime(ci.joinpath(*gates.CI_EXE), (built, built))
+    age_the_build(ci)
     sh(ci, "checkout", "--", rel)  # no rebuild; the exe keeps the edit; git's index holds the file's new time
     assert rel not in sh(ci, "status", "--porcelain")
     source, problems = gates.exe_source(engine, exe, ci)
     assert source == "" and any("changed after the exe was built" in p and rel in p for p in problems), problems
 
 
-@pytest.mark.parametrize(("case", "why"), [
-    ("define", "differs from engine HEAD's beyond the coop items"),
-    ("outside_coop", "differs from engine HEAD's beyond the coop items"),
-    ("extra_coop", "compiles 1 coop source(s) engine HEAD does not have: coop_far_old.cpp"),
-    ("lacking_coop", "does not compile 1 coop source(s) of engine HEAD: coop_levels.cpp"),
-    ("reordered", None),  # vcxproj_add writes the coop items in its own order, and lists headers: the same build
+@pytest.mark.parametrize(("case", "rel"), [
+    ("define", PROJECT),
+    ("outside_coop", PROJECT),
+    ("extra_coop", PROJECT),
+    ("lacking_coop", PROJECT),
+    ("reordered", PROJECT),  # tools/ci_sync.py checks the project out of HEAD: another order is another file
+    ("filters", FILTERS),
+    ("props", PROPS),
 ])
-def test_exe_source_compares_engine_cis_project_file(repos, case, why):
-    # E3: engine-ci's xrGame.vcxproj was never compared: a define or a source outside src/ went through
+def test_exe_source_compares_the_project_its_filters_and_the_props_exactly(repos, case, rel):
+    # engine-ci's project files are HEAD's blobs: a define, an item or a property only engine-ci has is a difference
     root, engine, exe = repos
     ci = built_with_project(root, engine, exe)
-    text = (ci / "src/xrGame/xrGame.vcxproj").read_bytes().decode("utf-8")  # CRLF as MSBuild's file has it
+    before = (ci / rel).read_bytes().decode("utf-8")  # CRLF as MSBuild's file has it
+    text = before
     if case == "define":
         text = text.replace("XRGAME_EXPORTS;", "XRGAME_EXPORTS;COOP_SKIP_CHECKS;")
     elif case == "outside_coop":
@@ -149,18 +181,55 @@ def test_exe_source_compares_engine_cis_project_file(repos, case, why):
                                                                     "    <ClCompile Include=\"coop\\coop_far_old.cpp\" />")
     elif case == "lacking_coop":
         text = text.replace("    <ClCompile Include=\"coop\\coop_levels.cpp\" />\r\n", "")
-    else:
+    elif case == "reordered":
         text = text.replace("    <ClCompile Include=\"coop\\coop_items.cpp\" />\r\n    <ClCompile Include=\"coop\\coop_levels.cpp\" />",
                             "    <ClCompile Include=\"coop\\coop_levels.cpp\" />\r\n    <ClCompile Include=\"coop\\coop_items.cpp\" />")
-        text = text.replace("    <ClInclude Include=\"coop\\coop_items.h\" />", "    <ClInclude Include=\"coop\\coop_lamps.h\" />\r\n"
-                                                                              "    <ClInclude Include=\"coop\\coop_items.h\" />")
-    (ci / "src/xrGame/xrGame.vcxproj").write_bytes(text.encode("utf-8"))
+    elif case == "filters":
+        text = text.replace("<Filter>coop</Filter>", "<Filter>coop\\old</Filter>")
+    else:
+        text = text.replace("<RayLinkProfile>off</RayLinkProfile>", "<RayLinkProfile>on</RayLinkProfile>")
+    assert text != before
+    (ci / rel).write_bytes(text.encode("utf-8"))
     rebuild(ci, exe)
     source, problems = gates.exe_source(engine, exe, ci)
-    if why is None:
-        assert problems == [] and source == sh(engine, "rev-parse", "HEAD"), problems
+    assert source == "" and any(f"differs from engine HEAD in 1 file(s): {rel} (" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(("change", "behind"), [
+    ("props", ["differs from engine HEAD in 1 file(s): src/Common.props ("]),
+    ("deleted", ["engine HEAD does not have: src/xrGame/coop/coop_levels.cpp",
+                 f"differs from engine HEAD in 1 file(s): {PROJECT} ("]),
+    ("renamed", ["lacks 1 file(s) of engine HEAD: src/xrGame/coop/coop_goods.cpp",
+                 "engine HEAD does not have: src/xrGame/coop/coop_items.cpp",
+                 f"differs from engine HEAD in 2 file(s): {PROJECT}, {FILTERS} ("]),
+])
+def test_a_head_change_of_the_build_layout_refuses_the_old_exe_until_it_is_rebuilt(repos, change, behind):
+    # a commit changes the props, deletes a source or renames one: the exe built before it is not HEAD's build, neither
+    # while engine-ci is behind nor once tools/ci_sync.py has checked HEAD out; the build of the synced tree is
+    root, engine, exe = repos
+    ci = built_with_project(root, engine, exe)
+    age_the_build(ci)
+    assert gates.exe_source(engine, exe, ci) == (sh(engine, "rev-parse", "HEAD"), [])
+    if change == "props":
+        write(engine, PROPS, PROPS_XML.replace(">off<", ">on<"))
+    elif change == "deleted":
+        (engine / "src/xrGame/coop/coop_levels.cpp").unlink()
+        write(engine, PROJECT, VCXPROJ.replace("    <ClCompile Include=\"coop\\coop_levels.cpp\" />\r\n", ""))
     else:
-        assert source == "" and any(why in p for p in problems), problems
+        (engine / "src/xrGame/coop/coop_items.cpp").rename(engine / "src/xrGame/coop/coop_goods.cpp")
+        write(engine, PROJECT, VCXPROJ.replace("coop_items.cpp", "coop_goods.cpp"))
+        write(engine, FILTERS, FILTERS_XML.replace("coop_items.cpp", "coop_goods.cpp"))
+    commit(engine, change)
+    source, problems = gates.exe_source(engine, exe, ci)
+    assert source == "" and all(any(w in p for p in problems) for w in behind), problems
+    ci_sync(engine, ci, build=57)
+    assert sh(ci, "rev-parse", "HEAD") == sh(engine, "rev-parse", "HEAD")
+    assert (ci / "src/xrGame/coop/coop_levels.cpp").exists() == (change != "deleted")
+    assert (ci / "src/xrGame/coop/coop_items.cpp").exists() == (change != "renamed")
+    source, problems = gates.exe_source(engine, exe, ci)
+    assert source == "" and len(problems) == 1 and "changed after the exe was built" in problems[0], problems
+    rebuild(ci, exe)
+    assert gates.exe_source(engine, exe, ci) == (sh(engine, "rev-parse", "HEAD"), [])
 
 
 @pytest.mark.parametrize(("case", "why"), [
@@ -168,7 +237,7 @@ def test_exe_source_compares_engine_cis_project_file(repos, case, why):
     ("extra", "engine HEAD does not have: sdk/lib/extra.lib"),
 ])
 def test_exe_source_compares_the_sdk(repos, case, why):
-    # E4: sdk/ (headers and libraries the build reads) was never compared
+    # sdk/ holds headers and libraries the build reads
     root, engine, exe = repos
     ci = built_with_project(root, engine, exe)
     if case == "edited":

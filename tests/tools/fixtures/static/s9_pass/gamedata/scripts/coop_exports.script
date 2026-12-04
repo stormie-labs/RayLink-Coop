@@ -1,0 +1,14 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local host_on = false
+local _cache = {}
+
+local function _helper()
+	return host_on, _cache
+end
+
+function state()
+	return _helper() == true
+end
+
+-- Tests only.
+_test = { set_host_on = function(v) host_on = v end }

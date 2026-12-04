@@ -1,0 +1,28 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local core = coop_mods_core
+local function C() return coop_mods_core end
+local V = "s37_verb"
+
+function send(t)
+	coop_mods_core.to_host(V, t)
+	core.publish(V, t)
+	return C().on(V, send)
+end
+
+local W, P = coop_mods_core, coop_s37_peer
+local U = coop_util.module("coop_mods_core")
+local function wire() return coop_util.module("coop_mods_core") end
+
+function more(id, t)
+	local m = C().mod("x")
+	W.on(V, more)
+	U.to_peer(id, V, t)
+	wire().publish(V, t)
+	rawget(_G, "coop_mods_core").send_big(V, t)
+	_G.coop_mods_core.to_all(V, t)
+	return coop_mods_core.hid(id), core.lid(id), m, P
+end
+local G = function() return coop_mods_core end
+function anon(t)
+	return G().publish("s37_verb", t)
+end
