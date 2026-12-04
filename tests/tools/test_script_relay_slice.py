@@ -15,7 +15,7 @@ from native_slice import ROOT, build, declaration, definition
 SOURCE = ROOT / "engine/src/xrGame/coop/coop_script.cpp"
 TYPES = ("struct Incoming", "struct Stats")
 METHODS = (
-    "bool valid_name(", "void write_event(", "void deliver_later(",
+    "void write_event(", "void deliver_later(",
     "void host_relay(", "bool read_event(", "bool recently_left(", "void server_on_script_event(",
 )
 SCENARIOS = (

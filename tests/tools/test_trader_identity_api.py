@@ -11,7 +11,7 @@ def test_registered_player_digest_uses_existing_identity_and_access_rules(work):
     registration = definition(text, "void register_lua(")
     assert '{"player_digest", &l_player_digest}' in registration
     methods = "\n".join(definition(text, name) for name in (
-        "bool client(", "PeerId self_peer(", "const std::string& own_digest(", "bool peer_digest(",
+        "PeerId self_peer(", "const std::string& own_digest(", "bool peer_digest(",
         "int l_player_digest("))
     functions = set(re.findall(r'\{"[^"\n]+", &(l_\w+)\}', registration))
     stubs = "\n".join(f"int {name}(lua_State*) {{ return 0; }}" for name in sorted(functions - {"l_player_digest"}))

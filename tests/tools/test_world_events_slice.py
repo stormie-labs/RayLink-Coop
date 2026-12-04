@@ -12,7 +12,7 @@ def build_runner(work: Path, source: str) -> Path:
     types = [definition(source, signature) + ";" for signature in ("struct Incoming", "struct Stats")]
     types.append(declaration(source, "constexpr u64 kLogBurst"))
     methods = (definition(source, signature) for signature in (
-        "bool valid_name(", "void write_event(", "void deliver_later(",
+        "void write_event(", "void deliver_later(",
         "void host_relay(", "bool read_event(", "bool recently_left(", "void server_on_script_event(",
         "int l_reserve_world_event(", "void on_session_end(",
     ))
