@@ -2,6 +2,11 @@
 #include "coop_mirror_repair_rules.h"
 #include "srv/coop_mapserver_rules.h"
 
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <string>
+
 using namespace coop;
 using namespace coop::mirror_repair;
 
@@ -88,6 +93,99 @@ TEST(mirror_repair_never_sends_a_probe_for_a_replaced_queued_mirror)
 	const Identity replacement{7, 18, 301, "npc"};
 	CHECK(!book.sent(99, &replacement));
 	CHECK(!book.accept(99, replacement, replacement));
+}
+
+// One question per copy, not per id: a body that went offline and came back, or another NPC under a reused id, is a new copy
+// with no snapshot and no dialog of its own, and may be asked about in the same world.
+TEST(mirror_repair_asks_again_for_another_copy_under_the_id)
+{
+	reconcile::Queue queue;
+	Book book;
+	book.world(7);
+	const Identity first{7, 18, 300, "npc"};
+	REQUIRE(book.enqueue(queue, 99, first));
+	REQUIRE(book.sent(99, &first));
+	CHECK(book.accept(99, first, first));
+	CHECK(!book.enqueue(queue, 99, first)); // the same copy is asked once
+	const Identity again{7, 18, 420, "npc"}; // offline and back: a new body under the id
+	CHECK(book.enqueue(queue, 99, again));
+	CHECK(!book.enqueue(queue, 99, again));
+	CHECK(book.enqueue(queue, 99, {7, 25, 500, "other_npc"})); // the id went to another NPC
+}
+
+// A copy that went before its question did: the question goes about the copy that is here now.
+TEST(mirror_repair_a_new_copy_replaces_the_question_about_the_old_one)
+{
+	reconcile::Queue queue;
+	Book book;
+	book.world(7);
+	const Identity old_copy{7, 18, 300, "npc"};
+	const Identity new_copy{7, 18, 301, "npc"};
+	REQUIRE(book.enqueue(queue, 99, old_copy)); // queued, not sent yet
+	CHECK(book.enqueue(queue, 99, new_copy));
+	CHECK_EQ(queue.size(), size_t(1)); // still one entry for the id
+	CHECK(book.sent(99, &new_copy));
+	CHECK(book.accept(99, new_copy, new_copy));
+}
+
+TEST(mirror_repair_verdict_names_tell_the_triggers_apart)
+{
+	const Verdict all[] = {Verdict::Absent, Verdict::Dead, Verdict::Offline, Verdict::OnlineBody, Verdict::OnlineNobody};
+	for (const Verdict a : all)
+	{
+		REQUIRE(verdict_name(a) != nullptr);
+		CHECK(std::string(verdict_name(a)) != "?");
+		for (const Verdict b : all)
+			CHECK(a == b || std::string(verdict_name(a)) != verdict_name(b));
+	}
+	CHECK(std::string(verdict_name(Verdict(200))) == "?");
+}
+
+namespace
+{
+std::string roster_source()
+{
+	std::string path = __FILE__;
+	path.resize(path.find_last_of("\\/") + 1);
+	std::ifstream in(path + "../engine/src/xrGame/coop/coop_roster.cpp", std::ios::binary);
+	std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	src.erase(std::remove(src.begin(), src.end(), '\r'), src.end());
+	return src;
+}
+
+std::string body_of(const std::string& src, const char* head)
+{
+	const size_t first = src.find(head);
+	if (first == std::string::npos)
+		return std::string();
+	const size_t last = src.find("\n}\n", first);
+	return src.substr(first, last == std::string::npos ? std::string::npos : last - first);
+}
+} // namespace
+
+// The client asks about the copy that is here: its identity first, then whether that copy was asked about.
+TEST(mirror_repair_probe_dedupes_by_the_copy_here)
+{
+	const std::string probe = body_of(roster_source(), "void client_probe_mirror(u16 id)");
+	REQUIRE(!probe.empty());
+	const size_t identity = probe.find("mirror_identity(id, generation, identity)");
+	const size_t seen = probe.find("g_mirror_probes.seen(id_host, identity)");
+	const size_t enqueue = probe.find("g_mirror_probes.enqueue(g_rc_repairs, id_host, identity)");
+	CHECK(identity != std::string::npos && seen != std::string::npos && enqueue != std::string::npos);
+	CHECK(identity < seen && seen < enqueue);
+}
+
+// One bounded line per accepted verdict, before the copy is changed: it names what the decider has of the NPC.
+TEST(mirror_repair_verdict_is_named_in_the_log)
+{
+	const std::string dump = body_of(roster_source(), "void client_on_state_dump(PeerId, Reader& r)");
+	REQUIRE(!dump.empty());
+	const size_t accept = dump.find("g_mirror_probes.accept(reply.id, reply.identity, current)");
+	const size_t gate = dump.find("if (log_allowed(g_rc_log))");
+	const size_t line = dump.find("mirror_repair::verdict_name(reply.verdict)");
+	const size_t act = dump.find("switch (reply.verdict)");
+	CHECK(accept != std::string::npos && gate != std::string::npos && line != std::string::npos && act != std::string::npos);
+	CHECK(accept < gate && gate < line && line < act);
 }
 
 TEST(mirror_repair_wire_round_trip_and_bounds)
