@@ -11,8 +11,9 @@ local function check(ok, name)
 	end
 end
 
-local function fixture(line)
-	local f = { log = {}, now = 0, executed = {} }
+-- timer_us: what the engine's profile_timer reads after a dump (nil: an exe without profile_timer)
+local function fixture(line, timer_us)
+	local f = { log = {}, now = 0, executed = {}, timers = 0 }
 	local env = setmetatable({
 		command_line = function() return line or "-coop_perf" end,
 		RegisterScriptCallback = function(event, callback)
@@ -31,6 +32,20 @@ local function fixture(line)
 			}
 		end,
 	}, { __index = _G })
+	if timer_us then
+		env.profile_timer = function()
+			f.timers = f.timers + 1
+			local on, spent = false, 0
+			return {
+				start = function() on = true end,
+				stop = function()
+					if on then spent = timer_us end
+					on = false
+				end,
+				time = function() return spent end,
+			}
+		end
+	end
 	env._G = env
 	local chunk, err = loadfile(path)
 	assert(chunk, "probe missing or invalid: " .. tostring(err))
@@ -169,6 +184,58 @@ run("bench_toggle_refused_in_a_session_run", function()
 		check(#session_commands(f) == 0, "no_switch_for: " .. line)
 		check(count_matching(f.log, "[coop-perf] ! bench toggle refused") == 1, "refusal_logged_for: " .. line)
 	end
+end)
+
+-- The probe's own dumps (coop_ini_stats, coop_memory_map, coop_status: hundreds of log lines on the main thread) stall the
+-- frame they run in, which falls in the window after the sample whose statistics came just before. Each dump is timed and
+-- marked with that window, so tools\stand\perf_single.ps1 leaves the window out of its worst frame.
+local function dump_marks(f)
+	local marks = {}
+	for i, line in ipairs(f.log) do
+		local w, cmd, ms = line:match("^%[coop%-perf%] probe dump in window (%d+): (%S+) took (%S+) ms$")
+		if w then marks[#marks + 1] = { at = i, window = tonumber(w), cmd = cmd, ms = ms } end
+	end
+	return marks
+end
+
+run("probe_dumps_are_marked_with_the_window_they_stall", function()
+	local f = fixture("game.exe -coop_perf", 123456)
+	run_frames(f, 20000 + 7 * 10000 + 100)
+	local marks = dump_marks(f)
+	local want = { { 2, "coop_ini_stats" }, { 3, "coop_memory_map" }, { 4, "coop_status" }, { 7, "coop_status" } }
+	check(#marks == #want, "four_dumps_in_seven_samples: " .. #marks)
+	for i, w in ipairs(want) do
+		local m = marks[i]
+		check(m and m.window == w[1] and m.cmd == w[2], "dump_" .. i .. "_is_" .. w[2] .. "_in_window_" .. w[1])
+		check(m and m.ms == "123.5", "dump_" .. i .. "_took_its_timer_ms: " .. tostring(m and m.ms))
+		-- the mark follows its own command and comes before the next sample's line
+		check(m and f.log[m.at - 1] == "<exec> " .. w[2], "dump_" .. i .. "_marked_right_after_it")
+		local next_sample = index_of(f.log, "[coop-perf] sample " .. w[1])
+		check(m and next_sample and m.at < next_sample, "dump_" .. i .. "_marked_before_window_" .. w[1] .. "_closes")
+	end
+	check(f.timers == #want, "one_timer_per_dump: " .. f.timers)
+	for _, line in ipairs(f.log) do
+		check(not line:find("%", 1, true), "no_unformatted_placeholder: " .. line)
+	end
+end)
+
+run("probe_dumps_are_marked_without_a_timer", function()
+	local f = fixture("game.exe -coop_perf")
+	run_frames(f, 20000 + 3 * 10000 + 100)
+	local marks = dump_marks(f)
+	check(#marks == 3, "three_dumps_in_three_samples: " .. #marks)
+	check(marks[3] and marks[3].window == 4 and marks[3].cmd == "coop_status" and marks[3].ms == "?",
+		"an_exe_without_profile_timer_marks_the_window_with_an_unknown_time")
+end)
+
+run("bench_switch_follows_the_status_mark", function()
+	local f = fixture("game.exe -coop_perf -coop_bench_toggle", 2000)
+	run_frames(f, 20000 + 3 * 10000 + 100)
+	local status = index_of(f.log, "<exec> coop_status")
+	local switch = index_of(f.log, "<exec> coop_host 27995")
+	check(status and switch and status < switch, "status_before_switch")
+	local marks = dump_marks(f)
+	check(marks[3] and marks[3].at == status + 1 and marks[3].ms == "2.0", "the_status_mark_comes_right_after_coop_status")
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

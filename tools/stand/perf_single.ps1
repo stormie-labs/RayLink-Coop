@@ -4,6 +4,8 @@
 # stand's bin (bin_perf) or a test exe the caller puts inside the stand. coop_zz_perf.script logs coop_mapserver_stats every
 # 10 s after 20 s of warm-up and coop_status every 30 s; -Lua adds coop_route's timing, -Items the item_state handlers
 # timed by name (coop_zz_perf_items.script). Not shipped with the game; runs only while no game runs on the machine.
+# The summary's worst frame leaves out the windows the probe marked with one of its own dumps (coop_status and the like stall
+# the frame they run in); it lists them with their own worst.
 #   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Role solo -Label new [-Lua] [-Items] [-Exe <exe in the stand>]
 #   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Role host -Label new [-Lua] [-Items] [-Exe <exe in the stand>]
 #   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Summarize <log>[,<log>...]   one line per run
@@ -47,11 +49,20 @@ $BackupName = '^perf_single_options_[0-9a-f]{12}\.ltx$'  # the only name a run g
 $Need = [int][Math]::Ceiling($WindowS / 10.0)            # coop_zz_perf.script samples every 10 s
 
 # The samples of the window: the first stats line after each "[coop-perf] sample <k>", in order; with $Need only k <= $Need
-# (the requested window), the samples after it are the game still running while it is closed.
+# (the requested window), the samples after it are the game still running while it is closed. dumps: window k -> the probe's
+# own dumps that stalled a frame of it ("<command> <ms> ms"), by the probe's marks.
 function Get-PerfSamples([string[]]$Lines, [int]$Need = 0) {
     $samples = [Collections.Generic.List[object]]::new()
+    $dumps = [Collections.Generic.Dictionary[int, Collections.Generic.List[string]]]::new()
     $k = 0; $taken = $true; $parts = $null
     foreach ($line in $Lines) {
+        $d = [regex]::Match($line, '\[coop-perf\] probe dump in window (\d+): (\S+) took (\S+) ms\s*$')
+        if ($d.Success) {
+            $w = [int]$d.Groups[1].Value
+            if (-not $dumps.ContainsKey($w)) { $dumps[$w] = [Collections.Generic.List[string]]::new() }
+            $dumps[$w].Add("$($d.Groups[2].Value) $($d.Groups[3].Value) ms")
+            continue
+        }
         $s = [regex]::Match($line, '\[coop-perf\] sample (\d+)\s*$')
         if ($s.Success) { $k = [int]$s.Groups[1].Value; $taken = $false; continue }
         if ($k -eq 0 -or ($Need -gt 0 -and $k -gt $Need)) { continue }
@@ -62,7 +73,7 @@ function Get-PerfSamples([string[]]$Lines, [int]$Need = 0) {
                 worst = [int]$m.Groups[2].Value; frames = [int]$m.Groups[3].Value })
         } elseif ($line -match 'coop_mapserver_stats: frame parts') { $parts = $line }
     }
-    return [pscustomobject]@{ list = $samples; parts = $parts }
+    return [pscustomobject]@{ list = $samples; parts = $parts; dumps = $dumps }
 }
 
 # The keys the game was started with, by the engine's own first line ("command line "<exe>" <keys>"); $null without it.
@@ -102,10 +113,14 @@ function Get-PerfSummary([string]$Path, [int]$Need = 0) {
     $name = [IO.Path]::GetFileNameWithoutExtension($Path)
     if (-not ($lines -match '\[coop-perf\] sample 1\s*$')) { throw "${name}: no window samples (no '[coop-perf] sample 1' line)" }
     $window = Get-PerfSamples $lines $Need
-    $n = 0; $frames = 0; $total = 0.0; $worst = 0; $lo = [double]::MaxValue; $hi = 0.0
+    # worst: of the windows the probe's own dumps did not stall (of all of them when every window has one)
+    $n = 0; $frames = 0; $total = 0.0; $worst = 0; $clean = -1; $lo = [double]::MaxValue; $hi = 0.0
+    $dumped = [Collections.Generic.List[string]]::new()
     foreach ($s in $window.list) {
         $n++; $frames += $s.frames; $total += $s.avg * $s.frames
         $worst = [Math]::Max($worst, $s.worst)
+        if ($window.dumps.ContainsKey($s.k)) { $dumped.Add("window $($s.k) worst $($s.worst) ms ($($window.dumps[$s.k] -join ', '))") }
+        else { $clean = [Math]::Max($clean, $s.worst) }
         $lo = [Math]::Min($lo, $s.avg); $hi = [Math]::Max($hi, $s.avg)
     }
     $parts = $window.parts
@@ -113,7 +128,11 @@ function Get-PerfSummary([string]$Path, [int]$Need = 0) {
     $mean = $total / $frames
     $out = [Collections.Generic.List[string]]::new()
     $out.Add([string]::Format($inv, '{0}: samples {1}, frames {2}, avg {3:0.00} ms ({4:0.0} fps), worst {5} ms, sample avg {6:0.0}..{7:0.0} ms',
-        $name, $n, $frames, $mean, (1000.0 / $mean), $worst, $lo, $hi))
+        $name, $n, $frames, $mean, (1000.0 / $mean), $(if ($clean -ge 0) { $clean } else { $worst }), $lo, $hi))
+    if ($dumped.Count) {
+        $head = if ($clean -ge 0) { 'probe dumps left out of worst' } else { 'probe dumps in every window, worst is over all of them' }
+        $out.Add("  ${head}: $($dumped -join '; ')")
+    }
     if ($parts) { $out.Add('  ' + $parts.Trim()) }
     # coop_route's timing: the last block coop_status printed
     $top = -1

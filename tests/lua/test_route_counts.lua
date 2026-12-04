@@ -1,7 +1,8 @@
 -- Anomaly Coop: how gamedata\scripts\coop_route.script counts the calls it routes, and its tick service every(ms, fn).
 -- An owner or view handler runs on every machine (routes::runs_here), so its wrapper does not ask coop.route.runs and counts
 -- its runs in Lua; the counts reach the engine in one coop.route.note_batch call, once a second and before the shim's status
--- line. The engine's totals then equal what one coop.route.note per call gave. A host handler asks and notes on every call.
+-- line. The engine's totals then equal what one coop.route.note per call gave. A host handler asks on every call; its skips
+-- are told at once, its runs are counted with the others (tests/lua/test_route_ran_batch.lua).
 -- every(ms, fn) runs fn through the wrapper its own actor_on_update registration would get (its domain, its skips, its
 -- scope), from one actor_on_update that reads the clock once per frame.
 -- coop_route is Core: the cases run under every answer set of the facade coop_mode. Run: tools\test_lua.cmd route_counts
@@ -76,7 +77,10 @@ for _, mode in ipairs({ "client", "host" }) do
 		if mode == "client" then
 			check(RAN.tm == nil and h_skipped == 3 and h_ran == 0, tag .. ": skipped three times, each told at once")
 		else
-			check(RAN.tm == 3 and h_ran == 3 and h_skipped == 0, tag .. ": ran three times, each told at once")
+			check(RAN.tm == 3 and h_ran == 0 and h_skipped == 0, tag .. ": ran three times, counted here")
+			coop_route.print_status()
+			h_ran = engine_counts("host")
+			check(h_ran == 3, tag .. ": the status line hands the three runs over (got " .. h_ran .. ")")
 		end
 
 		print("== route_counts_every " .. tag)

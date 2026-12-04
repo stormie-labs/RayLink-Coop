@@ -469,6 +469,39 @@ def test_summary_weighs_the_window_samples_only(work):
     assert "frame parts" in out
 
 
+# tools/stand/coop_zz_perf.script marks the window each of its own dumps (coop_status, coop_ini_stats, coop_memory_map) stalls:
+# the probe's stall is not the game's, so that window is left out of the worst frame (its frames still count in the average)
+DUMP_MARK = "[coop-perf] probe dump in window 2: coop_status took 120.5 ms\n"
+DUMP_LOG = (LOG.replace("frame avg 10.0 ms, worst 48 ms, 1000 frames", "frame avg 10.0 ms, worst 160 ms, 1000 frames")
+            .replace("[coop-perf] sample 2\n", DUMP_MARK + "[coop-perf] sample 2\n"))
+
+
+@needs_powershell
+def test_summary_leaves_a_window_with_a_probe_dump_out_of_the_worst_frame(work):
+    out = run("-Summarize", str(write_log(work, DUMP_LOG))).stdout
+    assert re.search(r"samples 2, frames 1500, avg 13\.33 ms \(75\.0 fps\), worst 40 ms, sample avg 10\.0\.\.20\.0 ms", out), out
+    assert "probe dumps left out of worst: window 2 worst 160 ms (coop_status 120.5 ms)" in out, out
+
+
+@needs_powershell
+def test_summary_with_a_probe_dump_in_every_window_takes_the_worst_of_all(work):
+    log = DUMP_LOG.replace("[coop-perf] sample 1\n", "[coop-perf] probe dump in window 1: coop_memory_map took ? ms\n"
+                           "[coop-perf] sample 1\n")
+    out = run("-Summarize", str(write_log(work, log))).stdout
+    assert re.search(r"samples 2, frames 1500, avg 13\.33 ms \(75\.0 fps\), worst 160 ms, ", out), out
+    assert ("probe dumps in every window, worst is over all of them: window 1 worst 40 ms (coop_memory_map ? ms); "
+            "window 2 worst 160 ms (coop_status 120.5 ms)") in out, out
+
+
+@needs_powershell
+def test_summary_ignores_a_probe_dump_after_the_requested_window(work):
+    log = HOST_LINE + DUMP_LOG
+    done = run("-Summarize", str(write_log(work, log)), "-Role", "host", "-WindowS", "10")
+    assert re.search(r"samples 1, frames 500, avg 20\.00 ms \(50\.0 fps\), worst 40 ms", done.stdout), done.stdout
+    assert "probe dumps" not in done.stdout
+    assert done.stdout.rstrip().endswith("perf_single: PASS")
+
+
 @needs_powershell
 def test_summary_of_a_log_with_no_window_says_so(work):
     done = run("-Summarize", str(write_log(work, "[coop-perf] armed\n", "x.log")), ok=False)
