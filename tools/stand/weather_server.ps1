@@ -1,5 +1,5 @@
 # Dev 57 SS. Run on the prepared stand through tools/stand/run_guarded.ps1.param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27995,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -88,7 +88,7 @@ if ($DryRun) {
 }
 
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')$Stand = (Get-StandFullPath $Stand).TrimEnd('\')
-foreach ($path in @('E:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
+foreach ($path in @('C:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
     if (($Stand + '\').StartsWith($path + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'use the game-dev stand' }
 }
 Assert-NoJunction -Dir $Stand

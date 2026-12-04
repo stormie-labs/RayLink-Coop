@@ -2,7 +2,7 @@
 # coop_zz_carry.script checks player state through a group transition (host h, client ag).
 #   powershell -ExecutionPolicy Bypass -File tools\stand\carry_group.ps1
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [int]$Port = 27985,
     [string]$Tag = 'b56',
     [string]$Faction = 'stalker',

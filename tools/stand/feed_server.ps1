@@ -4,7 +4,7 @@
 # writes the feed lines ("[srv] feed: '<nick>' went to <level> (level N)" / "came from").
 # Co-op has no feed lines (the group moves together): no SC scenario.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27995,
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
 $Stand = [System.IO.Path]::GetFullPath($Stand).TrimEnd('\')
-foreach ($dir in @('E:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
+foreach ($dir in @('C:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
     if ($Stand.Equals($dir, [StringComparison]::OrdinalIgnoreCase) -or
         $Stand.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'use a dedicated test stand' }
 }

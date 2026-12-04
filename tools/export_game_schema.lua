@@ -4,7 +4,7 @@
 	(= temp\lua\runlua.exe tools\export_game_schema.lua; runlua.exe passes no arguments, the knobs are environment variables:
 	 COOP_SCHEMA_OUT   the output file (default gamedata/configs/coop/game_schema.json)
 	 COOP_STOCK_TEXT   a folder with the stock string tables <lang>\st_mm_faction_select.xml (default: ..\anomaly-ref\unpacked\
-	                   configs\text, then E:\RayLinkGames\GAMMA\game-dev\gamedata\configs\text))
+	                   configs\text, then C:\RayLinkGames\GAMMA\game-dev\gamedata\configs\text))
 	Loaded with EXPORT_GAME_SCHEMA_AS_LIBRARY = true it only returns its functions (tests\lua\test_game_schema_export.lua).
 
 	What it reads, all of it as the game has it now:
@@ -31,7 +31,7 @@ M.OUT = os.getenv("COOP_SCHEMA_OUT") or "gamedata/configs/coop/game_schema.json"
 M.LANGS = { "rus", "eng" }
 M.REPO_TEXT = { "st_coop_game.xml", "st_coop_newgame.xml" }
 M.STOCK_TEXT = "st_mm_faction_select.xml"
-M.STOCK_DIRS = { os.getenv("COOP_STOCK_TEXT"), "../anomaly-ref/unpacked/configs/text", "E:/RayLinkGames/GAMMA/game-dev/gamedata/configs/text" }
+M.STOCK_DIRS = { os.getenv("COOP_STOCK_TEXT"), "../anomaly-ref/unpacked/configs/text", "C:/RayLinkGames/GAMMA/game-dev/gamedata/configs/text" }
 M.NO_STOCK = "no stock string table"
 -- The factions of the stock new game screen (ui_mm_faction_select.script UINewGame: table_faction, in the order of its grid
 -- faction_cell, row by row). renegade, greh and isg are there only when [unlocked_factions] of the player's axr_options.ltx says so

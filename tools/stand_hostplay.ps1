@@ -1,6 +1,6 @@
 # The co-op stand (SC of docs/MODES.md section 10): HEAD's gamedata deployed first (tools\stand\stand_head.py; refused
 # while a working tree has product changes), then every co-op scenario of tools\stand (tracked) through
-# tools\stand\run_guarded.ps1 on the stand E:\RayLinkGames\GAMMA\game-dev, each scenario's output judged (its pass lines
+# tools\stand\run_guarded.ps1 on the stand C:\RayLinkGames\GAMMA\game-dev, each scenario's output judged (its pass lines
 # present; no FATAL ERROR / LUA error / lower-case Lua stack traceback / "! [coop" line outside the allow-list of tools\stand_common.ps1).
 # All passed: the mark temp\gates\hostplay.ok (both HEAD ids, the exe's SHA-256, the time, the digests of the scenario
 # files and of the deployed gamedata) that tools\check_gates.py demands for co-op and Core changes.
@@ -12,7 +12,7 @@
 # the stand at once if a game outside the stand starts. About 20-30 minutes.
 param(
     [string]$Tag = 'b57',
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [string[]]$Only,
     [switch]$NoMark,
     # the stand's build: gamma (the launcher's G.A.M.M.A. stand, the default) or anomaly (a plain install that

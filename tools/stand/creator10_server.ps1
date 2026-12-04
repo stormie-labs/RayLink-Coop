@@ -1,6 +1,6 @@
 # Dev 57 A-S7, Server. The staged creator makes ten personal map transitions; the other player stays live.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27993,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,

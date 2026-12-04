@@ -16,7 +16,7 @@
 # The log goes to <OutDir>\<Label>_perf_single_<Role>.log, its summary next to it (.summary.txt). The last line is
 # "perf_single: PASS" or "perf_single: FAIL (<why>)".
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [ValidateSet('solo', 'host')][string]$Role = '',
     [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Label = 'perf',
     [string]$Exe = '',                    # a test exe inside the stand (not its bin); default: the copy bin_perf of bin
