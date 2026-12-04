@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - HUD "Visor": the compass arc (gamedata\scripts\coop_hud_compass.script).
 	Marker data: docs\HUD_V2.md. Layout configs\ui\ui_coop_compass.xml (+ _16, the same nodes),

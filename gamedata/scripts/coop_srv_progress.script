@@ -1,4 +1,4 @@
--- Server (srv): map observations up to the world keeper, checked skill levels back to the map.
+-- Сервер (srv): map observations up to the world keeper, checked skill levels back to the map.
 -- The flat event codec carries the t and s tables as coop_mods_core serialized strings.
 -- A map asks for {c,e}. The keeper replies with {c,e,g,q,s}: assignment generation,
 -- last merged batch number and checked skills. A data batch {c,e,g,q,t} advances q by one.

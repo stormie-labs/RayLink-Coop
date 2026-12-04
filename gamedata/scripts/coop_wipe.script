@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - tasks when the whole group is dead (gamedata\scripts\coop_wipe.script), F3 task 16.
 	Spec: docs\CHECKPOINTS_DEATH.md section 6. Table: configs\coop_wipe_tasks.ltx.

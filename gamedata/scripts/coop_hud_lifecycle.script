@@ -1,6 +1,6 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
-	Anomaly Coop - the life cycle of the HUD (TZ Р38). Ядро: every process, every mode, single player too; it is a crash
-	fix, not a co-op feature.
+	Manage the HUD life cycle in every process, including single player, to prevent crashes on HUD rebuild.
 
 	The rule: no Lua handle to a freed HUD window survives a HUD rebuild.
 
@@ -15,9 +15,8 @@
 	keeps the layout of the size its MsgConfig was read for.
 
 	One place for the rule: every script that keeps such a handle across frames has an adapter here, or is marked safe in
-	tests\lua\test_hud_holders_scan.lua, which reads the stand's scripts and fails on a holder that is neither (that is how a
-	mod added later is caught). The adapters use the addons' own functions where the addons have them and never edit their
-	files (they are hard links of the profile, TZ Р21).
+	tests/lua/test_hud_holders_scan.lua checks that every holder uses one of these two mechanisms. The adapters call the
+	addons' own functions and leave their files intact because the profile uses hard links.
 
 	An adapter: { scripts = { <script> = { <kind>, ... } }, drop = function() end, rebuild = function(main) end }
 	  scripts  what the scan finds in the addon and the adapter answers for (kinds: main, anchor, static, dialog; the test

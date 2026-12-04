@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - client guards for mod item paths that duplicate or lose items on a co-op client
 	(gamedata\scripts\coop_mods_guard.script). A function a client cannot do safely without ids of its own is refused with a
@@ -238,7 +239,7 @@ local function lease_waiting(wpn) return id_waiting(id_of(wpn)) end
 local function swap_ready(wpn, holder)
 	local a = db.actor
 	local pid = holder or holder_id(wpn)
-	return core.live_client() and a ~= nil and pid ~= nil and pid == id_of(a) and lease_ids() >= SWAP_IDS
+	return core.live_player_mirror() and a ~= nil and pid ~= nil and pid == id_of(a) and lease_ids() >= SWAP_IDS
 		and not lease_waiting(wpn)
 end
 
@@ -246,7 +247,7 @@ end
 local function swap_guard(when)
 	return function(orig)
 		return function(...)
-			if core.is_client() then
+			if coop_mode.is_player_mirror() then
 				local wpn, holder = when(...)
 				if wpn ~= nil then
 					if not swap_ready(wpn, holder) then
@@ -322,7 +323,7 @@ end
 -- attach_scope with the addon's release held when the call made a clone of ours (a client: the clone has its leased id)
 local function fit_after_answer(orig)
 	return function(item, weapon, ...)
-		if not core.is_client() then return orig(item, weapon, ...) end
+		if not coop_mode.is_player_mirror() then return orig(item, weapon, ...) end
 		local addon = id_of(item)
 		if addon ~= nil and fits[addon] then
 			stats.fit_waits = stats.fit_waits + 1
@@ -330,7 +331,7 @@ local function fit_after_answer(orig)
 			return nil
 		end
 		local real_clone, real_release = rawget(_G, "alife_clone_weapon"), rawget(_G, "alife_release")
-		if not (core.live_client() and addon ~= nil and type(real_clone) == "function" and type(real_release) == "function") then
+		if not (core.live_player_mirror() and addon ~= nil and type(real_clone) == "function" and type(real_release) == "function") then
 			return orig(item, weapon, ...)
 		end
 		local made, held
@@ -399,7 +400,7 @@ end
 
 local function cond_create(orig)
 	return function(section, owner, t, ...)
-		local cond = core.live_client() and type(t) == "table" and t.ammo == nil and t.uses == nil
+		local cond = core.live_player_mirror() and type(t) == "table" and t.ammo == nil and t.uses == nil
 			and section_exists(section) and own_actor(owner) and degradable(section) and item_condition(section, t)
 		if cond then
 			local se = unregistered(section)
@@ -446,7 +447,7 @@ end
 local function deferred(label)
 	return function(orig)
 		return function(...)
-			if not core.live_client() then return orig(...) end
+			if not core.live_player_mirror() then return orig(...) end
 			return with_deferred_creates(label, orig, ...)
 		end
 	end
@@ -521,7 +522,7 @@ end
 local function settle_after(window_of)
 	return function(orig)
 		return function(self, ...)
-			if not core.is_client() then return orig(self, ...) end
+			if not coop_mode.is_player_mirror() then return orig(self, ...) end
 			if settling then
 				stats.settling_refused = stats.settling_refused + 1
 				tell(TXT_SETTLING)
@@ -593,7 +594,7 @@ local late  -- { item, deadline }
 
 local function inspect_guard(orig)
 	return function(...)
-		if not core.is_client() then return orig(...) end
+		if not coop_mode.is_player_mirror() then return orig(...) end
 		local ticket = { cancelled = false, n = 0 }
 		local lvl = level
 		local real_add = lvl.add_call
@@ -662,7 +663,7 @@ end
 -------------------------------------------------------------------------------
 local function own_ammo_only(orig)
 	return function(obj, npc, ...)
-		if core.is_client() and npc ~= nil and npc:id() ~= db.actor:id() then return true end
+		if coop_mode.is_player_mirror() and npc ~= nil and npc:id() ~= db.actor:id() then return true end
 		return orig(obj, npc, ...)
 	end
 end
@@ -681,7 +682,7 @@ end
 local function pending_mutation(orig)
 	return function(obj, ...)
 		local id = type(obj) == "number" and obj or id_of(obj)
-		if core.is_client() and id ~= nil and id_waiting(id) then refuse_swap() return nil end
+		if coop_mode.is_player_mirror() and id ~= nil and id_waiting(id) then refuse_swap() return nil end
 		return orig(obj, ...)
 	end
 end
@@ -782,7 +783,7 @@ end
 
 local function no_stashes(orig)
 	return function(...)
-		if not core.is_client() then return orig(...) end
+		if not coop_mode.is_player_mirror() then return orig(...) end
 		local ok, found = pcall(orig, ...)
 		if ok and type(found) == "table" and next(found) ~= nil then tell_stash() end
 		return {}
@@ -793,7 +794,7 @@ end
 local function no_stash_arg(index)
 	return function(orig)
 		return function(...)
-			if not core.is_client() then return orig(...) end
+			if not coop_mode.is_player_mirror() then return orig(...) end
 			local args = core.pack(...)
 			if args[index] ~= nil then
 				args[index] = nil
@@ -964,7 +965,7 @@ end
 local next_check = 0
 
 local function actor_on_update()
-	if not core.is_client() then return end
+	if not coop_mode.is_player_mirror() then return end
 	local now = time_global()
 	inspect_tick(now)
 	fit_tick(now)

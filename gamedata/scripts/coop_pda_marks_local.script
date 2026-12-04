@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Core: the map authority describes squads and NPC assignments; the player draws the PDA view.
 -- Co-op: the host owns the map and uses the same facts locally. Clients request its current map facts.
 -- Server: the world forwards requests; the map authority answers with the facts of the requester's map.

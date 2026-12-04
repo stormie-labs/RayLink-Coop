@@ -530,7 +530,7 @@ local function wrap_campfire(name, on)
 	if type(f) ~= "function" or orig[name] then return end
 	orig[name] = f
 	bc[name] = function(a, b)
-		if not P.client_live() then return f(a, b) end
+		if not P.live_player_mirror() then return f(a, b) end
 		-- go_on(obj, cf) / go_off(cf): the stock code runs (effects, message, matches use); its turn_on is
 		-- refused here by the engine, so the host is asked. rain_pass decides whether lighting worked.
 		local cf = on and b or a
@@ -764,7 +764,7 @@ local function install()
 	if tm and type(tm.plant_bomb) == "function" then
 		orig.plant = tm.plant_bomb
 		tm.plant_bomb = function(obj, mode, delay)
-			if P.client_live() then return client_plant(obj, mode, delay) end
+			if P.live_player_mirror() then return client_plant(obj, mode, delay) end
 			return orig.plant(obj, mode, delay)
 		end
 	end

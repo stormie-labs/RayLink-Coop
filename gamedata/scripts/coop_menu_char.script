@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - new character for a joining player (W4 menu), gamedata\scripts\coop_menu_char.script
 	Port of xrRazom's peer faction screen on our architecture. Layout: the stock configs\ui\ui_mm_faction_select.xml
@@ -792,18 +793,11 @@ local function level_name()
 	return ok and type(n) == "string" and n or nil
 end
 
--- The player's colour (W6 palette, slot = peer id): r, g, b.
+-- Use the player's seat colour and keep the default if reading the palette fails.
 local function own_color()
-	local al = rawget(_G, "coop_allies")
-	if al == nil then
-		local ok, m = pcall(function() return coop_allies end)
-		al = ok and m or nil
-	end
 	local peer = api and api.self_id and api.self_id() or 1
-	if type(al) == "table" and al.color then
-		local ok, r, g, b = pcall(al.color, peer)
-		if ok and r then return r, g, b end
-	end
+	local ok, r, g, b = pcall(coop_allies.color, peer)
+	if ok and r then return r, g, b end
 	return 83, 140, 224
 end
 
@@ -1641,14 +1635,7 @@ end
 
 -- Event handlers at load time (like coop_settings): they must exist before the first event of this world.
 if api then
-	local cm = rawget(_G, "coop_main")
-	if cm == nil then
-		local ok, m = pcall(function() return coop_main end)
-		cm = ok and m or nil
-	end
-	if cm and cm.add_event_handler then
-		cm.add_event_handler("menu.char_offer", on_offer)
-		cm.add_event_handler("menu.new_character", on_new_character)
-		cm.add_event_handler("menu.char_result", on_result)
-	end
+	coop_main.add_event_handler("menu.char_offer", on_offer)
+	coop_main.add_event_handler("menu.new_character", on_new_character)
+	coop_main.add_event_handler("menu.char_result", on_result)
 end

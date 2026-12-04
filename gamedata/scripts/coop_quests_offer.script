@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - task offers prepared where the player stands (gamedata\scripts\coop_quests_offer.script).
 	Ports the offer half of xrRazom's xrr_patch_quests + xrr_quest_serialize + xrr_patch_pda_taskboard.
@@ -517,7 +518,7 @@ end
 
 -- Client: asks the host for the offer of one NPC (local object). board = from the PDA taskboard.
 function request_offer(npc, kind, board)
-	if not qc.client_live() then return false end
+	if not qc.live_player_mirror() then return false end
 	local host_id = offer_target(npc)
 	if not host_id then return false end
 	local id = npc:id()
@@ -572,7 +573,7 @@ end
 
 -- The world server relays a map server's reply with origin 0 (coop_script.cpp, server_on_script_event).
 local function client_on_offer_t(t, from)
-	if from ~= 0 or not qc.is_client() then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() then return end
 	local inc = incoming[tonumber(t.q)]
 	if not (inc and type(t.i) == "string" and t.i ~= "") then return end
 	local d = { vars = {}, msgs = {} }
@@ -603,7 +604,7 @@ local function client_on_offer_t(t, from)
 end
 
 local function client_on_offer(t, from)
-	if from ~= 0 or not qc.is_client() then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() then return end
 	local q = tonumber(t.q)
 	local inc = q and incoming[q]
 	incoming[q or -1] = nil
@@ -665,7 +666,7 @@ local function talking_npc()
 end
 
 local function on_gui_show(name)
-	if name ~= "Dialog" or not qc.client_live() then return end
+	if name ~= "Dialog" or not qc.live_player_mirror() then return end
 	local npc = talking_npc()
 	if npc then request_offer(npc) end
 end
@@ -735,7 +736,7 @@ local function patch_client()
 	if a and type(a.generate_available_tasks) == "function" then
 		local orig = a.generate_available_tasks
 		a.generate_available_tasks = function(npc, is_sim, ...)
-			if not (qc.client_live() and npc) then return orig(npc, is_sim, ...) end
+			if not (qc.live_player_mirror() and npc) then return orig(npc, is_sim, ...) end
 			local id = npc:id()
 			local o = fresh_offer(id, is_sim and "sim" or "dyn")
 			if not o then
@@ -766,7 +767,7 @@ local function patch_client()
 	if dialogs and type(dialogs.text_npc_has_task) == "function" then
 		local orig = dialogs.text_npc_has_task
 		dialogs.text_npc_has_task = function(a1, b1, ...)
-			if qc.client_live() then
+			if qc.live_player_mirror() then
 				local ok, res = pcall(client_task_text, a1, b1)
 				if ok and res then return res end
 				if not ok then qc.report(TAG, "offer text", res) end
@@ -810,7 +811,7 @@ local function patch_taskboard()
 	local orig_details = pt.get_details
 	if type(orig_refresh) == "function" and type(pt.get_nearby_npcs) == "function" and type(pt.refresh_tasks) == "function" then
 		tab.OnBtnRefreshClicked = function(self, ...)
-			if not qc.client_live() then return orig_refresh(self, ...) end
+			if not qc.live_player_mirror() then return orig_refresh(self, ...) end
 			if self.task_list and self.task_list.RemoveAll then self.task_list:RemoveAll() end
 			local npcs = {}
 			local ok, list = pcall(pt.get_nearby_npcs)
@@ -824,7 +825,7 @@ local function patch_taskboard()
 	end
 	if type(orig_prepare) == "function" then
 		pt.prepare_task = function(task_data, ...)
-			if not (qc.client_live() and type(task_data) == "table") then return orig_prepare(task_data, ...) end
+			if not (qc.live_player_mirror() and type(task_data) == "table") then return orig_prepare(task_data, ...) end
 			local o = offers[task_data.npc_id]
 			local d = o and o.complete and o.tasks[task_data.task_id]
 			if not d then return orig_prepare(task_data, ...) end
@@ -849,7 +850,7 @@ local function patch_taskboard()
 	if type(orig_details) == "function" then
 		pt.get_details = function(task_info, ...)
 			local res = orig_details(task_info, ...)
-			if res or not (qc.client_live() and type(task_info) == "table") then return res end
+			if res or not (qc.live_player_mirror() and type(task_info) == "table") then return res end
 			local tid = task_info.task_id
 			-- the offer of the NPC the row belongs to; another NPC's offer of that task when the row does not say whose it is
 			local own = offers[task_info.npc_id]

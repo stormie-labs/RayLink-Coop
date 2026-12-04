@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - allies UI (W6): map spot types of other players (gamedata\scripts\modxml_coop_allies.script)
 	The modxml_ prefix makes dxml_core call on_xml_read() at script start-up, before the engine first reads

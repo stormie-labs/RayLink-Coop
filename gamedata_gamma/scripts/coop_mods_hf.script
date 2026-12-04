@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - 245- Hideout Furniture - Aoldri (gamedata\scripts\coop_mods_hf.script): bind_hf_base,
 	bind_workshop_furniture, hf_monkeypatches, hf_obj_manager, placeable_furniture, placeable_radio, ui_furniture_light,

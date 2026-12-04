@@ -1,3 +1,4 @@
+-- Сервер (srv): слой режима Сервер (docs/MODES.md)
 -- Server: route debug commands from the world decider to the authority of a map (docs/DEBUG_DESIGN.md B.6, B.10).
 -- coop.dbg.run: world -> map, checked args plus _c, _rid and _peer (0 for a console command without a player).
 -- coop.dbg.done: map -> world, correlated by rid and the transport bridge. coop.dbg.note: world -> requester.

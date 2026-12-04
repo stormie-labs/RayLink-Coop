@@ -83,7 +83,7 @@ local function install_swap(at_first_update)
 	core.wrap(j, "try_replace_part", "arti_jamming.try_replace_part", function(orig)
 		WPO.orig_replace = orig
 		local function routed(wpn, parts, part, using_tool, ...)
-			if not (core.is_client() and wpn and part and parts) then return orig(wpn, parts, part, using_tool, ...) end
+			if not (coop_mode.is_player_mirror() and wpn and part and parts) then return orig(wpn, parts, part, using_tool, ...) end
 			local wpn_own, part_own = core.actor_carries(wpn:id()), core.actor_carries(part:id())
 			if wpn_own and part_own then return orig(wpn, parts, part, using_tool, ...) end
 			local sec = part:section()

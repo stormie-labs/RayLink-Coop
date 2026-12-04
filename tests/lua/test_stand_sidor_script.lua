@@ -61,7 +61,7 @@ local function fixture(line, opts)
 			object_by_id = function(id) return w.byid[id] end,
 		},
 		axr_task_manager = a,
-		coop_quests_core = { client_live = function() return true end },
+		coop_quests_core = { live_player_mirror = function() return true end },
 		coop_util = { module = function(name) return name == "pda_taskboard" and w.board or nil end },
 		coop_quests_offer = {
 			request_offers = function(npcs, done, board)

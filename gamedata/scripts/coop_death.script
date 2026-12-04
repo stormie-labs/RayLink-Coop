@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - death on the Lua side (gamedata\scripts\coop_death.script), F3 task 15.
 	Spec: docs\CHECKPOINTS_DEATH.md section 3. The host decides everything that matters (coop_survival.cpp, coop_death.cpp: who

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the HUD: reviving a teammate (gamedata\scripts\coop_hud_revive.script). Spec: docs\HUD_V2.md,
 	"Revive an ally", the picture docs\hud\revive_concept.png. Layout: configs\ui\ui_coop_revive.xml (+ _16), textures

@@ -332,7 +332,7 @@ local function on_travel(t, from)
 end
 
 local function client_on_wish(t, from)
-	if from ~= 0 or not (qc.is_client() and db.actor) then return end
+	if from ~= 0 or not (coop_mode.is_player_mirror() and db.actor) then return end
 	local list, names = {}, {}
 	for i = 1, math_min(tonumber(t.n) or 0, MAX_CHOICES) do
 		names[i] = tostring(t["s" .. i])
@@ -413,7 +413,7 @@ local function install()
 	if type(stock_decline) == "function" then
 		dw.osoznanie_decline = function(npc, actor)
 			local r = stock_decline(npc, actor)
-			if qc.client_live() then
+			if qc.live_player_mirror() then
 				qc.request_host_action("oso_decline", {})
 			elseif qc.host_party() then
 				logic().relay_to_all("teleport_actor", OSO_ARGS)
@@ -429,7 +429,7 @@ function on_game_start()
 	qc.register_host_action("oso_decline", host_oso_decline)
 	qc.on("wish", client_on_wish, TAG)
 	qc.on("zone_gone", function(_, from)
-		if from == 0 and qc.is_client() then show_zone_gone() end
+		if from == 0 and coop_mode.is_player_mirror() then show_zone_gone() end
 	end, TAG)
 	local C = wire()
 	if C then

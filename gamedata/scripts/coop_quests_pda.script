@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - PDA of the group (gamedata\scripts\coop_quests_pda.script).
 	Ports xrRazom's xrr_patch_pda, xrr_patch_encyclopedia, xrr_patch_encyclopedia_messages_restored
@@ -105,7 +106,7 @@ local function host_on_rank_req(t, from)
 end
 
 local function client_on_rank(t, from)
-	if from ~= 0 or not qc.is_client() then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() then return end
 	local q, part, parts = tonumber(t.q), tonumber(t.k), tonumber(t.m)
 	if not (q and part and parts and parts <= 20) then return end
 	if not rank.parts or rank.parts.q ~= q then rank.parts = { q = q, got = 0, list = {} } end
@@ -160,7 +161,7 @@ local function patch_rankings()
 	local p = coop_util.module("pda")
 	if not (type(p) == "table" and type(p.calculate_rankings) == "function") then return end
 	local size_of = function() return p.get_rankings_array_size and p.get_rankings_array_size() or 100 end
-	local function cached() return qc.client_live() and rank.cache ~= nil end
+	local function cached() return qc.live_player_mirror() and rank.cache ~= nil end
 	local stock_list
 	local function stock_entry_ok(index)
 		if not p.get_coc_ranking_list then return true end
@@ -177,7 +178,7 @@ local function patch_rankings()
 
 	local calc = p.calculate_rankings
 	p.calculate_rankings = function(...)
-		if not qc.client_live() then return calc(...) end
+		if not qc.live_player_mirror() then return calc(...) end
 		local t = time_global()
 		if t - rank.last_req >= RANK_COOLDOWN and db.actor then
 			rank.last_req = t
@@ -415,7 +416,7 @@ local function patch_npc_pda()
 	local cls = tab.pda_npc_tab
 	coop_mods_core.wrap(cls, "OnSelectMessage", "pda.select_message", function(sel)
 		return function(self, ...)
-			if not qc.client_live() then return sel(self, ...) end
+			if not qc.live_player_mirror() then return sel(self, ...) end
 			local msg
 			pcall(function()
 				local item = self.message_list:GetSelectedItem()
@@ -491,7 +492,7 @@ end
 -- Client: the host revealed the stash this player's PDA message points to, or a task's reward did (coop_tasks). b: the stash
 -- in host numbering. A notification override can describe the stash using stock point names in this machine's language.
 local function client_on_treasure(t, from)
-	if from ~= 0 or not qc.is_client() then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() then return end
 	local nm = coop_util.module("news_manager")
 	local helper = coop_util.module("dynamic_news_helper")
 	local b = tonumber(t.b)
@@ -506,7 +507,7 @@ end
 -- Client opened an inventory box: the host fills a revealed stash (its callback does not run here).
 local box_last = {}
 local function client_box_use(box, who)
-	if not (qc.client_live() and box and IsInvbox and IsInvbox(box)) then return end
+	if not (qc.live_player_mirror() and box and IsInvbox and IsInvbox(box)) then return end
 	if who and db.actor and who:id() ~= db.actor:id() then return end
 	local id = box:id()
 	local t = time_global()
@@ -740,7 +741,7 @@ end
 local function announce_ency(s)
 	if ency.applying or not coop_util.active() then return end
 	if coop_mode.is_player_mirror() then
-		if qc.client_live() then qc.send("ency", { s = s }, 0) end
+		if qc.live_player_mirror() then qc.send("ency", { s = s }, 0) end
 	elseif coop_mode.leads_for_world_elsewhere() then
 		qc.send("ency", { s = s, n = level_nick() }, 0)
 	elseif qc.host_party() then
@@ -768,7 +769,7 @@ local function on_ency(t, from)
 	else
 		local fresh = apply_ency(t.s)
 		-- applied while this machine loads the host's world: silent (no spam at join)
-		if fresh and qc.client_live() then announce_other(t.s, nick) end
+		if fresh and qc.live_player_mirror() then announce_other(t.s, nick) end
 	end
 end
 
@@ -828,7 +829,7 @@ local function patch_achv_money()
 		local orig = ga[key]
 		if type(orig) == "function" then
 			ga[key] = function(...)
-				if not qc.client_live() then return orig(...) end
+				if not qc.live_player_mirror() then return orig(...) end
 				SendScriptCallback("actor_on_achievement_earned", name, money.news)
 			end
 		end
@@ -912,7 +913,7 @@ local function claim_achv(name)
 end
 
 local function retry_claims()
-	if next(claims) == nil or not qc.client_live() then return end
+	if next(claims) == nil or not qc.live_player_mirror() then return end
 	local t = time_global()
 	local key = session_key()
 	for name, c in pairs(claims) do
@@ -959,7 +960,7 @@ local function apply_achv(name, nick)
 	achv_applying = true
 	local ok, err
 	if type(f) == "function" then
-		if qc.is_client() then
+		if coop_mode.is_player_mirror() then
 			-- "Tourist" stashes are the host's
 			local tm = coop_util.module("treasure_manager")
 			local crs = tm and tm.create_random_stash
@@ -976,13 +977,13 @@ local function apply_achv(name, nick)
 	if not ok then qc.report(TAG, "achievement " .. name, err) end
 	stats.achv_in = stats.achv_in + 1
 	-- the money of it is the host's: tell it this player has earned the achievement (repeated until it answers)
-	if ok and ACHV_MONEY[name] and qc.client_live() then claim_achv(name) end
+	if ok and ACHV_MONEY[name] and qc.live_player_mirror() then claim_achv(name) end
 end
 
 local function on_earned(name)
 	if achv_applying or type(name) ~= "string" or not coop_util.active() then return end
 	if coop_mode.is_player_mirror() then -- as announce_ency (A-S5S)
-		if qc.client_live() then qc.send("achv", { a = name }, 0) end
+		if qc.live_player_mirror() then qc.send("achv", { a = name }, 0) end
 	elseif coop_mode.leads_for_world_elsewhere() then
 		qc.send("achv", { a = name, n = level_nick() }, 0)
 	elseif qc.host_party() then

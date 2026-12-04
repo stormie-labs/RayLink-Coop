@@ -4,7 +4,7 @@
 	coop_srv_tasks calls unpack_payload to decode the task effects reported by map servers.
 		EV_*                        the task events on the wire
 		log, stats, report          the "[coop-tasks]" log line, the counters coop_status prints, a fault counted and logged
-		world_active, mirrors_tasks, client_live, is_task, self_peer, players, to_host_id, to_local_id, tmgr, now
+		world_active, client_live, is_task, self_peer, players, to_host_id, to_local_id, tmgr, now
 		pack, unpack_payload, esc, unesc, digest
 		                            the payload codec: "k=v;k=v" of scalars, a value may be one level of flat table
 		var_value_ok, actor_pstor, is_task_key, task_vars, local_tasks, is_local, bounties, is_shared_key
@@ -58,14 +58,13 @@ function report(what, err)
 end
 
 function world_active() return active() and coop_mode.decides_world() end
--- A map server mirrors the world's task state even while it leads its own level.
-function mirrors_tasks() return active() and not coop_mode.decides_world() end
 -- A task of the stock manager is a luabind object, type() says "userdata"; a client's mirror stub is a Lua table.
 function is_task(t)
 	local kind = type(t)
 	return kind == "userdata" or kind == "table"
 end
-function client_live() return mirrors_tasks() and api.is_live() == true end
+-- A map server follows the world task state while it leads its own level.
+function client_live() return coop_mode.follows_world() and api.is_live() == true end
 
 function self_peer()
 	local ok, v = pcall(api.self_id)

@@ -1,4 +1,4 @@
--- Anomaly Coop Lua tests: a fake of the game UI that frees what the engine frees on a HUD rebuild (TZ Р38). Not shipped.
+-- Fake the game UI in Lua tests so a HUD rebuild frees the same objects as the engine does.
 --
 --   local HUD = dofile("tests/lua/support/hud_fake.lua")
 --   local ui = HUD.install(E)    E: a machine environment (tests/lua/support/harness_npc.lua). Adds ActorMenu, get_hud,

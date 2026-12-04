@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the settings of the host's game, the host's side (gamedata\scripts\coop_game_settings.script)
 	docs\GAME_SETTINGS.md 3.2-3.5, 4.3, 5. The catalog is coop_game_schema, the record coop_game_record (pure logic); this

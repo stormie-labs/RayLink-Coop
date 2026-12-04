@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: every player is an enemy, a target and a witness for the NPCs.
 

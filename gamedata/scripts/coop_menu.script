@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the co-op window of the main menu, gamedata\scripts\coop_menu.script
 	"Chronicle + map": the games on the left, the art of a level over the

@@ -164,7 +164,7 @@ local function host_gs_pick(t, from)
 end
 
 local function client_gs_key(key)
-	if not (core.live_client() and db.actor) then return end
+	if not (core.live_player_mirror() and db.actor) then return end
 	if dik_to_bind(key) ~= key_bindings.kUSE then return end
 	if _GUIs and not is_empty(_GUIs) then return end
 	if not game.hud_motion_allowed() or game.only_movekeys_allowed() then return end
@@ -256,7 +256,7 @@ local function await_client()
 	if settled then return true end
 	if coop_mode.decides_world() or coop_mode.leads_here() then
 		settled = true
-	elseif core.is_client() then
+	elseif coop_mode.is_player_mirror() then
 		settled = true
 		local ok, e = pcall(gs_clear_local_table)
 		if not ok then core.report(TAG, "glowstick table", e) end

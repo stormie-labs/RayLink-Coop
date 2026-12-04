@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - world group: small fixes of mods whose route alone cannot do it (gamedata\scripts\coop_world_compat.script)
 
@@ -28,7 +29,7 @@ local next_loot = 0
 -- PDA rankings
 -------------------------------------------------------------------------------
 local function actor_on_info_callback(actor, info)
-	if info ~= "ui_pda" or not P.client_live() then return end
+	if info ~= "ui_pda" or not P.live_player_mirror() then return end
 	local p = coop_util.module("pda")
 	if p and p.calculate_rankings then
 		stats.rankings = stats.rankings + 1
@@ -61,7 +62,7 @@ local function own_companions()
 end
 
 local function on_key_release(key)
-	if not P.client_live() then return end
+	if not P.live_player_mirror() then return end
 	local bind = dik_to_bind(key)
 	for _, c in ipairs(CYCLES) do
 		if bind == key_bindings[c.bind] then

@@ -215,6 +215,7 @@ coop = {
 
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
+local registry_ok, registry = pcall(load_module, "coop_debug_cmds")
 local client = load_module("coop_debug_client")
 local dui = load_module("coop_debug_ui")
 client.on_game_start()
@@ -655,7 +656,7 @@ check(#bad == 0, "every request is a flat table of its class (" .. table.concat(
 
 -- The contract with the server's registry (coop_debug_cmds, package 2): every request names a command of that class, and
 -- its arguments pass the server's own schema check.
-local okr, R = pcall(load_module, "coop_debug_cmds")
+local okr, R = registry_ok, registry
 check(okr and type(R) == "table" and type(R.validate) == "function", "the server's command registry loads (" .. tostring(okr and "" or R) .. ")")
 if okr and type(R) == "table" and type(R.validate) == "function" then
 	local wrong = {}

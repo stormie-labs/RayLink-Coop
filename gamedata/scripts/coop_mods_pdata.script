@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - per-player m_data of third-party mods (gamedata\scripts\coop_mods_pdata.script).
 
@@ -418,7 +419,7 @@ local function collect()
 end
 
 local function client_report(force)
-	if #order == 0 or st.foreign or not core.live_client() then return end
+	if #order == 0 or st.foreign or not core.live_player_mirror() then return end
 	if st.kept then
 		if time_global() - st.kept_at < KEPT_MS then return end
 		st.kept = false -- the load it was kept for never came: this world goes on, and so do its reports
@@ -450,7 +451,7 @@ end
 -- its record is not what this load reads.
 function keep_for_load(epoch)
 	epoch = tonumber(epoch)
-	if #order == 0 or not epoch or st.foreign or not core.live_client() then return false end
+	if #order == 0 or not epoch or st.foreign or not core.live_player_mirror() then return false end
 	local s, why = core.ser(collect())
 	if not s then
 		core.report("pdata", "serialize", why)
@@ -591,7 +592,7 @@ end
 -------------------------------------------------------------------------------
 local function actor_on_update()
 	if late.save ~= nil then restore_late() end -- a save loaded before the session: its records once the session runs
-	if core.is_client() then client_report(false) end
+	if coop_mode.is_player_mirror() then client_report(false) end
 end
 
 local function install_load_hook()

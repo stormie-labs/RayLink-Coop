@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: phantoms for every player. The original scripts stay as they are: no module is reexecuted.
 
@@ -24,7 +25,7 @@ local function dynamic(C, P)
 	if type(old) ~= "function" or not holder then return false end
 	local wrapped = function(npc, st, ...)
 		-- The route declares this wrapper host-only. A direct invocation on a client must not spawn either.
-		if P.is_client() then return end
+		if coop_mode.is_player_mirror() then return end
 		local player = P.host_on() and not P.in_identity() and fought_client(P, npc)
 		if not player then return old(npc, st, ...) end
 		-- Stock asks this table, which knows fights with the host only: marked for this one call.

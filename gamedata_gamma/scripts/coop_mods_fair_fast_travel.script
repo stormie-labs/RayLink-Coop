@@ -182,7 +182,7 @@ local function wrap_bring()
 			if type(all) ~= "table" then return f(...) end
 			local comp, P = coop_npc_companions, coop_npc_players
 			local own
-			if P.client_live() then
+			if P.live_player_mirror() then
 				own = {}
 				local forced = ...
 				if forced == true then comp.bring_now() end

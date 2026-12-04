@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop: the readable twin of a game's card, $game_saves$\<id>.cgame.json, for the launcher
 	(docs\plans\2026-11-12-split-levels-native.md section 6.3). The card itself (<id>.cgame) is marshal, which only the game

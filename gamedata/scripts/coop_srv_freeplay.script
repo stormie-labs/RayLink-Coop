@@ -1,4 +1,4 @@
--- Сервер: окно эвакуации у выбранного игрока, решение у сервера мира (docs/MODES.md)
+-- Сервер (srv): окно эвакуации у выбранного игрока, решение у сервера мира (docs/MODES.md)
 -- The map reports the scene and its user; the world has the roster and the story registry.
 local TAG = "srv_freeplay"
 local OFFER = "fp_offer"

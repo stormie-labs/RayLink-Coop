@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: meeting and talking to NPCs for every player.
 	coop_dialog (C++) allows one talker per NPC. coop_survival (C++) tracks each player's down/revive state.
@@ -685,7 +686,7 @@ local function patch_help_wounded()
 		orig["d_" .. name] = f
 		d[name] = function(first_speaker, second_speaker, ...)
 			local r = f(first_speaker, second_speaker, ...)
-			if P.client_live() then
+			if P.live_player_mirror() then
 				local npc = d.who_is_npc and d.who_is_npc(first_speaker, second_speaker) or second_speaker
 				if npc and npc:id() ~= 0 and P.send(EV_HEAL, { i = P.to_host(npc:id()), k = kind }, 0) then
 					stats.heal_out = stats.heal_out + 1
@@ -745,7 +746,7 @@ local function actor_on_update()
 	if now < next_tick then return end
 	next_tick = now + 250
 	for _, obj in ipairs(P.others()) do mute_avatar(obj) end -- a client's puppets of players run no xr_meet of their own
-	if P.client_live() then client_talk_near() end
+	if P.live_player_mirror() then client_talk_near() end
 	local on = installed and P.host_on()
 	if was_on and not on then sent_talk, sent_wnd = {}, {} end
 	was_on = on

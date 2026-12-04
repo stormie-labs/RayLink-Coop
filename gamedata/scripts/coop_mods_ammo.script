@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - a client merges its own ammo packs the way the host does (gamedata\scripts\coop_mods_ammo.script).
 
@@ -63,7 +64,7 @@ local next_tick = 0
 -- A live client with its own character: not single player, not the host, not a map server (is_client is false there)
 -- and not the world server.
 local function live_client_with_actor()
-	return core.live_client() and db.actor ~= nil
+	return core.live_player_mirror() and db.actor ~= nil
 end
 
 local function id_of(x)

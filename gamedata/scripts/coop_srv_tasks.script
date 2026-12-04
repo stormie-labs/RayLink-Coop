@@ -1,4 +1,4 @@
--- Server (srv): the task code that only a server runs (docs/MODES.md; coop_tasks.script is the Core).
+-- Сервер (srv): the task code that only a server runs (docs/MODES.md; coop_tasks.script is the Core).
 --[[
 	Everything registers inside coop_mode.when_srv: in the co-op and in single player none of it runs.
 

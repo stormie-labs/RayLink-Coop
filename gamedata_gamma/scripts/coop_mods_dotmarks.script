@@ -598,7 +598,7 @@ local function patch_mines(dm)
 	local f = dm.replace_invitem_with_bomb
 	if type(f) ~= "function" then return end
 	dm.replace_invitem_with_bomb = function(used_id, mode, delay)
-		if not P.client_live() then return f(used_id, mode, delay) end
+		if not P.live_player_mirror() then return f(used_id, mode, delay) end
 		local obj = level.object_by_id(used_id)
 		local tm = coop_util.module("txr_mines")
 		if not (obj and mode and tm and tm.plant_bomb) then return end

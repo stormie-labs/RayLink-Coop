@@ -16,7 +16,7 @@ C.on_game_start()
 load_script("coop_trust")
 load_script("coop_mods_pdata").on_game_start()
 load_script("coop_mods_xchg").on_game_start()
-coop_npc_players = { is_proxy = function(id) return id == 500 end, client_live = function() return false end,
+coop_npc_players = { is_proxy = function(id) return id == 500 end, live_player_mirror = function() return false end,
 	others = function() return {} end, report = function() end, log = function() end, error_count = function() return 0 end }
 
 local function noop() end

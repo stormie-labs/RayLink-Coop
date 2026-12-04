@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the data of the co-op window (gamedata\scripts\coop_games.script), docs\plans\2026-10-30-coop-chronicle-menu.md
 	No window here: what the window shows, read so that opening it never stalls. Tested by tests\lua\test_games.lua.

@@ -1,4 +1,4 @@
--- Server (srv): companion handoff between the world and map authorities (docs/MODES.md).
+-- Сервер (srv): companion handoff between the world and map authorities (docs/MODES.md).
 -- A map server lets its squad go, the world server moves it to the leader's body, and the destination takes it.
 -- The transport supplies the sending authority. A peer is only a routing hint; l identifies the leader.
 -- npc.comp_follow { s = squad, p = peer, l = character, r = live rows }: source map -> world.

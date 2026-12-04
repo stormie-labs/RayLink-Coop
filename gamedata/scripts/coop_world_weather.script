@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - world group: the script side of the weather (gamedata\scripts\coop_world_weather.script)
 
@@ -237,7 +238,7 @@ local function tick()
 
 	local draw = weather_policy.draw
 	local follows_world = coop_mode.leads_here()
-	if not (draw or follows_world or P.client_live()) then return end
+	if not (draw or follows_world or P.live_player_mirror()) then return end
 	patch_class()
 	if follows_world and not draw then
 		if wm then draw_stock_forecast(wm) end

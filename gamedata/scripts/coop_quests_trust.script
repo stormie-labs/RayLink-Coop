@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the host's checks of a client's quest actions (gamedata\scripts\coop_quests_trust.script).
 	Every place where the host would believe a client on his word is checked here. Each verdict goes through coop_trust

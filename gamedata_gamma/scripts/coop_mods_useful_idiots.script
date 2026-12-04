@@ -67,9 +67,8 @@ end
 -- Use the shared per-frame answer so session and role changes make the proxy rule expire with it.
 _G.coop_idiots_player_id = function(id)
 	if id == 0 then return true end
-	local ok, P = pcall(function() return coop_npc_players end)
-	return ok and type(P) == "table" and type(P.host_on) == "function"
-		and P.host_on() and P.is_player_id(id) == true or false
+	local P = coop_npc_players
+	return P.host_on() and P.is_player_id(id) == true or false
 end
 
 -- Small lexical scanner, not a Lua reformatter: retain byte offsets and leave the rest of
@@ -878,7 +877,7 @@ local function install_companions()
 	end)
 	C().wrap(npc, "getCompanions", "companions.idiots.getCompanions", function(get)
 		return function()
-			if P.client_live() then -- the wheel opened only on a companion under the cursor: getTargetCompanion reads the NPC's flag
+			if P.live_player_mirror() then -- the wheel opened only on a companion under the cursor: getTargetCompanion reads the NPC's flag
 				local own = {}
 				for _, id in ipairs(comp.client_own_ids()) do
 					local obj = level.object_by_id(id)

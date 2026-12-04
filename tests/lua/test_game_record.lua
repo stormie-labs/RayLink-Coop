@@ -120,7 +120,7 @@ do
 			if it.kind ~= "list" and it.kind ~= "check" then why = why or "kind " .. tostring(it.kind) end
 			if not WHEN[it.when] then why = why or "when " .. tostring(it.when) end
 			if not APPLIES[it.applies] then why = why or "applies " .. tostring(it.applies) end
-			-- ZCP population factors (TZ Р68) reuse the hidden stock population captions: the same meaning, never shown together
+			-- ZCP population factors reuse the stock population captions because the stock entries are hidden.
 			local zcp = it.needs_mcm == "SMR" and it.key:find("^m|SMR/smr_amain/%a+_pop_factor$")
 			if it.text ~= "st_coop_game_" .. it.id and not zcp then why = why or "text " .. tostring(it.text) end
 			if it.unit ~= nil and not UNITS[it.unit] then why = why or "unit " .. tostring(it.unit) end
@@ -505,7 +505,7 @@ do
 					owner[id] = what
 				end
 			end
-			if it.needs_mcm ~= "SMR" then own(it.text, it.key) end -- ZCP shares the hidden stock caption (TZ Р68)
+			if it.needs_mcm ~= "SMR" then own(it.text, it.key) end -- ZCP reuses the hidden stock caption.
 			for _, e in ipairs(it.values) do if e[2] then own(e[2], it.key .. "=" .. tostring(e[1])) end end -- numeric labels: no id
 		end
 	end

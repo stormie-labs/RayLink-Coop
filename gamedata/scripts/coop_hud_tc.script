@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - HUD v2: allies and pings for Tactical Compass (gamedata\scripts\coop_hud_tc.script). Spec: docs\HUD_V2.md.
 

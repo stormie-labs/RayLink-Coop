@@ -192,7 +192,9 @@ function make_world(peer)
 	end
 	W.time_global = function() return W.NOW end
 
+	W.HOOKS = {}
 	W.coop = {
+		bind_hook = function(point, path) W.HOOKS[point] = path; return true end,
 		is_active = function() return W.ACTIVE end,
 		is_host = function() return W.ACTIVE and W.PEER == 0 end,
 		is_client = function() return W.ACTIVE and W.PEER ~= 0 end,

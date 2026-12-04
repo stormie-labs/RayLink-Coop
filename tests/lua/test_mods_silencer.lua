@@ -23,6 +23,7 @@ else
 	z_3dss_silencer_condition = { get_attached_silencer_condition = function() return store.condition end }
 end
 start_all()
+check(HOOKS.silencer_condition == "coop_mods_items.native_silencer_state", "the items adapter binds the silencer point")
 local _, gun = spawn("wpn_svds", vec3(0, 0, 0), 0, { id = 880, kind = "weapon" })
 check(coop_mods_items.native_silencer_state(gun, false) == 0.37, "native request captures worn silencer condition")
 check(store.condition == 0.37, "pending or refused detach preserves attached wear state")

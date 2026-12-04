@@ -168,7 +168,7 @@ local function install_strip(at_first_update)
 	local attached = core.wrap(w, "act_fieldstrip", "zzzz_arti_jamming_repairs.act_fieldstrip", function(orig)
 		WPO.orig_strip = orig
 		return function(id, part, ...)
-			if not core.is_client() then return orig(id, part, ...) end
+			if not coop_mode.is_player_mirror() then return orig(id, part, ...) end
 			local wpn = level.object_by_id(id)
 			if not wpn then return end
 			if core.actor_carries(id) then

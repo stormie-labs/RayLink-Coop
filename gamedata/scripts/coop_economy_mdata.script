@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - script data that must follow items and players (gamedata\scripts\coop_economy_mdata.script)
 

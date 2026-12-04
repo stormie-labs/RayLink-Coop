@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: faction disguise for every player. The suspicion runs in Lua on the host.
 
@@ -169,7 +170,7 @@ local function patch_player_side()
 		if type(f) ~= "function" or orig[name] then return end
 		orig[name] = f
 		g[name] = function(...)
-			if P.client_live() then return client_f(...) end
+			if P.live_player_mirror() then return client_f(...) end
 			return f(...)
 		end
 	end
@@ -473,7 +474,7 @@ local function actor_on_update()
 	if P.host_on() then
 		local ok, err = pcall(host_tick, now)
 		if not ok then report("host tick", err) end
-	elseif P.client_live() then
+	elseif P.live_player_mirror() then
 		local ok, err = pcall(client_report, now)
 		if not ok then report("report", err) end
 	else
@@ -487,8 +488,8 @@ local function guarded_npc_update(npc)
 	if not ok then report("npc update", err) end
 end
 
-local function on_drop() if P.client_live() then mine.spike = math.max(mine.spike, 15) end end
-local function on_zoom() if P.client_live() then mine.spike = math.max(mine.spike, 30) end end
+local function on_drop() if P.live_player_mirror() then mine.spike = math.max(mine.spike, 15) end end
+local function on_zoom() if P.live_player_mirror() then mine.spike = math.max(mine.spike, 30) end end
 
 function print_status()
 	local n = 0

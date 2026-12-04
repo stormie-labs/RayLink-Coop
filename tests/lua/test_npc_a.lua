@@ -110,7 +110,7 @@ do
 	end
 	if not S.env.coop_trust then load_script(S, "coop_trust") end
 	local P = load_script(S, "coop_npc_players")
-	check(not P.active() and not P.host_on() and not P.is_client(), "no session: no role")
+	check(not P.active() and not P.host_on() and not S.env.coop_mode.is_player_mirror(), "no session: no role")
 	check(#P.others() == 0, "no session: nobody else")
 	check(#P.everyone() == 1 and P.everyone()[1]:id() == 0, "no session: everyone = the actor")
 	check(P.is_player_id(0) and not P.is_player_id(500), "no session: only id 0 is a player")

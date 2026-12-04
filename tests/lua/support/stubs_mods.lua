@@ -323,6 +323,9 @@ end
 -- coop engine API
 -------------------------------------------------------------------------------
 SENT = {}
+HOOKS = {} -- coop.bind_hook: point -> "module.fn"
+PERSONAL = {} -- coop.personal_section
+LOOP_RULES = {} -- coop.loop_path_rule: section -> rule
 STASH = {}
 SELF = MODE == "client" and 1 or 0
 PROXY = 500 -- the client's character in host numbering (peer 1)
@@ -366,6 +369,9 @@ coop = {
 		return true
 	end,
 	send_chat = function() return true end,
+	bind_hook = function(point, path) HOOKS[point] = path; return true end,
+	personal_section = function(section) PERSONAL[section] = true; return true end,
+	loop_path_rule = function(section, rule) LOOP_RULES[section] = rule; return true end,
 	stash_set = function(k, v) STASH[k] = v; return true end,
 	stash_get = function(k) return STASH[k] end,
 	-- the decider's links of a box to the furniture it is reached through (coop_requests_moves.cpp lua_reach_through)

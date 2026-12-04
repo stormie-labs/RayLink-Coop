@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Core, G18-1 s42:2. Stock warfare.on_game_start sets WARFARE before the PDA
 -- chooses its Contacts tab. Restore the loaded world's mode on every machine.
 

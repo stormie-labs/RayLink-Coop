@@ -542,7 +542,7 @@ end
 
 -- A hit this machine applies for another player (his proxy is the draftsman): the host or a map server, never a client.
 local function remote_player_hit(h)
-	if P.is_client() then return false end
+	if coop_mode.is_player_mirror() then return false end
 	local ok, id = pcall(function() return h.draftsman:id() end)
 	return ok and type(id) == "number" and id ~= 0 and P.is_player_id(id)
 end
@@ -1067,11 +1067,11 @@ function on_game_start()
 	if not installed then
 		installed = true
 		-- for rewritten mod code: this machine is a client (its monster puppets have no AI, so no enemy)
-		_G.coop_npc_on_client = function() return P.client_live() end
+		_G.coop_npc_on_client = function() return P.live_player_mirror() end
 		-- for rewritten damage code: this machine applies hits (single player, the host, a map server). The scripts that ask run
 		-- on the host by the route rules; were one given to the owner (coop_requests.cpp client_hit_perks runs the owner's
 		-- handlers on a client before his hit is sent), the client's machine leaves the hit to the host.
-		_G.coop_npc_applies_hits = function() return not P.is_client() end
+		_G.coop_npc_applies_hits = function() return not coop_mode.is_player_mirror() end
 		local _ = coop_quests_core -- the far view is in place before a rewrite loads a task script (tasks_chimera_scan keeps it in a local)
 		for name, list in pairs(REWRITES) do
 			local ok, err = pcall(apply_rewrite, name, list)

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: relay the sounds and effects of the host's world logic to the players.
 	coop_worldstate (C++) and coop_main (Lua) cover time, weather, emission and psi-storm phases.
@@ -352,7 +353,7 @@ end
 -- scheme's silence, a death cry). The engine ended the relayed file; the theme's own copy here (the stock PDA copy of a
 -- far voice) ends as npc_sound:stop ends it on the host.
 local function client_on_voice_stop(id)
-	if type(id) ~= "number" or not puppet_voices[id] or not P.client_live() then return end
+	if type(id) ~= "number" or not puppet_voices[id] or not P.live_player_mirror() then return end
 	local th = xr_sound.sound_table[id]
 	-- a theme is an instance of a luabind class in the game (a userdata), a table in a test: asked, not typed
 	local ok, stop = pcall(function() return th and th.stop end)
@@ -472,7 +473,7 @@ local ANA_MAX_MS = 300000 + ANA_USE_MS + 30000 -- the owner's cap, the effector 
 -- Without that engine function it stays the group's story.
 local function hold_local(fn, ...)
 	local api = rawget(_G, "coop")
-	local hold = P.is_client() and api and api.story_hold_infos
+	local hold = coop_mode.is_player_mirror() and api and api.story_hold_infos
 	if hold then pcall(hold, true) end
 	local ok, err = pcall(fn, ...)
 	if hold then pcall(hold, false) end
@@ -480,7 +481,7 @@ local function hold_local(fn, ...)
 end
 
 local function ana_tell(on)
-	if P.is_client() then P.send(EV_ANA, { on = on == true }, 0) end
+	if coop_mode.is_player_mirror() then P.send(EV_ANA, { on = on == true }, 0) end
 end
 
 -- This machine's player sleeps on an anabiotic (or is falling asleep): coop_main ignores an emission kill.
@@ -539,7 +540,7 @@ local function patch_anabiotic()
 			local ok, sec = pcall(item.section, item)
 			if not (ok and sec == "drug_anabiotic") then return use(binder, item, ...) end
 			ana.used_at = time_global()
-			if not P.is_client() then return use(binder, item, ...) end
+			if not coop_mode.is_player_mirror() then return use(binder, item, ...) end
 			ana_tell(true)
 			return hold_local(use, binder, item, ...)
 		end
@@ -617,7 +618,7 @@ local function loops_tick(now)
 	next_loops = now + LOOPS_TICK_MS
 	if coop_mode.decides_world() or coop_mode.leads_here() then
 		host_loops_tick()
-	elseif P.client_live() then
+	elseif P.live_player_mirror() then
 		client_loops_tick()
 		client_voices_tick()
 	end
@@ -662,7 +663,7 @@ function on_game_start()
 	P.on(EV_CFX, client_on_cfx, "client", TAG)
 	if api and api.sync then
 		api.sync.on(EV_LOOPS, function(list, from)
-			if from == 0 and P.is_client() and type(list) == "table" then level_loops = list end
+			if from == 0 and coop_mode.is_player_mirror() and type(list) == "table" then level_loops = list end
 		end)
 	end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
