@@ -76,12 +76,15 @@ local function live(s)
 end
 
 -- Same precedence as coop_economy_mdata.item_instance, with the saved name available
--- while a clone target has metadata but no online game object yet. m: the storage, when the caller has it.
-local function instance(id, m)
+-- while a clone target has metadata but no online game object yet. m: the storage, when the caller has it. entity: the
+-- caller's lookup of the server entity by id, when it holds one (the walk keeps one ALife simulator), else alife_object.
+-- The name is the entity's, never the game object's: the game object takes the section where the entity's name is empty,
+-- and an item outside ALife has a game object but no entity.
+local function instance(id, m, entity)
 	m = m or data()
 	local se = m and m.se_object and m.se_object[id]
 	if se and se._coop_instance then return se._coop_instance end
-	local obj = alife_object(id)
+	local obj = (entity or alife_object)(id)
 	return obj and obj:name() or se and se.name
 end
 
@@ -355,12 +358,9 @@ local function restore(id)
 	end
 end
 
--- A weapon is looked at (before a change of a rider, at a take, in the inventory walk): a new instance under its id drops
--- the old one's live state and gets its own saved riders. m: the storage, when the caller has it.
-function observe(id, m)
-	m = m or data()
-	fresh(id)
-	local current = instance(id, m)
+-- observe after fresh(id): entity is instance's lookup of the server entity (nil: alife_object).
+local function look(id, m, entity)
+	local current = instance(id, m, entity)
 	if not current then return end
 	local changed = seen[id] and seen[id] ~= current
 	for _, s in ipairs(specs) do
@@ -372,6 +372,14 @@ function observe(id, m)
 	end
 	if seen[id] ~= current then restore(id) end
 	seen[id] = current
+end
+
+-- A weapon is looked at (before a change of a rider, at a take, in the inventory walk): a new instance under its id drops
+-- the old one's live state and gets its own saved riders. m: the storage, when the caller has it.
+function observe(id, m)
+	m = m or data()
+	fresh(id)
+	look(id, m)
 end
 
 local function owns(id)
@@ -979,15 +987,57 @@ function capture_rider(key, id, npc)
 	if s then capture(s, id, npc) end
 end
 
-local function sync_item(obj)
-	if not C().active() or not obj or not obj.id then return end
-	local id = obj:id()
+-- What the walks and the objects coming online cost (coop_status line "item_walk", walk_status_text).
+local walk_stats = { items = 0, asked = 0, known = 0, online_items = 0, online_others = 0, others_idle = 0 }
+
+-- An item taken or come online: its riders are looked at and restored, the adapters draw it, the parts are checked.
+local function sync(obj, id)
 	observe(id)
 	restore(id)
 	for _, s in ipairs(specs) do
 		if s.refresh then refresh(s, id) end
 	end
 	if parts_eval and coop_mode.is_player_mirror() and owns(id) then evaluate_parts(obj) end
+end
+
+local function sync_item(obj)
+	if not C().active() or not obj or not obj.id then return end
+	sync(obj, obj:id())
+end
+
+-- This script holds something of the id: it has seen an instance under it, waits to apply a rider to it, or has a
+-- rider record of it in the storage or in its SE copy.
+local function holds(id)
+	if seen[id] ~= nil or pending[id] ~= nil then return true end
+	local m = data()
+	if not m then return false end
+	local se = m.se_object and m.se_object[id]
+	for _, s in ipairs(specs) do
+		if (m[s.key] and m[s.key][id] ~= nil) or (se and se[s.key] ~= nil) then return true end
+	end
+	return false
+end
+
+-- Every object that comes online (game_object_on_net_spawn: NPCs, monsters, anomalies, physics objects too). The riders
+-- are an item's state and an adapter's refresh draws an item, so for an object that is no inventory item and of which
+-- this script holds nothing, sync would only look up its entity's name, write nothing and redraw nothing: it keeps the
+-- bookkeeping of the id's tick (fresh) and the parts check, and skips the rest. Anything else, and an object that cannot
+-- tell its class, takes the whole sync.
+local function sync_spawned(obj)
+	if not C().active() or not obj or not obj.id then return end
+	local id = obj:id()
+	if obj.is_inventory_item and not obj:is_inventory_item() then
+		walk_stats.online_others = walk_stats.online_others + 1
+		if not holds(id) then
+			walk_stats.others_idle = walk_stats.others_idle + 1
+			fresh(id)
+			if parts_eval and coop_mode.is_player_mirror() and owns(id) then evaluate_parts(obj) end
+			return
+		end
+	else
+		walk_stats.online_items = walk_stats.online_items + 1
+	end
+	sync(obj, id)
 end
 
 local function unregister_item(se)
@@ -1018,12 +1068,48 @@ local function unregister_item(se)
 	seen[id], pending[id] = nil, nil
 end
 
+-- The engine's count of the releases it noted for coop.released_after (coop.release_serial,
+-- engine/src/xrGame/coop/coop_script.cpp); nil from an engine without it.
+local function release_serial()
+	local f = coop and coop.release_serial
+	if type(f) ~= "function" then return nil end
+	return tonumber(f())
+end
+
 -- The walk of the actor's inventory: every item is observed (a first sight restores its saved riders), and captured
 -- only when the mod's table or the storage has a rider of it: without one, capture has nothing to write.
-local walk_m, walk_live = nil, {}
+-- What the walk need not ask the engine again, every answer the same:
+--  - one ALife simulator per walk, taken at its first lookup (alife_object takes a new one for every id);
+--  - proven[id] = t: coop.released_after(id, t) answered false in a walk that began with the release count at
+--    proven_serial. Its answer depends only on the releases the engine noted, so while the count stands still it is still
+--    false, and fresh(id) with since[id] = t would return at once: the walk skips that call. Any noted release moves the
+--    count and every item is asked again. From an engine without the count, every item is asked every walk.
+local walk_m, walk_live, walk_sim, walk_serial, walk_items = nil, {}, nil, nil, 0
+local proven, proven_serial = {}, nil
+
+local function walk_entity(id)
+	if walk_sim == nil then walk_sim = alife() or false end
+	if walk_sim then return walk_sim:object(id) end
+	return alife_object(id)
+end
+
+local function walk_fresh(id)
+	local t = since[id]
+	if t ~= nil and walk_serial ~= nil and proven[id] == t then
+		walk_stats.known = walk_stats.known + 1
+		return
+	end
+	walk_stats.asked = walk_stats.asked + 1
+	fresh(id)
+	-- Still the same tick: fresh found it not released (a release would have moved it to a later tick).
+	if t ~= nil and walk_serial ~= nil and since[id] == t then proven[id] = t end
+end
+
 local function walk_item(_, obj)
 	local id = obj:id()
-	observe(id, walk_m)
+	walk_items = walk_items + 1
+	walk_fresh(id)
+	look(id, walk_m or data(), walk_entity)
 	for i, s in ipairs(specs) do
 		local tbl, records = walk_live[i], walk_m and walk_m[s.key]
 		if (type(tbl) == "table" and tbl[id] ~= nil) or (records and records[id] ~= nil) then capture(s, id) end
@@ -1034,8 +1120,21 @@ local function capture_inventory()
 	if not C().active() or not coop_mode.actor_is_player() or not db.actor then return end
 	walk_m = data()
 	for i, s in ipairs(specs) do walk_live[i] = live(s) end
+	local serial = release_serial()
+	if serial ~= proven_serial then proven = {} end
+	proven_serial, walk_serial, walk_sim, walk_items = serial, serial, nil, 0
 	db.actor:iterate_inventory(walk_item, db.actor)
-	walk_m = nil
+	walk_stats.items = walk_items
+	walk_m, walk_sim, walk_serial = nil, nil, nil
+end
+
+-- coop_status line "item_walk": the items of the last walk, how the walks settled whether a walked item's instance was
+-- released (asked the engine, or known from its unchanged release count), and the objects that came online (inventory
+-- items; other objects, and of them those of which nothing was held, which cost no rider work).
+function walk_status_text()
+	return string.format("%d items in the last walk; release checks of walked items: %d asked, %d known unchanged | online: "
+		.. "%d items, %d other objects (%d with nothing held)", walk_stats.items, walk_stats.asked, walk_stats.known,
+		walk_stats.online_items, walk_stats.online_others, walk_stats.others_idle)
 end
 
 local function restore_all()
@@ -1109,7 +1208,8 @@ end
 -- An adapter's rider: spec = { key = the saved and wire name of its records, module = its mod's script, field = the mod's
 -- table of weapon id -> state (or live(mod) returns that table), copy(value) -> a copy of a valid state (its clear
 -- included) or nil for a value no record may carry, refresh(mod, obj) -> true when the mod drew the weapon's state again
--- (a rider that shows on the weapon; optional), label = the rider's name in the log }. One adapter per key: a taken key
+-- (a rider that shows on the weapon; optional; asked for inventory items and for objects this script holds a rider of,
+-- sync_spawned), label = the rider's name in the log }. One adapter per key: a taken key
 -- is refused, loudly. -> false for a taken key or an incomplete spec.
 function add_rider(spec)
 	if type(spec) ~= "table" or type(spec.key) ~= "string" or spec.key == "" or type(spec.module) ~= "string"
@@ -1331,9 +1431,10 @@ function on_game_start()
 		RegisterScriptCallback("actor_on_first_update", function() step("restore", restore_all) end)
 		RegisterScriptCallback("load_state", function() step("load", restore_all) end)
 		RegisterScriptCallback("save_state", function() step("save", capture_inventory) end)
-		RegisterScriptCallback("game_object_on_net_spawn", sync_item)
+		RegisterScriptCallback("game_object_on_net_spawn", sync_spawned)
 		RegisterScriptCallback("server_entity_on_unregister", unregister_item)
 		RegisterScriptCallback("actor_on_item_take", sync_item)
+		C().status_line("item_walk", walk_status_text)
 	end)
 end
 

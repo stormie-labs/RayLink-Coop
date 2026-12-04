@@ -40,9 +40,10 @@ end
 -- The engine part (F4 G3-1c, engine/src/xrCoop/coop_item_rider_rules.h) as coop_script.cpp runs it: one counter per
 -- process numbers the events reaching its Lua inbox (deliver_later) and the releases of entities there
 -- (coop_entities.cpp host_on_entity_released -> script::note_released); coop.event_tick() -> arrival, now;
--- coop.released_after(local id, tick) -> riders::ReleaseBook::released_after.
+-- coop.released_after(local id, tick) -> riders::ReleaseBook::released_after; coop.release_serial() -> the releases noted
+-- (every note_released in a session, a kept instance's too), which lets the inventory walk skip asking about its items.
 local function engine(w)
-	local e = { now = 0, delivering = nil, released = {} }
+	local e = { now = 0, delivering = nil, released = {}, serial = 0 }
 	w.ENGINE = e
 	w.coop.event_tick = function() return e.delivering or e.now, e.now end
 	w.coop.released_after = function(id, tick)
@@ -50,11 +51,13 @@ local function engine(w)
 		local last = e.released[id]
 		return last ~= nil and last > tick
 	end
+	w.coop.release_serial = function() return e.serial end
 end
 
 local function arrive(w) w.ENGINE.now = w.ENGINE.now + 1 return w.ENGINE.now end
 local function release(w, id, keep_instance)
 	local tick = arrive(w)
+	w.ENGINE.serial = w.ENGINE.serial + 1
 	if not keep_instance then w.ENGINE.released[id] = tick end
 end
 local function deliver(w, tick, f) w.ENGINE.delivering = tick f() w.ENGINE.delivering = nil end
