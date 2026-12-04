@@ -347,6 +347,7 @@ hand_over(Hm, "fetch_d", 1)
 settle(CO, 1500)
 check(holder(Hm, worn_c.id) == 500, "[m15:2] the client's worn artefact stays in his character")
 check(Hm.objects[spare_h._id] == nil, "[m15:2] the host's spare artefact is taken")
+check(Hm.news[#Hm.news] == "out:af_xx1", "[G047] co-op: the host whose artefact the client's task took sees it taken")
 g1, n1 = granted(Hm, 1)
 check(n1 - n0 == 1 and g1 - g0 == 3600, "[m15:2] the client is paid for the artefact (3600 RU), got " .. tostring(g1 - g0))
 check(trust(Hm, "quest_take") == take0 + 1, "[m15:2] the take went through coop_quests_trust.check_take (quest_take)")
@@ -361,6 +362,22 @@ settle(CO, 1500)
 check(Hm.objects[mk_c.id] == nil, "[m15:2] the client's medkit is taken")
 check(holder(Hm, mk_h._id) == 0, "[m15:2] the host keeps his medkit")
 check(Hm.count(Hm.actor, "medkit") == 1, "[m15:2] no client item is left behind in the host's inventory")
+
+print("== [G047] co-op: the host turns in, the task takes the client's items too: the client sees what was taken from him")
+clear_co()
+fetch_task(Hm, "fetch_g047", "medkit", 3)
+Hm.give_item(Hm.actor, "medkit")
+local g047a, g047b = client_item("medkit"), client_item("medkit")
+local cn0, hn0 = #Cm.news, #Hm.news
+hand_over(Hm, "fetch_g047", 0)
+settle(CO, 1500)
+check(Hm.objects[g047a.id] == nil and Hm.objects[g047b.id] == nil and Hm.count(Hm.actor, "medkit") == 0,
+	"[G047] co-op: the take rule is as before: the host's one and the client's two are taken")
+local cl_lines = {}
+for i = cn0 + 1, #Cm.news do cl_lines[#cl_lines + 1] = Cm.news[i] end
+check(#cl_lines == 1 and cl_lines[1] == "out:medkitx2",
+	"[G047] co-op: the client sees one line, his two medkits taken: " .. table.concat(cl_lines, ","))
+check(#Hm.news == hn0 + 1 and Hm.news[#Hm.news] == "out:medkitx3", "[G047] co-op: the host (it is his task) sees the mod's line of all three")
 
 -- The engine moves an item between two inventories with net events of a later frame (CScriptGameObject::TransferItem), so the
 -- items brought from the client are not in the host's actor in the frame of the move. Patches, tools: what the client handed
@@ -426,8 +443,7 @@ print("== [G004] co-op: the client's patches land later than the wait; the host'
 clear_co()
 fetch_task(Hm, "fetch_late_mv", "patch_mlr_freedom", 2)
 local keep1, keep2 = Hm.give_item(Hm.actor, "patch_mlr_freedom"), Hm.give_item(Hm.actor, "patch_mlr_freedom")
-client_item("patch_mlr_freedom")
-client_item("patch_mlr_freedom")
+local late1, late2 = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
 Hm.defer, Hm.defer_ms = true, 4000
 hand_over(Hm, "fetch_late_mv", 1)
 settle(CO, 4500)
@@ -437,6 +453,15 @@ check(Hm.objects[keep1._id] ~= nil and Hm.objects[keep2._id] ~= nil,
 	"[G004] co-op: none of the host's own patches is taken in place of the client's")
 settle(CO, 1500)
 Hm.defer, Hm.defer_ms = false, nil
+-- the decider's tick (coop_route.every while something is followed)
+Hm.env.coop_quests_fetch.return_late()
+settle(CO, 200)
+check(holder(Hm, late1.id) == 500 and holder(Hm, late2.id) == 500,
+	"[G004] co-op: the client's patches that landed after the hand-over go back to his character")
+check(Hm.count(Hm.actor, "patch_mlr_freedom") == 2 and holder(Hm, keep1._id) == 0 and holder(Hm, keep2._id) == 0,
+	"[G004] co-op: the host keeps only his own two")
+check(Hm.env.coop_quests_fetch.late_count() == 0 and has_log(Hm, "landed after the hand-over: back to character 500"),
+	"[G004] co-op: nothing is followed any more, the host's log says where they went")
 
 print("== [G004] co-op: the client hands over two tasks of one section in one frame")
 clear_co()

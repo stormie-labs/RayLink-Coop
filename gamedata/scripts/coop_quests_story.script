@@ -466,13 +466,34 @@ local function has_helmet(obj, sec)
 	return ok and o ~= nil
 end
 
--- Host: everybody but `except` (peer) gets the helmet if they have none.
+-- Host: every player's character but the one of `except` (peer) gets the helmet if it has none. A character out of the world
+-- (its world still loads, its player has left, coop.members) and a player with no character yet get it once they are in the
+-- world, if they have none by then: coop_tasks_items keeps it for them, in the save. Without it the story stops at Yantar
+-- for that player.
 local function host_share_helmet(kind, except)
 	local sec = HELMETS[kind]
 	if not sec then return end
+	local here = {}
 	for _, c in ipairs(qc.bodies()) do
+		if c.id ~= nil then here[c.id] = true end
 		if c.peer ~= except and not has_helmet(c.obj, sec) then
 			coop_tasks_items.give_to_peer(c.peer == coop_util.self_peer() and 0 or c.peer, 0, { sec })
+			stats.helmets = stats.helmets + 1
+		end
+	end
+	local api = rawget(_G, "coop")
+	local ok, members = pcall(function() return api and api.members and api.members() end)
+	if ok and type(members) == "table" then
+		for _, m in ipairs(members) do
+			if type(m) == "table" and type(m.id) == "number" and not here[m.id] and (m.peer == nil or m.peer ~= except) then
+				coop_tasks_items.give_to_character(m.id, { sec }, nil, true)
+				stats.helmets = stats.helmets + 1
+			end
+		end
+	end
+	for _, p in ipairs(coop_util.players()) do
+		if not p.is_self and p.avatar_id == nil and p.id ~= except then
+			coop_tasks_items.give_to_peer(p.id, 0, { sec }, nil, true)
 			stats.helmets = stats.helmets + 1
 		end
 	end
