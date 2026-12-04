@@ -46,7 +46,9 @@
 	  npc.vise       host -> one     { i = vise }  (open the workshop)
 	API: deliver(name, npc, p), audience_of(npc), is_replicated(id), register_actor_effect(name, always), user_of(npc),
 	press_spares_host(npc), relay_to_all(name, args, except_peer), add_audience_rule(rule) (rule(npc, st) -> audience or nil:
-	coop_arena gives the arena trigger's effects to its fighter alone)
+	coop_arena gives the arena trigger's effects to its fighter alone), add_own_player_rule(rule) (rule(npc) -> true: the
+	logic of that object, not a restrictor, is each player's own; a process that plays evaluates it for its own player as in
+	single player, a process that plays nobody never switches it)
 	Stock functions wrapped: xr_logic.try_switch_to_another_section, determine_section_to_activate,
 	initialize_obj, switch_to_section, pick_section_from_condlist, save_obj; sr_timer.action_timer.update;
 	sr_crow_spawner.crowkiller.update; sr_monster.fake_monster.update; xr_conditions.dist_to_actor_le,
@@ -240,6 +242,37 @@ end
 local function is_local_restrictor(obj)
 	local st = restrictor_st(obj)
 	return st ~= nil and st.coop_local == true
+end
+
+-- Other scripts may claim objects whose logic is each player's own (a shortcut that moves "the actor" who walked up):
+-- rule(npc) -> true. Such an object is never switched for the group, so the deciding process does not fire it for another
+-- player, and a server does not fire it for its ghost actor.
+local own_rules = {}
+
+function add_own_player_rule(rule)
+	if type(rule) ~= "function" then return false end
+	own_rules[#own_rules + 1] = rule
+	return true
+end
+
+-- The verdict is kept on the logic storage table it is asked with: an object behind a reused id gets new tables.
+local function claimed(npc, st)
+	if own_rules[1] == nil or st == nil then return false end
+	local own = st.coop_own_player
+	if own == nil then
+		own = false
+		for _, rule in ipairs(own_rules) do
+			local ok, r = pcall(rule, npc)
+			if not ok then
+				report("own player rule", r)
+			elseif r == true then
+				own = true
+				break
+			end
+		end
+		st.coop_own_player = own
+	end
+	return own
 end
 
 -------------------------------------------------------------------------------
@@ -757,6 +790,11 @@ end
 
 local function try_switch(npc, st, actor)
 	if installed and npc and P.active() then
+		if claimed(npc, st) then
+			-- each player's own: the stock logic for this process's player; a ghost actor never switches it
+			if not coop_mode.actor_is_player() then return false end
+			return orig.try_switch(npc, st, actor)
+		end
 		if P.host_on() then
 			local lead = actor and followed(npc)
 			if lead then return switch_for_leader(lead, npc, st) end
@@ -1134,11 +1172,13 @@ end
 -------------------------------------------------------------------------------
 -- Host: actor conditions for every player
 -------------------------------------------------------------------------------
--- Only when asked about the host's own actor: combat condlists pass the enemy as `actor`.
+-- Only when asked about the host's own actor: combat condlists pass the enemy as `actor`. A claimed object
+-- (add_own_player_rule) reads this process's own player.
 local function team_actor(actor, npc)
 	local rep = rawget(_G, "coop_reputation")
 	if rep and rep.in_personal_check() then return false end
 	return P.host_on() and actor ~= nil and actor:id() == 0 and not is_local_restrictor(npc)
+		and not claimed(npc, storage_of(npc))
 end
 
 local function patch_conditions()
@@ -1179,7 +1219,7 @@ local function patch_conditions()
 		return r
 	end end)
 	wrap("actor_near_smart", function(f) return function(actor, npc, p)
-		if not (P.host_on() and db.actor and p and p[1]) then return f(actor, npc, p) end
+		if not (P.host_on() and db.actor and p and p[1]) or claimed(npc, storage_of(npc)) then return f(actor, npc, p) end
 		local smart = SIMBOARD and SIMBOARD.smarts_by_names[p[1]]
 		if not (smart and smart.online) then return false end
 		local dist = p[2] and tonumber(p[2]) or 50

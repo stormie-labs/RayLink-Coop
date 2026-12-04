@@ -221,6 +221,10 @@ local function show_prompt(obj)
 	local cfg = config_for(obj)
 	if pending or not (cfg and actor and actor:alive() and within_reach(actor, obj)) then return end
 	if cfg.disable_dialog then return transitions.teleport_actor(actor, obj) end
+	-- A cross-map move the session refuses this player is refused now, with the guard's reason, not after the dialog.
+	local dest = destination(cfg)
+	local cross_map = dest and not transitions.is_gvid_on_the_actor_level(dest.gid)
+	if cross_map and not coop_economy_travel.allow_cross_map_travel() then return end
 	local ui = core.mod(TRANSITIONS_UI)
 	local ready, create_dialog = core.wrap(ui, "create_dialog", TRANSITIONS_UI .. ".create_dialog", nil, TRANSITIONS_UI,
 		{ required = true })
