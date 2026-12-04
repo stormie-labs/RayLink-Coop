@@ -95,7 +95,7 @@ def test_decider_lines_are_wired_and_bounded():
     assert "obj->cast_stalker() && !world::is_player_proxy(obj->ID())" in round_
     entity = between(src, "void watch_entity(", "\n}\n")
     assert "next_round(g_bodiless, bodiless, e->ID, e)" in entity
-    assert "!online_here(e) || game_object_here(e->ID)" in entity
+    assert "!online_here(e) || world::object_here(e->ID) != nullptr" in entity
     creature = between(src, "void watch_creature(", "\n}\n")
     assert "obj->animation_movement_controlled()" in creature
     assert 'ka->ID_Cycle_Safe("death_init")' in creature

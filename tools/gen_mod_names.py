@@ -1,4 +1,8 @@
-"""Refresh the L12 script inventory from an unpacked GAMMA stand and stock Anomaly."""
+"""Refresh the L12 script inventory from an unpacked GAMMA stand and stock Anomaly.
+
+A refresh writes tools/mod_names.txt and tools/stock_scripts.txt (the stock script stems, check_layers L19);
+--check --stock-scripts DIR only compares tools/stock_scripts.txt with what a refresh would write there.
+"""
 from __future__ import annotations
 
 import argparse
@@ -17,8 +21,51 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_layers as layers
 
 
+STOCK_HEADER = (
+    "# The stock Anomaly scripts: the stems of the {count} .script files of an unpacked stock Anomaly\n"
+    "# gamedata/scripts, one per line, sorted. tools/check_layers.py (L19) takes them as known script names (an\n"
+    "# adapter's mod(\"x\") of a stock script). Made by a refresh of tools/gen_mod_names.py (--stock-scripts);\n"
+    "# --check compares this file with the scripts. It is never edited by hand.\n"
+)
+
+
 def script_stems(folder: Path) -> set[str]:
     return {path.stem for path in folder.glob("*.script") if path.is_file()}
+
+
+def stock_list(stock: Path) -> str:
+    """The text of tools/stock_scripts.txt for an unpacked stock scripts folder (no path of the machine in it)."""
+    stems = sorted(script_stems(stock))
+    return STOCK_HEADER.format(count=len(stems)) + "".join(stem + "\n" for stem in stems)
+
+
+def replace_file(path: Path, data: bytes) -> None:
+    """Writes path atomically, staged next to it: the new file takes the folder's permissions. A file staged in a
+    tempfile folder would carry that folder's owner-only permissions (Python 3.13+ on Windows) into tools/, and a
+    process of another token (a sandboxed executor) could not read it."""
+    pending = path.with_name(f".{path.name}.pending")
+    pending.unlink(missing_ok=True)
+    try:
+        with pending.open("xb") as output:
+            output.write(data)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def check_stock(root: Path, stock: Path) -> int:
+    if not stock.is_dir():
+        raise layers.InputError(f"missing scripts directory: {stock}")
+    path = root / layers.lua_rules.STOCK_LIST
+    want = stock_list(stock)
+    # A CRLF checkout holds the same list: compare the text, not the line ends.
+    have = path.read_bytes().decode("utf-8").replace("\r\n", "\n") if path.is_file() else None
+    count = len(script_stems(stock))
+    if have == want:
+        print(f"gen_mod_names: {layers.lua_rules.STOCK_LIST} is up to date ({count} stock scripts)")
+        return 0
+    print(f"gen_mod_names: {layers.lua_rules.STOCK_LIST} differs from the {count} stock scripts: refresh the inventory")
+    return 1
 
 
 def named_like_ours(stem: str) -> bool:
@@ -149,29 +196,34 @@ def refresh(root: Path, stand: Path, stock: Path, build: str,
     result = generated + "".join(line for n, line in enumerate(raw_lines, 1) if n not in generated_lines)
     layers.parse_mod_names(result)
     if result != previous:
-        # Stage on the repository volume so replacing the inventory is atomic, even when TEMP is on another drive.
-        staging = root / "temp"
-        staging.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="mod-names-", dir=staging) as temporary:
-            pending = Path(temporary) / path.name
-            with pending.open("xb") as output:
-                output.write(result.encode("utf-8"))
-            pending.replace(path)
+        replace_file(path, result.encode("utf-8"))
     print(f"gen_mod_names: {len(stand_stems)} stand stems, {len(derived)} candidates, {len(listed)} listed "
           f"for {build}, {len(scripts)} total ({'wrote' if result != previous else 'unchanged'} {path})")
+    stock_path = root / layers.lua_rules.STOCK_LIST
+    stock_text = stock_list(stock)
+    old_stock = stock_path.read_bytes().decode("utf-8").replace("\r\n", "\n") if stock_path.is_file() else ""
+    if stock_text != old_stock:
+        replace_file(stock_path, stock_text.encode("utf-8"))
+    print(f"gen_mod_names: {len(script_stems(stock))} stock scripts "
+          f"({'wrote' if stock_text != old_stock else 'unchanged'} {stock_path})")
     return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stand-scripts", required=True, type=Path)
+    parser.add_argument("--stand-scripts", type=Path, help="the unpacked stand's scripts (a refresh)")
     parser.add_argument("--stock-scripts", required=True, type=Path)
-    parser.add_argument("--build", required=True)
+    parser.add_argument("--build", help="the stand's build tag (a refresh)")
     parser.add_argument("--import", dest="import_ref", default="ad9d8416")
     parser.add_argument("--import-words", type=Path, help="read import matches from a file (test hook)")
     parser.add_argument("--root", type=Path, default=layers.ROOT)
+    parser.add_argument("--check", action="store_true", help="only compare tools/stock_scripts.txt with the stock")
     args = parser.parse_args(argv)
+    if not args.check and (args.stand_scripts is None or args.build is None):
+        parser.error("a refresh needs --stand-scripts and --build")
     try:
+        if args.check:
+            return check_stock(args.root.resolve(), args.stock_scripts.resolve())
         return refresh(args.root.resolve(), args.stand_scripts.resolve(), args.stock_scripts.resolve(),
                        args.build, args.import_ref, args.import_words)
     except (OSError, UnicodeError, layers.InputError) as error:
