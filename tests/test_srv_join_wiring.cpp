@@ -79,7 +79,10 @@ TEST(srv_join_wired_in_the_server_modes)
 	const std::string player = sjw_class(srv, "ServerClientMode");
 	REQUIRE(!player.empty());
 	CHECK(sjw_member(player, R"(void\s+install)").find("feed_start()") != std::string::npos);
-	CHECK(sjw_order(sjw_member(player, R"(void\s+frame)"), "levels::frame()", "feed_frame()"));
+	// The Server client's frame runs its feed; the level split frame belongs to the world server and the map server.
+	const std::string player_frame = sjw_member(player, R"(void\s+frame)");
+	CHECK(player_frame.find("feed_frame()") != std::string::npos);
+	CHECK(player_frame.find("levels::frame()") == std::string::npos);
 	CHECK(srv.find("const dedicated::WorldFacts facts = world_facts();") != std::string::npos);
 	CHECK(srv.find("join::host_world_facts") == std::string::npos);
 }

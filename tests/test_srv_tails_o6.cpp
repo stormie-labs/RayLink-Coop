@@ -304,8 +304,11 @@ TEST(srv_o6_ready_waits_for_the_replay)
 	const std::string sframe = o6_body(script, R"(void\s+frame)");
 	CHECK(o6_before(sframe, "if (!lua_ready())", "deliver_engine();"));
 	CHECK(o6_has(o6_flat(o6_body(script, R"(bool\s+lua_ready)")), "if (!g_pGameLevel || !g_actor) return false; return net::live();"));
-	const std::string levels = o6_file("xrGame/coop/coop_levels.cpp");
-	CHECK(o6_before(o6_body(levels, R"(void\s+frame)"), "xfer_client_frame();", "mapserver::server_frame();"));
+	const std::string srv = o6_file("xrGame/coop/srv/coop_srv_mode.cpp");
+	const size_t map_mode = srv.find("class MapServerMode final");
+	REQUIRE(map_mode != std::string::npos);
+	const std::string map_frame = o6_body(srv.substr(map_mode), R"(void\s+frame)");
+	CHECK(o6_before(map_frame, "levels::xfer_client_frame();", "mapserver::server_frame();"));
 	// the engine's queue goes to Lua whole (no budget, unlike the inbox)
 	const std::string deliver = o6_body(script, R"(void\s+deliver_engine)");
 	CHECK(o6_has(deliver, "while (!g_engine.empty())"));

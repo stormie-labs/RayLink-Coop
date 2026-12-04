@@ -187,6 +187,39 @@ std::vector<std::string> srv_entries()
 	return out;
 }
 
+using LuaRows = std::map<std::string, std::string>;
+
+LuaRows lua_rows(const std::string& registrar, const char* name)
+{
+	std::smatch m;
+	const std::regex table(std::string(R"(\bluaL_Reg\s+)") + name + R"(\s*\[\s*\]\s*=\s*\{)");
+	REQUIRE(std::regex_search(registrar, m, table));
+	const std::string entries = collapse(braced(registrar, size_t(m.position(0) + m.length(0) - 1)));
+	const std::string sentinel = "{nullptr, nullptr},";
+	const size_t end = entries.find(sentinel);
+	REQUIRE(end != std::string::npos && end + sentinel.size() == entries.size());
+	const std::string bindings = entries.substr(0, end);
+	const std::regex row(R"rx(\{\s*"(\w+)"\s*,\s*&?(\w+)\s*\}\s*,)rx");
+	LuaRows rows;
+	for (std::sregex_iterator it(bindings.begin(), bindings.end(), row), last; it != last; ++it)
+	{
+		const std::string key = (*it)[1].str();
+		if (!rows.emplace(key, (*it)[2].str()).second)
+			t::report_failure(__FILE__, __LINE__, std::string(name) + " registers " + key + " twice");
+	}
+	CHECK(collapse(std::regex_replace(bindings, row, "")).empty());
+	return rows;
+}
+
+std::vector<std::string> lua_fills(const std::string& registrar)
+{
+	const std::regex fill(R"(\blua_api::fill(?:_global)?\([^;]*\);)");
+	std::vector<std::string> calls;
+	for (std::sregex_iterator it(registrar.begin(), registrar.end(), fill), end; it != end; ++it)
+		calls.push_back(collapse(it->str()));
+	return calls;
+}
+
 const char* const kStockHooks[] = {"/xrGame/alife_switch_manager.cpp", "/xrGame/alife_update_manager.cpp", "/xrGame/GameObject.cpp",
     "/xrGame/xrServer.h"};
 const char* const kHooks[] = {"online_elsewhere", "binder_may_update", "held_update", "switched_offline", "new_id",
@@ -296,7 +329,10 @@ TEST(mode_hooks_server_functions_ask_no_mode)
 	}
 	CHECK(!calls(xfer, "leader_takes_ids")); // a map server's mode answers new_id itself (srv/coop_id_pool)
 	const std::string levels = code_of(read_text(src + "/xrGame/coop/coop_levels.cpp"));
-	CHECK(!has(body_of(levels, R"(void\s+frame)"), "split()"));
+	const std::string world_tick = collapse(body_of(levels, R"(void\s+frame)"));
+	CHECK_EQ(world_tick, std::string("if (mgr().active() && mode().decides_world()) { host_seat_self(); "
+	                                "mapserver::host_frame(); const u64 now = mgr().now_ms(); "
+	                                "if (g.map_due || now - g.map_sent_at >= kMapEveryMs) host_send_map(); xfer_host_frame(); }"));
 	// coop.levels.online_at_server asks the hook the switch manager asks, not the world server's function
 	const std::string lua_online = collapse(body_of(levels, R"(int\s+l_online_at_server)"));
 	CHECK(has(lua_online, "mode().online_elsewhere(u16(id))"));
@@ -305,13 +341,28 @@ TEST(mode_hooks_server_functions_ask_no_mode)
 	CHECK(!has(body_of(map, R"(void\s+host_frame)"), "is_host("));
 	const std::string serve = body_of(map, R"(void\s+server_frame)");
 	CHECK(!has(serve, "is_map_server"));
-	// a map server's frame waits for its world's Welcome, as levels::frame did before (its frame times count from there)
+	// The map-server step waits for the world's Welcome. Transfer replay may run before that step.
 	CHECK(has(collapse(serve).substr(0, 40), "if (!levels::split()) return;"));
 	const std::string stats = code_of(read_text(src + "/xrGame/coop/srv/coop_mapserver_stats.cpp"));
 	CHECK(!has(body_of(stats, R"(void\s+mapserver_stats_frame)"), "g_coop_headless"));
 	const std::string manager = code_of(read_text(src + "/xrGame/coop/coop_manager.cpp"));
 	REQUIRE(!manager.empty());
 	CHECK(!calls(manager, "mapserver_stats_frame")); // the Core's frame: the server's boot runs it
+}
+
+TEST(mode_hooks_level_logic_is_private_to_server)
+{
+	const std::string src = engine_src();
+	const std::string core = code_of(read_text(src + "/xrGame/coop/coop_levels.h"));
+	const std::string levels = code_of(read_text(src + "/xrGame/coop/coop_levels.cpp"));
+	const std::string alife = code_of(read_text(src + "/xrGame/coop/srv/coop_levels_alife.h"));
+	REQUIRE(!core.empty() && !levels.empty() && !alife.empty());
+	CHECK(!has(core, "coop_levels_logic.h"));
+	CHECK(!has(core, "logic_kind("));
+	CHECK(!has(core, "host_character_elsewhere("));
+	CHECK(!has(levels, "host_character_elsewhere("));
+	CHECK(!has(levels, "view_known"));
+	CHECK(has(alife, "logic::Kind logic_kind(CSE_ALifeDynamicObject* e);"));
 }
 
 // Each mode answers the hooks of its own process: the world server's transfers keep its objects (online at a map server), a map
@@ -348,6 +399,21 @@ TEST(mode_hooks_each_mode_answers_its_own)
 	// the stats line of a server's process (60 s; plan F3a 1.8): the server's boot runs it in its own processes, the co-op names none
 	CHECK(has(collapse(body_of(srv, R"(bool\s+boot_frame)")), "if (g_dedicated_server) mapserver_stats_frame();"));
 	CHECK(!has(coop, "mapserver_stats"));
+}
+
+TEST(mode_hooks_server_ticks_keep_their_frame_order)
+{
+	const std::string srv = code_of(read_text(engine_src() + "/xrGame/coop/srv/coop_srv_mode.cpp"));
+	REQUIRE(!srv.empty());
+	const std::string world = hook(class_body(srv, "WorldServerMode"), "frame");
+	CHECK(has(world, "settings::settle_machine_settings(); levels::frame(); join_world_frame();"));
+	const std::string map = hook(class_body(srv, "MapServerMode"), "frame");
+	CHECK(has(map, "settings::settle_machine_settings(); if (mgr().active()) { levels::xfer_client_frame(); "
+	               "mapserver::server_frame(); } if (world_up()) worldstate::level_sky_frame(mgr().now_ms());"));
+	CHECK(!has(map, "levels::frame()"));
+	const std::string player = hook(class_body(srv, "ServerClientMode"), "frame");
+	CHECK(has(player, "settings::settle_machine_settings(); feed_frame();"));
+	CHECK(!has(player, "levels::frame()"));
 }
 
 // docs/MODES.md section 6: A-S8 retires the old levels commands. Check the command handlers and machine settings too.
@@ -439,46 +505,218 @@ TEST(mode_hooks_layers_register_their_own)
 	CHECK_EQ(hook(coop, "register_lua"), std::string("steam::register_lua(L);")); // INTEG-C: Steam is the co-op's
 }
 
-// docs/MODES.md section 4 "Lua": the predicates of the server's mode in their own table srv.*; the coop.* copies stay until A-S8.
+TEST(mode_hooks_world_sync_reset_keeps_both_fanout_slots)
+{
+	const std::string src = engine_src();
+	const std::string sync = collapse(code_of(read_text(src + "/xrGame/coop/coop_sync.cpp")));
+	CHECK(has(sync, "&callgate::reset, &levels::reset, &forget_joining, &debug::on_session_started,"));
+	CHECK(has(sync, "&callgate::reset, &levels::reset, &debug::reset, &forget_joining,"));
+	const std::string levels = code_of(read_text(src + "/xrGame/coop/coop_levels.cpp"));
+	CHECK_EQ(collapse(body_of(levels, R"(void\s+reset)")),
+	    std::string("g.table.clear(); g.map_due = false; g.map_sent_at = 0; g.host_split = game_split(); "
+	                "g.view = wire::LevelMapMsg(); g_mode_stamp.bump(); reset_layers_world_sync();"));
+	const std::string header = code_of(read_text(src + "/xrCoop/coop_mode.h"));
+	CHECK(has(collapse(class_body(header, "Layer")), "virtual void reset_world_sync() {}"));
+	const std::string board = code_of(read_text(src + "/xrGame/coop/coop_mode.cpp"));
+	CHECK_EQ(collapse(body_of(board, R"(void\s+reset_layers_world_sync)")),
+	    std::string("for (Layer* layer : layers().list) layer->reset_world_sync();"));
+	const std::string srv = code_of(read_text(src + "/xrGame/coop/srv/coop_srv_mode.cpp"));
+	CHECK_EQ(hook(class_body(srv, "ServerLayer"), "reset_world_sync"),
+	    std::string("mapserver::reset(); levels::xfer_reset();"));
+	const std::string coop = code_of(read_text(src + "/xrGame/coop/hostplay/coop_hostplay_mode.cpp"));
+	CHECK_EQ(hook(class_body(coop, "CoopLayer"), "reset_world_sync"), std::string("<none>"));
+}
+
+// The original coop and coop.levels keys have one owner even when srv publishes an alias.
+TEST(levels_lua_rows_are_complete)
+{
+	const std::string src = engine_src();
+	const std::string core = code_of(read_text(src + "/xrGame/coop/coop_levels.cpp"));
+	const std::string srv = code_of(read_text(src + "/xrGame/coop/srv/coop_srv_script.cpp"));
+	const std::string core_registrar = body_of(core, R"(void\s+register_lua)");
+	const std::string srv_registrar = body_of(srv, R"(void\s+register_lua)");
+	const std::vector<std::string> core_fills = {
+		"lua_api::fill(L, nullptr, roles);",
+		"lua_api::fill(L, \"levels\", registry);",
+	};
+	CHECK(lua_fills(core_registrar) == core_fills);
+
+	const LuaRows core_roles = lua_rows(core_registrar, "roles");
+	const LuaRows core_levels = lua_rows(core_registrar, "registry");
+	const LuaRows srv_roles = lua_rows(srv_registrar, "coop_compat");
+	const LuaRows srv_levels = lua_rows(srv_registrar, "levels_compat");
+	CHECK_EQ(core_roles.size(), size_t(2));
+	CHECK_EQ(core_levels.size(), size_t(7));
+	CHECK_EQ(srv_roles.size(), size_t(4));
+	CHECK_EQ(srv_levels.size(), size_t(12));
+
+	LuaRows legacy;
+	const auto collect = [&](const LuaRows& rows, const char* prefix) {
+		for (const auto& row : rows)
+		{
+			const std::string key = prefix + row.first;
+			if (!legacy.emplace(key, row.second).second)
+				t::report_failure(__FILE__, __LINE__, key + " has two registrars");
+		}
+	};
+	collect(core_roles, "coop.");
+	collect(srv_roles, "coop.");
+	collect(core_levels, "coop.levels.");
+	collect(srv_levels, "coop.levels.");
+	const char* const keys[] = {
+		"coop.is_world_server", "coop.is_player", "coop.is_dedicated", "coop.dedicated_new_world", "coop.is_mirror", "coop.is_map_server",
+		"coop.levels.split", "coop.levels.my_level", "coop.levels.level_of_player", "coop.levels.players_on",
+		"coop.levels.online_at_server", "coop.levels.holder_of", "coop.levels.recall", "coop.levels.far_place",
+		"coop.levels.body_stays", "coop.levels.level_name", "coop.levels.map_servers", "coop.levels.squads_at",
+		"coop.levels.carried", "coop.levels.logic_put", "coop.levels.logic_bytes", "coop.levels.logic_look",
+		"coop.levels.bridge_of_player", "coop.levels.talking", "coop.levels.talk_partner",
+	};
+	CHECK_EQ(legacy.size(), sizeof(keys) / sizeof(*keys));
+	for (const char* key : keys)
+		if (legacy.count(key) != 1)
+			t::report_failure(__FILE__, __LINE__, std::string("missing Lua key ") + key);
+	CHECK_EQ(legacy["coop.levels.my_level"], std::string("lua_my_level"));
+
+	// The reference bodies come from coop_levels.cpp at fc591c5aa.
+	const std::pair<const char*, const char*> moved[] = {
+		{"l_compat_is_world_server", R"(lua_pushboolean(L, mgr().active() && mode().decides_world()); return 1;)"},
+		{"l_compat_is_map_server", R"(lua_pushboolean(L, net::client() && mode().leads_level()); return 1;)"},
+		{"l_map_servers", R"(
+	lua_newtable(L);
+	int n = 0;
+	if (mgr().is_host())
+		for (const PeerId bridge : mapserver::host_bridges())
+		{
+			lua_newtable(L);
+			lua_pushnumber(L, lua_Number(bridge));
+			lua_setfield(L, -2, "bridge");
+			lua_pushnumber(L, lua_Number(mapserver::level_of_bridge(bridge)));
+			lua_setfield(L, -2, "level");
+			lua_rawseti(L, -2, ++n);
+		}
+	return 1;
+		)"},
+		{"l_bridge_of_player", R"(
+	u32 peer = 0;
+	const PeerId bridge = arg_whole_u32(L, 1, double(kMaxPeerSlots - 1), peer) && mgr().is_host() && !on_host_level(PeerId(peer)) ?
+	    mapserver::bridge_of(level_of_player(PeerId(peer))) :
+	    kInvalidPeer;
+	if (bridge == kInvalidPeer)
+		lua_pushnil(L);
+	else
+		lua_pushnumber(L, lua_Number(bridge));
+	return 1;
+		)"},
+		{"push_talk", R"(
+	u32 peer = 0;
+	BodyFacts facts;
+	const bool told = arg_whole_u32(L, 1, double(kMaxPeerSlots - 1), peer) && mgr().is_host() && body_facts(join::proxy_of_peer(PeerId(peer)), facts);
+	if (!partner)
+		lua_pushboolean(L, told && facts.talking);
+	else if (told && facts.talking && facts.partner != wire::kNoObject)
+		lua_pushnumber(L, lua_Number(facts.partner));
+	else
+		lua_pushnil(L);
+	return 1;
+		)"},
+		{"l_talking", R"(return push_talk(L, false);)"},
+		{"l_talk_partner", R"(return push_talk(L, true);)"},
+		{"l_holder_of", R"(
+	u32 id = 0;
+	const PeerId bridge = arg_whole_u32(L, 1, double(0xfffe), id) ? holder_of(u16(id)) : kInvalidPeer;
+	if (bridge == kInvalidPeer)
+		lua_pushnil(L);
+	else
+		lua_pushnumber(L, lua_Number(bridge));
+	return 1;
+		)"},
+		{"l_recall", R"(
+	u32 id = 0, ms = kRecallPinMs;
+	const bool args = arg_whole_u32(L, 1, double(0xfffe), id) && (lua_isnoneornil(L, 2) || arg_whole_u32(L, 2, double(kRecallPinMaxMs), ms));
+	lua_pushboolean(L, args && recall(u16(id), ms));
+	return 1;
+		)"},
+		{"l_body_stays", R"(lua_pushboolean(L, host_body_stays(u16(lua_tonumber(L, 1)))); return 1;)"},
+		{"l_squads_at", R"(
+	u32 bridge = 0;
+	lua_newtable(L);
+	if (arg_whole_u32(L, 1, double(0xffff), bridge))
+	{
+		int n = 0;
+		for (const u16 id : squads_at(PeerId(bridge)))
+		{
+			lua_pushnumber(L, lua_Number(id));
+			lua_rawseti(L, -2, ++n);
+		}
+	}
+	return 1;
+		)"},
+		{"l_logic_put", R"(
+	size_t size = 0;
+	const char* bytes = lua_tolstring(L, 1, &size);
+	logic_put(bytes ? bytes : "", bytes ? size : 0);
+	return 0;
+		)"},
+		{"l_logic_bytes", R"(
+	const std::string& bytes = logic_bytes();
+	lua_pushlstring(L, bytes.data(), bytes.size());
+	return 1;
+		)"},
+		{"l_logic_look", R"(lua_pushboolean(L, logic_looking()); return 1;)"},
+	};
+	for (const auto& expected : moved)
+		CHECK_EQ(collapse(body_of(srv, R"(\bint\s+)" + std::string(expected.first))), collapse(expected.second));
+
+	const std::string script = code_of(read_text(src + "/xrGame/coop/coop_script.cpp"));
+	CHECK(has(collapse(body_of(script, R"(void\s+register_raw)")), "levels::register_lua(L); register_layers_lua(L);"));
+}
+
 TEST(mode_hooks_srv_lua_table)
 {
 	const std::string src = engine_src();
 	const std::string code = code_of(read_text(src + "/xrGame/coop/srv/coop_srv_script.cpp"));
-	REQUIRE(!code.empty());
-	CHECK(has(code, "\"srv\""));
-	const std::map<std::string, std::string> want = {
-		{"is_dedicated", "dedicated::on()"},
-		{"dedicated_new_world", "dedicated::new_world()"},
-		{"is_map_server", "is_map_server()"},
-		{"is_world_server", "dedicated::on() && is_world_server()"}, // false on a co-op host (review A-REV-E-1, finding 5)
-		{"split", "levels::split()"},
+	const std::string registrar = body_of(code, R"(void\s+register_lua)");
+	const std::vector<std::string> fills = {
+		"lua_api::fill_global(L, \"srv\", fns);",
+		"lua_api::fill(L, nullptr, coop_compat);",
+		"lua_api::fill(L, \"levels\", levels_compat);",
 	};
-	std::map<std::string, std::string> got;
-	const std::regex row(R"rx(\{\s*"(\w+)"\s*,\s*&?(\w+)\s*\})rx");
-	for (std::sregex_iterator it(code.begin(), code.end(), row), end; it != end; ++it)
-		got[(*it)[1].str()] = (*it)[2].str();
-	// The rows that are not predicates: the world server's srv.kill_record (TZ P45; its body is pinned by
-	// tests/test_issue_p45_kill_record.cpp) and a map server's srv.journal_done (R32 W7, A21 E-1; its body is pinned by
-	// tests/test_srv_ops_done_e1.cpp). Every other row is a predicate of the table above.
-	const auto kill = got.find("kill_record");
-	REQUIRE(kill != got.end());
-	CHECK_EQ(kill->second, std::string("l_kill_record"));
-	got.erase(kill);
-	const auto journal_done = got.find("journal_done");
-	REQUIRE(journal_done != got.end());
-	CHECK_EQ(journal_done->second, std::string("l_journal_done"));
-	got.erase(journal_done);
-	CHECK_EQ(got.size(), want.size());
-	for (const auto& w : want)
+	CHECK(lua_fills(registrar) == fills);
+
+	LuaRows srv = lua_rows(registrar, "fns");
+	LuaRows compat = lua_rows(registrar, "coop_compat");
+	LuaRows levels = lua_rows(registrar, "levels_compat");
+	const char* const shared[] = {
+		"split", "map_servers", "bridge_of_player", "holder_of", "recall", "body_stays", "squads_at",
+		"logic_put", "logic_bytes", "logic_look", "talking", "talk_partner",
+	};
+	for (const char* key : shared)
 	{
-		const auto it = got.find(w.first);
-		REQUIRE(it != got.end());
-		const std::string body = collapse(body_of(code, R"(int\s+)" + it->second));
-		CHECK_EQ(body, "lua_pushboolean(L, " + w.second + "); return 1;");
+		const std::string binding = std::string("l_") + key;
+		CHECK_EQ(srv[key], binding);
+		CHECK_EQ(levels[key], binding);
 	}
-	// the copies in coop.* (coop_levels.cpp register_lua), read by today's scripts until step S8
-	const std::string levels = collapse(code_of(read_text(src + "/xrGame/coop/coop_levels.cpp")));
-	for (const char* row_text : {"{\"is_world_server\", &l_is_world_server}", "{\"is_dedicated\", &l_is_dedicated}",
-	         "{\"dedicated_new_world\", &l_dedicated_new_world}", "{\"is_map_server\", &l_is_map_server}", "{\"split\", &l_split}"})
-		CHECK(has(levels, row_text));
+	CHECK_EQ(srv["kill_record"], std::string("l_kill_record"));
+	CHECK_EQ(srv["journal_done"], std::string("l_journal_done"));
+	CHECK_EQ(srv.size(), size_t(18));
+	CHECK_EQ(levels.size(), size_t(12));
+	CHECK_EQ(compat.size(), size_t(4));
+
+	const auto predicate = [&](const LuaRows& rows, const char* key, const char* answer) {
+		const auto it = rows.find(key);
+		REQUIRE(it != rows.end());
+		CHECK_EQ(collapse(body_of(code, R"(\bint\s+)" + it->second)),
+		    std::string("lua_pushboolean(L, ") + answer + "); return 1;");
+	};
+	predicate(srv, "is_dedicated", "dedicated::on()");
+	predicate(srv, "dedicated_new_world", "dedicated::new_world()");
+	predicate(srv, "is_map_server", "is_map_server()");
+	predicate(srv, "split", "levels::split()");
+	CHECK_EQ(compat["is_dedicated"], srv["is_dedicated"]);
+	CHECK_EQ(compat["dedicated_new_world"], srv["dedicated_new_world"]);
+
+	// An active co-op host decides its world. Only the dedicated process can answer true through srv.
+	predicate(srv, "is_world_server", "dedicated::on() && is_world_server()");
+	predicate(compat, "is_world_server", "mgr().active() && mode().decides_world()");
+	predicate(compat, "is_map_server", "net::client() && mode().leads_level()");
 }
