@@ -17,7 +17,7 @@
 
 	Engine API used (coop_script.cpp), all plain C functions that answer nil/false on bad input:
 		coop.session_info()  coop.host(port)  coop.host_when_ready(port | nil)  coop.connect(addr)
-		coop.disconnect()
+		coop.disconnect()    coop.prepare_session() (at every open: a session may start from here)
 	Generic UI of the engine that an old exe may lack; the window checks, and shows less:
 		RegisterFont(name, texture_base[, shader])  GetFontByName(name)   stock fonts instead
 		CUIWindow:SetClipChildren(bool)                                   no opening animation: the map just appears
@@ -2362,6 +2362,9 @@ end
 -- Opens the window over the main menu (like the stock options window).
 function open(menu)
 	if not (api and api.session_info) then return false end
+	-- A host or a join chosen here has no key on the command line: the engine starts what a session start needs (the manifest's
+	-- text sizes) now, in the background, so Play or Connect does not wait for it. A game that never opens this window reads nothing.
+	if type(api.prepare_session) == "function" then pcall(api.prepare_session) end
 	local ok, err = pcall(function()
 		if not menu.coop_menu_dlg then menu.coop_menu_dlg = UICoopMenu(menu) end
 		local dlg = menu.coop_menu_dlg

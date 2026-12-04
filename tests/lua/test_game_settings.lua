@@ -54,7 +54,7 @@ os.rename = function(from, to)
 	return true
 end
 
-FS = { FS_ListFiles = 1, FS_RootOnly = 2 }
+FS = { FS_ListFiles = 1, FS_RootOnly = 2, FS_sort_by_modif_down = 5 }
 function bit_or(a, b) return a + b end
 function getFS()
 	return {
@@ -68,6 +68,15 @@ function getFS()
 			end
 			table.sort(names)
 			return {
+				-- the engine's FS_sort_by_modif_down: the newest file first
+				Sort = function(_, how)
+					if how ~= FS.FS_sort_by_modif_down then return end
+					table.sort(names, function(a, b)
+						local ta, tb = MTIME[SAVES .. a] or 0, MTIME[SAVES .. b] or 0
+						if ta ~= tb then return ta > tb end
+						return a < b
+					end)
+				end,
 				Size = function() return #names end,
 				GetAt = function(_, i)
 					local name = names[i + 1]
@@ -1258,6 +1267,84 @@ gs.before_world_start("load", "atsave")
 local m2 = {}
 check(pcall(gs.save_state, m2) and m2.coop_game and m2.coop_game.at == nil or (m2.coop_game and m2.coop_game.at.level == nil), "no level name: the save is still written")
 SESSION = keep_session
+
+-------------------------------------------------------------------------------
+section("a deleted save: the card names the newest save of its game that is left (the launcher reads last_save)")
+-- coop_saves.delete has taken the files of one save of a game that is not loaded; the card of that game still names it as its last
+-- save. The launcher's card (<id>.cgame.json) gives that stem to the launcher, which looks for the file. The card names the newest
+-- save of the game that is left instead (the file's time, the block says the game, a name the card's writer takes), with the
+-- players of that save, or none when none is left. Nothing else of the card changes; a card that names another save is not written.
+do
+	reset_disk()
+	gs.before_world_start("new", "") -- no game in force: the deleted save's game is not the running one
+	local GA = make_record({}, { name = "Alpha", faction = "dolg", world = {} })
+	local GB = make_record({}, { name = "Beta", faction = "dolg", world = {} })
+	-- a save of a game on the disk: its .scop written at time t, its block with who was there
+	local function save_on_disk(stem, rec, t, players)
+		local block = rec and rc.clone(rec) or nil
+		if block then block.at = { level = "l01_escape", players = players } end
+		put_save(stem, block)
+		VFS[SAVES .. stem .. ".scop"] = "scop"
+		MTIME[SAVES .. stem .. ".scop"], MTIME[SAVES .. stem .. ".scoc"] = t, t
+	end
+	local function gone(stem) -- what coop_saves.delete leaves of a save
+		VFS[SAVES .. stem .. ".scop"], VFS[SAVES .. stem .. ".scoc"] = nil, nil
+	end
+	local SLOT = "coop_auto_" .. GA.id .. "_1"
+	save_on_disk("a_old", GA, 10, { "stormie" })
+	save_on_disk(SLOT, GA, 20, { "stormie", "kent" })
+	save_on_disk("coop_join_1", GA, 25, { "kent" }) -- the snapshot a joining player was sent, with a .scop here: never the last save
+	save_on_disk("plain", nil, 26) -- a save of no game
+	save_on_disk("Mine", GA, 30, { "kent" })
+	save_on_disk("b_new", GB, 40, { "bob" }) -- newer, of another game
+	local CA = rc.clone(GA)
+	CA.title, CA.last_save, CA.last_played, CA.rev = "Alpha's", "Mine", "2026-10-20 10:00", 2
+	put_card(CA)
+	local CB = rc.clone(GB)
+	CB.last_save = "b_new"
+	put_card(CB)
+	local before_b = VFS[SAVES .. GB.id .. ".cgame"]
+
+	gone("Mine")
+	check(type(gs.save_deleted) == "function" and gs.save_deleted(GA.id, "mine") == true,
+		"the card's last save is deleted (any letter case): the card is written")
+	local A1 = card_of(GA.id)
+	check(A1.last_save == SLOT, "it names the newest save of the game that is left, not the join snapshot, nor another game's ("
+		.. tostring(A1.last_save) .. ")")
+	check(A1.rev == 2 and A1.last_played == "2026-10-20 10:00" and A1.title == "Alpha's" and A1.name == "Alpha"
+		and A1.values["c|coop_death_mode"] == CA.values["c|coop_death_mode"], "the rest of the card stays: revision, settings, when played")
+	local jA = VFS[SAVES .. GA.id .. ".cgame.json"] or ""
+	check(jA:find('"last_save":"' .. SLOT .. '"', 1, true) ~= nil and jA:find('"players":["stormie","kent"]', 1, true) ~= nil
+		and jA:find('"rev":2', 1, true) ~= nil, "the launcher's card says the same, with the players of that save (" .. jA .. ")")
+	check(VFS[SAVES .. GB.id .. ".cgame"] == before_b and VFS[SAVES .. GB.id .. ".cgame.json"] == nil, "another game's card is untouched")
+
+	local before_a, before_ja = VFS[SAVES .. GA.id .. ".cgame"], VFS[SAVES .. GA.id .. ".cgame.json"]
+	gone("a_old")
+	check(type(gs.save_deleted) == "function" and gs.save_deleted(GA.id, "a_old") == false and VFS[SAVES .. GA.id .. ".cgame"] == before_a
+		and VFS[SAVES .. GA.id .. ".cgame.json"] == before_ja, "a save the card does not name: nothing is written")
+	check(type(gs.save_deleted) == "function" and gs.save_deleted("nope", SLOT) == false and gs.save_deleted(nil, SLOT) == false
+		and gs.save_deleted(GA.id, nil) == false and gs.save_deleted("../x", SLOT) == false
+		and gs.save_deleted(GA.id, "..\\" .. SLOT) == false, "no such game, a bad id or name: nothing")
+
+	gone(SLOT)
+	check(type(gs.save_deleted) == "function" and gs.save_deleted(GA.id, SLOT) == true, "its last save left is deleted too: the card is written")
+	local A2 = card_of(GA.id)
+	local jA2 = VFS[SAVES .. GA.id .. ".cgame.json"] or ""
+	check(A2 and A2.last_save == nil and A2.title == "Alpha's" and A2.rev == 2, "no save of the game is left: the card names none and stays")
+	check(jA2:find("last_save", 1, true) == nil and jA2:find("players", 1, true) == nil and jA2:find('"title":"Alpha\'s"', 1, true) ~= nil,
+		"and the launcher's card has no last save and no players (" .. jA2 .. ")")
+
+	-- a card that cannot be written: no error, and the caller can tell
+	save_on_disk("again", GA, 50, { "stormie" })
+	local CA3 = card_of(GA.id)
+	CA3.last_save = "again"
+	put_card(CA3)
+	gone("again")
+	WRITE_FAIL = true
+	local okw, changed = pcall(function() return gs.save_deleted(GA.id, "again") end)
+	WRITE_FAIL = false
+	check(okw and changed == false and card_of(GA.id).last_save == "again", "the disk refuses the card: false, no error, the old card stays")
+end
 
 -------------------------------------------------------------------------------
 section("first_save_directory_and_io_diagnostics")

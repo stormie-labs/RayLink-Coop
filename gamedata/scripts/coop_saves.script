@@ -47,8 +47,9 @@
 	  coop_saves.delete_refusal(game_id) -> nil | why   why the saves of that game cannot be deleted now: in_session (a session,
 	      or a host that waits for a save to load) | running (that game is loaded)
 	  coop_saves.delete(name, game_id) -> true | false, why   out of a session, from the Co-op window after its confirmation: the
-	      .scop, .scoc and .dds of one save whose block says that game, and its line of the game's journal; the card and the
-	      other saves stay. why = in_session | running | bad_name | missing | not_of_game | locked
+	      .scop, .scoc and .dds of one save whose block says that game, and its line of the game's journal; the card stays (a card
+	      that named it as its last save names the newest save left, coop_game_settings.save_deleted) and so do the other saves.
+	      why = in_session | running | bad_name | missing | not_of_game | locked
 	  coop_saves.hold(on)                          renews or lets go the pause of the autosaves (see below)
 	  coop_saves.open_restore(owner) -> window       opens the list over the Co-op window `owner`
 	  coop_saves.text(key, ...)                      the string st_coop_saves_<key> with %s filled in order
@@ -486,8 +487,17 @@ local function journal_drop(game_id, stem)
 	if not okw then log("! the journal of game %s keeps the line of %s: it cannot be written", game_id, stem) end
 end
 
--- Deletes one save of game `game_id`: its files and its line of the game's journal, nothing else (the game's card stays, so
--- do its other saves). -> true | false, why
+-- The game's card names its last save for the launcher (coop_game_settings.save_deleted): a card that named this one names the
+-- newest save of the game that is left. A failure is a line of the log only.
+local function card_follow(game_id, stem)
+	local gs = coop_util.module("coop_game_settings")
+	if not (gs and type(gs.save_deleted) == "function") then return end
+	local ok, err = pcall(gs.save_deleted, game_id, stem)
+	if not ok then log("! the card of game %s may still name %s: %s", tostring(game_id), stem, tostring(err)) end
+end
+
+-- Deletes one save of game `game_id`: its files and its line of the game's journal, nothing else (the game's card stays and names
+-- the newest save left when it named this one; the other saves stay). -> true | false, why
 --   why = in_session | running (delete_refusal) | bad_name | missing | not_of_game | locked (the .scop is in use or read-only:
 --   the save stays whole)
 function delete(name, game_id)
@@ -509,6 +519,7 @@ function delete(name, game_id)
 		if fs:exist("$game_saves$", file) then fs:file_delete("$game_saves$", file) end
 	end
 	journal_drop(game_id, name)
+	card_follow(game_id, name)
 	log("the save %s of game %s is deleted", name, tostring(game_id))
 	return true
 end
