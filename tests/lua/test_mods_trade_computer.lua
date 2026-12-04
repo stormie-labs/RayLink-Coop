@@ -96,6 +96,7 @@ load_script("coop_npc_players")
 AddScriptCallback("npc_on_net_destroy")
 load_script("coop_mods_trade_computer")
 coop_mods_trade_computer.on_game_start()
+check(HOOKS.trade_grant == "coop_mods_trade_computer.take_grant" and HOOKS.trade_window == "coop_mods_trade_computer.window_grant", "the trade computer binds both engine points")
 modes.install(coop_mode, name)
 
 local function player_at(x)

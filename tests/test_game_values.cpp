@@ -349,18 +349,18 @@ TEST(game_values_pending_stage_replaces_and_limits)
 
 TEST(game_values_world_faction_name_checked)
 {
-	CHECK(world_faction_valid("stalker"));
-	CHECK(world_faction_valid("csky"));
-	CHECK(world_faction_valid("Some_Mod-faction.2"));
-	CHECK(world_faction_valid(repeat('a', 64)));
+	CHECK(coop::char_name_valid("stalker"));
+	CHECK(coop::char_name_valid("csky"));
+	CHECK(coop::char_name_valid("Some_Mod-faction.2"));
+	CHECK(coop::char_name_valid(repeat('a', 64)));
 
-	CHECK(!world_faction_valid(""));
-	CHECK(!world_faction_valid("a b"));
-	CHECK(!world_faction_valid(repeat('a', 65)));
-	CHECK(!world_faction_valid("a/b"));
-	CHECK(!world_faction_valid("a;b"));
-	CHECK(!world_faction_valid("a\nb"));
-	CHECK(!world_faction_valid(std::string("a\0b", 3)));
+	CHECK(!coop::char_name_valid(""));
+	CHECK(!coop::char_name_valid("a b"));
+	CHECK(!coop::char_name_valid(repeat('a', 65)));
+	CHECK(!coop::char_name_valid("a/b"));
+	CHECK(!coop::char_name_valid("a;b"));
+	CHECK(!coop::char_name_valid("a\nb"));
+	CHECK(!coop::char_name_valid(std::string("a\0b", 3)));
 }
 
 TEST(game_values_start_mode_names)

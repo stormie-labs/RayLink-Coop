@@ -12,11 +12,11 @@
 
 	In a session now:
 	  - The process that leads the map (coop_mode.leads_here(): the co-op host; the map server of that map) rolls the path
-	    with DAO's own choices and hands it to the engine: coop.zone_path(id, spawn x, y, z, i, i_step, j_step, x_mod, z_mod).
-	    The engine runs it there and on the copy of every player of that map by one clock rule, and gives it to a player who
-	    comes later with the time it has run (xrCoop/coop_zone_path_rules.h; ZoneState kind Paths). DAO's own handler is not
-	    registered: nothing in Lua moves the zone.
-	  - With coop.zone_path, a player's machine and the world server (it has no map) roll nothing and move nothing in Lua.
+	    with DAO's choices and calls coop.loop_path(id, spawn x, y, z, i, i_step, j_step, x_mod, z_mod).
+	    Each process registers the section's path rule with coop.loop_path_rule. The engine moves the leader's Ghost and the
+	    players' copies on the same clock, and syncs the elapsed time to late joiners.
+	  - Players who mirror the level and the world server leave path generation to the map leader. DAO keeps its Lua handler
+	    on processes where the engine refuses the section's path rule.
 	    The engine moves a player's copy on the path of the map's authority.
 	  - A Ghost that was online before the session started (single player, then hosting) loses DAO's handler when the session
 	    starts and gets an engine path around its spawn point; when the session is over, it gets DAO's own wander back.
@@ -55,6 +55,9 @@ local TAG = "dao_fx"
 local STORY_TAG = "story"
 local REQUIRED = { required = true }
 local SECTION = "zone_mine_ghost"
+-- Register DAO's path timing, amplitudes and movement limits for the Ghost section.
+local GHOST_RULE = { tick_ms = 22, rad_per_degree = 0.0174533, max_step_y = 0.5, min_amplitude = 0.5, max_amplitude = 3.0,
+	max_i_step = 3, max_j_step = 4, reach = 10 }
 local DARKNESS_TAG = "presence_gamma"
 local DARKNESS = "zone_mine_darkness"
 local RETRY_MS = 1000
@@ -67,7 +70,7 @@ local dao = nil -- drx_da_main
 
 -- What this machine does with a Ghost now.
 local function wanted()
-	if not core.active() then return "stock" end
+	if not core.active() or st.no_rule then return "stock" end
 	if coop_mode.leads_here() then return "engine" end
 	return "quiet"
 end
@@ -104,7 +107,7 @@ local function to_engine(b, id)
 		return false
 	end
 	local i, i_step, j_step, x_mod, z_mod = roll()
-	local ok, took = pcall(api.zone_path, id, sp.x, sp.y, sp.z, i, i_step, j_step, x_mod, z_mod)
+	local ok, took = pcall(api.loop_path, id, sp.x, sp.y, sp.z, i, i_step, j_step, x_mod, z_mod)
 	if ok and took == true then
 		st.paths = st.paths + 1
 		return true
@@ -225,6 +228,13 @@ local function install_ghost()
 		return
 	end
 	core.wrap(destroys, SECTION, destroy_label, make_destroy, "drx_da_main", { required = true })
+	local register = api.loop_path_rule
+	local ruled, why = false, "the engine has no coop.loop_path_rule"
+	if type(register) == "function" then ruled, why = register(SECTION, GHOST_RULE) end
+	if ruled ~= true then
+		core.engine_refused("loop_path_rule", TAG .. ".loop_path_rule", "the engine refused the Ghost's path rule: " .. tostring(why))
+		st.no_rule = true
+	end
 	dao = da
 	st.installed = true
 end
@@ -383,7 +393,7 @@ local function patch_dao_behaviours(da)
 	if behaviours == da then return end
 	local wrapped = core.wrap(da, "register_callback", "drx_da_main.register_callback", function(reg)
 		return function(callback, fn, on_end, key)
-			if type(fn) == "function" and qc.is_client() then
+			if type(fn) == "function" and coop_mode.is_player_mirror() then
 				fn = on_this_machine(fn)
 				st.dao_handlers = st.dao_handlers + 1
 			end
@@ -392,7 +402,7 @@ local function patch_dao_behaviours(da)
 	end, "drx_da_main", REQUIRED)
 	if not wrapped then return end
 	behaviours = da
-	if not qc.is_client() or type(da.callbacks) ~= "table" then return end
+	if not coop_mode.is_player_mirror() or type(da.callbacks) ~= "table" then return end
 	local again = {}
 	for key, t in pairs(da.callbacks) do
 		if type(t) == "table" and type(t.func) == "function" then again[#again + 1] = { key, t } end
@@ -411,7 +421,7 @@ end
 
 -- Run the anomaly module's host-domain update for the client's own actor.
 local function client_dao_update()
-	if behaviours and type(behaviours.actor_on_update) == "function" and qc.client_live() then behaviours.actor_on_update() end
+	if behaviours and type(behaviours.actor_on_update) == "function" and core.live_player_mirror() then behaviours.actor_on_update() end
 end
 
 local function patch_dao()
@@ -424,7 +434,7 @@ local function patch_dao()
 		return function(s_hit, bone_id, flags, actor, ...)
 			if not coop_util.active() then return orig(s_hit, bone_id, flags, actor, ...) end
 			local zone = s_hit and s_hit.draftsman and s_hit.draftsman:id()
-			if qc.is_client() then
+			if coop_mode.is_player_mirror() then
 				-- its delayed health / thirst / sleep part is a time event of a host-domain script: re-wrap
 				-- it here so it runs on this player's machine
 				local real_cte = _G.CreateTimeEvent
@@ -452,7 +462,7 @@ end
 
 -- The client's own anomaly hits use the module's handler table because its hit callback runs in the host domain.
 local function client_before_hit(s_hit, bone_id, flags)
-	if not dao_hits or not qc.client_live() or not (s_hit and s_hit.draftsman) then return end
+	if not dao_hits or not core.live_player_mirror() or not (s_hit and s_hit.draftsman) then return end
 	local f = dao_hits[s_hit.draftsman:section()]
 	if type(f) == "function" then f(s_hit, bone_id, flags, db.actor) end
 end

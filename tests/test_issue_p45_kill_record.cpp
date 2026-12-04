@@ -206,7 +206,7 @@ TEST(p45_srv_kill_record_applies_a_death_as_the_world_applies_a_map_server_s)
 	CHECK(p45_has(living, "!world::is_player_character(c)"));
 	CHECK(p45_has(living, "world_up()"));
 	// an id is a whole number below 0xffff, anything else is nobody
-	CHECK(p45_has(body, "u16 victim = 0xffff, killer = 0xffff;"));
+	CHECK(p45_has(body, "u16 victim = coop::kNoId, killer = coop::kNoId;"));
 	CHECK(p45_has(body, "lua_api::arg_object_id(L, 1, victim);"));
 	CHECK(p45_has(body, "lua_api::arg_object_id(L, 2, killer);"));
 

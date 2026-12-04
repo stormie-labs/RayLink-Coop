@@ -299,7 +299,7 @@ struct Mode
 	std::optional<t::FakeMode> answers;
 	bool decides_world() const { return answers->decides_world(); }
 	bool leads_level() const { return answers->leads_level(); }
-	bool decides_here() const { return decides_world() || leads_level(); }
+	bool decides_here() const { return answers->decides_here(); }
 	Where where(PeerId peer) const { return answers->where(peer); }
 	LevelSide* level() { return answers->level() ? &map_side : nullptr; }
 	bool online_elsewhere(u16 id) const { return answers->online_elsewhere(id); }
@@ -315,10 +315,12 @@ void forget_item(u16) {}
 bool read_initial(Reader&, CSE_Abstract*) { return true; } // the fixture's spawns carry no item state
 }
 namespace syncapi { void on_entity_destroyed(u16) {} }
+struct CGameObject;
 namespace world
 {
 bool is_player_proxy(u16 id) { return id == kOldParent; }
 bool is_player_character(const CSE_Abstract*) { return false; }
+CGameObject* object_here(u16 id); // a body of entities::local_bodies; defined below them
 // PRODUCTION_ALIFE_ENTITY
 }
 namespace spawn_commit
@@ -329,7 +331,6 @@ void forget(u16 id);
 }
 namespace entities
 {
-bool game_object_here(u16 id);
 void host_on_switch(CSE_ALifeDynamicObject* entity, bool online);
 }
 void F_entity_Destroy(CSE_Abstract* e) { CHECK(e == nullptr); }
@@ -389,7 +390,6 @@ void client_on_destroy(PeerId, Reader&) { CHECK(false); }
 // every fixture spawn is new here: nothing is replaced, every clone state is empty
 std::set<u16> local_bodies;
 std::vector<std::pair<u16, bool>> switch_reports;
-bool game_object_here(u16 id) { return local_bodies.count(id) != 0; }
 void host_on_switch(CSE_ALifeDynamicObject* e, bool online) { switch_reports.emplace_back(e->ID, online); }
 void client_remove(u16) { CHECK(false); }
 void squads_made_whole(const CSE_ALifeDynamicObject*) {}
@@ -401,6 +401,15 @@ unsigned g_missing, g_mirror_stale, g_mirror_log_info, g_mirror_online_now, g_mi
     g_client_spawns, g_stale_spawns, g_replaced;
 
 // PRODUCTION_SPAWN
+}
+
+namespace world
+{
+// A fixture body stands for its game object: a non-null address the slices only compare with nullptr.
+CGameObject* object_here(u16 id)
+{
+	return entities::local_bodies.count(id) ? reinterpret_cast<CGameObject*>(&entities::local_bodies) : nullptr;
+}
 }
 
 namespace events

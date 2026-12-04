@@ -302,7 +302,7 @@ TEST(initial_state_rides_the_entity_spawn_tail)
 	CHECK(apply < registered); // before its object can come online: net_Spawn reads the stock bytes
 	// a repeat: the writer's own state stands, a game object's too; an offline copy takes the writer's state and versions together
 	// (verify-D finding 6, reconcile::repeat_takes_state)
-	CHECK(spawn.find("reconcile::repeat_takes_state(writing::writes(id), game_object_here(id));") != std::string::npos);
+	CHECK(spawn.find("reconcile::repeat_takes_state(writing::writes(id), world::object_here(id) != nullptr);") != std::string::npos);
 	CHECK(spawn.find("items::read_initial(state, takes ? known : nullptr);") != std::string::npos);
 
 	// and nobody else calls them: the layout has one writer pair and one reader

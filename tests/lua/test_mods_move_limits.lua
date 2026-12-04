@@ -159,6 +159,7 @@ do
 	coop_mods_move_limits.on_game_start()
 	RegisterScriptCallback = reg
 end
+check(HOOKS.move_rules == "coop_mods_move_limits.admit", "move limits bind the move rules point")
 stash_capacities.on_game_start()
 local M = coop_mods_move_limits
 

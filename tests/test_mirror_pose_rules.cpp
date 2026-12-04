@@ -405,7 +405,7 @@ TEST(mirror_pose_decider_lines_are_wired)
 	          .find("alife().graph().level().remove(object);") != npos);
 	const std::string entity = between(src, "void watch_entity(", "\n}\n");
 	CHECK(entity.find("next_round(g_bodiless, bodiless, e->ID, e)") != npos);
-	CHECK(entity.find("!online_here(e) || game_object_here(e->ID)") != npos);
+	CHECK(entity.find("!online_here(e) || world::object_here(e->ID) != nullptr") != npos);
 	const std::string creature = between(src, "void watch_creature(", "\n}\n");
 	CHECK(creature.find("obj->animation_movement_controlled()") != npos); // P103
 	CHECK(creature.find("ka->ID_Cycle_Safe(\"death_init\")") != npos); // P101 (d)

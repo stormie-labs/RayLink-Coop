@@ -711,8 +711,9 @@ TEST(srv_repair_answer_wiring_the_world_takes_the_stamp_before_the_spawn_goes_on
 	CHECK(in_order(adopt, {"!= u16(Msg::EntitySpawn)", "id_host = r.u16();", "r.u16();", "r.u8();", "r.vec3(skipped);",
 	                          "r.vec3(skipped);", "r.u32();", "r.u16();", "r.skip(r.u16());", "read_clone_initial(r, id, initial)",
 	                          "if (initial.empty())", "world::server_entity(id)", "g_clone_prepared.count(id)",
-	                          "replacement::decode(initial.data(), initial.size(), snapshot)", "clone_function(\"clone_take_stamp\", top)",
-	                          "clone_return(L, top, 2)"}));
+	                          "replacement::decode(initial.data(), initial.size(), snapshot)", "clone_call(\"clone_take_stamp\",",
+	                          "lua_pushnumber(L, entity->ID)", "lua_pushlstring(L, snapshot.metadata.data(), snapshot.metadata.size())",
+	                          "return taken ? SpawnStamp::Taken : SpawnStamp::Refused;"}));
 	CHECK(adopt.find("stage_clone_initial") == npos);
 	CHECK(adopt.find("clone_adopt") == npos);
 	for (const char* word : {"is_map_server", "is_world_server", "dedicated", "mapserver", "levels::", "split", "bridge"})

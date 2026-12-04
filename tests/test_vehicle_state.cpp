@@ -116,14 +116,14 @@ constexpr uint16_t kCar = 0x0123;
 TEST(vehicle_state_quantization_of_the_stock_fields)
 {
 	// rpm: of m_max_rpm, rounded; back to the copy's m_max_rpm within half a step
-	CHECK_EQ(v::rpm_byte(0.f, 600.f), uint8_t(0));
-	CHECK_EQ(v::rpm_byte(600.f, 600.f), uint8_t(255));
-	CHECK_EQ(v::rpm_byte(900.f, 600.f), uint8_t(255)); // above the max (a script's SetRPM): clamped
-	CHECK_EQ(v::rpm_byte(-5.f, 600.f), uint8_t(0));
-	CHECK_EQ(v::rpm_byte(std::nanf(""), 600.f), uint8_t(0));
-	CHECK_EQ(v::rpm_byte(300.f, 0.f), uint8_t(0)); // no max: nothing to measure against
+	CHECK_EQ(v::fraction_byte(0.f, 600.f), uint8_t(0));
+	CHECK_EQ(v::fraction_byte(600.f, 600.f), uint8_t(255));
+	CHECK_EQ(v::fraction_byte(900.f, 600.f), uint8_t(255)); // above the max (a script's SetRPM): clamped
+	CHECK_EQ(v::fraction_byte(-5.f, 600.f), uint8_t(0));
+	CHECK_EQ(v::fraction_byte(std::nanf(""), 600.f), uint8_t(0));
+	CHECK_EQ(v::fraction_byte(300.f, 0.f), uint8_t(0)); // no max: nothing to measure against
 	for (float rpm = 0.f; rpm <= 600.f; rpm += 7.3f)
-		CHECK(std::fabs(v::fraction_of(v::rpm_byte(rpm, 600.f)) * 600.f - rpm) <= 600.f / 255.f / 2.f + 1e-3f);
+		CHECK(std::fabs(v::fraction_of(v::fraction_byte(rpm, 600.f)) * 600.f - rpm) <= 600.f / 255.f / 2.f + 1e-3f);
 	// health of 1.0
 	CHECK_EQ(v::health_byte(1.f), uint8_t(255));
 	CHECK_EQ(v::health_byte(0.5f), uint8_t(128));
@@ -157,7 +157,7 @@ TEST(vehicle_state_what_the_decider_reads_goes_on_the_wire)
 	const v::StateMsg m = v::state_of(kCar, r);
 	CHECK_EQ(m.car, kCar);
 	CHECK_EQ(m.flags, uint8_t(v::kStateEngine | v::kStateLights));
-	CHECK_EQ(m.rpm, v::rpm_byte(450.f, 600.f));
+	CHECK_EQ(m.rpm, v::fraction_byte(450.f, 600.f));
 	CHECK_EQ(m.gear, int8_t(2));
 	CHECK_EQ(m.health, v::health_byte(0.9f));
 	CHECK_EQ(m.fuel, v::fuel_byte(30.f, 60.f));
@@ -353,7 +353,7 @@ TEST(vehicle_state_copy_engine_sound_follows_the_deciders_rpm)
 	CHECK(std::fabs(c.rpm_fraction(1000 + 10 * v::kStateRepeatMs) - 1.f) < 1e-4f); // holds the last word
 	// the next state starts from what plays now
 	f.engine = true;
-	m.rpm = v::rpm_byte(300.f, 600.f);
+	m.rpm = v::fraction_byte(300.f, 600.f);
 	c.apply(m, f, 1000 + v::kStateRepeatMs / 2 + 10000);
 	CHECK(std::fabs(c.rpm_fraction(1000 + v::kStateRepeatMs / 2 + 10000) - 1.f) < 1e-4f);
 	CHECK(std::fabs(c.rpm_fraction(1000 + v::kStateRepeatMs + 10000 + v::kStateRepeatMs / 2) - v::fraction_of(m.rpm)) < 1e-4f);

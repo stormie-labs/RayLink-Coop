@@ -9,7 +9,6 @@
 #include "coop_protocol.h"
 #include "coop_reconcile.h"
 #include "coop_session.h"
-#include "coop_zone_path_rules.h"
 #include "srv/coop_levels_audit.h"
 #include "srv/coop_levels_logic.h"
 #include "srv/coop_journal_wire.h"
@@ -59,8 +58,6 @@ TEST(hash_golden_section_tags_and_kinds)
 	CHECK_EQ(levels::journal::section_crc(""), uint16_t(0x1cd9));
 	CHECK_EQ(reconcile::kind_of("bread"), uint16_t(0xb781));
 	CHECK_EQ(reconcile::kind_of(nullptr), uint16_t(0x1cd9));
-	CHECK_EQ(zonepath::name_hash("af_medusa"), 0x12802c9eu);
-	CHECK_EQ(zonepath::name_hash(nullptr), 0x811c9dc5u);
 }
 
 TEST(hash_golden_state_digests)
@@ -84,4 +81,12 @@ TEST(hash_golden_state_digests)
 	for (size_t i = 0; i < key.size(); ++i)
 		key[i] = uint8_t(i);
 	CHECK_EQ(player_key_hash(key), 0xc8fff215u);
+	// Bytes of 0x80 and up fold as unsigned: the key's bytes are uint8_t on both sides.
+	key.fill(0);
+	CHECK_EQ(player_key_hash(key), 0x69691905u);
+	key.fill(0xff);
+	CHECK_EQ(player_key_hash(key), 0x360779f5u);
+	for (size_t i = 0; i < key.size(); ++i)
+		key[i] = uint8_t(0x80 + i * 37);
+	CHECK_EQ(player_key_hash(key), 0x7fbcc355u);
 }

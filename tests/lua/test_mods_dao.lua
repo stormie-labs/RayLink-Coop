@@ -1,9 +1,9 @@
 -- The adapter of 234- Dynamic Anomalies Overhaul (coop_mods_dao). The "Ghost" of Dynamic Anomalies Overhaul (drx_da_main anomalies_spawn_functions.zone_mine_ghost)
 -- rolled its own path on every machine and stepped it by its own frame time; that zone is also each player's own anomaly
 -- damage. Now the process that leads the map rolls the path with DAO's own choices and hands it to the engine
--- (coop.zone_path), which runs it there and on the copies of the players of that map (engine: xrCoop/coop_zone_path_rules.h,
--- tests/test_zone_path_rules.cpp: two frame rates, a late player). A player's machine and the world server roll nothing.
--- Single player: DAO's own function, unchanged. The real merged mod function runs here; coop.zone_path is a stub that records.
+-- (coop.loop_path), which moves the Ghost and its copies using the section's rule registered through coop.loop_path_rule.
+-- The engine path tests cover the points at two frame rates and for a late player. Only the map leader rolls a path.
+-- Single player uses DAO's own handler. The fixture runs DAO's mod function and records the engine calls.
 -- Runs once per answer set of the facade coop_mode (COOP_LUA_MODE): hostplay (co-op host, and a co-op client by override),
 -- srv_map (map server, and a server player by override), srv_world (the world server), none (single player).
 MODE = "host"
@@ -58,14 +58,14 @@ end
 local DA = drx_da_main
 local DAO_SPAWN = DA.anomalies_spawn_functions.zone_mine_ghost
 
--- the engine: coop.zone_path records, answers ZONE_PATH_OK
+-- The path stub records the call and returns ZONE_PATH_OK. The shared stub keeps the section rule in LOOP_RULES.
 ZONE_PATHS = {}
 ZONE_PATH_OK = true
 local function engine_path(...)
 	ZONE_PATHS[#ZONE_PATHS + 1] = { ... }
 	return ZONE_PATH_OK
 end
-coop.zone_path = engine_path
+coop.loop_path = engine_path
 
 -- DAO's psy impact on its own table (drx_da_main.change_psy_health) and the psy health the player has (arszi_psy)
 PSY_DAO, PSY_PLAYER = {}, {}
@@ -80,6 +80,12 @@ local before_start = axr_main.count("actor_on_update")
 local loaded = pcall(load_script, "coop_mods_dao")
 check(loaded, "coop_mods_dao loads")
 if loaded then coop_mods_dao.on_game_start() end
+do
+	local r = LOOP_RULES.zone_mine_ghost
+	check(r ~= nil and r.tick_ms == 22 and r.rad_per_degree == 0.0174533 and r.max_step_y == 0.5 and r.min_amplitude == 0.5
+		and r.max_amplitude == 3.0 and r.max_i_step == 3 and r.max_j_step == 4 and r.reach == 10,
+		"the adapter registers DAO's numbers of the Ghost's path on every machine")
+end
 check(axr_main.count("actor_on_update") == before_start + 1, "DAO registers exactly one frame callback")
 check(axr_main.count("actor_on_before_hit") == before_hit + 1, "DAO registers exactly one hit callback")
 
@@ -108,7 +114,7 @@ local function reset_counts()
 	ZONE_PATHS = {}
 	RANDOM_CALLS = 0
 	ZONE_PATH_OK = true
-	coop.zone_path = engine_path
+	coop.loop_path = engine_path
 end
 
 -- the values DAO rolls (:2413-2432): what the engine accepts
