@@ -429,6 +429,8 @@ ACTIONS = {
 	{ id = "money_1m", cls = "self", cmd = "money", page = "me", group = "money", build = fixed({ a = 1000000 }) },
 	{ id = "basic_kit", cls = "self", cmd = "basic_kit", page = "spawn", group = "quick", build = fixed() },
 	{ id = "tp_point", cls = "self", cmd = "tp", page = "me", group = "tp", build = tp_point },
+	{ id = "unstuck", cls = "self", cmd = "unstuck", page = "me", group = "tp", build = fixed() },
+	{ id = "workshop", cls = "self", cmd = "workshop", page = "me", group = "quick", build = fixed() },
 	{ id = "tp_peer", cls = "self", cmd = "tp_to_player", page = "me", group = "tp", build = peer_args },
 	{ id = "level", cls = "self", cmd = "level", page = "me", group = "level", build = level_args },
 	-- world (A12-A19, G6, K35, K43, new: time_to, time_factor)

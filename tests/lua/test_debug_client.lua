@@ -290,6 +290,44 @@ reset()
 ROLE = "client"
 
 -------------------------------------------------------------------------------
+print("== the Me page requests recovery and opens the authorized local workshop")
+do
+	reset()
+	DEBUG.on = true
+	local w = press_f7()
+	w:select_page("me")
+	click(w, "btn_act_unstuck")
+	check(#REQUESTS == 1 and REQUESTS[1].args.cmd == "unstuck" and REQUESTS[1].name == "coop.dbg.self",
+		"the recovery button requests unstuck for this peer")
+	local calls = 0
+	ui_workshop = { get_workshop_ui = function(owner, npc, kits, debug)
+		calls = calls + 1
+		check(dui.window() == nil and owner == nil and npc == nil and debug == true
+			and #kits == 5 and kits[1] and kits[2] and kits[3] and kits[4] and kits[5],
+			"the stock opener gets all five kits in debug mode after F7 closes")
+		return {}
+	end }
+	REQUESTS = {}
+	click(w, "btn_act_workshop")
+	local req = REQUESTS[1]
+	check(req and req.args.cmd == "workshop" and req.name == "coop.dbg.self" and calls == 0,
+		"the workshop button waits for authorization")
+	if req then req.cb(false, "debug_off") end
+	check(calls == 0 and dui.window() == w, "a refused workshop request keeps the panel open")
+	REQUESTS = {}
+	click(w, "btn_act_workshop")
+	DEBUG.on = false
+	REQUESTS[1].cb(true, { msg = "ok" })
+	check(calls == 0 and dui.window() == w, "revoked debug permission prevents a delayed workshop opening")
+	DEBUG.on = true
+	REQUESTS = {}
+	click(w, "btn_act_workshop")
+	if REQUESTS[1] then REQUESTS[1].cb(true, { msg = "ok" }) end
+	check(calls == 1 and dui.window() == nil, "one authorized click opens the local stock workshop once")
+	ui_workshop = nil
+	reset()
+end
+
 print("== F7: a captured object may disappear while the window or confirmation is open")
 modes.each(coop_mode, function(mode)
 	reset()

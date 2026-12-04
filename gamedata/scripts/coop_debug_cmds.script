@@ -588,6 +588,29 @@ cmds.tp = {
 	end,
 }
 
+cmds.unstuck = {
+	class = "self", where = "player_level", player = true, standing = true, args = {},
+	help = "move yourself to the ground point of your current game vertex",
+	run = function(ctx)
+		local actor = ctx.pl and ctx.pl.object()
+		if not actor then return false, "no_player" end
+		local id = actor:game_vertex_id()
+		local graph = game_graph()
+		if not (id and graph and graph:valid_vertex_id(id)) then return false, "bad_vertex" end
+		local vertex = graph:vertex(id)
+		if vertex:level_id() ~= ctx.pl.level then return false, "other_level" end
+		if not coop_mods_core.teleport(ctx.peer, vertex:level_point()) then return false, "failed" end
+		return true, "returned to safe ground"
+	end,
+}
+
+cmds.workshop = {
+	class = "self", where = "ws", player = true, standing = true, args = {},
+	stock = "S/ui_debug_launcher.script start_workshop", help = "open the Pocket Workshop on your machine",
+	-- Approval lets the requesting panel open the stock dialog in its own UI state.
+	run = function() return true, "Pocket Workshop authorized" end,
+}
+
 cmds.tp_to_player = {
 	class = "self", where = "player_level", player = true, standing = true, args = { p = { kind = "peer", req = true } },
 	stock = "S/debug_cmd_list.script 931-1016 teleport to:<id>", help = "p=<peer|@nick>: move yourself to that player (K23)",
