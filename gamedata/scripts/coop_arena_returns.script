@@ -144,6 +144,26 @@ function originals(rec, set)
 	return set
 end
 
+-- What a living fighter holds in the pit is the arena's: the stock way out takes everything there. The kit his machine tells
+-- names only what its stock call got back, so a piece the host made for him on request, a weapon the game made anew (a
+-- scope fitted), magazines and rounds are added here, so that a give back outside the pit takes them by their ids too.
+-- `protected`: originals(), which are never the arena's.
+local KIT_MAX = 128 -- a row of the saved and shared ledger stays small
+
+function hold_in_pit(o, rec, protected)
+	local kit, known = rec.kit or {}, {}
+	for _, iid in ipairs(kit) do known[iid] = true end
+	for _, item in ipairs(items_of(o)) do
+		if #kit >= KIT_MAX then break end
+		local iid = hooks.id_of(item)
+		if iid and not known[iid] and not protected[iid] then
+			known[iid] = true
+			kit[#kit + 1] = iid
+		end
+	end
+	rec.kit = kit
+end
+
 -- At the deadline, admit only after confirming all originals in the authority's box.
 function confirm_stow(rec)
 	local box = get_story_object(BOX_IN)
