@@ -438,7 +438,7 @@ TEST(puppet_index_random_sequences_match_the_walk)
 }
 
 // --------------------------------------------------------------------------------------------- micro-benchmark
-// The round's selection on a level like the player's (FPS report 2026-12-03: ~2 530 online objects), ~300 of them creatures:
+// The round's selection on a level like the player's (the player's FPS report: ~2 530 online objects), ~300 of them creatures:
 // the walk over every object with the filter of the old round against the list. The per-object work is modelled on the
 // engine's: smart_cast<CGameObject*> is a virtual cast_game_object, is_puppet_type three virtual casts and, for a living
 // entity that is neither, a dynamic_cast (smart_cast<CAI_Trader*>), is_player_proxy a find in a map (xr_map g_avatars).
