@@ -22,6 +22,12 @@ local SYNC_RETRY_MS = 10000
 local PENDING_MS = 15000 -- provisional give / optimistic turn-in without an answer from the host
 local MAX_STATE = 12000 -- characters of one state message (event payload limit is 16 KiB)
 local LIST_IDS = 200 -- tasks in one part of the digest list
+-- Keep recent effect numbers across syncs, saves and reconnects so a retry only sends another ACK.
+-- Prune on time or traffic: even a burst in one frame must fit the player's 12000-byte record.
+local FX_KEEP_MS = 2 * 3600 * 1000
+local FX_DONE_MAX = 500
+local FX_PRUNE_MS = 60000
+local FX_PRUNE_BATCH = 64
 
 -- One walk of the pstor for a whole scan: the vars of every task of `info` (task id -> table of vars, see is_task_key; an id
 -- may hold "_" itself, so every cut at a "_" is looked up) and the group's shared vars. With thousands of keys and dozens of
@@ -288,6 +294,9 @@ local cl = {
 	active = nil, -- the active task the host knows about
 	want_active = nil, -- { id, at } a task this player asked for, to make active when it arrives
 	fx_done = {}, -- q -> true: effects that ran here (a sync crossing the answer sends one again)
+	fx_at = {}, -- q -> time_global when it ran here or came again (not saved: a loaded number counts from the load)
+	fx_prune_at = 0,
+	fx_since_prune = 0,
 	lang_told = false,
 	partner = nil, -- { id (host numbering), at } the NPC of this player's last talk (remember_talk_partner)
 }
@@ -789,6 +798,34 @@ local function apply_stat(t)
 	end
 end
 
+-- The numbers older than FX_KEEP_MS go, then the oldest beyond FX_DONE_MAX (by time, then by number: the host counts up).
+local function prune_done(at_ms)
+	cl.fx_prune_at = at_ms + FX_PRUNE_MS
+	cl.fx_since_prune = 0
+	local done, at, kept = cl.fx_done, cl.fx_at, {}
+	for q in pairs(done) do
+		local a = at[q]
+		if not a then
+			a = at_ms
+			at[q] = a
+		end
+		if at_ms - a > FX_KEEP_MS then
+			done[q], at[q] = nil, nil
+		else
+			kept[#kept + 1] = q
+		end
+	end
+	if #kept > FX_DONE_MAX then
+		table_sort(kept, function(a, b)
+			if at[a] ~= at[b] then return at[a] < at[b] end
+			return a < b
+		end)
+		for i = 1, #kept - FX_DONE_MAX do
+			done[kept[i]], at[kept[i]] = nil, nil
+		end
+	end
+end
+
 function client_on_reward(payload, from)
 	if from ~= 0 or not mirrors_tasks() then return end
 	if not db.actor then
@@ -798,6 +835,7 @@ function client_on_reward(payload, from)
 	local t = unpack_payload(payload)
 	local q = type(t.q) == "number" and t.q or nil
 	if q and cl.fx_done[q] then
+		cl.fx_at[q] = now() -- the host still sends it (the answer is on its way): a copy may come once more
 		send(EV_ACK, tostring(q), 0)
 		return
 	end
@@ -837,7 +875,11 @@ function client_on_reward(payload, from)
 		end
 	end
 	if q then
+		local at_ms = now()
 		cl.fx_done[q] = true
+		cl.fx_at[q] = at_ms
+		cl.fx_since_prune = cl.fx_since_prune + 1
+		if at_ms >= cl.fx_prune_at or cl.fx_since_prune >= FX_PRUNE_BATCH then prune_done(at_ms) end
 		send(EV_ACK, tostring(q), 0)
 	end
 end
@@ -865,7 +907,26 @@ function answered() return cl.fx_done end
 
 function save_answered(m_data) m_data.coop_task_fx_done = cl.fx_done end
 
-function load_answered(m_data) cl.fx_done = m_data.coop_task_fx_done or {} end
+-- Rebuild the saved receipts in batches. Clearing keys alone retains an oversized Lua table's backing storage.
+function load_answered(m_data)
+	local saved = m_data.coop_task_fx_done
+	local at_ms = now()
+	cl.fx_done, cl.fx_at, cl.fx_since_prune = {}, {}, 0
+	if type(saved) == "table" then
+		for q, value in pairs(saved) do
+			if type(q) == "number" and value then
+				cl.fx_done[q], cl.fx_at[q] = true, at_ms
+				cl.fx_since_prune = cl.fx_since_prune + 1
+				if cl.fx_since_prune >= FX_DONE_MAX then prune_done(at_ms) end
+			end
+		end
+	end
+	prune_done(at_ms)
+	if type(saved) == "table" then
+		for q in pairs(saved) do saved[q] = cl.fx_done[q] end
+	end
+	if saved ~= nil then m_data.coop_task_fx_done = cl.fx_done end
+end
 
 -- A client's callbacks (coop_tasks.on_game_start).
 function register_callbacks()
@@ -889,3 +950,10 @@ function register_callbacks()
 		end
 	end)
 end
+
+-- tests only
+_test = {
+	FX_KEEP_MS = FX_KEEP_MS,
+	FX_DONE_MAX = FX_DONE_MAX,
+	FX_PRUNE_MS = FX_PRUNE_MS,
+}
