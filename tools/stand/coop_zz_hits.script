@@ -329,7 +329,7 @@ end
 -- point), which stays there (the second result is true), or else a living stalker or monster within CLEAR_M of it but himself
 -- and the other players, who can walk away. An anomaly is named first, so a spot an anomaly keeps is never waited for.
 local function crowd(pos, also)
-	local me, players, anomaly, somebody = db.actor:id(), other_players(), nil, nil
+	local me, players, anomaly, somebody, who = db.actor:id(), other_players(), nil, nil, nil
 	level.iterate_nearest(pos, CLEAR_M, function(o)
 		local id = o:id()
 		if id == me or players[id] then return false end
@@ -338,12 +338,35 @@ local function crowd(pos, also)
 			if also then d = math.min(d, o:position():distance_to(also)) end
 			if d <= ANOMALY_M then anomaly = string.format("the anomaly %s %d at %.0f m", o:section(), id, d) end
 		elseif not somebody and (IsStalker(o) or IsMonster(o)) and o:alive() then
-			somebody = string.format("%s %d at %.0f m", o:section(), id, d)
+			somebody, who = string.format("%s %d at %.0f m", o:section(), id, d), id
 		end
 		return anomaly ~= nil
 	end)
 	if anomaly then return anomaly, true end
-	return somebody, false
+	return somebody, false, who
+end
+
+-- The ids asked to leave in this search. A living stalker or monster by a spot is taken out of the stand's world (the debug's
+-- release in a session, the stock alife_release_id in single player), so a creature that roams the range does not keep one run
+-- off the spot the other run took: the judge requires the same firing line in both (dev736: a pseudodog 30-90 m from the spots
+-- kept the single-player shooter off all 31). Each is asked once; the wait for the spot runs on as before and ends the same way.
+local sent_away = {}
+
+local function send_away(id, why)
+	if not id or sent_away[id] then return end
+	sent_away[id] = true
+	if single then
+		local ok, err = pcall(alife_release_id, id)
+		out("%s is taken out (single player): %s %s", why, tostring(ok), tostring(err))
+		return
+	end
+	local ok, sent, err = pcall(function()
+		local args = { v = coop_debug_client.SCHEMA, cmd = "release", t = coop.to_host_id(id), ok = true }
+		return coop.sync.request("coop.dbg.target", args, function(ok2, res)
+			out("release answer for %d: %s %s", id, tostring(ok2), tostring(type(res) == "table" and (res.msg or res.code) or res))
+		end)
+	end)
+	out("%s: release asked %s %s %s", why, tostring(ok), tostring(sent), tostring(err))
 end
 
 -- Every run tries the same firing positions in order. The judge requires the same firing line in both runs.
@@ -450,7 +473,7 @@ function steps.clear(t)
 	if not asked then
 		asked = true
 		spot_list, spot_i, tries, spot = firing_spots(), 0, 0, nil
-		candidate, crowded_at, waiting, look_at, waited = nil, nil, false, 0, 0
+		candidate, crowded_at, waiting, look_at, waited, sent_away = nil, nil, false, 0, 0, {}
 	end
 	if t < look_at then return end
 	if spot then
@@ -466,8 +489,8 @@ function steps.clear(t)
 		end
 		if t - arrived_at < LOOK_AFTER_MS then return end
 		local v, lv = target_point(spot)
-		local why, stays
-		if v then why, stays = crowd(here, v) else why, stays = "no level point " .. DIST_M .. " m from it", true end
+		local why, stays, who
+		if v then why, stays, who = crowd(here, v) else why, stays = "no level point " .. DIST_M .. " m from it", true end
 		if not why then
 			point, point_lv = v, lv
 			out("the spot %.1f %.1f %.1f is empty: nobody within %d m, no anomaly within %d m", spot.x, spot.y + 0.3, spot.z,
@@ -475,7 +498,7 @@ function steps.clear(t)
 			out("firing line shooter %.3f %.3f %.3f, target %.3f %.3f %.3f", spot.x, spot.y + 0.3, spot.z, v.x, v.y, v.z)
 			return go("place")
 		end
-		if not stays and wait_for(t, spot, why) then return end
+		if not stays and wait_for(t, spot, why) then return send_away(who, why) end
 		out("the spot %.1f %.1f %.1f is not empty: %s", spot.x, spot.y + 0.3, spot.z, why)
 		last_why, spot, candidate = why, nil, nil
 	end
@@ -488,12 +511,12 @@ function steps.clear(t)
 			spot_i = spot_i + 1
 			candidate, crowded_at, waiting = spot_list[spot_i], nil, false
 		end
-		local why, stays = crowd(candidate)
+		local why, stays, who = crowd(candidate)
 		if not why then
 			-- the same spot, and its wait's clock, go on to the look once he is there
 			spot, waiting = candidate, false
 		elseif not stays and wait_for(t, candidate, why) then
-			return
+			return send_away(who, why)
 		else
 			out("the spot %.1f %.1f %.1f is passed over: %s", candidate.x, candidate.y + 0.3, candidate.z, why)
 			last_why, candidate = why, nil
