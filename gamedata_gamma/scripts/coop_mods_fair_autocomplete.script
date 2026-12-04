@@ -1,0 +1,91 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of Fair Autocomplete Tasks Enhanced (z_fair_autocomplete_core, fair_autocomplete_kill_tracker). The mod is off in
+-- the G.A.M.M.A. profile and a player may enable it, so the adapter stays while the mod is absent from the build.
+-- The mod judges every running task with this process's own actor: his PDA, his task states, and the kills its tracker
+-- credits to "the player". A group's tasks are judged once, where the world is decided by a playing actor (the co-op host,
+-- or single player):
+--   the check loop, which actor_on_first_update and load_state start, runs only there. Elsewhere it never starts, so a
+--     player's machine does not complete or cancel a group task by its own view of the kills, and does not change the
+--     giver counters or remove squads a second time;
+--   there, a kill or a hit by any player's character (or by the weapon he holds) is the player's, as the mod counts its own
+--     actor's: a kill by another player no longer reads as a stolen task.
+-- A dedicated server judges nothing: its actor is no player, and the kills happen on the map servers.
+-- No event verbs, nothing saved.
+
+local api = rawget(_G, "coop")
+local pcall = pcall
+
+local core = coop_mods_core
+
+local CORE = "z_fair_autocomplete_core"
+local TRACKER = "fair_autocomplete_kill_tracker"
+local REQUIRED = { required = true }
+
+-- The process that judges the group's tasks: single player, or the one that decides the world and plays on it.
+local function judges_tasks()
+	return not core.active() or (coop_mode.decides_world() and coop_mode.leads_here())
+end
+
+-------------------------------------------------------------------------------
+-- Check loop
+-------------------------------------------------------------------------------
+-- Both starts of the loop do nothing on a process that does not judge the group's tasks. The mod registers them by value;
+-- the swap keeps the registered slot on the wrapper when the mod registered first.
+local function install_loop(fa)
+	for _, key in ipairs({ "actor_on_first_update", "load_state" }) do
+		local label = CORE .. "." .. key
+		local wrapped, old = core.wrap(fa, key, label, function(orig)
+			return function(...)
+				if not judges_tasks() then return end
+				return orig(...)
+			end
+		end, CORE, REQUIRED)
+		if wrapped then core.swap_callback(key, old, fa[key], label) end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Kill credit
+-------------------------------------------------------------------------------
+local function holder_of(obj) return obj:parent() end
+
+-- Another player's character here, or the holder of the object (a stealth kill reports the weapon). Asked on every hit:
+-- anybody else costs a table lookup and the holder query. This process's own actor is the mod's own case and stays with it.
+local function other_player(obj)
+	if obj == nil then return false end
+	if coop_npc_players.is_other_here(obj:id()) then return true end
+	local ok, holder = pcall(holder_of, obj)
+	return ok and holder ~= nil and coop_npc_players.is_other_here(holder:id())
+end
+
+-- The tracker's "player" is this process's actor; where the group's tasks are judged, the group's player is any of them.
+local function install_credit(tracker)
+	core.wrap(tracker, "record_kill", TRACKER .. ".record_kill", function(orig)
+		return function(victim, killer, ...)
+			if core.active() and judges_tasks() and other_player(killer) then return orig(victim, db.actor, ...) end
+			return orig(victim, killer, ...)
+		end
+	end, TRACKER, REQUIRED)
+	core.wrap(tracker, "record_hit", TRACKER .. ".record_hit", function(orig)
+		return function(victim, shooter, ...)
+			if core.active() and judges_tasks() and other_player(shooter) then return orig(victim, db.actor, ...) end
+			return orig(victim, shooter, ...)
+		end
+	end, TRACKER, REQUIRED)
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+-- on_game_start must not throw (axr_main runs them in one unprotected loop).
+function on_game_start()
+	if not api then return end
+	local fa = core.mod(CORE)
+	if core.wrap(fa, "<script>", "fair_autocomplete.loop", nil, CORE, { required = false }) then
+		core.install("fair_autocomplete", "install_loop", install_loop, fa)
+	end
+	local tracker = core.mod(TRACKER)
+	if core.wrap(tracker, "<script>", "fair_autocomplete.credit", nil, TRACKER, { required = false }) then
+		core.install("fair_autocomplete", "install_credit", install_credit, tracker)
+	end
+end

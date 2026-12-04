@@ -115,7 +115,7 @@ local CLIENT_NOOP_EFFECTS = {
 }
 local CLIENT_FALSE_CONDITIONS = {
 	"validate_anomaly_scanner_field", "validate_smart_control_task", "mutants_in_map_ge",
-	"recover_mutant_data_precondition", "all_attackers_dead",
+	"recover_mutant_data_precondition", "all_attackers_dead", "validate_spy_task",
 }
 
 local stats = { suppressed = 0, shared = 0, forwarded = 0, fx_run = 0, guards = 0, helmets = 0, flash = 0,
