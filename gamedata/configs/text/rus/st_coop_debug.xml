@@ -484,6 +484,12 @@
 	<string id="st_coop_dbg_a_tp_point">
 		<text>В точку прицела</text>
 	</string>
+	<string id="st_coop_dbg_a_unstuck">
+		<text>Вернуться на безопасную точку</text>
+	</string>
+	<string id="st_coop_dbg_a_workshop">
+		<text>Карманный верстак</text>
+	</string>
 	<string id="st_coop_dbg_a_tp_peer">
 		<text>К игроку</text>
 	</string>
