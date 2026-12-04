@@ -1,0 +1,2 @@
+-- fixture: a shared library of a build (only functions, as the real one)
+function twice(x) return x * 2 end

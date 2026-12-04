@@ -1,3 +1,4 @@
+build gamma-920 2026-12-04 E:/coop-sol/tmp/v002/stand920-gamma/gamedata/scripts 1042 867
 build gamma-b61 2026-11-26 E:/coop-stand-b61/gamedata/scripts 1273 874
 script CB_RF_patch_mcm gamma-b61
 script Free_ZoomV2 gamma-b61
@@ -746,12 +747,18 @@ script z_3dss_idle_animations gamma-b61
 script z_3dss_lens_hider gamma-b61
 script z_3dss_reflex_lens_control gamma-b61
 script z_3dss_reticle_profiles gamma-b61
+script z_3dss_s3ds_config gamma-920
 script z_3dss_shader_switcher gamma-b61
+script z_3dss_shared gamma-920
 script z_3dss_silencer_condition gamma-b61
 script z_3dss_silencer_grok_bo_patch gamma-b61
 script z_3dss_silencer_parts_wear_patch gamma-b61
 script z_3dss_thermal_battery gamma-b61
 script z_3dss_thermal_reflex_passthrough gamma-b61
+script z_3dss_utlf_holster gamma-920
+script z_3dss_utlf_laser gamma-920
+script z_3dss_utlf_ltx gamma-920
+script z_3dss_utlf_magnifier gamma-920
 script z_3dss_weapon_attachment_strip gamma-b61
 script z_3dss_weapon_kits gamma-b61
 script z_apm_popup_pickup_dotmarks gamma-b61
@@ -807,6 +814,7 @@ script z_z_item_icon_info gamma-b61
 script zatura_autostack gamma-b61
 script zone_keeper gamma-b61
 script zone_keeper_mcm gamma-b61
+script zz_3dss_camo_kill_unlocks gamma-920
 script zz_Cost_in_tool_tip gamma-b61
 script zz_Encyclopedia_messages_restored gamma-b61
 script zz_artefacts_belt_scroller_data gamma-b61
@@ -855,6 +863,7 @@ script zzz_tasks_guide gamma-b61
 script zzz_timsi_ui_workshop gamma-b61
 script zzz_workshop_return_items gamma-b61
 script zzz_zone_keeper_mp gamma-b61
+script zzzz_3dss_laser_details gamma-920
 script zzzz_arti_jamming_repairs gamma-b61
 script zzzz_arti_jamming_repairs_repair_notifications gamma-b61
 script zzzz_arti_jamming_repairs_snd gamma-b61

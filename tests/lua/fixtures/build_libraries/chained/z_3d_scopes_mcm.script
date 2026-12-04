@@ -1,0 +1,3 @@
+-- fixture: an MCM library: its defaults name keys and use the shared library while it loads
+local defaults = { laser_key = bind_to_dik(key_bindings.kTORCH), switch = DIK_keys.DIK_EQUALS, scale = z_3dss_shared.twice(3) }
+function get_config(key) return defaults[key] end
