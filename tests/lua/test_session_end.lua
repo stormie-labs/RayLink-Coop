@@ -65,12 +65,17 @@ ui.GUI = nil
 ui.on_session_end(nil)
 check(ui.GUI == nil, "no argument, no window")
 
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return crlf == 0 or crlf == lf
+end
 print("== the files")
 for _, lang in ipairs({ "eng", "rus" }) do
 	local fh = assert(io.open(ROOT .. "configs/text/" .. lang .. "/st_coop_menu.xml", "rb"))
 	local src = fh:read("*a")
 	fh:close()
-	check(not src:gsub("\r\n", ""):find("\n", 1, true), lang .. ": CRLF throughout")
+	check(uniform_line_ends(src), lang .. ": uniform line ends")
 end
 check(#MISSING_PATHS == 0, "layout paths exist")
 print(string.format("%d passed, %d failed", PASSES, FAILS))

@@ -718,6 +718,11 @@ coop.autosave = autosave_api
 -------------------------------------------------------------------------------
 print("== strings and layout")
 local HEADER = '<?xml version="1.0" encoding="windows-1251"?>'
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return crlf == 0 or crlf == lf
+end
 local eng_ids, rus_ids = {}, {}
 for _, lang in ipairs({ "eng", "rus" }) do
 	local path = ROOT .. "configs/text/" .. lang .. "/st_coop_saves.xml"
@@ -725,7 +730,7 @@ for _, lang in ipairs({ "eng", "rus" }) do
 	check(raw ~= nil, lang .. ": st_coop_saves.xml exists")
 	if raw then
 		check(raw:sub(1, #HEADER) == HEADER, lang .. ": windows-1251 header")
-		check(not raw:gsub("\r\n", ""):find("\n", 1, true), lang .. ": CRLF line ends only")
+		check(uniform_line_ends(raw), lang .. ": uniform line ends")
 		local t, n = strings_of(path)
 		check(n == 27, lang .. ": " .. n .. " strings")
 		for id, text in pairs(t) do

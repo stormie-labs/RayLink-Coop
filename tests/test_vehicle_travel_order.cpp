@@ -7,6 +7,7 @@
 #include "test_util.h"
 #include "coop_transition.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -29,6 +30,8 @@ std::string join_source()
 		std::ifstream in(dir + "/../engine/src/xrGame/coop/" + file, std::ios::binary);
 		all.append(std::istreambuf_iterator<char>(in), {});
 	}
+	// the sources are searched by their text: a checkout may write CRLF or LF
+	all.erase(std::remove(all.begin(), all.end(), '\r'), all.end());
 	return all;
 }
 
@@ -116,7 +119,7 @@ TEST(seat_hold_server_move_waits_for_the_release_and_detach)
 {
 	const std::string src = join_source();
 	REQUIRE(!src.empty());
-	const auto exit_move = section(src, "void client_level_move(u16 changer, u64 now)\r\n{", "\n}");
+	const auto exit_move = section(src, "void client_level_move(u16 changer, u64 now)\n{", "\n}");
 	at(exit_move, "client_send_move(m, now)");
 	at(exit_move, "g_load.move_held");
 	CHECK(exit_move.find("net::client_send(Msg::LevelMove") == std::string_view::npos);

@@ -315,10 +315,13 @@ end
 -------------------------------------------------------------------------------
 -- ltx: the engine's DLTX merge (Xr_ini.cpp: StashCurrentSection 452-495, SortAndFilterSection 497-538: override keys win)
 -------------------------------------------------------------------------------
+local function normalized_text(text)
+	return (text:gsub("\r\n", "\n"))
+end
+
 local function parse_ltx(text)
 	local secs, order, overrides, cur = {}, {}, {}, nil
-	for raw in (text .. "\n"):gmatch("([^\n]*)\n") do
-		local line = raw:gsub("\r", "")
+	for line in (normalized_text(text) .. "\n"):gmatch("([^\n]*)\n") do
 		local c = line:find(";", 1, true)
 		local c2 = line:find("//", 1, true)
 		if c2 and (not c or c2 < c) then c = c2 end
@@ -839,6 +842,15 @@ local function set_conditions(t)
 	end
 end
 
+local function line_ending(text)
+	local rest, crlf = text:gsub("\r\n", "")
+	if rest:find("\r", 1, true) then return nil end
+	if crlf == 0 then return "\n" end
+	if not rest:find("\n", 1, true) then return "\r\n" end
+end
+
+local TM = read_file("gamedata/configs/misc/task/tm_coop_scorcher.ltx")
+local task_ending = TM and line_ending(TM)
 local all_same, all_reach = true, true
 for _, rel in ipairs(FILES) do
 	local gamma = read_file(GAMMADIR .. rel)
@@ -846,7 +858,7 @@ for _, rel in ipairs(FILES) do
 	local mod_text = read_file(mod_path(rel))
 	check(stock_text ~= nil and mod_text ~= nil, rel .. ": the stock file and the DLTX file exist")
 	if stock_text and mod_text then
-		check(not mod_text:find("\r", 1, true), rel .. ": the DLTX file has LF endings like the mod's other ltx")
+		check(task_ending ~= nil and line_ending(mod_text) == task_ending, rel .. ": the DLTX file has uniform line ends matching tm_coop_scorcher.ltx")
 		local ok, m = pcall(merged, stock_text, mod_text)
 		check(ok, rel .. ": merges by the DLTX rules (" .. tostring(ok or m) .. ")")
 		local s = merged(stock_text, nil)
@@ -925,8 +937,7 @@ set_conditions(OUTSIDE)
 -------------------------------------------------------------------------------
 section("the 'on' task (stock task loader rules, task_objects.script:34-119) and the 'off' task's override")
 -------------------------------------------------------------------------------
-local TM = read_file("gamedata/configs/misc/task/tm_coop_scorcher.ltx")
-check(TM ~= nil and not TM:find("\r", 1, true), "tm_coop_scorcher.ltx exists, LF endings")
+check(task_ending ~= nil, "tm_coop_scorcher.ltx exists, uniform line ends")
 local tsecs, _, tover = parse_ltx(TM or "")
 local t = tsecs.coop_scorcher_on_task and tsecs.coop_scorcher_on_task.keys
 check(t ~= nil, "section coop_scorcher_on_task")
@@ -954,7 +965,7 @@ local strings_eng = read_file("gamedata/configs/text/eng/st_coop_news.xml") or "
 local function has_string(id) return strings_rus:find('id="' .. id .. '"', 1, true) ~= nil and strings_eng:find('id="' .. id .. '"', 1, true) ~= nil end
 check(has_string(t.title) and has_string(t.descr), "title and descr are in st_coop_news, both languages")
 local radar = read_file(stock_data_dir() .. "configs/misc/task/tm_radar.ltx")
-local rs = merged(radar, TM:gsub("%[coop_scorcher_on_task%].-\n\n", "", 1))
+local rs = merged(radar, normalized_text(TM):gsub("%[coop_scorcher_on_task%].-\n\n", "", 1))
 local off = rs.turn_off_brain_scorcher
 check(off and off.condlist_0 == "{+" .. FLAG .. "} complete" and off.condlist_1 == "{!coop_scorcher_locked}, fail" and off.on_complete == "%=stalker_ceasefire()%",
 	"turn_off_brain_scorcher: the stock keys stay, condlist_1 is added")

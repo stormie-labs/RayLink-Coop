@@ -397,9 +397,10 @@ TEST(vehicle_state_car_has_the_state_friend)
 	const size_t state = h.find("friend struct CoopCarState;");
 	CHECK(driver != std::string::npos);
 	CHECK(state != std::string::npos && driver < state);
-	// CRLF kept: every line of the stock header ends with \r\n
+	// uniform line ends: every line of the stock header ends the same way (CRLF or LF, by the checkout)
 	const std::string bytes = project_bytes("engine/src/xrGame/Car.h");
-	CHECK(std::count(bytes.begin(), bytes.end(), '\n') == std::count(bytes.begin(), bytes.end(), '\r'));
+	const auto cr = std::count(bytes.begin(), bytes.end(), '\r');
+	CHECK(cr == 0 || cr == std::count(bytes.begin(), bytes.end(), '\n'));
 	CHECK(bytes.find("friend struct CoopCarState;") != std::string::npos);
 }
 
@@ -452,7 +453,9 @@ TEST(vehicle_state_dolls_sit_where_their_car_puts_them)
 	CHECK(seated != std::string::npos && doll < seated);
 	CHECK(snapshots != std::string::npos && seated < snapshots);
 	CHECK(players.find("#include \"coop_vehicles_state.h\"") != std::string::npos);
-	CHECK(project_bytes("engine/src/xrGame/coop/coop_players.cpp").find("if (vehicles::doll_frame(avatar))\r\n") != std::string::npos);
+	const std::string players_bytes = project_bytes("engine/src/xrGame/coop/coop_players.cpp");
+	CHECK(players_bytes.find("if (vehicles::doll_frame(avatar))\r\n") != std::string::npos ||
+		players_bytes.find("if (vehicles::doll_frame(avatar))\n") != std::string::npos);
 
 	// the pose: hidden as the stock Owner without driver_place, else the idle of the doll's own animations, else hidden
 	CHECK(v::doll_pose(v::kDriverSeat, false, true) == v::DollPose::Hidden);
@@ -695,7 +698,8 @@ TEST(vehicle_state_client_items_of_the_review)
 		std::string no_crlf = xml;
 		for (size_t at = no_crlf.find("\r\n"); at != std::string::npos; at = no_crlf.find("\r\n", at))
 			no_crlf.erase(at, 2);
-		CHECK(no_crlf.find('\n') == std::string::npos); // CRLF only
+		// uniform line ends: all CRLF or none (git writes either, by the checkout's autocrlf)
+		CHECK(no_crlf.find('\n') == std::string::npos || xml.find("\r\n") == std::string::npos);
 		const std::string text = between(xml, "<string id=\"st_coop_f5_vehstate_no_answer\">", "</string>");
 		CHECK(!text.empty());
 		CHECK(text.find("server") == std::string::npos && text.find("Server") == std::string::npos);

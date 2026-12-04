@@ -52,13 +52,18 @@ check(line("no_response", "x") == "Error: no answer from the host's address - ch
 	"eng: the transport stage reads whole")
 
 print("== the files")
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return crlf == 0 or crlf == lf
+end
 local ids = {}
 for _, lang in ipairs({ "eng", "rus" }) do
 	local fh = assert(io.open(ROOT .. "configs/text/" .. lang .. "/st_coop_net.xml", "rb"))
 	local src = fh:read("*a")
 	fh:close()
 	check(src:find('^<%?xml version="1.0" encoding="windows%-1251"%?>') ~= nil, lang .. ": windows-1251 header")
-	check(not src:gsub("\r\n", ""):find("\n", 1, true), lang .. ": CRLF throughout")
+	check(uniform_line_ends(src), lang .. ": uniform line ends")
 	local list = {}
 	for id in src:gmatch('<string id="([^"]+)">') do list[#list + 1] = id end
 	ids[lang] = table.concat(list, ",")

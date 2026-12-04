@@ -1200,12 +1200,17 @@ end
 local src = read_raw(assert(our_file("scripts", "coop_mods_guard.script"))) or ""
 local ids = {}
 for id in src:gmatch('{%s*"(st_coop_guard_[%w_]+)"') do ids[#ids + 1] = id end
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return crlf == 0 or crlf == lf
+end
 check(#ids == 7, "the guard asks for 7 texts")
 local HEADER = '<?xml version="1.0" encoding="windows-1251"?>'
 for _, lang in ipairs({ "eng", "rus" }) do
 	local raw = read_raw(assert(our_file("configs", "text/" .. lang .. "/st_coop_mods.xml"))) or ""
-	check(raw:sub(1, #HEADER) == HEADER and not raw:gsub("\r\n", ""):find("\n", 1, true),
-		lang .. ": windows-1251 header, CRLF line ends")
+	check(raw:sub(1, #HEADER) == HEADER and uniform_line_ends(raw),
+		lang .. ": windows-1251 header, uniform line ends")
 	for _, id in ipairs(ids) do
 		local text = raw:match('<string id="' .. id .. '">%s*<text>(.-)</text>')
 		check(text ~= nil and #text > 0, lang .. ": " .. id .. " has a text")

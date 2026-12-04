@@ -2976,6 +2976,11 @@ end
 
 print("== the arena's strings: eng and rus, every id coop_arena and its board (coop_hud_arena) use")
 do
+	local function uniform_line_ends(text)
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return lf > 0 and (crlf == 0 or crlf == lf)
+	end
 	local function read(path)
 		local f = io.open(path, "rb")
 		local s = f and f:read("*a")
@@ -2999,8 +3004,8 @@ do
 		if not (eng:find('id="' .. id .. '"', 1, true) and rus:find('id="' .. id .. '"', 1, true)) then missing[#missing + 1] = id end
 	end
 	check(#missing == 0, "each is in st_coop_arena.xml, eng and rus: missing " .. table.concat(missing, ", "))
-	check(rus:find('encoding="windows-1251"', 1, true) ~= nil and eng:find("\r\n", 1, true) ~= nil and rus:find("\r\n", 1, true) ~= nil,
-		"rus is windows-1251, both CRLF")
+	check(rus:find('encoding="windows-1251"', 1, true) ~= nil and uniform_line_ends(eng) and uniform_line_ends(rus),
+		"rus is windows-1251, both have uniform line ends")
 end
 
 print("== the rank gate after fights 3 and 6 reads the player who talks to Arnie (else the one nearest to him)")

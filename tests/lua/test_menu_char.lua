@@ -938,7 +938,7 @@ print("== client: where the character appears (owner, live test 2026-10-23: Clea
 local STARTS_GAMMA = dofile("tests/lua/support/scratch.lua") .. "menu_char_gamma_starts.ltx"
 do
 	local fh = assert(io.open(STOCK_STARTS, "r"))
-	local stock_src = fh:read("*a")
+	local stock_src = fh:read("*a"):gsub("\r\n", "\n")
 	fh:close()
 	local gamma_src, n_csky = stock_src:gsub("(%[csky_start_locations%][^\n]*\n)", "%1rookie_village = l01_escape\n")
 	check(n_csky == 1, "GAMMA start list for the test: Clear Sky also starts in the rookie village")
@@ -1018,7 +1018,12 @@ local server_kind, server_starts = mg.start_preview("csky", "", false)
 check(server_kind == "start" and #server_starts.here > 0 and #server_starts.away == 0,
 	"server offer without a host map lists the faction's starts")
 
--- the string tables: every id in both languages, CRLF kept, the Russian one in cp1251
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return lf > 0 and (crlf == 0 or crlf == lf)
+end
+-- the string tables: every id in both languages, uniform line ends, the Russian one in cp1251
 for _, lang in ipairs({ "eng", "rus" }) do
 	local fh = assert(io.open(ROOT .. "configs/text/" .. lang .. "/st_coop_menu.xml", "rb"))
 	local src = fh:read("*a")
@@ -1026,7 +1031,7 @@ for _, lang in ipairs({ "eng", "rus" }) do
 	for _, id in ipairs({ "start", "camp", "near", "camp_or_near" }) do
 		check(src:find('<string id="st_coop_char_where_' .. id .. '">', 1, true) ~= nil, lang .. " has st_coop_char_where_" .. id)
 	end
-	check(src:find("\r\n", 1, true) ~= nil and not src:find("[^\r]\n"), lang .. " string table keeps CRLF line ends")
+	check(uniform_line_ends(src), lang .. " string table has uniform line ends")
 	check(not src:find("st_coop_char_start_faction", 1, true) and not src:find("st_coop_char_start_camp", 1, true),
 		lang .. ": the strings of the old start line are gone")
 	if lang == "rus" then
@@ -1446,7 +1451,7 @@ db.actor = nil
 command_line = nil
 STASH = {}
 
--- T7: the table of the world's faction texts: every id in both languages, CRLF kept, the Russian one in cp1251
+-- T7: the table of the world's faction texts: every id in both languages, uniform line ends, the Russian one in cp1251
 print("== T7: string table st_coop_char_world.xml")
 for _, lang in ipairs({ "eng", "rus" }) do
 	local fh = assert(io.open(ROOT .. "configs/text/" .. lang .. "/st_coop_char_world.xml", "rb"))
@@ -1456,7 +1461,12 @@ for _, lang in ipairs({ "eng", "rus" }) do
 		"st_coop_char_world_info_join", "st_coop_char_world_info_bare" }) do
 		check(src:find('<string id="' .. id .. '">', 1, true) ~= nil, lang .. " has " .. id)
 	end
-	check(src:find("\r\n", 1, true) ~= nil and not src:find("[^\r]\n"), lang .. " world table keeps CRLF line ends")
+	local function uniform_line_ends(text) -- the first copy lives in an earlier block
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return lf > 0 and (crlf == 0 or crlf == lf)
+	end
+	check(uniform_line_ends(src), lang .. " world table has uniform line ends")
 	check(src:find('<?xml version="1.0" encoding="windows-1251"?>', 1, true) == 1, lang .. " world table declares windows-1251")
 	check(src:find("%s", 1, true) ~= nil, lang .. " world table keeps its %s")
 	if lang == "rus" then
