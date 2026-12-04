@@ -155,6 +155,13 @@ def shared_includes(engine: Path, ci: Path) -> list[str]:
     return [str(root / folder) for folder in paths for root in (engine, ci)]
 
 
+def show(line: str) -> None:
+    """Prints a line of cl.exe text in the console's own encoding: text decoded with replacement characters, which a
+    cp1251 console cannot show, must not end the sweep as an input error."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(line.encode(encoding, "replace").decode(encoding))
+
+
 def sweep(engine: Path, ci: Path, configuration: str, sources: list[Path], out: Path) -> int:
     commands = load_commands(ci, configuration)
     planned = []
@@ -169,6 +176,11 @@ def sweep(engine: Path, ci: Path, configuration: str, sources: list[Path], out: 
             command, how = pick(commands, source)
             if command.project not in projects:
                 matches = sorted((engine / "src").rglob(f"{command.project}.vcxproj"))
+                # The solution builds a project from its own folder (src\xrGame\xrGame.vcxproj); a copy of the
+                # project for another toolset (src\xrGame\vs2022\xrGame.vcxproj) is not what the build recorded.
+                own = [match for match in matches if match.parent.name.lower() == command.project.lower()]
+                if len(own) == 1:
+                    matches = own
                 if len(matches) != 1:
                     raise SyntaxInputError(f"{source}: expected one {command.project}.vcxproj under {engine / 'src'}")
                 projects[command.project] = matches[0].parent
@@ -192,7 +204,7 @@ def sweep(engine: Path, ci: Path, configuration: str, sources: list[Path], out: 
             done = subprocess.run([str(compiler), f"@{response}"], cwd=cwd, env=env, capture_output=True, check=False)
             lines = (done.stdout + done.stderr).decode(locale.getpreferredencoding(False), "replace").splitlines()
             for line in lines[:60]:
-                print(f"  {line}")
+                show(f"  {line}")
             if len(lines) > 60:
                 print(f"  ... {len(lines) - 60} more lines")
             if done.returncode:

@@ -31,8 +31,15 @@ local SPOT_TRIES = 6
 local ARRIVED_M = 3
 local MOVE_MS = 15000 -- an asked move has come by then
 local LOOK_AFTER_MS = 5000 -- after he arrives: the objects around the spot are online by then
+-- A spot that only somebody living crowds is looked at again for this long from the first time he saw it crowded: the
+-- stalkers and monsters of A-life wander, and passing one over for somebody who walks by moves the firing line off the one
+-- the other run took.
+local WAIT_CLEAR_MS = 30000
+local LOOK_AGAIN_MS = 1000 -- between two looks at a spot he waits for
+local WAIT_SPOTS = 2 -- the spots he waits for in one search; past them a crowded spot is passed over at once
 local START_MS = 20000 -- after live (single player: the first update): the online set of his map is here by then
-local STEP_MS = { arm = 30000, ready = 20000, clear = 90000, place = 30000, settle = 20000, fire = 90000, rest = 3000 }
+-- clear holds the WAIT_SPOTS waits besides SPOT_TRIES moves and looks
+local STEP_MS = { arm = 30000, ready = 20000, clear = 180000, place = 30000, settle = 20000, fire = 90000, rest = 3000 }
 local SHOT_MS = 1200 -- between two shots: the rifle's recoil is over
 local HOLD_MS = 40
 local MAX_SHOTS = 40
@@ -235,6 +242,9 @@ local t0, next_poll, finished = nil, 0, false
 local step, step_until, asked
 local rifle_id, point, point_lv, dog_id, still_pos, still_at, shots, shot_at, pressed, reloads
 local spot_list, spot_i, tries, spot, moved_at, arrived_at, last_why
+-- the spot looked at before he moves (it stays while he goes there and looks again); since when it is crowded, whether a wait
+-- for it is on, its next look, and how many spots were waited for
+local candidate, crowded_at, waiting, look_at, waited = nil, nil, false, 0, 0
 local before
 local trials, total_shots = 0, 0
 
@@ -303,22 +313,37 @@ local function dist_xz(a, b)
 	return math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
 end
 
--- What keeps the spot at pos from being his: a living stalker or monster within CLEAR_M of it but himself, or an anomaly
--- within ANOMALY_M of it or of also (the dog's point); nil when there is none.
+-- The characters of the other players of a session: they do not shoot the dog. Single player may have no coop module, and
+-- then there are none.
+local function other_players()
+	local ids = {}
+	local ok, list = pcall(function() return coop.players() end)
+	if not (ok and type(list) == "table") then return ids end
+	for _, p in ipairs(list) do
+		if type(p) == "table" and not p.is_self and p.avatar_id then ids[p.avatar_id] = true end
+	end
+	return ids
+end
+
+-- What keeps the spot at pos from being his, nil when there is none: an anomaly within ANOMALY_M of it or of also (the dog's
+-- point), which stays there (the second result is true), or else a living stalker or monster within CLEAR_M of it but himself
+-- and the other players, who can walk away. An anomaly is named first, so a spot an anomaly keeps is never waited for.
 local function crowd(pos, also)
-	local me, why = db.actor:id(), nil
+	local me, players, anomaly, somebody = db.actor:id(), other_players(), nil, nil
 	level.iterate_nearest(pos, CLEAR_M, function(o)
-		if o:id() == me then return false end
+		local id = o:id()
+		if id == me or players[id] then return false end
 		local d = o:position():distance_to(pos)
 		if IsAnomaly(o) then
 			if also then d = math.min(d, o:position():distance_to(also)) end
-			if d <= ANOMALY_M then why = string.format("the anomaly %s %d at %.0f m", o:section(), o:id(), d) end
-		elseif (IsStalker(o) or IsMonster(o)) and o:alive() then
-			why = string.format("%s %d at %.0f m", o:section(), o:id(), d)
+			if d <= ANOMALY_M then anomaly = string.format("the anomaly %s %d at %.0f m", o:section(), id, d) end
+		elseif not somebody and (IsStalker(o) or IsMonster(o)) and o:alive() then
+			somebody = string.format("%s %d at %.0f m", o:section(), id, d)
 		end
-		return why ~= nil
+		return anomaly ~= nil
 	end)
-	return why
+	if anomaly then return anomaly, true end
+	return somebody, false
 end
 
 -- Every run tries the same firing positions in order. The judge requires the same firing line in both runs.
@@ -398,14 +423,36 @@ function steps.ready()
 	return go("clear")
 end
 
+-- Whether he waits for the spot c that somebody crowds (why). Its clock starts the first time he sees it crowded, before he
+-- moves or once he is there, and runs on across both looks; he looks again each LOOK_AGAIN_MS until WAIT_CLEAR_MS after that
+-- first time. Only WAIT_SPOTS spots are waited for, so a range somebody never leaves still ends on its own failure line
+-- within the step's time.
+local function wait_for(t, c, why)
+	if not crowded_at then
+		if waited >= WAIT_SPOTS then return false end
+		crowded_at, waited = t, waited + 1
+	end
+	if t - crowded_at >= WAIT_CLEAR_MS then return false end
+	if not waiting then
+		waiting = true
+		out("the spot %.1f %.1f %.1f waits: %s", c.x, c.y + 0.3, c.z, why)
+	end
+	look_at = t + LOOK_AGAIN_MS
+	return true
+end
+
 -- He moves to an empty spot before the dog comes: at his start the NPCs of his map would shoot the dog too, and a dog among
--- them is never still. A spot is judged LOOK_AFTER_MS after he is there, when what is around it is online; one with somebody
--- or an anomaly near it is left for the next.
+-- them is never still. Each spot is looked at before he moves (what is online around it from where he is) and again
+-- LOOK_AFTER_MS after he is there, when what is around it is online. Somebody living near it is waited for (wait_for), as the
+-- other run most likely took the same spot; an anomaly, a spot with no level point for the dog, or the end of the wait leaves
+-- it for the next, each named with its reason.
 function steps.clear(t)
 	if not asked then
 		asked = true
 		spot_list, spot_i, tries, spot = firing_spots(), 0, 0, nil
+		candidate, crowded_at, waiting, look_at, waited = nil, nil, false, 0, 0
 	end
+	if t < look_at then return end
 	if spot then
 		local here = db.actor:position()
 		if not arrived_at then
@@ -419,8 +466,8 @@ function steps.clear(t)
 		end
 		if t - arrived_at < LOOK_AFTER_MS then return end
 		local v, lv = target_point(spot)
-		local why
-		if v then why = crowd(here, v) else why = "no level point " .. DIST_M .. " m from it" end
+		local why, stays
+		if v then why, stays = crowd(here, v) else why, stays = "no level point " .. DIST_M .. " m from it", true end
 		if not why then
 			point, point_lv = v, lv
 			out("the spot %.1f %.1f %.1f is empty: nobody within %d m, no anomaly within %d m", spot.x, spot.y + 0.3, spot.z,
@@ -428,15 +475,29 @@ function steps.clear(t)
 			out("firing line shooter %.3f %.3f %.3f, target %.3f %.3f %.3f", spot.x, spot.y + 0.3, spot.z, v.x, v.y, v.z)
 			return go("place")
 		end
+		if not stays and wait_for(t, spot, why) then return end
 		out("the spot %.1f %.1f %.1f is not empty: %s", spot.x, spot.y + 0.3, spot.z, why)
-		last_why, spot = why, nil
+		last_why, spot, candidate = why, nil, nil
 	end
 	if tries >= SPOT_TRIES then
 		return fail(string.format("no empty spot: %d tried, the last one: %s", tries, tostring(last_why)))
 	end
-	while not spot and spot_i < #spot_list do
-		spot_i = spot_i + 1
-		if not crowd(spot_list[spot_i]) then spot = spot_list[spot_i] end
+	while not spot do
+		if not candidate then
+			if spot_i >= #spot_list then break end
+			spot_i = spot_i + 1
+			candidate, crowded_at, waiting = spot_list[spot_i], nil, false
+		end
+		local why, stays = crowd(candidate)
+		if not why then
+			-- the same spot, and its wait's clock, go on to the look once he is there
+			spot, waiting = candidate, false
+		elseif not stays and wait_for(t, candidate, why) then
+			return
+		else
+			out("the spot %.1f %.1f %.1f is passed over: %s", candidate.x, candidate.y + 0.3, candidate.z, why)
+			last_why, candidate = why, nil
+		end
 	end
 	if not spot then
 		return fail(string.format("no empty spot among the %d in the range (%d tried, the last one: %s)", #spot_list, tries,

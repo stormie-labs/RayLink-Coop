@@ -6,8 +6,10 @@ local check, case, vec = probe.check, probe.case, probe.vec
 
 local DOG, RIFLE, AMMO = "pseudodog_normal", "wpn_ak74", "ammo_5.45x39_fmj"
 local CLEAR_M = 100
+local WAIT_CLEAR_MS = 30000
 local RANGE = vec(-82.6, -21.7, -225.4)
 local TARGET = vec(-68.6, -21.5, -231.0)
+local FIRST_LINE = "[hits-stand] firing line shooter -82.600 -21.700 -225.400, target -68.600 -21.500 -231.000"
 
 local function object(id, section, pos)
 	local o = { alive_now = true, pos = pos or vec(0, 0, 0), health = 1 }
@@ -308,19 +310,142 @@ case("a spot that is not empty once he is there", function()
 	village(f)
 	local came = false
 	f.w.on_frame = function()
-		-- a stalker of the map comes online near the first spot once he arrives
+		-- a stalker of the map comes online near the first spot once he arrives, and stays
 		if not came and #f.w.tps == 1 and f.w.actor.pos:distance_to(RANGE) < 0.01 then
 			came = true
 			f.w.add(object(777, "stalker", vec(RANGE.x, RANGE.y, RANGE.z + 40)))
 		end
 	end
 	f.run(22000)
-	check(f.until_(function() return #f.w.tps == 2 end, 10000), "he moves on to another spot")
+	check(f.until_(function() return f.has(" waits: ") end, 5000)
+		and f.has("[hits-stand] the spot -82.6 -21.7 -225.4 waits: stalker 777 at 40 m"),
+		"he waits for the first spot, naming who is there")
+	f.run(WAIT_CLEAR_MS - 2000)
+	check(#f.w.tps == 1 and not f.has("is not empty"), "and stays there while the wait lasts")
+	check(f.until_(function() return #f.w.tps == 2 end, 40000), "then he moves on to another spot")
 	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is not empty: stalker 777 at 40 m"), "the first spot is named with who is there")
+	check(f.count(" waits: ") == 2 and f.has("[hits-stand] the spot -82.6 -21.7 -175.4 waits: stalker 777 at 10 m")
+		and f.has("[hits-stand] the spot -82.6 -21.7 -175.4 is passed over: stalker 777 at 10 m"),
+		"the next spot the stalker crowds is waited for too, then passed over by name")
+	check(f.has("[hits-stand] the spot -63.5 -21.7 -179.2 is passed over: stalker 777 at 20 m"),
+		"past the two waits a crowded spot is passed over at once, by name")
 	local spot = vec(f.w.tps[2].x, f.w.tps[2].y, f.w.tps[2].z)
 	check(nearest_creature(f, spot) > CLEAR_M, "the next spot has nobody within 100 m (" .. nearest_creature(f, spot) .. " m)")
 	check(f.until_(function() return f.w.alife ~= nil end, 8000), "and the dog comes there")
 	check(math.abs(f.w.dog.pos:distance_to(f.w.actor.pos) - 15.08) < 0.01 and not f.has("FAIL"), "15 m from him")
+end)
+
+-- the looks at the first spot, counted where the probe asks the level for what is around it
+local function count_looks(f)
+	local seen = { n = 0 }
+	local iterate = f.env.level.iterate_nearest
+	f.env.level.iterate_nearest = function(pos, r, fn)
+		if r == CLEAR_M and pos:distance_to(RANGE) < 1 then seen.n = seen.n + 1 end
+		return iterate(pos, r, fn)
+	end
+	return seen
+end
+
+case("somebody by the first spot who walks away: the session's shooter waits and takes it", function()
+	local f = fixture("-fsltx fsgame_t.ltx -coop_nick hits_tester -coop_probe hitsp", { decider_makes_dog = true })
+	village(f)
+	local walker = f.w.add(object(778, "stalker", vec(RANGE.x, RANGE.y, RANGE.z + 40)))
+	local looks = count_looks(f)
+	f.run(21000)
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 waits: stalker 778 at 40 m") and #f.w.tps == 0,
+		"the first spot waits for the stalker by it, before any move")
+	looks.n = 0
+	f.run(10000)
+	check(#f.w.tps == 0 and looks.n >= 8 and looks.n <= 12, "he looks at it about once a second (" .. looks.n .. " looks in 10 s)")
+	walker.pos = vec(RANGE.x + 300, RANGE.y, RANGE.z) -- it walks off
+	check(f.until_(function() return #f.w.tps == 1 end, 1500), "he goes there within a look of it leaving")
+	check(vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z):distance_to(RANGE) < 0.01, "to the first spot, the one single player takes")
+	check(f.until_(function() return #f.w.requests >= 2 end, 8000), "the dog is asked there")
+	check(f.has(FIRST_LINE) and f.count(" waits: ") == 1 and not f.has("is passed over") and not f.has("is not empty")
+		and not f.has("FAIL"), "single player's firing line, the wait named once")
+end)
+
+case("somebody who comes by once he is there and goes: he waits and keeps the spot", function()
+	local f = fixture("-zz_hits sp")
+	village(f)
+	local walker
+	f.w.on_frame = function()
+		if not walker and #f.w.tps == 1 and f.w.actor.pos:distance_to(RANGE) < 0.01 then
+			walker = f.w.add(object(779, "flesh", vec(RANGE.x + 30, RANGE.y, RANGE.z)))
+		end
+	end
+	f.run(26000)
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 waits: flesh 779 at 30 m") and f.w.alife == nil,
+		"the look once he is there waits for the flesh")
+	f.run(10000)
+	check(#f.w.tps == 1 and f.w.alife == nil, "he stays, no dog yet")
+	walker.alive_now = false -- killed: a dead one shoots nothing
+	check(f.until_(function() return f.w.alife ~= nil end, 1500), "the dog comes within a look")
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is empty") and f.has(FIRST_LINE) and #f.w.tps == 1
+		and not f.has("is not empty") and not f.has("FAIL"), "single player's firing line")
+end)
+
+case("a spot is waited for 30 s in all, before he moves and once he is there", function()
+	local f = fixture("-zz_hits sp")
+	local first = f.w.add(object(781, "stalker", vec(RANGE.x, RANGE.y, RANGE.z + 50)))
+	f.run(21000)
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 waits: stalker 781 at 50 m") and #f.w.tps == 0, "the first spot waits")
+	f.run(19000)
+	first.pos = vec(RANGE.x + 400, RANGE.y, RANGE.z) -- it leaves 20 s into the wait
+	local second
+	f.w.on_frame = function()
+		if not second and #f.w.tps == 1 then second = f.w.add(object(782, "stalker", vec(RANGE.x, RANGE.y, RANGE.z + 60))) end
+	end
+	check(f.until_(function() return #f.w.tps == 1 end, 1500), "he goes there")
+	check(f.until_(function() return f.has("is not empty") end, 20000)
+		and f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is not empty: stalker 782 at 60 m"), "another comes by there and stays")
+	check(f.now <= 20300 + WAIT_CLEAR_MS + 1100, "the wait ends 30 s after he first saw the spot crowded (at " .. f.now .. " ms)")
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 waits: stalker 782 at 60 m")
+		and f.count("[hits-stand] the spot -82.6 -21.7 -225.4 waits: ") == 2, "each wait at the first spot is named when it starts")
+end)
+
+case("another player's character by the first spot is nobody", function()
+	local players = {
+		{ id = 1, nick = "hoster", avatar_id = 60, is_self = false },
+		{ id = 2, nick = "hits_tester", avatar_id = 0, is_self = true },
+	}
+	local f = fixture("-fsltx fsgame_t.ltx -coop_nick hits_tester -coop_probe hitsp", { decider_makes_dog = true, players = players })
+	f.w.add(object(60, "stalker", vec(RANGE.x + 5, RANGE.y, RANGE.z + 20)))
+	f.run(21000)
+	check(#f.w.tps == 1 and vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z):distance_to(RANGE) < 0.01 and not f.has(" waits: "),
+		"he goes to the first spot at once")
+	f.run(6000)
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is empty") and f.has(FIRST_LINE) and not f.has("FAIL"),
+		"and takes it: the other player's character does not shoot the dog")
+	local g = fixture("-fsltx fsgame_t.ltx -coop_nick hits_tester -coop_probe hitsp", { decider_makes_dog = true, players = players })
+	g.w.add(object(61, "stalker", vec(RANGE.x + 5, RANGE.y, RANGE.z + 20)))
+	g.run(21000)
+	check(g.has("[hits-stand] the spot -82.6 -21.7 -225.4 waits: stalker 61 at 21 m") and #g.w.tps == 0,
+		"a stalker of the map there is still somebody")
+end)
+
+case("single player without the co-op module", function()
+	local f = fixture("-zz_hits sp")
+	f.env.coop = nil
+	local walker = f.w.add(object(783, "stalker", vec(RANGE.x, RANGE.y, RANGE.z + 40)))
+	f.run(21000)
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 waits: stalker 783 at 40 m") and not f.has("FAIL"),
+		"the map's stalkers are judged without coop.players (" .. tostring(f.last("FAIL")) .. ")")
+	walker.alive_now = false
+	check(f.until_(function() return f.w.alife ~= nil end, 8000) and f.has(FIRST_LINE) and not f.has("FAIL"), "and the first spot is his")
+end)
+
+case("an anomaly by a spot passes it over at once", function()
+	local f = fixture("-zz_hits sp")
+	-- somebody 95 m from the first spot, iterated first, and an anomaly 10 m from it: the anomaly stays, so it decides
+	f.w.add(object(784, "stalker", vec(RANGE.x, RANGE.y, RANGE.z - 95)))
+	f.w.add(object(801, "zone_mine_field", vec(RANGE.x, RANGE.y, RANGE.z + 10)))
+	f.run(20500)
+	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is passed over: the anomaly zone_mine_field 801 at 10 m"),
+		"the first spot is passed over by the anomaly's name (" .. tostring(f.last("the spot")) .. ")")
+	check(#f.w.tps == 1 and vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z):distance_to(vec(RANGE.x, RANGE.y, RANGE.z + 50)) < 0.01
+		and not f.has(" waits: "), "at once, to the next spot")
+	check(f.until_(function() return f.w.alife ~= nil end, 8000) and not f.has("FAIL"), "the dog comes there")
 end)
 
 case("an anomaly by the dog's point", function()
@@ -330,7 +455,7 @@ case("an anomaly by the dog's point", function()
 	f.run(22000)
 	f.until_(function() return #f.w.tps == 2 end, 10000)
 	check(f.has("[hits-stand] the spot -82.6 -21.7 -225.4 is not empty: the anomaly zone_mine_field 800 at 13 m"), "the anomaly is named")
-	check(#f.w.tps == 2, "he moves on")
+	check(#f.w.tps == 2 and not f.has(" waits: "), "he moves on without a wait")
 	check(f.until_(function() return f.w.alife ~= nil end, 8000) and not f.has("FAIL"), "the dog comes at the next spot")
 end)
 
@@ -338,9 +463,10 @@ case("nowhere empty", function()
 	local f = fixture("-zz_hits sp")
 	local follower = f.w.add(object(900, "flesh"))
 	f.w.on_frame = function() follower.pos = vec(f.w.actor.pos.x + 10, f.w.actor.pos.y, f.w.actor.pos.z) end -- a flesh wherever he goes
-	f.run(90000)
+	f.run(150000)
 	check(#f.w.tps == 6 and f.has("[hits-stand] FAIL clear: no empty spot: 6 tried, the last one: flesh 900 at 10 m"),
-		"six spots and every one has somebody: fails by name (" .. tostring(f.last("FAIL")) .. ")")
+		"six spots and every one has somebody: fails by name within the step's time (" .. tostring(f.last("FAIL")) .. ")")
+	check(f.count(" waits: ") == 2 and f.has(" is passed over: flesh 900 at "), "two waits, then crowded spots passed over at once")
 	check(f.w.alife == nil, "and no dog is made")
 end)
 

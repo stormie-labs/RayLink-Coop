@@ -1,5 +1,6 @@
 """A syntax sweep replays compiler input from a fixture CI tlog."""
 import importlib
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -34,8 +35,14 @@ def fixture_tlog(tmp_path):
     return engine, ci, rel
 
 
-def test_syntax_only_replays_chosen_command_without_outputs(tool, fixture_tlog, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("toolset_copy", [False, True])
+def test_syntax_only_replays_chosen_command_without_outputs(tool, fixture_tlog, tmp_path, monkeypatch, capsys,
+                                                           toolset_copy):
     engine, ci, rel = fixture_tlog
+    if toolset_copy:
+        # The engine also keeps src/xrGame/vs2022/xrGame.vcxproj; the solution builds src/xrGame/xrGame.vcxproj.
+        (engine / "src/xrGame/vs2022").mkdir()
+        (engine / "src/xrGame/vs2022/xrGame.vcxproj").touch()
     out = tmp_path / "syntax output"
     compiler = tmp_path / "fake cl.exe"
     compiler.touch()
@@ -67,6 +74,23 @@ def test_syntax_only_replays_chosen_command_without_outputs(tool, fixture_tlog, 
     assert tool.main(["--engine-root", str(engine), "--ci-root", str(ci), "--out", str(out), str(rel)]) == 0
     assert list(out.iterdir()) == observed
     assert "1 file(s), 0 failed" in capsys.readouterr().out
+
+
+def test_compiler_text_the_console_cannot_show_does_not_end_the_sweep(tool, fixture_tlog, tmp_path, monkeypatch):
+    engine, ci, rel = fixture_tlog
+    compiler = tmp_path / "fake cl.exe"
+    compiler.touch()
+    monkeypatch.setattr(tool, "compiler_environment", lambda: (compiler, {}))
+    # cl.exe text decoded with replacement characters, shown on a cp1251 console (Windows PowerShell's pipe)
+    monkeypatch.setattr(tool.locale, "getpreferredencoding", lambda _do_setlocale=False: "ascii")
+    monkeypatch.setattr(tool.subprocess, "run",
+                        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, b"note: \xff template\n", b""))
+    console = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+    monkeypatch.setattr(sys, "stdout", console)
+    assert tool.main(["--engine-root", str(engine), "--ci-root", str(ci), "--out", str(tmp_path / "out"), str(rel)]) == 0
+    console.flush()
+    shown = console.buffer.getvalue().decode("cp1251")
+    assert "note: ? template" in shown and "1 file(s), 0 failed" in shown
 
 
 @pytest.mark.parametrize("missing", ["provider", "command"])

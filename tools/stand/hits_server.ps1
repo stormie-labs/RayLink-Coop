@@ -16,7 +16,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'paths',
     [int]$UpTimeoutS = 900,
     [int]$JoinTimeoutS = 600,
-    [int]$StepsTimeoutS = 360,
+    [int]$StepsTimeoutS = 450,
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
