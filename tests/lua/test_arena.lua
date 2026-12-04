@@ -1424,6 +1424,42 @@ do
 	check(#owned(BOX2) == 5, "standing in the arena: the kit and the knife go to box 2, as stock")
 end
 
+-- The kit his machine tells is only what its stock call got back. A piece the host makes for him on request (no leased id
+-- on his machine) comes back as nil there, the stock loop stops at se_save_var and the list misses it; so does a weapon the
+-- game makes anew in the pit. What he held alive in the pit is the arena's: a give back outside the pit takes it as well.
+print("== a give back outside the pit takes what he held in it, also the pieces no list named")
+do
+	setup()
+	local client_gear = owned(PROXY)
+	local made_here = Cm.env.alife_create
+	Cm.env.alife_create = function(sec, pos, lv, gv, parent)
+		if sec == "wpn_bm16" then
+			new_item(sec, parent == 0 and PROXY or parent, "host")
+			return nil
+		end
+		return made_here(sec, pos, lv, gv, parent)
+	end
+	W.talked[1] = NOW
+	start(3)
+	check(#ledger_for(HA, PROXY).kit == 1 and sections_of(PROXY) == "stalker_outfit,wpn_bm16",
+		"his machine told the outfit alone; the host made the rifle for him")
+	tick(H) -- the authority sees him alive in the pit
+	-- he is back in the world outside the pit with the arena's things (a rejoin there), picks something up, asks for his gear
+	Cm.env.db.actor._pos = vec(0, 0, 0)
+	H.objects[PROXY]._pos = vec(0, 0, 0)
+	tick(H)
+	local found = new_item("bread", PROXY, "world")
+	Cm.fire("coop_respawned", "camp")
+	pump()
+	check(sections_of(BOX2) == "stalker_outfit,wpn_bm16",
+		"the rifle no list named goes to box 2 with the outfit (box 2: " .. sections_of(BOX2) .. ", he: " .. sections_of(PROXY) .. ")")
+	local kept, own = false, {}
+	for _, id in ipairs(owned(PROXY)) do
+		if id == found._id then kept = true else own[#own + 1] = id end
+	end
+	check(kept and same(own, client_gear), "he has exactly his own gear and what he found outside")
+end
+
 print("== a fighter cannot bet his kit away")
 do
 	setup()
@@ -3131,6 +3167,28 @@ for _, answer in ipairs(modes.names()) do
 			check(made._parent == BOX2 and found._parent == PROXY and #owned(BOX1) == 0 and #owned(PROXY) == #own + 1,
 				"gate WP16 (" .. way .. "): a never-inside fighter's kit goes back by its ids, his pickup stays, his gear comes back")
 		end
+
+		-- a loose fighter: in the pit the kit's rifle became another weapon (a scope fitted) and he took an opponent's pistol;
+		-- no list named either, both were in his hands in the pit
+		stage_fighter(answer)
+		local own_gear = owned(BOX1)
+		local rifle = new_item("wpn_bm16", PROXY, "client")
+		local told = H.env.coop_main.encode({ i = tostring(rifle._id), _peer = 1 })
+		for _, handler in ipairs(H.handlers["arena.kit"] or {}) do handler(told, answer == "srv_map" and 0 or 1) end
+		H.objects[PROXY]._pos = IN_ARENA
+		tick(H)
+		rifle._parent = nil
+		local scoped = new_item("wpn_bm16_scope", PROXY, "world")
+		local pistol = new_item("wpn_pm_of_an_opponent", PROXY, "world")
+		tick(H)
+		H.objects[PROXY]._pos = vec(146, 1, 70)
+		tick(H)
+		local pickup = new_item("bread", PROXY, "trader")
+		win(3)
+		check(scoped._parent == BOX2 and pistol._parent == BOX2 and pickup._parent == PROXY and #owned(BOX1) == 0
+			and #owned(PROXY) == #own_gear + 1,
+			answer .. ": a loose fighter returns what he held in the pit, keeps his outside pickup, gets his gear back (box 2: "
+			.. sections_of(BOX2) .. ")")
 
 		print("== R32 arena under " .. answer .. ": V2, a never-inside death and recovery")
 		stage_fighter(answer)

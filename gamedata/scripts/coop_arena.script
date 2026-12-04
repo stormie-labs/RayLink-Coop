@@ -38,7 +38,8 @@
 	    bar_arena_teleport_2). One that never comes is taken by the authority of the Bar a fight's wait (10-37 s, the lengths of
 	    the lines) after it saw bar_arena_fight_N_done, once, for the fighters alive or down (late_way_out); a line that ends late is
 	    not the way out of a fight taken since.
-	  - His gear: the authority moves it, and keeps a ledger per character (the ids; the ids of the kit his machine made; saved with
+	  - His gear: the authority moves it, and keeps a ledger per character (the ids; the kit: the ids his machine made and what
+	    the authority saw him hold alive in the pit; saved with
 	    the host's world, and with split levels carried through the world server, the server's share "arena_ledger", coop_srv_levels_share):
 	      in   record only confirmed moves to box 1. If any strip is unconfirmed at the deadline, cancel admission and keep
 	           unresolved ids until the authority sees them in box 1 or with the fighter. Without box 1, entry stows nothing.
@@ -1685,7 +1686,9 @@ local STASH_WATCH_MS = 20000
 local stashes = {} -- death stash id -> the time it was told
 
 -- His record is the arena's custody until his character was seen alive outside the arena after it had been inside (a
--- rejoin somewhere else): then he walks free with what he has, and a later death is not the arena's.
+-- rejoin somewhere else): then he walks free with what he has, and a later death is not the arena's. While he is alive in
+-- the pit, what he holds there joins his kit (R.hold_in_pit): a give back outside the pit takes it by its ids, also the pieces
+-- the kit his machine told cannot name.
 local function fall_tick(now)
 	if level.name() ~= ARENA_LEVEL then return end
 	local box2 = get_story_object(R.BOX_OUT)
@@ -1697,6 +1700,10 @@ local function fall_tick(now)
 			local inside = in_arena(o)
 			if fighting_life(id) then
 				if inside then rec.inside, rec.loose = true, nil elseif rec.inside and inside == false then rec.loose = true end
+				if not rec.returning and (inside or (inside == nil and (rec.inside or rec.cut) and not rec.loose)) then
+					protected = protected or R.originals()
+					R.hold_in_pit(o, rec, protected)
+				end
 			elseif box2 and (inside or (inside == nil and (rec.inside or rec.cut) and not rec.loose)) then
 				protected = protected or R.originals()
 				local n = 0
