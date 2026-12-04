@@ -25,13 +25,14 @@ def clone_runner(module_work):
     methods = "\n".join(definition(items, signature) for signature in ordered)
     clone_path = game / "coop/coop_requests_clone.cpp"
     requests = "\n".join(definition(clone_path, signature) for signature in (
-        "lua_State* clone_function(", "bool clone_return(", "bool clone_export(", "bool clone_stage(",
+        "template <class Push>\nbool clone_call(", "bool clone_export(", "bool clone_stage(",
         "bool clone_activate(", "bool clone_finish(", "bool write_clone_initial(", "bool prepare_local_clone(",
         "bool before_clone_register(", "bool after_clone_register(", "bool cancel_unregistered_clone(", "bool clone_state(",
         "Reason host_replace(", "bool clone_committed(", "bool read_clone_initial(", "bool stage_clone_initial(",
     ))
     fixture = Path(__file__).parent / "fixtures/weapon_clone_wgl.cpp"
     source = fixture.read_text(encoding="utf-8")
+    source = source.replace('#include "lua.hpp"', '#include "lua.hpp"\n#include "coop_lua_fn.h"')
     source = source.replace("// ITEM_DATA", declarations)
     source = source.replace("// PROXY_ITEMS", definition(items, "struct ProxyItems") + ";")
     source = source.replace("// ITEM_METHODS", methods)
