@@ -179,11 +179,11 @@ end
 
 local function install_orders()
 	local core = coop_mods_core
-	local stock = core.mod("sim_squad_bounty")
-	local sim = core.mod("sim_squad_scripted")
+	local stock = coop_util.module("sim_squad_bounty")
+	local sim = coop_util.module("sim_squad_scripted")
 	local class = sim and sim.sim_squad_scripted
 	if not stock or not core.fn(stock, "attack") or not core.fn(stock, "get_active_squads")
-		or not core.fn(class, "update") or not core.mod("coop_bounty") then return end
+		or not core.fn(class, "update") or not coop_util.module("coop_bounty") then return end
 	safe_levels = core.find_local(stock, "safe_levels")
 	safe_smarts = core.find_local(stock, "safe_smarts")
 	bounty_sections = core.find_local(stock, "faction_bounty_squads") or {}
@@ -200,9 +200,9 @@ end
 local function install_commander()
 	if not safe_levels or not safe_smarts then return end
 	local core = coop_mods_core
-	local reach = core.mod("xr_reach_task")
+	local reach = coop_util.module("xr_reach_task")
 	local class = reach and reach.action_reach_task_location
-	local sim = core.mod("simulation_objects")
+	local sim = coop_util.module("simulation_objects")
 	if not core.fn(class, "commander_execute") or not core.fn(sim, "get_server_entity") then return end
 	core.wrap(sim, "get_server_entity", "bounty_orders.resolve_commander_target", make_resolver)
 	core.wrap(class, "commander_execute", "bounty_orders.commander_execute", make_commander)

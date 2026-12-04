@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- One host-owned snapshot source for trader supplies and the PDA. Restock stays with trade_manager.
 local api = rawget(_G, "coop")
 local STORE = "coop_trader_reputation"

@@ -97,7 +97,8 @@ local function delta(b, key, event)
 	return math.max(0, (b.totals[event] or 0) - (w and w.totals[event] or 0))
 end
 local function commit(b, key)
-	local t = {}; for k, v in pairs(b.totals) do t[k] = v end
+	local t = {}
+	for k, v in pairs(b.totals) do t[k] = v end
 	b.windows[key] = { at = now(), totals = t }
 end
 local function multiplier(skill)
@@ -284,7 +285,9 @@ local function shape(value, depth, seen, size, signed)
 end
 local function copy(v)
 	if type(v) ~= "table" then return v end
-	local out = {}; for k, x in pairs(v) do out[k] = copy(x) end; return out
+	local out = {}
+	for k, x in pairs(v) do out[k] = copy(x) end
+	return out
 end
 local function skill_budget(b, key, name)
 	local raw = delta(b, key, name)
@@ -632,21 +635,20 @@ function filter(character, peer, clean, previous)
 end
 
 local api = rawget(_G, "coop")
-local function C() return coop_mods_core end
 local next_sample, positions = 0, {}
 local listeners_installed, corpse_wrapped, task_rank_wrapped = false, false, false
 
 local function leads_here()
-	return C().active() and coop_mode.leads_here()
+	return coop_mods_core.active() and coop_mode.leads_here()
 end
 
 local function who(obj)
 	if not obj then return end
-	local credit = C().fn(C().mod("coop_credit"), "who")
+	local credit = coop_mods_core.fn(coop_util.module("coop_credit"), "who")
 	if credit then return credit(obj) end
 	local id = obj:id()
 	if id == 0 and not coop_mode.actor_is_player() then return end
-	local peer = C().peer_of(id)
+	local peer = coop_mods_core.peer_of(id)
 	if peer ~= nil then return id, peer end
 end
 
@@ -659,7 +661,7 @@ end
 local function on_hit(victim, hit)
 	if not (leads_here() and victim and hit and nonnegative(hit.power)) then return end
 	local draftsman = hit.draftsman
-	if draftsman and C().is_remote_player(draftsman:id()) then
+	if draftsman and coop_mods_core.is_remote_player(draftsman:id()) then
 		local shooter = who(draftsman)
 		local weapon = integer(hit.weapon_id, 65534) and level.object_by_id(hit.weapon_id)
 		if shooter and weapon and IsItem("fake_ammo_wpn", weapon:section()) then
@@ -695,10 +697,10 @@ local function sample()
 	if at < next_sample then return end
 	next_sample = at + 1000
 	local states, current = {}, {}
-	for _, player in ipairs(C().players()) do
+	for _, player in ipairs(coop_mods_core.players()) do
 		if integer(player.mstate, 0xffffffff) then states[player.id] = player.mstate end
 	end
-	for _, player in ipairs(C().player_objects()) do
+	for _, player in ipairs(coop_mods_core.player_objects()) do
 		local obj, flags = player.obj, states[player.peer]
 		if obj:alive() and coop_mode.decider(player.peer) == "this" then
 			local id, pos = obj:id(), obj:position()
@@ -732,12 +734,12 @@ end
 
 local function wrap_corpse()
 	if corpse_wrapped then return end
-	corpse_wrapped = C().wrap(C().mod("death_manager"), "create_release_item",
+	corpse_wrapped = coop_mods_core.wrap(coop_util.module("death_manager"), "create_release_item",
 		"progress.death_manager.create_release_item", function(orig)
 			return function(npc, ...)
-				local peer = C().identity_peer()
+				local peer = coop_mods_core.identity_peer()
 				if peer and leads_here() and npc and not npc:alive() then
-					local character = who(C().identity_obj())
+					local character = who(coop_mods_core.identity_obj())
 					if character then return corpse_result(character, rank_name(npc), orig(npc, ...)) end
 				end
 				return orig(npc, ...)
@@ -747,13 +749,13 @@ end
 
 local function wrap_task_rank()
 	if task_rank_wrapped then return end
-	task_rank_wrapped = C().wrap(C().mod("game_statistics"), "increment_rank",
+	task_rank_wrapped = coop_mods_core.wrap(coop_util.module("game_statistics"), "increment_rank",
 		"progress.game_statistics.increment_rank", function(orig)
 			return function(value, ...)
 				if leads_here() and nonnegative(value) and value > 0 then
-					local reward_peer = C().fn(C().mod("coop_tasks"), "reward_peer")
+					local reward_peer = coop_mods_core.fn(coop_util.module("coop_tasks"), "reward_peer")
 					local peer = reward_peer and reward_peer()
-					local character = peer and who(C().avatar(peer))
+					local character = peer and who(coop_mods_core.avatar(peer))
 					-- what the running increment_rank pays of it (a build's may divide it)
 					if character then observe(character, "task_rank", task_rank_points(value)) end
 				end
@@ -772,11 +774,6 @@ local function load_records(m)
 			restore(character, record.progress_checked)
 		end
 	end
-end
-
-local function start_step(what, f)
-	local ok, err = pcall(f)
-	if not ok then printf("! [coop_progress_check] %s failed: %s", what, tostring(err)) end
 end
 
 local function install_listeners()
@@ -800,11 +797,11 @@ local function install_hooks()
 	if pending_save then
 		local m = pending_save
 		pending_save = nil
-		start_step("load records", function() load_records(m) end)
+		coop_util.start_step("coop_progress_check", "load records", function() load_records(m) end)
 	end
-	start_step("body listeners", install_listeners)
-	start_step("corpse search", wrap_corpse)
-	start_step("task rank", wrap_task_rank)
+	coop_util.start_step("coop_progress_check", "body listeners", install_listeners)
+	coop_util.start_step("coop_progress_check", "corpse search", wrap_corpse)
+	coop_util.start_step("coop_progress_check", "task rank", wrap_task_rank)
 	return true
 end
 
@@ -821,12 +818,12 @@ end
 
 local function start()
 	-- The rewards of game_statistics as the game starts, before any increment changes them.
-	start_step("rewards", reward_table)
+	coop_util.start_step("coop_progress_check", "rewards", reward_table)
 	-- The game can start a session after the scripts have loaded. Until the map
 	-- answers, these lifecycle callbacks install no hooks into gameplay or mods.
-	start_step("first update", function() RegisterScriptCallback("actor_on_first_update", first_update) end)
-	start_step("load records", function() RegisterScriptCallback("load_state", function(m)
-		if C().active() then
+	coop_util.start_step("coop_progress_check", "first update", function() RegisterScriptCallback("actor_on_first_update", first_update) end)
+	coop_util.start_step("coop_progress_check", "load records", function() RegisterScriptCallback("load_state", function(m)
+		if coop_mods_core.active() then
 			pending_save = nil
 			load_records(m)
 		else

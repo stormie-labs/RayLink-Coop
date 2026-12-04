@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group: relay the sounds and effects of the host's world logic to the players.
 	coop_worldstate (C++) and coop_main (Lua) cover time, weather, emission and psi-storm phases.
@@ -48,7 +49,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 local TAG = "effects"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_SND, EV_LOOP, EV_CFX, EV_LOOPS = "npc.snd", "npc.loop", "npc.cfx", "npc.loops"
@@ -352,7 +352,7 @@ end
 -- scheme's silence, a death cry). The engine ended the relayed file; the theme's own copy here (the stock PDA copy of a
 -- far voice) ends as npc_sound:stop ends it on the host.
 local function client_on_voice_stop(id)
-	if type(id) ~= "number" or not puppet_voices[id] or not P.client_live() then return end
+	if type(id) ~= "number" or not puppet_voices[id] or not P.live_player_mirror() then return end
 	local th = xr_sound.sound_table[id]
 	-- a theme is an instance of a luabind class in the game (a userdata), a table in a test: asked, not typed
 	local ok, stop = pcall(function() return th and th.stop end)
@@ -472,7 +472,7 @@ local ANA_MAX_MS = 300000 + ANA_USE_MS + 30000 -- the owner's cap, the effector 
 -- Without that engine function it stays the group's story.
 local function hold_local(fn, ...)
 	local api = rawget(_G, "coop")
-	local hold = P.is_client() and api and api.story_hold_infos
+	local hold = coop_mode.is_player_mirror() and api and api.story_hold_infos
 	if hold then pcall(hold, true) end
 	local ok, err = pcall(fn, ...)
 	if hold then pcall(hold, false) end
@@ -480,7 +480,7 @@ local function hold_local(fn, ...)
 end
 
 local function ana_tell(on)
-	if P.is_client() then P.send(EV_ANA, { on = on == true }, 0) end
+	if coop_mode.is_player_mirror() then P.send(EV_ANA, { on = on == true }, 0) end
 end
 
 -- This machine's player sleeps on an anabiotic (or is falling asleep): coop_main ignores an emission kill.
@@ -498,7 +498,7 @@ end
 
 local function host_on_ana(t, from)
 	ana_peers[from] = (t.on == true) and (time_global() + ANA_MAX_MS) or nil
-	log("anabiotic: player #%d %s", from, t.on == true and "falls asleep" or "woke up")
+	P.log(TAG, "anabiotic: player #%d %s", from, t.on == true and "falls asleep" or "woke up")
 end
 
 local function emission_on()
@@ -519,7 +519,7 @@ local function ana_poll(now)
 		ana.on, ana.seen, ana.used_at = false, false, nil
 		if has_alife_info("anabiotic_in_process") then hold_local(disable_info, "anabiotic_in_process") end
 		ana_tell(false)
-		log("anabiotic: woke up (%s)", busy and "time cap" or "emission over")
+		P.log(TAG, "anabiotic: woke up (%s)", busy and "time cap" or "emission over")
 	end
 end
 
@@ -539,7 +539,7 @@ local function patch_anabiotic()
 			local ok, sec = pcall(item.section, item)
 			if not (ok and sec == "drug_anabiotic") then return use(binder, item, ...) end
 			ana.used_at = time_global()
-			if not P.is_client() then return use(binder, item, ...) end
+			if not coop_mode.is_player_mirror() then return use(binder, item, ...) end
 			ana_tell(true)
 			return hold_local(use, binder, item, ...)
 		end
@@ -581,7 +581,7 @@ function on_actor_revived()
 		if ap.remove_all_psy_ppe_effects then pcall(ap.remove_all_psy_ppe_effects) end
 		level.enable_input()
 		stats.psy_floor = stats.psy_floor + 1
-		log("revived: psy health %.3f -> %.2f", psy, PSY_FLOOR)
+		P.log(TAG, "revived: psy health %.3f -> %.2f", psy, PSY_FLOOR)
 	end
 end
 
@@ -617,7 +617,7 @@ local function loops_tick(now)
 	next_loops = now + LOOPS_TICK_MS
 	if coop_mode.decides_world() or coop_mode.leads_here() then
 		host_loops_tick()
-	elseif P.client_live() then
+	elseif P.live_player_mirror() then
 		client_loops_tick()
 		client_voices_tick()
 	end
@@ -640,7 +640,7 @@ local function actor_on_update()
 end
 
 function print_status()
-	log("installed %s | voices out %d in %d (stopped %d), loops out %d in %d, effects out %d in %d | anabiotic %d (holding %s), psy floor %d | errors %d",
+	P.log(TAG, "installed %s | voices out %d in %d (stopped %d), loops out %d in %d, effects out %d in %d | anabiotic %d (holding %s), psy floor %d | errors %d",
 		tostring(installed), stats.snd_out, stats.snd_in, stats.snd_stop_in, stats.loop_out, stats.loop_in, stats.cfx_out, stats.cfx_in,
 		stats.anabiotic, tostring(ana.on), stats.psy_floor, P.error_count(TAG))
 end
@@ -662,7 +662,7 @@ function on_game_start()
 	P.on(EV_CFX, client_on_cfx, "client", TAG)
 	if api and api.sync then
 		api.sync.on(EV_LOOPS, function(list, from)
-			if from == 0 and P.is_client() and type(list) == "table" then level_loops = list end
+			if from == 0 and coop_mode.is_player_mirror() and type(list) == "table" then level_loops = list end
 		end)
 	end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
@@ -674,4 +674,4 @@ function on_game_start()
 	RegisterScriptCallback("coop_actor_revived", engine_revived)
 end
 
-function _stats() return stats end
+local function _stats() return stats end

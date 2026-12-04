@@ -7,7 +7,7 @@
 local tostring, tonumber, type, ipairs, pcall = tostring, tonumber, type, ipairs, pcall
 local B = coop_tasks_base
 local EV_NEWS, client_live, has_clients, host, is_local, is_task = B.EV_NEWS, B.client_live, B.has_clients, B.host, B.is_local, B.is_task
-local log, mirrors_tasks, now, pack, players, report = B.log, B.mirrors_tasks, B.now, B.pack, B.players, B.report
+local log, now, pack, players, report = B.log, B.now, B.pack, B.players, B.report
 local self_peer, stats, tmgr, unpack_payload, world_active = B.self_peer, B.stats, B.tmgr, B.unpack_payload, B.world_active
 
 -------------------------------------------------------------------------------
@@ -142,7 +142,7 @@ end
 local function wrap_send_task(orig)
 	return function(actor, kind, tsk, ...)
 		if NEWS_KINDS[kind] then
-			if mirrors_tasks() then
+			if coop_mode.follows_world() then
 				local id = task_id_of(tsk)
 				if id and not is_local(id) then
 					stats.news_swallowed = stats.news_swallowed + 1

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - message windows for the main menu and in-game UI
 	gamedata\scripts\coop_ui.script, layout configs\ui\ui_coop_diff.xml
@@ -26,9 +27,8 @@ local string_format = string.format
 
 local engine_log = rawget(_G, "log") -- engine print, exists even where _g's printf might not
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	line = "[coop-ui] " .. (ok and line or tostring(fmt))
+local function write_log(head, line)
+	line = head .. " " .. line
 	local pf = rawget(_G, "printf")
 	if pf then
 		pcall(pf, "%s", line)
@@ -36,6 +36,8 @@ local function log(fmt, ...)
 		pcall(engine_log, line)
 	end
 end
+
+local log = coop_util.logger("[coop-ui]", write_log)
 
 -- Translated text with %s filled in order; the English fallback when the string table has no such id.
 local T = coop_util.trs

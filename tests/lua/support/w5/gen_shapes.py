@@ -60,7 +60,7 @@ for mod in sorted(files):
     out.append("\t[%s] = { %s }," % (q(mod), ", ".join(parts)))
 out.append("}")
 out.append("STOCK_RETURNS = {")
-for r in sorted(set(rets)): out.append('	["%s"] = true,' % r)
+for r in sorted(set(rets)): out.append('\t["%s"] = true,' % r)
 out.append("}")
 open(os.path.join(HERE, "stock_shapes.lua"), "w", encoding="utf-8", newline=chr(10)).write(chr(10).join(out) + chr(10))
 print(len(files), "stock scripts")

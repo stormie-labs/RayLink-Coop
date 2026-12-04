@@ -83,6 +83,8 @@ local function machine(o)
 			end,
 		}
 	end
+	env.coop_util = setmetatable({}, { __index = env })
+	setfenv(assert(loadfile(ROOT .. "scripts/coop_util.script")), env.coop_util)()
 	local src = readfile(ROOT .. "scripts/coop_transition_fare.script")
 	local mod = setmetatable({}, { __index = env })
 	env.coop_transition_fare = mod

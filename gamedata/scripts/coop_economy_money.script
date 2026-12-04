@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - giving items and money to other players (gamedata\scripts\coop_economy_money.script)
 	Every player has his own money. Players can give each other money and items.

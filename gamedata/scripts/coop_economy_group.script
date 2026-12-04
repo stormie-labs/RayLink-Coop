@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - group actions and the shared clock (gamedata\scripts\coop_economy_group.script)
 
@@ -551,8 +552,18 @@ show_ballot = function(t)
 	if box and box.msg_box_ui then
 		shown = pcall(function()
 			st.ballot_box = box.msg_box_ui("message_box_yes_no", true, text,
-				function() if st.ballot_for == ht then st.ballot_for = nil; answer(ht, true) end end,
-				function() if st.ballot_for == ht then st.ballot_for = nil; answer(ht, false) end end)
+				function()
+					if st.ballot_for == ht then
+						st.ballot_for = nil
+						answer(ht, true)
+					end
+				end,
+				function()
+					if st.ballot_for == ht then
+						st.ballot_for = nil
+						answer(ht, false)
+					end
+				end)
 		end)
 	end
 	core.tip(text, 10000)

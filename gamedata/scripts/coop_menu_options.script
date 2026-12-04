@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - "Co-op" page of the options menu (W4 menu), gamedata\scripts\coop_menu_options.script
 	Installed by modxml_coop_menu.on_xml_read (dxml start-up), before ui_options builds its tree.

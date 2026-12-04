@@ -30,7 +30,7 @@ local function fixture(role)
 			players = function() return { {}, {} } end,
 			debug = { state = function() return { on = f.debug_on, source = f.debug_on and "key" or "off" } end },
 		},
-		coop_mods_core = { live_client = function() return f.live end },
+		coop_mods_core = { live_player_mirror = function() return f.live end },
 		coop_debug_client = { run = function(id, ctx)
 			f.asks[#f.asks + 1] = ctx.sec
 			return true, f.debug_on and nil or "debug_off"

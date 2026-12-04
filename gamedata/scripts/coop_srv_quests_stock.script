@@ -195,7 +195,7 @@ VENDOR_CACHES = {
 }
 
 function vendor_cache(row)
-	if not coop_mods_core.mod(row[1]) then return nil end
+	if not coop_util.module(row[1]) then return nil end
 	return coop_mods_core.find_local({ setup = xr_effects[row[2]] }, row[3])
 end
 
@@ -212,7 +212,7 @@ local VENDOR_FILL = {
 }
 
 local function install_vendor_fill(C)
-	local offers = C.mod("coop_quests_offer")
+	local offers = coop_util.module("coop_quests_offer")
 	if not (offers and type(offers.prime_rerun) == "function") then return end
 	C.wrap(offers, "prime_rerun", TAG .. ".vendor_fill", function(original)
 		return function(id, vars, ...)
@@ -292,7 +292,7 @@ function on_game_start()
 		local world = coop_mode.decides_world()
 		if not world and not coop_mode.leads_here() then return end
 		if world then step("install vendor fill", install_vendor_fill, C) end
-		local lost = C.mod("dialogs_lostzone")
+		local lost = coop_util.module("dialogs_lostzone")
 		if not world then
 			-- The stock Darkscape cleanup needs the actual online NPCs of that map.
 			if lost and type(lost.kill_darkscape_stalkers) == "function" then
@@ -356,7 +356,7 @@ function on_game_start()
 		end)
 
 		step("install Barrier defense", function()
-			local mod = C.mod("tasks_defense")
+			local mod = coop_util.module("tasks_defense")
 			if not (mod and type(mod.save_state) == "function" and type(mod.barrier_defense_available) == "function") then return end
 			local old, expired = mod.actor_on_first_update, {}
 			local ready_at = time_global() + 20000

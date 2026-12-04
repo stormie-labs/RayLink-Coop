@@ -542,7 +542,10 @@ local function install_helmet_prefs()
 	-- Older/partial versions keep the previous ownership-only behaviour.
 	local has_setter, setter = core.wrap(M, "set_last_helmet", "misc.helmet_choice", nil, script, REQUIRED)
 	local has_toggle = core.wrap(M, "toggle_helmet", "misc.helmet_hotkey", nil, script, REQUIRED)
-	if not (has_setter and has_toggle) then pdata.register("lastHelmetId", {}); return end
+	if not (has_setter and has_toggle) then
+		pdata.register("lastHelmetId", {})
+		return
+	end
 	local chosen, pending = 0, false -- host numbering; zero explicitly clears an older choice
 	local function own_helmet()
 		local found

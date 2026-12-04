@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Ядро: общие правила заданий и ответы слоя карты (docs/MODES.md)
 --[[
 	Anomaly Coop - quests group core (gamedata\scripts\coop_quests_core.script).
@@ -34,8 +35,7 @@ function engine() return api end
 
 active = coop_util.active
 mod = coop_util.module
-function is_client() return coop_mode.is_player_mirror() end
-function client_live() return is_client() and api.is_live() == true end
+function live_player_mirror() return coop_mode.is_player_mirror() and api.is_live() == true end
 
 self_peer = coop_util.self_peer
 
@@ -592,7 +592,7 @@ local function install_condlist_tracker()
 	-- function returns one value
 	xl.pick_section_from_condlist = function(obj, npc, condlist, ...)
 		if not active() then return orig(obj, npc, condlist, ...) end
-		if condlist_depth == 0 and not holding_infos and api.story_hold_infos and is_client()
+		if condlist_depth == 0 and not holding_infos and api.story_hold_infos and coop_mode.is_player_mirror()
 			and wants_hold(condlist) then
 			local okh, held = pcall(api.story_hold_infos, true)
 			holding_infos = okh and held == true
@@ -607,7 +607,7 @@ local function install_condlist_tracker()
 		if not ok then
 			-- A mod's condition can ask for the host's simulation on a client (the task list opened there). What a client
 			-- reads here decides nothing: it is no reason to end his game.
-			if not is_client() then error(r, 0) end
+			if not coop_mode.is_player_mirror() then error(r, 0) end
 			report("core", "a condlist on a client", r)
 			return nil
 		end

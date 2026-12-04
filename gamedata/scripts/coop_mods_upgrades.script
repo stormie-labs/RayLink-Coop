@@ -1,4 +1,4 @@
--- Ядро: без проверок режима (docs/MODES.md).
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Delayed repairs belong to the current player's mechanic queue.
 -- A different player's collection can clear the shared *_is_repairing info portion.
 -- RepairItemList is already personal through coop_economy_mdata; save_state reads its live file local,

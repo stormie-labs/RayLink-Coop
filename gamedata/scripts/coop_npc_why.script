@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - NPC group, diagnostics: why does an NPC fight a player or a stalker of its own faction. A hostility
 	made where the AI runs leaves no trace in the world's save (the relations there can be neutral and friendly), so

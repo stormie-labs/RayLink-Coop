@@ -258,7 +258,7 @@ local function run(M, ms)
 	until NOW >= t_end
 end
 
-local function win(M) return M.R.get_window() end
+local function win(M) return (next(M.hud)) end
 
 -- Geometry dump for a visual check against docs\hud\revive_concept.png (temp\lua\hud_revive_<name>.txt, read by
 -- temp\revive\render_dump.py): every visible static / text window under the overlay's root, in 1024x768 units, tab separated.
@@ -674,14 +674,14 @@ print("== robustness")
 local MS = machine(0, { active = false })
 MS.p = { bleed = { left_ms = 1000, total_ms = 2000 } }
 run(MS, 300)
-check(next(MS.hud) == nil and MS.R.get_window() == nil and MS.polls == 0 and MS.R.current() == nil, "outside a session: no overlay, the engine is not even asked")
+check(next(MS.hud) == nil and MS.polls == 0 and MS.R.current() == nil, "outside a session: no overlay, the engine is not even asked")
 MS.active = true
 run(MS, 300)
-check(MS.R.get_window() ~= nil and win(MS).g_down.visible, "the session starts: the overlay comes")
+check(win(MS) ~= nil and win(MS).g_down.visible, "the session starts: the overlay comes")
 MS.active = false
 MS.p = nil
 run(MS, 100)
-check(next(MS.hud) == nil and MS.R.get_window() == nil, "the session ends: the overlay is taken off the HUD")
+check(next(MS.hud) == nil, "the session ends: the overlay is taken off the HUD")
 
 local MN = machine(0, { coop = false })
 run(MN, 100)

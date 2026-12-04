@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - death on the Lua side (gamedata\scripts\coop_death.script), F3 task 15.
 	Spec: docs\CHECKPOINTS_DEATH.md section 3. The host decides everything that matters (coop_survival.cpp, coop_death.cpp: who
@@ -93,10 +94,7 @@ local UNSEEN_MS = 10000 -- an object this machine never had: the mirror may be r
 
 local KINDS = { campfire = true, rest = true, tent = true, arrival = true, story = true, mod = true, none = true }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-death] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-death]")
 
 local function in_session()
 	if not api then return false end

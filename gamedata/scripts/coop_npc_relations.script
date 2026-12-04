@@ -69,7 +69,7 @@ function character_body(cid)
 	if id == 0 and coop_mode.actor_is_player() then return own_actor() end
 	local obj = (coop_mode.leads_here() or coop_mode.is_player_mirror()) and level.object_by_id(id) or nil
 	if obj then return obj end
-	local q = C.mod("coop_quests_core")
+	local q = coop_util.module("coop_quests_core")
 	return q and q.body_for_character and q.body_for_character(cid) or nil
 end
 
@@ -101,7 +101,7 @@ function is_character(cid)
 	return ids[cid] == true
 end
 function character_faction(cid)
-	local fac = C.mod("coop_faction")
+	local fac = coop_util.module("coop_faction")
 	local f = fac and fac.faction_of_character and fac.faction_of_character(cid)
 	if f then return coop_util.bare_faction(f) end
 	local obj = character_body(cid)
@@ -176,7 +176,7 @@ local function set_audience(squad, relation)
 	publish_policy(sid, nil, relation)
 end
 local function install_squad()
-	local m = C.mod("sim_squad_scripted")
+	local m = coop_util.module("sim_squad_scripted")
 	if not m then return end
 	C.wrap(m.sim_squad_scripted, "set_squad_relation", "npcrel.squad_audience", function(original)
 		return function(squad, relation, ...)
@@ -230,7 +230,7 @@ local function reset_goodwill(a, b)
 	end
 end
 local function install_reset()
-	local m = C.mod("game_relations")
+	local m = coop_util.module("game_relations")
 	if not m then return end
 	C.wrap(m, "reset_goodwill", "npcrel.war_characters", function(original)
 		return function(a, b, ...)
@@ -250,7 +250,7 @@ local function patch_callback(m, key, event, label, make)
 end
 local function defense_faction(cid)
 	if coop_mode.group_travels() then
-		local fac = C.mod("coop_faction")
+		local fac = coop_util.module("coop_faction")
 		return coop_util.bare_faction(fac and fac.group_faction and fac.group_faction()) or character_faction(cid)
 	end
 	return character_faction(cid)
@@ -294,7 +294,7 @@ local function offer_to(p, tid, expire)
 	return C.to_peer(p.peer, "npcrel_offer", t)
 end
 local function install_defense()
-	local m = C.mod("tasks_defense")
+	local m = coop_util.module("tasks_defense")
 	if not m then return end
 	local original_available = m.barrier_defense_available
 	if type(original_available) ~= "function" then return end
@@ -432,7 +432,7 @@ function update()
 		end
 	end
 	if changed and coop_mode.decides_world() then
-		local m = C.mod("tasks_defense")
+		local m = coop_util.module("tasks_defense")
 		if m and m.actor_on_first_update then m.actor_on_first_update() end
 	end
 end

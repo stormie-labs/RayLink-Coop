@@ -128,19 +128,8 @@ local NONE = {
 	op_done = function() return false end,
 }
 
--- The far view of the co-op and of single player (F-FAR): every place is this process's, nothing is ordered from afar.
-local function core_quests()
-	local q = rawget(_G, "coop_quests_core")
-	if q == nil then
-		local ok, v = pcall(function() return coop_quests_core end)
-		q = ok and v or nil
-	end
-	return type(q) == "table" and q or nil
-end
-
 function add_death_listener(callback, f)
-	local q = core_quests()
-	if q and type(q.add_death_listener) == "function" then q.add_death_listener(callback, f) end
+	coop_quests_core.add_death_listener(callback, f)
 end
 
 local FAR_STUB = {
@@ -429,10 +418,7 @@ end
 local function share(direction, name, get, set, every)
 	if type(name) ~= "string" or name == "" or type(get) ~= "function" or type(set) ~= "function" then return false end
 	if every ~= nil and not (type(every) == "number" and every >= 0) then return false end
-	local q = core_quests()
-	local keep = q and q[direction]
-	if type(keep) ~= "function" then return false end
-	local ok, e = pcall(keep, name, get, set, every)
+	local ok, e = pcall(coop_quests_core[direction], name, get, set, every)
 	if not ok then
 		fault(direction, e)
 		return false

@@ -1,4 +1,4 @@
--- Server (srv): paid escort contracts and Agroprom Underground restrictions (docs/MODES.md).
+-- Сервер (srv): paid escort contracts and Agroprom Underground restrictions (docs/MODES.md).
 -- The world keeps the contract ledger and the stock transition choice. Map authorities report hires,
 -- apply the world's expiry decisions, and change the objects on their own maps.
 
@@ -263,7 +263,12 @@ local function choose_transition()
 	end
 	local entrances = saved.agr_ug_transitions and saved.agr_ug_transitions.level_changer_list
 	if type(entrances) ~= "table" then return end
-	for i = 2, 5 do if entrances[ENTRANCE .. i] == false then choice = i; return end end
+	for i = 2, 5 do
+		if entrances[ENTRANCE .. i] == false then
+			choice = i
+			return
+		end
+	end
 end
 
 local function transition_get() return choice and { index = choice } or nil end
@@ -310,7 +315,7 @@ local function apply_transitions()
 			end
 		end
 	elseif map == UNDERGROUND and released ~= true then
-		local manager = coop_mods_core.mod("safe_release_manager")
+		local manager = coop_util.module("safe_release_manager")
 		if not (manager and manager.release and manager.execute_destroy_callback) then return end
 		if not released then
 			if time_global() < next_scan then return end
@@ -363,8 +368,8 @@ function on_game_start()
 			if wrapped then detach_callbacks(original) end
 		end
 		step("paid contract hooks", function()
-			paid = coop_mods_core.mod("txr_paid_companions")
-			companions = coop_mods_core.mod("axr_companions")
+			paid = coop_util.module("txr_paid_companions")
+			companions = coop_util.module("axr_companions")
 			if not (paid and companions) then return end
 			retire(paid, TAG .. ".paid_start", function(start)
 				detach("on_game_load", coop_mods_core.upvalue(start, "on_game_load") or coop_mods_core.find_local(paid, "on_game_load"))
@@ -417,7 +422,7 @@ function on_game_start()
 			end
 		end)
 		step("transition hooks", function()
-			randomizer = coop_mods_core.mod("agroprom_underground_transition_randomizer")
+			randomizer = coop_util.module("agroprom_underground_transition_randomizer")
 			if not randomizer then return end
 			retire(randomizer, TAG .. ".transition_start", function()
 				detach("actor_on_first_update", randomizer.disable_transitions)

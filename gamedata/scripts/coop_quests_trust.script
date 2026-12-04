@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the host's checks of a client's quest actions (gamedata\scripts\coop_quests_trust.script).
 	Every place where the host would believe a client on his word is checked here. Each verdict goes through coop_trust
@@ -675,11 +676,6 @@ function note_run(f, t)
 		return
 	end
 	note_made(key)
-end
-
--- Was the thing of this ticket made for this world already?
-function was_made(ticket)
-	return type(ticket) == "string" and made[ticket] == true
 end
 
 local function save_state(m)

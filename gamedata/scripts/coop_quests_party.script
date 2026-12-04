@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - quest items and positions of the whole group (gamedata\scripts\coop_quests_party.script),
 	Ports the "team pass" half of xrRazom's xrr_patch_quests, the party parts of
@@ -282,7 +283,7 @@ local function patch_dialog_conditions()
 	local food = zat and zat.zat_b103_actor_has_needed_food
 	if type(food) == "function" then
 		zat.zat_b103_actor_has_needed_food = function(a, b, ...)
-			if not (qc.is_client() and db.actor) then return food(a, b, ...) end
+			if not (coop_mode.is_player_mirror() and db.actor) then return food(a, b, ...) end
 			local story = rawget(_G, "get_story_object")
 			return with_global("get_story_object", function(id, ...)
 				if id == "actor" then return db.actor end
@@ -294,7 +295,7 @@ local function patch_dialog_conditions()
 	local trust = dl and dl.is_actor_trustworthy
 	if type(trust) == "function" then
 		dl.is_actor_trustworthy = function(a, b, ...)
-			if not (qc.is_client() and db.actor) then return trust(a, b, ...) end
+			if not (coop_mode.is_player_mirror() and db.actor) then return trust(a, b, ...) end
 			return with_global("AC_ID", db.actor:id(), trust, a, b, ...)
 		end
 	end
@@ -361,7 +362,7 @@ local function mirror_tick()
 end
 
 local function client_on_mirror(t, from)
-	if from ~= 0 or not qc.is_client() or type(t.k) ~= "string" or type(t.v) ~= "number" then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() or type(t.k) ~= "string" or type(t.v) ~= "number" then return end
 	mirror.vals[t.k] = t.v
 	stats.mirror_in = stats.mirror_in + 1
 end
@@ -386,7 +387,7 @@ local function patch_host_data_conditions()
 		local f = dj and dj[name]
 		if type(f) == "function" then
 			dj[name] = function(...)
-				if not qc.client_live() then return f(...) end
+				if not qc.live_player_mirror() then return f(...) end
 				return with_host_zones(f, ...)
 			end
 		end
@@ -395,7 +396,7 @@ local function patch_host_data_conditions()
 	local done = dv and dv.bandit_companion_task_1_complete
 	if type(done) == "function" then
 		dv.bandit_companion_task_1_complete = function(...)
-			if not qc.client_live() then return done(...) end
+			if not qc.live_player_mirror() then return done(...) end
 			return mirror.vals[LOOT_KEY] == 1 -- _not_complete asks this one
 		end
 	end
@@ -440,7 +441,7 @@ function pump.install_stage_two()
 	local tsf = coop_util.module("task_status_functor")
 	local status = tsf and tsf.gd_task_status_functor
 	if type(status) ~= "function" then return end
-	local psd = coop_mods_core.mod("tasks_pump_station_defense")
+	local psd = coop_util.module("tasks_pump_station_defense")
 	if not coop_mods_core.fn(psd, "start_message") then return end
 	local stages = coop_mods_core.find_local({ status }, "f_stage")
 	coop_mods_core.wrap(stages, 2, "tasks_pump_station_defense.stage_2", function(orig)
@@ -805,7 +806,7 @@ function give_to_npc(sec, npc, count)
 	if not (type(sec) == "string" and npc) then return 0 end
 	count = math.floor(tonumber(count) or 1)
 	if count < 1 then return 0 end
-	if qc.is_client() then
+	if coop_mode.is_player_mirror() then
 		qc.request_host_action("give_npc", { s = sec, n = coop_util.to_host_id(npc:id()), c = count })
 		return 0
 	end
@@ -848,7 +849,7 @@ local function patch_client_removal()
 	if not (xe and type(xe.remove_item) == "function") then return end
 	local orig = xe.remove_item
 	xe.remove_item = function(actor, npc, p, ...)
-		if not (qc.client_live() and type(p) == "table" and type(p[1]) == "string" and db.actor) then
+		if not (qc.live_player_mirror() and type(p) == "table" and type(p[1]) == "string" and db.actor) then
 			return orig(actor, npc, p, ...)
 		end
 		local need = tonumber(p[2]) or 1
@@ -869,7 +870,7 @@ local function patch_client_relocate()
 	if not (im and type(im.relocate_item_from_actor) == "function") then return end
 	local orig = im.relocate_item_from_actor
 	im.relocate_item_from_actor = function(actor, npc, section, amount, ...)
-		if not (qc.client_live() and db.actor and actor and npc and type(section) == "string" and actor:id() == db.actor:id()) then
+		if not (qc.live_player_mirror() and db.actor and actor and npc and type(section) == "string" and actor:id() == db.actor:id()) then
 			return orig(actor, npc, section, amount, ...)
 		end
 		local need = math.floor(tonumber(amount) or 1)
@@ -936,7 +937,7 @@ local function measure_tick()
 end
 
 local function actor_on_update()
-	if qc.client_live() then
+	if qc.live_player_mirror() then
 		local ok, err = pcall(measure_tick)
 		if not ok then qc.report(TAG, "measure", err) end
 	elseif coop_util.active() and (coop_mode.decides_world() or coop_mode.leads_here()) then

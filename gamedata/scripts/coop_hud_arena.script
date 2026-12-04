@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the arena's board at Arnie (gamedata\scripts\coop_hud_arena.script).
 
@@ -24,7 +25,6 @@
 
 	For other scripts:
 		coop_hud_arena.current() -> the last view, nil when there is none
-		coop_hud_arena.get_window() -> the overlay while it is on the HUD
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -406,10 +406,6 @@ function UICoopArena:Update()
 		stats.errors = stats.errors + 1
 		log("! arena board frame failed: %s", tostring(err))
 	end
-end
-
-function get_window()
-	return WIN
 end
 
 function current()

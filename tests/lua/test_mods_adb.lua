@@ -61,4 +61,12 @@ BOOSTED = {}
 on_hit(s, 12, {})
 check(#BOOSTED == 0 and s.power == 0, "a blow is the stock's own")
 
+local paw = load_script("coop_mods_paw")
+paw.on_game_start()
+local personal_without_paw = PERSONAL.script_zone
+tasks_placeable_waypoints = {}
+ui_paw_reticle = { UIPAWReticle = { GetTargetName = function() return "stock" end } }
+paw.on_game_start()
+check(personal_without_paw == nil and PERSONAL.script_zone == true, "the PAW adapter makes script_zone personal only with the waypoint mod")
+
 print(string.format("%d passed, %d failed", PASSES or 0, FAILS or 0))

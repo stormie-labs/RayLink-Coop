@@ -28,7 +28,6 @@ local api = rawget(_G, "coop")
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("radio", fmt, ...) end
 
 local installed = {}
 local st = { rf_out = 0, rf_in = 0, fm_out = 0, fm_in = 0, fm_missing = 0 }
@@ -462,7 +461,10 @@ local function install_rf()
 	rf.IR = IR
 	installed[#installed + 1] = "item_radio"
 	core.on("rf", rf_receive)
-	core.on_big("rf_big", function(blob, from) local t = core.deser(blob) if type(t) == "table" then rf_receive(t, from) end end, "client")
+	core.on_big("rf_big", function(blob, from)
+		local t = core.deser(blob)
+		if type(t) == "table" then rf_receive(t, from) end
+	end, "client")
 	core.set_limit("rf_taken", 16, 8)
 	core.on("rf_taken", rf_on_taken, "world")
 	core.set_limit("rf_target", 16, 8)
@@ -555,7 +557,7 @@ local function fm_build()
 			for i, n in ipairs(tracks) do fm.slots[ch][KIND_TRACK][n] = i end
 			for i, n in ipairs(sessions) do fm.slots[ch][KIND_SESSION][n] = i end
 		else
-			log("Zone FM channel %d: track list differs from the tab's, not synced", ch)
+			core.log("radio", "Zone FM channel %d: track list differs from the tab's, not synced", ch)
 		end
 	end
 	return next(fm.names) ~= nil
@@ -664,7 +666,11 @@ function on_game_start()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	core.status_line("radio", function()
 		return string.format("%s | rf out %d in %d (pending %d) | fm out %d in %d (missing here %d)",
-			table.concat(installed, ", "), st.rf_out, st.rf_in, (function() local n = 0 for _ in pairs(rf.pending) do n = n + 1 end return n end)(),
+			table.concat(installed, ", "), st.rf_out, st.rf_in, (function()
+				local n = 0
+				for _ in pairs(rf.pending) do n = n + 1 end
+				return n
+			end)(),
 			st.fm_out, st.fm_in, st.fm_missing)
 	end)
 end

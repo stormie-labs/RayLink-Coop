@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - callback router, Lua half (gamedata\scripts\coop_route.script; docs\MOD_LAYER.md 2.2)
 
@@ -78,10 +79,7 @@ local api = rawget(_G, "coop") -- engine namespace
 local string_format = string.format
 local tostring, tonumber, type, pairs, ipairs, pcall, select = tostring, tonumber, type, pairs, ipairs, pcall, select
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-route] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-route]")
 
 local route -- coop.route once installed
 local runs, note, note_batch -- coop.route.runs / note / note_batch

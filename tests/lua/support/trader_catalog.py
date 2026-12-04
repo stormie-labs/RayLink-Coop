@@ -114,10 +114,14 @@ def main() -> int:
         part = cached.with_name(f"{cached.stem}.{os.getpid()}.part")
         part.write_text(catalog_lua(report), encoding="utf8")
         try:
-            os.replace(part, cached)  # whole or not there: a parallel run reads no half-written catalogue
+            # The first writer publishes a complete file; later writers leave it available to readers.
+            os.link(part, cached)
+        except FileExistsError:
+            pass
+        else:
             (CACHE / f"{cached.stem}.coverage.json").write_text(json.dumps(report, indent=2), encoding="utf8")
-        except PermissionError:  # a parallel run of the same stamp put the same catalogue there and is reading it
-            part.unlink(missing_ok=True)
+        finally:
+            part.unlink()
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(cached, target)
     return 0

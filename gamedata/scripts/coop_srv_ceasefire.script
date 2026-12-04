@@ -30,7 +30,7 @@ local function apply_ceasefire()
 end
 
 local function install_ceasefire()
-	local effects = coop_mods_core.mod("xr_effects")
+	local effects = coop_util.module("xr_effects")
 	coop_mods_core.wrap(effects, "stalker_ceasefire", TAG .. ".stalker_ceasefire", function(original)
 		return function(...)
 			if not coop_mods_core.active() then return original(...) end

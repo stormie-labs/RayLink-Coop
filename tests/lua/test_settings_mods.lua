@@ -285,6 +285,7 @@ local function make_world(role, index, saved, stash, adapter_first)
 	else
 		modes.install(W.coop_mode, role)
 	end
+	module(W, "coop_util", read("gamedata/scripts/coop_util.script"))
 	module(W, "coop_mods_core", read(assert(our_file("scripts", "coop_mods_core.script"))))
 	module(W, "coop_settings", read("gamedata/scripts/coop_settings.script")).on_game_start()
 	local function adapter()
@@ -546,10 +547,10 @@ do
 	W.ui_mcm.set(SMR_PERSONAL[1], true)
 	expect(W, W.ui_mcm.get(SMR_PERSONAL[1]) == true, "SMR exception leaves no lingering write filter")
 	if ADAPTER then
-		W.coop_mods_core.mod = function() return nil end
+		W.coop_util.module = function() return nil end
 		local a = module(W, "coop_settings_mods", ADAPTER)
 		expect(W, pcall(a.on_game_start), "missing mods never break startup")
-		W.coop_mods_core.mod = function() error("test outdated module") end
+		W.coop_util.module = function() error("test outdated module") end
 		expect(W, pcall(a.on_game_start), "each startup step is protected")
 	end
 end

@@ -23,7 +23,7 @@ end
 function companion_in_range(lo, hi, personal)
 	local actor = db.actor
 	if not (actor and actor:alive()) then return false end
-	local companions = coop_mods_core.mod("coop_npc_companions")
+	local companions = coop_util.module("coop_npc_companions")
 	for _, st in pairs(db.storage or {}) do
 		local npc = st.object
 		if living(npc) and (not personal or (companions and companions.held_here(npc))) then
@@ -37,13 +37,16 @@ end
 local function wrap(module, key, make)
 	if not module then return end
 	local done = wrapped[module]
-	if not done then done = {}; wrapped[module] = done end
+	if not done then
+		done = {}
+		wrapped[module] = done
+	end
 	if done[key] == module[key] then return end
 	if coop_mods_core.wrap(module, key, "compui." .. key, make) then done[key] = module[key] end
 end
 
 local function patch_voice()
-	local ac = coop_mods_core.mod("axr_companions")
+	local ac = coop_util.module("axr_companions")
 	for _, spec in ipairs({
 		{ ac, "squad_close", nil, 12, true },
 		{ ac, "squad_near", 12, 24, true }, { ac, "squad_mid", 24, 40, true },
@@ -70,7 +73,7 @@ end
 
 local function activate_panel()
 	if not player() or panel then return end
-	local ac = coop_mods_core.mod("axr_companions")
+	local ac = coop_util.module("axr_companions")
 	if not (ac and ac.UICompanionList and ac.list_actor_squad_by_id) or ac.Enabled == false then return end
 	-- Stock activation may already have run; adopt its panel and retire its callbacks.
 	for _, spec in ipairs({ { "actor_on_net_destroy", "actor_on_net_destroy" },
@@ -90,7 +93,7 @@ local function update_panel()
 end
 
 local function patch_panel()
-	local ac = coop_mods_core.mod("axr_companions")
+	local ac = coop_util.module("axr_companions")
 	wrap(ac, "activate_hud", function(orig) return function(...)
 		if not active() then return orig(...) end
 		return activate_panel()
@@ -111,7 +114,7 @@ local function unstuck()
 	if now < next_unstuck then return end
 	if not coop_mode.leads_here() then return end
 	next_unstuck = now + 30000
-	local companions = coop_mods_core.mod("coop_npc_companions")
+	local companions = coop_util.module("coop_npc_companions")
 	local local_actor = coop_mode.actor_is_player() and db.actor
 	local seen = {}
 	for id, st in pairs(db.storage or {}) do
@@ -155,7 +158,7 @@ local function no_ammo(t, from)
 	if not coop_trust.pass("compui_ammo_companion", eligible,
 		"peer %s has no living companion", tostring(from)) then return end
 	if not eligible then return end
-	local companions = coop_mods_core.mod("coop_npc_companions")
+	local companions = coop_util.module("coop_npc_companions")
 	-- Every companion in the group shares its inventory with every player. Any member can send the request
 	-- as long as the NPC is a player's companion (coop_requests.cpp moves::check).
 	local owner = companions and companions.owner_character(npc)

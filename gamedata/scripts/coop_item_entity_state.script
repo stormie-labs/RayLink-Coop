@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Item state at birth: keep the ItemProcessor's stock roll when the item only has an ALife entity.
 local api = rawget(_G, "coop")
 local installed = false

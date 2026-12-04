@@ -26,8 +26,6 @@ local OPTIONAL = { required = false }
 
 local installed = {}
 
-local function log(tag, fmt, ...) core.log(tag, fmt, ...) end
-
 -------------------------------------------------------------------------------
 -- Actor voice: every line the player says is heard at his head on the other machines
 -------------------------------------------------------------------------------
@@ -660,7 +658,7 @@ local function bhs_on_revived(reviver, section)
 	if (b.health.head or 0) <= 0 then b.health.head = 1 end
 	if (b.health.torso or 0) <= 0 then b.health.torso = 1 end
 	bhs_revive_dose(b, section)
-	log("bhs", "revived (%s): head %s, torso %s", tostring(section), tostring(b.health.head), tostring(b.health.torso))
+	core.log("bhs", "revived (%s): head %s, torso %s", tostring(section), tostring(b.health.head), tostring(b.health.torso))
 end
 
 -- The body parts are each player's own (otherwise a GAMMA client breaks a leg at a level change). The mod keeps them in
@@ -713,7 +711,7 @@ end
 local function bhs_apply_own()
 	if not bhs_st.pending then return end
 	bhs_st.pending = false
-	if not core.is_client() then return end
+	if not coop_mode.is_player_mirror() then return end
 	local b = core.mod("zzz_player_injuries")
 	if not (bhs_tables(b) and db.actor) then return end
 	local own = bhs_st.own
@@ -729,13 +727,13 @@ local function bhs_apply_own()
 	bhs_st.last = bhs_text(bhs_snapshot())
 	bhs_st.applied = bhs_st.applied + 1
 	coop_debug_drain.note_apply(own and "the world load: my BHS record" or "the world load: no BHS record, whole")
-	log("bhs", "my body parts (%s): head %s, torso %s, arms %s/%s, legs %s/%s", own and "mine" or "no record: whole",
+	core.log("bhs", "my body parts (%s): head %s, torso %s, arms %s/%s, legs %s/%s", own and "mine" or "no record: whole",
 		tostring(b.health.head), tostring(b.health.torso), tostring(b.health.leftarm), tostring(b.health.rightarm),
 		tostring(b.health.leftleg), tostring(b.health.rightleg))
 end
 
 local function bhs_tick()
-	if bhs_st.pending or not core.live_client() then return end
+	if bhs_st.pending or not core.live_player_mirror() then return end
 	local now = time_global()
 	if now < bhs_st.next then return end
 	bhs_st.next = now + BHS_TICK_MS
@@ -765,7 +763,7 @@ local function bhs_fresh()
 	-- The respawn came before the first update of a new world: the record that load brought is from before the death.
 	if bhs_st.pending then bhs_st.own = nil end
 	bhs_st.last = bhs_text(bhs_snapshot())
-	if core.live_client() then
+	if core.live_player_mirror() then
 		local ok, e = pcall(pdata.report_now)
 		if not ok then core.report("bhs", "report_now", e) end
 	end

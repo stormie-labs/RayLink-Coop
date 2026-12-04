@@ -29,7 +29,7 @@ local function show(t)
 	local id = t.id
 	local box = box_of(id)
 	if not box or windows[id] or not (db and db.actor) then return false end
-	local ui = coop_mods_core.mod("ui_freeplay_dialog")
+	local ui = coop_util.module("ui_freeplay_dialog")
 	if not (ui and ui.freeplay_dialog) then return false end
 	local wnd = ui.freeplay_dialog()
 	local function reply(answer)

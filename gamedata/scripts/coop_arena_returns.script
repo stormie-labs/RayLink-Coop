@@ -443,7 +443,7 @@ end
 
 function save_state(m_data, round_state, keep_round)
 	m_data.coop_arena_exit = applied_exit
-	if P.is_client() then return end
+	if coop_mode.is_player_mirror() then return end
 	if not (keep_round or next(ledger) or (world_copy and #world_copy > 0) or serial > 0) then
 		m_data.coop_arena = nil
 		return
@@ -459,7 +459,7 @@ function load_state(m_data)
 	ledger, world_copy, cleared, got_down, serial = {}, nil, {}, false, 0
 	stats.slow_returns, stats.ledger_refused = 0, 0
 	local a = m_data.coop_arena
-	if type(a) ~= "table" or P.is_client() then return end
+	if type(a) ~= "table" or coop_mode.is_player_mirror() then return end
 	serial = tonumber(a.serial) or 0
 	take_list(a.ledger)
 	if type(a.split) == "table" then world_copy = a.split end

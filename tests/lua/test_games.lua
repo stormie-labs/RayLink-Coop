@@ -138,12 +138,17 @@ check(s1[1].level == "k00_marsh" and s1[1].level_text == "Swamps" and s1[1].game
 check(s1[1].t == "23:38" and s1[1].legacy == nil, "the time of the row")
 check(s1[3].damaged == true and s1[1].damaged == false, "a file below the smallest plausible size is damaged")
 check(cg.usable("g1").name == "coop_auto_g1_1", "the newest save that can be loaded")
+local function scan_all()
+	cg.scan_begin()
+	while not cg.scan_step(1) do end
+end
+
 FILES[1].size = 1
 READ = {}
-cg.scan_begin(); cg.scan_finish()
-check(#READ == 5 and cg.usable("g1").name == "coop_auto_g1_2", "a damaged newest save is passed over; a click can finish the scan")
+scan_all()
+check(#READ == 5 and cg.usable("g1").name == "coop_auto_g1_2", "a damaged newest save is passed over")
 FILES[1].size = 5000000
-cg.scan_begin(); cg.scan_finish()
+scan_all()
 games = cg.list()
 check(games[1].count == 3 and games[1].level == "k00_marsh" and games[1].level_text == "Swamps" and games[1].stamp == "29/10/2026 23:38", "the summary of a game")
 check(games[2].count == 1 and games[2].level == "l01_escape", "of each game")
@@ -154,7 +159,7 @@ FILES = {
 	{ file = "coop_auto_7.scop", modif = 400, stamp = "28/10/2026 22:00", size = 5000000 }, -- written before the game had a ring
 }
 BLOCKS = { coop_auto_g1_1 = { id = "g1", at = at("k00_marsh") }, coop_auto_7 = { id = "g1", at = at("l01_escape") } }
-cg.scan_begin(); cg.scan_finish()
+scan_all()
 check(#cg.saves_of("g1") == 2 and cg.saves_of("g1")[2].name == "coop_auto_7", "an older coop_auto_N of the same game is in its chronicle")
 
 print("== old saves: no `at` in the block")
@@ -167,7 +172,7 @@ FILES = {
 BLOCKS = { old_3 = { id = "g1" }, old_2 = { id = "g1" }, old_1 = { id = "g1" }, old_cut = { id = "g1" } }
 DETAIL_LEVEL = { old_3 = "k00_marsh", old_2 = "l01_escape", old_1 = "bad" }
 DETAILS = {}
-cg.scan_begin(); cg.scan_finish()
+scan_all()
 local s = cg.saves_of("g1")
 check(#DETAILS == 0 and s[1].legacy == true and s[1].level == nil, "the scan opens no save")
 INFO.active = true
@@ -181,13 +186,13 @@ cg.legacy_step("g1")
 check(#DETAILS == 3 and s[3].damaged == true, "a file that cannot be read turns out damaged")
 check(cg.legacy_step("g1") == false and #DETAILS == 3, "a damaged file is never opened")
 DETAILS = {}
-cg.scan_begin(); cg.scan_finish()
+scan_all()
 s = cg.saves_of("g1")
 check(s[1].level == "k00_marsh" and s[1].level_text == "Swamps", "the next window has them without a read")
 cg.legacy_step("g1")
 check(#DETAILS == 0, "read once per name, time and size")
 FILES[1].stamp = "20/10/2026 21:05"
-cg.scan_begin(); cg.scan_finish()
+scan_all()
 cg.legacy_step("g1")
 check(#DETAILS == 1 and DETAILS[1] == "old_3", "a file written since is read again")
 do
@@ -195,7 +200,7 @@ do
 	coop_saves = { details = function() error("boom") end }
 	FILES = { { file = "x.scop", modif = 1, stamp = "20/10/2026 21:00", size = 5000000 } }
 	BLOCKS = { x = { id = "g1" } }
-	cg.scan_begin(); cg.scan_finish()
+	scan_all()
 	check(pcall(cg.legacy_step, "g1"), "details that throw do not stop the window")
 	coop_saves = keep
 end

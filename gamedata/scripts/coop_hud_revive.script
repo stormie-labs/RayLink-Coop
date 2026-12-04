@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the HUD: reviving a teammate (gamedata\scripts\coop_hud_revive.script). Spec: docs\HUD_V2.md,
 	"Revive an ally", the picture docs\hud\revive_concept.png. Layout: configs\ui\ui_coop_revive.xml (+ _16), textures
@@ -33,7 +34,6 @@
 
 	For other scripts:
 		coop_hud_revive.current() -> the last coop.revive_progress() table, nil while nothing is held
-		coop_hud_revive.get_window() -> the overlay while it is on the HUD
 		coop_hud_revive.layout() -> the sizes in force
 --]]
 
@@ -575,10 +575,6 @@ function UICoopRevive:Update()
 		stats.errors = stats.errors + 1
 		log("! revive overlay frame failed: %s", tostring(err))
 	end
-end
-
-function get_window()
-	return WIN
 end
 
 function current()

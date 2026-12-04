@@ -95,7 +95,10 @@ end
 local function finish_failed(job)
 	if jobs[job.id] ~= job then return end
 	local made = replacement(job)
-	if not made then jobs[job.id] = nil; return end
+	if not made then
+		jobs[job.id] = nil
+		return
+	end
 	-- Keep the reservation until the rollback has also reached the world.
 	local ok, err = pcall(alife_release, made)
 	if not ok then core.report(TAG, "roll back replacement", err) end

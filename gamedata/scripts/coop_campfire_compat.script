@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - campfire binders that outlive their object (gamedata\scripts\coop_campfire_compat.script)
 

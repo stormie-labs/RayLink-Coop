@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - main menu seam of the new game screen of a co-op host (gamedata\scripts\modxml_coop_newgame.script).
 	The modxml_ prefix makes dxml_core load this script and call on_xml_read() at script start-up, also in the cold-start

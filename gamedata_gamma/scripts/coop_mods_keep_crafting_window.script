@@ -40,7 +40,6 @@ local MAX_REWRAPS = 5
 stats = { waited = 0, ignored = 0, deferred = 0, refreshed = 0, closed = 0 }
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("xchg_repair", fmt, ...) end
 local function id_of(x)
 	if type(x) == "number" then return x end
 	local ok, id = pcall(function()
@@ -59,10 +58,16 @@ local function watched(f, self, ...)
 	end
 	local rel, rel_id = rawget(_G, "alife_release"), rawget(_G, "alife_release_id")
 	if type(rel) == "function" then
-		rawset(_G, "alife_release", function(x, ...) note(x); return rel(x, ...) end)
+		rawset(_G, "alife_release", function(x, ...)
+			note(x)
+			return rel(x, ...)
+		end)
 	end
 	if type(rel_id) == "function" then
-		rawset(_G, "alife_release_id", function(x, ...) note(x); return rel_id(x, ...) end)
+		rawset(_G, "alife_release_id", function(x, ...)
+			note(x)
+			return rel_id(x, ...)
+		end)
 	end
 	local res = core.pack(pcall(f, self, ...))
 	if type(rel) == "function" then rawset(_G, "alife_release", rel) end
@@ -114,7 +119,7 @@ local function on_gone(w, id, gone)
 	if waiting ~= w or not w.ids[id] then return end
 	if gone ~= true then
 		waiting = nil
-		log("the removal of what a repair spent was not confirmed in %d ms: the window is closed", CONFIRM_MS)
+		core.log("xchg_repair", "the removal of what a repair spent was not confirmed in %d ms: the window is closed", CONFIRM_MS)
 		if shown(w.window) then close(w.window) end
 		return
 	end
@@ -144,7 +149,7 @@ local function guard_repair(orig)
 		if waiting then
 			stats.ignored = stats.ignored + 1
 			if stats.ignored <= 3 or stats.ignored % 50 == 0 then
-				log("a repair before the last one's spend was confirmed: ignored (#%d)", stats.ignored)
+				core.log("xchg_repair", "a repair before the last one's spend was confirmed: ignored (#%d)", stats.ignored)
 			end
 			pcall(function() self.btn_repair:Enable(false) end)
 			return
@@ -196,7 +201,7 @@ local function ensure(g, cls)
 	if cur and g.n >= MAX_REWRAPS then
 		if not g.gave_up then
 			g.gave_up = true
-			log("! %s keeps being replaced, left as it is after %d wraps", g.label, g.n)
+			core.log("xchg_repair", "! %s keeps being replaced, left as it is after %d wraps", g.label, g.n)
 		end
 		return
 	end
@@ -204,7 +209,7 @@ local function ensure(g, cls)
 	if not ok then return end
 	g.fn = core.fn(cls, g.key)
 	g.n = g.n + 1
-	if g.n > 1 then log("%s was wrapped by a later script: the guard is outermost again (#%d)", g.label, g.n) end
+	if g.n > 1 then core.log("xchg_repair", "%s was wrapped by a later script: the guard is outermost again (#%d)", g.label, g.n) end
 end
 
 local next_check = 0

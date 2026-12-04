@@ -1,4 +1,4 @@
--- Server (srv): map servers identify each story effect at its condlist, and the world pays it once.
+-- Сервер (srv): map servers identify each story effect at its condlist, and the world pays it once.
 
 local MAX_PAYLOAD = 15800 -- coop_quests_core.send
 local MAX_PARAM = 256

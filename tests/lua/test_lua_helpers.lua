@@ -16,8 +16,8 @@ local function check(name, cond, extra)
 end
 
 local N = coop_native
-if type(N) ~= "table" or type(N.fn_call_named) ~= "function" or type(N.arg) ~= "function" then
-	print("  FAIL coop_native.fn_call_named / arg missing: temp\\lua\\runlua.exe predates tests\\lua\\native_coop.cpp, rebuild it "
+if type(N) ~= "table" or type(N.fn_call_named) ~= "function" or type(N.fn_call_hook) ~= "function" or type(N.arg) ~= "function" then
+	print("  FAIL coop_native.fn_call_named / fn_call_hook / arg missing: rebuild the Lua test runner "
 		.. "with set LUA_REBUILD=1 & tools\\test_lua.cmd")
 	print(string.format("%d passed, %d failed", PASSES, FAILS + 1))
 	return
@@ -80,6 +80,29 @@ do
 	end
 	local ok, v = N.fn_call_named("coop_test_mod", "add", 40, 2)
 	check("no stack left behind", ok == true and v == 42, v)
+end
+
+-- ---------------------------------------------------------------- call_hook
+
+do
+	local ok, kind, _, err = N.fn_call_hook("trade_grant", nil)
+	check("unbound point is missing", ok == false and kind == "missing" and err == "trade_grant: not bound", err)
+end
+
+do
+	local ok, kind, _, err = N.fn_call_hook("trade_grant", "coop_no_such_module.fn")
+	check("bound point with no module is missing", ok == false and kind == "missing" and err == "coop_no_such_module: nil", err)
+end
+
+do
+	local ok, kind, _, err = N.fn_call_hook("trade_grant", "coop_test_mod.boom")
+	check("bound function that raises is a lua_error", ok == false and kind == "lua_error"
+		and type(err) == "string" and err:find("kaboom", 1, true) ~= nil, err)
+end
+
+do
+	local ok, v = N.fn_call_hook("trade_grant", "coop_test_mod.add", 2, 3)
+	check("bound function returns its result", ok == true and v == 5, v)
 end
 
 -- ---------------------------------------------------------------- fill / fill_global

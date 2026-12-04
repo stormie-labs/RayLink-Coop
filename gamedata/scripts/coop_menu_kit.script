@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the pure helpers of the co-op window (gamedata\scripts\coop_menu_kit.script)
 	No engine call and no look here: numbers in, numbers out. The look is the theme's (coop_menu_theme), the data coop_games',

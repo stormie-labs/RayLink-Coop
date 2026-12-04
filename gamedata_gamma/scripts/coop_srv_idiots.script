@@ -1,4 +1,4 @@
--- Server (srv): Useful Idiots companion state goes from the map authority to the world save (docs/MODES.md).
+-- Сервер (srv): Useful Idiots companion state goes from the map authority to the world save (docs/MODES.md).
 local SNAPSHOT_MS = 250
 
 local function gather()

@@ -25,7 +25,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 local TAG = "compat"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local CIVIL_WAR_REWARD = "coop_g94_civil_reputation"
@@ -320,12 +319,12 @@ local function apply_rewrite(name, list)
 	if not m then return end -- mod absent
 	local src, path = read_script(name)
 	if not src then
-		log("rewrite %s skipped: not a loose file", name)
+		P.log(TAG, "rewrite %s skipped: not a loose file", name)
 		return
 	end
 	local out, why, used = rewrite_version(src, list)
 	if not out then
-		log("rewrite %s skipped (another version of the script): %s", name, why)
+		P.log(TAG, "rewrite %s skipped (another version of the script): %s", name, why)
 		return
 	end
 	local ok, rerr = rerun(name, m, out, path)
@@ -338,7 +337,7 @@ local function apply_rewrite(name, list)
 		coop_tasks_rewards.forward_allow(CIVIL_WAR_REWARD)
 	end
 	applied[#applied + 1] = "rewrite:" .. name
-	log("rewrite %s applied (%d change(s))", name, #used)
+	P.log(TAG, "rewrite %s applied (%d change(s))", name, #used)
 end
 
 function _rerun(name, m, src, path) return rerun(name, m, src, path) end
@@ -431,13 +430,13 @@ local function apply_method_rewrite(r)
 	if not cls then return end -- mod absent
 	local src, path = read_script(r.module, r.archive)
 	if not src then
-		log("rewrite %s skipped: not a loose file", tag)
+		P.log(TAG, "rewrite %s skipped: not a loose file", tag)
 		return
 	end
 	local text, line = method_text(src, r.header)
 	local out, why = text and rewrite_text(text, r)
 	if not out then
-		log("rewrite %s skipped (another version of the script): %s", tag, why or line)
+		P.log(TAG, "rewrite %s skipped (another version of the script): %s", tag, why or line)
 		return
 	end
 	local current = cls[r.method]
@@ -456,7 +455,7 @@ local function apply_method_rewrite(r)
 	-- the original must have no upvalues: compiled alone, its free names are the module's globals as in the file
 	local up = debug.getinfo(fixed, "u")
 	if up and up.nups ~= 0 then
-		log("rewrite %s skipped: the method keeps %d upvalue(s)", tag, up.nups)
+		P.log(TAG, "rewrite %s skipped: the method keeps %d upvalue(s)", tag, up.nups)
 		return
 	end
 	local file, swapped = r.module .. ".script", 0
@@ -467,14 +466,14 @@ local function apply_method_rewrite(r)
 		swapped = swap_upvalues(current, file, line, fixed, {}, 0)
 	end
 	if swapped == 0 then
-		log("rewrite %s skipped: the original method is not reachable from the class", tag)
+		P.log(TAG, "rewrite %s skipped: the original method is not reachable from the class", tag)
 		return
 	end
 	applied[#applied + 1] = "rewrite:" .. tag
-	log("rewrite %s applied (%d change(s), %d place(s))", tag, #r, swapped)
+	P.log(TAG, "rewrite %s applied (%d change(s), %d place(s))", tag, #r, swapped)
 end
 
-function _method_rewrites() return METHOD_REWRITES end
+local function _method_rewrites() return METHOD_REWRITES end
 
 -- A function rewrite: one module-level function of a script whose load-time state belongs to other mods too, so the script must
 -- not run again (G.A.M.M.A.: momo_multihit_fix wraps grok_bo's handlers at load and keeps the originals in upvalues,
@@ -542,7 +541,7 @@ end
 
 -- A hit this machine applies for another player (his proxy is the draftsman): the host or a map server, never a client.
 local function remote_player_hit(h)
-	if P.is_client() then return false end
+	if coop_mode.is_player_mirror() then return false end
 	local ok, id = pcall(function() return h.draftsman:id() end)
 	return ok and type(id) == "number" and id ~= 0 and P.is_player_id(id)
 end
@@ -584,20 +583,20 @@ local function apply_function_rewrite(r)
 	if not m then return end -- mod absent
 	local src, path = read_script(r.module, r.archive)
 	if not src then
-		log("rewrite %s skipped: not a loose file", tag)
+		P.log(TAG, "rewrite %s skipped: not a loose file", tag)
 		return
 	end
 	local text, line = method_text(src, r.header)
 	local out, why = text and rewrite_text(text, r)
 	if not out then
-		log("rewrite %s skipped (another version of the script): %s", tag, why or line)
+		P.log(TAG, "rewrite %s skipped (another version of the script): %s", tag, why or line)
 		return
 	end
 	local file, head = r.module .. ".script", "function " .. r.name
 	local current = rawget(m, r.name)
 	local original = find_original(current, file, line, {}, 0)
 	if not original or out:sub(1, #head) ~= head then
-		log("rewrite %s skipped: the original function is not reachable from the module", tag)
+		P.log(TAG, "rewrite %s skipped: the original function is not reachable from the module", tag)
 		return
 	end
 	-- the original's upvalues are the file's locals it uses: the same names, local here, then the same values
@@ -625,7 +624,7 @@ local function apply_function_rewrite(r)
 		local name = debug.getupvalue(fixed, i)
 		if not name then break end
 		if not values[name] then
-			log("rewrite %s skipped: the rewritten function needs %s, the original has no such upvalue", tag, name)
+			P.log(TAG, "rewrite %s skipped: the rewritten function needs %s, the original has no such upvalue", tag, name)
 			return
 		end
 		debug.setupvalue(fixed, i, values[name][1])
@@ -650,11 +649,11 @@ local function apply_function_rewrite(r)
 		end
 	end
 	if places == 0 then
-		log("rewrite %s skipped: the original function is not reachable from the module", tag)
+		P.log(TAG, "rewrite %s skipped: the original function is not reachable from the module", tag)
 		return
 	end
 	applied[#applied + 1] = "rewrite:" .. tag
-	log("rewrite %s applied (%d change(s), %d place(s)%s)", tag, #r, places, past and (", a remote player's hit goes past " .. past) or "")
+	P.log(TAG, "rewrite %s applied (%d change(s), %d place(s)%s)", tag, #r, places, past and (", a remote player's hit goes past " .. past) or "")
 end
 
 function _function_rewrites() return FUNCTION_REWRITES end
@@ -776,7 +775,7 @@ local function record_is_alive(se)
 end
 
 local function escort_distance_sqr(squad)
-	local companions = coop_mods_core.mod("coop_npc_companions")
+	local companions = coop_util.module("coop_npc_companions")
 	local commander = squad.commander_id and alife_object(squad:commander_id())
 	local owner = commander and companions and companions.owner_character and companions.owner_character(commander)
 	-- The stock companion owner defaults to seat 0. A server has no player in that seat.
@@ -798,7 +797,7 @@ local function escort_distance_sqr(squad)
 end
 
 local function wrap_faction_target()
-	if not coop_mods_core.mod("tasks_faction_control") then return end
+	if not coop_util.module("tasks_faction_control") then return end
 	coop_mods_core.wrap(task_functor, "simulation_task_target", "npc.faction_target", function(f)
 		return function(task_id, field, p, tsk, ...)
 			if not P.active() or not db.actor or not tsk or tsk.stage == 0 then return f(task_id, field, p, tsk, ...) end
@@ -1026,7 +1025,7 @@ local function wrap_actor_friend_hit()
 	local f = rawget(_G, "CActor__BeforeHitCallback")
 	if type(f) ~= "function" or orig.actor_hit then return end
 	if not defined_in(f, "_g.script") or getfenv(f) ~= _G then
-		log("player hits on the actor: CActor__BeforeHitCallback is not the stock one, left as it is")
+		P.log(TAG, "player hits on the actor: CActor__BeforeHitCallback is not the stock one, left as it is")
 		return
 	end
 	orig.actor_hit = f
@@ -1051,12 +1050,12 @@ local function actor_on_update()
 	-- whether the wrappers run where the actor is a ghost: once per game, no line per frame
 	if not host_on_told and P.host_on() and not coop_mode.actor_is_player() then
 		host_on_told = true
-		log("host_on: on, the wrappers run for the players here; this process's own actor is no player")
+		P.log(TAG, "host_on: on, the wrappers run for the players here; this process's own actor is no player")
 	end
 end
 
 function print_status()
-	log("installed %s | active: %s | errors %d", tostring(installed),
+	P.log(TAG, "installed %s | active: %s | errors %d", tostring(installed),
 		#applied > 0 and table.concat(applied, ", ") or "nothing (no supported mod found)", P.error_count(TAG))
 end
 
@@ -1067,11 +1066,11 @@ function on_game_start()
 	if not installed then
 		installed = true
 		-- for rewritten mod code: this machine is a client (its monster puppets have no AI, so no enemy)
-		_G.coop_npc_on_client = function() return P.client_live() end
+		_G.coop_npc_on_client = function() return P.live_player_mirror() end
 		-- for rewritten damage code: this machine applies hits (single player, the host, a map server). The scripts that ask run
 		-- on the host by the route rules; were one given to the owner (coop_requests.cpp client_hit_perks runs the owner's
 		-- handlers on a client before his hit is sent), the client's machine leaves the hit to the host.
-		_G.coop_npc_applies_hits = function() return not P.is_client() end
+		_G.coop_npc_applies_hits = function() return not coop_mode.is_player_mirror() end
 		local _ = coop_quests_core -- the far view is in place before a rewrite loads a task script (tasks_chimera_scan keeps it in a local)
 		for name, list in pairs(REWRITES) do
 			local ok, err = pcall(apply_rewrite, name, list)

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Anomaly Coop: the rollback death mode (coop_death_mode rollback). A death nobody undid takes the group back to the last save
 -- of the game. coop_survival.cpp decides and counts the delay (Lua time events may stand while the host is dead), this script
 -- warns everybody, finds the save and has the host load it. The world is replaced and everybody rejoins it, as with any load

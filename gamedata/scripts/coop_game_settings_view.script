@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - game settings by tabs (gamedata\scripts\coop_game_settings_view.script)
 
@@ -89,10 +90,7 @@ local function schema()
 	return coop_game_schema
 end
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-gs-view] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-gs-view]")
 
 local function tr(id)
 	if type(id) ~= "string" then return "" end

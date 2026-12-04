@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - 245- Hideout Furniture - Aoldri (gamedata\scripts\coop_mods_hf.script): bind_hf_base,
 	bind_workshop_furniture, hf_monkeypatches, hf_obj_manager, placeable_furniture, placeable_radio, ui_furniture_light,
@@ -40,7 +41,6 @@ local api = rawget(_G, "coop")
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
 
 local core = coop_mods_core
-local function log(fmt, ...) core.log("hf", fmt, ...) end
 
 local NEAR = 15 -- metres between the requester's character and the furniture
 local installed = {}
@@ -49,10 +49,10 @@ local st = { place = 0, pickup = 0, lamp = 0, box = 0, refused = 0, data_out = 0
 -- A player's request refused: counted and logged (the adapters of the extensions refuse theirs here too).
 function refuse(what, from, why)
 	st.refused = st.refused + 1
-	log("%s from #%s refused: %s", what, tostring(from), why)
+	core.log("hf", "%s from #%s refused: %s", what, tostring(from), why)
 end
 
-local function wrapper_of(id)
+function wrapper(id)
 	local b = core.mod("bind_hf_base")
 	local f = b and core.fn(b, "get_wrapper")
 	if not f then return nil end
@@ -62,7 +62,6 @@ end
 
 -- the furniture's reach, for the devices and sounds of the mods that extend it (their adapters ask it here)
 function near_ok(obj, who) return core.near(obj, who, NEAR) end
-wrapper = wrapper_of
 
 local function wrapper_fuel(w, condition)
 	if not (w and type(condition) == "number" and condition == condition) then return end
@@ -154,7 +153,7 @@ local function client_ask(verb, t, obj, kind, lamp_id)
 	local id = obj:id()
 	if spend.wait[id] or spend.done[id] then return false end
 	t.i = core.hid(id)
-	local lamp = lamp_id and wrapper_of(lamp_id)
+	local lamp = lamp_id and wrapper(lamp_id)
 	if not core.to_host(verb, t) then return false end
 	spend.wait[id] = { kind = kind, lamp = lamp, revision = lamp and fuel_revision[lamp] }
 	return true
@@ -184,7 +183,7 @@ local function client_item_answer(t)
 		spend.wait[id] = nil -- the host spent it: its write brings the item's new state here
 	elseif t.r == "no" then
 		spend.wait[id] = nil
-		log("the host refused the %s of item %d: nothing spent", w.kind == "fuel" and "refuel" or "light", id)
+		core.log("hf", "the host refused the %s of item %d: nothing spent", w.kind == "fuel" and "refuel" or "light", id)
 		return
 	elseif t.r == "took" then
 		-- "took": the host's removal (an entity release) and this answer (a Lua event) take separate channels; until the removal
@@ -390,7 +389,7 @@ local function refresh_frozen_menu(w)
 	if refresh and menu and menu:IsShown() and target and rawequal(target(), w) then refresh(w) end
 end
 
-local function host_publish_data(id)
+function publish(id)
 	if not core.active() then
 		if next(data_sent) then data_sent = {} end
 		return
@@ -417,7 +416,7 @@ local function host_publish_data(id)
 	st.data_out = st.data_out + 1
 end
 
-publish = host_publish_data
+local host_publish_data = publish
 
 -- Furniture `id` that an extension packed up itself (the harvester's demount), released already: its data leaves this
 -- process and every player's mirror, and it counts as packed.
@@ -510,7 +509,7 @@ local function client_data(t, from_level)
 	pcall(data_orig.delete, id)
 	pcall(data_orig.update, id, d)
 	if not coop_mode.is_player_mirror() then return end
-	local w = wrapper_of(id)
+	local w = wrapper(id)
 	if not w then return end
 	if type(d.condition) == "number" then
 		fuel_revision[w] = d
@@ -688,7 +687,7 @@ local function install_frozen()
 		local valid = id ~= nil and type(t.f) == "boolean"
 		if not coop_trust.pass("hf_freeze_args", valid, "player #%s: invalid freeze request", tostring(from)) or not valid then return end
 		if not coop_mode.writes(id) then return end
-		local w, player = wrapper_of(id), core.avatar(from)
+		local w, player = wrapper(id), core.avatar(from)
 		local d = w and hm.get_data(id)
 		local movable = type(d) == "table" and not d.is_world_obj and w.object ~= nil
 		if not coop_trust.pass("hf_freeze_object", movable, "player #%s: furniture %d cannot be frozen or unfrozen", tostring(from), id)
@@ -722,7 +721,7 @@ local function install_frozen()
 	core.wrap(b, "freeze_obj", "bind_hf_base.freeze_obj", function(orig)
 		return function(id, ...)
 			if not core.active() then return orig(id, ...) end
-			local d, w = hm.get_data(id), wrapper_of(id)
+			local d, w = hm.get_data(id), wrapper(id)
 			if not coop_mode.is_player_mirror() and coop_mode.writes(id) and w and d and d.is_frozen == false and not d.is_world_obj then
 				if not w.object:get_physics_shell() then return false end
 				set_frozen(w, false)
@@ -800,7 +799,11 @@ local function host_place(t, from)
 	if not (x and y and z) then return refuse("hf_place", from, "bad position") end
 	local pos = vector():set(x, y, z)
 	if not (pos:distance_to_sqr(who:position()) <= NEAR * NEAR) then return refuse("hf_place", from, "too far") end -- NaN too
-	local function fin(v) v = tonumber(v) or 0 if v ~= v or v == math.huge or v == -math.huge then return 0 end return v end
+	local function fin(v)
+		v = tonumber(v) or 0
+		if v ~= v or v == math.huge or v == -math.huge then return 0 end
+		return v
+	end
 	local ang = vector():set(fin(t.ax), fin(t.ay), fin(t.az))
 	-- Graph vertices of the requester's character (a few metres away): never taken from the network.
 	local ok, res = pcall(orig_create, section, pos, ang, who:level_vertex_id(), who:game_vertex_id())
@@ -833,7 +836,7 @@ local function host_place(t, from)
 		pcall(items.note_stash_owner, obj_id, who:id())
 	end
 	st.place = st.place + 1
-	log("placed %s -> %d for #%s", section, obj_id, tostring(from))
+	core.log("hf", "placed %s -> %d for #%s", section, obj_id, tostring(from))
 end
 
 -- Packing up: the box behind a workbench must be empty first (only items travel back, not box contents).
@@ -884,7 +887,7 @@ local function host_pickup(t, from)
 	end
 	-- The mod's own pickup for this kind of furniture, with the requester's character as the actor:
 	-- the item (and anything the mod hands back) goes into that player's inventory.
-	local w = wrapper_of(id)
+	local w = wrapper(id)
 	local pick = w and w.pickup
 	if type(pick) ~= "function" then return refuse("hf_pickup", from, "no binder for the object") end
 	if not reserve_pickup(w, id) then return refuse("hf_pickup", from, "cannot pack this furniture") end
@@ -903,13 +906,15 @@ local function host_pickup(t, from)
 	end
 end
 
-local function dialog_pickup(field, direct)
+-- The pickup entry of a furniture dialog of a mod that extends the furniture (field: the dialog's object id; direct: the
+-- dialog's Pickup packs the object up itself), the same as the furniture's own dialogs.
+function pickup_dialog(field, direct)
 	return function(orig)
 		return function(self, ...)
 			local id = self[field]
 			if not core.active() then return orig(self, ...) end
 			if coop_mode.writes(id) then
-				if reserve_pickup(wrapper_of(id), id, direct) then return orig(self, ...) end
+				if reserve_pickup(wrapper(id), id, direct) then return orig(self, ...) end
 				return
 			end
 			if not coop_mode.is_player_mirror() then return end
@@ -918,10 +923,6 @@ local function dialog_pickup(field, direct)
 		end
 	end
 end
-
--- The pickup entry of a furniture dialog of a mod that extends the furniture (field: the dialog's object id; direct: the
--- dialog's Pickup packs the object up itself), the same as the furniture's own dialogs.
-pickup_dialog = dialog_pickup
 
 -- Whether the furniture's own requests are installed (Hideout Furniture is there): its dialogs and boxes depend on them.
 local furniture_on = false
@@ -1027,11 +1028,11 @@ local function install_furniture()
 			if core.active() and harvester and harvester.is_device(obj) then return harvester.request_demount(obj) end
 			if not (core.active() and obj) then return orig(obj, ...) end
 			if coop_mode.writes(obj:id()) then
-				if reserve_pickup(wrapper_of(obj:id()), obj:id()) then return orig(obj, ...) end
+				if reserve_pickup(wrapper(obj:id()), obj:id()) then return orig(obj, ...) end
 				return
 			end
 			if not coop_mode.is_player_mirror() then return end
-			local w = wrapper_of(obj:id())
+			local w = wrapper(obj:id())
 			local ok, pickable = pcall(function() return not w or w.is_pickupable == nil or w:is_pickupable() end)
 			if ok and not pickable then return end
 			client_pickup(obj:id())
@@ -1039,11 +1040,11 @@ local function install_furniture()
 	end, "placeable_furniture", placement_policy)
 	local light, piano, radio = core.mod("ui_furniture_light"), core.mod("ui_furniture_piano"), core.mod("placeable_radio")
 	core.wrap(light and light.UIFurnitureLight, "Pickup", "ui_furniture_light.UIFurnitureLight.Pickup",
-		dialog_pickup("light_id"), "ui_furniture_light", { required = false })
+		pickup_dialog("light_id"), "ui_furniture_light", { required = false })
 	core.wrap(piano and piano.UIFurniturePiano, "Pickup", "ui_furniture_piano.UIFurniturePiano.Pickup",
-		dialog_pickup("obj_id", true), "ui_furniture_piano", { required = false })
+		pickup_dialog("obj_id", true), "ui_furniture_piano", { required = false })
 	core.wrap(radio and radio.UIFurnitureRadio, "Pickup", "placeable_radio.UIFurnitureRadio.Pickup",
-		dialog_pickup("obj_id"), "placeable_radio", { required = false })
+		pickup_dialog("obj_id"), "placeable_radio", { required = false })
 	core.on("hf_pickup", host_pickup, "host")
 	core.set_limit("hf_pickup", 5, 1)
 
@@ -1147,7 +1148,7 @@ local function install_furniture()
 			local function answer(r)
 				if not own and iid and r then core.to_peer(from, "hf_item_r", { i = iid, r = r }) end
 			end
-			local w = obj and wrapper_of(id)
+			local w = obj and wrapper(id)
 			local is_lamp = obj and (ini_sys:r_string_ex(obj:section(), "placeable_type") == "light"
 				or (w and (type(w.fuel) == "number" or type(w.condition) == "number")))
 			if not coop_trust.pass("hf_refuel_object", is_lamp, "player #%s: invalid lamp id", tostring(from)) or not is_lamp then
@@ -1434,7 +1435,7 @@ local function install_radio()
 		local id = request_id(t.o)
 		if not checked("hf_radio_id", id ~= nil, from, id) then return refuse("hf_radio_ctl", from, "invalid id") end
 		if not coop_mode.writes(id) then return refuse("hf_radio_ctl", from, "another writer owns the radio") end
-		local w = wrapper_of(id)
+		local w = wrapper(id)
 		local who = core.avatar(from)
 		local action = t.a
 		local valid = radio_ok(w) and type(action) == "string" and RADIO_ACTIONS[action] and R.orig[action]
@@ -1471,7 +1472,7 @@ local function host_radio_refresh()
 	if tg < R.next_refresh then return end
 	R.next_refresh = tg + 20000
 	for id, p in pairs(R.pub) do
-		local w = wrapper_of(id)
+		local w = wrapper(id)
 		if w and radio_ok(w) and w.radio_state then pcall(host_radio_publish, w, true) end
 		if not w then R.pub[id] = nil end
 	end

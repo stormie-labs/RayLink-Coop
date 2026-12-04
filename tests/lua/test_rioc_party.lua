@@ -1,4 +1,4 @@
--- TZ Р68-2: the stock GAMMA recover-item task (Petrenko "find the missing Duty fighter", tasks_recover_item_on_corpse) over the real
+-- Test the GAMMA recover-item task (Petrenko's missing Duty fighter, tasks_recover_item_on_corpse) through the real
 -- coop_quests_party wrapper of has_item, once per answer set. The task has no pickup callback: its status functor asks, at every
 -- check, who holds the task item now (alife_object(item).parent_id). The wrapper counts any player's character as "held by the
 -- actor" where a party plays (coop_quests_core.host_party).

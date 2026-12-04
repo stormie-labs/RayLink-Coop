@@ -7,6 +7,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local function load_modes(M)
 	local facade = load_script(M, "coop_mode")
 	modes.live(facade, function(name) return load_script(M, name) end)
+	load_script(M, "coop_route")
 	load_script(M, "coop_trust")
 	-- Faction tests exercise the real handlers with the Dev 57 trust default.
 	M.env.coop_trust._test.reset({ default = "log" })

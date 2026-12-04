@@ -1,3 +1,4 @@
+-- Сервер (srv): слой режима Сервер (docs/MODES.md)
 -- Server faction changes: the world keeps each character's faction, keyed by
 -- character id. Only the player receiving a forwarded effect changes actor.
 -- The world can read or answer the record while the character is on another map.

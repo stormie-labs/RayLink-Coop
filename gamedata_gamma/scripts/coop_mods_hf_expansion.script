@@ -68,7 +68,7 @@ local function install_stove()
 		return function(obj_id, ...)
 			-- Asked at every dialog start, also when the link is known here: the answer is what makes the decider measure
 			-- this player's moves from the stove's box at the stove, and cooking takes materials from that box.
-			if core.is_client() and type(obj_id) == "number" then
+			if coop_mode.is_player_mirror() and type(obj_id) == "number" then
 				hf.box_ask("stove", obj_id, nil)
 			end
 			return orig(obj_id, ...)

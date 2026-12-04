@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - per-player m_data of third-party mods (gamedata\scripts\coop_mods_pdata.script).
 
@@ -59,8 +60,6 @@ local st = { token = nil, last = nil, next_report = 0, applied = 0, sent = 0, ac
 	foreign = false } -- the restore of this world failed: the registered keys are still the HOST's, never to be reported as mine
 
 local core = coop_mods_core
-
-local function log(fmt, ...) core.log("pdata", fmt, ...) end
 
 function register(key, opts)
 	if type(key) ~= "string" or key == "" or key == STORE then return false end
@@ -336,7 +335,7 @@ local function substitute(m)
 	end
 	local my = core.hid(0)
 	if type(my) ~= "number" or my == 0 then
-		log("! own character id unknown: per-player mod data not restored")
+		core.log("pdata", "! own character id unknown: per-player mod data not restored")
 		m[STORE] = nil
 		-- The keys stay the host's then, and a report (or a state kept for a load) would write the
 		-- host's values into this player's record. Nothing of this world is reported.
@@ -372,7 +371,7 @@ local function substitute(m)
 	-- allymark: sent the moment before the trip, the world had the peer joining again), and the world's record would miss it.
 	st.last = nil
 	st.applied = st.applied + 1
-	log("restored %d key(s) for character %d from %s", #order, my, src)
+	core.log("pdata", "restored %d key(s) for character %d from %s", #order, my, src)
 end
 
 function apply_loaded(m)
@@ -418,7 +417,7 @@ local function collect()
 end
 
 local function client_report(force)
-	if #order == 0 or st.foreign or not core.live_client() then return end
+	if #order == 0 or st.foreign or not core.live_player_mirror() then return end
 	if st.kept then
 		if time_global() - st.kept_at < KEPT_MS then return end
 		st.kept = false -- the load it was kept for never came: this world goes on, and so do its reports
@@ -450,7 +449,7 @@ end
 -- its record is not what this load reads.
 function keep_for_load(epoch)
 	epoch = tonumber(epoch)
-	if #order == 0 or not epoch or st.foreign or not core.live_client() then return false end
+	if #order == 0 or not epoch or st.foreign or not core.live_player_mirror() then return false end
 	local s, why = core.ser(collect())
 	if not s then
 		core.report("pdata", "serialize", why)
@@ -458,13 +457,13 @@ function keep_for_load(epoch)
 	end
 	local ok, done = pcall(api.stash_set, STASH, LOAD_TOKEN .. string.format("%d", epoch) .. "|" .. s)
 	if not (ok and done) then
-		log("! the state for the load was not kept (the stash refused %d bytes): the last report is used", #s)
+		core.log("pdata", "! the state for the load was not kept (the stash refused %d bytes): the last report is used", #s)
 		return false
 	end
 	st.kept = true
 	st.kept_at = time_global()
 	st.keeps = st.keeps + 1
-	log("kept %d key(s) for the load into the world of epoch %d (%d bytes)", #order, epoch, #s)
+	core.log("pdata", "kept %d key(s) for the load into the world of epoch %d (%d bytes)", #order, epoch, #s)
 	return true
 end
 
@@ -502,7 +501,7 @@ local function apply_fix(t, from)
 	end
 	for _, name in ipairs(spec.prime or {}) do
 		local load = core.fn(core.mod(name), "load_state")
-		if load and not pcall(load, m) then log("! progress correction could not load the mod") end
+		if load and not pcall(load, m) then core.log("pdata", "! progress correction could not load the mod") end
 	end
 	if spec.fix then
 		local ok, e = pcall(spec.fix, value)
@@ -591,7 +590,7 @@ end
 -------------------------------------------------------------------------------
 local function actor_on_update()
 	if late.save ~= nil then restore_late() end -- a save loaded before the session: its records once the session runs
-	if core.is_client() then client_report(false) end
+	if coop_mode.is_player_mirror() then client_report(false) end
 end
 
 local function install_load_hook()

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the settings of the host's game, the host's side (gamedata\scripts\coop_game_settings.script)
 	docs\GAME_SETTINGS.md 3.2-3.5, 4.3, 5. The catalog is coop_game_schema, the record coop_game_record (pure logic); this
@@ -43,10 +44,7 @@ local CARD_EXT, BLOCK_EXT, SAVE_EXT = ".cgame", ".scoc", ".scop"
 -- the names an autosave is written under before it becomes a slot (coop_autosave.cpp): not "the last save" of a game
 local TEMP_STEMS = { coop_auto_tmp = true, coop_auto_bak = true }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("%s %s", TAG, ok and line or tostring(fmt))
-end
+local log = coop_util.logger(TAG)
 
 -- Script module by name, or nil (loaded by _G.__index on the first use).
 local function mod(name)
@@ -524,7 +522,8 @@ end
 -- The engine's hook
 -------------------------------------------------------------------------------
 local function before_world_start_impl(mode, save)
-	local leftover = mod("coop_newgame_leftover"); if leftover then pcall(leftover.on_world_start, mode) end -- R87: every process, the client too
+	local leftover = mod("coop_newgame_leftover")
+	if leftover then pcall(leftover.on_world_start, mode) end -- R87: every process, the client too
 	reset_state()
 	if not api then return end
 	if client_now() then
