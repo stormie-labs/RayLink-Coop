@@ -183,6 +183,23 @@ def test_s5_an_adapter_outside_every_declared_set_fails(tree: Path, capsys):
     assert "gamedata_other/scripts/coop_mods_stray.script: [S5] outside every declared set" in out
 
 
+def test_s5_a_content_declaration_outside_every_declared_set_fails(tree: Path, capsys):
+    write(tree, "gamedata_other/configs/coop_content_stray.ltx", "[local]\nshaders\\\n")
+    code, out = check(tree, capsys)
+    assert code == 1
+    assert "gamedata_other/configs/coop_content_stray.ltx: [S5] outside every declared set" in out
+
+
+def test_s5_a_content_declaration_in_a_set_passes_and_two_of_one_name_fail(tree: Path, capsys):
+    write(tree, "gamedata_alpha/configs/coop_content_shaders.ltx", "[local]\nshaders\\\nscripts\\mod_a_fx_*.script\n")
+    code, out = check(tree, capsys)
+    assert code == 0, out
+    write(tree, "gamedata_beta/configs/coop_content_shaders.ltx", "[local]\nshaders\\\n")
+    code, out = check(tree, capsys)
+    assert code == 1
+    assert "gamedata_beta/configs/coop_content_shaders.ltx: [S5] the same name in several places" in out
+
+
 def test_s5_two_sets_carrying_a_file_of_the_same_name_fail(tree: Path, capsys):
     write(tree, "gamedata_beta/scripts/coop_mods_alpha.script", "-- nothing\n")
     code, out = check(tree, capsys)

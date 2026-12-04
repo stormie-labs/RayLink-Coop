@@ -725,7 +725,7 @@ TEST(limits_client_rate_rules)
 		// F3a: a player leaves his level (one request per exit he steps into), and says his loading screen is up
 		{Msg::LevelMove, 4, 1000}, {Msg::LoadReady, 4, 1000},
 		// protocol 31: the operator's console lines (a core message, Session takes the token itself)
-		{Msg::OperatorCommand, 4, 1000},
+		{Msg::OperatorCommand, 4, 1000}, {Msg::ContentFp, 2, 1000},
 		// F5 (F5-VEH-4): a player's seat requests and his car's input, twice their honest top rate (tests/test_vehicle_state.cpp)
 		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}};
 	for (const Expected& e : expected)
@@ -2246,4 +2246,215 @@ TEST(limits_ordinary_host_full_house_stays_host_plus_seven)
 	CHECK(clients.back()->reject.reason == RejectReason::SessionFull);
 	for (size_t i = 0; i < 7; ++i)
 		CHECK(clients[i]->welcome.slot >= 1 && clients[i]->welcome.slot < PeerId(8));
+}
+
+TEST(session_content_equal_rules_need_no_round_trip)
+{
+	const uint16_t port = t::port(37190);
+	Node host("Host", port), client("Client", port);
+	host.cfg.content_rules.local = {"shaders\\"};
+	client.cfg.content_rules = host.cfg.content_rules;
+	host.cfg.manifest.push_back({"gamedata\\shaders\\host.ps", 1});
+	client.cfg.manifest.push_back({"gamedata\\shaders\\client.ps", 2});
+	host.cfg.manifest.push_back({"gamedata\\shaders\\both.ps", 3});
+	client.cfg.manifest.push_back({"gamedata\\shaders\\both.ps", 4});
+	host_and_join(host, {&client}, port);
+	CHECK(client.welcomed);
+	CHECK_EQ(host.s.stats(uint16_t(Msg::ContentRules)).sent_count, uint64_t(0));
+	CHECK_EQ(client.s.stats(uint16_t(Msg::ContentFp)).sent_count, uint64_t(0));
+}
+
+TEST(session_content_union_compares_only_remaining_files)
+{
+	for (int scenario = 0; scenario < 3; ++scenario)
+	{
+		const uint16_t port = t::port(uint16_t(37191 + scenario));
+		Node host("Host", port), client("Client", port);
+		host.cfg.mode = SessionMode::Server;
+		host.cfg.host_plays = false;
+		host.cfg.content_rules.local = {"shaders\\"};
+		host.cfg.manifest.push_back({"gamedata\\configs\\coop_content_fx.ltx", 34});
+		host.cfg.manifest.push_back({"gamedata\\shaders\\only.ps", 1});
+		client.cfg.content_rules.local = {"sounds\\"};
+		const std::string compared = scenario == 2 ? "gamedata\\shaders\\keep.ps" : "gamedata\\scripts\\keep.script";
+		if (scenario == 2)
+			client.cfg.content_rules.check = {"shaders\\keep.ps"};
+		if (scenario)
+		{
+			host.cfg.manifest.push_back({compared, 2});
+			client.cfg.manifest.push_back({compared, 3});
+		}
+		REQUIRE(host.host());
+		CHECK(t::join(host, client, port) == (scenario == 0));
+		CHECK_EQ(host.s.stats(uint16_t(Msg::ContentRules)).sent_count, uint64_t(1));
+		CHECK_EQ(client.s.stats(uint16_t(Msg::ContentFp)).sent_count, uint64_t(1));
+		if (scenario)
+		{
+			REQUIRE(client.rejected && client.reject.reason == RejectReason::ContentMismatch);
+			CHECK(client.reject.rules == union_rules(host.cfg.content_rules, client.cfg.content_rules));
+			CHECK(client.diff.differ == std::vector<std::string>{compared});
+			CHECK(client.diff.missing_here.empty() && client.diff.extra_here.empty());
+			CHECK_EQ(client.reject.host_manifest.size(), host.cfg.manifest.size() - 2);
+		}
+	}
+}
+
+TEST(session_content_fp_requires_a_pending_round_and_its_rules)
+{
+	for (const bool pending : {false, true})
+	{
+		const uint16_t port = t::port(pending ? 37194 : 37195);
+		Node host("Host", port);
+		host.cfg.mode = SessionMode::Coop;
+		host.cfg.content_rules.local = {"shaders\\"};
+		REQUIRE(host.host());
+		RawClient raw;
+		REQUIRE(raw.connect(port));
+		auto until = [&](const auto& done) {
+			return t::pump_until({&host.s}, 3000, [&] { raw.service(); return done(); });
+		};
+		REQUIRE(until([&] { return raw.connected; }));
+		if (pending)
+		{
+			HelloMsg h;
+			h.build_id = host.cfg.build_id;
+			h.key = generate_player_key();
+			Writer hello;
+			h.write(hello);
+			raw.send(Msg::Hello, hello, 0);
+			REQUIRE(until([&] { return raw.find(Msg::ContentRules) != nullptr; }));
+		}
+		Writer answer;
+		ContentFpMsg{}.write(answer);
+		raw.send(Msg::ContentFp, answer, 0);
+		REQUIRE(until([&] { return raw.find(Msg::Reject) != nullptr; }));
+		CHECK(raw.reject_text().find("Malformed") != std::string::npos);
+		if (pending)
+			CHECK(raw.reject_text().find("content rules echo") != std::string::npos);
+		CHECK(!raw.find(Msg::Welcome));
+	}
+}
+
+TEST(session_content_client_only_declaration_applies_to_its_connection)
+{
+	const uint16_t port = t::port(37196);
+	Node host("Host", port), client("Client", port), strict("Strict", port);
+	host.cfg.mode = SessionMode::Coop;
+	host.cfg.manifest.push_back({"gamedata\\shaders\\only.ps", 1});
+	client.cfg.content_rules.local = {"shaders\\"};
+	client.cfg.manifest.push_back({"gamedata\\configs\\coop_content_client.ltx", 10});
+	REQUIRE(host.host());
+	REQUIRE(t::join(host, client, port));
+	CHECK_EQ(host.s.stats(uint16_t(Msg::ContentRules)).sent_count, uint64_t(0));
+	CHECK(!t::join(host, strict, port, &client.s));
+	REQUIRE(strict.rejected && strict.reject.reason == RejectReason::ContentMismatch);
+	CHECK(strict.diff.missing_here == std::vector<std::string>{"gamedata\\shaders\\only.ps"});
+	CHECK(strict.reject.rules == ContentRules{});
+}
+
+TEST(session_content_peer_pattern_limit)
+{
+	const uint16_t port = t::port(37197);
+	for (const auto mode : {SessionMode::Coop, SessionMode::Server})
+	{
+		Node host("Host", port);
+		host.cfg.mode = mode;
+		host.cfg.host_plays = mode == SessionMode::Coop;
+		host.cfg.content_rules.local = {"shaders\\"};
+		REQUIRE(host.host());
+		for (bool check : {false, true})
+		{
+			Node client("Client", port);
+			auto& list = check ? client.cfg.content_rules.check : client.cfg.content_rules.local;
+			for (size_t i = 0; i < 129; ++i)
+				list.push_back("scripts\\file_" + std::to_string(1000 + i));
+			CHECK(!t::join(host, client, port));
+			CHECK(client.rejected && client.reject.reason == RejectReason::ContentMismatch);
+			CHECK(client.reject.text.find("129, at most 128") != std::string::npos);
+			CHECK(client.reject.host_manifest.empty() && client.reject.rules == ContentRules{});
+		}
+		CHECK_EQ(host.s.stats(uint16_t(Msg::ContentRules)).sent_count, uint64_t(0));
+	}
+}
+
+TEST(session_content_union_wire_limit)
+{
+	const uint16_t port = t::port(37198);
+	Node host("Host", port);
+	host.cfg.mode = SessionMode::Coop;
+	for (size_t i = 0; i < 897; ++i)
+		host.cfg.content_rules.local.push_back("host_" + std::to_string(1000 + i));
+	REQUIRE(host.host());
+	for (size_t count : {127, 128})
+	{
+		Node client("Client", port);
+		for (size_t i = 0; i < count; ++i)
+			client.cfg.content_rules.local.push_back("client_" + std::to_string(1000 + i));
+		if (count == 127)
+			CHECK(t::join(host, client, port));
+		else
+		{
+			CHECK(!t::join(host, client, port));
+			CHECK(client.rejected && client.reject.reason == RejectReason::ContentMismatch);
+			CHECK(client.reject.text.find("1024") != std::string::npos);
+			CHECK(client.reject.host_manifest.empty() && client.reject.rules == ContentRules{});
+		}
+	}
+}
+
+TEST(session_content_timeout_waiting_for_fingerprint)
+{
+	const uint16_t port = t::port(37199);
+	Node host("Host", port);
+	host.cfg.mode = SessionMode::Coop;
+	host.cfg.connect_timeout_ms = 800;
+	host.cfg.content_rules.local = {"shaders\\"};
+	REQUIRE(host.host());
+	RawClient raw;
+	REQUIRE(raw.connect(port));
+	REQUIRE(t::pump_until({&host.s}, 3000, [&] { raw.service(); return raw.connected; }));
+	HelloMsg h;
+	h.build_id = host.cfg.build_id;
+	Writer hello;
+	h.write(hello);
+	raw.send(Msg::Hello, hello, 0);
+	REQUIRE(t::pump_until({&host.s}, 3000, [&] { raw.service(); return raw.find(Msg::ContentRules) != nullptr; }));
+	host.s.update(t::now_ms() + host.cfg.connect_timeout_ms);
+	CHECK(host.logged("no content fingerprint within 800 ms"));
+	CHECK(!host.logged("no Hello within"));
+}
+
+TEST(session_content_peer_limit_counts_transmitted_patterns)
+{
+	const uint16_t port = t::port(37200);
+	Node host("Host", port);
+	host.cfg.mode = SessionMode::Coop;
+	REQUIRE(host.host());
+	for (bool check : {false, true})
+	{
+		Node client("Client", port);
+		auto& list = check ? client.cfg.content_rules.check : client.cfg.content_rules.local;
+		list.assign(129, "scripts\\shared.script");
+		CHECK(!t::join(host, client, port));
+		CHECK(client.rejected && client.reject.reason == RejectReason::ContentMismatch);
+		CHECK(client.reject.text.find("129, at most 128") != std::string::npos);
+		CHECK(client.reject.host_manifest.empty() && client.reject.rules == ContentRules{});
+	}
+}
+
+TEST(session_content_accepts_128_peer_patterns_per_list)
+{
+	const uint16_t port = t::port(37201);
+	Node host("Host", port), client("Client", port);
+	host.cfg.mode = SessionMode::Coop;
+	for (size_t i = 0; i < 896; ++i)
+		host.cfg.content_rules.local.push_back("host_" + std::to_string(1000 + i));
+	for (size_t i = 0; i < 128; ++i)
+		client.cfg.content_rules.local.push_back("client_" + std::to_string(1000 + i));
+	host.cfg.content_rules.check = host.cfg.content_rules.local;
+	client.cfg.content_rules.check = client.cfg.content_rules.local;
+	REQUIRE(host.host());
+	CHECK(t::join(host, client, port));
+	CHECK_EQ(host.s.stats(uint16_t(Msg::ContentRules)).sent_count, uint64_t(1));
+	CHECK_EQ(client.s.stats(uint16_t(Msg::ContentFp)).sent_count, uint64_t(1));
 }

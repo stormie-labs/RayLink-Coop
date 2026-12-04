@@ -31,7 +31,6 @@ from dataclasses import dataclass, field
 JOBS = "/MP6"
 LOCK_WAIT_S = 1800  # a build plus a test run of another process on the same folder takes a few minutes
 ENET_SOURCES = ("callbacks.c", "compress.c", "host.c", "list.c", "packet.c", "peer.c", "protocol.c", "win32.c")
-COOP_SOURCES = ("coop_wire.cpp", "coop_protocol.cpp", "coop_transport.cpp", "coop_session.cpp")
 PCH_HEADER = "test_util.h"
 PCH_SOURCE = f'#include "{PCH_HEADER}"\n'
 LIBS = ("ws2_32.lib", "winmm.lib", "bcrypt.lib")
@@ -81,7 +80,7 @@ def groups(root: pathlib.Path, out: pathlib.Path) -> list[Group]:
                   "/wd4146", "/wd4996", "/wd5287", f"/I{enet / 'include'}"]
     return [
         Group("enet", out / "obj_enet", enet_flags, [enet / name for name in ENET_SOURCES]),
-        Group("coop", obj, cpp, [coop / name for name in COOP_SOURCES]),
+        Group("coop", obj, cpp, sorted(coop.glob("coop_*.cpp"))),
         Group("pch", obj, cpp + [f"/Yc{PCH_HEADER}", f"/Fp{pch}"], [obj / "pch_test_util.cpp"], parallel=False,
               extra=[pch]),
         # /FI puts the header first in every test, so a test whose first include is another header still compiles

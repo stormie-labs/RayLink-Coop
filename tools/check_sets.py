@@ -15,8 +15,10 @@ which stock scripts a build replaces) comes from the maps; this check proves the
   S3  one mod - one adapter (coop_mods_*.script): a mod served by several adapters, an adapter serving several mods
   S4  a stock joint: one of our scripts attaches to a stock script that a build replaces with a mod's version, so it
       cannot be installed into that build as it is. Listed per build in the table; an error for a file of the anomaly set
-  S5  every coop_mods_*.script and coop_compat_*.ltx of a gamedata* folder lies in exactly one declared set, and no two
-      files of the sets share a name (the launcher would install one over the other)
+  S5  every coop_mods_*.script, coop_compat_*.ltx and coop_content_*.ltx of a gamedata* folder lies in exactly one
+      declared set, and no two files of the sets share a name (the launcher would install one over the other). A content
+      declaration (which files of a mod other players may have differently, docs/COOP_API.md) names files, not scripts
+      of mods: S1-S4 do not read it
 
 Which mods a file serves: the scripts of the provider maps it names, compared without case. A Lua file names a script by
 the script argument or the table of a coop_mods_core.wrap call, a module lookup (mod("x"), module("x"), rawget(_G, "x"),
@@ -63,6 +65,7 @@ TABLE_COMMAND = r"python -I tools\check_sets.py --table docs\MODS.md"
 LIBRARIES = "tools/builds/libraries.txt"
 ADAPTER = re.compile(r"coop_mods_\w+\.script", re.I)
 DECLARATION = re.compile(r"coop_compat_\w+\.ltx", re.I)
+CONTENT = re.compile(r"coop_content_\w+\.ltx", re.I)
 # the forms of naming, strongest first; S4 counts only the attaching ones
 HOW = ("file", "wrap", "patch", "lookup", "global", "string", "ltx")
 ATTACH = frozenset({"file", "wrap", "patch"})
@@ -130,7 +133,7 @@ class Build:
 class Item:
     path: str           # posix, relative to the root
     set: SetDecl
-    kind: str           # "adapter" | "declaration" | "script"
+    kind: str           # "adapter" | "declaration" | "content" | "script"
     names: dict[str, str] = field(default_factory=dict)  # lower-case script -> the strongest form that names it
 
     @property
@@ -390,6 +393,8 @@ def build_model(root: Path, sets: list[SetDecl]) -> Model:
             name = path.name
             if DECLARATION.fullmatch(name):
                 item = Item(rel, decl, "declaration", ltx_names(layers.read_source(path), known))
+            elif CONTENT.fullmatch(name):
+                item = Item(rel, decl, "content")
             elif name.casefold().endswith(".script"):
                 kind = "adapter" if ADAPTER.fullmatch(name) else "script"
                 item = Item(rel, decl, kind, lua_names(layers.read_source(path), known))
@@ -407,7 +412,7 @@ def build_model(root: Path, sets: list[SetDecl]) -> Model:
         if not folder.is_dir():
             continue
         for path in walk_files(folder):
-            if ADAPTER.fullmatch(path.name) or DECLARATION.fullmatch(path.name):
+            if ADAPTER.fullmatch(path.name) or DECLARATION.fullmatch(path.name) or CONTENT.fullmatch(path.name):
                 rel = path.relative_to(root).as_posix()
                 if not any(rel.casefold().startswith(prefix) for prefix in inside):
                     stray.append(rel)
@@ -502,7 +507,7 @@ def findings(model: Model) -> list[Finding]:
         out.append(Finding("S5", path, "outside every declared set (tools/sets.txt)"))
     by_name: dict[str, list[Item]] = defaultdict(list)
     for item in model.items:
-        if item.kind in ("adapter", "declaration"):
+        if item.kind in ("adapter", "declaration", "content"):
             by_name[item.file.casefold()].append(item)
     for items in by_name.values():
         if len(items) > 1:

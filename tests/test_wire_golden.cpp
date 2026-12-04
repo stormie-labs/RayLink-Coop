@@ -98,3 +98,38 @@ TEST(wire_golden_patch_rewrites_a_header_in_place)
 	w.u16(0x0102);
 	CHECK(same_bytes(w, {0x02, 0x01}));
 }
+
+TEST(wire_content_rules_and_fingerprint_layout)
+{
+	CHECK_EQ(uint16_t(Msg::ContentRules), 0x000C);
+	CHECK_EQ(uint16_t(Msg::ContentFp), 0x000D);
+	CHECK_EQ(std::string(msg_name(Msg::ContentRules)), "ContentRules");
+	CHECK_EQ(std::string(msg_name(Msg::ContentFp)), "ContentFp");
+	CHECK(msg_sender(Msg::ContentRules) == MsgSender::HostOnly);
+	CHECK(msg_sender(Msg::ContentFp) == MsgSender::ClientOnly);
+	ContentRulesMsg offer{{{"a"}, {"b"}}};
+	Writer w;
+	offer.write(w);
+	CHECK(same_bytes(w, {1, 1, 'a', 1, 1, 'b'}));
+	Reader r(w.ptr(), w.size());
+	ContentRulesMsg read;
+	CHECK(read.read(r) && read.rules == offer.rules && !r.remaining());
+	ContentFpMsg echo{offer.rules, 0x0102030405060708ull};
+	Writer answer;
+	echo.write(answer);
+	CHECK(same_bytes(answer, {1, 1, 'a', 1, 1, 'b', 8, 7, 6, 5, 4, 3, 2, 1}));
+	Reader ar(answer.ptr(), answer.size());
+	ContentFpMsg back;
+	CHECK(back.read(ar) && back.rules == offer.rules && back.content_fp == echo.content_fp && !ar.remaining());
+}
+
+TEST(wire_content_mismatch_places_rules_before_manifest)
+{
+	RejectMsg reject;
+	reject.reason = RejectReason::ContentMismatch;
+	reject.rules = {{"a"}, {"b"}};
+	reject.host_manifest = {{"c", 1}};
+	Writer w;
+	reject.write(w);
+	CHECK(same_bytes(w, {3, 0, 1, 1, 'a', 1, 1, 'b', 1, 1, 'c', 1, 0, 0, 0, 0, 0, 0, 0}));
+}

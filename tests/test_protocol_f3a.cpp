@@ -170,7 +170,7 @@ TEST(protocol_f3a_version_is_11)
 {
 	// 11: the F3a messages, Hello carries a role and a token, PlayerState carries the vertices, TransitionState a flags
 	// byte, WeatherSync a weather set; a protocol 10 peer is refused at the handshake.
-	CHECK_EQ(kProtocolVersion, 36u);
+	CHECK_EQ(kProtocolVersion, 37u);
 }
 
 TEST(protocol_f3a_a_trip_round_trip)
@@ -289,20 +289,20 @@ TEST(protocol_f3a_hello_carries_a_role_and_a_token)
 	CHECK(back.build_id == "build-xyz" && back.nick == "Mk" && back.content_fp == h.content_fp && back.key == h.key);
 	CHECK_EQ(back.protocol, kProtocolVersion);
 
-	// the tail is 17 bytes after the nick: u8 role + u8 token[16]
+	// The role and token are followed by the two empty rule-list counts.
 	Writer old_layout; // protocol 10
 	old_layout.u32(10);
 	old_layout.str(h.build_id);
 	old_layout.u64(h.content_fp);
 	old_layout.bytes(h.key.data(), h.key.size());
 	old_layout.str(h.nick);
-	CHECK_EQ(server.size(), old_layout.size() + 17);
+	CHECK_EQ(server.size(), old_layout.size() + 19);
 	HelloMsg from_old;
 	Reader ro(old_layout.ptr(), old_layout.size());
 	CHECK(!from_old.read(ro)); // a protocol 10 Hello has no role: the session answers it with ProtocolMismatch first
 
-	// cut inside the token or before the role
-	for (size_t cut = server.size() - 17; cut < server.size(); ++cut)
+	// Every truncated role, token or rules tail must be refused.
+	for (size_t cut = old_layout.size(); cut < server.size(); ++cut)
 	{
 		HelloMsg part;
 		Reader rc(server.ptr(), cut);
@@ -313,7 +313,7 @@ TEST(protocol_f3a_hello_carries_a_role_and_a_token)
 	Writer unknown;
 	h.write(unknown);
 	std::vector<uint8_t> bytes = unknown.data();
-	bytes[bytes.size() - 17] = 2;
+	bytes[old_layout.size()] = 2;
 	HelloMsg bad;
 	Reader rb(bytes.data(), bytes.size());
 	CHECK(!bad.read(rb));

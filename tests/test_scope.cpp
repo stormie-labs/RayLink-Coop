@@ -200,7 +200,7 @@ TEST(scope_core_messages_stay_with_the_session)
 {
 	// below GameBase: the handshake, blobs, the roster, the chat; never anything else
 	for (Msg m : {Msg::Hello, Msg::Welcome, Msg::Reject, Msg::Bye, Msg::BlobBegin, Msg::BlobChunk, Msg::BlobEnd,
-	         Msg::PeerList, Msg::Chat, Msg::WorldEpoch})
+	         Msg::PeerList, Msg::Chat, Msg::WorldEpoch, Msg::ContentRules, Msg::ContentFp})
 	{
 		CHECK(scope_listed(m));
 		CHECK(scope_of(m) == Scope::Core);
