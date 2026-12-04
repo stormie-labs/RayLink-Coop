@@ -27,6 +27,9 @@ local BENCH_SWITCH = { -- after the statistics of this sample
 local SESSION_KEYS = { "-coop_host", "-coop_connect", "-coop_dedicated", "-coop_mapserver" }
 local started, next_at, n = nil, nil, 0
 local bench = false
+local wait_peer, move, items
+local peer, generation, lost, next_lookup
+local world_ready, move_a, move_b
 
 local function the_line()
 	local ok, line = pcall(command_line)
@@ -88,14 +91,68 @@ local function arm_lua_timing()
 	printf("[coop-perf] Lua timing on")
 end
 
+-- Keep the same completed join throughout warm-up and measurement. Query the roster only to find the guest.
+local function guest_ready(now)
+	if peer then
+		if coop.join_generation(peer) == generation then return true end
+		if next_at then
+			if not lost then printf("[coop-perf] guest lost after sample " .. n) end
+			lost = true
+			return false
+		end
+		peer, generation, started = nil, nil, nil
+	end
+	if next_lookup and now < next_lookup then return false end
+	next_lookup = now + 1000
+	for _, p in ipairs(coop.players()) do
+		if not p.is_self and p.nick == "perf_guest" then
+			local serial = coop.join_generation(p.id)
+			if serial > 0 then
+				peer, generation = p.id, serial
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Search before warm-up so graph enumeration never contributes to a measured frame.
+-- Node order in the returned set is unspecified. Break equal-distance ties by vertex ID.
+local function choose_route()
+	local pos = db.actor:position()
+	local a = vector():set(pos.x, pos.y, pos.z)
+	local best, error_m
+	for id in pairs(level.get_nearby_vertices(a, 162)) do
+		local point = level.vertex_position(id)
+		local delta = math.abs(a:distance_to(point) - 150)
+		if delta <= 12 and (not best or delta < error_m or (delta == error_m and id < best)) then
+			best, error_m = id, delta
+		end
+	end
+	if best then return a, level.vertex_position(best) end
+	printf("[coop-perf] ! no move vertex near 150 m")
+end
+
 local function actor_on_update()
 	local now = time_global()
-	started = started or now
+	if wait_peer then
+		if not world_ready then
+			world_ready = true
+			printf("[coop-perf] host world ready")
+			run("flush")
+		end
+		if not guest_ready(now) and not next_at then return end
+	end
+	if not started then
+		if move then move_a, move_b = choose_route() end
+		started = time_global()
+	end
 	if not next_at then
 		if now - started < FIRST_MS then return end
 		run("rs_stats on")
 		run("coop_mapserver_stats") -- starts the window of the first sample
 		arm_lua_timing()
+		if items then items.begin_window(now) end
 		next_at = now + EVERY_MS
 		printf("[coop-perf] armed")
 		return
@@ -105,6 +162,14 @@ local function actor_on_update()
 	n = n + 1
 	printf("[coop-perf] sample " .. n) -- preformatted: the stand's printf prints only its first argument
 	run("coop_mapserver_stats")
+	if items then items.sample(now) end
+	if move_b then
+		db.actor:set_actor_position(n % 2 == 1 and move_b or move_a)
+		if n == 1 then
+			printf(string.format("[coop-perf] move a=<%.2f,%.2f,%.2f> b=<%.2f,%.2f,%.2f>",
+				move_a.x, move_a.y, move_a.z, move_b.x, move_b.y, move_b.z))
+		end
+	end
 	if n % 3 == 0 then dump("coop_status", n) end -- the scripts' own lines: hud frame, route timing
 	if n == 1 then dump("coop_ini_stats", n) end -- where the items of the configs live
 	if n == 2 then dump("coop_memory_map", n) end -- what the process's memory is made of
@@ -114,11 +179,15 @@ local function actor_on_update()
 		printf("[coop-perf] bench switch after sample " .. n .. ": " .. switch)
 		run(switch)
 	end
+	if wait_peer and not lost then printf("[coop-perf] guest live through sample " .. n) end
 	run("flush")
 end
 
 function on_game_start()
 	if not has_key("-coop_perf") then return end
+	wait_peer = has_token("-coop_perf_wait_peer")
+	move = has_token("-coop_perf_move")
+	if (wait_peer or move) and has_token("-coop_perf_items") then items = coop_zz_perf_items end
 	bench = bench_allowed()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 end
