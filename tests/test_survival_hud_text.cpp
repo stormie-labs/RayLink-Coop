@@ -233,7 +233,8 @@ TEST(survival_hud_text_reviving_id_in_both_tables)
 		std::string lf = xml;
 		for (size_t at = lf.find("\r\n"); at != std::string::npos; at = lf.find("\r\n", at))
 			lf.erase(at, 2);
-		CHECK(lf.find('\n') == std::string::npos);
+		// uniform line ends: all CRLF or none (git writes either, by the checkout's autocrlf)
+		CHECK(lf.find('\n') == std::string::npos || xml.find("\r\n") == std::string::npos);
 		const HudTable table = hud_parse(xml);
 		CHECK(table.ok);
 		const auto it = table.text.find(kRevivingId);

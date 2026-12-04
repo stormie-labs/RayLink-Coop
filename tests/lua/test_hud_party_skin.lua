@@ -43,7 +43,7 @@ local function readfile(p)
 	if not fh then return nil end
 	local s = fh:read("*a")
 	fh:close()
-	return s
+	return (s:gsub("\r\n", "\n"))
 end
 
 -- a DLTX-like reader: [section] defines, ![section] overrides the keys of an existing one, later files win

@@ -565,6 +565,11 @@ local function xml_nodes(file)
 end
 
 section("layout and texture", function()
+	local function uniform_line_ends(text)
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return lf > 0 and (crlf == 0 or crlf == lf)
+	end
 	local layout = ROOT .. "configs/ui/ui_coop_glare.xml"
 	local nodes, src = xml_nodes(layout)
 	check(nodes["coop_glare"] ~= nil, "layout: the root node")
@@ -581,7 +586,7 @@ section("layout and texture", function()
 	for _, f in ipairs({ layout, descr }) do
 		local raw = readfile(f) or ""
 		check(raw:sub(1, 2) == "<?" and raw:find('encoding="windows-1251"', 1, true) ~= nil, f .. ": cp1251 header")
-		check(raw:find("\r\n", 1, true) ~= nil and not raw:gsub("\r\n", ""):find("\n", 1, true), f .. ": CRLF")
+		check(uniform_line_ends(raw), f .. ": uniform line ends")
 	end
 
 	local dds = readfile(ROOT .. "textures/ui/coop/ui_coop_glare.dds")

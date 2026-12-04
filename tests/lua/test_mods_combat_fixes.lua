@@ -10,7 +10,9 @@ dofile("tests/lua/support/script_sets.lua")
 local function source(name)
 	local path = name:match("^coop_") and assert(our_file("scripts", name .. ".script"), name) or build_script("gamma", name)
 	local f = assert(io.open(path, "rb"), path)
-	local s = f:read("*a") f:close() return s
+	local s = f:read("*a")
+	f:close()
+	return (s:gsub("\r\n", "\n"))
 end
 local function module(name, src)
 	local m = setmetatable({}, { __index = _G })

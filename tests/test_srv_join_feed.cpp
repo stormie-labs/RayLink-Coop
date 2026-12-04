@@ -280,7 +280,8 @@ TEST(srv_feed_strings_in_both_languages)
 		std::string crlf = xml;
 		for (size_t at = crlf.find("\r\n"); at != std::string::npos; at = crlf.find("\r\n", at))
 			crlf.erase(at, 2);
-		CHECK(crlf.find('\n') == std::string::npos); // CRLF line ends
+		// uniform line ends: all CRLF or none (git writes either, by the checkout's autocrlf)
+		CHECK(crlf.find('\n') == std::string::npos || xml.find("\r\n") == std::string::npos);
 		for (const char* id : {"st_srv_feed_went", "st_srv_feed_came"})
 		{
 			const size_t at = xml.find(std::string("<string id=\"") + id + "\">");

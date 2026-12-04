@@ -20,6 +20,11 @@ local function check(cond, what)
 	end
 end
 
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return lf > 0 and (crlf == 0 or crlf == lf)
+end
 local function readfile(p)
 	local fh = io.open(p, "rb")
 	if not fh then return nil end
@@ -416,7 +421,7 @@ do
 	check(keys_ok, "the key hints take the use key from the engine ($$ACTION_USE$$), not a hard-coded F")
 	local raw = readfile(ROOT .. "configs/text/rus/st_coop_transition.xml") or ""
 	check(raw:find("\207\197\208\197\213\206\196", 1, true) ~= nil, "rus strings are cp1251 (the head \"ПЕРЕХОД\")")
-	check(raw:find("\r\n", 1, true) ~= nil and not raw:gsub("\r\n", ""):find("\n", 1, true), "and have CRLF line ends")
+	check(uniform_line_ends(raw), "and have uniform line ends")
 end
 
 -- ================================================================ 2. the pure parts

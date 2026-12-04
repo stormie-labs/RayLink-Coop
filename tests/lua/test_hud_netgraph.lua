@@ -685,8 +685,13 @@ section("files", function()
 	end
 	check(n >= 8 and #miss_eng == 0, "every string the script and the option use is in eng (" .. n .. " ids; missing: " .. table.concat(miss_eng, ", ") .. ")")
 	check(#miss_rus == 0, "... and in rus (missing: " .. table.concat(miss_rus, ", ") .. ")")
+	local function uniform_line_ends(text)
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return lf > 0 and (crlf == 0 or crlf == lf)
+	end
 	local rus = readfile(ROOT .. "configs/text/rus/st_coop_netgraph.xml") or ""
-	check(rus:find('<?xml version="1.0" encoding="windows-1251"?>', 1, true) == 1 and rus:find("\r\n", 1, true) ~= nil, "rus: windows-1251, CRLF")
+	check(rus:find('<?xml version="1.0" encoding="windows-1251"?>', 1, true) == 1 and uniform_line_ends(rus), "rus: windows-1251, uniform line ends")
 	-- the texts fit their columns: glyph widths of letterica16 (4:3 units; on a wide screen text and window shrink alike)
 	local font = dofile("tests/lua/support/font_letterica.lua")
 	local Ld = M0.layout.DEFAULTS

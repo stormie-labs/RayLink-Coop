@@ -405,6 +405,11 @@ end
 
 section("texts in both languages")
 do
+	local function uniform_line_ends(text)
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return lf > 0 and (crlf == 0 or crlf == lf)
+	end
 	local RU = {
 		st_coop_eco_item_in = "%s \239\229\240\229\228\224\235 \226\224\236: %s.",
 		st_coop_eco_item_in_more = "%s \232 \229\249\184 %d",
@@ -418,9 +423,7 @@ do
 			local body = xml:match('<string id="' .. id .. '">%s*<text>(.-)</text>')
 			check(body == text, lang .. " " .. id .. " = " .. tostring(body))
 		end
-		local crlf = select(2, xml:gsub("\r\n", ""))
-		local lf = select(2, xml:gsub("\n", ""))
-		check(crlf == lf and crlf > 0, lang .. ": CRLF line ends only")
+		check(uniform_line_ends(xml), lang .. ": uniform line ends")
 		check(not xml:find("\208[\128-\191]") and not xml:find("\209[\128-\191]") or lang == "eng", lang .. ": no UTF-8 Cyrillic")
 	end
 end
