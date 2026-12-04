@@ -117,7 +117,7 @@ std::string wp11_code(const std::string& src)
 std::string wp11_body(const std::string& code, const std::string& type, const std::string& name)
 {
 	std::smatch m;
-	const std::regex rx(R"(\b)" + type + R"(\s+)" + name + R"(\s*\([^;{}]*\)\s*\{)");
+	const std::regex rx(R"(\b)" + type + R"(\s+)" + name + R"(\s*\([^;{}]*\)\s*(?:override\s*)?\{)");
 	if (!std::regex_search(code, m, rx))
 		return "";
 	const size_t start = size_t(m.position() + m.length());
@@ -607,8 +607,7 @@ TEST(srv_ops_done_new_map_server_raises_before_it_serves)
 	const std::string xfer = wp11_code(wp11_read(wp11_engine_src() + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
 	REQUIRE(!xfer.empty());
 	const std::string frame = wp11_body(xfer, "void", "xfer_client_frame");
-	// the first frame of its world (the holder made for it), before the frame's facts and transfers; levels::frame runs it before
-	// mapserver::server_frame, which says Ready
+	// Its new holder replays before sending facts and before the map-server step can say Ready.
 	CHECK(wp11_before(frame, "client_remember_held();", "client_replay_done();"));
 	CHECK(wp11_before(frame, "client_replay_done();", "client_flush_up();"));
 	const std::string replay = wp11_body(xfer, "void", "client_replay_done");
@@ -626,8 +625,10 @@ TEST(srv_ops_done_new_map_server_raises_before_it_serves)
 	CHECK(std::regex_search(replay, std::regex(R"(queue_callback\("coop_op_done",\s*\{\s*script::cb_int\(s64\()" + rec + R"(\.origin\)\),\s*script::cb_int\(s64\()" +
 	                                    rec + R"(\.seq\)\),\s*answer\s*\}\))")));
 	CHECK(wp11_has(replay, "answer.s = " + rec + ".answer;"));
-	const std::string levels = wp11_code(wp11_read(wp11_engine_src() + "/xrGame/coop/coop_levels.cpp"));
-	CHECK(wp11_before(wp11_body(levels, "void", "frame"), "xfer_client_frame();", "mapserver::server_frame();"));
+	const std::string srv = wp11_code(wp11_read(wp11_engine_src() + "/xrGame/coop/srv/coop_srv_mode.cpp"));
+	const size_t map = srv.find("class MapServerMode final");
+	REQUIRE(map != std::string::npos);
+	CHECK(wp11_before(wp11_body(srv.substr(map), "void", "frame"), "levels::xfer_client_frame();", "mapserver::server_frame();"));
 }
 
 TEST(srv_ops_done_coop_stays_inert)

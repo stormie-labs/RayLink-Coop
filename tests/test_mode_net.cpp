@@ -253,8 +253,7 @@ TEST(mode_net_engine_receivers_keep_phase_and_authority_checks)
 	const auto client = section(impl, "bool client()", "\n");
 	asks(client, "client(mgr().active(), mode())");
 	const auto host = section(impl, "bool host()", "\n");
-	asks(host, "mode().decides_world()");
-	asks(host, "mode().leads_level()");
+	asks(host, "mode().decides_here()");
 	const auto live = section(impl, "bool live()", "\n");
 	asks(live, "mode().decides_world()");
 	asks(live, "mgr().is_live_client()");

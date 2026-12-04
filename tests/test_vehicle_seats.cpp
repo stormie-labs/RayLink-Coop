@@ -491,8 +491,8 @@ TEST(vehicle_seats_the_decider_reads_the_places)
 	const std::string seat = seats_project_file("engine/src/xrGame/coop/coop_vehicles_seat.cpp");
 	REQUIRE(!seat.empty());
 	CHECK(seat.find("#include \"coop_vehicles_ride.h\"") != std::string::npos);
-	const std::string count = seats_body(seat, "u8 seat_count(CCar* car)");
-	CHECK(count.find("return car_seat_count(car);") != std::string::npos);
+	CHECK(seat.find("f.seats = car ? car_seat_count(car) : 0;") != std::string::npos);
+	CHECK(seat.find("g.table.take(car->ID(), car_seat_count(car), kDriverSeat, own)") != std::string::npos);
 	const std::string xf = seats_body(seat, "bool seat_transform(CCar* car, u8 seat, Fmatrix& out)");
 	REQUIRE(!xf.empty());
 	const size_t passenger = xf.find("return passenger_seat(car, seat, out);");

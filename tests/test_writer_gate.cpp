@@ -746,9 +746,10 @@ TEST(writer_gate_map_server_pool_never_hands_out_a_silent_stock_id)
 	               "for\"") != std::string::npos);
 	CHECK(may.find("\"refused, nothing is created\"") != std::string::npos);
 	CHECK(may.find("\"it goes on with a stock id, which the world refuses (IdRange) and the repair releases\"") != std::string::npos);
-	// both lines: the first ten, then every 100th
+	// both lines: the first ten, then every 100th (the one log budget, lua_errors::line_allowed)
 	const std::string line = body_of(pool, "bool w9_line(std::atomic<u32>& count, u32& n)");
-	CHECK(line.find("return n <= 10 || n % 100 == 0;") != std::string::npos);
+	CHECK(line.find("return lua_errors::line_allowed(n, kLogBurst);") != std::string::npos);
+	CHECK(pool.find("constexpr u64 kLogBurst = 10;") != std::string::npos);
 	// the stock header asks the mode for both and declares no policy of its own
 	const std::string h = read_engine("xrGame/xrServer.h");
 	CHECK(body_of(h, "IC u16 PerformIDgen(u16 ID)").find("coop::mode().new_id(ID, *this);") != std::string::npos);

@@ -185,6 +185,8 @@ end
 local function native_cases(name)
 	local server, same_map = name ~= "hostplay", name == "srv_map"
 	local h, a, b = worlds(server, same_map)
+	check(a.HOOKS.rider_carry == "coop_mods_item_state.carry" and
+		mover_of(h, server).HOOKS.rider_carried == "coop_mods_item_state.carried", "the item-state adapter binds both rider points")
 	local owner_trust = (h.coop_trust.status().item_state_owner or {}).failed or 0
 	a.z_3dss_gamma_camo_system.select_camo(a.OBJ[800], "test.ltx", "wpn_test_green")
 	a.arti_jamming.set_jam_status(800, 3)
@@ -764,6 +766,49 @@ for _, name in ipairs(modes.names()) do
 		native_cases(name)
 		local _, mine = worlds(name ~= "hostplay")
 		hook_cases(mine, name)
+	end
+end
+
+-- Requests that arrive before a map route exists stay distinguishable from refusals on a loaded map.
+for _, name in ipairs(modes.names()) do
+	local peer = name == "srv_map" and 0x101 or 0
+	PLAYERS = { [1] = { nick = "asker", proxy = 501 } }
+	BRIDGES = name == "srv_map" and { [peer] = { players = { 1 } } } or {}
+	POS, QUEUE, WORLDS = {}, {}, {}
+	local w = make_world(peer)
+	w.ACTIVE = name ~= "none"
+	w.coop.is_map_server = function() return name == "srv_map" end
+	w.coop.is_dedicated = function() return name == "srv_world" end
+	modes.live(load_script(w, "coop_mode"), function(script) return load_script(w, script) end)
+	load_script(w, "coop_mods_core")
+	load_script(w, "coop_mods_item_state").install_parts({
+		evaluate_parts = function() end,
+		get_parts_con = function() end,
+	})
+	local ask = { n = 1, w1 = 800, s1 = "wpn_test800", q1 = 7 }
+	if name == "srv_map" then ask._peer = 1 end
+	w.coop_main.on_event("mods.wpo_eval", CM_ENCODE(ask), name == "srv_map" and 0 or 1)
+	local reply = last(w.SENT)
+	if name == "none" then
+		check(reply == nil, "single player sends no parts refusal")
+	else
+		local t = reply and CM_DECODE(reply.payload)
+		local unrouted = name == "srv_world" and true or nil
+		check(reply and reply.name == "mods.wpo_eval_no" and reply.target == 1
+			and t.w == 800 and t.name == ask.s1 and t.q == 7 and t.unrouted == unrouted,
+			name .. ": a parts refusal carries the no-route flag only when the world has no route")
+		if name == "srv_map" then
+			-- A relay can reach a process that no longer leads the map. Only the world can report a missing route.
+			local layer = w.coop_srv_mode.LAYER
+			layer.leads_here = function() return false end
+			ask.q1 = 8
+			w.coop_main.on_event("mods.wpo_eval", CM_ENCODE(ask), 0)
+			reply = last(w.SENT)
+			t = reply and CM_DECODE(reply.payload)
+			check(reply and reply.name == "mods.wpo_eval_no" and reply.target == 1
+				and t.w == 800 and t.name == ask.s1 and t.q == 8 and t.unrouted == nil,
+				"a relay recipient that loses map leadership omits the missing-route flag")
+		end
 	end
 end
 

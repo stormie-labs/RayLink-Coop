@@ -34,19 +34,50 @@ bool reserve_ok(uint16_t) { return true; }
 bool reserve_no(uint16_t) { return false; }
 } // namespace
 
+// The section is the map script's to say (the PAW adapter registers script_zone, coop.personal_section): with none registered
+// no create is personal.
 TEST(zones_which_creates_are_personal)
 {
-	CHECK(zones::local_section("script_zone"));
-	CHECK(!zones::local_section(""));
-	CHECK(!zones::local_section("script_zone_2"));
-	CHECK(!zones::local_section("Script_Zone"));
-	CHECK(!zones::local_section("wpn_pm"));
-	CHECK(!zones::local_section("anomaly_zone"));
-	CHECK(zones::wants("script_zone", zones::kNoId)); // alife():create(section, pos, lvid, gvid): no parent
-	CHECK(!zones::wants("script_zone", 0)); // into the actor: an item's business, never a zone
-	CHECK(!zones::wants("script_zone", 1234));
-	CHECK(!zones::wants("wpn_pm", zones::kNoId)); // a world spawn of anything else stays the host's
-	CHECK(!zones::wants("", zones::kNoId));
+	zones::Sections none;
+	CHECK(!none.has("script_zone"));
+	CHECK(!zones::wants(none, "script_zone", zones::kNoId));
+	zones::Sections sections;
+	REQUIRE(sections.add("script_zone"));
+	CHECK(sections.has("script_zone"));
+	CHECK(!sections.has(""));
+	CHECK(!sections.has("script_zone_2"));
+	CHECK(!sections.has("Script_Zone"));
+	CHECK(!sections.has("wpn_pm"));
+	CHECK(!sections.has("anomaly_zone"));
+	CHECK(zones::wants(sections, "script_zone", zones::kNoId)); // alife():create(section, pos, lvid, gvid): no parent
+	CHECK(!zones::wants(sections, "script_zone", 0)); // into the actor: an item's business, never a zone
+	CHECK(!zones::wants(sections, "script_zone", 1234));
+	CHECK(!zones::wants(sections, "wpn_pm", zones::kNoId)); // a world spawn of anything else stays the host's
+	CHECK(!zones::wants(sections, "", zones::kNoId));
+}
+
+// A script registers at every game start: the same section again is accepted; a name that is no section, and more sections
+// than kMaxSections, are refused.
+TEST(zones_personal_sections_are_registered_and_bounded)
+{
+	zones::Sections sections;
+	CHECK(sections.add("script_zone"));
+	CHECK(sections.add("script_zone"));
+	CHECK_EQ(sections.size(), size_t(1));
+	CHECK(!sections.add(""));
+	CHECK(!sections.add(std::string(spawn::kMaxSection + 1, 'a')));
+	CHECK(sections.add(std::string(spawn::kMaxSection, 'a')));
+	CHECK(!sections.add("bad\nname"));
+	CHECK(!sections.add("bad:name"));
+	CHECK(!sections.add(std::string("script_zone\0x", 13)));
+	CHECK(!sections.add("bad..name"));
+	for (size_t i = sections.size(); i < zones::kMaxSections; ++i)
+		REQUIRE(sections.add("zone_" + std::to_string(i)));
+	CHECK(!sections.add("one_too_many"));
+	CHECK(sections.add("script_zone")); // a registered one still is
+	CHECK_EQ(sections.size(), zones::kMaxSections);
+	sections.clear();
+	CHECK(!sections.has("script_zone"));
 }
 
 TEST(zones_issue_takes_the_ids_of_the_pool_in_order)

@@ -34,7 +34,7 @@ def fixture(read, head):
         "SYNCAPI": definitions(
             syncapi, "bool decides_sync_store(", "bool client(", "bool in_world(",
             "void push_out(", "void out_to(", "void cast_to(", "void level_flush(", "void host_flush(",
-            optional=("bool decides_sync_store(",),
+            optional=("bool decides_sync_store(", "bool client("),
         ),
         "SCRIPT_TYPES": definitions(script, "struct Outgoing\n", "struct Incoming\n", "struct Stats\n"),
         "SCRIPT": definitions(
@@ -43,13 +43,15 @@ def fixture(read, head):
             "void server_on_script_event(", "void client_on_script_event(", "void flush_outbox(",
             "bool host_seat_plays(", "PeerInfo self_row(", "int fail2(lua_State* L, const char* why)\n",
             "int l_operator_command(", "int send_fail(", "int l_send_event(",
-            optional=("bool decides_world()", "bool recently_left("),
+            optional=("bool decides_world()", "bool valid_name(", "bool recently_left("),
         ),
     }
     code = FIXTURE.read_text(encoding="utf-8")
     for name, body in parts.items():
         marker = "// PRODUCTION_" + name + "\n"
         assert code.count(marker) == 1, marker
+        if name == "SYNCAPI" and not re.search(r"^bool client\(", body, re.M):
+            body = "using net::client;\n" + body
         code = code.replace(marker, body + "\n")
     return ("#define COOP_HUB_BASELINE\n" if head else "") + code
 

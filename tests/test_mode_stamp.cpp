@@ -28,10 +28,6 @@ TEST(mode_stamp_stays_until_a_bump_and_never_repeats)
 		CHECK_EQ(s.now(), v);
 		last = v;
 	}
-	// the process's own stamp follows the same rule
-	const uint64_t g0 = coop::g_mode_stamp.now();
-	coop::g_mode_stamp.bump();
-	CHECK(coop::g_mode_stamp.now() > g0);
 }
 
 namespace
@@ -102,6 +98,11 @@ const char* const kBump = "g_mode_stamp.bump();";
 
 TEST(mode_stamp_is_bumped_where_the_facade_can_change)
 {
+	const std::string stamp = stamp_code(stamp_read("/xrCoop/coop_mode_stamp.h"));
+	const std::string mode = stamp_code(stamp_read("/xrGame/coop/coop_mode.cpp"));
+	CHECK_EQ(stamp_count(stamp, "\nextern ModeStamp g_mode_stamp;"), size_t(1));
+	CHECK_EQ(stamp_count(mode, "\nModeStamp g_mode_stamp;"), size_t(1));
+
 	const std::string mgr = stamp_code(stamp_read("/xrGame/coop/coop_manager.cpp"));
 	REQUIRE(!mgr.empty());
 
