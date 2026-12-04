@@ -42,8 +42,8 @@ state.lw = "atmosfear_pre_blowout"
 step()
 check(selected == 2 and not view[3] and view[4], "the world pre-blowout change also uses stock selection")
 
--- With no diagnostic hook, map leadership still determines whether task IDs are read.
-modes.install(coop_mode, "srv_map")
+-- The context line of the log: the Server layer says in its "context" hook that a map server holds only copies of the
+-- world's tasks, so no task id is read (tests\lua\test_context_tasks.lua: every process kind).
 local reads = 0
 task_manager = { get_task_manager = function()
 	reads = reads + 1
@@ -51,7 +51,7 @@ task_manager = { get_task_manager = function()
 end }
 coop_main.on_game_start()
 step()
-check(reads == 0, "a map has only copies of tasks even when the launcher context hook is absent")
+check(reads == 0, "a map server has only copies of tasks: none read for the context line")
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 os.exit(FAILS == 0 and 0 or 1)
