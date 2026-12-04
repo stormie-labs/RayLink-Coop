@@ -30,7 +30,8 @@ def render(current: bytes, idx: int) -> bytes:
         text, count = re.subn(pattern, lambda _: replacement, text)
         if count != 1:
             raise ValueError(f"expected one string entry for {key}, found {count}")
-    return text.replace("\n", "\r\n").encode("cp1251")
+    newline = "\r\n" if b"\r\n" in current else "\n"
+    return text.replace("\n", newline).encode("cp1251")
 
 
 def main() -> int:
@@ -48,7 +49,7 @@ def main() -> int:
             print(f"{out.relative_to(ROOT)}: {exc}", file=sys.stderr)
             invalid = True
             continue
-        if current != expected:
+        if current.replace(b"\r\n", b"\n") != expected.replace(b"\r\n", b"\n"):
             pending[out] = expected
 
     if args.check:

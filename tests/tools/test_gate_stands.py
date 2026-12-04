@@ -1240,12 +1240,24 @@ def test_a_new_stand_script_is_linted_without_being_listed(work):
 GAME_ROOT_PY = re.compile(r"--stand\b|--game\b|RayLinkGames|game-dev|import mo2_stand", re.I)
 IN_PLACE_PY = re.compile(r"\.write_(?:bytes|text)\(|\bopen\([^\n]*['\"](?![^'\"]*x)[rbt]*[wa+][rbt+]*['\"]|"
                          r"\bshutil\.(?:copy\w*|move)\(|\bos\.(?:chmod|utime|truncate)\(|\.(?:chmod|touch)\(")
+RELEASE_WRITE_REASON = ("the release's own files in the repository or under its temp folder. "
+                        "release.py passes --stand to check_gates for a read-only check.")
 PY_WRITES_ALLOWED = [
     ("check_gates.py", r"^mark\.write_text\(", "the tests mark in the repository's temp\\gates"),
     ("mo2_stand.py", r"^shutil\.copy2\(src, dst\)$", "_place: the old name went first (_unlink): a new file"),
     ("mo2_stand.py", r"^os\.chmod\(dst, stat\.S_IWRITE \| stat\.S_IREAD\)", "_place: our own fresh copy"),
     ("mo2_stand.py", r"^tmp\.write_text\(json\.dumps\(state", "its manifest's temp file, unlinked first, then os.replace"),
     ("mo2_stand.py", r"^Path\(args\.report\)\.write_text\(", "the report, under the repository's temp"),
+    ("release.py", r'^\(root / PARTS_FILE\)\.write_bytes\(text\.encode\("utf-8"\)\)$', RELEASE_WRITE_REASON),
+    ("release.py", r"^shutil\.copy2\(exe, asset\)$", RELEASE_WRITE_REASON),
+    ("release.py", r'^\(work / "verified\.json"\)\.write_text\(json\.dumps\(result, ensure_ascii=False, indent=2\), '
+                   r'encoding="utf-8"\)$', RELEASE_WRITE_REASON),
+    ("release.py", r'^\(work / f"\{repo\}-stable-before\.json"\)\.write_text\(json\.dumps\(latest, ensure_ascii=False, indent=2\), '
+                   r'encoding="utf-8"\)$', RELEASE_WRITE_REASON),
+    ("release.py", r'^message\.write_text\(f"\{n\.engine_title\}', RELEASE_WRITE_REASON),
+    ("release.py", r'^\(work / "source-targets\.json"\)\.write_text\(', RELEASE_WRITE_REASON),
+    ("release.py", r'^\(work / "release\.json"\)\.write_text\(json\.dumps\(asdict\(n\)', RELEASE_WRITE_REASON),
+    ("release.py", r'^path\.write_text\("", encoding="utf-8"\)$', "prepare: the empty release notes under its temp folder"),
     ("stand_overlay.py", r"^keep\.write_bytes\(", "the backup folder (never a stand file)"),
     ("stand_overlay.py", r"^listed\.write_text\(", "the backup folder's list of added files"),
     ("stand_head.py", r"^\(backup / name\)\.write_text\(", "a list of the backup folder (the run history)"),
@@ -1294,7 +1306,8 @@ def test_stand_server_never_writes_through_a_link(work):
     write(stand, "appdata/user.ltx", "coop_nick the player\n")
     linked = {
         "fsgame_server.ltx": b"[an old fsgame_server of a mod]\r\n",
-        "appdata_server/shaders.ltx": b"[the mod's old shaders]\n",
+        # Copy-StandTree keeps equal size and time, so use different sizes for files written in the same clock tick.
+        "appdata_server/shaders.ltx": b"[the mod's old shaders, the first ones]\n",
         "appdata_server/presets/a.ltx": b"[the mod's preset a]\n",
     }
     originals = {rel: mod_link(work, stand, rel, data) for rel, data in linked.items()}

@@ -24,8 +24,8 @@ def test_news_check_matches_both_tracked_locales(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("stale", LOCALES, ids=["eng", "rus"])
-def test_news_check_refuses_a_stale_locale_without_writing(tmp_path, stale):
+@pytest.fixture
+def checkout(tmp_path):
     checkout = tmp_path / "checkout with spaces"
     tool = checkout / "tools" / TOOL.name
     tool.parent.mkdir(parents=True)
@@ -33,13 +33,19 @@ def test_news_check_refuses_a_stale_locale_without_writing(tmp_path, stale):
     for locale in LOCALES:
         copy = checkout / locale
         copy.parent.mkdir(parents=True)
-        data = (ROOT / locale).read_bytes()
-        assert b"\r\n" in data
-        if locale == stale:
-            start = data.index(b"<text>")
-            end = data.index(b"</text>", start)
-            data = data[:start] + b"<text>Stale" + data[end:]
-        copy.write_bytes(data)
+        shutil.copyfile(ROOT / locale, copy)
+    return checkout
+
+
+@pytest.mark.parametrize("stale", LOCALES, ids=["eng", "rus"])
+def test_news_check_refuses_a_stale_locale_without_writing(tmp_path, checkout, stale):
+    tool = checkout / "tools" / TOOL.name
+    copy = checkout / stale
+    data = copy.read_bytes()
+    assert b"\n" in data
+    start = data.index(b"<text>")
+    end = data.index(b"</text>", start)
+    copy.write_bytes(data[:start] + b"<text>Stale" + data[end:])
 
     before = [(checkout / locale).read_bytes() for locale in LOCALES]
     result = run_generator(tool, tmp_path, "--check")
@@ -52,3 +58,23 @@ def test_news_check_refuses_a_stale_locale_without_writing(tmp_path, stale):
     assert [(checkout / locale).read_bytes() for locale in LOCALES] == [
         (ROOT / locale).read_bytes() for locale in LOCALES
     ]
+
+
+def test_news_check_and_write_preserve_lf(tmp_path, checkout):
+    tool = checkout / "tools" / TOOL.name
+    expected = {}
+    for locale in LOCALES:
+        path = checkout / locale
+        expected[path] = path.read_bytes().replace(b"\r\n", b"\n")
+        path.write_bytes(expected[path])
+
+    result = run_generator(tool, tmp_path, "--check")
+    assert result.returncode == 0, result.stderr
+    for path, data in expected.items():
+        assert path.read_bytes() == data
+        path.write_bytes(data.replace(b"<text>", b"<text>stale ", 1))
+
+    result = run_generator(tool, tmp_path)
+    assert result.returncode == 0, result.stderr
+    for path, data in expected.items():
+        assert path.read_bytes() == data
