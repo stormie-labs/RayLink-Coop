@@ -220,7 +220,7 @@ do
 		env.RegisterScriptCallback = function() end
 		env.db = { actor = { character_community = function() return "actor_stalker" end, character_name = function() return "Strelok" end } }
 		env.level = { present = function() return true end }
-		for _, name in ipairs({ "coop_game_schema", "coop_game_record", "coop_game_settings" }) do
+		for _, name in ipairs({ "coop_util", "coop_game_schema", "coop_game_record", "coop_game_settings" }) do
 			local fh = assert(io.open("gamedata/scripts/" .. name .. ".script", "r"))
 			local src = fh:read("*a")
 			fh:close()

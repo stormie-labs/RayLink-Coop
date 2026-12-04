@@ -822,7 +822,10 @@ do
 	end
 	check(not ui:find("cancel", 1, true) and not ui:find("half", 1, true), "no cancel, no quick buttons")
 	local scr = readfile(ROOT .. "scripts/coop_economy_give.script")
-	check(not scr:find("[\128-\255]") and uniform_line_ends(scr), "coop_economy_give.script: ASCII, uniform line ends")
+	-- line 1 is the layer label (CODE_RULES LUA-7), the only non-ASCII line
+	local label, body = scr:match("^([^\r\n]*)\r?\n(.*)$")
+	check(label == "-- Ядро: без проверок режима (docs/MODES.md)" and body and not body:find("[\128-\255]") and uniform_line_ends(scr),
+		"coop_economy_give.script: layer label, ASCII body, uniform line ends")
 end
 
 section("R32 numbered give and mode routing")

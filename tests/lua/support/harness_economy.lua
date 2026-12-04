@@ -168,7 +168,7 @@ function make_world(peer)
 	local W
 	-- the engine loads a script on the first use of its name: the Core's helper module comes that way here, into this world
 	W = setmetatable({}, { __index = function(_, k)
-		if k == "coop_util" or k == "coop_codec" then return load_script(W, k) end
+		if k == "coop_util" or k == "coop_codec" or k == "coop_route" then return load_script(W, k) end
 		return _G[k]
 	end })
 	W._G = W
@@ -427,7 +427,7 @@ function start_world(W)
 	end
 	-- the router's tick service (coop_route.every) runs in every world, as axr_main starts it in the game; its one
 	-- actor_on_update comes after the economy's, as the script order puts it
-	load_script(W, "coop_route").on_game_start()
+	W.coop_route.on_game_start()
 end
 
 function tick(W, ms)

@@ -987,6 +987,13 @@ function machine(role, peer, opts)
 			session_info = function() return { phase = M.session and "live" or "off" } end,
 		}
 		if opts.w5 then
+			local hooks = {}
+			api.bind_hook = function(point, path)
+				if hooks[point] and hooks[point] ~= path then return false, "another function answers this point" end
+				hooks[point] = path
+				return true
+			end
+			api.personal_section = function(section) return type(section) == "string" and section ~= "" end
 			api.life_of = function(id) return "alive" end
 			api.bleed_left = function(id) return 0 end
 			api.spot_is_local = function(t) return type(t) == "string" and t:sub(1, 5) == "coop_" end
