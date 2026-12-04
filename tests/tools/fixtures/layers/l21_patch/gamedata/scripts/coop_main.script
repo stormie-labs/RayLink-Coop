@@ -1,0 +1,2 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function on_event() end

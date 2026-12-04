@@ -1,4 +1,4 @@
--- srv: far squads keep their targets on the world server
+-- Сервер (srv): far squads keep their targets on the world server
 local base_assign = sim_board.simulation_board.assign_squad_to_smart
 function sim_board.simulation_board.assign_squad_to_smart(self, squad, smart_id)
 	if squad and squad.coop_far then

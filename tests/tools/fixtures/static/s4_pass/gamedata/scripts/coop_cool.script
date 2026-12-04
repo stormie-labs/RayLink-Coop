@@ -1,0 +1,19 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local EMPTY = {}
+local next_t = 0
+
+local function tick()
+	local now = time_global()
+	if now < next_t then return end
+	next_t = now + 250
+	return EMPTY
+end
+
+local function build()
+	return { next_t }
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", tick)
+	RegisterScriptCallback("on_key_press", function(key) return build(), key end)
+end

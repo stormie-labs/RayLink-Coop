@@ -1,0 +1,8 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local live = coop_s11_live
+
+function on_user()
+	coop_s11_live.from_script()
+	live.dynamic_one()
+	return rawget(_G, "coop_s11_live")["from_table_key"]()
+end

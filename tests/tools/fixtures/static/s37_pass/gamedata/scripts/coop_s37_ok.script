@@ -1,0 +1,17 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function load()
+	local m = coop_util.module("x")
+	coop_mods_core.wrap(m, "f", "x.f", function(orig) return orig end)
+	coop_mods_core.report("x", "load", nil)
+	return coop_util.to_host_id(1), coop_util.to_local_id(2), coop_mods_core.status_line("x", load)
+end
+
+-- coop_mods_core.to_host(V, t) in a comment, "coop_mods_core.on" in a string
+function describe()
+	return "coop_mods_core.on"
+end
+
+function ids(id, x)
+	coop_mods_core.on = nil
+	return coop_mods_core.hid(id), coop_mods_core.lid(id), x.coop_mods_core.on(1)
+end

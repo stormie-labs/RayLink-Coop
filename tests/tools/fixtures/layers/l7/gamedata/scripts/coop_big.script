@@ -1,4 +1,4 @@
--- Ядро: a script with too many file-level locals
+-- Ядро: без проверок режима (docs/MODES.md)
 local v0 = 0
 local v1 = 1
 local v2 = 2

@@ -1,0 +1,13 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function run(f, report)
+	local ok, e = pcall(f) if not ok then report(e) end -- W10: one line
+	if ok then report("ok") end report("done")
+	local a = 1; local b = 2
+    return a + b
+end
+
+function more(r)
+	if r then r() end local x = 1
+	if r then r() end r:go()
+	if x then x() end return x
+end

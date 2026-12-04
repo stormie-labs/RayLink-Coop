@@ -1,0 +1,10 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local ok, route = pcall(function() return coop_route end)
+local found, pass = xpcall(function() return coop_trust.pass end, print)
+
+function guard()
+	local ok2, m = pcall(function()
+		return coop_main
+	end)
+	return ok and route, found and pass, ok2 and m
+end

@@ -1,10 +1,12 @@
 # Build the CI solution and stop its process tree if a game outside the stand starts.
 #   powershell -ExecutionPolicy Bypass -File tools\build_guarded_fast.ps1 -Log <build-log>
+# MSBuild: -MSBuild <path>, else the one `python -I tools\check_gates.py --msbuild` names (MSBUILD, else the Visual
+# Studio install the native tests take vcvars64.bat from).
 param(
     [Parameter(Mandatory = $true)][string]$Log,
     [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateSet('DX11-AVX', 'ProfiledDX11')][string]$Configuration = 'DX11-AVX',
-    [string]$MSBuild = $env:MSBUILD
+    [string]$MSBuild = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'stand_common.ps1')
@@ -22,10 +24,10 @@ $logPath = Join-Path (Join-Path $PSScriptRoot '..') $Log
 $errPath = $logPath + '.err'
 
 if (-not $MSBuild) {
-    $vcvars = & python -I (Join-Path $PSScriptRoot 'check_gates.py') --vcvars
-    if ($LASTEXITCODE -eq 0 -and $vcvars -match '^vcvars=(.+)$') {
-        $install = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $Matches[1]) '..\..\..'))
-        $MSBuild = Join-Path $install 'MSBuild\Current\Bin\MSBuild.exe'
+    $answer = @(& python -I (Join-Path $PSScriptRoot 'check_gates.py') --msbuild)
+    if ($LASTEXITCODE -eq 0) {
+        $line = $answer | Where-Object { $_ -like 'msbuild=*' } | Select-Object -First 1
+        if ($line) { $MSBuild = $line.Substring('msbuild='.Length) }
     }
 }
 if (-not $MSBuild -or -not (Test-Path -LiteralPath $MSBuild -PathType Leaf)) {

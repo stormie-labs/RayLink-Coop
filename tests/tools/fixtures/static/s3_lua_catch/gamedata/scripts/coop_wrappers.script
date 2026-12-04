@@ -1,0 +1,18 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function the_window(self) return self end
+function now() return time_global() end
+local function forward(a, b)
+	return target(a, b)
+end
+-- test seam: the tests replace target
+local function seam(x) return target(x) end
+local M = {}
+function M:__finalize() end
+M.relay = function(...) return target(...) end
+function M:inner(a) return self:other(a) end
+local function on_tick() return tick() end
+
+function use()
+	return the_window(M), now(), forward(1, 2), seam(3), M.relay(4), on_tick()
+end
+function on_world() return coop_mode.decides_world() end

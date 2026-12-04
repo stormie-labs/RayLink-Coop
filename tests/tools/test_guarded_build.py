@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
+import check_gates as gates
+
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "tools" / "build_guarded_fast.ps1"
@@ -15,6 +17,16 @@ POWERSHELL = shutil.which("powershell")
 OPTICK = "{4DDC8F7A-3B57-4250-9404-D2EE1991BE78}"
 ENGINE = "{2578C6D8-660D-48AE-9322-7422F8664F06}"
 NS = {"p": "http://schemas.microsoft.com/developer/msbuild/2003"}
+
+
+def fake_resolver(tools: Path, msbuild: str) -> Path:
+    """tools/check_gates.py of a fake repository: --msbuild answers msbuild; the file it returns records the call."""
+    asked = tools / "check_gates.asked"
+    (tools / "check_gates.py").write_text(
+        "import sys\n"
+        f"open({str(asked)!r}, 'w').write(' '.join(sys.argv[1:]))\n"
+        f"print('msbuild=' + {msbuild!r})\n", encoding="ascii")
+    return asked
 
 
 def test_documented_guard_command_exists():
@@ -51,6 +63,7 @@ def test_guarded_msbuild(tmp_path, configuration, output, case, exit_code):
     other_artifact.write_text("other configuration", encoding="ascii")
     msbuild = tmp_path / "fake msbuild.exe"
     msbuild.touch()
+    asked = fake_resolver(tools, str(msbuild))
     log = tmp_path / "build.log"
     state = tmp_path / "process.txt"
     kill_log = tmp_path / "kill.txt"
@@ -81,18 +94,19 @@ function Start-Process {
     $process
 }
 function taskkill.exe { $args -join ' ' | Set-Content -LiteralPath $c.kill_log }
-$env:MSBUILD = $c.msbuild
+$env:MSBUILD = $c.unused  # check_gates.py reads the variable; the guard takes its answer
 & $c.guard -Log $c.log -Stand $c.stand -Configuration $c.configuration
 exit $LASTEXITCODE
 """
     done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", harness],
                           input=json.dumps({"case": case, "configuration": configuration,
                                             "guard": str(tools / GUARD.name), "stand": str(tmp_path / "stand"),
-                                            "msbuild": str(msbuild), "artifact": str(artifact),
+                                            "unused": str(tmp_path / "not msbuild.exe"), "artifact": str(artifact),
                                             "other_artifact": str(other_artifact), "log": log.name,
                                             "state": str(state), "kill_log": str(kill_log)}),
                           cwd=tmp_path, text=True, capture_output=True, timeout=30)
     assert done.returncode == exit_code, done.stdout + done.stderr
+    assert asked.read_text(encoding="ascii") == "--msbuild"
     if case == "guard-before":
         assert not state.exists()
         assert not log.exists()
@@ -128,6 +142,68 @@ def test_guard_refuses_a_log_outside_the_repository(tmp_path):
     assert done.returncode != 0
     assert "-Log must be relative to the repository" in done.stdout + done.stderr
     assert not log.exists()
+
+
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell required")
+def test_guard_stops_when_check_gates_names_no_msbuild(tmp_path):
+    # no -MSBuild and no MSBuild from the one Visual Studio lookup: the guard names both ways and starts nothing
+    tools = tmp_path / "tools"
+    for relative in (Path("build_guarded_fast.ps1"), Path("stand_common.ps1"), Path("stand/stand_dump.ps1")):
+        (tools / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "tools" / relative, tools / relative)
+    asked = fake_resolver(tools, "")
+    solution = tmp_path / "engine-ci" / "src" / "engine-vs2022.sln"
+    solution.parent.mkdir(parents=True)
+    solution.touch()
+    done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(tools / GUARD.name),
+                           "-Log", "build.log", "-Stand", str(tmp_path / "stand")],
+                          cwd=tmp_path, text=True, capture_output=True, timeout=30)
+    assert done.returncode != 0
+    assert "MSBuild.exe not found. Set MSBUILD or pass -MSBuild" in done.stdout + done.stderr
+    assert asked.read_text(encoding="ascii") == "--msbuild"
+    assert not (tmp_path / "build.log").exists()
+
+
+def installed(install: Path, *parts: tuple[str, ...]) -> None:
+    for rel in parts:
+        path = install.joinpath(*rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+
+def test_msbuild_and_vcvars_come_from_one_visual_studio_lookup(tmp_path, monkeypatch, capsys):
+    install = tmp_path / "Visual Studio"
+    installed(install, gates.MSBUILD_IN_VS, gates.VCVARS_IN_VS)
+    calls = []
+
+    def vswhere(args, **kwargs):
+        calls.append(list(args[1:]))
+        return subprocess.CompletedProcess(args, 0, stdout=f"{install}\n", stderr="")
+
+    monkeypatch.delenv("MSBUILD", raising=False)
+    monkeypatch.delenv("VCVARS", raising=False)
+    monkeypatch.setattr(gates.subprocess, "run", vswhere)
+    assert gates.msbuild() == install.joinpath(*gates.MSBUILD_IN_VS)
+    assert gates.vcvars() == install.joinpath(*gates.VCVARS_IN_VS)
+    assert calls == [["-latest", "-products", "*", "-requires", gates.VS_CXX_TOOLS, "-property", "installationPath"]] * 2
+    assert gates.main(["--msbuild"]) == 0
+    assert capsys.readouterr().out == f"msbuild={install.joinpath(*gates.MSBUILD_IN_VS)}\n"
+    install.joinpath(*gates.MSBUILD_IN_VS).unlink()  # an install without MSBuild names none
+    assert gates.msbuild() is None and gates.vcvars() == install.joinpath(*gates.VCVARS_IN_VS)
+    named = tmp_path / "named" / "MSBuild.exe"
+    monkeypatch.setenv("MSBUILD", str(named))
+    assert gates.msbuild() == named
+
+
+def test_msbuild_is_empty_without_visual_studio(monkeypatch, capsys):
+    def missing(args, **kwargs):
+        raise FileNotFoundError(args[0])
+
+    monkeypatch.delenv("MSBUILD", raising=False)
+    monkeypatch.setattr(gates.subprocess, "run", missing)
+    assert gates.msbuild() is None
+    assert gates.main(["--msbuild"]) == 0
+    assert capsys.readouterr().out == "msbuild=\n"
 
 
 def test_optick_solution_and_project_configuration_matrix():

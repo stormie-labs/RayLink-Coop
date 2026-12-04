@@ -1,0 +1,6 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Live 2026-11-08 (Banan4ik, client)
+function f() end
+-- Р32 W1
+--[[ F3: the long comment
+]]

@@ -1,0 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function run(f, level)
+	local ok, e = pcall(f)
+	if not ok then error(tostring(e), 0) end
+	local ok2, e2 = pcall(f)
+	if not ok2 then error(e2, level) end
+end

@@ -1,0 +1,10 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local count = 0
+
+function unused_total()
+	return count
+end
+
+function tests_only()
+	count = count + 1
+end

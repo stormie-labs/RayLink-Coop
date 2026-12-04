@@ -1,0 +1,17 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function run(f, report)
+	local ok, e = pcall(f)
+	if not ok then report(e) end -- W10: one line
+	local text = "a; b"
+	local sep = ";" -- a literal semicolon; in a comment too
+	for i = 1, 2 do
+		if i == 2 then report(text .. sep) end
+	end
+	return ok;
+end
+
+function loops(t)
+	for i = 1, 2 do if i then t() end end
+end
+local g = function(a) if a then return 1 end end
+local pairs_of = { 1; 2 }

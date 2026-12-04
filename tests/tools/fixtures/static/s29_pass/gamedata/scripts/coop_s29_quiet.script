@@ -1,0 +1,5 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- send_event(name, t) is the engine's call; this file only names it
+function describe()
+	return "send_event(name, t)"
+end

@@ -1,0 +1,5 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function players()
+	local ok, list = pcall(api.players)
+	return ok and list or nil
+end

@@ -1,0 +1,2 @@
+# Fixture: the GSC files of the tiny tree (a stock row covers only these).
+engine/src/xrGame/Level.cpp

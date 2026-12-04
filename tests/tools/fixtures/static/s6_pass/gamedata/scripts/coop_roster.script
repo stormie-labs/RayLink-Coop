@@ -1,0 +1,23 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local players = coop_util.players
+local sort = table.sort
+
+local function by_name(a, b) return a.name < b.name end
+
+function sorted_copy()
+	local list = {unpack(players())}; table.sort(list, by_name)
+	return list
+end
+
+function sorted_by_id()
+	local list = coop_util.players_by_id()
+	sort(list, by_name)
+	return list
+end
+
+function sorted_after_copy()
+	local list = players()
+	list = copy_of(list)
+	table.sort(list, by_name)
+	return list
+end

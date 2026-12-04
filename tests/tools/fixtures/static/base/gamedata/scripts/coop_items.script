@@ -1,0 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local count = 0
+
+function on_item(obj)
+	count = count + 1
+	return count
+end

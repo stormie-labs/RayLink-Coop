@@ -1,0 +1,8 @@
+-- Сервер (srv): the world server's roles
+local function world_server() return api ~= nil and api.is_host() == true end
+local function decides() return coop_mode.decides_world() end
+local asks = api.is_host
+
+function roles()
+	return world_server, decides, asks
+end

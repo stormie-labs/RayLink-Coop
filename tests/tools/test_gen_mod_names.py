@@ -123,6 +123,70 @@ def test_generator_accepts_scoped_debt_for_an_import_word(inventory: Path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_replace_file_cleans_up_pending_on_success_and_failure(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from gen_mod_names import replace_file
+
+    target = work / "list.txt"
+    target.write_bytes(b"old\n")
+    target.with_name(".list.txt.pending").write_bytes(b"stale\n")
+
+    replace_file(target, b"new\n")
+    assert list(work.iterdir()) == [target]
+    assert target.read_bytes() == b"new\n"
+
+    def fake_replace(self: Path, destination: Path) -> Path:
+        assert self.parent == target.parent and self.name == ".list.txt.pending"
+        assert destination == target
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "replace", fake_replace)
+    with pytest.raises(PermissionError):
+        replace_file(target, b"rejected\n")
+    assert list(work.iterdir()) == [target]
+    assert target.read_bytes() == b"new\n"
+
+
+def check_stock(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--root", str(root), "--stock-scripts", str(root / "stock scripts"),
+         "--check"],
+        env=dict(os.environ, TEMP=str(root), TMP=str(root)), capture_output=True, text=True, encoding="utf-8",
+        timeout=60,
+    )
+
+
+def test_generator_writes_the_stock_script_list_and_checks_it(inventory: Path):
+    for stem in ("stock_only", "Case_Only", "dialogs"):
+        write(inventory, f"stock scripts/{stem}.script")
+    write(inventory, "stock scripts/readme.txt")
+    result = generate(inventory)
+    assert result.returncode == 0, result.stdout + result.stderr
+    path = inventory / "tools/stock_scripts.txt"
+    text = path.read_text(encoding="utf-8")
+    assert [line for line in text.splitlines() if not line.startswith("#")] == ["Case_Only", "dialogs", "stock_only"]
+    assert text.startswith("# ") and "the 3 .script files" in text
+    assert str(inventory) not in text and inventory.as_posix() not in text and "stock scripts" not in text
+    first = path.read_bytes()
+    result = check_stock(inventory)
+    assert result.returncode == 0 and "up to date" in result.stdout, result.stdout + result.stderr
+
+    write(inventory, "stock scripts/new_stock.script")
+    result = check_stock(inventory)
+    assert result.returncode == 1 and "tools/stock_scripts.txt" in result.stdout, result.stdout + result.stderr
+    assert path.read_bytes() == first
+    result = generate(inventory)
+    assert result.returncode == 0 and "new_stock" in path.read_text(encoding="utf-8"), result.stdout
+
+
+def test_the_stock_script_list_of_the_repository_is_sorted_and_has_no_mod_script():
+    text = (ROOT / "tools/stock_scripts.txt").read_text(encoding="utf-8")
+    stems = [line for line in text.splitlines() if not line.startswith("#")]
+    assert stems == sorted(stems) and len(stems) > 300
+    rows = (ROOT / "tools/mod_names.txt").read_text(encoding="utf-8").splitlines()
+    mods = {line.split()[1].casefold() for line in rows if line.startswith("script ")}
+    assert mods.isdisjoint(stem.casefold() for stem in stems)
+
+
 @pytest.mark.external_input
 def test_generator_queries_real_gsc_import(work, monkeypatch):
     import tempfile

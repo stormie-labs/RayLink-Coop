@@ -1,0 +1,22 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function run(f)
+	local ok, r = pcall(f) if not ok then error(r, 0) end
+end
+
+function fail()
+	error("text")
+end
+
+function fail_with(f)
+	local msg = f()
+	error(msg)
+end
+
+function other(f)
+	local ok, r = pcall(f)
+	return ok, r
+end
+
+function later(r)
+	error(r)
+end

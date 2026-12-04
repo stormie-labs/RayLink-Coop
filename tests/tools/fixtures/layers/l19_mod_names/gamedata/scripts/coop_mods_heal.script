@@ -1,0 +1,19 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local core = coop_mods_core
+
+function on_game_start()
+	local w = core.mod("zzz_wounded_heal_anim")
+	local d = core.mod("dialogs")
+	local m = C().mod("zzzz_wounded_heal_anim_dotmarks")
+	local o = module_of("coop_items")
+	local n = core.mod("Agdd_Voiced_Actor")
+	local x = core.mod("prefix_" .. tostring(w))
+	local g = module_of("gamma_only_x")
+	local u = core.mod("utils_item")
+	local NAME = "zzz_nothing_by_name"
+	local a = core.mod(NAME)
+	local b = coop_util.module("zzz_nothing_util")
+	local c = core.mod 'zzz_nothing_bare'
+	local e = coop_util.module("coop_items")
+	return w, d, m, o, n, x, g, u, a, b, c, e
+end

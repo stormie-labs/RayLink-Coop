@@ -1,0 +1,4 @@
+--[[
+	A block comment instead of the label
+]]
+function f() end

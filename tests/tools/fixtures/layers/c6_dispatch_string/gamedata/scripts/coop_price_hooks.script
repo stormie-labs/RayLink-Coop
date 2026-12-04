@@ -1,4 +1,4 @@
--- Ядро: price hooks by script name (review 3, C6: a plain string names a srv script)
+-- Ядро: без проверок режима (docs/MODES.md)
 local HOOKS = { "coop_items", "coop_srv_far_prices" }
 function factor(item)
 	local f = 1

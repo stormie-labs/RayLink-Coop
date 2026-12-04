@@ -1,0 +1,18 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function line_kind(nick, me)
+	local kind = (me and nick == me) and "self" or "other"
+	return kind
+end
+
+function same_player(a, b)
+	return a == nick_of(b)
+end
+
+function differs(nick, me)
+	if nick ~= me then return true end
+	return nick == "Admin"
+end
+
+function owns(p, me)
+	return me == p.nick
+end

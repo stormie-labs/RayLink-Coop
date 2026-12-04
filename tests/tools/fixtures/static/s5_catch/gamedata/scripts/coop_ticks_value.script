@@ -1,0 +1,17 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local EV = "actor_on_update"
+local NPC_EV = "npc_on_update"
+local function on_update() end
+local function on_obj(obj) end
+local function on_npc(npc) end
+
+function on_game_start()
+	pcall(RegisterScriptCallback, "actor_on_update", on_update)
+	RegisterScriptCallback(EV, on_update)
+	start_step("ticks", RegisterScriptCallback, "npc_on_update", on_npc)
+	RegisterScriptCallback("npc_on_update", on_obj)
+	RegisterScriptCallback("monster_on_update", on_obj)
+	RegisterScriptCallback(NPC_EV, on_update)
+	pcall(CreateTimeEvent, "coop_ticks", "second", 1, on_update)
+	start_step("unique", AddUniqueCall, on_update)
+end

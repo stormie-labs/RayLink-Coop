@@ -1,0 +1,5 @@
+-- Сервер (srv): мир на сервере
+-- public API: the engine calls on_world by name
+function on_world()
+	return coop_mode.decides_world()
+end

@@ -1,0 +1,16 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local t = coop_trust
+
+local function trust(name, ok)
+	local f, r = pcall(t.pass, name, ok)
+	return not f or r ~= false
+end
+
+local function env_request_ok(name, ok, fmt, ...)
+	if coop_trust and not coop_trust.pass(name, ok, fmt, ...) then return false end
+	return ok
+end
+
+function on_request(from)
+	return env_request_ok("s30_sender", from == 0, "peer %s", tostring(from)) and trust("s30_peer", from ~= nil)
+end

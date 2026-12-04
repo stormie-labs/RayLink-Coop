@@ -1,0 +1,36 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+RegisterScriptCallback("actor_on_update", function() local ok = pcall(function() return api.is_active() end) end)
+
+local function pack(npc)
+	return { id = npc:id() }
+end
+
+local function on_npc(npc)
+	if api.is_active() then
+		local row = pack(npc)
+	end
+end
+
+local function on_monster(m)
+	C().active()
+end
+
+function on_game_start()
+	RegisterScriptCallback("npc_on_update", on_npc)
+	RegisterScriptCallback("monster_on_update", on_monster)
+end
+
+local Binder = {}
+function Binder:update(delta)
+	coop_mode.decides_world()
+	local ok = pcall(function() return delta end)
+end
+
+local function tick(self, delta)
+	local seen = {}
+end
+stock_binder.update = tick
+
+stock_other.update = function(self)
+	return { self }
+end

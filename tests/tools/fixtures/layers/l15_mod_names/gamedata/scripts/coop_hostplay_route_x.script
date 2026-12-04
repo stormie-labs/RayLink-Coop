@@ -1,0 +1,4 @@
+-- Кооп (hostplay): the host's menu
+function holder()
+	return rawget(_G, "coop_mods_wpo_holder")
+end

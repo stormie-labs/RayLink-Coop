@@ -1,0 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function tr(id, ...)
+	return game.translate_string(id)
+end

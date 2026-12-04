@@ -1,4 +1,4 @@
--- srv: world facts
+-- Сервер (srv): world facts
 local state = {}
 counter = 0
 function on_game_start()

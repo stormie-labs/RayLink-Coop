@@ -1,0 +1,9 @@
+# Fixture for the tests of tools/check_static.py: a tiny tree with one file of every layer.
+# <layer> <glob>; the last matching row wins; a path no row matches is core.
+stock-list tools/stock_files.txt
+stock engine/src/**
+core engine/src/xrGame/coop/**
+core engine/src/xrCoop/**
+srv engine/src/xrGame/coop/srv/**
+srv gamedata/scripts/coop_srv_*.script
+hostplay gamedata/scripts/coop_hostplay_*.script

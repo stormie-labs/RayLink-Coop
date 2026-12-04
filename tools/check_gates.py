@@ -2,9 +2,11 @@
 
   python -I tools/check_gates.py [RANGE] [--engine-range RANGE] [--per-commit] [--release] [--layers]
                                  [--root DIR] [--marks DIR] [--exe PATH] [--stand DIR] [--ci DIR]
+  python -I tools/check_gates.py --checks [--root DIR]
   python -I tools/check_gates.py --exe-source [--exe PATH] [--ci DIR]
   python -I tools/check_gates.py --tests-mark begin | write --state FILE --native N --lua N
   python -I tools/check_gates.py --lua-stamp [--root DIR]
+  python -I tools/check_gates.py --vcvars | --msbuild
   python -I tools/check_gates.py --script-inputs [--root DIR]
 
 RANGE is a git range of this repository (`dev-57..HEAD`), --engine-range one of engine/ (its own repository; the
@@ -30,18 +32,20 @@ whatever their row says:
     stand_hostplay.ps1, stand_srv.ps1 (a one-line list edit could otherwise turn an Ядро file into srv); the runners of
     the co-op tests tools/test_lua.cmd, tools/build_tests.cmd, tools/run_all_tests.cmd, tests/lua/run_all.lua; the
     stand's scenarios and probes (everything under tools/stand/, and tools/ded_check.ps1);
-  - the facade gamedata/scripts/coop_mode.script and its two layers coop_srv_mode.script and coop_hostplay_mode.script:
-    they decide in which process the when_srv code runs (review 3, C5);
-  - a file with entries in tools/layers_allow.txt (critique H9: an edit under an allowed line is an Ядро edit);
-  - a stock engine file (rule 8) and a hybrid file of the `dying` layer (removing it changes co-op);
+  - the mode facade and its two layers (coop_mode.script, coop_srv_mode.script, coop_hostplay_mode.script),
+    because they decide which process runs when_srv code;
+  - a file with entries in tools/layers_allow.txt, because code covered by an allowance can run in Core;
+  - a stock engine file. The current layer map has no `dying` rows. The gate treats a `dying` file as Core when
+    reading a map that has one;
   - xrCoop/coop_protocol.h (one protocol for both modes);
   - a route table gamedata/configs/coop_route*.ltx, unless both versions hold the same (section, key) pairs and every
-    changed value only turns `host` into `level` or back (both run on the co-op host: then srv); a key moved to another
-    section, added or removed is Ядро (critique H6, review 3 C10: the table is read as data, not as diff lines);
-  - a `gate-core` row of layers.txt (the 9 server scripts until step S4, critique H4);
-  - the file that defines a function of tools/srv_entry.txt (critique H5);
+    changed value only turns host into level or back (both run on the co-op host). Adding, removing or moving a key
+    to a different section counts as Core because the gate compares parsed tables;
+  - a file matched by a `gate-core` row in tools/layers.txt: the C++ mode entry files and the Lua mode scripts
+    for Server and Co-op. Both processes consult the mode entry points, so an edit requires both stands;
+  - the file that defines a function of tools/srv_entry.txt;
   - a srv or hostplay file that Ядро, stock (also the stock-patch scripts of engine/gamedata/scripts and
-    gamedata_gamma/scripts) or dying code reaches (tools/check_layers.core_reach, on the working tree): included by it
+    gamedata_gamma/scripts) reaches (tools/check_layers.core_reach, on the working tree): included by it
     (transitively: its code is compiled into Ядро), defining a function it calls (`ns::f`, `Class::f`, a bare call in
     its namespaces; an overload of an Ядро function counts too), a script it names (Lua, also a plain string of a
     dispatch table; a C++ string like lua_getglobal(L, "coop_dedicated"); a config's `coop_x.fn`), defining a global
@@ -80,15 +84,17 @@ the run, native=0, lua=0 and the same two HEAD ids. Uncommitted product changes 
 ran HEAD's build; its runner refuses to start on a dirty tree).
 
 exe_source (C12): the exe is engine-ci's build (byte for byte its _build/_game/bin_dbg/AnomalyDX11AVX.exe) and was built
-from engine HEAD: engine/src has no uncommitted file, every file of engine HEAD's src/ is in engine-ci with HEAD's
-content (raylink_build.h up to its build number; xrGame.vcxproj(.filters), which tools/ci_sync.py patches, aside), no
-source file engine HEAD lacks is left in engine-ci, and no engine-ci source changed after the exe was written. Nothing
-is trusted from a stamp: the CI tree is compared with HEAD (git's index of the engine-ci worktree names what is
-unchanged; only changed files are read).
+from engine HEAD: engine/src and engine/sdk have no uncommitted file, engine-ci is the detached linked engine worktree
+tools/ci_sync.py keeps, and the sync's own comparison (ci_sync.source_delta) finds every file of engine HEAD's src/ and
+sdk/ there with HEAD's content (raylink_build.h up to its build number; the project, filter and props files exactly),
+no build input engine HEAD lacks, and no file of HEAD's newer than the exe. Nothing is trusted from a stamp: the CI tree
+is compared with HEAD (git's index of the engine-ci worktree names what is unchanged; only changed files are read).
 
 Exit 0: every required mark is there. 1: a mark is missing or does not count, a commit is refused, a srv-only change
 moved or edited the co-op tests, or (--release) the exe is not engine HEAD's build. 2: git or an input file failed, or
-git printed a quoted path. 3 (--layers): tools/check_layers.py failed on the tree (printed first; the gate did not run).
+git printed a quoted path. 3 (--layers, --checks): tools/check_layers.py or tools/check_static.py failed on the tree
+(printed first; the gate did not run). --checks runs only the two checkers, on one model, each once (T and
+tools/check_all.cmd).
 """
 from __future__ import annotations
 
@@ -113,12 +119,6 @@ STAND_EXE = ("bin", "AnomalyCoopDX11AVX.exe")
 DEFAULT_EXE = DEFAULT_STAND.joinpath(*STAND_EXE)
 # engine-ci: the worktree tools/ci_sync.py fills and tools/build_guarded_fast.ps1 builds; the exe MSBuild writes
 CI_EXE = ("_build", "_game", "bin_dbg", "AnomalyDX11AVX.exe")
-CI_BUILD_HEADER = "src/xrCore/raylink_build.h"  # ci_sync writes the build number into the CI copy
-CI_BUILD_DEFINE = re.compile(rb"^#define RAYLINK_BUILD[ \t]+\d+[ \t]*$", re.M)
-CI_PATCHED = frozenset({"src/xrgame/xrgame.vcxproj", "src/xrgame/xrgame.vcxproj.filters"})  # ci_sync / vcxproj_add
-CI_SOURCE_EXT = (".cpp", ".h", ".hpp", ".inl", ".c", ".rc")
-# what the build reads from engine-ci: the sources and the SDK (its headers and libraries; review 4, B4/E4)
-CI_TREES = ("src", "sdk")
 PROTOCOL = "engine/src/xrCoop/coop_protocol.h"
 ROUTE = re.compile(r"^gamedata/configs/coop_route[^/]*\.ltx$", re.I)
 # the product: our gamedata layers and the engine's sources and gamedata (an engine README or CI edit needs no stand)
@@ -129,10 +129,10 @@ TESTS = "tests"
 # stand's scenarios (B12): an edit of them is an Ядро change
 GATE_FILES = frozenset([f"tools/{name}" for name in (
     "layers.txt", "layers_allow.txt", "srv_entry.txt", "persisted_keys.txt", "stock_files.txt", "check_layers.py",
-    "mod_names.txt", "gen_mod_names.py",
+    "check_static.py", "static_allow.txt", "fork_base.txt", "mod_names.txt", "gen_mod_names.py",
     "check_gates.py", "release.py", "stand_common.ps1", "stand_hostplay.ps1", "stand_srv.ps1", "ded_check.ps1",
     "mo2_stand.py", "anomaly_stand.py", "test_lua.cmd", "build_tests.cmd", "run_all_tests.cmd")] + ["tests/lua/run_all.lua"])
-GATE_DIRS = ("tools/stand/",)
+GATE_DIRS = ("tools/stand/", "tools/layers/", "tools/static_rules/")
 # the facade and its two layers: they decide in which process when_srv code runs (review 3, C5)
 MODE_FILES = frozenset({"gamedata/scripts/coop_mode.script", "gamedata/scripts/coop_srv_mode.script",
                         "gamedata/scripts/coop_hostplay_mode.script"})
@@ -141,8 +141,8 @@ MODE_FILES = frozenset({"gamedata/scripts/coop_mode.script", "gamedata/scripts/c
 # helpers it writes into the stand with (tools/mo2_stand.py: replace_file never writes through a hard link, R21);
 # tools/anomaly_stand.py makes the plain Anomaly stand, and an anomaly run trusts its check of the install
 SCENARIO_PATHS = ("tools/stand", "tools/stand_common.ps1", "tools/stand_hostplay.ps1", "tools/stand_srv.ps1",
-                  "tools/ded_check.ps1", "tools/check_gates.py", "tools/check_layers.py", "tools/mo2_stand.py",
-                  "tools/anomaly_stand.py")
+                  "tools/ded_check.ps1", "tools/check_gates.py", "tools/check_layers.py", "tools/layers",
+                  "tools/mo2_stand.py", "tools/anomaly_stand.py")
 # the mode cvars every stand profile runs with (tools/stand/stand_head.py writes them before each scenario; S2)
 PROFILE = "tools/stand/stand_profile.ltx"
 # the co-op tests and their runners: a srv-only change may add or edit only test_srv_* files there (B10)
@@ -458,7 +458,7 @@ def coop_tests(repo: pathlib.Path, ref: Optional[str]) -> Counter[str]:
     return names
 
 
-# ---- the exe: built from engine HEAD (review 3, C12) ------------------------------------------------------------------
+# ---- the exe: built from engine HEAD (C12) ---------------------------------------------------------------------------
 
 def sha256_of(path: pathlib.Path) -> Optional[str]:
     if not path.is_file():
@@ -474,83 +474,23 @@ def short(value: Optional[str]) -> str:
     return (value or "-")[:8]
 
 
-def blob_ids(data: bytes) -> tuple[str, str]:
-    """The git blob id of the bytes as they are and with CRLF read as LF (a core.autocrlf checkout)."""
-    return tuple(hashlib.sha1(b"blob %d\0" % len(d) + d).hexdigest()  # type: ignore[return-value]
-                 for d in (data, data.replace(b"\r\n", b"\n")))
-
-
-def ci_index(ci: pathlib.Path, trees: Sequence[str] = CI_TREES) -> Optional[tuple[dict[str, str], set[str], set[str]]]:
-    """(index blob of every tracked file under trees, files that differ from the index, untracked files) of the
-    engine-ci worktree; None when engine-ci is not a git worktree (then every file is read)."""
-    if not (ci / ".git").exists():
-        return None
-    index: dict[str, str] = {}
-    for item in git(ci, "ls-files", "-s", "-z", "--", *trees).split("\0"):
-        meta, _, path = item.partition("\t")
-        parts = meta.split()
-        if len(parts) == 3 and parts[2] == "0" and parts[0] != "160000":
-            index[path] = parts[1]
-    changed = {p for p in git(ci, "diff-files", "--name-only", "-z", "--", *trees).split("\0") if p}
-    others = {p for p in git(ci, "ls-files", "--others", "--exclude-standard", "-z", "--", *trees).split("\0") if p}
-    return index, changed, others
-
-
-# the one-line items tools/vcxproj_add.py writes into engine-ci's xrGame.vcxproj for our coop sources
-VCX_COOP_ITEM = re.compile(r'^\s*<(ClCompile|ClInclude) Include="coop\\([^"]+)" />\s*$')
-
-
-def vcxproj_problems(engine: pathlib.Path, ci: pathlib.Path) -> list[str]:
-    """engine-ci's xrGame.vcxproj builds what engine HEAD's does (review 4, B4/E3): the same text once the one-line coop
-    items tools/vcxproj_add.py writes are set aside (their order differs), the same set of coop sources compiled
-    (ClCompile; a ClInclude only lists a header), and each of them a file of engine HEAD. A define, a compiler option or a
-    source outside src/xrGame/coop that engine-ci alone compiles is a difference."""
-    rel = "src/xrGame/xrGame.vcxproj"
-    head_text = git_show(engine, f"HEAD:{rel}")
-    path = ci / rel
-    if not head_text:
-        return []
-    if not path.is_file():
-        return [f"engine-ci has no {rel}"]
-
-    def split(text: str) -> tuple[list[str], set[str]]:
-        rest, compiled = [], set()
-        for line in text.lstrip("﻿").replace("\r\n", "\n").split("\n"):
-            m = VCX_COOP_ITEM.match(line)
-            if m is None:
-                rest.append(line.rstrip())
-            elif m.group(1) == "ClCompile":
-                compiled.add(m.group(2).replace("\\", "/").lower())  # coop\srv\x.cpp -> srv/x.cpp
-        while rest and not rest[-1]:
-            rest.pop()  # a final line break (engine-ci's copy has none) builds the same
-        return rest, compiled
-
-    head_rest, head_compiled = split(head_text)
-    ci_rest, ci_compiled = split(path.read_bytes().decode("utf-8", "replace"))
-    problems = []
-    if head_rest != ci_rest:
-        changed = sum(1 for a, b in zip(head_rest, ci_rest) if a != b) + abs(len(head_rest) - len(ci_rest))
-        problems.append(f"engine-ci's {rel} differs from engine HEAD's beyond the coop items vcxproj_add writes "
-                        f"({changed} line(s)): a define, an option or a source only engine-ci builds")
-    heads = {p.lower() for p, _ in tree_blobs(engine, "HEAD", ["src/xrGame/coop"])}
-    only_ci = sorted(n for n in ci_compiled - head_compiled if f"src/xrgame/coop/{n}" not in heads)
-    if only_ci:
-        problems.append(f"engine-ci's {rel} compiles {len(only_ci)} coop source(s) engine HEAD does not have: "
-                        + ", ".join(only_ci[:5]))
-    lacking = sorted(head_compiled - ci_compiled)
-    if lacking:
-        problems.append(f"engine-ci's {rel} does not compile {len(lacking)} coop source(s) of engine HEAD: "
-                        + ", ".join(lacking[:5]))
-    return problems
+def listed(items: Sequence[str]) -> str:
+    return ", ".join(items[:5]) + (f" (+{len(items) - 5})" if len(items) > 5 else "")
 
 
 def exe_source(engine: Optional[pathlib.Path], exe: pathlib.Path, ci: pathlib.Path) -> tuple[str, list[str]]:
-    """(engine HEAD, []) when exe is engine-ci's build of engine HEAD's committed sources; ("", why) otherwise."""
+    """(engine HEAD, []) when exe is engine-ci's build of engine HEAD's committed sources; ("", why) otherwise.
+    engine-ci is compared with HEAD by tools/ci_sync.py's own inventory, the one the sync checks out: the gate keeps no
+    second list of build inputs and no exception beyond the build number the sync writes."""
+    # imported here: a repository that copies check_gates.py only for the runner inputs (--lua-stamp, --vcvars) needs
+    # no ci_sync.py
+    import ci_sync
+
     if engine is None or not (engine / ".git").exists():
         return "", ["no engine repository"]
     engine_head = head(engine)
     problems = []
-    dirty = dirty_lines(engine, list(CI_TREES))
+    dirty = dirty_lines(engine, list(ci_sync.SOURCE_ROOTS))
     if dirty:
         problems.append(f"engine/{dirty[0][3:].split('/')[0]} has {len(dirty)} uncommitted file(s) ({dirty[0][3:]} ...): "
                         "the exe must come from committed sources")
@@ -564,74 +504,28 @@ def exe_source(engine: Optional[pathlib.Path], exe: pathlib.Path, ci: pathlib.Pa
         if have != ci_hash:
             problems.append(f"the exe {short(have)} is not engine-ci's build {short(ci_hash)}: copy the build "
                             "(tools/stand_overlay.py) or build again")
-    built = ci_exe.stat().st_mtime
-    heads = dict(tree_blobs(engine, "HEAD", list(CI_TREES)))
-    known = ci_index(ci)
-    differ: list[str] = []
-    missing: list[str] = []
-    newer: list[str] = []
-    for path, blob in sorted(heads.items()):
-        low = path.lower()
-        target = ci / path
-        # review 4, B4/E2: every file is stat'ed before git's index is trusted: a build from an uncommitted edit that
-        # `git checkout` then put back matches the index again, but the checkout gave it a time after the exe's
-        try:
-            mtime = target.stat().st_mtime
-        except OSError:
-            missing.append(path)
-            continue
-        if mtime > built:
-            newer.append(path)
-        if low in CI_PATCHED:
-            continue  # vcxproj_problems below
-        if known is not None and path in known[0] and path not in known[1] and low != CI_BUILD_HEADER.lower():
-            if known[0][path] != blob:
-                differ.append(path)
-            continue  # unchanged since engine-ci's checkout: git's index holds its blob
-        try:
-            data = target.read_bytes()
-        except OSError:
-            missing.append(path)
-            continue
-        if low == CI_BUILD_HEADER.lower():
-            want = git_show(engine, f"HEAD:{path}").encode("utf-8").replace(b"\r\n", b"\n")
-            if CI_BUILD_DEFINE.sub(b"#define RAYLINK_BUILD N", data.replace(b"\r\n", b"\n")) != \
-                    CI_BUILD_DEFINE.sub(b"#define RAYLINK_BUILD N", want):
-                differ.append(path)
-        elif blob not in blob_ids(data):
-            differ.append(path)
-    heads_low = {p.lower() for p in heads}
-    extra = []
-    if known is not None:
-        candidates = set(known[0]) | known[2]
-    else:
-        candidates = set()
-        for tree in CI_TREES:
-            base = ci / tree
-            if base.is_dir():
-                candidates |= {p.relative_to(ci).as_posix() for p in base.rglob("*") if p.is_file()}
-    for path in sorted(candidates):
-        low = path.lower()
-        if low in heads_low or not (ci / path).is_file():
-            continue
-        # src: a source file the build may compile; sdk: any file (a library or a header the build links or includes)
-        if low.endswith(CI_SOURCE_EXT) or low.startswith("sdk/"):
-            extra.append(path)
-    problems += vcxproj_problems(engine, ci)
-
-    def names(items: list[str]) -> str:
-        return ", ".join(items[:5]) + (f" (+{len(items) - 5})" if len(items) > 5 else "")
-
-    if differ:
-        problems.append(f"engine-ci differs from engine HEAD in {len(differ)} file(s): {names(differ)} "
+    built = ci_exe.stat().st_mtime_ns
+    try:
+        # a plain copy inside another repository would answer with that repository's index and miss every extra file
+        ci_sync.verify_worktree(engine, ci)
+        delta = ci_sync.source_delta(engine, ci, engine_head)
+    except (ci_sync.SyncError, OSError) as error:
+        return "", problems + [f"engine-ci {ci} is not the engine worktree tools/ci_sync.py keeps: {error}"]
+    # every file is timed before git's index is trusted: a build from an uncommitted edit that `git checkout` then put
+    # back matches the index again, but the checkout gave it a time after the exe's
+    newer = sorted(name for name, mtime in delta.mtimes.items() if mtime > built)
+    if delta.differs:
+        problems.append(f"engine-ci differs from engine HEAD in {len(delta.differs)} file(s): {listed(delta.differs)} "
                         "(python tools/ci_sync.py --committed, then build)")
-    if missing:
-        problems.append(f"engine-ci lacks {len(missing)} file(s) of engine HEAD: {names(missing)}")
-    if extra:
-        problems.append(f"engine-ci holds {len(extra)} source file(s) engine HEAD does not have: {names(extra)} "
-                        "(ci_sync never deletes: remove them, or the build may compile them)")
+    if delta.missing:
+        problems.append(f"engine-ci lacks {len(delta.missing)} file(s) of engine HEAD: {listed(delta.missing)} "
+                        "(python tools/ci_sync.py --committed, then build)")
+    if delta.extra:
+        problems.append(f"engine-ci holds {len(delta.extra)} build input(s) engine HEAD does not have: "
+                        f"{listed(delta.extra)} (python tools/ci_sync.py --committed removes what its past checkouts "
+                        "left and names any other file: remove those, then build)")
     if newer:
-        problems.append(f"{len(newer)} engine-ci file(s) changed after the exe was built: {names(newer)} (build again)")
+        problems.append(f"{len(newer)} engine-ci file(s) changed after the exe was built: {listed(newer)} (build again)")
     return ("" if problems else engine_head), problems
 
 
@@ -816,22 +710,46 @@ def luajit_stamp(root: pathlib.Path) -> str:
     return digest.hexdigest()[:16]
 
 
-def vcvars() -> Optional[pathlib.Path]:
-    """vcvars64.bat of the MSVC every native test builds with (the runners and the engine slices): VCVARS when it is
-    set, else the newest Visual Studio or Build Tools with the x64 C++ tools, as vswhere (the installer's locator, in
-    its fixed place under %ProgramFiles(x86)%) finds it. None when there is no such install: the caller names VCVARS."""
-    named = os.environ.get("VCVARS")
-    if named:
-        return pathlib.Path(named).absolute()
+# the Visual Studio component every native build needs, and the two tools taken from that one install
+VS_CXX_TOOLS = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+VCVARS_IN_VS = ("VC", "Auxiliary", "Build", "vcvars64.bat")
+MSBUILD_IN_VS = ("MSBuild", "Current", "Bin", "MSBuild.exe")
+
+
+def visual_studio() -> Optional[pathlib.Path]:
+    """The folder of the newest Visual Studio or Build Tools with the x64 C++ tools, as vswhere (the installer's
+    locator, in its fixed place under %ProgramFiles(x86)%) names it; None when there is no such install. The one lookup
+    of the toolchain: vcvars() and msbuild() take their files from this install."""
     vswhere = pathlib.Path(os.environ.get("ProgramFiles(x86)", "")) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
     try:
-        found = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires",
-                                "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-find",
-                                r"VC\Auxiliary\Build\vcvars64.bat"], capture_output=True, text=True, timeout=60)
+        found = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires", VS_CXX_TOOLS, "-property",
+                                "installationPath"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     lines = found.stdout.strip().splitlines()
     return pathlib.Path(lines[0].strip()) if lines else None
+
+
+def visual_studio_file(variable: str, rel: Sequence[str]) -> Optional[pathlib.Path]:
+    """The variable's path when it is set, else rel in the Visual Studio install when that install has it."""
+    named = os.environ.get(variable)
+    if named:
+        return pathlib.Path(named).absolute()
+    install = visual_studio()
+    path = install.joinpath(*rel) if install else None
+    return path if path is not None and path.is_file() else None
+
+
+def vcvars() -> Optional[pathlib.Path]:
+    """vcvars64.bat of the MSVC every native test builds with (the runners and the engine slices): VCVARS when it is
+    set, else the one in visual_studio(). None when there is no such install: the caller names VCVARS."""
+    return visual_studio_file("VCVARS", VCVARS_IN_VS)
+
+
+def msbuild() -> Optional[pathlib.Path]:
+    """MSBuild.exe that tools/build_guarded_fast.ps1 builds engine-ci with: MSBUILD when it is set, else the one in
+    visual_studio(), the install of vcvars(). None when there is none: the caller names MSBUILD."""
+    return visual_studio_file("MSBUILD", MSBUILD_IN_VS)
 
 
 def gamma_scripts() -> Optional[pathlib.Path]:
@@ -1212,6 +1130,29 @@ def changed_tests(repo: pathlib.Path, base: str, end: Optional[str]) -> list[str
     return sorted(f for f in files if f)
 
 
+def layer_model(root: pathlib.Path) -> check_layers.Model:
+    """The layer model of the tree: built once, shared by check_layers, check_static and the gate."""
+    tools = root / "tools"
+    if not (tools / "layers.txt").is_file():
+        raise GateError(f"missing input file layers.txt: {tools / 'layers.txt'}")
+    names = check_layers.parse_names((tools / "srv_entry.txt").read_text(encoding="utf-8")) \
+        if (tools / "srv_entry.txt").is_file() else []
+    return check_layers.build(root, read_layers(tools / "layers.txt"), names)
+
+
+def run_checks(root: pathlib.Path, model: check_layers.Model) -> bool:
+    """check_layers, then check_static, both on the model, each once and both always: one run shows every finding."""
+    import check_static  # here, not at the top: the stand runner imports this module and never runs the checkers
+
+    layers_ok = check_layers.main(["--root", str(root)], model=model) == 0
+    static_ok = check_static.main(["--root", str(root)], model=model) == 0
+    if not layers_ok:
+        print("gates: tools/check_layers.py failed on the tree (above): fix it first")
+    if not static_ok:
+        print("gates: tools/check_static.py failed on the tree (above): fix it first")
+    return layers_ok and static_ok
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("range", nargs="?", help="git range A..B of this repository (default: the working tree vs HEAD)")
@@ -1221,7 +1162,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--release", action="store_true",
                     help="the range ships (tools/release.py): every mark always, and the exe must be engine HEAD's build")
     ap.add_argument("--layers", action="store_true",
-                    help="run tools/check_layers.py first on the same model (one model build instead of two)")
+                    help="run tools/check_layers.py and tools/check_static.py first on the same model (one model "
+                         "build for the three)")
+    ap.add_argument("--checks", action="store_true",
+                    help="run only tools/check_layers.py and tools/check_static.py on one model, each once (exit 3 "
+                         "when either fails)")
     ap.add_argument("--root", default=str(ROOT))
     ap.add_argument("--marks", help="folder of the marks (default <root>/temp/gates)")
     ap.add_argument("--exe", default=str(DEFAULT_EXE), help="the exe the marks must name (default: the stand's)")
@@ -1242,6 +1187,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help="print luajit_stamp=<the stamp of the LuaJIT library tools/test_luajit.cmd builds>")
     ap.add_argument("--vcvars", action="store_true",
                     help="print vcvars=<the vcvars64.bat the native tests build with> (empty when there is none)")
+    ap.add_argument("--msbuild", action="store_true",
+                    help="print msbuild=<the MSBuild.exe tools/build_guarded_fast.ps1 builds engine-ci with> (empty "
+                         "when there is none)")
     ap.add_argument("--gamma-scripts", action="store_true",
                     help="print gamma=<the G.A.M.M.A. scripts the Lua tests read> (empty when there are none)")
     ap.add_argument("--script-inputs", action="store_true",
@@ -1252,7 +1200,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     marks = pathlib.Path(args.marks) if args.marks else root / "temp" / "gates"
     ci = pathlib.Path(args.ci) if args.ci else root / "engine-ci"
     # the runners' inputs, printed as name=value lines for a cmd "for /f"; several may be asked at once
-    if args.lua_stamp or args.lj_vm or args.luajit_stamp or args.vcvars or args.gamma_scripts or args.script_inputs:
+    if (args.lua_stamp or args.lj_vm or args.luajit_stamp or args.vcvars or args.msbuild or args.gamma_scripts
+            or args.script_inputs):
         if args.lua_stamp:
             print(f"lib={lua51_lib(root)}")
             print(f"stamp={lua_stamp(root)}")
@@ -1262,6 +1211,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"luajit_stamp={luajit_stamp(root)}")
         if args.vcvars:
             print(f"vcvars={vcvars() or ''}")
+        if args.msbuild:
+            print(f"msbuild={msbuild() or ''}")
         if args.gamma_scripts:
             print(f"gamma={gamma_scripts() or ''}")
         if args.script_inputs:
@@ -1281,16 +1232,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"gates: {line}")
             return 0 if source else 1
         model = None
-        if args.layers:
-            tools = root / "tools"
-            if not (tools / "layers.txt").is_file():
-                raise GateError(f"missing input file layers.txt: {tools / 'layers.txt'}")
-            names = check_layers.parse_names((tools / "srv_entry.txt").read_text(encoding="utf-8")) \
-                if (tools / "srv_entry.txt").is_file() else []
-            model = check_layers.build(root, read_layers(tools / "layers.txt"), names)
-            if check_layers.main(["--root", str(root)], model=model) != 0:
-                print("gates: tools/check_layers.py failed on the tree (above): fix it first")
+        if args.layers or args.checks:
+            model = layer_model(root)
+            if not run_checks(root, model):
                 return 3
+            if args.checks:
+                return 0
         result = evaluate(root, args.range, args.engine_range, marks, pathlib.Path(args.exe), args.per_commit,
                           args.release, pathlib.Path(args.stand), ci, model)
     except GateError as error:

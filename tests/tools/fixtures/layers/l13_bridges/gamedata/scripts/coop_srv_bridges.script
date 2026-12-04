@@ -1,0 +1,6 @@
+-- Сервер (srv): the server layer takes a bridge from levels.map_servers(), not from a literal
+local LAST = 0X107
+
+function far(from, owner_peer)
+	return 256 == from or owner_peer ~= 0x100
+end
