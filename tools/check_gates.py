@@ -69,7 +69,7 @@ on success:
   stand_foreign=<coop scripts a GAMMA mod ships>  profile_sha256=<the mode cvars written into the stand's profiles>
 A stand mark counts only with its own mode, dirty=0, every scenario of its runner (SCENARIOS below), the same two HEAD
 ids (the range's ends), the same exe (--exe, default the stand's exe) at the stand's own path (--stand, default
-E:\\RayLinkGames\\GAMMA\\game-dev: a run on another folder does not count), exe_source equal to engine HEAD, stand_extra=0,
+C:\\RayLinkGames\\GAMMA\\game-dev: a run on another folder does not count), exe_source equal to engine HEAD, stand_extra=0,
 stand_fingerprint equal to the stand's now, scenarios_sha256 equal to the digest of HEAD's blobs of SCENARIO_PATHS
 (the scenarios, the runners, and check_gates.py / check_layers.py, which the runner imports), gamedata_sha256 equal to
 the digest of HEAD's deployable gamedata (gamedata, gamedata_gamma, the engine's gamedata) and profile_sha256 equal to
@@ -108,7 +108,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # -I leaves th
 import check_layers  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEFAULT_STAND = pathlib.Path(r"E:\RayLinkGames\GAMMA\game-dev")
+DEFAULT_STAND = pathlib.Path(r"C:\RayLinkGames\GAMMA\game-dev")
 STAND_EXE = ("bin", "AnomalyCoopDX11AVX.exe")
 DEFAULT_EXE = DEFAULT_STAND.joinpath(*STAND_EXE)
 # engine-ci: the worktree tools/ci_sync.py fills and tools/build_guarded_fast.ps1 builds; the exe MSBuild writes

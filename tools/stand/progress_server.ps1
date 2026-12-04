@@ -1,7 +1,7 @@
 # Dev 57 F5-PRG-5, Server. The map server makes the corpse and reports facts to the world keeper.
 # Run on the prepared stand through tools\stand_srv.ps1 after integration.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [ValidateRange(1024, 65535)][int]$Port = 28001,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
 $Stand = (Get-StandFullPath $Stand).TrimEnd('\')
-if ($Stand -ne 'E:\RayLinkGames\GAMMA\game-dev') { throw 'use the game-dev stand' }
+if ($Stand -ne 'C:\RayLinkGames\GAMMA\game-dev') { throw 'use the game-dev stand' }
 Assert-NoJunction -Dir $Stand
 
 $exe = Join-Path $Stand 'bin\AnomalyCoopDX11AVX.exe'

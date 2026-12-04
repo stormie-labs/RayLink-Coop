@@ -1,7 +1,7 @@
 # Dev 57 / K-61, co-op. Run through tools\stand_hostplay.ps1 after integrating the scenario.
 # -DryRun exercises the log verdict without touching the stand or starting a game.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [int]$Port = 27986,
     [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 900,

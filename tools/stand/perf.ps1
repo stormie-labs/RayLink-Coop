@@ -6,7 +6,7 @@
 #           powershell -ExecutionPolicy Bypass -File tools\stand\perf.ps1 -Mode server [-Save <stem> | new] [-Lua] [-Tag run1]
 # The probe arms 20 s after the world is up (warm-up); the window is -WindowS seconds after that.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [Parameter(Mandatory = $true)][ValidateSet('coop', 'server')][string]$Mode,
     [string]$Save = 'new',                # Server: new | <save stem>; Coop: the host's save (required)
     [switch]$Lua,                         # -coop_perf_lua: coop_route's timing on for the window

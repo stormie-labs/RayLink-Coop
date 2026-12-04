@@ -15,7 +15,7 @@
 # нет квестов"); build 55 let the client make an empty answer's list itself; S5 (A-S5S) wants the map server to make it.
 #   powershell -ExecutionPolicy Bypass -File tools\stand\taskboard_ws.ps1 [-Port 27982] [-Tag b57]
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\GAMMA\game-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27982,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'tb',
     [int]$UpTimeoutS = 600,

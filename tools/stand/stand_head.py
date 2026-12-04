@@ -11,7 +11,7 @@ only, its own backup folder (head_backup_anomaly); a plain install gets no G.A.M
 links refuse a stand of the other kind. deploy and check print stand_kind= too.
 
 Hard links (TZ.md R21, round 5 of the layer guard): the launcher builds the stand from hard links to the mods' own
-files (E:\\RayLinkGames\\GAMMA\\mo2\\mods: about 60,700 of 61,800 stand files). No command here ever writes into an existing
+files (C:\\RayLinkGames\\GAMMA\\mo2\\mods: about 60,700 of 61,800 stand files). No command here ever writes into an existing
 stand file: deploy, profile and the leftover and restore steps delete the old name first (read-only-safe, the mod's
 read-only attribute stays) and a new file takes the name (tools/mo2_stand.py replace_file / remove_file). Before its
 first write deploy checks that every name it will delete can be deleted now (a running game holds its files): if one
@@ -813,7 +813,7 @@ def check(root: pathlib.Path, stand: pathlib.Path, backup: pathlib.Path, ci: pat
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("command", choices=["deploy", "check", "profile", "links"])
-    ap.add_argument("--stand", required=True, help="the stand's game root (E:\\RayLinkGames\\GAMMA\\game-dev)")
+    ap.add_argument("--stand", required=True, help="the stand's game root (C:\\RayLinkGames\\GAMMA\\game-dev)")
     ap.add_argument("--kind", choices=sorted(KIND_LAYERS), default=DEFAULT_KIND,
                     help="the build the stand runs: gamma (the launcher's stand) or anomaly (tools/anomaly_stand.py)")
     ap.add_argument("--backup", help="where replaced and removed files go (default temp/stand/head_backup, "

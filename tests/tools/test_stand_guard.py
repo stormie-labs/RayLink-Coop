@@ -16,13 +16,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which("powershell")
 pytestmark = pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell required")
-STAND = r"E:\RayLinkGames\GAMMA\game-dev"
+STAND = r"C:\RayLinkGames\GAMMA\game-dev"
 
 # name, game (Id, Path, HasExited or "throw"), the system's path for it, still alive by id, expected foreign
 CASES = (
     ("stand-bin", {"Id": 1, "Path": STAND + r"\bin\AnomalyCoopDX11AVX.exe", "HasExited": False}, None, True, False),
     ("stand-run-dir", {"Id": 2, "Path": STAND + r"\zz_s7_ab\bin\AnomalyCoopDX11AVX.exe", "HasExited": False}, None, True, False),
-    ("owner-game", {"Id": 3, "Path": r"E:\RayLinkGames\GAMMA\game\bin\AnomalyCoopDX11AVX.exe", "HasExited": False}, None, True, True),
+    ("owner-game", {"Id": 3, "Path": r"C:\RayLinkGames\GAMMA\game\bin\AnomalyCoopDX11AVX.exe", "HasExited": False}, None, True, True),
     ("prefix-not-folder", {"Id": 4, "Path": STAND + r"-old\bin\AnomalyCoopDX11AVX.exe", "HasExited": False}, None, True, True),
     ("closing-no-path", {"Id": 5, "Path": None, "HasExited": True}, None, False, False),
     ("no-path-system-names-stand", {"Id": 6, "Path": None, "HasExited": False}, STAND + r"\bin_b\AnomalyCoopDX11AVX.exe", True, False),
