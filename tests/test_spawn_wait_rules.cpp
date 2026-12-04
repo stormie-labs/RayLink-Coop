@@ -1,6 +1,8 @@
-// Anomaly Coop unit tests: a spawn whose id a game object on its way out still holds waits for it, and a stale copy in the
-// way of a spawn leaves the level. Rules: xrCoop/coop_spawn_wait_rules.h; engine: coop_events.cpp client_spawn_gate and
-// client_evict_stale, Level_network_spawn.cpp cl_Process_Spawn (re-queues a waiting M_SPAWN into game_events).
+// Anomaly Coop unit tests: a spawn whose id a game object on its way out still holds waits for it, a stale copy in the
+// way of a spawn leaves the level (after a short wait, without what lives on elsewhere), and an object is not handed to a
+// game object that is on its way out. Rules: xrCoop/coop_spawn_wait_rules.h; engine: coop_events.cpp client_spawn_gate,
+// client_evict_stale and client_hold_event, Level_network_spawn.cpp cl_Process_Spawn (re-queues a waiting M_SPAWN into
+// game_events), Level.cpp ProcessGameEvents (re-queues a held M_EVENT).
 // The first crash it guards (Server mode, a player's client): "Object with ID already exists! ID=19465
 // self=sim_default_stalker_019465 other=sim_default_stalker_019465", the same for 19468, then the process died in the stock
 // soft fail of the half-made stalker.
@@ -138,14 +140,21 @@ TEST(spawn_wait_item_waits_for_its_dying_holder)
 // entity of another section, whose spawn comes now (an NPC of a map the player just entered, an ammo box of a reused item
 // id). The stock net_Spawn would refuse the spawn while the copy holds the id, and nothing else ever takes the copy away: it
 // stood in its spawn pose without snapshots and took no damage, and the entity of the id never got its object on this
-// client until a rejoin. The copy leaves this level at once (Evict), the spawn waits for it as for any object on its way out,
-// and the next frame makes it.
+// client until a rejoin. The spawn waits kEvictAfterFrames frames (a destroy of the copy that comes late still takes it the
+// stock way), then the copy leaves this level (Evict), the spawn waits for it as for any object on its way out, and the next
+// frame makes it.
 TEST(spawn_wait_stale_copy_under_the_id_leaves_and_the_spawn_is_made)
 {
 	sw::WaitBook book;
 	const uint16_t npc = 31007;
 	uint32_t frame = 4000;
 	CHECK_EQ(ident::spawn_verdict(true, true, true, false), ident::Spawn::Make);
+	for (uint32_t i = 0; i < sw::kEvictAfterFrames; ++i, ++frame)
+	{
+		CHECK_EQ(free_entity(true, false, false, book.waited(npc, frame)), sw::Verdict::Wait);
+		book.wait(npc, frame);
+	}
+	CHECK_EQ(book.waited(npc, frame), sw::kEvictAfterFrames);
 	CHECK_EQ(free_entity(true, false, false, book.waited(npc, frame)), sw::Verdict::Evict);
 	book.wait(npc, frame);
 	// the same frame: a second spawn of the id meets the copy marked for destruction
@@ -156,21 +165,49 @@ TEST(spawn_wait_stale_copy_under_the_id_leaves_and_the_spawn_is_made)
 	CHECK_EQ(book.size(), size_t(0));
 }
 
+// Both modes: the old path let a destroy of the copy come a few frames late; the eviction keeps that. The copy's GE_DESTROY
+// comes while the spawn waits: the copy is on its way out the stock way, nothing is evicted, the spawn is made after it. Had
+// the copy been evicted at once, such a late destroy would have reached the NEW object under the id.
+TEST(spawn_wait_late_destroy_of_a_stale_copy_within_the_wait_takes_it_the_stock_way)
+{
+	sw::WaitBook book;
+	const uint16_t npc = 31008;
+	uint32_t frame = 600;
+	CHECK_EQ(free_entity(true, false, false, book.waited(npc, frame)), sw::Verdict::Wait);
+	book.wait(npc, frame);
+	++frame; // its GE_DESTROY came in this frame's pump, before the re-queued spawn
+	CHECK_EQ(free_entity(true, true, false, book.waited(npc, frame)), sw::Verdict::Wait);
+	book.wait(npc, frame);
+	++frame;
+	CHECK_EQ(free_entity(false, false, false, book.waited(npc, frame)), sw::Verdict::Make);
+	// the same for a stale copy under the holder's id
+	CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::OtherKind, 0), sw::Verdict::Wait);
+	CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::Leaving, 1), sw::Verdict::Wait);
+	CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::SameKind, 2), sw::Verdict::Make);
+}
+
 // Both modes: an item of an NPC comes online while the NPC's id is still held by a stale copy of another section (the
 // item's spawn ran before its holder's: the holder waited for its models). Made now, its ownership event would go to the
-// copy and leave with it. The copy leaves at once and the item waits for its holder like for any dying one.
+// copy and leave with it. After the short wait the copy leaves and the item waits for its holder like for any dying one.
 TEST(spawn_wait_item_whose_holder_id_a_stale_copy_holds_evicts_it_and_waits)
 {
 	sw::WaitBook book;
 	const uint16_t item = 31010;
 	uint32_t frame = 50;
+	for (uint32_t i = 0; i < sw::kEvictAfterFrames; ++i, ++frame)
+	{
+		CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::OtherKind, book.waited(item, frame)),
+		    sw::Verdict::Wait);
+		book.wait(item, frame);
+	}
 	CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::OtherKind, book.waited(item, frame)), sw::Verdict::Evict);
 	book.wait(item, frame);
 	CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::Leaving, book.waited(item, frame)), sw::Verdict::Wait);
 	++frame; // the holder's spawn re-runs first and is made
 	CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::SameKind, book.waited(item, frame)), sw::Verdict::Make);
 	// its own id and its holder's both held by stale copies: one verdict, both leave
-	CHECK_EQ(gate(true, true, true, true, false, false, sw::Holder::OtherKind, 0), sw::Verdict::Evict);
+	CHECK_EQ(gate(true, true, true, true, false, false, sw::Holder::OtherKind, sw::kEvictAfterFrames), sw::Verdict::Evict);
+	CHECK_EQ(gate(true, true, true, true, false, false, sw::Holder::OtherKind, 0), sw::Verdict::Wait);
 }
 
 // Both modes: a copy that may not leave by this rule (the player's own character, or what carries it) keeps the bounded
@@ -190,7 +227,9 @@ TEST(spawn_wait_stale_copy_that_may_not_leave_keeps_the_bounded_wait)
 // frames at most; then the spawn is not made, logged, as any wait.
 TEST(spawn_wait_eviction_is_bounded)
 {
-	CHECK_EQ(free_entity(true, false, false, 1), sw::Verdict::Evict);
+	CHECK_EQ(free_entity(true, false, false, sw::kEvictAfterFrames - 1), sw::Verdict::Wait);
+	CHECK_EQ(free_entity(true, false, false, sw::kEvictAfterFrames), sw::Verdict::Evict);
+	CHECK_EQ(free_entity(true, false, false, sw::kEvictAfterFrames + 1), sw::Verdict::Evict);
 	CHECK_EQ(free_entity(true, false, false, sw::kMaxWaitFrames - 1), sw::Verdict::Evict);
 	CHECK_EQ(free_entity(true, false, false, sw::kMaxWaitFrames), sw::Verdict::GiveUp);
 	CHECK_EQ(gate(true, true, true, false, false, false, sw::Holder::OtherKind, sw::kMaxWaitFrames), sw::Verdict::GiveUp);
@@ -198,6 +237,8 @@ TEST(spawn_wait_eviction_is_bounded)
 
 static_assert(sw::kMaxWaitFrames >= 2u, "a spawn may wait more than the one frame the destroy queue needs");
 static_assert(sw::kForgetAfterFrames > sw::kMaxWaitFrames, "a wait in progress is never forgotten");
+static_assert(sw::kEvictAfterFrames >= 1u, "a destroy of a stale copy that comes a frame late still takes it");
+static_assert(sw::kEvictAfterFrames + 2u <= sw::kMaxWaitFrames, "an evicted copy leaves before the spawn gives up");
 
 TEST(spawn_wait_is_bounded)
 {
@@ -264,6 +305,62 @@ TEST(spawn_wait_eviction_plan_takes_what_the_copy_holds_first)
 	CHECK_EQ(plan[step_of(plan, 903)].holder, uint16_t(901));
 	CHECK_EQ(step_of(plan, 904), plan.size());
 	CHECK_EQ(step_of(plan, 905), plan.size());
+	// nothing it holds lives on elsewhere (no live list): all of it is destroyed
+	for (const sw::EvictStep& s : plan)
+		CHECK(s.destroy);
+}
+
+// Both modes: a child of the stale copy whose entity lives on with the level's server (same section, online) and is held
+// there by something that is not destroyed with the copy (another NPC, a box, nobody) is only taken out of the copy: it
+// lies free here with all it holds. Destroyed, it would be missing on this client until a rejoin: no spawn of it comes
+// again (the server has it). A child whose entity is gone, of another section or offline is destroyed as before, and so is
+// one the server holds in the copy's id (the new entity of that id, whose spawn the eviction makes way for) or in another
+// destroyed object.
+TEST(spawn_wait_eviction_plan_only_takes_out_a_child_whose_entity_lives_on)
+{
+	// copy 900 holds: 901 (its entity is held by NPC 905 on the server) holding 903; 902 (no entity: not listed);
+	// 906 (its entity lies free on the server); 907 (its entity is held by 900, the new entity of the copy's id);
+	// 908 (its entity is held by 902, destroyed with the copy)
+	const Held held{{901, 900}, {902, 900}, {903, 901}, {906, 900}, {907, 900}, {908, 900}};
+	const sw::LiveList live{{901, 905}, {903, 901}, {906, sw::kNoHolder}, {907, 900}, {908, 902}};
+	const std::vector<sw::EvictStep> plan = sw::eviction_plan(900, sw::kNoHolder, held, live);
+	REQUIRE(plan.size() == 6u);
+	CHECK_EQ(plan.back().id, uint16_t(900));
+	CHECK(plan.back().destroy);
+	CHECK_EQ(plan[step_of(plan, 901)].holder, uint16_t(900));
+	CHECK(!plan[step_of(plan, 901)].destroy);
+	CHECK_EQ(step_of(plan, 903), plan.size()); // it stays in 901, which lies free
+	CHECK(plan[step_of(plan, 902)].destroy);
+	CHECK(!plan[step_of(plan, 906)].destroy);
+	CHECK_EQ(plan[step_of(plan, 906)].holder, uint16_t(900));
+	CHECK(plan[step_of(plan, 907)].destroy);
+	CHECK(plan[step_of(plan, 908)].destroy);
+	// still each object after all it holds
+	for (const uint16_t id : {901, 902, 906, 907, 908})
+		CHECK(step_of(plan, id) < step_of(plan, 900));
+}
+
+// The server's holder of a child may be another child that stays: then it stays too (one kept child can keep another, never
+// the reverse). The copy itself is never kept, whatever the list says.
+TEST(spawn_wait_eviction_plan_keeps_a_child_held_by_a_kept_one_and_never_the_copy)
+{
+	// copy 909 holds 910 (held by 911 on the server), 911 (free on the server), 912 (held by 913 there), 913 (no entity)
+	const Held held{{910, 909}, {911, 909}, {912, 909}, {913, 909}};
+	const sw::LiveList live{{909, sw::kNoHolder}, {910, 911}, {911, sw::kNoHolder}, {912, 913}};
+	const std::vector<sw::EvictStep> plan = sw::eviction_plan(909, sw::kNoHolder, held, live);
+	REQUIRE(plan.size() == 5u);
+	CHECK_EQ(plan.back().id, uint16_t(909));
+	CHECK(plan.back().destroy);
+	CHECK(!plan[step_of(plan, 910)].destroy);
+	CHECK(!plan[step_of(plan, 911)].destroy);
+	CHECK(plan[step_of(plan, 912)].destroy);
+	CHECK(plan[step_of(plan, 913)].destroy);
+	// a held copy listed as living on: still taken out of its holder and destroyed
+	const std::vector<sw::EvictStep> held_copy =
+	    sw::eviction_plan(700, 1, Held{{700, 1}}, sw::LiveList{{700, sw::kNoHolder}});
+	REQUIRE(held_copy.size() == 1u);
+	CHECK_EQ(held_copy[0].holder, uint16_t(1));
+	CHECK(held_copy[0].destroy);
 }
 
 // A stale item copy in the inventory of a live NPC: taken out of it and destroyed; the NPC and its other items stay.
@@ -285,6 +382,68 @@ TEST(spawn_wait_eviction_plan_ends_on_a_holder_loop)
 	CHECK(step_of(plan, 11) < step_of(plan, 10));
 }
 
+// Both modes, the crash of the eviction (and of the older wait for a dying object): a spawn evicts the stale copy 200, the
+// M_SPAWN goes back into the queue, and later in the same pass the server's GE_OWNERSHIP_TAKE (or GE_TRADE_BUY) of item 301
+// for the NEW entity of id 200 runs. The level still finds the copy under 200 (it leaves at the destroy queue) and its
+// handler attached 301 to it: the copy's children are swept only when its destroy is registered, so 301 kept a pointer to
+// the freed copy and the next update of 301 crashed. The hand-over waits for the next frame, where id 200 is the new object.
+// A later take-out for the same id in that pass waits too, so the two keep their order; anything else runs as it comes.
+TEST(spawn_wait_hand_over_to_an_evicted_copy_runs_at_the_next_frame_on_the_new_object)
+{
+	sw::WaitBook events;
+	const uint16_t npc = 200;
+	uint32_t frame = 7000;
+	// the spawn of the new entity evicts the copy (it waited kEvictAfterFrames frames): the copy is on its way out
+	CHECK_EQ(free_entity(true, false, false, sw::kEvictAfterFrames), sw::Verdict::Evict);
+	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, events.waits_in(npc, frame),
+	    events.waited(npc, frame)));
+	events.wait(npc, frame);
+	CHECK(events.waits_in(npc, frame));
+	CHECK(sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, events.waits_in(npc, frame),
+	    events.waited(npc, frame)));
+	CHECK(!sw::event_waits(true, sw::EventKind::Other, sw::Holder::Leaving, true, true, 0)); // a hit, a destroy: as they come
+	++frame; // the destroy queue freed the copy; the re-queued M_SPAWN ran first and made the new object
+	CHECK_EQ(free_entity(false, false, false, sw::kEvictAfterFrames + 1), sw::Verdict::Make);
+	CHECK(!events.waits_in(npc, frame));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::SameKind, true, events.waits_in(npc, frame),
+	    events.waited(npc, frame)));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::SameKind, true, events.waits_in(npc, frame),
+	    events.waited(npc, frame)));
+	events.done(npc);
+	CHECK_EQ(events.size(), size_t(0));
+}
+
+// Both modes: the same holds while the stale copy still waits to be evicted (kEvictAfterFrames) and stays under the id of
+// the new entity: what the server hands to that entity would go into the copy and be destroyed with it. A copy that may
+// not leave (the player's own character, what carries it) gets it as before. A take-out with no hand-over held for the id
+// in this frame runs as it comes: the stock destroy order takes things out before their holder's destroy.
+TEST(spawn_wait_hand_over_waits_only_for_an_object_in_the_way)
+{
+	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::OtherKind, true, false, 0));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::OtherKind, false, false, 0));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::SameKind, true, false, 0));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::None, true, false, 0));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, false, 0));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, true, false, 0));
+	CHECK(sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, true, true, 0));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, false, true, 0));
+	// bounded: an object that does not go when it should gets the event the stock way (it is not freed under it)
+	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, false, sw::kMaxWaitFrames - 1));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, false, sw::kMaxWaitFrames));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, true, sw::kMaxWaitFrames));
+}
+
+// The co-op host, the world server, a map server's own decisions and single player: every event runs as it comes.
+TEST(spawn_wait_events_outside_a_mirror_are_stock)
+{
+	const sw::Holder holders[] = {sw::Holder::None, sw::Holder::Leaving, sw::Holder::SameKind, sw::Holder::OtherKind};
+	const sw::EventKind kinds[] = {sw::EventKind::Other, sw::EventKind::HandOver, sw::EventKind::TakeOut};
+	for (const sw::EventKind k : kinds)
+		for (const sw::Holder h : holders)
+			for (int m = 0; m < 4; ++m)
+				CHECK(!sw::event_waits(false, k, h, (m & 1) != 0, (m & 2) != 0, 0));
+}
+
 TEST(spawn_wait_book_counts_frames_and_forgets)
 {
 	sw::WaitBook book;
@@ -295,6 +454,10 @@ TEST(spawn_wait_book_counts_frames_and_forgets)
 	book.wait(7, 13);
 	CHECK_EQ(book.waited(7, 14), 3u);
 	CHECK_EQ(book.waited(8, 14), 0u);
+	// a wait in this very frame (a later event of the same id keeps its place behind it)
+	CHECK(book.waits_in(7, 13));
+	CHECK(!book.waits_in(7, 14));
+	CHECK(!book.waits_in(8, 13));
 	// a wait whose spawn never came back (the stock pipeline dropped it) is forgotten
 	CHECK_EQ(book.waited(7, 13 + sw::kForgetAfterFrames), 3u);
 	CHECK_EQ(book.waited(7, 14 + sw::kForgetAfterFrames), 0u);
