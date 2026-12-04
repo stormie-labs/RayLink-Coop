@@ -197,6 +197,22 @@ local function install_squad()
 			return unpack(result)
 		end
 	end)
+	-- A squad wiped out in a fight releases itself here, when its last member is gone, never through remove_squad. Its
+	-- policy goes with it, or it stays in the save for good and the update writes it onto the next squad given that id.
+	-- The squad's entity outlives the call (safe_release_manager releases it on a later update).
+	C.wrap(m.sim_squad_scripted, "remove_npc", "npcrel.squad_emptied", function(original)
+		return function(squad, ...)
+			local result = { original(squad, ...) }
+			if enter_session() and owner() and squad:npc_count() == 0 then
+				local sid = C.hid(squad.id)
+				if sid ~= nil and policies[sid] then
+					policies[sid], applied[sid] = nil, nil
+					C.publish("npcrel_policy", { s = sid, x = true })
+				end
+			end
+			return unpack(result)
+		end
+	end)
 end
 
 local function chosen(who)

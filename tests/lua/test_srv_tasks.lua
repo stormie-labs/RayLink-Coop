@@ -685,5 +685,61 @@ do
 		"the shipped policy has no row for the guarded offer records")
 end
 
+-------------------------------------------------------------------------------
+print("== the world server's record of the map servers' effects it ran stays bounded (map_seen, in the save)")
+do
+	local T = Hm.env.coop_srv_tasks._test or {}
+	local KEEP, MAX, PRUNE = T.SEEN_KEEP_S or 2 * 24 * 3600, T.SEEN_MAX or 10000, T.SEEN_PRUNE_MS or 60000
+	local seen = Hm.env.coop_tasks_rewards.map_seen()
+	local function count() local n = 0 for _ in pairs(seen) do n = n + 1 end return n end
+	local clock = os.time()
+	local real_os = rawget(Hm.env, "os")
+	Hm.env.os = setmetatable({ time = function() return clock end }, { __index = os })
+	local q = 0
+	local function effect(epoch)
+		q = q + 1
+		Hm.handlers.coop_rep_map(Hm.env.coop_main.encode({ k = "stat", f = "rept", e = epoch or "long", q = q, i = 500, n = -1,
+			t = "" }), BRIDGE)
+	end
+	-- a long session: a map server sends one effect after another (kills' statistics, rewards), a minute per thousand; the
+	-- player's machine starts from a fresh record (an earlier case here sent it a hand-made effect number)
+	Cm.env.coop_tasks_mirror.load_answered({})
+	local rept = Cm.rept
+	local N = MAX + 5000
+	collectgarbage("collect")
+	local heap = collectgarbage("count")
+	for i = 1, N do
+		effect()
+		if i % 100 == 0 then pump(); Hm.sent = {}; Ms.sent = {}; Cm.sent = {} end
+		if i % 1000 == 0 then NOW = NOW + PRUNE; clock = clock + 60 end
+	end
+	pump()
+	collectgarbage("collect")
+	print(string.format("  Lua heap %.0f KB -> %.0f KB over %d effects, %d keys kept", heap, collectgarbage("count"), N, count()))
+	check(Cm.rept == rept - N, "every effect reached the player once (" .. (rept - Cm.rept) .. " of " .. N .. ")")
+	check(count() <= MAX + 1000, "the world server keeps at most " .. MAX .. " keys and what came in a minute (" .. count() .. ")")
+	-- the newest are kept: an effect sent again is answered, not run again
+	Hm.handlers.coop_rep_map(Hm.env.coop_main.encode({ k = "stat", f = "rept", e = "long", q = q, i = 500, n = -1, t = "" }), BRIDGE)
+	pump()
+	check(Cm.rept == rept - N, "a recent effect sent again still runs once")
+	-- a key saved before keys had a time counts from now
+	seen["257:legacy:1"] = true
+	NOW = NOW + PRUNE
+	effect("later")
+	check(type(seen["257:legacy:1"]) == "number", "a key saved without its time is kept and timed from now")
+	-- days later every old key goes
+	clock = clock + KEEP + 1
+	NOW = NOW + PRUNE
+	effect("days_later")
+	check(count() == 1 and seen["257:days_later:" .. q] ~= nil,
+		"keys older than " .. KEEP .. " s go: only the newest stays (" .. count() .. ")")
+	local saved = {}
+	Hm.env.coop_tasks.save_effects(saved)
+	Hm.env.coop_tasks.load_effects(saved)
+	check(Hm.env.coop_tasks_rewards.map_seen()["257:days_later:" .. q] ~= nil, "the timed keys survive the save and load")
+	Hm.env.os = real_os
+	pump()
+end
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 if FAILS > 0 then os.exit(1) end
