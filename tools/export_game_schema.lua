@@ -4,7 +4,7 @@
 	(= temp\lua\runlua.exe tools\export_game_schema.lua; runlua.exe passes no arguments, the knobs are environment variables:
 	 COOP_SCHEMA_OUT   the output file (default gamedata/configs/coop/game_schema.json)
 	 COOP_STOCK_TEXT   a folder with the stock string tables <lang>\st_mm_faction_select.xml (default: ..\anomaly-ref\unpacked\
-	                   configs\text, then C:\RayLinkGames\stands\gamma-dev\gamedata\configs\text))
+	                   configs\text). Only the stock game's: a G.A.M.M.A. game renames the difficulties ("Rookie (Easy)"))
 	Loaded with EXPORT_GAME_SCHEMA_AS_LIBRARY = true it only returns its functions (tests\lua\test_game_schema_export.lua).
 
 	What it reads, all of it as the game has it now:
@@ -31,7 +31,8 @@ M.OUT = os.getenv("COOP_SCHEMA_OUT") or "gamedata/configs/coop/game_schema.json"
 M.LANGS = { "rus", "eng" }
 M.REPO_TEXT = { "st_coop_game.xml", "st_coop_newgame.xml" }
 M.STOCK_TEXT = "st_mm_faction_select.xml"
-M.STOCK_DIRS = { os.getenv("COOP_STOCK_TEXT"), "../anomaly-ref/unpacked/configs/text", "C:/RayLinkGames/stands/gamma-dev/gamedata/configs/text" }
+-- false, not nil, for an unset variable: the list keeps its length
+M.STOCK_DIRS = { os.getenv("COOP_STOCK_TEXT") or false, "../anomaly-ref/unpacked/configs/text" }
 M.NO_STOCK = "no stock string table"
 -- The factions of the stock new game screen (ui_mm_faction_select.script UINewGame: table_faction, in the order of its grid
 -- faction_cell, row by row). renegade, greh and isg are there only when [unlocked_factions] of the player's axr_options.ltx says so
@@ -133,8 +134,7 @@ function M.load_strings(utf8)
 			M.parse_strings(src, utf8, t)
 		end
 		local found
-		for i = 1, #M.STOCK_DIRS + 1 do
-			local dir = M.STOCK_DIRS[i]
+		for _, dir in ipairs(M.STOCK_DIRS) do
 			if dir then
 				local src = read_file(dir .. "/" .. lang .. "/" .. M.STOCK_TEXT)
 				if src then
@@ -146,7 +146,7 @@ function M.load_strings(utf8)
 		end
 		if not found then
 			error(format("%s %s/%s in any of: %s (set COOP_STOCK_TEXT)", M.NO_STOCK, lang, M.STOCK_TEXT,
-				table.concat({ M.STOCK_DIRS[1] or "", M.STOCK_DIRS[2] or "", M.STOCK_DIRS[3] or "" }, ", ")), 0)
+				table.concat({ M.STOCK_DIRS[1] or "", M.STOCK_DIRS[2] }, ", ")), 0)
 		end
 		tables[lang] = t
 	end
