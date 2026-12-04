@@ -8,6 +8,7 @@
 
 #include "coop_hud_motion_rules.h"
 
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -18,15 +19,64 @@ namespace hud = coop::hud_motion;
 
 namespace
 {
-// An xrGame source: xrGame is outside the native test binary, its hooks are checked as text.
-std::string game_source(const char* file)
+// An engine source under engine/src: xrGame and the render are outside the native test binary, their hooks are checked as text.
+std::string engine_source(const std::string& file)
 {
 	std::string path = __FILE__;
 	path.resize(path.find_last_of("\\/") + 1);
-	std::ifstream in(path + "../engine/src/xrGame/" + file, std::ios::binary);
+	std::ifstream in(path + "../engine/src/" + file, std::ios::binary);
 	REQUIRE(in.good());
 	return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
+
+std::string game_source(const char* file)
+{
+	return engine_source(std::string("xrGame/") + file);
+}
+
+// Reads a motion library the way motions_value::load (xrEngine/SkeletonMotions.cpp) does: little-endian numbers, zero-terminated
+// names, chunks of (u32 id, u32 size, data).
+struct LibraryReader
+{
+	const std::vector<uint8_t>& data;
+	size_t pos;
+
+	uint32_t number(size_t bytes)
+	{
+		uint32_t value = 0;
+		for (size_t i = 0; i < bytes; ++i)
+			value |= uint32_t(data.at(pos + i)) << (8 * i);
+		pos += bytes;
+		return value;
+	}
+	uint16_t u16() { return uint16_t(number(2)); }
+	uint32_t u32() { return number(4); }
+	std::string name()
+	{
+		std::string text;
+		while (data.at(pos) != 0)
+			text += char(data.at(pos++));
+		++pos;
+		return text;
+	}
+	// Finds chunk `id` in [pos, end): its data starts at `at` and is `size` bytes long.
+	bool chunk(uint32_t id, size_t end, size_t& at, size_t& size)
+	{
+		while (pos + 8 <= end)
+		{
+			const uint32_t found = u32();
+			const uint32_t length = u32();
+			if (found == id)
+			{
+				at = pos;
+				size = length;
+				return pos + length <= end;
+			}
+			pos += length;
+		}
+		return false;
+	}
+};
 
 // The text of `src` from `first` up to `next`.
 std::string between(const std::string& src, const char* first, const char* next)
@@ -177,6 +227,94 @@ TEST(hud_player_hud_applies_the_rule_where_stock_stopped)
 	CHECK(has(coop, "find_motion(\"anm_idle\")"));
 	CHECK(has(coop, "return smart_cast<IKinematics*>(animated);"));
 	CHECK(has(coop, "if (first_report(section))"));
+}
+
+// A bone the section names that the item model has not is read from the model's root bone, never past the model's bones; a
+// bone the model has is read as stock.
+TEST(hud_bone_the_model_lacks_is_read_from_the_root_bone)
+{
+	struct Case
+	{
+		uint16_t bone, root, read;
+	};
+	const std::vector<Case> cases{{7, 0, 7}, {0, 3, 0}, {hud::kNoBone, 0, 0}, {hud::kNoBone, 2, 2}};
+	for (const Case& c : cases)
+		CHECK_EQ(hud::bone_or_root(c.bone, c.root), c.read);
+}
+
+// Where stock read past the bones (the fire points) or stopped the game (showing or hiding a bone the model has not), the engine
+// takes the rule; the shell point keeps its stock guard.
+TEST(hud_item_bones_the_model_lacks_are_guarded_where_stock_read_past_them)
+{
+	const std::string src = game_source("player_hud.cpp");
+	const std::string fire = between(src, "void attachable_hud_item::setup_firedeps(", "bool attachable_hud_item::need_renderable(");
+	CHECK(has(fire, "item_bone(m_model, m_measures.m_fire_bone, m_sect_name.c_str(), \"fire_bone\")"));
+	CHECK(has(fire, "item_bone(m_model, m_measures.m_fire_bone_silencer, m_sect_name.c_str(), \"fire_bone_silencer\")"));
+	CHECK(has(fire, "item_bone(m_model, m_measures.m_fire_bone2, m_sect_name.c_str(), \"fire_bone2\")"));
+	CHECK(!has(fire, "LL_GetTransform(m_measures.m_fire_bone)"));
+	CHECK(!has(fire, "LL_GetTransform(m_measures.m_fire_bone2)"));
+	CHECK(!has(fire, "LL_GetTransform(m_measures.m_fire_bone_silencer)"));
+	CHECK(has(fire, "if (m_measures.m_shell_bone == BI_NONE)"));
+
+	const std::string shown = between(src, "void attachable_hud_item::set_bone_visible(", "void attachable_hud_item::update(");
+	CHECK(!has(shown, "R_ASSERT2("));
+	CHECK(has(shown, "coop::hud_models::missing_bone_visibility(m_model, m_sect_name.c_str(), bone_name.c_str());"));
+
+	const std::string coop = game_source("coop/coop_hud_motion.cpp");
+	CHECK(has(coop, "hud_motion::bone_or_root(hud_motion::kNoBone, model->LL_GetBoneRoot())"));
+	CHECK(has(coop, "if (first_bone_report(section))"));
+}
+
+// A skeleton no motion library fits gets one library with all its bones and no motion: it loads as an animated skeleton without
+// cycles and is shown in its bind pose. The bytes are what motions_value::load reads.
+TEST(skeleton_without_a_fitting_motion_library_gets_one_without_motions)
+{
+	const std::vector<std::string> bones{"wpn_body", "bolt", "wpn_scope"};
+	const std::vector<uint8_t> library = hud::empty_motion_library(bones);
+	REQUIRE(!library.empty());
+
+	size_t at = 0, size = 0;
+	LibraryReader top{library, 0};
+	REQUIRE(top.chunk(hud::kParamsChunk, library.size(), at, size));
+	LibraryReader params{library, at};
+	CHECK_EQ(params.u16(), hud::kParamsVersion);
+	REQUIRE(params.u16() == 1); // one partition
+	CHECK_EQ(params.name(), std::string("default"));
+	REQUIRE(params.u16() == bones.size()); // every bone of the skeleton, so the bone counts agree
+	for (size_t i = 0; i < bones.size(); ++i)
+	{
+		CHECK_EQ(params.name(), bones[i]);
+		CHECK_EQ(params.u32(), uint32_t(i)); // the library's index of the bone
+	}
+	CHECK_EQ(params.u16(), uint16_t(0)); // no motion definitions
+	CHECK_EQ(params.pos, at + size);
+
+	LibraryReader again{library, 0};
+	REQUIRE(again.chunk(hud::kMotionsChunk, library.size(), at, size));
+	size_t count_at = 0, count_size = 0;
+	LibraryReader motions{library, at};
+	REQUIRE(motions.chunk(0, at + size, count_at, count_size));
+	CHECK_EQ(count_size, size_t(4)); // r_chunk_safe asserts this size
+	LibraryReader count{library, count_at};
+	CHECK_EQ(count.u32(), uint32_t(0)); // no motions
+}
+
+// The render takes the rule only where stock stopped: no library the model names fits its skeleton. The stop stays for a model
+// the fallback cannot load either.
+TEST(skeleton_without_a_fitting_motion_library_is_shown_in_its_bind_pose_not_stopped)
+{
+	const std::string load = between(engine_source("Layers/xrRender/SkeletonAnimated.cpp"),
+		"void CKinematicsAnimated::Load(", "m_Partition = m_Motions[0].motions.partition();");
+	const size_t hook = load.find("if (m_Motions.empty()) // coop:");
+	const size_t stop = load.find("R_ASSERT2(m_Motions.size()");
+	REQUIRE(hook != std::string::npos);
+	REQUIRE(stop != std::string::npos);
+	CHECK(hook < stop);
+	CHECK(has(load, "coop_library_without_motions(m_Motions.back().motions, N, current_player_hud_sect.c_str(), bones)"));
+
+	const std::string fallback = engine_source("Layers/xrRender/coop_skeleton_motions.h");
+	CHECK(has(fallback, "coop::hud_motion::empty_motion_library("));
+	CHECK(has(fallback, "static_assert(coop::hud_motion::kParamsChunk == OGF_S_SMPARAMS"));
 }
 
 // Server, world and map server: the process's own actor is a ghost nobody plays; it attaches no first-person item, so it builds
