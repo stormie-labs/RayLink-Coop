@@ -11,6 +11,8 @@
 		game.only_movekeys_allowed     Inventory Anti-Closing turns off the drag, the double click and the context menu; the
 		                               flag is one global of the engine and a mod's animation sets it
 	The inventory can open over a brief animation or another window. Report only blockers still present three seconds later.
+	A flag does not say who set it: the report names the script line that last turned the movement-only flag on (seen by a
+	pass-through wrapper of game.only_allow_movekeys) and the window that closed last before the inventory.
 
 	"Esc, and no way back from the main menu" (a client, then the host). The stock line returns to the game only for a living
 	actor, so every Esc of a session goes into the log, with what that line is going to do.
@@ -20,9 +22,28 @@ local pairs, pcall, rawget, tostring, type = pairs, pcall, rawget, tostring, typ
 
 local BLOCK_RECHECK_S = 3
 local MAX_CLICK_LINES = 3
+local MOVEKEYS_ONLY = "movement keys only"
 local clicks_said = 0
+local movekeys_on -- the last script call that turned the movement-only flag on: { where = "file:line", at = ms }
+local last_closed -- the last window other than the inventory that closed: { name = string, at = ms }
 
 local log = coop_util.logger("[coop-menu]")
+
+local function ago(at)
+	return string.format("%.1f s ago", (time_global() - at) / 1000)
+end
+
+-- Who still holds a reason, for the report: the flag's last setter; nothing for a window (its name says it).
+local function holder_of(reason)
+	if reason ~= MOVEKEYS_ONLY then return "" end
+	if not movekeys_on then return " (who turned it on was not seen)" end
+	return " (turned on by " .. movekeys_on.where .. ", " .. ago(movekeys_on.at) .. ")"
+end
+
+local function closed_last()
+	if not last_closed then return "" end
+	return "; the last window closed: " .. tostring(last_closed.name) .. ", " .. ago(last_closed.at)
+end
 
 -- Input flags are boolean; a window's registry entry identifies this particular registration.
 local function collect_blocks(guis)
@@ -33,7 +54,7 @@ local function collect_blocks(guis)
 	end
 	local gm = rawget(_G, "game")
 	if gm and gm.only_movekeys_allowed and gm.only_movekeys_allowed() then
-		add("movement keys only", true)
+		add(MOVEKEYS_ONLY, true)
 	end
 	local fdda = rawget(_G, "liz_fdda_input_manager")
 	if type(fdda) == "table" and fdda.is_input_disabled == true then
@@ -82,14 +103,18 @@ local function on_gui_show(name)
 			local source = sources[reason]
 			if original[reason] == source then
 				if source ~= true then reason = reason .. " (shown=" .. window_visibility(source) .. ")" end
-				persistent[#persistent + 1] = reason
+				persistent[#persistent + 1] = reason .. holder_of(reason)
 			end
 		end
 		if #persistent > 0 then
-			log("! inventory clicks still blocked after %.1f s: %s", elapsed, table.concat(persistent, ", "))
+			log("! inventory clicks still blocked after %.1f s: %s%s", elapsed, table.concat(persistent, ", "), closed_last())
 		end
 		return true
 	end)
+end
+
+local function on_gui_hide(name)
+	if name ~= "UIInventory" then last_closed = { name = name, at = time_global() } end
 end
 
 local function inventory_open()
@@ -97,11 +122,37 @@ local function inventory_open()
 	return type(guis) == "table" and guis.UIInventory ~= nil
 end
 
--- The engine looks the function up by name on every key, so the wrapper is in place from here on.
+-- The flag is one engine global that many mods' animations set and clear; the wrapper only notes the caller of the last
+-- "on" and passes every call through unchanged. Mods call game.only_allow_movekeys by name, so the wrapper sees them.
+-- Installed once: a second layer would name this file as the caller.
+local movekeys_wrapper
+local function watch_movekeys()
+	local gm = rawget(_G, "game")
+	local stock = type(gm) == "table" and gm.only_allow_movekeys
+	if not stock or stock == movekeys_wrapper then return end
+	local dbg = rawget(_G, "debug")
+	local getinfo = type(dbg) == "table" and dbg.getinfo
+	if not getinfo then return end
+	movekeys_wrapper = function(on, ...)
+		if on then
+			local info = getinfo(2, "Sl") -- who called game.only_allow_movekeys; a missing level gives nil, never an error
+			local file = info and tostring(info.short_src):match("([^\\/]+)$")
+			movekeys_on = { where = (file or "?") .. ":" .. tostring(info and info.currentline), at = time_global() }
+		else
+			movekeys_on = nil
+		end
+		return stock(on, ...)
+	end
+	gm.only_allow_movekeys = movekeys_wrapper
+end
+
+-- The engine looks the function up by name on every key, so the wrapper is in place from here on. Installed once: a second
+-- layer would say each click twice.
+local clicks_wrapper
 local function watch_clicks()
 	local ok, stock = pcall(function() return level_input.on_key_press end)
-	if not (ok and stock) then return end
-	level_input.on_key_press = function(dik, bind, dis)
+	if not (ok and stock) or stock == clicks_wrapper then return end
+	clicks_wrapper = function(dik, bind, dis)
 		local taken = stock(dik, bind, dis)
 		if taken and dik == DIK_keys.MOUSE_1 and clicks_said < MAX_CLICK_LINES and inventory_open() then
 			clicks_said = clicks_said + 1
@@ -109,6 +160,7 @@ local function watch_clicks()
 		end
 		return taken
 	end
+	level_input.on_key_press = clicks_wrapper
 end
 
 local function on_menu_key(dik, action, menu, in_level)
@@ -123,6 +175,8 @@ end
 function on_game_start()
 	if not rawget(_G, "coop") then return end -- an exe without co-op: nothing of this runs
 	RegisterScriptCallback("GUI_on_show", on_gui_show)
+	RegisterScriptCallback("GUI_on_hide", on_gui_hide)
 	RegisterScriptCallback("main_menu_on_keyboard", on_menu_key)
 	pcall(watch_clicks) -- on_game_start must not throw: axr_main runs them all in one loop
+	pcall(watch_movekeys)
 end

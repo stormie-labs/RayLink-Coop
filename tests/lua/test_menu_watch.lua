@@ -25,7 +25,10 @@ ui_events = { WINDOW_KEY_PRESSED = 7 }
 local PRESS = ui_events.WINDOW_KEY_PRESSED
 
 MOVEKEYS = false
-game = { only_movekeys_allowed = function() return MOVEKEYS end }
+game = {
+	only_movekeys_allowed = function() return MOVEKEYS end,
+	only_allow_movekeys = function(on) MOVEKEYS = on == true end,
+}
 _GUIs = {}
 TAKES = false -- what the stock on_key_press answers: true = a script took the key
 level_input = { on_key_press = function() return TAKES end }
@@ -100,6 +103,34 @@ repair_ui.repair_window:Show(false)
 advance(3270)
 check(reports() == 1 and said("UIRepair") and said("shown=false") and said("3.3 s"),
 	"a hidden repair window still registered at the re-check is named with its visibility and elapsed time")
+
+print("== a lock that stays names who turned it on and the window closed last")
+-- a mod's animation turns the movement-only flag on from its own file (the chunk name is the script's path)
+local animation = assert(loadstring("game.only_allow_movekeys(true)", "@gamedata\\scripts\\guitar_anim.script"))
+animation()
+check(MOVEKEYS == true, "the flag is turned on as before")
+NOW = NOW + 2000
+CB.GUI_on_hide("UIRepair", "repair_ui")
+NOW = NOW + 1000
+CB.GUI_on_hide("UIInventory", "ui_inventory")
+open_inventory()
+advance(3000)
+check(reports() == 1 and said("movement keys only (turned on by guitar_anim.script:1, 6.0 s ago)"),
+	"the movement-only flag is named with the script line that turned it on and how long ago")
+check(said("the last window closed: UIRepair, 4.0 s ago"), "the window closed last before the inventory is named")
+game.only_allow_movekeys(false)
+check(MOVEKEYS == false, "the flag is turned off as before")
+MOVEKEYS = true -- turned on where no script call was seen (the engine, before this game's start)
+open_inventory()
+advance(3000)
+check(said("movement keys only (who turned it on was not seen)"), "an unseen owner is said as such")
+MOVEKEYS = false
+w.on_game_start() -- a second start in the same state must not wrap the wrapper (it would name this file as the caller)
+animation()
+open_inventory()
+advance(3000)
+check(said("(turned on by guitar_anim.script:1,"), "a second start still names the mod's line")
+game.only_allow_movekeys(false)
 
 print("== Co-op client inventory: a short-lived trade window")
 open_inventory({ UITradingComputer = {} })
