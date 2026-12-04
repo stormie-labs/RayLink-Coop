@@ -346,6 +346,165 @@ TEST(debug_wanted_flags_of_this_machine)
 	CHECK_EQ(wanted_local(m, 2, true), uint8_t(0));
 }
 
+// ============================================================================ the player's own flags in a session
+
+namespace
+{
+// A machine as coop_debug.cpp drives its own actor: park() at the session's start (the host's on_session_started) and before every
+// DebugState it takes (take), reset() at sync::reset (inside the session: a trip, a rejoin; or its end).
+struct Machine
+{
+	uint8_t actor = 0; // AF_GODMODE, AF_UNLIMITEDAMMO of its actor
+	uint8_t applied = 0; // what it set from DebugState
+	uint8_t parked = 0; // the player's own flags it took off for the session
+	bool has_player = true;
+
+	void park()
+	{
+		const Parking p = park_own(parked, applied, actor, has_player);
+		actor = uint8_t(actor & ~p.take);
+		parked = p.parked;
+	}
+	void take(uint8_t row, PeerId self = 2)
+	{
+		park();
+		StateMsg m;
+		m.on = row != 0;
+		m.source = m.on ? Source::Console : Source::Off;
+		if (row)
+			m.rows = {{self, row}};
+		const LocalApply a = apply_local(applied, wanted_local(m, self, has_player), actor);
+		actor = uint8_t((actor | a.set) & ~a.clear);
+		applied = a.applied;
+	}
+	void reset(bool session_goes_on)
+	{
+		if (flags_taken_at_reset(applied, session_goes_on))
+		{
+			const LocalApply a = apply_local(applied, 0, actor);
+			actor = uint8_t(actor & ~a.clear);
+			applied = 0;
+		}
+		const Unparking u = unpark(parked, actor, session_goes_on);
+		actor = uint8_t(actor | u.give);
+		parked = u.parked;
+	}
+};
+} // namespace
+
+// In a session the server decides the personal flags: a g_god the process had before the session (the stock F7 in single player,
+// a -dbg start) is no flag of the session. The machine takes the player's own flags off at the session's start and gives them back
+// at its end.
+TEST(debug_own_flags_are_parked_for_the_session)
+{
+	// the host: own god, the session starts (on_session_started), the server never gives him god
+	Machine host;
+	host.actor = kFlagGod;
+	host.park();
+	CHECK_EQ(host.actor, uint8_t(0));
+	CHECK_EQ(host.parked, kFlagGod);
+	host.take(0, 0); // a DebugState with no row for him: still mortal
+	CHECK_EQ(host.actor, uint8_t(0));
+	host.reset(false); // the session's end: his own god is back, single player as before it
+	CHECK_EQ(host.actor, kFlagGod);
+	CHECK_EQ(host.parked, uint8_t(0));
+
+	// a client: no session start of its own; the DebugState at the end of his join comes first
+	Machine client;
+	client.actor = uint8_t(kFlagGod | kFlagAmmo);
+	client.take(0);
+	CHECK_EQ(client.actor, uint8_t(0));
+	CHECK_EQ(client.parked, uint8_t(kFlagGod | kFlagAmmo));
+	// the server gives him god and takes it again: the server's flag comes and goes, his own stays parked
+	client.take(kFlagGod);
+	CHECK_EQ(client.actor, kFlagGod);
+	CHECK_EQ(client.applied, kFlagGod);
+	client.take(0);
+	CHECK_EQ(client.actor, uint8_t(0));
+	CHECK_EQ(client.parked, uint8_t(kFlagGod | kFlagAmmo));
+	client.reset(false);
+	CHECK_EQ(client.actor, uint8_t(kFlagGod | kFlagAmmo));
+
+	// a process without a player (a map server's ghost, the dedicated host): its actor keeps what it has, nothing is parked
+	Machine ghost;
+	ghost.has_player = false;
+	ghost.actor = kFlagGod;
+	ghost.park();
+	ghost.take(0);
+	CHECK_EQ(ghost.actor, kFlagGod);
+	CHECK_EQ(ghost.parked, uint8_t(0));
+	ghost.reset(false);
+	CHECK_EQ(ghost.actor, kFlagGod);
+
+	// invisibility is no flag of the actor: never parked
+	const Parking p = park_own(0, 0, kFlagsAll, true);
+	CHECK_EQ(p.take, kLocalFlags);
+	CHECK_EQ(p.parked, kLocalFlags);
+}
+
+// The server's flags are never the player's: they are not parked, and the session's end takes them, whatever was parked.
+TEST(debug_server_flags_never_become_the_parked_state)
+{
+	// god from the server on the actor: park_own leaves it to apply_local
+	const Parking p = park_own(0, kFlagGod, kFlagGod, true);
+	CHECK_EQ(p.take, uint8_t(0));
+	CHECK_EQ(p.parked, uint8_t(0));
+
+	Machine m;
+	m.take(kFlagGod); // nothing of his own, the server's god
+	m.take(kFlagGod); // the same again
+	CHECK_EQ(m.parked, uint8_t(0));
+	m.reset(false); // the session's end: the server's god goes, nothing comes back
+	CHECK_EQ(m.actor, uint8_t(0));
+
+	// own ammo parked, the server's god applied: at the end only the ammo comes back
+	Machine both;
+	both.actor = kFlagAmmo;
+	both.take(kFlagGod);
+	CHECK_EQ(both.actor, kFlagGod);
+	CHECK_EQ(both.parked, kFlagAmmo);
+	both.reset(false);
+	CHECK_EQ(both.actor, kFlagAmmo);
+
+	// own god parked and the server's god too: the end takes the server's and gives back his own
+	Machine same;
+	same.actor = kFlagGod;
+	same.take(kFlagGod);
+	CHECK_EQ(same.actor, kFlagGod);
+	CHECK_EQ(same.applied, kFlagGod);
+	CHECK_EQ(same.parked, kFlagGod);
+	same.reset(false);
+	CHECK_EQ(same.actor, kFlagGod);
+	CHECK_EQ(same.applied, uint8_t(0));
+	CHECK_EQ(same.parked, uint8_t(0));
+}
+
+// A world replaced inside the session (a trip, a rejoin, a save the host loaded) is no end: the parked flags stay parked, the
+// actor stays without them, and the next DebugState parks nothing twice.
+TEST(debug_parked_flags_live_through_a_reset_inside_the_session)
+{
+	Machine m;
+	m.actor = kFlagGod;
+	m.take(kFlagAmmo);
+	CHECK_EQ(m.actor, kFlagAmmo);
+	m.reset(true);
+	CHECK_EQ(m.actor, kFlagAmmo); // the server's ammo kept through the trip (flags_taken_at_reset)
+	CHECK_EQ(m.parked, kFlagGod);
+	m.take(kFlagAmmo); // the DebugState at the end of the join
+	CHECK_EQ(m.actor, kFlagAmmo);
+	CHECK_EQ(m.parked, kFlagGod);
+	m.reset(false);
+	CHECK_EQ(m.actor, kFlagGod);
+
+	const Unparking kept = unpark(kFlagGod, 0, true);
+	CHECK_EQ(kept.give, uint8_t(0));
+	CHECK_EQ(kept.parked, kFlagGod);
+	const Unparking end = unpark(uint8_t(kFlagGod | kFlagAmmo), kFlagAmmo, false);
+	CHECK_EQ(end.give, kFlagGod); // the actor has the ammo already
+	CHECK_EQ(end.parked, uint8_t(0));
+	CHECK_EQ(unpark(kFlagsAll, 0, false).give, kLocalFlags);
+}
+
 // ============================================================================ the gate of the requests
 
 TEST(debug_request_gate_matrix)
@@ -383,23 +542,40 @@ TEST(debug_local_cheats_by_role)
 	{
 		CHECK(is_local_cheat(c));
 		// out of a session: the stock -dbg tools as always
-		CHECK(local_cheat(c, false, false) == Cheat::Run);
-		CHECK(local_cheat(c, false, true) == Cheat::Run);
+		CHECK(local_cheat(c, false, false, false) == Cheat::Run);
+		CHECK(local_cheat(c, false, true, false) == Cheat::Run);
 		// a player's machine in a session (a client, a map server): refused, whatever its key
-		CHECK(local_cheat(c, true, false) == Cheat::RefuseClient);
+		CHECK(local_cheat(c, true, false, false) == Cheat::RefuseClient);
 	}
 	// the world server in a session: the personal flags go through the server's debug (F7, coop_dbg god), one path for everybody
-	CHECK(local_cheat("g_god", true, true) == Cheat::ServerFlags);
-	CHECK(local_cheat("g_unlimitedammo", true, true) == Cheat::ServerFlags);
+	CHECK(local_cheat("g_god", true, true, false) == Cheat::ServerFlags);
+	CHECK(local_cheat("g_unlimitedammo", true, true, false) == Cheat::ServerFlags);
 	// the operator keeps his Lua and the rest of the key's tools
 	for (const char* c : {"run_string", "run_script", "jump_to_level", "ph_gravity", "g_end_modif"})
-		CHECK(local_cheat(c, true, true) == Cheat::Run);
+		CHECK(local_cheat(c, true, true, false) == Cheat::Run);
 	// not cheats: never this gate's
 	for (const char* c : {"log_missing_ini", "time_factor", "g_god2", "", "coop_debug"})
 	{
 		CHECK(!is_local_cheat(c));
-		CHECK(local_cheat(c, true, false) == Cheat::Run);
+		CHECK(local_cheat(c, true, false, false) == Cheat::Run);
 	}
+}
+
+// A cheat is a switch of one run. A `g_god on` line in user.ltx (the stock Save writes one at every cfg_save) would run before any
+// game exists and make every next -dbg start immortal. The config of the start (no game yet) switches no cheat; the console and
+// the stock F7 of that run still do.
+TEST(debug_local_cheats_from_the_config_of_the_start_are_ignored)
+{
+	for (const char* c : {"g_god", "g_unlimitedammo", "run_string", "run_script", "jump_to_level", "ph_gravity", "g_end_modif"})
+		for (const bool session : {false, true})
+			for (const bool ws : {false, true})
+				if (local_cheat(c, session, ws, true) != Cheat::StartConfig)
+					t::report_failure(__FILE__, __LINE__, std::string("the start's config runs ") + c);
+	// what is no cheat runs from the config as the stock (the options, the keys of the player)
+	for (const char* c : {"log_missing_ini", "time_factor", "g_god2", "", "coop_debug"})
+		CHECK(local_cheat(c, false, false, true) == Cheat::Run);
+	// once the game is up, the run's own console decides as before
+	CHECK(local_cheat("g_god", false, false, false) == Cheat::Run);
 }
 
 // ============================================================================ the console of the world server

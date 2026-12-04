@@ -3,7 +3,8 @@
 //     stock ai_ignore_actor leaves out the actor (vision, hearing, hit memory) and takes him for no enemy;
 //   - god: a monster's stamina blow (burer, controller) asks the server's flag of the player it lands on, not the process's GodMode().
 // The pure rules are xrCoop/coop_debug_rules.h (ai_ignores, blow_spares). The wiring is read from the engine's sources: every stock
-// aiIgnoreActor test has the per-player test beside it, the enemy choice and the two monsters ask the per-player rules.
+// aiIgnoreActor test has the per-player test beside it, the enemy choice and the two monsters ask the per-player rules; the co-op
+// cheats keep nothing in user.ltx and the player's own flags are parked for a session (B.8).
 #include "test_util.h"
 #include "coop_debug_rules.h"
 
@@ -255,4 +256,31 @@ TEST(debug_ai_burer_and_controller_ask_the_players_god)
 	CHECK(count_of(body_of(controller, "void CController::stamina_hit_actor("), "npc_ai::player_god(") == 1);
 	// the world server spares a god player the message too: his machine would only drop it
 	CHECK(count_of(body_of(controller, "void CController::HitEntity("), "npc_ai::player_god(") == 1);
+}
+
+// DEBUG_DESIGN B.8: a cheat of the -dbg key is a switch of one run, and in a session the server decides the personal
+// flags. The co-op cheats write nothing into user.ltx and their rule hears whether the game is up yet (the config of the start runs
+// before it); the debug module parks the player's own flags at the session's start and before it applies a DebugState, and gives
+// them back at the reset that ends the session.
+TEST(debug_god_own_flags_wiring)
+{
+	const std::string cc = code_of("console_commands.cpp");
+	REQUIRE(!cc.empty());
+	const std::string cheat = body_of(cc, "class CCC_CoopCheat");
+	REQUIRE(!cheat.empty());
+	std::string save;
+	for (const char c : body_of(cheat, "Save(IWriter"))
+		if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+			save += c;
+	CHECK_EQ(save, std::string("{}")); // the stock Save writes `g_god on`
+
+	const std::string dbg = code_of("coop/coop_debug.cpp");
+	REQUIRE(!dbg.empty());
+	CHECK_EQ(count_of(body_of(dbg, "bool refuse_local_cheat("), "g_pGamePersistent"), size_t(1));
+	const std::string apply = body_of(dbg, "void apply_own_actor(");
+	const size_t park_at = apply.find("park_own_flags(");
+	const size_t apply_at = apply.find("apply_local(");
+	CHECK(park_at != std::string::npos && apply_at != std::string::npos && park_at < apply_at);
+	CHECK_EQ(count_of(body_of(dbg, "void on_session_started("), "park_own_flags("), size_t(1));
+	CHECK_EQ(count_of(body_of(dbg, "void reset("), "unpark("), size_t(1));
 }
