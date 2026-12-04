@@ -1,0 +1,2 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+RegisterScriptCallback("actor_on_update", function() pcall(function() tick() end) end)

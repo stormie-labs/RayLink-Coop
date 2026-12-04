@@ -1,0 +1,6 @@
+-- Сервер (srv): far phantoms
+local P = { xcv_phantoms = 1 }
+
+function far()
+	return P
+end

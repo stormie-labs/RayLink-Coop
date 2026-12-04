@@ -14,7 +14,7 @@ import pytest
 import check_gates as gates
 from conftest import ROOT
 from gate_support import (
-    LAYERS, ci_build, commit, fake_lua_record, fake_lua_runner, mark, required, run, sh,
+    LAYERS, ci_build, commit, copy_tools, fake_lua_record, fake_lua_runner, freeze_checks, mark, required, run, sh,
     write, write_tests_mark,
 )
 
@@ -791,8 +791,7 @@ def test_tests_mark_is_written_only_after_a_clean_green_run_of_both_heads(repos,
 @pytest.fixture
 def acceptance_runner(repos):
     root, engine, _ = repos
-    for name in ("check_gates.py", "check_layers.py", "check_sets.py", "run_all_tests.cmd"):
-        shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+    copy_tools(root, "check_gates.py", "check_layers.py", "check_static.py", "check_sets.py", "run_all_tests.cmd")
     write(root, "tools/build_tests.cmd", '@echo built > "%~dp0..\\temp\\native-ready"\n@exit /b 0\n')
     # the stub Lua suite leaves the record a full run of every variant leaves where run_all_tests.cmd asks for it
     write(root, "tools/test_lua.cmd", '@echo built > "%~dp0..\\temp\\lua-ready"\n'
@@ -812,6 +811,7 @@ def acceptance_runner(repos):
               "    assert (outputs / 'native-ready').is_file()\n"
               "    assert (outputs / 'lua-ready').is_file()\n"
               f"    assert os.environ.get('STUB_TOOLS') != {mode!r}, 'fixture {mode} Python failure'\n")
+    freeze_checks(root)
     commit(root, "the runners")
     fake_lua_runner(root)
     env = dict(os.environ, PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
@@ -902,7 +902,7 @@ BOOK_SRV = ("#include \"../../../xrCoop/srv/coop_book.h\"\nnamespace op\n{\nbool
      ("engine/src/xrGame/coop/srv/coop_book.cpp", BOOK_SRV.replace("line > 0", "line > 1")),
      "a member of the class Book declared in the reached engine/src/xrCoop/srv/coop_book.h"),
 ])
-def test_review3_srv_code_the_co_op_process_runs_is_core(repos, capsys, case, mod_files, engine_files, edit, why):
+def test_coop_reachability_makes_server_code_core(repos, capsys, case, mod_files, engine_files, edit, why):
     root, engine, exe = repos
     setup_more(root, engine, mod_files, engine_files)
     path, text = edit

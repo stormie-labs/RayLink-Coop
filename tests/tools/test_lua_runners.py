@@ -8,7 +8,6 @@ Run: python -m pytest tests\\tools\\test_lua_runners.py -q
 """
 import ntpath
 import os
-import shutil
 import struct
 import subprocess
 import sys
@@ -18,6 +17,7 @@ import pytest
 
 import check_gates as gates
 from conftest import ROOT
+from gate_support import copy_tools
 
 import native_slice
 import test_trader_identity_api as identity
@@ -72,8 +72,7 @@ def fake_lua_tree(root: Path, check_gates_text: str) -> None:
     check_sets.py with a sets.txt of no build: check_gates names the script inputs from them)."""
     (root / "tools").mkdir(parents=True)
     (root / "tools" / "sets.txt").write_text("common common gamedata\n", encoding="utf-8")
-    for name in ("test_lua.cmd", "check_layers.py", "check_sets.py"):
-        shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+    copy_tools(root, "test_lua.cmd", "check_layers.py", "check_sets.py")
     (root / "tools" / "check_gates.py").write_text(check_gates_text, encoding="utf-8", newline="\n")
     files = {
         "tests/lua/runlua.c": RUNLUA,
@@ -158,8 +157,7 @@ def test_luajit_cmd_packs_only_the_luajit_objects(work):
     # into lua51_test.lib, not what LuaJIT does. This tree has no engine-ci: check_gates --lj-vm names engine's lj_vm.obj.
     root = work / "mod"
     (root / "tools").mkdir(parents=True)
-    for name in ("test_luajit.cmd", "check_gates.py", "check_layers.py"):
-        shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+    copy_tools(root, "test_luajit.cmd", "check_gates.py", "check_layers.py")
     lj = root / "engine" / "src" / "3rd party" / "luajit-2" / "src"
     files = {
         lj / "lj_one.c": "int lj_one(void) { return 1; }\n",
@@ -194,8 +192,7 @@ def test_luajit_cmd_stops_and_names_a_missing_lj_vm_obj(work, monkeypatch):
     monkeypatch.delenv("LJ_VM_OBJ", raising=False)
     root = work / "mod"
     (root / "tools").mkdir(parents=True)
-    for name in ("test_luajit.cmd", "check_gates.py", "check_layers.py"):
-        shutil.copy2(ROOT / "tools" / name, root / "tools" / name)
+    copy_tools(root, "test_luajit.cmd", "check_gates.py", "check_layers.py")
     done = subprocess.run(["cmd", "/d", "/c", str(root / "tools" / "test_luajit.cmd")], capture_output=True, text=True,
                           errors="replace", timeout=120, env=cmd_env(COOP_TEST_OUT=str(work / "out")))
     assert done.returncode == 2, done.stdout + done.stderr
@@ -223,7 +220,7 @@ def test_identity_api_slice_links_the_lib_check_gates_resolves(work, monkeypatch
 
 def test_msvc_env_is_read_from_the_vcvars_check_gates_resolves(work, monkeypatch):
     # every engine slice builds in the environment of the caller's vcvars64.bat (VCVARS), read once per process
-    vcvars = work / "vcvars64.bat"
+    vcvars = work / "msvc-env.bat"
     vcvars.write_text("@set VCToolsInstallDir=planted\n@set P1_PLANTED=yes\n", encoding="ascii")
     monkeypatch.setenv("VCVARS", str(vcvars))
     assert gates.vcvars() == vcvars

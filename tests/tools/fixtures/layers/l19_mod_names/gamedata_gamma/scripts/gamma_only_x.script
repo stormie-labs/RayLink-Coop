@@ -1,0 +1,2 @@
+-- a script of the build's own layer: a stock script for the checker
+function f() end

@@ -1,0 +1,24 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local own_cover
+local limit = 4
+local fallback = 2
+
+function client_env_tick()
+	return own_cover()
+end
+
+own_cover = function()
+	return limit > 0
+end
+limit = fallback
+cfg = {}
+cfg.cover = own_cover
+LIMIT = MAX_LIMIT
+
+function setup()
+	shared = own_cover
+end
+
+rows = {
+	draw = own_cover
+}

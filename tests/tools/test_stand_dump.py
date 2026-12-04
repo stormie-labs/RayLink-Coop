@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from stand_process_support import FAKE_PROCESS
+
 ROOT = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which("powershell")
 pytestmark = pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell required")
@@ -65,8 +67,6 @@ def test_log_age_names_the_last_write(tmp_path):
 
 @pytest.mark.parametrize("case", ["timeout", "broken-input", "already-exited"])
 def test_shared_shutdown_dumps_before_kill(case):
-    from test_stand_processes import FAKE_PROCESS
-
     script = (
         "$ErrorActionPreference = 'Stop'; . .\\tools\\stand_common.ps1; "
         + FAKE_PROCESS

@@ -1,0 +1,25 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local work = {}
+
+local function on_npc(npc) end
+local function on_monster(m) end
+
+function add(id)
+	if not next(work) then
+		RegisterScriptCallback("npc_on_update", on_npc)
+		RegisterScriptCallback("monster_on_update", on_monster)
+	end
+	work[id] = true
+end
+
+function remove(id)
+	work[id] = nil
+	if not next(work) then
+		UnregisterScriptCallback("npc_on_update", on_npc)
+		UnregisterScriptCallback("monster_on_update", on_monster)
+	end
+end
+
+function stop()
+	UnregisterScriptCallback("actor_on_update", remove)
+end

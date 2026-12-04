@@ -1,0 +1,15 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local C = coop_mods_core
+local log = coop_util.logger("[shared]")
+local tr = coop_util.tr
+local text = "local function C() return coop_mods_core end"
+-- local function log(fmt, ...) in a comment is no copy
+
+function said(fmt)
+	log(fmt)
+	return tr(fmt), C, text, coop_util.players()
+end
+local M = {
+	log = function(fmt) return fmt end,
+}
+M.tr = function(id) return id end

@@ -1,4 +1,4 @@
--- Ядро
+-- Ядро: без проверок режима (docs/MODES.md)
 local lv = coop_levels
 local api = coop
 function give(peer)

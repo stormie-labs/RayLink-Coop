@@ -1,0 +1,23 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local core = coop_mods_core
+local function C() return coop_mods_core end
+local function P() return C().mod("coop_mods_pdata") end
+local main = coop_main
+
+function on_game_start()
+	C().wrap(C().mod("coop_main"), "on_event", "patch.on_event", function(orig) return orig end)
+	core.wrap(P(), "apply_loaded", "patch.restore", function(orig) return orig end)
+	main.on_tick = function() end
+	rawset(coop_items, "pick", function() return true end)
+	coop_mods_move_limits.add_rule("patch", function() return true end)
+	core.wrap(coop_mods_move_limits, "add_rule", "coop_mods_move_limits.add_rule", nil, "coop_mods_move_limits")
+	core.wrap(coop_economy_mdata, "admit", "patch.admit", function(orig) return orig end)
+	core.wrap(core.mod("mod_x"), "fn", "patch.fn", function(orig) return orig end)
+	coop_mods_patch.state = {}
+	local t = {}
+	t.x = main
+	local list = main and main.intercepts()
+	list.x = 1
+end
+
+function coop_items.give() end

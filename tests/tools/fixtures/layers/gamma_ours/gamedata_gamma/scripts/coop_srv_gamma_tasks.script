@@ -1,4 +1,4 @@
--- srv: a Server-layer script of the GAMMA set
+-- Сервер (srv): a Server-layer script of the GAMMA set
 function tasks()
 	return coop.is_map_server()
 end

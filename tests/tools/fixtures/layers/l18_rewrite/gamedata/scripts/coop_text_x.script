@@ -1,0 +1,12 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function plain(name, text)
+	local n = string.gsub(name, "%s", "")
+	local t = text:gsub("%%", "")
+	return n, t, marshal.load("x"), "loadstring(x) in a string" -- setfenv( in a comment
+end
+
+local function load(m) return m end
+
+function restore(m)
+	return load(m), "dofile(path)"
+end

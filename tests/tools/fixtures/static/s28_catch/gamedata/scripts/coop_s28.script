@@ -1,0 +1,8 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function own_cover()
+	return true
+end
+
+env_own_cover = own_cover
+_G.env_global_cover = own_cover
+rawset(_G, "env_raw_cover", own_cover)

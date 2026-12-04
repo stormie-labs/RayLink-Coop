@@ -1,0 +1,6 @@
+-- Ядро: без проверок режима (ТЗ §6.2)
+local stamp = "2026-11-18 review"
+-- A new world starts empty.
+local long = [[ TZ R32 ]]
+local text = 'temp/x' -- the text is shown as is
+-- the decision rows live in TZ.md, section 2

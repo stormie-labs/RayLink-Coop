@@ -1,0 +1,26 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local xe = xr_effects
+
+local function bar()
+	return true
+end
+
+xr_effects.foo = function() end
+xr_effects.bar = bar
+xe.baz = function() end
+_G.alife_create = function(...) end
+xr_effects["key"] = function() end
+if xr_effects then xr_effects.when = function() end end
+xr_meet.action.execute = function() end
+rawset(_G, "s27_global", function() end)
+rawset(xr_effects, "raw", bar)
+function xr_effects.stmt() end
+
+local function walk(list)
+	for _, v in ipairs(list) do v.seen = true end
+end
+
+local function install()
+	local v = coop_mods_core.mod("s27_mod")
+	v.speak = function() end
+end

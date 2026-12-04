@@ -1,0 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function count()
+	return #coop.players()
+end

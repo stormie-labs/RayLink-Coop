@@ -159,7 +159,7 @@ def test_stand_profile_template_names_only_mode_cvars():
         assert row.startswith("[") or re.match(r"coop_(max_map_servers|map_servers_rev|mapserver_\w+) ", row), row
 
 
-def test_stand_head_profile_refuses_a_cvar_s2_removed(work, scenario_repo):
+def test_stand_head_profile_refuses_the_removed_story_together_cvar(work, scenario_repo):
     root, stand = scenario_repo
     template = root / "tools" / "stand" / "stand_profile.ltx"
     template.write_text(template.read_text(encoding="utf-8") + "[appdata_ms2]\ncoop_story_together 1\n", encoding="utf-8",
@@ -311,7 +311,7 @@ def test_a_head_file_the_manifest_does_not_list_leaves_when_head_drops_it(work, 
 # Deploy records replacements on the stand so a later checkout can restore a mod's original file
 # when HEAD drops the override and the earlier backup is unavailable.
 
-def test_review5_b3_unlisted_files_head_lacks_leave_the_stand(work, scenario_repo):
+def test_deploy_removes_unlisted_stand_files_absent_from_head(work, scenario_repo):
     root, stand = scenario_repo
     extra = {"gamedata/configs/mod_system_zz_coop_extra.ltx": "![extra]\n",
              "gamedata/scripts/modxml_zz_extra.script": "-- a DXML hook HEAD never had\n",
@@ -337,7 +337,7 @@ def test_review5_b3_unlisted_files_head_lacks_leave_the_stand(work, scenario_rep
     assert check.returncode == 1 and "mod_system_zz_coop_extra.ltx" in check.stdout, check.stdout
 
 
-def test_review5_b3_the_overlays_untracked_files_leave_once_the_tree_is_clean(work, scenario_repo):
+def test_deploy_removes_untracked_overlay_files_when_the_tree_is_clean(work, scenario_repo):
     root, stand = scenario_repo
     shutil.copy2(ROOT / "tools" / "stand_overlay.py", root / "tools" / "stand_overlay.py")
     cfg = "gamedata/configs/zz_root_cfg.ltx"
@@ -386,7 +386,7 @@ def b4_stand(work: Path, scenario_repo: tuple[Path, Path]) -> tuple[Path, Path, 
     return root, stand, linked, copied
 
 
-def test_review5_b4_the_deploys_memory_travels_with_the_stand(work, scenario_repo):
+def test_deploy_history_moves_with_the_stand(work, scenario_repo):
     root, stand, linked, copied = b4_stand(work, scenario_repo)
     assert (stand / ".raylink-head-deploy.json").is_file()
     # A new backup folder has no record of the earlier deploy.
@@ -403,7 +403,7 @@ def test_review5_b4_the_deploys_memory_travels_with_the_stand(work, scenario_rep
     assert check.returncode == 1 and "modxml_coop_hook.script" in check.stdout, check.stdout
 
 
-def test_review5_b4_without_any_memory_the_manifest_and_our_history_decide(work, scenario_repo):
+def test_deploy_without_local_history_uses_manifest_and_repository_history(work, scenario_repo):
     root, stand, linked, copied = b4_stand(work, scenario_repo)
     (stand / ".raylink-head-deploy.json").unlink()  # even the stand's own memory is gone
     links = stand_head(root, "links", "--stand", str(stand), "--backup", str(work / "b"))
@@ -420,7 +420,7 @@ def test_review5_b4_without_any_memory_the_manifest_and_our_history_decide(work,
     assert stand_head(root, "check", "--stand", str(stand), "--backup", str(work / "c")).returncode == 0
 
 
-def test_review5_b4_a_file_the_game_writes_into_a_copied_mod_file_stays(work, scenario_repo):
+def test_deploy_preserves_game_changes_to_a_copied_mod_file(work, scenario_repo):
     # the game rewrites some copied files (caches in gamedata\configs): bytes no repository of ours has are not ours
     root, stand = scenario_repo
     cache = "gamedata/configs/zz_laser_cache.ltx"
@@ -434,9 +434,8 @@ def test_review5_b4_a_file_the_game_writes_into_a_copied_mod_file_stays(work, sc
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are a Windows thing")
-def test_review5_a_junction_in_the_stand_is_refused_before_any_write(work, scenario_repo):
-    # hardening of review 5 (S14): a folder of the stand that is a junction into a mod's folder: deploy would delete
-    # the mod's own file and write ours into the mod's folder
+def test_deploy_refuses_a_stand_junction_before_any_write(work, scenario_repo):
+    # A junction into a mod can redirect deploy's writes and deletes into that mod's own folder.
     import _winapi
 
     root, stand = scenario_repo
@@ -492,9 +491,8 @@ def load_tool(path: Path, name: str):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are a Windows thing")
-def test_round8_stand_head_put_makes_no_folder_through_a_junction(work):
-    # guard round 8 (review of round 7, R3): put() made the target's folder before replace_file refused, so a direct
-    # call left an empty folder in the mod behind a junction
+def test_stand_head_put_creates_no_directory_through_a_junction(work):
+    # Refuse before mkdir so a direct call cannot create a folder in the linked mod.
     import _winapi
 
     head = load_tool(ROOT / "tools" / "stand" / "stand_head.py", "stand_head_r8")
@@ -512,9 +510,8 @@ def test_round8_stand_head_put_makes_no_folder_through_a_junction(work):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions are a Windows thing")
-def test_round8_stand_overlay_makes_no_folder_through_a_junction(work, monkeypatch):
-    # R3 for tools/stand_overlay.py: the same mkdir before replace_file. Today the stand's record or the per-file check
-    # comes first; with both out of the way the write itself must refuse before it makes a folder
+def test_stand_overlay_creates_no_directory_through_a_junction(work, monkeypatch):
+    # The file write must refuse before mkdir even when the record and per-file checks are bypassed.
     import _winapi
 
     root = work / "mod"

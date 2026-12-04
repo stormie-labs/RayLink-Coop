@@ -1,0 +1,2 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local FIRST = 0x100

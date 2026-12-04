@@ -1,0 +1,12 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local core = coop_mods_core
+local x = core.mod("mod_x")
+
+function on_game_start()
+	core.wrap(x, "fn", "twice_b.share", function(orig)
+		return orig
+	end)
+	core.wrap(x, "third", "twice_b.third", nil, "mod_x", { required = true })
+	core.wrap(x, "other", "twice_b.other", nil, "mod_x", { required = true })
+	core.wrap(coop_items, "pick", "twice_b.pick", function(orig) return orig end)
+end
