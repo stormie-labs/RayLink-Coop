@@ -306,11 +306,17 @@ local function machine(role, self_peer)
 			if f then f(t, id) end
 		end
 	end
+	-- the stock: a forced complete becomes last_check_task, which stays on the record, and answers "complete" from then on
 	function CRandomTask:task_complete(id)
 		local t = self.task_info[id]
 		if t == nil then return true end
-		if t.forced_status == "complete" then t.forced_status = nil return true end
-		return false
+		if t.forced_status == "complete" then
+			t.forced_status = nil
+			t.last_check_task = "complete"
+		elseif t.forced_status == "fail" then
+			return false
+		end
+		return t.last_check_task == "complete"
 	end
 	function CRandomTask:task_fail(id)
 		local t = self.task_info[id]
@@ -2141,6 +2147,120 @@ do
 	host.env.coop_tasks_items.give_to_peer(1, 0, { "bandage_pack" }, "reward_item")
 	given = guest._inv[held + 2]
 	check(given and rolls[given:id()] ~= nil and draws == 4, "a client's copy of a reward_item share gets the stock roll")
+end
+
+-- ---------------------------------------------------------------- one end per task record
+print("== a task's end pays once: an engine task that comes back to progress after its end does not end it again")
+do
+	-- The stock check_task keeps the engine task object on the record (self.t) while the task runs and moves its map spot
+	-- when the target changes; the engine's CGameTask::ChangeMapLocation puts a finished task back in progress. The stock
+	-- task_callback lets go of it (t = nil, or drops the record) only after on_complete; an effect that raises in between
+	-- leaves both, and task_complete keeps answering "complete" (last_check_task).
+	local function stock_check_task(id)
+		local rt = H.tm.task_info[id]
+		if rt and rt.t then rt.t.state = "in" end
+	end
+	local function grants() return #money_calls(H, "money_grant") end
+	C.tm:give_task("story_1", 9)
+	pump()
+	H.tm.task_info.story_1.t = H.engine_tasks.story_1
+	H.on_complete.story_1 = function()
+		H.env.dialogs.relocate_money(H.actor, 6500, "in")
+		error("an effect of on_complete after the payout raised")
+	end
+	local g0, news0, err0 = grants(), #C.money_news, H.env.coop_tasks_base.stats.errors
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	check(grants() == g0 + 1 and #C.money_news == news0 + 1, "the end paid 6500 to the one who turned it in")
+	check(H.env.coop_tasks_base.stats.errors == err0 + 1, "the raised effect is reported")
+	for _ = 1, 3 do
+		stock_check_task("story_1")
+		H.engine_check()
+		pump()
+	end
+	check(grants() == g0 + 1 and #C.money_news == news0 + 1, "a target change after a half-done end does not pay the task again")
+	check(H.engine_tasks.story_1.state == "done", "the finished engine task stays finished")
+	-- any other way back to progress (another script moves the spot of the same engine task): the record has ended
+	H.engine_tasks.story_1.state = "in"
+	H.engine_check()
+	pump()
+	check(grants() == g0 + 1 and #C.money_news == news0 + 1, "an ended record does not run the stock end a second time")
+	-- the next give makes a new record, which ends and pays as usual
+	H.on_complete.story_1 = function() H.env.dialogs.relocate_money(H.actor, 6500, "in") end
+	C.tm:give_task("story_1", 9)
+	pump()
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	check(grants() == g0 + 2 and #C.money_news == news0 + 2, "the same task given again pays again, once")
+	H.on_complete.story_1 = nil
+end
+
+-- ---------------------------------------------------------------- who gives the patches, who is paid
+print("== a client turns in a patch task (remove_fetch_item): his patches go, he is paid; the host's stay")
+do
+	C.tm:give_task("story_1", 9)
+	pump()
+	H.env.save_var(H.actor, "story_1_fetch", "patch_mlr_bandit")
+	H.env.save_var(H.actor, "story_1_fetch_count", 2)
+	local p1, p2 = H.give_item(proxy_on_host, "patch_mlr_bandit"), H.give_item(proxy_on_host, "patch_mlr_bandit")
+	local own = H.give_item(H.actor, "patch_mlr_bandit")
+	H.on_complete.story_1 = function()
+		H.env.dialogs.relocate_money(H.actor, 7000, "in")
+		H.env.xr_effects.remove_fetch_item(H.actor, nil, { "story_1_fetch" })
+	end
+	local g0, cn0, hn0 = #money_calls(H, "money_grant"), #C.news, #H.news
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	local g = money_calls(H, "money_grant")
+	check(#g == g0 + 1 and g[#g][1] == 1 and g[#g][2] == 7000, "the money goes to the client who turned it in")
+	check(H.count(proxy_on_host, "patch_mlr_bandit") == 0 and H.actor:object("patch_mlr_bandit") == own,
+		"his two patches are taken, the host keeps his own one")
+	check(#C.news == cn0 + 1 and C.news[#C.news] == "out:patch_mlr_banditx2" and #H.news == hn0,
+		"the client sees his two patches go; the host, who gave none, sees no line")
+	H.on_complete.story_1 = nil
+	H.env.alife_release_id(own._id)
+	H.env.save_var(H.actor, "story_1_fetch", nil) -- the stock's pstor_reset
+	H.env.save_var(H.actor, "story_1_fetch_count", nil)
+end
+
+print("== a task takes items of several players (remove_item): each whose items it took sees a line; the take rule is as before")
+do
+	H.tm:give_task("rest_1", 5) -- the host's own task
+	H.give_item(H.actor, "af_g047")
+	H.give_item(proxy_on_host, "af_g047")
+	H.give_item(proxy_on_host, "af_g047")
+	H.on_complete.rest_1 = function() H.env.xr_effects.remove_item(H.actor, nil, { "af_g047", 3 }) end
+	local cn0, hn0 = #C.news, #H.news
+	H.talking = true
+	H.tm:set_task_completed("rest_1")
+	H.talking = false
+	H.engine_check()
+	pump()
+	check(H.count(H.actor, "af_g047") == 0 and H.count(proxy_on_host, "af_g047") == 0, "the host's one and the client's two are taken")
+	check(#H.news == hn0 + 1 and H.news[#H.news] == "out:af_g047x3", "the host, whose task it is, sees the line of all three")
+	check(#C.news == cn0 + 1 and C.news[#C.news] == "out:af_g047x2", "the client sees his two taken")
+	-- the client's task takes the host's items too: the host sees what he gave
+	C.tm:give_task("story_1", 9)
+	pump()
+	H.give_item(proxy_on_host, "af_g047")
+	H.give_item(H.actor, "af_g047")
+	H.give_item(H.actor, "af_g047")
+	H.on_complete.story_1 = function() H.env.xr_effects.remove_item(H.actor, nil, { "af_g047", 3 }) end
+	cn0, hn0 = #C.news, #H.news
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	check(H.count(H.actor, "af_g047") == 0 and H.count(proxy_on_host, "af_g047") == 0, "his one and the host's two are taken")
+	check(#C.news == cn0 + 1 and C.news[#C.news] == "out:af_g047x3", "the client, who turned it in, sees the line of all three")
+	check(#H.news == hn0 + 1 and H.news[#H.news] == "out:af_g047x2", "the host sees his two taken")
+	H.on_complete.story_1, H.on_complete.rest_1 = nil, nil
 end
 
 -- ---------------------------------------------------------------- single player untouched

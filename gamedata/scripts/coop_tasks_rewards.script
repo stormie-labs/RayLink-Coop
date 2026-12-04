@@ -311,6 +311,13 @@ end
 -- code made. A player who is away gets a note instead.
 local news_item = nil -- news_manager.relocate_item as it was before patch_rewards
 
+-- The item line of this process's own player, on this machine, also inside a reward scope: the items were his, the line is not
+-- the reward's player's (coop_tasks_items: what a task took from each player).
+function own_item_line(typ, section, n)
+	local f = news_item or (news_manager and news_manager.relocate_item)
+	if type(f) == "function" and db.actor then return f(db.actor, typ, section, n) end
+end
+
 local function group_lines(c)
 	if not c.group then return end
 	local rg = coop_reward_group
@@ -333,10 +340,37 @@ local function group_lines(c)
 	end
 end
 
+-- A task record (task_manager's task_info entry) ends once. The engine puts a finished task back in progress when its map spot
+-- moves (CGameTask::ChangeMapLocation), and the stock check_task moves it on every target change while the record still holds the
+-- engine task (self.t); task_complete keeps answering "complete" for such a record (last_check_task stays). The stock end lets go
+-- of the engine task only after on_complete, so an effect that raises there left a record that ended - and paid all of on_complete
+-- - again on every later move of its target. Keyed by the record: a new give makes a new record, which ends as usual. Weak keys:
+-- a record the stock drops is forgotten, and a load builds new records that hold no engine task.
+local ended = setmetatable({}, { __mode = "k" })
+local ends_again = 0
+
+-- The record lets go of the engine task, as the stock end does: check_task then finds no task in progress and moves no spot.
+local function let_go(rtask)
+	pcall(function() rtask.t = nil end)
+end
+
 function host_task_callback(orig, tsk, state)
 	local okid, id = pcall(function() return tsk:get_id() end)
 	if not (world_active() and okid and type(id) == "string") or not (state == task.completed or state == task.fail) then
 		return orig(tsk, state)
+	end
+	do
+		local tm = tmgr()
+		local rtask = tm and tm.task_info and tm.task_info[id]
+		if is_task(rtask) and ended[rtask] then
+			ends_again = ends_again + 1
+			if ends_again <= 10 or ends_again % 100 == 0 then
+				log("! task '%s' came back to progress after its end: not ended again (%d so far)", id, ends_again)
+			end
+			host.finisher[id] = nil
+			let_go(rtask)
+			return
+		end
 	end
 	local rcpt = recipient(id)
 	local swapped = not host.aud_sees(id, rcpt) -- a recipient out of the task's audience: its taker instead
@@ -387,19 +421,30 @@ function host_task_callback(orig, tsk, state)
 	-- the task in - and, with nobody to name (a timer, a script), on the level of what the task is about. Without split levels the
 	-- far view is no view: the call is the stock's.
 	local qc = rawget(_G, "coop_quests_core")
+	-- The record has ended once the stock end starts: what it paid before an error stays paid, and is not paid twice.
+	local entered = false
+	local function stock_end(...)
+		entered = true
+		if is_task(rtask) then ended[rtask] = true end
+		return orig(...)
+	end
 	local ok, err
 	if not (qc and qc.with_level_of and qc.with_target) then
-		ok, err = pcall(orig, tsk, state)
+		ok, err = pcall(stock_end, tsk, state)
 	elseif rcpt ~= 0 then
-		ok, err = pcall(qc.with_level_of, rcpt, orig, tsk, state)
+		ok, err = pcall(qc.with_level_of, rcpt, stock_end, tsk, state)
 	else
 		local about = is_task(rtask) and (type(rtask.current_target) == "number" and rtask.current_target or rtask.task_giver_id) or nil
-		ok, err = pcall(qc.with_target, about, 0, id, orig, tsk, state)
+		ok, err = pcall(qc.with_target, about, 0, id, stock_end, tsk, state)
 	end
 	host.ctx = prev
 	group_lines(this)
 	host.given_by[id] = nil
-	if not ok then report("task callback " .. id, err) end
+	if not ok then
+		report("task callback " .. id, err)
+		-- the stock end stopped before it let go of the engine task: without this the next target change brings it back
+		if entered and is_task(rtask) then let_go(rtask) end
+	end
 	if rcpt ~= 0 then log("rewards of '%s' go to #%s%s", id, tostring(rcpt), share and " (money shared)" or "") end
 end
 

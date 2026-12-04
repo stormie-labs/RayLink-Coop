@@ -195,14 +195,37 @@ local function count_items(obj, sec) -- items, not uses
 	return n
 end
 
+-- What a task took from players other than the one its reward is for: each of them sees his own line on his machine, the one the
+-- reward is for sees the line of all of it (news_manager.relocate_item of db.actor, routed to him). taken: { { h = holder, n } }.
+-- The take rule is not changed by this: the group's items, the turning-in player's first.
+function taken_lines(taken, sec)
+	local rc = reward_peer()
+	for _, t in ipairs(taken) do
+		local h, n = t.h, t.n
+		if n > 0 then
+			if h.self then
+				if rc ~= nil then coop_tasks_rewards.own_item_line("out", sec, n) end
+			elseif h.peer ~= nil and h.peer ~= rc then
+				coop_tasks_rewards.send_reward(h.peer, { k = "news", ty = "out", s = sec, n = n })
+			end
+		end
+	end
+end
+
 local function party_remove(sec, amt)
 	local left = amt
+	local taken = {}
 	for _, h in ipairs(holders()) do
 		if left <= 0 then break end
-		left = left - release_from(h, sec, left)
+		local n = release_from(h, sec, left)
+		left = left - n
+		taken[#taken + 1] = { h = h, n = n }
 	end
 	local removed = amt - left
-	if removed > 0 then news_manager.relocate_item(db.actor, "out", sec, removed) end
+	if removed > 0 then
+		news_manager.relocate_item(db.actor, "out", sec, removed)
+		taken_lines(taken, sec)
+	end
 	if left > 0 then log("! group had %d x %s less than the task takes", left, sec) end
 	return removed
 end
@@ -240,10 +263,183 @@ function party_inventory_walker(real)
 	end
 end
 
+-- A copy is rolled only when the stock effect that made it rolls; a caller naming none keeps the roll.
+local function rolls(effect)
+	return effect == nil or (coop_item_entity_state ~= nil and coop_item_entity_state.effect_rolls(effect))
+end
+
+-- One item into a character that is in the world, and its news line on its player's machine.
+local function give_item(peer, obj, sec, effect)
+	create_plain(sec, obj, rolls(effect))
+	if peer == 0 or peer == self_peer() then
+		news_manager.relocate_item(db.actor, "in", sec, 1)
+	else
+		coop_tasks_rewards.send_reward(peer, { k = "news", ty = "in", s = sec, n = 1 })
+	end
+end
+
+local function has_item(obj, sec)
+	local ok, o = pcall(obj.object, obj, sec)
+	return ok and o ~= nil
+end
+
+-------------------------------------------------------------------------------
+-- Items that wait for a character out of the world
+-------------------------------------------------------------------------------
+-- An item for a player whose character is not in the world when it is given (his world still loads, he has left, he has no
+-- character yet) waits on the world's decider and goes to that character, with its news line, once it is in the world. It
+-- waits per character: the character's entity lives in the decider's save and keeps its id, so the list is saved with the
+-- world (m_data.coop_owed_items) and survives a reload. One for a player with no character yet waits per player, for this
+-- session only: it becomes his character's when he has one, and is dropped (counted) when he leaves first. At most OWED_MAX
+-- wait; past that an item goes straight into the character's entity in the save, as a group reward of a player who has left
+-- does (coop_reward_group.holder), so none is lost. once: only if the character has none of it by then (a story item every
+-- player needs one of, the psi helmet).
+local OWED_MAX = 128
+local OWED_MS = 1000 -- how often the waiting items look for their characters
+local owed = {} -- { { c = character id | nil, p = peer | nil, s = section, e = effect | nil, o = true | nil }, ... }
+owed_stats = { held = 0, given = 0, had = 0, direct = 0, lost = 0, elsewhere = 0 }
+
+local function lost(what, ...)
+	owed_stats.lost = owed_stats.lost + 1
+	if owed_stats.lost <= 10 or owed_stats.lost % 100 == 0 then
+		log("! %s (%d lost so far)", string.format(what, ...), owed_stats.lost)
+	end
+end
+
+local function session_player(peer)
+	for _, p in ipairs(players()) do
+		if not p.is_self and p.id == peer then return p end
+	end
+	return nil
+end
+
+local function character_peer(c)
+	for _, p in ipairs(players()) do
+		if not p.is_self and p.avatar_id == c then return p.id end
+	end
+	return nil
+end
+
+-- The delivery tick is asked for when an item starts waiting (and when a load brings some back), not at install: a world
+-- with nothing owed, the usual co-op, schedules nothing. coop_route.every keeps one entry per function, so asking again
+-- only refreshes it.
+local no_route_said = false
+local function arm_owed()
+	local route = coop_util.module("coop_route")
+	if route and type(route.every) == "function" then
+		route.every(OWED_MS, deliver_owed, function() return owed[1] ~= nil end)
+	elseif not no_route_said then
+		no_route_said = true
+		log("! coop_route.every not found: items waiting for players out of the world are not delivered")
+	end
+end
+
+local function server_object(c)
+	local f = rawget(_G, "alife_object")
+	if type(f) ~= "function" then return nil end
+	local ok, se = pcall(f, c)
+	return ok and se or nil
+end
+
+local function owe(c, p, sec, effect, once)
+	if once then
+		for _, e in ipairs(owed) do
+			if e.s == sec and e.o and ((c ~= nil and e.c == c) or (c == nil and e.p == p)) then return end
+		end
+	end
+	if #owed >= OWED_MAX then
+		local se = c ~= nil and server_object(c)
+		if se and create_plain(sec, se, rolls(effect)) then
+			owed_stats.direct = owed_stats.direct + 1
+			log("! %d items already wait for players out of the world: %s went straight into character %s", OWED_MAX, sec, tostring(c))
+		else
+			lost("%s for %s: %d items already wait and it has no character entity to go to", sec,
+				c ~= nil and ("character " .. tostring(c)) or ("player #" .. tostring(p)), OWED_MAX)
+		end
+		return
+	end
+	owed[#owed + 1] = { c = c, p = p, s = sec, e = effect, o = once or nil }
+	owed_stats.held = owed_stats.held + 1
+	arm_owed()
+	log("%s waits for %s: not in the world", sec, c ~= nil and ("character " .. tostring(c)) or ("player #" .. tostring(p)))
+end
+
+-- true when the waiting item is done with: given, he had one already, or nobody is left to own it.
+local function settle(e)
+	if e.c == nil then
+		local p = session_player(e.p)
+		if not p then
+			lost("%s for player #%s: he left before he had a character", e.s, tostring(e.p))
+			return true
+		end
+		if not p.avatar_id then return false end
+		e.c, e.p = p.avatar_id, nil -- his character now: it waits for that one, and is saved with it
+	end
+	local peer = character_peer(e.c)
+	local obj = peer and avatar_obj(peer)
+	if not obj then return false end
+	if e.o and has_item(obj, e.s) then
+		owed_stats.had = owed_stats.had + 1
+		return true
+	end
+	give_item(peer, obj, e.s, e.e)
+	owed_stats.given = owed_stats.given + 1
+	log("%s that waited went to character %s (#%s)", e.s, tostring(e.c), tostring(peer))
+	return true
+end
+
+-- Decider, every OWED_MS while something waits: the items whose characters are in the world now go to them.
+function deliver_owed()
+	if owed[1] == nil or not world_active() then return end
+	local keep = {}
+	for _, e in ipairs(owed) do
+		local ok, done = pcall(settle, e)
+		if not ok then report("waiting item " .. tostring(e.s), done) end
+		if not (ok and done) then keep[#keep + 1] = e end
+	end
+	owed = keep
+end
+
+function owed_count() return #owed end
+
+local function save_owed(m_data)
+	if type(m_data) ~= "table" or not world_active() then return end
+	local list = {}
+	for _, e in ipairs(owed) do
+		if e.c ~= nil then list[#list + 1] = { c = e.c, s = e.s, e = e.e, o = e.o } end
+	end
+	m_data.coop_owed_items = list[1] and list or nil
+end
+
+local function load_owed(m_data)
+	owed = {}
+	local list = type(m_data) == "table" and m_data.coop_owed_items
+	if type(list) ~= "table" then return end
+	for _, e in ipairs(list) do
+		if type(e) == "table" and type(e.c) == "number" and type(e.s) == "string" and e.s ~= "" then
+			if #owed >= OWED_MAX then
+				lost("%s for character %s: more than %d waiting items in the save", e.s, tostring(e.c), OWED_MAX)
+			else
+				owed[#owed + 1] = { c = e.c, s = e.s, e = type(e.e) == "string" and e.e or nil, o = e.o == true or nil }
+			end
+		end
+	end
+	if owed[1] then arm_owed() end
+end
+
+_test = { save_owed = save_owed, load_owed = load_owed, OWED_MAX = OWED_MAX }
+
+-- Only the save and the load here; the delivery tick comes with the first waiting item (arm_owed).
+local function install_owed()
+	RegisterScriptCallback("save_state", save_owed)
+	RegisterScriptCallback("load_state", load_owed)
+end
+
 -- Host: money and items for one player (0 = the host's own actor). Items are spawned by the host into
 -- that player's character; the player sees the news on its own machine. `effect`: the stock effect that made the reward;
 -- a copy is rolled only when that effect rolls (coop_item_entity_state.effect_rolls), a caller naming none keeps the roll.
-function give_to_peer(peer, money, sections, effect)
+-- An item for a player whose character is not in the world waits for it (see owe); once: see owe.
+function give_to_peer(peer, money, sections, effect, once)
 	if not active() or not (coop_mode.decides_world() or coop_mode.leads_here()) then return end
 	peer = tonumber(peer) or 0
 	money = math_floor(tonumber(money) or 0)
@@ -257,15 +453,37 @@ function give_to_peer(peer, money, sections, effect)
 	end
 	if type(sections) == "table" then
 		local obj = mine and db.actor or avatar_obj(peer)
+		local p = not obj and session_player(peer)
 		for _, sec in ipairs(sections) do
-			if type(sec) == "string" and sec ~= "" and obj then
-				create_plain(sec, obj, effect == nil or (coop_item_entity_state ~= nil
-					and coop_item_entity_state.effect_rolls(effect)))
-				if mine then
-					news_manager.relocate_item(db.actor, "in", sec, 1)
+			if type(sec) == "string" and sec ~= "" then
+				if obj then
+					give_item(peer, obj, sec, effect)
+				elseif not world_active() then
+					-- a map server leads its level but keeps no list of the world: counted, not kept
+					owed_stats.elsewhere = owed_stats.elsewhere + 1
+					if owed_stats.elsewhere <= 10 then log("! %s for #%s: his character is not on this level", sec, tostring(peer)) end
+				elseif p then
+					owe(p.avatar_id, p.avatar_id == nil and peer or nil, sec, effect, once)
 				else
-					coop_tasks_rewards.send_reward(peer, { k = "news", ty = "in", s = sec, n = 1 })
+					lost("%s for #%s: no such player", sec, tostring(peer))
 				end
+			end
+		end
+	end
+end
+
+-- Decider: items for one character of the world, also one whose player is not in the world (coop.members): now when it is
+-- in the world, else they wait for it (see owe). once: only if it has none of the section.
+function give_to_character(c, sections, effect, once)
+	if not world_active() or type(c) ~= "number" or type(sections) ~= "table" then return end
+	local peer = character_peer(c)
+	local obj = peer and avatar_obj(peer)
+	for _, sec in ipairs(sections) do
+		if type(sec) == "string" and sec ~= "" then
+			if not obj then
+				owe(c, nil, sec, effect, once)
+			elseif not (once and has_item(obj, sec)) then
+				give_item(peer, obj, sec, effect)
 			end
 		end
 	end
@@ -304,6 +522,7 @@ local function gather_fetch(var)
 end
 
 function patch_party_items()
+	install_owed()
 	local xe = rawget(_G, "xr_effects") or xr_effects
 	if not xe then return end
 
@@ -346,6 +565,7 @@ function patch_party_items()
 			for _, h in ipairs(holders()) do
 				if release_from(h, sec, 1) > 0 then
 					news_manager.relocate_item(db.actor, "out", sec, 1)
+					taken_lines({ { h = h, n = 1 } }, sec)
 					return true
 				end
 				local c, cont = container_of(h, sec)
@@ -353,6 +573,7 @@ function patch_party_items()
 					alife_release_id(c:id())
 					create_plain(cont, h.obj) -- the empty container stays with its owner
 					news_manager.relocate_item(db.actor, "out", sec, 1)
+					taken_lines({ { h = h, n = 1 } }, sec)
 					return true
 				end
 			end

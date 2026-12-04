@@ -64,7 +64,7 @@ local MIN_COND = { -- the stock actor_has_fetch_item asks for a condition on the
 }
 
 local stats = { handovers = 0, rekeyed = 0, rescoped = 0, ready = 0, asks = 0, reports = 0, stale = 0, late = 0, moved = 0,
-	unknown = 0, refused = 0, unarrived = 0 }
+	unknown = 0, refused = 0, unarrived = 0, returned = 0, late_lost = 0 }
 local handover_seq = 0
 local ask_seq = 0
 local ask_n = 0
@@ -463,15 +463,30 @@ local function unreserve(ho)
 	end
 end
 
+-- Items a hand-over moved that had not reached this actor when the mod's timer ran: id -> { owner = the character it came from,
+-- at, task }. The timer neither took nor paid for them, so they are still the owner's: one that lands here goes back to him
+-- (return_late). No other hand-over chooses them meanwhile. Kept LATE_MS at most (a move that never lands leaves the item with
+-- its owner anyway), MAX_LATE at most: past that an item is not followed, counted and logged.
+local LATE_MS = 60000
+local MAX_LATE = 256
+local late = {}
+local late_n = 0
+
 local function free(item)
 	local ok, id = pcall(item.id, item)
-	return ok and reserved[id] == nil
+	return ok and reserved[id] == nil and late[id] == nil
 end
 
 -- A character whose items are an ALife record (coop_quests_core far body): its move releases the item and makes a new one in the
 -- actor, with a new id this script is not told.
 local function is_record(obj)
 	return type(obj) == "table" and rawget(obj, "far") == true
+end
+
+-- The character id of holder h (ho.expect keeps it per moved item: where a late one goes back to); true: not known.
+local function owner_of(h)
+	local ok, id = pcall(h.obj.id, h.obj)
+	return ok and tonumber(id) or true
 end
 
 -- The id of what alife_create_item returned (a server object or a game object), nil: unknown.
@@ -511,18 +526,22 @@ local function move_from(h, ho, left)
 	end)
 	local record = is_record(h.obj)
 	got = 0
+	local remade = 0
 	for i, item in ipairs(items) do
 		local okid, id = pcall(item.id, item)
 		if pcall(h.obj.transfer_item, h.obj, item, a) then
 			got = got + per[i]
 			if record then
 				ho.respawn = ho.respawn + 1
+				remade = remade + 1
 			elseif okid then
 				reserved[id] = ho
-				ho.expect[id] = true
+				ho.expect[id] = owner_of(h)
+				ho.from[id] = h.peer
 			end
 		end
 	end
+	if remade > 0 then ho.remade[#ho.remade + 1] = { peer = h.peer, n = remade } end
 	stats.moved = stats.moved + #items
 	return got
 end
@@ -535,6 +554,7 @@ local function gather(ho, need)
 	local sec = ho.sec
 	local left = need
 	ho.take, ho.expect, ho.respawn, ho.seen, ho.scan_at = {}, {}, 0, {}, 0
+	ho.from, ho.remade, ho.visited = {}, {}, {}
 	unreserve(nil)
 	local list = holders(live_peer(ho.char) or ho.peer)
 	local min_cond, multi = MIN_COND[ho.task], multi_of(sec)
@@ -581,9 +601,11 @@ local function gather(ho, need)
 					coop_mods_core.report(TAG, "container", err)
 				elseif made then
 					reserved[made] = ho
-					ho.expect[made] = true
+					ho.expect[made] = owner_of(h)
+					ho.from[made] = h.peer
 				else
 					ho.respawn = ho.respawn + 1
+					ho.remade[#ho.remade + 1] = { peer = h.peer, n = 1 }
 				end
 				left = left - 1
 			end
@@ -641,14 +663,107 @@ local function with_order(ho, f, ...)
 					rest[#rest + 1] = item
 				end
 			end, nil)
-			for _, item in ipairs(first) do if fn(x, item) == true then return end end
-			for _, item in ipairs(rest) do if fn(x, item) == true then return end end
+			local seen = ho.visited
+			local function show(item)
+				local ok, id = pcall(item.id, item)
+				if ok and seen then seen[#seen + 1] = id end
+				return fn(x, item) == true
+			end
+			for _, item in ipairs(first) do if show(item) then return end end
+			for _, item in ipairs(rest) do if show(item) then return end end
 		end,
 	}
 	local res = { qc.with_actor(fields, f, ...) }
 	if not res[1] then error(res[2], 0) end
 	return unpack(res, 2)
 end
+
+-- After the mod's timer of hand-over ho ran: the moved items that had not landed yet are followed (see late). A record's new item
+-- (ho.respawn) has no id to follow: it is only counted, as before.
+local function follow_late(ho)
+	for id, owner in pairs(ho.expect) do
+		if late[id] == nil then
+			if late_n >= MAX_LATE then
+				stats.late_lost = stats.late_lost + 1
+				coop_mods_core.log(TAG, "! hand-over %d of task %s: %d late items are followed already: item %s is not", ho.id, ho.task,
+					MAX_LATE, tostring(id))
+			else
+				late[id] = { owner = owner, at = time_global(), task = ho.task }
+				late_n = late_n + 1
+			end
+		end
+	end
+	ho.expect = {}
+end
+
+-- After the mod's timer of hand-over ho ran: each player whose items it took, other than the one the reward is for (he sees the
+-- mod's own line of all of them), sees what it took from him (coop_tasks_items.taken_lines). The mod's timer takes every item
+-- with_order shows it (ho.visited); a record's new item has no origin of its own: they are counted to the records they were made
+-- for, in the order they were moved.
+local function tell_owners(ho)
+	local items = coop_util.module("coop_tasks_items")
+	if not (items and type(items.taken_lines) == "function") or not ho.visited then return end
+	local list, at = {}, {}
+	local function add(key, h, n)
+		local i = at[key]
+		if i then
+			list[i].n = list[i].n + n
+		else
+			list[#list + 1] = { h = h, n = n }
+			at[key] = #list
+		end
+	end
+	local remade = 0
+	for _, id in ipairs(ho.visited) do
+		local how, peer = ho.take[id], ho.from[id]
+		if how == "own" then
+			add("own", { self = true }, 1)
+		elseif peer ~= nil then
+			add(peer, { peer = peer }, 1)
+		elseif how == "brought" then
+			remade = remade + 1
+		end
+	end
+	for _, r in ipairs(ho.remade) do
+		if remade <= 0 then break end
+		local n = remade < r.n and remade or r.n
+		remade = remade - n
+		if r.peer ~= nil then add(r.peer, { peer = r.peer }, n) end
+	end
+	local ok, err = pcall(items.taken_lines, list, ho.sec)
+	if not ok then coop_mods_core.report(TAG, "taken lines", err) end
+end
+
+-- Decider, every SCAN_MS while late items are followed: one that landed in this actor goes back to the character it came from.
+function return_late()
+	local a = db.actor
+	if late_n <= 0 or not a then return end
+	local aid = a:id()
+	for id, l in pairs(late) do
+		local o = level.object_by_id(id)
+		local ok, p = false, nil
+		if o then ok, p = pcall(o.parent, o) end
+		local here = ok and p ~= nil and p:id() == aid
+		if here or o == nil or time_global() - l.at > LATE_MS then
+			late[id] = nil
+			late_n = late_n - 1
+			if here then
+				local to = type(l.owner) == "number" and level.object_by_id(l.owner)
+				if to and pcall(a.transfer_item, a, o, to) then
+					stats.returned = stats.returned + 1
+					coop_mods_core.log(TAG, "item %s of task %s landed after the hand-over: back to character %s", tostring(id), l.task,
+						tostring(l.owner))
+				else
+					stats.late_lost = stats.late_lost + 1
+					coop_mods_core.log(TAG, "! item %s of task %s landed after the hand-over, its character %s is not in the world: "
+						.. "it stays with this actor", tostring(id), l.task, tostring(l.owner))
+				end
+			end
+		end
+	end
+end
+
+function late_count() return late_n end
 
 -- The delayed reward of hand-over `ho`, when its reports are in: the take's check, the items brought, the mod's timer.
 -- The engine moves an item between inventories and makes a new one with events of a later frame (CScriptGameObject::TransferItem;
@@ -688,6 +803,8 @@ local function finish(ho, f, ...)
 	local before = a and units_all(a, ho.sec, multi) or 0
 	local res = { pcall(with_order, ho, f, ...) }
 	unreserve(ho)
+	if res[1] then tell_owners(ho) end
+	follow_late(ho)
 	local after = a and units_all(a, ho.sec, multi) or 0
 	if ho.ticket and qt and type(qt.note_take) == "function" and before > after then
 		pcall(qt.note_take, ho.ticket, ho.sec, before - after)
@@ -776,6 +893,12 @@ local function install()
 	if not coop_util.module("tasks_fetch") then return end -- the mod is not in this build: nothing to do
 	local xe = rawget(_G, "xr_effects") or xr_effects
 	coop_mods_core.wrap(xe, "fetch_reward_and_remove", "tasks_fetch.fetch_reward_and_remove (coop_quests_fetch)", make_handover)
+	local route = coop_util.module("coop_route")
+	if route and type(route.every) == "function" then
+		route.every(SCAN_MS, return_late, function() return late_n > 0 end)
+	else
+		coop_mods_core.log(TAG, "! coop_route.every not found: items that land after a hand-over stay with this actor")
+	end
 	local tsf = rawget(_G, "task_status_functor") or task_status_functor
 	coop_mods_core.wrap(tsf, "actor_has_fetch_item", "task_status_functor.actor_has_fetch_item (coop_quests_fetch)", make_ready)
 	local host = coop_mods_core.find_local(ct(), "host")
@@ -788,9 +911,10 @@ end
 
 local function status_text()
 	return string_format("hand-overs %d (own timer keys %d, run again for their character %d, takes refused %d), readiness checks %d, "
-		.. "belt asks %d, reports %d (stale %d, late %d), items moved %d (not arrived in time %d), holders without a report %d",
+		.. "belt asks %d, reports %d (stale %d, late %d), items moved %d (not arrived in time %d, back to their owner %d, not followed or "
+		.. "kept %d), holders without a report %d",
 		stats.handovers, stats.rekeyed, stats.rescoped, stats.refused, stats.ready, stats.asks, stats.reports, stats.stale, stats.late,
-		stats.moved, stats.unarrived, stats.unknown)
+		stats.moved, stats.unarrived, stats.returned, stats.late_lost, stats.unknown)
 end
 
 function on_game_start()
