@@ -1,8 +1,9 @@
 // Anomaly Coop unit tests: a spawn whose id a game object on its way out still holds waits for it, a stale copy in the
 // way of a spawn leaves the level (after a short wait, without what lives on elsewhere), and an object is not handed to a
-// game object that is on its way out. Rules: xrCoop/coop_spawn_wait_rules.h; engine: coop_events.cpp client_spawn_gate,
-// client_evict_stale and client_hold_event, Level_network_spawn.cpp cl_Process_Spawn (re-queues a waiting M_SPAWN into
-// game_events), Level.cpp ProcessGameEvents (re-queues a held M_EVENT).
+// game object that is on its way out, nor moved by the decider's word into a stale copy. Rules:
+// xrCoop/coop_spawn_wait_rules.h; engine: coop_events.cpp client_spawn_gate, client_evict_stale, client_hold_event and
+// step_parent, Level_network_spawn.cpp cl_Process_Spawn (re-queues a waiting M_SPAWN into game_events), Level.cpp
+// ProcessGameEvents (re-queues a held M_EVENT).
 // The first crash it guards (Server mode, a player's client): "Object with ID already exists! ID=19465
 // self=sim_default_stalker_019465 other=sim_default_stalker_019465", the same for 19468, then the process died in the stock
 // soft fail of the half-made stalker.
@@ -396,19 +397,19 @@ TEST(spawn_wait_hand_over_to_an_evicted_copy_runs_at_the_next_frame_on_the_new_o
 	// the spawn of the new entity evicts the copy (it waited kEvictAfterFrames frames): the copy is on its way out
 	CHECK_EQ(free_entity(true, false, false, sw::kEvictAfterFrames), sw::Verdict::Evict);
 	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, events.waits_in(npc, frame),
-	    events.waited(npc, frame)));
+	    events.waited(npc, frame), false));
 	events.wait(npc, frame);
 	CHECK(events.waits_in(npc, frame));
 	CHECK(sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, events.waits_in(npc, frame),
-	    events.waited(npc, frame)));
-	CHECK(!sw::event_waits(true, sw::EventKind::Other, sw::Holder::Leaving, true, true, 0)); // a hit, a destroy: as they come
+	    events.waited(npc, frame), false));
+	CHECK(!sw::event_waits(true, sw::EventKind::Other, sw::Holder::Leaving, true, true, 0, false)); // a hit, a destroy: as they come
 	++frame; // the destroy queue freed the copy; the re-queued M_SPAWN ran first and made the new object
 	CHECK_EQ(free_entity(false, false, false, sw::kEvictAfterFrames + 1), sw::Verdict::Make);
 	CHECK(!events.waits_in(npc, frame));
 	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::SameKind, true, events.waits_in(npc, frame),
-	    events.waited(npc, frame)));
+	    events.waited(npc, frame), false));
 	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::SameKind, true, events.waits_in(npc, frame),
-	    events.waited(npc, frame)));
+	    events.waited(npc, frame), false));
 	events.done(npc);
 	CHECK_EQ(events.size(), size_t(0));
 }
@@ -419,18 +420,18 @@ TEST(spawn_wait_hand_over_to_an_evicted_copy_runs_at_the_next_frame_on_the_new_o
 // in this frame runs as it comes: the stock destroy order takes things out before their holder's destroy.
 TEST(spawn_wait_hand_over_waits_only_for_an_object_in_the_way)
 {
-	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::OtherKind, true, false, 0));
-	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::OtherKind, false, false, 0));
-	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::SameKind, true, false, 0));
-	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::None, true, false, 0));
-	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, false, 0));
-	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, true, false, 0));
-	CHECK(sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, true, true, 0));
-	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, false, true, 0));
+	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::OtherKind, true, false, 0, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::OtherKind, false, false, 0, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::SameKind, true, false, 0, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::None, true, false, 0, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, false, 0, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, true, false, 0, false));
+	CHECK(sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, true, true, 0, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::OtherKind, false, true, 0, false));
 	// bounded: an object that does not go when it should gets the event the stock way (it is not freed under it)
-	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, false, sw::kMaxWaitFrames - 1));
-	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, false, sw::kMaxWaitFrames));
-	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, true, sw::kMaxWaitFrames));
+	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, false, sw::kMaxWaitFrames - 1, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::Leaving, true, false, sw::kMaxWaitFrames, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::Leaving, true, true, sw::kMaxWaitFrames, false));
 }
 
 // The co-op host, the world server, a map server's own decisions and single player: every event runs as it comes.
@@ -440,8 +441,8 @@ TEST(spawn_wait_events_outside_a_mirror_are_stock)
 	const sw::EventKind kinds[] = {sw::EventKind::Other, sw::EventKind::HandOver, sw::EventKind::TakeOut};
 	for (const sw::EventKind k : kinds)
 		for (const sw::Holder h : holders)
-			for (int m = 0; m < 4; ++m)
-				CHECK(!sw::event_waits(false, k, h, (m & 1) != 0, (m & 2) != 0, 0));
+			for (int m = 0; m < 8; ++m)
+				CHECK(!sw::event_waits(false, k, h, (m & 1) != 0, (m & 2) != 0, 0, (m & 4) != 0));
 }
 
 TEST(spawn_wait_book_counts_frames_and_forgets)
@@ -471,4 +472,121 @@ TEST(spawn_wait_book_counts_frames_and_forgets)
 	book.reset();
 	CHECK_EQ(book.size(), size_t(0));
 	CHECK_EQ(book.waited(1, 2), 0u);
+}
+
+// Both modes with SPAWN_ANTIFREEZE (on by default): the hand-over held for the evicted copy of 200 outlived the copy, while
+// the new entity's M_SPAWN made one more round through the prefetch queue (a re-queued spawn goes there again, and
+// ProcessSpawnEvents runs after the events). In the next frame no object stood under 200: the hand-over ran to nothing and
+// was dropped ("unknown dest"). The item stayed free on this client while the level's server had it in 200, and the roster,
+// which compares entities, never saw it. The level's server has the entity of 200 registered, so its object is still to come:
+// the hand-over waits for it, bounded as before. For an id whose entity is gone or offline it runs as it comes (the stock
+// drop).
+TEST(spawn_wait_hand_over_waits_for_a_new_object_postponed_after_the_eviction)
+{
+	sw::WaitBook events;
+	const uint16_t npc = 200;
+	uint32_t frame = 9000;
+	for (const sw::Holder h : {sw::Holder::OtherKind, sw::Holder::Leaving}) // while the copy stands, and while it leaves
+	{
+		CHECK(sw::event_waits(true, sw::EventKind::HandOver, h, true, events.waits_in(npc, frame), events.waited(npc, frame),
+		    false));
+		events.wait(npc, frame++);
+	}
+	// the destroy queue freed the copy; the new object is still in the prefetch queue
+	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::None, true, events.waits_in(npc, frame),
+	    events.waited(npc, frame), true));
+	events.wait(npc, frame);
+	CHECK(sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::None, true, events.waits_in(npc, frame),
+	    events.waited(npc, frame), true)); // a take-out behind it keeps its place
+	++frame; // made: the hand-over runs on it
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::SameKind, true, events.waits_in(npc, frame),
+	    events.waited(npc, frame), false));
+	// nothing is coming for the id: as it comes
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::None, true, false, 0, false));
+	CHECK(!sw::event_waits(true, sw::EventKind::TakeOut, sw::Holder::None, true, false, 0, true)); // nothing held before it
+	CHECK(!sw::event_waits(true, sw::EventKind::Other, sw::Holder::None, true, true, 0, true));
+	// bounded: an object that never comes gets the event the stock way
+	CHECK(sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::None, true, false, sw::kMaxWaitFrames - 1, true));
+	CHECK(!sw::event_waits(true, sw::EventKind::HandOver, sw::Holder::None, true, false, sw::kMaxWaitFrames, true));
+}
+
+// ---------------------------------------------------------------- a holder change from the decider (step_parent)
+
+// Both modes, a mirror: the decider moves item 301 into the NEW entity of id 200 while the stale copy of the old one still
+// stands under 200. step_parent gives the change to the level's server at once, and is_object_valid_on_svclient lets the copy
+// pass for the new entity: the server's item has its new holder, while the level's hand-over waits for the copy to leave
+// (event_waits), kMaxWaitFrames frames at most. A spawn SPAWN_ANTIFREEZE keeps longer in its prefetch queue lets it run into
+// the copy (destroyed with it at the eviction: nothing spawns the item again) or to no object (dropped); the roster compares
+// entities and sees neither. The step waits instead: while the copy stands, while it leaves and while the new entity's own
+// object is still to come. Then it moves the item, server and level together.
+TEST(spawn_wait_move_into_a_new_entity_waits_until_its_own_object_is_here)
+{
+	const sw::Holder copy = sw::holder_of(true, false, false);
+	const sw::Holder leaving = sw::holder_of(true, true, false);
+	const sw::Holder none = sw::holder_of(false, false, false);
+	const sw::Holder own = sw::holder_of(true, false, true);
+	for (uint32_t waited = 0; waited < sw::kEvictAfterFrames; ++waited) // the copy stands: the spawn of 200 waits for it
+	{
+		CHECK_EQ(free_entity(true, false, false, waited), sw::Verdict::Wait);
+		CHECK_EQ(sw::parent_step_end(true, copy, true, true), sw::StepEnd::Wait);
+	}
+	CHECK_EQ(free_entity(true, false, false, sw::kEvictAfterFrames), sw::Verdict::Evict);
+	CHECK_EQ(sw::parent_step_end(true, leaving, true, true), sw::StepEnd::Wait); // marked: it goes at the frame's end
+	CHECK_EQ(sw::parent_step_end(true, none, true, true), sw::StepEnd::Wait); // freed; the new object is still on its way
+	CHECK_EQ(free_entity(false, false, false, sw::kEvictAfterFrames + 1), sw::Verdict::Make);
+	CHECK_EQ(sw::parent_step_end(true, own, true, true), sw::StepEnd::Go); // the item goes into the new object
+}
+
+// Both modes: the same move into a holder whose own object is still to come with no copy in the way (its spawn is in the
+// level's queue or the prefetch queue). The step took "no game object" for "offline": it sent the item offline, brought it
+// online again free at the holder (a destroy and a spawn of the item), and again every few frames until the holder's object
+// came. It waits for that object, as it waits for the item's own.
+TEST(spawn_wait_move_into_a_holder_whose_object_is_still_to_come_waits_for_it)
+{
+	CHECK_EQ(sw::parent_step_end(true, sw::Holder::None, true, true), sw::StepEnd::Wait);
+	CHECK_EQ(sw::parent_step_end(true, sw::Holder::SameKind, true, true), sw::StepEnd::Go);
+}
+
+// Both modes: the new entity of id 200 is offline here, so no spawn of it comes and nothing evicts the copy. The copy passed
+// for it on the step's first check, and the level's server refused the hand-over ("parent not found": an offline entity is
+// not registered there) every frame until the step's timeout; the item never reached its holder. The copy is not the holder's
+// object: the step goes the offline way (ALife attach), as with no game object under the id.
+TEST(spawn_wait_move_into_an_offline_entity_passes_its_stale_copy_by)
+{
+	CHECK_EQ(sw::parent_step_end(true, sw::holder_of(true, false, false), true, false), sw::StepEnd::Absent);
+	CHECK_EQ(sw::parent_step_end(true, sw::Holder::None, true, false), sw::StepEnd::Go); // an offline holder: as before
+	CHECK_EQ(sw::parent_step_end(true, sw::Holder::Leaving, true, false), sw::StepEnd::Wait); // gone at the frame's end
+}
+
+// Both modes: a stale copy stands under the ITEM's id 301, waiting for the spawn of its new entity to evict it. The step's
+// events name 301, so the level moved the copy into the holder; the eviction then took it out of that holder, and the new
+// item was made from a spawn written before the move: free on this client, held on the server, for good. The step waits for
+// the new item. An item whose entity is offline here has no game object of its own: the offline way.
+TEST(spawn_wait_move_of_an_item_whose_id_a_stale_copy_holds_waits_for_the_new_item)
+{
+	const sw::Holder copy = sw::holder_of(true, false, false);
+	CHECK_EQ(sw::parent_step_end(true, copy, true, true), sw::StepEnd::Wait);
+	CHECK_EQ(sw::parent_step_end(true, copy, true, false), sw::StepEnd::Absent);
+	CHECK_EQ(sw::parent_step_end(true, sw::holder_of(true, false, true), true, true), sw::StepEnd::Go);
+}
+
+// Both modes: a live object of its entity, and a copy that may not leave here (the player's own character or what carries
+// it: the gate never evicts it either), take the step as before.
+TEST(spawn_wait_move_with_nothing_in_the_way_goes_on)
+{
+	for (const bool online : {false, true})
+	{
+		CHECK_EQ(sw::parent_step_end(true, sw::Holder::SameKind, true, online), sw::StepEnd::Go);
+		CHECK_EQ(sw::parent_step_end(true, sw::Holder::SameKind, false, online), sw::StepEnd::Go);
+		CHECK_EQ(sw::parent_step_end(true, sw::Holder::OtherKind, false, online), sw::StepEnd::Go);
+	}
+}
+
+// The co-op host, the world server and single player: stock, whatever stands under the id.
+TEST(spawn_wait_moves_outside_a_mirror_are_stock)
+{
+	const sw::Holder holders[] = {sw::Holder::None, sw::Holder::Leaving, sw::Holder::SameKind, sw::Holder::OtherKind};
+	for (const sw::Holder h : holders)
+		for (int m = 0; m < 4; ++m)
+			CHECK_EQ(sw::parent_step_end(false, h, (m & 1) != 0, (m & 2) != 0), sw::StepEnd::Go);
 }
