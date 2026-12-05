@@ -1,0 +1,14 @@
+{
+    "version":  "0.73.0-dev-kenzu",
+    "renderer":  "Direct3D 12",
+    "protocol":  38,
+    "engine":  {
+                   "path":  "C:\\RayLinkDX12\\RayLink-Engine-kenzu\\_build\\release\\AnomalyCoopDX11AVX.exe",
+                   "sha256":  "037015fc4cd09c185d7e3c7f4bff882f4b0ff929c9ac439b82f50efe7a7cfb8b"
+               },
+    "coop":  {
+                 "path":  "C:\\RayLinkDX12\\RayLink-Coop-kenzu\\releases\\anomaly-coop-0.73.0-dev-kenzu.zip",
+                 "sha256":  "b0e415fdaf54af824c80de467c829ce68f81378b9cec7af8d2c1f6659dd2f070"
+             },
+    "publication":  "local candidate; runtime host/client testing is still required"
+}
