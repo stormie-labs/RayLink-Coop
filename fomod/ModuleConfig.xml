@@ -3,7 +3,7 @@
      Anomaly Coop - Engine\bin        AnomalyCoopDX11AVX.exe (our engine build; own name, stock exes stay untouched)
      Anomaly Coop - Engine\gamedata   scripts and configs of that engine build
      Anomaly Coop - Core\gamedata     our scripts, configs, UI, textures
-     Anomaly Coop - GAMMA\gamedata    patches for G.A.M.M.A. mods (empty for now), plus readme_gamma.txt
+     Anomaly Coop - GAMMA\gamedata    patches for G.A.M.M.A. mods, plus readme_gamma.txt
      One installer run makes ONE MO2 mod, so the player runs it once per part: 2 times on Anomaly (Engine, Core),
      3 times on G.A.M.M.A. (Engine, Core, GAMMA), and types the mod name into the Name field of the installer window.
      The flag "part" (engine, core, gamma) picks the folder that conditionalFileInstalls copies into the mod root;
@@ -73,11 +73,11 @@ After the installer: tick the mod, then right-click it - Send to... - Highest pr
               <typeDescriptor><type name="Optional"/></typeDescriptor>
             </plugin>
             <plugin name="3. Anomaly Coop - GAMMA (G.A.M.M.A. only / только G.A.M.M.A.)">
-              <description>G.A.M.M.A. only: patches for GAMMA mods and our interface extras for it. This version has no patches yet: the part holds an empty gamedata folder and readme_gamma.txt. Install it anyway, so the place is ready when patches for GAMMA mods appear.
+              <description>G.A.M.M.A. only: compatibility patches and interface files for G.A.M.M.A.
 Name (the field at the top of this window, type it exactly): Anomaly Coop - GAMMA
 After the installer: tick the mod, then right-click it - Send to... - Highest priority. Install this part last: it then sits right after Core (the very bottom row of the left list).
 
-Только для G.A.M.M.A.: патчи под моды GAMMA и наши дополнения интерфейса для неё. В этой версии патчей ещё нет: часть содержит пустую папку gamedata и readme_gamma.txt. Поставьте её всё равно, чтобы место было готово, когда появятся патчи под моды GAMMA.
+Только для G.A.M.M.A.: патчи совместимости и файлы интерфейса.
 Имя (поле Name вверху этого окна, впишите точно): Anomaly Coop - GAMMA
 После установщика: отметьте мод, правый клик - Send to... - Highest priority. Ставьте эту часть последней: тогда она окажется сразу после Core (самая нижняя строка левого списка).</description>
               <conditionFlags><flag name="part">gamma</flag></conditionFlags>
@@ -357,9 +357,9 @@ OK, затем выберите "Anomaly Coop" в списке справа вв
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>
             <plugin name="2. Nickname and play / Ник и игра">
-              <description>Main menu - Co-op: set your nickname, then "Host a game" or "Join a game". The host plays from a loaded game; the others join by address. Everybody needs the same version of Anomaly Coop and the same mods. If the game does not start from the mod, install the Engine part again with way 2 (a copy of the exe), see the readme.
+              <description>Main menu - Co-op: set your nickname, then "Host a game" or "Join a game". The host plays from a loaded game; the others join by address. Everybody needs the same version of Anomaly Coop and the same mods. RayLink Launcher and its installation guide: https://github.com/stormie-labs/RayLink-Launcher
 
-Главное меню - Кооператив: задайте ник, затем "Создать игру" или "Подключиться". Хост играет из загруженной игры, остальные подключаются по адресу. У всех должна быть одна версия Anomaly Coop и одинаковые моды. Если игра не запускается из мода, поставьте часть Engine заново со способом 2 (копия exe), см. readme.</description>
+Главное меню - Кооператив: задайте ник, затем "Создать игру" или "Подключиться". Хост играет из загруженной игры, остальные подключаются по адресу. У всех должна быть одна версия Anomaly Coop и одинаковые моды. RayLink Launcher и инструкция по установке: https://github.com/stormie-labs/RayLink-Launcher</description>
               <conditionFlags><flag name="step_play">On</flag></conditionFlags>
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>
@@ -422,9 +422,9 @@ OK, затем выберите "Anomaly Coop" в списке справа вв
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>
             <plugin name="3. Nickname and play / Ник и игра">
-              <description>Main menu - Co-op: set your nickname, then "Host a game" or "Join a game". The host plays from a loaded game; the others join by address. Everybody needs the same version of Anomaly Coop and the same mods. If the game does not start from the mod, install the Engine part again with way 2 (a copy of the exe), see the readme.
+              <description>Main menu - Co-op: set your nickname, then "Host a game" or "Join a game". The host plays from a loaded game; the others join by address. Everybody needs the same version of Anomaly Coop and the same mods. RayLink Launcher and its installation guide: https://github.com/stormie-labs/RayLink-Launcher
 
-Главное меню - Кооператив: задайте ник, затем "Создать игру" или "Подключиться". Хост играет из загруженной игры, остальные подключаются по адресу. У всех должна быть одна версия Anomaly Coop и одинаковые моды. Если игра не запускается из мода, поставьте часть Engine заново со способом 2 (копия exe), см. readme.</description>
+Главное меню - Кооператив: задайте ник, затем "Создать игру" или "Подключиться". Хост играет из загруженной игры, остальные подключаются по адресу. У всех должна быть одна версия Anomaly Coop и одинаковые моды. RayLink Launcher и инструкция по установке: https://github.com/stormie-labs/RayLink-Launcher</description>
               <conditionFlags><flag name="step_play">On</flag></conditionFlags>
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>

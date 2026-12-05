@@ -1,6 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - quest items and positions of the whole group (gamedata\scripts\coop_quests_party.script),
-	W4 "quests". Ports the "team pass" half of xrRazom's xrr_patch_quests, the party parts of
+	Ports the "team pass" half of xrRazom's xrr_patch_quests, the party parts of
 	xrr_patch_task_guards (barrier defense) and the host-side fixes of its tasks_stash.script /
 	tasks_pump_station_defense.script replacements (wrapped here, the stock files stay as they are).
 	SPEC R-7.5 (quest items count from any player), R-7.6.
@@ -11,7 +12,7 @@
 	  - db.actor:object(section) also finds the item in another player's character, and
 	    utils_item.has_item_by_id(nil, id) is true when any player character holds that item: status and
 	    target functors that ask "does the actor have it" count the group (fetch, delivery, fate, measure,
-	    anomaly scanner, DRX retrieve, ...);
+	    anomaly scanner, quest item retrieval, ...);
 	  - effects keyed to the actor go to the player who took the task (coop_tasks.with_task_owner): a
 	    measuring device or a detector handed out on the first check lands in that player's character;
 	  - for the task types that measure "is the actor there" (measure, fate, anomaly scanner, pump station
@@ -19,12 +20,11 @@
 	    to the task target, so whoever goes there advances the task (and ambushes spawn around that player).
 	    Pump station stage 2 checks every living player on the station's map against the sniper trigger.
 	Per type: recover mutant data / recover item on corpse / chimera scan / delivery package / Agroprom
-	underground documents / barrier distance count the group; DRX quest stash target follows the quest
+	underground documents / barrier distance count the group; the quest stash target follows the quest
 	item; a stash whose item already exists is not created again; pump station guards a missing trigger.
 	Conditions actor_has_item / _amount / _count count the group on every machine.
 	Client: the anomaly measurement HUD runs on the player who stands there with the device (the host's
 	functor only sees the result info); remove_item takes what the player lacks from the group (host).
-	RF targets the host adds (fate PDA, stitch decoder) are added on the clients too.
 	Dialog conditions that read "the actor" through a global (story id "actor", AC_ID) see the host's actor from a client:
 	dialogs_zaton.zat_b103_actor_has_needed_food counts the player's food, dialogs.is_actor_trustworthy his goodwill.
 	Dialog conditions on data only the host's logic fills (an anomaly zone's spawned count, the loot the Dark Valley bandit
@@ -42,7 +42,7 @@ local CHIMERA_RANGE = 20
 
 -- Status functors that compare the actor's position with the task target: name -> reference
 -- (true = the task's current target, a string = that smart terrain).
--- DRX money tasks (faction change) read db.actor:money(): the taker's ledger balance, not the host's.
+-- Faction-change money tasks read db.actor:money(), which must be the taker's ledger balance.
 local MONEY_FUNCTOR = "drx_sl_money_task_status"
 -- tasks_multifetch counts through db.actor:iterate_inventory: every player's character.
 local PARTY_INVENTORY_FUNCTORS = { multifetch_status_functor = true }
@@ -55,7 +55,7 @@ local POSITION_FUNCTORS = {
 	spy_task_status_functor = true, -- an offline spy is brought to "the actor": the player nearest to him, not the host
 }
 
-local stats = { checks = 0, near_other = 0, stage_fix = 0, stash_flag = 0, takes = 0, measure_arm = 0, rf = 0, mirror_out = 0, mirror_in = 0 }
+local stats = { checks = 0, near_other = 0, stage_fix = 0, stash_flag = 0, takes = 0, measure_arm = 0, mirror_out = 0, mirror_in = 0 }
 
 local function ct() return rawget(_G, "coop_tasks") or coop_tasks end
 
@@ -83,7 +83,7 @@ end
 
 -- True if a character other than this machine's actor holds an item of `sec`.
 local function other_holds(sec)
-	local t = ct()
+	local t = coop_tasks_items
 	return t and t.party_object and t.party_object(sec) ~= nil or false
 end
 
@@ -145,15 +145,15 @@ local function patch_check_task()
 			object = function(me, sec, ...)
 				local o = real_object(me, sec, ...)
 				if o or type(sec) ~= "string" then return o end
-				return ct().party_object(sec)
+				return coop_tasks_items.party_object(sec)
 			end,
 		}
 		if self.status_functor == MONEY_FUNCTOR then
 			local money = ct().taker_money and ct().taker_money(self.id)
 			if money then fields.money = function() return money end end
 		end
-		if PARTY_INVENTORY_FUNCTORS[self.status_functor] and ct().party_inventory_walker then
-			fields.iterate_inventory = ct().party_inventory_walker(a.iterate_inventory)
+		if PARTY_INVENTORY_FUNCTORS[self.status_functor] and coop_tasks_items.party_inventory_walker then
+			fields.iterate_inventory = coop_tasks_items.party_inventory_walker(a.iterate_inventory)
 		end
 		local ref = POSITION_FUNCTORS[self.status_functor]
 		if ref and not (self.status_functor == "gd_task_status_functor" and self.stage == 2) then
@@ -208,8 +208,8 @@ local function patch_has_item_by_id()
 	local orig = ui.has_item_by_id
 	ui.has_item_by_id = function(npc, id, section, ...)
 		local r = orig(npc, id, section, ...)
-		if r or npc ~= nil or not qc.active() then return r end
-		return ct().party_holds_id(id, section)
+		if r or npc ~= nil or not coop_util.active() then return r end
+		return coop_tasks_items.party_holds_id(id, section)
 	end
 end
 
@@ -221,7 +221,7 @@ local function patch_conditions()
 	if type(has) == "function" then
 		xc.actor_has_item = function(actor, npc, p, ...)
 			local r = has(actor, npc, p, ...)
-			if r or not qc.active() or type(p) ~= "table" or type(p[1]) ~= "string" then return r end
+			if r or not coop_util.active() or type(p) ~= "table" or type(p[1]) ~= "string" then return r end
 			return other_holds(p[1])
 		end
 	end
@@ -229,16 +229,16 @@ local function patch_conditions()
 	if type(amount) == "function" then
 		xc.actor_has_item_amount = function(actor, npc, p, ...)
 			local r = amount(actor, npc, p, ...)
-			if r or not qc.active() or type(p) ~= "table" or type(p[1]) ~= "string" then return r end
+			if r or not coop_util.active() or type(p) ~= "table" or type(p[1]) ~= "string" then return r end
 			local need = tonumber(p[2])
-			return need ~= nil and ct().party_count(p[1]) >= need
+			return need ~= nil and coop_tasks_items.party_count(p[1]) >= need
 		end
 	end
 	local count = xc.actor_has_item_count
 	if type(count) == "function" then
 		xc.actor_has_item_count = function(actor, npc, p, ...)
 			local r = count(actor, npc, p, ...)
-			if r or not qc.active() or type(p) ~= "table" or type(p[1]) ~= "string" then return r end
+			if r or not coop_util.active() or type(p) ~= "table" or type(p[1]) ~= "string" then return r end
 			local need = tonumber(p[2])
 			if not need then return r end
 			local n = 0
@@ -279,11 +279,11 @@ end
 -- On a client the story object "actor" and AC_ID are the host's actor: the food of the host decided whether the player at
 -- the NPC could hand it over, and the host's goodwill whether the NPC trusted him.
 local function patch_dialog_conditions()
-	local zat = qc.mod("dialogs_zaton")
+	local zat = coop_util.module("dialogs_zaton")
 	local food = zat and zat.zat_b103_actor_has_needed_food
 	if type(food) == "function" then
 		zat.zat_b103_actor_has_needed_food = function(a, b, ...)
-			if not (qc.is_client() and db.actor) then return food(a, b, ...) end
+			if not (coop_mode.is_player_mirror() and db.actor) then return food(a, b, ...) end
 			local story = rawget(_G, "get_story_object")
 			return with_global("get_story_object", function(id, ...)
 				if id == "actor" then return db.actor end
@@ -291,11 +291,11 @@ local function patch_dialog_conditions()
 			end, food, a, b, ...)
 		end
 	end
-	local dl = qc.mod("dialogs")
+	local dl = coop_util.module("dialogs")
 	local trust = dl and dl.is_actor_trustworthy
 	if type(trust) == "function" then
 		dl.is_actor_trustworthy = function(a, b, ...)
-			if not (qc.is_client() and db.actor) then return trust(a, b, ...) end
+			if not (coop_mode.is_player_mirror() and db.actor) then return trust(a, b, ...) end
 			return with_global("AC_ID", db.actor:id(), trust, a, b, ...)
 		end
 	end
@@ -314,7 +314,7 @@ local LOOT_KEY = "bandit1"
 local mirror = { vals = {}, sent = {}, next = 0, players = 0 }
 
 local function split_levels()
-	return qc.active() and not coop_mode.group_travels()
+	return coop_util.active() and not coop_mode.group_travels()
 end
 
 -- The values as the stock conditions read them now. A zone: -1 none there, 0 nothing spawned, 1 an artefact spawned. With split levels a
@@ -350,7 +350,7 @@ local function mirror_tick()
 	local now = time_global()
 	if now < mirror.next or not qc.host_party() then return end
 	mirror.next = now + MIRROR_MS
-	local n = #qc.players()
+	local n = #coop_util.players()
 	if n > mirror.players then mirror.sent = {} end -- somebody came: he has none of it
 	mirror.players = n
 	for k, v in pairs(mirror_values()) do
@@ -362,7 +362,7 @@ local function mirror_tick()
 end
 
 local function client_on_mirror(t, from)
-	if from ~= 0 or not qc.is_client() or type(t.k) ~= "string" or type(t.v) ~= "number" then return end
+	if from ~= 0 or not coop_mode.is_player_mirror() or type(t.k) ~= "string" or type(t.v) ~= "number" then return end
 	mirror.vals[t.k] = t.v
 	stats.mirror_in = stats.mirror_in + 1
 end
@@ -382,21 +382,21 @@ local function with_host_zones(fn, ...)
 end
 
 local function patch_host_data_conditions()
-	local dj = qc.mod("dialogs_jupiter")
+	local dj = coop_util.module("dialogs_jupiter")
 	for _, name in ipairs({ "jup_b32_anomaly_has_af", "jup_b32_anomaly_do_not_has_af" }) do
 		local f = dj and dj[name]
 		if type(f) == "function" then
 			dj[name] = function(...)
-				if not qc.client_live() then return f(...) end
+				if not qc.live_player_mirror() then return f(...) end
 				return with_host_zones(f, ...)
 			end
 		end
 	end
-	local dv = qc.mod("dialogs_darkvalley")
+	local dv = coop_util.module("dialogs_darkvalley")
 	local done = dv and dv.bandit_companion_task_1_complete
 	if type(done) == "function" then
 		dv.bandit_companion_task_1_complete = function(...)
-			if not qc.client_live() then return done(...) end
+			if not qc.live_player_mirror() then return done(...) end
 			return mirror.vals[LOOT_KEY] == 1 -- _not_complete asks this one
 		end
 	end
@@ -414,7 +414,7 @@ local pump = { hostile = {}, UP_MS = 1000,
 	KEYS = { stage = "number", before_attack_talk = "boolean", commander_id = "number", commader_replaced = "boolean", guards = "table" } }
 
 function pump.table()
-	local psd = qc.mod("tasks_pump_station_defense")
+	local psd = coop_util.module("tasks_pump_station_defense")
 	local m = psd and coop_mods_core.find_local(psd, "M")
 	return type(m) == "table" and m or nil
 end
@@ -438,15 +438,15 @@ function pump.at_sniper()
 end
 
 function pump.install_stage_two()
-	local tsf = qc.mod("task_status_functor")
+	local tsf = coop_util.module("task_status_functor")
 	local status = tsf and tsf.gd_task_status_functor
 	if type(status) ~= "function" then return end
-	local psd = coop_mods_core.mod("tasks_pump_station_defense")
+	local psd = coop_util.module("tasks_pump_station_defense")
 	if not coop_mods_core.fn(psd, "start_message") then return end
 	local stages = coop_mods_core.find_local({ status }, "f_stage")
 	coop_mods_core.wrap(stages, 2, "tasks_pump_station_defense.stage_2", function(orig)
 		return function(...)
-			if not qc.active() or not coop_mode.decides_world() then return orig(...) end
+			if not coop_util.active() or not coop_mode.decides_world() then return orig(...) end
 			if pump.at_sniper() then
 				psd.start_message()
 				return 3
@@ -482,7 +482,7 @@ function pump.up_get()
 		pump.hostile = {}
 		return nil
 	end
-	local psd = qc.mod("tasks_pump_station_defense")
+	local psd = coop_util.module("tasks_pump_station_defense")
 	if not pump.hostile[id] and psd and type(psd.aggro) == "function" then
 		local ok, r = pcall(psd.aggro)
 		if ok and r then pump.hostile[id] = true end
@@ -496,9 +496,97 @@ function pump.up_set(v)
 	if type(v) == "table" and type(v.c) == "number" and v.a == true then pump.hostile[v.c] = true end
 end
 
+-- GAMMA's repeatable Radio Silence keeps a private per-task spawn latch across
+-- completions. Reset only after acceptance, never on_job_descr (merely an offer).
+local function patch_radio_silence()
+	local id = "simulation_task_52"
+	local function authority()
+		return qc.active() and (coop_mode.decides_world() or coop_mode.leads_here())
+	end
+	local tsf = coop_util.module("task_status_functor")
+	local fate = tsf and tsf.fate_task
+	if type(fate) ~= "function" then return end
+	local dead
+	if debug and debug.getupvalue then
+		for i = 1, 255 do
+			local name, value = debug.getupvalue(fate, i)
+			if not name then break end
+			if name == "is_dead_spawned" and type(value) == "table" then dead = value break end
+		end
+	end
+	if not dead then qc.log(TAG, "! Radio Silence spawn latch unavailable; repeat spawning cannot be repaired") end
+	local function reset_repeat()
+		for _, suffix in ipairs({ "_dead_spawned", "_item_spawned", "_target_found" }) do
+			db.actor:disable_info_portion(id .. suffix)
+		end
+		if dead then dead[id] = nil end
+	end
+	tsf.fate_task = function(tsk, task_id, ...)
+		if task_id == id and authority() and tsk then
+			local var = load_var(db.actor, id)
+			-- Migrate a saved broken repeat, including the false stage 4. A
+			-- real spawn leaves a target/corpse list; while its timers are still
+			-- queued it has ONLY the private latch. That latch alone must never
+			-- restart the quest and create a second squad on the next check.
+			if type(var) == "table" and var.item_2_id == nil and var.target_id == nil
+				and (var.dead_npcs == nil or (type(var.dead_npcs) == "table" and next(var.dead_npcs) == nil))
+				and (tsk.stage == 0 or tsk.stage == 1 or tsk.stage == 2 or tsk.stage == 4)
+				and db.actor:get_task(id, true)
+				and (has_alife_info(id .. "_target_found") or has_alife_info(id .. "_dead_spawned")
+					or has_alife_info(id .. "_item_spawned")) then
+				reset_repeat()
+				tsk.stage = 0
+			end
+			-- An active save with an actual target retains all progress. The stock
+			-- treats a stale found flag plus NO new PDA id as already delivered.
+			if (tsk.stage == 0 or tsk.stage == 1) and type(var) == "table"
+				and var.item_2_id == nil and has_alife_info(id .. "_target_found") then
+				db.actor:disable_info_portion(id .. "_target_found")
+			end
+		end
+		return fate(tsk, task_id, ...)
+	end
+	local tm = coop_util.module("task_manager")
+	local cls = tm and tm.CRandomTask
+	if cls and type(cls.give_task) == "function" then
+		local give = cls.give_task
+		cls.give_task = function(self, task_id, ...)
+			local fresh = task_id == id and authority() and not db.actor:get_task(id, true)
+			local result = { give(self, task_id, ...) }
+			if fresh and db.actor:get_task(id, true) then
+				local var = load_var(db.actor, id)
+				if type(var) == "table" and var.item_2_id == nil and var.target_id == nil then
+					reset_repeat()
+				end
+			end
+			return unpack(result)
+		end
+	end
+	local xe = coop_util.module("xr_effects")
+	if xe and type(xe.remove_quest_item) == "function" then
+		local remove = xe.remove_quest_item
+		xe.remove_quest_item = function(actor, npc, p, ...)
+			if not (type(p) == "table" and p[1] == id and authority()) then return remove(actor, npc, p, ...) end
+			local var = load_var(db.actor, id)
+			if type(var) ~= "table" then return end
+			-- The stock requires an online object. A remote/offline PDA can
+			-- survive pstor_reset, losing its only reliable identity. Use the
+			-- saved server id AND section; never search inventories by section.
+			for _, n in ipairs({ "1", "2" }) do
+				local item_id, sec = var["item_" .. n .. "_id"], var["item_" .. n .. "_sec"]
+				local se = type(item_id) == "number" and alife_object(item_id)
+				if se and type(sec) == "string" and se:section_name() == sec then
+					alife_release_id(item_id)
+					news_manager.relocate_item(db.actor, "out", sec, 1)
+				end
+			end
+		end
+	end
+end
+
 local function patch_task_types()
-	local tsf = qc.mod("task_status_functor")
-	local tf = qc.mod("task_functor")
+	local tsf = coop_util.module("task_status_functor")
+	local tf = coop_util.module("task_functor")
 
 	-- Sakharov's mutant data: the device in another player's character counts as delivered
 	if type(tsf) == "table" and type(tsf.recover_mutant_data_status) == "function" then
@@ -516,7 +604,7 @@ local function patch_task_types()
 	end
 
 	-- Recover item on corpse: "held by the actor" = held by a player character
-	local rioc = qc.mod("tasks_recover_item_on_corpse")
+	local rioc = coop_util.module("tasks_recover_item_on_corpse")
 	if type(rioc) == "table" and type(rioc.has_item) == "function" then
 		local orig = rioc.has_item
 		rioc.has_item = function(item_id, owner_id, ...)
@@ -527,7 +615,7 @@ local function patch_task_types()
 	end
 
 	-- Chimera scan: the scanner with any player, any player close to the chimera
-	local chim = qc.mod("tasks_chimera_scan")
+	local chim = coop_util.module("tasks_chimera_scan")
 	if type(chim) == "table" then
 		if type(chim.has_id) == "function" then
 			local orig = chim.has_id
@@ -551,9 +639,9 @@ local function patch_task_types()
 
 	-- Delivery: the package may be in another player's character. The stock takes "the actor's" first item of the section, and
 	-- quest_package_1..8 are also A-Life Quests courier parcels and other deliveries: THIS task's parcel (var.item_1_id) is taken
-	-- from the player who holds it (owner 2026-11-16, build 51). The host's own parcel in the host's own dialog goes to the NPC it
+	-- from the player who holds it. The host's own parcel in the host's own dialog goes to the NPC it
 	-- talks to, as in the stock.
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	if xe and type(xe.remove_delivery_item) == "function" then
 		local orig = xe.remove_delivery_item
 		xe.remove_delivery_item = function(actor, npc, p, ...)
@@ -577,7 +665,7 @@ local function patch_task_types()
 					return
 				end
 				if type(sec) == "string" and not db.actor:object(sec) and other_holds(sec) then
-					stats.takes = stats.takes + ct().party_take(sec, 1)
+					stats.takes = stats.takes + coop_tasks_items.party_take(sec, 1)
 					return
 				end
 			end
@@ -585,12 +673,12 @@ local function patch_task_types()
 		end
 	end
 
-	-- DRX quest stash (stock tasks_stash.script, fixes of xrRazom's replacement)
+	-- Quest stash checks reuse the existing quest item's target to avoid creating another stash.
 	if type(tsf) == "table" and type(tsf.drx_sl_quest_item_task_status) == "function" then
 		local orig = tsf.drx_sl_quest_item_task_status
 		tsf.drx_sl_quest_item_task_status = function(tsk, task_id, ...)
 			local r = orig(tsk, task_id, ...)
-			if qc.active() and coop_mode.decides_world() and type(task_id) == "string" then
+			if coop_util.active() and coop_mode.decides_world() and type(task_id) == "string" then
 				-- the item exists already (a reload, another stash): stop creating it every check
 				local var = load_var(db.actor, task_id)
 				if type(var) == "table" and not var.stash_created and var.stash_type then
@@ -620,11 +708,11 @@ local function patch_task_types()
 	end
 
 	-- Pump station defense (stock tasks_pump_station_defense.script, fixes of xrRazom's replacement)
-	local psd = qc.mod("tasks_pump_station_defense")
+	local psd = coop_util.module("tasks_pump_station_defense")
 	if type(psd) == "table" and type(psd.dist_from_trigger) == "function" then
 		local orig = psd.dist_from_trigger
 		psd.dist_from_trigger = function(...)
-			if not qc.active() then return orig(...) end
+			if not coop_util.active() then return orig(...) end
 			local ok, d = pcall(orig, ...) -- the trigger corpse may be offline / gone
 			if ok and d then return d end
 			return 1
@@ -660,24 +748,24 @@ local function patch_task_types()
 		tf.gd_task_target_functor = function(task_id, field, p, tsk, ...)
 			local r = orig(task_id, field, p, tsk, ...)
 			-- stage 6 (back to the commander): a squad giver id can be missing
-			if r == nil and qc.active() and tsk and tsk.stage == 6 then return tsk.task_giver_id or tsk.current_target end
+			if r == nil and coop_util.active() and tsk and tsk.stage == 6 then return tsk.task_giver_id or tsk.current_target end
 			return r
 		end
 	end
 
 	-- Agroprom underground: the documents with any player
-	local agr = qc.mod("dialogs_agr_u")
+	local agr = coop_util.module("dialogs_agr_u")
 	if type(agr) == "table" and type(agr.actor_has_agr_u_docs) == "function" then
 		local orig = agr.actor_has_agr_u_docs
 		agr.actor_has_agr_u_docs = function(a, b, ...)
 			local r = orig(a, b, ...)
-			if r or not qc.active() then return r end
+			if r or not coop_util.active() then return r end
 			return other_holds("main_story_1_quest_case")
 		end
 		if type(agr.take_agr_u_docs) == "function" then
 			local take = agr.take_agr_u_docs
 			agr.take_agr_u_docs = function(a, b, ...)
-				if qc.active() and db.actor and not db.actor:object("main_story_1_quest_case")
+				if coop_util.active() and db.actor and not db.actor:object("main_story_1_quest_case")
 					and other_holds("main_story_1_quest_case") then
 					local npc = dialogs.who_is_npc(a, b)
 					give_to_npc("main_story_1_quest_case", npc)
@@ -699,7 +787,7 @@ end
 
 -- What itms_manager.relocate_item_from_actor counts in the speaker's inventory: the uses of a multi-use item, else one an item.
 -- The dialogs that call it check the same (mlr_utils.have_item, utils_item.get_amount mode 1): a speaker who covers the amount with
--- uses asks the group for nothing (round 3: 3 bottles of 2 uses gave 3 and asked the group for 2 more, a quest_give_npc line).
+-- uses asks the group for nothing.
 local function units_own(sec)
 	local okm, multi = pcall(IsItem, "multiuse", sec)
 	local n = 0
@@ -718,8 +806,8 @@ function give_to_npc(sec, npc, count)
 	if not (type(sec) == "string" and npc) then return 0 end
 	count = math.floor(tonumber(count) or 1)
 	if count < 1 then return 0 end
-	if qc.is_client() then
-		qc.request_host_action("give_npc", { s = sec, n = qc.to_host_id(npc:id()), c = count })
+	if coop_mode.is_player_mirror() then
+		qc.request_host_action("give_npc", { s = sec, n = coop_util.to_host_id(npc:id()), c = count })
 		return 0
 	end
 	-- a stand-in of an NPC of another level has no object to hand things to: what the group gives is made in his record
@@ -727,7 +815,7 @@ function give_to_npc(sec, npc, count)
 	if mine > 0 then itms_manager.relocate_item_from_actor(db.actor, npc, sec, mine) end
 	local given = mine
 	for _ = 1, count - mine do
-		if ct().party_take(sec, 1) > 0 then
+		if coop_tasks_items.party_take(sec, 1) > 0 then
 			alife_create_item(sec, npc)
 			given = given + 1
 		end
@@ -742,9 +830,9 @@ local function host_give_npc(from, t)
 	if not (count >= 1 and count <= 50) then return end
 	local who = qc.avatar_obj(from)
 	if who and npc:position():distance_to_sqr(who:position()) > 900 then return end
-	-- TZ v2 6.4 row 2 (the review of round 1, B1): the group's items leave it here as in "take" - the same verdict and the same
+	-- the group's items leave it here as in "take" - the same verdict and the same
 	-- ledger, under its own name (a test that loads no coop_quests_trust gives as before)
-	local qt = qc.mod("coop_quests_trust")
+	local qt = coop_util.module("coop_quests_trust")
 	local pass, ticket = true, nil
 	if qt then pass, ticket = qt.check_take(from, t.s, count, "quest_give_npc") end
 	if not pass then return end
@@ -757,11 +845,11 @@ end
 -------------------------------------------------------------------------------
 
 local function patch_client_removal()
-	local xe = qc.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	if not (xe and type(xe.remove_item) == "function") then return end
 	local orig = xe.remove_item
 	xe.remove_item = function(actor, npc, p, ...)
-		if not (qc.client_live() and type(p) == "table" and type(p[1]) == "string" and db.actor) then
+		if not (qc.live_player_mirror() and type(p) == "table" and type(p[1]) == "string" and db.actor) then
 			return orig(actor, npc, p, ...)
 		end
 		local need = tonumber(p[2]) or 1
@@ -778,11 +866,11 @@ end
 -- when another player holds the item, but the stock function takes from the speaker's own inventory only (the log says "not
 -- enough item" and the reward still pays): what the player lacks comes from the group through the host.
 local function patch_client_relocate()
-	local im = qc.mod("itms_manager")
+	local im = coop_util.module("itms_manager")
 	if not (im and type(im.relocate_item_from_actor) == "function") then return end
 	local orig = im.relocate_item_from_actor
 	im.relocate_item_from_actor = function(actor, npc, section, amount, ...)
-		if not (qc.client_live() and db.actor and actor and npc and type(section) == "string" and actor:id() == db.actor:id()) then
+		if not (qc.live_player_mirror() and db.actor and actor and npc and type(section) == "string" and actor:id() == db.actor:id()) then
 			return orig(actor, npc, section, amount, ...)
 		end
 		local need = math.floor(tonumber(amount) or 1)
@@ -798,13 +886,13 @@ end
 local function host_take(from, t)
 	local n = math.floor(tonumber(t.n) or 0)
 	if not (type(t.s) == "string" and n > 0 and n <= 50 and ini_sys:section_exist(t.s)) then return end
-	-- TZ v2 6.4 row 2: only what a running task he sees asks for, and not more than it still lacks (coop_quests_trust)
+	-- only what a running task he sees asks for, and not more than it still lacks (coop_quests_trust)
 	-- (the module is always in the game; a test that loads none runs the take as before)
-	local qt = qc.mod("coop_quests_trust")
+	local qt = coop_util.module("coop_quests_trust")
 	local pass, task = true, nil
 	if qt then pass, task = qt.check_take(from, t.s, n) end
 	if not pass then return end
-	local got = ct().with_recipient(from, ct().party_take, t.s, n) or 0
+	local got = ct().with_recipient(from, coop_tasks_items.party_take, t.s, n) or 0
 	stats.takes = stats.takes + got
 	if qt then qt.note_take(task, t.s, got) end
 end
@@ -816,7 +904,7 @@ end
 local measure = { armed = nil, next = 0 }
 
 local function measure_tick()
-	local tm = qc.mod("tasks_measure")
+	local tm = coop_util.module("tasks_measure")
 	if not (tm and tm.start_measurement_hud and db.actor) then return end
 	local t = time_global()
 	if t < measure.next then return end
@@ -849,54 +937,12 @@ local function measure_tick()
 end
 
 local function actor_on_update()
-	if qc.client_live() then
+	if qc.live_player_mirror() then
 		local ok, err = pcall(measure_tick)
 		if not ok then qc.report(TAG, "measure", err) end
-	elseif qc.active() and (coop_mode.decides_world() or coop_mode.leads_here()) then
+	elseif coop_util.active() and (coop_mode.decides_world() or coop_mode.leads_here()) then
 		local ok, err = pcall(mirror_tick)
 		if not ok then qc.report(TAG, "mirror", err) end
-	end
-end
-
--------------------------------------------------------------------------------
--- RF targets (fate PDA, stitch decoder): the host's list on every machine
--------------------------------------------------------------------------------
-local function patch_rf()
-	local ir = qc.mod("item_radio")
-	if not (ir and type(ir.add_target) == "function") then return end
-	local add = ir.add_target
-	ir.add_target = function(id, freq, dist, ...)
-		local r = add(id, freq, dist, ...)
-		if qc.host_party() and type(id) == "number" then
-			local e = ir.RF_targets and ir.RF_targets[id]
-			if e then
-				qc.send("rf", { i = id, f = tonumber(e.freq), d = tonumber(e.dist) }, -1)
-				stats.rf = stats.rf + 1
-			end
-		end
-		return r
-	end
-	if type(ir.clear_target) == "function" then
-		local clear = ir.clear_target
-		ir.clear_target = function(id, ...)
-			local r = clear(id, ...)
-			if qc.host_party() and type(id) == "number" then qc.send("rf", { i = id, x = true }, -1) end
-			return r
-		end
-	end
-end
-
-local function client_on_rf(t, from)
-	if from ~= 0 or not qc.is_client() then return end
-	local ir = qc.mod("item_radio")
-	local id = tonumber(t.i)
-	if not (ir and id) then return end
-	id = qc.to_local_id(id)
-	if t.x then
-		if ir.RF_targets then ir.RF_targets[id] = nil end
-	elseif tonumber(t.f) then
-		ir.RF_targets = ir.RF_targets or {}
-		ir.RF_targets[id] = { freq = tonumber(t.f), dist = tonumber(t.d) or 200 }
 	end
 end
 
@@ -904,8 +950,8 @@ end
 -- Status, start
 -------------------------------------------------------------------------------
 function print_status()
-	qc.log(TAG, "task checks with the group %d (another player nearer %d), stage fixes %d, stash flags %d, items taken %d, measure HUD armed %d, RF targets sent %d, host data sent %d received %d",
-		stats.checks, stats.near_other, stats.stage_fix, stats.stash_flag, stats.takes, stats.measure_arm, stats.rf,
+	qc.log(TAG, "task checks with the group %d (another player nearer %d), stage fixes %d, stash flags %d, items taken %d, measure HUD armed %d, host data sent %d received %d",
+		stats.checks, stats.near_other, stats.stage_fix, stats.stash_flag, stats.takes, stats.measure_arm,
 		stats.mirror_out, stats.mirror_in)
 end
 
@@ -916,8 +962,9 @@ local function install()
 	for _, s in ipairs({
 		{ "check_task", patch_check_task }, { "has_item_by_id", patch_has_item_by_id },
 		{ "conditions", patch_conditions }, { "dialog conditions", patch_dialog_conditions }, { "host data conditions", patch_host_data_conditions }, { "task types", patch_task_types },
+		{ "Radio Silence", patch_radio_silence },
 		{ "pump stage 2", pump.install_stage_two },
-		{ "client removal", patch_client_removal }, { "client relocate", patch_client_relocate }, { "rf", patch_rf },
+		{ "client removal", patch_client_removal }, { "client relocate", patch_client_relocate },
 	}) do
 		local ok, err = pcall(s[2])
 		if not ok then qc.report(TAG, "install " .. s[1], err) end
@@ -928,7 +975,6 @@ function on_game_start()
 	if not qc.engine() then return end
 	qc.register_host_action("take", host_take)
 	qc.register_host_action("give_npc", host_give_npc)
-	qc.on("rf", client_on_rf, TAG)
 	qc.on("mirror", client_on_mirror, TAG)
 	coop_mode.share_down("pump", pump.down_get, pump.down_set)
 	coop_mode.share_up("pump", pump.up_get, pump.up_set, pump.UP_MS)

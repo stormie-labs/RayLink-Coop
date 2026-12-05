@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local bridge = 0x101
 if name == "srv_map" then
@@ -91,7 +92,7 @@ local function load_mod(module)
 			env[key] = cls
 		end
 	end
-	local path = "temp/review/corpus/merged/" .. module .. ".script"
+	local path = build_script("gamma", module)
 	local script = assert(loadfile(path))
 	setfenv(script, env)()
 	_G[module] = env
@@ -99,10 +100,15 @@ local function load_mod(module)
 end
 
 local bh = load_mod("bind_artifact_harvester")
+local save_stashes, scans = bh.harvester_save_state, 0
+bh.harvester_save_state = function(...)
+	scans = scans + 1
+	return save_stashes(...)
+end
 local stove = load_mod("ui_stove_furniture")
 dofile("tests/lua/support/mod_source.lua")
 ui_inventory = { UIInventory = { Print = function() end, On_Item_Update = function() end } }
-assert(mod_chunk("temp/review/corpus/merged/ui_inventory.script", {
+assert(mod_chunk(build_script("gamma", "ui_inventory"), {
 	"function UIInventory:CheckItem(", "function UIInventory:Action_Move(", "function UIInventory:On_Item_Exchange(",
 }, "ui_inventory", "return true"))
 local cooked = 0
@@ -118,8 +124,83 @@ INI.placeable_stove1 = { integrated_storage = "stove_box" }
 AddScriptCallback("ActorMenu_on_item_before_move")
 AddScriptCallback("ActorMenu_on_item_after_move")
 bh.on_game_start()
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
+-- the tick service (coop_route.every) is started right after them, as coop_route's own on_game_start comes later in the game
+load_script("coop_route")
+local callback_set = axr_main.callback_set
+local every, ticks = coop_route.every, {}
+coop_route.every = function(ms, fn, ...)
+	local source = type(fn) == "function" and debug.getinfo(fn, "S").source or ""
+	ticks[#ticks + 1] = { ms = ms, script = source:match("([%w_]+)%.script$") }
+	return every(ms, fn, ...)
+end
 start_all()
+coop_route.every = every
+coop_route.on_game_start()
 modes.install(coop_mode, name)
+
+if name ~= "none" then
+	local is_active, start = coop.is_active, NOW
+	coop.is_active = function() return false end
+	NOW = start + 110
+	local before = scans
+	SendScriptCallback("actor_on_update")
+	check(scans == before, name .. ": the harvester does not scan before activation")
+	NOW, coop.is_active = start + 211, is_active
+	SendScriptCallback("actor_on_update")
+	check(scans - before == 1, name .. ": harvester scans once on activation (got " .. (scans - before) .. ")")
+end
+
+local attached = {}
+for _, label in ipairs(coop_mods_core.wrapped) do attached[label] = true end
+for _, slot in ipairs({ "__init.ensure_defaults", "__init.sync_display_for_active", "refresh_sound_state.is_production_running" }) do
+	local label = "bind_artifact_harvester.artifact_harvester_wrapper." .. slot
+	check(attached[label], name .. ": harvester records attachment " .. slot)
+end
+
+-- Gadgets' harvester is its own adapter's (coop_mods_trade_computer): Hideout Furniture's boxes, data and pickups know it
+-- only through set_harvester, and its watch of the active harvesters is an entry of coop_route's tick service (HOT-8).
+do
+	local function source_of(f) return type(f) == "function" and (debug.getinfo(f, "S").source or "") or "" end
+	local h = coop_mods_core.upvalue(coop_mods_hf.set_harvester, "harvester")
+	local own, missing = { "is_device", "box_check", "stash_id", "links", "demount", "request_demount" }, {}
+	for _, k in ipairs(own) do
+		if not (type(h) == "table" and source_of(h[k]):match("coop_mods_trade_computer%.script$")) then missing[#missing + 1] = k end
+	end
+	for _, k in ipairs({ "set_mapping", "after" }) do -- the mod's own functions, found by the adapter
+		if not (type(h) == "table" and type(h[k]) == "function") then missing[#missing + 1] = k end
+	end
+	check(#missing == 0, name .. ": the harvester is the Gadgets adapter's, handed to Hideout Furniture through set_harvester ("
+		.. table.concat(missing, ", ") .. ")")
+	local fh = assert(io.open(assert(our_file("scripts", "coop_mods_hf.script")), "rb"))
+	local text = fh:read("*a")
+	fh:close()
+	local named = {}
+	for _, word in ipairs({ "bind_artifact_harvester", "weapon_showcase", "harvester_watch" }) do
+		if text:find(word, 1, true) then named[#named + 1] = word end
+	end
+	check(#named == 0, name .. ": coop_mods_hf names no Gadgets script (" .. table.concat(named, ", ") .. ")")
+	fh = assert(io.open(assert(our_file("scripts", "coop_mods_trade_computer.script")), "rb"))
+	text = fh:read("*a")
+	fh:close()
+	check(not text:find("bind_hf_base", 1, true) and not text:find("hf_obj_manager", 1, true),
+		name .. ": the Gadgets adapter uses Hideout Furniture's public binder and data services")
+	local watch = 0
+	for _, t in ipairs(ticks) do
+		if t.script == "coop_mods_trade_computer" and t.ms == 1000 then watch = watch + 1 end
+	end
+	local frame = 0
+	for f in pairs(coop_mods_core.upvalue(callback_set, "intercepts").actor_on_update or {}) do
+		if source_of(f):match("coop_mods_trade_computer%.script$") then frame = frame + 1 end
+	end
+	check(watch == 1 and frame == 0, name .. ": the harvester watch is one 1 s tick of the service, no frame handler of its own ("
+		.. watch .. ", " .. frame .. ")")
+end
 
 local links = {}
 local function make_harvester(actor_pos)

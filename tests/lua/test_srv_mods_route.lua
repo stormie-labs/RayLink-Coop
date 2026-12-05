@@ -21,13 +21,13 @@ check(coop_main.decode(passed).a == "5" or coop_main.decode(passed).a == 5, "wit
 HANDLED = {}
 coop_main.on_event("mods.wld_req", coop_main.encode({ a = 7 }), 1)
 check(#HANDLED == 1 and HANDLED[1].from == 1, "\"world\": on the world server, wherever he stands")
-check(C.is_bridge(0x101) == true and C.is_bridge(1) == false, "is_bridge knows a map server from a player")
+check(coop_mode.from_level(0x101) == true and coop_mode.from_level(1) == false, "the facade knows a map server from a player")
 
 HANDLED = {}
 MODE = "client"
 coop.is_map_server = function() return true end
 check(coop_mode.leads_here() and not coop_mode.decides_world(), "a map server leads its level, it is not the world server")
-check(C.is_client() == false and C.world_client() == true, "it is no mirror, and what it has of the world is a copy")
+check(coop_mode.is_player_mirror() == false and C.world_client() == true, "it is no mirror, and what it has of the world is a copy")
 coop_main.on_event("mods.lvl_req", passed, 0)
 check(#HANDLED == 1 and HANDLED[1].from == 1 and HANDLED[1].t._peer == nil, "on the map server it runs as if it came from him")
 HANDLED = {}

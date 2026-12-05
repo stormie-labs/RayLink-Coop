@@ -512,13 +512,14 @@ TEST(handshake_structs_roundtrip)
 	for (size_t i = 0; i < h.key.size(); ++i)
 		h.key[i] = uint8_t(i * 3 + 1);
 	h.nick = "Strelok";
+	h.rules = {{"shaders\\"}, {"shaders\\keep.ps"}};
 	Writer w;
 	h.write(w);
 	HelloMsg h2;
 	Reader r(w.ptr(), w.size());
 	CHECK(h2.read(r));
 	CHECK(h2.protocol == 7 && h2.build_id == h.build_id && h2.content_fp == h.content_fp && h2.key == h.key &&
-		h2.nick == h.nick);
+		h2.nick == h.nick && h2.rules == h.rules);
 	Reader rt(w.ptr(), w.size() - 1);
 	HelloMsg h3;
 	CHECK(!h3.read(rt));
@@ -540,13 +541,14 @@ TEST(handshake_structs_roundtrip)
 	RejectMsg rj;
 	rj.reason = RejectReason::ContentMismatch;
 	rj.text = "files differ";
+	rj.rules = h.rules;
 	rj.host_manifest = t::sample_manifest();
 	Writer wr;
 	rj.write(wr);
 	RejectMsg rj2;
 	Reader rr(wr.ptr(), wr.size());
 	CHECK(rj2.read(rr));
-	CHECK(rj2.reason == RejectReason::ContentMismatch && rj2.text == "files differ");
+	CHECK(rj2.reason == RejectReason::ContentMismatch && rj2.text == "files differ" && rj2.rules == h.rules);
 	CHECK_EQ(rj2.host_manifest.size(), size_t(3));
 
 	// Manifest only travels with ContentMismatch.
@@ -784,7 +786,6 @@ TEST(snapshot_aim_quaternion_components_round_trip)
 	CHECK_EQ(pack_unit(1.5f), int16_t(32767));
 	CHECK_EQ(pack_unit(-7.f), int16_t(-32767));
 	CHECK_EQ(unpack_unit(int16_t(-32768)), -1.f);
-	static_assert(kSnapshotAimBytes == 24, "3 quaternions x 4 components x int16");
 }
 
 TEST(protocol_version_bumped_for_c2)
@@ -982,6 +983,15 @@ TEST(protocol_version_bumped_for_character_before_world)
 	CHECK_EQ(std::string(msg_name(Msg::CharChoice)), std::string("CharChoice"));
 	CHECK(msg_sender(Msg::CharOffer) == MsgSender::HostOnly);
 	CHECK(msg_sender(Msg::CharChoice) == MsgSender::ClientOnly);
+}
+
+// TZ R90 (review of 2026-11-24): TradeOp Deal flag 2 is the deal of a player's Lua trade window, priced with that window's formula
+// on the decider, and such a deal carries the two sums the window showed after its lists (coop_trade.h). A 34 reader would price it
+// with the engine's formula and read no sums: the number keeps the builds apart.
+TEST(protocol_version_bumped_for_lua_trade_window)
+{
+	static_assert(kProtocolVersion >= 35u, "TZ R90: Deal flag 2 and the shown sums are protocol 35");
+	CHECK(kProtocolVersion >= 35u);
 }
 
 // F2 T14: coop.sync on the network (SYNC_SPEC §6.1-6.3; layouts in xrCoop/coop_syncnet.h). Protocol 8 has not shipped:

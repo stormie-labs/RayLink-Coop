@@ -33,7 +33,7 @@ local function start(W)
 	}
 	local facade = load_script(W, "coop_mode")
 	modes.live(facade, function(name) return load_script(W, name) end)
-	load_script(W, "coop_trust").reset_for_test({ default = "log" })
+	load_script(W, "coop_trust")._test.reset({ default = "log" })
 	W.game_setup = {
 		world_itm_on = { [701] = "spot" }, world_itm_num = { spot = 4 }, world_itm_off = {},
 		world_itm_info = {}, limited_uses = {}, try_spawn_world_item = function() end,

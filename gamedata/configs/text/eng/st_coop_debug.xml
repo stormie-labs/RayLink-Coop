@@ -484,6 +484,12 @@
 	<string id="st_coop_dbg_a_tp_point">
 		<text>To the crosshair point</text>
 	</string>
+	<string id="st_coop_dbg_a_unstuck">
+		<text>Return to safe ground</text>
+	</string>
+	<string id="st_coop_dbg_a_workshop">
+		<text>Pocket Workshop</text>
+	</string>
 	<string id="st_coop_dbg_a_tp_peer">
 		<text>To a player</text>
 	</string>

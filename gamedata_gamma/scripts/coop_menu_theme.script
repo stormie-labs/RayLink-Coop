@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the look of the co-op window in G.A.M.M.A. This file stands in the layer "Anomaly Coop - GAMMA" above Core and
 	replaces gamedata\scripts\coop_menu_theme.script (the one of plain Anomaly). A plain table and nothing else; a field that is

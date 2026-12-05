@@ -7,6 +7,12 @@
 
 using namespace coop::ui_rules;
 
+namespace
+{
+constexpr int kLoadScreenRenderPriority = 0; // CLoadScreenRenderer
+constexpr int kCursorRenderPriority = -3; // CUICursor
+} // namespace
+
 TEST(ui_cursor_goes_with_the_level)
 {
 	CHECK(!cursor_outlives_level(false)); // the PDA was open at the go: its window dies without closing, the sprite must not stay
@@ -45,14 +51,38 @@ TEST(ui_menu_over_a_held_loading_screen)
 TEST(ui_input_flag_of_the_old_world_stays_there)
 {
 	// a mod's animation had level.disable_input on at the go; its script is gone with the old Lua state
-	CHECK(!input_off_after_hold(true, 3, 4));
+	LoadScreenInput input;
+	CHECK(input.begin(true, 3));
+	CHECK(!input.finish(4));
 }
 
 TEST(ui_input_flag_comes_back_in_the_same_world)
 {
-	CHECK(input_off_after_hold(true, 3, 3)); // the hold fell through on the old level: the script is still there to clear it
-	CHECK(!input_off_after_hold(false, 3, 3));
-	CHECK(!input_off_after_hold(false, 3, 4));
+	LoadScreenInput input;
+	CHECK(input.begin(true, 3));
+	CHECK(input.finish(3)); // the hold fell through on the old level: the script is still there to clear it
+	CHECK(input.begin(false, 3));
+	CHECK(!input.finish(3));
+	CHECK(!input.held());
+}
+
+TEST(ui_input_enable_while_screen_holds_is_kept_on_cancel)
+{
+	LoadScreenInput input;
+	CHECK(input.begin(true, 3));
+	CHECK(input.script_changed(false, 3)); // the screen still owns the effective lock
+	CHECK(!input.begin(true, 3)); // another frame must not record the screen's own lock
+	CHECK(!input.finish(3));
+}
+
+TEST(ui_input_disable_from_the_new_world_survives_enter)
+{
+	LoadScreenInput input;
+	CHECK(input.begin(false, 3));
+	CHECK(input.script_changed(true, 4)); // the new world's script starts before the screen has come off
+	CHECK(input.finish(4));
+	CHECK(!input.script_changed(false, 4));
+	CHECK(input.script_changed(true, 4)); // outside a hold the script alone controls input
 }
 
 TEST(ui_tutorials_xml_is_kept_within_one_lua_state)

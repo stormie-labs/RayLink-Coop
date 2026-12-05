@@ -197,37 +197,20 @@ TEST(table_all_on_a_level)
 
 TEST(gate_fold)
 {
-	// Split levels on (the server): the gate stands, but nobody is waited for: Together is only a suggestion (owner
-	// 2026-11-18: no "story maps together", each player moves alone).
-	CHECK(effective_gate(Gate::Free, true) == Gate::Free);
-	CHECK(effective_gate(Gate::BetterTogether, true) == Gate::BetterTogether);
-	CHECK(effective_gate(Gate::Together, true) == Gate::BetterTogether);
-	CHECK(effective_gate(static_cast<Gate>(7), true) == static_cast<Gate>(7)); // decide_move refuses it
-
-	// Split levels off (the co-op): the group moves as one through the waiting point at every exit.
-	for (Gate g : {Gate::Free, Gate::BetterTogether, Gate::Together, static_cast<Gate>(7)})
-		CHECK(effective_gate(g, false) == Gate::Together);
+	// The gate stands, but nobody is waited for: Together is only a suggestion, each player moves alone.
+	CHECK(effective_gate(Gate::Free) == Gate::Free);
+	CHECK(effective_gate(Gate::BetterTogether) == Gate::BetterTogether);
+	CHECK(effective_gate(Gate::Together) == Gate::BetterTogether);
+	CHECK(effective_gate(static_cast<Gate>(7)) == static_cast<Gate>(7)); // decide_move refuses it
 }
 
 TEST(gate_names)
 {
-	// The words of configs/coop_levels_together.ltx.
+	// The spellings gate_name gives for diagnostics; an unknown value has none.
 	CHECK_EQ(std::string(gate_name(Gate::Free)), std::string("free"));
 	CHECK_EQ(std::string(gate_name(Gate::BetterTogether)), std::string("suggest"));
 	CHECK_EQ(std::string(gate_name(Gate::Together)), std::string("together"));
 	CHECK_EQ(std::string(gate_name(static_cast<Gate>(9))), std::string());
-
-	Gate g = Gate::Free;
-	CHECK(parse_gate("together", g) && g == Gate::Together);
-	CHECK(parse_gate("suggest", g) && g == Gate::BetterTogether);
-	CHECK(parse_gate("free", g) && g == Gate::Free);
-
-	// Anything else is refused and the output stays as it was.
-	g = Gate::Together;
-	CHECK(!parse_gate("", g) && g == Gate::Together);
-	CHECK(!parse_gate("Together", g) && g == Gate::Together);
-	CHECK(!parse_gate("together ", g) && g == Gate::Together);
-	CHECK(!parse_gate("nil", g) && g == Gate::Together);
 }
 
 // ---------------------------------------------------------------- the verdict on a move
@@ -267,10 +250,8 @@ TEST(decide_move_together)
 	CHECK(decide_move(Gate::BetterTogether, true, 0, 3) == MoveVerdict::Go);
 	CHECK(decide_move(Gate::BetterTogether, false, 0, 3) == MoveVerdict::Go);
 
-	// With split levels off every gate is Together (effective_gate) and so every move waits at the board.
-	CHECK(decide_move(effective_gate(Gate::Free, false), true, 3, 3) == MoveVerdict::Board);
-	// With split levels a Together level is only a suggestion: the move goes.
-	CHECK(decide_move(effective_gate(Gate::Together, true), false, 0, 3) == MoveVerdict::Go);
+	// A Together level is only a suggestion: the move goes.
+	CHECK(decide_move(effective_gate(Gate::Together), false, 0, 3) == MoveVerdict::Go);
 }
 
 // ---------------------------------------------------------------- the life of one map server
@@ -282,7 +263,15 @@ TEST(server_life_defaults)
 	CHECK_EQ(kDefaultLingerMs, uint32_t(600000)); // coop_mapserver_linger, 600 s since build 50 (the warm map, coop_levels_dynamic.h)
 	CHECK_EQ(kFlushTimeoutMs, uint32_t(3000));
 	CHECK_EQ(kMaxStartFailures, uint32_t(3));
-	CHECK_EQ(kHealthyRunMs, uint32_t(30000));
+	CHECK_EQ(kHealthyRunMs, uint32_t(600000)); // the first player reaches a map minutes after its Ready
+	CHECK_EQ(kRestartBackoffMs, uint32_t(10000));
+	// No pause without a death, none after the first death of a series (a one-off crash is replaced at once), kRestartBackoffMs
+	// after the second; with kMaxStartFailures 3 that is the pause before the last start, the longest there is.
+	CHECK_EQ(restart_backoff_ms(0), uint64_t(0));
+	CHECK_EQ(restart_backoff_ms(1), uint64_t(0));
+	CHECK_EQ(restart_backoff_ms(2), uint64_t(10000));
+	CHECK_EQ(restart_backoff_ms(kMaxStartFailures - 1), uint64_t(10000));
+	CHECK_EQ(restart_backoff_ms(40), restart_backoff_ms(kMaxStartFailures - 1)); // no pause past the last start
 
 	ServerLife life;
 	CHECK(life.state() == ServerState::Off);
@@ -327,12 +316,14 @@ TEST(server_life_start_timeout)
 	life.started(kT0);
 	CHECK(!life.want_stop(kT0 + kStartTimeoutMs - 1));
 	CHECK(life.want_stop(kT0 + kStartTimeoutMs)); // the caller kills the process and reports it lost
+	life.players(2, kT0 + kStartTimeoutMs);
 	life.lost();
 	CHECK(life.state() == ServerState::Lost);
-	CHECK(life.want_start()); // the players still wait: a second try
-	life.started(kT0 + kStartTimeoutMs + 10);
+	const uint64_t again = kT0 + kStartTimeoutMs;
+	CHECK(life.want_start()); // the players still wait: a second try at once (the first death of a series has no pause)
+	life.started(again + 10);
 	CHECK(life.state() == ServerState::Starting);
-	CHECK(!life.want_stop(kT0 + kStartTimeoutMs + 10 + kStartTimeoutMs - 1)); // the clock of the new try
+	CHECK(!life.want_stop(again + 10 + kStartTimeoutMs - 1)); // the clock of the new try
 	life.ready();
 	CHECK(life.state() == ServerState::Serving);
 }
@@ -458,8 +449,9 @@ TEST(server_life_forced_stop_with_players)
 	CHECK(life.want_start()); // the players are still on that level (their map is led by a new server)
 }
 
-// A server that dies: at once a new one is wanted while there are players; with nobody, nothing is started. (Each of the
-// servers here lives kHealthyRunMs after it is ready, so none of the deaths counts as a failed start.)
+// A server that dies: a new one is wanted while there are players, at once after the first death of a series and after a pause
+// from the second on; with nobody, nothing is started. (Each of the servers here that is Ready lives kHealthyRunMs, so each of
+// their deaths is the first of its series.)
 TEST(server_life_crash)
 {
 	uint64_t t = kT0;
@@ -472,24 +464,30 @@ TEST(server_life_crash)
 
 	life.lost();
 	CHECK(life.state() == ServerState::Lost);
-	CHECK(life.want_start());
+	CHECK_EQ(life.failures(), uint32_t(1));
+	CHECK(life.want_start()); // the first death of its series: a new process at once
 	CHECK(!life.want_stop(t + 99999999));
 
-	t += 1000;
 	life.started(t);
 	life.ready();
 	t += kHealthyRunMs;
 	life.players(2, t);
 	CHECK(life.state() == ServerState::Serving);
+	CHECK_EQ(life.failures(), uint32_t(0));
 
 	// The same when the process dies while it is loading, or while the pause runs.
 	life.lost();
-	t += 1000;
+	CHECK(life.want_start()); // the first death of a new series
 	life.started(t);
-	life.lost();
+	life.lost(); // the second death of this series
 	CHECK(life.state() == ServerState::Lost);
+	CHECK_EQ(life.failures(), uint32_t(2));
+	CHECK(!life.want_start()); // from the second death on, a pause
+	life.players(2, t + kRestartBackoffMs - 1);
+	CHECK(!life.want_start());
+	t += kRestartBackoffMs;
+	life.players(2, t);
 	CHECK(life.want_start());
-	t += 1000;
 	life.started(t);
 	life.ready();
 	t += kHealthyRunMs;
@@ -498,10 +496,10 @@ TEST(server_life_crash)
 	CHECK(life.state() == ServerState::Draining);
 	life.lost();
 	CHECK(life.state() == ServerState::Lost);
-	CHECK(!life.want_start()); // the pause was running: nobody is left to want it
+	CHECK(!life.want_start()); // nobody is left to want it
 	CHECK(!life.want_stop(t + 99999999));
-	life.players(1, t + 5000);
-	CHECK(life.want_start());
+	life.players(1, t + 1000);
+	CHECK(life.want_start()); // a player comes back: at once, the first death of its series
 
 	// A process that exits by itself (the game closed, the window killed) is a loss too.
 	ServerLife b;
@@ -510,6 +508,7 @@ TEST(server_life_crash)
 	b.ready();
 	b.stopped(); // nobody ordered it
 	CHECK(b.state() == ServerState::Lost);
+	CHECK_EQ(b.failures(), uint32_t(1));
 	CHECK(b.want_start());
 }
 
@@ -559,18 +558,23 @@ TEST(server_life_crash_loop_gives_up)
 	CHECK(!life.gave_up());
 
 	// 2: loads, takes the player, dies at once.
-	CHECK(life.want_start());
+	CHECK(life.want_start()); // the first death of a series: no pause
 	t += 1000;
+	life.players(1, t);
 	life.started(t);
 	life.ready();
 	life.players(1, t + 2000);
 	life.lost();
 	CHECK_EQ(life.failures(), uint32_t(2));
 	CHECK(!life.gave_up());
+	CHECK(!life.want_start()); // the second death: the pause
+	life.players(1, t + 2000 + restart_backoff_ms(2) - 1);
+	CHECK(!life.want_start());
+	life.players(1, t + 2000 + restart_backoff_ms(2));
 	CHECK(life.want_start());
 
 	// 3: loads with nobody on the map (the player gave up waiting), dies in the pause: nobody was served on it.
-	t += 5000;
+	t += 2000 + restart_backoff_ms(2);
 	life.started(t);
 	life.players(0, t + 100);
 	life.ready();
@@ -595,6 +599,7 @@ TEST(server_life_crash_loop_gives_up)
 	h.players(1, kT0);
 	for (uint32_t i = 0; i < kMaxStartFailures; ++i)
 	{
+		h.players(1, kT0 + i * kStartTimeoutMs); // the caller's tick: the pause after the last death is over
 		CHECK(!h.gave_up());
 		CHECK(h.want_start());
 		h.started(kT0 + i * kStartTimeoutMs);
@@ -624,8 +629,8 @@ TEST(server_life_crash_loop_gives_up)
 	CHECK_EQ(r.failures(), uint32_t(0));
 }
 
-// A server that has lived kHealthyRunMs after Ready has proved itself: a death after that is a crash, not a failed start,
-// and the failures before it are forgotten. Ready alone proves nothing (a map that loads and dies at the first player).
+// A server that has lived kHealthyRunMs after Ready has proved itself: the deaths before it are forgotten, and its own death
+// begins a new series. Ready alone proves nothing (a map that loads and dies at the first player).
 TEST(server_life_ready_resets_failures)
 {
 	uint64_t t = kT0;
@@ -648,33 +653,44 @@ TEST(server_life_ready_resets_failures)
 	life.players(1, t + kHealthyRunMs);
 	CHECK_EQ(life.failures(), uint32_t(0)); // it lived
 
-	// A later crash starts a fresh series: it takes kMaxStartFailures new failures to give up.
+	// A later crash is the first death of a fresh series: it takes kMaxStartFailures deaths in all to give up.
 	t += kHealthyRunMs + 1000;
+	life.players(1, t);
+	const uint32_t series = life.series();
 	life.lost();
-	CHECK_EQ(life.failures(), uint32_t(0));
-	CHECK(life.want_start());
-	for (uint32_t i = 0; i < kMaxStartFailures - 1; ++i)
+	CHECK_EQ(life.failures(), uint32_t(1));
+	CHECK_EQ(life.series(), series + 1); // the caller keeps this death's log
+	CHECK(!life.gave_up());
+	for (uint32_t i = 1; i < kMaxStartFailures - 1; ++i)
 	{
-		life.started(t + i);
+		t += restart_backoff_ms(i);
+		life.players(1, t);
+		CHECK(life.want_start());
+		life.started(t);
 		life.lost();
+		CHECK_EQ(life.series(), series + 1); // the same series
 	}
 	CHECK(!life.gave_up());
-	life.started(t + 10);
+	t += restart_backoff_ms(kMaxStartFailures - 1);
+	life.players(1, t);
+	life.started(t);
 	life.lost();
 	CHECK(life.gave_up());
 
 	// A server that loads and dies at once does not reset anything: the loop is still counted.
 	ServerLife loop;
-	loop.players(1, kT0);
 	for (uint32_t i = 0; i < kMaxStartFailures; ++i)
 	{
+		const uint64_t at = kT0 + i * 60000;
+		loop.players(1, at);
 		CHECK(loop.want_start());
-		loop.started(kT0 + i * 1000);
+		loop.started(at);
 		loop.ready();
-		loop.players(1, kT0 + i * 1000 + 5000); // 5 s of life, not 30
+		loop.players(1, at + 5000); // 5 s of life
 		loop.lost();
 	}
 	CHECK(loop.gave_up());
+	CHECK_EQ(loop.series(), uint32_t(1));
 
 	// A server that dies after living long, but the clock was not told (players() not called since): it is judged by the
 	// last time the clock was told - a failure, the careful way.
@@ -696,6 +712,147 @@ TEST(server_life_ready_resets_failures)
 	clean.stopped();
 	CHECK(clean.state() == ServerState::Off);
 	CHECK_EQ(clean.failures(), uint32_t(0));
+}
+
+// The crash loop of a map: the map comes up while its mover still loads his own copy of the level (minutes on a modded game),
+// and it dies when he arrives and his area comes online, minutes after its Ready. Each such death counts: the third in a row
+// gives the server up instead of restarting it for ever.
+TEST(server_life_a_map_that_dies_at_the_first_arrival_is_given_up)
+{
+	uint64_t t = kT0;
+	ServerLife life;
+	life.players(1, t); // the mover, on his way
+	for (uint32_t i = 0; i < kMaxStartFailures; ++i)
+	{
+		CHECK(!life.gave_up());
+		CHECK(life.want_start());
+		life.started(t);
+		t += 90000; // a modded load
+		life.players(1, t);
+		life.ready();
+		CHECK(life.state() == ServerState::Serving); // he counts while on his way
+		t += 31000; // he still loads
+		life.players(1, t);
+		CHECK_EQ(life.failures(), i); // nothing is forgotten yet
+		t += 120000; // he arrives, his area comes online, the map dies
+		life.players(1, t);
+		life.lost();
+		CHECK_EQ(life.failures(), i + 1);
+		t += 30000; // past the pause before the next start
+		life.players(1, t);
+	}
+	CHECK(life.gave_up());
+	CHECK(!life.want_start());
+	CHECK(life.state() == ServerState::Lost);
+}
+
+// A map that has served for long and then dies is restarted: its death begins a new series of one, it is no give-up. Only the
+// deaths before kHealthyRunMs of life after Ready belong to one series.
+TEST(server_life_a_death_after_a_long_run_begins_a_new_series)
+{
+	uint64_t t = kT0;
+	ServerLife life;
+	life.players(2, t);
+	life.started(t);
+	life.lost(); // a failed start first
+	t += 60000;
+	life.players(2, t);
+	life.started(t);
+	t += 60000;
+	life.players(2, t);
+	life.ready();
+	CHECK_EQ(life.failures(), uint32_t(1));
+	life.players(2, t + kHealthyRunMs - 1);
+	CHECK_EQ(life.failures(), uint32_t(1)); // not proved yet
+	t += kHealthyRunMs;
+	life.players(2, t);
+	CHECK_EQ(life.failures(), uint32_t(0)); // it has lived
+	t += 3600000; // an hour of play, then a crash
+	life.players(2, t);
+	life.lost();
+	CHECK_EQ(life.failures(), uint32_t(1)); // the first death of a new series
+	CHECK(!life.gave_up());
+	CHECK_EQ(life.restart_at(), t);
+	CHECK(life.want_start()); // replaced at once: a one-off crash keeps its players on the loading screen no longer than before
+}
+
+// The pause between a death and the next start: none after the first death of a series, kRestartBackoffMs after the second.
+// retry_allowed() ends it at once; a process killed while it stops is no death of a series and is replaced at once.
+TEST(server_life_restart_waits_out_the_pause)
+{
+	ServerLife life;
+	life.players(1, kT0);
+	CHECK_EQ(life.restart_at(), uint64_t(0));
+	life.started(kT0);
+	life.players(1, kT0 + 5000);
+	life.lost();
+	CHECK_EQ(life.restart_at(), kT0 + 5000); // the first death: no pause
+	CHECK(life.want_start());
+	life.started(kT0 + 5000);
+	life.players(1, kT0 + 8000);
+	life.lost(); // the second death in a row
+	CHECK_EQ(life.restart_at(), kT0 + 8000 + kRestartBackoffMs);
+	CHECK(!life.want_start());
+	life.players(1, kT0 + 8000 + kRestartBackoffMs - 1);
+	CHECK(!life.want_start());
+	CHECK(life.state() == ServerState::Lost && life.count() == 1); // its movers keep waiting for it
+	life.retry_allowed();
+	CHECK(life.want_start()); // the caller knows better: at once
+	CHECK_EQ(life.restart_at(), uint64_t(0));
+
+	// Killed while it stops (it hung on its way out): the end it was going to have, no death, no pause.
+	ServerLife s;
+	s.players(1, kT0);
+	s.started(kT0);
+	s.ready();
+	s.stopping(kT0 + 1000);
+	s.players(1, kT0 + 1000 + kStopTimeoutMs);
+	s.lost();
+	CHECK(s.state() == ServerState::Lost);
+	CHECK_EQ(s.failures(), uint32_t(0));
+	CHECK_EQ(s.series(), uint32_t(0));
+	CHECK(s.want_start());
+}
+
+// The pauses are those of the starts the limit allows: after death n of a series (n < kMaxStartFailures) the next start waits
+// restart_backoff_ms(n), each pause is at least the one before it, and none is longer than the pause before the last start (a
+// pause no series can reach would be no rule).
+TEST(server_life_pauses_fit_the_limit_of_deaths)
+{
+	for (uint32_t f = 1; f < 64; ++f)
+	{
+		CHECK(restart_backoff_ms(f) >= restart_backoff_ms(f - 1));
+		CHECK(restart_backoff_ms(f) <= restart_backoff_ms(kMaxStartFailures - 1));
+	}
+	uint64_t t = kT0;
+	uint64_t longest = 0;
+	ServerLife life;
+	life.players(1, t);
+	for (uint32_t n = 1; n < kMaxStartFailures; ++n)
+	{
+		CHECK(life.want_start());
+		life.started(t);
+		t += 1000;
+		life.players(1, t);
+		life.lost();
+		CHECK_EQ(life.failures(), n);
+		const uint64_t pause = restart_backoff_ms(n);
+		CHECK_EQ(life.restart_at(), t + pause);
+		if (pause > 0)
+		{
+			life.players(1, t + pause - 1);
+			CHECK(!life.want_start());
+		}
+		t += pause;
+		life.players(1, t);
+		longest = pause > longest ? pause : longest;
+	}
+	CHECK_EQ(longest, restart_backoff_ms(kMaxStartFailures - 1)); // the longest pause is waited, before the last start
+	CHECK(life.want_start());
+	life.started(t);
+	life.lost(); // the death after the last start: no pause, no start
+	CHECK(life.gave_up());
+	CHECK(!life.want_start());
 }
 
 // Which states count as "a map server is running" for the cap (decide_move's `running`).

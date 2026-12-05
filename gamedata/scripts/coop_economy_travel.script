@@ -1,18 +1,17 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - travelling as a group (gamedata\scripts\coop_economy_travel.script)
-	SPEC R-4.4 (scripted teleports act on the group), R-9.4 (fast travel and guides move the group).
 
 	Who travels and what happens to the others:
 	  - Fast travel and backpack travel (PDA map menu), marsh guides (dialogs_mlr *_guid): with the party rule
 	    on (core rule party_fast_travel) the traveller moves as in single player and pays his fare alone, and
 	    the other players on the map, except listed arena fighters, are OFFERED the trip (a yes / no window, "economy.tp" with q): who says yes
-	    is moved to the destination for nothing, who says no or does not answer within the vote's time stays
-	    (owner 2026-11-16; before that a trip was refused until the group stood within gather_radius, and who
-	    stood there was moved unasked). Fair Fast Travel's rows count as well: fast travel, backpack travel and a
+	    travels to the destination for free. A player who declines or does not answer before the vote expires stays.
+	    Fair Fast Travel's rows count as well: fast travel, backpack travel and a
 	    hired guide. With split levels (coop.levels.split) every player walks his own map: one player travels and
 	    nobody is asked.
-	  - Time: a trip takes no game time in a session (owner 2026-11-16, "time must not run ahead on a travel, let only
-	    the move work, and hunger and the rest with it"): coop_economy_group drops the trip's level.change_game_time,
+	  - Time: by default a trip takes no game time and does not advance needs in a session.
+	    coop_economy_group drops the trip's level.change_game_time,
 	    and Fair Fast Travel is told before a trip that it is one without time (on_before_fast_travel, trip.notime: it
 	    then moves no clock, pauses no hunger, tells no surge that time ran and forces no weather). The fare, the
 	    cooldown and the wear of the gear are the mod's own and stay. With the world's rule travel_takes_time on, the
@@ -37,8 +36,10 @@
 
 	Visited places (a client): smart_terrain.script tells actor_on_interaction("smarts", smart, name) while the actor is
 	within 50 m of an online smart; game_statistics (the places visited) and Fair Fast Travel (state 1: only the points
-	visited) listen. A client's ALife is frozen, its smarts never update, so he visited nothing and had no points. The
-	client counts it here: once a second, the fast travel points of his map (game_fast_travel.tsmarts) within 50 m.
+	visited) listen. A client's ALife is frozen and its smarts never update, so the stock visit callback does not fire. The
+	client counts it here: once a second, the smarts of his map within 50 m. Where the stock game_fast_travel runs, every
+	smart, as smart_terrain.script tells them (the listeners filter by their own lists); where the build replaces it with
+	a mod's version (coop_mods_core.replaces_stock), the fast travel points that version keeps in game_fast_travel.tsmarts.
 
 	Events:
 		economy.tp     mover -> host -> others   { x, y, z, h (optional), ox, oy, oz, r, l = level, k = kind, n = nick,
@@ -61,11 +62,10 @@ local MAX_RADIUS = 200
 local ARRIVE_EPS = 3.0 -- m: a player already this close to the destination stays put
 local SPREAD = 1.0 -- m: arrivals are spread a little so the group does not stack
 local OFFER = -1 -- in place of a radius: no radius, every other player of the level is asked whether he comes along
--- TZ v2 6.4 row 7: the patrol paths a story teleport puts the actor on (point 0 of `walk`; xr_effects.teleport_actor). Read
--- from the callers in the build (temp\f2\story_points.py over the stock and G.A.M.M.A. configs): every "=teleport_actor(walk[:look])"
--- of a condlist, and every [sr_cutscene] "point" (sr_cutscene.script:269 teleports there). A mod's new story teleport is added
--- here when the hosts' logs show it (the check runs in "log" first). Only an install without coop_npc_logic reads them: with it
--- no honest client sends a story teleport at all (routed_by_npc_group), see story_point_verdict.
+-- Story teleports use point 0 of `walk` in xr_effects.teleport_actor. These paths come from stock and G.A.M.M.A.
+-- "=teleport_actor(walk[:look])" condlists and [sr_cutscene] "point" entries (sr_cutscene.script teleports there).
+-- Add new story paths once the host's logs identify them in "log" mode. When coop_npc_logic routes them, the
+-- client sends no story teleport (routed_by_npc_group); see story_point_verdict.
 local STORY_POINTS = {
 	"kat_teleport_to_dark_city_position", -- agroprom_underground\level_prefix_space_restrictor_0000.ltx
 	"lx8_actor_walk", -- labx8\lx8_lift_button.ltx
@@ -124,14 +124,14 @@ end
 
 -- The companions of this machine's player come after him (the authority of his level moves them; nothing without that script).
 local function bring_companions()
-	local nc = core.mod("coop_npc_companions")
+	local nc = coop_util.module("coop_npc_companions")
 	if not (nc and type(nc.bring_mine) == "function") then return end
 	local ok, err = pcall(nc.bring_mine)
 	if not ok then core.log("! the companions were not called after the trip: %s", tostring(err)) end
 end
 
 local function arena_blocks_trip(id)
-	local arena = core.mod("coop_arena")
+	local arena = coop_util.module("coop_arena")
 	return arena and arena.blocks_trip and arena.blocks_trip(id)
 end
 
@@ -140,7 +140,7 @@ end
 local function apply_tp(p, by, agreed)
 	local actor = db.actor
 	if not actor or p.l ~= level_name() then return false end
-	if agreed and arena_blocks_trip() then return false end -- he may have entered since he was asked
+	if agreed and arena_blocks_trip() then return false end -- recheck after the vote because the player can enter the arena
 	local mine = core.position_of_id(0)
 	if not mine then return false end
 	local dest = { x = p.x, y = p.y, z = p.z }
@@ -184,7 +184,7 @@ local function offer_tp(p, by)
 	local text = core.fmt(id, fallback, tostring(by or "?"), math.floor(away + 0.5))
 	local mine_now = { until_ms = core.now() + (core.rule("vote_timeout") or 30) * 1000 }
 	-- ui_dyn_msg_box.msg_box_ui is a luabind class: calling it makes the window
-	local box = rawget(_G, "ui_dyn_msg_box") or core.mod("ui_dyn_msg_box")
+	local box = rawget(_G, "ui_dyn_msg_box") or coop_util.module("ui_dyn_msg_box")
 	local class = box and box.msg_box_ui
 	if class == nil then
 		core.log("! ui_dyn_msg_box.msg_box_ui is not here: the trip of %s is not offered", tostring(by))
@@ -265,7 +265,7 @@ local function level_verdict(p, from)
 end
 
 -- True while the NPC group's restrictor logic sends the story teleports (coop_npc_logic.deliver): every client then lets
--- teleport_actor run alone (routed_by_npc_group), so no honest client sends a forced move. Both ends run the same package.
+-- teleport_actor run alone (routed_by_npc_group), so no honest client sends a forced move.
 local function npc_group_routes()
 	local nl = rawget(_G, "coop_npc_logic")
 	return nl ~= nil and type(nl.deliver) == "function"
@@ -304,15 +304,15 @@ local function host_on_tp(t, from)
 	local pl = p and core.player(from)
 	if not pl then return end
 	-- the sender stands at one end of that move (its character here may lag a snapshot): a made-up origin
-	-- at the host's feet would move the host (W5)
+	-- at the host's feet would move the host.
 	local at = pl.avatar_id and core.position_of_id(pl.avatar_id)
 	if not (at and (core.dist(at, { x = p.ox, y = p.oy, z = p.oz }) <= 30 or core.dist(at, p) <= 30)) then
 		stats.refused = (stats.refused or 0) + 1
 		return
 	end
-	-- TZ v2 6.4 row 7: a move nobody is asked about (a story teleport) only to a point the story teleports to, and none while the
+	-- A forced story teleport must target a story point and is disallowed while the
 	-- NPC group routes them; an offer only on the level the player stands on (its window opens for the players of that level)
-	local trust = core.mod("coop_trust")
+	local trust = coop_util.module("coop_trust")
 	if trust and not p.q then
 		local ok, why = story_point_verdict(p, from)
 		if not trust.pass("story_teleport_point", ok, "player %s (#%s) moved the players within %.0f m of him to %.1f %.1f %.1f on %s: %s",
@@ -389,9 +389,9 @@ local TRAVEL_ROWS = { "st_pda_fast_travel_to", "st_pda_backpack_travel_to", "st_
 -- "travel" | "guide" (a guide hired through the map menu) for a row that is a trip, nil for any other row.
 local function travel_kind(prop)
 	if type(prop) ~= "string" or prop == "" then return nil end
-	if prop == core.tr("bp_to", "\1") then return "travel" end
+	if prop == coop_util.tr("bp_to", "\1") then return "travel" end
 	for _, id in ipairs(TRAVEL_ROWS) do
-		local prefix = core.tr(id, "\1") .. " "
+		local prefix = coop_util.tr(id, "\1") .. " "
 		if prop:sub(1, #prefix) == prefix then return id == "st_fftd_mapspot_guideto" and "guide" or "travel" end
 	end
 	return nil
@@ -421,7 +421,7 @@ end
 -- with split levels a whole rejoin. While the click runs, a level change to his own map is what the stock does for an online point.
 local function with_trip_on_map(f, ...)
 	local change = rawget(_G, "ChangeLevel")
-	if not (core.follows_world() and type(change) == "function") then return f(...) end
+	if not (coop_mode.follows_world() and type(change) == "function") then return f(...) end
 	_G.ChangeLevel = function(pos, lvid, gvid, dir, anim)
 		if on_this_map({ m_game_vertex_id = gvid }, level_name()) then return db.actor:set_actor_position(pos) end
 		return change(pos, lvid, gvid, dir, anim)
@@ -433,7 +433,7 @@ local function with_trip_on_map(f, ...)
 end
 
 local function patch_pda()
-	local pda = core.mod("pda")
+	local pda = coop_util.module("pda")
 	if not (pda and type(pda.property_box_clicked) == "function") then
 		core.log("! pda.property_box_clicked missing: fast travel is not a group travel")
 		return
@@ -454,7 +454,7 @@ local GUIDES = {
 
 local function patch_guides()
 	for modname, list in pairs(GUIDES) do
-		local m = core.mod(modname)
+		local m = coop_util.module(modname)
 		for _, fname in ipairs(list) do
 			local orig = m and m[fname]
 			if type(orig) == "function" then
@@ -466,7 +466,7 @@ local function patch_guides()
 		end
 	end
 	-- Guides to other levels (ka_travel): the level change is the host's; only the time cost is routed.
-	local ka = core.mod("ka_travel")
+	local ka = coop_util.module("ka_travel")
 	if ka then
 		local names = {}
 		for k, v in pairs(ka) do
@@ -487,13 +487,13 @@ end
 local function routed_by_npc_group(npc)
 	local nl = rawget(_G, "coop_npc_logic")
 	if not (nl and type(nl.deliver) == "function") then return false end
-	if core.follows_world() then return true end
+	if coop_mode.follows_world() then return true end
 	local ok, r = pcall(function() return npc ~= nil and nl.is_replicated(npc:id()) == true end)
 	return ok and r == true
 end
 
 local function patch_teleport_actor()
-	local xe = core.mod("xr_effects")
+	local xe = coop_util.module("xr_effects")
 	if not (xe and type(xe.teleport_actor) == "function") then
 		core.log("! xr_effects.teleport_actor missing: story teleports move one player")
 		return
@@ -518,24 +518,137 @@ local function patch_teleport_actor()
 end
 
 local orig_open_route = nil
+local route_spot_ini, route_spot_ids
+local route_spots_pending = true
+local missing_route_spots, unused_route_spots = 0, 0
+local logged_missing_route_spots = {}
+
+local function reset_route_spots()
+	route_spot_ini, route_spot_ids = nil, nil
+	route_spots_pending = true
+	missing_route_spots, unused_route_spots, logged_missing_route_spots = 0, 0, {}
+end
+
+-- The teleport sections some route of the txr_routes graph uses, or nil when the graph is absent, broken or has a listed
+-- pair without names: then no definition can be called unused.
+local function routed_sections()
+	local list_map, get_route = txr_routes.list_map, txr_routes.get_route
+	if type(list_map) ~= "function" or type(get_route) ~= "function" then return nil end
+	local ok, adjacency = pcall(list_map, false, true, false)
+	if not ok or type(adjacency) ~= "table" then return nil end
+	local used, routes = {}, 0
+	for a, targets in pairs(adjacency) do
+		if type(a) ~= "string" or type(targets) ~= "table" then return nil end
+		for _, b in pairs(targets) do
+			local okr, names = pcall(get_route, a, b)
+			if not okr or type(names) ~= "table" or #names == 0 then return nil end
+			for _, name in pairs(names) do
+				if type(name) ~= "string" then return nil end
+				used[name] = true
+			end
+			routes = routes + 1
+		end
+	end
+	return routes > 0 and used or nil
+end
+
+local function reconcile_route_spot(name)
+	local id = route_spot_ids[name]
+	if not id then return end
+	local spot = route_spot_ini:r_string_ex(name, "spot")
+	-- Keep the same order as restrictor registration: the stock default check also records discovered routes.
+	local opened = txr_routes.scan_route(name) or mlr_utils.load_var("routes_" .. name)
+		or alife_storage_manager.get_state().opened_routes
+	local present = level.map_has_object_spot(id, spot) ~= 0
+	if opened and not present then
+		local hint = route_spot_ini:line_exist(name, "hint") and route_spot_ini:r_string_ex(name, "hint")
+		level.map_add_object_spot_ser(id, spot, hint and game.translate_string(hint) or "")
+	elseif not opened and present then
+		level.map_remove_object_spot(id, spot)
+	end
+end
+
+local function reconcile_route_spots()
+	if not coop_mode.decides_world() then return end
+	local sim = alife()
+	if not sim then return end
+	-- Registration can precede the saved Open Routes flag. Rebuild only after the world has loaded.
+	route_spot_ini = ini_file("sr_teleport_sections.ltx")
+	route_spot_ids = {}
+	route_spot_ini:section_for_each(function(name)
+		if route_spot_ini:line_exist(name, "spot") and route_spot_ini:r_string_ex(name, "spot") then
+			route_spot_ids[name] = false
+		end
+		return false
+	end)
+	sim:iterate_objects(function(se)
+		local name = se:name()
+		if route_spot_ids[name] == false then route_spot_ids[name] = se.id end
+		return false
+	end)
+	missing_route_spots, unused_route_spots = 0, 0
+	local routed = false
+	for name, id in pairs(route_spot_ids) do
+		if id then
+			reconcile_route_spot(name)
+		else
+			-- A definition without a restrictor is optional only when the complete route graph does not use it.
+			if routed == false then routed = routed_sections() end
+			local unused = routed and not routed[name]
+			if unused then
+				unused_route_spots = unused_route_spots + 1
+			else
+				missing_route_spots = missing_route_spots + 1
+			end
+			local kind = unused and "unused" or "missing"
+			if logged_missing_route_spots[name] ~= kind then
+				logged_missing_route_spots[name] = kind
+				if unused then
+					core.log("route spot %s: no restrictor in ALife and no route uses it", name)
+				else
+					core.log("! route spot %s: restrictor missing in ALife", name)
+				end
+			end
+		end
+	end
+	route_spots_pending = false
+end
+
+local function open_route_with_spots(a, b, no_msg, ...)
+	local was_open
+	if route_spot_ids and not route_spots_pending and coop_mode.decides_world() then
+		local names = txr_routes.get_route(a, b)
+		if names then
+			was_open = {}
+			for _, name in ipairs(names) do was_open[name] = not not mlr_utils.load_var("routes_" .. name) end
+		end
+	end
+	local result = orig_open_route(a, b, no_msg, ...)
+	if was_open then
+		for name, before in pairs(was_open) do
+			local opened = mlr_utils.load_var("routes_" .. name)
+			if not before and opened then reconcile_route_spot(name) end
+		end
+	end
+	return result
+end
 
 -- Opens a route here without announcing it again (silent, as the stock bulk opening does).
 local function open_route_local(a, b)
 	if not orig_open_route then return false end
 	applying_route = true
-	local ok, err = pcall(orig_open_route, a, b, true)
+	local ok, err = pcall(open_route_with_spots, a, b, true)
 	applying_route = false
 	if not ok then core.log("! route %s-%s: %s", a, b, tostring(err)) end
 	return ok
 end
 
 local function patch_routes()
-	local tr = core.mod("txr_routes")
+	local tr = coop_util.module("txr_routes")
 	if not (tr and type(tr.open_route) == "function") then return end
-	local orig = tr.open_route
-	orig_open_route = orig
+	orig_open_route = tr.open_route
 	tr.open_route = function(m1, m2, no_msg, ...)
-		local r = orig(m1, m2, no_msg, ...)
+		local r = open_route_with_spots(m1, m2, no_msg, ...)
 		if not applying_route and core.live() and type(m1) == "string" and type(m2) == "string" and core.others_count() > 0 then
 			stats.routes_out = stats.routes_out + 1
 			if core.owns_world() then
@@ -597,17 +710,19 @@ end
 local VISIT_RADIUS = 50 -- m, smart_terrain.script
 local VISIT_EVERY_MS = 1000
 local VISIT_RESCAN_MS = 30000 -- a map with no point found is looked at again after this
-local visits = { next_at = 0, level = nil, tsmarts = nil, list = nil, scan_at = 0, errors = 0, tried = false }
+local visits = { next_at = 0, level = nil, tsmarts = nil, list = nil, scan_at = 0, errors = 0, tried = false, stock = nil }
+-- The stock smart_terrain.script tells a visit of every smart: any name is one to tell.
+local EVERY_SMART = setmetatable({}, { __index = function() return true end })
 
 -- { { name, id }, ... }: the points of `tsmarts` on map `here`. The simulation board first (a script class: a userdata; the smarts of
 -- every map register there when their server object does): with anything on it its answer is final, a map with no point would be walked
--- every VISIT_RESCAN_MS for nothing. Before that the ALife copy: the objects of the current level of the smart clsid, else all.
+-- every VISIT_RESCAN_MS. Use the ALife copy as a fallback: the current level's objects of the smart clsid, or all objects.
 local function find_smarts(tsmarts, here)
 	local found = {}
 	local board = rawget(_G, "SIMBOARD")
 	local by_name = board and type(board.smarts_by_names) == "table" and board.smarts_by_names or nil
 	if by_name and next(by_name) ~= nil then
-		for name in pairs(tsmarts) do
+		for name in pairs(tsmarts == EVERY_SMART and by_name or tsmarts) do
 			local se = by_name[name]
 			if se and on_this_map(se, here) then found[#found + 1] = { name = name, id = se.id } end
 		end
@@ -636,13 +751,18 @@ local function visit_tick()
 	local now = core.now()
 	if now < visits.next_at then return end
 	visits.next_at = now + VISIT_EVERY_MS
-	local fft = rawget(_G, "game_fast_travel")
-	if fft == nil and not visits.tried then
-		visits.tried = true
-		fft = core.mod("game_fast_travel")
+	-- the installed scripts do not change while the game runs: the build is asked once
+	if visits.stock == nil then visits.stock = not coop_mods_core.replaces_stock("game_fast_travel") end
+	local tsmarts = EVERY_SMART
+	if not visits.stock then
+		local fft = rawget(_G, "game_fast_travel")
+		if fft == nil and not visits.tried then
+			visits.tried = true
+			fft = coop_util.module("game_fast_travel")
+		end
+		tsmarts = fft and fft.tsmarts
+		if type(tsmarts) ~= "table" then return end
 	end
-	local tsmarts = fft and fft.tsmarts
-	if type(tsmarts) ~= "table" then return end
 	local here = level_name()
 	if visits.list == nil or visits.level ~= here or visits.tsmarts ~= tsmarts
 		or (#visits.list == 0 and now >= visits.scan_at) then
@@ -674,15 +794,16 @@ function allow_cross_map_travel()
 	return not cross_map_guard or cross_map_guard()
 end
 
--- game_fast_travel sends on_before_fast_travel(trip) right before it acts; with trip.notime it calls no advance_trip_time. A
--- player alone on his own machine travels as in single player (the host with nobody else in the session).
+-- The fast travel handler sends on_before_fast_travel(trip) right before it acts (a mod's game_fast_travel itself, the stock
+-- one through coop_economy_travel_stock); with trip.notime it moves no time. A player alone on his own machine travels as
+-- in single player (the host with nobody else in the session).
 local function before_fast_travel(trip)
 	if type(trip) ~= "table" or not core.live() then return end
 	if trip.maploc == "map" and not allow_cross_map_travel() then
 		trip.ret_value = false
 		return
 	end
-	if not (core.follows_world() or core.others_count() > 0) then return end
+	if not (coop_mode.follows_world() or core.others_count() > 0) then return end
 	if group.travel_takes_time() then return end
 	trip.notime = true
 end
@@ -691,6 +812,7 @@ end
 -- Update, status, start
 -------------------------------------------------------------------------------
 local function actor_on_update()
+	if route_spots_pending and orig_open_route then reconcile_route_spots() end
 	local ok, err = pcall(visit_tick)
 	if not ok and visits.errors < 3 then
 		visits.errors = visits.errors + 1
@@ -703,29 +825,25 @@ local function actor_on_update()
 end
 
 function print_status()
-	core.log("travel: teleports sent %d, followed %d, not followed %d, relayed %d | trips offered here %d, yes %d, no %d | routes out %d, in %d",
+	core.log("travel: teleports sent %d, followed %d, not followed %d, relayed %d | trips offered here %d, yes %d, no %d | routes out %d, in %d | route spots missing %d, unused %d",
 		stats.sent, stats.applied, stats.skipped, stats.relayed, stats.offered, stats.accepted, stats.declined, stats.routes_out,
-		stats.routes_in)
-end
-
--- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
--- error here would skip all the scripts after this one, single player included (W5).
-local function start_step(what, f)
-	local ok, err = pcall(f)
-	if not ok then printf("! [coop_economy_travel] %s failed: %s", what, tostring(err)) end
+		stats.routes_in, missing_route_spots, unused_route_spots)
 end
 
 function on_game_start()
 	if not core.engine() then return end
-	start_step("install", install)
+	coop_util.start_step("coop_economy_travel", "install", install)
 	register_events()
+	if orig_open_route then
+		RegisterScriptCallback("on_game_load", function() route_spots_pending = true end)
+		RegisterScriptCallback("actor_on_net_destroy", reset_route_spots)
+	end
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	-- this script starts before game_fast_travel: a callback nobody has declared yet takes no listener (axr_main), so it is
-	-- declared here as well; without Fair Fast Travel nobody ever sends it
-	start_step("fair fast travel", function()
-		-- when game_fast_travel was loaded first it is declared already: no second declaration (coop_route.declare)
-		local okr, route = pcall(function() return coop_route end)
-		if not (okr and type(route) == "table" and type(route.declare) == "function" and pcall(route.declare, "on_before_fast_travel")) then
+	-- declared here as well; the fast travel handler sends it (see before_fast_travel)
+	coop_util.start_step("coop_economy_travel", "fair fast travel", function()
+		-- A successful declaration call also covers an event that already exists.
+		if not pcall(coop_route.declare, "on_before_fast_travel") then
 			if type(AddScriptCallback) == "function" then AddScriptCallback("on_before_fast_travel") end
 		end
 		RegisterScriptCallback("on_before_fast_travel", before_fast_travel)

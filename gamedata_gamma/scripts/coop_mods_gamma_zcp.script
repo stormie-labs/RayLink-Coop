@@ -1,0 +1,174 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- G.A.M.M.A. ZCP 1.4 Balanced Spawns: attaches to smr_loot (try_spawn, try_spawn_mag, npc_on_death_callback, the file
+-- locals pda_message and physic_object_on_use_callback) and reads smr_amain_mcm.get_config and smr_loot_mcm.get_config.
+-- Bonus loot is rolled by the writer of the box or the corpse only, and only while the mod's own setting allows it. A
+-- client's box is rolled by its writer when the engine reports the opening (container_opened), with that player's
+-- character as the actor: one roll a box, no roll for a player's stash, a death stash or a body. One attachment on
+-- try_spawn does the writer and setting admission first, then the one-roll check of a confirmed window, then calls the
+-- mod once in the opener's notice context: the mod's PDA notices of that roll go to the opener's machine (verb
+-- credit_zcp_loot, coop_credit), which shows them by his own setting (smr_loot_mcm send_message).
+
+local api = rawget(_G, "coop")
+
+local type, ipairs, pcall, error = type, ipairs, pcall, error
+
+local core = coop_mods_core
+local TAG = "zcp"
+local OPTIONAL = { required = false }
+local REQUIRED = { required = true }
+local ZCP = "credit_zcp_loot"
+local PDA_MESSAGE = "smr_loot PDA message (opener)"
+local BOX_USE = "smr_loot box use (local opener)"
+
+local installed = {}
+local rolled = {} -- boxes a client's window rolled, when the mod's own table is not found
+
+-- smr_loot's physic_object_on_use_callback for a box the client opened: one roll a box, no roll for a player's
+-- stash (the stock backpack stash book) or a death stash.
+local function first_roll(smr, box)
+	local id = box:id()
+	if not IsInvbox(box) or core.stash_section(id) or box:section() == coop_death.STASH_SECTION then return false end
+	local boxes = core.find_local(smr, "boxes") or rolled
+	if boxes[id] then return false end
+	boxes[id] = true
+	return true
+end
+
+local ZCP_TEXT = {
+	repair = "st_smr_loot_found_repair", ammo = "st_smr_loot_found_ammo",
+	meds = "st_smr_loot_found_meds", useful = "st_smr_loot_found_useful",
+	mags = "st_smr_loot_found_mags", lootbox = "st_smr_loot_found_lootbox",
+}
+
+-- The opener's notices of one roll: the mod's private PDA message collects them while a roll runs, and they go to the
+-- opener's machine once the roll is over; its private use callback leaves a remote opener's box to the confirmed window.
+-- -> the notice context of a roll, f(original, box, ...), or nil when the mod's private functions are not found
+local function notice_context(smr)
+	local mcm = core.mod("smr_loot_mcm")
+	if not (core.fn(smr, "try_spawn") and core.fn(mcm, "get_config")) then return nil end
+	local message, holder, index = core.find_local(smr, "pda_message")
+	local use, use_holder, use_index = core.find_local(smr, "physic_object_on_use_callback")
+	local has_message = core.wrap(smr, "pda_message", PDA_MESSAGE, nil, "smr_loot",
+		{ present = holder ~= nil and type(message) == "function" })
+	local has_use = core.wrap(smr, "physic_object_on_use_callback", BOX_USE, nil, "smr_loot",
+		{ present = use_holder ~= nil and type(use) == "function" })
+	if not (has_message and has_use) then return nil end
+	local roll
+	if not core.wrap_upvalue(message, holder, index, PDA_MESSAGE, function(original)
+		return function(kind, ...)
+			if roll then
+				roll.notices[#roll.notices + 1] = kind
+				return
+			end
+			return original(kind, ...)
+		end
+	end) then return nil end
+	local wrapped = core.wrap_upvalue(use, use_holder, use_index, BOX_USE, function(original)
+		return function(box, who, ...)
+			if core.active() and not (coop_credit.judges_here() and coop_credit.character_here(who) == 0) then return end
+			-- Remote openers are already handled by the confirmed container window (container_opened below).
+			return original(box, who, ...)
+		end
+	end)
+	if not wrapped then return nil end
+	coop_route.inherit_source(wrapped, use)
+	core.swap_callback("physic_object_on_use_callback", use, wrapped)
+	coop_credit.on_owner(ZCP, function(t)
+		local actor = coop_credit.own_event(t)
+		local text = ZCP_TEXT[t.k]
+		if actor and text and core.object_id(t.i, true) and coop_credit.first_delivery(t, ZCP) and mcm.get_config("send_message") then
+			actor:give_game_news(game.translate_string(text), "", "ui_inGame2_Polucheni_koordinaty_taynika", 0, 3000)
+			xr_sound.set_sound_play(actor:id(), "pda_tips")
+		end
+	end)
+	local function finish(previous, current, ok, ...)
+		roll = previous
+		if not ok then error((...), 0) end
+		if current.character then
+			for _, kind in ipairs(current.notices) do
+				if ZCP_TEXT[kind] then coop_credit.send_stamped(current.character, ZCP, { k = kind, i = current.box }) end
+			end
+		end
+		return ...
+	end
+	return function(original, box, ...)
+		if not (core.active() and box and IsInvbox(box)) then return original(box, ...) end
+		local opener = core.identity_obj()
+		if coop_credit.judges_here() and not opener and coop_mode.actor_is_player() then return original(box, ...) end
+		local previous = roll
+		local character = coop_credit.judges_here() and coop_credit.character_here(opener) or nil
+		roll = { character = character, box = core.hid(box:id()), notices = {} }
+		return finish(previous, roll, pcall(original, box, ...))
+	end
+end
+
+local function install_zcp()
+	local smr = core.mod("smr_loot")
+	if not core.wrap(smr, "<script>", "misc.zcp", nil, "smr_loot", OPTIONAL) then return end
+	local function enabled()
+		local get_config = core.fn(core.mod("smr_amain_mcm"), "get_config")
+		return not get_config or get_config("smr_enabled")
+	end
+	local function writer_admits(box)
+		return box and type(box.id) == "function" and coop_mode.writes(box:id()) and enabled()
+	end
+	-- the notice context, installed as the credit service's ZCP step was: a fault keeps its report
+	local done, noticed = core.install("credit_events", "ZCP", notice_context, smr)
+	local notices = done and noticed or nil
+	local ok = core.wrap(smr, "try_spawn", "smr_loot.try_spawn", function(orig)
+		return function(box, ...)
+			if core.active() and not writer_admits(box) then return end
+			-- a confirmed window rolls under as_player (the listener below): once a box
+			if core.identity_obj() and not first_roll(smr, box) then return end
+			if notices then return notices(orig, box, ...) end
+			return orig(box, ...)
+		end
+	end, "smr_loot", REQUIRED)
+	core.wrap(smr, "try_spawn_mag", "smr_loot.try_spawn_mag", function(orig)
+		return function(box, ...)
+			if core.active() and not writer_admits(box) then return end
+			return orig(box, ...)
+		end
+	end, "smr_loot", REQUIRED)
+
+	-- Stock registers this callback from its host-routed first update. Keep its single-player registration
+	-- and run the same roll on the corpse writer in a session, including a map server.
+	local death, holder, index = core.find_local(smr, "npc_on_death_callback")
+	local has_death = core.wrap(smr, "npc_on_death_callback", "smr_loot.npc_on_death_callback", nil, "smr_loot",
+		{ required = true, present = holder ~= nil and type(death) == "function" })
+	local has_config, loot_config = core.wrap(core.mod("smr_loot_mcm"), "get_config", "smr_loot_mcm.get_config", nil,
+		"smr_loot_mcm", REQUIRED)
+	if has_death and has_config and core.wrap_upvalue(death, holder, index, "smr_loot.npc_on_death_callback", function(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+		end
+	end) then
+		RegisterScriptCallback("npc_on_death_callback", function(npc, ...)
+			if core.active() and npc and coop_mode.writes(npc:id()) and enabled() and loot_config("npc_spawn") then
+				return death(npc, ...)
+			end
+		end)
+	end
+
+	if ok then
+		-- A client's container: rolled with that player's character as the actor (magazines for its guns).
+		core.listen("container_opened", function(peer, id)
+			local box = level.object_by_id(id)
+			local who = core.avatar(peer)
+			if core.active() and box and who and coop_mode.writes(id) and enabled() then
+				local done, e = core.as_player(who, smr.try_spawn, box)
+				if not done then core.report(TAG, "roll for a client", e) end
+			end
+		end)
+	end
+	installed[#installed + 1] = "zcp"
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	core.install(TAG, "install_zcp", install_zcp)
+	if #installed == 0 then return end
+	core.status_line(TAG, function() return "installed: " .. table.concat(installed, ", ") end)
+end

@@ -66,7 +66,7 @@ end
 local function binder_methods(binding)
 	local methods = {}
 	for _, name in ipairs(ROUTE_FILES) do
-		local file = assert(io.open("gamedata/configs/" .. name, "r"))
+		local file = assert(io.open(assert(our_file("configs", name), name), "r"))
 		local section
 		for line in file:lines() do
 			line = line:gsub(";.*$", "")

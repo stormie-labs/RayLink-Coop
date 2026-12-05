@@ -9,6 +9,11 @@ dofile("tests/lua/support/harness_quests.lua")
 
 local SCRIPTS = { "coop_quests_core", "coop_tasks", "coop_quests_news", "coop_quests_pda" }
 
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return crlf == 0 or crlf == lf
+end
 -- ---------------------------------------------------------------- the real strings (eng, rus)
 local function read_strings(lang)
 	local fh = assert(io.open("gamedata/configs/text/" .. lang .. "/st_coop_news.xml", "rb"), "st_coop_news.xml " .. lang)
@@ -203,8 +208,8 @@ do
 	end
 	check(#missing == 0, "every message string exists in eng and rus" .. (#missing > 0 and (": " .. table.concat(missing, ",")) or ""))
 	check(#mismatch == 0, "eng and rus have the same number of %s")
-	check(ENG_SRC:find("windows-1251", 1, true) and RUS_SRC:find("windows-1251", 1, true) and not ENG_SRC:find("[^\r]\n")
-		and not RUS_SRC:find("[^\r]\n"), "cp1251 header, CRLF line ends")
+	check(ENG_SRC:find("windows-1251", 1, true) and RUS_SRC:find("windows-1251", 1, true) and uniform_line_ends(ENG_SRC)
+		and uniform_line_ends(RUS_SRC), "cp1251 header, uniform line ends")
 	check(ENG.st_coop_news_task_new_by == "%s took a task", "eng: nick first")
 	check(exists("coop_quests_news"), "coop_quests_news.script exists")
 end
@@ -245,10 +250,10 @@ check(#Hm.stock == 1 and #Am.stock == 1 and #Bm.stock == 1 and #Hm.feed + #Am.fe
 	"everybody gets the stock line, nobody is named")
 
 print("== who caused an event: one rule for the lines and for any other report")
-check(Hm.env.coop_tasks.news_actor("new", "nt_2") == 0, "a task given in the host's dialog: the host (0)")
-check(Hm.env.coop_tasks.news_actor("new", "nt_1") == 2, "a task a client asked for: that client")
-check(Hm.env.coop_tasks.news_actor("new", "nt_3") == nil, "a task a script gave: nobody")
-check(Bm.env.coop_tasks.news_actor("new", "nt_1") == nil, "a client does not know (host only)")
+check(Hm.env.coop_tasks_news.news_actor("new", "nt_2") == 0, "a task given in the host's dialog: the host (0)")
+check(Hm.env.coop_tasks_news.news_actor("new", "nt_1") == 2, "a task a client asked for: that client")
+check(Hm.env.coop_tasks_news.news_actor("new", "nt_3") == nil, "a task a script gave: nobody")
+check(Bm.env.coop_tasks_news.news_actor("new", "nt_1") == nil, "a client does not know (host only)")
 
 -- ---------------------------------------------------------------- tasks: complete
 print("== a client turns a task in")

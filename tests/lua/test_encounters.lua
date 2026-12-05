@@ -1,5 +1,6 @@
 -- A fight nobody is at any more (coop_encounters): the rule, Skyfall on the real task file, the roll backs of the other tasks,
--- the scene rules. The task scripts are the real GAMMA files when E:\AnomalyCoopGamma is there.
+-- the scene rules. The task scripts are the real GAMMA files when E:\AnomalyCoopGamma is there. The entries of the New Tasks
+-- fights (Skyfall, Big Game, Baba Yaga, Mirage) are the NTA adapter's (coop_mods_nta adds them at its on_game_start).
 -- Run: tools\test_lua.cmd encounters
 dofile("tests/lua/support/harness_npc.lua")
 dofile("tests/lua/support/mod_source.lua")
@@ -36,6 +37,7 @@ local function make_world(role, peer)
 	if not M.env.coop_trust then load_script(M, "coop_trust") end
 	E.coop_npc_players = load_script(M, "coop_npc_players")
 	E.coop_mods_core = load_script(M, "coop_mods_core")
+	load_script(M, "coop_quests_core")
 	E.MODE = "checkpoint"
 	E.get_console_cmd = function(kind, name) if name == "coop_death_mode" then return E.MODE end end
 	E.LIFE = {}
@@ -58,6 +60,21 @@ local function make_world(role, peer)
 	local enc = load_script(M, "coop_encounters")
 	M.enc = enc
 	return M, E, enc
+end
+
+-- The NTA adapter's start on this machine, as axr_main runs it after coop_encounters': the entries it adds.
+local function nta_entries(M, enc)
+	local added = {}
+	local add = enc.add
+	enc.add = function(e)
+		local info = type(e.live) == "function" and debug.getinfo(e.live, "S")
+		added[#added + 1] = tostring(e.id) .. (info and tostring(info.source):find("coop_mods_nta.script", 1, true) and "" or "?")
+		return add(e)
+	end
+	local nta = our_file("scripts", "coop_mods_nta.script") and load_script(M, "coop_mods_nta")
+	if nta then nta.on_game_start() end
+	enc.add = add
+	return added
 end
 
 local function se_creature(id, alive)
@@ -97,6 +114,25 @@ do
 	check(enc.doom_shift(false, 10, 0) == 0, "doom: somebody stands, the deadline runs")
 end
 
+print("== the New Tasks fights: their entries are the NTA adapter's, coop_encounters names none of their scripts")
+do
+	local M, E, enc = make_world()
+	local before = nta_entries(M, enc)
+	check(table.concat(before, ",") == "skyfall,big_game,baba_yaga,mirage",
+		"the NTA adapter adds the entries of Skyfall, Big Game, Baba Yaga and Mirage (" .. table.concat(before, ",") .. ")")
+	local fh = assert(io.open(our_file("scripts", "coop_encounters.script"), "rb"))
+	local src = fh:read("*a")
+	fh:close()
+	local named = {}
+	for _, n in ipairs({ "tasks_skyfall", "tasks_big_game", "tasks_baba_yaga", "tasks_mirage", "baba_yaga_configs",
+		"mirage_configs" }) do
+		if src:find(n, 1, true) then named[#named + 1] = n end
+	end
+	check(#named == 0, "coop_encounters names no New Tasks script (" .. table.concat(named, ", ") .. ")")
+	check(type(enc.smart_pos) == "function" and type(enc.release_alive) == "function",
+		"coop_encounters lends smart_pos and release_alive to the adapters' entries")
+end
+
 local have_gamma = true
 for _, n in ipairs({ "tasks_skyfall", "tasks_big_game" }) do have_gamma = have_gamma and have_file(gamma(n)) end
 if not have_gamma then print("  (GAMMA scripts not found: the real-file checks are skipped)") end
@@ -123,16 +159,18 @@ local function skyfall_world(role)
 		mass_spawn_helper = function() end,
 	}
 	local sky = load_real(M, "tasks_skyfall")
+	load_script(M, "coop_npc_compat").on_game_start()
 	enc.on_game_start()
+	nta_entries(M, enc)
 	return M, E, enc, sky
 end
 
 local function heli_at(M, id, health)
-	local h = { hp = health or 0.3 }
+	local h = { hp = health or 0.3, isVisible = function() return true end }
 	function h:GetfHealth() return self.hp end
 	function h:Die() self.dead = true end
 	function h:Explode() end
-	local bound = { st = { combat = { set_enemy = function() end } } }
+	local bound = { st = { combat = { st = {}, set_enemy = function() end } } }
 	return M.add(make_obj(id, 0, 50, 0, { get_helicopter = function() return h end, binded_object = function() return bound end }))
 end
 
@@ -256,6 +294,7 @@ if have_gamma then
 	E.LEVEL = "jupiter"
 	local bg = load_real(M, "tasks_big_game")
 	enc.on_game_start()
+	nta_entries(M, enc)
 	local gid = "jup_b220_trapper_task_big_game"
 	tsk = { id = gid, stage = 2 }
 	E.TASKS[gid] = tsk
@@ -417,7 +456,7 @@ do
 	E.xr_logic = { switch_to_section = function(_, _, s) SWITCHED = s end }
 	E.db.zone_by_name.trigger = make_obj(310, 0, 0, 0)
 	local OVER = false
-	E.coop_arena = { fight_over = function() OVER = true end }
+	load_script(M, "coop_arena").fight_over = function() OVER = true end
 	E.db.storage[310] = { active_section = "sr_idle@wait_finish", ini = { section_exist = function(_, s) return s == "sr_cutscene@fight_1" end } }
 	E.db.actor._pos = vec(5, 0, 5)
 	run_for(M, 40)
@@ -481,6 +520,7 @@ do
 	Mk.add(make_obj(301, 5, 0, 5, { _section = "stalker_bartender" }))
 	F.db.zone_by_name.trigger = make_obj(310, 0, 0, 0)
 	F.db.storage[310] = { active_section = "sr_idle@wait_finish", ini = { section_exist = function(_, s) return s == "sr_cutscene@fight_1" end } }
+	load_script(Mk, "coop_arena")
 	for _, env in ipairs({ E, F }) do env.INFOS.bar_arena_fight_begin, env.INFOS.bar_arena_fight_3 = true, true end
 	local function both(seconds)
 		for _ = 1, seconds do

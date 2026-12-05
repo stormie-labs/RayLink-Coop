@@ -1,0 +1,868 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - core group: the news a player sees (gamedata\scripts\coop_core_world_news.script)
+
+	A message the logic of the world makes reaches everybody unless it is known not to. The senders are wrapped:
+	dynamic_news_helper.send_tip, news_manager.send_tip / send_sound, actor_menu.set_msg, and the method give_game_news of
+	game_object, which catches whoever calls the engine directly. Mods replace some of them when they load, so they are
+	wrapped again at on_game_start and on the tick of the process that leads the map. A message there is one of:
+	- WORLD, the default: made by logic only the leading process runs, listed or not. The world decider sends it ("core.news");
+	  every player's machine shows it with the same stock function (same caption, icon and sound, own PDA charge). A sender
+	  given a string id passes the id on and the player reads his own language; text the generator translated or formatted
+	  itself (the random news, most task lines, anything that reached give_game_news) arrives in the sender's language.
+	  A map server reports its news to the world ("core.news_up"); only the world turns it into core.news.
+	- OWNER: one player's doing. Code run as a player (coop_npc_players.with_identity) goes to that player only and is not
+	  shown here. The host player's own stays with him: PERSONAL_SCRIPTS anywhere on the stack (dialogs, companion orders,
+	  item windows, saving, debug tools, and the lines with a channel of their own), PERSONAL_IDS, PERSONAL_FUNCS, what
+	  happens while he talks with no handler running, a rule-less script while a window of his is open.
+	- LOCAL: made on every machine, so a player has it already: a script routed owner or view, a script without a rule
+	  whose handler has such a domain (coop_route.handler_domain), any coop_* script.
+	The generators of the stock DynamicNewsManager are told apart by their methods, not by the stack: its senders open a
+	"world" scope, the talk by the host's name and about his companions a "personal" one, and in_world_scope hands a world
+	scope to the scripts of group tasks. A scope beats everything above. Faction radio (news_manager.send_sound) is always
+	world. Task news are coop_tasks' business, effects of logic scenes (xr_effects.send_tip) are coop_npc_effects'
+	(npc.cfx), the emission's own news come from the player's emission mirror (coop_main).
+	Everything here is a no-op outside a co-op session.
+
+	For other scripts:
+		coop_core_world_news.in_world_scope(f, ...)   f runs as a world generator: its news reach every player
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local tostring, tonumber, type, ipairs, pairs, pcall = tostring, tonumber, type, ipairs, pairs, pcall
+
+local EV_NEWS = "core.news"
+local EV_NEWS_UP = "core.news_up" -- the map's report to the world; only the world can turn it into core.news
+
+local TICK_MS = 500
+
+-- News relay limits: messages passed on per NEWS_SPAN_MS by kind (sender), and accepted from the world (player).
+-- The stock generator spaces its news by 5-20 s itself; this only stops a flood (radio chatter in a firefight).
+local NEWS_SPAN_MS = 10000
+local NEWS_LIMIT_OUT = { dyn = 8, snd = 12, tip = 8, hud = 6, ggn = 8 }
+local NEWS_LIMIT_IN = { dyn = 12, snd = 16, tip = 12, hud = 8, ggn = 12 }
+local NEWS_REPEAT_MS = 3000 -- the same text goes once in this time: an update loop, a script run per player
+local NEWS_STACK_DEPTH = 24 -- stack frames looked at for the script that made a message
+
+local log = coop_util.logger("[coop-world]")
+
+local stats = { news_out = 0, news_in = 0, news_kept = 0, news_local = 0, news_same = 0, news_owner = 0, news_limited = 0,
+	news_bad = 0, news_repeat = 0, out_dyn = 0, out_snd = 0, out_tip = 0, out_hud = 0, out_ggn = 0, in_dyn = 0, in_snd = 0,
+	in_tip = 0, in_hud = 0, in_ggn = 0 }
+
+local news_applying = false -- player: showing a news of the world now
+local scope = nil -- "world" | "personal" | nil: what the generator that is running now makes (see the header)
+local personal_records = setmetatable({}, { __mode = "k" })
+local flushing_news, recipient_pda_charged
+
+-- Generators of the stock DynamicNewsManager (dynamic_news_manager.DynamicNewsManager) by what they say.
+-- Senders: the methods that call dynamic_news_helper.send_tip themselves (everything else only queues the
+-- message with PushToChannel and TickNews / TickQuick send it). They open the world scope.
+local DYN_WORLD_SENDERS = { "TickQuick", "NewsToggle", "GossipEmissionEnd" }
+-- Personal: by the host's name, or about his companions. TickTask: its own line is Degtyarev calling him by name.
+local DYN_PERSONAL = {
+	"WelcomeToNetwork", "GossipAlphaSquad", "GossipTaskLL", "GossipTaskMS", "GossipTaskOA", "GossipTaskDRX",
+	"CompanionAboutLife", "CompanionAboutLevel", "CompanionAboutActor", "TickTask",
+}
+-- Called by TickTask, world itself: gossip about a bounty target, and a bounty task is the group's.
+local DYN_WORLD_INSIDE_PERSONAL = { "GossipBounty" }
+-- Scripts that copy dynamic_news_helper.send_tip into a local when they load (the copy ignores any later wrapper): world
+-- events whose announcements every player gets (the pump station defense calls the whole group). script -> the name of
+-- its local that holds the stock send_tip.
+local WORLD_ALIASES = { tasks_defense = "send_tip", tasks_pump_station_defense = "news" }
+-- functions a script defines into another table keep its local as well: { table, function, local name }. GAMMA's Barrier
+-- Defense Task Emission Fix (z_barrier_defense_emission_fix) defines Lukash's announcements as
+-- xr_effects.barrier_defense_news with its own `local send_tip`.
+local WORLD_ALIAS_FUNCS = { { "xr_effects", "barrier_defense_news", "send_tip" } }
+-- What stays on the host's machine whatever the route says (the header's rule). Scripts, anywhere on the stack:
+local PERSONAL_SCRIPTS = {
+	-- the host player's doing: companions, items and their windows, map orders, saving
+	ah_dialogs = true, axr_companions = true, axr_companions_varefined = true, bind_artifact_harvester = true,
+	bind_dynamo_hand = true, campfire_placeable = true, drx_da_main = true, grok_killing_friends_reduces_goodwill = true,
+	ish_campfire_saving = true, item_mine = true, item_recipe = true, laser_settings_ui = true, levelchangecars = true,
+	safespawn = true, smr_loot = true, tb_coordinate_based_safe_zones = true, txr_paid_companions = true,
+	warfare_faction_control = true, workshop_autoinject = true, zz_autoloot_dotmarks = true,
+	-- lines with a channel of their own, a relay would double them: subtitles (npc.snd), warfare (economy.wf_tip), item and
+	-- task lines (coop_tasks), stashes and articles (coop_quests_pda), an offer being prepared (coop_quests_offer)
+	closecaption = true, coop_quests_offer = true, descriptive_stash_coordinates = true, monkey_news_manager = true,
+	news_manager = true, smart_terrain_warfare = true, treasure_manager = true, zz_encyclopedia_messages_restored = true,
+	-- debug lines
+	dph_debug_log = true, visual_memory_manager = true, xcv_phantoms = true,
+}
+local PERSONAL_PREFIXES = { "dialogs", "gamemode_", "ui_debug_", "xrs_debug" }
+-- String ids: the arena is one player's fight. The host's own fight shows its lines here; a client's never reach this sender
+-- (coop_arena hands them to him).
+local PERSONAL_IDS = { "^bar_arena_" }
+-- Effects of a script that also makes world lines. xr_effects.send_tip: npc.cfx takes it to its audience.
+local PERSONAL_FUNCS = { { "xr_effects", "send_tip" }, { "xr_effects", "drx_sl_change_factions" },
+	{ "xr_effects", "awr_timer_msg_on" }, { "xr_effects", "awr_timer_msg_off" } }
+-- These never make a message: the script that called them did.
+local HELPER_SCRIPTS = { _g = true, actor_menu = true, axr_main = true, coop_route = true, dynamic_news_helper = true }
+local HELPER_PREFIXES = { "utils_" }
+
+local personal_wrapped = {} -- "module.function" -> true
+local news_report = { senders = "not wrapped", class = "not patched", methods = 0, wanted = 0, aliases = 0, direct = "not yet" }
+
+local function plain(v)
+	local t = type(v)
+	return (t == "string" or t == "number" or t == "boolean") and v or nil
+end
+
+-- The first news of a session are written to the log (what went to the players, what stayed here): lets a live test
+-- show which generator is world and which is not.
+local news_notes = 0
+local function note(what, text)
+	if news_notes >= 80 then return end
+	news_notes = news_notes + 1
+	local line = tostring(text or ""):gsub("%%c%[[^%]]*%]", ""):gsub("[%c]+", " ")
+	log("news %s: %s", what, line:sub(1, 80))
+end
+
+local function others_online()
+	for _, p in ipairs(coop_util.players()) do
+		if not p.is_self then return true end
+	end
+	return false
+end
+
+local news_times = { out = { dyn = {}, snd = {}, tip = {}, hud = {}, ggn = {} },
+	["in"] = { dyn = {}, snd = {}, tip = {}, hud = {}, ggn = {} } }
+
+-- At most `limit` messages of a kind per NEWS_SPAN_MS (sliding window); counts the one asked about.
+local function within_limit(dir, kind, limit)
+	local q = news_times[dir][kind]
+	local now = time_global()
+	local n = 0
+	for i = 1, #q do
+		if now - q[i] < NEWS_SPAN_MS then
+			n = n + 1
+			q[n] = q[i]
+		end
+	end
+	for i = #q, n + 1, -1 do q[i] = nil end
+	if n >= limit then return false end
+	q[n + 1] = now
+	return true
+end
+
+local news_recent, news_recent_n = {}, 0 -- text -> { at, to }
+
+-- The same text went to the same receivers a moment ago.
+local function said_just_now(text, to)
+	if type(text) ~= "string" then return false end
+	local now = time_global()
+	local e = news_recent[text]
+	if e and now - e.at < NEWS_REPEAT_MS and (e.to == -1 or e.to == to) then return true end
+	if not e then
+		news_recent_n = news_recent_n + 1
+		if news_recent_n > 128 then news_recent, news_recent_n = {}, 1 end
+	end
+	news_recent[text] = { at = now, to = to }
+	return false
+end
+
+-- The leading process: pass a news on to every player, or to the one player it belongs to.
+local function share(kind, t, peer)
+	if news_applying or not coop_util.active() then return false end
+	local decides = coop_mode.decides_world()
+	local leads_for_world = coop_mode.leads_for_world_elsewhere()
+	if not (leads_for_world or (decides and others_online())) then return false end
+	local to = peer or (leads_for_world and 0) or -1 -- a map server's news is everybody's: the world server passes it on
+	if said_just_now(t.m or t.id or t.s or t.t, to) then
+		stats.news_repeat = stats.news_repeat + 1
+		return false
+	end
+	if not within_limit("out", kind, NEWS_LIMIT_OUT[kind]) then
+		stats.news_limited = stats.news_limited + 1
+		return false
+	end
+	local ok
+	if leads_for_world then
+		t.peer = peer -- preserve directed news when the world validates it before forwarding
+		ok = coop_mode.publish(EV_NEWS_UP, t)
+	else
+		ok = api.send_event(EV_NEWS, coop_main.encode(t), to)
+	end
+	if ok then
+		stats.news_out = stats.news_out + 1
+		stats["out_" .. kind] = stats["out_" .. kind] + 1
+		if peer then stats.news_owner = stats.news_owner + 1 end
+		note((peer and "sent to one player (" or "sent (") .. kind .. ")", t.m or t.s or t.id or t.t)
+	end
+	return ok
+end
+
+-- Portrait of a stalker the stock news show instead of a faction icon (only the icon crosses the network).
+local function stalker_icon(o)
+	local tt = type(o)
+	if tt ~= "userdata" and tt ~= "table" then return nil end
+	local ok, ic = pcall(function()
+		local nm = rawget(_G, "news_manager")
+		if nm and nm.is_npc_stalker and nm.is_npc_stalker(o:clsid()) then return o:character_icon() end
+	end)
+	if ok and type(ic) == "string" and ic ~= "" and #ic <= 128 then return ic end
+	return nil
+end
+
+-- Player: what news_manager.send_sound / send_tip need from a "sender" object (clsid and character_icon only).
+local function stalker_stand_in(ic)
+	return {
+		clsid = function()
+			local c = clsid
+			return c and (c.script_stalker or c.stalker) or 0
+		end,
+		character_icon = function() return ic end,
+	}
+end
+
+local function name_in(name, set, prefixes)
+	if set[name] then return true end
+	for i = 1, #prefixes do
+		if name:sub(1, #prefixes[i]) == prefixes[i] then return true end
+	end
+	return false
+end
+
+local script_rules = {} -- script -> its own route rule, false: it has none
+
+-- The route rule of a script, nil when it has none and its handlers follow their callbacks (these two have different
+-- defaults, so an answer that differs is the callback's). rule_of only asks: no handler is routed, nothing is counted.
+local function script_rule(route, f, script)
+	local r = script_rules[script]
+	if r == nil then
+		local a, b = route.rule_of("npc_on_update", f), route.rule_of("actor_on_update", f)
+		r = a == b and a or false
+		script_rules[script] = r
+	end
+	return r or nil
+end
+
+-- What the script sending a message makes of it: "world", "personal" or "local" (header). `level`: the stack level of the
+-- sender's caller.
+local function made_by(level)
+	local route = api.route
+	local dbg = debug
+	if not (route and route.rule_of and dbg and dbg.getinfo) then return "personal" end -- what a player runs cannot be told
+	local shim = rawget(_G, "coop_route")
+	local domain_of = shim and shim.handler_domain
+	local maker, maker_f, entry
+	for i = level, level + NEWS_STACK_DEPTH do
+		local info = dbg.getinfo(i, "Sf")
+		if not info then break end
+		if info.what ~= "C" then
+			local _, script = route.rule_of("", info.func)
+			if type(script) == "string" and script ~= "?" then
+				if name_in(script, PERSONAL_SCRIPTS, PERSONAL_PREFIXES) then return "personal" end
+				if not maker and not name_in(script, HELPER_SCRIPTS, HELPER_PREFIXES) then
+					maker, maker_f = script, info.func
+				end
+			end
+			if not entry and domain_of then entry = domain_of(info.func) end
+		end
+	end
+	if not maker then return "world" end -- tail calls took the generator off the stack: unknown goes to everybody
+	if maker:sub(1, 5) == "coop_" then return "local" end -- our scripts answer for their own lines
+	local rule = script_rule(route, maker_f, maker)
+	local d = rule or entry
+	if d == "owner" or d == "view" then return "local" end
+	if not entry then -- the engine called in: a dialog's action, a window's button
+		if db.actor and db.actor:is_talking() then return "personal" end
+		local am = rawget(_G, "actor_menu")
+		if not rule and am and am.is_hud_free then -- a host script's logic does not wait for his inventory
+			local ok, free = pcall(am.is_hud_free)
+			if ok and free == false then return "personal" end
+		end
+	end
+	return "world"
+end
+
+local function listed_id(text)
+	if type(text) ~= "string" then return false end
+	for i = 1, #PERSONAL_IDS do
+		if text:find(PERSONAL_IDS[i]) then return true end
+	end
+	return false
+end
+
+-- The player a message made under with_identity belongs to; nil outside it and for this process's own identity.
+local function identity_peer()
+	local P = rawget(_G, "coop_npc_players")
+	if not (P and P.in_identity and P.in_identity()) then return nil end
+	local peer = P.peer_of(db.actor)
+	if type(peer) == "number" and peer ~= api.self_id() then return peer end
+	return nil
+end
+
+-- The leading process: a sender showed a message; the header's rule says who else gets it. Called by a sender wrapper, no
+-- tail call in between: made_by counts the levels.
+local function pass_on(kind, t, personal_record)
+	if not others_online() then return end
+	local text = t.m or t.id or t.t or t.s
+	local v = scope
+	if kind == "snd" then
+		v = scope == "personal" and scope or "world"
+	elseif not v then
+		v = listed_id(text) and "personal" or made_by(4)
+	end
+	if v == "world" then
+		if personal_record then
+			stats.news_kept = stats.news_kept + 1
+			note("kept, personal talk", text)
+		else
+			share(kind, t)
+		end
+	elseif v == "personal" then
+		stats.news_local = stats.news_local + 1
+		note("kept, the host player's own", text)
+	else
+		stats.news_same = stats.news_same + 1
+		note("kept, every machine makes it", text)
+	end
+end
+
+-- What each sender passes on, from its arguments.
+local function dyn_news(m, h, to, st, s, snd, ib)
+	return { k = "dyn", m = plain(m), h = plain(h), to = plain(to), st = plain(st), s = plain(s), snd = plain(snd), ib = plain(ib) }
+end
+
+local function snd_news(npc, faction, point, str, str2, delay_sound)
+	return { k = "snd", f = plain(faction), p = plain(point), s = plain(str), s2 = plain(str2), d = plain(delay_sound),
+		ic = stalker_icon(npc) }
+end
+
+local function tip_news(actor, news_id, timeout, sender, showtime, sender_id)
+	return { k = "tip", id = plain(news_id), to = plain(timeout), s = type(sender) == "string" and sender or nil,
+		ic = stalker_icon(sender), st = plain(showtime), sid = plain(sender_id) }
+end
+
+local function hud_news(typ, text, tm, clr)
+	return { k = "hud", ty = plain(typ), m = text ~= nil and tostring(text) or nil, tm = plain(tm), clr = plain(clr) }
+end
+
+local in_sender, sender_seen, sender_result = false, false, nil
+
+local function sender_done(ok, ...)
+	in_sender = false
+	if not ok then error((...), 0) end
+	return ...
+end
+
+local function flat_pda()
+	return recipient_pda_charged and not recipient_pda_charged(true)
+end
+
+-- Run the actual sender (including mod vetoes) with its local PDA outputs muted.
+local function muted_dyn_sender(orig, ...)
+	local actor = db.actor
+	local cls = type(actor) == "table" and actor or rawget(_G, "game_object")
+	local sound, dev = coop_util.module("xr_sound"), coop_util.module("item_device")
+	local display = cls and cls.give_game_news
+	local play, drain = sound and sound.set_sound_play, dev and dev.drain_device_on_event
+	local schedule = rawget(_G, "CreateTimeEvent")
+	local function mute() end
+	if display then cls.give_game_news = mute end
+	if play then sound.set_sound_play = mute end
+	if drain then dev.drain_device_on_event = mute end
+	if schedule then
+		_G.CreateTimeEvent = function(id, ...)
+			if id ~= "dynamic_news_snd_delay" then return schedule(id, ...) end
+		end
+	end
+	local ok, result = pcall(orig, ...)
+	if schedule then _G.CreateTimeEvent = schedule end
+	if drain then dev.drain_device_on_event = drain end
+	if play then sound.set_sound_play = play end
+	if display then cls.give_game_news = display end
+	if not ok then error(result, 0) end
+	return result
+end
+
+-- TickNews sends the tail record of the first non-empty channel while that record is still queued.
+local function queued_record(text, caption)
+	if not flushing_news or not flushing_news.queue then return end
+	for _, channel in pairs(flushing_news.queue) do
+		local record = channel[#channel]
+		if record then
+			if record.Mg == text and record.Se == caption then return record end
+			return
+		end
+	end
+end
+
+-- A sender. A mod may have put its own wrapper around an older one of ours (zzz_tasks_guide returns nothing): the outermost
+-- does the work, with the result of the innermost, the one that called the stock function. A message of a player's doing
+-- is his alone: not shown here. Outside a session, and on a player's machine, the stock function just runs.
+local function sender_wrapper(kind, orig, fields)
+	return function(...)
+		if not coop_util.decides_in_session() then return orig(...) end
+		if in_sender then
+			local r = orig(...)
+			if not sender_seen then sender_seen, sender_result = true, r end
+			return r
+		end
+		local record = kind == "dyn" and queued_record(...)
+		local personal_record = record and personal_records[record] == true
+		if kind ~= "snd" and (scope ~= "world" or personal_record) then
+			local peer = identity_peer()
+			if peer then
+				share(kind, fields(...), peer)
+				return true
+			end
+		end
+		local muted = kind == "dyn" and scope == "world" and flat_pda()
+		in_sender, sender_seen, sender_result = true, false, nil
+		local r
+		if muted then
+			r = sender_done(pcall(muted_dyn_sender, orig, ...))
+		else
+			r = sender_done(pcall(orig, ...))
+		end
+		if sender_seen then r = sender_result end
+		if r ~= false and (r or kind ~= "snd") then -- send_sound: nil, no such text
+			pass_on(kind, fields(...), personal_record)
+			if record then flushing_news.sent = record end
+		end
+		return r
+	end
+end
+
+local sender_now = {} -- kind -> our wrapper in place
+
+local function wrap_sender(mod, name, kind, fields)
+	local cur = type(mod) == "table" and mod[name] or nil
+	if type(cur) ~= "function" then return false end
+	if cur ~= sender_now[kind] then
+		sender_now[kind] = sender_wrapper(kind, cur, fields)
+		mod[name] = sender_now[kind]
+	end
+	return true
+end
+
+-- The send functions themselves. Installed as early as possible (at script load, before the scripts that copy send_tip
+-- into a local are loaded), again at on_game_start (every script is loaded by then: GAMMA's
+-- dynamic_news_manager_patch_dmg replaces send_tip when it loads, zzz_tasks_guide wraps it) and on the leading tick.
+local function install_senders()
+	local nm = coop_util.module("news_manager")
+	local dyn = wrap_sender(coop_util.module("dynamic_news_helper"), "send_tip", "dyn", dyn_news)
+	local snd = wrap_sender(nm, "send_sound", "snd", snd_news)
+	local tip = wrap_sender(nm, "send_tip", "tip", tip_news)
+	wrap_sender(coop_util.module("actor_menu"), "set_msg", "hud", hud_news)
+	if dyn and snd and tip then news_report.senders = "wrapped" end
+end
+
+-- Whoever calls the engine directly (the story lines of xr_effects, mods): the method of game_object. luabind keeps the
+-- methods of a class in a table that assignment on the class changes and every object reads, and picks an overload by the
+-- number of arguments, so these stay as they came. Only on the leading process in a session, from the first tick: reading
+-- the method takes an object.
+local function direct_wrapper(orig)
+	return function(self, ...)
+		if in_sender or not coop_util.decides_in_session() then return orig(self, ...) end
+		local caption, text, icon, delay, show, ty = ...
+		local t = { k = "ggn", c = plain(caption), t = plain(text), ic = plain(icon), d = plain(delay), sh = plain(show), ty = plain(ty) }
+		if scope ~= "world" then
+			local peer = identity_peer()
+			if peer then
+				share("ggn", t, peer)
+				return
+			end
+		end
+		orig(self, ...)
+		pass_on("ggn", t)
+	end
+end
+
+local function install_direct()
+	if news_report.direct ~= "not yet" then return end
+	local cls = rawget(_G, "game_object")
+	local actor = db.actor
+	if not (cls and actor) then return end
+	local w = direct_wrapper(actor.give_game_news)
+	local ok = pcall(function() cls.give_game_news = w end)
+	news_report.direct = ok and actor.give_game_news == w and "wrapped" or "failed"
+	log("news relay: give_game_news %s", news_report.direct)
+end
+
+-- Runs f in a scope and puts the previous one back, also when f fails (the error goes on unchanged).
+local function scope_done(prev, queue, ok, ...)
+	scope, flushing_news = prev, queue
+	if not ok then error((...), 0) end
+	return ...
+end
+
+local function in_scope(sc, f, ...)
+	local prev, queue = scope, flushing_news
+	scope, flushing_news = sc, nil
+	return scope_done(prev, queue, pcall(f, ...))
+end
+
+local function around_world(orig, ...)
+	if not coop_util.active() then return orig(...) end
+	return in_scope("world", orig, ...)
+end
+local function around_personal(orig, ...) return in_scope("personal", orig, ...) end
+local function around_open(orig, ...) return in_scope(nil, orig, ...) end
+
+function in_world_scope(f, ...) return in_scope("world", f, ...) end
+
+local function around_news_toggle(orig, self, ...)
+	local blocked = around_world(orig, self, ...)
+	local flush = flushing_news
+	if not blocked and flush and flush.held and flush.queue and flush.queue == self.queue then
+		-- Only hide personal records once the stock pause/surge gate has run against the full queue.
+		for _, channel in pairs(flush.queue) do
+			for i = #channel, 1, -1 do
+				if personal_records[channel[i]] then
+					flush.held[#flush.held + 1] = { channel, i, table.remove(channel, i) }
+				end
+			end
+		end
+	end
+	return blocked
+end
+
+local function tick_news_done(prev, queue, flush, ok, ...)
+	local held = flush.held
+	for i = held and #held or 0, 1, -1 do
+		local row = held[i]
+		table.insert(row[1], math.min(row[2], #row[1] + 1), row[3])
+	end
+	local record = flush.sent
+	if ok and record and record.coop_on_dequeue then
+		local notify = record.coop_on_dequeue
+		record.coop_on_dequeue = nil
+		scope, flushing_news = prev, queue
+		notify()
+	end
+	return scope_done(prev, queue, ok, ...)
+end
+
+local function around_tick_news(orig, self, ...)
+	if not coop_util.active() then return orig(self, ...) end
+	local prev, queue = scope, flushing_news
+	local flush = { queue = self.queue, held = flat_pda() and {} or nil }
+	scope, flushing_news = "world", flush
+	return tick_news_done(prev, queue, flush, pcall(orig, self, ...))
+end
+
+-- dEmergence discards the return value. The queue itself says whether this record was accepted.
+local function around_push(orig, self, name, record, fifo, ...)
+	if not coop_util.active() then return orig(self, name, record, fifo, ...) end
+	if scope ~= "personal" then return in_world_scope(orig, self, name, record, fifo, ...) end
+	local channel = self.queue and self.queue[name]
+	local count = channel and #channel or 0
+	local r = orig(self, name, record, fifo, ...)
+	channel = self.queue and self.queue[name]
+	if channel and #channel > count and channel[fifo and #channel or 1] == record then
+		personal_records[record] = true
+	end
+	return r
+end
+
+-- The source name of a function (for tracebacks and for the co-op client filter).
+local function origin_chunk(f, modname)
+	local dbg = debug
+	local ok, info = false, nil
+	if dbg and dbg.getinfo then ok, info = pcall(dbg.getinfo, f, "S") end
+	local src = ok and info and info.source
+	if type(src) == "string" and src:sub(1, 1) == "@" and src:lower():find("%.script$") then return src end
+	return "@" .. modname .. ".script"
+end
+
+-- A wrapper that calls around(orig, ...). It is made by a chunk named like the original's script: coop_main
+-- classifies a time event or callback by the script that defines it, and TickNews / TickQuick are time events
+-- of a host-domain script - a wrapper defined here (a "view" script) would make players' machines run them.
+local function wrap_like(orig, modname, around)
+	local factory = loadstring("local around, orig = ... return function(...) return around(orig, ...) end",
+		origin_chunk(orig, modname))
+	return factory and factory(around, orig) or nil
+end
+
+local function patch_method(cls, name, around, modname, mods)
+	if mods then
+		local ok, wrapped = pcall(mods.wrap, cls, name, modname .. "." .. name, function(orig)
+			return wrap_like(orig, modname, around)
+		end)
+		return ok and wrapped
+	end
+	local ok, f = pcall(function() return cls[name] end)
+	if not (ok and type(f) == "function") then return false end
+	local w = wrap_like(f, modname, around)
+	if not w then return false end
+	return pcall(function() cls[name] = w end)
+end
+
+local class_patched = false
+
+-- The stock manager class: luabind keeps the methods of a Lua class in the class table, instances (the one made
+-- later by get_dynamic_news) look them up there at call time, and CreateTimeEvent gets self.TickNews then.
+local function install_manager_class()
+	if class_patched then return end
+	local mods = coop_util.module("coop_mods_core")
+	local mod = coop_util.module("dynamic_news_manager")
+	local ok, cls = pcall(function() return mod and mod.DynamicNewsManager end)
+	if not (ok and cls) then
+		news_report.class = "DynamicNewsManager not found"
+		log("! news: dynamic_news_manager.DynamicNewsManager not found: random PDA news stay on the host")
+		return
+	end
+	local done, wanted = 0, 0
+	local function patch(name, around)
+		wanted = wanted + 1
+		if patch_method(cls, name, around, "dynamic_news_manager", mods) then
+			done = done + 1
+		else
+			log("! news: DynamicNewsManager.%s not patched", name)
+		end
+	end
+	for _, name in ipairs(DYN_WORLD_SENDERS) do patch(name, name == "NewsToggle" and around_news_toggle or around_world) end
+	patch("TickNews", around_tick_news)
+	-- These generators can be absent in a replaced manager. Their own PDA check precedes the queue.
+	for _, name in ipairs({ "TickRandom", "TickSpecial" }) do
+		local present, method = pcall(function() return cls[name] end)
+		if present and type(method) == "function" then patch(name, around_world) end
+	end
+	for _, name in ipairs(DYN_PERSONAL) do patch(name, around_personal) end
+	for _, name in ipairs(DYN_WORLD_INSIDE_PERSONAL) do patch(name, around_open) end
+	patch("PushToChannel", around_push)
+	class_patched = done > 0
+	news_report.class = done == wanted and "patched" or "partly patched"
+	news_report.methods, news_report.wanted = done, wanted
+end
+
+-- tasks_defense and the like keep the unwrapped send_tip in a local: hand their local a world sender.
+local function world_send_tip(...)
+	local dnh = coop_util.module("dynamic_news_helper")
+	local f = dnh and dnh.send_tip
+	if type(f) ~= "function" then return false end
+	return in_scope("world", f, ...)
+end
+
+-- The upvalue `lname` of f (a function holding the stock sender) now holds the world sender. One upvalue, shared by every
+-- function of that script.
+local function repoint_upvalue(dbg, f, lname)
+	local i = 1
+	while true do
+		local ok, name, val = pcall(dbg.getupvalue, f, i)
+		if not ok or name == nil then return false end
+		if name == lname and type(val) == "function" then
+			return val == world_send_tip or pcall(dbg.setupvalue, f, i, world_send_tip)
+		end
+		i = i + 1
+	end
+end
+
+local function wrap_personal_funcs()
+	for _, a in ipairs(PERSONAL_FUNCS) do
+		local mod = coop_util.module(a[1])
+		local f = type(mod) == "table" and mod[a[2]] or nil
+		local key = a[1] .. "." .. a[2]
+		if type(f) == "function" and not personal_wrapped[key] then
+			personal_wrapped[key] = true
+			mod[a[2]] = wrap_like(f, a[1], around_personal) or f
+		end
+	end
+end
+
+local function repoint_aliases()
+	local n = 0
+	local dbg = debug
+	if not (dbg and dbg.getupvalue and dbg.setupvalue) then
+		log("! news: no debug library, barrier and pump station defense news stay on the host")
+		return
+	end
+	for modname, lname in pairs(WORLD_ALIASES) do
+		local mod = coop_util.module(modname)
+		if type(mod) == "table" then
+			local found = false
+			for _, f in pairs(mod) do
+				if type(f) == "function" and repoint_upvalue(dbg, f, lname) then
+					found = true
+					n = n + 1
+					break
+				end
+			end
+			if not found then log("news: %s keeps no '%s' local to hand a world sender (nothing to do)", modname, lname) end
+		end
+	end
+	for _, a in ipairs(WORLD_ALIAS_FUNCS) do
+		local tbl = coop_util.module(a[1])
+		local f = type(tbl) == "table" and rawget(tbl, a[2]) or nil
+		if type(f) == "function" and repoint_upvalue(dbg, f, a[3]) then n = n + 1 end
+	end
+	news_report.aliases = n
+end
+
+local function keep_news_wrapped()
+	install_senders()
+	install_direct()
+end
+
+local pda_wrapped = false
+
+-- The stock manager checks this process's PDA before it sends: a flat one would stop the news of every player, and each
+-- player's own PDA is checked when the news comes to him.
+local function wrap_pda_check()
+	local dev = coop_util.module("item_device")
+	local charged = dev and dev.is_pda_charged
+	if pda_wrapped or type(charged) ~= "function" then return end
+	pda_wrapped = true
+	recipient_pda_charged = charged
+	dev.is_pda_charged = function(...)
+		if scope == "world" and coop_util.active() and coop_mode.decides_world() then return true end
+		return charged(...)
+	end
+end
+
+local function install_news()
+	pcall(wrap_pda_check)
+	local ok, err = pcall(install_senders)
+	if not ok then log("! news senders not wrapped: %s", tostring(err)) end
+	ok, err = pcall(install_manager_class)
+	if not ok then log("! news: dynamic news manager not patched: %s", tostring(err)) end
+	ok, err = pcall(wrap_personal_funcs)
+	if not ok then log("! news: personal functions not wrapped: %s", tostring(err)) end
+	ok, err = pcall(repoint_aliases)
+	if not ok then log("! news: aliases not handed over: %s", tostring(err)) end
+	log("news relay: senders %s, DynamicNewsManager %s (%d/%d methods), world aliases handed over %d",
+		news_report.senders, news_report.class, news_report.methods, news_report.wanted, news_report.aliases)
+end
+
+-- Keep the stock senders' units: Radio delays and stock tip showtimes are in milliseconds too.
+local NEWS_SECONDS = { 0, 86400 }
+local NEWS_MS = { 0, 86400000 }
+local NEWS_FIELDS = {
+	dyn = { required = { "m" }, strings = { m = 4000, h = 1000, s = 128, snd = 64, ib = 16 },
+		numbers = { to = NEWS_SECONDS, st = NEWS_SECONDS } },
+	snd = { required = { "f", "s" }, strings = { f = 64, s = 512, p = 128, s2 = 512, ic = 128 },
+		numbers = { d = NEWS_MS } },
+	tip = { required = { "id" }, strings = { id = 4000, s = 128, ic = 128, sid = 128 },
+		numbers = { to = NEWS_SECONDS, st = NEWS_MS } },
+	hud = { required = { "m" }, strings = { m = 1000 },
+		numbers = { ty = { 0, 2147483647, true }, tm = NEWS_SECONDS, clr = { -2147483648, 4294967295, true } } },
+	ggn = { required = { "t", "ic" }, strings = { c = 1000, t = 4000, ic = 128 },
+		numbers = { d = NEWS_MS, sh = NEWS_MS, ty = { 0, 1, true } } },
+}
+
+local function news_fields_valid(t, payload, upload)
+	local fields = NEWS_FIELDS[t.k]
+	for _, key in ipairs(fields.required) do
+		if type(t[key]) ~= "string" then return false end
+	end
+	-- The engine requires a nonempty texture. A dynamic NPC tip uses its sender as the texture.
+	if t.ic == "" or (t.k == "dyn" and t.ib == "npc" and t.s == "") then return false end
+	for key, value in pairs(t) do
+		local max, range = fields.strings[key], fields.numbers[key]
+		if max then
+			if type(value) ~= "string" or #value > max or value:find("\0", 1, true) then return false end
+		elseif range then
+			local n = tonumber(value)
+			if not (n and n >= range[1] and n <= range[2] and (not range[3] or n % 1 == 0)) then return false end
+		elseif key == "peer" and upload then
+			if not (type(value) == "number" and value >= 1 and value <= coop_util.MAX_PEER and value % 1 == 0
+				and coop_mode.seat_plays(value)) then return false end
+		elseif key ~= "k" then
+			return false
+		end
+	end
+	-- The shared decoder silently ignores malformed pairs and can turn an invalid optional number into nil.
+	return coop_main.encode(t) == payload
+end
+
+-- Player: show one news of the world with the stock functions (same caption, icon and sound; own language and PDA).
+local function show_news(t)
+	if t.k == "dyn" then
+		local dev = rawget(_G, "item_device")
+		local pda_ok = not (dev and dev.is_pda_charged) or dev.is_pda_charged(true) -- the stock gate, own PDA
+		if pda_ok then
+			dynamic_news_helper.send_tip(t.m, t.h, tonumber(t.to), tonumber(t.st), t.s, t.snd, t.ib)
+		end
+	elseif t.k == "snd" then
+		news_manager.send_sound(t.ic and stalker_stand_in(t.ic) or nil, t.f, t.p, t.s, t.s2, tonumber(t.d) or 0)
+	elseif t.k == "tip" then
+		news_manager.send_tip(db.actor, t.id, tonumber(t.to), t.ic and stalker_stand_in(t.ic) or t.s, tonumber(t.st), t.sid)
+	elseif t.k == "hud" then
+		actor_menu.set_msg(tonumber(t.ty) or 1, t.m, tonumber(t.tm), tonumber(t.clr))
+	elseif t.k == "ggn" then
+		local caption, delay, show, ty = t.c or "", tonumber(t.d) or 0, tonumber(t.sh) or 5000, tonumber(t.ty)
+		if ty then
+			db.actor:give_game_news(caption, t.t, t.ic, delay, show, ty)
+		else
+			db.actor:give_game_news(caption, t.t, t.ic, delay, show)
+		end
+		if ty ~= 1 then xr_sound.set_sound_play(AC_ID, "pda_tips") end -- the generator plays it itself on the sender
+	end
+end
+
+local function on_news(payload, from, event)
+	local upload = event == EV_NEWS_UP
+	local trusted = (upload and coop_mode.from_level(from)) or (not upload and from == 0)
+	if not coop_trust.guard("world_news_sender", trusted, "invalid news sender %s", tostring(from)) then return end
+	if not upload and not coop_util.live_mirror() then return end
+	if not coop_trust.guard("world_news_size", type(payload) == "string" and #payload <= 16 * 1024,
+		"invalid news packet size") then return end -- upper bound of a script event
+	local t = coop_main.decode(payload)
+	local kind = t.k
+	if not coop_trust.guard("world_news_kind", NEWS_LIMIT_IN[kind] ~= nil, "invalid news kind") then
+		stats.news_bad = stats.news_bad + 1
+		return
+	end
+	if not coop_trust.guard("world_news_fields", news_fields_valid(t, payload, upload), "invalid %s news fields", kind) then
+		stats.news_bad = stats.news_bad + 1
+		return
+	end
+	if upload then
+		local peer = t.peer
+		t.peer = nil
+		api.send_event(EV_NEWS, peer and coop_main.encode(t) or payload, peer or -1)
+		if peer then return end
+	end
+	if not db.actor then return end
+	stats.news_in = stats.news_in + 1
+	stats["in_" .. kind] = stats["in_" .. kind] + 1
+	if not coop_trust.guard("world_news_rate", within_limit("in", kind, NEWS_LIMIT_IN[kind]), "too many %s news packets", kind) then
+		stats.news_limited = stats.news_limited + 1
+		return
+	end
+	news_applying = true
+	local ok, err = pcall(show_news, t)
+	news_applying = false
+	if not ok then log("! host news not shown: %s", tostring(err)) end
+end
+
+-------------------------------------------------------------------------------
+-- Tick, callbacks
+-------------------------------------------------------------------------------
+-- Every TICK_MS on the router's tick service: a mod may replace a sender in play, and give_game_news is wrapped once this
+-- process has its actor.
+local function tick()
+	if not coop_util.decides_in_session() then return end
+	local ok, err = pcall(keep_news_wrapped)
+	if not ok then log("! news: %s", tostring(err)) end
+end
+
+function print_status()
+	log("world: news out %d (dyn %d, radio %d, tip %d, hud %d, direct %d; to one player %d), in %d (dyn %d, radio %d, tip %d, hud %d, direct %d) | host's own kept %d, personal text kept %d, every machine's %d, repeats %d, limited %d, bad %d | relay: senders %s, give_game_news %s, manager %s %d/%d, aliases %d",
+		stats.news_out, stats.out_dyn, stats.out_snd, stats.out_tip, stats.out_hud, stats.out_ggn, stats.news_owner,
+		stats.news_in, stats.in_dyn, stats.in_snd, stats.in_tip, stats.in_hud, stats.in_ggn, stats.news_local, stats.news_kept,
+		stats.news_same, stats.news_repeat, stats.news_limited, stats.news_bad, news_report.senders, news_report.direct,
+		news_report.class, news_report.methods, news_report.wanted, news_report.aliases)
+end
+
+function on_game_start()
+	if not api then return end -- an exe without co-op: nothing of this runs
+	coop_util.add_status("coop_core_world_news", 70)
+	-- Block the native bridge relay from rewriting the sender of the player-facing event to peer 0.
+	if api.reserve_world_event and not api.reserve_world_event(EV_NEWS) then log("! could not reserve %s", EV_NEWS) end
+	install_news()
+	coop_route.every(TICK_MS, tick)
+	coop_main.add_event_handler(EV_NEWS, on_news)
+	coop_main.add_event_handler(EV_NEWS_UP, on_news)
+end
+
+-- Load time (before any on_game_start): the send functions must be wrapped before tasks_defense & co. (loaded later,
+-- alphabetically) copy them into locals.
+if api then
+	local ok, err = pcall(install_senders)
+	if not ok then log("! news senders not wrapped at load: %s", tostring(err)) end
+end

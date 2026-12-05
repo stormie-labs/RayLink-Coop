@@ -1,19 +1,20 @@
 -- TZ P47 (Dev 58, owner 2026-11-22: "the butchering animations broke"). In a session the FDDA skinning animation is
--- started by coop_mods_xchg_fdda for the parts the loot window's own Loot call gives (Dev 57 G4-4, review m10:5).
+-- started by coop_mods_fdda for the parts the loot window's own Loot call gives (Dev 57 G4-4, review m10:5).
 -- G.A.M.M.A. wraps ui_mutant_loot.UIMutantLoot.Loot before co-op does: Immersive Skinning at its on_game_start (and
--- Momopate's savescummer at load, our coop_world_fx_mods for Immersive Skinning). The function that calls
+-- Momopate's savescummer at load, our Immersive Skinning adapter coop_mods_immersive_skinning). The function that calls
 -- alife_create_item is then the stock Loot at the bottom of that chain, not the function co-op wrapped.
 -- Real code: ui_mutant_loot's Loot / SetMutantState / Close, immersive_skinning, liz_fdda_redone_mutant_skinning (from
--- the G.A.M.M.A. scripts, GAMMA_SCRIPTS), coop_mods_xchg_fdda from the tree.
+-- the G.A.M.M.A. scripts, GAMMA_SCRIPTS), coop_mods_fdda from the tree.
 --   Coop:   the host player skins; a client skins.
 --   Server: the player's machine skins; the map server's and the world server's own actors never animate.
 --   Single player: FDDA's own subscription, as the mod made it.
--- P47_FDDA_SCRIPT=<path> runs a candidate coop_mods_xchg_fdda.script instead of the tree's (a patch before it is applied).
+-- P47_FDDA_SCRIPT=<path> runs a candidate coop_mods_fdda.script instead of the tree's (a patch before it is applied).
 local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local BS = string.char(92)
 local actor = make_actor(vec3(0, 0, 0))
@@ -85,13 +86,20 @@ lam2 = {
 	log = function() end,
 }
 
--- The engine gives a created part to the inventory later (a client: with the host's answer): hold it until arrive().
+-- Hold delayed parts until the decider's delivery reaches the player.
 local queued = {}
+local defer_give = true
 local stock_create = alife_create_item
 function alife_create_item(section, owner, props)
+	if props and props.cond_r then
+		-- Use the bottom of the requested condition range for a deterministic engine roll.
+		props = { cond = props.cond_r[1] / 100 }
+	end
 	local se = stock_create(section, owner, props)
-	queued[#queued + 1] = OBJ[se.id]
-	OBJ[se.id] = nil
+	if defer_give then
+		queued[#queued + 1] = OBJ[se.id]
+		OBJ[se.id] = nil
+	end
 	return se
 end
 local function arrive(obj)
@@ -147,14 +155,14 @@ S.get_template_action_mutant_loot = function(obj) return { name = "part", target
 
 local candidate = os.getenv("P47_FDDA_SCRIPT")
 local function load_fdda()
-	if not (candidate and candidate ~= "") then return load_script("coop_mods_xchg_fdda") end
+	if not (candidate and candidate ~= "") then return load_script("coop_mods_fdda") end
 	local fh = assert(io.open(candidate, "r"), candidate)
 	local src = fh:read("*a")
 	fh:close()
-	local header = "local this = {} coop_mods_xchg_fdda = this setmetatable(this, {__index = _G}) setfenv(1, this) "
+	local header = "local this = {} coop_mods_fdda = this setmetatable(this, {__index = _G}) setfenv(1, this) "
 	assert(loadstring(header .. src, "@D:" .. BS .. "Games" .. BS .. "Anomaly" .. BS .. "gamedata" .. BS .. "scripts" .. BS
-		.. "coop_mods_xchg_fdda.script"))()
-	return rawget(_G, "coop_mods_xchg_fdda")
+		.. "coop_mods_fdda.script"))()
+	return rawget(_G, "coop_mods_fdda")
 end
 load_fdda().on_game_start()
 local function tick(ms)
@@ -163,6 +171,30 @@ local function tick(ms)
 end
 SendScriptCallback("actor_on_first_update")
 tick()
+
+-- The chain on UIMutantLoot.Loot, outermost first: FDDA's (it attaches at the first update of a session) over the Immersive
+-- Skinning adapter's (it attaches at on_game_start, whatever the file names sort: coop_mods_fdda before
+-- coop_mods_immersive_skinning) over the mod's own.
+do
+	local function source(f)
+		local info = type(f) == "function" and debug.getinfo(f, "S")
+		return info and tostring(info.source) or "?"
+	end
+	local chain, f = {}, ui_mutant_loot.UIMutantLoot.Loot
+	for _ = 1, 4 do
+		if type(f) ~= "function" then break end
+		local s = source(f)
+		chain[#chain + 1] = s:find("coop_mods_fdda", 1, true) and "fdda" or s:find("coop_mods_immersive_skinning", 1, true)
+			and "skinning adapter" or s:find("immersive_skinning", 1, true) and "Immersive Skinning"
+			or s:find("ui_mutant_loot", 1, true) and "stock" or s
+		f = coop_mods_core.upvalue(f, "orig") or coop_mods_core.upvalue(f, "Loot")
+	end
+	-- the mod keeps the stock Loot in its module field Loot
+	local want = mode == "none" and "skinning adapter,Immersive Skinning" or "fdda,skinning adapter,Immersive Skinning"
+	check(table.concat(chain, ",") == want and IS.Loot == stock_loot,
+		mode .. ": Loot's chain " .. table.concat(chain, ",") .. " (" .. want .. ", then the stock)")
+	check(("coop_mods_fdda" < "coop_mods_immersive_skinning"), "the file names sort FDDA's adapter first")
+end
 
 local function count_actions(name, target)
 	local n = 0
@@ -223,6 +255,88 @@ local function skins(who)
 		mode .. ": " .. who .. " - the window's own part still animates once")
 end
 
+local function check_loot_error(who, creator)
+	local original_degradate = item_knife.degradate
+	local original_global = alife_create_item
+	item_knife.degradate = function()
+		error("knife wear failed", 0)
+	end
+	local ok, err = pcall(open_and_loot, corpse(), { "meat" })
+	item_knife.degradate = original_degradate
+	check(not ok and err == "knife wear failed" and rawget(ui_mutant_loot, "alife_create_item") == creator
+		and alife_create_item == original_global, mode .. ": " .. who .. " restores the creator when Loot throws")
+end
+
+local function gamma_creator()
+	-- Load the condition setup in its own module so it captures the engine creator at load time.
+	local path = gamma_path("zz_item_artefact")
+	local file = assert(io.open(path, "rb"))
+	local src = file:read("*a")
+	file:close()
+	local first = assert(src:find("local knifesm =", 1, true))
+	local _, last = src:find("ui_mutant_loot.alife_create_item = new_create_part", first, true)
+	local chunk = assert(loadstring(src:sub(first, assert(last)), "@" .. path))
+	setfenv(chunk, setmetatable({}, { __index = _G }))()
+	return rawget(ui_mutant_loot, "alife_create_item")
+end
+
+local function skins_with_gamma(who, delayed)
+	local _, knife = spawn("wpn_knife4", actor:position(), actor:id())
+	local create = gamma_creator()
+	ui_mutant_loot.item_prop_table = {}
+	defer_give = delayed
+	local body = corpse()
+	local before = #CREATED
+	open_and_loot(body, { "meat" })
+	local made = CREATED[before + 1]
+	check(#CREATED == before + 1 and made.sec == "meat" and made.parent == actor:id() and made.cond == 0.55,
+		mode .. ": " .. who .. " creates one part with GAMMA's knife-derived condition")
+	check(rawget(ui_mutant_loot, "alife_create_item") == create,
+		mode .. ": " .. who .. " restores GAMMA's module creator after Loot")
+	if delayed then
+		tick()
+		check(count_actions("skin") == 0, mode .. ": " .. who .. " waits for the host's part")
+		arrive_all()
+	end
+	tick()
+	local part = made and level.object_by_id(made.id)
+	if part then
+		SendScriptCallback("actor_on_item_take", part)
+	end
+	tick()
+	check(count_actions("skin") == 1 and count_actions("skin", body) == 1,
+		mode .. ": " .. who .. " queues exactly one mutant_skin for the GAMMA corpse")
+
+	check_loot_error(who, create)
+	ui_mutant_loot.alife_create_item = nil
+	ui_mutant_loot.item_prop_table = nil
+	defer_give = true
+	release_id(knife:id())
+end
+
+local function skins_with_stock()
+	-- The same module lookup must fall through to the engine creator for the stock Loot method.
+	local wrapped = ui_mutant_loot.UIMutantLoot.Loot
+	assert(mod_chunk(stock_script("ui_mutant_loot"), { "function UIMutantLoot:Loot(loot_all)" }, "ui_mutant_loot", "return true"))
+	IS.Loot = ui_mutant_loot.UIMutantLoot.Loot
+	ui_mutant_loot.UIMutantLoot.Loot = wrapped
+	ui_mutant_loot.item_prop_table = { cond_r = { 30, 70 }, cond_ct = "part", cond_cr = { 0.5, 0.75, 1 } }
+
+	local body = corpse()
+	local before = #CREATED
+	open_and_loot(body, { "meat" })
+	arrive_all()
+	local made = CREATED[before + 1]
+	check(#CREATED == before + 1 and made.sec == "meat" and made.parent == actor:id() and made.cond == 0.30
+		and count_actions("skin") == 1 and count_actions("skin", body) == 1
+		and rawget(ui_mutant_loot, "alife_create_item") == nil,
+		mode .. ": stock Anomaly Loot keeps the global fallback and queues one skin action")
+	check_loot_error("stock Anomaly Loot", nil)
+
+	ui_mutant_loot.item_prop_table = nil
+	IS.Loot = stock_loot
+end
+
 local function never_animates(who)
 	local body = corpse()
 	open_and_loot(body, { "meat" })
@@ -233,6 +347,8 @@ end
 
 if mode == "hostplay" then
 	skins("Coop host player")
+	skins_with_gamma("Co-op host", false)
+	skins_with_stock()
 elseif mode == "srv_map" then
 	never_animates("Server, the map server's own actor")
 elseif mode == "srv_world" then
@@ -247,6 +363,9 @@ if mode == "hostplay" or mode == "srv_map" then
 		is_player_mirror = function() return true end, decides_world = function() return false end,
 	})
 	skins(mode == "hostplay" and "Coop client" or "Server player's machine")
+	if mode == "hostplay" then
+		skins_with_gamma("remote Co-op player", true)
+	end
 elseif mode == "none" then
 	local body = corpse()
 	open_and_loot(body, { "meat", "meat" })

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the data of the co-op window (gamedata\scripts\coop_games.script), docs\plans\2026-10-30-coop-chronicle-menu.md
 	No window here: what the window shows, read so that opening it never stalls. Tested by tests\lua\test_games.lua.
@@ -12,7 +13,7 @@
 	  scan_begin()                          lists the folder (once, newest first)
 	  scan_step([n]) -> done, touched       reads the blocks of the next n files (no n: for a share of a frame); touched = { [id] = true }
 	  scan_until_usable(id) -> save|nil     reads up to the newest good save of a game, for a click that needs it
-	  scan_finish()                         the rest at once, for a click that needs the answer
+	  forget(name)                          a save deleted from the window (coop_saves.delete) leaves the lists
 	  saves_of(id) -> { { name, t, stamp, size, damaged, level, level_text, game_time, real_time, players, legacy }, ... } newest first
 	  usable(id) -> the newest save that can be loaded
 	  legacy_step(id) -> true when an old save was read
@@ -59,19 +60,6 @@ local function in_session()
 	return ok and active == true
 end
 
-local function tr(id, ...)
-	local s = tostring(game and game.translate_string and game.translate_string(id) or id)
-	local n = select("#", ...)
-	if n > 0 then
-		local args, i = { ... }, 0
-		s = s:gsub("%%s", function()
-			i = i + 1
-			return tostring(args[i] == nil and "" or args[i])
-		end)
-	end
-	return s
-end
-
 -------------------------------------------------------------------------------
 -- Stamps: "2026-10-29 20:31" of a card, "29/10/2026 20:31" of a file
 -------------------------------------------------------------------------------
@@ -91,7 +79,7 @@ end
 function day_text(stamp, year)
 	local y, mo, d = parse_stamp(stamp)
 	if not y then return stamp ~= nil and tostring(stamp) or "" end
-	local s = string_format("%d %s", d, tr("st_coop_menu_month_" .. mo))
+	local s = string_format("%d %s", d, coop_menu.tr("st_coop_menu_month_" .. mo))
 	if y ~= (year or this_year()) then s = s .. " " .. y end
 	return s
 end
@@ -111,8 +99,8 @@ function gap_text(newer, older, long, year)
 	if y1 ~= y2 or mo1 ~= mo2 or d1 ~= d2 then return day_text(older, year) end
 	local minutes = (h1 * 60 + mi1) - (h2 * 60 + mi2)
 	if not long or minutes <= long then return nil end
-	if minutes < 60 then return tr("st_coop_menu_gap_min", minutes) end
-	return tr("st_coop_menu_gap_hours", math.floor(minutes / 60), minutes % 60)
+	if minutes < 60 then return coop_menu.tr("st_coop_menu_gap_min", minutes) end
+	return coop_menu.tr("st_coop_menu_gap_hours", math.floor(minutes / 60), minutes % 60)
 end
 
 function day_time_text(stamp, year)
@@ -135,8 +123,8 @@ function display_title(card)
 	local t = clean_title(card.title)
 	if t ~= "" then return t end
 	local day = day_text(card.created)
-	if day ~= "" then return tr("st_coop_menu_game_from", day) end
-	return tr("st_coop_menu_game_unnamed")
+	if day ~= "" then return coop_menu.tr("st_coop_menu_game_from", day) end
+	return coop_menu.tr("st_coop_menu_game_unnamed")
 end
 
 local new_title = nil
@@ -265,8 +253,22 @@ function scan_until_usable(id)
 	return usable(id)
 end
 
-function scan_finish()
-	if not scan_done() then scan_step(#S.files) end
+-- A save deleted from the window (coop_saves.delete) leaves the lists, read already or still to read, so the window does not
+-- list a file that is gone until its next scan_begin.
+function forget(name)
+	if type(name) ~= "string" then return end
+	local key = name:lower()
+	for i = #S.files, 1, -1 do
+		if S.files[i].name:lower() == key then
+			table.remove(S.files, i)
+			if i < S.next then S.next = S.next - 1 end
+		end
+	end
+	for _, list in pairs(S.by_game) do
+		for i = #list, 1, -1 do
+			if list[i].name:lower() == key then table.remove(list, i) end
+		end
+	end
 end
 
 function saves_of(id)

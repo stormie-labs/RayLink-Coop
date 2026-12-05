@@ -189,6 +189,8 @@ check(#L == 2 and L[1].name == "coop_auto_w_3" and L[1].stamp == "2026-11-13 21:
 	"the server's rows: newest first, a row that is not one is left out")
 check(#m.parse_restore_lines({ "[coop] no autosaves in this folder" }) == 0, "no autosaves: an empty list")
 
+-- the window of a game's settings is the real script: whether the operator gets a gear is its answer
+pcall(load_module, "coop_game_settings_window")
 standard_games() -- this machine has saves of its own games: none of them may show as the world's
 m.on_main_menu_init(MENU)
 LEVEL = true
@@ -211,6 +213,7 @@ local dlg = MENU.coop_menu_dlg
 frames(dlg, 8)
 check(OPS[1] == "coop_restore" and #OPS == 1, "the window asks the server for its autosaves, once")
 check(dlg.game ~= nil and dlg.game.operator == true and dlg.guest == false, "the operator's window shows the world of the server")
+check(dlg.btn_gear.enabled == false, "no gear for it: the operator changes the world's settings in the game's options (coop_game_set)")
 check(#dlg.saves == 0, "no save of this machine is shown as the world's")
 check(dlg.tl_sub.text == STRINGS.st_coop_menu_op_loading, "while the list is coming it says so")
 check(m.on_restore_answer(true, ROWS) == true, "the answer is taken by the waiting window")
@@ -223,6 +226,12 @@ check(dlg.tl_block.shown, "the operator has the timeline")
 click(dlg, "btn_tl_2")
 frames(dlg, 1, 1000)
 check(flat_shown(dlg.roll), "and can go back")
+coop_saves.delete_refusal = function() return nil end -- even when the saves would allow it: the rows are not files here
+dlg:Refresh()
+check(not dlg.del.btn.shown and not dlg.del.list[1].shown and dlg.btn_delete.enabled == false, "but deletes none: the rows are the world server's autosaves")
+dlg:OnDelete()
+check(dlg.modal == nil, "and a stray click asks nothing")
+coop_saves.delete_refusal = nil
 click(dlg, "btn_roll")
 check(dlg.modal == "confirm" and #OPS == 1, "a question first, nothing sent")
 check(dlg.modal_text.text:find("21:30", 1, true) ~= nil, "it names the save")

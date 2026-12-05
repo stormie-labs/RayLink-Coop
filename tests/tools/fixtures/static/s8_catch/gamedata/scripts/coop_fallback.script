@@ -1,0 +1,10 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local found, trust = pcall(function() return _G.coop_trust end)
+
+function guard(name)
+	local ok, t = pcall(function() return _G["coop_trust"] end)
+	local ok2, m = pcall(function()
+		return _G.coop_main
+	end)
+	return ok and t, ok2 and m, found and trust
+end

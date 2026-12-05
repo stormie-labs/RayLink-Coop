@@ -2,6 +2,7 @@
 // who is choosing on the host and for how long, the choice as the window gives it, where the character may appear.
 #include "test_util.h"
 #include "coop_newchar.h"
+#include "srv/coop_world_stage.h"
 
 #include <algorithm>
 #include <iterator>
@@ -225,16 +226,16 @@ TEST(newchar_creator_each_missing_condition_gives_the_window)
 TEST(newchar_creator_choice_is_the_loadout_as_it_is)
 {
 	CharChoiceMsg m;
-	CHECK(newchar::creator_choice("bandit", "wpn_pm,ammo_9x18_fmj,wpn_pm", m));
+	CHECK(newchar::make_choice("bandit", "wpn_pm,ammo_9x18_fmj,wpn_pm", m));
 	CHECK_EQ(m.faction, std::string("bandit"));
 	CHECK_EQ(m.buy.size(), size_t(3)); // every copy, in the order of the file
 	CHECK_EQ(newchar::buy_csv(m), std::string("wpn_pm,ammo_9x18_fmj,wpn_pm"));
-	CHECK(newchar::creator_choice("bandit", "", m)); // bare: nothing to give
+	CHECK(newchar::make_choice("bandit", "", m)); // bare: nothing to give
 	CHECK(m.buy.empty());
-	CHECK(!newchar::creator_choice("", "wpn_pm", m)); // no faction of the world: no character from the file
+	CHECK(!newchar::make_choice("", "wpn_pm", m)); // no faction of the world: no character from the file
 	std::string many;
 	for (size_t i = 0; i <= CharChoiceMsg::kMaxBuy; ++i)
 		many += "wpn_pm,";
-	CHECK(!newchar::creator_choice("bandit", many, m));
+	CHECK(!newchar::make_choice("bandit", many, m));
 	static_assert(world_stage::kMaxLoadout == CharChoiceMsg::kMaxBuy, "a loadout of the file fits a choice");
 }

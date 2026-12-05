@@ -1,0 +1,193 @@
+-- Stand-only probe of the measurement scenario (tools\stand\perf.ps1, docs\MEASURE.md); never shipped: perf.ps1 copies it into
+-- the stand's gamedata\scripts and removes it after the run.
+-- A game started with -coop_perf switches the engine's stat timers on ("rs_stats on") once it has been in the world for
+-- FIRST_MS and then writes coop_mapserver_stats to the log every 10 s: the frame's average and worst and where the frame goes
+-- by the engine's own timers; coop_status every 30 s. With -coop_perf_lua also the Lua timing of coop_route (every routed
+-- handler and every wrapped mod function), switched on at the same moment, so its window is the
+-- frame's; coop_status prints its top lines.
+-- The probe's own dumps (coop_ini_stats, coop_memory_map, coop_status: hundreds of log lines on the main thread) stall the
+-- frame they run in, and that frame counts in the window after the sample whose statistics came just before. Each dump is
+-- timed and marked "[coop-perf] probe dump in window <k>: <command> took <ms> ms", so tools\stand\perf_single.ps1 leaves that
+-- window out of its worst frame instead of reporting the probe's own stall as the game's.
+
+-- With the exact token -coop_bench_toggle next to the exact -coop_perf, one solo process measures itself without and with
+-- a co-op session and no peer: after the statistics of samples 3, 6, 9 and 12 it hosts, leaves, hosts and leaves once each,
+-- so windows 1-3, 7-9 and 13-15 are solo and 4-6, 10-12 host. Only for the lead's disposable solo stand run; a run started
+-- with a session key refuses it, since closing a real session would break that run's measurement and its peers.
+
+local FIRST_MS = 20000 -- the level's own start-up is not what is measured
+local EVERY_MS = 10000
+local BENCH_PORT = 27995 -- the stand's own port; no peer ever joins it
+local BENCH_SWITCH = { -- after the statistics of this sample
+	[3] = "coop_host " .. BENCH_PORT,
+	[6] = "coop_disconnect",
+	[9] = "coop_host " .. BENCH_PORT,
+	[12] = "coop_disconnect",
+}
+local SESSION_KEYS = { "-coop_host", "-coop_connect", "-coop_dedicated", "-coop_mapserver" }
+local started, next_at, n = nil, nil, 0
+local bench = false
+local wait_peer, move, items
+local peer, generation, lost, next_lookup
+local world_ready, move_a, move_b
+
+local function the_line()
+	local ok, line = pcall(command_line)
+	return ok and type(line) == "string" and line or ""
+end
+
+local function has_key(key)
+	return the_line():find(key, 1, true) ~= nil
+end
+
+local function has_token(token)
+	for word in the_line():gmatch("%S+") do
+		if word == token then return true end
+	end
+	return false
+end
+
+local function bench_allowed()
+	if not (has_token("-coop_bench_toggle") and has_token("-coop_perf")) then return false end
+	for _, key in ipairs(SESSION_KEYS) do
+		if has_key(key) then
+			printf("[coop-perf] ! bench toggle refused: the run was started with " .. key)
+			return false
+		end
+	end
+	printf("[coop-perf] bench toggle on: disposable solo stand only, port " .. BENCH_PORT)
+	return true
+end
+
+local function run(cmd)
+	pcall(function() get_console():execute(cmd) end)
+end
+
+-- A dump after the statistics of sample k, timed by the engine's profile_timer (a luabind class: tried, not typed; "?" without
+-- it) and marked with the window it stalls, k + 1.
+local function dump(cmd, k)
+	local make = rawget(_G, "profile_timer")
+	local made, timer = false, nil
+	if make ~= nil then made, timer = pcall(make) end
+	if made and timer ~= nil then
+		timer:start()
+		run(cmd)
+		timer:stop()
+	else
+		timer = nil
+		run(cmd)
+	end
+	local took = timer and string.format("%.1f", timer:time() / 1000) or "?"
+	printf(string.format("[coop-perf] probe dump in window %d: %s took %s ms", k + 1, cmd, took))
+end
+
+local function arm_lua_timing()
+	if not has_key("-coop_perf_lua") then return end
+	local route = rawget(_G, "coop_route")
+	if not (route and route.timing and route.timing(true)) then
+		printf("[coop-perf] ! Lua timing unavailable")
+		return
+	end
+	printf("[coop-perf] Lua timing on")
+end
+
+-- Keep the same completed join throughout warm-up and measurement. Query the roster only to find the guest.
+local function guest_ready(now)
+	if peer then
+		if coop.join_generation(peer) == generation then return true end
+		if next_at then
+			if not lost then printf("[coop-perf] guest lost after sample " .. n) end
+			lost = true
+			return false
+		end
+		peer, generation, started = nil, nil, nil
+	end
+	if next_lookup and now < next_lookup then return false end
+	next_lookup = now + 1000
+	for _, p in ipairs(coop.players()) do
+		if not p.is_self and p.nick == "perf_guest" then
+			local serial = coop.join_generation(p.id)
+			if serial > 0 then
+				peer, generation = p.id, serial
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Search before warm-up so graph enumeration never contributes to a measured frame.
+-- Node order in the returned set is unspecified. Break equal-distance ties by vertex ID.
+local function choose_route()
+	local pos = db.actor:position()
+	local a = vector():set(pos.x, pos.y, pos.z)
+	local best, error_m
+	for id in pairs(level.get_nearby_vertices(a, 162)) do
+		local point = level.vertex_position(id)
+		local delta = math.abs(a:distance_to(point) - 150)
+		if delta <= 12 and (not best or delta < error_m or (delta == error_m and id < best)) then
+			best, error_m = id, delta
+		end
+	end
+	if best then return a, level.vertex_position(best) end
+	printf("[coop-perf] ! no move vertex near 150 m")
+end
+
+local function actor_on_update()
+	local now = time_global()
+	if wait_peer then
+		if not world_ready then
+			world_ready = true
+			printf("[coop-perf] host world ready")
+			run("flush")
+		end
+		if not guest_ready(now) and not next_at then return end
+	end
+	if not started then
+		if move then move_a, move_b = choose_route() end
+		started = time_global()
+	end
+	if not next_at then
+		if now - started < FIRST_MS then return end
+		run("rs_stats on")
+		run("coop_mapserver_stats") -- starts the window of the first sample
+		arm_lua_timing()
+		if items then items.begin_window(now) end
+		next_at = now + EVERY_MS
+		printf("[coop-perf] armed")
+		return
+	end
+	if now < next_at then return end
+	next_at = now + EVERY_MS
+	n = n + 1
+	printf("[coop-perf] sample " .. n) -- preformatted: the stand's printf prints only its first argument
+	run("coop_mapserver_stats")
+	if items then items.sample(now) end
+	if move_b then
+		db.actor:set_actor_position(n % 2 == 1 and move_b or move_a)
+		if n == 1 then
+			printf(string.format("[coop-perf] move a=<%.2f,%.2f,%.2f> b=<%.2f,%.2f,%.2f>",
+				move_a.x, move_a.y, move_a.z, move_b.x, move_b.y, move_b.z))
+		end
+	end
+	if n % 3 == 0 then dump("coop_status", n) end -- the scripts' own lines: hud frame, route timing
+	if n == 1 then dump("coop_ini_stats", n) end -- where the items of the configs live
+	if n == 2 then dump("coop_memory_map", n) end -- what the process's memory is made of
+	local switch = bench and BENCH_SWITCH[n]
+	if switch then
+		BENCH_SWITCH[n] = nil -- once each
+		printf("[coop-perf] bench switch after sample " .. n .. ": " .. switch)
+		run(switch)
+	end
+	if wait_peer and not lost then printf("[coop-perf] guest live through sample " .. n) end
+	run("flush")
+end
+
+function on_game_start()
+	if not has_key("-coop_perf") then return end
+	wait_peer = has_token("-coop_perf_wait_peer")
+	move = has_token("-coop_perf_move")
+	if (wait_peer or move) and has_token("-coop_perf_items") then items = coop_zz_perf_items end
+	bench = bench_allowed()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+end

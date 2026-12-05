@@ -7,7 +7,8 @@
 -- Run: tools\test_lua.cmd npc_talk
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local REF_STOCK = "../anomaly-ref/unpacked/scripts/xr_meet.script"
+dofile("tests/lua/support/script_sets.lua")
+local REF_STOCK = stock_script("xr_meet")
 local FIXTURE_GAMMA = "tests/lua/fixtures/gamma_usability.lua"
 
 local function pair()
@@ -56,9 +57,9 @@ local function common(M)
 	E.dialogs = { who_is_npc = function(a, b) return a:id() == 0 and b or a end }
 end
 
--- The real stock function, cut out of anomaly-ref's xr_meet.script.
+-- The real stock function, cut out of the stock xr_meet.script.
 local function stock_usability(env)
-	local fh = assert(io.open(REF_STOCK, "r"), "anomaly-ref is missing: " .. REF_STOCK)
+	local fh = assert(io.open(REF_STOCK, "r"), REF_STOCK)
 	local src = fh:read("*a")
 	fh:close()
 	local body = assert(src:match("(function process_npc_usability%(npc%).-)\nfunction on_game_start"), "stock function not found")
@@ -135,7 +136,7 @@ do
 	check(MH.talk_verdict(npcs[1], proxy) == true, "lock-time verdict for the client's character: allowed")
 	MH.print_status()
 	local said = false
-	for _, line in ipairs(H.log) do if line:find("B8: stock use rules for clients: ignored", 1, true) then said = true end end
+	for _, line in ipairs(H.log) do if line:find("stock use rules for clients: ignored", 1, true) then said = true end end
 	check(said, "coop_status says which rules apply")
 
 	-- an enemy faction alone is not a reason (the host would talk to him), the engine relation plus a fight is

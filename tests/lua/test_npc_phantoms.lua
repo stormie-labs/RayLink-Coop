@@ -2,6 +2,7 @@
 -- xcv_phantoms.script: a private callback registered by value, module globals, file locals reassigned at load_state.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local function boot(role, peer)
 	reset_world()
@@ -29,11 +30,33 @@ local function boot(role, peer)
 	return M, E, proxy, other
 end
 
+-- The phantom mods start in file-name order. NPC compatibility startup binds the stock phantoms and runs the
+-- registered squad attachment after companions.
+local ADAPTERS = { "coop_mods_gamma_psy_rework", "coop_mods_xcv_phantoms", "coop_mods_xcv_phantoms_fix" }
 local function install(M, on)
-	local K = load_script(M, "coop_npc_phantoms")
 	local applied = {}
-	K.install(M.env.coop_npc_players, function() return on ~= false end, applied)
+	local adapters = {}
+	local compat = load_script(M, "coop_npc_compat")
+	load_script(M, "coop_npc_phantoms")
+	for _, name in ipairs(ADAPTERS) do
+		local a = load_script(M, name)
+		a.on_game_start()
+		adapters[#adapters + 1] = a
+	end
+	if on == false then M.env.coop_npc_players.host_on = function() return false end end
+	compat.on_game_start()
+	for _, a in ipairs(adapters) do
+		for _, entry in ipairs(a._test.applied()) do applied[#applied + 1] = entry end
+	end
+	for _, entry in ipairs(compat._applied()) do applied[#applied + 1] = entry end
 	return applied
+end
+
+-- Nobody else in the session: the engine lists only this process's player (from the next frame).
+local function alone(M)
+	M.env.coop.players = function() return { { id = 0, is_self = true, avatar_id = 0 } } end
+	M.env.coop.peer_of_avatar = function() return nil end
+	NOW = NOW + 1
 end
 
 -- As stock: the checks of phantom_manager.script:32-78, a file-local handler registered by on_game_start.
@@ -221,6 +244,7 @@ do
 	local m = xcv(E)
 	m.add(7)
 	m.on_game_start()
+	alone(M)
 	install(M, false)
 	local near = M.add(make_obj(30, 100.5, 0, 0, { _squad = { id = 7 } }))
 	M.fire("monster_on_update", near)
@@ -253,8 +277,7 @@ do
 	local M, E, proxy = boot()
 	local a = psy(E)
 	E.coop_economy_mdata = { player_value = function() return { actor_psy_health = 0.2 } end }
-	E.coop.players = function() return { { id = 0, is_self = true, avatar_id = 0 } } end
-	E.coop.peer_of_avatar = function() return nil end
+	alone(M)
 	install(M, false)
 	check(math.abs(E.coop_npc_players.with_identity(proxy, a.get_ppe_intensity) - 0.05) < 1e-6, "no clients: stock psy")
 end
@@ -299,7 +322,7 @@ do
 	local found = false
 	for _, name in ipairs(K._applied()) do found = found or name == "native:phantoms" end
 	check(found, "coop_npc_compat installs the adapter")
-	local fh = assert(io.open("gamedata/configs/coop_route_npc.ltx", "r"))
+	local fh = assert(io.open(assert(our_file("configs", "coop_route_npc.ltx")), "r"))
 	local route = fh:read("*a")
 	fh:close()
 	check(route:find("monster_on_update@coop_npc_phantoms%s*=%s*level") ~= nil, "the route keeps the wrapper on who leads the level")
@@ -308,7 +331,6 @@ end
 -- Regression (build 57): on the stand G.A.M.M.A.'s configs\unlocalizers\xcv_phantoms_fix_unlocalizer.ltx has the engine
 -- (script_storage.cpp) turn xcv's spawned_phantoms into a module field before compiling. The contact and squad hooks
 -- must find it there too, or a phantom the rotation spawns at a client runs to the host (id 0) and never touches him.
-local gamma = "temp/review/corpus/merged/"
 local XCV_UNLOCAL = { enable_psi_hit = true, tmr = true, phantom_frequency = true, phantoms_appear_at = true,
 	spawned_phantoms = true }
 local function unlocalize(src)
@@ -338,7 +360,8 @@ end
 local function load_xcv(E)
 	local module = setmetatable({}, { __index = E })
 	E.xcv_phantoms = module
-	local fh = assert(io.open(gamma .. "xcv_phantoms.script", "rb"))
+	local path = build_script("gamma", "xcv_phantoms") -- a G.A.M.M.A. mod, as that build runs it
+	local fh = assert(io.open(path, "rb"), path)
 	local src = fh:read("*a")
 	fh:close()
 	setfenv(assert(loadstring(unlocalize(src), "@xcv_phantoms.script")), module)()
@@ -357,8 +380,8 @@ for _, on in ipairs({ true, false }) do
 	local seen = {}
 	xcv.release_phantoms = function(obj) seen[#seen + 1] = E.db.actor:id() end
 	xcv.on_game_start()
-	local applied = {}
-	load_script(M, "coop_npc_phantoms").install(E.coop_npc_players, function() return on end, applied)
+	if not on then alone(M) end
+	local applied = install(M, on)
 	local has = {}
 	for _, a in ipairs(applied) do has[a] = true end
 	check(has["native:phantom_contact"], label .. ": native:phantom_contact applied")

@@ -2,6 +2,7 @@
 // a client's spot, edge pointer and compass stood at the place the target had when the client joined).
 #include "test_util.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <regex>
@@ -153,7 +154,7 @@ TEST(task_target_unknown_log_requires_a_local_task_but_always_counts)
 {
 	std::string path = __FILE__;
 	path.resize(path.find_last_of("\\/") + 1);
-	std::ifstream in(path + "../engine/src/xrGame/coop/coop_story.cpp", std::ios::binary);
+	std::ifstream in(path + "../engine/src/xrGame/coop/coop_story_targets.cpp", std::ios::binary);
 	REQUIRE(in.good());
 	const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 	const size_t first = src.find("void log_unknown_target(");
@@ -167,4 +168,63 @@ TEST(task_target_unknown_log_requires_a_local_task_but_always_counts)
 	const size_t stamp = body.find("g_target_unknown_logged[host_id] = now;");
 	const size_t log = body.find("is unknown here:");
 	CHECK(guard < stamp && stamp < log && log != std::string::npos);
+}
+
+namespace
+{
+std::string engine_source(const char* name)
+{
+	std::string path = __FILE__;
+	path.resize(path.find_last_of("\\/") + 1);
+	std::ifstream in(path + "../engine/src/xrGame/coop/" + name, std::ios::binary);
+	std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	src.erase(std::remove(src.begin(), src.end(), '\r'), src.end()); // a slice ends at "\n}\n" whatever the checkout's line ends
+	return src;
+}
+
+std::string slice(const std::string& src, const char* from, const char* to)
+{
+	const size_t first = src.find(from);
+	if (first == std::string::npos)
+		return std::string();
+	const size_t last = src.find(to, first);
+	return src.substr(first, last == std::string::npos ? std::string::npos : last - first);
+}
+} // namespace
+
+// A target the client has no copy of is asked for: its spot, HUD mark and compass read that copy, and an offline target is
+// mirrored only when it spawns or switches. Only the Unknown branch asks; a known target is placed as before.
+TEST(task_target_unknown_target_is_asked_for)
+{
+	const std::string body = slice(engine_source("coop_story_targets.cpp"), "void client_on_task_targets(", "\n}\n");
+	REQUIRE(!body.empty());
+	const size_t unknown = body.find("if (take == task_target::Take::Unknown)");
+	const size_t log = body.find("log_unknown_target(id, local, now);", unknown);
+	const size_t ask = body.find("entities::client_ask_missing(local);", unknown);
+	const size_t skip = body.find("continue;", unknown);
+	CHECK(unknown != std::string::npos && log != std::string::npos && ask != std::string::npos);
+	CHECK(log < ask && ask < skip);
+	CHECK(body.find("client_ask_missing") == ask + std::string("entities::").size()); // nothing before it asks
+	CHECK(body.find("client_ask_missing", ask + std::string("entities::client_ask_missing").size()) == std::string::npos);
+}
+
+// The ask is the roster's own missing-entity repair: paced per id (reconcile::Watch), merged in the queue, sent at the rate of
+// StateDumpRequest by client_reconcile. Only a live copy of a world asks; the id goes out in the host's numbering.
+TEST(task_target_ask_is_the_rosters_missing_entity_repair)
+{
+	const std::string roster = engine_source("coop_roster.cpp");
+	const std::string body = slice(roster, "void client_ask_missing(u16 id)", "\n}\n");
+	REQUIRE(!body.empty());
+	CHECK(body.find("id == kNoId") != std::string::npos);
+	CHECK(body.find("!mgr().is_live_client()") != std::string::npos);
+	CHECK(body.find("const u16 id_host = join::to_host(id);") != std::string::npos);
+	const size_t allow = body.find("if (g_rc_watch.allow(id_host, mgr().now_ms()))");
+	const size_t push = body.find("g_rc_repairs.push(id_host, reconcile::kAskMissing);");
+	CHECK(allow != std::string::npos && push != std::string::npos && allow < push);
+	// exported: declared in coop_roster.h and defined outside the file's anonymous namespace
+	CHECK(engine_source("coop_roster.h").find("void client_ask_missing(u16 id);") != std::string::npos);
+	const size_t def = roster.find("void client_ask_missing(u16 id)");
+	const size_t open = roster.rfind("\nnamespace\n{", def);
+	const size_t close = roster.rfind("} // namespace\n", def);
+	CHECK(open == std::string::npos || (close != std::string::npos && close > open));
 }

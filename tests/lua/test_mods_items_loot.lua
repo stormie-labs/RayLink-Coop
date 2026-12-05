@@ -67,14 +67,26 @@ local function from_player(verb, t)
 	coop_main.on_event("mods." .. verb, coop_main.encode(t), name == "srv_map" and 0 or 1)
 end
 
+-- The adapters of the mods these item paths serve start with the item adapter, in the game's file-name order.
+for _, adapter in ipairs({ "coop_mods_gamma_cooking_overhaul", "coop_mods_gamma_rare_stashes",
+	"coop_mods_gamma_starting_loadouts", "coop_mods_gamma_zcp", "coop_mods_model_dropper", "coop_mods_pba_less_artys" }) do
+	local listed = false
+	for _, module in ipairs(MODS_FILES) do listed = listed or module == adapter end
+	if not listed then MODS_FILES[#MODS_FILES + 1] = adapter end
+end
+table.sort(MODS_FILES, function(a, b)
+	if a == "coop_mods_core" or b == "coop_mods_core" then return a == "coop_mods_core" and b ~= a end
+	return a < b
+end)
 if name == "srv_map" then
-	-- The enabled check must run before the opener wrapper records the roll, in either startup order.
-	local items, misc
+	-- The enabled check must run before the one-roll record of a confirmed window, in either startup order of the ZCP
+	-- adapter and the item adapter.
+	local items, zcp
 	for i, module in ipairs(MODS_FILES) do
 		if module == "coop_mods_items" then items = i end
-		if module == "coop_mods_misc" then misc = i end
+		if module == "coop_mods_gamma_zcp" then zcp = i end
 	end
-	MODS_FILES[items], MODS_FILES[misc] = MODS_FILES[misc], MODS_FILES[items]
+	MODS_FILES[items], MODS_FILES[zcp] = MODS_FILES[zcp], MODS_FILES[items]
 end
 AddScriptCallback("npc_on_death_callback")
 start_all()

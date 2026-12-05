@@ -96,7 +96,7 @@ local adapter = _G[module]
 if adapter then adapter.on_game_start() end
 
 local function remote_gifts(label, player)
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	local receiver = npc(true)
 	local old = item(29, receiver)
 	assign(receiver, old)
@@ -125,7 +125,7 @@ modes.each(coop_mode, function(set)
 		local receiver = npc(true)
 		assign(receiver, item(30, receiver))
 		check(give(receiver, item(1, actor:id())) == true, set .. ": the host can give at exactly 30 kg")
-		trust.reset_for_test({ default = "log" })
+		trust._test.reset({ default = "log" })
 		check(give(receiver, item(1, actor:id())) == false, set .. ": the host's own next gift obeys the limit")
 		check(give(receiver, item(1, PROXY)) == true, set .. ": the client's over-limit gift passes in trust log mode")
 		local trusts = coop_trust.status().companion_assigned_weight

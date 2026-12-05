@@ -1,4 +1,4 @@
--- GAMMA layer: the menu theme
+-- Ядро: без проверок режима (docs/MODES.md)
 function apply()
 	return coop_levels.key()
 end

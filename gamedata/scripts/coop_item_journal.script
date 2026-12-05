@@ -1,6 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the item journal (gamedata\scripts\coop_item_journal.script). Diagnostics only: it changes nothing in the game.
-	Live 2026-11-07: the host (vanilla Anomaly) lost 2 of his 3 artefacts from the backpack and nobody could tell when or why.
+	Why: an item that leaves a player's inventory unseen (an artefact gone from the backpack) must be traceable to when and why.
 
 	Every machine journals its own player; the host (and a map server) also the characters of the clients, which are stalkers
 	with the stock binder there (npc_on_item_drop). One line in the game log whenever an item of a watched kind leaves:
@@ -56,7 +57,6 @@ local MAX_PENDING = 256
 local MAX_LISTED = 40 -- items in one carried line
 local NO_PARENT = 65535
 local STASH_KEY = "item_journal"
-local DEATH_STASH = "coop_death_stash"
 
 local KINDS = {
 	artefact = function(o) return IsArtefact and IsArtefact(o) end,
@@ -189,7 +189,10 @@ local function hint(id, h)
 		if hint_count >= MAX_HINTS then
 			local t = now()
 			for k, v in pairs(hints) do
-				if t - v.at > HINT_MS then hints[k] = nil; hint_count = hint_count - 1 end
+				if t - v.at > HINT_MS then
+					hints[k] = nil
+					hint_count = hint_count - 1
+				end
 			end
 			if hint_count >= MAX_HINTS then hints, hint_count = {}, 0 end
 		end
@@ -274,8 +277,18 @@ end
 local function difference(before, after)
 	local a, b = counts(before), counts(after)
 	local secs, seen = {}, {}
-	for sec in pairs(a) do if not seen[sec] then seen[sec] = true; secs[#secs + 1] = sec end end
-	for sec in pairs(b) do if not seen[sec] then seen[sec] = true; secs[#secs + 1] = sec end end
+	for sec in pairs(a) do
+		if not seen[sec] then
+			seen[sec] = true
+			secs[#secs + 1] = sec
+		end
+	end
+	for sec in pairs(b) do
+		if not seen[sec] then
+			seen[sec] = true
+			secs[#secs + 1] = sec
+		end
+	end
 	table_sort(secs)
 	local lost, gained = {}, {}
 	for _, sec in ipairs(secs) do
@@ -287,7 +300,7 @@ local function difference(before, after)
 	return table_concat(lost, ", ")
 end
 
--- World entry: what is carried now, against what the last world had.
+-- World entry: compare the current inventory with the inventory from the previous world.
 local function settle_world()
 	settle_at = nil
 	local actor = db.actor
@@ -414,7 +427,7 @@ local function cause_of(p, t)
 		if nick then return dead .. "given to " .. nick end
 		local pse = server(pid)
 		local sec = section_of(pid, pobj)
-		if sec == DEATH_STASH then return string_format("death: into the death stash %d", pid) end
+		if sec == coop_death.STASH_SECTION then return string_format("death: into the death stash %d", pid) end
 		local name = name_of(pid, pobj)
 		if arena_box(pid, name) then return dead .. string_format("arena box %d (%s)", pid, name) end
 		if is_box(pobj, pse) then return dead .. string_format("put into box %d (%s)", pid, name) end
@@ -522,7 +535,7 @@ local on_item_take = guarded(function(item)
 	if not entered or not watched(item) then return end
 	local id = field(item, "id")
 	if type(id) ~= "number" then return end
-	if pending[id] and pending[id].owner == 0 then -- it came back before its cause was known
+	if pending[id] and pending[id].owner == 0 then -- the item returns before the cause arrives
 		pending[id] = nil
 		pending_count = pending_count - 1
 	end
@@ -632,13 +645,6 @@ local function wrap_releases()
 			return orig(se, ...)
 		end
 	end
-end
-
--------------------------------------------------------------------------------
--- For other scripts and coop_status
--------------------------------------------------------------------------------
-function counters()
-	return { lines = stats.lines, suppressed = stats.suppressed, errors = stats.errors, pending = pending_count }
 end
 
 function on_game_start()

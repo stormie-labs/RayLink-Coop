@@ -1,0 +1,237 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Diagnostic lines of a player's health and body, written by every player's machine in a session.
+
+	Drain: a client's health can run down after a level change with no hit. Until the source is proven, one line per
+	DRAIN_MS while his health fell at least DRAIN_MIN with no hit in that time: what can drain health (thirst, satiety,
+	radiation, bleeding, psy, the injury mod's head and torso, what he wears) and the last co-op apply that touched his
+	state. Every player in a session, the host's too, with each player's life at that moment.
+
+	Respawn: a co-op respawn is a fresh body. The adapters of the mods that keep what killed the player reset it themselves
+	(coop_mods_core "actor_respawned"); this file writes what the respawn stood up with. Its first listener is registered
+	when the file loads, before every adapter's; its last one at the first update, after every adapter's on_game_start.
+
+	note_apply(what): an adapter names the co-op apply that last touched the player's state (the drain line shows it).
+	set_body_reader(fn): the adapter of a mod that keeps the body's parts lends their reader: fn() -> health, timed healing (tables
+	by part name). Without one the lines show "-".
+--]]
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, ipairs, pcall = tostring, tonumber, type, ipairs, pcall
+
+local core = coop_mods_core
+
+
+local DRAIN_MS, DRAIN_MIN = 15000, 0.005
+local drain = { start = nil, health = nil, hits = 0, lines = 0, apply = "none", apply_at = nil }
+
+function note_apply(what)
+	drain.apply, drain.apply_at = what, time_global()
+end
+
+local body_reader
+
+function set_body_reader(fn)
+	if type(fn) == "function" then body_reader = fn end
+end
+
+-- health, timed healing of the body's parts, or nil
+local function body_parts()
+	if not body_reader then return nil end
+	local ok, health, timed = pcall(body_reader)
+	if ok and type(health) == "table" and type(timed) == "table" then return health, timed end
+	return nil
+end
+
+-------------------------------------------------------------------------------
+-- A co-op respawn: what the body was and what it stood up with
+-------------------------------------------------------------------------------
+local fresh = { count = 0, before = nil, after_listens = false }
+
+local function vitals_text()
+	local a = db.actor
+	local function field(name)
+		local ok, v = pcall(function() return a[name] end)
+		v = ok and tonumber(v) or nil
+		return v and string.format("%.3f", v) or "?"
+	end
+	local ap = coop_util.module("arszi_psy")
+	local ok_psy, psy = pcall(function() return ap and ap.get_psy_health and ap.get_psy_health() end)
+	local health = body_parts()
+	local parts = health and string.format("%s/%s", tostring(health.head), tostring(health.torso)) or "-"
+	-- the volumes too: a fall's effects (a concussion, a mod's death scene) may turn them down
+	local function volume(cmd)
+		local ok_v, v = pcall(get_console_cmd, 2, cmd)
+		v = ok_v and tonumber(v) or nil
+		return v and string.format("%.2f", v) or "?"
+	end
+	return string.format("health %s, psy %s (arszi %s), radiation %s, bleeding %s, head/torso %s, volume effects %s music %s",
+		field("health"), field("psy_health"), ok_psy and type(psy) == "number" and string.format("%.3f", psy) or "-",
+		field("radiation"), field("bleeding"), parts, volume("snd_volume_eff"), volume("snd_volume_music"))
+end
+
+-- The first respawn listener: the body before any adapter reset it.
+local function respawn_before()
+	if not db.actor then return end
+	fresh.before = vitals_text()
+end
+
+-- The last respawn listener: one line per respawn, always (it says what a respawn stood up with).
+local function respawn_after()
+	local before = fresh.before
+	if not before then return end
+	fresh.before = nil
+	if not db.actor then return end
+	fresh.count = fresh.count + 1
+	note_apply("respawn: a fresh body")
+	core.log("respawn", "fresh body: before %s | after %s", before, vitals_text())
+end
+
+-- Every on_game_start has run by the first update: the closing listener goes after every adapter's reset. A respawn that came
+-- before it (a new world's first update) gets its line here.
+local function listen_after()
+	if not fresh.after_listens then
+		fresh.after_listens = true
+		core.listen("actor_respawned", respawn_after)
+	end
+	respawn_after()
+end
+
+-------------------------------------------------------------------------------
+-- A client's health falling with nothing hitting him
+-------------------------------------------------------------------------------
+local function players_life()
+	local out = {}
+	local ok, list = pcall(function() return core.players() end)
+	if not (ok and type(list) == "table") then return "-" end
+	for _, p in ipairs(list) do
+		local life = "?"
+		if api and api.life_of and p.id ~= nil then
+			local okl, l = pcall(api.life_of, p.id)
+			if okl and l ~= nil then life = tostring(l) end
+		end
+		out[#out + 1] = string.format("%s %s", tostring(p.nick or p.id), life)
+	end
+	return #out > 0 and table.concat(out, ", ") or "-"
+end
+
+-- What he wears changes his health every second with nothing on the screen: CActor::UpdateArtefactsOnBeltAndOutfit gives
+-- health_restore_speed * condition of every artefact of the belt, and health_restore_speed of the outfit and of the helmet.
+-- Such a loss shows in the engine's ledger as "condition", with no hit, no script, no radiation and no bleeding. The line names every worn item with its value and what they add up to in the window.
+local function worn_text()
+	local a = db.actor
+	local sum = 0
+	local function one(o, by_condition)
+		local ok, sec = pcall(function() return o:section() end)
+		if not (ok and type(sec) == "string") then return nil end
+		local okc, cond = pcall(function() return o:condition() end)
+		cond = okc and tonumber(cond) or 1
+		local okv, v = pcall(function() return ini_sys:r_float_ex(sec, "health_restore_speed") end)
+		v = okv and tonumber(v) or 0
+		sum = sum + v * (by_condition and cond or 1)
+		return string.format("%s %s x%.2f", sec, v == 0 and "0" or string.format("%.5f", v), cond)
+	end
+	local belt = {}
+	pcall(function()
+		a:iterate_belt(function(_, o)
+			local s = one(o, true)
+			if s then belt[#belt + 1] = s end
+		end, a)
+	end)
+	local function slot(n)
+		local ok, o = pcall(function() return a:item_in_slot(n) end)
+		return ok and o and one(o, false) or "-"
+	end
+	local outfit, helmet = slot(7), slot(12)
+	return string.format("belt %s, outfit %s, helmet %s; worn items give %.3f in %d s", #belt > 0 and table.concat(belt, ", ") or "-",
+		outfit, helmet, sum * DRAIN_MS / 1000, DRAIN_MS / 1000)
+end
+
+local function drain_line(fell)
+	local a = db.actor
+	local function num(v)
+		v = tonumber(v)
+		return v and string.format("%.3f", v) or "-"
+	end
+	local function field(name)
+		local ok, v = pcall(function() return a[name] end)
+		return num(ok and v or nil)
+	end
+	local function call(modname, f)
+		local m = coop_util.module(modname)
+		if not (m and core.fn(m, f)) then return "-" end
+		local ok, v = pcall(m[f])
+		return ok and v ~= nil and tostring(v) or "-"
+	end
+	-- every part: the injury mod takes 0.029 health on a sprint step (13 %, once per 2.5 s) while a leg is at 3 HP or less, with no hit
+	local parts = "-"
+	local health, timed = body_parts()
+	if health then
+		local out = {}
+		for _, k in ipairs({ "head", "torso", "leftleg", "rightleg", "leftarm", "rightarm" }) do
+			out[#out + 1] = string.format("%s %s/%s", k, tostring(health[k]), tostring(timed[k]))
+		end
+		parts = table.concat(out, ", ")
+	end
+	local sprint = "-"
+	local ims = rawget(_G, "IsMoveState")
+	if type(ims) == "function" then
+		local ok_s, s = pcall(ims, "mcSprint")
+		if ok_s then sprint = s and "yes" or "no" end
+	end
+	-- db.actor.satiety is the base condition's (1.000 always); the actor's own is CActorCondition::GetSatiety
+	local satiety = field("satiety")
+	local ok_sat, sat = pcall(function() return a:cast_Actor():conditions():GetSatiety() end)
+	if ok_sat and type(sat) == "number" then satiety = string.format("%.3f", sat) end
+	local ap = coop_util.module("arszi_psy")
+	local ok_psy, psy = pcall(function() return ap and ap.get_psy_health and ap.get_psy_health() end)
+	drain.lines = drain.lines + 1
+	core.log("drain", "health %s fell %.3f in %d s with no hit: psy %s (arszi %s), BHS hp/timed %s, sprint %s, satiety %s, thirst %s, "
+		.. "sleepiness %s, radiation %s, bleeding %s; %s; players: %s; last co-op apply: %s%s", field("health"), fell, DRAIN_MS / 1000,
+		field("psy_health"), ok_psy and type(psy) == "number" and string.format("%.3f", psy) or "-", parts, sprint, satiety,
+		call("actor_status_thirst", "get_last_drink"), call("actor_status_sleep", "get_last_sleep"), field("radiation"),
+		field("bleeding"), worn_text(), players_life(), drain.apply, drain.apply_at and string.format(" %d s ago", math.floor((time_global() - drain.apply_at) / 1000)) or "")
+end
+
+local function drain_on_hit()
+	drain.hits = drain.hits + 1
+end
+
+local function drain_tick()
+	if not (db.actor and core.active()) then return end
+	local now = time_global()
+	local ok, h = pcall(function() return tonumber(db.actor.health) end)
+	if not (ok and h) then return end
+	if not drain.start then
+		drain.start, drain.health, drain.hits = now, h, 0
+		return
+	end
+	if now - drain.start < DRAIN_MS then return end
+	local fell = drain.health - h
+	if fell >= DRAIN_MIN and drain.hits == 0 then drain_line(fell) end
+	drain.start, drain.health, drain.hits = now, h, 0
+end
+
+local function install_drain()
+	RegisterScriptCallback("actor_on_update", drain_tick)
+	RegisterScriptCallback("actor_on_hit_callback", drain_on_hit)
+	-- A mod may take every hit in actor_on_before_hit, set its power to 0 and lower the health itself, so actor_on_hit_callback
+	-- does not count it; actor_on_before_hit runs for every hit
+	RegisterScriptCallback("actor_on_before_hit", drain_on_hit)
+	RegisterScriptCallback("actor_on_first_update", listen_after)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not api then return end
+	core.install("drain", "install_drain", install_drain)
+end
+
+-- Load time (before any on_game_start): the first respawn listener.
+if api then core.listen("actor_respawned", respawn_before) end
+
+-- Tests only.
+_test = {
+	fresh_count = function() return fresh.count end,
+}

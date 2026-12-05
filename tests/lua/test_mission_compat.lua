@@ -1,10 +1,11 @@
 -- Mission fixes, part 4 (coop_npc_compat): the kill and loot checks of the NTA tasks count every player (audit B finding 3),
 -- mounted guns aim at a client's chest (enemy audit F8), the Gunslinger controller psy drain works on a client (F6).
--- The task scripts are the real GAMMA files when E:\AnomalyCoopGamma is there (GAMMA_SCRIPTS overrides the folder).
+-- The task scripts are the real GAMMA files (GAMMA_SCRIPTS, named by tools\check_gates.py --script-inputs).
 -- Run: tools\test_lua.cmd mission_compat
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 AC_ID = 0 -- the stock script functions defined in this file run in the plain global environment
 
 local function pair()
@@ -23,7 +24,8 @@ local function pair()
 	return H, C, proxy
 end
 
-local function gamma(name) return GAMMA_DIR .. string.char(92) .. name .. ".script" end
+-- the file the build runs, chosen by its provider map (tools\builds): a listed file missing from the input fails
+local function gamma(name) return (build_script("gamma", name)) end
 
 local function read_all(path)
 	local fh = io.open(path, "rb")
@@ -78,7 +80,7 @@ if have_gamma then
 end
 local K = load_script(H, "coop_npc_compat")
 K.on_game_start()
-K._set_host_on(true)
+H.env.coop_npc_players.host_on = function() return true end
 
 local function monster(id, section) return H.add(make_obj(id, 50, 0, 0, { _name = "m" .. id, _section = section, _monster = true })) end
 local function stalker(id) return H.add(make_obj(id, 55, 0, 0, { _name = "npc" .. id })) end
@@ -150,6 +152,27 @@ if have_gamma then
 	check(E.GIVEN.nta_mots_dead_ecolog_2_looted == nil, "an NPC searching the second body does not count")
 	mods.tasks_mystery_of_the_swamps.npc_on_use({ id = function() return 902 end }, proxy)
 	check(E.GIVEN.nta_mots_dead_ecolog_2_looted == true, "the client searching the second body does")
+
+	local core = load_script(H, "coop_mods_core")
+	load_script(H, "coop_mods_nta").on_game_start()
+	local give = E.give_info
+	local count = 0
+	E.give_info = function(info)
+		if info == "nta_mots_dead_ecolog_looted" then count = count + 1 end
+		return give(info)
+	end
+	local body = { id = function() return 901 end }
+	for _, set in ipairs({ "hostplay", "srv_map" }) do
+		modes.install(E.coop_mode, set)
+		E.GIVEN.nta_mots_dead_ecolog_looted, count = nil, 0
+		core.on_corpse_used(body, stalker(602))
+		check(count == 0, set .. ": an NPC search does not advance the Swamps task")
+		core.on_corpse_used(body, proxy)
+		check(count == 1 and E.GIVEN.nta_mots_dead_ecolog_looted == true,
+			set .. ": the client's ecologist search reaches the real Swamps task once (" .. count .. ")")
+	end
+	E.give_info = give
+	modes.live(E.coop_mode, function(name) return load_script(H, name) end)
 
 	print("== Skyfall: a client's hits on the static heli are counted")
 	local sky = mods.tasks_skyfall
@@ -338,7 +361,7 @@ E.db.storage[611] = { object = mon }
 E.db.storage[0] = { object = host_actor }
 local K2 = load_script(H, "coop_npc_compat")
 K2.on_game_start()
-K2._set_host_on(true)
+H.env.coop_npc_players.host_on = function() return true end
 local function aim_at(target)
 	local gun = setmetatable({ st = { target_id = target:id() } }, { __index = cls })
 	cls.aim(gun, target)
@@ -349,7 +372,7 @@ check(math.abs(dy - 1) <= 0.011, "a client's proxy: aimed at 1 m (chest), not at
 check(math.abs(aim_at(npc) - 0.1) <= 0.001, "an NPC: stock, 0.1 m")
 check(math.abs(aim_at(mon) - 0.5) <= 0.011, "a monster: stock, 0.5 m")
 check(math.abs(aim_at(host_actor) - 1) <= 0.011, "the host's actor: stock, 1 m")
-K2._set_host_on(false)
+H.env.coop_npc_players.host_on = function() return false end
 check(math.abs(aim_at(proxy) - 0.1) <= 0.001, "no clients: the stock aim")
 
 -- Live 2026-11-16 (build 51): stalkers, a base commander and sergeant Loshkin did not die from clients' fire. G.A.M.M.A.'s ballistics
@@ -387,13 +410,8 @@ for _, r in ipairs(K0._function_rewrites()) do
 	if r.module == GBO then
 		grok_rewrites[#grok_rewrites + 1] = r
 	else
-		local path = gamma(r.module)
+		local path = build_script("gamma", r.module)
 		local src = read_all(path)
-		if not src and r.archive then
-			-- The stand has no loose override. Use the stock script extracted from the Anomaly archives.
-			path = "../anomaly-ref/unpacked/scripts/" .. r.module .. ".script"
-			src = read_all(path)
-		end
 		check_function_rewrite(r, src, path)
 		presence_count[r.name] = (presence_count[r.name] or 0) + 1
 	end

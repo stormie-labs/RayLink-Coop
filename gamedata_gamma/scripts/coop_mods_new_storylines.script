@@ -1,0 +1,163 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 197- New Storylines (DLTX minimodpack) - Demonized: operacia_monolith, hidden_threat and utils_slht.
+--   Operation Monolith: its poll of the inventory (operacia_monolith.actor_on_update) reads every player's items where the
+--     world is decided, not only db.actor's; the wrapper takes the mod's registered place at the first update.
+--   Hidden Threat starts at a rank read on db.actor: an army player at the rank starts it the stock way, the opening news
+--     his; a storyline the first update disabled because nobody was of the army runs again when an army player joins.
+--     Both are a poll of the tick service (coop_route.every, every 5 s: a grown player count, then the rank).
+--   utils_slht (at the first update): a running storyline is not ended by the army player leaving, an army player counts as
+--     the faction's actor, the nearest standing player counts at a smart, and the storyline's cut scenes move every
+--     player's own actor (coop_npc_logic).
+-- No event verbs, nothing saved.
+
+local api = rawget(_G, "coop")
+
+local type, ipairs, pcall = type, ipairs, pcall
+
+local core = coop_mods_core
+local POLL_MS = 5000
+local POLL_INV_MS = 1000
+
+-------------------------------------------------------------------------------
+-- Operation Monolith: the 10 s poll of the storyline pack reads the host's inventory
+-------------------------------------------------------------------------------
+local mono = { orig = nil, wrapped = nil, next = 0 }
+
+local function install_monolith()
+	local om = core.mod("operacia_monolith")
+	local ok = core.wrap(om, "actor_on_update", "operacia_monolith.actor_on_update", function(orig)
+		mono.orig = orig
+		return function(...)
+			if core.world_client() then return end -- registered from here this wrapper would run on clients
+			if not (core.active() and coop_mode.decides_world()) then return orig(...) end
+			local now = time_global()
+			if now < mono.next then return end
+			mono.next = now + POLL_INV_MS
+			local real = db.actor.object
+			local done, e = coop_quests_core.with_actor({
+				object = function(me, sec, ...)
+					local o = real(me, sec, ...)
+					if o or type(sec) ~= "string" then return o end
+					return coop_tasks_items.party_object(sec)
+				end,
+			}, orig, ...)
+			if not done then core.report("nta", "operation monolith", e) end
+		end
+	end, "operacia_monolith", { required = false })
+	if ok then mono.wrapped = om.actor_on_update end
+end
+
+-------------------------------------------------------------------------------
+-- The storyline's actor: a player of the army
+-------------------------------------------------------------------------------
+local function install_faction_actor()
+	local u = core.mod("utils_slht")
+	-- A running storyline is not ended by the army player leaving: the disabled info fails its tasks for good.
+	local valid_faction = core.wrap(u, "valid_faction_actor", "utils_slht.valid_faction_actor", function(orig)
+		return function(...)
+			if orig(...) then return true end
+			return core.active() and coop_mode.decides_world() and (has_alife_info("hidden_threat_start") or core.any_player_of("army"))
+		end
+	end, "utils_slht", { required = false })
+	local actor_in_smart = core.wrap(u, "actor_in_smart", "utils_slht.actor_in_smart", function(orig)
+		return function(smart, dist, ...)
+			if orig(smart, dist, ...) then return true end
+			if not (core.active() and coop_mode.decides_world()) then return false end
+			local se = SIMBOARD.smarts_by_names[smart]
+			local _, _, d = coop_quests_core.nearest_character(se.position, false, coop_npc_players.standing)
+			local r = dist or 5
+			return d ~= nil and d <= r * r
+		end
+	end, "utils_slht", { required = false })
+	if not (valid_faction and actor_in_smart) then return end
+	-- The cut scenes of the storyline move db.actor: on every player's own machine, like the stock teleports of a scene.
+	local logic = core.mod("coop_npc_logic")
+	if logic then
+		logic.register_actor_effect("ht_ds_domik_st_prestart_cut_scene")
+		logic.register_actor_effect("ht_pri_b35_teleport_actor")
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Hidden Threat for a player of the army
+-------------------------------------------------------------------------------
+-- The check of the first update ran when the clients were not there yet: an army player who joins enables it again.
+local function hidden_threat_again()
+	if has_alife_info("hidden_threat_disabled") and not has_alife_info("hidden_threat_complete") and core.any_player_of("army") then
+		local ht = core.mod("hidden_threat")
+		local update = ht and core.find_local(ht, "hidden_threat_update")
+		if update then
+			disable_info("hidden_threat_disabled")
+			CreateTimeEvent("cycle", "stht_update", 5, update)
+			core.log("nta", "hidden threat: enabled for the army player")
+		end
+	end
+end
+
+-- Hidden Threat starts at a rank, read on db.actor: an army client who reaches it starts it the stock way.
+local function hidden_threat_rank()
+	if not (core.active() and coop_mode.decides_world()) or has_alife_info("hidden_threat_start") or has_alife_info("hidden_threat_disabled") then return end
+	local ht, u = core.mod("hidden_threat"), core.mod("utils_slht")
+	if not (ht and u) then return end
+	-- cond_rank (hidden_threat.script:12) is an upvalue of the local hidden_threat_update only, two levels below the module
+	-- function on_game_start (-> actor_on_first_update -> hidden_threat_update): past find_local's one-wrapper walk
+	local rank = core.find_local(ht, "cond_rank")
+	if rank == nil then rank = core.upvalue(core.find_local(ht, "hidden_threat_update"), "cond_rank") end
+	if type(rank) ~= "number" then return end
+	for _, p in ipairs(core.all_players()) do
+		if coop_util.bare_faction(character_community(p.obj)) == "army" and p.obj:character_rank() >= rank then
+			-- the quest's opening message is his: it names him and comes to his PDA (no object of his here: the host's PDA shows it)
+			if p.obj.far then
+				u.HTCreateNews("kuznetsov", "st_sl_hidden_threat_msg_start", 0, true, true)
+			else
+				coop_npc_players.with_identity(p.obj, u.HTCreateNews, "kuznetsov", "st_sl_hidden_threat_msg_start", 0, true, true)
+			end
+			give_info("hidden_threat_start")
+			return
+		end
+	end
+end
+
+local players = 1
+
+-- Where the world is decided, every 5 s: a grown player count (a character that is there: a faction can be read) runs the
+-- check of a joining army player, then the rank gate.
+local function poll()
+	if not (core.active() and coop_mode.decides_world()) then return end
+	local n = #core.all_players()
+	if n > players then
+		local ok, e = pcall(hidden_threat_again)
+		if not ok then core.report("nta", "new player", e) end
+	end
+	players = n
+	local ok, e = pcall(hidden_threat_rank)
+	if not ok then core.report("nta", "hidden threat", e) end
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+-- The storyline pack registers its handlers in its own on_game_start (after this file's): they are taken over at the first
+-- update, before the task manager's first check of this world.
+local first_done = false
+
+local function first_update()
+	if first_done then return end
+	first_done = true
+	local ok, e = pcall(install_faction_actor)
+	if not ok then core.report("nta", "factions", e) end
+	if mono.wrapped then
+		ok, e = pcall(core.swap_callback, "actor_on_update", mono.orig, mono.wrapped)
+		if not ok then core.report("nta", "operation monolith", e) end
+	end
+end
+
+-- on_game_start must not throw (axr_main runs them in one unprotected loop).
+function on_game_start()
+	if not api then return end
+	core.install("nta", "install_monolith", install_monolith)
+	if core.mod("hidden_threat") then
+		coop_route.every(POLL_MS, poll, function() return core.active() and coop_mode.decides_world() end)
+	end
+	if mono.wrapped or core.mod("utils_slht") then RegisterScriptCallback("actor_on_first_update", first_update) end
+end

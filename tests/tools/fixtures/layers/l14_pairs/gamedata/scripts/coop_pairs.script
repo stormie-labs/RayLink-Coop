@@ -1,0 +1,57 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+function map_only()
+	if coop_mode.leads_here() and not coop_mode.decides_world() then
+		return true
+	end
+	if not coop_mode.decides_world() or not coop_mode.leads_here() then return end
+	if not coop_mode.leads_here() or coop_mode.decides_world() then return end
+	local l = C().engine().levels
+	coop_mode.hook("levels.split")
+	pcall(api.is_player)
+	return coop_mode.leads_here()
+		and not coop_mode.decides_world()
+end
+
+function decides_here(p)
+	if coop_mode.decides_world() or coop_mode.leads_here() then
+		return p.level
+	end
+	if not coop_mode.leads_here() then return end
+	if not (coop_mode.decides_world() or coop_mode.leads_here()) then return end
+	if coop_mode.leads_here() and coop_mode.actor_is_player() then return true end
+	coop_mode.hook("players.list")
+	return coop_mode.where(p.id) == "here" and "leads_here() and not decides_world()" -- and not decides_world()
+end
+
+function assigned(from)
+	local sender = from == 0 and coop_mode.leads_here() and not coop_mode.decides_world()
+	local unrouted = coop_mode.decides_world() and not coop_mode.leads_here()
+	repeat until coop_mode.leads_here() and not coop_mode.decides_world()
+	local only = coop_mode.leads_here()
+		and not coop_mode.decides_world()
+	local lh = coop_mode.leads_here
+	if coop_mode.leads_here and not coop_mode.decides_world() then return sender end
+	local either = coop_mode.decides_world() or coop_mode.leads_here()
+	local one = not coop_mode.leads_here()
+	local split = api.levels.split()
+	local leads_here = lh ~= nil
+	if leads_here and not coop_mode.decides_world() then return end
+	return unrouted, only, lh, either, one, split
+end
+
+local elsewhere = coop_mode.leads_for_world_elsewhere
+local function C() return coop_mode end
+
+function hidden_pair(other)
+	if coop_mode.leads_for_world_elsewhere() then return true end
+	local x = coop_mode.leads_for_world_elsewhere()
+	if elsewhere() then return x end
+	if C().leads_for_world_elsewhere() then return x end
+	-- leads_for_world_elsewhere()
+	-- coop_mode.leads_for_world_elsewhere()
+	return other.leads_for_world_elsewhere(), "coop_mode.leads_for_world_elsewhere()"
+end
+
+function shadowed_facade(coop_mode)
+	return elsewhere()
+end

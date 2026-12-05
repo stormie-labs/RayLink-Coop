@@ -1,7 +1,7 @@
 -- Server (srv): coop_srv_tasks.script, the task code only a server runs (step S5, unit A-S5T; docs\MODES.md, the build 57 plan).
 --   - co-op: none of it starts (coop_mode.when_srv never runs there);
 --   - a world hurt by a give that died on a world server (builds 45-49): its dialog's info is taken back, once a world
---     (was coop_tasks heal_lost_gives / _heal_once, tested in test_srv_far_tasks);
+--     (heal_once, tested in test_srv_far_tasks too);
 --   - a map server's personal effects pass through the world server to the player's machine once; the map server sends them again
 --     until the world server answers (was coop_tasks' coop_rep_map / coop_rep_map_ack, tested in test_tasks_sync);
 --   - character 0 on a server is the world server's seat, which plays no character: its effects are nobody's, the map server drops
@@ -21,9 +21,12 @@ local BRIDGE = 0x101
 local function world(M)
 	local e = M.env
 	M.ObjMT.money = function(self) return self._money or 0 end
-	M.stats, M.rank, M.rept = {}, 0, 0
+	M.stats, M.rank, M.rept, M.stat_price = {}, 0, 0, {}
 	e.game_statistics = {
-		increment_statistic = function(name) M.stats[#M.stats + 1] = name end,
+		increment_statistic = function(name, r, p)
+			M.stats[#M.stats + 1] = name
+			M.stat_price[#M.stats] = { r = r, p = p } -- nil: the stock price of the statistic
+		end,
 		increment_rank = function(v) M.rank = M.rank + v end,
 		increment_reputation = function(v) M.rept = M.rept + v end,
 	}
@@ -52,7 +55,7 @@ local function world(M)
 		ceasefire = e.xr_effects.stalker_ceasefire, friend = e.xr_conditions.is_faction_friend_to_actor,
 	}
 	for _, id in ipairs({ "snd_t", "def_t", "cf_t", "talk_t", "task_fanat_training_1", "cs_task0_ambush_renegade_story",
-		"cs_task0_ambush_renegade_story2" }) do M.ini[id] = {} end
+		"cs_task0_ambush_renegade_story2", "wc_t", "oc_t" }) do M.ini[id] = {} end
 end
 
 local function boot(M)
@@ -214,10 +217,10 @@ do
 		"the half-made task leaves the journal and its dialog offers it again")
 	pstor.coop_lost_gives = nil -- a world of an older build
 	Hm.infos.fanat_training_start_done = true
-	T._heal_once()
+	T._test.heal_once()
 	check(Hm.infos.fanat_training_start_done == nil and pstor.coop_lost_gives == true, "an older world is looked at once")
 	Hm.infos.fanat_training_start_done = true
-	T._heal_once()
+	T._test.heal_once()
 	NOW = NOW + 1000
 	fire(Hm, "actor_on_update")
 	check(Hm.infos.fanat_training_start_done == true, "and not again in this world")
@@ -238,6 +241,11 @@ do
 	check(Cm.rept == before - 25 and Ms.rept == 0 and Hm.rept == 0, "the map server's penalty reaches the player once, through the world server")
 	local packet
 	for _, message in ipairs(Ms.sent) do if message.name == "coop_rep_map" then packet = message.payload end end
+	local effect = Hm.env.coop_tasks_base.unpack_payload(packet)
+	local epoch = type(effect.e) == "string" and effect.e:gsub(":", "%%3A")
+	check(epoch and type(effect.q) == "number"
+		and packet == "e=s" .. epoch .. ";f=srept;i=n500;k=sstat;n=n-25;q=n" .. effect.q .. ";t=s",
+		"Server: map effect uses the current escaped epoch and exact task wire bytes")
 	local function ack_count()
 		local n = 0
 		for _, m in ipairs(Hm.sent) do if m.name == "coop_rep_map_ack" then n = n + 1 end end
@@ -251,14 +259,14 @@ do
 	if packet then Hm.handlers.coop_rep_map(packet, BRIDGE + 1); pump() end
 	check(Cm.rept == before - 25 and ack_count() == acks + 1, "an unregistered bridge cannot apply an effect or get an ACK")
 	local sender_check = Hm.env.coop_trust.status().task_map_effect_sender
-	check(sender_check and sender_check.failed == 2, "both invalid senders reach coop_trust")
+	check(sender_check and sender_check.failed == 2 and sender_check.guard == true, "both invalid senders reach coop_trust's guard")
 	local saved = {}
 	Hm.env.coop_tasks.save_effects(saved)
 	Hm.env.coop_tasks.load_effects(saved)
 	if packet then Hm.handlers.coop_rep_map(packet, BRIDGE); pump() end
 	check(Cm.rept == before - 25, "the duplicate check survives the world server's save and load")
 	local pending = 0
-	for _, list in pairs(Ms.env.coop_tasks.fx_pending()) do pending = pending + #list end
+	for _, list in pairs(Ms.env.coop_tasks_rewards.fx_pending()) do pending = pending + #list end
 	check(pending == 0, "the world server's answer took it off the map server's list")
 	-- inside a story condlist of the map server's level (was test_quests: "not swallowed by the shared story relay")
 	local r0 = Cm.rept
@@ -282,6 +290,7 @@ do
 	NOW = NOW + 1100
 	fire(Ms, "actor_on_update")
 	check(#queue == 2, "unanswered: sent again after a second (" .. #queue .. " sends)")
+	check(queue[1] ~= nil and queue[1] == queue[2], "Server: a retry uses the original effect bytes and identity")
 	Ms.env.coop.send_event = stock_send
 	NOW = NOW + 1100
 	fire(Ms, "actor_on_update")
@@ -356,32 +365,32 @@ do
 	check(Hm.env.coop_quests_core.part("talk") == nil, "the old talk part is no longer installed")
 	partner_of[1] = 777
 	check(facts_of(1).partner == 777, "his partner as his map server says (coop.levels.talk_partner)")
-	check(not T._talk_vague(1) and T._spoke_to(1, 777) and not T._spoke_to(1, 778), "only the reported partner was spoken to")
+	check(not Hm.env.coop_tasks_requests.talk_vague(1) and Hm.env.coop_tasks_requests.spoke_to(1, 777) and not Hm.env.coop_tasks_requests.spoke_to(1, 778), "only the reported partner was spoken to")
 	partner_of[1] = nil
-	check(facts_of(1).partner == false and not T._talk_vague(1), "nobody is a definite answer")
-	check(T._spoke_to(1, 777), "a confirmed talk stays recent after the dialog closes")
+	check(facts_of(1).partner == false and not Hm.env.coop_tasks_requests.talk_vague(1), "nobody is a definite answer")
+	check(Hm.env.coop_tasks_requests.spoke_to(1, 777), "a confirmed talk stays recent after the dialog closes")
 	NOW = NOW + 16000
-	check(not T._spoke_to(1, 777), "the recent talk expires after fifteen seconds")
+	check(not Hm.env.coop_tasks_requests.spoke_to(1, 777), "the recent talk expires after fifteen seconds")
 	for _, id in ipairs({ 0, 1.5, 65535 }) do
 		partner_of[1] = id
 		check(facts_of(1).partner == nil, "the facade drops invalid partner id " .. id)
-		check(not T._talk_vague(1) and not T._spoke_to(1, 777), "an invalid partner is a definite rejection: " .. id)
+		check(not Hm.env.coop_tasks_requests.talk_vague(1) and not Hm.env.coop_tasks_requests.spoke_to(1, 777), "an invalid partner is a definite rejection: " .. id)
 	end
 	partner_of[1] = 65534
-	check(T._spoke_to(1, 65534), "the highest valid NPC id can be a partner")
+	check(Hm.env.coop_tasks_requests.spoke_to(1, 65534), "the highest valid NPC id can be a partner")
 	partner_of[1] = nil
 	local read_partner = Hm.env.coop.levels.talk_partner
 	Hm.env.coop.levels.talk_partner = nil
 	Hm.env.coop.levels.talking = function() return true end
-	check(T._talk_vague(1) and T._spoke_to(1, 777), "a missing partner callback falls back to the general dialog fact")
+	check(Hm.env.coop_tasks_requests.talk_vague(1) and Hm.env.coop_tasks_requests.spoke_to(1, 777), "a missing partner callback falls back to the general dialog fact")
 	local delivery = Hm.env.coop_quests_core.part("task_delivery")
 	local binding_available = delivery.has_talk_partner
 	delivery.has_talk_partner = function() error("no partner report") end
-	local ok, vague, spoke = pcall(function() return T._talk_vague(1), T._spoke_to(1, 777) end)
+	local ok, vague, spoke = pcall(function() return Hm.env.coop_tasks_requests.talk_vague(1), Hm.env.coop_tasks_requests.spoke_to(1, 777) end)
 	check(ok and vague and spoke, "a throwing partner callback still falls back to the general dialog fact")
 	delivery.has_talk_partner = binding_available
 	Hm.env.coop.levels.talk_partner = function() error("engine partner binding failed") end
-	check(not T._talk_vague(1) and not T._spoke_to(1, 777), "a failed engine partner read stays a definite answer, as at HEAD")
+	check(not Hm.env.coop_tasks_requests.talk_vague(1) and not Hm.env.coop_tasks_requests.spoke_to(1, 777), "a failed engine partner read stays a definite answer, as at HEAD")
 	Hm.env.coop.levels.talk_partner = read_partner
 	Hm.env.coop.levels.talking = function(peer) return partner_of[peer] ~= nil end
 	check(Ms.env.coop_mode.facts_of(1) == nil and Cm.env.coop_mode.facts_of(1) == nil,
@@ -399,7 +408,7 @@ do
 	boot(Old)
 	local old_talk = Old.env.coop_mode.facts_of(1)
 	check(old_talk and old_talk.partner == nil and old_talk.talking, "an older engine reports the general dialog fact only")
-	check(Old.env.coop_tasks._talk_vague(1) and Old.env.coop_tasks._spoke_to(1, 777), "an older engine still accepts the general dialog fact")
+	check(Old.env.coop_tasks_requests.talk_vague(1) and Old.env.coop_tasks_requests.spoke_to(1, 777), "an older engine still accepts the general dialog fact")
 	drop_machine(Old)
 end
 
@@ -471,6 +480,35 @@ do
 	check(#Cm.ceasefire == 0 and #Cm.sounds == s0, "a forwarded effect his machine does not allow: not run")
 end
 
+print("== a task cancelled because the whole group died costs its owner no rank and no reputation")
+do
+	-- the world server runs the stock cancel; the stock cancel branch counts tasks_cancelled (stock price: -25 reputation)
+	local wiped = {}
+	Hm.env.coop_wipe = { wipe_cancel_running = function(id) return wiped[id] == true end }
+	Hm.on_fail = Hm.on_fail or {}
+	local function cancel(id, by_wipe)
+		Cm.tm:give_task(id, 777)
+		pump()
+		check(Hm.tm.task_info[id] ~= nil and Hm.env.coop_tasks.taker(id) == 1, "(" .. id .. ": he took it)")
+		Hm.on_fail[id] = function() Hm.env.game_statistics.increment_statistic("tasks_cancelled") end
+		wiped[id] = by_wipe
+		Hm.tm:set_task_cancelled(id)
+		Hm.tm.task_info[id].cancelled_by_actor = true
+		Hm.env.task_manager.task_callback({ get_id = function() return id end }, Hm.env.task.fail)
+		pump()
+		wiped[id], Hm.on_fail[id] = nil, nil
+	end
+	local hs = #Hm.stats
+	cancel("wc_t", true)
+	check(#Hm.stats == hs and Cm.stats[#Cm.stats] == "tasks_cancelled", "the wipe's cancel counts on the owner's machine")
+	check(Cm.stat_price[#Cm.stats].r == 0 and Cm.stat_price[#Cm.stats].p == 0, "with no rank and no reputation (got "
+		.. tostring(Cm.stat_price[#Cm.stats].r) .. ", " .. tostring(Cm.stat_price[#Cm.stats].p) .. ")")
+	cancel("oc_t", false)
+	check(#Hm.stats == hs and Cm.stats[#Cm.stats] == "tasks_cancelled", "his own cancel counts on his machine")
+	check(Cm.stat_price[#Cm.stats].r == nil and Cm.stat_price[#Cm.stats].p == nil, "and keeps the stock price")
+	Hm.env.coop_wipe = nil
+end
+
 print("== malformed map effects are refused before delivery or acknowledgement")
 do
 	local packet = { k = "stat", f = "rank", e = "bounds", q = 1, i = 500 }
@@ -500,7 +538,7 @@ do
 		Hm.handlers.coop_rep_map(Hm.env.coop_main.encode(effect), BRIDGE)
 	end
 	local trust = Hm.env.coop_trust.status().task_map_effect_payload
-	check(trust and trust.failed == #cases, "each malformed effect reaches trust")
+	check(trust and trust.failed == #cases and trust.guard == true, "each malformed effect reaches trust's guard")
 	check(#Hm.sent == sent, "no invalid effect is forwarded or acknowledged")
 	pump()
 	check(Cm.rank == rank and Cm.rept == rept and #Cm.stats == count and #Cm.sounds == sounds, "no invalid effect reaches the player")
@@ -514,9 +552,9 @@ end
 print("== one step per talk: the map server tells the world server each talk it grants (review A-REV-E-2 finding 5)")
 do
 	local T = Hm.env.coop_tasks
-	local real = T.far_talk_new
+	local real = Hm.env.coop_tasks_requests.far_talk_new
 	local heard = {}
-	T.far_talk_new = function(p, n)
+	Hm.env.coop_tasks_requests.far_talk_new = function(p, n)
 		heard[#heard + 1] = tostring(p) .. ":" .. tostring(n)
 		if real then return real(p, n) end
 	end
@@ -564,7 +602,8 @@ do
 	Hm.handlers.coop_talk_new("1:777", BRIDGE + 1)
 	Hm.handlers.coop_talk_new("1:777", 0)
 	local senders = Hm.env.coop_trust.status().task_talk_new_sender
-	check(#heard == n and senders and senders.failed == 3, "a player, an unregistered bridge, peer 0: no word, each through coop_trust")
+	check(#heard == n and senders and senders.failed == 3 and senders.guard == true,
+		"a player, an unregistered bridge, peer 0: no word, each through coop_trust's guard")
 	for _, junk in ipairs({ "2:777", "1:0", "1:65535", "0:777", "65536:777", "1:777:1", "1:7.5", "x:777", "", "1:777\n",
 		string.rep("1", 13), "%s%s%s:777" }) do
 		Hm.handlers.coop_talk_new(junk, BRIDGE)
@@ -572,20 +611,19 @@ do
 	Hm.handlers.coop_talk_new(nil, BRIDGE)
 	Hm.handlers.coop_talk_new(777, BRIDGE)
 	local payloads = Hm.env.coop_trust.status().task_talk_new_payload
-	check(#heard == n and payloads and payloads.failed == 14,
+	check(#heard == n and payloads and payloads.failed == 14 and payloads.guard == true,
 		"another player's (his map has no map server here), junk and out-of-range ids: no word, each through coop_trust")
 	Hm.handlers.coop_talk_new("1:777", BRIDGE)
 	check(#heard == n + 1 and heard[#heard] == "1:777", "the word of his map's bridge reaches the Core")
-	-- these reports are dropped in every trust mode: the shipped settings say "refuse", so the [coop-trust] line says what happens
-	-- (A-REV-E-2 finding 3's rule)
+	-- these reports are dropped in every trust mode: coop_trust guards them, so no shipped policy row names them
 	local fh = io.open("gamedata/configs/mod_system_coop_trust.ltx", "r")
 	local text = fh and fh:read("*a") or ""
 	if fh then fh:close() end
 	for _, name in ipairs({ "task_map_effect_sender", "task_map_effect_size", "task_map_effect_payload", "task_map_ack_sender",
 		"task_map_ack_payload", "task_talk_new_sender", "task_talk_new_payload" }) do
-		check(text:match("\n" .. name .. "%s*=%s*(%w+)") == "refuse", "the shipped policy refuses the dropped check " .. name)
+		check(text:match("\n" .. name .. "%s*=%s*(%w+)") == nil, "the shipped policy has no row for the guarded check " .. name)
 	end
-	T.far_talk_new = real
+	Hm.env.coop_tasks_requests.far_talk_new = real
 	Ms.env.coop_npc_meet, Ms.env.coop.talk_lock_of = nil, nil
 end
 
@@ -623,13 +661,14 @@ do
 	up(good(), BRIDGE + 1)
 	up(good(), 0)
 	local senders = Hm.env.coop_trust.status().task_offer_up_sender
-	check(wo.offers_of(1, "as_t") == nil and senders and senders.failed == 3,
+	check(wo.offers_of(1, "as_t") == nil and senders and senders.failed == 3 and senders.guard == true,
 		"a player, an unregistered bridge, peer 0: nothing noted, each through coop_trust")
 	local junk = { { p = 2 }, { p = 0 }, { p = 1.5 }, { n = 0 }, { n = 65535 }, { i = "unknown_task" }, { i = "as\001t" },
 		{ bt = 1.5 }, { bt = 70000 }, { v = string.rep("x", qc.MAX_BLOB + 1) }, { v = "garbage" }, { f = 2 } }
 	for _, over in ipairs(junk) do up(good(over), BRIDGE) end
 	local payloads = Hm.env.coop_trust.status().task_offer_up_payload
-	check(wo.offers_of(1, "as_t") == nil and wo.offers_of(2, "as_t") == nil and payloads and payloads.failed == #junk,
+	check(wo.offers_of(1, "as_t") == nil and wo.offers_of(2, "as_t") == nil and payloads and payloads.failed == #junk
+		and payloads.guard == true,
 		"another player's (his map is not that bridge's), junk ids, an unknown task, bad vars: nothing noted, each through coop_trust")
 	local plain = good()
 	plain.bt = nil
@@ -642,8 +681,64 @@ do
 	local fh = io.open("gamedata/configs/mod_system_coop_trust.ltx", "r")
 	local text = fh and fh:read("*a") or ""
 	if fh then fh:close() end
-	check(text:match("\ntask_offer_up_sender%s*=%s*(%w+)") == "refuse" and text:match("\ntask_offer_up_payload%s*=%s*(%w+)") == "refuse",
-		"the shipped policy refuses the dropped offer records")
+	check(text:match("\ntask_offer_up_sender%s*=%s*(%w+)") == nil and text:match("\ntask_offer_up_payload%s*=%s*(%w+)") == nil,
+		"the shipped policy has no row for the guarded offer records")
+end
+
+-------------------------------------------------------------------------------
+print("== the world server's record of the map servers' effects it ran stays bounded (map_seen, in the save)")
+do
+	local T = Hm.env.coop_srv_tasks._test or {}
+	local KEEP, MAX, PRUNE = T.SEEN_KEEP_S or 2 * 24 * 3600, T.SEEN_MAX or 10000, T.SEEN_PRUNE_MS or 60000
+	local seen = Hm.env.coop_tasks_rewards.map_seen()
+	local function count() local n = 0 for _ in pairs(seen) do n = n + 1 end return n end
+	local clock = os.time()
+	local real_os = rawget(Hm.env, "os")
+	Hm.env.os = setmetatable({ time = function() return clock end }, { __index = os })
+	local q = 0
+	local function effect(epoch)
+		q = q + 1
+		Hm.handlers.coop_rep_map(Hm.env.coop_main.encode({ k = "stat", f = "rept", e = epoch or "long", q = q, i = 500, n = -1,
+			t = "" }), BRIDGE)
+	end
+	-- a long session: a map server sends one effect after another (kills' statistics, rewards), a minute per thousand; the
+	-- player's machine starts from a fresh record (an earlier case here sent it a hand-made effect number)
+	Cm.env.coop_tasks_mirror.load_answered({})
+	local rept = Cm.rept
+	local N = MAX + 5000
+	collectgarbage("collect")
+	local heap = collectgarbage("count")
+	for i = 1, N do
+		effect()
+		if i % 100 == 0 then pump(); Hm.sent = {}; Ms.sent = {}; Cm.sent = {} end
+		if i % 1000 == 0 then NOW = NOW + PRUNE; clock = clock + 60 end
+	end
+	pump()
+	collectgarbage("collect")
+	print(string.format("  Lua heap %.0f KB -> %.0f KB over %d effects, %d keys kept", heap, collectgarbage("count"), N, count()))
+	check(Cm.rept == rept - N, "every effect reached the player once (" .. (rept - Cm.rept) .. " of " .. N .. ")")
+	check(count() <= MAX + 1000, "the world server keeps at most " .. MAX .. " keys and what came in a minute (" .. count() .. ")")
+	-- the newest are kept: an effect sent again is answered, not run again
+	Hm.handlers.coop_rep_map(Hm.env.coop_main.encode({ k = "stat", f = "rept", e = "long", q = q, i = 500, n = -1, t = "" }), BRIDGE)
+	pump()
+	check(Cm.rept == rept - N, "a recent effect sent again still runs once")
+	-- a key saved before keys had a time counts from now
+	seen["257:legacy:1"] = true
+	NOW = NOW + PRUNE
+	effect("later")
+	check(type(seen["257:legacy:1"]) == "number", "a key saved without its time is kept and timed from now")
+	-- days later every old key goes
+	clock = clock + KEEP + 1
+	NOW = NOW + PRUNE
+	effect("days_later")
+	check(count() == 1 and seen["257:days_later:" .. q] ~= nil,
+		"keys older than " .. KEEP .. " s go: only the newest stays (" .. count() .. ")")
+	local saved = {}
+	Hm.env.coop_tasks.save_effects(saved)
+	Hm.env.coop_tasks.load_effects(saved)
+	check(Hm.env.coop_tasks_rewards.map_seen()["257:days_later:" .. q] ~= nil, "the timed keys survive the save and load")
+	Hm.env.os = real_os
+	pump()
 end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

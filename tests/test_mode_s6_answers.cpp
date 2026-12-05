@@ -184,12 +184,12 @@ const std::map<std::string, HookRow>& s6_real_rows()
 		        "return false;", "return false;", "return false;", "return false;", "return true;", "", "return nullptr;", "return false;"}},
 		{"CoopClientMode", not_mine},
 		{"WorldServerMode",
-		    {"return nullptr;", "return levels::passes_to(type, peer);", "to_bridges(type, payload, lane, kInvalidPeer);",
+		    {"return nullptr;", "return passes_to(type, peer);", "to_bridges(type, payload, lane, kInvalidPeer);",
 		        "return level_bridge(peer) != kInvalidPeer;", "~net::to_peer(bridge, type, payload, lane); return true;",
 		        "return mapserver::is_bridge(from);", "~entities::host_send_place(bridge, &proxy); return true;",
 		        "return mapserver::host_ready(level);", "", "return nullptr;", "return false;"}},
 		{"MapServerMode", // no link (review A-REV-E-1, finding 2: its level session has no LocalLink)
-		    {"return &map_level_side();", "return levels::passes_to(type, peer);", "", "return false;", "return false;",
+		    {"return &map_level_side();", "return passes_to(type, peer);", "", "return false;", "return false;",
 		        "return false;", "return false;", "return true;", "world::host_scan_proxies();",
 		        "return server_load_text(screen_level, world_up);", "return ghost::about_actor(s);"}},
 		{"ServerClientMode",
@@ -206,7 +206,8 @@ void s6_check_real(const char* cls_name)
 	const std::string code =
 	    s6_code(s6_read(src + (coop ? "/xrGame/coop/hostplay/coop_hostplay_mode.cpp" : "/xrGame/coop/srv/coop_srv_mode.cpp")));
 	REQUIRE(!code.empty());
-	const std::string cls = s6_class(code, cls_name);
+	// both co-op modes answer what they share in their common base (CoopModeBase), after their own overrides
+	const std::string cls = s6_class(code, cls_name) + (coop ? s6_class(code, "CoopModeBase") : std::string());
 	REQUIRE(!cls.empty());
 	const HookRow& want = s6_real_rows().at(cls_name);
 	REQUIRE(want.size() == kS6HookCount);

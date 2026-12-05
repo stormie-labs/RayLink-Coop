@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Core: world conditions use same-map player facts; the map leader runs local object actions.
 -- In a co-op the host has the map and the bodies. In a server the map leader has the bodies,
 -- and the world and other maps use player map assignments and the corresponding ALife records.
@@ -6,6 +7,9 @@ local TAG = "npc_presence"
 local ARRIVED = "npc_presence_arrived"
 local MAX_OP = 2147483647
 local MAX_MAP = 255
+-- How long the side that leads the map holds an arrival for a body that is not up yet: as long as the player's
+-- machine itself waits before it gives an arrival up
+local ARRIVAL_WAIT_MS = 10000
 
 local function map_of(vertex)
 	if vertex == nil then return nil end
@@ -44,7 +48,7 @@ local function nearest_story_distance(se)
 			end
 		end
 	end
-	for _, row in ipairs(coop_npc_players.players()) do
+	for _, row in ipairs(coop_util.players()) do
 		if coop_mode.where(row.id) == "away" then
 			local p = coop_npc_players.player(row.id)
 			local body = p and p.standing and p.level == map and p.character and alife_object(p.character)
@@ -64,7 +68,7 @@ local conditions = {
 }
 
 local function wrap_conditions()
-	local mod = coop_mods_core.mod("xr_conditions")
+	local mod = coop_util.module("xr_conditions")
 	for name, compare in pairs(conditions) do
 		coop_mods_core.wrap(mod, name, TAG .. "." .. name, function(original)
 			return function(actor, npc, args)
@@ -81,7 +85,7 @@ local function wrap_conditions()
 end
 
 local function wrap_monster()
-	local mod = coop_mods_core.mod("sr_monster")
+	local mod = coop_util.module("sr_monster")
 	coop_mods_core.wrap(mod and mod.fake_monster, "update", TAG .. ".sr_monster", function(original)
 		return function(self, ...)
 			if not coop_mods_core.active() then return original(self, ...) end
@@ -144,7 +148,7 @@ local function wave_distance(zone, online, points, players)
 end
 
 local function wrap_waves()
-	local effects = coop_mods_core.mod("xr_effects")
+	local effects = coop_util.module("xr_effects")
 	coop_mods_core.wrap(effects, "pri_a28_check_zones", TAG .. ".pri_a28_check_zones", function(original)
 		return function(...)
 			if not coop_mods_core.active() then return original(...) end
@@ -173,7 +177,7 @@ local function wrap_waves()
 	end)
 end
 
-local silos, seen = {}, {}
+local silos, seen, held = {}, {}, {}
 local arrival_due, operation = nil, 0
 local recovery
 
@@ -275,20 +279,62 @@ local function bounded_integer(value, minimum, maximum)
 	if n and n >= minimum and n <= maximum and n % 1 == 0 then return n end
 end
 
-local function receive_arrival(mod, payload, peer)
-	local id = payload and bounded_integer(payload.id, 1, MAX_OP)
-	local map = payload and bounded_integer(payload.map, 0, MAX_MAP)
+-- The player's body here, standing on a known map; nil while it is not up
+local function arrival_body(peer)
 	local actor = local_player(peer)
-	local ready = id and map and actor and map_of(actor:game_vertex_id()) == map
+	if actor and map_of(actor:game_vertex_id()) ~= nil then return actor end
+end
+
+local function apply_arrival(mod, peer, id, map, actor, now)
+	local ready = map_of(actor:game_vertex_id()) == map
 	if not coop_trust.pass("npc_presence_arrival", ready, "peer %s has no usable arrival on this map", tostring(peer)) then return end
-	if not ready then return end -- no authoritative body on which this operation can run
-	local now = time_global()
+	if not ready then return end -- his body stands on another map: the claim cannot run here
 	local ops = seen[peer] or {}
 	if ops[id] then return end
 	seen[peer] = ops
 	ops[id] = now + 120000
 	restore_due(now)
 	protect(mod, actor, now)
+end
+
+local function receive_arrival(mod, payload, peer)
+	local id = payload and bounded_integer(payload.id, 1, MAX_OP)
+	local map = payload and bounded_integer(payload.map, 0, MAX_MAP)
+	local actor = id and map and arrival_body(peer)
+	local now = time_global()
+	if actor then
+		held[peer] = nil -- his latest arrival is judged now
+		return apply_arrival(mod, peer, id, map, actor, now)
+	end
+	-- His request can be here before his body (#1821): the co-op host brings a joiner's character online at his
+	-- WorldLoaded and the level creates it in a later frame, a map server brings it online at the world server's
+	-- in_world, which its frame applies after this frame's events. The side that leads the map waits for the body.
+	if id and map and type(peer) == "number" and coop_mode.leads_here() then
+		local h = held[peer]
+		if not (h and h.id == id) and not (seen[peer] and seen[peer][id]) then
+			held[peer] = { id = id, map = map, until_ms = now + ARRIVAL_WAIT_MS }
+		end
+		return
+	end
+	coop_trust.pass("npc_presence_arrival", false, "peer %s has no usable arrival on this map", tostring(peer))
+end
+
+local function run_held(mod, now)
+	for peer, h in pairs(held) do
+		local in_session = coop_npc_players.player(peer) ~= nil
+		local actor = in_session and arrival_body(peer)
+		if not in_session then
+			-- he left the session inside the wait: an honest disconnect is no refused claim in [coop-trust]
+			held[peer] = nil
+		elseif actor then
+			held[peer] = nil
+			apply_arrival(mod, peer, h.id, h.map, actor, now)
+		elseif now > h.until_ms then
+			held[peer] = nil
+			coop_trust.pass("npc_presence_arrival", false, "peer %s (%s) has no standing body here %d s after his arrival",
+				tostring(peer), tostring(coop_mode.where(peer)), ARRIVAL_WAIT_MS / 1000)
+		end
+	end
 end
 
 local function mark_arrived()
@@ -304,9 +350,16 @@ local function update_safespawn(mod)
 		end
 		recovery = nil
 	end
-	if not active then restore_due(math.huge); return end
+	if not active then
+		if next(held) then held = {} end
+		restore_due(math.huge)
+		return
+	end
 	local now = time_global()
-	if coop_mode.leads_here() then restore_due(now) end
+	if coop_mode.leads_here() then
+		restore_due(now)
+		run_held(mod, now)
+	end
 	for peer, ops in pairs(seen) do
 		for id, expiry in pairs(ops) do if expiry <= now then ops[id] = nil end end
 		if not next(ops) then seen[peer] = nil end
@@ -314,11 +367,14 @@ local function update_safespawn(mod)
 	if not arrival_due or now < arrival_due then return end
 	-- A player's machine is in the decider's world once it is Live, which a held load puts off long after its first
 	-- update: the arrival counts from then, so the wait does not use up its window
-	if coop_mode.is_player_mirror() and not coop_mods_core.live_client() then
+	if coop_mode.is_player_mirror() and not coop_mods_core.live_player_mirror() then
 		arrival_due = now + 1000
 		return
 	end
-	if not coop_mode.actor_is_player() or now > arrival_due + 10000 then arrival_due = nil; return end
+	if not coop_mode.actor_is_player() or now > arrival_due + 10000 then
+		arrival_due = nil
+		return
+	end
 	local peer = coop_mods_core.self_peer()
 	local actor = local_player(peer)
 	local map = actor and map_of(actor:game_vertex_id())
@@ -334,7 +390,7 @@ local function update_safespawn(mod)
 end
 
 local function install_safespawn()
-	local mod = coop_mods_core.mod("safespawn")
+	local mod = coop_util.module("safespawn")
 	if not (mod and coop_mods_core.fn(mod, "get_config")) then return end
 	if not coop_mods_core.wrap(mod, "perform_silo", TAG .. ".safespawn", function(original)
 		return function(...)
@@ -349,11 +405,12 @@ local function install_safespawn()
 	RegisterScriptCallback("actor_on_update", function() update_safespawn(mod) end)
 	RegisterScriptCallback("save_state", save_silos)
 	RegisterScriptCallback("load_state", function(m_data)
-		silos, seen = {}, {}
+		silos, seen, held = {}, {}, {}
 		recovery = type(m_data.coop_npc_presence_silos) == "table" and m_data.coop_npc_presence_silos or nil
 	end)
 	RegisterScriptCallback("on_level_changing", function()
 		arrival_due = nil
+		held = {} -- made for the world that goes
 		if coop_mode.leads_here() then restore_due(math.huge) end
 	end)
 end

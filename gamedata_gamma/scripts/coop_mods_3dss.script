@@ -1,0 +1,617 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- 410- 3DSS for GAMMA (z_3dss_thermal_battery, z_3dss_silencer_condition, scripted_canted_irons, z_mark_switch,
+-- magnifier_switch): battery extraction, canted scope removal, silencer installation and the item riders of the marks,
+-- canted sights and magnifier.
+-- The player's level authority handles extraction, whatever its own MCM battery switch says (that switch is each
+-- player's setting). The other two actions use the native
+-- create/attach requests and keep the mod's condition transfer pending until they settle.
+-- The per-weapon states of the Mark Switch, the canted sights and the magnifier travel as item riders of
+-- coop_economy_mdata, declared at game start before the first load and inventory poll, only where the script is installed.
+-- The scope FOVs (scope_fov_mcm), the camo unlocks (z_3dss_gamma_camo_system), the hidden bones (z_3dss_hide_bones) and
+-- the reticle profiles (z_3dss_reticle_profiles) are each player's own records of coop_mods_pdata.
+-- The camo a weapon wears (z_3dss_gamma_camo_system select_camo, assign_drop_camo for an NPC's gun) is an item rider of
+-- coop_mods_item_state (coop_weapon_camo): it travels with the weapon, its save and its clones.
+
+local api = rawget(_G, "coop")
+local THERMAL, SILENCER = "z_3dss_thermal_battery", "z_3dss_silencer_condition"
+local INJECTOR, CANTED, UTILS = "custom_functor_autoinject", "scripted_canted_irons", "utils_item"
+local REQUIRED, OPTIONAL = { required = true }, { required = false }
+local RESOLVED, UNRESOLVED = { required = true, present = true }, { required = true, present = false }
+local FUNCTOR, BATT = "3dss_remove_thermal_battery", "3dss_batt"
+local WAIT_MS = 10000
+local battery, scopes, silencers = nil, {}, {}
+local used_silencers = {}
+local installed = {}
+
+local core = coop_mods_core
+local xchg = coop_mods_xchg
+local pdata = coop_mods_pdata
+local function own(obj)
+	return obj and db.actor and core.root_of(obj:id()) == db.actor:id()
+end
+
+local function player()
+	return core.active() and coop_mode.actor_is_player()
+end
+
+local function report(step, err) core.report("xchg_3dss", step, err) end
+
+-- The mod's "thermal battery feature" switch (MCM) is each player's own setting: it decides whether that player's menu
+-- offers an extraction. While the decider serves a player's extraction it reads the battery whatever its own switch says.
+local serving = false
+local switch_wrapped = false
+
+local function install_switch(mod)
+	if switch_wrapped then return end
+	switch_wrapped = true
+	local label = "3DSS battery switch"
+	if not core.fn(mod, "battery_enabled") then
+		core.wrap(mod, "battery_enabled", label, nil, THERMAL, { inactive = true, reason = "no battery switch in this version" })
+		return
+	end
+	core.wrap(mod, "battery_enabled", label, function(orig)
+		return function(...)
+			if serving then return true end
+			return orig(...)
+		end
+	end, THERMAL, REQUIRED)
+end
+
+local function read_served(read, obj)
+	serving = true
+	local ok, value, slot, section = pcall(read, obj)
+	serving = false
+	if not ok then error(value, 0) end
+	return value, slot, section
+end
+
+-- 3DSS keeps its selection and state setters private. Use the same functions for
+-- built-in, main and canted sights, including its versioned loose-sight records.
+local function thermal_helpers()
+	local mod = core.mod(THERMAL)
+	local point = "3DSS battery prerequisites"
+	if not core.wrap(mod, "<script>", point, nil, THERMAL, OPTIONAL) then return nil end
+	local has_start, start = core.wrap(mod, "on_game_start", point, nil, THERMAL, REQUIRED)
+	local patches = core.upvalue(start, "install_patches")
+	local has_patches = has_start and core.wrap(mod, "install_patches", point, nil, THERMAL,
+		type(patches) == "function" and RESOLVED or UNRESOLVED)
+	local functor = core.upvalue(patches, "install_battery_functor")
+	local has_functor = has_patches and core.wrap(mod, "install_battery_functor", point, nil, THERMAL,
+		type(functor) == "function" and RESOLVED or UNRESOLVED)
+	local action = core.upvalue(functor, "remove_battery")
+	local has_action = has_functor and core.wrap(mod, "remove_battery", point, nil, THERMAL,
+		type(action) == "function" and RESOLVED or UNRESOLVED)
+	local label = core.upvalue(functor, "battery_remove_name")
+	local has_label = has_functor and core.wrap(mod, "battery_remove_name", point, nil, THERMAL,
+		label and RESOLVED or UNRESOLVED)
+	local read = core.upvalue(action, "removable_charge")
+	local has_read = has_action and core.wrap(mod, "removable_charge", point, nil, THERMAL,
+		type(read) == "function" and RESOLVED or UNRESOLVED)
+	local loose, loose_holder, loose_index = core.upvalue(action, "set_loose_charge")
+	local has_loose = has_action and core.wrap(mod, "set_loose_charge", point, nil, THERMAL,
+		type(loose) == "function" and RESOLVED or UNRESOLVED)
+	local loose_read, read_holder, read_index = core.upvalue(read, "loose_charge")
+	local has_loose_read = has_read and core.wrap(mod, "loose_charge", point, nil, THERMAL,
+		loose_read and RESOLVED or UNRESOLVED)
+	local slot = core.upvalue(action, "set_slot_entry")
+	local has_slot = has_action and core.wrap(mod, "set_slot_entry", point, nil, THERMAL,
+		slot and RESOLVED or UNRESOLVED)
+	local refresh = core.upvalue(action, "refresh_shader_if_needed")
+	local has_canted, canted_removed = core.wrap(mod, "on_canted_removed", point, nil, THERMAL, REQUIRED)
+	local entry = core.upvalue(canted_removed, "get_slot_entry")
+	local has_entry = has_canted and core.wrap(mod, "get_slot_entry", point, nil, THERMAL,
+		entry and RESOLVED or UNRESOLVED)
+	local read_state = core.upvalue(loose, "read_state")
+	local has_read_state = has_loose and core.wrap(mod, "read_state", point, nil, THERMAL,
+		read_state and RESOLVED or UNRESOLVED)
+	local write_state = core.upvalue(loose, "write_state")
+	local has_write_state = has_loose and core.wrap(mod, "write_state", point, nil, THERMAL,
+		write_state and RESOLVED or UNRESOLVED)
+	local object_section = core.upvalue(loose, "object_section")
+	local has_object_section = has_loose and core.wrap(mod, "object_section", point, nil, THERMAL,
+		object_section and RESOLVED or UNRESOLVED)
+	if not (has_label and has_loose_read and has_slot and has_entry and has_read_state and has_write_state and has_object_section) then
+		return nil
+	end
+	local function read_condition(obj)
+		if not core.active() then return loose_read(obj) end
+		local installed = entry(obj, "loose")
+		-- A fresh scope may have ordinary item condition even though it has never held a battery.
+		if not (installed and installed.section == obj:section()) then return 0 end
+		return obj:condition()
+	end
+	local function write_condition(item, section, value)
+		if not core.active() then return loose(item, section, value) end
+		if not item then return false end
+		value = math.max(0, math.min(1, tonumber(value) or 0))
+		local obj = type(item.set_condition) == "function" and item or level.object_by_id(item.id)
+		if obj then
+			obj:set_condition(value)
+			if math.abs(obj:condition() - value) > 0.00001 then return false end
+		elseif coop_mode.is_player_mirror() then
+			-- A native detach can produce a lease placeholder before the local item
+			-- exists. Use the stock ItemProcessor for its owner's deferred condition.
+			if not (db.actor and item.parent_id == db.actor:id() and alife_process_item) then return false end
+			alife_process_item(section or object_section(item), item.id, { cond = value })
+		elseif not (api.items and api.items.set_initial and api.items.set_initial(item.id, { condition = value })) then
+			return false
+		end
+		local state = read_state(item)
+		state.loose = { section = section or object_section(item) }
+		write_state(item, state)
+		return true
+	end
+	debug.setupvalue(read_holder, read_index, read_condition)
+	debug.setupvalue(loose_holder, loose_index, write_condition)
+	install_switch(mod)
+	return { mod = mod, label = label, action = action, read = read, loose = write_condition, slot = slot, entry = entry,
+		refresh = refresh }
+end
+
+local function battery_section()
+	return core.upvalue(battery.action, "battery_section")
+end
+
+local function battery_source(t, from, who)
+	local id = core.wire_id(t.src)
+	if id == nil or t.key ~= t.src then return nil, "bad source id" end
+	local obj = level.object_by_id(id)
+	if not (obj and who and core.root_of(id) == who:id() and core.holder_peer(id) == from and coop_mode.writes(id)) then
+		return nil, "source not owned"
+	end
+	return obj
+end
+
+local function serve_battery()
+	xchg.serve(BATT, {
+		check = function(t, from, who)
+			local obj, why = battery_source(t, from, who)
+			return obj ~= nil, why -- coop_mods_xchg calls coop_trust.pass before reserve runs.
+		end,
+		reserve = function(t, from, who)
+			local obj, why = battery_source(t, from, who)
+			if not obj then return nil, why end
+			battery = battery or thermal_helpers()
+			if not battery then return nil, "no battery adapter" end
+			local id = obj:id()
+			if scopes[id] then return nil, "scope pending" end
+			return { ids = { id }, obj = obj }
+		end,
+		commit = function(_, from, _who, token)
+			local obj = token.obj
+			local value, slot, section = read_served(battery.read, obj)
+			if not value then return false, "no charge" end
+			token.value, token.slot, token.section = value, slot, section
+			if slot then
+				battery.slot(obj, slot, section, 0)
+				local current = battery.entry(obj, slot)
+				if not current or current.charge ~= 0 then return false, "charge" end
+			elseif not battery.loose(obj, section, 0) then
+				return false, "charge"
+			end
+			if not core.give(from, battery_section(), value) then return false, "create" end
+			return true, { slot = slot or "loose", section = section }
+		end,
+		rollback = function(_, _, _, token)
+			if token.value == nil then return end
+			if token.slot then battery.slot(token.obj, token.slot, token.section, token.value)
+			else battery.loose(token.obj, token.section, token.value) end
+		end,
+	})
+end
+
+local function battery_menu(orig, obj, ...)
+	if core.active() and (not player() or not own(obj) or scopes[obj:id()]) then return nil end
+	return orig(obj, ...)
+end
+
+local function battery_action(orig, obj, ...)
+	if not core.active() then return orig(obj, ...) end
+	if not (player() and own(obj)) or scopes[obj:id()] then return end
+	local id, source_section = core.hid(obj:id()), obj:section()
+	if id == nil or xchg.busy(BATT, id) then return end
+	xchg.ask(BATT, { key = id, src = id }, function(ok, result)
+		if not ok then return end
+		local local_id = core.lid(id)
+		local source = local_id and level.object_by_id(local_id)
+		if not (type(result) == "table" and own(source) and source:section() == source_section) then return end
+		local slot = result.slot
+		if slot == "loose" or slot == "main" or slot == "canted" then
+			local entry = battery.entry(source, slot)
+			if entry and entry.section == result.section then
+				if slot ~= "loose" and battery.refresh then battery.refresh(source, slot, 0, true) end
+			end
+		end
+		if actor_effects then actor_effects.play_item_fx(battery_section()) end
+		utils_obj.play_sound("interface\\inv_batt")
+	end)
+end
+
+local function battery_busy(obj)
+	if not obj then return false end
+	local id = obj:id()
+	return scopes[id] ~= nil or xchg.busy(BATT, core.hid(id))
+end
+
+local function guard_battery_writes()
+	local mod = battery.mod
+	local drag = core.fn(mod, "on_item_drag_dropped")
+	if core.wrap(mod, "on_item_drag_dropped", "3DSS battery pending exchange", function(orig)
+		return function(first, second, ...)
+			if player() and (battery_busy(first) or battery_busy(second)) then return end
+			return orig(first, second, ...)
+		end
+	end) then
+		core.swap_callback("ActorMenu_on_item_drag_drop", drag, mod.on_item_drag_dropped)
+	end
+	local start = core.upvalue(mod.on_game_start, "start_drain_event")
+	local tick = core.upvalue(start, "drain_tick_callback")
+	local drain, holder, index = core.upvalue(tick, "drain_active_scope")
+	if drain then
+		debug.setupvalue(holder, index, function(elapsed)
+			if player() and db.actor and battery_busy(db.actor:active_item()) then return end
+			return drain(elapsed)
+		end)
+	else
+		local key = type(start) ~= "function" and "start_drain_event"
+			or type(tick) ~= "function" and "drain_tick_callback" or "drain_active_scope"
+		core.wrap(mod, key, "3DSS battery drain guard", nil, THERMAL, UNRESOLVED)
+	end
+end
+
+local function install_battery()
+	battery = battery or thermal_helpers()
+	if not battery then return end
+	local functors = core.mod(INJECTOR)
+	if not core.wrap(functors, "add_functor", "3DSS battery functor injector", nil, INJECTOR, REQUIRED) then return end
+	local inventory = core.mod("ui_inventory")
+	local gui = inventory and inventory.GUI
+	local find = core.fn(gui, "get_functor_by_name")
+	local handlers = find and find(gui, FUNCTOR)
+	local registered = handlers ~= nil
+	handlers = handlers or { cond_name = battery.label, func_name = battery.label, cond_action = battery.label,
+		func_action = battery.action }
+	for _, key in ipairs({ "cond_name", "func_name", "cond_action", "func_action" }) do
+		core.wrap(handlers, key, "3DSS battery " .. key, function(orig)
+			local run = key == "func_action" and battery_action or battery_menu
+			return function(...) return run(orig, ...) end
+		end)
+	end
+	if not registered then
+		functors.add_functor(FUNCTOR, handlers.cond_name, handlers.func_name, handlers.cond_action, handlers.func_action, true)
+	end
+	installed.battery = true
+	guard_battery_writes()
+end
+
+-- On a mirror the returned object is provisional until lease_waiting goes false.
+-- Keep the sight mounted until then. Replay the single create inside remove_irons
+-- with the actual result, so its bookkeeping and the 3DSS callback still run.
+local function complete_scope(p)
+	if not p.target then return end
+	local se = alife_object(p.target)
+	if not se then scopes[p.id] = nil return end -- refused create
+	if p.mirror and api.lease_waiting(p.target) then return end
+	scopes[p.id] = nil
+	local owner, weapon = db.actor, level.object_by_id(p.id)
+	if not (owner and owner:id() == p.owner and se.parent_id == p.owner and se:section_name() == p.section) then return end
+	if not own(weapon) or p.canted.get_installed_section(weapon) ~= p.section then
+		alife_release(se)
+		return
+	end
+	local create, supplied = _G.alife_create_item, false
+	_G.alife_create_item = function(section, parent, ...)
+		if not supplied and section == p.section and parent and parent:id() == p.owner then
+			supplied = true
+			return se
+		end
+		return create(section, parent, ...)
+	end
+	local ok, err = pcall(p.remove, weapon, unpack(p.args, 1, p.args.n))
+	_G.alife_create_item = create
+	if not ok then report("canted removal", err) end
+	if not supplied then alife_release(se) return end
+	-- The thermal wrapper restores its snapshot if it did not see the create
+	-- through its own spawn hook. Give it the exact result after it has returned.
+	battery.mod.on_canted_removed(weapon, se, p.section)
+end
+
+local function scope_guard(canted, orig)
+	return function(weapon, ...)
+		if not player() or not weapon then return orig(weapon, ...) end
+		local id = weapon:id()
+		if scopes[id] then return end
+		local entry = battery.entry(weapon, "canted")
+		local section = canted.get_installed_section(weapon)
+		if not entry or not section or entry.section ~= section then return orig(weapon, ...) end
+		if not own(weapon) or xchg.busy(BATT, core.hid(id)) then return end
+		local mirror = coop_mode.is_player_mirror()
+		if mirror and (not api.lease_ids or not api.lease_waiting or api.lease_ids() < 1 or api.lease_waiting(id)) then return end
+		local p = { id = id, owner = db.actor:id(), section = section, charge = entry.charge, canted = canted, remove = orig,
+			mirror = mirror, args = core.pack(...) }
+		scopes[id] = p
+		if mirror then
+			xchg.after_made(section, p.owner, function(made)
+				if scopes[id] == p and made == p.target then complete_scope(p) end
+			end)
+		end
+		local ok, se = pcall(alife_create_item, section, db.actor, { cond = p.charge })
+		if not ok then report("canted create", se) end
+		p.target = ok and se and se.id
+		if not p.target then scopes[id] = nil return end
+		complete_scope(p)
+	end
+end
+
+local function install_scope()
+	if not battery then return end
+	local canted = core.mod(CANTED)
+	if not core.wrap(canted, "get_installed_section", "3DSS canted removal", nil, CANTED, OPTIONAL) then return end
+	installed.scope = core.wrap(canted, "remove_irons", "3DSS canted removal", function(orig)
+		return scope_guard(canted, orig)
+	end, CANTED, REQUIRED)
+	if not installed.scope then return end
+	-- Replacement installs call remove_irons and continue regardless of its result.
+	-- A powered canted sight must finish its own detach first.
+	for _, key in ipairs({ "install_irons", "install_rds_pos1", "install_rds_pos2", "install_rds_pos3" }) do
+		core.wrap(canted, key, "3DSS canted " .. key, function(orig)
+			return function(item, weapon, ...)
+				local target = weapon
+				if player() then
+					target = target or (db.actor and db.actor:active_item())
+					if target and (scopes[target:id()] or (canted.get_installed_section(target) and battery.entry(target, "canted"))) then
+						return
+					end
+				end
+				return orig(item, weapon, ...)
+			end
+		end, CANTED, REQUIRED)
+	end
+end
+
+local function finish_silencer(p)
+	if silencers[p.weapon] ~= p then return end
+	local weapon = level.object_by_id(p.weapon)
+	if p.gone and own(weapon) and weapon:section() == p.weapon_section
+		and p.utils.get_attached_silencer(weapon) == p.section
+	then
+		local current = coop_mods_items.native_silencer_state(weapon, false)
+		local wear = p.wear + math.max(0, p.baseline - current)
+		p.write(weapon, { section = p.section, condition = math.max(0, p.condition - wear) })
+	elseif not p.failed and time_global() < p.deadline then
+		return
+	end
+	silencers[p.weapon], used_silencers[p.item] = nil, nil
+end
+
+local function install_silencer()
+	local mod = core.mod(SILENCER)
+	local point = "3DSS silencer prerequisites"
+	if not core.wrap(mod, "<script>", point, nil, SILENCER, OPTIONAL) then return end
+	local utils = core.mod(UTILS)
+	if not core.wrap(utils, "<script>", "3DSS silencer item utilities", nil, UTILS, REQUIRED) then return end
+	local fired = core.upvalue(mod.on_game_start, "actor_on_weapon_fired")
+	if not core.wrap(mod, "actor_on_weapon_fired", point, nil, SILENCER,
+		type(fired) == "function" and RESOLVED or UNRESOLVED) then return end
+	local per_shot = core.upvalue(fired, "condition_per_shot")
+	local enabled = core.upvalue(fired, "silencer_wear_enabled")
+	local write = core.upvalue(fired, "write_state")
+	local has_per_shot = core.wrap(mod, "condition_per_shot", point, nil, SILENCER, per_shot and RESOLVED or UNRESOLVED)
+	local has_enabled = core.wrap(mod, "silencer_wear_enabled", point, nil, SILENCER, enabled and RESOLVED or UNRESOLVED)
+	local has_write = core.wrap(mod, "write_state", point, nil, SILENCER, write and RESOLVED or UNRESOLVED)
+	if not (has_per_shot and has_enabled and has_write) then return end
+	installed.silencer = core.wrap(utils, "attach_addon", "3DSS silencer attachment", function(orig)
+		return function(weapon, item, kind, ...)
+			if not player() or kind ~= "sil" or not (weapon and item) then return orig(weapon, item, kind, ...) end
+			local wid, id = weapon:id(), item:id()
+			if silencers[wid] or used_silencers[id] or not own(weapon) or not own(item) then return end
+			local section = item:section()
+			if not IsItem("sil", section) or utils.get_attached_silencer(weapon) then
+				return orig(weapon, item, kind, ...)
+			end
+			local p = { weapon = wid, weapon_section = weapon:section(), item = id, section = section, utils = utils,
+				condition = math.max(0, math.min(1, item:condition())), write = write, wear = 0,
+				deadline = time_global() + WAIT_MS }
+			local result = core.pack(orig(weapon, item, kind, ...))
+			if result[1] == false then return unpack(result, 1, result.n) end
+			p.baseline = coop_mods_items.native_silencer_state(weapon, false)
+			silencers[wid], used_silencers[id] = p, p
+			xchg.after_gone(id, function(gone)
+				p.gone, p.failed = gone, not gone
+				finish_silencer(p)
+			end, WAIT_MS)
+			return unpack(result, 1, result.n)
+		end
+	end)
+	if not installed.silencer then return end
+	core.swap_callback("actor_on_weapon_fired", fired, function(actor, weapon, ...)
+		local p = player() and weapon and silencers[weapon:id()]
+		if not p or utils.get_attached_silencer(weapon) ~= p.section then return fired(actor, weapon, ...) end
+		if enabled() and IsWeapon(weapon) and not weapon:weapon_in_grenade_mode() then
+			p.wear = p.wear + per_shot(p.section)
+		end
+	end)
+	core.wrap(utils, "detach_addon", "3DSS silencer pending attachment", function(orig)
+		return function(weapon, item, kind, ...)
+			if player() and kind == "sil" and weapon and silencers[weapon:id()] then return end
+			return orig(weapon, item, kind, ...)
+		end
+	end)
+end
+
+local function update()
+	if not core.active() then return end
+	if not installed.battery then core.install("xchg_3dss", "battery functor", install_battery) end
+	if not installed.scope then core.install("xchg_3dss", "canted hook", install_scope) end
+	if not installed.silencer then core.install("xchg_3dss", "silencer hook", install_silencer) end
+	for _, p in pairs(scopes) do complete_scope(p) end -- an already-online lease may predate after_made's next poll
+	for _, p in pairs(silencers) do
+		if p.gone then finish_silencer(p) end -- the attachment itself can replicate after the removal
+	end
+end
+
+-- { script, rider key }: the key is the mod's own name for the per-weapon table (saved and on the wire as it is)
+local ITEM_KEYS = {
+	{ "z_mark_switch", "mark_switch_current_marks" },
+	{ "scripted_canted_irons", "scripted_canted_irons" },
+	{ "magnifier_switch", "magnifier_switch_bone_states" },
+}
+
+local function declare_item_keys()
+	for _, e in ipairs(ITEM_KEYS) do
+		if rawget(_G, e[1]) or coop_util.module(e[1]) then coop_economy_mdata.declare_item_key(e[2]) end
+	end
+end
+
+-- scope_fov_mcm.save_state is a file local (FOVs per weapon / per grenade launcher, keyed by section): its own save run on
+-- a scratch table gives exactly what its next save would write
+local function install_scope_prefs()
+	local script, save_name = "scope_fov_mcm", "save_state"
+	pdata.register_saved(script, save_name, { "snk_saved_hud_fov", "snk_saved_gl_fov" },
+		"misc.prefs." .. script .. "." .. save_name)
+end
+
+-- The <script> probe and status label of each mod as before ("pdata_gamma.<script>", optional), the error reported under
+-- the same tag.
+local function install(name, step)
+	if installed[name] then return end
+	local ok, why = pcall(function()
+		local module = core.mod(name)
+		if not core.wrap(module, "<script>", "pdata_gamma." .. name, nil, name, { required = false }) then return end
+		step(module)
+		installed[name] = true
+	end)
+	if not ok then core.report("pdata_gamma", name, why) end
+end
+
+local function camo(module)
+	local subs = { "unlocked_sections", "unlocked_ids", "unlocked_named_ids", "starting_faction" }
+	pdata.register("z_3dss_gamma_camo_system", {
+		subs = subs,
+		prime = { "z_3dss_gamma_camo_system" },
+	})
+	local wrapped, original = core.wrap(module, "load_state", "z_3dss_gamma_camo_system.load_state", function(orig)
+		return function(m, ...)
+			local data = m.z_3dss_gamma_camo_system
+			if player() and type(data) == "table" and not data.selections then
+				-- The mod uses selections as its new-format sentinel. Pdata can
+				-- add personal subs to an empty/legacy world save; without the
+				-- sentinel the mod discards them as though they were item ids.
+				-- Normalize only the argument, preserving all legacy item state.
+				local personal = {}
+				for _, key in ipairs(subs) do personal[key] = true end
+				local normalized = { selections = {} }
+				for key, value in pairs(data) do
+					if personal[key] then normalized[key] = value
+					else normalized.selections[key] = value end
+				end
+				return orig({ z_3dss_gamma_camo_system = normalized }, ...)
+			end
+			return orig(m, ...)
+		end
+	end)
+	if wrapped then core.swap_callback("load_state", original, module.load_state) end
+end
+
+-------------------------------------------------------------------------------
+-- The camo rider
+-------------------------------------------------------------------------------
+local CAMO, CAMO_KEY = "z_3dss_gamma_camo_system", "coop_weapon_camo"
+local rider_installed = false
+
+-- A record carries a selection or its clear: the camo file and section the mod paints from, and the SP-34 variant.
+local function camo_copy(value)
+	if value == nil or value == false then return false end
+	if type(value) ~= "table" then return nil end
+	local out = {}
+	for k, v in pairs(value) do
+		if (k ~= "file" and k ~= "section" and k ~= "sp34_variant") or type(v) ~= "string" or #v > 256 or #v == 0 then return nil end
+		out[k] = v
+	end
+	if (out.file == nil) ~= (out.section == nil) then return nil end
+	if out.sp34_variant and out.sp34_variant ~= "fde" and out.sp34_variant ~= "black" then return nil end
+	return out
+end
+
+-- The mod's public snapshot exposes the live selections reference, including
+-- after load_state replaces it. Avoid an upvalue scan for each inventory item.
+local function camo_live(mod)
+	if mod.save_state then
+		local snapshot = {}
+		mod.save_state(snapshot)
+		local state = snapshot[CAMO]
+		return state and state.selections
+	end
+end
+
+-- The mod paints the weapon with its selection again, or with the default when it has none.
+local function camo_refresh(mod, obj)
+	if not mod.refresh_camo then return false end
+	if not mod.refresh_camo(obj) then
+		local apply_default = core.find_local(mod, "apply_selected")
+		if apply_default then apply_default(obj) end
+	end
+	return true
+end
+
+-- The rider and the two changes of it: a player's selection and the authority's roll of an NPC's camo. Runs in every
+-- process before coop_mods_item_state installs its riders (this file sorts before it); each wrapper asks at call time.
+local function install_rider()
+	if rider_installed then return end
+	rider_installed = true
+	local state = core.mod("coop_mods_item_state")
+	if not state then return end
+	state.add_rider({ key = CAMO_KEY, module = CAMO, field = "selected_by_weapon", label = "3DSS camo", copy = camo_copy,
+		live = camo_live, refresh = camo_refresh })
+	local camo = core.mod(CAMO)
+	local select_label = "item_state." .. CAMO .. ".select_camo"
+	if not camo then
+		core.wrap(camo, "select_camo", select_label, nil, CAMO, OPTIONAL)
+		core.wrap(camo, "assign_drop_camo", "item_state.npc_camo", nil, CAMO, OPTIONAL)
+		return
+	end
+	core.wrap(camo, "select_camo", select_label, function(orig)
+		return function(obj, ...)
+			if not core.active() then return orig(obj, ...) end
+			local target = obj
+			if not target and db.actor and db.actor.active_item then target = db.actor:active_item() end
+			local id = type(target) == "number" and target or target and target:id()
+			if id then state.observe(id) end
+			local result = orig(obj, ...)
+			state.capture_rider(CAMO_KEY, id)
+			return result
+		end
+	end, CAMO, OPTIONAL)
+	core.wrap(camo, "assign_drop_camo", "item_state.npc_camo", function(orig)
+		return function(obj, ...)
+			if not core.active() then return orig(obj, ...) end
+			if not coop_mode.leads_here() then return false end
+			if obj then state.observe(obj:id()) end
+			local result = orig(obj, ...)
+			if obj then state.capture_rider(CAMO_KEY, obj:id(), true) end
+			return result
+		end
+	end, CAMO, OPTIONAL)
+end
+
+local function bones(module)
+	pdata.register("z_3dss_hide_bones", { prime = { "z_3dss_hide_bones" } })
+end
+
+local function reticles(module)
+	pdata.register("z_3dss_reticle_profiles", { prime = { "z_3dss_reticle_profiles" } })
+end
+
+function on_game_start()
+	core.install("item_state", "mods", install_rider)
+	if not api then return end
+	core.install("xchg_3dss", "item keys", declare_item_keys)
+	core.install("xchg_3dss", "scope prefs", install_scope_prefs)
+	install("z_3dss_gamma_camo_system", camo)
+	install("z_3dss_hide_bones", bones)
+	install("z_3dss_reticle_profiles", reticles)
+	core.install("xchg_3dss", "battery exchange", serve_battery)
+	core.install("xchg_3dss", "actor update", function() RegisterScriptCallback("actor_on_update", update) end)
+end
+
+_test = { install_rider = install_rider }

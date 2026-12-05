@@ -1,24 +1,27 @@
 -- Stand b57h (the progress keeper's case, fixed there in 75ea1c58): a Co-op host starts its session after its level is up
 -- (coop_manager.cpp autostart waits for level_ready; the in-game Host comes later still), and its load_state comes before
--- that. coop_mods_misc restored its personal records (personal_state: the last helmet, the NVG gain and direction, the
--- FDDA outfit memory, the exo-powers cooldown, the rain drops) only at a load_state with a session: on a Co-op host none
--- came back, the helmet hotkey forgot the helmet taken off before the save, and the next save in the session wrote the
--- mods' defaults over the records. Real mod functions (the review corpus), as in test_mods_pdata_misc.
+-- that. The adapters restored their personal records (personal_state: the last helmet, the NVG gain and direction, the
+-- FDDA outfit memory in coop_mods_fdda; the exo-powers cooldown in coop_mods_powered_exos; the rain drops in the stock joint
+-- coop_mods_fixes) only at a load_state with a session: on a Co-op host none came back, the helmet hotkey forgot the helmet
+-- taken off before the save, and the next save in the session wrote the mods' defaults over the records. Real mod functions
+-- (as G.A.M.M.A. runs them), as in test_mods_pdata_misc. coop_mods_pdata.personal_state restores them all: one copy of the
+-- save and pdata's own frame handler waiting for the session, whatever the number of records and adapters.
 local function read(path)
 	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s
 end
-local corpus = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
+local function gamma(name) return (build_script("gamma", name)) end
 local function func(src, name)
 	return assert(src:match("(function " .. name:gsub("([%.:])", "%%%1") .. "%b().-\nend)"), name)
 end
-local helmet_src = read(corpus .. "liz_fdda_redone_headgear_animations_hotkey.script")
-local outfit_src = read(corpus .. "liz_fdda_redone_outfit.script")
-local nvg_src = read(corpus .. "z_beefs_nvgs.script")
-local exo_src = read(corpus .. "exo_powers.script")
-local rain_src = read("temp/stock_scripts/scripts/level_environment.script")
+local helmet_src = read(gamma("liz_fdda_redone_headgear_animations_hotkey"))
+local outfit_src = read(gamma("liz_fdda_redone_outfit"))
+local nvg_src = read(gamma("z_beefs_nvgs"))
+local exo_src = read(gamma("exo_powers"))
+local rain_src = read(gamma("level_environment"))
 local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 
@@ -105,7 +108,9 @@ function update_settings() effects_droplets_enabled = true end
 function actor_on_first_update() end
 function actor_on_update() end
 ]] .. func(rain_src, "on_game_start"))
-	MODS_FILES = { "coop_mods_core", "coop_mods_misc", "coop_mods_pdata" }
+	-- the FDDA records come from its adapter (its old and new name: whichever is on disk)
+	MODS_FILES = listed_present({ "coop_mods_core", "coop_mods_fdda", "coop_mods_fixes", "coop_mods_pdata",
+		"coop_mods_powered_exos", "coop_mods_xchg_fdda" })
 	start_all()
 	modes.install(coop_mode, mode)
 	H.on_game_start(); O.on_game_start(); O.initialize()
@@ -121,6 +126,11 @@ function actor_on_update() end
 		return local_value(N, "nvg_gain_current") == 1 and local_value(N, "gain_directionality") == true
 			and not O.memory_contain("outfit_a") and not O.memory_contain("outfit_b")
 			and not local_value(X, "on_cooldown") and TIMEEV["exo_powers:deactivate_power"] == nil
+	end
+	-- the records of coop_mods_powered_exos and coop_mods_fixes alone
+	local function own_saved(m)
+		return m.coop_misc_exo_cooldown_ms == 13000
+			and type(m.r2_drops_control) == "table" and m.r2_drops_control[1] == 0.4 and m.r2_drops_control[2] == 0.1
 	end
 	local function none_saved(m)
 		for _, key in ipairs(KEYS) do if m[key] ~= nil then return false end end
@@ -148,7 +158,10 @@ function actor_on_update() end
 
 	-- The helmet was taken off before the save: it is in the ruck, the slot is empty.
 	local own = helmet(4003); ruck[4003] = own
+	local updates = axr_main.count("actor_on_update")
 	alife_storage_manager.CALifeStorageManager_load(host_save())
+	check(axr_main.count("actor_on_update") == updates, label .. "no callback waits for the session: pdata's own update restores every record ("
+		.. (axr_main.count("actor_on_update") - updates) .. ")")
 	SendScriptCallback("on_game_load")
 	SendScriptCallback("actor_on_first_update") -- b57h host: first update 09:52:54, "phase off -> hosting" 09:53:09
 	SendScriptCallback("actor_on_update")
@@ -165,6 +178,7 @@ function actor_on_update() end
 		end
 		SendScriptCallback("save_state", early) -- a save in the session before its first update
 		if mode == "hostplay" then
+			check(own_saved(early), label .. "a save right after the session starts writes the exo and rain records, not the defaults")
 			check(records_saved(early), label .. "a save right after the session starts writes the save's records, not the defaults")
 		elseif variant == "save" then
 			check(none_saved(early), label .. "a process with no session or no player saves none of the personal records")
@@ -196,6 +210,7 @@ function actor_on_update() end
 		label .. "the exo-powers cooldown of the save comes back once the co-op host starts its session")
 	local saved = {}
 	SendScriptCallback("save_state", saved)
+	check(own_saved(saved), label .. "the next save in the session writes the exo and rain records, not the defaults")
 	check(records_saved(saved), label .. "the next save in the session writes the save's records, not the mods' defaults")
 	H.toggle_helmet()
 	check(rawequal(equipped, own), label .. "the helmet hotkey puts back the helmet taken off before the save")

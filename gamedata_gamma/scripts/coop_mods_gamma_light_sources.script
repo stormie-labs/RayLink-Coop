@@ -1,0 +1,48 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - G.A.M.M.A. Light Sources Spawner (gamedata\scripts\coop_mods_gamma_light_sources.script):
+	bind_light_furniture (the placed lamp's binder: its fuel, its saved record, its freezing).
+
+	The lamp's binder burns fuel and saves its condition into hf_obj_manager on every update. The writer of the lamp (the
+	process that leads its map) runs it as the mod does and Hideout Furniture's data mirror carries the record; a player's
+	machine keeps the stock visual update without the consumption step and saves nothing (its record is the mirror's).
+	Freezing goes through Hideout Furniture's request (coop_mods_hf.freeze_class), as for the furniture's own binders.
+--]]
+
+local core = coop_mods_core
+
+local function install_lamp_mirror()
+	local b = core.mod("bind_light_furniture")
+	local cls = b and b.placeable_light_wrapper
+	local function runs_stock(self)
+		return not core.active() or (not coop_mode.is_player_mirror() and self.object and coop_mode.writes(self.object:id()))
+	end
+	core.wrap(cls, "save_data", "bind_light_furniture.placeable_light_wrapper.save_data", function(orig)
+		return function(self, ...)
+			if runs_stock(self) then return orig(self, ...) end
+		end
+	end, "bind_light_furniture", { required = false })
+	core.wrap(cls, "update", "bind_light_furniture.placeable_light_wrapper.update", function(orig)
+		return function(self, ...)
+			if runs_stock(self) then return orig(self, ...) end
+			-- The stock visual update still runs. Its infinite-fuel branch skips the consumption step.
+			local previous = self.infinite_fuel
+			self.infinite_fuel = true
+			local ok, result = pcall(orig, self, ...)
+			self.infinite_fuel = previous
+			if not ok then error(result, 0) end
+			return result
+		end
+	end, "bind_light_furniture", { required = false })
+end
+
+local function install_frozen()
+	local mod = rawget(_G, "bind_light_furniture") and core.mod("bind_light_furniture")
+	if mod then coop_mods_hf.freeze_class(mod, "placeable_light_wrapper", "bind_light_furniture") end
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("hf", "install_frozen", install_frozen)
+	core.install("hf", "install_lamp_mirror", install_lamp_mirror)
+end

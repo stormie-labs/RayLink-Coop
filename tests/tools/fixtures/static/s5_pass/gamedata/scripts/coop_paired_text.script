@@ -1,0 +1,14 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local function on_npc(npc) end
+
+function start()
+	RegisterScriptCallback("npc_on_update", on_npc)
+end
+
+function stop()
+	log("RegisterScriptCallback('actor_on_update', f) is not here") UnregisterScriptCallback("npc_on_update", on_npc)
+end
+
+function on_any(ev, f)
+	RegisterScriptCallback(ev, f)
+end

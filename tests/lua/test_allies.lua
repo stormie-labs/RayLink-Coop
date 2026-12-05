@@ -3,9 +3,9 @@
 -- HUD v2 (variant B) replaced W6's party panel: its rows are checked here briefly, in depth in test_hud_v2.lua.
 -- Run: tools\test_lua.cmd allies   (VERBOSE=1 for logs)
 local ROOT = "gamedata/"
-local REF = "../anomaly-ref/unpacked/configs/ui/"
-local OUT = "temp/lua/" -- scratch dumps (temp/ is git-ignored); the runner creates it
-os.execute("mkdir temp\\lua 2>NUL")
+dofile("tests/lua/support/script_sets.lua")
+local REF = stock_data_dir() .. "configs/ui/" -- the stock UI configs, beside the stock scripts
+local OUT = dofile("tests/lua/support/scratch.lua") -- scratch dumps
 
 FAILS, PASSES = 0, 0
 local function check(cond, what)
@@ -111,17 +111,21 @@ end
 local CUIScriptWnd = { Update = function() end }
 
 -- minimal ltx reader for mod_system_coop.ltx (sections, k = v, ; comments)
-local function ltx(path)
-	local data, sec = {}, nil
-	for line in readfile(path):gmatch("[^\r\n]+") do
-		line = line:gsub(";.*$", "")
-		local s = line:match("^%s*%[([%w_]+)%]")
-		if s then
-			sec = s
-			data[sec] = data[sec] or {}
-		elseif sec then
-			local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
-			if k then data[sec][k] = v end
+-- a list of files is read in order, a later file's ![section] overriding keys as DLTX does
+local function ltx(paths)
+	local data = {}
+	for _, path in ipairs(type(paths) == "table" and paths or { paths }) do
+		local sec
+		for line in readfile(path):gmatch("[^\r\n]+") do
+			line = line:gsub(";.*$", "")
+			local s = line:match("^%s*!?%[([%w_]+)%]")
+			if s then
+				sec = s
+				data[sec] = data[sec] or {}
+			elseif sec then
+				local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
+				if k then data[sec][k] = v end
+			end
 		end
 	end
 	return {
@@ -131,12 +135,13 @@ local function ltx(path)
 		data = data,
 	}
 end
-local INI = ltx(ROOT .. "configs/mod_system_coop.ltx")
+-- the Visor panel at the top left is the G.A.M.M.A. layer's declaration (the common default: test_hud_party_skin)
+local INI = ltx({ ROOT .. "configs/mod_system_coop.ltx", ROOT .. "../gamedata_gamma/configs/mod_system_coop_hud_gamma.ltx" })
 STR = {}
 for id, text in readfile(ROOT .. "configs/text/eng/st_coop_allies.xml"):gmatch('<string id="([%w_]+)">%s*<text>(.-)</text>') do STR[id] = text end
 
 -- ---------------------------------------------------------------- the machine
-local SCRIPTS = { "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_trust", "coop_hud_layout", "coop_allies", "coop_allies_map", "coop_core_hud", "modxml_coop_allies" }
+local SCRIPTS = { "coop_util", "coop_hud_kit", "coop_hud_hold", "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_trust", "coop_hud_layout", "coop_allies", "coop_allies_map", "coop_core_hud", "modxml_coop_allies" }
 
 local function machine(self_peer)
 	local M = { log = {}, cb = {}, spots = {}, spot_ops = {}, hud = {}, players = {}, objects = {}, sent = {},
@@ -350,11 +355,9 @@ for s = 0, 7 do
 end
 check(not dup, "8 distinct colours")
 INI.data.coop_player_colors.color_2 = "garbage"
-A.reload_palette()
-r, g, b = A.slot_color(2)
+r, g, b = machine(3).allies.slot_color(2)
 check(r == 146 and g == 190 and b == 154, "broken ltx line -> built-in default")
 INI.data.coop_player_colors.color_2 = "146,190,154"
-A.reload_palette()
 
 -- ================================================================ map_spots.xml additions
 print("== spot xml")
@@ -437,7 +440,7 @@ end
 local SEGW = 38 * 768 / 1080 * 1024 * 1080 / (768 * 1920) -- Visor: 38 px at 1080
 check(P.rows[1].name.e.text == "p0" and P.rows[2].name.e.text == "p1" and P.rows[3].name.e.text == "p3", "panel sorted by peer: host first (on top)")
 check(P.rows[1].host.e.visible and not P.rows[2].host.e.visible, "host star only on the host")
-check(P.rows[2].strip.e.tcolor % 16777216 == A.argb(1) % 16777216, "colour bar in the player's colour")
+check(P.rows[2].bracket.e.tcolor % 16777216 == A.argb(1) % 16777216, "colour bar in the player's colour")
 check(math.abs(seg_fill(P.rows[2]) - SEGW * 4 * 0.7) < 0.05 and P.rows[2].dist.e.text == "10 <st_coop_allies_m>", "health in segments + distance")
 -- F3 T13: for 10 s after his checkpoint changed (coop_checkpoints.last_update) a tent instead of nothing
 do
@@ -463,9 +466,9 @@ run(M, 300)
 local a1 = M.statics["mcoop_ally_down501"] and M.statics["mcoop_ally_down501"].tcolor
 check(a0 and a1 and a0 ~= a1 and math.floor(a1 / 16777216) >= 139, "minimap overlay pulses (alpha changes every frame)")
 check(M.statics["lcoop_ally_down501"] ~= nil, "PDA overlay pulses too")
-local b0, s0 = P.rows[2].timer.e.color, P.rows[2].strip.e.tcolor
+local b0, s0 = P.rows[2].timer.e.color, P.rows[2].bracket.e.tcolor
 run(M, 200)
-check(b0 ~= P.rows[2].timer.e.color and s0 == P.rows[2].strip.e.tcolor,
+check(b0 ~= P.rows[2].timer.e.color and s0 == P.rows[2].bracket.e.tcolor,
 	"a dying row: its timer pulses at 1 Hz, the bracket stays (full brightness)")
 -- countdown runs from the report time
 local before = P.rows[2].timer.e.text
@@ -647,6 +650,30 @@ local chud = { dialog = window("comp", { x = 949, y = 47 }), companion_info = {}
 M.env.axr_companions = { HUD = chud }
 run(M, 600)
 check(chud.dialog.x == 949, "companion column stays where it is")
+
+local function load_hud_before_engine(peer, split)
+	local env = machine(peer).env
+	local engine = env.coop
+	engine.levels = { split = function() return split end }
+	engine.is_live = function() return false end
+	env.coop = nil
+	local kit = setmetatable({}, { __index = env })
+	local load_kit = assert(loadfile(ROOT .. "scripts/coop_hud_kit.script"))
+	setfenv(load_kit, kit)()
+	check(not kit.live(), "the HUD waits for the engine")
+	env.coop = engine
+	return kit, engine
+end
+
+print("== Co-op: the playing host supplies the world and its local session state")
+local host_kit = load_hud_before_engine(0, false)
+check(host_kit.live(), "the active Co-op host can show the HUD after the engine appears")
+
+print("== Server: the player uses load readiness reported by the local engine")
+local player_kit, player_engine = load_hud_before_engine(3, true)
+check(not player_kit.live(), "the Server player waits for the world")
+player_engine.is_live = function() return true end
+check(player_kit.live(), "the Server player can show the HUD once the world is loaded")
 
 local unk = {}
 for k in pairs(UNKNOWN) do unk[#unk + 1] = tostring(k) end

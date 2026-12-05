@@ -1,5 +1,7 @@
 -- F5-PRG-1: pure progress rules, real GAMMA formulas, every S4 answer set.
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/set_ini.lua")
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 local passed, failed = 0, 0
 local function test(name, fn)
 	local ok, why = pcall(fn)
@@ -11,15 +13,18 @@ local function read(path)
 	local s = f:read("*a"):gsub("\r", ""); f:close(); return s
 end
 local function load_module(name)
-	local f = io.open("gamedata/scripts/" .. name .. ".script", "rb")
+	local path = our_file("scripts", name .. ".script")
+	local f = path and io.open(path, "rb")
 	assert(f, "missing progress implementation: " .. name)
 	local s = f:read("*a"); f:close()
 	local env = setmetatable({}, { __index = _G })
 	setfenv(assert(loadstring(s, "@" .. name)), env)(); return env
 end
-local script_dir = (os.getenv("GAMMA_SCRIPTS") or "temp/review/corpus/merged"):gsub("\\", "/")
--- Only the stand's configs, never the owner's game. The base includes skill_*.ltx.
-local config_dir = "E:/RayLinkGames/GAMMA/game-dev/gamedata/configs/"
+dofile("tests/lua/support/script_sets.lua")
+-- G.A.M.M.A.'s skills and statistics as that build runs them; its configs lie beside its scripts (the build's input,
+-- never the owner's game). The base includes skill_*.ltx.
+local function gamma(name) return (build_script("gamma", name)) end
+local config_dir = build_input_dir("gamma") .. "/../configs/"
 local base = read(config_dir .. "plugins/skills/skills_base.ltx")
 assert(base:find('skill_%*%.ltx'), "real base must include the skill definitions")
 local configs, section = {}, nil
@@ -28,9 +33,9 @@ for line in read(config_dir .. "plugins/skills/skill_haruka.ltx"):gmatch("[^\n]+
 	local k, v = line:match("^([%w_]+)%s*=%s*([%d%.]+)")
 	if section then configs[section] = configs[section] or {}; if k then configs[section][k] = tonumber(v) end end
 end
-local haru_source = read(script_dir .. "/haru_skills.script")
-local stats_source = read(script_dir .. "/game_statistics.script")
-local tracker_source = read("temp/review/corpus/merged/ish_kill_tracker.script")
+local haru_source = read(gamma("haru_skills"))
+local stats_source = read(gamma("game_statistics"))
+local tracker_source = read(gamma("ish_kill_tracker"))
 local function real_function(source, name, env)
 	local body = assert(source:match("\n(function " .. name:gsub("%.", "%%.") .. "%b().-\nend)"), name)
 	setfenv(assert(loadstring(body)), env)()
@@ -91,9 +96,11 @@ function time_global() return now end
 local function fresh(mode)
 	now, lines = 0, {}; H = real_haru(); haru_skills = H
 	game_statistics = { actor_statistics = clone(stat_defs) }
-	ini_sys = { r_float_ex = function(_, s, k) return s == "rank_kill_points" and rank_points[k] end }
+	-- system.ltx as G.A.M.M.A. has it (its set's [coop_progress_rewards]) and its [rank_kill_points]
+	ini_sys = set_ini("gamma")
+	ini_sys.r_float_ex = function(_, s, k) return s == "rank_kill_points" and rank_points[k] end
 	coop_mode = load_module("coop_mode"); modes.install(coop_mode, mode)
-	T = load_module("coop_trust"); coop_trust = T; T.reset_for_test({ default = "refuse" })
+	T = load_module("coop_trust"); coop_trust = T; T._test.reset({ default = "refuse" })
 	P = load_module("coop_progress_check")
 end
 local function reason(reasons, expected)
@@ -201,7 +208,7 @@ for _, mode in ipairs(modes.names()) do
 		suspicious(initial(), false, "skills shape")
 	end)
 	case("log_preserves_report_but_not_unchecked_skill", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		P.check("alice", 7, "skills_levels", initial(), initial())
 		local report = initial(); report.endurance.current_level = 30; report.endurance.experience = 1e8
 		local accepted, reasons = P.check("alice", 7, "skills_levels", initial(), report)
@@ -224,11 +231,11 @@ for _, mode in ipairs(modes.names()) do
 		report.scavenging.experience = 100
 		local _, why = P.check("alice", 7, "skills_levels", initial(), report); eq(#why, 0)
 	end)
-	case("tracker_counters_and_framework_bounds", function()
+	case("tracker_counters_and_bounds", function()
 		P.note("alice", "kill", 2, { kind = "stalker" })
 		local _, why = P.check("alice", 7, "ish_kill_tracker", {}, { kills = 2 }); eq(#why, 0)
 		local v, why2 = P.check("alice", 7, "ish_kill_tracker", { kills = 2 }, { kills = 100 }); reason(why2, "kills: budget"); eq(v.kills, 2)
-		local _, why3 = P.check("alice", 7, "experience_framework_savedata", {}, { XP = -1 }); reason(why3, "bounds")
+		local _, why3 = P.check("alice", 7, "ish_kill_tracker", {}, { kills = -1 }); reason(why3, "bounds")
 	end)
 	case("gamma_tracker_saves_loads_and_clears_marker_history", function()
 		local tracker, saved = gamma_tracker(), {}
@@ -292,7 +299,7 @@ for _, mode in ipairs(modes.names()) do
 		suspicious(initial(), report, "strength: budget")
 	end)
 	case("log_followup_cannot_launder_skill", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local report = initial(); report.scavenging.experience = 100000
 		P.check("alice", 7, "skills_levels", initial(), report)
 		local _, why = P.check("alice", 7, "skills_levels", report, report)
@@ -300,7 +307,7 @@ for _, mode in ipairs(modes.names()) do
 		local level, checked = P.skill_of("alice", "scavenging"); eq(level, 0); eq(checked, false)
 	end)
 	case("restart_without_checkpoint_does_not_trust_raw_pdata", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local report = initial()
 		H.increase_skill("endurance", 5000)
 		H.level_up_skill("endurance")
@@ -319,7 +326,7 @@ for _, mode in ipairs(modes.names()) do
 		eq(level, 0); eq(checked, false)
 	end)
 	case("save_load_restores_only_confirmed_skills_and_counters", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local old = initial()
 		P.note("alice", "step_m", 3500)
 		H.increase_skill("endurance", 5000)
@@ -365,7 +372,7 @@ for _, mode in ipairs(modes.names()) do
 		local _, honest_skill = P.check("alice", 7, "skills_levels", disk.d.skills_levels, verified); eq(#honest_skill, 0)
 	end)
 	case("late_report_can_use_unspent_facts_after_a_log_warning", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		P.note("alice", "corpse_search", 1, { rank = "legend" })
 		local report = initial(); report.scavenging.experience = 200
 		local _, why = P.check("alice", 7, "skills_levels", initial(), report); reason(why, "scavenging: budget")
@@ -416,9 +423,9 @@ for _, mode in ipairs(modes.names()) do
 	end)
 	case("cyclic_and_oversized_reports_are_audited", function()
 		local cyclic = {}; cyclic.self = cyclic
-		local _, why = P.check("alice", 7, "experience_framework_savedata", {}, cyclic); reason(why, "bounds")
+		local _, why = P.check("alice", 7, "ish_kill_tracker", {}, cyclic); reason(why, "bounds")
 		local wide = {}; for i = 1, 2050 do wide[i] = 1 end
-		local _, why2 = P.check("alice", 7, "experience_framework_savedata", {}, wide); reason(why2, "bounds")
+		local _, why2 = P.check("alice", 7, "ish_kill_tracker", {}, wide); reason(why2, "bounds")
 	end)
 	case("all_stock_statistics_have_caps", function()
 		local report = { actor_statistics = {} }
@@ -436,14 +443,14 @@ for _, mode in ipairs(modes.names()) do
 		P.clear(); local _, empty = P.skill_of("bob", "endurance"); eq(empty, false)
 	end)
 	case("log_followup_cannot_launder_counters", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local report = { actor_statistics = { killed_monsters = 1000 } }
 		P.check("alice", 7, "game_statistics", {}, report)
 		local _, why = P.check("alice", 7, "game_statistics", report, report)
 		reason(why, "killed_monsters: budget")
 	end)
 	case("malformed_first_log_report_cannot_become_the_baseline", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local skill = initial(); skill.scavenging.experience = 5000
 		skill.bad = -1
 		P.check("alice", 7, "skills_levels", initial(), skill)
@@ -461,7 +468,7 @@ for _, mode in ipairs(modes.names()) do
 		reason(stat_why, "killed_monsters: budget")
 	end)
 	case("missing_rules_cannot_promote_a_log_report_to_checked", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local ini = H.skills_ini; H.skills_ini = nil
 		local report = initial(); report.scavenging.experience = 5000
 		P.check("alice", 7, "skills_levels", initial(), report)
@@ -470,11 +477,11 @@ for _, mode in ipairs(modes.names()) do
 		reason(why, "scavenging: budget")
 	end)
 	case("malformed_report_returns_the_last_checked_record_in_refuse", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local old = initial(); P.check("alice", 7, "skills_levels", old, old)
 		local unchecked = initial(); unchecked.scavenging.experience = 5000
 		P.check("alice", 7, "skills_levels", old, unchecked)
-		T.reset_for_test({ default = "refuse" })
+		T._test.reset({ default = "refuse" })
 		local new = initial(); new.scavenging.experience = math.huge
 		local accepted = P.check("alice", 7, "skills_levels", unchecked, new)
 		eq(accepted.scavenging.experience, 0)
@@ -484,15 +491,16 @@ for _, mode in ipairs(modes.names()) do
 		reason(why, "statistics shape")
 	end)
 	case("unknown_key_and_nil_key_are_audited_in_log", function()
-		T.reset_for_test({ default = "log" })
+		T._test.reset({ default = "log" })
 		local _, why = P.check("alice", 7, nil, {}, {})
 		reason(why, "progress unknown key")
 	end)
-	case("framework_xp_requires_a_number", function()
-		local old = { XP = 10 }
-		local _, setup = P.check("alice", 7, "experience_framework_savedata", nil, old); eq(#setup, 0)
-		local accepted, why = P.check("alice", 7, "experience_framework_savedata", old, { XP = "1000" })
-		reason(why, "framework XP bounds"); eq(accepted.XP, 10)
+	case("counter_requires_a_number", function()
+		P.note("alice", "kill", 10, { kind = "stalker" })
+		local old = { kills = 10 }
+		local _, setup = P.check("alice", 7, "ish_kill_tracker", nil, old); eq(#setup, 0)
+		local accepted, why = P.check("alice", 7, "ish_kill_tracker", old, { kills = "1000" })
+		reason(why, "tracker: shape"); eq(accepted.kills, 10)
 	end)
 	case("real_haru_combat_loot_and_search_formulas", function()
 		H.skills_stats.strength.melee_damage = 1; H.skills_stats.survival.resistance = 1

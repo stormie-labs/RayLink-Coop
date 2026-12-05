@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the dialog gates of the storylines per faction (gamedata\scripts\modxml_coop_storyline.script).
 	Plan docs\plans\2026-11-16-storylines-per-faction.md, stages 3 and 4. The modxml_ prefix makes dxml_core load this script

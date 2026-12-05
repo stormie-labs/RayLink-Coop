@@ -149,32 +149,28 @@ tag_pulse_low           = 0.6   ; wounded: the icon and the timer line pulse bet
 tag_icon                = 9     ; the chevron in the player's colour
 tag_icon_state          = 11    ; the down ring, the skull
 tag_gap                 = 2     ; between the icon and the line
-; team panel (variant B, owner 2026-10-23): rows top left, the block grows downwards (bottom left covered the PDA news)
-team_x                  = 18    ; from the left edge of the screen
-team_top                = 20    ; the top of the highest row; -1: the rows hang from team_bottom upwards instead
+; team panel: where it stands and how it looks is the declaration of the build of mods; this is the default (a plain
+; install): a player's row is the stock companion slot (the companion skin) in the stock companion column. A build's own
+; layer overrides these lines with its DLTX file.
+team_corner             = column ; column | right | left: the stock companion column, or a top corner (the block grows
+                                ; downwards from it)
+team_skin               = companion ; companion | visor: the look of its rows (scripts\coop_hud_layout.script SKINS)
+team_x                  = 18    ; (left) from the left edge of the screen
+team_right              = 83    ; (right) its right edge this far from the right edge, units of 1024 (not times kx): left
+                                ; of the stock companion list (x 949) and the stock icon column (900, from y 350)
+team_top                = 156   ; (left, right) the top of the highest row (under the stock timer text, 80..147, and the
+                                ; net graph); -1: the rows hang from team_bottom upwards instead
 team_bottom             = 590   ; (team_top = -1) the bottom of the lowest row (the own HUD starts ~626 / 726)
-team_row                = 36    ; from one row to the next
-team_strip_w            = 2     ; the player's colour bar at the left of a row
-team_strip_h            = 22
-team_name_x             = 8     ; nick (white, 1 px shadow) from the row's left
-team_name_y             = -2
-team_name_h             = 14
-team_name_max           = 120   ; longer nicks end with an ellipsis
-team_star               = 9     ; host star after the nick
-team_dist_gap           = 6     ; distance this far after the nick (or the star)
-team_dist_y             = 0
-team_dist_h             = 12
-team_arrow              = 10    ; direction arrow after the distance, centred team_arrow_y from the row's top
-team_arrow_y            = 6
-team_seg_x              = 8     ; health: 4 segments of 25 % under the nick
-team_seg_y              = 15
-team_seg_w              = 30
-team_seg_h              = 5
-team_seg_gap            = 3
-team_seg_empty_alpha    = 0.18  ; the empty part of a segment, white
-team_status             = 12    ; state icon (cross in a melting ring, skull, eye, z, !) right of the segments
-team_status_gap         = 10    ; its centre this far after the last segment
-team_timer_h            = 12    ; "0:42" after the icon
+team_minimap_gap        = 8     ; the panel keeps this far from the minimap: it never covers it
+; (column) the stock companion column, ui_hud.xml companion_list: 8 slots of 67 screen px, col_step units apart; the
+; players from the top slot down, the stock NPC companions from the bottom up, more players in columns further left
+col_x                   = 949   ; the column's left edge
+col_top                 = 47    ; the top of its first slot
+col_slots               = 8
+col_step                = 10    ; units between two slots
+col_below               = 147   ; no row tops above this (the stock timer text 80..147, the net graph 74..136)
+col_gap                 = 4     ; units kept between a row and a stock rect it must not cover
+col_side                = 8     ; screen px between two columns of rows
 ; net graph (scripts\coop_hud_netgraph.script): FPS / ping / loss at the top right, under the stock timers (hud_timer ends at 66),
 ; clear of the compass bar (38 % in the middle) and of the team panel (top left)
 net_right               = 12    ; from the right edge of the screen

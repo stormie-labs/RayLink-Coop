@@ -84,7 +84,7 @@ SendScriptCallback("actor_on_update") -- the first update after hosting starts
 if mode == "hostplay" then
 	check(#restored == 1 and restored[1].character == PROXY and restored[1].saved == SAVED,
 		"the keeper restores the save's records once the co-op host starts its session")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	coop_mods_pdata.register("skills_levels", {})
 	report_steps("before-save", 0)
 else

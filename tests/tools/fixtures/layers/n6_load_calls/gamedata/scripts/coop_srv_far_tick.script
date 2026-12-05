@@ -1,4 +1,4 @@
--- srv: the world server ticks far squads
+-- Сервер (srv): the world server ticks far squads
 local function far_tick()
 	return false
 end

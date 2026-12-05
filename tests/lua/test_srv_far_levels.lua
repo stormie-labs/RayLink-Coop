@@ -26,12 +26,15 @@ local function world(M)
 		map_servers = function() return M.bridges end,
 		carried = function() return {} end,
 	}
-	e.coop_mods_core = { find_local = function() end, swap_callback = function(name, old, new) M.swapped = { name, old, new } end }
+	-- the adapters of DAO and the Guards Spawner declare their tables; their mod attachments find no mod here
+	e.coop_mods_core = { find_local = function() end, swap_callback = function(name, old, new) M.swapped = { name, old, new } end,
+		install = function(_, _, f, ...) return pcall(f, ...) end, mod = function() return nil end,
+		wrap = function() return false end, log = function() end }
 	e.level.name = function() return M.level_name end
 end
 
 local SCRIPTS = { "coop_trust", "coop_quests_core", "coop_srv_levels_share", "coop_srv_quests_far", "coop_srv_levels_tables",
-	"coop_tasks", "coop_quests_story", "coop_srv_quests_story" }
+	"coop_tasks", "coop_quests_story", "coop_srv_quests_story", "coop_mods_dao", "coop_mods_guards_spawner" }
 
 local function boot(M)
 	load_script(M, "coop_mode")
@@ -235,7 +238,7 @@ check(m_calls:find("artefacts_off:k00_marsh", 1, true) and m_calls:find("artefac
 check(Hm.swapped and Hm.swapped[1] == "actor_on_interaction", "the handler in axr_main's table is the wrapped one")
 
 print("== a story reward of a condlist on a map server")
-Hm.env.coop_tasks.give_to_peer = function(peer, money) Hm.paid = { peer, money } end
+Hm.env.coop_tasks_items.give_to_peer = function(peer, money) Hm.paid = { peer, money } end
 -- the stock's shape: the map server names the reward by its condlist (R32 W7, coop_srv_quests_story)
 Ms.env.xr_logic.pick_section_from_condlist(Ms.actor, Ms.actor, stock_condlist("%=reward_money(500)%"))
 pump()

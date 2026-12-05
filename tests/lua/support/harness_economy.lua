@@ -1,17 +1,32 @@
--- Anomaly Coop temp test harness (W4 economy). Not shipped.
+-- Anomaly Coop economy test harness.
 -- Several machines ("worlds") in one LuaJIT state: each has its own globals (engine/Anomaly stand-ins), its own
 -- copies of the coop_economy_* modules and a shared network bus that behaves like coop_script.cpp
 -- (client -> host relay rules, `from` = original sender).
 ROOT = os.getenv("ECO_ROOT") or "gamedata/"
 VERBOSE = os.getenv("VERBOSE") ~= nil
-dofile("tests/lua/support/stubs.d/money.lua") -- install_money_stubs: coop.money_* of the host ledger (F2 T1)
+dofile("tests/lua/support/stubs.d/money.lua") -- install_money_stubs provides coop.money_* for the host ledger
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
+
+-- ECO_ROOT, when set, is the only root of the scripts; otherwise they are ours, found by their script sets
+local function script_file(name)
+	if os.getenv("ECO_ROOT") then return ROOT .. "scripts/" .. name .. ".script" end
+	return assert(our_file("scripts", name .. ".script"), name)
+end
 
 -- real coop_main encode/decode (loaded once, outside the worlds)
 do
-	local fh = assert(io.open(ROOT .. "scripts/coop_main.script", "r"))
+	local fh = assert(io.open(script_file("coop_main"), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local env = setmetatable({ printf = function() end }, { __index = _G })
+	-- coop_main uses the common codec, logger and callback router at load time.
+	for _, name in ipairs({ "coop_codec", "coop_util", "coop_route" }) do
+		local mh = assert(io.open(script_file(name), "r"))
+		local module = setmetatable({}, { __index = env })
+		setfenv(assert(loadstring(mh:read("*a"), "@" .. name .. ".script")), module)()
+		mh:close()
+		env[name] = module
+	end
 	local f = assert(loadstring(src, "@coop_main.script"))
 	setfenv(f, env)
 	f()
@@ -150,7 +165,12 @@ end
 -- a machine
 -------------------------------------------------------------------------------
 function make_world(peer)
-	local W = setmetatable({}, { __index = _G })
+	local W
+	-- the engine loads a script on the first use of its name: the Core's helper module comes that way here, into this world
+	W = setmetatable({}, { __index = function(_, k)
+		if k == "coop_util" or k == "coop_codec" or k == "coop_route" then return load_script(W, k) end
+		return _G[k]
+	end })
 	W._G = W
 	W.PEER = peer
 	W.ACTIVE = true
@@ -172,7 +192,9 @@ function make_world(peer)
 	end
 	W.time_global = function() return W.NOW end
 
+	W.HOOKS = {}
 	W.coop = {
+		bind_hook = function(point, path) W.HOOKS[point] = path; return true end,
 		is_active = function() return W.ACTIVE end,
 		is_host = function() return W.ACTIVE and W.PEER == 0 end,
 		is_client = function() return W.ACTIVE and W.PEER ~= 0 end,
@@ -203,7 +225,7 @@ function make_world(peer)
 		stash_set = function(k, v) W.STASH[k] = v return true end,
 		stash_get = function(k) return W.STASH[k] end,
 	}
-	-- The host ledger (F2 T1): coop.money_give lowers the giver at once and the host credits the receiver.
+	-- The host ledger: coop.money_give lowers the giver at once and the host credits the receiver.
 	-- W.MONEY_REFUSE = "reason" makes the next calls fail.
 	W.MONEY_CALLS, W.RULE_CALLS = {}, {}
 	install_money_stubs(W.coop, {
@@ -263,8 +285,21 @@ function make_world(peer)
 		map_remove_object_spot = function() end,
 	}
 	W.vector = function() return vec() end
+	-- The default test world has no configured route spots; route tests supply their own sections.
+	W.ini_file = function(name)
+		assert(name == "sr_teleport_sections.ltx", "unexpected economy INI: " .. tostring(name))
+		return { section_for_each = function() end }
+	end
 	W.alife = function()
-		return { object = function(_, id) return W.SE[id] end, actor = function() return { position = POS[W.PEER] } end }
+		return {
+			object = function(_, id) return W.SE[id] end,
+			actor = function() return { position = POS[W.PEER] } end,
+			iterate_objects = function(_, f)
+				for _, se in pairs(W.SE) do
+					if f(se) then break end
+				end
+			end,
+		}
 	end
 	W.alife_object = function(id) return W.SE[id] end
 	W.game = {
@@ -368,9 +403,9 @@ function add_item(W, id, section, parent_local)
 	return o
 end
 
--- loads gamedata\scripts\<name>.script into a world like CScriptStorage (module table, __index = _G)
+-- loads scripts\<name>.script (script_file) into a world like CScriptStorage (module table, __index = _G)
 function load_script(W, name)
-	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
+	local fh = assert(io.open(script_file(name), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local f = assert(loadstring(src, "@" .. name .. ".script"))
@@ -382,7 +417,7 @@ function load_script(W, name)
 end
 
 ECON = { "coop_economy_core", "coop_economy_group", "coop_economy_travel", "coop_economy_world",
-	"coop_economy_mdata", "coop_economy_money", "coop_economy_intent" }
+	"coop_economy_mdata", "coop_economy_money" }
 
 function start_world(W)
 	for _, n in ipairs(ECON) do load_script(W, n) end
@@ -390,6 +425,9 @@ function start_world(W)
 		local m = W[n]
 		if m.on_game_start then m.on_game_start() end
 	end
+	-- the router's tick service (coop_route.every) runs in every world, as axr_main starts it in the game; its one
+	-- actor_on_update comes after the economy's, as the script order puts it
+	W.coop_route.on_game_start()
 end
 
 function tick(W, ms)
@@ -409,3 +447,116 @@ function has(t, pattern)
 	end
 	return false
 end
+
+-- how many lines of W's log match `pattern`
+function log_count(W, pattern)
+	local n = 0
+	for _, s in ipairs(W.LOG) do
+		if s:find(pattern) then n = n + 1 end
+	end
+	return n
+end
+
+-- `ms` of W's frames, 100 ms each; each() after every frame
+function run_frames(W, ms, each)
+	for _ = 1, math.floor(ms / 100) do
+		tick(W, 100)
+		if each then each() end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- a player's own bolts: two machines, the stock's first update, the leased ids of his decider
+-------------------------------------------------------------------------------
+-- The host (the world server with `server`) as peer 0 and the player anna (peer 1, character 501), each machine with the
+-- real mode layers over the coop.* stubs. The server mode: the world server has no player's map, the player stands on a
+-- split level. Returns the worlds of peer 0 and of anna.
+function bolts_session(server)
+	local modes = dofile("tests/lua/support/modes.lua")
+	BRIDGES = {}
+	PLAYERS = { [0] = { nick = server and "world" or "host", proxy = 0 }, [1] = { nick = "anna", proxy = 501 } }
+	POS = { [0] = { x = 0, y = 0, z = 0 }, [1] = { x = 2, y = 0, z = 0 } }
+	QUEUE, WORLDS = {}, {}
+	for p in pairs(PLAYERS) do
+		local W = make_world(p)
+		for q, info in pairs(PLAYERS) do
+			local lid = (p == 0) and info.proxy or (info.proxy == 0 and PLAYERS[p].proxy or (info.proxy == PLAYERS[p].proxy and 0 or info.proxy))
+			add_entity(W, lid, "coop_player_avatar", nil, POS[q])
+		end
+		if server then
+			W.coop.is_dedicated = function() return p == 0 end
+			W.coop.levels = { split = function() return true end, level_of_player = function() return 2 end }
+		end
+	end
+	for _, W in pairs(WORLDS) do
+		modes.live(load_script(W, "coop_mode"), function(name) return load_script(W, name) end)
+		start_world(W)
+	end
+	return WORLDS[0], WORLDS[1]
+end
+
+-- the stock's first update (GAMMA itms_manager.script 222-242), word for word in what it reads and calls
+function stock_bolts_first_update(W)
+	local m = W.alife_storage_manager.get_state()
+	if m.bolt_first then W.alife_create_item(m.bolt_first, W.db.actor) m.bolt_first = nil end
+	if m.bolt_slot then W.alife_create_item(m.bolt_slot, W.db.actor) end
+	if m.bolts then
+		for sec, cnt in pairs(m.bolts) do
+			for _ = 1, cnt do W.alife_create_item(sec, W.db.actor) end
+		end
+	end
+end
+
+BOLT_LEASE = 48 -- lease::kLeaseSize (xrCoop/coop_id_lease.h): the ids a player holds
+
+-- The engines of the player's machine W and of the process that decides for him (the returned D), as coop_requests*.cpp
+-- treat a create into his actor: under a leased id the item is his at once (lua_create -> create_leased); without one a
+-- plain request goes to the decider (client_forward_spawn), which drops it while it counts him joining and makes it
+-- otherwise; before live his machine drops it itself. D.join_end(n) ends his join there and hands n ids, D.top_up(n) gives
+-- back n ids for creates it confirmed (a spent id is replaced 1:1), up to a whole lease. W.LEASED and W.PLAIN count what
+-- reached his inventory by section, W.NOT_LIVE what his machine dropped before live.
+function lease_engines(W)
+	local D = { joining = true, dropped = 0 }
+	W.LIVE, W.POOL, W.LEASED, W.PLAIN, W.NOT_LIVE = false, 0, {}, {}, 0
+	W.coop.is_live = function() return W.ACTIVE and W.LIVE == true end
+	W.coop.lease_ids = function() return W.LIVE and W.POOL or 0 end
+	W.alife_create_item = function(sec, to)
+		if to ~= W.db.actor then return nil end
+		if not W.LIVE then
+			W.NOT_LIVE = W.NOT_LIVE + 1
+			return nil
+		end
+		if W.POOL > 0 then
+			W.POOL = W.POOL - 1
+			W.LEASED[sec] = (W.LEASED[sec] or 0) + 1
+			return { id = 3000 + W.POOL }
+		end
+		if D.joining then
+			D.dropped = D.dropped + 1
+		else
+			W.PLAIN[sec] = (W.PLAIN[sec] or 0) + 1
+		end
+		return nil
+	end
+	function D.join_end(n)
+		D.joining = false
+		W.POOL = n or BOLT_LEASE
+	end
+	function D.top_up(n) W.POOL = math.min(BOLT_LEASE, W.POOL + n) end
+	-- a new world on his machine: the ids of the old one are void, the decider counts him joining again
+	function D.new_world()
+		D.joining = true
+		W.POOL = 0
+	end
+	return D
+end
+
+-- the sum of a { key = count } table
+function count_sum(t)
+	local n = 0
+	for _, c in pairs(t) do n = n + c end
+	return n
+end
+
+-- the bolts of `sec` that reach his inventory: made under a leased id, or made by the decider from a plain request
+function bolts_arrived(W, sec) return (W.LEASED[sec] or 0) + (W.PLAIN[sec] or 0) end

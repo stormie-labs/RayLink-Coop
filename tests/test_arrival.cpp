@@ -18,6 +18,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace coop;
 using namespace coop::arrival;
@@ -284,4 +285,278 @@ TEST(arrival_restore_vitals_always_drops_the_hosts_wounds)
 	const size_t clear_lf = body.find("c.ClearWounds();\n\tconst float wound = arrival::restore_wounds(");
 	CHECK(clear != std::string::npos || clear_lf != std::string::npos); // always cleared, then his own bleeding
 	CHECK(body.find("AddWound(") != std::string::npos);
+}
+
+// ---------------------------------------------------------------- a respawn point on the ground
+// Agroprom underground: a player who gave up at the foot of the spiral stairs came back from his checkpoint under the map.
+// Only arrival records were put on the AI map's ground; a checkpoint keeps where the actor stood, the body where it lies, and
+// on a level with floors above each other such a point can lie under the floor it belongs to.
+
+namespace
+{
+// A level graph with floors above each other: per 0.7 m cell the heights of its vertices. The probe answers as
+// CLevelGraph::vertex_id does: the nearest vertex at or below the probe's height, else the nearest one above it.
+struct Floors
+{
+	std::map<std::pair<int, int>, std::vector<float>> cells;
+	void add(float x, float z, float y) { cells[FakeGround::key(x, z)].push_back(y); }
+	Ground fn() const
+	{
+		return [this](float x, float probe_y, float z, float& ground_y, uint32_t& vertex)
+		{
+			const auto it = cells.find(FakeGround::key(x, z));
+			if (it == cells.end() || it->second.empty())
+				return false;
+			bool below = false, above = false;
+			float best_below = 0.f, best_above = 0.f;
+			for (float y : it->second)
+			{
+				if (y <= probe_y && (!below || y > best_below))
+				{
+					best_below = y;
+					below = true;
+				}
+				if (y > probe_y && (!above || y < best_above))
+				{
+					best_above = y;
+					above = true;
+				}
+			}
+			ground_y = below ? best_below : best_above;
+			vertex = uint32_t(it->first.first * 1000 + it->first.second + 500000) + uint32_t(ground_y * 10.f);
+			return true;
+		};
+	}
+};
+} // namespace
+
+TEST(arrival_settle_story_record_under_its_floor_comes_back_on_its_vertex)
+{
+	// A story record 5 m below the plane of its own vertex (nothing of the floor within the band under it): before, the
+	// respawn used the stored point as it was and he came back under the map.
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	const Point stored{10.f, -5.f, 20.f};
+	const Point own{10.1f, 0.f, 20.1f};
+	const Settled s = settle(stored, f.fn(), &own, 777);
+	CHECK(s.how == Settle::Vertex);
+	CHECK(near(s.at.x, 10.1f) && near(s.at.y, 0.f) && near(s.at.z, 20.1f));
+	CHECK(s.vertex == 777);
+}
+
+TEST(arrival_settle_a_point_sunk_into_the_floor_goes_on_that_floor)
+{
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	const Settled s = settle(Point{10.f, -1.f, 20.f}, f.fn(), nullptr, 0xffffffffu); // a body 1 m into the floor
+	CHECK(s.how == Settle::Ground);
+	CHECK(near(s.at.x, 10.f) && near(s.at.y, 0.f) && near(s.at.z, 20.f));
+}
+
+TEST(arrival_settle_keeps_the_floor_he_stood_on)
+{
+	// The stairs' upper landing 4 m over the floor of the hall: a record taken on the landing stays on the landing.
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	f.add(10.f, 20.f, 4.f);
+	const Settled up = settle(Point{10.f, 4.3f, 20.f}, f.fn(), nullptr, 0xffffffffu);
+	CHECK(up.how == Settle::Ground && near(up.at.y, 4.f));
+	const Settled down = settle(Point{10.f, 0.2f, 20.f}, f.fn(), nullptr, 0xffffffffu);
+	CHECK(down.how == Settle::Ground && near(down.at.y, 0.f));
+}
+
+TEST(arrival_settle_a_point_in_the_air_comes_down_within_the_band)
+{
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	const Settled s = settle(Point{10.f, 2.5f, 20.f}, f.fn(), nullptr, 0xffffffffu);
+	CHECK(s.how == Settle::Ground && near(s.at.y, 0.f));
+}
+
+TEST(arrival_settle_without_ground_or_vertex_keeps_the_point)
+{
+	// No AI map here (another level's point) or nothing under it and no vertex stored: nothing is made up.
+	Floors f;
+	const Settled none = settle(Point{10.f, -5.f, 20.f}, f.fn(), nullptr, 0xffffffffu);
+	CHECK(none.how == Settle::AsIs);
+	CHECK(near(none.at.x, 10.f) && near(none.at.y, -5.f) && near(none.at.z, 20.f));
+	const Settled no_map = settle(Point{10.f, -5.f, 20.f}, Ground(), nullptr, 0xffffffffu);
+	CHECK(no_map.how == Settle::AsIs && near(no_map.at.y, -5.f));
+}
+
+TEST(arrival_settle_far_off_floor_is_not_the_ground)
+{
+	// The only vertex of the column is a cellar 6 m under the point: not his floor, his own vertex instead.
+	Floors f;
+	f.add(10.f, 20.f, -6.f);
+	const Point own{12.f, 0.f, 20.f};
+	const Settled s = settle(Point{10.f, 0.1f, 20.f}, f.fn(), &own, 5);
+	CHECK(s.how == Settle::Vertex && near(s.at.x, 12.f) && near(s.at.y, 0.f));
+}
+
+// A checkpoint on an upper storey, a landing or a stair whose own floor has no vertex in the point's cell: the probe finds the
+// floor below in that cell, within the band. The vertex the point was stored with is on his floor: he comes back there, not
+// on the floor below (in another room, under the stairs).
+TEST(arrival_settle_a_landing_without_a_vertex_in_its_cell_keeps_his_floor)
+{
+	Floors f;
+	f.add(10.f, 20.f, 0.f); // the hall under the landing, 2.5 m down, in the point's cell
+	f.add(10.8f, 20.f, 2.5f); // the landing's vertex, one cell over
+	const Point own{10.85f, 2.5f, 20.05f};
+	const Settled s = settle(Point{10.f, 2.5f, 20.f}, f.fn(), &own, 4321);
+	CHECK(s.how == Settle::Vertex);
+	CHECK(near(s.at.x, 10.85f) && near(s.at.y, 2.5f) && near(s.at.z, 20.05f));
+	CHECK(s.vertex == 4321);
+	// a body that sank 0.3 m into that landing: the same
+	const Settled sunk = settle(Point{10.f, 2.2f, 20.f}, f.fn(), &own, 4321);
+	CHECK(sunk.how == Settle::Vertex && near(sunk.at.y, 2.5f));
+}
+
+TEST(arrival_settle_a_stair_without_a_vertex_in_its_cell_keeps_the_stair)
+{
+	// Half way up a stair (its cell has no stair vertex): the hall 1.6 m down is not his ground, the stair's vertex next to it
+	// (0.2 m under the point) is. Low on the stair the hall is the ground (a start 0.2 m over it clears the first step).
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	const Point stair{10.75f, 1.4f, 20.f};
+	const Settled mid = settle(Point{10.f, 1.6f, 20.f}, f.fn(), &stair, 99);
+	CHECK(mid.how == Settle::Vertex && near(mid.at.y, 1.4f) && near(mid.at.x, 10.75f));
+	const Point low_stair{10.75f, 0.2f, 20.f};
+	const Settled low = settle(Point{10.f, 0.3f, 20.f}, f.fn(), &low_stair, 99);
+	CHECK(low.how == Settle::Ground && near(low.at.x, 10.f) && near(low.at.y, 0.f));
+}
+
+TEST(arrival_settle_his_vertex_on_the_same_floor_leaves_the_ground_under_the_point)
+{
+	// A checkpoint taken on a crate 1.2 m over the hall, his vertex on the hall floor beside it: the ground under the point,
+	// where he stood (no move across the room to the vertex).
+	Floors f;
+	f.add(10.f, 20.f, 0.f);
+	const Point own{12.f, 0.05f, 21.f};
+	const Settled s = settle(Point{10.f, 1.2f, 20.f}, f.fn(), &own, 7);
+	CHECK(s.how == Settle::Ground && near(s.at.x, 10.f) && near(s.at.y, 0.f) && near(s.at.z, 20.f));
+}
+
+TEST(arrival_settle_a_point_that_was_fine_moves_only_down_to_its_plane)
+{
+	// A checkpoint on the tread of a stair, 0.12 m over the plane of the stair's vertex in its cell (a vertex plane runs
+	// through the steps: a tread lies at most half a rise over it). It stays where it is across, its height is the plane's;
+	// the respawn's lift (0.2 m) starts the feet over the tread.
+	Floors f;
+	f.add(10.f, 20.f, 1.f);
+	const Point own{10.1f, 1.f, 20.1f};
+	const Settled s = settle(Point{10.f, 1.12f, 20.f}, f.fn(), &own, 11);
+	CHECK(s.how == Settle::Ground);
+	CHECK(near(s.at.x, 10.f) && near(s.at.z, 20.f) && near(s.at.y, 1.f));
+	CHECK(1.12f - s.at.y < kLift);
+}
+
+// ---------------------------------------------------------------- the guard of an arrival
+// Clients load 20-30 s and the running world let mutants kill them before they had control. From his WorldLoaded his
+// character is online on the level; until his own game runs (the catch-up of the join may stall it) nothing may hurt it.
+
+namespace
+{
+const float kHere[3] = {100.f, 5.f, 50.f};
+}
+
+TEST(arrival_guard_drops_hits_before_his_game_runs)
+{
+	Guard g;
+	g.begin(10000);
+	CHECK(g.active());
+	CHECK(g.protects(10000)); // the moment his character goes online
+	CHECK(g.protects(14000)); // no report yet: his game has not run a frame since
+	g.report(14500, kHere);
+	CHECK(g.protects(14600));
+	CHECK(g.end() == GuardEnd::None);
+}
+
+TEST(arrival_guard_ends_after_his_game_ran_steadily)
+{
+	Guard g;
+	g.begin(10000);
+	for (uint64_t t = 12000; t <= 12000 + kGuardGraceMs; t += 50)
+	{
+		CHECK(g.protects(t));
+		g.report(t, kHere);
+	}
+	CHECK(!g.protects(12000 + kGuardGraceMs + 10)); // 3 s of his game: he sees where he is and can act
+	CHECK(g.end() == GuardEnd::Steady);
+	CHECK(!g.active());
+}
+
+TEST(arrival_guard_a_stall_of_his_game_starts_the_count_again)
+{
+	// His first frames, then the catch-up of the join stalls his game for 4 s: the 3 s count from the end of the stall.
+	Guard g;
+	g.begin(10000);
+	g.report(10100, kHere);
+	g.report(10150, kHere);
+	g.report(10150 + 4000, kHere); // the stall
+	for (uint64_t t = 14200; t < 14150 + kGuardGraceMs; t += 50)
+		g.report(t, kHere);
+	CHECK(g.protects(14150 + kGuardGraceMs - 1));
+	g.report(14150 + kGuardGraceMs, kHere);
+	CHECK(!g.protects(14150 + kGuardGraceMs));
+	CHECK(g.end() == GuardEnd::Steady);
+}
+
+TEST(arrival_guard_ends_when_he_walks_off)
+{
+	Guard g;
+	g.begin(10000);
+	g.report(10100, kHere);
+	const float step[3] = {kHere[0] + 1.f, kHere[1] - 3.f, kHere[2]}; // a fall of 3 m and a step: still where he arrived
+	g.report(10200, step);
+	CHECK(g.protects(10250));
+	const float walked[3] = {kHere[0] + kGuardMoveM, kHere[1], kHere[2] + 0.5f};
+	g.report(10300, walked);
+	CHECK(!g.protects(10300));
+	CHECK(g.end() == GuardEnd::Moved);
+}
+
+TEST(arrival_guard_ends_when_he_hits_something)
+{
+	Guard g;
+	g.begin(10000);
+	g.report(10100, kHere);
+	g.acted();
+	CHECK(!g.protects(10150));
+	CHECK(g.end() == GuardEnd::Acted);
+}
+
+TEST(arrival_guard_never_lasts_longer_than_its_limit)
+{
+	// A machine that never reports (hung, or a cheat that stops its reports) is guarded kGuardMaxMs at most.
+	Guard g;
+	g.begin(10000);
+	CHECK(g.protects(10000 + kGuardMaxMs - 1));
+	CHECK(!g.protects(10000 + kGuardMaxMs));
+	CHECK(g.end() == GuardEnd::Limit);
+}
+
+TEST(arrival_guard_ignores_reports_from_before_his_arrival)
+{
+	// The last reports of the level he left are older than his WorldLoaded: they say nothing of the new one.
+	Guard g;
+	g.begin(10000);
+	for (uint64_t t = 5000; t < 9000; t += 50)
+		g.report(t, kHere);
+	CHECK(g.protects(10010));
+	const float far_away[3] = {kHere[0] + 50.f, kHere[1], kHere[2]};
+	g.report(10100, kHere);
+	g.report(9990, far_away); // reordered, older than his arrival
+	CHECK(g.protects(10200));
+}
+
+TEST(arrival_guard_not_begun_protects_nothing)
+{
+	Guard g;
+	CHECK(!g.active());
+	CHECK(!g.protects(12345));
+	g.report(12345, kHere);
+	g.acted();
+	CHECK(!g.protects(12346));
+	CHECK(g.end() == GuardEnd::None);
 }

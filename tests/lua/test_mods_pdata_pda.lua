@@ -1,12 +1,16 @@
--- G1-3: real corpus save/load functions, shared pdata transport, isolated mode cases.
+-- G1-3: real G.A.M.M.A. save/load functions, shared pdata transport, isolated mode cases.
 local native_loadstring, native_loadfile = loadstring, loadfile
 local total_passed, total_failed = 0, 0
+
+-- The two mods' adapters (Interaction Dot Marks, Milspec PDA), in the file-name order axr_main starts them.
+local PDA_ADAPTERS = { "coop_mods_dotmarks", "coop_mods_milspec_pda" }
 
 local function scenario(which)
 	MODE = (which == "hostplay_client" or which == "srv_client") and "client" or "host"
 	if which == "none" then MODE = "sp" end
 	dofile("tests/lua/support/stubs_mods.lua")
 	dofile("tests/lua/support/mod_source.lua")
+	dofile("tests/lua/support/script_sets.lua")
 	if which == "srv_map" then coop.is_map_server = function() return true end end
 	if which == "srv_world" then coop.is_dedicated = function() return true end end
 	make_actor()
@@ -32,8 +36,12 @@ local function scenario(which)
 		load_script("coop_mods_core").on_game_start()
 		local P = load_script("coop_mods_pdata")
 		P.on_game_start()
-		local ok = pcall(function() load_script("coop_mods_pdata_pda").on_game_start() end)
+		local ticks = axr_main.count("actor_on_update")
+		local ok = pcall(function()
+			for _, n in ipairs(PDA_ADAPTERS) do load_script(n).on_game_start() end
+		end)
 		check(ok, "srv_no_ui: absent optional addon modules never abort startup")
+		check(axr_main.count("actor_on_update") == ticks, "srv_no_ui: without their mods' scripts the adapters register no tick")
 		check(P.owns("milpda") and P.owns("coop_dotmarks_pdata"),
 			"srv_no_ui: world storage knows both personal keys without loading a player HUD")
 		return PASSES, FAILS
@@ -48,24 +56,23 @@ local function scenario(which)
 		obj.name = function() return name end
 		return obj
 	end
-	local corpus = "temp/review/corpus/merged/"
 	dotmarks_main = { cfg = { write_to_save = true, invboxes = {}, dropped_items = {} } }
 	setmetatable(dotmarks_main, { __index = _G })
 	ui_hud_dotmarks = {}
 	setmetatable(ui_hud_dotmarks, { __index = dotmarks_main })
-	mod_chunk(corpus .. "dotmarks_main.script", {
+	mod_chunk(build_script("gamma", "dotmarks_main"), {
 		"function is_invbox_found(", "function is_invbox_searched(", "function is_concealed_stash_marker(",
 	}, "dotmarks_main")
-	mod_chunk(corpus .. "ui_hud_dotmarks.script", {
+	mod_chunk(build_script("gamma", "ui_hud_dotmarks"), {
 		"function get_inventory_table(", "function validate_object_tables(", "function load_state(", "function save_state(",
 	}, "ui_hud_dotmarks")
 	item_milpda = { fd = { army = { req = 4, progress = 0 } }, found_npc_pda = {}, on_option_change = function() end }
 	ish_kill_tracker = { tracked_bodies = {} }
-	mod_chunk(corpus .. "item_milpda.script", {
+	mod_chunk(build_script("gamma", "item_milpda"), {
 		"function get_faction_data(", "function validated_faction(", "function check_for_pda_progress(",
 		"function actor_on_item_take(", "function actor_on_first_update(", "function load_state(", "function save_state(",
 	}, "item_milpda")
-	mod_chunk(corpus .. "ish_kill_tracker.script", {
+	mod_chunk(build_script("gamma", "ish_kill_tracker"), {
 		"function is_empty_mutant_corpse(", "function invalid_body_record(", "function load_state(", "function save_state(",
 	}, "ish_kill_tracker")
 	RegisterScriptCallback("load_state", ui_hud_dotmarks.load_state)
@@ -76,13 +83,16 @@ local function scenario(which)
 	local P = load_script("coop_mods_pdata")
 	P.on_game_start()
 	P.register_module("ish_kill_tracker") -- the existing misc registration with an empty table
-	local fh = io.open("gamedata/scripts/coop_mods_pdata_pda.script", "r")
-	if fh then
-		fh:close(); load_script("coop_mods_pdata_pda").on_game_start()
-		local wrappers = #coop_mods_core.wrapped
-		coop_mods_pdata_pda.on_game_start()
-		check(#coop_mods_core.wrapped == wrappers, which .. ": repeated startup does not stack wrappers")
-	end
+	local ticks = axr_main.count("actor_on_update")
+	for _, n in ipairs(PDA_ADAPTERS) do load_script(n).on_game_start() end
+	-- HOT-8: the periodic registrations do not grow: one tick per adapter (Dot Marks' identity check and player-mark drop
+	-- share its tick).
+	local adapter_ticks = rawget(_G, "coop") and #PDA_ADAPTERS or 0
+	check(axr_main.count("actor_on_update") - ticks == adapter_ticks, which .. ": one tick per PDA adapter")
+	local wrappers = #coop_mods_core.wrapped
+	for _, n in ipairs(PDA_ADAPTERS) do _G[n].on_game_start() end
+	check(#coop_mods_core.wrapped == wrappers and axr_main.count("actor_on_update") - ticks == adapter_ticks,
+		which .. ": repeated startup does not stack wrappers or ticks")
 	local collect = coop_mods_core.upvalue(P.keep_for_load, "collect")
 	local cfg = dotmarks_main.cfg
 	local function gather() return collect() end

@@ -8,7 +8,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\stand\run_guarded.ps1 -Script phantoms_server.ps1 -Out b57_phantoms.out -ScriptArgs '-Tag b57'
 # The last line is "phantoms: PASS" or "phantoms: FAIL (<why>)".
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27993,
     [string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $exe = Join-Path $Stand 'bin\AnomalyCoopDX11AVX.exe'
 if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
 if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }
-if (-not (Test-Path -LiteralPath (Join-Path $Stand 'fsgame_t.ltx'))) { throw 'no fsgame_t.ltx: run auto_world.ps1 once' }
+if (-not (Test-Path -LiteralPath (Join-Path $Stand 'fsgame_t.ltx'))) { throw 'no fsgame_t.ltx: run tools\stand\auto_world.ps1 -PrepareOnly' }
 $serverLog = Join-Path $Stand ('appdata_server\logs\xray_' + $env:USERNAME + '.log')
 $clientLog = Join-Path $Stand ('appdata_t\logs\xray_' + $env:USERNAME + '.log')
 $msLog = Join-Path $Stand ('appdata_ms1\logs\xray_' + $env:USERNAME + '.log')
@@ -36,42 +36,27 @@ foreach ($stale in @('coop_zz_npcprobe.script', 'coop_zz_lone.script')) { Remove
 foreach ($f in @($serverLog, $clientLog, $msLog, $shared)) { Remove-StandFile -Path $f }
 Copy-StandFile -From (Join-Path $PSScriptRoot 'coop_zz_phantoms.script') -To $probe
 
-function Wait-Log([string]$file, [string]$pattern, [int]$seconds, $proc) {
-    $until = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $until) {
-        if ((Test-Path -LiteralPath $file) -and (Select-String -LiteralPath $file -Pattern $pattern -Quiet)) { return $true }
-        if ($proc -and $proc.HasExited) { return $false }
-        Start-Sleep -Seconds 2
-    }
-    return $false
-}
 $stage = Join-Path $Stand 'appdata_server\coop_new_world.ltx'
 Write-StandText -Path $stage -Text "[world]`nfaction = stalker`ntitle = phantoms`n" -Encoding ([System.Text.Encoding]::ASCII)
-$psi = [System.Diagnostics.ProcessStartInfo]::new()
-$psi.FileName = $exe
-$psi.WorkingDirectory = $Stand
-$psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stage -silent_error_mode -dbg"
-$psi.UseShellExecute = $false
-$psi.CreateNoWindow = $true
-$psi.RedirectStandardInput = $true
-$server = [System.Diagnostics.Process]::Start($psi)
+$argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stage -silent_error_mode -dbg"
+$server = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
 $in = [System.IO.StreamWriter]::new($server.StandardInput.BaseStream, [System.Text.UTF8Encoding]::new($false))
 $in.AutoFlush = $true
 $in.NewLine = "`n"
 Write-Host "server pid $($server.Id)"
 $client = $null
 try {
-    if (-not (Wait-Log $serverLog '\[coop\] dedicated: the session is up on port' $UpTimeoutS $server)) { throw 'the server did not come up' }
+    if (-not ([bool](Wait-StandLogLine $serverLog '\[coop\] dedicated: the session is up on port' ([datetime]::UtcNow.AddSeconds($UpTimeoutS)) -PollMs 2000 -Processes $server))) { throw 'the server did not come up' }
     Write-Host 'the session is up'
     $client = Start-Process -FilePath $exe -WorkingDirectory $Stand -PassThru -ArgumentList "-fsltx fsgame_t.ltx -coop_nick tester -coop_autochoose stalker -coop_probe ph -coop_connect 127.0.0.1:$Port"
     $null = $client.Handle
     Write-Host "client pid $($client.Id)"
-    if (-not (Wait-Log $clientLog '\[coop\] phase loading-world -> live' $JoinTimeoutS $client)) {
+    if (-not ([bool](Wait-StandLogLine $clientLog '\[coop\] phase loading-world -> live' ([datetime]::UtcNow.AddSeconds($JoinTimeoutS)) -PollMs 2000 -Processes $client))) {
         if ($client.HasExited) { Write-Host ("the client's process ended by itself: exit code {0} (0x{0:X8})" -f $client.ExitCode) }
         throw 'the client did not get into the world'
     }
     Write-Host 'the client is in the world'
-    if (-not (Wait-Log $clientLog '\[ph\] ph done' $StepsTimeoutS $client)) { Write-Host "! the client's steps did not end in $StepsTimeoutS s" }
+    if (-not ([bool](Wait-StandLogLine $clientLog '\[ph\] ph done' ([datetime]::UtcNow.AddSeconds($StepsTimeoutS)) -PollMs 2000 -Processes $client))) { Write-Host "! the client's steps did not end in $StepsTimeoutS s" }
     $until = (Get-Date).AddSeconds($AfterS)
     while ((Get-Date) -lt $until -and -not $server.HasExited) { Start-Sleep -Seconds 2 }
     Write-Host ("server alive {0} s after the request: {1}{2}" -f $AfterS, (-not $server.HasExited), $(if ($server.HasExited) { ', exit code ' + $server.ExitCode + (' (0x{0:X8})' -f $server.ExitCode) } else { '' }))
@@ -81,11 +66,15 @@ try {
     }
 }
 finally {
-    if ($client -and -not $client.HasExited) { Stop-Process -Id $client.Id -Force }
+    $stuck = @(Stop-StandClients $client -WaitMs 15000)
+    if ($stuck) { Write-Host "! stand process $stuck did not stop in 15 s" }
     if (-not $server.HasExited) {
         Start-Sleep -Seconds 4
-        try { $in.WriteLine('quit'); $in.Close() } catch { }
-        if (-not $server.WaitForExit(150000)) { Write-Host '! the server did not quit in 150 s: stopped by force'; Stop-Process -Id $server.Id -Force }
+        $shutdown = Stop-StandServer -Process $server -DumpName "${Tag}_phantoms_server_hung" -Log $serverLog -RequestQuit {
+            try { $in.WriteLine('quit'); $in.Flush() } finally { $in.Close() }
+        }
+        if ($shutdown.Outcome -eq 'TimedOut') { Write-Host '! the server did not quit in 150 s: stopped by force' }
+        elseif ($shutdown.InputError) { Write-Host "! the server did not quit: $($shutdown.InputError)" }
     }
     Start-Sleep -Seconds 2
     Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Stand, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Write-Host "! left running: $($_.Id), stopped"; Stop-Process -Id $_.Id -Force }
@@ -102,10 +91,7 @@ Write-Host '--- world server ---'
 Show-StandLogLines $serverLog '\[coop\] trunk: a spawn|world out: |map server .* starts for level' 40
 Write-Host '--- map server 1 ---'
 Show-StandLogLines $msLog '\[ph\]' 60
-$verdict = $null
-if (Test-Path -LiteralPath $clientLog) {
-    $verdict = Select-String -LiteralPath $clientLog -Pattern '\[ph\] ph (PASS|FAIL): (.*)$' | Select-Object -Last 1
-}
+$verdict = Find-StandLogLine $clientLog '\[ph\] ph (PASS|FAIL): (.*)$' -Last
 if (-not $verdict) { Write-Host 'phantoms: FAIL (the client wrote no verdict)' }
 elseif ($verdict.Matches[0].Groups[1].Value -eq 'PASS') { Write-Host 'phantoms: PASS' }
 else { Write-Host ('phantoms: FAIL ({0})' -f $verdict.Matches[0].Groups[2].Value) }

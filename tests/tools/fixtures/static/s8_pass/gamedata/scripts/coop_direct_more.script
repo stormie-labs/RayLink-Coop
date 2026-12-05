@@ -1,0 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local ok, v = pcall(function() return coop_main.version() end)
+local ok2, w = pcall(function() return other_mod end)
+
+function values()
+	return ok and v, ok2 and w
+end

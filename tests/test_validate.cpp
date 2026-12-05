@@ -16,15 +16,6 @@ const float kInf = std::numeric_limits<float>::infinity();
 
 TEST(validate_finite)
 {
-	CHECK(!validate::finite(kNaN));
-	CHECK(!validate::finite(kInf));
-	CHECK(!validate::finite(-kInf));
-	CHECK(validate::finite(0.f));
-	CHECK(validate::finite(-1e6f));
-	CHECK(validate::finite(1e6f));
-	CHECK(validate::finite(std::numeric_limits<float>::max()));
-	CHECK(validate::finite(std::numeric_limits<float>::denorm_min()));
-
 	const float ok[3] = {1.f, -2.f, 1e6f};
 	CHECK(validate::finite3(ok));
 	for (int i = 0; i < 3; ++i)

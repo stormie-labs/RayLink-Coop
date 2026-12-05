@@ -1,0 +1,18 @@
+; RayLink content declaration (docs\COOP_API.md, 3.1): the files of a G.A.M.M.A. mod that other players may have
+; differently or not at all. The host and a joining player still compare every file no declaration names.
+; Atmospherics: shaders, the sky and the weathers, its own MCM pages of Screen Space Shaders' effects.
+
+[content]
+name = 290- Atmospherics Shaders Weathers and Reshade Latest - Hippobot
+
+[local]
+shaders\
+; the weathers, suns and weather effects: the host chooses the weather and its course (coop_world_weather), each
+; machine draws the chosen weather with its own files
+configs\environment\
+scripts\ssfx_*.script
+
+[check]
+; how well NPCs see a player in the dark (the mod brightens the player for its darker nights): AI, so it stays the
+; same on every machine (G.A.M.M.A. Stealth Crash Fix ships the same file, so players without the mod have it too)
+scripts\visual_memory_manager.script

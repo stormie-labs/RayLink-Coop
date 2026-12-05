@@ -3,6 +3,8 @@ local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or (mode == "srv_map" and "client" or "host")
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/stock_statistics.lua")
+game_statistics = { actor_statistics = stock_actor_statistics() } -- the keeper reads its rewards (a plain install's)
 
 local A, B, UNRELATED = 0x101, 0x102, 0x103
 local CHARACTER, OTHER, LOCAL_BODY = PROXY, PROXY + 1, PROXY + 100
@@ -10,7 +12,7 @@ local TALLY, SKILLS = "mods.prg_tally", "mods.prg_skills"
 local skill_names = { "endurance", "strength", "survival", "scavenging" }
 local bridge, on_map, epoch = A, true, 1
 local active = mode ~= "none" and mode ~= "srv_world"
-local reservations, credits, fights = {}, {}, {}
+local reservations, fights = {}, {}
 local apply_fight = true
 coop.is_active = function() return active end
 coop.is_map_server = function() return mode == "srv_map" end
@@ -22,10 +24,7 @@ coop.levels = {
 	bridge_of_player = function(peer) if peer == 1 then return bridge elseif peer == 2 then return UNRELATED end end,
 	map_servers = function() return { { bridge = A }, { bridge = B }, { bridge = UNRELATED } } end,
 }
-coop.progress = { budget = function(peer, rank, rep)
-	credits[#credits + 1] = { peer, rank, rep }
-	return true
-end, apply_verified_fight = function(peer, character, delta)
+coop.progress = { apply_verified_fight = function(peer, character, delta)
 	if not apply_fight then return false end
 	fights[#fights + 1] = { peer, character, delta }
 	return true
@@ -64,7 +63,7 @@ if mode == "srv_map" then spawn("coop_player_avatar", vec3(0, 0, 0), nil, { id =
 start_all()
 local C, P, T = coop_mods_core, coop_progress_check, coop_trust
 P.on_game_start()
-T.reset_for_test({ default = "refuse" })
+T._test.reset({ default = "refuse" })
 local observe, skill_of, check_record = P.observe, P.skill_of, P.check
 local updates = axr_main.count("actor_on_update")
 local module = load_script("coop_srv_progress")
@@ -107,7 +106,7 @@ if mode == "srv_world" then
 	active = true
 	tick()
 	-- b57b ms_crash_server: the keeper's word on a player who still loaded onto a running map server found no body there
-	-- (ms1: "[coop-trust] ! progress_skills_route: invalid progress event from peer 0 (refused, ...)")
+	-- (ms1: "[coop-trust] ! progress_skills_route: invalid progress event from peer 0 (dropped, ...)")
 	check(sent_count(SKILLS) == 0,
 		"the keeper tells a map nothing of a character before that map asks for him (his body may still load there)")
 	event(TALLY, { c = CHARACTER, e = epoch }, A) -- each map asks once his body is in its world
@@ -154,15 +153,11 @@ if mode == "srv_world" then
 		"a restarted map learns the keeper's exact cursor for its current assignment")
 	tally(A, CHARACTER, 3, { fight_reputation = 35 })
 	tally(A, CHARACTER, 4, { fight_reputation = 35 })
-	check(#credits == 0 and select(2, P.rank_budget(CHARACTER)) == rep,
+	check(select(2, P.rank_budget(CHARACTER)) == rep,
 		"the assigned bridge cannot grant fight credit with distinct tally numbers")
-	local budget = coop.progress.budget
-	local refused_pushes = 0
-	coop.progress.budget = function() refused_pushes = refused_pushes + 1; return false end
 	tally(A, CHARACTER, 5, { fight_reputation = 35 })
-	check(refused_pushes == 0 and select(2, P.rank_budget(CHARACTER)) == rep,
+	check(select(2, P.rank_budget(CHARACTER)) == rep,
 		"a fight tally cannot fall back to the Lua reputation ledger")
-	coop.progress.budget = budget
 	local kill_stats = { actor_statistics = { killed_stalkers = 3, killed_stalkers_e = 3 } }
 	tally(UNRELATED, OTHER, 1, { kill_stalker_veteran = 3 })
 	local lines_before_kills = trust_lines()
@@ -203,9 +198,10 @@ if mode == "srv_world" then
 		"the previous bridge cannot merge a tally once its closing window is over")
 	before = settled
 	event(TALLY, { c = CHARACTER, q = 4, t = assert(C.ser({ kill_monster = 999 })), _peer = B }, 1)
-	check(P.rank_budget(CHARACTER) == before and T.status().progress_tally_sender.refused == 1,
+	local sender = T.status().progress_tally_sender
+	check(P.rank_budget(CHARACTER) == before and sender.guard == true and sender.failed == 1,
 		"a payload peer cannot override the non-bridge transport sender")
-	T.reset_for_test({ default = "log" })
+	T._test.reset({ default = "log" })
 	tally(UNRELATED, CHARACTER, 4, { kill_monster = 999 })
 	check(P.rank_budget(CHARACTER) == before and trust_failures("progress_tally_route") == 1,
 		"an unrelated bridge cannot write a character's ledger")
@@ -244,7 +240,7 @@ if mode == "srv_world" then
 		"the native entry audits stale epochs, invalid ids and invalid signed deltas")
 	apply_fight = false
 	check(not verified_fight(epoch, 1, B, CHARACTER, 35) and #fights == 0
-		and #credits == 0 and select(2, P.rank_budget(CHARACTER)) == rep,
+		and select(2, P.rank_budget(CHARACTER)) == rep,
 		"failed native application creates no alternate credit")
 	apply_fight = true
 	local positive = verified_fight(epoch, 1, B, CHARACTER, 35)
@@ -317,7 +313,7 @@ if mode == "srv_world" then
 		"replacing the world rejects old fight facts and resets deduplication for the new world")
 
 	-- INTEG-C (rv_F5-PRG-4 blocker 3): a disputed Haru report waits for the flush of the player's map, then is checked once
-	T.reset_for_test({ default = "refuse" })
+	T._test.reset({ default = "refuse" })
 	tick()
 	event(TALLY, { c = OTHER, e = epoch }, UNRELATED) -- the map of OTHER holds his body
 	local function pdata_of(peer, key, xp, level, survival, endurance)
@@ -374,7 +370,7 @@ if mode == "srv_world" then
 		and C.deser(renewed.s).scavenging == 1 and trust_lines() == lines_before_return,
 		"the map's request gets the new assignment and checked skills without a trust line")
 
-	T.reset_for_test({ default = "log" })
+	T._test.reset({ default = "log" })
 	haru_skills.options.exp_multiplier_survival = 2
 	local log_lines = trust_lines()
 	pdata_of(2, "survival-before-tally", 130, 1, 100 * haru_skills.options.exp_multiplier_survival)

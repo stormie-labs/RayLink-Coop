@@ -7,9 +7,10 @@
 --          world server the map is chosen from the target's record, never from the ghost at fake_start.
 -- Runs once per answer set (COOP_LUA_MODE): hostplay = the co-op host (and a co-op client's mirror), srv_world = the world
 -- server (players on one map, then on two maps), srv_map = a map server, none = single player (the stock as it is).
--- The stock body is the real file (../anomaly-ref/unpacked or temp/stock_scripts), never the live game.
+-- The stock body is the real file as each variant runs it (script_sets.lua game_script), never the live game.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 load_script("coop_main")
@@ -29,19 +30,15 @@ local function snapshot(g, entries)
 end
 
 -------------------------------------------------------------------------------
--- The stock script, read from a corpus copy
+-- The stock script as the variant runs it
 -------------------------------------------------------------------------------
-local STOCK_PATHS = { "../anomaly-ref/unpacked/scripts/sim_squad_bounty.script", "temp/stock_scripts/scripts/sim_squad_bounty.script" }
+local STOCK_PATH = game_script("sim_squad_bounty")
 local STOCK_SRC
-for _, p in ipairs(STOCK_PATHS) do
-	local fh = io.open(p, "rb")
-	if fh then
-		STOCK_SRC = fh:read("*a")
-		fh:close()
-		break
-	end
+do
+	local fh = assert(io.open(STOCK_PATH, "rb"), STOCK_PATH)
+	STOCK_SRC = fh:read("*a")
+	fh:close()
 end
-assert(STOCK_SRC, "stock copy of sim_squad_bounty.script missing (" .. table.concat(STOCK_PATHS, ", ") .. ")")
 
 local function load_stock()
 	local this = setmetatable({}, { __index = _G })
@@ -138,7 +135,7 @@ LEVEL_OF = { [10] = 1, [11] = 1, [12] = 1, [13] = 1, [20] = 2, [21] = 2, [22] = 
 local LEVEL_NAME = { [1] = "l01_escape", [2] = "l02_garbage", [9] = "fake_start" }
 local LINKED = { [1] = { [2] = true }, [2] = { [1] = true } }
 function game_graph()
-	return { vertex = function(_, gv) return { level_id = function() return LEVEL_OF[gv] end } end }
+	return { valid_vertex_id = function(_, gv) return LEVEL_OF[gv] ~= nil end, vertex = function(_, gv) return { level_id = function() return LEVEL_OF[gv] end } end }
 end
 simulation_objects = {
 	is_on_the_same_level = function(a, b)
@@ -441,7 +438,8 @@ local function coop_tests()
 		check(task.gvid == 10 and task.lvid == 100, "co-op unregister: reused id gets the stock task (" .. task.gvid .. "/" .. task.lvid .. ")")
 		check(target(sid) == nil, "co-op unregister: reused id has no bounty target (" .. tostring(target(sid)) .. ")")
 		if rawget(_G, ADAPTER) then
-			check(coop_bounty.squads_of(500)[sid] == nil, "co-op unregister: the client's record loses the released squad immediately")
+			local record = coop_bounty.records()[500]
+			check(not record or record.squads[sid] == nil, "co-op unregister: the client's record loses the released squad immediately")
 		end
 	end
 end

@@ -1,9 +1,15 @@
--- Anomaly Coop test (coop_mods_fixes.script): four FATAL Lua errors of G.A.M.M.A. scripts in a co-op build, each first
--- reproduced on the real GAMMA file (GAMMA_SCRIPTS, e.g. E:\RayLinkGames\GAMMA\game-dev\gamedata\scripts), then guarded.
---   V1 ui_options.cont_vid_mode   RL-MSYY-7HAC ...   V2 ssfx_weapons_dof:269   RL-8ARK-RYS6
+-- Anomaly Coop test (coop_mods_fixes.script, the common file of stock joints): four FATAL Lua errors of G.A.M.M.A. scripts
+-- in a co-op build, each first reproduced on the real GAMMA file (GAMMA_SCRIPTS), then guarded.
+--   V1 ui_options.cont_vid_mode   RL-MSYY-7HAC ...   V2 ssfx_weapons_dof:269   RL-8ARK-RYS6 (guarded by the adapter of
+--                                                    Screen Space Shaders through coop_mods_fixes.swap_handler)
 --   V3 _g_patches:817 spairs      RL-K5WA-XMZZ       V4 tasks_guide:447        RL-WZND-SWZJ
+-- Then the stock joints of the sleep and the level environment, attached from coop_mods_fixes at its on_game_start in
+-- every role, and its psy reset of a respawn with the stock arszi_psy (a plain install) and with the build's.
 -- Not shipped. Run: tools\test_lua.cmd mods_fixes
+local PRISTINE = {} -- the globals before this test changes any: each role of the stock joints starts from them
+for k, v in pairs(_G) do PRISTINE[k] = v end
 dofile("tests/lua/support/mod_source.lua")
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 
 PASSES, FAILS = 0, 0
 local function check(cond, what)
@@ -17,7 +23,8 @@ end
 
 local BS = string.char(92)
 local function gamma(name) return GAMMA_DIR .. BS .. name .. ".script" end
-local STOCK_G = "D:" .. BS .. "Projects" .. BS .. "ForEverything" .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS .. "scripts" .. BS .. "_g.script"
+dofile("tests/lua/support/script_sets.lua")
+local STOCK_G = stock_script("_g")
 
 local function read_all(path)
 	local fh = io.open(path, "rb")
@@ -43,7 +50,15 @@ local function logged(pat)
 end
 coop = {}
 CLIENT = false
-coop_mods_core = { is_client = function() return CLIENT end }
+coop_mode = { is_player_mirror = function() return CLIENT end }
+-- Use the real adapter core and supply the facade answer from the fixture.
+do
+	local f = assert(loadfile(assert(our_file("scripts", "coop_mods_core.script"))))
+	local m = setmetatable({}, { __index = _G })
+	setfenv(f, m)
+	f()
+	coop_mods_core = m
+end
 CALLBACKS = {}
 local intercepts = { actor_on_update = {}, actor_on_first_update = {} }
 local prio = 0
@@ -99,16 +114,32 @@ local function load_real(name, unlocal)
 end
 
 local function load_fixes()
-	local f = loadfile("gamedata/scripts/coop_mods_fixes.script")
+	local path = our_file("scripts", "coop_mods_fixes.script")
+	local f = path and loadfile(path)
 	if not f then -- without the fix (the RED run): every guard is missing
 		local none = function() return false end
-		coop_mods_fixes = { guard_options = none, guard_ssfx = none, guard_spairs = none, guard_guide = none, on_game_start = none }
+		coop_mods_fixes = { guard_options = none, guard_spairs = none, guard_guide = none, on_game_start = none }
 		return coop_mods_fixes
 	end
 	local m = setmetatable({}, { __index = _G })
 	setfenv(f, m)
 	f()
 	coop_mods_fixes = m
+	return m
+end
+
+-- The adapter of Screen Space Shaders: its guard of ssfx_weapons_dof's update (through coop_mods_fixes.swap_handler).
+local function load_ssfx_adapter()
+	local path = our_file("scripts", "coop_mods_screen_space_shaders.script")
+	local f = path and loadfile(path)
+	if not f then -- without the adapter (the RED run): no guard
+		local none = function() return false end
+		return { _test = { guard_ssfx = none }, on_game_start = none }
+	end
+	local m = setmetatable({}, { __index = _G })
+	setfenv(f, m)
+	f()
+	coop_mods_screen_space_shaders = m
 	return m
 end
 
@@ -204,7 +235,8 @@ check(not ok2 and tostring(err2):find("ssfx_weapons_dof.script:269: attempt to i
 	"RED (stock): " .. tostring(err2))
 local before = 0
 for _, v in pairs(intercepts.actor_on_update) do before = before + 1 end
-check(F.guard_ssfx() == true and F.guard_ssfx() == false, "the guard installs once")
+local SSFX = load_ssfx_adapter()
+check(SSFX._test.guard_ssfx() == true and SSFX._test.guard_ssfx() == false, "the guard installs once")
 local after = 0
 for _, v in pairs(intercepts.actor_on_update) do after = after + 1 end
 check(before == after, "in place: no handler added or lost")
@@ -337,7 +369,7 @@ print("== V5 game_relations.reset_all_relations: the table is written by positio
 -- of the columns ("actor, bandit, dolg, ..." against "actor, monster, trader, army_npc, greh_npc, bandit, ..."): csky gets
 -- monolith's value for itself, -2000. A single player's new game leaves fake_start at once and the table is read from
 -- the config again; a world server stays there and hands the table to every map server and client.
-local REF = "D:" .. BS .. "Projects" .. BS .. "ForEverything" .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS
+local REF = stock_data_dir()
 local function read_ltx(path)
 	local src = assert(read_all(path), "no " .. path)
 	local sections, cur = {}, nil
@@ -384,7 +416,8 @@ relation_registry = { set_community_relation = function(a, b, v)
 	REL[a] = REL[a] or {}
 	REL[a][b] = v
 end }
-local gr_src = assert(read_all(REF .. "scripts" .. BS .. "game_relations.script"), "the stock game_relations.script is required")
+local gr_path = stock_script("game_relations")
+local gr_src = assert(read_all(gr_path), gr_path)
 local gr = setmetatable({}, { __index = _G })
 game_relations = gr
 setfenv(assert(loadstring(gr_src, "@game_relations.script")), gr)()
@@ -434,10 +467,10 @@ if type(F.guard_relations) == "function" then
 
 	-- a co-op client's table is the host's: nothing is written there (the stock reset would ask the host for every pair)
 	REL = {}
-	coop_mods_core = { is_client = function() return true end }
+	CLIENT = true
 	gr.reset_all_relations()
 	check(next(REL) == nil, "on a co-op client the reset writes nothing")
-	coop_mods_core = nil
+	CLIENT = false
 
 	-- a config that cannot be read: the stock reset, as before
 	REL = {}
@@ -454,10 +487,179 @@ end
 -------------------------------------------------------------------------------
 print("== on_game_start")
 -------------------------------------------------------------------------------
+coop_mods_pdata = { register = function() end }
+local first_updates = 0
+for _ in pairs(intercepts.actor_on_first_update) do first_updates = first_updates + 1 end
 local F2 = load_fixes()
 F2.on_game_start()
 local n = 0
 for _ in pairs(intercepts.actor_on_first_update) do n = n + 1 end
-check(n >= 1, "the ssfx guard waits for the first update")
+check(n == first_updates, "coop_mods_fixes registers no first update of its own (the ssfx guard is the adapter's)")
+load_ssfx_adapter().on_game_start()
+n = 0
+for _ in pairs(intercepts.actor_on_first_update) do n = n + 1 end
+check(n == first_updates + 1, "the ssfx guard waits for the first update, from its adapter")
+
+-------------------------------------------------------------------------------
+print("== stock joints: the sleep and the level environment, from coop_mods_fixes in every role")
+-------------------------------------------------------------------------------
+-- G.A.M.M.A. replaces ui_sleep_dialog and actor_status_sleep (Sleep Balance); level_environment is stock in both. The
+-- joints stay common: coop_mods_fixes attaches them at its on_game_start, the phase they had. r2_drops_control is the
+-- player's own after a load as bounded numbers only (the stock interpolates it into a console command): restored where
+-- the process has a player's actor, untouched elsewhere.
+local PLAYER = { cooph = true, coopc = true, srvw = false, srvm = false, srvc = true }
+local function joints(role)
+	MODE = (role == "cooph" or role == "srvw" or role == "srvm") and "host" or "client"
+	dofile("tests/lua/support/stubs_mods.lua")
+	make_actor()
+	local calls = {}
+	ui_sleep_dialog = { get_immersive_sleep_hours = function() return 6 end, UISleep = {
+		TestAndShow = function() calls[#calls + 1] = "test " .. tostring(actor_status_sleep.get_last_sleep()) end,
+		OnButtonSleep = function() calls[#calls + 1] = "sleep" end,
+	} }
+	actor_status_sleep = { get_last_sleep = function() return 1234 end }
+	level_environment = setmetatable({}, { __index = _G })
+	setfenv(assert(loadstring("local droplet_pwr, droplet_speed = 0.25, 3\n"
+		.. "function on_game_load() return droplet_pwr, droplet_speed end\n", "@level_environment.script")), level_environment)()
+	local stock_test = ui_sleep_dialog.UISleep.TestAndShow
+	MODS_FILES = { "coop_mods_core", "coop_mods_fixes", "coop_mods_pdata" }
+	-- start_all's steps, looked at between the load and the start
+	load_script("coop_main")
+	for _, n in ipairs(MODE_FILES) do load_script(n) end
+	LAZY_LOADED = {}
+	for _, n in ipairs(MODS_FILES) do
+		if not LAZY_LOADED[n] then load_script(n) end
+	end
+	check(ui_sleep_dialog.UISleep.TestAndShow == stock_test, role .. ": nothing attached when the file loads")
+	-- the rain drops are a personal record of coop_mods_pdata: its one late restore serves every adapter's record
+	local personal = {}
+	local personal_state = coop_mods_pdata.personal_state
+	coop_mods_pdata.personal_state = function(tag, key, ...)
+		personal[#personal + 1] = tostring(tag) .. ":" .. tostring(key)
+		return personal_state(tag, key, ...)
+	end
+	coop_main.on_game_start()
+	for _, n in ipairs(MODE_FILES) do _G[n].on_game_start() end
+	ROLE_INSTALL[role](coop_mode)
+	for _, n in ipairs(MODS_FILES) do _G[n].on_game_start() end
+	coop_mods_core.finish_startup()
+	local C = coop_mods_core
+	check(coop_mode.actor_is_player() == PLAYER[role], role .. ": the role's actor is a player's: " .. tostring(PLAYER[role]))
+	local function from_fixes(f)
+		local info = type(f) == "function" and debug.getinfo(f, "S")
+		return info and tostring(info.source):find("coop_mods_fixes.script", 1, true) ~= nil
+	end
+	local labels = {}
+	for _, l in ipairs(C.wrapped) do
+		if l:find("ui_sleep_dialog", 1, true) then labels[#labels + 1] = l end
+	end
+	check(table.concat(labels, ",") == "ui_sleep_dialog.UISleep.TestAndShow,ui_sleep_dialog.UISleep.OnButtonSleep"
+		and from_fixes(ui_sleep_dialog.UISleep.TestAndShow) and from_fixes(ui_sleep_dialog.UISleep.OnButtonSleep),
+		role .. ": the sleep joints attach from coop_mods_fixes at its on_game_start (" .. table.concat(labels, ",") .. ")")
+	local missed = 0
+	for _, e in ipairs(C.unattached) do
+		if e.label == "misc.level_environment" or e.label == "misc.immersive_sleep" then missed = missed + 1 end
+	end
+	check(table.concat(personal, ",") == "fixes:r2_drops_control",
+		role .. ": r2_drops_control goes through coop_mods_pdata.personal_state under the tag fixes (" .. table.concat(personal, ",") .. ")")
+	check(missed == 0 and coop_mods_pdata.owns("r2_drops_control"),
+		role .. ": the level_environment joint (misc.level_environment) attached: r2_drops_control is a personal key")
+	ui_sleep_dialog.UISleep.TestAndShow({})
+	check(calls[#calls] == "test 1234" and actor_status_sleep.get_last_sleep() == 1234,
+		role .. ": the sleep dialog runs the stock one, the group's sleepiness only inside it")
+	-- a saved value that is no number never reaches the stock's console command
+	local m = { r2_drops_control = { 7, "0;bad_console_command" } }
+	SendScriptCallback("load_state", m)
+	if PLAYER[role] then
+		check(m.r2_drops_control[1] == 1 and m.r2_drops_control[2] == 0, role .. ": the restore keeps bounded numbers only")
+	else
+		check(m.r2_drops_control[1] == 7 and m.r2_drops_control[2] == "0;bad_console_command",
+			role .. ": no player's actor here: nothing restored")
+	end
+	-- a save: the playing host's (a client's process never writes one: its save_state does not run there)
+	local saved = {}
+	SendScriptCallback("save_state", saved)
+	if role == "cooph" then
+		local r2 = saved.r2_drops_control
+		check(type(r2) == "table" and r2[1] == 0.25 and r2[2] == 1, role .. ": the save writes the live values, bounded ("
+			.. (type(r2) == "table" and tostring(r2[1]) .. ", " .. tostring(r2[2]) or tostring(r2)) .. ")")
+	elseif not PLAYER[role] then
+		check(saved.r2_drops_control == nil, role .. ": no player's actor here: nothing saved")
+	end
+	-- a save loaded before the session: coop_mods_pdata's own frame handler restores it, no frame callback is added for it
+	local updates = axr_main.count("actor_on_update")
+	local is_active = coop.is_active
+	coop.is_active = function() return false end
+	SendScriptCallback("load_state", { r2_drops_control = { 0.5, 0.5 } })
+	coop.is_active = is_active
+	check(axr_main.count("actor_on_update") == updates, role .. ": a save loaded before the session adds no frame callback ("
+		.. (axr_main.count("actor_on_update") - updates) .. ")")
+end
+-- f runs in globals of its own, made from the ones before this test changed any
+local function isolated(f, label, ...)
+	local env = {}
+	for k, v in pairs(PRISTINE) do env[k] = v end
+	env._G = env
+	env.loadstring = function(...)
+		local g, err = loadstring(...)
+		if g then setfenv(g, env) end
+		return g, err
+	end
+	env.dofile = function(path)
+		local g = assert(loadfile(path))
+		setfenv(g, env)
+		return g()
+	end
+	setfenv(f, env)
+	local ok, e = pcall(f, ...)
+	PASSES, FAILS = PASSES + (env.PASSES or 0), FAILS + (env.FAILS or 0)
+	if not ok then
+		FAILS = FAILS + 1
+		print("  FAIL " .. label .. ": " .. tostring(e))
+	end
+end
+for _, role in ipairs({ "cooph", "coopc", "srvw", "srvm", "srvc" }) do
+	isolated(joints, role, role)
+end
+
+-------------------------------------------------------------------------------
+print("== stock joint: the psy health of a respawn, from coop_mods_fixes, with the stock arszi_psy and with the build's")
+-------------------------------------------------------------------------------
+-- arszi_psy is stock and a build may replace it. At psy health 0 or below it kills the actor, so a respawn that kept the
+-- psy health would kill the player again at his respawn point. Only common files run here, as in a plain install: the
+-- reset is coop_mods_fixes', on the machine of the player whose body it is.
+local PSY_SCRIPTS = { { "anomaly", stock_script("arszi_psy") }, { "gamma", build_script("gamma", "arszi_psy") } }
+local function psy_joint(role, variant, path)
+	MODE = role == "cooph" and "host" or "client"
+	dofile("tests/lua/support/stubs_mods.lua")
+	make_actor()
+	local A = load_script("arszi_psy", path)
+	local from, loads, removed = {}, 0, 0
+	local set, on_load, remove = A.set_psy_health, A.on_game_load, A.remove_all_psy_ppe_effects
+	A.set_psy_health = function(v)
+		local info = debug.getinfo(2, "S")
+		from[#from + 1] = info and tostring(info.source) or "?"
+		return set(v)
+	end
+	A.on_game_load = function(...) loads = loads + 1 return on_load(...) end
+	A.remove_all_psy_ppe_effects = function(...) removed = removed + 1 return remove(...) end
+	on_load() -- the game's load: psy health 1
+	MODS_FILES = { "coop_debug_drain", "coop_mods_core", "coop_mods_fixes", "coop_mods_pdata" }
+	start_all(ROLE_INSTALL[role])
+	SendScriptCallback("actor_on_first_update")
+	set(-0.6) -- psi killed him
+	coop_mods_core.on_actor_respawned()
+	local what = role .. ", " .. variant .. "'s arszi_psy: "
+	check(A.get_psy_health() == 1, what .. "a respawn gives the psy health back (" .. tostring(A.get_psy_health()) .. ", was -0.6)")
+	check(#from == 1 and from[1]:find("coop_mods_fixes.script", 1, true) ~= nil,
+		what .. "coop_mods_fixes resets it, once (" .. table.concat(from, ", ") .. ")")
+	check(loads == 1 and removed == 1, what .. "its stage and its psy effects are reset too (" .. loads .. ", " .. removed .. ")")
+	check(coop_mods_core.stats.errors == 0, what .. "no Lua errors (" .. coop_mods_core.stats.errors .. ")")
+end
+for _, role in ipairs({ "cooph", "coopc", "srvc" }) do
+	for _, v in ipairs(PSY_SCRIPTS) do
+		isolated(psy_joint, role .. " " .. v[1], role, v[1], v[2])
+	end
+end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

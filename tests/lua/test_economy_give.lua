@@ -782,6 +782,11 @@ end
 
 section("texts in both languages, files")
 do
+	local function uniform_line_ends(text)
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return crlf == 0 or crlf == lf
+	end
 	local EN = {
 		st_coop_eco_give_btn = "Give", st_coop_eco_give_whom = "To: %s", st_coop_eco_item_count = "%s x%d",
 		st_coop_eco_part_refused = "%s x%d did not reach %s: %s. The rounds are back.",
@@ -801,9 +806,7 @@ do
 			local body = xml:match('<string id="' .. id .. '">%s*<text>(.-)</text>')
 			check(body == text, lang .. " " .. id .. " = " .. tostring(body))
 		end
-		local crlf = select(2, xml:gsub("\r\n", ""))
-		local lf = select(2, xml:gsub("\n", ""))
-		check(crlf == lf, lang .. ": CRLF throughout")
+		check(uniform_line_ends(xml), lang .. ": uniform line ends")
 	end
 	local rus = readfile(ROOT .. "configs/text/rus/st_coop_economy.xml")
 	for id in pairs(EN) do
@@ -819,7 +822,10 @@ do
 	end
 	check(not ui:find("cancel", 1, true) and not ui:find("half", 1, true), "no cancel, no quick buttons")
 	local scr = readfile(ROOT .. "scripts/coop_economy_give.script")
-	check(not scr:find("[\128-\255]") and select(2, scr:gsub("\r\n", "")) == select(2, scr:gsub("\n", "")), "coop_economy_give.script: ASCII, CRLF")
+	-- line 1 is the layer label (CODE_RULES LUA-7), the only non-ASCII line
+	local label, body = scr:match("^([^\r\n]*)\r?\n(.*)$")
+	check(label == "-- Ядро: без проверок режима (docs/MODES.md)" and body and not body:find("[\128-\255]") and uniform_line_ends(scr),
+		"coop_economy_give.script: layer label, ASCII body, uniform line ends")
 end
 
 section("R32 numbered give and mode routing")

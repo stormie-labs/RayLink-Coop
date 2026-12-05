@@ -1,0 +1,116 @@
+#include "test_util.h"
+#include "coop_spawn_commit_rules.h"
+#include "support/fake_mode.h"
+
+namespace sc = coop::spawn_commit;
+
+#define SPAWN_COMMIT_MODE_TEST(kind) \
+	TEST(spawn_commit_authority_##kind) \
+	{ \
+		const auto& c = t::mode_case(#kind); \
+		t::FakeMode mode(c); \
+		const bool active = &t::mode_case("none") != &c; \
+		CHECK_EQ(sc::tracks(active, mode.decides_here(), false), c.delivers); \
+		CHECK(!sc::tracks(active, mode.decides_here(), true)); \
+		CHECK(!sc::tracks(false, mode.decides_here(), false)); \
+	}
+MODE_CASES(SPAWN_COMMIT_MODE_TEST)
+#undef SPAWN_COMMIT_MODE_TEST
+
+// The host has both the ALife entity and the local level's result.
+TEST(spawn_commit_coop_host_publishes_only_once_after_local_success)
+{
+	sc::Attempt npc{1};
+	CHECK(sc::decide(npc.result, false) == sc::Action::Wait);
+	CHECK(npc.report(1, true));
+	CHECK(!npc.report(1, false));
+	CHECK(sc::decide(npc.result, false) == sc::Action::PublishOnline);
+}
+
+TEST(spawn_commit_failure_rolls_back_and_publishes_offline_only_if_advertised)
+{
+	sc::Attempt npc{2};
+	CHECK(npc.report(2, false));
+	CHECK(!npc.report(2, false));
+	CHECK(!npc.report(2, true));
+	CHECK(sc::decide(npc.result, false) == sc::Action::Rollback);
+	CHECK(sc::decide(npc.result, true) == sc::Action::RollbackAndPublishOffline);
+	CHECK(sc::decide(sc::Result::Committed, true) == sc::Action::Ignore);
+}
+
+// The map server has the level's results for the squad it leads. Its world and players must not see a partial squad.
+TEST(spawn_commit_map_server_publishes_squad_after_last_member)
+{
+	sc::Attempt first{1}, last{2};
+	CHECK(first.report(1, true));
+	CHECK(sc::decide(sc::combine(first.result, last.result), false) == sc::Action::Wait);
+	CHECK(last.report(2, true));
+	CHECK(sc::decide(sc::combine(first.result, last.result), false) == sc::Action::PublishOnline);
+}
+
+TEST(spawn_commit_map_server_rolls_back_whole_squad_after_one_failure)
+{
+	sc::Attempt first{1}, middle{2}, last{3};
+	CHECK(first.report(1, true));
+	CHECK(middle.report(2, false));
+	CHECK(sc::combine(first.result, middle.result) == sc::Result::Failed);
+	CHECK(sc::combine(middle.result, last.result) == sc::Result::Wait);
+	CHECK(last.report(3, true));
+	const auto squad = sc::combine(sc::combine(first.result, middle.result), last.result);
+	CHECK(sc::decide(squad, false) == sc::Action::Rollback);
+	CHECK(sc::decide(squad, true) == sc::Action::RollbackAndPublishOffline);
+}
+
+TEST(spawn_commit_replaced_incarnation_ignores_old_outcome)
+{
+	sc::Attempt npc{8};
+	CHECK(!npc.report(7, true));
+	CHECK(!npc.report(7, false));
+	CHECK(sc::decide(npc.result, false) == sc::Action::Wait);
+	CHECK(npc.report(8, true));
+	CHECK(sc::decide(npc.result, false) == sc::Action::PublishOnline);
+}
+
+TEST(spawn_commit_publication_hides_pending_entities_and_members)
+{
+	CHECK(!sc::published_online(true, true, false));
+	CHECK(!sc::published_online(true, false, true));
+	CHECK(!sc::published_online(false, false, false));
+	CHECK(sc::published_online(true, false, false));
+}
+
+// Members that came keep their bodies while a failed one is spawned again; a squad is decided whole only when no failed member may
+// be retried (none came, or one is past its retries, unbound or offline).
+TEST(spawn_commit_squad_retries_failed_members_and_keeps_the_rest)
+{
+	CHECK(sc::squad_step(true, 1, 0, 1) == sc::SquadStep::Wait);
+	CHECK(sc::squad_step(true, 0, 0, 0) == sc::SquadStep::Wait);
+	CHECK(sc::squad_step(false, 1, 0, 1) == sc::SquadStep::Retry);
+	CHECK(sc::squad_step(false, 2, 0, 3) == sc::SquadStep::Retry);
+	CHECK(sc::squad_step(false, 0, 0, 2) == sc::SquadStep::Commit); // every body came: published
+	CHECK(sc::squad_step(false, 2, 0, 0) == sc::SquadStep::Commit); // none came: offline at once, nothing to keep
+	CHECK(sc::squad_step(false, 2, 1, 1) == sc::SquadStep::Commit); // one may not be retried: offline whole
+	CHECK(sc::squad_step(false, 0, 0, 0) == sc::SquadStep::Commit); // no members at all
+}
+
+static_assert(sc::kMemberRetries == 2, "a member without a body is spawned again twice (tests/test_s6_npc_paths.inc kRetries)");
+
+TEST(spawn_commit_member_retries_are_bounded)
+{
+	CHECK(sc::member_retries(true, 0));
+	CHECK(sc::member_retries(true, sc::kMemberRetries - 1));
+	CHECK(!sc::member_retries(true, sc::kMemberRetries));
+	CHECK(!sc::member_retries(false, 0)); // offline in an online squad: only the squad's own switch brings it
+}
+
+// Each cause of a missing body has its own words in the failure line: a stand's log tells them apart.
+TEST(spawn_commit_failure_names_its_cause)
+{
+	CHECK_EQ(std::string(sc::why_text(sc::Why::NotSent)), std::string("no local packet"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::NoConnection)), std::string("no local connection in time"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Refused)), std::string("local spawn failed"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Dropped)), std::string("dropped before spawn"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Timeout)), std::string("no local answer in time"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Lost)), std::string("body gone"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::None)), std::string("unknown"));
+}

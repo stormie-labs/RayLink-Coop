@@ -1,4 +1,5 @@
--- Server layer: map facts for mines and distance-based bribe cancellations (Dev 57 G16-4).
+-- Сервер (srv): слой режима Сервер (docs/MODES.md)
+-- Server layer: map facts for mines and distance-based bribe cancellations.
 -- Co-op already ticks and saves these records in the same host process. In Server,
 -- the map owns the live mine and distance checks, and the world owns the save.
 
@@ -173,13 +174,13 @@ local function bribe_cancels_set(payload, level_id)
 		end
 	end
 	if changed then
-		local bribe = coop_mods_core.mod("xr_bribe")
+		local bribe = coop_util.module("xr_bribe")
 		if bribe and bribe.try_to_toggle then bribe.try_to_toggle(false) end
 	end
 end
 
 local function install_bribe()
-	local bribe = coop_mods_core.mod("xr_bribe")
+	local bribe = coop_util.module("xr_bribe")
 	if not bribe then return end
 	local _, holder, index = coop_mods_core.find_local(bribe, "M_DATA")
 	if not holder then return end
@@ -209,9 +210,8 @@ function on_game_start()
 	coop_mode.when_srv(function()
 		if not (coop_mode.decides_world() or on_map()) then return end
 		step("mine share", function()
-			local share = coop_quests_core.share()
-			share.up(MINE_SHARE, map_mines_get, world_mines_set, POLL_MS)
-			share.down(MINE_SHARE, world_mines_get, map_mines_set, POLL_MS)
+			coop_mode.share_up(MINE_SHARE, map_mines_get, world_mines_set, POLL_MS)
+			coop_mode.share_down(MINE_SHARE, world_mines_get, map_mines_set, POLL_MS)
 		end)
 		if coop_mode.decides_world() then
 			step("mine save", function() RegisterScriptCallback("save_state", save_state) end)
@@ -219,7 +219,7 @@ function on_game_start()
 		end
 		step("bribe wrapper", install_bribe)
 		step("bribe share", function()
-			coop_quests_core.share().up(BRIBE_SHARE, bribe_cancels_get, bribe_cancels_set, POLL_MS)
+			coop_mode.share_up(BRIBE_SHARE, bribe_cancels_get, bribe_cancels_set, POLL_MS)
 		end)
 	end)
 end

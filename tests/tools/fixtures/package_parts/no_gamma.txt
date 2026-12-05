@@ -1,0 +1,2 @@
+# the folder of the GAMMA part is declared by no set
+common  common  gamedata

@@ -1,14 +1,14 @@
 -- Dev 57 G13-4: only NPCs witness silent kills, and Tosox companions ignore RayLink disguises.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local merged = "temp/review/corpus/merged/"
-local stock = "temp/stock_scripts/scripts/"
+dofile("tests/lua/support/script_sets.lua")
 local avatars = { [0] = 0, [1] = 500, [2] = 501 }
 
-local function load_mod(E, dir, name)
+-- Tosox's companions are a G.A.M.M.A. mod: every script is the one that build runs (its mods, else the stock)
+local function load_mod(E, name)
 	local mod = setmetatable({}, { __index = E })
 	E[name] = mod
-	setfenv(assert(loadfile(dir .. name .. ".script")), mod)()
+	setfenv(assert(loadfile((build_script("gamma", name)))), mod)()
 	return mod
 end
 
@@ -65,7 +65,7 @@ local function silent_case(set, killer_peer, bystander, occupant)
 	M.options = { ["gameplay/silent_kills/sk_enabled"] = true,
 		["gameplay/silent_kills/sk_melee_enabled"] = true, ["gameplay/silent_kills/sk_all_melee_ok"] = true,
 		["gameplay/silent_kills/sk_gun_enabled"] = true }
-	local sk = load_mod(E, stock, "gameplay_silent_kills")
+	local sk = load_mod(E, "gameplay_silent_kills")
 	sk.on_game_start()
 	load_script(M, "coop_npc_world").on_game_start()
 	local killer = killer_peer == 0 and E.db.actor or stalker(M, avatars[killer_peer], 100)
@@ -108,7 +108,7 @@ local function install_disguise(M, with_tosox)
 		anybody_remember = function() return "stock memory" end, npc_on_update = function() end,
 		is_actor_disguised = function() return true end, get_default_comm = function() return "stalker" end,
 		get_npc_awareness = function(section) return section == "veteran" and 2 or 1 end }
-	if with_tosox then load_mod(E, merged, "z_companions_dont_blow_disguises") end
+	if with_tosox then load_mod(E, "z_companions_dont_blow_disguises") end
 	local disguise = load_script(M, "coop_npc_disguise")
 	disguise.on_game_start()
 	return disguise

@@ -90,12 +90,12 @@ end
 local EXPECT_TABS = { "death", "party", "world", "difficulty", "saves", "other" }
 check(deep_equal(schema.TABS, EXPECT_TABS), "TABS are death, party, world, difficulty, saves, other")
 
-local EXPECT_COUNT = { death = 13, party = 19, world = 23, difficulty = 2, saves = 2, other = 0 }
+local EXPECT_COUNT = { death = 14, party = 19, world = 23, difficulty = 2, saves = 2, other = 0 }
 for _, tab in ipairs(EXPECT_TABS) do
 	check(#schema.items(tab) == EXPECT_COUNT[tab], "tab " .. tab .. " has " .. EXPECT_COUNT[tab] .. " items (docs 3.6)")
 end
 check(#schema.items("nope") == 0, "an unknown tab has no items")
-check(#schema.keys() == 59, "59 catalog keys in all (+2 ZCP population factors, TZ Р68)")
+check(#schema.keys() == 60, "60 catalog keys in all (+2 ZCP population factors, TZ Р68; + wipe_tasks)")
 check(schema.item("c|nope") == nil and schema.item(nil) == nil, "an unknown key has no item")
 
 do
@@ -120,7 +120,7 @@ do
 			if it.kind ~= "list" and it.kind ~= "check" then why = why or "kind " .. tostring(it.kind) end
 			if not WHEN[it.when] then why = why or "when " .. tostring(it.when) end
 			if not APPLIES[it.applies] then why = why or "applies " .. tostring(it.applies) end
-			-- ZCP population factors (TZ Р68) reuse the hidden stock population captions: the same meaning, never shown together
+			-- ZCP population factors reuse the stock population captions because the stock entries are hidden.
 			local zcp = it.needs_mcm == "SMR" and it.key:find("^m|SMR/smr_amain/%a+_pop_factor$")
 			if it.text ~= "st_coop_game_" .. it.id and not zcp then why = why or "text " .. tostring(it.text) end
 			if it.unit ~= nil and not UNITS[it.unit] then why = why or "unit " .. tostring(it.unit) end
@@ -329,6 +329,7 @@ end
 
 -- ------------------------------------------------------------------------------------------------ schema_party_defaults_match_rules
 do
+	SAFE.coop_util = SAFE.coop_util or load_module("coop_util", { printf = function() end })
 	local core, cerr = load_module("coop_economy_core", { printf = function() end })
 	check(core ~= nil and type(core.RULES) == "table", "coop_economy_core loads with stubs" .. (cerr and (": " .. tostring(cerr)) or ""))
 	if core and core.RULES then
@@ -349,9 +350,9 @@ do
 		local extra = {}
 		for _, k in ipairs(schema.keys()) do
 			local id = k:match("^o|coop/coop_session/(.+)$")
-			if id and core.RULES[id] == nil and id ~= "join_spawn" and id ~= "loot_claim" then extra[#extra + 1] = id end
+			if id and core.RULES[id] == nil and id ~= "join_spawn" and id ~= "loot_claim" and id ~= "wipe_tasks" then extra[#extra + 1] = id end
 		end
-		check(#extra == 0, "no other session rule in the catalog than RULES, join_spawn and loot_claim (" .. table.concat(extra, ",") .. ")")
+		check(#extra == 0, "no other session rule in the catalog than RULES, join_spawn, loot_claim and wipe_tasks (" .. table.concat(extra, ",") .. ")")
 		check(schema.item("o|coop/coop_session/join_spawn").def == "faction_start", "join_spawn is at the faction's base by default (F3a, docs 8.2)")
 	end
 end
@@ -479,21 +480,6 @@ end
 
 -- ------------------------------------------------------------------------------------------------ text ids
 do
-	local ids = schema.text_ids()
-	local seen, sorted, shape = {}, true, true
-	for i, id in ipairs(ids) do
-		if seen[id] then shape = false end
-		seen[id] = true
-		if i > 1 and ids[i - 1] >= id then sorted = false end
-		if not id:find("^st_coop_game_[%w_]+$") then shape = false end
-	end
-	check(sorted and shape and #ids > 150, "text_ids: sorted, unique, plain ids (" .. #ids .. ")")
-	check(seen["st_coop_game_tab_death"] and seen["st_coop_game_tab_other"] and seen["st_coop_game_on"] and seen["st_coop_game_off"]
-		and seen["st_coop_game_death_mode"] and seen["st_coop_game_death_mode_hardcore"] and seen["st_coop_game_revive_health_0_75"]
-		and seen["st_coop_game_applies_next_emission"] and seen["st_coop_game_applies_new_levels"]
-		and seen["st_coop_game_emission_fate_turn_to_zombie"] and seen["st_coop_game_autosave_interval_0"],
-		"it names the tabs, the items, their values and the hints")
-	check(not seen["st_diff_1"] and not seen["st_econ_2"], "the stock strings are not in it")
 	-- an id that two different values or items would share is a bug (the generated ones)
 	local owner, clash = {}, {}
 	for _, tab in ipairs(schema.TABS) do
@@ -504,7 +490,7 @@ do
 					owner[id] = what
 				end
 			end
-			if it.needs_mcm ~= "SMR" then own(it.text, it.key) end -- ZCP shares the hidden stock caption (TZ Р68)
+			if it.needs_mcm ~= "SMR" then own(it.text, it.key) end -- ZCP reuses the hidden stock caption.
 			for _, e in ipairs(it.values) do if e[2] then own(e[2], it.key .. "=" .. tostring(e[1])) end end -- numeric labels: no id
 		end
 	end

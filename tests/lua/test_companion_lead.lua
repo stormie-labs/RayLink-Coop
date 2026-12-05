@@ -130,6 +130,11 @@ local function stand(opts)
 		local mode = load_script(M, "coop_mode")
 		mode.on_game_start()
 		modes.live(mode, function(name) return load_script(M, name) end)
+		-- the adapters of the build's mods start before the companions (axr_main: file-name order) and set their hooks
+		for _, name in ipairs(opts and opts.adapters or {}) do
+			if not M.env.coop_mods_core then load_script(M, "coop_mods_core") end
+			if our_file("scripts", name .. ".script") then load_script(M, name).on_game_start() end
+		end
 		M.env.coop_npc_companions.on_game_start()
 		load_script(M, "coop_srv_companions").on_game_start()
 	end
@@ -574,8 +579,16 @@ local function idiots_env(M)
 		initialize = function(self) M.fight_init = M.env.db.actor:id() end,
 	} }
 	M.npc_lib, M.surge_lib, M.ignore_lib = NPC, surge, ignore
+	M.raw_get, M.raw_target, M.raw_eval, M.raw_surge = NPC.getCompanions, NPC.getTargetCompanion, ignore.onEvalEnemy,
+		surge.obfuscateCompanions
 end
+-- the companions name no mod: without the adapters of Useful Idiots and He is with me nothing of theirs is attached
 W = stand({ env = idiots_env })
+H = W.H
+check(H.npc_lib.getCompanions == H.raw_get and H.npc_lib.getTargetCompanion == H.raw_target
+	and H.ignore_lib.onEvalEnemy == H.raw_eval and H.env.he_is_with_me.escorteval == H.raw_eval
+	and H.surge_lib.obfuscateCompanions == H.raw_surge, "without the mods' adapters the companions attach nothing to the mods")
+W = stand({ env = idiots_env, adapters = { "coop_mods_he_is_with_me", "coop_mods_useful_idiots" } })
 H, A, B = W.H, W.A, W.B
 L = W.CH._leaders
 L()[300] = 500
@@ -719,6 +732,18 @@ H.env.coop.talk_recent = function() return true end
 A.env.dialogs_axr_companion.become_actor_companion(A.env.db.actor, rec_a)
 pump()
 check(H.became and L()[320] == 500 and L()[321] == 500, "both split squads")
+
+print("== the companions name no mod's script (MOD-2): the adapters attach the mods through the hooks")
+do
+	local fh = assert(io.open(assert(our_file("scripts", "coop_npc_companions.script")), "rb"))
+	local text = fh:read("*a")
+	fh:close()
+	local named = {}
+	for _, word in ipairs({ "illish", "idiots", "he_is_with_me", "escorteval", "game_fast_travel", "ui_mcm" }) do
+		if text:find(word, 1, true) then named[#named + 1] = word end
+	end
+	check(#named == 0, "coop_npc_companions names no Useful Idiots, He is with me or Fair Fast Travel script: " .. table.concat(named, ", "))
+end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 os.exit(FAILS == 0 and 0 or 1)

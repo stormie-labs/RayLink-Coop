@@ -47,6 +47,15 @@ local function setup_world(M)
 		tsk.stage = (sec and M.count(e.db.actor, sec) >= need) and 1 or 0
 	end
 	e.task_status_functor.delivery_task = function(tsk, id) end
+	-- Minimal fate repeat contract: the GAMMA latch survives task completion.
+	M.fate_dead = { simulation_task_52 = true, unrelated = true }
+	local is_dead_spawned = M.fate_dead
+	e.task_status_functor.fate_task = function(tsk, id)
+		local var = e.load_var(e.db.actor, id)
+		if (tsk.stage == 0 or tsk.stage == 1) and e.has_alife_info(id .. "_target_found") then tsk.stage = 4 end
+		if tsk.stage == 2 and not is_dead_spawned[id] then is_dead_spawned[id] = true; M.fate_spawns = (M.fate_spawns or 0) + 1 end
+	end
+	e.xr_effects.remove_quest_item = function() M.stock_remove = (M.stock_remove or 0) + 1 end
 end
 
 local function boot(M)
@@ -185,6 +194,91 @@ check(req ~= nil and req.n == 760, "the client asks the host for Sidorovich's of
 pump()
 check(count_sent(Hm, "quests.offer") == offers0 + 1 and not has_log(Cm, "host refused the offer"), "the host answers with his offer, no 'npc' refusal")
 check(Hm.gen_speaker == Hm.sid, "the host generated it as if its actor talked to Sidorovich")
+
+print("== radio silence: fresh acceptance and exact offline cleanup")
+local RF = "simulation_task_52"
+Hm.ini[RF] = { status_functor = "fate_task" }
+Hm.env.save_var(Hm.actor, RF, { item_2_sec = "broken_pda" })
+for _, suffix in ipairs({ "_target_found", "_dead_spawned", "_item_spawned" }) do Hm.infos[RF .. suffix] = true end
+tm_h:give_task(RF, 700)
+check(not Hm.infos[RF .. "_target_found"] and not Hm.infos[RF .. "_dead_spawned"] and not Hm.infos[RF .. "_item_spawned"], "fresh acceptance clears only repeat infos")
+check(Hm.fate_dead[RF] == nil and Hm.fate_dead.unrelated, "fresh acceptance resets only this task's spawn latch")
+local rt = Hm.tm.task_info[RF]
+rt.stage = 2
+Hm.env.task_status_functor.fate_task(rt, RF)
+check(Hm.fate_spawns == 1, "a repeat can spawn its dead squad")
+Hm.engine_tasks[RF] = nil -- completed task leaves the engine journal
+Hm.tm.task_info[RF] = nil
+Hm.env.save_var(Hm.actor, RF, { item_2_sec = "broken_pda" })
+tm_h:give_task(RF, 700)
+rt = Hm.tm.task_info[RF]
+rt.stage = 2
+Hm.env.task_status_functor.fate_task(rt, RF)
+check(Hm.fate_spawns == 2, "the next acceptance also resets the latch, without restarting Lua")
+Hm.infos[RF .. "_target_found"] = true
+rt.stage = 1
+Hm.env.task_status_functor.fate_task(rt, RF)
+check(rt.stage ~= 4, "legacy stale found info cannot complete without a PDA id")
+proxy._inv = {} -- harness release uses == rather than native game-object identity
+local own = Hm.give_item(proxy, "broken_pda")
+local other = Hm.give_item(Hm.actor, "broken_pda")
+local se_lookup = Hm.env.alife_object
+Hm.env.alife_object = function(id)
+	local se = se_lookup(id)
+	if se then se.section_name = function() return Hm.objects[id]:section() end end
+	return se
+end
+Hm.env.save_var(Hm.actor, RF, { item_2_id = own:id(), item_2_sec = "broken_pda" })
+Hm.infos[RF .. "_target_found"] = true
+Hm.fate_dead[RF] = true -- this valid quest already spawned its squad
+rt.stage = 1
+Hm.env.task_status_functor.fate_task(rt, RF)
+check(rt.stage == 4 and Hm.infos[RF .. "_target_found"], "valid active task keeps its found info and progress")
+tm_h:give_task(RF, 700)
+check(Hm.fate_dead[RF] and Hm.infos[RF .. "_target_found"], "an already active task is not treated as a fresh acceptance")
+local online_lookup = Hm.env.level.object_by_id
+Hm.env.level.object_by_id = function(id) if id ~= own:id() then return online_lookup(id) end end
+Hm.env.coop_tasks.with_task_owner(RF, function() Hm.env.xr_effects.remove_quest_item(Hm.actor, nil, { RF }) end)
+check(not exists(Hm, own:id()) and exists(Hm, other:id()), "offline cleanup deletes the stored PDA only, preserving another player's PDA")
+Hm.env.save_var(Hm.actor, RF, { item_2_id = other:id(), item_2_sec = "wrong_section" })
+Hm.env.xr_effects.remove_quest_item(Hm.actor, nil, { RF })
+check(exists(Hm, other:id()), "a reused id with a different section is preserved")
+Hm.env.xr_effects.remove_quest_item(Hm.actor, nil, { "unrelated" })
+check(Hm.stock_remove == 1, "unrelated quest removal stays stock")
+Cm.env.xr_effects.remove_quest_item(Cm.actor, nil, { RF })
+check(Cm.stock_remove == 1, "a client cannot perform the host's server cleanup")
+Hm.active = false
+Hm.env.xr_effects.remove_quest_item(Hm.actor, nil, { RF })
+check(Hm.stock_remove == 2, "outside co-op the quest removal stays stock")
+Hm.active = true
+
+print("== radio silence: migrate an already broken save once")
+for _, stage in ipairs({ 0, 1, 2, 4 }) do
+	Hm.env.save_var(Hm.actor, RF, { item_2_sec = "broken_pda" })
+	Hm.fate_dead[RF] = true
+	for _, suffix in ipairs({ "_target_found", "_dead_spawned", "_item_spawned" }) do Hm.infos[RF .. suffix] = true end
+	local saved = { stage = stage }
+	Hm.env.task_status_functor.fate_task(saved, RF)
+	check(saved.stage == 0 and not Hm.fate_dead[RF] and not Hm.infos[RF .. "_dead_spawned"]
+		and not Hm.infos[RF .. "_item_spawned"] and not Hm.infos[RF .. "_target_found"], "saved broken stage " .. stage .. " resets only impossible repeat state")
+	saved.stage = 2
+	local spawns = Hm.fate_spawns or 0
+	Hm.env.task_status_functor.fate_task(saved, RF)
+	Hm.env.task_status_functor.fate_task(saved, RF)
+	check(Hm.fate_spawns == spawns + 1 and Hm.fate_dead[RF] and saved.stage == 2,
+		"repaired stage " .. stage .. " can spawn once; the next check preserves its queued spawn")
+end
+for _, evidence in ipairs({ { target_id = 800 }, { dead_npcs = { 800 } } }) do
+	evidence.item_2_sec = "broken_pda"
+	Hm.env.save_var(Hm.actor, RF, evidence)
+	Hm.fate_dead[RF] = true
+	Hm.infos[RF .. "_dead_spawned"] = true
+	Hm.infos[RF .. "_item_spawned"] = true
+	local saved = { stage = 2 }
+	Hm.env.task_status_functor.fate_task(saved, RF)
+	check(saved.stage == 2 and Hm.fate_dead[RF] and Hm.infos[RF .. "_dead_spawned"]
+		and Hm.infos[RF .. "_item_spawned"], "existing target or corpse evidence prevents destructive repeat restart")
+end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 if FAILS > 0 then os.exit(1) end

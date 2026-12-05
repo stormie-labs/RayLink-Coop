@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Core: the map authority describes squads and NPC assignments; the player draws the PDA view.
 -- Co-op: the host owns the map and uses the same facts locally. Clients request its current map facts.
 -- Server: the world forwards requests; the map authority answers with the facts of the requester's map.
@@ -27,8 +28,6 @@ local mil, mil_patch, warfare_module, tracker
 local map_name, snapshot, snapshot_at, request_token, next_poll, next_request = nil, nil, 0, 0, 0, 0
 local tried_xml, started
 
-local function C() return coop_mods_core end
-
 local function integer(value, min, max)
 	return type(value) == "number" and value >= min and value <= max and value % 1 == 0
 end
@@ -51,7 +50,7 @@ local function alias(base)
 	if not name and not tried_xml and CScriptXmlInit then
 		tried_xml = true
 		local ok, err = pcall(function() CScriptXmlInit():ParseFile("map_spots.xml") end)
-		if not ok then C().report("pda_marks", "map XML", err) end
+		if not ok then coop_mods_core.report("pda_marks", "map XML", err) end
 		name = xml.spot_type(base)
 	end
 	if name and coop.spot_is_local(name) then return name end
@@ -75,15 +74,15 @@ local function read_facts(name)
 	local facts = { map = name, squads = {}, services = {} }
 	if not (sim and graph) then return facts end
 	for id, role in pairs(assignments) do
-		local net_id = C().hid(id)
+		local net_id = coop_mods_core.hid(id)
 		if valid_id(net_id) and in_map(sim, graph, sim:object(id), name) then facts.services[net_id] = role end
 	end
 	for id in pairs(squads) do
 		local squad = sim:object(id)
-		local net_id = C().hid(id)
+		local net_id = coop_mods_core.hid(id)
 		if valid_id(net_id) and in_map(sim, graph, squad, name) then
 			local leader = squad:commander_id()
-			local commander = C().hid(leader)
+			local commander = coop_mods_core.hid(leader)
 			if valid_id(commander) then
 				local faction = squad.player_id
 				local row = { commander = commander, faction = faction, community = squad:get_squad_community(),
@@ -91,7 +90,7 @@ local function read_facts(name)
 				for member in squad:squad_members() do
 					local member_id = member.id
 					local se = member_id ~= leader and sim:object(member_id)
-					local net_member = se and se.online and C().hid(member_id)
+					local net_member = se and se.online and coop_mods_core.hid(member_id)
 					if valid_id(net_member) then row.members[#row.members + 1] = net_member end
 				end
 				facts.squads[net_id] = row
@@ -103,7 +102,7 @@ end
 
 local function local_id(id)
 	if not valid_id(id) then return end
-	local result = C().lid(id)
+	local result = coop_mods_core.lid(id)
 	if valid_id(result) then return result end
 end
 
@@ -162,13 +161,13 @@ local function reply(t, peer)
 	if not coop_mode.leads_here() then return end
 	local facts = read_facts(level.name())
 	facts.token = valid and t.token or 0
-	local payload = C().ser(facts)
-	if payload then C().send_big(RESPONSE, payload, peer) end
+	local payload = coop_mods_core.ser(facts)
+	if payload then coop_mods_core.send_big(RESPONSE, payload, peer) end
 end
 
 local function receive(payload)
 	if not coop_mode.is_player_mirror() then return end
-	local facts = C().deser(payload)
+	local facts = coop_mods_core.deser(payload)
 	if type(facts) ~= "table" or facts.token ~= request_token or facts.map ~= level.name() or facts.map ~= map_name
 		or type(facts.squads) ~= "table" or type(facts.services) ~= "table" then return end
 	snapshot, snapshot_at = facts, time_global()
@@ -176,15 +175,15 @@ local function receive(payload)
 end
 
 local function install_squads()
-	mil_patch = C().mod("zzz_sim_squad_scripted_milpda")
+	mil_patch = coop_util.module("zzz_sim_squad_scripted_milpda")
 	if not mil_patch then return end
-	local pda, warfare_spots = C().mod("item_milpda"), C().mod("sim_squad_warfare")
-	local module = C().mod("sim_squad_scripted")
+	local pda, warfare_spots = coop_util.module("item_milpda"), coop_util.module("sim_squad_warfare")
+	local module = coop_util.module("sim_squad_scripted")
 	if not (pda and warfare_spots and module and type(warfare_spots.squad_icons) == "table") then return end
 	local class = module.sim_squad_scripted
-	local wrapped = C().wrap(class, "show", "pda_marks.squad.show", function(orig)
+	local wrapped = coop_mods_core.wrap(class, "show", "pda_marks.squad.show", function(orig)
 		return function(self, ...)
-			if not C().active() then return orig(self, ...) end
+			if not coop_mods_core.active() then return orig(self, ...) end
 			if not coop_mode.leads_here() then return end
 			if self.show_disabled then
 				return self:hide()
@@ -195,9 +194,9 @@ local function install_squads()
 	if not wrapped then return end
 	mil, warfare_module = pda, warfare_spots
 	for _, method in ipairs({ "hide", "on_unregister" }) do
-		C().wrap(class, method, "pda_marks.squad." .. method, function(orig)
+		coop_mods_core.wrap(class, method, "pda_marks.squad." .. method, function(orig)
 			return function(self, ...)
-				if C().active() then squads[self.id] = nil end
+				if coop_mods_core.active() then squads[self.id] = nil end
 				return orig(self, ...)
 			end
 		end)
@@ -211,25 +210,28 @@ local function pick(npc, st, section, key, default)
 end
 
 local function install_services()
-	local generic = C().mod("stalker_generic")
+	local generic = coop_util.module("stalker_generic")
 	if not generic then return end
-	C().wrap(generic, "reset_show_spot", "pda_marks.npc.reset_show_spot", function(orig)
+	coop_mods_core.wrap(generic, "reset_show_spot", "pda_marks.npc.reset_show_spot", function(orig)
 		return function(npc, scheme, st, section, ...)
-			if not C().active() then return orig(npc, scheme, st, section, ...) end
+			if not coop_mods_core.active() then return orig(npc, scheme, st, section, ...) end
 			local id = npc:id()
 			clear_old_service(id)
 			if not coop_mode.leads_here() then return end
 			local se = alife_object(id)
-			if not se then assignments[id] = nil; return end
+			if not se then
+				assignments[id] = nil
+				return
+			end
 			local role = pick(npc, st, section, "level_spot")
 			assignments[id] = services[role] and role or nil
 			local show = pick(npc, st, section, "show_spot", "true")
 			se:visible_for_map(show == "true")
 		end
 	end)
-	C().wrap(generic, "remove_level_spot", "pda_marks.npc.remove_level_spot", function(orig)
+	coop_mods_core.wrap(generic, "remove_level_spot", "pda_marks.npc.remove_level_spot", function(orig)
 		return function(id, ...)
-			if not C().active() then return orig(id, ...) end
+			if not coop_mods_core.active() then return orig(id, ...) end
 			assignments[id] = nil
 			clear_old_service(id)
 		end
@@ -242,20 +244,23 @@ end
 
 local function clear_tracker(id)
 	local old = tracker_drawn[id]
-	if old then remove_spot(id, old.name); tracker_drawn[id] = nil end
+	if old then
+		remove_spot(id, old.name)
+		tracker_drawn[id] = nil
+	end
 	clear_old_tracker(id)
 end
 
 local function install_tracker()
-	local mod = C().mod("ish_kill_tracker")
+	local mod = coop_util.module("ish_kill_tracker")
 	if not mod then return end
-	local pda = C().mod("item_milpda")
-	local monitor = C().mod("utils_catspaw_taskmonitor")
+	local pda = coop_util.module("item_milpda")
+	local monitor = coop_util.module("utils_catspaw_taskmonitor")
 	if not (pda and pda.actor_can_see_killspots and mod.killspot_icon and mod.tracked_kill) then return end
 	local is_task_target = monitor and monitor.is_id_task_target
-	C().wrap(mod, "add_body_dot", "pda_marks.tracker.add_body_dot", function(orig)
+	coop_mods_core.wrap(mod, "add_body_dot", "pda_marks.tracker.add_body_dot", function(orig)
 		return function(id, text, ...)
-			if not C().active() then return orig(id, text, ...) end
+			if not coop_mods_core.active() then return orig(id, text, ...) end
 			if not valid_id(id) then return end
 			local body = mod.tracked_bodies[id]
 			if not (body and db.actor and coop_mode.actor_is_player() and pda.actor_can_see_killspots()
@@ -267,44 +272,54 @@ local function install_tracker()
 			body.icon = body.icon or mod.killspot_icon(id)
 			local name = alias(body.icon) or alias(mod.default_style)
 			local old = tracker_drawn[id]
-			if old and old.name ~= name then remove_spot(id, old.name); tracker_drawn[id] = nil end
+			if old and old.name ~= name then
+				remove_spot(id, old.name)
+				tracker_drawn[id] = nil
+			end
 			if name then
 				put_spot(id, name, text or "")
 				tracker_drawn[id] = { name = name, body = body }
 			end
 		end
 	end)
-	C().wrap(mod, "remove_dot", "pda_marks.tracker.remove_dot", function(orig)
+	coop_mods_core.wrap(mod, "remove_dot", "pda_marks.tracker.remove_dot", function(orig)
 		return function(id, ...)
-			if not C().active() then return orig(id, ...) end
+			if not coop_mods_core.active() then return orig(id, ...) end
 			if not valid_id(id) then return end
 			clear_tracker(id)
 			local body = mod.tracked_bodies[id]
 			if body then body.icon = nil end
 		end
 	end)
-	C().wrap(mod, "clean_slate", "pda_marks.tracker.clean_slate", function(orig)
+	coop_mods_core.wrap(mod, "clean_slate", "pda_marks.tracker.clean_slate", function(orig)
 		return function(...)
-			if not C().active() then return orig(...) end
+			if not coop_mods_core.active() then return orig(...) end
 			for id in pairs(tracker_drawn) do clear_tracker(id) end
 			for id in pairs(mod.tracked_bodies) do if valid_id(id) then clear_tracker(id) end end
 			mod.tracked_bodies = {}
 		end
 	end)
 	-- The original context menu also deletes stock body marks on this path.
-	local wrapped, original = C().wrap(mod, "map_spot_menu_property_clicked", "pda_marks.tracker.menu_click", function(orig)
+	local wrapped, original = coop_mods_core.wrap(mod, "map_spot_menu_property_clicked", "pda_marks.tracker.menu_click", function(orig)
 		return function(ui, id, name, prop, ...)
-			if C().active() and prop == "deadbody" then return end
+			if coop_mods_core.active() and prop == "deadbody" then return end
 			return orig(ui, id, name, prop, ...)
 		end
 	end)
-	if wrapped then C().swap_callback("map_spot_menu_property_clicked", original, mod.map_spot_menu_property_clicked) end
+	if wrapped then coop_mods_core.swap_callback("map_spot_menu_property_clicked", original, mod.map_spot_menu_property_clicked) end
 	tracker = mod
 end
 
+-- level.name() gives the loaded level. Its new actor spawn receives a first update before regular updates.
+local level_now = nil
+
+local function on_first_update()
+	level_now = level.name()
+end
+
 local function update()
-	if not C().active() or not db.actor or not coop_mode.actor_is_player() then return end
-	local name, now = level.name(), time_global()
+	if not coop_mods_core.active() or not db.actor or not coop_mode.actor_is_player() then return end
+	local name, now = level_now, time_global()
 	if name ~= map_name then
 		map_name, snapshot, next_request, next_poll = name, nil, 0, 0
 	end
@@ -318,7 +333,7 @@ local function update()
 		if now >= next_request then
 			next_request = now + REQUEST_MS
 			request_token = request_token % MAX_TOKEN + 1
-			C().to_host(REQUEST, { token = request_token })
+			coop_mods_core.to_host(REQUEST, { token = request_token })
 		end
 	end
 	if tracker then
@@ -329,9 +344,10 @@ local function update()
 end
 
 local function install_delivery()
-	C().set_limit(REQUEST, 2, 1)
-	C().on(REQUEST, reply, "host")
-	C().on_big(RESPONSE, receive, "player")
+	coop_mods_core.set_limit(REQUEST, 2, 1)
+	coop_mods_core.on(REQUEST, reply, "host")
+	coop_mods_core.on_big(RESPONSE, receive, "player")
+	RegisterScriptCallback("actor_on_first_update", on_first_update)
 	RegisterScriptCallback("actor_on_update", update)
 end
 

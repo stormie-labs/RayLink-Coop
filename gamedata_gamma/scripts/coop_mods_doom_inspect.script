@@ -1,0 +1,29 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	95- Doom-like weapon inspection - Grokitach: grok_doom_weapons_inspect.
+
+	The weapons a player has inspected are his own: every world load would give a client the host's history and repeat
+	the first-equip animations. Its save_state is a file local: the live table is collected directly (coop_mods_pdata).
+--]]
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local installed = false
+
+local function install_pdata()
+	local inspect = core.mod("grok_doom_weapons_inspect")
+	if not core.wrap(inspect, "<script>", "misc.weapon_inspection", nil, "grok_doom_weapons_inspect", { required = false }) then
+		return
+	end
+	pdata.register("inspected_weapons", { get = function() return inspect.inspected_weapons end })
+	installed = true
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("doom_inspect", "install_pdata", install_pdata)
+	core.status_line("doom_inspect", function()
+		if installed then return "installed: weapon_inspection" end
+	end)
+end

@@ -54,7 +54,7 @@ local function stock(M, W)
 		return { level_name = function(_, id) return NAMES[id] end }
 	end
 	E.game_graph = function()
-		return { vertex = function(_, gv) return { level_id = function() return LEVEL_OF_VERTEX[gv] end } end }
+		return { valid_vertex_id = function(_, gv) return LEVEL_OF_VERTEX[gv] ~= nil end, vertex = function(_, gv) return { level_id = function() return LEVEL_OF_VERTEX[gv] end } end }
 	end
 	M.se = {}
 	E.se_save_var = function(id, name, var, value) M.se[id] = M.se[id] or {}; M.se[id][var] = value end
@@ -254,7 +254,13 @@ local function stand(opts)
 		load_script(M, "coop_trust")
 		local mode = load_script(M, "coop_mode")
 		mode.on_game_start()
-		load_script(M, "coop_npc_companions").on_game_start()
+		local companions = load_script(M, "coop_npc_companions")
+		-- the adapters of the build's mods start before the companions (axr_main: file-name order) and set their hooks
+		for _, name in ipairs(opts.adapters or {}) do
+			if not M.env.coop_mods_core then load_script(M, "coop_mods_core") end
+			if our_file("scripts", name .. ".script") then load_script(M, name).on_game_start() end
+		end
+		companions.on_game_start()
 		load_script(M, "coop_srv_companions").on_game_start()
 		modes.live(mode, function(name) return load_script(M, name) end)
 	end
@@ -288,6 +294,8 @@ local function stand(opts)
 		local M = level == 1 and cordon or Mk
 		if obj then M.objects[id] = obj end
 		W.bodies[id] = { position = vec(1, 0, 0), m_level_vertex_id = 7, m_game_vertex_id = level == 1 and 10 or 20, id = id }
+		-- the engine's player list changes between frames: the next frame reads it (coop_util.players keeps one per frame)
+		NOW = NOW + 1
 		for _, each in ipairs(machines) do each.env.coop_npc_players.invalidate() end
 	end
 	W.refresh()

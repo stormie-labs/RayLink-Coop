@@ -1,0 +1,13 @@
+; Anomaly Coop - callback routes of the NPC mods' adapters of G.A.M.M.A. (the build's set), read by the engine after
+; configs\coop_route.ltx with every coop_route_*.ltx in name order (same sections and rules, see there).
+; These wrappers keep the original mod's authority: the process that leads the level, never a client. The router keys a
+; handler by the file its function is written in, so the handler an adapter registers or swaps in for its mod has its own
+; pair, as the NPC group's own wrappers have theirs in configs\coop_route_npc.ltx. A pair does not pass
+; Table::level_behaviour, so host here would take the wrapped handler away from a map server.
+
+[route_pairs]
+npc_on_hit_callback@coop_mods_gamma_ai_rework = level ; schemes_ai_gamma's private hit handler, swapped in place
+npc_on_before_hit@coop_mods_gamma_no_npc_ff   = level ; grok_no_npc_friendly_fire.npc_on_before_hit, swapped in place
+npc_on_before_hit@coop_mods_peace_zone        = level ; acts where the NPCs of the map run (gameplay_peace_zone)
+monster_on_update@coop_mods_xcv_phantoms      = level ; xcv_phantoms.monster_on_update, swapped in place
+npc_on_before_hit@coop_mods_stealth_overhaul  = level ; visual_memory_manager.npc_on_before_hit's banks, swapped in place

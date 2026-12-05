@@ -1,0 +1,187 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	G.A.M.M.A. Actor Damage Balancer (grok_actor_damage_balancer, momopate_pba_tweaks): the balancer's actor handler
+	(grok_actor_damage_balancer.actor_on_before_hit) and what attaches to it.
+
+	momo's multi-hit fix of G.A.M.M.A. Close Quarter Combat (momo_multihit_fix) wraps that handler and drops a second hit
+	of the same golden hit id. In a session a network bullet carries its own id: one bullet through two bones is one hit,
+	named by the shooter, the receiver and the bullet id (at most 1024 entries, at most 1 second). The fix runs only where
+	the actor is a player. momo's wrapper is replaced in place inside the balancer's handler chain, so wrappers above and
+	below it and the balancer's own handler stay, and a handler registered by value is swapped after every pass. Every
+	step on this handler lives in this one file, in the order it has always run (the multi-hit fix first).
+
+	The balancer counts a player's bullet on this machine too: the weapon that fired it may not be here, so the shooter's
+	hands stand in, and the booster runs on the body part when the stock handler stopped at the weapon or its ammo.
+
+	Momopate's tweaks (momopate_pba_tweaks) replace Perk-Based Artefacts' Thistle and death functions at load: the parts of
+	the Artefacts Reinvention adapter rewrite a death function of this file too (allow_source), and the Thistle capture
+	covers its alias of the perks' timer (timer_module).
+--]]
+
+local core = coop_mods_core
+local installed, rebind, started = false, {}, false
+local adb_installed = {} -- the status line's items
+local next_install = 0
+local RETRY_MS = 1000
+
+local function integer(n, lo, hi)
+	return type(n) == "number" and n == n and n >= lo and n <= hi and n == math.floor(n)
+end
+
+local bullets = {} -- [shooter:receiver:bullet] = first hit time; at most 1024 entries, at most 1 second
+local function bullet_again(h, flags)
+	if h.type ~= hit.fire_wound or not integer(h.bullet_id, 0, 4294967294) or not h.draftsman then return false end
+	local now, n = time_global(), 0
+	for k, at in pairs(bullets) do
+		if now < at or now - at > 1000 then bullets[k] = nil else n = n + 1 end
+	end
+	local key = tostring(h.draftsman:id()) .. ":" .. tostring(db.actor:id()) .. ":" .. tostring(h.bullet_id)
+	if bullets[key] then
+		if type(flags) == "table" then flags.ret_value = false end
+		h.power = 0
+		return true
+	end
+	if n >= 1024 then bullets = {} end
+	bullets[key] = now
+	return false
+end
+
+local function install_momo()
+	if installed then return end
+	local label = "momo_multihit_fix.actor_on_before_hit:bullet_id"
+	local mod = core.mod("momo_multihit_fix")
+	if not core.wrap(mod, "<script>", label, nil, "momo_multihit_fix", { required = false }) then return end
+	local m = core.mod("grok_actor_damage_balancer")
+	if not core.wrap(m, "<script>", label .. ".balancer", nil, "grok_actor_damage_balancer", { required = true }) then return end
+	local current = m.actor_on_before_hit
+	-- through wrapper chains, eight levels down; never rewrite the mod's source or other callbacks
+	local base, holder = core.upvalue(current, "gbo_adb", 8)
+	if not core.wrap(m, "actor_on_before_hit.gbo_adb", label, nil, "grok_actor_damage_balancer",
+		{ required = true, present = type(base) == "function" }) then return end
+	local function make(orig)
+		return function(h, bone, flags, ...)
+			if not core.active() then return orig(h, bone, flags, ...) end
+			if not coop_mode.actor_is_player() then return end
+			if bullet_again(h, flags) then return end
+			return base(h, bone, flags, ...)
+		end
+	end
+
+	-- The holder is the multi-hit wrapper. When it sits inside another closure, preserve every outer wrapper.
+	local wrapper
+	if current == holder then
+		if not core.wrap(m, "actor_on_before_hit", label, make, "grok_actor_damage_balancer", { required = true }) then return end
+		wrapper = m.actor_on_before_hit
+	else
+		local function replace(f, seen, depth)
+			if seen[f] or depth > 8 then return end
+			seen[f] = true
+			for i = 1, 255 do
+				local name, value = debug.getupvalue(f, i)
+				if not name then break end
+				if value == holder then
+					-- All references to the same nested handler share one wrapper and one status label.
+					if wrapper then debug.setupvalue(f, i, wrapper)
+					else wrapper = core.wrap_upvalue(holder, f, i, label, make) end
+				elseif type(value) == "function" then
+					replace(value, seen, depth + 1)
+				end
+			end
+		end
+		replace(current, {}, 0)
+		if not wrapper then return end
+	end
+	rebind[#rebind + 1] = { "actor_on_before_hit", holder, wrapper }
+	installed = true
+end
+
+local function rebind_callback(name, old, new)
+	local route = core.mod("coop_route")
+	local intercepts = route and route.intercepts() or core.upvalue(axr_main.make_callback, "intercepts")
+	local list = intercepts and intercepts[name]
+	local old_key = route and route.wrapper_of(name, old) or old
+	local priority = list and list[old_key]
+	core.swap_callback(name, old, new)
+	local new_key = route and route.wrapper_of(name, new) or new
+	if priority and list[new_key] then list[new_key] = priority end
+end
+
+local function weapon_of_hit(shit)
+	local w = level.object_by_id(shit.weapon_id)
+	if w and IsWeapon(w) then return w end
+	local who = shit.draftsman
+	local ok, item = pcall(function() return who and who:active_item() end)
+	if ok and item and IsWeapon(item) then
+		shit.weapon_id = item:id()
+		return item
+	end
+	return nil
+end
+
+local function install_adb()
+	local script = "grok_actor_damage_balancer"
+	local m = core.mod(script)
+	local before, booster = m and m.actor_on_before_hit, m and m.shit_booster
+	local has_before = core.wrap(m, "actor_on_before_hit", "misc.damage_balancer", nil, script,
+		{ required = false, present = type(before) == "function" })
+	local has_booster = core.wrap(m, "shit_booster", "misc.damage_balancer", nil, script,
+		{ required = false, present = type(booster) == "function" })
+	if not (has_before and has_booster) then return end
+	local wrapped, original = core.wrap(m, "actor_on_before_hit", "misc.damage_balancer", function(orig)
+		return function(shit, bone_id, flags)
+			if not coop_npc_players.active() then return orig(shit, bone_id, flags) end
+			local bullet = shit.type == hit.fire_wound
+			local weapon = bullet and weapon_of_hit(shit)
+			local who = shit.draftsman
+			if who and coop_npc_players.is_proxy(who:id()) then
+				core.log("adb", "a player's hit: bone %s, type %s, power %.3f, weapon %s", tostring(bone_id), tostring(shit.type), shit.power,
+					weapon and weapon:section() or "none")
+			end
+			orig(shit, bone_id, flags)
+			if bullet and shit.power > 0 then booster(shit, bone_id, 0) end -- it stopped at the weapon or its ammo
+		end
+	end, script)
+	if not wrapped then return end
+	core.swap_callback("actor_on_before_hit", original, m.actor_on_before_hit)
+	adb_installed[#adb_installed + 1] = "damage_balancer"
+end
+
+-- One pass: the attachment, then the handler the mod registered by value is swapped for the wrapped one.
+local function install()
+	core.install("combat_fixes", "momo", install_momo)
+	for _, r in ipairs(rebind) do
+		core.install("combat_fixes", "rebind " .. r[1], rebind_callback, r[1], r[2], r[3])
+	end
+end
+
+-- A pass at the first update and once a second after it.
+local function update()
+	local now = time_global()
+	if now < next_install then return end
+	next_install = now + RETRY_MS
+	install()
+end
+
+function on_game_start()
+	if started then return end
+	started = true
+	core.install("combat_fixes", "register callbacks", function()
+		RegisterScriptCallback("actor_on_first_update", install)
+		RegisterScriptCallback("actor_on_update", update)
+	end)
+	install()
+	-- the balancer's own step needs the co-op engine (an exe without it plays the stock handler untouched)
+	if not rawget(_G, "coop") then return end
+	core.install("misc", "install_adb", install_adb)
+	core.install("damage_balancer", "perk tweaks", function()
+		local momo = core.mod("momopate_pba_tweaks")
+		if not momo then return end
+		coop_artefacts_reinvention_perks.allow_source("momopate_pba_tweaks.script")
+		coop_artefacts_reinvention_dots.timer_module(momo, { "add_simple_timed_effect", "s_event" })
+	end)
+	core.status_line("damage_balancer", function()
+		if adb_installed[1] then return "installed: " .. table.concat(adb_installed, ", ") end
+	end)
+end
+
+_test = { bullet_again = bullet_again }

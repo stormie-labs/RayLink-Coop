@@ -38,17 +38,21 @@ end
 local LEVELS = { l01_escape = "Cordon" }
 check(STR.st_coop_transition_row_loading ~= nil and STR.st_coop_allies_m ~= nil, "the eng strings are read")
 
-local function ltx(path)
-	local data, sec = {}, nil
-	for line in (readfile(path) or ""):gmatch("[^\r\n]+") do
-		line = line:gsub(";.*$", "")
-		local s = line:match("^%s*%[([%w_]+)%]")
-		if s then
-			sec = s
-			data[sec] = data[sec] or {}
-		elseif sec then
-			local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
-			if k then data[sec][k] = v end
+-- a list of files is read in order, a later file's ![section] overriding keys as DLTX does
+local function ltx(paths)
+	local data = {}
+	for _, path in ipairs(type(paths) == "table" and paths or { paths }) do
+		local sec
+		for line in (readfile(path) or ""):gmatch("[^\r\n]+") do
+			line = line:gsub(";.*$", "")
+			local s = line:match("^%s*!?%[([%w_]+)%]")
+			if s then
+				sec = s
+				data[sec] = data[sec] or {}
+			elseif sec then
+				local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
+				if k then data[sec][k] = v end
+			end
 		end
 	end
 	return {
@@ -57,7 +61,8 @@ local function ltx(path)
 		r_string = function(_, s, k) return data[s][k] end,
 	}
 end
-local INI = ltx(ROOT .. "configs/mod_system_coop.ltx")
+-- the Visor panel at the top left is the G.A.M.M.A. layer's declaration (the common default: test_hud_party_skin)
+local INI = ltx({ ROOT .. "configs/mod_system_coop.ltx", ROOT .. "../gamedata_gamma/configs/mod_system_coop_hud_gamma.ltx" })
 
 -- ---------------------------------------------------------------- engine stand-ins
 local NOW = 100000
@@ -131,7 +136,7 @@ local function class_stub(name)
 end
 local CUIScriptWnd = { Update = function() end }
 
-local SCRIPTS = { "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_hud_layout", "coop_allies", "coop_allies_map",
+local SCRIPTS = { "coop_util", "coop_hud_kit", "coop_hud_hold", "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_hud_layout", "coop_allies", "coop_allies_map",
 	"coop_core_hud", "coop_hud_transition" }
 
 -- A machine. opts.split: a player's machine of a server world (coop.levels.split() true); opts.active = false: single player.

@@ -1,0 +1,13 @@
+{
+  "units": [
+    {"id": "coop-later", "stream": "A", "executor": "sol", "hours": 3, "title": "Кооп, integration", "files": ["scripts/coop.script"], "brief_ref": "Co-op integration"},
+    {"id": "srv-later", "stream": "B", "executor": "sol", "hours": 4, "title": "Сервер, integration", "files": ["scripts/srv.script"], "brief_ref": "Server integration"},
+    {"id": "coop-first", "stream": "A", "executor": "sol", "hours": 1, "title": "Кооп, contract", "files": ["scripts/coop.script"], "brief_ref": "Co-op contract"},
+    {"id": "srv-first", "stream": "B", "executor": "opus", "hours": 1, "title": "Сервер, contract", "files": ["scripts/srv.script"], "brief_ref": "Server contract"}
+  ],
+  "file_order": {
+    "scripts/coop.script": ["coop-first", "coop-later"],
+    "scripts/srv.script": ["srv-first", "srv-later"]
+  },
+  "pinned_waves": [["srv-first"]]
+}

@@ -1,0 +1,363 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- G.A.M.M.A. Starting Loadouts: attaches to zz_glowstick_mcm (spawn_glowstick, actor_on_hud_animation_end,
+-- glowstick_binder.update) and grok_remove_knife_ammo_on_start (remove_knife_ammo_1, remove_knife_ammo_2).
+-- Glowsticks: a client may create and remove items only in its own inventory, a lit lamp is a world object, so the world
+-- half goes to the host:
+--   mods.gs_throw  client -> host { s section, t throw, c condition, x y z, dx dy dz, i item }
+--                  the host creates the glowing lamp at the client's hand/eye with the client's aim and burns it
+--                  down; a dropped glowstick (on the ground) is replaced by the lamp.
+--   mods.gs_pick   client -> host { l lamp }  the host removes a lit lamp and gives the glowstick back with its
+--                  charge. A client's own copy of the mod never picks lamps up or burns them (its table is empty).
+-- Knife ammo cleanup: the inventory actions are decided by the host (Co-op) or the level's object owner (Server). The
+-- original release calls keep that engine path; this adapter only waits for Live and observes confirmation in the own
+-- inventory. No new wire messages or saved keys.
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
+
+local core = coop_mods_core
+local TAG = "starting_loadouts"
+local installed = {}
+local st = { gs_throw = 0, gs_pick = 0, refused = 0 }
+
+local function refuse(what, from, why)
+	st.refused = st.refused + 1
+	core.log(TAG, "%s from #%s refused: %s", what, tostring(from), why)
+end
+
+-- A released glowstick stays spent until its object is gone (coop_mods_core.spend / spent): the online release queues
+-- GE_DESTROY, a replayed request would use it again. Not server_entity_on_unregister: for a glowstick (D_FLALIT) the stock
+-- alife_release sends it at the release itself, before the GE_DESTROY it queues, which would reopen the replay window.
+
+-------------------------------------------------------------------------------
+-- Glowsticks
+-------------------------------------------------------------------------------
+local LAMP = "lights_glowstick"
+local GS = { mod = nil, holder = nil, idx = nil }
+
+-- The mod's live lamp table (id -> { section, charge }); a file local that load_state replaces.
+local function gs_table()
+	local m = GS.mod
+	if not m then return nil end
+	if type(m.glowsticks) == "table" then return m.glowsticks end
+	if not GS.holder then
+		local _, holder, idx = core.find_local(m, "glowsticks")
+		GS.holder, GS.idx = holder, idx
+	end
+	if not GS.holder then return nil end
+	local _, v = debug.getupvalue(GS.holder, GS.idx)
+	return type(v) == "table" and v or nil
+end
+
+local function gs_clear_local_table()
+	local m = GS.mod
+	if type(m.glowsticks) == "table" then
+		m.glowsticks = {}
+	elseif GS.holder or gs_table() then
+		debug.setupvalue(GS.holder, GS.idx, {})
+	end
+end
+
+local function color_int(str)
+	local c = {}
+	for v in tostring(str):gmatch("[^,]+") do c[#c + 1] = math.max(0, math.min(255, math.floor((tonumber(v) or 0) * 255 + 0.5))) end
+	for i = 1, 4 do c[i] = c[i] or 0 end
+	return c, c[4] * 16777216 + c[1] * 65536 + c[2] * 256 + c[3]
+end
+
+-- Host: the lamp the mod would make, at the client's pose.
+local function host_create_lamp(section, pos, dir, lv, gv, charge, throw)
+	local se = alife_create(LAMP, pos, lv, gv)
+	if not se then return nil end
+	local data = utils_stpk and utils_stpk.get_lamp_data and utils_stpk.get_lamp_data(se)
+	if not data then
+		alife_release_id(se.id)
+		return nil
+	end
+	local light = ini_sys:r_string_ex(section, "light_section") or "glowstick_definition"
+	local hud = ini_sys:r_string_ex(section, "hud") or "device_glowstick_hud"
+	se.angle = vector():set(dir.x + math.random(-5, 5), dir.y + math.random(-5, 5), dir.z + math.random(-5, 5))
+	data.visual_name = ini_sys:r_string_ex(section, "visual") or "dynamics\\devices\\dev_glowstick\\dev_glowstick_glow"
+	data.light_flags = 47
+	if ini_sys:r_bool_ex(light, "volumetric", false) then
+		data.light_flags = data.light_flags + 64
+		data.volumetric_quality = ini_sys:r_float_ex(light, "volumetric_quality") or 0.5
+		data.volumetric_intensity = ini_sys:r_float_ex(light, "volumetric_intensity") or 0.5
+		data.volumetric_distance = ini_sys:r_float_ex(light, "volumetric_distance") or 0.5
+	end
+	local c, packed = color_int(ini_sys:r_string_ex(light, "color_r2") or "0.0,0.4,0.3,0.8")
+	data.main_color = packed
+	data.main_brightness = charge <= 0.01 and 0 or (c[1] + c[2] + c[3]) / 765 + 1
+	data.main_color_animator = ini_sys:r_string_ex(light, "color_animator") or "empty"
+	data.main_bone = ini_sys:r_string_ex(hud, "fire_bone") or "light_bone_2"
+	data.main_range = ini_sys:r_float_ex(light, "range_r2") or 15
+	utils_stpk.set_lamp_data(data, se)
+	local t = gs_table()
+	if t then t[se.id] = { section, charge } end -- the host's mod burns it down
+	local force = throw and (((ui_mcm and ui_mcm.get and ui_mcm.get("glowsticks/throw_force")) or 8) * 1000) or 100
+	local fx, fy, fz = dir.x * force, dir.y * force, dir.z * force
+	core.when_online(se.id, LAMP, function(obj)
+		local sh = obj:get_physics_shell()
+		if sh then sh:apply_force(fx, fy, fz) end
+	end, 2000)
+	return se.id
+end
+
+local function is_glowstick_item(section)
+	return type(section) == "string" and ini_sys:section_exist(section)
+		and (ini_sys:r_string_ex(section, "light_section") ~= nil or section:find("glowstick", 1, true) ~= nil)
+end
+
+local function host_gs_throw(t, from)
+	local who = core.avatar(from)
+	local section, throw = t.s, t.t == true
+	local x, y, z = tonumber(t.x), tonumber(t.y), tonumber(t.z)
+	if not (who and is_glowstick_item(section) and x and y and z) then return refuse("gs_throw", from, "bad request") end
+	local lv, gv = who:level_vertex_id(), who:game_vertex_id() -- never taken from the network
+	local pos = vector():set(x, y, z)
+	if not (pos:distance_to_sqr(who:position()) <= 9) then return refuse("gs_throw", from, "not at the player") end -- NaN too
+	local function unit(v)
+		v = tonumber(v) or 0
+		if v ~= v then return 0 end
+		return math.max(-1, math.min(1, v))
+	end
+	local dir = vector():set(unit(t.dx), unit(t.dy), unit(t.dz))
+	local charge = math.max(0, math.min(1, tonumber(t.c) or 0.01))
+	local iid = core.lid(tonumber(t.i))
+	if core.spent(iid) then return refuse("gs_throw", from, "source item already spent") end
+	local item = type(iid) == "number" and iid < 65535 and alife_object(iid)
+	if not (item and item:section_name() == section) then return refuse("gs_throw", from, "no matching source item") end
+	if not coop_mode.writes(iid) then return refuse("gs_throw", from, "another writer owns the source item") end
+	if throw or item.parent_id == who:id() then
+		-- A throw still holds the detector. A drop request can overtake its ownership event.
+		if item.parent_id ~= who:id() then return refuse("gs_throw", from, "source item is not the player's") end
+	else
+		if not (item.parent_id == nil or item.parent_id == 65535) then
+			return refuse("gs_throw", from, "the dropped glowstick is not on the ground")
+		end
+		if not (item.position and who:position():distance_to_sqr(item.position) <= 9) then
+			return refuse("gs_throw", from, "the dropped glowstick is not near the player")
+		end
+	end
+	local id = host_create_lamp(section, pos, dir, lv, gv, charge, throw)
+	if not id then return refuse("gs_throw", from, "lamp not created") end
+	core.spend(iid)
+	alife_release_id(item.id)
+	st.gs_throw = st.gs_throw + 1
+end
+
+local function host_gs_pick(t, from)
+	local id = core.lid(tonumber(t.l))
+	local se = type(id) == "number" and id < 65535 and alife_object(id)
+	local obj = se and level.object_by_id(id)
+	local who = core.avatar(from)
+	if not (se and obj and who and se:section_name() == LAMP and core.near(obj, who, 4)) then return refuse("gs_pick", from, "no lamp there") end
+	if not (coop_mode.writes(id) and coop_mode.writes(who:id())) then return refuse("gs_pick", from, "another writer owns the lamp") end
+	local tbl = gs_table()
+	local entry = tbl and tbl[id]
+	if not entry then return refuse("gs_pick", from, "lamp not tracked") end
+	local section, charge = entry[1] or "device_glowstick", tonumber(entry[2]) or 0
+	if charge <= 0.01 then return refuse("gs_pick", from, "burnt out") end
+	tbl[id] = nil
+	alife_release_id(id)
+	core.give(from, section, charge)
+	st.gs_pick = st.gs_pick + 1
+end
+
+local function client_gs_key(key)
+	if not (core.live_player_mirror() and db.actor) then return end
+	if dik_to_bind(key) ~= key_bindings.kUSE then return end
+	if _GUIs and not is_empty(_GUIs) then return end
+	if not game.hud_motion_allowed() or game.only_movekeys_allowed() then return end
+	level.iterate_nearest(db.actor:position(), 2, function(obj)
+		if not (obj and obj:section() == LAMP) then return false end
+		local p = game.world2ui(obj:position())
+		if p.x < 350 or p.x > 750 or p.y < 250 or p.y > 500 then return false end
+		local lamp = obj:get_hanging_lamp()
+		if not (lamp and lamp:is_on()) then return false end
+		core.to_host("gs_pick", { l = core.hid(obj:id()) })
+		return true
+	end)
+end
+
+local function install_glowsticks()
+	local m = core.mod("zz_glowstick_mcm")
+	if not core.wrap(m, "spawn_glowstick", "zz_glowstick_mcm.spawn_glowstick", nil, "zz_glowstick_mcm", { required = false }) then
+		if m then
+			core.wrap(m, "actor_on_hud_animation_end", "zz_glowstick_mcm.actor_on_hud_animation_end",
+				nil, "zz_glowstick_mcm", { required = true })
+			core.wrap(m.glowstick_binder, "update", "zz_glowstick_mcm.glowstick_binder.update",
+				nil, "zz_glowstick_mcm", { required = true })
+		end
+		return
+	end
+	GS.mod = m
+	installed[#installed + 1] = "glowsticks"
+	core.wrap(m, "spawn_glowstick", "zz_glowstick_mcm.spawn_glowstick", function(orig)
+		return function(id, throw, ...)
+			if not core.active() or coop_mode.writes(id) then return orig(id, throw, ...) end
+			if not coop_mode.is_player_mirror() then return end
+			local itm = id and level.object_by_id(id)
+			if not itm or (not throw and itm:parent()) then return true end
+			local actor = db.actor
+			local ok, pos = pcall(function() return actor:bone_position(throw and "eye_left" or "bip01_l_hand") end)
+			pos = ok and pos or actor:position()
+			pos.y = pos.y + 0.1
+			local dir = device().cam_dir
+			core.to_host("gs_throw", { i = core.hid(id), s = itm:section(), t = throw and true or false, c = itm:condition(),
+				x = pos.x, y = pos.y, z = pos.z, dx = dir.x, dy = dir.y, dz = dir.z })
+			return true
+		end
+	end)
+	local wrapped, old = core.wrap(m, "actor_on_hud_animation_end", "zz_glowstick_mcm.actor_on_hud_animation_end", function(orig)
+		return function(item, section, motion, ...)
+			if not (core.active() and item and type(section) == "string"
+				and section:find("glowstick", 1, true) and motion == "anm_throw_stick") or coop_mode.writes(item:id()) then
+				return orig(item, section, motion, ...)
+			end
+			-- Keep native hide/equip-next, but only the host may spend the source after creating its lamp.
+			-- Scope the override to this callback and this item; a failed/rejected request keeps the item.
+			local saved, release = rawget(m, "alife_release_id"), m.alife_release_id
+			m.alife_release_id = function(id, ...)
+				if id ~= item:id() then return release(id, ...) end
+			end
+			local ok, result = pcall(orig, item, section, motion, ...)
+			m.alife_release_id = saved
+			if not ok then error(result, 0) end
+			return result
+		end
+	end)
+	if wrapped then core.swap_callback("actor_on_hud_animation_end", old, m.actor_on_hud_animation_end) end
+	local binder = m.glowstick_binder
+	core.wrap(binder, "update", "zz_glowstick_mcm.glowstick_binder.update", function(orig)
+		return function(self, delta, ...)
+			if not core.active() or (self.object and coop_mode.writes(self.object:id())) then return orig(self, delta, ...) end
+			-- Burning down and removal are the host's; the client only shows the prompt.
+			if self.first_update then
+				self.first_update = nil
+				pcall(function()
+					if self.object:get_hanging_lamp():is_on() then self.object:set_tip_text("inventory_item_use") end
+				end)
+			end
+		end
+	end, "zz_glowstick_mcm", { required = true })
+	core.on("gs_throw", host_gs_throw, "host")
+	core.on("gs_pick", host_gs_pick, "host")
+	core.set_limit("gs_throw", 4, 1)
+	core.set_limit("gs_pick", 4, 2)
+	RegisterScriptCallback("on_key_press", client_gs_key)
+end
+
+-- The save's lamp table describes the host's lamps; a client never burns or picks them up itself, so it empties the
+-- table once it knows it is a client. One-time work (HOT-8): a tick of coop_route every frame until that is done, or until
+-- this process decides the world or leads its level (a decider is never a client in the same game); then it is settled
+-- and leaves the tick service (it returns true).
+local settled = false
+local function await_client()
+	if settled then return true end
+	if coop_mode.decides_world() or coop_mode.leads_here() then
+		settled = true
+	elseif coop_mode.is_player_mirror() then
+		settled = true
+		local ok, e = pcall(gs_clear_local_table)
+		if not ok then core.report(TAG, "glowstick table", e) end
+	end
+	return settled
+end
+
+-------------------------------------------------------------------------------
+-- Knife ammo cleanup
+-------------------------------------------------------------------------------
+local PERIOD_MS, WAIT_MS = 250, 15000
+local CLEANUP_MOD = "grok_remove_knife_ammo_on_start"
+local knife_sections = { "ammo_knife", "ammo_knife_2", "ammo_knife_3", "ammo_knife_4", "ammo_knife_5", "ammo_knife_6" }
+local cleanup = {}
+local cleanup_installed
+
+local function has_knife(actor)
+	for _, section in ipairs(knife_sections) do
+		if actor:object(section) then return true end
+	end
+	return false
+end
+
+local function install_cleanup()
+	local mod = core.mod(CLEANUP_MOD)
+	if not core.wrap(mod, "<script>", CLEANUP_MOD, nil, CLEANUP_MOD, { required = false }) then return false end
+	for _, key in ipairs({ "remove_knife_ammo_1", "remove_knife_ammo_2" }) do
+		core.wrap(mod, key, CLEANUP_MOD .. "." .. key, function(orig)
+			return function(...)
+				if not core.active() then return orig(...) end
+				if not api.is_live() then return false end -- keep the mod's event queued
+				if not coop_mode.actor_is_player() then return true end -- no player's inventory on this process
+				local actor = db and db.actor
+				local state = cleanup[key]
+				if not state or (actor and state.actor and state.actor ~= actor:id()) then
+					state = { started = time_global() }
+					cleanup[key] = state
+				end
+				if state.done then return true end
+				-- The first stock pass schedules the second even when its inventory is empty.
+				-- Only short-circuit on an empty inventory after running the original once.
+				if actor and state.next_try and not has_knife(actor) then
+					state.done = true
+					return true
+				end
+				local now = time_global()
+				if now - state.started >= WAIT_MS then
+					state.done = true
+					core.log(TAG, "%s: removal still unconfirmed after %d ms", key, WAIT_MS)
+					return true
+				end
+				if not actor then return false end -- Live can precede the Lua actor
+				state.actor = actor:id()
+				if state.next_try and now < state.next_try then return false end
+				state.next_try = now + PERIOD_MS
+				local ok, err = pcall(orig, ...)
+				if not ok then core.report(TAG, key, err) end
+				-- A release call's return is not an acknowledgement. Several objects
+				-- may share a section; continue until the inventory confirms all gone.
+				if not has_knife(actor) then
+					state.done = true
+					return true
+				end
+				return false
+			end
+		end, CLEANUP_MOD, { required = true })
+	end
+	return true
+end
+
+-- An installer that throws is said once as this script's point, and the next start tries it again.
+local function start_cleanup()
+	if cleanup_installed then return end
+	local ok, result = core.install(TAG, "cleanup", install_cleanup)
+	if ok then
+		cleanup_installed = result
+		if not result then return end
+	end
+	core.wrap(nil, "<script>", CLEANUP_MOD, nil, CLEANUP_MOD, {
+		required = true, present = ok, logged = not ok, reason = not ok and tostring(result) or nil,
+	})
+	if ok then
+		-- a load starts the removal anew: the loaded inventory is the one to confirm
+		RegisterScriptCallback("load_state", function()
+			if core.active() then cleanup = {} end
+		end)
+	end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	core.install(TAG, "install_glowsticks", install_glowsticks)
+	start_cleanup()
+	if #installed == 0 then return end
+	coop_route.every(1, await_client)
+	core.status_line(TAG, function()
+		return string.format("%s | glowsticks thrown %d picked %d | refused %d", table.concat(installed, ", "),
+			st.gs_throw, st.gs_pick, st.refused)
+	end)
+end

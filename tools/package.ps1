@@ -3,22 +3,24 @@
   Builds the Mod Organizer 2 archive of Anomaly Coop: releases\anomaly-coop-<version>.zip
 
 .DESCRIPTION
-  Archive layout. Three top-level folders are three ready MO2 mods; the FOMOD installer in fomod\ModuleConfig.xml
-  creates ONE MO2 mod per run (the player runs it once per part and types the mod name in the installer):
+  Archive layout. Each top-level part folder is one ready MO2 mod; the FOMOD installer in fomod\ModuleConfig.xml
+  creates ONE MO2 mod per run (the player runs it once per part and types the mod name in the installer). The parts,
+  the project folders they come from and what each one is are the rows of tools\release.py PARTS; this script stages
+  what release.print_layout gives it (see "the parts"):
     fomod\info.xml, fomod\ModuleConfig.xml          installer (info.xml gets the version)
-    Anomaly Coop - Engine\bin\AnomalyCoopDX11AVX.exe  our engine build (engine-ci bin_dbg AnomalyDX11AVX.exe, renamed)
-    Anomaly Coop - Engine\gamedata\                 scripts/configs of that engine build (engine\gamedata);
-                                                    lowest priority in MO2: covers only the modded exes in the game folder
-    Anomaly Coop - Core\gamedata\                   our mod: gamedata\ of this project; highest priority
-    Anomaly Coop - GAMMA\gamedata\                  gamedata_gamma\ of this project (patches for G.A.M.M.A. mods; an empty
-                                                    folder while that directory is absent); right above Core
-    Anomaly Coop - GAMMA\readme_gamma.txt           what this part is (packaging\readme_gamma.txt)
+    <part>\gamedata\                                the project folder of the part's row (an empty folder while that
+                                                    folder is absent; the engine part's and the core part's must exist)
+    <part>\<readme>                                 the packaging\ file the part's row names, if any
+    <engine part>\bin\AnomalyCoopDX11AVX.exe        our engine build (engine-ci bin_dbg AnomalyDX11AVX.exe, renamed)
+    <core part>\raylink_parts.txt                   for the launcher: which part goes into which build of the game,
+                                                    written by tools\release.py from tools\sets.txt (see "which builds
+                                                    each part goes into")
     anomaly-coop-release.txt                        version, protocol, engine and project commits, exe hash
     readme_eng.txt, readme_rus.txt                  install and play (packaging\)
   Temp/runtime files are left out (*.bak, *.tmp, *.log, *.orig, axr_options.ltx, cache_dbg.ltx, temp\ ...).
-  Reads only this project's folders and writes only under releases\ of this project.
+  Reads and writes only in this project. -OutDir selects a separate output directory; default: releases\.
   Entries use "/" separators (written with System.IO.Compression, not Compress-Archive); empty folders get a
-  directory entry ("Anomaly Coop - GAMMA/gamedata/").
+  directory entry ("<part>/gamedata/").
 
   Engine build (one number from build to package): the minor part of -Version is the build, 0.28.0 = build 28. The
   engine names its build itself (engine\src\xrCore\raylink_version.h: window title, main menu, log, console `version`,
@@ -37,24 +39,22 @@ param(
     [string]$BuiltExe = '',
     [string]$EngineBuild = '',
     [switch]$KeepStage,
-    [switch]$Force
+    [switch]$Force,
+    [string]$OutDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if ($BuiltExe -eq '') { $BuiltExe = Join-Path $Root 'engine-ci\_build\_game\bin_dbg\AnomalyDX11AVX.exe' }
 $ExeName = 'AnomalyCoopDX11AVX.exe'
-# The three MO2 mods (folder names in the archive = the names the player types in the installer)
-$EngineMod = 'Anomaly Coop - Engine'
-$CoreMod = 'Anomaly Coop - Core'
-$GammaMod = 'Anomaly Coop - GAMMA'
-$ModGamedata = Join-Path $Root 'gamedata'
-$GammaGamedata = Join-Path $Root 'gamedata_gamma'   # optional: absent until there are patches for GAMMA mods
-$EngineGamedata = Join-Path $Root 'engine\gamedata'
 $FomodDir = Join-Path $Root 'fomod'
 $PackDir = Join-Path $Root 'packaging'
-$OutDir = Join-Path $Root 'releases'
+if ($OutDir -eq '') { $OutDir = Join-Path $Root 'releases' }
+else { $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir) }
 $ProtocolHeader = Join-Path $Root 'engine\src\xrCoop\coop_protocol.h'
+# The packaged Lua scripts require the engine's role, save, debug, instrument, zone-path and talk bindings.
+# tools\release.py verify reads this floor and refuses a release exe below it; packaging itself follows -EngineBuild.
+$MinimumEngineBuild = 57
 
 function Assert-Path([string]$Path, [string]$What) {
     if (-not (Test-Path -LiteralPath $Path)) { throw "$What not found: $Path" }
@@ -69,13 +69,33 @@ function Assert-Inside([string]$Path) {
 }
 
 if ($Version -notmatch '^\d+\.\d+\.\d+([-+][0-9A-Za-z.\-]+)?$') { throw "Version must look like 1.2.3 (got '$Version')" }
-foreach ($p in @($BuiltExe, $ModGamedata, $GammaGamedata, $EngineGamedata, $FomodDir, $PackDir, $OutDir)) { Assert-Inside $p }
+# tools\release.py lists the parts (see "the parts") and writes raylink_parts.txt (see "which builds each part goes
+# into")
+Assert-Path (Join-Path $PSScriptRoot 'release.py') 'tools\release.py'
+$Python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $Python) { throw 'python not found on PATH: tools\release.py lists the parts of the package and writes its raylink_parts.txt' }
+
+# --- the parts: tools\release.py PARTS is the one map of the parts and the project folders they come from, so a new
+# part (a new build set's) is one row there and this script stages it without a change
+$layoutReader = 'import sys; sys.path.insert(0, sys.argv[1]); import release; sys.exit(release.print_layout())'
+$layoutSaid = @(& $Python.Source -I -B -c $layoutReader $PSScriptRoot) -join "`n"
+if ($LASTEXITCODE -ne 0) { throw "tools\release.py gave no layout of the parts: $layoutSaid" }
+$layout = $layoutSaid | ConvertFrom-Json
+$EngineMod = $layout.engine
+$CoreMod = $layout.core
+$Parts = @($layout.parts | ForEach-Object {
+    [pscustomobject]@{ Folder = $_.folder; Source = (Join-Path $Root $_.source.Replace('/', '\')); Readme = $_.readme; Note = $_.note; Files = $null }
+})
+
+foreach ($p in @($BuiltExe, $FomodDir, $PackDir, $OutDir) + @($Parts | ForEach-Object { $_.Source })) { Assert-Inside $p }
 Assert-Path $BuiltExe 'Built exe'
-Assert-Path $ModGamedata 'Mod gamedata'
-Assert-Path $EngineGamedata 'Engine gamedata'
+foreach ($part in $Parts) {
+    # every build takes the engine part and the core part: neither is staged empty
+    if (@($EngineMod, $CoreMod) -contains $part.Folder) { Assert-Path $part.Source "$($part.Folder) gamedata" }
+    if ($part.Readme) { Assert-Path (Join-Path $PackDir $part.Readme) "packaging\$($part.Readme)" }
+}
 Assert-Path (Join-Path $FomodDir 'ModuleConfig.xml') 'fomod\ModuleConfig.xml'
 Assert-Path (Join-Path $FomodDir 'info.xml') 'fomod\info.xml'
-Assert-Path (Join-Path $PackDir 'readme_gamma.txt') 'packaging\readme_gamma.txt'
 Assert-Path $ProtocolHeader 'coop_protocol.h'
 
 # --- the exe: a complete PE file, not one the linker is still writing
@@ -90,8 +110,7 @@ if (-not $Force) {
     if ($age.TotalSeconds -lt 60) { throw "Exe was written $([int]$age.TotalSeconds) s ago - a build still running? (-Force to pack anyway)" }
 }
 
-# --- the engine build the exe names itself: "RayLink Engine b28" / "RayLink Engine dev" (a string literal, so it ends
-# with a zero byte in the exe; raylink_version.h RAYLINK_ENGINE_VERSION). -Force does not skip this check.
+# The zero-terminated version literal identifies the build independently of window titles and crash messages.
 $packageBuild = [int]($Version.Split('.')[1])
 $latin1 = [System.Text.Encoding]::GetEncoding(28591)   # one char per byte
 $stamps = @([regex]::Matches($latin1.GetString([System.IO.File]::ReadAllBytes($exe.FullName)), 'RayLink Engine (b[1-9][0-9]*|dev)\x00') |
@@ -134,8 +153,18 @@ $stage = Join-Path $OutDir "_stage\$name"
 $zip = Join-Path $OutDir "$name.zip"
 Assert-Inside $stage
 Assert-Inside $zip
+$madeOutDir = -not (Test-Path -LiteralPath $OutDir)
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+# The stage goes once the archive is checked and when the package is refused (unless -KeepStage); _stage\ and an output
+# folder this run made go with it while empty, so a refused package leaves nothing behind.
+function Remove-Stage {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+    $stageRoot = Join-Path $OutDir '_stage'
+    if ((Test-Path -LiteralPath $stageRoot) -and -not (Get-ChildItem -LiteralPath $stageRoot -Force)) { Remove-Item -LiteralPath $stageRoot -Force }
+    if ($madeOutDir -and -not (Get-ChildItem -LiteralPath $OutDir -Force)) { Remove-Item -LiteralPath $OutDir -Force }
+}
 
 $ExcludeNames = @('axr_options.ltx', 'cache_dbg.ltx', 'Thumbs.db', 'desktop.ini', '.DS_Store')
 $ExcludeExt = @('.bak', '.tmp', '.log', '.orig', '.back', '.swp', '.pyc', '.rej', '.old')
@@ -164,23 +193,21 @@ function Copy-Tree([string]$From, [string]$To) {
     return [pscustomobject]@{ Count = $count; Skipped = $skipped }
 }
 
-# part 1: Engine (exe + gamedata of the engine build)
-$eng = Copy-Tree $EngineGamedata (Join-Path $stage "$EngineMod\gamedata")
+# every part: gamedata\ from its project folder (an empty gamedata\ folder while that folder is absent: the part's place
+# is ready before its files are) and the readme its row names
+foreach ($part in $Parts) {
+    $partData = Join-Path $stage "$($part.Folder)\gamedata"
+    New-Item -ItemType Directory -Force -Path $partData | Out-Null
+    if (Test-Path -LiteralPath $part.Source) {
+        $part.Files = Copy-Tree $part.Source $partData
+    } else {
+        $part.Files = [pscustomobject]@{ Count = 0; Skipped = (New-Object System.Collections.Generic.List[string]) }
+    }
+    if ($part.Readme) { Copy-Item -LiteralPath (Join-Path $PackDir $part.Readme) -Destination (Join-Path $stage "$($part.Folder)\$($part.Readme)") -Force }
+}
+# the engine part also carries the exe
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "$EngineMod\bin") | Out-Null
 Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $stage "$EngineMod\bin\$ExeName") -Force
-
-# part 2: Core (our scripts, configs, interface)
-$core = Copy-Tree $ModGamedata (Join-Path $stage "$CoreMod\gamedata")
-
-# part 3: GAMMA (patches for G.A.M.M.A. mods; gamedata_gamma\ may be absent - then an empty gamedata\ folder)
-$gammaStage = Join-Path $stage "$GammaMod\gamedata"
-if (Test-Path -LiteralPath $GammaGamedata) {
-    $gamma = Copy-Tree $GammaGamedata $gammaStage
-} else {
-    New-Item -ItemType Directory -Force -Path $gammaStage | Out-Null
-    $gamma = [pscustomobject]@{ Count = 0; Skipped = (New-Object System.Collections.Generic.List[string]) }
-}
-Copy-Item -LiteralPath (Join-Path $PackDir 'readme_gamma.txt') -Destination (Join-Path $stage "$GammaMod\readme_gamma.txt") -Force
 
 # fomod: ModuleConfig as is, info.xml with this version
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'fomod') | Out-Null
@@ -196,8 +223,23 @@ foreach ($r in @('readme_eng.txt', 'readme_rus.txt')) {
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $r) -Force }
 }
 
+# --- which builds each part goes into: raylink_parts.txt in the Core part tells the launcher, which installs the "*"
+# parts and the parts of the chosen build and never another build's part (a plain Anomaly install takes the "*" parts
+# only).
+# tools\release.py parts_text is the one writer of that text and verify compares the archive's file with it; write_parts
+# gives every top-level part folder of the stage its line from tools\sets.txt. A declaration it refuses or a part it
+# cannot place refuses the package: a guessed line would hand one build's set to another build.
+$partsWriter = 'import sys; sys.path.insert(0, sys.argv[1]); import release; sys.exit(release.write_parts(sys.argv[2]))'
+$partsSaid = @(& $Python.Source -I -B -c $partsWriter $PSScriptRoot $stage) -join ' '
+if ($LASTEXITCODE -ne 0) {
+    if (-not $KeepStage) { Remove-Stage }
+    throw "tools\release.py refused the package: $partsSaid"
+}
+
 # release text
 $built = $exe.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+$partNames = @($Parts | ForEach-Object { if ($_.Note) { "$($_.Folder) ($($_.Note))" } else { $_.Folder } }) -join ', '
+$partFiles = @($Parts | ForEach-Object { "$($_.Folder)\gamedata $($_.Files.Count)" }) -join ', '
 $release = @"
 Anomaly Coop $Version
 
@@ -205,8 +247,8 @@ protocol      $protocol
 engine        $engineName, commit $engineCommit (xray-monolith fork, built $built)
 project       $projectCommit
 exe           $EngineMod\bin\$ExeName  $([math]::Round($exe.Length / 1MB, 1)) MB  sha256 $exeHash
-parts         3 MO2 mods, one installer run per part: $EngineMod, $CoreMod, $GammaMod (G.A.M.M.A. only)
-files         $EngineMod\gamedata $($eng.Count), $CoreMod\gamedata $($core.Count), $GammaMod\gamedata $($gamma.Count)
+parts         $($Parts.Count) MO2 mods, one installer run per part: $partNames
+files         $partFiles
 packed        $((Get-Date).ToString('yyyy-MM-dd HH:mm'))
 game          S.T.A.L.K.E.R. Anomaly 1.5.3 (also G.A.M.M.A.); every player of a session needs this same version.
 not included  MCM, FDDA, xrMPE NPC animations (optional, separate mods - see readme)
@@ -230,7 +272,7 @@ try {
         try { $in.CopyTo($out) } finally { $in.Close(); $out.Close() }
         $script:entries++
     }
-    # empty folders (e.g. "Anomaly Coop - GAMMA/gamedata/") become directory entries
+    # empty folders (e.g. the gamedata/ of a part whose project folder is absent) become directory entries
     Get-ChildItem -LiteralPath $stage -Recurse -Directory | Sort-Object FullName | ForEach-Object {
         if (-not (Get-ChildItem -LiteralPath $_.FullName -Force)) {
             $rel = $_.FullName.Substring($stage.Length + 1).Replace('\', '/') + '/'
@@ -248,21 +290,23 @@ $check = [System.IO.Compression.ZipFile]::OpenRead($zip)
 try {
     $names = @($check.Entries | ForEach-Object { $_.FullName })
 } finally { $check.Dispose() }
-foreach ($must in @('fomod/ModuleConfig.xml', 'fomod/info.xml', "$EngineMod/bin/$ExeName",
-                    "$CoreMod/gamedata/scripts/coop_main.script", "$GammaMod/readme_gamma.txt",
-                    'anomaly-coop-release.txt')) {
+$musts = @('fomod/ModuleConfig.xml', 'fomod/info.xml', "$EngineMod/bin/$ExeName",
+           "$CoreMod/gamedata/scripts/coop_main.script", $layout.parts_file, 'anomaly-coop-release.txt') +
+    @($Parts | Where-Object { $_.Readme } | ForEach-Object { "$($_.Folder)/$($_.Readme)" })
+foreach ($must in $musts) {
     if ($names -notcontains $must) { throw "Archive misses $must" }
+}
+foreach ($part in $Parts) {
+    $prefix = "$($part.Folder)/gamedata/"
+    if (-not @($names | Where-Object { $_.StartsWith($prefix, [System.StringComparison]::Ordinal) }).Count) { throw "Archive misses $prefix" }
 }
 if (@($names | Where-Object { $_ -match '\\' }).Count -gt 0) { throw 'Archive has backslash entry names' }
 
-if (-not $KeepStage) {
-    Remove-Item -LiteralPath $stage -Recurse -Force
-    $stageRoot = Join-Path $OutDir '_stage'
-    if ((Test-Path -LiteralPath $stageRoot) -and -not (Get-ChildItem -LiteralPath $stageRoot -Force)) { Remove-Item -LiteralPath $stageRoot -Force }
-}
+if (-not $KeepStage) { Remove-Stage }
 
-$skippedAll = @($core.Skipped) + @($eng.Skipped) + @($gamma.Skipped)
+$skippedAll = @($Parts | ForEach-Object { $_.Files.Skipped })
 Write-Host "Packed $zip"
 Write-Host ("  {0} entries, {1:N1} MB; protocol {2}; {3}, engine {4}; project {5}" -f $names.Count, ((Get-Item -LiteralPath $zip).Length / 1MB), $protocol, $engineName, $engineCommit, $projectCommit)
-Write-Host ("  Engine: gamedata {0} files, exe {1:N1} MB; Core: gamedata {2} files; GAMMA: gamedata {3} files" -f $eng.Count, ($exe.Length / 1MB), $core.Count, $gamma.Count)
+Write-Host ("  exe {0:N1} MB; files: {1}" -f ($exe.Length / 1MB), $partFiles)
+Write-Host "  $partsSaid"
 if ($skippedAll.Count -gt 0) { Write-Host ("  left out: {0}" -f ($skippedAll -join ', ')) }

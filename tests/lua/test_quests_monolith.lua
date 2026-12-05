@@ -1,6 +1,7 @@
 -- G14-1. Real Monolith starts and guide timer over the Lua quest transport and S4 role answers.
 dofile("tests/lua/support/harness_quests.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local STARTS = {
 	{ "give_task_esc_military_docs_poisk", "esc_military_docs_task", "military_escape_docs" },
@@ -17,9 +18,7 @@ local MAP = { [1] = "l01_escape", [2] = "l02_garbage", [3] = "l03_agroprom", [4]
 -- The game's way: G.A.M.M.A.'s unlocalizers make tasks_guide's guid / curr_guid module fields (support\unlocalize.lua).
 local unlocalize = dofile("tests/lua/support/unlocalize.lua")
 local function load_mod(m, name)
-	local file = name .. ".script"
-	local source = unlocalize.loadfile("temp/review/corpus/merged/" .. file)
-	if not source then source = assert(unlocalize.loadfile("E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts/" .. file)) end
+	local source = assert(unlocalize.loadfile((build_script("gamma", name))))
 	local module = setmetatable({}, { __index = m.env })
 	m.env[name] = module
 	setfenv(source, module)()
@@ -52,6 +51,9 @@ local function setup(role, peer, answer, map, map_by_peer, players)
 		is_player_mirror = function() return true end,
 	} or answer == "srv_map" and {
 		where = function(id) return map_by_peer[id] == map and "here" or "away" end,
+	} or answer == "srv_world" and {
+		-- the world server's layer knows a map server by its link in coop.levels.map_servers: both maps' servers here
+		from_level = function(from) return from == 0x101 or from == 0x102 end,
 	} or nil)
 	e.level.name = function() return MAP[m.view] end
 	e.level.map_add_object_spot_ser = function() end
@@ -223,7 +225,9 @@ for _, name in ipairs(modes.names()) do
 			m.env.coop.route = { of = function(_, f)
 				return "host", debug.getinfo(f, "S").source:match("([%w_]+)%.script$")
 			end }
-			load_script(m, "coop_core_world").on_game_start()
+			local route = load_script(m, "coop_route") -- the tick service the news tick runs on
+			load_script(m, "coop_core_world_news").on_game_start()
+			route.on_game_start()
 		end
 		world.candidate, world.candidate_player, world.charged, client.charged = true, 0, true, true
 		world.env.tasks_guide.prepare_follower()

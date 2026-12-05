@@ -7,8 +7,10 @@
 dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/mod_source.lua")
-assert(os.execute("python -B tests/lua/support/trader_catalog.py") == 0, "trader VFS catalog failed")
-local catalog = dofile("temp/trader_reputation/catalog.lua")
+dofile("tests/lua/support/script_sets.lua")
+local catalog_file = dofile("tests/lua/support/scratch.lua") .. "catalog.lua"
+assert(os.execute("python -B tests/lua/support/trader_catalog.py " .. catalog_file) == 0, "trader VFS catalog failed")
+local catalog = dofile(catalog_file)
 
 -- GAMMA profiles with the four tiers of one faction
 local profiles, factions, seen_faction = {}, {}, {}
@@ -63,12 +65,12 @@ local function boot()
 			string.trim = string.trim or function(s) return s:match("^%s*(.-)%s*$") end
 			TRADER_MODES_LOGIC = setmetatable({ memoize_condlist = {}, sign_add = "+", sign_sub = "-", sign_equ = "=",
 				sign_neg = "!", sign_prb = "~" }, { __index = W })
-			mod_chunk("../anomaly-ref/unpacked/scripts/xr_logic.script", {
+			mod_chunk(game_script("xr_logic"), {
 				"function pick_section_from_condlist(", "function extract_conditions(", "function parse_condlist(" },
 				"TRADER_MODES_LOGIC")
 			W.xr_logic = TRADER_MODES_LOGIC
 			TRADER_MODES_CONDITIONS = setmetatable({}, { __index = W })
-			mod_chunk("../anomaly-ref/unpacked/scripts/xr_conditions.script", {
+			mod_chunk(game_script("xr_conditions"), {
 				"function actor_goodwill_ge(", "function heavy_pockets_functor(" }, "TRADER_MODES_CONDITIONS")
 			W.xr_conditions = TRADER_MODES_CONDITIONS
 		else
@@ -120,6 +122,26 @@ check(info and info.top[f] == "Hostman", "the view says whose value is the best 
 RULE["economy/trader_rep"] = "nonsense"
 H.coop_trader_reputation.refresh()
 check(H.coop_trader_reputation.info().mode == "best", "an unknown rule value falls back to best")
+
+section("a player with no readable spawn INI still counts by their session identity")
+local avatar_ini = H.SE[501].spawn_ini
+H.SE[501].spawn_ini = function() return nil end
+set(f, 600, 1200, 300)
+H.coop_trader_reputation.refresh()
+value, count = H.coop_trader_reputation.average(f)
+check(value == 1200 and count == 3, "the missing INI does not exclude the best player or zero the entire group")
+check(H.coop_trader_reputation.info().top[f] == "Vasya", "the group view preserves the best player's name")
+local session_digest = H.coop.sync.player_digest
+H.coop.sync.player_digest = function(peer)
+	if peer == 1 then return nil end
+	return session_digest(peer)
+end
+H.coop_trader_reputation.refresh()
+check(select(2, H.coop_trader_reputation.average(f)) == 0, "unknown identities still close the incomplete group")
+H.SE[501].spawn_ini = avatar_ini
+H.coop_trader_reputation.refresh()
+check(select(2, H.coop_trader_reputation.average(f)) == 3, "the avatar INI supplies the identity when the native call cannot")
+H.coop.sync.player_digest = session_digest
 
 for _, mode in ipairs({ "best", "mean_online", "mean_recent" }) do
 	RULE["economy/trader_rep"] = mode

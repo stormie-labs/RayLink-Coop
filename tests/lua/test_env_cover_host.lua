@@ -27,11 +27,13 @@ local function start(role, trust_mode)
 	load_coop_main()
 	load_script_file("coop_mode")
 	modes.live(coop_mode)
-	load_script_file("coop_trust").reset_for_test({ default = "log", env_cover = trust_mode })
+	load_script_file("coop_trust")._test.reset({ default = "log", env_cover = trust_mode })
 	load_script_file("coop_mods_core")
 	load_script_file("coop_env_cover")
 	load_script_file("coop_srv_world").on_game_start()
 	coop_main.on_game_start()
+	coop_env.on_game_start()
+	coop_route.on_game_start() -- the tick service runs the emission tick
 	return sm
 end
 

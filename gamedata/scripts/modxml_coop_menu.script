@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - main menu seams of the co-op menu (W4 menu), gamedata\scripts\modxml_coop_menu.script
 	The modxml_ prefix is required: dxml_core loads modxml_*.script at script start-up (also in the cold-start

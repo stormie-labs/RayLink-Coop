@@ -1,6 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the co-op window of the main menu, gamedata\scripts\coop_menu.script
-	Variant D "Chronicle + map" (docs\plans\2026-10-30-coop-chronicle-menu.md): the games on the left, the art of a level over the
+	"Chronicle + map": the games on the left, the art of a level over the
 	whole screen, the title, Play and a tile with the map; the tile opens into the whole map with the route of the saves, and a
 	timeline of the saves comes in from the right, to go back to any of them. At the bottom the status and the way to a friend.
 
@@ -17,7 +18,7 @@
 
 	Engine API used (coop_script.cpp), all plain C functions that answer nil/false on bad input:
 		coop.session_info()  coop.host(port)  coop.host_when_ready(port | nil)  coop.connect(addr)
-		coop.disconnect()
+		coop.disconnect()    coop.prepare_session() (at every open: a session may start from here)
 	Generic UI of the engine that an old exe may lack; the window checks, and shows less:
 		RegisterFont(name, texture_base[, shader])  GetFontByName(name)   stock fonts instead
 		CUIWindow:SetClipChildren(bool)                                   no opening animation: the map just appears
@@ -25,7 +26,8 @@
 	Per-player storage (never shared with the host): appdata\axr_options.ltx
 		[options] coop/coop_player/host_port   (set on the co-op options page, coop_menu_options)
 		[coop_menu] recent = addr|addr|...     (last 5 addresses this player connected to)
-	The nickname is the engine's console variable coop_nick (user.ltx), set on the co-op options page too.
+	The nickname is the engine's console variable coop_nick: the launcher sets it from its profile at every start (-coop_nick,
+	user.ltx), so no page of the game edits it.
 
 	Main menu changes (all no-ops without a session): the Co-op button, and "Quit game" / "Quit to Windows"
 	close the co-op session first (graceful goodbye instead of a timeout for the others).
@@ -33,12 +35,13 @@
 	F3 (saves, scripts\coop_saves.script): nobody saves or loads by hand in a session; the host goes back from the timeline, with a
 	confirmation, through coop_saves.restore. A session that the host starts under this window (the in-game menu was opened
 	before it) ends the old menu when the window is closed, because the old list still has the Save / Load entries.
+	Out of a session a save of the timeline can be deleted, with a confirmation, through coop_saves.delete: never in a session
+	and never a save of the loaded game (coop_saves.delete_refusal), so the way back of a game in play stays.
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
 
 local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
-local string_format = string.format
 local floor, min, max = math.floor, math.min, math.max
 
 local CFG_SECTION = "coop_menu"
@@ -53,12 +56,7 @@ local UI_W, UI_H = 1024, 768
 
 local K, G, UI -- coop_menu_kit, coop_games, coop_ui_kit: scripts, loaded by _G when the first window is built
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	line = "[coop-menu] " .. (ok and line or tostring(fmt))
-	local pf = rawget(_G, "printf")
-	if pf then pcall(pf, "%s", line) end
-end
+local log = coop_util.logger("[coop-menu]")
 
 -------------------------------------------------------------------------------
 -- Text helpers
@@ -134,17 +132,8 @@ end
 -------------------------------------------------------------------------------
 -- Per-player storage (axr_options.ltx, readable in the cold-start main menu)
 -------------------------------------------------------------------------------
-local function cfg()
-	local am = rawget(_G, "axr_main")
-	if am == nil then
-		local ok, m = pcall(function() return axr_main end)
-		am = ok and m or nil
-	end
-	return type(am) == "table" and am.config or nil
-end
-
 function get_port()
-	local c = cfg()
+	local c = coop_menu_kit.cfg()
 	local v = c and tonumber(c:r_value("options", PORT_KEY, 2, nil))
 	if v and v >= 1 and v <= 65535 then return math.floor(v) end
 	local info = api and api.session_info and api.session_info()
@@ -152,7 +141,7 @@ function get_port()
 end
 
 function get_recent()
-	local c = cfg()
+	local c = coop_menu_kit.cfg()
 	local raw = c and c:r_value(CFG_SECTION, "recent", 0, "") or ""
 	local out, seen = {}, {}
 	for a in tostring(raw):gmatch("[^|]+") do
@@ -167,7 +156,7 @@ end
 
 function remember_address(addr)
 	addr = check_address(addr)
-	local c = cfg()
+	local c = coop_menu_kit.cfg()
 	if not (addr and c) then return end
 	local list = { addr }
 	for _, a in ipairs(get_recent()) do
@@ -245,28 +234,18 @@ local function actor_alive()
 	return level_loaded() and db.actor:alive()
 end
 
--- A script module by name, nil if it is not there.
-local function module_of(name)
-	local m = rawget(_G, name)
-	if m == nil then
-		local ok, found = pcall(function() return _G[name] end)
-		m = ok and found or nil
-	end
-	return type(m) == "table" and m or nil
-end
-
 local function saves()
-	return module_of("coop_saves")
+	return coop_util.module("coop_saves")
 end
 
 -- The autosaves belong to a game (nil: the old ring). The engine keeps the choice, so every way into a game says it first.
 local function choose_ring(id)
-	local gs = module_of("coop_game_settings")
+	local gs = coop_util.module("coop_game_settings")
 	if gs and gs.autosave_game then gs.autosave_game(id) end
 end
 
 -------------------------------------------------------------------------------
--- The operator of a world server (plan 2026-11-12 s.2.3): his game is a client that holds the host's rights, the world and its
+-- The operator of a world server: his game is a client that holds the host's rights, the world and its
 -- autosaves are the server's. His window shows the server's autosaves of the running world (coop.operator_command("coop_restore"),
 -- the rows "[coop]   <n> <name> <YYYY-MM-DD HH:MM>" of coop_dedicated.cpp), never this machine's saves, and "go back here" sends
 -- "coop_restore <name>" after the host's question. The answer comes as coop.op.answer: coop_core_chat hands it to on_restore_answer.
@@ -351,7 +330,7 @@ function status_kind(info)
 	return "idle"
 end
 
--- F5-SEAT-2: the co-op's seats, the host and 7 (hostplay coop_hostplay_mode.cpp; the Steam lobby). Said only where the engine
+-- The co-op's seats, the host and 7 (hostplay coop_hostplay_mode.cpp; the Steam lobby). Said only where the engine
 -- gives no number: outside a session and before the Welcome. In a session it is coop.session_info().max_players (a server 16).
 COOP_SEATS = 8
 
@@ -774,6 +753,19 @@ function UICoopMenu:BuildTimeline()
 	self.ui:on_hover(self.btn_roll, function(on)
 		self.ui:swap_role(self.more_items, on and "accent" or "accent_hi", on and "accent_hi" or "accent")
 	end)
+	-- Delete: at the other end of the row from Go back, a frame and not a fill, so the two are never taken for each other
+	local dx = B.item_w - B.row_pad - B.del_w
+	local del_items = {}
+	local del_line = self.ui:outline(m, dx, B.roll_y, B.del_w, B.roll_h, "line", del_items)
+	local del_cap = self.ui:label(m, dx, B.roll_y, B.del_w, B.roll_h, "go", "c", del_items)
+	del_cap:SetText(tr("st_coop_menu_delete"))
+	for _, it in ipairs(del_items) do self.more_items[#self.more_items + 1] = it end
+	self.btn_delete = self.ui:hit(m, dx, B.roll_y, B.del_w, B.roll_h, "btn_delete")
+	self.del = { list = { del_line[1], del_line[2], del_line[3], del_line[4], del_cap, self.btn_delete }, btn = self.btn_delete }
+	-- not "accent": Go back's hover swaps every accent of the block, and the two hovers can change in one frame
+	self.ui:on_hover(self.btn_delete, function(on)
+		self.ui:swap_role(del_items, on and "line" or "dim", on and "dim" or "line")
+	end)
 	m:Show(false)
 	g:Show(false)
 end
@@ -899,7 +891,7 @@ function UICoopMenu:BuildModal()
 	self.ui:outline(p, 0, 0, B.w, B.h, "line")
 	-- A click on the dialog itself is the dialog's. The engine's edit box and statics pass a click on (UICustomEdit.cpp OnMouseAction
 	-- returns false), so a click into the field or on the dialog's body fell through to the whole-screen button under the dialog,
-	-- which closes it (owner, live 2026-11-16: "a click on this window and it is gone at once"). This button has no callback; made
+	-- which closes it (a click on this window would close it at once). This button has no callback; made
 	-- before the field and the two buttons, it lies under them.
 	self.ui:hit(p, 0, 0, B.w, B.h, "btn_modal_panel", false)
 	self.modal_title =self.ui:label(p, B.pad, B.pad, B.w - 2 * B.pad, B.title_h, "modal_title", "l")
@@ -936,6 +928,7 @@ function UICoopMenu:InitCallBacks()
 	self:AddCallback("btn_gear", E, self.OnGear, self)
 	self:AddCallback("btn_host_now", E, self.OnHostNow, self)
 	self:AddCallback("btn_roll", E, self.OnRoll, self)
+	self:AddCallback("btn_delete", E, self.OnDelete, self)
 	self:AddCallback("btn_connect", E, self.OnConnect, self)
 	self:AddCallback("btn_disconnect", E, self.OnDisconnect, self)
 	self:AddCallback("btn_steam_invite", E, self.OnSteamInvite, self)
@@ -978,7 +971,7 @@ function UICoopMenu:Reset()
 	self.edit_address:SetText(self.recent[1] or "")
 	for i, row in ipairs(self.recent_row) do row.text:SetText(self.recent[i] or "") end
 	self.recent_open = false
-	self.settings_win = module_of("coop_game_settings_window") -- the settings of a game, when there is such a window
+	self.settings_win = coop_util.module("coop_game_settings_window") -- the window of a game's settings (the gear)
 	self:CloseModal()
 	self:SetOpen(false, now, true)
 
@@ -1031,7 +1024,7 @@ function UICoopMenu:ChooseGame(info)
 		return
 	end
 	local running = nil
-	local gs = module_of("coop_game_settings")
+	local gs = coop_util.module("coop_game_settings")
 	if gs and gs.running_id then
 		local ok, id = pcall(gs.running_id)
 		if ok then running = id end
@@ -1634,6 +1627,19 @@ function UICoopMenu:BindMore()
 		self.note:SetText(tr("st_coop_menu_note_back", e.t or ""))
 	end
 	set_control(self.roll, can, can)
+	self:BindDelete()
+end
+
+-- Delete: a save of a game of this machine, out of a session and not of the loaded game (coop_saves.delete_refusal); the
+-- operator's rows are the world server's autosaves, not files here. Every Refresh too: a host may start to wait for a load
+-- with the window open, and that changes no row.
+function UICoopMenu:BindDelete()
+	if not self.del then return end -- the timeline is not built yet
+	local e = self.saves[self.pick]
+	local sv = saves()
+	local del = e ~= nil and self.game ~= nil and not self.game.operator and not e.server and sv ~= nil and sv.delete_refusal ~= nil
+		and sv.delete_refusal(self.game.id) == nil
+	set_control(self.del, del, del)
 end
 
 function UICoopMenu:PickSave(i, now)
@@ -1824,6 +1830,7 @@ function UICoopMenu:Refresh(info)
 		self:BindRail(info)
 		self:BindMore()
 	end
+	self:BindDelete()
 
 	-- the title: Play while there is no session; the game of a session belongs to its host
 	local g = self.game
@@ -1850,9 +1857,12 @@ function UICoopMenu:players_key(info)
 	return table.concat(t, "\n")
 end
 
+-- The gear opens the settings of the game on the screen. The window says whether this process may change them: a world is
+-- changed where it is decided (the operator of a world server changes his world in the game's options instead).
 function UICoopMenu:RefreshGear(shown)
 	local win = self.settings_win
-	local can = shown and win ~= nil and type(win.open) == "function"
+	local can = shown and win ~= nil and type(win.open) == "function" and type(win.can_open) == "function"
+		and win.can_open(self.game) == true
 	set_control(self.gear, shown, can)
 	self.gear_ico:SetTextureColor(self.ui:color(can and "dim" or "faint"))
 end
@@ -2030,13 +2040,28 @@ function UICoopMenu:OnModalOk()
 		self:CloseModal()
 		self.local_error = sv and sv.text and sv.text("restore_failed_" .. tostring(why)) or tostring(why)
 		self:Refresh()
+	elseif kind == "delete" then
+		local e, id = self.confirm_save, self.sel_id
+		self:CloseModal()
+		local sv = saves()
+		if not (e and id and sv and sv.delete) then return end
+		local ok, why = sv.delete(e.name, id) -- asks delete_refusal again: a session may have started under the dialog
+		if not ok then
+			self.local_error = sv.text and sv.text("delete_failed_" .. tostring(why)) or tostring(why)
+			return self:Refresh()
+		end
+		G.forget(e.name)
+		self.pick = max(1, min(self.pick, #self.saves))
+		self.prev_pick = nil
+		self:BindData(now_ms())
+		self:Refresh()
 	end
 end
 
 -------------------------------------------------------------------------------
 -- What the player does: the session
 -------------------------------------------------------------------------------
--- The nick and the port live on the options page; false (and the error shown) when they cannot be used.
+-- The nick comes from the launcher's profile, the port from the options page; false (and the error shown) when they cannot be used.
 function UICoopMenu:ApplyNick()
 	if check_nick(get_nick()) then return true end
 	self.local_error = tr("st_coop_menu_err_nick")
@@ -2071,7 +2096,7 @@ end
 function UICoopMenu:OnHostNow()
 	local port = self:PrepareHost()
 	if not port then return end
-	local gs = module_of("coop_game_settings")
+	local gs = coop_util.module("coop_game_settings")
 	local id = nil
 	if gs and gs.ensure_record then
 		local ok, res = pcall(gs.ensure_record)
@@ -2116,7 +2141,7 @@ local function launcher_world(record)
 end
 
 local function save_kind(id, stem)
-	local gs = module_of("coop_game_settings")
+	local gs = coop_util.module("coop_game_settings")
 	if not gs then return false, id end
 	if type(gs.game_of_save) == "function" then
 		local ok, save_id, record = pcall(gs.game_of_save, stem)
@@ -2158,7 +2183,7 @@ end
 
 local function attach_auto_host()
 	if auto_hooked then return end
-	local m = module_of("ui_main_menu")
+	local m = coop_util.module("ui_main_menu")
 	local cls = m and m.main_menu
 	if cls == nil or type(cls.Update) ~= "function" then return end
 	local stock = cls.Update
@@ -2227,6 +2252,18 @@ function UICoopMenu:OnRoll()
 		tr("st_coop_menu_roll"), false)
 end
 
+-- Delete the picked save: asks first, names the save by its day, time and place.
+function UICoopMenu:OnDelete()
+	self.local_error = nil
+	local e = self.saves[self.pick]
+	if not (e and self.game) or self.game.operator or e.server then return end
+	local what = G.day_time_text(e.stamp)
+	local where = plain(e.level_text or "")
+	if where ~= "" then what = what .. ", " .. where end
+	self.confirm_save = e
+	self:ShowModal("delete", tr("st_coop_menu_delete_title"), tr("st_coop_menu_delete_text", what), tr("st_coop_menu_delete"), false)
+end
+
 function UICoopMenu:OnCancelPending()
 	api.host_when_ready(nil)
 	self:Refresh()
@@ -2293,7 +2330,7 @@ function UICoopMenu:Close()
 end
 
 function UICoopMenu:OnKeyboard(dik, keyboard_action)
-	-- before the edit box of a dialog: it takes both keys for itself (live 2026-10-30: the first Esc only took its focus away)
+	-- before the edit box of a dialog: it takes both keys for itself (else the first Esc only takes its focus away)
 	if self.modal and keyboard_action == ui_events.WINDOW_KEY_PRESSED then
 		if dik == DIK_keys.DIK_ESCAPE then
 			self:CloseModal()
@@ -2326,6 +2363,9 @@ end
 -- Opens the window over the main menu (like the stock options window).
 function open(menu)
 	if not (api and api.session_info) then return false end
+	-- A host or a join chosen here has no key on the command line: the engine starts what a session start needs (the manifest's
+	-- text sizes) now, in the background, so Play or Connect does not wait for it. A game that never opens this window reads nothing.
+	if type(api.prepare_session) == "function" then pcall(api.prepare_session) end
 	local ok, err = pcall(function()
 		if not menu.coop_menu_dlg then menu.coop_menu_dlg = UICoopMenu(menu) end
 		local dlg = menu.coop_menu_dlg
@@ -2346,7 +2386,7 @@ function on_btn_coop(menu) open(menu) end
 
 -- The most players a session takes, for the line under the button of the main menu: in a session the session's own
 -- (coop.session_info().max_players: the co-op 8, a server 16), outside it (and before the Welcome) the co-op's COOP_SEATS,
--- which is what this menu starts (F5-SEAT-2).
+-- which is what this menu starts.
 function max_players()
 	local info = api and api.session_info and api.session_info()
 	return info and info.max_players or COOP_SEATS
@@ -2369,7 +2409,7 @@ function on_quit_win(menu)
 	return menu:OnMessageQuitWin()
 end
 
--- The big map costs one long frame the first time it is drawn (measured 2026-10-30, warm disk: 117 ms; building the window 27 ms). In
+-- The big map costs one long frame the first time it is drawn (on a warm disk about 117 ms; building the window 27 ms). In
 -- the cold-start menu that frame goes into the menu's own first frame, which takes seconds anyway: a static of no size and no
 -- alpha draws it there and holds it. Not in a running game: Esc must not pay for a window that may never open.
 local function touch_map(menu)

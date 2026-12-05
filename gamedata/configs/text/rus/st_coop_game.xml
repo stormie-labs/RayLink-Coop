@@ -496,12 +496,6 @@
 	<string id="st_coop_game_on">
 		<text>Вкл</text>
 	</string>
-	<string id="st_coop_game_other_counts">
-		<text>Прочие опции игры: %s, настройки модов (MCM): %s, сняты с этой машины %s.</text>
-	</string>
-	<string id="st_coop_game_other_how">
-		<text>Меняются в главном меню: «Опции» и «Настройки модов», затем кнопка выше.</text>
-	</string>
 	<string id="st_coop_game_party_fast_travel">
 		<text>Перемещение всей группой</text>
 	</string>
@@ -736,10 +730,238 @@
 	<string id="st_coop_opt_machine_note">
 		<text>Для кооп-игр это значения по умолчанию для новых игр. У созданной игры — её настройки.</text>
 	</string>
+	<string id="st_coop_opt_personal_note">
+		<text>Личные настройки: действуют только у вас. Хост и игра их не меняют.</text>
+	</string>
+	<string id="st_coop_game_wipe_tasks">
+		<text>Задания при гибели всего отряда</text>
+	</string>
+	<string id="st_coop_game_wipe_tasks_cancel">
+		<text>Отменяются</text>
+	</string>
+	<string id="st_coop_game_wipe_tasks_keep">
+		<text>Сохраняются</text>
+	</string>
 	<string id="st_coop_game_death_mode_rollback">
 		<text>Откат к сохранению</text>
 	</string>
 	<string id="st_coop_game_transition_fare">
 		<text>Плата за переход с группой издалека</text>
+	</string>
+	<string id="st_coop_game_game">
+		<text>Игра:</text>
+	</string>
+	<string id="st_coop_game_save">
+		<text>Сохранить</text>
+	</string>
+	<string id="st_coop_game_created_at">
+		<text>создана %s</text>
+	</string>
+	<string id="st_coop_game_played_at">
+		<text>последняя игра %s</text>
+	</string>
+	<string id="st_coop_game_desc_hint">
+		<text>Наведите курсор на настройку, чтобы прочитать, что она делает.</text>
+	</string>
+	<string id="st_coop_game_unchanged">
+		<text>Ничего не изменено.</text>
+	</string>
+	<string id="st_coop_game_save_failed">
+		<text>Не сохранено: %s</text>
+	</string>
+	<string id="st_coop_game_host_only">
+		<text>Настройки мира меняет только тот, кто его ведёт: хост сессии.</text>
+	</string>
+	<string id="st_coop_game_take_machine_yes">
+		<text>Да, заменить</text>
+	</string>
+	<string id="st_coop_game_take_failed">
+		<text>Не удалось взять опции этой машины.</text>
+	</string>
+	<string id="st_coop_game_took">
+		<text>Взято с этой машины опций: %s. Применится при следующей загрузке этой игры.</text>
+	</string>
+	<string id="st_coop_game_other">
+		<text>Прочие опции игры: %s, настройки модов (MCM): %s. Сняты с этой машины %s и хранятся вместе с игрой. Кнопка ниже берёт текущие с этой машины.</text>
+	</string>
+	<string id="st_coop_game_other_plain">
+		<text>Прочие опции игры: %s. Сняты с этой машины %s и хранятся вместе с игрой. Кнопка ниже берёт текущие с этой машины.</text>
+	</string>
+	<string id="st_coop_game_factors_note">
+		<text>Множители хранятся в сохранении и применятся при следующей загрузке этой игры. Пустой: игра ещё не загружалась с ним.</text>
+	</string>
+	<string id="st_coop_game_death_mode_desc">
+		<text>Привалы: погибший возрождается на своём привале, мир не откатывается. Хардкор: смерть окончательна, игрок заходит новым персонажем. Откат к сохранению: через 5 с хост загружает последнее сохранение игры, все перезаходят.</text>
+	</string>
+	<string id="st_coop_game_death_drop_desc">
+		<text>Мешочек у тела: часть рюкзака остаётся у тела, за ней можно вернуться. Весь рюкзак в тайник: всё, кроме надетого и квестового, уходит в тайник с меткой на КПК. Пропадает: часть исчезает насовсем. Квестовое не теряется.</text>
+	</string>
+	<string id="st_coop_game_death_share_desc">
+		<text>Какая доля рюкзака выпадает или пропадает: 200 % забирает вдвое больше обычного. Только для «Мешочек у тела» и «Пропадает».</text>
+	</string>
+	<string id="st_coop_game_respawn_delay_desc">
+		<text>Сколько погибший ждёт возрождения. Всё это время он смотрит глазами живого союзника и может писать в чат.</text>
+	</string>
+	<string id="st_coop_game_contusion_desc">
+		<text>Сколько минут после возрождения длятся размытие, слабость и пониженная выносливость.</text>
+	</string>
+	<string id="st_coop_game_death_money_desc">
+		<text>Какую долю наличных игрок теряет при смерти.</text>
+	</string>
+	<string id="st_coop_game_death_wear_desc">
+		<text>Насколько изнашиваются оружие в слотах, броня и шлем за каждую смерть.</text>
+	</string>
+	<string id="st_coop_game_death_rank_desc">
+		<text>Какую долю ранга игрок теряет при смерти.</text>
+	</string>
+	<string id="st_coop_game_hardcore_new_kit_desc">
+		<text>Хардкор: получает ли новый персонаж погибшего игрока стартовый набор вещей и деньги своей группировки. Выкл: начинает без них.</text>
+	</string>
+	<string id="st_coop_game_bleedout_desc">
+		<text>Сколько раненый лежит и истекает кровью, прежде чем умереть. За это время напарник может поднять его аптечкой.</text>
+	</string>
+	<string id="st_coop_game_revive_health_desc">
+		<text>С каким здоровьем встаёт поднятый напарником игрок.</text>
+	</string>
+	<string id="st_coop_game_checkpoints_group_desc">
+		<text>У каждого игрока свой привал. Вкл: каждый видит привалы всех игроков группы. Выкл: только свой.</text>
+	</string>
+	<string id="st_coop_game_npc_finish_downed_desc">
+		<text>Вкл: враг продолжает стрелять по раненому игроку на земле. Выкл: оставляет его и переключается на других.</text>
+	</string>
+	<string id="st_coop_game_wipe_tasks_desc">
+		<text>Когда гибнет вся группа. Отменяются: задания, которые не могут продолжаться, отменяются без штрафа к репутации, их можно сразу взять снова. Сохраняются: ни одно задание не трогается.</text>
+	</string>
+	<string id="st_coop_game_friendly_fire_desc">
+		<text>Вкл: пули и взрывы ранят других игроков группы.</text>
+	</string>
+	<string id="st_coop_game_share_rewards_desc">
+		<text>Кому достаётся награда за задание: тому, кто сдал; деньги поровну тем, кто сейчас в игре; поровну всем, кто играл; или полная награда каждому, кто играл.</text>
+	</string>
+	<string id="st_coop_game_max_new_characters_desc">
+		<text>Сколько новых персонажей можно создать в этом мире.</text>
+	</string>
+	<string id="st_coop_game_join_spawn_desc">
+		<text>Где появляется новый персонаж игрока, впервые зашедшего в игру: на базе группировки или рядом с хостом.</text>
+	</string>
+	<string id="st_coop_game_party_fast_travel_desc">
+		<text>Вкл: быстрое перемещение (карта КПК, рюкзак, проводник) работает, только когда вся группа в радиусе сбора, и переносит всех, кто рядом. Выкл: каждый перемещается один.</text>
+	</string>
+	<string id="st_coop_game_transition_fare_desc">
+		<text>Вкл: согласие пойти с группой на другую карту издалека стоит как быстрое перемещение на это расстояние, деньги списываются при переходе. Выкл: бесплатно.</text>
+	</string>
+	<string id="st_coop_game_gather_radius_desc">
+		<text>В каком радиусе от перемещающегося должна стоять вся группа для общего быстрого перемещения. Ближе этого к выходу с карты идти с группой бесплатно.</text>
+	</string>
+	<string id="st_coop_game_travel_takes_time_desc">
+		<text>Вкл: перемещение группой сдвигает игровое время, как в одиночной игре. Перемещение в одиночку общее время не сдвигает.</text>
+	</string>
+	<string id="st_coop_game_teleport_radius_desc">
+		<text>Когда сюжетный телепорт переносит игрока, игроки в этом радиусе от него переносятся в ту же точку. 0: только он сам.</text>
+	</string>
+	<string id="st_coop_game_sleep_rule_desc">
+		<text>Кто разрешает пропустить время предметом ожидания. Голосование: согласны все остальные. Безопасно или голосование: в укрытии или у палатки игрок решает сам. Все рядом: все в радиусе ниже. Решает хост: время пропускает только хост.</text>
+	</string>
+	<string id="st_coop_game_sleep_radius_desc">
+		<text>Для «Все рядом»: в каком радиусе от ожидающего должны стоять все игроки.</text>
+	</string>
+	<string id="st_coop_game_vote_timeout_desc">
+		<text>Сколько ждать ответов на голосование за пропуск времени; кто не ответил, тот против.</text>
+	</string>
+	<string id="st_coop_game_max_skip_hours_desc">
+		<text>На сколько часов можно пропустить время за один раз: ожиданием или перемещением.</text>
+	</string>
+	<string id="st_coop_game_money_transfer_desc">
+		<text>Можно ли игрокам передавать друг другу деньги.</text>
+	</string>
+	<string id="st_coop_game_max_money_transfer_desc">
+		<text>Сколько денег можно передать за один раз.</text>
+	</string>
+	<string id="st_coop_game_give_radius_desc">
+		<text>Пункт «Передать» в меню инвентаря есть для игроков ближе этого расстояния. Деньги можно передавать на любом расстоянии.</text>
+	</string>
+	<string id="st_coop_game_loot_claim_desc">
+		<text>Вкл: тело охраняет живой сталкер, убивший этого NPC, ближе 25 м он угрожает. Тела, убитые игроками, мутантами или напарниками, свободны. Выкл: любое тело можно обыскать сразу.</text>
+	</string>
+	<string id="st_coop_game_rep_share_desc">
+		<text>Кому идут репутация, отношение группировок и счёт заданий за сданное задание. Всем, кто в игре: всем, кто был в игре, когда его взяли или сдали. Только взявшему или сдавшему: как в одиночной игре.</text>
+	</string>
+	<string id="st_coop_game_trader_rep_desc">
+		<text>Чьё отношение группировки считают торговцы и механики, решая, что продавать и почём: лучший из тех, кто в игре; среднее тех, кто в игре; или среднее тех, кто был в игре за 72 игровых часа.</text>
+	</string>
+	<string id="st_coop_game_faction_desc">
+		<text>Группировка мира: с неё начинает сюжет, на её базе появляются новые игроки. Выбирается при создании игры.</text>
+	</string>
+	<string id="st_coop_game_story_desc">
+		<text>Включён ли основной сюжет. Выбирается при создании игры.</text>
+	</string>
+	<string id="st_coop_game_routes_desc">
+		<text>Все переходы между локациями открыты с самого начала. Выбирается при создании игры.</text>
+	</string>
+	<string id="st_coop_game_alife_stalker_pop_desc">
+		<text>Сколько сталкеров в Зоне. Стартовое заселение делается один раз при создании игры, дальше это скорость пополнения.</text>
+	</string>
+	<string id="st_coop_game_alife_mutant_pop_desc">
+		<text>Сколько мутантов в Зоне. Стартовое заселение делается один раз при создании игры, дальше это скорость пополнения.</text>
+	</string>
+	<string id="st_coop_game_offline_combat_desc">
+		<text>Сражаются ли отряды, когда рядом нет игроков: везде, только в смартах или нигде.</text>
+	</string>
+	<string id="st_coop_game_excl_dist_desc">
+		<text>Ближе этого расстояния к игроку отряды не появляются. Действует со следующей загрузки.</text>
+	</string>
+	<string id="st_coop_game_dynamic_anomalies_desc">
+		<text>Аномалии меняют места после выбросов. Действует со следующей загрузки.</text>
+	</string>
+	<string id="st_coop_game_dynamic_relations_desc">
+		<text>Отношения между группировками меняются со временем.</text>
+	</string>
+	<string id="st_coop_game_heli_spawn_desc">
+		<text>Летают ли над Зоной вертолёты.</text>
+	</string>
+	<string id="st_coop_game_emission_state_desc">
+		<text>Бывают ли выбросы.</text>
+	</string>
+	<string id="st_coop_game_emission_frequency_desc">
+		<text>Как часто бывает выброс. Изменение действует со следующего выброса.</text>
+	</string>
+	<string id="st_coop_game_emission_fate_desc">
+		<text>Что выброс делает с теми, кто не укрылся.</text>
+	</string>
+	<string id="st_coop_game_emission_warning_desc">
+		<text>Как предупреждают о выбросе.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_state_desc">
+		<text>Бывают ли пси-шторма.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_frequency_desc">
+		<text>Как часто бывает пси-шторм. Изменение действует со следующего шторма.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_fate_desc">
+		<text>Что пси-шторм делает с теми, кто не укрылся.</text>
+	</string>
+	<string id="st_coop_game_psi_storm_warning_desc">
+		<text>Как предупреждают о пси-шторме.</text>
+	</string>
+	<string id="st_coop_game_anomaly_amount_modifier_desc">
+		<text>Dynamic Anomalies Overhaul: сколько аномалий. Действует на новых локациях.</text>
+	</string>
+	<string id="st_coop_game_artefacts_spawn_chance_desc">
+		<text>Dynamic Anomalies Overhaul: шанс артефакта в аномалии. Действует на новых локациях.</text>
+	</string>
+	<string id="st_coop_game_disable_new_anomalies_desc">
+		<text>Dynamic Anomalies Overhaul: новые аномалии не появляются. Действует на новых локациях.</text>
+	</string>
+	<string id="st_coop_game_difficulty_desc">
+		<text>Стоковый пресет урона, точности и выживаемости, выбирается при создании игры. Его множители можно потом настроить в настройках игры.</text>
+	</string>
+	<string id="st_coop_game_economy_desc">
+		<text>Стоковый пресет цен, наград и находок, выбирается при создании игры. Его множители можно потом настроить в настройках игры.</text>
+	</string>
+	<string id="st_coop_game_autosave_interval_desc">
+		<text>Как часто хост сохраняет мир. Ещё он сохраняет после общего сна и в конце сессии.</text>
+	</string>
+	<string id="st_coop_game_autosave_count_desc">
+		<text>Сколько последних автосохранений держать; старые удаляются.</text>
 	</string>
 </string_table>

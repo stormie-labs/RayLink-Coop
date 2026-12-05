@@ -3,7 +3,7 @@
 dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
-local gamma = os.getenv("GAMMA_SCRIPTS") or "E:/RayLink2/gamma-dev/gamedata/scripts"
+local gamma = os.getenv("GAMMA_SCRIPTS") or "GAMMA_SCRIPTS-is-not-set"
 local function read_gamma(name)
 	local f = io.open(gamma .. "/" .. name .. ".script", "r")
 	if not f then return nil end
@@ -124,7 +124,9 @@ local function setup(notifications, repair_type, condition)
 		local facade = load_script(W, "coop_mode")
 		modes.live(facade, function(name) return load_script(W, name) end)
 		load_script(W, "coop_mods_core")
-		load_script(W, "coop_mods_mags").on_game_start()
+		-- axr_main's order: by file name
+		load_script(W, "coop_mods_gamma_unjam_reload").on_game_start()
+		load_script(W, "coop_mods_momopate_barrel_condition").on_game_start()
 		local gun = add_item(W, 880, "wpn_m4a1", peer == 1 and 0 or 501)
 		function gun:condition() return self.cond end
 		gun.cond = 0.83

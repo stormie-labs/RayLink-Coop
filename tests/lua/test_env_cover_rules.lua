@@ -38,15 +38,9 @@ function class(name)
     getfenv(2)[name] = {}
     return function() end
 end
-local function real_script(name)
-    local base = os.getenv("GAMMA_SCRIPTS")
-    if base then
-        local path = base .. "/" .. name .. ".script"
-        local f = io.open(path, "rb")
-        if f then f:close(); return path end
-    end
-    return "temp/review/corpus/merged/" .. name .. ".script"
-end
+dofile("tests/lua/support/script_sets.lua")
+-- the mod is a G.A.M.M.A. one: its file as that build runs it
+local function real_script(name) return (build_script("gamma", name)) end
 local chunk, load_error = loadfile("gamedata/scripts/coop_env_cover.script")
 check(chunk ~= nil, "verdict module exists: " .. tostring(load_error or "loaded"))
 if not chunk then print(string.format("%d passed, %d failed", passed, failed)); return end
@@ -77,9 +71,9 @@ end
 coop = { players = function() return rows end }
 coop_mods_core = {
     active = function() return active end,
-    mod = function(name) return mods[name] end,
     status_line = function(tag, fn) status_lines[tag] = fn end,
 }
+coop_util = { module = function(name) return mods[name] end }
 local function body(x,y,z)
     local p = vector():set(x or 0, y or 0, z or 0)
     local id = next_body_id

@@ -76,4 +76,14 @@ check(#many == j.MAX and j.stem_key(many[#many]) == '"s_' .. (j.MAX + 5) .. '"' 
 local again = j.lines_of(j.encode("g", many))
 check(#again == #many and again[1] == many[1] and again[#again] == many[#many], "written and read back: the same lines")
 
+print("== dropping a deleted save")
+local three = { j.entry_line({ stem = "a_1", when = "t1" }), j.entry_line({ stem = "a_2", when = "t2" }), j.entry_line({ stem = "a_1", when = "t3" }),
+	j.entry_line({ stem = "a_10", when = "t4" }) }
+local kept = j.drop(three, "a_1")
+check(#kept == 2 and kept[1] == three[2] and kept[2] == three[4], "every line of that stem goes, the others stay in their order (a_10 is not a_1)")
+check(#three == 4, "the list given is not changed")
+check(#j.drop(three, "nobody") == 4 and #j.drop(nil, "a_1") == 0 and #j.drop(three, nil) == 4 and #j.drop(three, "") == 4,
+	"an unknown stem drops nothing; no list is an empty one; no stem drops nothing")
+check(#j.lines_of(j.encode("g", j.drop(j.lines_of(j.encode("g", three)), "a_2"))) == 3, "read, dropped and written back")
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))

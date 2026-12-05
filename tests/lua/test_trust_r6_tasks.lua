@@ -129,7 +129,7 @@ end
 -------------------------------------------------------------------------------
 print("== R6 blocker 1, the review's probe T1: a bounty stepped to its stage_complete at its living target")
 do
-	trust.reset_for_test({ default = "log", task_stage = "refuse", task_complete = "refuse", task_complete_talk = "refuse",
+	trust._test.reset({ default = "log", task_stage = "refuse", task_complete = "refuse", task_complete_talk = "refuse",
 		task_complete_state = "refuse" })
 	task("bty_t", { status_functor = "bounty_task", target_functor = "general_bounty_task", stage_complete = "1",
 		on_job_descr = "%=setup_bounty_task(bty_t:true:false:monolith)%" })
@@ -164,14 +164,14 @@ do
 		"refuse: a bounty at its stage_complete whose target lives (a stepped stage): refused")
 	tsk.stage = 0
 	-- log (build 57): the step goes through as before, with a line
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	LOCK = 4242
 	tick(Hm)
 	req("stage", "bty_t", ";st=n1;sp=n4242")
 	check(tsk.stage == 1 and lines("task_stage") >= 2, "log: his step goes through as before, logged")
 	tsk.stage = 0
 	-- honest: the target died; the host's own functor sets stage 1 and the turn-in at the giver goes through
-	trust.reset_for_test({ default = "log", task_stage = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
+	trust._test.reset({ default = "log", task_stage = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
 	SE[4242].alive = false
 	tsk.stage = 1
 	LOCK = 777
@@ -197,13 +197,13 @@ do
 	server()
 	drop("bty_t")
 	LOCK = nil
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 -------------------------------------------------------------------------------
 print("== R6 blocker 1, the review's probe T4: a task pointing nowhere, stage_complete 3, three steps with its giver")
 do
-	trust.reset_for_test({ default = "log", task_stage = "refuse", task_complete_state = "refuse" })
+	trust._test.reset({ default = "log", task_stage = "refuse", task_complete_state = "refuse" })
 	task("st3_t", { status_functor = "fate_task", stage_complete = "3" })
 	local tsk = give("st3_t", 777)
 	TALK[777] = true
@@ -219,13 +219,13 @@ do
 	check(tsk.stage == 3, "the host's own check says done: the step to stage_complete is taken")
 	Hm.env.coop.talk_lock_of = stock_lock
 	drop("st3_t")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 -------------------------------------------------------------------------------
 print("== R6 blocker 6, the review's probe T2: the owl's PDA task turned in at its giver right after the give")
 do
-	trust.reset_for_test({ default = "log", task_complete = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
+	trust._test.reset({ default = "log", task_complete = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
 	task("mar_base_owl_stalker_trader_task_1", {})
 	local tsk = give("mar_base_owl_stalker_trader_task_1", 777)
 	tsk.status_functor = nil
@@ -252,7 +252,7 @@ do
 	req("complete", "mar_base_owl_stalker_trader_task_1", ";sp=n790")
 	check(not turned(tsk), "16 s after the group last held it: refused")
 	-- log (build 57): through as before, a line
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	req("complete", "mar_base_owl_stalker_trader_task_1", ";sp=n777")
 	check(turned(tsk) and lines("task_complete_state") >= 3, "log: through as before, logged")
 	drop("mar_base_owl_stalker_trader_task_1")
@@ -343,7 +343,7 @@ local function undo(e, held)
 end
 
 do
-	trust.reset_for_test({ default = "log", task_complete = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
+	trust._test.reset({ default = "log", task_complete = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
 	local refused_at_giver, honest_ok, short = 0, 0, {}
 	local ids = {}
 	for id in pairs(ENTRIES) do ids[#ids + 1] = id end
@@ -414,12 +414,12 @@ do
 		undo(ENTRIES[id], held)
 		drop(id)
 	end
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 print("== R6 blocker 6, Server: the partner is not reported; the world server's view of the rest decides")
 do
-	trust.reset_for_test({ default = "log", task_complete = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
+	trust._test.reset({ default = "log", task_complete = "refuse", task_complete_talk = "refuse", task_complete_state = "refuse" })
 	server(function() return true end)
 	local id = "lttz_hb_task_4_1_crossfire"
 	task(id, {})
@@ -444,7 +444,7 @@ do
 	Hm.infos.barrier_defense_zombie_finished = nil
 	drop(id)
 	server()
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 -------------------------------------------------------------------------------
@@ -473,7 +473,7 @@ do
 	check(tsk ~= nil and hps().drx_sl_rw_t_fetch == "af_gold_fish" and lines("task_give_offer") == 0,
 		"(an honest DRX fetch, no offer: a pick of its setup_fetch_task, the host's fact, no line)")
 	TALK[777] = true
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	Cm.env.save_var(Cm.actor, "drx_sl_rw_t_fetch", "bread")
 	pump()
 	check(hps().drx_sl_rw_t_fetch == "af_gold_fish" and last_line("task_var_write"):find("his own task", 1, true) ~= nil,
@@ -484,7 +484,7 @@ do
 	check(not turned(tsk), "refuse: turned in with one bread: refused")
 	-- log (build 57): his write goes through as before, with a line; round 7: the turn-in reads the live pstor as build 56 did (with a
 	-- line naming both values), only "refuse" of task_var_write reads the host's own record
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	Cm.env.save_var(Cm.actor, "drx_sl_rw_t_fetch", "bread")
 	pump()
 	check(hps().drx_sl_rw_t_fetch == "bread" and lines("task_var_write") >= 1, "log: written as before, logged")
@@ -493,7 +493,7 @@ do
 	check(turned(tsk) and lines("task_var_write") == n0 + 1 and last_line("task_var_write"):find("af_gold_fish", 1, true) ~= nil
 		and last_line("task_var_write"):find("bread", 1, true) ~= nil,
 		"log: the turn-in with one bread goes through as in build 56 (the live value), the line names both: " .. last_line("task_var_write"))
-	trust.reset_for_test({ default = "log", task_var_write = "refuse" })
+	trust._test.reset({ default = "log", task_var_write = "refuse" })
 	req("complete", "drx_sl_rw_t", ";sp=n777")
 	check(not turned(tsk), "task_var_write refuse: the turn-in with one bread asks the host's own record (af_gold_fish): refused")
 	local af = Hm.give_item(proxy, "af_gold_fish")
@@ -506,7 +506,7 @@ do
 	fire(Hm, "load_state", m)
 	req("complete", "drx_sl_rw_t", ";sp=n777")
 	check(not turned(tsk), "refuse, after the host's save and load: the bread he wrote is no fact, refused")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	n0 = lines("task_var_write")
 	req("complete", "drx_sl_rw_t", ";sp=n777")
 	check(turned(tsk) and lines("task_var_write") == n0 + 1, "log, after the save and load: the live value as in build 56, logged")
@@ -515,7 +515,7 @@ end
 
 print("== R6 blocker 3, the review's probe T3b: the taker writes his DRX money task's price to 0")
 do
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	task("drx_sl_m_t", { status_functor = "drx_sl_money_task_status" })
 	Hm.init_fx = { drx_sl_m_t = function() Hm.env.save_var(Hm.actor, "drx_sl_m_t_fetch", 50000) end } -- its on_init's pstor_set
 	local tsk = give("drx_sl_m_t", 777)
@@ -530,10 +530,10 @@ do
 	req("complete", "drx_sl_m_t", ";sp=n777")
 	check(turned(tsk) and last_line("task_var_write"):find("50000", 1, true) ~= nil,
 		"log (round 7): the turn-in reads the live price as build 56 did (0), the line names the host's 50000")
-	trust.reset_for_test({ default = "log", task_var_write = "refuse" })
+	trust._test.reset({ default = "log", task_var_write = "refuse" })
 	req("complete", "drx_sl_m_t", ";sp=n777")
 	check(not turned(tsk), "task_var_write refuse: the turn-in asks the host's price (50000): refused")
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	Cm.env.save_var(Cm.actor, "drx_sl_m_t_fetch", 1)
 	pump()
 	check(hps().drx_sl_m_t_fetch == 0, "refuse: his next write is refused (the pstor keeps what log let through)")
@@ -541,13 +541,13 @@ do
 	req("complete", "drx_sl_m_t", ";sp=n777")
 	check(turned(tsk), "60000 against the host's 50000: ok")
 	drop("drx_sl_m_t")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 -------------------------------------------------------------------------------
 print("== R6 S2, Server: a turn-in a moment after the dialog closed (the host's window over the map server's word)")
 do
-	trust.reset_for_test({ default = "log", task_complete_talk = "refuse", task_fail = "refuse" })
+	trust._test.reset({ default = "log", task_complete_talk = "refuse", task_fail = "refuse" })
 	task("gav_t", {})
 	local tsk = give("gav_t", 777)
 	tsk.status_functor = nil
@@ -573,14 +573,14 @@ do
 	check(turned(tsk), "a dialog the scan saw 5 s ago: ok")
 	server()
 	drop("gav_t")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 print("== R6: malformed steps and turn-ins raise no Lua error")
 do
 	task("mal_t", { status_functor = "bounty_task", stage_complete = "1" })
 	local tsk = give("mal_t", 777)
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	local n0 = #Hm.log
 	for _, extra in ipairs({ ";sp=s%25s%25n", ";sp=n1e309", ";sp=n-1", ";sp=b1", ";st=snan;sp=n777", ";st=n1e309", ";st=n1;sp=n0" }) do
 		req("complete", "mal_t", extra)
@@ -593,7 +593,7 @@ do
 	end
 	check(errs == 0 and tsk.stage == 0, "no Lua error, no stage moved (" .. errs .. ")")
 	drop("mal_t")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 end
 
 print(string.format("== %d passed, %d failed", PASSES, FAILS))

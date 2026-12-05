@@ -2,50 +2,15 @@
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
--- The active GAMMA script is available in the review checkout. This fixture keeps
--- the same inputs and private state for checkouts without the review corpus.
-local visual_fixture = [[
-local jacketmult, get_camo_k, pewpewmult = 1, 0, 0
-local vision_memory, marked, actor_marked = {}, {}, 0
-function get_visible_value(npc, who, dt, q, lum, vf, velocity, distance, object_distance)
-	local camo = get_camo_k > 0 and velocity == 0 and object_distance >= 30
-		and clamp(get_camo_k / 20 * (1 - object_distance * 0.01), 0.02, 1) or 1
-	local cr, acc = IsMoveState("mcCrouch"), IsMoveState("mcAccel")
-	local crouch = cr and stealth_mcm.get_config(acc and "low_crouch" or "crouch") or 1
-	local weight = math.max(1, math.exp(db.actor:get_total_weight() / 100) * jacketmult
-		* math.max(0.01, 1.1 - 0.02 * object_distance))
-	actor_marked = marked[npc:id()] and 50000 or 0
-	if npc:see(who) then vision_memory[npc:id()] = who:id() end
-	return (33 * who:get_luminocity() * (distance - object_distance / 1.35) / distance + pewpewmult)
-		* (1 + vf * velocity) * (distance - object_distance / 1.15) / distance * weight * crouch * camo * q * 2
-		+ actor_marked
-end
-function slot_in_out()
-	local item = db.actor:item_in_slot(7)
-	local kind = item and ini_sys:r_string_ex(item:section(), "kind")
-	jacketmult = ({ o_medium = 2, o_light = 1.35, o_heavy = 4.5, o_sci = 2 })[kind] or 1
-	get_camo_k = item and ini_sys:r_float(item:section(), "npc_blindness_koeff") or 0
-end
-function npc_on_before_hit(npc, hit)
-	if hit.draftsman:id() == db.actor:id() then marked[npc:id()] = true end
-end
-function actor_on_weapon_fired()
-	local w = db.actor:active_item()
-	if not w or not IsWeapon(w) or IsMelee(w) or w:weapon_is_silencer() then return end
-	pewpewmult = 7
-	CreateTimeEvent("xcvb", "wpn_fired_stop", 0.16, function() pewpewmult = 0 return true end)
-end
-function on_game_start()
-	RegisterScriptCallback("actor_on_weapon_fired", actor_on_weapon_fired)
-	RegisterScriptCallback("npc_on_before_hit", npc_on_before_hit)
-end
-]]
-
-local visual_source = visual_fixture
-local visual_corpus = io.open("temp/review/corpus/merged/visual_memory_manager.script", "r")
-if visual_corpus then
-	visual_source = visual_corpus:read("*a")
-	visual_corpus:close()
+dofile("tests/lua/support/script_sets.lua")
+-- Stealth Overhaul's visual_memory_manager (a G.A.M.M.A. mod that replaces the stock file; the adapter waits for its
+-- stealth_mcm), as that build runs it
+local visual_path = build_script("gamma", "visual_memory_manager")
+local visual_source
+do
+	local fh = assert(io.open(visual_path, "r"), visual_path)
+	visual_source = fh:read("*a")
+	fh:close()
 end
 
 local function model(M, id, section)
@@ -111,19 +76,23 @@ local function boot(role, peer, avatars, answers, overrides)
 	load_script(M, "coop_trust")
 	load_script(M, "coop_npc_players")
 	load_script(M, "coop_npc_adapters")
-	local facts_file = io.open("gamedata/scripts/coop_npc_stealth_facts.script", "r")
-	if facts_file then
-		facts_file:close()
-		load_script(M, "coop_npc_stealth_facts")
-	end
+	if our_file("scripts", "coop_npc_stealth_facts.script") then load_script(M, "coop_npc_stealth_facts") end
 	E.coop_main.callback_registered = function(name, f)
 		for _, callback in ipairs(M.callbacks[name] or {}) do if callback == f then return true end end
 		return false
 	end
+	E.UnregisterScriptCallback = function(name, f)
+		local list = M.callbacks[name] or {}
+		for i = #list, 1, -1 do if list[i] == f then table.remove(list, i) end end
+	end
+	-- the adapters of Stealth Overhaul and Weapon Cover Tilt start before coop_npc_compat in the game's file-name order
+	for _, name in ipairs({ "coop_mods_stealth_overhaul", "coop_mods_weapon_cover_tilt" }) do
+		if our_file("scripts", name .. ".script") then load_script(M, name).on_game_start() end
+	end
 	load_script(M, "coop_npc_compat").on_game_start()
 	-- The meeting wrapper starts after compat in the game's alphabetic startup.
 	load_script(M, "coop_npc_meet").on_game_start()
-	E.coop_npc_meet._set_host_on(true)
+	E.coop_npc_players.host_on = function() return true end
 	return M
 end
 
@@ -354,6 +323,68 @@ for _, set in ipairs(modes.names()) do
 		fire(single, gun(single, 81, false))
 		check(observe(single, npc, who) > previous and #single.sent == 0, "Single player keeps stock shot and sends no events")
 	end
+end
+
+-- K10: Stealth Overhaul's adapter asks for the motion and shot facts, Weapon Cover Tilt's for the manual tilt; each fact
+-- installs once, and the callbacks the facts share are registered once, whichever adapter asks first.
+local SHARED = { "actor_on_update", "load_state", "coop_on_world_leaving", "coop_world_back", "on_level_changing",
+	"actor_on_net_destroy", "npc_on_net_destroy" }
+local function facts_alone()
+	reset_world()
+	local M = machine("host", 0, avatars)
+	load_script(M, "coop_mode")
+	local C = load_script(M, "coop_mods_core")
+	load_script(M, "coop_trust")
+	load_script(M, "coop_npc_players")
+	local verbs, real_on = {}, C.on
+	C.on = function(verb, ...)
+		verbs[verb] = (verbs[verb] or 0) + 1
+		return real_on(verb, ...)
+	end
+	local F = our_file("scripts", "coop_npc_stealth_facts.script") and load_script(M, "coop_npc_stealth_facts") or {}
+	local function shared_once()
+		local counts = {}
+		for _, name in ipairs(SHARED) do
+			local n = #(M.callbacks[name] or {})
+			if n ~= 1 then counts[#counts + 1] = name .. " " .. n end
+		end
+		return #counts == 0, table.concat(counts, ", ")
+	end
+	local function call(name, ...)
+		if type(F[name]) ~= "function" then return "no " .. name end
+		return F[name](...)
+	end
+	return M, verbs, shared_once, call
+end
+local WCT = { is_tilt_enabled = function() return true end, is_tilt_key_pressed = function() return false end }
+do
+	local M, verbs, shared_once, call = facts_alone()
+	local t1, t2, m1, m2 = call("install_tilt", WCT), call("install_tilt", WCT), call("install_motion"), call("install_motion")
+	local once, counts = shared_once()
+	check(t1 == true and t2 == true and m1 == true and m2 == true and once,
+		"K10 tilt first, then motion, each twice: the shared callbacks once (" .. tostring(t1) .. ", " .. tostring(m1) .. ") "
+		.. counts)
+	check(#(M.callbacks.actor_on_weapon_fired or {}) == 1 and verbs.sf_motion == 1 and verbs.sf_shot == 1 and verbs.sf_wct == 1,
+		"K10 each fact's verbs and the shot callback once")
+end
+do
+	local M, verbs, shared_once, call = facts_alone()
+	local m1, t1 = call("install_motion"), call("install_tilt", WCT)
+	check(m1 == true and t1 == true and shared_once() and #(M.callbacks.actor_on_weapon_fired or {}) == 1
+		and verbs.sf_motion == 1 and verbs.sf_wct == 1, "K10 motion first, then tilt: the shared callbacks once")
+end
+do
+	local M, verbs, shared_once, call = facts_alone()
+	local t1 = call("install_tilt", WCT)
+	check(t1 == true and shared_once() and not M.callbacks.actor_on_weapon_fired and verbs.sf_motion == nil
+		and verbs.sf_shot == nil and verbs.sf_wct == 1, "K10 the tilt alone: no motion verbs and no shot callback")
+end
+do
+	local M, verbs, _, call = facts_alone()
+	local t1, t2 = call("install_tilt", { is_tilt_enabled = function() return true end }), call("install_tilt", nil)
+	local none = next(verbs) == nil
+	for _, name in ipairs(SHARED) do none = none and M.callbacks[name] == nil end
+	check(t1 == false and t2 == false and none, "K10 a tilt mod without its two functions installs nothing")
 end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

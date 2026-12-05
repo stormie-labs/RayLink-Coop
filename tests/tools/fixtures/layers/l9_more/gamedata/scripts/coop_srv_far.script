@@ -1,4 +1,4 @@
--- srv
+-- Сервер (srv): srv
 local xc = xr_conditions
 local items = coop_items
 xc.coop_far = function() return true end

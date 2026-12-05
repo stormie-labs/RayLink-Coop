@@ -2,22 +2,11 @@
 -- The client supplies the dialog action, and the transport supplies its sender.
 dofile("tests/lua/support/harness_npc.lua")
 dofile("tests/lua/support/luabind_like.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
-local function stock_source()
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	for _, path in ipairs({
-		"temp/review/corpus/merged/axr_companions.script",
-		gamma and gamma .. "/axr_companions.script" or "temp/stock_scripts/scripts/axr_companions.script",
-		"temp/stock_scripts/scripts/axr_companions.script",
-	}) do
-		local source = io.open(path, "rb")
-		if source then source:close(); return path end
-	end
-	error("K-61 needs axr_companions.script from the GAMMA corpus or GAMMA_SCRIPTS")
-end
-
-local stock_path = stock_source()
+-- axr_companions is stock-named and G.A.M.M.A. replaces it: each variant meets the version its install runs
+local stock_path = game_script("axr_companions")
 local function swap(a, b)
 	return function(id)
 		if id == a then return b end
@@ -101,7 +90,7 @@ local function stand()
 	H.env.coop_mode = load_script(H, "coop_mode")
 	modes.install(H.env.coop_mode, "hostplay")
 	H.env.coop_trust = load_script(H, "coop_trust")
-	H.env.coop_trust.reset_for_test({ default = "refuse" })
+	H.env.coop_trust._test.reset({ default = "refuse" })
 	local locks = {}
 	H.env.coop.talk_recent = function(peer, npc_id, max_age)
 		local lock = locks[npc_id]

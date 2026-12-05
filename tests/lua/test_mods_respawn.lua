@@ -3,10 +3,22 @@
 -- so the mods never reset what killed him: the BHS parts (head/torso at zero: the mod sets health to -1) and arszi_psy's psy
 -- health (at or below 0.001 it sets health to 0 every in-game second). Every respawn (camp: coop_respawned; a new character
 -- of a hardcore run and a lost callback: the life going from respawning/dead/spectating to alive) gives them back, in the
--- mod, in the pstor and in the per-player records; a teammate's revive keeps the damage. Run as client (default) or host.
+-- mod, in the pstor and in the per-player records; a teammate's revive keeps the damage (only a lethal psy health is
+-- lifted, to a floor). Run as client (default) or host.
 local which = MODE_ARG or "client"
 MODE = which
 dofile("tests/lua/support/stubs_mods.lua")
+-- The files of the injuries, respawn and drain code (the harness list names only some adapters), started in file-name
+-- order as axr_main does: the drain diagnostic, the psy reset (a stock joint of coop_mods_fixes: arszi_psy is stock), the
+-- Psy rework adapter (it resets nothing), the radiation reset, 479 Voiced Actor Refined. A name the harness list has
+-- already is started once.
+local listed = {}
+for _, n in ipairs(MODS_FILES) do listed[n] = true end
+for _, n in ipairs(listed_present({ "coop_debug_drain", "coop_mods_fixes", "coop_mods_gamma_psy_rework",
+	"coop_mods_gamma_radiation_effects", "coop_mods_voiced_actor_refined" })) do
+	if not listed[n] then MODS_FILES[#MODS_FILES + 1], listed[n] = n, true end
+end
+table.sort(MODS_FILES)
 
 local PARTS = { "head", "torso", "leftarm", "rightarm", "leftleg", "rightleg" }
 local KEY = "coop_bhs_parts"
@@ -72,7 +84,19 @@ local function logged(pat)
 end
 
 local KEYS_PUSHED = 0
-coop_economy_mdata = { send_player_keys = function() KEYS_PUSHED = KEYS_PUSHED + 1 end }
+coop_economy_mdata = { send_player_keys = function() KEYS_PUSHED = KEYS_PUSHED + 1 end, register_world_key = function() end }
+
+-- The order of the resets: each adapter listens to "actor_respawned" itself; the injuries come first, then the psy health,
+-- then the radiation (the order the former catch-all called them in).
+local RESETS = {}
+local function reset_seen(what)
+	for _, w in ipairs(RESETS) do if w == what then return end end
+	RESETS[#RESETS + 1] = what
+end
+grok_progressive_rad_damages = setmetatable({}, { __newindex = function(t, k, v)
+	if k == "grok_rads" then reset_seen("radiation") end
+	rawset(t, k, v)
+end })
 
 LIFE = "alive"
 coop.life_of = function(id) return id == 0 and LIFE or nil end
@@ -80,6 +104,19 @@ coop.life_of = function(id) return id == 0 and LIFE or nil end
 zzz_player_injuries = fake_bhs()
 arszi_psy = fake_psy()
 local B, A = zzz_player_injuries, arszi_psy
+local PSY_SETS = 0
+do
+	local save_var, set_psy = utils_obj.save_var, A.set_psy_health
+	utils_obj.save_var = function(...)
+		reset_seen("injuries")
+		return save_var(...)
+	end
+	A.set_psy_health = function(...)
+		reset_seen("psy")
+		PSY_SETS = PSY_SETS + 1
+		return set_psy(...)
+	end
+end
 local actor = make_actor()
 actor.psy_health, actor.radiation, actor.bleeding = 0.2, 0, 0
 start_all()
@@ -108,7 +145,7 @@ local function whole(what)
 	check(ok, what)
 end
 
-local function fresh_count() return coop_mods_misc._fresh_count() end
+local function fresh_count() return coop_debug_drain._test.fresh_count() end
 
 print("== respawn (" .. which .. ")")
 
@@ -117,8 +154,17 @@ hurt()
 NOW = NOW + 60000
 SENT = {}
 KEYS_PUSHED = 0
+RESETS = {}
+PSY_SETS = 0
 SendScriptCallback("coop_respawned", "campfire", 60, 10, 0, 1)
 whole("camp respawn: every BHS part whole, timed healing gone, in the mod and in the pstor")
+check(PSY_SETS == 1, "camp respawn: one file resets the psy health, once (" .. PSY_SETS .. ")")
+local order = table.concat(RESETS, ", ")
+check(order:find("injuries", 1, true) == 1 and order:find("radiation", 1, true) ~= nil,
+	"camp respawn: the injuries reset first, the radiation after it (" .. order .. ")")
+check(order == "injuries, psy, radiation", "camp respawn: the resets in the order injuries, psy, radiation (" .. order .. ")")
+check(grok_progressive_rad_damages.grok_rads == 0 and grok_progressive_rad_damages.coughing == false,
+	"camp respawn: the radiation mod's cough state is reset by its adapter")
 check(A.get_psy_health() == 1, "camp respawn: arszi psy health back to 1 (was -0.6: dead again every in-game second)")
 check(A._psy.loads >= 1 and A._psy.ppe_removed >= 1, "camp respawn: arszi stage reset and its psy effects removed")
 check(fresh_count() == 1, "one fresh body for one respawn")
@@ -141,7 +187,7 @@ end
 SendScriptCallback("coop_respawned", "campfire", 60, 10, 0, 1)
 check(fresh_count() == 1, "a repeated order of the same respawn is not a second fresh body")
 
--- 3. a teammate's revive is NOT a respawn: the damage stays (only head/torso are lifted off zero by the revive itself)
+-- 3. a teammate's revive is NOT a respawn: the damage stays (head/torso and a lethal psy health are only lifted off zero)
 NOW = NOW + 60000
 hurt()
 LIFE = "wounded"
@@ -151,7 +197,8 @@ SendScriptCallback("coop_actor_revived", 1, nil)
 SendScriptCallback("actor_on_update")
 check(B.health.leftleg == 2 and B.health.rightarm == 3 and B.timedhp.rightarm == 2, "revive: the limbs keep their damage")
 check(B.health.head == 1 and B.health.torso == 1, "revive: head and torso just above zero (the revive's own rule)")
-check(A.get_psy_health() == -0.6, "revive: the psy health is not this file's to reset")
+check(A.get_psy_health() == 0.3, "revive: a lethal psy health is lifted to 0.3, not reset to 1 (" ..
+	tostring(A.get_psy_health()) .. ")")
 check(fresh_count() == 1, "revive: no fresh body")
 
 -- 4. a new character after a hardcore run (no coop_respawned): the life goes respawning -> alive

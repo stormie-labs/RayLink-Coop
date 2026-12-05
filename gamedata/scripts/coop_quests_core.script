@@ -1,6 +1,7 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- Ядро: общие правила заданий и ответы слоя карты (docs/MODES.md)
 --[[
-	Anomaly Coop - quests group core (gamedata\scripts\coop_quests_core.script), W4 "quests".
+	Anomaly Coop - quests group core (gamedata\scripts\coop_quests_core.script).
 
 	Helpers shared by coop_tasks.script and the coop_quests_* scripts:
 	  - roles and logging;
@@ -21,7 +22,7 @@
 local api = rawget(_G, "coop") -- engine namespace (nil on an exe without co-op)
 
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
-local string_format, table_concat = string.format, table.concat
+local string_format = string.format
 local unpack = unpack
 
 EVENT_PREFIX = "quests."
@@ -32,39 +33,16 @@ MAX_BLOB = 12000 -- characters of one serialized value inside an event (payload 
 -------------------------------------------------------------------------------
 function engine() return api end
 
-function active()
-	if not api then return false end
-	local ok, v = pcall(api.is_active)
-	return ok and v == true
-end
--- Compatibility for coop_loot_claim; its callers will migrate in their own unit.
-function is_host() return active() and api.is_host() == true end
--- F3a: a map server is no player: its logic is its level's (the stock effects run there), it asks nobody for them
-function is_map_server() return active() and api.is_map_server ~= nil and api.is_map_server() == true end
-function is_client() return coop_mode.is_player_mirror() end
-function client_live() return is_client() and api.is_live() == true end
+active = coop_util.active
+mod = coop_util.module
+function live_player_mirror() return coop_mode.is_player_mirror() and api.is_live() == true end
 
-function self_peer()
-	if not api then return 0 end
-	local ok, v = pcall(api.self_id)
-	return ok and tonumber(v) or 0
-end
+self_peer = coop_util.self_peer
 
-function players()
-	if not api then return {} end
-	local ok, list = pcall(api.players)
-	return ok and type(list) == "table" and list or {}
-end
+players = coop_util.players
 
 -- Nick of a player by peer (0 = the host), "#<peer>" when the engine does not list him (docs\MESSAGES.md).
-function nick_of(peer)
-	peer = tonumber(peer)
-	if peer == nil then return nil end
-	for _, p in ipairs(players()) do
-		if p.id == peer and type(p.nick) == "string" and p.nick ~= "" then return p.nick end
-	end
-	return "#" .. tostring(peer)
-end
+nick_of = coop_util.nick_or_peer
 
 -- The process that leads a level, with at least one other player connected: a map server's logic pays and takes as the host's does.
 function host_party()
@@ -75,14 +53,8 @@ function host_party()
 	return false
 end
 
-function to_host_id(id)
-	if not (api and api.to_host_id and type(id) == "number") then return id end
-	return api.to_host_id(id) or id
-end
-function to_local_id(id)
-	if not (api and api.to_local_id and type(id) == "number") then return id end
-	return api.to_local_id(id) or id
-end
+to_host_id = coop_util.to_host_id
+to_local_id = coop_util.to_local_id
 
 local errors = 0
 function log(tag, fmt, ...)
@@ -98,16 +70,6 @@ function report(tag, what, err)
 end
 
 function error_count() return errors end
-
--- A script module by name; through _G so the engine loads a script not loaded yet (nil if absent).
-function mod(name)
-	local m = rawget(_G, name)
-	if m == nil then
-		local ok, v = pcall(function() return _G[name] end)
-		m = ok and v or nil
-	end
-	return type(m) == "table" and m or nil
-end
 
 -------------------------------------------------------------------------------
 -- What the server's scripts hand in (step S4, docs\MODES.md section 4). The Core never names a server script (check_layers
@@ -152,87 +114,8 @@ end
 -------------------------------------------------------------------------------
 -- Nested codec: s<len>:<bytes> | n<number>; | T | F | { key value ... }
 -------------------------------------------------------------------------------
-local MAX_DEPTH = 8
-
-local function ser_into(v, out, depth)
-	local tv = type(v)
-	if tv == "string" then
-		out[#out + 1] = "s" .. #v .. ":" .. v
-	elseif tv == "number" then
-		if v ~= v or v == math.huge or v == -math.huge then return false end
-		out[#out + 1] = "n" .. string_format("%.17g", v) .. ";"
-	elseif tv == "boolean" then
-		out[#out + 1] = v and "T" or "F"
-	elseif tv == "table" then
-		if depth >= MAX_DEPTH then return false end
-		out[#out + 1] = "{"
-		for k, x in pairs(v) do
-			local tk = type(k)
-			if tk == "string" or tk == "number" then
-				local mark = #out
-				if not (ser_into(k, out, depth + 1) and ser_into(x, out, depth + 1)) then
-					for i = #out, mark + 1, -1 do out[i] = nil end -- unsupported entry: dropped
-				end
-			end
-		end
-		out[#out + 1] = "}"
-	else
-		return false
-	end
-	return true
-end
-
--- Value -> string, nil if the value itself cannot be encoded (functions, userdata). Table entries
--- holding unsupported values are left out.
-function ser(v)
-	local out = {}
-	if not ser_into(v, out, 0) then return nil end
-	return table_concat(out)
-end
-
-local function des_at(s, i, depth)
-	local tag = s:sub(i, i)
-	if tag == "s" then
-		local colon = s:find(":", i + 1, true)
-		if not colon then return nil end
-		local len = tonumber(s:sub(i + 1, colon - 1))
-		if not len or len < 0 or len % 1 ~= 0 or colon + len > #s then return nil end
-		return s:sub(colon + 1, colon + len), colon + len + 1
-	elseif tag == "n" then
-		local semi = s:find(";", i + 1, true)
-		if not semi then return nil end
-		local n = tonumber(s:sub(i + 1, semi - 1))
-		if not n or n ~= n then return nil end
-		return n, semi + 1
-	elseif tag == "T" then
-		return true, i + 1
-	elseif tag == "F" then
-		return false, i + 1
-	elseif tag == "{" then
-		if depth >= MAX_DEPTH then return nil end
-		local t = {}
-		local j = i + 1
-		while true do
-			if j > #s then return nil end
-			if s:sub(j, j) == "}" then return t, j + 1 end
-			local k, nj = des_at(s, j, depth + 1)
-			if k == nil or (type(k) ~= "string" and type(k) ~= "number") then return nil end
-			local v, nj2 = des_at(s, nj, depth + 1)
-			if v == nil then return nil end
-			t[k] = v
-			j = nj2
-		end
-	end
-	return nil
-end
-
--- String -> value, nil if malformed (network input). limit: the longest it takes.
-function des(s, limit)
-	if type(s) ~= "string" or s == "" or #s > (limit or 65536) then return nil end
-	local ok, v, j = pcall(des_at, s, 1, 0)
-	if not ok or v == nil or j ~= #s + 1 then return nil end
-	return v
-end
+local codec = coop_codec
+ser, des = codec.ser, codec.des
 
 -------------------------------------------------------------------------------
 -- Events
@@ -461,7 +344,7 @@ end
 function far_body_class:transfer_item(item, to)
 	alife_release_id(item:id())
 	-- as worn as the one that went: the stock pays a fetch task by the item's condition (tasks_fetch: cost * con^2), and a new
-	-- whole item was paid as a new one (the quest audit, 2026-11-13)
+	-- whole item would be paid as a new one
 	local cond = item:condition()
 	itms_manager.create_item(item:section(), to, type(cond) == "number" and cond < 1 and { cond = cond } or nil)
 end
@@ -527,9 +410,10 @@ function nearest_among(group, pos, flat, eligible)
 	return best, best_peer, best_d
 end
 
-function nearest_character(pos, flat)
+-- eligible(obj) (optional): false leaves that character out, as in nearest_among; the far-view rule stays in characters().
+function nearest_character(pos, flat, eligible)
 	if not pos then return nil end
-	return nearest_among(characters(), pos, flat)
+	return nearest_among(characters(), pos, flat, eligible)
 end
 
 function min_dist_sqr(pos, flat)
@@ -705,10 +589,10 @@ local function install_condlist_tracker()
 	end
 	local orig = xl.pick_section_from_condlist
 	-- hot path (every condlist of every NPC on the host): fixed signature, no table per call; the stock
-	-- function returns one value (W5)
+	-- function returns one value
 	xl.pick_section_from_condlist = function(obj, npc, condlist, ...)
 		if not active() then return orig(obj, npc, condlist, ...) end
-		if condlist_depth == 0 and not holding_infos and api.story_hold_infos and is_client()
+		if condlist_depth == 0 and not holding_infos and api.story_hold_infos and coop_mode.is_player_mirror()
 			and wants_hold(condlist) then
 			local okh, held = pcall(api.story_hold_infos, true)
 			holding_infos = okh and held == true
@@ -721,9 +605,9 @@ local function install_condlist_tracker()
 			pcall(api.story_hold_infos, false)
 		end
 		if not ok then
-			-- live 2026-11-01: the task list opened on a client, a mod's condition asked for the host's simulation. What a client
+			-- A mod's condition can ask for the host's simulation on a client (the task list opened there). What a client
 			-- reads here decides nothing: it is no reason to end his game.
-			if not is_client() then error(r, 0) end
+			if not coop_mode.is_player_mirror() then error(r, 0) end
 			report("core", "a condlist on a client", r)
 			return nil
 		end
@@ -767,7 +651,7 @@ end
 
 local function action_check(name, valid, from)
 	-- Packet shape is mandatory even when the trust policy only logs failures.
-	if coop_trust then coop_trust.pass(name, not not valid, "peer %s sent an invalid quest action", tostring(from)) end
+	if coop_trust then coop_trust.guard(name, not not valid, "peer %s sent an invalid quest action", tostring(from)) end
 	if valid then return true end
 	action_stats.refused = action_stats.refused + 1
 	return false
@@ -841,12 +725,7 @@ end
 
 local started = false
 -- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
--- error here would skip all the scripts after this one, single player included (W5).
-local function start_step(what, f)
-	local ok, err = pcall(f)
-	if not ok then printf("! [coop_quests_core] %s failed: %s", what, tostring(err)) end
-end
-
+-- error here would skip all the scripts after this one, single player included.
 if api then
 	local ok, err = pcall(install_level_view)
 	if not ok then printf("! [coop_quests_core] the far view: %s", tostring(err)) end
@@ -855,7 +734,7 @@ end
 function on_game_start()
 	if not api or started then return end
 	started = true
-	start_step("install_condlist_tracker", install_condlist_tracker)
-	start_step("install_sim_view", install_sim_view)
+	coop_util.start_step("coop_quests_core", "install_condlist_tracker", install_condlist_tracker)
+	coop_util.start_step("coop_quests_core", "install_sim_view", install_sim_view)
 	on("act", host_on_action, "core")
 end

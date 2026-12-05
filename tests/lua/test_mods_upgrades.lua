@@ -3,9 +3,10 @@
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
-local stock_path = "temp/stock_scripts/scripts/inventory_upgrades.script"
-local fh = assert(io.open(stock_path, "rb"))
+local stock_path = game_script("inventory_upgrades")
+local fh = assert(io.open(stock_path, "rb"), stock_path)
 local source = fh:read("*a"):gsub("\r\n", "\n")
 fh:close()
 local first = assert(source:find("local RepairItemList = {}", 1, true))
@@ -30,9 +31,7 @@ load_script("coop_mods_core")
 local function install(mod)
 	inventory_upgrades = mod
 	-- Before the implementation exists, run the stock behaviour so RED proves the queue/flag bug.
-	local file = io.open("gamedata/scripts/coop_mods_upgrades.script", "rb")
-	if not file then return nil end
-	file:close()
+	if not our_file("scripts", "coop_mods_upgrades.script") then return nil end
 	local adapter = load_script("coop_mods_upgrades")
 	adapter.on_game_start()
 	return adapter

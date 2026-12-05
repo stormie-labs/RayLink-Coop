@@ -2,6 +2,7 @@
 -- Each machine gets its own global environment; scripts load like CScriptStorage does (module table,
 -- __index to the machine environment). Events are queued and delivered by pump().
 ROOT = "gamedata/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 
 FAILS, PASSES = 0, 0
 function check(cond, what)
@@ -98,10 +99,11 @@ function make_ini(t)
 	return o
 end
 
--- ini_file over a real LTX in gamedata\configs
+-- ini_file over one of our real LTX (our_file)
 function real_ini(name)
 	local data = {}
-	local fh = io.open(ROOT .. "configs/" .. name, "r")
+	local path = our_file("configs", name)
+	local fh = path and io.open(path, "r")
 	if fh then
 		local cur
 		for line in fh:lines() do
@@ -123,11 +125,21 @@ end
 
 -- ---------------------------------------------------------------- machines
 MACHINES = {}
+CORE_HELPERS = { coop_codec = true, coop_util = true, coop_hud_kit = true, coop_hud_hold = true }
+CORE_HELPERS.coop_arena_returns = true
+CORE_HELPERS.coop_srv_roles = true -- the server's role helper: the server's scripts name it at load
+-- coop_tasks and its parts: the shared kit and the parts are loaded on the first use of their names too
+for _, n in ipairs({ "coop_tasks_base", "coop_tasks_items", "coop_tasks_mirror", "coop_tasks_news", "coop_tasks_requests",
+	"coop_tasks_rewards" }) do CORE_HELPERS[n] = true end
 
 -- role: "host" | "client" | "single"; peer: own peer id; avatars: { [peer] = local avatar id }
 function machine(role, peer, avatars)
 	local M = { role = role, peer = peer, log = {}, sent = {}, handlers = {}, objects = {}, callbacks = {} }
-	local E = setmetatable({}, { __index = _G })
+	-- the engine loads a script on the first use of its name: the Core's helper modules come that way here, into this machine
+	local E = setmetatable({}, { __index = function(_, k)
+		if CORE_HELPERS[k] then return load_script(M, k) end
+		return _G[k]
+	end })
 	E._G = E
 	M.env = E
 	MACHINES[peer] = M
@@ -167,6 +179,8 @@ function machine(role, peer, avatars)
 		is_host = function() return role == "host" end,
 		is_client = function() return role == "client" end,
 		is_live = function() return true end,
+		is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+		is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 		self_id = function() return peer end,
 		players = function()
 			if not session then return {} end
@@ -250,7 +264,7 @@ function machine(role, peer, avatars)
 end
 
 function load_script(M, name)
-	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"))
+	local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local header = "local this = {} " .. name .. " = this setmetatable(this, {__index = _G}) setfenv(1, this) "

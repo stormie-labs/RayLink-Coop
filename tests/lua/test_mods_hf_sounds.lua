@@ -2,6 +2,7 @@
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 local CAT, PIANO = 701, 702
 local sound_log = {}
 local function sound(path)
@@ -51,8 +52,7 @@ cat.class = function(name)
 		end })
 	end
 end
-local cat_chunk = loadfile("temp/review/corpus/merged/bind_hideout_cat.script") or
-	assert(loadfile("E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts/bind_hideout_cat.script"))
+local cat_chunk = assert(loadfile((build_script("gamma", "bind_hideout_cat"))))
 setfenv(cat_chunk, cat)()
 bind_hideout_cat = cat
 
@@ -79,10 +79,16 @@ coop.to_host_id = function(id) return MODE == "client" and id == 711 and PIANO o
 coop.to_local_id = function(id) return MODE == "client" and id == PIANO and 711 or id end
 spawn("placeable_piano", vec3(1, 0, 0), nil, { id = 711 })
 
+-- the piano is Hideout Furniture's own (coop_mods_hf, started with the others), the cat its own mod's adapter
+check(our_file("scripts", "coop_mods_hideout_cat.script") and not our_file("scripts", "coop_mods_hf_sounds.script"),
+	"the cat has its own mod's adapter")
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
--- With the adapter absent, run the same calls against the stock paths to get behavioral failures first.
-local adapter = coop_mods_hf_sounds
-if adapter then adapter.on_game_start() end
 cat.on_option_change()
 
 local function new_cat()
@@ -175,7 +181,7 @@ for _, name in ipairs(modes.names()) do
 		check(not capture("hf_cat_sleep", 3), "cat state stays on the cat's map")
 
 		-- m29:4 the same handler runs on the decider for a remote player and the local playing host.
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		use_on_decider(name, "hf_cat_use", { o = crate:id() })
 		player._pos = vec3(40, 0, 0)
 		use_on_decider(name, "hf_cat_use", { o = CAT })
@@ -220,7 +226,7 @@ for _, name in ipairs(modes.names()) do
 				"co-op host's key plays immediately and is sent only to listeners")
 		end
 		SENT = {}
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		use_on_decider(name, "hf_piano_play", { o = PIANO, i = 2, n = 2, v = 3 })
 		local bounded = capture("hf_piano_note", 2)
 		local gain_check = coop_trust.status().hf_piano_play_volume

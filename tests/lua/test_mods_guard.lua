@@ -11,6 +11,7 @@
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 print("== mods guard (client)")
 local BS = string.char(92)
 local actor = make_actor(vec3(1, 2, 3))
@@ -196,9 +197,9 @@ ok = act(item_weapon.detach_scope, wpn_scoped)
 check(not ok and count("spawn", "scope_a") == 1 and not destroyed(wpn_scoped:id()),
 	"bug (documented): aaaa_script_fixes_mp's detach does the same")
 
--- GAMMA's own entry points, when its scripts are here
-local GAMMA = have_file(GAMMA_DIR .. BS .. "ish_toggle_scope.script")
-print("-- GAMMA scripts " .. (GAMMA and ("from " .. GAMMA_DIR) or "not found: their checks are skipped"))
+-- GAMMA's own entry points: its scripts are an input of the suite (a missing one fails the run, script_sets.lua)
+local GAMMA = have_file((build_script("gamma", "ish_toggle_scope")))
+print("-- GAMMA scripts from " .. GAMMA_DIR)
 local wheel
 if GAMMA then
 	ish_toggle_scope = { log = function() end, log_trace = function() end, reset_state = function() end,
@@ -1155,7 +1156,7 @@ local function bad_pack(rounds)
 end
 if GAMMA then
 	item_weapon.string_find, item_weapon.string_gsub = string.find, string.gsub
-	load(GAMMA_DIR .. BS .. "item_weapon.script", { "function ammo_aggregation(obj, npc)" }, "item_weapon")
+	load(build_script("gamma", "item_weapon"), { "function ammo_aggregation(obj, npc)" }, "item_weapon")
 	local pack = bad_pack(20)
 	ok = act(item_weapon.ammo_aggregation, pack, ammo_box)
 	check(ok and destroyed(pack:id()) and count("refused_spawn", "ammo_test") == 1,
@@ -1196,15 +1197,20 @@ local function read_raw(p)
 	fh:close()
 	return s
 end
-local src = read_raw("gamedata/scripts/coop_mods_guard.script") or ""
+local src = read_raw(assert(our_file("scripts", "coop_mods_guard.script"))) or ""
 local ids = {}
 for id in src:gmatch('{%s*"(st_coop_guard_[%w_]+)"') do ids[#ids + 1] = id end
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return crlf == 0 or crlf == lf
+end
 check(#ids == 7, "the guard asks for 7 texts")
 local HEADER = '<?xml version="1.0" encoding="windows-1251"?>'
 for _, lang in ipairs({ "eng", "rus" }) do
-	local raw = read_raw("gamedata/configs/text/" .. lang .. "/st_coop_mods.xml") or ""
-	check(raw:sub(1, #HEADER) == HEADER and not raw:gsub("\r\n", ""):find("\n", 1, true),
-		lang .. ": windows-1251 header, CRLF line ends")
+	local raw = read_raw(assert(our_file("configs", "text/" .. lang .. "/st_coop_mods.xml"))) or ""
+	check(raw:sub(1, #HEADER) == HEADER and uniform_line_ends(raw),
+		lang .. ": windows-1251 header, uniform line ends")
 	for _, id in ipairs(ids) do
 		local text = raw:match('<string id="' .. id .. '">%s*<text>(.-)</text>')
 		check(text ~= nil and #text > 0, lang .. ": " .. id .. " has a text")

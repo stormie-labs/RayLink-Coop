@@ -1,9 +1,11 @@
 -- Execute actual stock parsing/picking/restock and the GAMMA supply-level helper for every profile.
 dofile("tests/lua/support/harness_economy.lua")
 dofile("tests/lua/support/mod_source.lua")
-local code = os.execute("python -B tests/lua/support/trader_catalog.py")
+dofile("tests/lua/support/script_sets.lua")
+local catalog_file = dofile("tests/lua/support/scratch.lua") .. "catalog.lua"
+local code = os.execute("python -B tests/lua/support/trader_catalog.py " .. catalog_file)
 assert(code == 0, "trader VFS catalog failed")
-local catalog = dofile("temp/trader_reputation/catalog.lua")
+local catalog = dofile(catalog_file)
 local W = make_world(0)
 W.AC_ID = 0
 W.db.actor.has_info = function() return false end
@@ -20,11 +22,11 @@ end
 W.string = string
 string.trim = string.trim or function(s) return s:match("^%s*(.-)%s*$") end
 TRADER_LOGIC = setmetatable({ memoize_condlist = {}, sign_add="+", sign_sub="-", sign_equ="=", sign_neg="!", sign_prb="~" }, { __index = W })
-mod_chunk("../anomaly-ref/unpacked/scripts/xr_logic.script", {
+mod_chunk(game_script("xr_logic"), {
 	"function pick_section_from_condlist(", "function extract_conditions(", "function parse_condlist(" }, "TRADER_LOGIC")
 W.xr_logic = TRADER_LOGIC
 TRADER_CONDITIONS = setmetatable({}, { __index = W })
-mod_chunk("../anomaly-ref/unpacked/scripts/xr_conditions.script", {
+mod_chunk(game_script("xr_conditions"), {
 	"function toolkit_task_done(", "function drugkit_task_done(", "function actor_goodwill_ge(", "function heavy_pockets_functor(" }, "TRADER_CONDITIONS")
 W.xr_conditions = TRADER_CONDITIONS
 W.coop_economy_mdata = { register_world_key = function() end }
@@ -128,12 +130,12 @@ W.game_difficulties = { get_eco_factor = function() return 24 end }
 local config = { r_string_ex = function(_, _, field) if field == "buy_supplies" then return selected_profile.source end end }
 TRADER_MANAGER = setmetatable({ tm = { [900] = { cfg_ltx = "catalog" } }, config_by_name = { catalog = config },
 	setup_buy_sell_conditions = function() end }, { __index = W })
-mod_chunk("../anomaly-ref/unpacked/scripts/trade_manager.script", {
+mod_chunk(game_script("trade_manager"), {
 	"local function t2c(", "local function c2t(", "function update(", "function get_trade_profile(", "function get_trade_cfg(" }, "TRADER_MANAGER")
 W.trade_manager = TRADER_MANAGER
 npc.buy_supplies = function(_, _, section) restocks = restocks + 1 npc.last_section = section end
 W.disable_info = function() end
-local gamma_scripts = os.getenv("GAMMA_SCRIPTS") or "E:/RayLink2/gamma/gamedata/scripts"
+local gamma_scripts = os.getenv("GAMMA_SCRIPTS") or "GAMMA_SCRIPTS-is-not-set"
 local file = assert(io.open(gamma_scripts .. "/trader_autoinject.script", "r"))
 local source = file:read("*a") file:close()
 local auto = setmetatable({}, { __index = W })

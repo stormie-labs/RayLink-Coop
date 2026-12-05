@@ -1,46 +1,56 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - tasks when the whole group is dead (gamedata\scripts\coop_wipe.script), F3 task 16.
 	Spec: docs\CHECKPOINTS_DEATH.md section 6. Table: configs\coop_wipe_tasks.ltx.
 
-	The engine fires the callback coop_group_wipe() on the host, once per wipe. The group has one task journal
-	(the host's Anomaly task_manager), so the host decides for every task in progress:
-	  fail - task_manager:set_task_failed(id): the stock path follows (status functor / condlist sees the forced
-	         status, task_callback runs on_fail with its goodwill penalty and news). A task with repeat_timeout then
-	         stays in task_info at stage 255 until the timer runs out; here that record is removed on the next
-	         update, so the task can be taken again at once (the timer is "reset" for a failure caused by a wipe).
-	  keep - nothing happens.
+	The engine fires the callback coop_group_wipe() on the process that decides the world, once per wipe: the co-op host, or
+	the world server of the server mode. That process holds the group's one task journal (Anomaly's task_manager; on a world
+	server under its ghost actor), so it decides for every task in progress:
+	  cancel - the stock cancel, as the stock Azazel mode does at a death (gamemode_azazel): task_manager:set_task_cancelled(id),
+	           so task_callback takes the "cancelled by the actor" branch: on_cancel, the statistic tasks_cancelled, and
+	           none of the on_fail penalties (no failure goodwill, no failure consequences for the group,
+	           coop_tasks_rewards). The stock prices tasks_cancelled at -25 reputation (game_statistics), as the stock
+	           Azazel cancel pays it; a cancel because the whole group died is no player's choice, so it costs nobody rank
+	           or reputation: while its stock callback runs, wipe_cancel_running(id) is true and coop_tasks_rewards counts
+	           the statistic with rank and reputation 0. A cancel the player chose keeps the stock price. A task without an on_cancel of its own gets its on_fail as the cleanup, without the effects
+	           listed in [penalties] of the table: the escorted squad, the hostage's smart, the giver and the leaders' chain are
+	           released as a failure releases them. A task with repeat_timeout then stays in task_info at stage 255 until the
+	           timer runs out; here that record is removed on the next update, so the task can be taken again at once.
+	  keep   - nothing happens.
 	Which one is decided by the table, first match wins:
 	  [by_id] exact task id > [by_prefix] longest id prefix > [by_functor] the task's status_functor > [settings] default.
 	Not in the table = default = keep (an unknown task is never touched). A bad value in the table reads as keep.
+	The world rule wipe_tasks (coop_settings, catalog coop_game_schema): cancel (default) or keep, which keeps every task.
 	Only tasks in progress are looked at: records waiting for their repeat timer (completed or failed earlier, stage
 	255) keep their timer, and a status somebody else already forced (cancelled by the player, being completed)
 	is not overridden. A task ready to turn in (stage == stage_complete of its section in task_manager.ltx, 254 when the
-	key is missing; the fight is already won, only the dialog is left) is never failed, whatever the table says.
+	key is missing; the fight is already won, only the dialog is left) is never cancelled, whatever the table says.
+	The players learn why it ended through the shared task news (coop_tasks_news), the removed
+	record drops the task from their journals (coop_tasks_mirror), and a giver offers it again.
 
 	API (console / tests):
-	  coop_wipe.action_for(task_id, status_functor) -> "fail" | "keep"
-	  coop_wipe.pending_count() -> number of failed tasks still waiting for the retake
+	  coop_wipe.action_for(task_id, status_functor) -> "cancel" | "keep"
+	  coop_wipe.pending_count() -> number of cancelled tasks still waiting for the retake
+	  coop_wipe.wipe_cancel_running(task_id) -> true from this script's cancel of the task until its stock callback has run
 	  coop_wipe.reload([ini])   -> read the table again (the given ini object, or configs\coop_wipe_tasks.ltx);
 	                               also forgets the remembered ids
-	Host only: on a client, or outside a session, both callbacks do nothing (coop_wipe is a "host" script in
-	configs\coop_domains_checkpoints.ltx as well).
+	Only where the world is decided: elsewhere, or outside a session, both callbacks do nothing (coop_wipe is a "host"
+	script in configs\coop_domains_checkpoints.ltx as well).
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace (nil on an exe without co-op)
 
 local RULES_FILE = "coop_wipe_tasks.ltx"
-local FAIL, KEEP = "fail", "keep"
+local CANCEL, KEEP = "cancel", "keep"
+local RULE_KEY = "core/wipe_tasks" -- the world rule (coop_settings.rule): cancel | keep
 local STAGE_WAITING = 255 -- stock: task_callback leaves a repeat-timeout record at this stage
 local STAGE_COMPLETE_DEFAULT = 254 -- stock: a task without a stage_complete key is ready to turn in at this stage
-local PENDING_TTL_MS = 120000 -- the engine normally handles a forced failure within a frame or two
+local PENDING_TTL_MS = 120000 -- the engine normally handles a forced status within a frame or two
 
-local rules = nil -- { default = , by_functor = {}, by_prefix = { { prefix =, action = }, ... }, by_id = {} }
-local pending = {} -- task id -> { tsk = the CGeneralTask failed by a wipe, since = time_global() }
+local rules = nil -- { default = , by_functor = {}, by_prefix = { { prefix =, action = }, ... }, by_id = {}, penalties = { name = true } }
+local pending = {} -- task id -> { tsk = the CGeneralTask cancelled by a wipe, since = time_global() }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string.format, fmt, ...)
-	printf("[coop-wipe] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-wipe]")
 
 local function trim(s)
 	return (s:gsub("^%s+", ""):gsub("%s+$", ""))
@@ -49,7 +59,7 @@ end
 -- ------------------------------------------------------------------ the table
 local function action_of(value, where)
 	local v = trim(tostring(value or "")):lower()
-	if v == FAIL or v == KEEP then return v end
+	if v == CANCEL or v == KEEP then return v end
 	log("! %s: bad action '%s' in %s, read as keep", RULES_FILE, tostring(value), where)
 	return KEEP
 end
@@ -66,13 +76,19 @@ local function read_section(ini, sec, put)
 end
 
 local function parse_rules(ini)
-	local r = { default = KEEP, by_functor = {}, by_prefix = {}, by_id = {} }
+	local r = { default = KEEP, by_functor = {}, by_prefix = {}, by_id = {}, penalties = {} }
 	if ini:section_exist("settings") and ini:line_exist("settings", "default") then
 		r.default = action_of(ini:r_string("settings", "default"), "[settings] default")
 	end
 	read_section(ini, "by_functor", function(k, a) r.by_functor[k] = a end)
 	read_section(ini, "by_id", function(k, a) r.by_id[k] = a end)
 	read_section(ini, "by_prefix", function(k, a) r.by_prefix[#r.by_prefix + 1] = { prefix = k, action = a } end)
+	if ini:section_exist("penalties") then
+		for i = 0, ini:line_count("penalties") - 1 do
+			local _, key = ini:r_line("penalties", i, "", "")
+			if type(key) == "string" and trim(key) ~= "" then r.penalties[trim(key)] = true end
+		end
+	end
 	table.sort(r.by_prefix, function(a, b) -- longest prefix first, a stable order for equal lengths
 		if #a.prefix ~= #b.prefix then return #a.prefix > #b.prefix end
 		return a.prefix < b.prefix
@@ -132,6 +148,23 @@ local function task_info_of(tm)
 	return type(info) == "table" and info or nil
 end
 
+-- True from this script's cancel of task `id` until the stock callback of that cancel has run (it clears
+-- cancelled_by_actor or drops the record): the statistic tasks_cancelled counted inside it is the wipe's, which costs
+-- nobody rank or reputation (coop_tasks_rewards). A player's own cancel is never in `pending`, so it keeps the stock price.
+function wipe_cancel_running(id)
+	local rec = pending[id]
+	if not rec then return false end
+	local info = task_info_of(task_manager.get_task_manager())
+	local tsk = rec.tsk
+	return info ~= nil and info[id] == tsk and tsk.cancelled_by_actor == true
+end
+
+-- The task news can name the wipe until the stock callback ends this journal entry: the news comes before the callback
+-- marks the task failed.
+function is_wipe_cancel(id)
+	return wipe_cancel_running(id) and pending[id].tsk.status ~= "fail"
+end
+
 -- A task in progress: not finished (stage 255 / completed / failed = waiting for its repeat timer) and with no status
 -- forced by somebody else (cancelled by the player, being completed).
 local function in_progress(tsk)
@@ -150,8 +183,45 @@ local function ready_to_turn_in(id, tsk)
 	return tsk.stage == (stage_complete or STAGE_COMPLETE_DEFAULT)
 end
 
+-- The world rule: keep leaves every task; anything else (cancel, a value the catalog does not know, none) is the default.
+local function rule_keeps()
+	local ok, v = pcall(function() return coop_settings.rule(RULE_KEY) end)
+	return ok and v == KEEP
+end
+
+-- The on_fail text of task `id` without the effects of [penalties] ("=name(params)" or "=name"), or nil when no effect or
+-- info is left to run.
+local function cleanup_text(id)
+	local ok, text = pcall(function() return task_manager.task_ini:r_string_ex(id, "on_fail") end)
+	if not (ok and type(text) == "string") then return nil end
+	text = " " .. text .. " "
+	for name in pairs(get_rules().penalties) do
+		text = text:gsub("=" .. name .. "%b()", " "):gsub("=" .. name .. "([^%w_])", " %1")
+	end
+	text = trim((text:gsub("%s+", " "):gsub("%% ", "%%"):gsub(" %%", "%%")))
+	if not text:find("[=%+%-]") then return nil end
+	return text
+end
+
+-- The stock cancel of task `id`; a task without an on_cancel of its own cleans up with its on_fail minus the penalties. Returns
+-- what it gave as the cleanup (for the log).
+local function cancel(tm, id, tsk)
+	local cleanup = nil
+	if tsk.on_cancel == nil then
+		cleanup = cleanup_text(id)
+		if cleanup then tsk.on_cancel = xr_logic.parse_condlist(nil, id, "on_fail", cleanup) end
+	end
+	pending[id] = { tsk = tsk, since = time_global() }
+	tm:set_task_cancelled(id)
+	return cleanup
+end
+
 function on_group_wipe()
 	if not (api and api.is_active() and coop_mode.decides_world()) then return end
+	if rule_keeps() then
+		log("group wipe: the world rule wipe_tasks = keep, no task is touched")
+		return
+	end
 	local tm = task_manager.get_task_manager()
 	local info = task_info_of(tm)
 	if not info then
@@ -161,22 +231,23 @@ function on_group_wipe()
 	local ids = {}
 	for id in pairs(info) do ids[#ids + 1] = id end
 	table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
-	local failed, kept, ready, skipped = 0, 0, 0, 0
+	local cancelled, kept, ready, skipped = 0, 0, 0, 0
 	for _, id in ipairs(ids) do
 		local tsk = info[id]
 		if in_progress(tsk) then
 			local action, why = decide(id, tsk.status_functor)
-			if action == FAIL and ready_to_turn_in(id, tsk) then
+			if action == CANCEL and ready_to_turn_in(id, tsk) then
 				log("%s [%s] -> keep (ready to turn in, stage %s)", tostring(id), tostring(tsk.status_functor), tostring(tsk.stage))
 				ready = ready + 1
-			elseif action == FAIL then
-				log("%s [%s] -> %s (%s)", tostring(id), tostring(tsk.status_functor), action, why)
-				local ok, err = pcall(tm.set_task_failed, tm, id)
+			elseif action == CANCEL then
+				local ok, cleanup = pcall(cancel, tm, id, tsk)
 				if ok then
-					pending[id] = { tsk = tsk, since = time_global() }
-					failed = failed + 1
+					log("%s [%s] -> %s (%s)%s", tostring(id), tostring(tsk.status_functor), action, why,
+						cleanup and (", cleanup: " .. cleanup) or "")
+					cancelled = cancelled + 1
 				else
-					log("! set_task_failed %s: %s", tostring(id), tostring(err))
+					pending[id] = nil
+					log("! cancel %s: %s", tostring(id), tostring(cleanup))
 				end
 			else
 				log("%s [%s] -> %s (%s)", tostring(id), tostring(tsk.status_functor), action, why)
@@ -186,7 +257,7 @@ function on_group_wipe()
 			skipped = skipped + 1
 		end
 	end
-	log("group wipe: %d failed, %d kept, %d ready to turn in, %d not in progress", failed, kept, ready, skipped)
+	log("group wipe: %d cancelled, %d kept, %d ready to turn in, %d not in progress", cancelled, kept, ready, skipped)
 end
 
 -- The engine's own task object (the stock CRandomTask:update does not drop a record while it exists).
@@ -195,7 +266,7 @@ local function engine_task_running(id)
 	return ok and t ~= nil
 end
 
--- Every update: a task failed by a wipe whose stock fail callback has run (stage 255) loses its repeat-timeout record.
+-- Every update: a task cancelled by a wipe whose stock callback has run (stage 255) loses its repeat-timeout record.
 local function on_update()
 	if next(pending) == nil or not (api and api.is_active() and coop_mode.decides_world()) then return end
 	local info = task_info_of(task_manager.get_task_manager())
@@ -210,9 +281,9 @@ local function on_update()
 			info[id] = nil
 			pending[id] = nil
 			log("%s: repeat timer reset, can be taken again", tostring(id))
-		elseif now - rec.since > PENDING_TTL_MS then -- the failure never went through (or the engine task never ended)
+		elseif now - rec.since > PENDING_TTL_MS then -- the cancel never went through (or the engine task never ended)
 			pending[id] = nil
-			log("%s: the failure was not finished in %d s, left to stock", tostring(id), PENDING_TTL_MS / 1000)
+			log("%s: the cancel was not finished in %d s, left to stock", tostring(id), PENDING_TTL_MS / 1000)
 		end
 	end
 end

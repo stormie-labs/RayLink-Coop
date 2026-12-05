@@ -1,0 +1,187 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - what fills the Lua heap (gamedata\scripts\coop_lua_census.script).
+
+	LuaJIT keeps all Lua data of the process in one arena of the engine (512 MB, src\3rd party\luajit-2\src\xr_alloc.c), and a
+	request it cannot fit there ends the process with "LUA error: not enough memory". A server's process writes the heap size
+	every 60 s (coop_mapserver_stats); the size alone does not say what grew. When the heap first passes FIRST_MB, and each
+	STEP_MB after, this writes one count of the tables that hold the most:
+
+	  [coop] lua heap 263 MB (count 1 at 256 MB; the LuaJIT arena is 512 MB): the biggest tables, of 41203 KB counted
+	  [coop]   coop_x:pending 20211 KB, 180002 entries (+20211 KB since the last count)
+	  [coop]   db.storage 9120 KB, 85000 entries
+
+	Names: <module>.<field> is a table field of a script module, <module>:<name> a local table of the script (an upvalue of
+	the module's functions), <module> the module's own entries, (registry) the entries the engine holds by reference (luabind
+	callbacks and objects). A size is what the table holds down to DEPTH tables below it: TABLE_BYTES a table, ENTRY_BYTES an
+	entry plus the length of a string value - an estimate to compare tables and counts, not the allocator's bytes. A table is
+	named once; the script modules are never counted inside another table; a table held in two places can count in both.
+
+	A diagnostic, so it runs only while the co-op debug switch is on (coop_debug), which is off by default. Every process,
+	every mode: what the heap is made of does not depend on the mode. While the switch is on and the heap is below FIRST_MB,
+	the cost is one collectgarbage("count") a minute (CHECK_MS, the router's tick service). A count walks the heap once (it
+	stops after MAX_VISITS entries) and holds its result only until it is written; it keeps the sizes of the tables it named
+	for the growth in the next count.
+--]]
+
+local type, pairs, next, tostring, string_format, math_floor = type, pairs, next, tostring, string.format, math.floor
+local table_sort = table.sort
+
+local CHECK_MS = 60000
+local FIRST_MB = 256 -- half of the arena: a server's process runs at 40-120 MB, a GAMMA client below 200
+local STEP_MB = 64
+local ARENA_MB = 512
+local DEPTH = 3 -- tables below a named table that count into it
+local LINES = 12 -- tables named in one count
+local MAX_VISITS = 4000000 -- entries one count looks at, all tables together
+local TABLE_BYTES = 40
+local ENTRY_BYTES = 24
+
+local next_mb = FIRST_MB
+local counts_done = 0
+local last_heap_mb = 0
+local previous = {} -- name -> KB of the tables the last count named
+
+-- The script modules: _G and every table it holds under a name. They are counted only as the start of their own names.
+local function modules_of(G)
+	local out = { [G] = "_G" }
+	for name, v in pairs(G) do
+		if type(name) == "string" and type(v) == "table" and v ~= G then out[v] = name end
+	end
+	return out
+end
+
+-- Adds to w what t holds, down to `depth` tables below it.
+local function weigh(t, depth, w, modules)
+	w.b = w.b + TABLE_BYTES
+	local k, v = next(t)
+	while k ~= nil do
+		if w.left <= 0 then return end
+		w.left = w.left - 1
+		w.n = w.n + 1
+		w.b = w.b + ENTRY_BYTES
+		local tv = type(v)
+		if tv == "string" then
+			w.b = w.b + #v
+		elseif tv == "table" and depth > 0 and not modules[v] then
+			weigh(v, depth - 1, w, modules)
+		end
+		k, v = next(t, k)
+	end
+end
+
+-- The rows of one count, biggest first: { name, b (bytes), n (entries) }, the bytes of all rows, and whether the count
+-- stopped at MAX_VISITS. getupvalue and registry are debug.getupvalue and debug.getregistry() (nil: not looked at).
+local function count(G, getupvalue, registry)
+	local modules = modules_of(G)
+	local named = {} -- table -> true: has its row
+	local rows, total = {}, 0
+	local budget = { left = MAX_VISITS }
+	local function row(name, t, depth)
+		local w = { b = 0, n = 0, left = budget.left }
+		weigh(t, depth, w, modules)
+		budget.left = w.left
+		rows[#rows + 1] = { name = name, b = w.b, n = w.n }
+		total = total + w.b
+	end
+	local function add(name, t)
+		if named[t] or modules[t] then return end
+		named[t] = true
+		row(name, t, DEPTH)
+	end
+	for m, mname in pairs(modules) do
+		if budget.left <= 0 then break end
+		row(mname, m, 0)
+		for k, v in pairs(m) do
+			if budget.left <= 0 then break end
+			local tv = type(v)
+			if tv == "table" then
+				add(mname .. "." .. tostring(k), v)
+			elseif tv == "function" and getupvalue then
+				local i = 1
+				while true do
+					local uname, uv = getupvalue(v, i)
+					if uname == nil then break end
+					if type(uv) == "table" then add(mname .. ":" .. tostring(uname), uv) end
+					i = i + 1
+				end
+			end
+		end
+	end
+	if type(registry) == "table" and budget.left > 0 and not named[registry] then
+		named[registry] = true
+		row("(registry)", registry, 1)
+	end
+	table_sort(rows, function(a, b) return a.b > b.b end)
+	return rows, total, budget.left <= 0
+end
+
+-- The log lines of one count at heap_mb.
+local function lines_of(heap_mb, step_mb, rows, total, cut)
+	local out = {}
+	out[1] = string_format("[coop] lua heap %d MB (count %d at %d MB; the LuaJIT arena is %d MB): the biggest tables, of %d KB counted%s",
+		heap_mb, counts_done, step_mb, ARENA_MB, math_floor(total / 1024), cut and " (stopped early: too many entries)" or "")
+	local kept = {}
+	for i = 1, math.min(LINES, #rows) do
+		local r = rows[i]
+		local kb = math_floor(r.b / 1024)
+		local before = previous[r.name]
+		local growth = before and string_format(" (%+d KB since the last count)", kb - before) or ""
+		out[#out + 1] = string_format("[coop]   %s %d KB, %d entries%s", r.name, kb, r.n, growth)
+		kept[r.name] = kb
+	end
+	previous = kept
+	return out
+end
+
+-- One count now, written to the log. Returns its lines.
+local function write_count(heap_mb, step_mb)
+	counts_done = counts_done + 1
+	local dbg = type(debug) == "table" and debug or nil
+	local getupvalue = dbg and dbg.getupvalue or nil
+	local registry = dbg and dbg.getregistry and dbg.getregistry() or nil
+	local rows, total, cut = count(_G, getupvalue, registry)
+	local out = lines_of(heap_mb, step_mb, rows, total, cut)
+	for _, line in ipairs(out) do printf("%s", line) end
+	return out
+end
+
+-- The tick: the heap size, and a count when it passed the next step. heap_kb: the size to judge (tests); nil: the heap's.
+local function check(heap_kb)
+	local mb = math_floor((heap_kb or collectgarbage("count")) / 1024)
+	last_heap_mb = mb
+	if mb < next_mb then return nil end
+	local step_mb = next_mb
+	while next_mb <= mb do next_mb = next_mb + STEP_MB end
+	local ok, out = pcall(write_count, mb, step_mb)
+	if not ok then
+		printf("! [coop] lua heap %d MB: the count of its tables failed: %s", mb, tostring(out))
+		return nil
+	end
+	return out
+end
+
+local function switched_on()
+	return coop_debug_server.debug_on() == true
+end
+
+function print_status()
+	printf("[coop] lua heap: %d MB at the last look, %d count(s) written, the next at %d MB (only while coop_debug is on)",
+		last_heap_mb, counts_done, next_mb)
+end
+
+function on_game_start()
+	coop_util.add_status("coop_lua_census", 900)
+	coop_route.every(CHECK_MS, function() check() end, switched_on)
+end
+
+-- Tests only.
+_test = {
+	check = check,
+	count = count,
+	reset = function()
+		next_mb, counts_done, last_heap_mb, previous = FIRST_MB, 0, 0, {}
+	end,
+	FIRST_MB = FIRST_MB,
+	STEP_MB = STEP_MB,
+}

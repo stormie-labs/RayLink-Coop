@@ -1,20 +1,23 @@
--- Dev 57 G1-2. Real mod functions, isolated Lua environments for each mode/seat.
+-- Personal records of G.A.M.M.A. mods, each from its own adapter (the wheel, the exo cooldown, the FDDA helmet, NVG and
+-- outfit records) and the rain drops of the stock joint coop_mods_fixes. Real mod functions, isolated Lua environments for
+-- each mode/seat.
 local function read(path)
 	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s
 end
-local corpus = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
+local function gamma(name) return (build_script("gamma", name)) end
 local function func(src, name)
 	return assert(src:match("(function " .. name:gsub("([%.:])", "%%%1") .. "%b().-\nend)"), name)
 end
-local helmet_src = read(corpus .. "liz_fdda_redone_headgear_animations_hotkey.script")
-local outfit_src = read(corpus .. "liz_fdda_redone_outfit.script")
-local nvg_src = read(corpus .. "z_beefs_nvgs.script")
-local exo_src = read(corpus .. "exo_powers.script")
-local wheel_src = read(corpus .. "haru_quick_action_wheel_mcm.script")
-local rain_src = read("temp/stock_scripts/scripts/level_environment.script")
+local helmet_src = read(gamma("liz_fdda_redone_headgear_animations_hotkey"))
+local outfit_src = read(gamma("liz_fdda_redone_outfit"))
+local nvg_src = read(gamma("z_beefs_nvgs"))
+local exo_src = read(gamma("exo_powers"))
+local wheel_src = read(gamma("haru_quick_action_wheel_mcm"))
+local rain_src = read(gamma("level_environment"))
 local modes = dofile("tests/lua/support/modes.lua")
 
 local function scenario(seat, restart, transition, peer, same_map)
@@ -106,7 +109,10 @@ function update_settings() effects_droplets_enabled = true end
 function actor_on_first_update() end
 function actor_on_update() end
 ]] .. func(rain_src, "on_game_start"))
-	MODS_FILES = { "coop_mods_core", "coop_mods_misc", "coop_mods_pdata" }
+	-- one adapter per mod: the wheel, the exo cooldown, the FDDA records (its old and new name: whichever is on disk) and the
+	-- stock joint of the rain drops
+	MODS_FILES = listed_present({ "coop_mods_core", "coop_mods_fdda", "coop_mods_fixes", "coop_mods_gamma_quick_action_wheel",
+		"coop_mods_pdata", "coop_mods_powered_exos", "coop_mods_xchg_fdda" })
 	start_all()
 	if MODE ~= "client" then modes.install(coop_mode, seat == "hostplay_owner" and "hostplay" or seat) end
 	W.on_game_start(); H.on_game_start(); O.on_game_start(); O.initialize()

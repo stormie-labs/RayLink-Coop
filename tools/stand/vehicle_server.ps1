@@ -1,7 +1,7 @@
 # Dev 57 F5-VEH-7, Server. The client's map server decides the seat and simulates the car.
 # Run on the prepared stand through tools\stand_srv.ps1.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27999,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -41,7 +41,7 @@ function Set-VehicleStep([string]$Instruction) {
 
 function Wait-VehicleLine([string[]]$Files, [string]$Pattern, [int]$Seconds, [int]$After = 0, [switch]$AfterQuit) {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
+    $hit = Wait-StandLogLine $Files $Pattern $until -PollMs 100 -CheckOnce -After $After -Check {
         if ($world -and $world.HasExited) { throw "world server exited ($($world.ExitCode))" }
         if (-not $AfterQuit -and $client -and $client.HasExited) { throw "test client exited ($($client.ExitCode))" }
         foreach ($log in $logs) {
@@ -50,14 +50,8 @@ function Wait-VehicleLine([string[]]$Files, [string]$Pattern, [int]$Seconds, [in
                 if ($bad) { throw (Hide-Hex $bad.Line) }
             }
         }
-        foreach ($file in $Files) {
-            if (Test-Path -LiteralPath $file -PathType Leaf) {
-                $hit = Select-String -LiteralPath $file -Pattern $Pattern | Where-Object LineNumber -gt $After | Select-Object -First 1
-                if ($hit) { return $hit }
-            }
-        }
-        Start-Sleep -Milliseconds 100
-    } while ([DateTime]::UtcNow -lt $until)
+    }
+    if ($hit) { return $hit }
     throw "timed out waiting for '$Pattern' in $($Files -join ', ')"
 }
 
@@ -86,7 +80,7 @@ function Keep-VehicleLog([string]$File, [string]$Label) {
 
 try {
     try {
-        if ($Stand -ne 'E:\RayLinkGames\GAMMA\game-dev') { throw 'use the game-dev stand' }
+        if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
         Assert-NoJunction -Dir $Stand
         if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
         if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }
@@ -105,14 +99,8 @@ try {
         Write-StandText -Path $stage -Text $stageText -Encoding $ascii
 
         $step = 'world_start'
-        $psi = [Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = $exe
-        $psi.WorkingDirectory = $Stand
-        $psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -coop_probe vehicle_world -silent_error_mode -dbg"
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardInput = $true
-        $world = [Diagnostics.Process]::Start($psi)
+        $argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -coop_probe vehicle_world -silent_error_mode -dbg"
+        $world = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
         $started = $true
         $null = Wait-VehicleLine $worldLog '\[coop\] dedicated: the session is up on port' $UpTimeoutS
 
@@ -145,6 +133,8 @@ try {
         $driverSeat = Wait-VehicleGrant 0 'seated'
         Set-VehicleStep 'prepare'
         Wait-VehicleSeatTable 'driver' $driverRow
+        # The authority takes the drive's origin once the car is at rest on its wheels (coop_zz_vehicle.script REST_*).
+        $null = Wait-VehicleLine $authorityLog "$($mark)drive origin=" 15
 
         Set-VehicleStep 'drive'
         $null = Wait-VehicleLine $clientLog '\[coop\] vehicle: drive 0x0001 for 3000 ms\s*$' 10 $driverSeat.LineNumber
@@ -197,17 +187,11 @@ try {
     }
     finally {
         try {
-            if ($client -and -not $client.HasExited) {
-                Stop-Process -Id $client.Id -Force
-                if (-not $client.WaitForExit(5000)) { throw 'test client did not stop' }
-            }
+            if (Stop-StandClients $client -WaitMs 5000) { throw 'test client did not stop' }
             if ($world -and -not $world.HasExited) {
-                $world.StandardInput.WriteLine('quit')
-                $world.StandardInput.Flush()
-                if (-not $world.WaitForExit(150000)) {
-                    $world.Kill()
-                    throw 'the world server did not quit'
-                }
+                $shutdown = Stop-StandServer -Process $world -DumpName "${Tag}_vehicle_server_hung" -Log $worldLog
+                if ($shutdown.Outcome -eq 'TimedOut') { throw 'the world server did not quit' }
+                if ($shutdown.InputError) { throw $shutdown.InputError }
             }
         }
         finally {

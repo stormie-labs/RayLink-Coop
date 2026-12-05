@@ -1,0 +1,210 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - Momopate's Barrel Condition Effects Display (zzzz_arti_jamming_repairs): the field strip and the
+	maintenance menu of the weapon parts (gamedata\scripts\coop_mods_momopate_barrel_condition.script).
+
+	Part conditions (item_parts, se_save_var "parts") are mirrored by coop_economy_mdata. Their evaluation, delivery and
+	redraw belong to coop_mods_item_state; its parts service is installed here, with the mod's strip, because the strip
+	and the parts readers need it together (and before them in the same start, as they were installed).
+	Field-stripping a weapon in a box, a corpse or on the ground runs on the host (mods.wpo_strip), the parts go into the
+	requester's inventory (a gun the player is taking into the bag meanwhile, coop_mods_items take first, is stripped there
+	with its other calls). Every refusal or no-op of a strip is told to the requester (mods.wpo_no with a code).
+	The mod's "anything to strip" test reads arti_jamming.is_barrel (zzzz_arti_jamming_repairs act_fieldstrip does the
+	same), so the host's check before a strip of all parts reads it too.
+--]]
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
+
+local core = coop_mods_core
+
+local installed = {}
+local st = { strips = 0, refused = 0 }
+
+local WPO = { strips = {} }
+
+local function strippable(parts, name)
+	if name then
+		local c = parts[name]
+		return c ~= nil and c ~= -1
+	end
+	for sec, c in pairs(parts) do
+		if c ~= -1 and WPO.w.is_part and WPO.w.is_part(sec) and not (WPO.j.is_barrel and WPO.j.is_barrel(sec)) then return true end
+	end
+	return false
+end
+
+-- Client: strips of one frame go out as one request.
+local function wpo_queue_strip(id, part)
+	local p = WPO.strips[id]
+	if not p then
+		p = { names = {}, all = false }
+		WPO.strips[id] = p
+		CreateTimeEvent("coop_mods_wpo", "strip_" .. id, 0, function()
+			local q = WPO.strips[id]
+			WPO.strips[id] = nil
+			if not q then return true end
+			-- a gun the player is taking into the bag meanwhile (an addon detach of the Autolooter, coop_mods_items take
+			-- first): the host would refuse to strip a carried gun, so the strip runs on the taken gun with the others
+			local it = core.mod("coop_mods_items")
+			local ok, joined = pcall(function()
+				return it and it.take_join and it.take_join(id, function(gun)
+					if q.all then return WPO.orig_strip(gun:id(), nil) end
+					for _, n in ipairs(q.names) do WPO.orig_strip(gun:id(), n) end
+				end)
+			end)
+			if not (ok and joined == true) then
+				core.to_host("wpo_strip", { w = core.hid(id), p = q.all and "" or table.concat(q.names, ",") })
+			end
+			return true
+		end)
+	end
+	if part then p.names[#p.names + 1] = part else p.all = true end
+end
+
+-- The requester hears why a strip is refused: a refusal only in the host's log leaves him with a part that will not come off.
+-- `code` is one of the words below, never text: the client picks its own string for it.
+local function strip_refused(t, from, why, code)
+	st.refused = st.refused + 1
+	core.log("mags", "wpo_strip from #%s refused: %s", tostring(from), why)
+	core.to_peer(from, "wpo_no", { w = t.w, r = code })
+end
+
+local function host_strip(t, from)
+	local id = core.lid(tonumber(t.w))
+	local wpn = type(id) == "number" and id ~= 0 and level.object_by_id(id)
+	local who = core.avatar(from)
+	if not (wpn and who) then return strip_refused(t, from, "unknown weapon", "gone") end
+	local cont = wpn:parent()
+	if cont and not core.holder_box(wpn) then return strip_refused(t, from, "weapon is carried by someone", "carried") end
+	if not core.near(cont or wpn, who, core.WORK_REACH) then return strip_refused(t, from, "too far", "far") end
+	if not cont and wpn:get_ammo_in_magazine() > 0 then return strip_refused(t, from, "loaded weapon on the ground", "loaded") end
+	local parts = coop_mods_item_state.parts_of(wpn)
+	if not parts then return strip_refused(t, from, "no parts", "parts") end
+	local names = nil
+	if type(t.p) == "string" and t.p ~= "" then
+		names = {}
+		for n in t.p:gmatch("[^,]+") do
+			if parts[n] and parts[n] ~= -1 then names[#names + 1] = n end
+		end
+		-- nothing of it is on the weapon here: his dots are behind this table, he gets it (this ended silently)
+		if #names == 0 then
+			coop_mods_item_state.send_parts(from, id)
+			return strip_refused(t, from, "the parts are off already", "none")
+		end
+	elseif not strippable(parts) then
+		coop_mods_item_state.send_parts(from, id)
+		return strip_refused(t, from, "nothing to strip", "none")
+	end
+	-- The parts go into db.actor, here the requester's character.
+	if names then
+		for _, n in ipairs(names) do
+			local ok, e = core.as_player(who, WPO.orig_strip, id, n)
+			if not ok then
+				core.report("mags", "strip", e)
+				return strip_refused(t, from, "strip failed", "error")
+			end
+		end
+	else
+		local ok, e = core.as_player(who, WPO.orig_strip, id, nil)
+		if not ok then
+			core.report("mags", "strip", e)
+			return strip_refused(t, from, "strip failed", "error")
+		end
+	end
+	st.strips = st.strips + 1
+end
+
+local STRIP_NO = {
+	loaded = "st_coop_mods_wpo_strip_loaded",
+	none = "st_coop_mods_wpo_strip_none", -- the parts are off already (his dots were behind)
+	busy = "st_coop_mods_wpo_strip_busy", -- over the world server's limit of requests
+}
+local STRIP_NO_NEW = { none = true, busy = true } -- newer strings: a text pack without them shows the general refusal
+-- A newer string falls back to the general refusal when the text pack has not got it.
+local function client_strip_refused(t)
+	local refused = "st_coop_mods_wpo_strip_refused"
+	local id, fallback = STRIP_NO[t.r] or refused, STRIP_NO_NEW[t.r] and refused or nil
+	coop_economy_core.tip(core.text(id, fallback and core.text(fallback, fallback) or id), 6000, "swiss_knife")
+end
+
+-- Returns true when item_parts is not loaded yet at game start: the install runs again at the first update.
+local function install_strip(at_first_update)
+	local w = core.mod("zzzz_arti_jamming_repairs")
+	local strip = core.wrap(w, "act_fieldstrip", "zzzz_arti_jamming_repairs.act_fieldstrip",
+		nil, "zzzz_arti_jamming_repairs", { required = false })
+	-- zzzz_arti_jamming_repairs is built on arti_jamming (it binds arti_jamming's functions at its load) and its strip
+	-- leaves the barrel on (arti_jamming.is_barrel): the host's "anything to strip" test reads the same function
+	local j = strip and core.mod("arti_jamming")
+	if not j then return end
+	local parts = rawget(_G, "item_parts")
+	local pending = parts == nil and not at_first_update
+	if not core.wrap(parts, "<script>", "mags.wpo", nil, "item_parts", { required = true, pending = pending }) then
+		return pending
+	end
+	WPO.w, WPO.j = w, j
+	local state = core.mod("coop_mods_item_state")
+	local ready, install_parts = core.wrap(state, "install_parts", "mags.wpo", nil, "coop_mods_item_state", { required = true })
+	if ready then
+		install_parts(parts, at_first_update)
+	elseif state then
+		return
+	end
+	installed[#installed + 1] = "wpo"
+
+	-- GAMMA's maintenance menu edits the loaded parts table in place. Publish the result
+	-- through its normal setter so the host's save and the next holder receive the repair.
+	core.wrap(w, "replace_part", "zzzz_arti_jamming_repairs.replace_part", function(orig)
+		return function(id, ...)
+			orig(id, ...)
+			if core.active() then
+				local parts = item_parts.get_parts_con(nil, id)
+				if parts then item_parts.set_parts_con(id, parts) end
+			end
+		end
+	end)
+
+	local attached = core.wrap(w, "act_fieldstrip", "zzzz_arti_jamming_repairs.act_fieldstrip", function(orig)
+		WPO.orig_strip = orig
+		return function(id, part, ...)
+			if not coop_mode.is_player_mirror() then return orig(id, part, ...) end
+			local wpn = level.object_by_id(id)
+			if not wpn then return end
+			if core.actor_carries(id) then
+				-- an own gun whose parts are not here yet (a fresh reward, a take): the strip waits for the authority's table
+				local n, args = select("#", ...), { ... }
+				return coop_mods_item_state.with_parts(wpn, function(gun)
+					if core.actor_carries(gun:id()) then return orig(gun:id(), part, unpack(args, 1, n)) end
+				end)
+			end
+			wpo_queue_strip(id, part)
+		end
+	end)
+	if not attached then return end
+	core.on("wpo_strip", host_strip, "host")
+	core.on("wpo_no", client_strip_refused, "client")
+	-- a request the limit drops is answered too (several strips of one frame are one request already)
+	core.set_limit("wpo_strip", 8, 3, function(t, from) strip_refused(t, from, "too many requests", "busy") end)
+end
+
+local pending = false
+-- item_parts came after this script's start: the install runs at the first update.
+local function first_update()
+	if not pending then return end
+	pending = false
+	core.install("mags", "install_wpo", install_strip, true)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	local ok, later = core.install("mags", "install_wpo", install_strip)
+	pending = ok and later == true
+	if #installed == 0 and not pending then return end
+	RegisterScriptCallback("actor_on_first_update", first_update)
+	core.status_line("mags", function()
+		return string.format("%s | strips %d, refused %d", table.concat(installed, ", "), st.strips, st.refused)
+	end)
+end

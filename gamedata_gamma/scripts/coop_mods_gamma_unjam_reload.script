@@ -1,0 +1,287 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - G.A.M.M.A. Unjam Reload on the same key (arti_jamming): swapping a part into a weapon a player does
+	not carry (gamedata\scripts\coop_mods_gamma_unjam_reload.script).
+
+	Part conditions (item_parts, se_save_var "parts") are mirrored by coop_economy_mdata; their delivery belongs to
+	coop_mods_item_state. Swapping a part into a weapon in a box, a corpse or on the ground is checked by the host against
+	the slot the client saw (mods.wpo_swap) and finished on the client when the host's new part state has arrived. A part
+	the player does not carry is taken first (an ordinary move the host arbitrates), then the swap runs again.
+	A weapon's jam (arti_jamming jammed_guns) is an item rider of coop_mods_item_state (coop_weapon_jam): every change the
+	mod makes of it (set_jam_status, unset, timed_unjam, unjam, unjam_replace, the jam callbacks) is captured on the
+	weapon. The unjam and the mod's update read the parts of the gun in hand: on a player's machine they wait for the
+	authority's table (coop_mods_item_state.with_parts), bound at the first update where the parts module runs.
+--]]
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, pcall, ipairs, next = tostring, tonumber, type, pcall, ipairs, next
+
+local core = coop_mods_core
+
+local installed = {}
+local st = { swaps = 0, refused = 0 }
+
+-- A refused swap costs the client nothing: his swap waits for a part state that does not come, then ends.
+local function swap_refused(from, why)
+	st.refused = st.refused + 1
+	core.log("mags", "wpo_swap from #%s refused: %s", tostring(from), why)
+end
+
+local WPO = { swaps = {} }
+local JAM, JAM_KEY = "arti_jamming", "coop_weapon_jam"
+local OPTIONAL = { required = false }
+
+local function host_swap(t, from)
+	local id = core.lid(tonumber(t.w))
+	local wpn = type(id) == "number" and id ~= 0 and level.object_by_id(id)
+	local who = core.avatar(from)
+	local sec, pcon, prev = t.s, tonumber(t.c), tonumber(t.p)
+	if not (wpn and who and type(sec) == "string" and pcon and prev and core.near(wpn, who, core.WORK_REACH)) then return swap_refused(from, "bad request") end
+	if wpn:parent() and not core.holder_box(wpn) then return swap_refused(from, "weapon is carried by someone") end
+	local parts = coop_mods_item_state.parts_of(wpn)
+	if not (parts and parts[sec]) then return swap_refused(from, "no such slot") end
+	if parts[sec] ~= prev then return swap_refused(from, "slot changed meanwhile") end
+	parts[sec] = math.max(0, math.min(100, pcon))
+	item_parts.set_parts_con(id, parts)
+	pcall(function() wpn:force_unload_magazine(true) end)
+	local c = wpn:condition()
+	if c > 0.6 then wpn:set_condition(c - math.random(3, 3 + (t.t == true and 3 or 13)) / 100) end
+	st.swaps = st.swaps + 1
+end
+
+-- Client: a swap into a weapon this player does not carry is finished once the host's part state is here.
+local function wpo_parts_arrived(id)
+	local s = WPO.swaps[id]
+	if not s then return end
+	local wpn = level.object_by_id(id)
+	local parts = wpn and coop_mods_item_state.parts_of(wpn)
+	if not parts or parts[s.sec] == s.prev then return end
+	WPO.swaps[id] = nil
+	local part = level.object_by_id(s.part)
+	if part then
+		if s.prev == -1 then alife_release(part) else part:set_condition(s.prev / 100) end
+	end
+	if WPO.j.reset_cgd then pcall(WPO.j.reset_cgd) end
+	coop_economy_core.tip(core.text("st_news_parts_success", "st_news_parts_success"), 6000, "swiss_knife", s.sec)
+end
+
+-- Returns true when item_parts is not loaded yet at game start: the install runs again at the first update.
+local function install_swap(at_first_update)
+	local j = core.mod("arti_jamming")
+	local replace = core.wrap(j, "try_replace_part", "arti_jamming.try_replace_part",
+		nil, "arti_jamming", { required = false })
+	if not replace then return end
+	local parts = rawget(_G, "item_parts")
+	local pending = parts == nil and not at_first_update
+	if not core.wrap(parts, "<script>", "mags.wpo", nil, "item_parts", { required = true, pending = pending }) then
+		return pending
+	end
+	WPO.j = j
+	installed[#installed + 1] = "wpo"
+
+	core.wrap(j, "try_replace_part", "arti_jamming.try_replace_part", function(orig)
+		WPO.orig_replace = orig
+		local function routed(wpn, parts, part, using_tool, ...)
+			if not (coop_mode.is_player_mirror() and wpn and part and parts) then return orig(wpn, parts, part, using_tool, ...) end
+			local wpn_own, part_own = core.actor_carries(wpn:id()), core.actor_carries(part:id())
+			if wpn_own and part_own then return orig(wpn, parts, part, using_tool, ...) end
+			local sec = part:section()
+			if j.is_barrel and j.is_barrel(sec) then
+				coop_economy_core.tip(core.text("st_news_parts_barrel", "st_news_parts_barrel"), 6000, "swiss_knife")
+				return
+			end
+			if not part_own then
+				-- Take the part first (an ordinary move the host arbitrates), then swap again.
+				local from_obj = part:parent()
+				if not from_obj then return end
+				local wid, pid = wpn:id(), part:id()
+				from_obj:transfer_item(part, db.actor)
+				local deadline = time_global() + 5000
+				CreateTimeEvent("coop_mods_wpo", "take_" .. pid, 0.1, function()
+					local p, ww = level.object_by_id(pid), level.object_by_id(wid)
+					if not (p and ww) then return true end
+					if core.actor_carries(pid) then
+						local pp = coop_mods_item_state.parts_of(ww)
+						if pp then routed(ww, pp, p, using_tool) end
+						return true
+					end
+					if time_global() > deadline then return true end
+					ResetTimeEvent("coop_mods_wpo", "take_" .. pid, 0.1)
+					return false
+				end)
+				return
+			end
+			local prev = parts[sec]
+			if prev == nil then return orig(wpn, parts, part, using_tool, ...) end
+			local wid = wpn:id()
+			WPO.swaps[wid] = { sec = sec, prev = prev, part = part:id() }
+			core.to_host("wpo_swap", { w = core.hid(wid), s = sec, c = math.floor(part:condition() * 100), t = using_tool and true or false, p = prev })
+			-- Finished once the host's part state for the slot has arrived (a refusal costs nothing).
+			local deadline = time_global() + 8000
+			CreateTimeEvent("coop_mods_wpo", "swap_" .. wid, 0.25, function()
+				if not WPO.swaps[wid] then return true end
+				wpo_parts_arrived(wid)
+				if not WPO.swaps[wid] then return true end
+				if time_global() > deadline then
+					WPO.swaps[wid] = nil
+					return true
+				end
+				ResetTimeEvent("coop_mods_wpo", "swap_" .. wid, 0.25)
+				return false
+			end)
+		end
+		return routed
+	end)
+	core.on("wpo_swap", host_swap, "host")
+	core.set_limit("wpo_swap", 6, 2)
+end
+
+-------------------------------------------------------------------------------
+-- The jam rider
+-------------------------------------------------------------------------------
+local rider_installed = false
+
+-- A record carries the jam type (1-4) or its clear (0).
+local function jam_copy(value)
+	if value == nil or value == 0 then return 0 end
+	if type(value) == "number" and value >= 1 and value <= 4 and value == math.floor(value) then return value end
+	return nil
+end
+
+-- A change of the jam table: the weapon is observed before it, the change captured after it (active_weapon: the mod's
+-- callback names no weapon, the gun in hand is the one; it is held by value, so the callback is swapped too).
+local function wrap_change(state, jam, name, active_weapon)
+	local wrapped, original = core.wrap(jam, name, "item_state." .. JAM .. "." .. name, function(orig)
+		return function(obj, ...)
+			if not core.active() then return orig(obj, ...) end
+			local target = not active_weapon and obj or nil
+			if not target and db.actor and db.actor.active_item then target = db.actor:active_item() end
+			local id = type(target) == "number" and target or target and target:id()
+			if id then state.observe(id) end
+			local result = orig(obj, ...)
+			state.capture_rider(JAM_KEY, id)
+			return result
+		end
+	end, JAM, OPTIONAL)
+	if wrapped and active_weapon then core.swap_callback(name, original, jam[name]) end
+end
+
+-- The rider and the mod's changes of it. Runs in every process before coop_mods_item_state installs its riders (this file
+-- sorts before it); each wrapper asks at call time.
+local function install_rider()
+	if rider_installed then return end
+	rider_installed = true
+	local state = core.mod("coop_mods_item_state")
+	if not state then return end
+	state.add_rider({ key = JAM_KEY, module = JAM, field = "jammed_guns", label = "Unjam Reload jam", copy = jam_copy })
+	local jam = core.mod(JAM)
+	for _, name in ipairs({ "set_jam_status", "unset", "timed_unjam" }) do wrap_change(state, jam, name) end
+	for _, name in ipairs({ "unjam", "unjam_replace" }) do wrap_change(state, jam, name) end
+	wrap_change(state, jam, "actor_on_weapon_jammed", true)
+	RegisterScriptCallback("actor_on_weapon_jammed_wpo", function(obj) if obj then state.capture_rider(JAM_KEY, obj:id()) end end)
+end
+
+-------------------------------------------------------------------------------
+-- The jam's readers of the parts
+-------------------------------------------------------------------------------
+-- The unjam and the mod's update read the parts of the gun in hand at once. On a player's machine whose gun has no parts
+-- yet they wait for the authority's table; they bind where the parts module runs (item_parts).
+local readers_bound = false
+local function bind_parts_jamming()
+	local jam, state = core.mod(JAM), core.mod("coop_mods_item_state")
+	if readers_bound or not (jam and state and core.mod("item_parts")) then return end
+	readers_bound = true
+	local function active_gun()
+		return db.actor and db.actor.active_item and db.actor:active_item()
+	end
+	local function parts_here(gun)
+		local parts = state.parts_of(gun)
+		return parts ~= nil and next(parts) ~= nil
+	end
+	local function missing_state(gun)
+		return core.active() and coop_mode.is_player_mirror() and gun and jam.has_parts(gun) and not parts_here(gun)
+	end
+	local wrapped = core.wrap(jam, "unjam", "item_state.parts_unjam", function(orig)
+		return function(wpn, ...)
+			local gun = wpn or active_gun()
+			if not missing_state(gun) then return orig(wpn, ...) end
+			local explicit, n, args = wpn ~= nil, select("#", ...), { ... }
+			return state.with_parts(gun, function(item)
+				local current = not explicit and active_gun()
+				if core.actor_carries(item:id()) and (explicit or current and current:id() == item:id()) then
+					return orig(item, unpack(args, 1, n))
+				end
+			end)
+		end
+	end, JAM, OPTIONAL)
+	-- The inventory's custom action retained the old function at the mod's start.
+	if wrapped then
+		local _, add_functor = core.wrap(core.mod("custom_functor_autoinject"), "add_functor", "item_state.parts_unjam",
+			nil, "custom_functor_autoinject", { required = true })
+		local _, check_unjam = core.wrap(jam, "check_unjam", "item_state.parts_unjam", nil, JAM, { required = true })
+		local _, string_unjam = core.wrap(jam, "string_unjam", "item_state.parts_unjam", nil, JAM, { required = true })
+		if add_functor and check_unjam and string_unjam then
+			add_functor("arti_unjam", check_unjam, string_unjam, nil, jam.unjam, false)
+		end
+	end
+	local update_jam = core.fn(jam, "actor_on_update") or core.find_local(jam, "actor_on_update")
+	if not core.wrap(jam, "actor_on_update", "item_state.parts_unjam", nil, JAM,
+		{ required = true, present = type(update_jam) == "function" }) then return end
+	-- arti_jamming keeps the gun in hand as its update last read it (cgd): the shot and jam callbacks use it. While the
+	-- gun in hand has no parts here that update does not run, so the mod's own reset (as after a repair) takes the previous
+	-- gun's data off it. The gun is asked for when it is taken in hand; after a refusal, again on the next equip or shot.
+	local waiting_gun
+	local function wait_for(gun)
+		local id = gun:id()
+		if waiting_gun == id then return end
+		waiting_gun = id
+		state.ask_parts_now(gun)
+		local current = core.fn(jam, "current_id") and jam.current_id()
+		if current ~= nil and current ~= 0 and core.fn(jam, "reset_cgd") then jam.reset_cgd() end
+	end
+	core.swap_callback("actor_on_update", update_jam, function(...)
+		local gun = active_gun()
+		if missing_state(gun) then return wait_for(gun) end
+		waiting_gun = nil
+		return update_jam(...)
+	end)
+	RegisterScriptCallback("actor_on_weapon_before_fire", function()
+		local gun = active_gun()
+		if not missing_state(gun) then return end
+		local asked = state.asking_parts(gun:id())
+		if asked and asked.shot and not asked.refused and asked.name == gun:name() then return end
+		local query = state.ask_parts_now(gun)
+		if query then query.shot = true end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+local pending = false
+-- item_parts came after this script's start: the install runs at the first update. Then the jam's parts readers bind.
+local function first_update()
+	if pending then
+		pending = false
+		core.install("mags", "install_wpo", install_swap, true)
+	end
+	core.install("item_state", "parts readers", bind_parts_jamming)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	core.install("item_state", "mods", install_rider)
+	if not api then return end
+	local ok, later = core.install("mags", "install_wpo", install_swap)
+	pending = ok and later == true
+	if #installed == 0 and not pending and not core.mod(JAM) then return end
+	RegisterScriptCallback("actor_on_first_update", first_update)
+	if #installed == 0 and not pending then return end
+	core.status_line("mags_swap", function()
+		return string.format("%s | swaps %d, refused %d", table.concat(installed, ", "), st.swaps, st.refused)
+	end)
+end
+
+_test = { install_rider = install_rider }

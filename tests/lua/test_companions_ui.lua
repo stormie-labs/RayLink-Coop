@@ -1,9 +1,12 @@
--- G12-3: real VAR functions, local HUD callbacks, level-owned recovery/inventories.
+-- G12-3: real VAR functions, local HUD callbacks, level-owned recovery/inventories. The squad distance answers of
+-- agdd_voiced_actor come from the adapter of 479 Voiced Actor Refined (coop_mods_voiced_actor_refined), those of the stock
+-- axr_companions from coop_npc_companions_ui; both ask coop_npc_companions_ui.companion_in_range.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 local function corpus(name)
-    local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "r"))
+    local f = assert(io.open((build_script("gamma", name)), "r"))
     local s = f:read("*a"); f:close(); return s
 end
 local function real_function(src, name, env)
@@ -32,9 +35,12 @@ for _, name in ipairs(modes.names()) do
     ui_addon_companion_quick_menu = quick
     grok_companions_no_ammo = setmetatable({}, { __index = _G })
     real_function(corpus("grok_companions_no_ammo"), "unload_ammo", grok_companions_no_ammo)
+    local listed = #MODS_FILES
+    for _, n in ipairs(listed_present({ "coop_mods_voiced_actor_refined" })) do MODS_FILES[#MODS_FILES + 1] = n end
     start_all()
+    for i = #MODS_FILES, listed + 1, -1 do MODS_FILES[i] = nil end
     modes.install(coop_mode, name)
-    coop_trust.reset_for_test({ default = "refuse" })
+    coop_trust._test.reset({ default = "refuse" })
     local actor = make_actor(vec3(0, 0, 0))
     local _, leader = spawn("leader", vec3(40, 0, 0), nil, { id = 500 })
     local _, npc = spawn("companion", vec3(2, 0, 0), nil, { id = 101, kind = "stalker" })
@@ -88,9 +94,8 @@ for _, name in ipairs(modes.names()) do
     -- Registered by value before the adapter, as happens for optional mods.
     RegisterScriptCallback("GUI_on_show", grok_companions_no_ammo.unload_ammo)
     RegisterScriptCallback("on_key_press", quick.on_key_press)
-    local module_file = io.open("gamedata/scripts/coop_npc_companions_ui.script", "r")
     local ui = {}
-    if module_file then module_file:close(); ui = load_script("coop_npc_companions_ui") end
+    if our_file("scripts", "coop_npc_companions_ui.script") then ui = load_script("coop_npc_companions_ui") end
     if ui.on_game_start then ui.on_game_start(); ui.on_game_start() end
     local function fire(cb, ...) SendScriptCallback(cb, ...) end
     local function tick() NOW = NOW + 30001; fire("actor_on_update") end
@@ -185,7 +190,7 @@ for _, name in ipairs(modes.names()) do
             tick(); tick()
             check(teleports == 0, "srv_world: no recovery on ghost map")
             check(TIMEEV["cycle:companion_unstuck"] == nil, "srv_world: ghost never runs stock recovery timer")
-            coop_trust.reset_for_test({ default = "log" })
+            coop_trust._test.reset({ default = "log" })
             modes.install(coop_mode, name, { level_request = function(_, payload, from)
                 return "here", payload, from, false -- no bridge for the player yet
             end })
@@ -245,7 +250,7 @@ for _, name in ipairs(modes.names()) do
             weapon.set_ammo_elapsed = setter
             for _, bad in ipairs({ -1, 65535, 1.5, "101", "x%s" }) do request({ i = bad }, 1) end
             check(weapon._ammo == 9, name .. ": invalid ids cannot target inventory")
-            coop_trust.reset_for_test({ default = "log" })
+            coop_trust._test.reset({ default = "log" })
             lead, owner = actor, nil
             NOW = NOW + 10000
             request({ i = 101 }, 1)
@@ -270,5 +275,15 @@ for _, name in ipairs(modes.names()) do
             end
         end
     end
+end
+-- The companions' common UI names no mod's ammo rule: G.A.M.M.A. Economy's adapter attaches grok_companions_no_ammo and asks
+-- request_no_ammo (MOD-2).
+do
+	local path = our_file("scripts", "coop_npc_companions_ui.script")
+	local fh = path and io.open(path, "rb")
+	local text = fh and fh:read("*a") or ""
+	if fh then fh:close() end
+	check(path ~= nil and not text:find("grok_companions_no_ammo", 1, true),
+		"coop_npc_companions_ui names no G.A.M.M.A. Economy script")
 end
 done("companions_ui")

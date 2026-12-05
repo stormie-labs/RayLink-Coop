@@ -1,0 +1,996 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - 470- Gadgets for Hideout Furniture - DoktorDauerfeuer (coop_mods_trade_computer.script, the name
+	the engine calls): bind_trading_computer, ui_trading_computer (remote trade), bind_alarm_system (the alarm's toggle),
+	bind_artifact_harvester (the artefact harvester), weapon_showcase (the weapon showcase); the freezing of the three
+	binders goes through Hideout Furniture's request (coop_mods_hf.freeze_class).
+
+	The harvester and the showcase are furniture: the decider of the map has the device, its hidden box and the player's
+	inventory, and Hideout Furniture's adapter shares its requests (coop_mods_hf: refuse, checked, request_id,
+	run_level_action, near_ok, the hidden boxes, the data mirror). The harvester's device test, box check, stash links and
+	demount are handed to it (coop_mods_hf.set_harvester), so its boxes, data and pickups know the harvester. A display copy
+	of the showcase never moves: its rule asks the move admission before Hideout Furniture's capacity rule
+	(coop_mods_move_limits.add_rule with before). The decider looks at its active harvesters once a second (coop_route.every).
+
+	  mods.hf_harv_insert  player -> map decider { o device, i item }  insert an artifact
+	  mods.hf_harv_demount player -> map decider { o device }          return contents and pack the device up
+	  mods.hf_harv_r       map decider -> requesting player { r reason }  a refused harvester action
+	  mods.hf_show     client -> host  { c case, i item, m 1|0, s section }   mount / unmount a showcase item
+	  mods.hf_show_map host -> all     { c, m map }            what a showcase displays now
+
+	The alarm: its stock toggle flips is_on in the furniture's record; the toggle runs at the authority of the player's current map
+	(Hideout Furniture's adapter, coop_mods_hf.device_toggle) and the hf_data mirror carries the new state.
+
+	  mods.hft_alarm       player -> authority of his map   { o alarm }                      (id in host numbering)
+
+	The trading computer (bind_trading_computer.script, ui_trading_computer.script): the computer lists traders up to
+	MAX_TRADER_DISTANCE (150 m) away and opens the stock trade with one (npc:start_trade). A player's deal goes to the decider of
+	his level (coop_trade.cpp host_apply): without a permit it needs a talk with the trader and his character by it, and his
+	window closes 3 m from the trader. Remote trade with any NPC stays impossible without a permit.
+
+	  mods.tcomp_permit    player -> decider of his level  { c computer, t trader }            (ids in host numbering)
+	  mods.tcomp_permit_r  decider -> the requester        { ok = true, c, t, ttl ms } | { ok = false, t, r reason }
+
+	Decider (co-op: the host's process; server: the map server of his level, the world server passes the request on, core.on
+	"host"): a real trading computer here (its section binds bind_trading_computer or opens ui_trading_computer), his character
+	at it (REACH), a trader the computer lists (alive, not an enemy of that player, not a player or companion, not on the mod's
+	black list, within the mod's range of the computer) and no emission or psi storm. Every check goes through coop_trust
+	and refuses in any mode: without a permit the stock rules stand, so a "log" pass would hand out remote trade. A granted request is kept
+	GRANT_MS for the engine: take_grant(peer, trader), called by coop_trade.cpp when that player's trade window with that trader
+	opens on the decider, takes it once; the engine then keeps the permit while the window is open (xrCoop/coop_trade_permit.h:
+	the same player and trader, not expired, his character still at the computer).
+
+	Player's machine (coop_mode.is_player_mirror): open_trade_by_id asks first and opens the window when the permit comes;
+	window_grant(trader), called by coop_trade.cpp as that window opens, hands the engine the computer and the time left (the
+	window stays open while he stands at the computer, not at the trader). Without the computer window of this machine at
+	hand (another script opens a trade, he walked away from the computer) the mod's own path runs: the stock rules.
+	The co-op host's own player and single player: unchanged (their trade is local, as in single player).
+	Saved: each player's choice of trader per computer (coop_gamma_trading_choices, a personal record of coop_mods_pdata, in
+	host numbering); events: mods.tcomp_permit, mods.tcomp_permit_r.
+--]]
+
+local tostring, tonumber, type, pcall, pairs, next = tostring, tonumber, type, pcall, pairs, next
+local math_floor, math_huge = math.floor, math.huge
+
+local core = coop_mods_core
+local MODULE = "bind_trading_computer"
+local UI_MODULE = "ui_trading_computer"
+local BINDING = "bind_trading_computer.init"
+local UI_ENTRY = "ui_trading_computer.start_dialog"
+local REACH = 6 -- metres: his character by the computer on the decider (xrCoop/coop_trade_permit.h kMaxReach)
+local RANGE = 150 -- metres: the computer to the trader when the mod's MAX_TRADER_DISTANCE cannot be read
+local GRANT_MS = 15000 -- the decider keeps a grant this long for the trade window to open
+local PERMIT_MS = 600000 -- the permit and the window grant (kMaxTtlMs)
+local ASK_MS = 15000 -- the player's machine waits this long for the answer
+local REASONS = { ids = "ids", computer = "computer", near = "near", trader = "trader", range = "range", signal = "signal" }
+
+local st = { asked = 0, granted = 0, refused = 0, taken = 0, sent = 0, answers = 0, opened = 0, windows = 0 }
+local grants = {} -- decider: peer -> { c computer, t trader, at, avatar }
+local windows = {} -- player's machine: trader (local id) -> { c computer (local id), ttl, at }
+local pending = nil -- player's machine: { c, t, at, open } of the one request in flight
+local computer_open = nil -- player's machine: the computer whose window this machine opened last (local id)
+
+local function request_id(value)
+	local id = core.object_id(value, false, true)
+	return id and core.object_id(core.lid(id), false, true) or nil
+end
+
+local function age(at)
+	local d = time_global() - at
+	return d >= 0 and d or math_huge -- a clock that went back (a new level) makes it old
+end
+
+-- Refused in every mode (see the header): coop_trust guards each permit check, so it is counted, its line says "dropped"
+-- and no policy row can let it through.
+local function checked(check, ok, from, id)
+	return coop_trust.guard(check, not not ok, "player #%s, object %s", tostring(from), tostring(id))
+end
+
+local function distance(a, b)
+	local ok, d = pcall(function() return a:position():distance_to(b:position()) end)
+	if ok and type(d) == "number" and d == d then return d end
+end
+
+local function section_of(obj)
+	local ok, s = pcall(function() return obj:section() end)
+	return ok and type(s) == "string" and s or nil
+end
+
+-- A trading computer of Gadgets: its section binds the mod's binder or opens the mod's window.
+local function is_computer(obj)
+	local sec = obj and section_of(obj)
+	if not sec then return false end
+	return ini_sys:r_string_ex(sec, "script_binding") == BINDING or ini_sys:r_string_ex(sec, "ui_on_interaction") == UI_ENTRY
+end
+
+-- The mod's range of the computer (its file local; nil there switches the mod's limit off, ours stays).
+local function range()
+	local m = core.mod(MODULE)
+	local v = m and tonumber((core.find_local(m, "MAX_TRADER_DISTANCE")))
+	if v and v > 0 and v < math_huge then return v end
+	return RANGE
+end
+
+-- The mod's faction check uses the requesting player's character on this map.
+local function enemies(player, npc)
+	local gr = core.mod("game_relations")
+	local f = gr and gr.is_factions_enemies
+	if type(f) ~= "function" then return true end
+	local pc = rawget(_G, "coop_npc_player_community")
+	local okm, mine = pcall(function()
+		if type(pc) == "function" then return pc(player) end
+		return ((player:character_community() or ""):gsub("^actor_", ""))
+	end)
+	local okh, his = pcall(function() return npc:character_community() end)
+	if not (okm and okh and type(mine) == "string" and mine ~= "" and mine ~= "none"
+		and type(his) == "string" and his ~= "" and his ~= "none") then return true end
+	local ok, res = pcall(function()
+		if type(gr.is_valid) == "function" and not (gr.is_valid(mine) and gr.is_valid(his)) then return true end
+		return f(mine, his)
+	end)
+	return not ok or res ~= false
+end
+
+-- A trader the computer lists and a character the engine prices (CAI_Trader, CAI_Stalker).
+local function listed(npc, id, player)
+	if core.peer_of(id) ~= nil then return false end -- a player's character
+	local ok, cls = pcall(function() return npc:clsid() end)
+	if not ok or cls == nil then return false end
+	local trades = IsTrader ~= nil and IsTrader(nil, cls) == true
+	if not trades then
+		if not (IsStalker ~= nil and IsStalker(nil, cls) == true) then return false end
+		local ok1, flag = pcall(function() return npc:is_trader() end)
+		trades = ok1 and flag == true
+		local u = not trades and core.mod("utils_obj")
+		local f = u and core.fn(u, "is_trader")
+		if f then
+			local ok2, flag2 = pcall(f, npc)
+			trades = ok2 and flag2 == true
+		end
+	end
+	if not trades then return false end
+	local okc, mate = pcall(function() return npc:has_info("npcx_is_companion") end)
+	if okc and mate then return false end
+	if enemies(player, npc) then return false end
+	local oka, alive = pcall(function() return npc:alive() end)
+	if not (oka and alive == true) then return false end -- the engine never trades with the dead
+	local m = core.mod(MODULE)
+	local black = m and rawget(m, "trader_to_blacklist")
+	return not (type(black) == "table" and black[section_of(npc)] == true)
+end
+
+-- The mod's own word: no connection in an emission or a psi storm (the decider's world).
+local function blocked()
+	local m = core.mod(MODULE)
+	local f = m and core.fn(m, "is_connection_blocked")
+	if not f then return false end
+	local ok, res = pcall(f)
+	return ok and res == true
+end
+
+-------------------------------------------------------------------------------
+-- Decider
+-------------------------------------------------------------------------------
+local function refuse(from, why, trader_id)
+	st.refused = st.refused + 1
+	core.log("tcomp", "permit for player #%s refused: %s", tostring(from), why)
+	return core.to_peer(from, "tcomp_permit_r", { ok = false, t = trader_id and core.hid(trader_id) or nil, r = why })
+end
+
+local function host_permit(t, from)
+	st.asked = st.asked + 1
+	local cid, tid = request_id(t.c), request_id(t.t)
+	if not checked("tcomp_permit_ids", cid ~= nil and tid ~= nil and cid ~= tid, from, tid) then
+		return refuse(from, "ids", tid)
+	end
+	local computer, trader, player = level.object_by_id(cid), level.object_by_id(tid), core.avatar(from)
+	if not checked("tcomp_permit_computer", computer ~= nil and is_computer(computer), from, cid) then
+		return refuse(from, "computer", tid)
+	end
+	local d = player and distance(computer, player)
+	if not checked("tcomp_permit_near", coop_mode.where(from) == "here" and d ~= nil and d <= REACH, from, cid) then
+		return refuse(from, "near", tid)
+	end
+	if not checked("tcomp_permit_trader", trader ~= nil and listed(trader, tid, player), from, tid) then
+		return refuse(from, "trader", tid)
+	end
+	local far = distance(computer, trader)
+	if not checked("tcomp_permit_range", far ~= nil and far <= range(), from, tid) then return refuse(from, "range", tid) end
+	if not checked("tcomp_permit_signal", not blocked(), from, cid) then return refuse(from, "signal", tid) end
+	grants[from] = { c = cid, t = tid, at = time_global(), avatar = player:id() }
+	st.granted = st.granted + 1
+	core.log("tcomp", "player #%s may trade with %s through computer %s", tostring(from), tostring(tid), tostring(cid))
+	return core.to_peer(from, "tcomp_permit_r", { ok = true, c = core.hid(cid), t = core.hid(tid), ttl = PERMIT_MS })
+end
+
+-- Leaving takes the avatar offline after removing its peer mapping. Match the grant's saved avatar id.
+local function on_npc_net_destroy(npc)
+	if not next(grants) then return end
+	local id = npc:id()
+	for peer, grant in pairs(grants) do
+		if grant.avatar == id then grants[peer] = nil end
+	end
+end
+
+-- coop_trade.cpp (the decider): player `peer`'s trade window with `trader` opened here. His grant for it, taken once:
+-- the computer's id, the permit's time in ms and its reach. Nothing when there is none, it names another trader or is older
+-- than GRANT_MS.
+function take_grant(peer, trader)
+	local g = type(peer) == "number" and grants[peer] or nil
+	if not g then return nil end
+	if age(g.at) > GRANT_MS then
+		grants[peer] = nil
+		return nil
+	end
+	if g.t ~= trader then return nil end
+	grants[peer] = nil
+	st.taken = st.taken + 1
+	return g.c, PERMIT_MS, REACH
+end
+
+-------------------------------------------------------------------------------
+-- Player's machine
+-------------------------------------------------------------------------------
+-- The computer whose window this machine opened, while the actor stands at it.
+local function computer_at_hand()
+	local id = computer_open
+	local obj = id and level.object_by_id(id)
+	local me = db.actor
+	local d = obj and me and distance(obj, me)
+	if d and d <= REACH then return id end
+end
+
+local function ask(trader_id, open)
+	local cid = computer_at_hand()
+	if not cid then return open(trader_id) end -- not through a computer at hand: the mod's own path, the stock rules
+	local p = pending
+	if p and p.t == trader_id and age(p.at) <= ASK_MS then return end -- a second click while waiting
+	pending = { c = cid, t = trader_id, at = time_global(), open = open }
+	st.sent = st.sent + 1
+	core.to_host("tcomp_permit", { c = core.hid(cid), t = core.hid(trader_id) })
+end
+
+local function on_answer(t)
+	st.answers = st.answers + 1
+	local p = pending
+	if not p then return end
+	if age(p.at) > ASK_MS then
+		pending = nil
+		return
+	end
+	local trader = request_id(t.t)
+	if trader ~= p.t then return end -- an answer about another trader
+	if t.ok ~= true then
+		pending = nil
+		core.log("tcomp", "trade with %s through a computer refused by the decider: %s", tostring(p.t), REASONS[t.r] or "?")
+		return core.hud("st_coop_trade_no_trader", "Trade failed: the trader does not trade now")
+	end
+	if request_id(t.c) ~= p.c then return end
+	pending = nil
+	local ttl = tonumber(t.ttl)
+	if not (ttl and ttl >= 1) then ttl = PERMIT_MS end
+	for id, w in pairs(windows) do
+		if age(w.at) > w.ttl then windows[id] = nil end
+	end
+	windows[p.t] = { c = p.c, ttl = ttl < PERMIT_MS and math_floor(ttl) or PERMIT_MS, at = time_global() }
+	st.opened = st.opened + 1
+	return p.open(p.t)
+end
+
+-- coop_trade.cpp (the player's machine): his trade window with `trader` (local id) opens. The grant this machine got for it,
+-- taken once: the computer's id (local) and the ms left.
+function window_grant(trader)
+	local w = type(trader) == "number" and windows[trader] or nil
+	if not w then return nil end
+	windows[trader] = nil
+	local left = w.ttl - age(w.at)
+	if not (left >= 1) then return nil end
+	st.windows = st.windows + 1
+	return w.c, math_floor(left)
+end
+
+-------------------------------------------------------------------------------
+-- Install
+-------------------------------------------------------------------------------
+local function install_alarm()
+	local binder = core.mod("bind_alarm_system")
+	local label = "bind_alarm_system.toggle_alarm_system"
+	if not core.wrap(binder, "toggle_alarm_system", label, nil, "bind_alarm_system", { required = false }) then return end
+	local toggle = coop_mods_hf.device_toggle("bind_alarm_system.init", "hft_alarm")
+	if not toggle then return end
+	core.set_limit("hft_alarm", 5, 2)
+	local registered = core.on("hft_alarm", toggle, "host")
+	if not core.wrap(nil, "handler", label, nil, "bind_alarm_system",
+		{ required = true, present = not not registered, reason = "could not register hft_alarm" }) then return end
+	core.wrap(binder, "toggle_alarm_system", label, coop_mods_hf.toggle_request("hft_alarm", toggle))
+end
+
+-- The freezing of the gadgets' binders goes through Hideout Furniture's request, as for the furniture's own.
+local function install_frozen()
+	local alarm = rawget(_G, "bind_alarm_system") and core.mod("bind_alarm_system")
+	if alarm then coop_mods_hf.freeze_class(alarm, "alarm_system_wrapper", "bind_alarm_system") end
+	local harvester = rawget(_G, "bind_artifact_harvester") and core.mod("bind_artifact_harvester")
+	if harvester then coop_mods_hf.freeze_class(harvester, "artifact_harvester_wrapper", "bind_artifact_harvester") end
+	local computer = rawget(_G, MODULE) and core.mod(MODULE)
+	if computer then coop_mods_hf.freeze_class(computer, "trading_computer_wrapper", MODULE) end
+end
+
+local choices = {} -- host-numbered device id -> host-numbered trader id
+-- The choices of a save loaded with no session yet, nil when none waits. A co-op
+-- host loads its save, then starts hosting (coop_manager.cpp autostart waits for
+-- level_ready; the in-game Host comes later still).
+local pending_choices = nil
+local CHOICES = "coop_gamma_trading_choices"
+local installed = {}
+local pdata = coop_mods_pdata
+
+local function player_active()
+	return core.active() and coop_mode.actor_is_player()
+end
+
+-- The <script> probe and status label of each mod as before ("pdata_gamma.<script>", optional), the error reported under
+-- the same tag.
+local function install(name, step)
+	if installed[name] then return end
+	local ok, why = pcall(function()
+		local module = core.mod(name)
+		if not core.wrap(module, "<script>", "pdata_gamma." .. name, nil, name, { required = false }) then return end
+		step(module)
+		installed[name] = true
+	end)
+	if not ok then core.report("pdata_gamma", name, why) end
+end
+
+-- player_active(), first taking up the choices of a save loaded before the
+-- session. Every use of choices asks it, so none reads or replaces them before.
+local function own_choices()
+	if not player_active() then return false end
+	if pending_choices then choices, pending_choices = pending_choices, nil end
+	return true
+end
+
+local function computers(module)
+	pdata.register(CHOICES, { get = function() own_choices() return choices end })
+	local function restore(m)
+		local saved = type(m) == "table" and type(m[CHOICES]) == "table" and m[CHOICES] or {}
+		if player_active() then choices = saved end
+		-- No session yet: kept for it. Stand b57h: dropped here, the session fell
+		-- back to the furniture's stale stock value, the next save wrote {}.
+		pending_choices = not core.active() and saved or nil
+	end
+	-- After pdata replaced m_data, before the load_state callbacks.
+	pdata.on_loaded("bind_trading_computer.pdata_restore", function(m, passed)
+		if passed then restore(m) end
+	end)
+	RegisterScriptCallback("load_state", restore) -- also the co-op owner's ordinary save
+	RegisterScriptCallback("save_state", function(m)
+		if own_choices() then m[CHOICES] = choices end
+	end)
+	core.wrap(module, "get_last_selected_trader", "bind_trading_computer.get_last_selected_trader", function(orig)
+		return function(id, ...)
+			if not own_choices() then return orig(id, ...) end
+			if not core.object_id(id) then return nil end
+			local device = core.hid(id)
+			if not core.object_id(device) then return nil end
+			local trader = choices[device]
+			-- Older saves kept the owner's choice on the furniture itself.
+			if trader == nil and not coop_mode.is_player_mirror() then return orig(id, ...) end
+			if not core.object_id(trader) then return nil end
+			local local_id = core.lid(trader)
+			return core.object_id(local_id) and local_id or nil
+		end
+	end)
+	core.wrap(module, "set_last_selected_trader", "bind_trading_computer.set_last_selected_trader", function(orig)
+		return function(id, trader, ...)
+			if not own_choices() then return orig(id, trader, ...) end
+			-- Local UI preferences, not a client request or authority to trade.
+			-- Both ids cross the save boundary in host numbering.
+			trader = tonumber(trader)
+			if not core.object_id(id) or not core.object_id(trader) then return end
+			local device, selected = core.hid(id), core.hid(trader)
+			if core.object_id(device) and core.object_id(selected) then choices[device] = selected end
+		end
+	end)
+end
+
+local function install_open(m)
+	core.wrap(m, "open_trade_by_id", MODULE .. ".open_trade_by_id", function(orig)
+		return function(trader_id, ...)
+			if not (core.active() and coop_mode.is_player_mirror()) then return orig(trader_id, ...) end
+			local id = core.object_id(trader_id, false, true)
+			if not id then return orig(trader_id, ...) end
+			return ask(id, orig)
+		end
+	end, MODULE, { required = false })
+end
+
+local function install_ui()
+	local ui = core.mod(UI_MODULE)
+	core.wrap(ui, "start_dialog", UI_MODULE .. ".start_dialog", function(orig)
+		return function(obj_id, ...)
+			computer_open = core.object_id(obj_id, false, true)
+			return orig(obj_id, ...)
+		end
+	end, UI_MODULE, { required = true })
+end
+
+-------------------------------------------------------------------------------
+-- The artefact harvester (bind_artifact_harvester) and the weapon showcase (weapon_showcase), on Hideout Furniture's shared
+-- requests (coop_mods_hf: refuse, checked, request_id, run_level_action, near_ok, the hidden boxes, the data mirror)
+-------------------------------------------------------------------------------
+local hf_mod = coop_mods_hf
+local furniture_data
+local show = { orig_spawn = nil, orig_remove = nil }
+
+-- weapon_showcase.script keeps three globals (guns per case, their slots, their sections); made when missing.
+local WS_TABLES = { "weapon_displays", "weapon_display_slots", "weapon_display_sections" }
+local function ws_tables(ws)
+	for _, key in ipairs(WS_TABLES) do
+		if not ws[key] then ws[key] = {} end -- a saved false is "none" too, as the mod treats it
+	end
+	return ws[WS_TABLES[1]], ws[WS_TABLES[2]], ws[WS_TABLES[3]]
+end
+
+-- The slot of a case that shows `world_id` ("" when none).
+local function slot_of(case_slots, world_id)
+	for slot, shown in pairs(case_slots) do
+		if shown == world_id then return tostring(slot) end
+	end
+	return ""
+end
+
+-- "item:world:slot:section|..." for one case.
+local function encode_case(ws, case_id)
+	local guns, slots, secs = ws_tables(ws)
+	local case = guns[case_id]
+	if type(case) ~= "table" then return "" end
+	local case_slots, case_secs = slots[case_id] or {}, secs[case_id] or {}
+	local parts = {}
+	for item_id, world_id in pairs(case) do
+		local fields = { tostring(item_id), tostring(world_id), slot_of(case_slots, world_id), tostring(case_secs[item_id] or "") }
+		parts[#parts + 1] = table.concat(fields, ":")
+	end
+	return table.concat(parts, "|")
+end
+
+local function apply_case(ws, case_id, map)
+	local guns, slots, secs = ws_tables(ws)
+	if map == "" then
+		guns[case_id], slots[case_id], secs[case_id] = nil, nil, nil
+		return
+	end
+	local g, sl, sc = {}, {}, {}
+	for entry in map:gmatch("[^|]+") do
+		local a, b, c, d = entry:match("^(%d+):(%d+):(%d*):(.*)$")
+		local item_id, world_id = tonumber(a), tonumber(b)
+		if item_id and world_id then
+			g[item_id] = world_id
+			if tonumber(c) then sl[tonumber(c)] = world_id end
+			if d and d ~= "" then sc[item_id] = d end
+		end
+	end
+	guns[case_id], slots[case_id], secs[case_id] = g, sl, sc
+end
+
+local function publish_case(ws, case_id)
+	if core.active() and coop_mode.writes(case_id) then core.publish("hf_show_map", { c = case_id, m = encode_case(ws, case_id) }) end
+end
+
+-- The map decider has the device, its hidden box and the player's inventory.
+-- In the server mode the world passes the request there and keeps the published device data.
+local harv_ops = {} -- device id -> initiating peer, character and progress of an unfinished demount
+local harv = {}
+
+function harv.is_device(obj)
+	if not obj then return false end
+	local sec = obj:section()
+	return sec == "placeable_artifact_harvester" or ini_sys:r_string_ex(sec, "script_binding") == "bind_artifact_harvester.init"
+end
+
+-- Hideout Furniture's box request for a harvester: the requester's character by the device, on its map.
+function harv.box_check(t, from, obj)
+	local who = core.avatar(from)
+	return hf_mod.checked("hf_harv_box", harv.is_device(obj) and who and coop_mode.where(from) == "here"
+		and hf_mod.near_ok(obj, who), from, hf_mod.request_id(t.o))
+end
+
+local function harvester_feedback(reason)
+	if reason == "section" then
+		actor_menu.set_msg(1, "Only configured artifacts can be inserted.", 3)
+	elseif reason == "condition" then
+		actor_menu.set_msg(1, "Artifact condition is too low for one production cycle.", 3)
+	elseif reason == "occupied" then
+		actor_menu.set_msg(1, "This harvester accepts exactly one input artifact.", 3)
+	else
+		core.hud("st_coop_guard_failed")
+	end
+end
+
+local function harvester_refusal(from, reason)
+	hf_mod.refuse("harvester", from, reason)
+	if from == core.self_peer() and coop_mode.actor_is_player() then return harvester_feedback(reason) end
+	return core.to_peer(from, "hf_harv_r", { r = reason })
+end
+
+local function harvester_target(t, from, check)
+	local id = hf_mod.request_id(t.o)
+	if not hf_mod.checked(check .. "_id", id ~= nil, from, id) then return nil, nil, "device" end
+	local obj, player = level.object_by_id(id), core.avatar(from)
+	if not hf_mod.checked(check .. "_device", harv.is_device(obj) and alife_object(id) ~= nil, from, id) then
+		return nil, nil, "device"
+	end
+	if not coop_mode.writes(id) then return nil, nil, "device" end
+	if not hf_mod.checked(check .. "_near", player and coop_mode.where(from) == "here" and hf_mod.near_ok(obj, player), from, id) then
+		return nil, nil, "reach"
+	end
+	return obj, player
+end
+
+local function harvester_box(obj)
+	local id = harv.stash_id(obj:id())
+	local box = id and level.object_by_id(id)
+	local content = id and alife_object(id)
+	local section = ini_sys:r_string_ex(obj:section(), "integrated_storage")
+	if box and content and section == box:section() and IsInvbox(box) then return box end
+end
+
+-- Pure validation for the preview and the action. The condition predicate from
+-- Gadgets reads the object's current condition without changing it.
+local function harvester_insert_reason(id, item)
+	local sec = item:section()
+	if not harv.valid_section(sec) or ini_sys:r_bool_ex(sec, "quest_item", false) then return "section" end
+	if not harv.reaches_first(sec, item:id()) then return "condition" end
+	local d = furniture_data.get_data(id) or {}
+	local active = core.object_id(d.artifact_item_id, false, true)
+	if active and active ~= item:id() and alife_object(active) then
+		local cond = harv.item_condition(active)
+		if cond == nil or cond > 0 then return "occupied" end
+	end
+end
+
+local function host_harvester_insert(t, from)
+	local obj, player, reason = harvester_target(t, from, "hf_harv_insert")
+	if not obj then return harvester_refusal(from, reason) end
+	local id, item_id = obj:id(), hf_mod.request_id(t.i)
+	if not hf_mod.checked("hf_harv_insert_item_id", item_id ~= nil, from, id) then return harvester_refusal(from, "item") end
+	local item, se = level.object_by_id(item_id), alife_object(item_id)
+	if not hf_mod.checked("hf_harv_insert_owner", item and se and se.parent_id == player:id(), from, item_id) then
+		return harvester_refusal(from, "item")
+	end
+	local box = harvester_box(obj)
+	if not hf_mod.checked("hf_harv_insert_box", box ~= nil, from, id) then return harvester_refusal(from, "device") end
+	if not (coop_mode.writes(box:id()) and coop_mode.writes(item_id)) then return harvester_refusal(from, "device") end
+	if harv_ops[id] then return harvester_refusal(from, "busy") end
+	reason = harvester_insert_reason(id, item)
+	if not hf_mod.checked("hf_harv_insert_valid", reason == nil, from, item_id) then return harvester_refusal(from, reason) end
+	player:transfer_item(item, box)
+	if se.parent_id ~= box:id() then return harvester_refusal(from, "transfer") end
+	harv.clear_active(id) -- also discards a stale or spent input lock
+	local ok, err = core.as_player(player, harv.after, box:id(), item, "loot", EDDListType.iActorBag)
+	if not ok then core.report("hf", "harvester start", err) end
+end
+
+local function finish_harvester_demount(obj, box, player, section, op)
+	local id = obj:id()
+	if box then
+		local contents = {}
+		box:iterate_inventory_box(function(_, item) contents[#contents + 1] = item:id() end, box)
+		for _, item_id in ipairs(contents) do
+			local item, se = level.object_by_id(item_id), alife_object(item_id)
+			if item and se and se.parent_id == box:id() then box:transfer_item(item, player) end
+			if not (se and se.parent_id == player:id()) then return false end
+			op.moved = true
+		end
+		if not box:is_inv_box_empty() then return false end
+	end
+	if not op.packed then
+		local packed = alife_create_item(section, player)
+		if not packed then return false end
+		op.packed = true
+	end
+	if box then
+		local box_id = box:id()
+		alife_release_id(box_id)
+		if alife_object(box_id) then return false end
+	end
+	harv.set_mapping(id, nil)
+	harv.remove_display(id)
+	alife_release_id(id)
+	if alife_object(id) then return false end
+	hf_mod.packed_up(id)
+	return true
+end
+
+function harv.demount(t, from)
+	local obj, player, reason = harvester_target(t, from, "hf_harv_demount")
+	if not obj then return harvester_refusal(from, reason) end
+	local id = obj:id()
+	local data = furniture_data.get_data(id) or {}
+	local section = ini_sys:r_string_ex(obj:section(), "item_section")
+	local pickable = not data.is_world_obj and section and ini_sys:section_exist(section)
+	if not hf_mod.checked("hf_harv_demount_pickable", pickable, from, id) then return harvester_refusal(from, "device") end
+	local box, box_id = harvester_box(obj), harv.stash_id(id)
+	if box_id and alife_object(box_id) and not box then return harvester_refusal(from, "busy") end
+	if not coop_mode.writes(player:id()) or (box and not coop_mode.writes(box:id())) then
+		return harvester_refusal(from, "busy")
+	end
+	local op = harv_ops[id]
+	if op and (op.busy or op.from ~= from or op.actor ~= player:id()) then return harvester_refusal(from, "busy") end
+	op = op or { from = from, actor = player:id() }
+	harv_ops[id], op.busy = op, true
+	local ok, packed = pcall(finish_harvester_demount, obj, box, player, section, op)
+	op.busy = false
+	if (ok and packed) or not (op.moved or op.packed) or not alife_object(id) then harv_ops[id] = nil end
+	if ok and packed then return true end
+	if not ok then core.report("hf", "harvester demount", packed) end
+	return harvester_refusal(from, "transfer")
+end
+
+function harv.request_demount(obj)
+	return hf_mod.run_level_action("hf_harv_demount", harv.demount, { o = core.hid(obj:id()) })
+end
+
+-- An entry of coop_route's tick service, every 1 s (HOT-8).
+local function harvester_watch()
+	if not core.active() then return end
+	for id, box_id in pairs(harv.links()) do
+		if level.object_by_id(id) and level.object_by_id(box_id) and coop_mode.writes(id) and coop_mode.writes(box_id) then
+			local d = furniture_data.get_data(id) or {}
+			local active = core.object_id(d.artifact_item_id, false, true)
+			local item, se = active and level.object_by_id(active), active and alife_object(active)
+			if item and se and se.parent_id ~= box_id then harv.after(box_id, item, "loot", nil) end
+		end
+	end
+end
+
+local function install_harvester_binder(cls, base)
+	local function writes_harvester(id)
+		if coop_mode.is_player_mirror() or not coop_mode.writes(id) then return false end
+		local box = harv.stash_id(id)
+		return not box or not alife_object(box) or coop_mode.writes(box)
+	end
+	-- Keep the mod's constructor (including super and the local wrapper registry),
+	-- but gate its two world steps where the constructor calls them.
+	local function guard_init(name, read)
+		local fn, holder, index = core.upvalue(cls.__init, name)
+		if not core.wrap(nil, name, "bind_artifact_harvester.artifact_harvester_wrapper.__init", nil, "bind_artifact_harvester",
+			{ required = true, present = holder ~= nil and type(fn) == "function", reason = "callable upvalue unavailable" }) then return end
+		local label = "bind_artifact_harvester.artifact_harvester_wrapper.__init." .. name
+		if not core.wrap_upvalue(fn, holder, index, label, function(orig)
+			return function(id, ...)
+				if not core.active() or writes_harvester(id) then return orig(id, ...) end
+				if read then return furniture_data.get_data(id) or {} end
+			end
+		end) then core.report("trade computer", label, "attachment failed") end
+	end
+	guard_init("ensure_defaults", true)
+	guard_init("sync_display_for_active", false)
+	local running, holder, index = core.upvalue(cls.refresh_sound_state, "is_production_running")
+	if holder then
+		local minimum = core.upvalue(running, "MIN_ACTIVE_CONDITION")
+		local label = "bind_artifact_harvester.artifact_harvester_wrapper.refresh_sound_state.is_production_running"
+		if not core.wrap_upvalue(running, holder, index, label, function(orig)
+			return function(d)
+				if not (core.active() and coop_mode.is_player_mirror()) then return orig(d) end
+				local sec = d.artifact_section
+				return core.object_id(d.artifact_item_id, false, true) and harv.valid_section(sec) and (tonumber(d.artifact_condition) or 0) > minimum
+			end
+		end) then core.report("trade computer", label, "attachment failed") end
+	else
+		core.wrap(nil, "is_production_running", "bind_artifact_harvester.artifact_harvester_wrapper.refresh_sound_state",
+			nil, "bind_artifact_harvester", { required = true, present = false, reason = "upvalue unavailable" })
+	end
+	core.wrap(cls, "update", "bind_artifact_harvester.artifact_harvester_wrapper.update", function(orig)
+		return function(self, delta, ...)
+			if not core.active() or (self.object and writes_harvester(self.object:id())) then return orig(self, delta, ...) end
+			base.update(self, delta)
+			if coop_mode.is_player_mirror() then
+				self:refresh_sound_state()
+				self:refresh_progress_display()
+			end
+		end
+	end)
+	local registry = core.upvalue(cls.net_destroy, "harvester_wrappers")
+	core.wrap(cls, "net_destroy", "bind_artifact_harvester.artifact_harvester_wrapper.net_destroy", function(orig)
+		return function(self, ...)
+			if not core.active() then return orig(self, ...) end
+			local id = self.object:id()
+			if self.snd_hum and self.snd_hum:playing() then self.snd_hum:stop() end
+			RemoveTimeEvent("hf_artifact_harvester_stash", "open_" .. tostring(id))
+			self:apply_display_number(0, false)
+			if registry and rawequal(registry[id], self) then registry[id] = nil end
+			return base.net_destroy(self, ...)
+		end
+	end)
+end
+
+local function install_harvester_inventory(before)
+	local bags = core.upvalue(before, "valid_actor_bags")
+	local function in_window(case_id)
+		local obj = case_id and level.object_by_id(case_id)
+		if harv.is_device(obj) then return case_id end
+		-- Search the links read-only. The mod's lookup would cache a reverse link.
+		for id, box_id in pairs(harv.links()) do if box_id == case_id then return id end end
+	end
+	core.swap_callback("ActorMenu_on_item_before_move", before, function(flags, case_id, item, mode, bag)
+		if not core.active() then return before(flags, case_id, item, mode, bag) end
+		if not (flags and flags.ret_value and item and mode == "loot" and bags[bag]) then return end
+		local id = in_window(case_id)
+		local reason = id and harvester_insert_reason(id, item)
+		if reason then
+			flags.ret_value = false
+			harvester_feedback(reason)
+		end
+	end)
+	core.swap_callback("ActorMenu_on_item_after_move", harv.after, function(case_id, item, mode, bag)
+		if not core.active() then return harv.after(case_id, item, mode, bag) end
+		local id = not bags[bag] and in_window(case_id)
+		if id and coop_mode.writes(id) and coop_mode.writes(case_id) then
+			return harv.after(case_id, item, mode, bag)
+		end
+	end)
+	local ui = core.mod("ui_inventory")
+	core.wrap(ui and ui.UIInventory, "Action_Move", "ui_inventory.UIInventory.Action_Move (harvester)", function(orig)
+		return function(self, item, bag, ...)
+			local id = core.active() and self.mode == "loot" and (bag == "actor_bag" or bag == "actor_equ")
+				and in_window(self.npc_id)
+			if not id then return orig(self, item, bag, ...) end
+			item = self:CheckItem(item, "Action_Move")
+			if not item then return end
+			local reason = harvester_insert_reason(id, item)
+			if reason then return harvester_feedback(reason) end
+			return hf_mod.run_level_action("hf_harv_insert", host_harvester_insert, { o = core.hid(id), i = core.hid(item:id()) })
+		end
+	end)
+end
+
+local function install_harvester()
+	local bh = core.mod("bind_artifact_harvester")
+	if not core.wrap(bh, "<script>", "bind_artifact_harvester", nil, "bind_artifact_harvester", { required = false }) then return end
+	local cls = bh and bh.artifact_harvester_wrapper
+	local has_class = core.wrap(nil, "artifact_harvester_wrapper", "bind_artifact_harvester.artifact_harvester_wrapper",
+		nil, "bind_artifact_harvester", { required = true, present = not not cls, reason = "class unavailable" })
+	local base = hf_mod.require_binder_base()
+	local _, open = core.wrap(bh, "open_harvester_stash", "bind_artifact_harvester.open_harvester_stash",
+		nil, "bind_artifact_harvester", { required = true })
+	local _, save = core.wrap(bh, "harvester_save_state", "bind_artifact_harvester.harvester_save_state",
+		nil, "bind_artifact_harvester", { required = true })
+	furniture_data = hf_mod.require_furniture_data()
+	if not (has_class and base and open and save and furniture_data) then return end
+	local before = core.find_local(bh, "on_item_before_move")
+	harv.after = core.find_local(bh, "on_item_after_move")
+	local get_or_create = core.upvalue(open, "get_or_create_harvester_stash")
+	harv.set_mapping = core.upvalue(get_or_create, "set_stash_mapping")
+	harv.reaches_first = core.upvalue(before, "can_reach_first_spawn")
+	harv.valid_section = core.upvalue(before, "is_valid_artifact_section")
+	harv.item_condition = core.upvalue(before, "get_item_condition_and_setter")
+	harv.clear_active = core.upvalue(harv.after, "clear_active")
+	harv.remove_display = core.upvalue(harv.after, "remove_display")
+	for name, present in pairs({
+		set_stash_mapping = not not harv.set_mapping,
+		can_reach_first_spawn = not not harv.reaches_first,
+		is_valid_artifact_section = not not harv.valid_section,
+		get_item_condition_and_setter = not not harv.item_condition,
+		clear_active = not not harv.clear_active,
+		remove_display = not not harv.remove_display,
+	}) do
+		core.wrap(nil, name, "bind_artifact_harvester", nil, "bind_artifact_harvester",
+			{ required = true, present = present, reason = "upvalue unavailable" })
+	end
+	if not (harv.set_mapping and harv.reaches_first and harv.valid_section and harv.item_condition
+		and harv.clear_active and harv.remove_display) then error("unsupported artifact harvester bindings", 0) end
+	function harv.links()
+		local m = {}
+		save(m)
+		return m.harvester_stashes
+	end
+	function harv.stash_id(id) return harv.links()[id] end
+	hf_mod.add_box("harvester", function(obj)
+		local box_id = get_or_create(obj, true)
+		if box_id then hf_mod.publish(obj:id()) end
+		return box_id
+	end)
+	core.wrap(bh, "open_harvester_stash", "bind_artifact_harvester.open_harvester_stash", function(orig)
+		return function(id, ...)
+			if not core.active() then return orig(id, ...) end
+			if coop_mode.is_player_mirror() then return hf_mod.box_ask("harvester", id, hf_mod.box_open) end
+			if coop_mode.writes(id) and coop_mode.actor_is_player() then
+				local result = orig(id, ...)
+				hf_mod.publish(id)
+				return result
+			end
+		end
+	end)
+	-- Registration is idempotent in Gadgets, including when its own start runs later.
+	bh.on_game_start()
+	install_harvester_binder(cls, base)
+	install_harvester_inventory(before)
+	core.on("hf_harv_insert", host_harvester_insert, "host")
+	core.on("hf_harv_demount", harv.demount, "host")
+	core.on("hf_harv_r", function(t) harvester_feedback(t.r) end, "player")
+	core.set_limit("hf_harv_insert", 6, 2, function(_, from) harvester_refusal(from, "busy") end)
+	core.set_limit("hf_harv_demount", 4, 1, function(_, from) harvester_refusal(from, "busy") end)
+	coop_route.every(1000, harvester_watch, core.active)
+	hf_mod.set_harvester({ is_device = harv.is_device, box_check = harv.box_check, stash_id = harv.stash_id,
+		set_mapping = harv.set_mapping, links = harv.links, after = harv.after, demount = harv.demount,
+		request_demount = harv.request_demount })
+	hf_mod.add_installed("hf_gadgets.harvester")
+end
+
+local function writes_display(case_id, world_id)
+	return coop_mode.writes(case_id) and (not world_id or not alife_object(world_id) or coop_mode.writes(world_id))
+end
+
+local function respawn_own_displays(ws, orig, ...)
+	local guns, slots, sections = ws_tables(ws)
+	local owned, keep = false, {}
+	for case_id, items in pairs(guns) do
+		local writes = coop_mode.writes(case_id)
+		if writes then
+			for _, world_id in pairs(items) do
+				if alife_object(world_id) and not coop_mode.writes(world_id) then
+					writes = false
+					break
+				end
+			end
+		end
+		if writes then
+			owned = true
+		else
+			keep[case_id] = { items, slots[case_id], sections[case_id] }
+		end
+	end
+	if not owned then return true end
+	for case_id in pairs(keep) do guns[case_id], slots[case_id], sections[case_id] = nil, nil, nil end
+	local ok, result = pcall(orig, ...)
+	-- Stock respawn replaces these tables. Keep rows for cases served by other writers.
+	guns, slots, sections = ws_tables(ws)
+	for case_id, rows in pairs(keep) do guns[case_id], slots[case_id], sections[case_id] = rows[1], rows[2], rows[3] end
+	if not ok then error(result, 0) end
+	return result
+end
+
+-- The case whose display copy `id` is (weapon_showcase.weapon_displays: case -> item -> display copy), nil for any other item.
+local function display_case_of(ws, id)
+	local guns = type(ws.weapon_displays) == "table" and ws.weapon_displays or {}
+	for case_id, items in pairs(guns) do
+		if type(items) == "table" then
+			for _, world_id in pairs(items) do
+				if world_id == id then return case_id end
+			end
+		end
+	end
+end
+
+local function install_gadgets()
+	local ws = core.mod("weapon_showcase")
+	local can_spawn = core.wrap(ws, "spawn_displayed_item", "weapon_showcase.spawn_displayed_item", nil, "weapon_showcase", { required = false })
+	local can_remove = core.wrap(ws, "remove_displayed_item", "weapon_showcase.remove_displayed_item", nil, "weapon_showcase", { required = false })
+	if ws then
+		core.wrap(ws, "respawn_weapon_displays", "weapon_showcase.respawn_weapon_displays", nil, "weapon_showcase", { required = true })
+	end
+	if not (can_spawn and can_remove) then return end
+	hf_mod.add_installed("hf_gadgets.showcase")
+	-- A display copy is a real weapon in its case, and the mod's veto runs only on
+	-- the picker's machine. The process that applies a move asks coop_mods_move_limits.admit first (engine admitted_move): every
+	-- move of a display copy is refused there, whoever asks and wherever it goes: into a container, and into a player's
+	-- character (admitted_move asks for that destination too, without held moves: §8a A21 E-3, tests/lua/test_move_rules_player.lua).
+	local limits = core.mod("coop_mods_move_limits")
+	if core.wrap(limits, "add_rule", "coop_mods_move_limits.add_rule", nil, "coop_mods_move_limits", { required = true }) then
+		-- asked before Hideout Furniture's capacity rule, which its adapter registered at its earlier start
+		local registered = limits.add_rule("hf_showcase_display", function(_, item)
+			if display_case_of(ws, item) ~= nil then return false, "a weapon showcase display copy" end
+		end, "hf_capacity")
+		if registered == false then core.report("hf", "register hf_showcase_display", "move rule rejected") end
+	end
+	core.wrap(ws, "spawn_displayed_item", "weapon_showcase.spawn_displayed_item", function(orig)
+		show.orig_spawn = orig
+		return function(case_id, item_id, gun_number, item_sec, ...)
+			if not core.active() then return orig(case_id, item_id, gun_number, item_sec, ...) end
+			if not coop_mode.writes(case_id) then
+				if coop_mode.is_player_mirror() then
+					core.to_host("hf_show", { c = core.hid(case_id), i = core.hid(item_id), m = 1, s = item_sec or "" })
+				end
+				return
+			end
+			local r = orig(case_id, item_id, gun_number, item_sec, ...)
+			publish_case(ws, case_id)
+			return r
+		end
+	end)
+	core.wrap(ws, "remove_displayed_item", "weapon_showcase.remove_displayed_item", function(orig)
+		show.orig_remove = orig
+		return function(item_id, world_item_id, case_id, ...)
+			if not core.active() then return orig(item_id, world_item_id, case_id, ...) end
+			if not writes_display(case_id, world_item_id) then
+				if coop_mode.is_player_mirror() then
+					core.to_host("hf_show", { c = core.hid(case_id), i = core.hid(item_id), m = 0 })
+					return true
+				end
+				return
+			end
+			local r = orig(item_id, world_item_id, case_id, ...)
+			publish_case(ws, case_id)
+			return r
+		end
+	end)
+	core.wrap(ws, "respawn_weapon_displays", "weapon_showcase.respawn_weapon_displays", function(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+			return respawn_own_displays(ws, orig, ...)
+		end
+	end)
+	core.on("hf_show", function(t, from)
+		local case_id, item_id = core.lid(tonumber(t.c)), core.lid(tonumber(t.i))
+		local case = type(case_id) == "number" and level.object_by_id(case_id)
+		local who = core.avatar(from)
+		if not (case and who and type(item_id) == "number" and hf_mod.near_ok(case, who)) then return hf_mod.refuse("hf_show", from, "unknown or far case") end
+		if not coop_mode.writes(case_id) then return hf_mod.refuse("hf_show", from, "another writer owns the case") end
+		if t.m == 1 then
+			local se = alife_object(item_id)
+			if not (se and se.parent_id == case_id) then return hf_mod.refuse("hf_show", from, "the item is not in that case") end
+			local displays = type(ws.weapon_displays) == "table" and ws.weapon_displays[case_id]
+			local world_id = type(displays) == "table" and displays[item_id]
+			if world_id and alife_object(world_id) then
+				publish_case(ws, case_id)
+				return
+			end
+			local sec = (type(t.s) == "string" and t.s ~= "" and ini_sys:section_exist(t.s)) and t.s or nil
+			local ok, err = core.as_player(who, show.orig_spawn, case_id, item_id, nil, sec)
+			if not ok then core.report("hf", "spawn display", err) end
+		else
+			local guns = ws.weapon_displays or {}
+			local world_id = guns[case_id] and guns[case_id][item_id]
+			if world_id and writes_display(case_id, world_id) then pcall(show.orig_remove, item_id, world_id, case_id) end
+		end
+		publish_case(ws, case_id)
+	end, "host")
+	core.on("hf_show_map", function(t, from)
+		local case_id = core.lid(tonumber(t.c))
+		local valid = case_id and type(t.m) == "string"
+		if not coop_mode.decides_world() then
+			if from == 0 and valid then apply_case(ws, case_id, t.m) end
+		else
+			local source = coop_mode.from_level(from)
+			if not coop_trust.pass("hf_show_map_sender", source, "unexpected showcase report from peer %s", tostring(from))
+				or not source then return end
+			if not coop_trust.pass("hf_show_map_payload", valid, "invalid showcase report from peer %s", tostring(from))
+				or not valid then return end
+			apply_case(ws, case_id, t.m)
+			core.to_all("hf_show_map", t)
+		end
+	end)
+	core.set_limit("hf_show", 6, 2)
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("hf", "install_harvester", install_harvester)
+	core.install("hf", "install_gadgets", install_gadgets)
+	core.install("hf", "install_frozen", install_frozen)
+	core.install("hf_toggles", "bind_alarm_system", install_alarm)
+	install("bind_trading_computer", computers)
+	local m = core.mod(MODULE)
+	if not m then
+		core.wrap(m, "open_trade_by_id", MODULE .. ".open_trade_by_id", nil, MODULE, { required = false })
+		return
+	end
+	core.install("trade_computer", "hooks", function()
+		core.bind_hook("trade_grant", "coop_mods_trade_computer.take_grant", "trade_computer.trade_grant")
+		core.bind_hook("trade_window", "coop_mods_trade_computer.window_grant", "trade_computer.trade_window")
+	end)
+	core.install("trade_computer", "install_open", install_open, m)
+	core.install("trade_computer", "install_ui", install_ui)
+	core.install("trade_computer", "handlers", function()
+		core.on("tcomp_permit", host_permit, "host")
+		core.on("tcomp_permit_r", on_answer, "player")
+		core.set_limit("tcomp_permit", 4, 1)
+		RegisterScriptCallback("npc_on_net_destroy", on_npc_net_destroy)
+	end)
+	core.install("trade_computer", "status", function()
+		core.status_line("tcomp", function()
+			return string.format("trade computer: asked %d, granted %d, refused %d, taken %d | sent %d, answers %d, opened %d, windows %d",
+				st.asked, st.granted, st.refused, st.taken, st.sent, st.answers, st.opened, st.windows)
+		end)
+	end)
+end

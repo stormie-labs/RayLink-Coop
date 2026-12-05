@@ -23,28 +23,22 @@ constants = { step_length = 0.7, jump_seconds = 1.5, slack = 0.25,
 local ledger = {}
 local SKILLS = { "endurance", "strength", "survival", "scavenging" }
 local RECORD_KEYS = { skills_levels = true, game_statistics = true, ish_kill_tracker = true,
-	milpda = true, experience_framework_savedata = true }
+	milpda = true }
 local WINDOW_KEYS = { "@rank" }
 for key in pairs(RECORD_KEYS) do WINDOW_KEYS[#WINDOW_KEYS + 1] = key end
 local SEARCH = { novice = 25, trainee = 30, experienced = 34, professional = 40,
 	veteran = 45, expert = 50, master = 65, legend = 100 }
-local KILL_RANK = { novice = 10, trainee = 25, experienced = 40, professional = 60,
-	veteran = 85, expert = 125, master = 175, legend = 300 }
--- Immutable GAMMA game_statistics base rewards; that mod mutates its live rank
--- fields on each increment. /4 in increment_statistic, then /4 in increment_rank.
+-- The stock [rank_kill_points] (creatures\game_relations.ltx); the value ini_sys reads wins.
+local KILL_RANK = { novice = 5, trainee = 6, experienced = 7, professional = 8,
+	veteran = 9, expert = 10, master = 15, legend = 20 }
+-- Statistic rewards are those of the game_statistics that runs here (the stock script or a build's own): its
+-- actor_statistics table, copied before the first increment, because a build's script may change its live rank fields
+-- as it pays. How that script divides a reward on the way to the actor's rank no table tells, so a build declares it in
+-- [coop_progress_rewards] of its own set: rank_divisor (increment_rank divides every reward it is given) and
+-- statistic_divisor (increment_statistic divides the statistic's rank before that). The stock script divides nothing (1).
 -- A trusted event may supply actual rank_points / reputation_points for custom rewards.
-local REWARDS = {
-	arena_battles = {50,20}, artefacts_detected = {10,0}, artefacts_found = {25,0}, articles = {10,0},
-	boxes_smashed = {5,0}, deaths = {0,0}, donations = {0,20}, emissions = {15,0},
-	enemies_surrendered = {25,0}, field_dressings = {5,0}, helicopters_downed = {1000,25},
-	helicopters_downed2 = {500,0}, killed_companions = {0,-75}, killed_monsters = {50,0},
-	killed_prisoners = {0,-25}, killed_stalkers = {0,0}, killed_stalkers_e = {0,10},
-	killed_stalkers_f = {0,-100}, killed_stalkers_n = {0,-75}, level_changes = {0,0},
-	pdas_delivered = {20,10}, psi_storms = {10,0}, stashes_found = {10,0},
-	tasks_cancelled = {0,-25}, tasks_completed = {100,25}, tasks_failed = {0,-25},
-	wounded_helped = {25,100}, items_crafted = {10,0}, items_disassembled = {5,0},
-	self_repairs = {5,0}, minutes_disguised = {0,0},
-}
+local REWARD_SECTION = "coop_progress_rewards"
+local rewards, rank_divisor, statistic_divisor = nil, 1, 1
 -- Per-window burst + per-minute caps. These counters have no complete body-side
 -- observation; caps are deliberately generous plausibility limits, not proof.
 local CAPS = {
@@ -103,7 +97,8 @@ local function delta(b, key, event)
 	return math.max(0, (b.totals[event] or 0) - (w and w.totals[event] or 0))
 end
 local function commit(b, key)
-	local t = {}; for k, v in pairs(b.totals) do t[k] = v end
+	local t = {}
+	for k, v in pairs(b.totals) do t[k] = v end
 	b.windows[key] = { at = now(), totals = t }
 end
 local function multiplier(skill)
@@ -125,6 +120,50 @@ local function requirement(base, level)
 	return base * (1 + level + 0.125 * level * (level + 1))
 end
 local function table_or_empty(v) return type(v) == "table" and v or {} end
+
+local function declared_divisor(key)
+	local ini = ini_sys
+	if not (ini and ini:section_exist(REWARD_SECTION)) then return 1 end
+	local text = ini:r_string_ex(REWARD_SECTION, key)
+	if text == nil then return 1 end
+	local v = tonumber(text)
+	if number(v, 1, 1000000) then return v end
+	printf("! [coop_progress_check] [%s] %s = %s is no divisor (1 to 1000000): 1 is used", REWARD_SECTION, key, tostring(text))
+	return 1
+end
+
+-- name -> { rank, reputation } of the running game_statistics.actor_statistics, read once and kept, so the copy is taken
+-- before the script changes it (the keeper reads it as the game starts). While the script is not there: an empty table,
+-- and the next call reads again.
+local function reward_table()
+	if rewards then return rewards end
+	local gs = game_statistics
+	local live = type(gs) == "table" and gs.actor_statistics
+	if type(live) ~= "table" then return {} end
+	local t = {}
+	for name, s in pairs(live) do
+		if type(name) == "string" and type(s) == "table" and number(s.rank, 0, constants.max_number)
+			and number(s.rept, -constants.max_number, constants.max_number) then
+			t[name] = { s.rank, s.rept }
+		end
+	end
+	rank_divisor, statistic_divisor = declared_divisor("rank_divisor"), declared_divisor("statistic_divisor")
+	rewards = t
+	return rewards
+end
+
+-- The rank the running script pays for one statistic of its table (nil: the table has no such statistic).
+local function statistic_rank(name)
+	local reward = reward_table()[name]
+	if not reward then return nil end
+	return reward[1] / (statistic_divisor * rank_divisor)
+end
+
+-- The rank the running script pays of a reward handed to its increment_rank.
+local function task_rank_points(value)
+	reward_table()
+	return value / rank_divisor
+end
 
 -- meta is decider data, never a client's claimed multiplier. amount is distance,
 -- count, power or Health respectively. A hit may instead supply meta.power;
@@ -160,7 +199,7 @@ function note(character, kind, amount, meta)
 			local ok, v = pcall(ini_sys.r_float_ex, ini_sys, "rank_kill_points", meta.rank)
 			if ok and nonnegative(v) then points = v end
 		end
-		if victim == "monster" then points = REWARDS.killed_monsters[1] / 16 end
+		if victim == "monster" then points = statistic_rank("killed_monsters") or points end
 		add(b, "rank", amount * points)
 		-- A tally carries counts and rank. Reputation from a map needs a verified fight fact.
 		if victim == "stalker" and meta.tally ~= true then add(b, "reputation", amount * 10) end
@@ -169,10 +208,10 @@ function note(character, kind, amount, meta)
 		if nonnegative(meta.reputation) then add(b, "reputation", meta.reputation) end
 	elseif kind == "achievement" then add(b, "rank", amount * 1000)
 	elseif kind == "statistic" then
-		local reward = REWARDS[meta.name]
+		local reward = reward_table()[meta.name]
 		if not reward then return false end
 		add(b, "stat_" .. meta.name, amount)
-		add(b, "rank", amount * (nonnegative(meta.rank_points) and meta.rank_points or reward[1] / 16))
+		add(b, "rank", amount * (nonnegative(meta.rank_points) and meta.rank_points or statistic_rank(meta.name)))
 		add(b, "reputation", amount * (nonnegative(meta.reputation_points) and meta.reputation_points or math.max(0, reward[2])))
 	else return false end
 	return true
@@ -246,7 +285,9 @@ local function shape(value, depth, seen, size, signed)
 end
 local function copy(v)
 	if type(v) ~= "table" then return v end
-	local out = {}; for k, x in pairs(v) do out[k] = copy(x) end; return out
+	local out = {}
+	for k, x in pairs(v) do out[k] = copy(x) end
+	return out
 end
 local function skill_budget(b, key, name)
 	local raw = delta(b, key, name)
@@ -342,7 +383,7 @@ local function stats_check(c, b, previous, reported)
 		local stalkers = 0
 		for name, v in pairs(r) do
 			local budget = counter_budget(b, "game_statistics", tostring(name))
-			local known = audit(c, REWARDS[name] ~= nil and budget ~= nil, "counter: unknown")
+			local known = audit(c, reward_table()[name] ~= nil and budget ~= nil, "counter: unknown")
 			local before = nonnegative(old[name]) and old[name] or 0
 			local label = known and name or "counter"
 			local valid = audit(c, integer(v, constants.max_number), label .. ": bounds", v)
@@ -594,21 +635,20 @@ function filter(character, peer, clean, previous)
 end
 
 local api = rawget(_G, "coop")
-local function C() return coop_mods_core end
 local next_sample, positions = 0, {}
 local listeners_installed, corpse_wrapped, task_rank_wrapped = false, false, false
 
 local function leads_here()
-	return C().active() and coop_mode.leads_here()
+	return coop_mods_core.active() and coop_mode.leads_here()
 end
 
 local function who(obj)
 	if not obj then return end
-	local credit = C().fn(C().mod("coop_credit"), "who")
+	local credit = coop_mods_core.fn(coop_util.module("coop_credit"), "who")
 	if credit then return credit(obj) end
 	local id = obj:id()
 	if id == 0 and not coop_mode.actor_is_player() then return end
-	local peer = C().peer_of(id)
+	local peer = coop_mods_core.peer_of(id)
 	if peer ~= nil then return id, peer end
 end
 
@@ -621,7 +661,7 @@ end
 local function on_hit(victim, hit)
 	if not (leads_here() and victim and hit and nonnegative(hit.power)) then return end
 	local draftsman = hit.draftsman
-	if draftsman and C().is_remote_player(draftsman:id()) then
+	if draftsman and coop_mods_core.is_remote_player(draftsman:id()) then
 		local shooter = who(draftsman)
 		local weapon = integer(hit.weapon_id, 65534) and level.object_by_id(hit.weapon_id)
 		if shooter and weapon and IsItem("fake_ammo_wpn", weapon:section()) then
@@ -657,10 +697,10 @@ local function sample()
 	if at < next_sample then return end
 	next_sample = at + 1000
 	local states, current = {}, {}
-	for _, player in ipairs(C().players()) do
+	for _, player in ipairs(coop_mods_core.players()) do
 		if integer(player.mstate, 0xffffffff) then states[player.id] = player.mstate end
 	end
-	for _, player in ipairs(C().player_objects()) do
+	for _, player in ipairs(coop_mods_core.player_objects()) do
 		local obj, flags = player.obj, states[player.peer]
 		if obj:alive() and coop_mode.decider(player.peer) == "this" then
 			local id, pos = obj:id(), obj:position()
@@ -694,12 +734,12 @@ end
 
 local function wrap_corpse()
 	if corpse_wrapped then return end
-	corpse_wrapped = C().wrap(C().mod("death_manager"), "create_release_item",
+	corpse_wrapped = coop_mods_core.wrap(coop_util.module("death_manager"), "create_release_item",
 		"progress.death_manager.create_release_item", function(orig)
 			return function(npc, ...)
-				local peer = C().identity_peer()
+				local peer = coop_mods_core.identity_peer()
 				if peer and leads_here() and npc and not npc:alive() then
-					local character = who(C().identity_obj())
+					local character = who(coop_mods_core.identity_obj())
 					if character then return corpse_result(character, rank_name(npc), orig(npc, ...)) end
 				end
 				return orig(npc, ...)
@@ -709,15 +749,15 @@ end
 
 local function wrap_task_rank()
 	if task_rank_wrapped then return end
-	task_rank_wrapped = C().wrap(C().mod("game_statistics"), "increment_rank",
+	task_rank_wrapped = coop_mods_core.wrap(coop_util.module("game_statistics"), "increment_rank",
 		"progress.game_statistics.increment_rank", function(orig)
 			return function(value, ...)
 				if leads_here() and nonnegative(value) and value > 0 then
-					local reward_peer = C().fn(C().mod("coop_tasks"), "reward_peer")
+					local reward_peer = coop_mods_core.fn(coop_util.module("coop_tasks"), "reward_peer")
 					local peer = reward_peer and reward_peer()
-					local character = peer and who(C().avatar(peer))
-					-- GAMMA game_statistics.increment_rank divides the reward by four.
-					if character then observe(character, "task_rank", value / 4) end
+					local character = peer and who(coop_mods_core.avatar(peer))
+					-- what the running increment_rank pays of it (a build's may divide it)
+					if character then observe(character, "task_rank", task_rank_points(value)) end
 				end
 				return orig(value, ...)
 			end
@@ -734,11 +774,6 @@ local function load_records(m)
 			restore(character, record.progress_checked)
 		end
 	end
-end
-
-local function start_step(what, f)
-	local ok, err = pcall(f)
-	if not ok then printf("! [coop_progress_check] %s failed: %s", what, tostring(err)) end
 end
 
 local function install_listeners()
@@ -762,11 +797,11 @@ local function install_hooks()
 	if pending_save then
 		local m = pending_save
 		pending_save = nil
-		start_step("load records", function() load_records(m) end)
+		coop_util.start_step("coop_progress_check", "load records", function() load_records(m) end)
 	end
-	start_step("body listeners", install_listeners)
-	start_step("corpse search", wrap_corpse)
-	start_step("task rank", wrap_task_rank)
+	coop_util.start_step("coop_progress_check", "body listeners", install_listeners)
+	coop_util.start_step("coop_progress_check", "corpse search", wrap_corpse)
+	coop_util.start_step("coop_progress_check", "task rank", wrap_task_rank)
 	return true
 end
 
@@ -782,11 +817,13 @@ local function first_update()
 end
 
 local function start()
+	-- The rewards of game_statistics as the game starts, before any increment changes them.
+	coop_util.start_step("coop_progress_check", "rewards", reward_table)
 	-- The game can start a session after the scripts have loaded. Until the map
 	-- answers, these lifecycle callbacks install no hooks into gameplay or mods.
-	start_step("first update", function() RegisterScriptCallback("actor_on_first_update", first_update) end)
-	start_step("load records", function() RegisterScriptCallback("load_state", function(m)
-		if C().active() then
+	coop_util.start_step("coop_progress_check", "first update", function() RegisterScriptCallback("actor_on_first_update", first_update) end)
+	coop_util.start_step("coop_progress_check", "load records", function() RegisterScriptCallback("load_state", function(m)
+		if coop_mods_core.active() then
 			pending_save = nil
 			load_records(m)
 		else
@@ -796,3 +833,5 @@ local function start()
 end
 
 if api then on_game_start = start end
+
+_test = { task_rank_points = task_rank_points }

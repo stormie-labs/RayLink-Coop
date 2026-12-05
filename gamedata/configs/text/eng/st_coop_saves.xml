@@ -66,4 +66,22 @@
 	<string id="st_coop_saves_not_alive">
 		<text>Co-op: you cannot save while you are down or dead.</text>
 	</string>
+	<string id="st_coop_saves_delete_failed_in_session">
+		<text>Saves cannot be deleted while a session runs or waits for a world to load.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_running">
+		<text>This game is running: quit it to the main menu first.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_bad_name">
+		<text>This file cannot be deleted from here.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_not_of_game">
+		<text>This save belongs to another game.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_missing">
+		<text>The save file is gone already.</text>
+	</string>
+	<string id="st_coop_saves_delete_failed_locked">
+		<text>The save file cannot be deleted (it is in use or read-only).</text>
+	</string>
 </string_table>

@@ -14,15 +14,17 @@ local function function_source(path, first, following)
 	local a = assert(s:find(first, 1, true)); local b = assert(s:find(following, a + #first, true))
 	return s:sub(a, b - 1)
 end
-local corpus = "temp/review/corpus/merged/"
-local stock = "D:/Projects/ForEverything/anomaly-ref/unpacked/scripts/game_relations.script"
-local real_squad = function_source(corpus .. "sim_squad_scripted.script",
+dofile("tests/lua/support/script_sets.lua")
+-- the scenario runs G.A.M.M.A.'s task mods: every script is the one that build runs (its mods, else the stock)
+local function gamma(name) return (build_script("gamma", name)) end
+local stock = gamma("game_relations")
+local real_squad = function_source(gamma("sim_squad_scripted"),
 	"function sim_squad_scripted:set_squad_relation(relation)", "local function reset_animation")
-local real_remove = function_source(corpus .. "sim_squad_scripted.script",
+local real_remove = function_source(gamma("sim_squad_scripted"),
 	"function sim_squad_scripted:remove_squad()", "function sim_squad_scripted:remove_npc(")
 local real_reset = function_source(stock, "function reset_goodwill (", "function is_relation_allowed (")
 local real_set = function_source(stock, "function set_npcs_relation(", "function get_npc_sympathy(")
-local real_sky = read(corpus .. "tasks_skyfall.script")
+local real_sky = read(gamma("tasks_skyfall"))
 -- Regression (build 57): G.A.M.M.A.'s configs\unlocalizers\emission_fix_task_defense_mdata.ltx ([tasks_defense] MDATA)
 -- has the engine (script_storage.cpp) turn the file local MDATA into a module field before the script compiles
 -- ("local MDATA" becomes "MDATA = nil"). Load tasks_defense in that shape, as the game does.
@@ -50,7 +52,7 @@ local function unlocalize(src, unlocals)
 	end
 	return table.concat(out, "\n")
 end
-local real_defense = unlocalize(read(corpus .. "tasks_defense.script"), DEFENSE_UNLOCAL)
+local real_defense = unlocalize(read(gamma("tasks_defense")), DEFENSE_UNLOCAL)
 local original_random = math.random
 local names = modes.names()
 
@@ -163,7 +165,7 @@ for _, role in ipairs(names) do
 		sky_src = assert(compat.rewrite_text(sky_src, compat._rewrites().tasks_skyfall))
 	end
 	tasks_skyfall = module("tasks_skyfall", sky_src)
-	grok_sin_allied_to_mutants = module("grok_sin_allied_to_mutants", read(corpus .. "grok_sin_allied_to_mutants.script"))
+	grok_sin_allied_to_mutants = module("grok_sin_allied_to_mutants", read(gamma("grok_sin_allied_to_mutants")))
 	grok_sin_allied_to_mutants.load_state({})
 	utils_data = { CTime_to_table = function(t) return t.days end,
 		CTime_from_table = function(days) return { days = days } end }
@@ -180,21 +182,69 @@ for _, role in ipairs(names) do
 	local set = modes.install(coop_mode, role, { seat_plays = function(peer)
 		return peer >= 0 and peer < 16 and (peer ~= 0 or role == "hostplay")
 	end })
-	load_script("coop_trust"); coop_trust.reset_for_test({ default = "refuse" })
+	load_script("coop_trust"); coop_trust._test.reset({ default = "refuse" })
 	coop_main.on_game_start()
 	AddScriptCallback("on_enemy_eval")
 	AddScriptCallback("physic_object_on_hit_callback")
 	if role ~= "srv_map" then tasks_skyfall.on_game_start() end
-	if role == "hostplay" or role == "srv_world" then load_script("coop_mods_nta").on_game_start() end
+	-- The task adapter starts on every process, as in the game: the Skyfall task's character hooks are its own, on the
+	-- relations' questions (K8).
+	if role ~= "none" then load_script("coop_mods_nta").on_game_start() end
+	-- Sin's adapter starts before coop_npc_relations in the game's file-name order and asks the relations' questions.
+	if our_file("scripts", "coop_mods_gamma_sin_mutants.script") then load_script("coop_mods_gamma_sin_mutants").on_game_start() end
 	-- A missing adapter gives real behavioural red failures, not a missing-file exception.
-	local f = io.open("gamedata/scripts/coop_npc_relations.script", "r")
 	local adapter = {}
-	if f then f:close(); adapter = load_script("coop_npc_relations"); adapter.on_game_start() end
+	if our_file("scripts", "coop_npc_relations.script") then adapter = load_script("coop_npc_relations"); adapter.on_game_start() end
 	if role == "srv_map" then tasks_skyfall.on_game_start() end
 	local leads = role == "hostplay" or role == "srv_map"
 	local active = role ~= "none"
 	local function clear() for k in pairs(writes) do writes[k] = nil end end
 	local function has(src, cid, value) return writes[src .. ":" .. cid] == value end
+
+	-- The common relations file names no script of the Skyfall task or of Sin: their adapters hold those hooks.
+	local relations_source = read("gamedata/scripts/coop_npc_relations.script")
+	check(not relations_source:find("tasks_skyfall", 1, true) and not relations_source:find("grok_sin_allied_to_mutants", 1, true),
+		role .. " coop_npc_relations names no Skyfall or Sin script")
+	-- K8: the relations' questions about a character are public; the adapters of the Skyfall and Sin mods ask them.
+	if active then
+		check(type(adapter.is_character) == "function" and adapter.is_character(500) == true
+			and adapter.is_character(600) == true, role .. " K8 is_character: a seated player's character is one")
+		check(type(adapter.is_character) == "function" and adapter.is_character(101) == false
+			and adapter.is_character(nil) == false, role .. " K8 is_character: an NPC or no id is none")
+		check(type(adapter.character_faction) == "function" and adapter.character_faction(600) == "freedom"
+			and adapter.character_faction(500) == "greh", role .. " K8 character_faction names the character's faction")
+		if leads then
+			check(type(adapter.character_body) == "function" and adapter.character_body(500) == a,
+				role .. " K8 character_body: the character's body on this map")
+			local as, scene
+			local back = type(adapter.as_character) == "function" and adapter.as_character(500, function(x)
+				as, scene = coop_tasks.personal_character(), db.actor:id()
+				return x
+			end, "ran")
+			check(back == "ran" and as == 500 and scene == 500 and db.actor:id() == 0 and personal == nil,
+				role .. " K8 as_character runs as that character and gives the scene back")
+		end
+		-- a save loaded before the session waits; the first enter_session in the session reads it, and only once
+		local record = { [200] = { all = "friend", chars = { [600] = "enemy" } } }
+		local session_is = coop.is_active
+		coop.is_active = function() return false end
+		adapter.load_state({ coop_npc_relations_v1 = record })
+		local off = type(adapter.enter_session) == "function" and adapter.enter_session()
+		coop.is_active = session_is
+		local on = type(adapter.enter_session) == "function" and adapter.enter_session()
+		record[200].chars[600] = "neutral" -- read already: what the save held at the load stays
+		local first = {}; adapter.save_state(first)
+		local p = first.coop_npc_relations_v1 and first.coop_npc_relations_v1[200]
+		check(off == false and on == true and p and p.all == "friend" and p.chars[600] == "enemy",
+			role .. " K8 enter_session reads a save loaded before the session (" .. tostring(off) .. ", " .. tostring(on) .. ")")
+		adapter.set_squad_relation_for(q, "friend", 600)
+		if type(adapter.enter_session) == "function" then adapter.enter_session() end
+		local second = {}; adapter.save_state(second)
+		p = second.coop_npc_relations_v1 and second.coop_npc_relations_v1[200]
+		check(p and p.chars[600] == "friend", role .. " K8 enter_session reads that save once: a later choice stays")
+		adapter.load_state({})
+		clear()
+	end
 
 	-- m07: explicit audience includes offline recipients and late participants.
 	q:set_squad_relation("friend")
@@ -445,6 +495,7 @@ for _, role in ipairs(names) do
 			tasks_defense.actor_on_first_update()
 			if adapter.update then adapter.update() end
 			registry = connected
+			NOW = NOW + 1000 -- the adapter's next update comes a second later: the player list of a new frame
 			if adapter.update then adapter.update() end
 			run_time_events(21000)
 			check(sent_count("mods.npcrel_offer") > 0, "srv_world m09 participant joining after world startup gets an offer")
@@ -457,14 +508,14 @@ for _, role in ipairs(names) do
 		local before = goodwill["dolg:800"]
 		coop_main.on_event("mods.npcrel_reset", coop_main.encode({ a = "stalker", b = "dolg", o = "forged", from = 257 }), 1)
 		check(goodwill["dolg:800"] == before, role .. " wire sender comes from transport, player cannot forge world reset")
-		local malformed = pcall(coop_main.on_event, "mods.npcrel_policy", coop_main.encode({ s = "nan", c = -1, r = "%s" }), 257)
+		local malformed = pcall(coop_main.on_event, "mods.npcrel_policy", coop_main.encode({ s = "nan", c = -1, r = "%s" }), set.bridge or 0)
 		check(malformed, role .. " malformed policy is bounded and cannot become a format string")
 		clear()
 		if role ~= "hostplay" then
-			coop_main.on_event("mods.npcrel_policy", coop_main.encode({ s = 200, c = 500, r = "neutral" }), role == "srv_map" and 0 or 258)
+			coop_main.on_event("mods.npcrel_policy", coop_main.encode({ s = 200, c = 500, r = "neutral" }), role == "srv_map" and 0 or set.bridge)
 			check(has(102, 500, 0), role .. " wire authoritative policy reaches a second map/world")
 		end
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		if role ~= "srv_map" then
 			goodwill["dolg:800"] = 62
 			coop_main.on_event("mods.npcrel_reset", coop_main.encode({ a = "stalker", b = "dolg", o = "player" }), 1)

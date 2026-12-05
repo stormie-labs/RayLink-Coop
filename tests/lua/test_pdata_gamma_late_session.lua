@@ -1,6 +1,6 @@
 -- A co-op host starts its session after its level is up (coop_manager.cpp autostart waits for level_ready; the in-game Host
--- comes later still), and its save loads before that too (load_state comes before the first update). coop_mods_pdata_gamma
--- read the host's last-selected trader of each GAMMA trading computer only in that load_state and only with a session: the
+-- comes later still), and its save loads before that too (load_state comes before the first update). The trading computer's
+-- adapter (coop_mods_trade_computer) read the host's last-selected trader of each GAMMA trading computer only in that load_state and only with a session: the
 -- choices were dropped, the session fell back to the furniture's stock value (stale: in a session the stock setter is
 -- bypassed) and the next save wrote the empty table, so the loss was permanent. Runs under every answer set
 -- (tests\lua\support\modes.lua): the Server's processes and single player keep the stock accessors.
@@ -8,6 +8,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local mode = modes.names()[1]
 MODE = mode == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 -- The engine's phase is Off until the host starts hosting: no session while the level and the save load.
 local hosting = false
@@ -25,42 +26,12 @@ hf_obj_manager = {
 	end,
 }
 
--- The mod's own accessors (the reviewed merged corpus when it is present, else the same functions copied from it).
-local FIXTURE = [=[
-local function get_data(obj_id)
-    if not obj_id or not hf_obj_manager then
-        return {}
-    end
-    return hf_obj_manager.get_data(obj_id) or {}
-end
-local function set_data(obj_id, fields)
-    if not obj_id or not hf_obj_manager then
-        return
-    end
-    hf_obj_manager.update_data(obj_id, fields)
-end
-function get_last_selected_trader(obj_id)
-    local d = get_data(obj_id)
-    local id = tonumber(d.last_trader_id)
-    if id and id > 0 then
-        return id
-    end
-    return nil
-end
-function set_last_selected_trader(obj_id, trader_id)
-    if not obj_id then
-        return
-    end
-    trader_id = tonumber(trader_id)
-    if trader_id and trader_id > 0 then
-        set_data(obj_id, { last_trader_id = trader_id })
-    end
-end
-]=]
+-- The mod's own accessors, as G.A.M.M.A. runs them.
 local function computer_module()
-	local fh = io.open("temp/review/corpus/merged/bind_trading_computer.script", "rb")
-	local text = fh and fh:read("*a") or FIXTURE
-	if fh then fh:close() end
+	local path = build_script("gamma", "bind_trading_computer") -- the trading computer is a G.A.M.M.A. mod
+	local fh = assert(io.open(path, "rb"), path)
+	local text = fh:read("*a")
+	fh:close()
 	text = text:gsub("\r\n", "\n")
 	local parts = {}
 	for _, header in ipairs({ "local function get_data(", "local function set_data(",
@@ -81,7 +52,7 @@ start_all()
 modes.install(coop_mode, mode)
 bind_trading_computer = computer_module()
 local computer = bind_trading_computer
-load_script("coop_mods_pdata_gamma").on_game_start()
+load_script("coop_mods_trade_computer").on_game_start()
 local CHOICES = "coop_gamma_trading_choices"
 local function load(m) alife_storage_manager.CALifeStorageManager_load(m) end
 local function save()

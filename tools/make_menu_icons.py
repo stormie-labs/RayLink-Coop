@@ -30,10 +30,16 @@ No external generators, no network: Pillow only.
 """
 import argparse
 import math
-import struct
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from atlas_raster import canvas, downsample, transparent_canvas
+from dds_argb import write_dds_argb
 
 SS = 4  # supersampling
 CELL = 32  # glyph cell, px
@@ -44,23 +50,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 # ---------------------------------------------------------------- masks in -1..1 space (y down), drawn at CELL * SS
-def canvas(n=CELL):
-    return Image.new("L", (n * SS, n * SS), 0)
-
-
 def to_px(n, x, y):
     c = n * SS / 2
     return (c + x * c, c + y * c)
 
 
 def poly(pts, n=CELL):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     ImageDraw.Draw(m).polygon([to_px(n, x, y) for x, y in pts], fill=255)
     return m
 
 
 def disc(cx, cy, r, n=CELL):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     x0, y0 = to_px(n, cx - r, cy - r)
     x1, y1 = to_px(n, cx + r, cy + r)
     ImageDraw.Draw(m).ellipse([x0, y0, x1, y1], fill=255)
@@ -68,7 +70,7 @@ def disc(cx, cy, r, n=CELL):
 
 
 def rect(x0, y0, x1, y1, n=CELL, radius=0.0):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     a, b = to_px(n, x0, y0), to_px(n, x1, y1)
     if radius > 0:
         ImageDraw.Draw(m).rounded_rectangle([a, b], radius=radius * n * SS / 2, fill=255)
@@ -101,21 +103,7 @@ def polar(angle_deg, r):
 def white_glyph(shape):
     big = Image.new("RGBA", shape.size, (255, 255, 255, 0))
     big.putalpha(shape)
-    r, g, b, a = big.split()
-    pre = [ImageChops.multiply(c, a) for c in (r, g, b)] + [a]
-    small = [c.reduce(SS) for c in pre]
-    w, h = small[3].size
-    out = Image.new("RGBA", (w, h))
-    px = out.load()
-    R, G, B, A = (c.load() for c in small)
-    for y in range(h):
-        for x in range(w):
-            al = A[x, y]
-            if al == 0:
-                px[x, y] = (0, 0, 0, 0)
-            else:
-                px[x, y] = tuple(min(255, int(round(c[x, y] * 255 / al))) for c in (R, G, B)) + (al,)
-    return out
+    return downsample(big, SS)
 
 
 # ---------------------------------------------------------------- the glyphs
@@ -130,7 +118,7 @@ def grid_px(n, x, y):
 
 
 def history():  # the prototype's icon: an arc with an arrow head at its start, the hands of a clock
-    m = canvas()
+    m = canvas(CELL, CELL, SS)
     d = ImageDraw.Draw(m)
     w = int(round(1.7 * CELL * SS / 24.0))
     x0, y0 = grid_px(CELL, 3.5, 3.5)
@@ -142,7 +130,7 @@ def history():  # the prototype's icon: an arc with an arrow head at its start, 
 
 
 def gear():  # eight teeth in outline around a small ring
-    m = canvas()
+    m = canvas(CELL, CELL, SS)
     d = ImageDraw.Draw(m)
     w = int(round(1.7 * CELL * SS / 24.0))
     pts = []
@@ -175,14 +163,14 @@ def notch():  # the upper left half of the cell: a button's cut corner at its lo
 
 
 def chevron():
-    m = canvas()
+    m = canvas(CELL, CELL, SS)
     d = ImageDraw.Draw(m)
     d.line([to_px(CELL, -0.6, -0.25), to_px(CELL, 0, 0.35), to_px(CELL, 0.6, -0.25)], fill=255, width=int(0.2 * CELL * SS / 2), joint="curve")
     return white_glyph(m)
 
 
 def box(n=64):  # a dashed square, one line of about 1.3 px at the size it is drawn
-    m = canvas(n)
+    m = canvas(n, n, SS)
     d = ImageDraw.Draw(m)
     s = n * SS
     w = int(1.6 * SS)
@@ -194,7 +182,7 @@ def box(n=64):  # a dashed square, one line of about 1.3 px at the size it is dr
 
 
 def ring_glyph(n=96):
-    m = canvas(n)
+    m = canvas(n, n, SS)
     d = ImageDraw.Draw(m)
     d.ellipse([SS, SS, n * SS - SS, n * SS - SS], outline=255, width=int(1.6 * SS))
     return white_glyph(m)
@@ -202,7 +190,7 @@ def ring_glyph(n=96):
 
 def route_dot(n=32):
     """A white core and a soft black halo in one cell: the tint colours the core, black stays black."""
-    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    img = transparent_canvas(n, n)
     px = img.load()
     c = (n - 1) / 2.0
     core, halo = n * 3.0 / 32.0, n * 0.48
@@ -295,7 +283,7 @@ STRIPS_V = [("coop_menu_shade_base_v", BASE_V, 256), ("coop_menu_shade_open_v", 
 
 
 def build():
-    atlas = Image.new("RGBA", (ATLAS_W, ATLAS_H), (0, 0, 0, 0))
+    atlas = transparent_canvas(ATLAS_W, ATLAS_H)
     ids = []
     for tid, maker, x, y in GLYPHS:
         img = maker()
@@ -322,19 +310,6 @@ def build():
     return atlas, ids
 
 
-def write_dds_argb(img, path):
-    """DDS A8R8G8B8 (masks R 0xFF0000 / G 0xFF00 / B 0xFF / A 0xFF000000), one level: BGRA bytes."""
-    w, h = img.size
-    hdr = struct.pack("<4s7I", b"DDS ", 124, 0x100F, h, w, w * 4, 0, 1)
-    hdr += b"\0" * 44
-    hdr += struct.pack("<2I4s5I", 32, 0x41, b"\0\0\0\0", 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
-    hdr += struct.pack("<4I", 0x1000, 0, 0, 0) + b"\0" * 4
-    assert len(hdr) == 128
-    r, g, b, a = img.split()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(hdr + Image.merge("RGBA", (b, g, r, a)).tobytes())
-
-
 def write_descr(ids, path):
     lines = [
         '<?xml version="1.0" encoding="windows-1251"?>',
@@ -351,7 +326,12 @@ def write_descr(ids, path):
         lines.append('\t\t<texture id="%s" x="%d" y="%d" width="%d" height="%d"/>' % (tid, x, y, w, h))
     lines += ["\t</file>", "</w>"]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(("\r\n".join(lines) + "\r\n").encode("cp1251"))
+    newline = "\r\n"
+    if path.is_file():
+        current = path.read_bytes()
+        if b"\n" in current and b"\r\n" not in current:
+            newline = "\n"
+    path.write_bytes((newline.join(lines) + newline).encode("cp1251"))
 
 
 def write_preview(atlas, path, scale=3):

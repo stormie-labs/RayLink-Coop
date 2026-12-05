@@ -101,6 +101,7 @@ hit = STOCK_HIT
 local PLAYERS = { { id = 0, is_self = true, avatar_id = 0 }, { id = 1, is_self = false, avatar_id = 500 } }
 coop.players = function() return PLAYERS end
 coop.avatar_of = function(peer) return peer == 1 and 500 or nil end
+coop.writes = function() return true end -- These fallback cases use records under world ownership.
 local MAP_SERVERS = { { bridge = 0x101, level = 2 } }
 coop.levels = {
 	split = function() return true end,
@@ -159,16 +160,21 @@ local function far_do(v)
 	return out
 end
 local function tick()
-	local ok, err = pcall(far._tick)
+	local ok, err = pcall(far._test.tick)
 	return ok, err
 end
 
 print("== no co-op script calls alife():kill_entity (both modes: it asserts on any body that holds something)")
 do
-	local pipe = assert(io.popen("dir /b /on gamedata" .. BS .. "scripts" .. BS .. "coop_*.script 2>nul"))
 	local files, calls = 0, {}
-	for name in pipe:lines() do
-		local fh = io.open("gamedata" .. BS .. "scripts" .. BS .. name, "rb")
+	-- our scripts of every set folder (tools\sets.txt): gamedata\scripts and a build's set
+	local paths = {}
+	for _, folder in ipairs(set_folders()) do
+		for _, m in ipairs(our_scripts("coop_", nil, { folder })) do paths[#paths + 1] = folder .. "/scripts/" .. m .. ".script" end
+	end
+	for _, path in ipairs(paths) do
+		local name = path:match("([^/]+)$")
+		local fh = io.open(path, "rb")
 		if fh then
 			files = files + 1
 			local n = 0
@@ -180,7 +186,6 @@ do
 			fh:close()
 		end
 	end
-	pipe:close()
 	check(files > 100, "the co-op scripts were read: " .. files)
 	check(#calls == 0, "none calls kill_entity: " .. table.concat(calls, ", "))
 end
@@ -252,7 +257,7 @@ on_kill = nil
 check(ok, "the tick ends: " .. tostring(err))
 check(#KILLS == 1, "the kill was carried out")
 check(far.orders_held() == 40, "the orders given by the death wait for the next tick: " .. far.orders_held())
-far._orders_clear()
+far._test.orders_clear()
 
 print("== the same for a release on the record (the stock unregister callbacks)")
 on_release = function()
@@ -264,7 +269,7 @@ on_release = nil
 check(ok, "the tick ends: " .. tostring(err))
 check(RECORDS[610] == nil, "the box is released")
 check(far.orders_held() == 40, "the orders given by the release wait for the next tick: " .. far.orders_held())
-far._orders_clear()
+far._test.orders_clear()
 RECORDS[610] = { id = 610, position = vec(9, 0, 9), m_level_vertex_id = 9, m_game_vertex_id = 20, parent_id = 65535, online = false }
 
 print("== a hit a task makes inside a scope takes a stand-in as its draftsman (the flood before the crash)")
@@ -292,7 +297,7 @@ check(#kills == 1 and kills[1].i == 600 and kills[1].a == 600, "the corpse: a ki
 check(#infos == 1 and infos[1].i == 650 and infos[1].a == "mutant_to_kill", "the critter: the info order")
 check(#hits == 1 and hits[1].i == 650 and hits[1].a == 10 and hits[1].b == STOCK_HIT.wound and hits[1].c == 650,
 	"the critter: the hit order, power 10, a wound, struck by itself")
-far._orders_clear()
+far._test.orders_clear()
 
 print("== a hit made outside a scope is the engine's")
 local h = hit()

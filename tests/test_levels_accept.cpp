@@ -1,4 +1,4 @@
-// Anomaly Coop unit tests: the world's acceptance of a map server's journal (TZ Р32, temp/r30/design/R32-final.md §1 W2b, W3,
+// Anomaly Coop unit tests: the world's acceptance of a map server's journal (TZ R32, temp/r30/design/R32-final.md §1 W2b, W3,
 // §6 test_levels_accept.cpp; R32-addendum-gaps2.md P1): xrCoop/srv/coop_levels_accept.h over the writer rule of
 // xrCoop/coop_writer_rules.h, the way srv/coop_levels_alife.cpp host_apply_fact fills it on the world server.
 //
@@ -432,4 +432,187 @@ TEST(accept_fixa_leave_plan)
 	CHECK(acc::leave_plan(f) == acc::Leave::Home);
 	f.listed = false;
 	CHECK(acc::leave_plan(f) == acc::Leave::NotMember);
+}
+
+// The departure flood (Server, 2026-11-26; world log xray_banan4ik2.log: every printed "Parent ... not the writer" reads "parent X,
+// moved to X", 1-3 lines after a player left or took an exit). A map server switched the leaving player's character offline, each item
+// rejected and taken back, and sent a Parent of each into the same character; the world had parked him (nobody plays him: the world
+// writes him) and refused each, and each repair made the item again on that map server. A Parent into the holder the object has here
+// already is a repeat, whoever sent it; a real move and a put-down still need the writer, and the fence, the object, the ghost and its
+// identity still come first (srv/coop_levels_alife.cpp fills `unchanged`, tests/test_srv_journal.cpp plays the departure).
+TEST(accept_unchanged_parent_is_a_repeat)
+{
+	constexpr uint16_t kNoObject = coop::levels::wire::kNoObject;
+	CHECK(acc::unchanged_parent(2001, 2001));
+	CHECK(!acc::unchanged_parent(2001, 2002)); // a real move
+	CHECK(!acc::unchanged_parent(kNoObject, kNoObject)); // a put-down carries a place: never unchanged
+	CHECK(!acc::unchanged_parent(2001, kNoObject));
+
+	const w::Writer parked = character(2001, kA, kUnled); // his player left: no seat, the world writes him
+	CHECK(parked == w::this_process());
+	acc::Facts f = from_a(H::Parent, parked); // an item of his, from map server A
+	f.two_roots = true;
+	f.writer_new = parked; // ... into the same character
+	CHECK(!acc::sender_writes(f));
+	CHECK(refused_for(acc::accepts(f), jr::NotWriter)); // what the log shows (no `unchanged` before the fix)
+	f.unchanged = true;
+	acc::Verdict v = acc::accepts(f);
+	CHECK(v.ok);
+	CHECK(v.repeat); // nothing to apply, nothing refused, nothing for A to repair
+
+	// the reasons before the writer still win
+	f.fence = 6; // the entry came after A's Flushed (W4)
+	CHECK(refused_for(acc::accepts(f), jr::PastFence));
+	f.fence = w::kNoFence;
+	f.same = false;
+	CHECK(refused_for(acc::accepts(f), jr::Identity));
+	f.same = true;
+	f.ghost = true;
+	CHECK(refused_for(acc::accepts(f), jr::Ghost));
+	f.ghost = false;
+	f.exists = false;
+	CHECK(refused_for(acc::accepts(f), jr::Unknown));
+	f.exists = true;
+
+	// a real move of his item still needs the writer of both roots (the departure race, TRACE 5C: not covered here)
+	f.unchanged = false;
+	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	// only a Parent: another fact about his item is the writer's alone
+	f.unchanged = true;
+	f.op = H::Destroy;
+	f.two_roots = false;
+	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+
+	// the writer's own Parent into the same holder: a repeat as well (host_apply_parent changed nothing for it before either); its real
+	// move is taken and applied
+	f = from_a(H::Parent, character(2001, kA, kLedA));
+	f.two_roots = true;
+	f.writer_new = character(2001, kA, kLedA);
+	CHECK(acc::sender_writes(f));
+	f.unchanged = true;
+	v = acc::accepts(f);
+	CHECK(v.ok && v.repeat);
+	f.unchanged = false;
+	v = acc::accepts(f);
+	CHECK(v.ok && !v.repeat);
+	// one root A writes, the other the world: refused as before
+	f.writer_new = parked;
+	CHECK(!acc::sender_writes(f));
+	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+}
+
+// A body report of a player's character from the map server he has just left. The world parked him at his move (nobody plays him:
+// the world writes him), and the report that map server journaled before it heard of the move arrived after it. The acceptance
+// still refuses it as not the writer, and hands it to his seat (wire::body_report_verdict), which drops it as a crossing; without
+// that it was refused with a "!" line on every departure whose report crossed the move. Other reasons and other objects stay
+// refusals.
+TEST(accept_body_report_of_a_character_its_sender_left_goes_to_his_seat)
+{
+	acc::Facts f = from_a(H::State, character(2001, w::kNoLevel, kUnled)); // parked: the world's
+	f.character = true;
+	CHECK(f.writer == w::this_process());
+	acc::Verdict v = acc::accepts(f);
+	CHECK(refused_for(v, jr::NotWriter));
+	CHECK(acc::body_report_by_seat(f, v));
+	f.writer = character(2001, kB, kLedB); // seated on map B already
+	v = acc::accepts(f);
+	CHECK(refused_for(v, jr::NotWriter) && acc::body_report_by_seat(f, v));
+	// taken from the map server that writes him: no hand-over
+	f.writer = character(2001, kA, kLedA);
+	v = acc::accepts(f);
+	CHECK(v.ok && !acc::body_report_by_seat(f, v));
+	// not a character, not a State, or another reason: the refusal stands
+	f.writer = character(2001, kB, kLedB);
+	f.character = false;
+	CHECK(!acc::body_report_by_seat(f, acc::accepts(f)));
+	f.character = true;
+	f.op = H::Item;
+	CHECK(!acc::body_report_by_seat(f, acc::accepts(f)));
+	f.op = H::State;
+	f.same = false;
+	v = acc::accepts(f);
+	CHECK(refused_for(v, jr::Identity) && !acc::body_report_by_seat(f, v));
+	f.same = true;
+	f.exists = false;
+	v = acc::accepts(f);
+	CHECK(refused_for(v, jr::Unknown) && !acc::body_report_by_seat(f, v));
+}
+
+// The one decision on a State (body_report), as host_take_body asks it: a body of map A's level reported by map server A.
+namespace
+{
+acc::BodyFacts body_on_a(uint16_t seat)
+{
+	acc::BodyFacts b;
+	b.read = true;
+	b.known = true;
+	b.player_character = true;
+	b.body_level = kA;
+	b.sender_level = kA;
+	b.seat_level = seat;
+	b.position_valid = true;
+	return b;
+}
+
+bool decided(const acc::BodyDecision& d, acc::BodyOutcome outcome, uint8_t why, bool by_acceptance)
+{
+	return d.outcome == outcome && d.why == why && d.by_acceptance == by_acceptance;
+}
+} // namespace
+
+// The writer's report is taken. A report of a character his sender no longer writes (the seat's rule made the world or the new
+// map's server his writer at his move: parked, or seated on map B) crossed his move: Crossed, no refusal, within the grace; after
+// the grace, a fault of its sender (Refused by the body verdict, journal::Refused). A report of his seat's own level from a sender
+// that does not write him is no crossing: Refused.
+TEST(accept_body_report_taken_crossed_or_refused)
+{
+	namespace lw = coop::levels::wire;
+	lw::BodyCrossing run;
+	acc::Facts f = from_a(H::State, character(2001, kA, kLedA));
+	f.character = true;
+	CHECK(decided(acc::body_report(f, body_on_a(kA), run, 1000), acc::BodyOutcome::Taken, 0, false));
+
+	for (const uint16_t seat : {w::kNoLevel, kB})
+	{
+		// parked (the world writes him), or seated on map B (map server B writes him)
+		f.writer = seat == w::kNoLevel ? character(2001, w::kNoLevel, kUnled) : character(2001, kB, kLedB);
+		CHECK(!acc::sender_writes(f));
+		lw::BodyCrossing r;
+		uint64_t now = 1000;
+		for (; now <= 1000 + lw::kBodyCrossedGraceMs; now += 1000)
+			CHECK(decided(acc::body_report(f, body_on_a(seat), r, now), acc::BodyOutcome::Crossed, 0, false));
+		const acc::BodyDecision late = acc::body_report(f, body_on_a(seat), r, now);
+		CHECK(decided(late, acc::BodyOutcome::Refused, uint8_t(jr::Refused), false));
+		CHECK(late.crossed_ms > lw::kBodyCrossedGraceMs);
+	}
+
+	// of the level of his seat, from a sender that does not write him (another server leads his seat's map)
+	f.writer = character(2001, kA, kLedB);
+	CHECK(!acc::sender_writes(f));
+	lw::BodyCrossing r;
+	CHECK(decided(acc::body_report(f, body_on_a(kA), r, 1000), acc::BodyOutcome::Refused, uint8_t(jr::Refused), false));
+}
+
+// A State of what is no player's character, and every reason but NotWriter, stays the acceptance's refusal, its reason unchanged.
+TEST(accept_body_report_other_refusals_unchanged)
+{
+	namespace lw = coop::levels::wire;
+	lw::BodyCrossing run;
+	acc::Facts f = from_a(H::State, resident(300, kB, kLedB)); // no character: not the writer
+	CHECK(decided(acc::body_report(f, body_on_a(w::kNoLevel), run, 1000), acc::BodyOutcome::Refused, uint8_t(jr::NotWriter), true));
+
+	f = from_a(H::State, character(2001, kB, kLedB));
+	f.character = true;
+	f.exists = false;
+	CHECK(decided(acc::body_report(f, body_on_a(kB), run, 1000), acc::BodyOutcome::Refused, uint8_t(jr::Unknown), true));
+	f.exists = true;
+	f.ghost = true;
+	CHECK(decided(acc::body_report(f, body_on_a(kB), run, 1000), acc::BodyOutcome::Refused, uint8_t(jr::Ghost), true));
+	f.ghost = false;
+	f.same = false;
+	CHECK(decided(acc::body_report(f, body_on_a(kB), run, 1000), acc::BodyOutcome::Refused, uint8_t(jr::Identity), true));
+	f.same = true;
+	f.fence = 6;
+	CHECK(decided(acc::body_report(f, body_on_a(kB), run, 1000), acc::BodyOutcome::Refused, uint8_t(jr::PastFence), true));
+	CHECK(run.since == 0 && run.last == 0); // no acceptance refusal starts a run of crossings
 }

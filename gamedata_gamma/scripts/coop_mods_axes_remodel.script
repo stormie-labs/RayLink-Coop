@@ -1,0 +1,37 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	281- Axes Remodel and Reanimation (half_damage): the axes it adds (half_damage.new_axes) and the power of one impact.
+	The owner's half_damage callback bounds the power of each impact of a swing before the hit is forwarded, so the level's
+	leader receives that power in the hit. Grok's mutant formula uses it as it is; Grok's stalker formula reads the axe's
+	configured power, so the G.A.M.M.A. Close Quarter Combat adapter feeds axe_base_power into Grok's handler (it asks
+	detect() at load, before NPC compat compiles that handler). The swing, splash and detector scaling stay before armor.
+	Without the mod nothing is attached and nothing is said.
+--]]
+
+local core = coop_mods_core
+
+local SCRIPT = "half_damage"
+
+-- ReqHit already carries the bounded per-impact power after the owner's half_damage callback.
+-- Grok's mutant formula uses it directly. Feed the same base into the stalker formula for
+-- forwarded axe wounds so it keeps the swing, splash and detector scaling before armor.
+function axe_base_power(h, section, configured)
+	if h.type ~= hit.wound or not coop_mode.leads_here() then return configured end
+	local axes = core.mod(SCRIPT)
+	if axes and axes.new_axes and axes.new_axes[section] and core.is_remote_player(h.draftsman:id()) then
+		return h.power
+	end
+	return configured
+end
+
+-- The mod's table and script name when the mod is installed (the probe is listed under the caller's label), else nil.
+function detect(label)
+	local axes = core.mod(SCRIPT)
+	if not core.wrap(axes, "<script>", label, nil, SCRIPT, { required = false }) then return nil end
+	return axes, SCRIPT
+end
+
+-- Nothing attaches at start: Grok's rewritten handler calls axe_base_power, and the rewrite asks detect() when its adapter loads.
+function on_game_start() end
+
+_test = { script = SCRIPT }

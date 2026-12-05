@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - death on the Lua side (gamedata\scripts\coop_death.script), F3 task 15.
 	Spec: docs\CHECKPOINTS_DEATH.md section 3. The host decides everything that matters (coop_survival.cpp, coop_death.cpp: who
@@ -36,7 +37,7 @@
 
 	2. Death marks, coop_death_marker(player_local_id, marker_local_id, "drop" | "corpse") - fired by the engine on every
 	   machine, the host's too (T9), but only the HOST sets, removes and restores the spots (R1 M-2, M-3): the host replicates
-	   its PDA spots to every client (coop_story.cpp on_spot_added -> MapSpot, and the whole list for a player who joins or
+	   its PDA spots to every client (coop_story_spots.cpp on_spot_added -> MapSpot, and the whole list for a player who joins or
 	   loads a world), secondary_task_location is not one of the local types. A spot a client sets goes to the host as a
 	   request: when the host has the spot already it is ignored, but when the host's mark is gone by then (picked up, emptied)
 	   the host creates the client's spot as its own, with the client's name on the hint, and nothing here would ever remove
@@ -57,6 +58,9 @@
 	   the items loose, with no trace in the world: that drop mark lives as long as this Lua state does (it survives a level
 	   change, not a reconnect): known limit.
 	   A spot of that type that is already on the object (a quest mark of a mod) is left as it is and not removed by us.
+
+	For other scripts: coop_death.STASH_SECTION, the section of the bag at a fallen player's body. This script makes the bags,
+	so the name lives here; a caller reads the field when it asks (coop_death.STASH_SECTION), never a copy taken at load.
 ]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -80,7 +84,7 @@ local NEWS_MS = 15000
 
 -- marks
 local MARKER_SPOT = "secondary_task_location" -- stock, has a level_map and a mini_map entry
-local STASH_SECTION = "coop_death_stash"
+STASH_SECTION = "coop_death_stash"
 local NO_PARENT = 65535
 local MARKER_POLL_MS = 1000
 local MAX_MARKERS = 64
@@ -90,10 +94,7 @@ local UNSEEN_MS = 10000 -- an object this machine never had: the mirror may be r
 
 local KINDS = { campfire = true, rest = true, tent = true, arrival = true, story = true, mod = true, none = true }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-death] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-death]")
 
 local function in_session()
 	if not api then return false end

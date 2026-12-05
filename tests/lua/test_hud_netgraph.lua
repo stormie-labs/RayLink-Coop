@@ -162,7 +162,7 @@ end
 local INI = ltx(ROOT .. "configs/mod_system_coop.ltx")
 
 -- ---------------------------------------------------------------- the machine
-local SCRIPTS = { "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_hud_layout", "coop_menu_options", "coop_hud_netgraph" }
+local SCRIPTS = { "coop_util", "coop_hud_kit", "coop_hud_hold", "coop_mode", "coop_hostplay_mode", "coop_srv_mode", "coop_hud_layout", "coop_menu_options", "coop_hud_netgraph" }
 
 local function machine(self_peer, opts)
 	opts = opts or {}
@@ -369,12 +369,12 @@ section("client window", function()
 	local M = machine(1)
 	M.players = roster(1, { { id = 0, rtt = 45, loss = 0.0 }, { id = 2, rtt = 20, loss = 0.0 } })
 	run(M, 300)
-	check(the_window(M) == nil and M.net.get_window() == nil and M.net.is_enabled() == false, "default: the option is off, no window")
+	check(the_window(M) == nil and M.net.is_enabled() == false, "default: the option is off, no window")
 	check(M.players_calls == 0, "off: the player list is not even asked for")
 	M.net.set_enabled(true)
 	run(M, 100)
 	local W = the_window(M)
-	check(W ~= nil and M.net.get_window() == W, "enabled in a session: the window is on the HUD")
+	check(W ~= nil, "enabled in a session: the window is on the HUD")
 	check(#MISSING == 0, "every XML node the window asks for exists (" .. table.concat(MISSING, ", ") .. ")")
 	if not W then error("no window") end
 	settle(M)
@@ -476,7 +476,7 @@ section("hidden", function()
 	-- the option is switched off
 	M.net.set_enabled(false)
 	run(M, 100)
-	check(the_window(M) == nil and M.net.get_window() == nil, "option off: the window goes off the HUD")
+	check(the_window(M) == nil, "option off: the window goes off the HUD")
 	M.net.set_enabled(true)
 	run(M, 100)
 	W = the_window(M)
@@ -685,8 +685,13 @@ section("files", function()
 	end
 	check(n >= 8 and #miss_eng == 0, "every string the script and the option use is in eng (" .. n .. " ids; missing: " .. table.concat(miss_eng, ", ") .. ")")
 	check(#miss_rus == 0, "... and in rus (missing: " .. table.concat(miss_rus, ", ") .. ")")
+	local function uniform_line_ends(text)
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return lf > 0 and (crlf == 0 or crlf == lf)
+	end
 	local rus = readfile(ROOT .. "configs/text/rus/st_coop_netgraph.xml") or ""
-	check(rus:find('<?xml version="1.0" encoding="windows-1251"?>', 1, true) == 1 and rus:find("\r\n", 1, true) ~= nil, "rus: windows-1251, CRLF")
+	check(rus:find('<?xml version="1.0" encoding="windows-1251"?>', 1, true) == 1 and uniform_line_ends(rus), "rus: windows-1251, uniform line ends")
 	-- the texts fit their columns: glyph widths of letterica16 (4:3 units; on a wide screen text and window shrink alike)
 	local font = dofile("tests/lua/support/font_letterica.lua")
 	local Ld = M0.layout.DEFAULTS

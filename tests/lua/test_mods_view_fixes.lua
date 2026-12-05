@@ -1,6 +1,16 @@
--- Dev 57 G10-5. Run: tools\test_lua.cmd mods_view_fixes
+-- The corpse loot flag after drops (coop_mods_view_fixes, common: a joint with the stock xr_corpse_detection) and the
+-- Tasks Guide close (coop_mods_tasks_guide_spot, the build's adapter of 477- Tasks Guide Spot), the named stash name
+-- beside them. Run: tools\test_lua.cmd mods_view_fixes
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
+local replaced = dofile("tests/lua/support/stock_replaced.lua")
+-- Once per variant: a plain install loads only the common set, and the corpse drop runs there as on a build (no build
+-- declares xr_corpse_detection replaced). The guide close is a build's: a plain install has no adapter for it.
+local VARIANT = script_variant()
+local GUIDE = VARIANT ~= "anomaly" -- the build's set carries the guide's adapter
+print("== variant " .. VARIANT)
+replaced.answer(ini_sys, VARIANT)
 
 local function run(mode)
 	MODE = mode == "none" and "sp" or "host"
@@ -94,8 +104,14 @@ local function run(mode)
 	load_script("coop_mods_core").on_game_start()
 	load_script("coop_economy_mdata").on_game_start()
 	load_script("coop_mods_items").on_game_start()
+	local stock_leave = zzz_tasks_guide.actor_on_leave_dialog
 	local adapter = coop_mods_view_fixes
 	if adapter then adapter.on_game_start() end
+	if GUIDE then
+		load_script("coop_mods_tasks_guide_spot").on_game_start()
+	else
+		check(our_file("scripts", "coop_mods_tasks_guide_spot.script") == nil, "a plain install's set has no Tasks Guide adapter")
+	end
 
 	local function incoming(verb, data, peer)
 		coop_main.on_event("mods." .. verb, coop_main.encode(data), peer)
@@ -161,7 +177,14 @@ local function run(mode)
 
 	print("== only the shared owner uses a real dialog to remove the current guide spot")
 	offer(guide_id)
-	if mode == "hostplay" then
+	if not GUIDE and mode ~= "none" then
+		-- The mod's script is here, but a plain install's set carries no adapter of a build's mod.
+		check(zzz_tasks_guide.actor_on_leave_dialog == stock_leave,
+			mode .. ": a plain install leaves the Tasks Guide's leave-dialog callback the mod's own")
+		local before = #SENT
+		incoming("view_guide_close", { n = guide_id }, 1)
+		check(#SENT == before and spots[guide_id] and removals == 0, mode .. ": a plain install answers no guide close")
+	elseif mode == "hostplay" then
 		mirror()
 		coop.to_host_id = function(id) return id == guide_id + 10000 and guide_id or id end
 		SendScriptCallback("actor_on_leave_dialog", guide_id + 10000)
@@ -170,7 +193,7 @@ local function run(mode)
 		check(spots[guide_id] and removals == 0, "mirror left the shared mark alone")
 		MODE, SELF = "host", 0
 		modes.install(coop_mode, mode)
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		discussed[2] = guide_id
 		incoming("view_guide_close", { n = guide_id, from = 2 }, 1)
 		local gate = coop_trust.status().view_guide_close

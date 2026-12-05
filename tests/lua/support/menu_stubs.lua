@@ -1,7 +1,9 @@
 -- Anomaly Coop temp test harness for the W4 menu scripts: engine UI stand-ins, a CInifile stand-in with
 -- [section]:parent inheritance, module loader with the engine's script header. Not shipped.
 ROOT = "gamedata/"
-REF = "../anomaly-ref/unpacked/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
+dofile("tests/lua/support/script_sets.lua")
+REF = stock_data_dir() -- the stock configs, beside the stock scripts (STOCK_SCRIPTS)
 FAILS, PASSES = 0, 0
 function check(cond, what)
 	print((cond and "  ok   " or "  FAIL ") .. what)
@@ -243,9 +245,10 @@ function config_stub()
 	return c
 end
 
--- loads gamedata\scripts\<name>.script like CScriptStorage (file_header_old)
+-- loads our scripts\<name>.script (our_file), or <dir><name>.script, like CScriptStorage (file_header_old)
 function load_module(name, dir)
-	local fh = assert(io.open((dir or (ROOT .. "scripts/")) .. name .. ".script", "r"))
+	local path = dir and (dir .. name .. ".script") or assert(our_file("scripts", name .. ".script"), name)
+	local fh = assert(io.open(path, "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local header = 'local this = {} ' .. name .. ' = this setmetatable(this, {__index = _G}) setfenv(1, this) '
@@ -255,7 +258,8 @@ end
 
 -- The engine's _G loads a script on the first use of its name. The window's own modules come the same way here; a test that
 -- wants a stand-in simply sets the global first (the loader never runs then).
-local AUTOLOAD = { coop_games = true, coop_menu_kit = true, coop_ui_kit = true, coop_menu_theme_base = true, coop_menu_theme = true }
+local AUTOLOAD = { coop_games = true, coop_menu_kit = true, coop_ui_kit = true, coop_menu_theme_base = true, coop_menu_theme = true,
+	coop_menu = true, coop_util = true, coop_hud_kit = true }
 do
 	local mt = getmetatable(_G) or {} -- another harness may have a loader of its own: it stays behind this one
 	local before = mt.__index

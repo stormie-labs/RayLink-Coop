@@ -1,0 +1,2 @@
+# The stock Anomaly scripts of the fixture: their stems, one per line.
+utils_item

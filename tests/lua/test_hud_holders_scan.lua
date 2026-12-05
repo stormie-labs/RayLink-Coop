@@ -16,11 +16,11 @@
 -- A handle taken into a local of a function counts when that local is stored the same way or given to such a call later in
 -- the function. A listed (script, kind) must be covered by an adapter (coop_hud_lifecycle.covered()) or by SAFE below,
 -- with the reason it is safe. A new mod that keeps a HUD window fails here until it is adapted or marked.
--- Folders: GAMMA_SCRIPTS (tools\test_lua.cmd sets the stand), the stock scripts (STOCK_SCRIPTS, else
--- ../anomaly-ref/unpacked/scripts or temp/stock_scripts/scripts), and in this repository gamedata/scripts,
--- engine/gamedata/scripts and gamedata_gamma/scripts (they win over the same name on the stand).
+-- Files: the scripts each variant runs (script_sets.lua: a plain install, and every build with its mods), under ours in
+-- this repository: gamedata/scripts, and the build's own set for a build (they win over the same name).
 dofile("tests/lua/support/harness_npc.lua")
-dofile("tests/lua/support/mod_source.lua") -- GAMMA_DIR
+dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local HUD = dofile("tests/lua/support/hud_fake.lua")
 local BS = string.char(92)
 
@@ -34,6 +34,7 @@ local SAFE = {
 	axr_companions = { dialog = OWN_DIALOG },
 	coop_core_chat = { dialog = OWN_DIALOG },
 	coop_core_hud = { dialog = OWN_DIALOG .. "; it applies the minimap option to the new main HUD on the event (1003)" },
+	coop_hud_arena = { dialog = OWN_DIALOG },
 	coop_hud_compass = { dialog = OWN_DIALOG },
 	coop_hud_glare = { dialog = OWN_DIALOG },
 	coop_hud_netgraph = { dialog = OWN_DIALOG },
@@ -76,40 +77,18 @@ local function list_dir(dir)
 	return names
 end
 
-local function first_dir(probe, ...)
-	for i = 1, select("#", ...) do
-		local d = select(i, ...)
-		if d and d ~= "" and have_file(d .. BS .. probe) then return d end
-	end
-	return nil
-end
-
-local STOCK_DIR = first_dir("sr_timer.script", os.getenv("STOCK_SCRIPTS"),
-	".." .. BS .. "anomaly-ref" .. BS .. "unpacked" .. BS .. "scripts", "temp" .. BS .. "stock_scripts" .. BS .. "scripts")
-local GAMMA_OK = have_file(GAMMA_DIR .. BS .. "ui_hud_dotmarks.script")
-check(GAMMA_OK, "the G.A.M.M.A. scripts are readable: " .. tostring(GAMMA_DIR))
-check(STOCK_DIR ~= nil, "the stock scripts are readable (STOCK_SCRIPTS, ../anomaly-ref/unpacked/scripts or temp/stock_scripts/scripts)")
-
--- name -> path; the first folder that has a name wins
-local ROOTS = {
-	"gamedata" .. BS .. "scripts",
-	"engine" .. BS .. "gamedata" .. BS .. "scripts",
-	"gamedata_gamma" .. BS .. "scripts",
-	GAMMA_OK and GAMMA_DIR or nil,
-	STOCK_DIR,
-}
+-- name -> path: ours (gamedata/scripts, and the build's own set when the variant is a build) win, then every script the
+-- variant runs as script_sets.lua resolves it (the build's mods, the engine's layer, the stock)
 local FILES, NAMES = {}, {}
-for i = 1, 5 do
-	local dir = ROOTS[i]
-	if dir then
-		for _, name in ipairs(list_dir(dir)) do
-			local key = name:lower()
-			if not FILES[key] then
-				FILES[key] = dir .. BS .. name .. ".script"
-				NAMES[#NAMES + 1] = key
-			end
-		end
+local function add(key, path)
+	if not FILES[key] then
+		FILES[key] = path
+		NAMES[#NAMES + 1] = key
 	end
+end
+for _, name in ipairs(our_scripts("")) do add(name:lower(), our_file("scripts", name .. ".script")) end
+for _, key in ipairs(game_script_names("")) do
+	if not FILES[key] then add(key, (game_script(key))) end
 end
 table.sort(NAMES)
 

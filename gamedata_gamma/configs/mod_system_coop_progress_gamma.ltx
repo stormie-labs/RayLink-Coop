@@ -1,0 +1,7 @@
+; Anomaly Coop - G.A.M.M.A. layer: how the game_statistics of this build pays rank. Its increment_statistic divides a
+; statistic's rank by 4 (and keeps the quotient as the new rank of that statistic), then its increment_rank divides every
+; reward by 4 again. The record keeper (coop_progress_check) budgets a player's rank with the statistic table of the
+; running script and these divisors; a plain install has no section here and its stock script divides nothing.
+[coop_progress_rewards]
+rank_divisor            = 4
+statistic_divisor       = 4

@@ -1,6 +1,6 @@
 -- Anomaly Coop W4 "quests" temp test harness: host + client machines with stubbed Anomaly/engine APIs,
 -- coop_tasks.script and coop_quests_*.script loaded like CScriptStorage modules. Not shipped.
-local SCRIPTS = "gamedata/scripts/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 dofile("tests/lua/support/stubs.d/money.lua") -- install_money_stubs: coop.money_* of the host ledger (F2 T1)
 dofile("tests/lua/support/luabind_like.lua")
 
@@ -33,7 +33,7 @@ function VecMT:distance_to_sqr(o) local dx, dy, dz = self.x - o.x, self.y - o.y,
 function VecMT:distance_to(o) return math.sqrt(self:distance_to_sqr(o)) end
 
 -- ------------------------------------------------------------------ condlists of the stock's shape
--- What the stock xr_logic.parse_condlist (Anomaly 1.5, temp\anomaly_unpack\scripts_out\scripts\xr_logic.script :733-812) makes of
+-- What the stock xr_logic.parse_condlist (Anomaly 1.5, xr_logic.script :733-812) makes of
 -- a condlist text: { {section, checks, effects}, ... }; an info is {name, 1 (+) | 2 (-), npcx}, a function {name, 3 (=) | 4 (!),
 -- params}. "{-a} %+a =reward_item(medkit)% done, other". The harness's own parse_condlist keeps { src = text } for older tests;
 -- a map server's story reward goes through this shape (coop_srv_quests_story names it by its condlist, R32 W7).
@@ -109,7 +109,13 @@ end
 -- ------------------------------------------------------------------ one machine
 function machine(role, self_peer)
 	local M = { role = role, self_peer = self_peer, log = {}, handlers = {}, sent = {}, callbacks = {}, timers = {} }
-	local env = setmetatable({}, { __index = _G })
+	-- the engine loads a script on the first use of its name: the Core's helper modules come that way here, into this machine
+	local env = setmetatable({}, { __index = function(_, k)
+		if k == "coop_util" or k == "coop_codec" or k == "coop_srv_roles" or k == "coop_trust" or k:find("^coop_tasks_") then
+			return load_script(M, k)
+		end
+		return _G[k]
+	end })
 	env._G = env
 	M.env = env
 	M.active = true
@@ -301,6 +307,8 @@ function machine(role, self_peer)
 		is_host = function() return role == "host" end,
 		is_client = function() return role == "client" end,
 		is_live = function() return true end,
+		is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+		is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 		self_id = function() return self_peer end,
 		players = function() return M.players end,
 		avatar_of = function(peer) for _, p in ipairs(M.players) do if p.id == peer then return p.avatar_id end end end,
@@ -356,6 +364,39 @@ function machine(role, self_peer)
 			return dedicated() or (c.is_active() == true and c.is_host() == true and not ms)
 		end,
 		group_travels = function() return env.coop.is_active() == true and not srv_applies() end,
+		-- as coop_srv_mode: a world server in its session, `from` one of its map servers' bridges
+		from_level = function(from)
+			local c = env.coop
+			if type(from) ~= "number" or c.is_active() ~= true or c.is_host() ~= true then return false end
+			if type(c.is_map_server) == "function" and c.is_map_server() == true then return false end
+			local l = c.levels
+			if not (type(l) == "table" and type(l.map_servers) == "function") then return false end
+			for _, ms in ipairs(l.map_servers()) do
+				if ms.bridge == from then return true end
+			end
+			return false
+		end,
+		-- the start helpers as coop_mode.script has them, over this machine's callbacks and save
+		at_first_update = function(fn)
+			local seen = false
+			local function late()
+				env.UnregisterScriptCallback("actor_on_update", late)
+				if not seen then fn() end
+			end
+			env.RegisterScriptCallback("actor_on_first_update", function()
+				seen = true
+				fn()
+			end)
+			env.RegisterScriptCallback("actor_on_update", late)
+		end,
+		late_load = function(load_state)
+			local asm = env.alife_storage_manager
+			local saved = asm and type(asm.get_state) == "function" and asm.get_state() or nil
+			if type(saved) == "table" then load_state(saved) end
+		end,
+		-- as coop_mode.share_up / share_down: the Core keeps the table (this machine's coop_quests_core)
+		share_up = function(name, get, set, every) return env.coop_quests_core.share_up(name, get, set, every) ~= false end,
+		share_down = function(name, get, set, every) return env.coop_quests_core.share_down(name, get, set, every) ~= false end,
 	}
 	M.money_calls = {} -- the host ledger: every coop.money_* call of this machine
 	install_money_stubs(env.coop, { calls = M.money_calls, is_host = function() return role == "host" end })
@@ -548,9 +589,9 @@ function machine(role, self_peer)
 	return M
 end
 
--- loads gamedata\scripts\<name>.script into machine M as module <name>
+-- loads our scripts\<name>.script (our_file) into machine M as module <name>
 function load_script(M, name)
-	local fh = assert(io.open(SCRIPTS .. name .. ".script", "r"))
+	local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "r"))
 	local src = fh:read("*a")
 	fh:close()
 	local f = assert(loadstring(src, "@" .. name .. ".script"))

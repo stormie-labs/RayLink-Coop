@@ -22,12 +22,12 @@ check(shared.down.guarded ~= nil and shared.down.encounters ~= nil, "the encount
 check(shared.up.arena_point ~= nil and shared.up.arena_point.every == 30000, "the arena point keeps its 30-second interval")
 check(#H.sent == 0, "the co-op host needs no transport for these providers")
 
-trust.reset_for_test({ default = "log" })
+trust._test.reset({ default = "log" })
 local key = string.format("%064x", 500)
 H.add(make_obj(500, 0, 0, 0, { _section = "coop_player_avatar",
 	_spawn_ini = make_ini({ coop = { { "key", key } } }) }))
 local row = { items = {}, kit = {} }
-arena._state().ledger["500:" .. key] = row
+E.coop_arena_returns._test.state().ledger["500:" .. key] = row
 local function tell_kit(i, from)
 	for _, handle in ipairs(H.handlers["arena.kit"]) do
 		handle(E.coop_main.encode({ i = i, _peer = 2 }), from)
@@ -55,5 +55,45 @@ check(table.concat(row.kit, ",") == "701,1,65534", "a sender without a character
 local audit = trust.status()["arena.kit"]
 check(audit and audit.checked == #invalid_kits + 3 and audit.failed == #invalid_kits + 1 and audit.refused == 0,
 	"the kit validation audits every request and hard-drops an invalid request in log mode")
+
+do
+	trust._test.reset({ default = "log" })
+	for _, case in ipairs({
+		{ 0, true, false }, { 16, true, false }, { 17, false, true }, { 256, false, true },
+		{ 257, false, true }, { 264, false, true }, { 0xfffffffe, false, true }, { 0xffffffff, false, false },
+		{ -1, false, false }, { 1.5, false, false }, { "1", false, false }, { math.huge, false, false },
+	}) do
+		local from = case[1]
+		check(E.coop.is_player_peer(from) == case[2] and E.coop.is_map_link(from) == case[3],
+			"the NPC harness classifies transport ID " .. tostring(from) .. " like the native binding")
+	end
+
+	local calls = 0
+	E.coop_npc_players.on("npc.player_sender_test", function() calls = calls + 1 end, "host")
+	for _, receive in ipairs(H.handlers["npc.player_sender_test"]) do
+		for _, from in ipairs({ 0, 1, 16, 17, 255, 256, 257, 263, 264, 0xfffffffe, 0xffffffff, -1, 1.5, "1" }) do
+			receive("", from)
+		end
+	end
+	local sender = trust.status().npc_level_sender
+	local dropped = false
+	for _, line in ipairs(H.log) do
+		if line:find("! npc_level_sender:", 1, true) and line:find("(dropped,", 1, true) then dropped = true end
+	end
+	check(calls == 2 and sender.checked == 14 and sender.failed == 12 and sender.guard and dropped,
+		"the Co-op host admits only the player slot and audits all out-of-range NPC senders")
+
+	local disguise = load("coop_npc_disguise")
+	disguise.on_game_start()
+	for _, receive in ipairs(H.handlers["npc.disg"]) do
+		for _, from in ipairs({ 0, 16, 17, 1.5, 255, 257 }) do
+			receive(E.coop_main.encode({ d = true, c = "bandit", def = "stalker" }), from)
+		end
+	end
+	check(disguise.disguised_as(16) == "bandit" and disguise.disguised_as(0) == nil
+		and disguise.disguised_as(17) == nil and disguise.disguised_as(1.5) == nil
+		and disguise.disguised_as(255) == nil and disguise.disguised_as(257) == nil,
+		"the Co-op disguise handler tracks only nonzero player slots")
+end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

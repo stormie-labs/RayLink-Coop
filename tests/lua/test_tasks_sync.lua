@@ -18,7 +18,7 @@ local function setup_world(M)
 	end
 	M.ObjMT.money = function(self) return self._money or 0 end
 	M.on_complete = {}
-	for _, id in ipairs({ "t_a", "t_b", "t_c", "t_d", "t_e", "t_f", "t_fs", "t_g", "a", "a_b", "a0", "t_mf", "t_story" }) do M.ini[id] = {} end
+	for _, id in ipairs({ "t_a", "t_b", "t_c", "t_d", "t_e", "t_f", "t_fs", "t_g", "a", "a_b", "a0", "t_mf", "t_story", "t_wc", "t_wh", "t_oh" }) do M.ini[id] = {} end
 	M.ini.t_story.storyline = true
 	M.ini.t_mf = { status_functor = "multifetch_status_functor", required_item_1 = "bread", required_item_2 = "vodka",
 		optional_item_1 = "medkit" }
@@ -32,9 +32,12 @@ local function setup_world(M)
 	e.alife_storage_manager = { get_state = function() return M.storage_state end }
 
 	-- what the stock task callback and the stock effects do to the statistics
-	M.stats, M.rank, M.rept = {}, 0, 0
+	M.stats, M.rank, M.rept, M.stat_price = {}, 0, 0, {}
 	e.game_statistics = {
-		increment_statistic = function(name) M.stats[#M.stats + 1] = name end,
+		increment_statistic = function(name, r, p)
+			M.stats[#M.stats + 1] = name
+			M.stat_price[#M.stats] = { r = r, p = p } -- nil: the stock price of the statistic
+		end,
 		increment_rank = function(v) M.rank = M.rank + v end,
 		increment_reputation = function(v) M.rept = M.rept + v end,
 	}
@@ -100,7 +103,79 @@ Cm.actor._pos = vec(100, 0, 0)
 boot(Hm)
 boot(Cm)
 
+print("== Co-op join: first task sync survives an early roster and a lost request")
+do
+	local event = "coop_tl_req"
+	local before = count_sent(Cm, event)
+	fire(Hm, "coop_player_ready", 1, 500, 1)
+	Hm.env.coop_tasks_mirror.host_list(1)
+	pump()
+	tick(Cm)
+	check(count_sent(Cm, event) == before + 1, "an unsolicited roster does not complete the first sync")
+	local dropped = 0
+	for i = #QUEUE, 1, -1 do
+		if QUEUE[i].name == event and QUEUE[i].from == 1 then
+			table.remove(QUEUE, i)
+			dropped = dropped + 1
+		end
+	end
+	check(dropped == 1, "the first Co-op request was dropped")
+	Hm.env.coop_tasks_mirror.host_list(1)
+	pump()
+	NOW = NOW + 11000
+	tick(Cm)
+	check(count_sent(Cm, event) == before + 2, "another roster does not suppress retry after a lost request")
+	pump()
+	NOW = NOW + 11000
+	tick(Cm)
+	check(count_sent(Cm, event) == before + 2, "a complete sync reply stops retries")
+	pump()
+end
+
 local HP, CP = Hm.env.db.storage[0].pstor, Cm.env.db.storage[0].pstor
+
+print("== Co-op join: a refused reply send keeps sync pending")
+do
+	Hm.ini.join_reply, Cm.ini.join_reply = {}, {}
+	Hm.tm:give_task("join_reply", 9)
+	tick(Hm)
+	pump()
+	local function marked_since(mark)
+		for i = mark + 1, #Hm.sent do
+			local s = Hm.sent[i]
+			if s.target == 1 and s.name == "coop_tl_list" and s.payload:sub(1, 1) == "S" then return true end
+		end
+		return false
+	end
+	for _, refused in ipairs({ "coop_tv", "coop_tl" }) do
+		local send_event = Hm.env.coop.send_event
+		local refused_once = false
+		Hm.env.coop.send_event = function(name, payload, target)
+			if not refused_once and name == refused and target == 1 then
+				refused_once = true
+				return false
+			end
+			return send_event(name, payload, target)
+		end
+		local mark, before = #Hm.sent, count_sent(Cm, "coop_tl_req")
+		Cm.env.coop_tasks_mirror.client_request_sync()
+		pump()
+		check(refused_once and not marked_since(mark), refused .. " refusal leaves the reply unmarked")
+		Hm.env.coop.send_event = send_event
+		mark = #Hm.sent
+		NOW = NOW + 11000
+		tick(Cm)
+		pump()
+		check(count_sent(Cm, "coop_tl_req") == before + 2 and marked_since(mark), refused .. " retry receives a complete marked reply")
+		NOW = NOW + 11000
+		tick(Cm)
+		check(count_sent(Cm, "coop_tl_req") == before + 2, refused .. " complete reply stops the retry")
+		pump()
+	end
+	Hm.tm.task_info.join_reply, Hm.engine_tasks.join_reply = nil, nil
+	tick(Hm)
+	pump()
+end
 
 -- CGameTaskManager::UpdateTasks
 local function engine_check(M)
@@ -296,6 +371,41 @@ do
 	engine_check(Hm)
 	pump()
 	check(Cm.stats[#Cm.stats] == "tasks_cancelled", "a cancelled task counts on the finisher's machine")
+	check(Cm.stat_price[#Cm.stats].r == nil and Cm.stat_price[#Cm.stats].p == nil, "a player's own cancel keeps the stock price")
+
+	-- a task cancelled because the whole group died (coop_wipe) costs nobody rank or reputation; it still counts
+	local wiped = {}
+	Hm.env.coop_wipe = { wipe_cancel_running = function(id) return wiped[id] == true end }
+	local function wipe_cancel(id)
+		wiped[id] = true
+		Hm.tm:set_task_cancelled(id)
+		Hm.tm.task_info[id].cancelled_by_actor = true
+		engine_check(Hm)
+		pump()
+		wiped[id] = nil
+	end
+	Cm.tm:give_task("t_wc", 9)
+	pump()
+	local hs = #Hm.stats
+	wipe_cancel("t_wc")
+	check(#Hm.stats == hs and Cm.stats[#Cm.stats] == "tasks_cancelled", "a wipe-cancelled task of a client counts on his machine")
+	check(Cm.stat_price[#Cm.stats].r == 0 and Cm.stat_price[#Cm.stats].p == 0, "with no rank and no reputation (got "
+		.. tostring(Cm.stat_price[#Cm.stats].r) .. ", " .. tostring(Cm.stat_price[#Cm.stats].p) .. ")")
+	Hm.tm:give_task("t_wh", 9)
+	pump()
+	local cs = #Cm.stats
+	wipe_cancel("t_wh")
+	check(#Cm.stats == cs and Hm.stats[#Hm.stats] == "tasks_cancelled", "a wipe-cancelled task of the host's player counts on the host")
+	check(Hm.stat_price[#Hm.stats].r == 0 and Hm.stat_price[#Hm.stats].p == 0, "the host's player pays no rank and no reputation either")
+	Hm.tm:give_task("t_oh", 9)
+	pump()
+	Hm.tm:set_task_cancelled("t_oh")
+	Hm.tm.task_info.t_oh.cancelled_by_actor = true
+	engine_check(Hm)
+	pump()
+	check(Hm.stats[#Hm.stats] == "tasks_cancelled" and Hm.stat_price[#Hm.stats].p == nil,
+		"the host player's own cancel keeps the stock price")
+	Hm.env.coop_wipe = nil
 
 	-- rank and reputation effects of the task's on_complete
 	Cm.tm:give_task("t_d", 9)
@@ -484,7 +594,7 @@ do
 	check(Cm.active_task == Cm.engine_tasks.t_b, "the one who took it gets it as his active task")
 	-- the host learns it (guider spots)
 	pump()
-	check(Hm.env.coop_tasks.active_of(1) == "t_b", "the host knows the client's active task")
+	check(Hm.env.coop_tasks_base.host.active[1] == "t_b", "the host knows the client's active task")
 	for _, id in ipairs({ "t_a", "t_b" }) do
 		Hm.tm.task_info[id] = nil
 		Hm.engine_tasks[id] = nil
@@ -593,7 +703,7 @@ do
 	local zone = Hm.new_obj(701, "zone", vec(99, 0, 0))
 	Hm.env.xr_effects.give_task(Hm.actor, zone, { "t_e" })
 	check(Hm.env.coop_tasks.taker("t_e") == 1, "the zone of the effect counts as the giver")
-	local news_by = Hm.env.coop_tasks.news_actor("new", "t_e")
+	local news_by = Hm.env.coop_tasks_news.news_actor("new", "t_e")
 	check(news_by == nil, "the news still say nobody did it")
 	Hm.tm.task_info.t_e = nil
 	Hm.engine_tasks.t_e = nil
@@ -812,13 +922,13 @@ do
 	E.coop.money_of = function() return 700 end
 	Hm.players = {{id=0,is_self=true,avatar_id=0}, {id=1,avatar_id=501}}
 	E.coop.members = function() return {{id=500}, {id=501,peer=1,in_world=true}} end
-	if T.fine_character then
-		T.fine_character(500, 1500)
+	if Hm.env.coop_tasks_rewards.fine_character then
+		Hm.env.coop_tasks_rewards.fine_character(500, 1500)
 		check(#charged == 0, "offline fine is not charged to a reused peer slot")
 		local saved={}; T.save_effects(saved); T.load_effects(saved)
 		Hm.players = {{id=0,is_self=true,avatar_id=0}, {id=2,avatar_id=500}}
 		E.coop.members = function() return {{id=500,peer=2,in_world=true}} end
-		T.flush_fines(); T.flush_fines()
+		Hm.env.coop_tasks_rewards.flush_fines(); Hm.env.coop_tasks_rewards.flush_fines()
 		check(#charged == 1 and charged[1][1] == 2 and charged[1][2] == -700,
 			"saved fine follows character to new peer, capped by balance and charged once")
 	else check(false, "offline guide fine requires a persistent character recipient") end

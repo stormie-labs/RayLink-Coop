@@ -1,6 +1,6 @@
 # Dev 57 A-S7, Server. Run through the stand guard. The other S7 scenarios load the helpers below.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27990,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -14,12 +14,17 @@ $ErrorActionPreference = 'Stop'
 $s7Live = '\[coop\] phase loading-world -> live\b'
 $s7Load = 'host replaced the world|phase .* -> (?:receiving-world|loading-world)\b|\[coop\] load: the group moves to '
 $s7Bad = '\[s7\] FAIL\b|ownership violation:|Unknown command:.*srv_|@rl error\b'
-$s7Player = 'role=(?<role>s7move|s7stay) map=(?<map>\w+) peer=(?<peer>\d+) operator=(?<operator>[01]) alive=(?<alive>[01]) kits=(?<kits>\d+) character=(?<character>\d+) levelid=(?<level>\d+)\s*$'
+$s7Player = 'role=(?<role>s7move|s7stay) map=(?<map>\w+) peer=(?<peer>\d+) operator=(?<operator>[01]) alive=(?<alive>[01]) kits=(?<kits>\d+) character=(?<character>\d+) levelid=(?<level>\d+) god=(?<god>[01])\s*$'
 $s7Counter = '\[coop\] levels: (?<held>\d+) object\(s\) online at map servers, .*\| xfer in flight (?<pending>\d+), retries \d+, completed (?<completed>\d+), rolled back (?<rolled>\d+), resyncs (?<asked>\d+) asked (?<heard>\d+) heard, violations (?<violations>\d+)\s*$'
 $s7Start = '\[coop\] map server (?<slot>[1-7]) starts for level (?<level>\d+) \(.+, process (?<process>\d+)\)\s*$'
 $s7God = '\[coop\] debug: my flags from the server: god on\b'
+# A trip's join ends with the server's DebugState (the client logs "debug of the server" anew after its reset). The flags its actor
+# had stay (coop_debug_rules.h flags_taken_at_reset), so no "my flags" line comes unless the state takes one: god off.
+$s7DebugIn = '\[coop\] debug of the server: on\b'
+$s7GodLost = '\[coop\] debug: (?:my flags from the server:.* on,(?: \w+)* god(?: \w+)* off|the server''s flags taken back:(?: \w+)* god\b)'
 $s7From = 'l01_escape'
 $s7To = 'l02_garbage'
+
 
 function Find-S7Line([string[]]$Paths, [string]$Pattern, [int]$After = 0) {
     foreach ($file in $Paths) {
@@ -35,12 +40,37 @@ function Assert-S7Logs($Context) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
         $expected = $null
         if ($file -eq $Context.Logs.world -and $Context.ExpectedMapLoss) {
-            $expected = Find-S7Line $file $Context.ExpectedMapLoss.Pattern $Context.ExpectedMapLoss.After
+            $expected = Find-StandLogLine $file $Context.ExpectedMapLoss.Pattern $Context.ExpectedMapLoss.After
         }
         $bad = Select-StandLogLine $file $s7Bad -Live | Where-Object { -not $expected -or $_.LineNumber -ne $expected.LineNumber } |
             Select-Object -First 1
-        if ($bad) { throw (Hide-Hex "$($bad.Path):$($bad.LineNumber) $($bad.Line)") }
+        if ($bad) { throw (Hide-Hex ((Get-S7LossNote $file $bad) + "$($bad.Path):$($bad.LineNumber) $($bad.Line)")) }
     }
+}
+
+function Get-S7LossNote([string]$File, $Bad) {
+    # A map server lost that the scenario did not kill (the expected loss is the one after its own fault injection): the
+    # world's lines before it tell how. "its process ended with code" is a process that died; "left: connection lost"
+    # with no such line is a process alive and silent past the world's peer timeout, which the world then ended; the last
+    # memory line tells a machine short of memory.
+    if ($Bad.Line -notmatch '\[coop\] map server of level (\d+) is gone: ') { return '' }
+    $level = $Matches[1]
+    $before = @(Get-Content -LiteralPath $File -TotalCount ($Bad.LineNumber - 1))
+    $leaderPattern = "\[coop\] (?:levels: )?map server ([1-7]) leads (?:no level now\b|level $level\s*$)"
+    $leader = $before | Where-Object { $_ -match $leaderPattern } | Select-Object -Last 1
+    $how = 'no line says how'
+    if ($leader -match $leaderPattern) {
+        $slot = $Matches[1]
+        # A slot can be reused, so a new start cuts off the previous process's cause.
+        $causePattern = "\[coop\] map server $slot(?:: its process ended with code | left: )"
+        $event = $before | Where-Object { $_ -match $causePattern -or $_ -match "\[coop\] map server $slot starts for level " } |
+            Select-Object -Last 1
+        if ($event -match $causePattern) { $how = $event.Trim() }
+    }
+    $memory = $before | Where-Object { $_ -match '\[coop\] map servers: .* running of a cap' } | Select-Object -Last 1
+    $parts = @('a map server the scenario did not kill was lost', $how)
+    if ($memory -and $memory -match '(memory \d+ MB free of \d+ MB.*)$') { $parts += $Matches[1].Trim() }
+    return ($parts -join '; ') + ': '
 }
 
 function Assert-S7Running($Context) {
@@ -53,13 +83,10 @@ function Assert-S7Running($Context) {
 }
 
 function Wait-S7Line($Context, [string]$Log, [string]$Pattern, [int]$Seconds, [int]$After = 0) {
-    $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
+    $hit = Wait-StandLogLine $Log $Pattern ([DateTime]::UtcNow.AddSeconds($Seconds)) -After $After -PollMs 250 -CheckOnce -Check {
         Assert-S7Running $Context
-        $hit = Find-S7Line $Log $Pattern $After
-        if ($hit) { return $hit }
-        Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $until)
+    }
+    if ($hit) { return $hit }
     throw "timed out waiting for '$Pattern' in $Log after line $After"
 }
 
@@ -69,35 +96,13 @@ function Get-S7LineCount([string]$Log) {
 }
 
 function New-S7Fs($Context, [string]$Profile, [string]$Template) {
-    $source = Join-Path $Context.Stand $Template
-    $encoding = [Text.Encoding]::GetEncoding(1251)
-    $text = [IO.File]::ReadAllText($source, $encoding)
     $seedName = if ($Profile -eq 'world') { 'appdata_server' } else { 'appdata_t' }
-    $pattern = '(?im)^([ \t]*\$app_data_root\$[ \t]*=[^\r\n]*\|[ \t]*\$fs_root\$[ \t]*\|[ \t]*)' +
-        $seedName + '\\[ \t]*\r?$'
-    if ([regex]::Matches($text, $pattern).Count -ne 1 -or
-        $text -match '(?im)^\s*\$fs_root\$\s*=' -or
-        $text -notmatch '(?im)^\$logs\$\s*=.*\|\s*\$app_data_root\$\s*\|\s*logs\\' -or
-        $text -notmatch '(?im)^\$game_saves\$\s*=.*\|\s*\$app_data_root\$\s*\|\s*savedgames\\') {
-        throw "unexpected appdata, log or save paths in $Template"
+    $result = New-StandTestProfile $Context.Stand $Template $seedName "$($Context.Leaf)\fsgame_$Profile.ltx" (
+        "$($Context.Leaf)\$Profile") -ExplicitFsRoot -SeedConfigOnly -EditUser {
+        param([string[]]$SeedLines)
+        @($SeedLines | Where-Object { $_ -notmatch '^\s*g_always_active\s' }) + 'g_always_active on'
     }
-    $root = $Context.Leaf + '\' + $Profile
-    $fsName = "fsgame_$Profile.ltx"
-    # A nested fsgame would otherwise make LocatorAPI use its folder as the game root.
-    $base = '$fs_root$ = false | false | ' + $Context.Stand + '\' + "`r`n"
-    $text = $text -replace $pattern, ('${1}' + $root + '\')
-    Write-StandText -Path (Join-Path $Context.Run $fsName) -Text ($base + $text) -Encoding $encoding
-    $seed = Join-Path $Context.Stand $seedName
-    Assert-NoJunction -Dir $seed
-    $dest = Join-Path $Context.Run $Profile
-    $user = Join-Path $seed 'user.ltx'
-    $lines = @([IO.File]::ReadAllLines($user, $encoding) | Where-Object { $_ -notmatch '^\s*g_always_active\s' })
-    Write-StandLines -Path (Join-Path $dest 'user.ltx') -Lines ($lines + 'g_always_active on') -Encoding $encoding
-    $options = Join-Path $seed 'axr_options.ltx'
-    if (Test-Path -LiteralPath $options -PathType Leaf) {
-        Copy-StandFile -From $options -To (Join-Path $dest 'axr_options.ltx')
-    }
-    return "$($Context.Leaf)\$fsName"
+    return $result.FsRelative
 }
 
 function Send-S7World($Context, [string]$Command) {
@@ -112,14 +117,8 @@ function Start-S7World($Context, [string]$Load = '') {
         if ($Load -notmatch '^coop_auto_[a-z0-9_-]+$') { throw 'invalid save name' }
         $worldArgs = "-coop_load $Load"
     }
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $Context.Exe
-    $psi.WorkingDirectory = $Context.Stand
-    $psi.Arguments = "-fsltx $($Context.Fs.world) -coop_dedicated $($Context.Port) $worldArgs -coop_operator $($Context.Token) -coop_probe s7world -silent_error_mode -dbg"
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $Context.World = [Diagnostics.Process]::Start($psi)
+    $argsLine = "-fsltx $($Context.Fs.world) -coop_dedicated $($Context.Port) $worldArgs -coop_operator $($Context.Token) -coop_probe s7world -silent_error_mode -dbg"
+    $Context.World = Start-StandServer -Stand $Context.Stand -Exe $Context.Exe -Arguments $argsLine -Dedicated
     $null = Wait-S7Line $Context $Context.Logs.world ("\[coop\] dedicated: the session is up on port $($Context.Port)\b") $UpTimeoutS
     if ($Load) {
         $null = Wait-S7Line $Context $Context.Logs.world ("\[coop\] dedicated: the world of the save " + [regex]::Escape($Load) + '\s*$') 15
@@ -127,30 +126,66 @@ function Start-S7World($Context, [string]$Load = '') {
 }
 
 function Stop-S7Clients($Context) {
-    foreach ($proc in $Context.Clients.Values) {
-        if (-not $proc.HasExited) {
-            $proc.Kill()
-            if (-not $proc.WaitForExit(15000)) { throw "client $($proc.Id) did not stop" }
-        }
+    # Every client is killed before any is waited for, and one that does not stop leaves no other running: a client that
+    # stays up keeps its exe mapped, and the run's files could not go.
+    $clients = @($Context.Clients.Values)
+    foreach ($proc in $clients) {
+        try { if (-not $proc.HasExited) { $proc.Kill() } } catch { } # one that ends meanwhile; the wait below decides
+    }
+    $stuck = @()
+    foreach ($proc in $clients) {
+        if (-not $proc.WaitForExit(15000)) { $stuck += "client $($proc.Id) did not stop in 15 s" }
         $proc.Dispose()
     }
     $Context.Clients.Clear()
+    if ($stuck.Count) { throw ($stuck -join '; ') }
+}
+
+function Stop-S7RunProcesses($Context) {
+    # Whatever still runs of this run (a map server of the world, a client the stops before missed) is killed and waited for
+    # before the run's files go. Each process of the run names the run's folder in its -fsltx, and runs an exe of the stand.
+    $mark = "$($Context.Leaf)\"
+    $root = $Context.Stand.TrimEnd('\') + '\'
+    $stuck = @()
+    $found = @(Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'Anomaly%'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($mark, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    foreach ($entry in $found) {
+        try {
+            $proc = Get-Process -Id $entry.ProcessId -ErrorAction SilentlyContinue
+            if (-not $proc) { continue }
+            try {
+                # Call the getter so a failed path read reaches the catch. PowerShell property access can turn it into null.
+                $path = $proc.get_MainModule().FileName
+                if (-not $path -or -not $path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+                if (-not $proc.WaitForExit(15000)) { $stuck += "process $($proc.Id) of the run did not stop in 15 s" }
+            } finally { $proc.Dispose() }
+        } catch { $stuck += "process $($entry.ProcessId): $($_.Exception.Message)" }
+    }
+    if ($stuck.Count) { throw ($stuck -join '; ') }
+}
+
+function Stop-S7Run($Context) {
+    # The end of a run: the clients, the world, then whatever else of the run still runs. Each step runs whatever the one
+    # before it threw; what went wrong is returned, every item, so no later error hides an earlier one.
+    $problems = [System.Collections.Generic.List[string]]::new()
+    foreach ($step in @({ Stop-S7Clients $Context }, { Stop-S7World $Context }, { Stop-S7RunProcesses $Context })) {
+        try { & $step } catch { $problems.Add("$_") }
+    }
+    return $problems.ToArray()
 }
 
 function Stop-S7World($Context) {
     $world = $Context.World
     if (-not $world) { return }
     try {
-        if (-not $world.HasExited) {
+        $shutdown = Stop-StandServer -Process $world -DumpName "$($Context.Tag)_$($Context.Name)_world_hung" -Log $Context.Logs.world -RequestQuit {
             Send-S7World $Context 'quit'
-            if (-not $world.WaitForExit(150000)) { throw 'world server did not quit in 150 s' }
         }
-        if ($world.ExitCode -ne 0) { throw "world server exited with $($world.ExitCode)" }
+        if ($shutdown.Outcome -eq 'TimedOut') { throw 'world server did not quit in 150 s' }
+        if ($shutdown.InputError) { throw $shutdown.InputError }
+        if ($shutdown.ExitCode -ne 0) { throw "world server exited with $($shutdown.ExitCode)" }
     } finally {
-        if (-not $world.HasExited) {
-            $world.Kill()
-            $null = $world.WaitForExit(15000)
-        }
         $world.Dispose()
         $Context.World = $null
     }
@@ -162,7 +197,7 @@ function Read-S7Player($Hit) {
         Role = $fields['role'].Value; Map = $fields['map'].Value; Line = $Hit.LineNumber
         Peer = [int]$fields['peer'].Value; Operator = [int]$fields['operator'].Value
         Alive = [int]$fields['alive'].Value; Kits = [int]$fields['kits'].Value
-        Character = [int]$fields['character'].Value; Level = [int]$fields['level'].Value
+        Character = [int]$fields['character'].Value; Level = [int]$fields['level'].Value; God = [int]$fields['god'].Value
     }
 }
 
@@ -190,8 +225,8 @@ function Start-S7Client($Context, [ValidateSet('s7move','s7stay')][string]$Role)
 # b57h creator10_server: on trip 6 of 10 the creator was downed 1.5 s after his arrival on l02_garbage (damage of his own game,
 # the actor its own initiator; no hit came from the map server), died, and the death drop put the staged medkit into a stash:
 # "unexpected player evidence ... Kits 0". In ms_crash_server dogs downed him at the same arrival point. S7 judges transitions,
-# not the Zone: both players are immortal through the server's debug (docs/DEBUG_DESIGN.md §B.9). Every trip replaces the
-# client's world, which takes the flags back; Complete-S7Trip waits for the world to give them again.
+# not the Zone: both players are immortal through the server's debug (docs/DEBUG_DESIGN.md §B.9). A trip replaces the client's
+# world and keeps the flags on his actor; Complete-S7Trip waits for the join's DebugState and checks that god stayed.
 function Set-S7Immortal($Context, [string]$Role) {
     $worldAfter = Get-S7LineCount $Context.Logs.world
     $after = Get-S7LineCount $Context.Logs[$Role]
@@ -229,9 +264,11 @@ function Start-S7Trip($Context, $Player, [string]$Goal, [int[]]$SaveFixtures) {
 
 function Complete-S7Trip($Context, $Player, $Trip) {
     $loaded = Wait-S7Line $Context $Context.Logs[$Player.Role] $s7Live $StepTimeoutS $Trip.ClientLine
-    $null = Wait-S7Line $Context $Context.Logs[$Player.Role] $s7God 90 $Trip.ClientLine
-    $arrival =Wait-S7Line $Context $Context.Logs[$Player.Role] "\[s7\] arrival seq=$($Trip.Sequence) $s7Player" 90 $loaded.LineNumber
+    $arrival = Wait-S7Line $Context $Context.Logs[$Player.Role] "\[s7\] arrival seq=$($Trip.Sequence) $s7Player" 90 $loaded.LineNumber
+    $null = Wait-S7Line $Context $Context.Logs[$Player.Role] $s7DebugIn 90 $Trip.ClientLine
+    $lost = Find-S7Line $Context.Logs[$Player.Role] $s7GodLost $Trip.ClientLine
     $new = Read-S7Player $arrival
+    if ($lost -or $new.God -ne 1) { throw "$($Player.Role) is not immortal after trip $($Trip.Sequence): $(if ($lost) { $lost.Line } else { 'god=0' })" }
     $worldLevel = Get-S7PlayerLevel (Get-S7Status $Context) $new $Trip.Goal
     if ($worldLevel -ne $Trip.GoalLevel) { throw 'the world changed the trip destination level ID' }
     Assert-S7Player $new $Player $Trip.Goal -ExpectedLevel $worldLevel -RequireAlive
@@ -488,6 +525,16 @@ function Save-S7Logs($Context, [string]$Suffix = '') {
             $out = Join-Path $script:StandDir "$($Context.Tag)_$($Context.Name)_$key$Suffix.log"
             Copy-StandFile -From $file -To $out
         }
+        # A process started again in the same profile (a map server after a loss) keeps the log of the one before it in
+        # logs\old: that log is the only account of how the first one ended, and the run's folder goes after the run.
+        $old = Join-Path ([IO.Path]::GetDirectoryName($file)) 'old'
+        if (Test-Path -LiteralPath $old -PathType Container) {
+            $n = 0
+            foreach ($kept in @(Get-ChildItem -LiteralPath $old -File -Filter '*.log' | Sort-Object Name)) {
+                $n++
+                Copy-StandFile -From $kept.FullName -To (Join-Path $script:StandDir "$($Context.Tag)_$($Context.Name)_${key}_old$n$Suffix.log")
+            }
+        }
     }
 }
 
@@ -498,11 +545,16 @@ function Clear-S7Logs($Context) {
 
 function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
     $standPath = (Get-StandFullPath $Stand).TrimEnd('\')
-    if ($standPath -ne 'E:\RayLinkGames\GAMMA\game-dev') { throw 'use the game-dev stand' }
+    if ($standPath -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
     Assert-NoJunction -Dir $standPath
     Assert-NoJunction -Dir (Join-Path $standPath 'bin')
     if (Get-Process -Name 'AnomalyCoop*','AnomalyDX*','RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
     if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }
+    # What an earlier run left (a file its process still held at its cleanup) goes now: no game of the stand runs, and the
+    # S7 mutex keeps any other S7 run out.
+    foreach ($earlier in @(Get-ChildItem -LiteralPath $standPath -Directory -Force | Where-Object { $_.Name -cmatch '^zz_s7_[a-f0-9]{12}$' })) {
+        Remove-StandTree -Dir $earlier.FullName
+    }
 
     $leaf = 'zz_s7_' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
     $run = Join-Path $standPath $leaf
@@ -545,20 +597,28 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
             Write-Host 'the processes stay up 17 s after the failure (the health ledger, flushed logs)'
             Start-Sleep -Seconds 17
         }
+        # Every process of the run is stopped and waited for before its files go; what the stop met is said, and fails a run
+        # that had passed. A failed run keeps its own error: nothing here throws over it.
+        $stopProblems = @(Stop-S7Run $ctx)
+        foreach ($p in $stopProblems) { Write-Host ('cleanup: ' + (Hide-Hex $p)) }
         try {
-            try { Stop-S7Clients $ctx } finally { Stop-S7World $ctx }
+            try { Save-S7Logs $ctx }
+            catch {
+                Write-Host ('cleanup: ' + (Hide-Hex $_.Exception.Message))
+                if ($finished) { throw }
+            }
+            if ($finished) { Assert-S7Logs $ctx }
         } finally {
-            try {
-                Save-S7Logs $ctx
-                if ($finished) { Assert-S7Logs $ctx }
-            } finally {
-                foreach ($path in @($probe, $stepFile)) { Remove-StandFile -Path $path }
-                if (Test-Path -LiteralPath $run -PathType Container) {
-                    Assert-NoJunction -Dir $run
-                    Get-ChildItem -LiteralPath $run -Recurse -File -Force | ForEach-Object { Remove-StandFile -Path $_.FullName }
-                }
+            foreach ($path in @($probe, $stepFile)) {
+                try { Remove-StandFile -Path $path } catch { Write-Host "left for the next run's cleanup: $path ($($_.Exception.Message))" }
+            }
+            try { Remove-StandTree -Dir $run }
+            catch {
+                Write-Host ('cleanup: ' + (Hide-Hex $_.Exception.Message))
+                if ($finished) { throw }
             }
         }
+        if ($finished -and $stopProblems.Count) { throw "cleanup: $($stopProblems[0])" }
     }
     Write-Host "$Name`: PASS"
 }
@@ -614,7 +674,7 @@ Invoke-S7Scenario 'ms_crash_server' {
     $loss = "$script:StandBang\[coop\] map server of level $($mover.Level) is gone: its objects are at their last confirmed state, 1 failure\(s\) in a row\s*$"
     $ctx.ExpectedMapLoss = @{ Pattern = $loss; After = $worldLine }
     $lost = Wait-S7Line $ctx $ctx.Logs.world $loss 60 $worldLine
-    $cameHome = Find-S7Line $ctx.Logs.world "\[coop\] levels: map server $($victim.Slot) leads no level now, (?<count>[1-9]\d*) object\(s\) came home\s*$" $worldLine
+    $cameHome = Find-StandLogLine $ctx.Logs.world "\[coop\] levels: map server $($victim.Slot) leads no level now, (?<count>[1-9]\d*) object\(s\) came home\s*$" $worldLine
     $victimCount = @($fixtures.Values | Where-Object Owner -eq $mover.Level).Count
     if (-not $cameHome -or $cameHome.LineNumber -ge $lost.LineNumber -or
         [int]$cameHome.Matches[0].Groups['count'].Value -lt $victimCount) {

@@ -2,8 +2,9 @@
 dofile("tests/lua/support/harness_npc.lua")
 dofile("tests/lua/support/stubs.d/route.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local gamma = "temp/review/corpus/merged/"
-local stock = "temp/stock_scripts/scripts/"
+dofile("tests/lua/support/script_sets.lua")
+-- xcv's phantoms are a G.A.M.M.A. mod: every script is the one that build runs (its mods, else the stock)
+local function gamma(name) return (build_script("gamma", name)) end
 
 -- The engine's unlocalizer (engine\src\xrServerEntities\script_storage.cpp) as G.A.M.M.A. configures it for this script
 -- (gamedata\configs\unlocalizers\xcv_phantoms_fix_unlocalizer.ltx): these locals become module fields before compiling.
@@ -33,16 +34,17 @@ local function unlocalize(src)
 	return table.concat(out, "\n")
 end
 
-local function mod(E, path, name, transform)
+local function mod(E, name, transform)
 	local module = setmetatable({}, { __index = E })
 	E[name] = module
+	local path = gamma(name)
 	if transform then
-		local fh = assert(io.open(path .. name .. ".script", "rb"))
+		local fh = assert(io.open(path, "rb"))
 		local src = fh:read("*a")
 		fh:close()
-		setfenv(assert(loadstring(transform(src), "@" .. path .. name .. ".script")), module)()
+		setfenv(assert(loadstring(transform(src), "@" .. path)), module)()
 	else
-		setfenv(assert(loadfile(path .. name .. ".script")), module)()
+		setfenv(assert(loadfile(path)), module)()
 	end
 	return module
 end
@@ -83,13 +85,31 @@ local function boot(set, avatars, answers)
 	E.getFS = function()
 		return {
 			exist = function() return false end,
-			update_path = function(_, _, name) return gamma .. name end,
+			update_path = function(_, _, name) return gamma((name:gsub("%.script$", ""))) end,
 		}
 	end
 	load_script(M, "coop_mods_core")
 	load_script(M, "coop_npc_players")
 	load_script(M, "coop_route").install()
 	return M, E
+end
+
+-- The phantom mods start in file-name order. NPC compatibility startup binds the stock phantoms and runs the
+-- registered squad attachment after companions.
+local function install_phantoms(M, applied)
+	local adapters = {}
+	local compat = load_script(M, "coop_npc_compat")
+	load_script(M, "coop_npc_phantoms")
+	for _, name in ipairs({ "coop_mods_gamma_psy_rework", "coop_mods_xcv_phantoms", "coop_mods_xcv_phantoms_fix" }) do
+		local a = load_script(M, name)
+		a.on_game_start()
+		adapters[#adapters + 1] = a
+	end
+	compat.on_game_start()
+	for _, a in ipairs(adapters) do
+		for _, entry in ipairs(a._test.applied()) do applied[#applied + 1] = entry end
+	end
+	for _, entry in ipairs(compat._applied()) do applied[#applied + 1] = entry end
 end
 
 local function silent_case(set, local_killer, split)
@@ -116,13 +136,13 @@ local function silent_case(set, local_killer, split)
 		["gameplay/silent_kills/sk_all_melee_ok"] = true,
 		["gameplay/silent_kills/sk_melee_enabled"] = true,
 	}
-	local sk = mod(E, stock, "gameplay_silent_kills")
+	local sk = mod(E, "gameplay_silent_kills")
 	-- Exercise both startup orders across the cases.
 	if local_killer then sk.on_game_start() end
 	local world = load_script(M, "coop_npc_world")
 	world.on_game_start()
 	if not local_killer then sk.on_game_start() end
-	world._set_host_on(set == "hostplay" or set == "srv_map")
+	M.env.coop_npc_players.host_on = function() return set == "hostplay" or set == "srv_map" end
 
 	local case = set .. (local_killer and " host kill" or " proxy kill")
 	local flags = { ret_value = true }
@@ -177,11 +197,11 @@ local function phantoms_case(set, scenario)
 	local calls, released = {}, {}
 	E.alife_object = function(id) return id == 88 and { online = false } or nil end
 	E.alife_release_id = function(id) released[#released + 1] = id end
-	local xcv = mod(E, gamma, "xcv_phantoms")
-	mod(E, gamma, "xcv_phantoms_fix")
+	local xcv = mod(E, "xcv_phantoms")
+	mod(E, "xcv_phantoms_fix")
 	local replacement = xcv.actor_on_update
 	local source = debug.getinfo(replacement, "S").source
-	check(source == "@" .. gamma .. "xcv_phantoms_fix.script" and E.coop_route.script_of(replacement) == "xcv_phantoms_fix",
+	check(source == "@" .. gamma("xcv_phantoms_fix") and E.coop_route.script_of(replacement) == "xcv_phantoms_fix",
 		set .. "/" .. scenario .. ": the native script key comes from the actual override")
 	xcv.spawn_xphantoms = function()
 		calls[#calls + 1] = { id = E.db.actor:id(), x = E.db.actor:position().x }
@@ -192,7 +212,7 @@ local function phantoms_case(set, scenario)
 	end
 	xcv.on_game_start()
 	local applied = {}
-	load_script(M, "coop_npc_phantoms").install(E.coop_npc_players, function() return set ~= "none" end, applied)
+	install_phantoms(M, applied)
 	local label = set .. "/" .. scenario
 	local routed = E.coop_route.handlers_of("actor_on_update", "xcv_phantoms_fix")
 	check(#routed == 1 and routed[1] == xcv.actor_on_update, label .. ": one handler keeps the override's route")
@@ -249,8 +269,8 @@ local function unlocalized_case(set)
 	local calls = {}
 	E.alife_object = function() return nil end
 	E.alife_release_id = function() end
-	local xcv = mod(E, gamma, "xcv_phantoms", unlocalize)
-	mod(E, gamma, "xcv_phantoms_fix")
+	local xcv = mod(E, "xcv_phantoms", unlocalize)
+	mod(E, "xcv_phantoms_fix")
 	local label = set .. "/unlocalized"
 	check(type(rawget(xcv, "phantom_frequency")) == "number" and type(rawget(xcv, "spawned_phantoms")) == "table",
 		label .. ": the settings are module fields, as the engine loads them")
@@ -259,7 +279,7 @@ local function unlocalized_case(set)
 	end
 	xcv.on_game_start()
 	local applied = {}
-	load_script(M, "coop_npc_phantoms").install(E.coop_npc_players, function() return set ~= "none" end, applied)
+	install_phantoms(M, applied)
 	local warned = false
 	for _, line in ipairs(M.log) do
 		if tostring(line):find("cannot resolve private XCV spawn settings", 1, true) then warned = true end

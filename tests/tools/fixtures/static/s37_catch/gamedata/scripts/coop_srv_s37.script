@@ -1,0 +1,4 @@
+-- Сервер (srv): мир на сервере
+function relay(t)
+	return coop_mods_core.to_all("s37_verb", t)
+end

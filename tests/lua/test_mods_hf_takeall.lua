@@ -122,6 +122,12 @@ local function takeall_result(id, parent, first)
 	return gives == 1 and SE[id] == nil and alife_storage_manager.get_state().player_created_stashes[id] == nil
 end
 
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
 local mode_set = modes.install(coop_mode, name)
 local book = {}
@@ -160,7 +166,7 @@ else
 		coop.is_host = function() return false end
 		coop.is_map_server = function() return true end
 	end
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	local first = #CREATED + 1
 	local busy = make_box(player:position())
 	spawn("charcoal", player:position(), busy:id())

@@ -73,6 +73,7 @@ local function sites_of(src)
 				local text = body(fn_at)
 				local prior = table.concat(lines, "\n", fn_at, i - 1)
 				local facade_guard = prior:match("\n%s*if coop_mode%.leads_here%(%) and not coop_mode%.decides_world%(%) then return ")
+					or prior:match("\n%s*if coop_mode%.leads_for_world_elsewhere%(%) then return ")
 				local guarded = text:find("is_map_server", 1, true) ~= nil or text:find("is_world_server", 1, true) ~= nil or
 					text:find("-- Mk:", 1, true) ~= nil or facade_guard ~= nil
 				sites[#sites + 1] = { line = i, what = method, fn = fn, guarded = guarded }
@@ -90,14 +91,13 @@ local THROUGH_CALLER = {
 	end,
 }
 
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- set_folders, our_scripts
+-- our scripts of every set folder (tools\sets.txt): gamedata\scripts and a build's set, each as "<folder>/scripts/<name>"
 local function script_list()
 	local names = {}
-	local pipe = assert(io.popen("dir /b gamedata\\scripts\\coop_*.script 2>nul"))
-	for line in pipe:lines() do
-		line = line:gsub("\r", "")
-		if line ~= "" then names[#names + 1] = line end
+	for _, folder in ipairs(set_folders()) do
+		for _, m in ipairs(our_scripts("coop_", nil, { folder })) do names[#names + 1] = folder .. "/scripts/" .. m .. ".script" end
 	end
-	pipe:close()
 	return names
 end
 
@@ -132,11 +132,16 @@ local function loops(sync, list)
 	if coop_mode.leads_here() and not coop_mode.decides_world() then return tell_map(list) end
 	return sync.set(SCOPE, KEY, list)
 end
+local function loops_asked(sync, list)
+	if coop_mode.leads_for_world_elsewhere() then return tell_map(list) end
+	return sync.set(SCOPE, KEY, list)
+end
 ]]
 	sites = sites_of(good)
-	check(#sites == 4, "a scope in a constant counts, a player's scope does not (" .. #sites .. ")")
+	check(#sites == 5, "a scope in a constant counts, a player's scope does not (" .. #sites .. ")")
 	check(sites[1].guarded and sites[2].guarded and sites[3].guarded, "a branch or a comment guards a call")
 	check(sites[4].guarded, "a facade branch that returns before the world write guards it")
+	check(sites[5].guarded, "so does the facade's own question for that branch")
 end
 
 print("== the scripts")
@@ -144,8 +149,9 @@ do
 	local total, seen = 0, {}
 	local list = script_list()
 	check(#list > 50, "the scripts are found (" .. #list .. ")")
-	for _, name in ipairs(list) do
-		local src = read("gamedata/scripts/" .. name)
+	for _, path in ipairs(list) do
+		local name = path:match("([^/]+)$")
+		local src = read(path)
 		for _, s in ipairs(src and sites_of(src) or {}) do
 			total = total + 1
 			local key = name .. ":" .. s.fn
@@ -163,7 +169,7 @@ print("== the engine answers what the scripts expect")
 do
 	local api = read("engine/src/xrGame/coop/coop_sync_api.cpp") or ""
 	local cast = api:match("int l_broadcast%(lua_State%* L%)(.-)\n}\n") or ""
-	check(cast:find("sn::may_broadcast(client(), net::host())", 1, true) ~= nil, "l_broadcast asks the facade for level authority")
+	check(cast:find("sn::may_broadcast(net::client(), net::host())", 1, true) ~= nil, "l_broadcast asks the facade for level authority")
 	check(cast:find("sn::cast_reaches(", 1, true) ~= nil, "a cast bound to a level asks where the player stands")
 	check(api:find("g_level_out", 1, true) ~= nil and api:find("net::host_send(o.peer, o.type, o.payload, Lane::Reliable);\n\t\tg_level_out.pop_front();", 1, true) ~= nil,
 		"a map server's cast goes down to its players, not to the world")
@@ -185,7 +191,8 @@ end
 
 print("== server clients have no playing world host")
 for _, name in ipairs({ "coop_world_fight", "coop_npc_effects", "coop_world_weather" }) do
-	local src = read("gamedata/scripts/" .. name .. ".script") or ""
+	local path = our_file("scripts", name .. ".script")
+	local src = path and read(path) or ""
 	check(src:find("group_travels()", 1, true) ~= nil and src:find("led_by_host_process", 1, true) == nil,
 		name .. ": uses group travel policy for the host's shared effects")
 end

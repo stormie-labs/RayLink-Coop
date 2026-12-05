@@ -1,6 +1,5 @@
--- TZ Р43 (Dev 58, the server mode, players on different maps): the G.A.M.M.A. offer "Artefact System Tutorial" (Catspaw's
--- Timed Tutorial Prompts: the title, the timer ring after it and the hold ring - "two small circles") stays on the HUD for
--- good, over the PDA too.
+-- In Server mode with players on different maps, a duplicate offer from Catspaw's Timed Tutorial Prompts can leave
+-- the Artefact System Tutorial title, timer ring and hold ring on the HUD, including over the PDA.
 --
 -- The chain, all real files of the stand (GAMMA_SCRIPTS): the detector goes to its slot (npe_gamma_tutorial_artefact_mcm,
 -- whose trigger stays true from then on) -> New Player Experience runs the lesson's handler, activates it, counts its 6 s

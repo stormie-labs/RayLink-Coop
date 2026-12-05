@@ -1,4 +1,4 @@
--- srv: a weak cache (review 3, C3: setmetatable on a table that is not the script's own)
+-- Сервер (srv): a weak cache (review 3, C3: setmetatable on a table that is not the script's own)
 setmetatable(db.storage, { __mode = "v" })
 local cache = setmetatable({}, { __mode = "k" })
 local own = {}

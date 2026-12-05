@@ -104,6 +104,15 @@ end
 print("== setup")
 local Hm = machine("host", 0)
 local Cm = machine("client", 1)
+local radio = { RF_targets = {} }
+local function add_target(id, freq, dist)
+	radio.RF_targets[id] = { freq = freq, dist = dist }
+end
+local function clear_target(id)
+	radio.RF_targets[id] = nil
+end
+radio.add_target, radio.clear_target = add_target, clear_target
+Hm.env.item_radio = radio
 setup_world(Hm)
 setup_world(Cm)
 local proxy = Hm.new_obj(500, "coop_player_avatar", vec(4, 0, 0), { _stalker = true }) -- client's character on the host
@@ -119,6 +128,11 @@ check(Hm.handlers["quests.offer_req"] and Cm.handlers["quests.offer"] and Hm.han
 print("== core codec")
 do
 	local qc = Hm.env.coop_quests_core
+	local fixture = "{s1:x{s1:ys4:;=,%}}"
+	check(qc.ser({ x = { y = ";=,%" } }) == fixture and qc.des(fixture).x.y == ";=,%",
+		"nested quest payload keeps the length-prefixed wire bytes")
+	check(qc.ser(0.1) == "n0.10000000000000001;" and qc.ser(false) == "F" and qc.des("F") == false,
+		"quest scalars keep the precise number and boolean spellings")
 	local v = { a = 1, b = "x;y=z:s5:", c = { 1, 2, { deep = true } }, [7] = false, f = function() end }
 	local s = qc.ser(v)
 	local back = qc.des(s)
@@ -283,24 +297,24 @@ check(Hm.count(Hm.actor, "vodka") == 0, "host removed the item the client did no
 pump()
 local got_news = false
 for _, n in ipairs(Cm.news) do if n == "out:vodkax1" then got_news = true end end
-check(got_news and not (function() for _, n in ipairs(Hm.news) do if n == "out:vodkax1" then return true end end end)(),
-	"the requester sees the item news, not the host")
+local host_lines = 0
+for _, n in ipairs(Hm.news) do if n == "out:vodkax1" then host_lines = host_lines + 1 end end
+-- the requester sees what his removal took; the host, whose vodka it was, sees his own taken (once)
+check(got_news and host_lines == 1, "the requester sees the item news, and the host whose item it took sees his")
 
--- RF target mirrored
-print("== RF targets")
-Hm.env.item_radio = { RF_targets = {}, add_target = function(id, f, d) Hm.env.item_radio.RF_targets[id] = { freq = f, dist = d } end,
-	clear_target = function(id) Hm.env.item_radio.RF_targets[id] = nil end }
-Cm.env.item_radio = { RF_targets = {} }
-Hm.env.coop_quests_party = Hm.env.coop_quests_party -- (module)
--- patch_rf ran at install time without item_radio: install it now through a fresh first update
-do
-	local p = load_script(Hm, "coop_quests_party")
-	p.on_game_start()
-	fire(Hm, "actor_on_first_update")
+print("== quest party leaves RF to the radio adapter")
+check(radio.add_target == add_target and radio.clear_target == clear_target, "quest party leaves stock RF entry points alone")
+check(Cm.handlers["quests.rf"] == nil, "quest party registers no RF route")
+local first = #Hm.sent + 1
+radio.add_target(4242, 171, 75)
+radio.clear_target(4242)
+local quest_rf = false
+for i = first, #Hm.sent do
+	if Hm.sent[i].name == "quests.rf" then quest_rf = true end
 end
-Hm.env.item_radio.add_target(4242, 171, 75)
-pump()
-check(Cm.env.item_radio.RF_targets[4242] and Cm.env.item_radio.RF_targets[4242].freq == 171, "host's RF target added on the client")
+check(not quest_rf, "stock RF calls send no quest event")
+Hm.env.coop_quests_party.print_status()
+check(has_log(Hm, "host data sent") and not has_log(Hm, "RF targets sent"), "party status omits the retired RF counter")
 
 -- measurement HUD on the client
 print("== client measurement HUD")
@@ -403,6 +417,96 @@ end
 Cm.env.dialogs_yantar.give_player_bad_psi_helmet()
 pump()
 check(Hm.actor:object("bad_psy_helmet") ~= nil and proxy:object("bad_psy_helmet") == nil, "host got a helmet, the buyer's character not a second one")
+
+print("== psi helmet for a player whose character is not in the world: it waits for him, in the save, and comes once")
+do
+	-- three more players: #2 loads (his character 600 is no object of the level yet), #3 has no character yet, #4 has left
+	-- (his character 610 stays in the save)
+	local players0, members0 = Hm.players, Hm.env.coop.members
+	Hm.players = { players0[1], players0[2], { id = 2, is_self = false, avatar_id = 600 }, { id = 3, is_self = false } }
+	NOW = NOW + 1 -- the player list is read once per frame
+	Hm.env.coop.members = function()
+		return { { id = 500, peer = 1, in_world = true }, { id = 600, peer = 2, in_world = false }, { id = 610, in_world = false } }
+	end
+	Hm.env.dialogs_yantar.give_player_good_psi_helmet = function() Hm.env.alife_create_item("good_psy_helmet", Hm.actor) end
+	local s = load_script(Hm, "coop_quests_story")
+	s.on_game_start()
+	fire(Hm, "actor_on_first_update")
+	local items = Hm.env.coop_tasks_items
+	local function news_to(peer)
+		local n = 0
+		for _, e in ipairs(Hm.sent) do
+			if e.name == "coop_trw" and e.target == peer and e.payload:find("good_psy_helmet", 1, true) then n = n + 1 end
+		end
+		return n
+	end
+	-- the delivery tick is armed by a waiting item, not at install: a co-op with nothing owed schedules nothing
+	-- (coop_route.every(ms, fn, eligible): the router's tick service, gamedata\scripts\coop_route.script)
+	local route0, armed = rawget(Hm.env, "coop_route"), 0
+	Hm.env.coop_route = { every = function(ms, fn, eligible)
+		if fn == items.deliver_owed and ms > 0 and type(eligible) == "function" then armed = armed + 1 end
+		return true
+	end }
+	Hm.env.dialogs_yantar.give_player_good_psi_helmet() -- the host talks to Sakharov
+	pump()
+	check(armed > 0, "the waiting helmets arm the router's delivery tick")
+	check(Hm.count(Hm.actor, "good_psy_helmet") == 1 and Hm.count(proxy, "good_psy_helmet") == 1 and news_to(1) == 1,
+		"the speaker and the player in the world have one each, the other one sees the news")
+	check(items.owed_count() == 3, "one helmet waits for each of the loading player, the one with no character, the one who left")
+	-- the save keeps the ones of characters; the one of the player with no character is for this session only
+	local m = {}
+	fire(Hm, "save_state", m)
+	local saved = m.coop_owed_items
+	check(type(saved) == "table" and #saved == 2 and saved[1].c == 600 and saved[1].s == "good_psy_helmet" and saved[1].o == true
+		and saved[2].c == 610, "the save keeps the helmets of characters 600 and 610 under coop_owed_items")
+	items._test.load_owed({})
+	check(items.owed_count() == 0, "(a load of a save without them: none)")
+	armed = 0
+	fire(Hm, "load_state", m)
+	check(items.owed_count() == 2 and armed > 0, "a load brings the helmets of characters back and arms the delivery tick")
+	-- not in the world yet: it waits
+	items.deliver_owed()
+	check(items.owed_count() == 2, "nobody of them is in the world yet: they wait")
+	-- #2's character comes into the world
+	local late = Hm.new_obj(600, "coop_player_avatar", vec(6, 0, 0), { _stalker = true })
+	items.deliver_owed()
+	check(Hm.count(late, "good_psy_helmet") == 1 and news_to(2) == 1 and items.owed_count() == 1,
+		"the loading player's character gets its helmet once it is in the world, and he sees the news")
+	items.deliver_owed()
+	check(Hm.count(late, "good_psy_helmet") == 1 and news_to(2) == 1, "only once")
+	-- the session part: #3 gets a character in this session
+	Hm.env.dialogs_yantar.give_player_good_psi_helmet()
+	pump()
+	check(Hm.count(proxy, "good_psy_helmet") == 1 and Hm.count(late, "good_psy_helmet") == 1 and items.owed_count() == 2,
+		"the dialog again: who has one gets none, #3 (no character) and 610 (away) still wait, one each")
+	Hm.players[4].avatar_id = 620
+	NOW = NOW + 1
+	local newcomer = Hm.new_obj(620, "coop_player_avatar", vec(7, 0, 0), { _stalker = true })
+	items.deliver_owed()
+	check(Hm.count(newcomer, "good_psy_helmet") == 1 and news_to(3) == 1 and items.owed_count() == 1,
+		"the player with no character gets the helmet into the character he makes")
+	-- the player who left comes back; he had picked up a helmet meanwhile: no second one
+	Hm.players[5] = { id = 4, is_self = false, avatar_id = 610 }
+	NOW = NOW + 1
+	local back = Hm.new_obj(610, "coop_player_avatar", vec(8, 0, 0), { _stalker = true })
+	Hm.give_item(back, "good_psy_helmet")
+	items.deliver_owed()
+	check(Hm.count(back, "good_psy_helmet") == 1 and news_to(4) == 0 and items.owed_count() == 0,
+		"the player who left gets it when back, unless he has one by then")
+	-- a player with no character who leaves before he has one: his waiting item is dropped, counted
+	Hm.players[6] = { id = 5, is_self = false }
+	NOW = NOW + 1
+	local lost0 = items.owed_stats.lost
+	items.give_to_peer(5, 0, { "bread" })
+	check(items.owed_count() == 1, "an item for a player with no character waits")
+	table.remove(Hm.players, 6)
+	NOW = NOW + 1
+	items.deliver_owed()
+	check(items.owed_count() == 0 and items.owed_stats.lost == lost0 + 1, "he left before he had a character: dropped and counted")
+	Hm.players, Hm.env.coop.members = players0, members0
+	Hm.env.coop_route = route0
+	NOW = NOW + 1
+end
 -- client guards
 Hm.env.xr_conditions.validate_smart_control_task = function() return true end
 Cm.env.xr_conditions.validate_smart_control_task = function() return true end
@@ -414,6 +518,17 @@ end
 check(Cm.env.xr_conditions.validate_smart_control_task() == false and Hm.env.xr_conditions.validate_smart_control_task() == true,
 	"host-cache precondition false on the client only")
 -- DAO flash mine
+do
+	local f = assert(io.open(assert(our_file("scripts", "coop_quests_story.script")), "rb"))
+	local src = f:read("*a")
+	f:close()
+	check(not src:find("drx_da_main", 1, true), "coop_quests_story names no DAO script")
+end
+local function start_dao(M)
+	load_script(M, "coop_mods_core")
+	load_script(M, "coop_mods_pdata")
+	load_script(M, "coop_mods_dao").on_game_start()
+end
 print("== DAO flash mine")
 local function dao(M)
 	M.env.drx_da_main = { anomalies_hit_functions = {
@@ -427,6 +542,7 @@ dao(Cm)
 for _, M in ipairs({ Hm, Cm }) do
 	local s = load_script(M, "coop_quests_story")
 	s.on_game_start()
+	start_dao(M)
 	fire(M, "actor_on_first_update")
 end
 local zone = Cm.new_obj(900, "zone_mine_flash", vec(0, 0, 0))
@@ -478,13 +594,14 @@ for _, M in ipairs({ Hm, Cm }) do
 	if M == Hm then M.env.RegisterScriptCallback("actor_on_update", host_anomaly) end
 	local s = load_script(M, "coop_quests_story")
 	s.on_game_start()
+	start_dao(M)
 	fire(M, "actor_on_first_update")
 end
 local again = Cd.callbacks.anomaly_900_update and Cd.callbacks.anomaly_900_update.func
 check(again ~= nil and again ~= level_anomaly and not has(Cm, "actor_on_update", level_anomaly) and has(Cm, "actor_on_update", again),
 	"client: a handler registered before the patch is registered again")
-check(again and source_of(again):find("coop_quests_story", 1, true) ~= nil,
-	"client: it is a function of coop_quests_story now (the router runs it here)")
+check(again and source_of(again):find("coop_mods_dao", 1, true) ~= nil,
+	"client: it is a function of coop_mods_dao (the router runs it here)")
 again()
 check(spawned_hits == 1, "client: it still calls DAO's own")
 check(Hd.callbacks.anomaly_900_update.func == host_anomaly and has(Hm, "actor_on_update", host_anomaly),
@@ -494,7 +611,7 @@ local resisted = 0
 local sphere = function(s_hit) resisted = resisted + 1 end
 Cd.register_callback("actor_on_before_hit", sphere, nil, "zone_mine_sphere")
 local reg = Cd.callbacks.zone_mine_sphere.func
-check(reg ~= sphere and source_of(reg):find("coop_quests_story", 1, true) ~= nil, "client: a behaviour's handler runs on this machine")
+check(reg ~= sphere and source_of(reg):find("coop_mods_dao", 1, true) ~= nil, "client: a behaviour's handler runs on this machine")
 fire(Cm, "actor_on_before_hit", { type = 6 }, 1, 0)
 check(resisted == 1, "client: the behaviour's effect reaches this player's hits")
 Hd.register_callback("actor_on_before_hit", sphere, nil, "zone_mine_sphere")

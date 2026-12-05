@@ -1,13 +1,19 @@
--- The authority of a level for what a client puts into the world (coop_mods_items): the client is not trusted, its item, the distance and
+-- The authority of a level for what a client puts into the world (coop_mods_items and the adapters of the mods it serves:
+-- coop_mods_gamma_cooking_overhaul, coop_mods_gamma_zcp, coop_mods_pba_less_artys): the client is not trusted, its item, the distance and
 -- the limit are checked here. The co-op host and the server authorities exercise their own cases.
 -- The real campfire_placeable and guaranteed_loot; what a client's window starts when the engine hears of it.
 local server = ...
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
+dofile("tests/lua/support/set_ini.lua")
 print("== deploy (authority)")
 local BS = string.char(92)
-local GAMMA = have_file(GAMMA_DIR .. BS .. "campfire_placeable.script")
+-- G.A.M.M.A.'s scripts are an input of the suite: a missing one fails the run (script_sets.lua)
+local GAMMA = have_file((build_script("gamma", "campfire_placeable")))
+-- system.ltx as G.A.M.M.A. has it: the stash spot type of its item_backpack ([coop_backpack_stash] of its set)
+INI.coop_backpack_stash = set_ini("gamma").sections.coop_backpack_stash
 
 make_actor(vec3(0, 0, 0))
 local _, avatar = spawn("coop_player_avatar", vec3(20, 0, 0), nil, { id = 500 })
@@ -44,7 +50,7 @@ if GAMMA then
 	campfire_placeable_mcm = { get_config = function() return false end }
 	ui_inventory = { UIInventory = { Name_Custom = function() end, Action_Custom = function() end } }
 	trader_autoinject = { update = function() end }
-	local path = GAMMA_DIR .. BS .. "campfire_placeable.script"
+	local path = build_script("gamma", "campfire_placeable")
 	local fh = assert(io.open(path, "rb"))
 	local src = fh:read("*a")
 	fh:close()
@@ -64,6 +70,13 @@ if server then
 	NOT_WRITTEN = {}
 	coop.writes = function(id) return not NOT_WRITTEN[id] end
 end
+-- The adapters of the mods these paths serve start with the item adapter, in the game's file-name order.
+for _, adapter in ipairs({ "coop_mods_gamma_cooking_overhaul", "coop_mods_gamma_zcp", "coop_mods_pba_less_artys" }) do
+	local listed = false
+	for _, module in ipairs(MODS_FILES) do listed = listed or module == adapter end
+	if not listed then MODS_FILES[#MODS_FILES + 1] = adapter end
+end
+table.sort(MODS_FILES)
 start_all()
 SendScriptCallback("actor_on_first_update")
 local C = coop_mods_core

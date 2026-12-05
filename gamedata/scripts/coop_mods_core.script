@@ -1,20 +1,53 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
-	Anomaly Coop - shared helpers for third-party mod patches (gamedata\scripts\coop_mods_core.script), W4 "mods".
+	Anomaly Coop - shared helpers for third-party mod patches (gamedata\scripts\coop_mods_core.script).
 
 	Every coop_mods_*.script builds on this file. Nothing here changes the game by itself: it only offers
 	helpers, and every helper is inert outside a co-op session (single player behaves like stock).
 
-	Session:   active() is_client() live_client() world_client()
-	           is_client() identifies a player's mirror; world_client() includes every non-deciding process in a session.
+	Session:   active() live_player_mirror() world_client()
+	           live_player_mirror() requires an active session and a live player mirror.
+	Start:     install(tag, what, f, ...) -> ok, result   one step of an adapter's start, protected; a fault is counted
+	           and logged by report (axr_main runs every on_game_start in one unprotected loop)
+	           bind_hook(point, "module.fn", label) -> bool   the adapter answers one of the engine's points (coop.bind_hook,
+	           xrCoop/coop_lua_hooks.h); not bound: a loud line and a coop_status row, and the engine keeps its own rule there
+	           engine_refused(point, label, why)   a log line and a coop_status row for a missing or refused registration
 	Modules:   mod(name) -> module table or nil (a missing addon is not an error; the file is checked first)
 	           fn(tbl, key) -> function or nil
-	           wrap(tbl, key, label, make) -> true, orig   (tbl[key] = make(orig); listed in coop_status)
-	           upvalue(f, name) / find_local(module, name) -> value, holder, index (file locals of a script)
+	           wrap(tbl, key, label, make, script?, policy?) -> true, orig   (tbl[key] = make(orig); listed in coop_status).
+	           Without a policy, a missing table is treated as an uninstalled mod; a mod that is there without the
+	           function has changed, and the adapter says so once per label and function, in the log and in coop_status,
+	           however often it tries. script names the mod's script when the function is one that script adds to another
+	           script's table (xr_effects, task_status_functor): without that script the mod is not installed; while the
+	           script is not loaded the adapter waits (coop_status says for what) and tries again; a try without script is
+	           its last word. A later try that attaches removes the entry and takes the line back.
+	           A named probe (make = nil) resolves a function or the module at <script> without installing a wrapper.
+	           An explicit policy marks a point as required or optional, pending, or inactive. Pass present for a point
+	           that the caller has already resolved, reason for its failure, and logged if install has reported it.
+	           policy.stock = "<stock script>" marks a joint with a stock Anomaly script: where the build replaces that
+	           script the point is not attached and is a neutral status row (counted in the startup summary, never "! ").
+	           replaces_stock(script) -> true when this build replaces the stock script with a mod's version
+	           upvalue(f, name, depth?) / find_local(module, name) -> value, holder, index (file locals of a script). depth n:
+	           also the functions f keeps as upvalues, depth first, each once, at most n levels below f (find_local: 1)
+	           wrap_upvalue(fn, holder, index, label, make) -> wrapper | nil   wrap(), then the wrapper into the upvalue slot
+	Ids:       object_id(v, allow_zero, coerce) -> id | nil   a whole number 1..65534 (0..65534 with allow_zero; with
+	           coerce a string is read as a number first)
+	           wire_id(v) -> local id | nil   an object id a client sent: 1..65534 in host numbering, as a local id here
 	Players:   players() self_peer() avatar(peer) peer_of(id) is_player(id) is_remote_player(id)
 	           player_objects() -> { {peer=, obj=}, ... } (online characters on this machine)
-	           all_players() -> the same with a player on another level as coop_quests_core far_body
+	           all_players(opts?) -> the same with a player on another level as coop_quests_core far_body. opts: others (not
+	           this machine's actor), alive (obj:alive()), standing (coop_npc_players.standing: on his feet)
+	           any_player_of(faction) -> true when a character of all_players() is of that faction ("army", no "actor_")
+	           plays_on_map(character, map) -> true when that character (host numbering) is a seated player on map, not joining
 	           nearest_player(pos) -> obj, dist_sqr      root_of(id) -> top parent id
+	           near(obj, who, dist) -> true when the two objects are at most dist metres apart
 	           holder_peer(item_id) -> peer that carries the item (root parent is a player character)
+	Items:     actor_carries(id) -> true when the item is in this machine's actor's bag, belt or slots (not the actor)
+	           holder_box(obj) -> the inventory box, or the dead body that is no player's, holding obj; nil otherwise
+	           stash_section(id) -> the section the stock backpack stash book holds for id, or nil
+	           spend(id) / spent(id)   a source a request released (its GE_DESTROY is queued): a replay is refused while it is
+	           marked; the decider forgets it once its object is gone, a load forgets them all
+	           WORK_REACH   metres from a player to a box, a corpse or a weapon he works with
 	Identity:  as_player(obj, f, ...) -> pcall results, db.actor = obj for one synchronous call (host only)
 	           identity_peer() -> peer of the swapped identity inside such a call, else nil
 	Network:   on(verb, f, side)     f(t, from): t = decoded flat table; side:
@@ -31,14 +64,15 @@
 	Host:      give(peer, section, cond) -> true when an item was created in that player's character
 	           teleport(peer, pos)   fx_sound(path) fx_cam(anm, id, loop) fx_stop_cam(id)
 	Data:      ser(v) -> string | nil, why     deser(str) -> value | nil, why   (no code is ever loaded)
+	           pack(...) -> { n = count, ... }   the arguments of a call, nils included
 	Text:      text(id, fallback)  hud(id, fallback)
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
 
 local tostring, tonumber, type, pairs, ipairs, pcall, select = tostring, tonumber, type, pairs, ipairs, pcall, select
-local string_format, string_sub, string_byte, string_find = string.format, string.sub, string.byte, string.find
-local table_concat, math_floor, math_huge = table.concat, math.floor, math.huge
+local string_format, string_sub, string_find, string_lower = string.format, string.sub, string.find, string.lower
+local table_concat, table_remove, math_floor, math_huge = table.concat, table.remove, math.floor, math.huge
 
 local PREFIX = "mods."
 local MAX_PAYLOAD = 15000 -- engine limit is 16 KiB
@@ -50,9 +84,8 @@ local MAX_BIG = 256 * 1024
 -------------------------------------------------------------------------------
 stats = { sent = 0, send_failed = 0, received = 0, rejected = 0, limited = 0, errors = 0, big_in = 0, big_dropped = 0 }
 
--- A log line of these scripts is a kilobyte at most; a longer text goes out in pieces, cut at a blank where there is one. The
--- engine's log ended the process on a line over 4 KB with nothing written (live build 47: coop_status on a world server with a
--- player in the world printed the list of the wrapped functions, and the server was gone).
+-- A log line of these scripts is a kilobyte at most; a longer text goes out in pieces, cut at a blank where there is one: the
+-- engine's log ends the process on a line over 4 KB with nothing written (coop_status prints the list of wrapped functions).
 local LINE_MAX = 900
 function log(tag, fmt, ...)
 	local ok, line = pcall(string_format, fmt, ...)
@@ -89,6 +122,12 @@ function status_line(tag, f)
 	status_lines[tag] = f
 end
 
+function install(tag, what, f, ...)
+	local ok, result = pcall(f, ...)
+	if not ok then report(tag, what, result) end
+	return ok, result
+end
+
 -------------------------------------------------------------------------------
 -- Session
 -------------------------------------------------------------------------------
@@ -96,31 +135,12 @@ function active()
 	return api ~= nil and api.is_active() == true
 end
 
--- Compatibility for personal-data save handling and bridge validation.
-function is_world_server()
-	return active() and coop_mode.decides_world()
-end
-
-
 function world_client()
-	return api ~= nil and api.is_active() == true and api.is_client() == true
+	return active() and api.is_client() == true
 end
 
-function is_client()
-	return coop_mode.is_player_mirror()
-end
-
-function is_bridge(peer)
-	local l = api and api.levels
-	if not (l and l.map_servers and is_world_server()) then return false end
-	for _, ms in ipairs(l.map_servers()) do
-		if ms.bridge == peer then return true end
-	end
-	return false
-end
-
-function live_client()
-	return active() and is_client() and api.is_live() == true
+function live_player_mirror()
+	return active() and coop_mode.is_player_mirror() and api.is_live() == true
 end
 
 function engine()
@@ -132,22 +152,58 @@ end
 -------------------------------------------------------------------------------
 local fs_cache = {}
 
+-- The script's file is in gamedata\scripts (loaded or not). When that cannot be asked, _G decides.
+local function on_disk(name)
+	local known = fs_cache[name]
+	if known == nil then
+		local ok, ex = pcall(function() return getFS():exist("$game_scripts$", name .. ".script") end)
+		known = (not ok) or (ex ~= nil and ex ~= false)
+		fs_cache[name] = known
+	end
+	return known
+end
+
 -- Script module by name, or nil. The file is checked before _G is touched, so an absent addon costs nothing.
 function mod(name)
 	if type(name) ~= "string" then return nil end
 	local m = rawget(_G, name)
 	if m == nil then
-		local known = fs_cache[name]
-		if known == nil then
-			local ok, ex = pcall(function() return getFS():exist("$game_scripts$", name .. ".script") end)
-			known = (not ok) or (ex ~= nil and ex ~= false) -- cannot check: let _G decide
-			fs_cache[name] = known
-		end
-		if not known then return nil end
+		if not on_disk(name) then return nil end
 		local ok, r = pcall(function() return _G[name] end) -- _G.__index loads gamedata\scripts\<name>.script
 		m = ok and r or nil
 	end
 	return type(m) == "table" and m or nil
+end
+
+-- A build of mods declares the stock Anomaly scripts it replaces with a mod's version: section [coop_stock_replaced] of
+-- system.ltx, from the configs\mod_system_coop_stock_<build>.ltx of its set (tools/build_scan.py --declare writes it from
+-- the build's provider map). A plain install has no such section: nothing is replaced. A declaration that cannot be read
+-- counts as "every stock script replaced": a joint that stays off is loud and harmless, a joint attached over a mod's
+-- version would replace the mod.
+local REPLACED_SECTION = "coop_stock_replaced"
+local replaced_stock = {} -- lower-case script -> its answer; the installed configs do not change while the game runs
+local unreadable_told = false
+
+local function declared_replaced(name)
+	if not ini_sys:section_exist(REPLACED_SECTION) then return false end
+	return ini_sys:line_exist(REPLACED_SECTION, name) == true
+end
+
+function replaces_stock(script)
+	if type(script) ~= "string" then return false end
+	local name = string_lower(script)
+	local known = replaced_stock[name]
+	if known ~= nil then return known end
+	local ok, r = pcall(declared_replaced, name)
+	if not ok then
+		if not unreadable_told then
+			unreadable_told = true
+			log("core", "! the declaration of replaced stock scripts cannot be read, no stock joint attaches: %s", tostring(r))
+		end
+		r = true
+	end
+	replaced_stock[name] = r
+	return r
 end
 
 function fn(tbl, key)
@@ -157,31 +213,173 @@ function fn(tbl, key)
 end
 
 wrapped = {} -- labels of everything wrapped, for the report and coop_status
+-- Attachment points an adapter did not get, in the order they were found: { label, key, mod, waits, message }, one per label and
+-- function however often and with whatever table the adapter tries, so the list is as long as the points the adapters
+-- have. A waiting point names its script; a final point keeps its message for coop_status.
+unattached = {}
+local point = {} -- label -> key -> its entry of unattached
+-- tbl -> { key -> label } of everything wrapped (weak: a wrapped object can go); coop_route's timing swaps them for timed
+-- copies while it is on
+timing_sites = setmetatable({}, { __mode = "k" })
 
--- tbl[key] = make(orig). Returns true, orig; false when there is nothing to wrap.
-function wrap(tbl, key, label, make)
-	local orig = fn(tbl, key)
-	if not orig then return false end
-	local w = make(orig)
-	if type(w) ~= "function" then return false end
-	tbl[key] = w
-	wrapped[#wrapped + 1] = label
+-- The global name of a script module, for the line that says the mod changed.
+local function module_name(tbl)
+	for name, v in pairs(_G) do
+		if v == tbl and type(name) == "string" then return name end
+	end
+	return "?"
+end
+
+local MISSED = "! mod %s changed: %s, the adapter did not attach (%s)"
+local INACTIVE = "mod %s optional in this build: %s, adapter inactive (%s/%s)"
+local REPLACED = "stock %s replaced in this build: joint not attached (%s/%s)"
+
+-- Keep one final message per point even when its adapter tries again from a timer.
+local function not_attached(tbl, key, label, script, policy, reason)
+	label = tostring(label)
+	if key == nil then key = "?" end
+	local keys = point[label]
+	local e = keys and keys[key]
+	if e and not e.waits then return end
+
+	local tt = type(tbl)
+	local has_table = tt == "table" or tt == "userdata"
+	local waits, inactive, replaced
+	if policy then
+		reason = reason or policy.reason
+		if policy.stock and replaces_stock(policy.stock) then
+			replaced = policy.stock
+		elseif policy.pending then
+			waits = script
+		elseif policy.inactive then
+			inactive = reason or "unsupported variant"
+		elseif script and rawget(_G, script) == nil and not on_disk(script) then
+			if policy.required == false then inactive = "script absent" end
+			reason = reason or "script absent"
+		elseif not has_table and policy.present == nil then
+			reason = reason or "script table unavailable"
+		elseif policy.present == false then
+			reason = reason or "point unavailable"
+		end
+	else
+		if not has_table then return end
+		if script ~= nil and rawget(_G, script) == nil then
+			if not on_disk(script) then return end
+			waits = script
+		end
+	end
+
+	if e then
+		if waits then return end
+		e.waits = nil -- the script came without the function, or the adapter stopped waiting for it
+	else
+		e = { label = label, key = key, mod = script, waits = waits }
+		if not script and has_table then
+			local ok, name = pcall(module_name, tbl)
+			e.mod = ok and name or "?"
+		end
+		if not keys then
+			keys = {}
+			point[label] = keys
+		end
+		keys[key] = e
+		unattached[#unattached + 1] = e
+	end
+	if waits then return end
+	if replaced then
+		e.message = string_format(REPLACED, replaced, label, tostring(key))
+	elseif inactive then
+		e.message = string_format(INACTIVE, e.mod, tostring(inactive), label, tostring(key))
+	elseif e.mod then
+		local missing = reason and (tostring(reason) .. " for " .. tostring(key)) or ("no function " .. tostring(key))
+		e.message = string_format(MISSED, e.mod, missing, label)
+	else
+		e.message = string_format("! %s, the adapter did not attach (%s)", tostring(reason), label)
+	end
+	if not (inactive or replaced) and not (policy and policy.logged) then log("core", "%s", e.message) end
+end
+
+-- A try that attaches clears the entry and reports recovery from a final miss.
+local function attached(keys, key, label)
+	local e = keys[key]
+	if not e then return end
+	keys[key] = nil
+	if next(keys) == nil then point[label] = nil end
+	for i = #unattached, 1, -1 do
+		if unattached[i] == e then
+			table_remove(unattached, i)
+			break
+		end
+	end
+	if e.waits then return end
+	if e.mod then
+		log("core", "mod %s: function %s is there now, the adapter attached (%s)", e.mod, tostring(key), label)
+	else
+		log("core", "%s succeeded, the adapter attached (%s)", tostring(key), label)
+	end
+end
+
+-- Probes share the wrapper's ledger without changing the function or its timing site.
+function wrap(tbl, key, label, make, script, policy)
+	local probe = make == nil and script ~= nil
+	local orig, present
+	if not (policy and (policy.inactive or (policy.stock and replaces_stock(policy.stock)))) then
+		if probe and policy and policy.present ~= nil then
+			present = policy.present
+		elseif probe and key == "<script>" then
+			present = type(tbl) == "table"
+			if present then orig = tbl end
+		else
+			orig = fn(tbl, key)
+			present = orig ~= nil
+		end
+	end
+	if not present then
+		not_attached(tbl, key, label, script, policy)
+		return false
+	end
+	if not probe then
+		local w = make(orig)
+		if type(w) ~= "function" then
+			if policy then not_attached(tbl, key, label, script, policy, "wrapper factory did not return a function") end
+			return false
+		end
+		tbl[key] = w
+		wrapped[#wrapped + 1] = label
+	end
+	local listed = point[label]
+	if listed then attached(listed, key, label) end
+	if not probe then
+		local keys = timing_sites[tbl]
+		if not keys then
+			keys = {}
+			timing_sites[tbl] = keys
+		end
+		keys[key] = label
+	end
 	return true, orig
 end
 
--- A callback the mod registered by value: register the wrapper instead. Only where the mod's own one is
--- registered now (an MCM toggle may have left it off; single player must stay as the mod set it, W5).
-function swap_callback(name, old, new)
+-- A callback the mod registered by value: replace its registered slot so the mod's configuration stays in effect.
+-- A supplied label keeps a failed unregister visible in coop_status until the swap succeeds.
+function swap_callback(name, old, new, label)
 	if type(old) ~= "function" or type(new) ~= "function" then return end
 	local cm = rawget(_G, "coop_main")
 	local reg = cm and cm.callback_registered and cm.callback_registered(name, old)
 	if reg == false then return end
-	pcall(UnregisterScriptCallback, name, old)
+	local ok, err = pcall(UnregisterScriptCallback, name, old)
+	local step = "unregister " .. name
+	if not ok then
+		report(label or "core", step, err)
+		if label then not_attached(nil, step, label, nil, { logged = true }, step .. " failed: " .. tostring(err)) end
+		return
+	end
 	RegisterScriptCallback(name, new)
+	local listed = label and point[label]
+	if listed then attached(listed, step, label) end
 end
 
-function upvalue(f, name)
-	if type(f) ~= "function" then return nil end
+local function own_upvalue(f, name)
 	for i = 1, 255 do
 		local n, v = debug.getupvalue(f, i)
 		if n == nil then return nil end
@@ -190,19 +388,64 @@ function upvalue(f, name)
 	return nil
 end
 
--- Upvalue `name` of f, or of a function f keeps as an upvalue (a wrapper around the original).
-local function upvalue_deep(f, name)
-	local val, holder, idx = upvalue(f, name)
-	if holder then return val, holder, idx end
+-- The functions f keeps as upvalues, depth first in upvalue order, each once (seen), at most `depth` levels below f.
+local function upvalue_below(f, name, depth, seen)
 	for i = 1, 255 do
-		local n, v = debug.getupvalue(f, i)
-		if n == nil then break end
-		if type(v) == "function" then
-			val, holder, idx = upvalue(v, name)
-			if holder then return val, holder, idx end
+		local n, child = debug.getupvalue(f, i)
+		if n == nil then return nil end
+		if type(child) == "function" and not seen[child] then
+			seen[child] = true
+			local v, holder, index = own_upvalue(child, name)
+			if holder then return v, holder, index end
+			if depth > 1 then
+				v, holder, index = upvalue_below(child, name, depth - 1, seen)
+				if holder then return v, holder, index end
+			end
 		end
 	end
 	return nil
+end
+
+-- Record a refused engine registration in the log and in coop_status.
+function engine_refused(point, label, why)
+	not_attached(nil, tostring(point), tostring(label), nil, {}, tostring(why))
+end
+
+-- Bind an adapter function only when it exists, so the engine can use its own rule if the joint is missing.
+function bind_hook(point, path, label)
+	local point_name = tostring(point)
+	label = label or ("bind_hook." .. point_name)
+	local m, f
+	if type(path) == "string" then m, f = path:match("^([^.]+)%.([^.]+)$") end
+	local module = m and _G[m]
+	if type(module) ~= "table" or type(module[f]) ~= "function" then
+		not_attached(nil, point_name, label, nil, {}, "no function at " .. tostring(path))
+		return false
+	end
+	local bind = api and api.bind_hook
+	local ok, why = false, "the engine has no coop.bind_hook"
+	if type(bind) == "function" then ok, why = bind(point, path) end
+	if ok == true then return true end
+	engine_refused(point, label, "the engine did not bind " .. path .. " to its point " .. point_name .. " (" .. tostring(why) .. ")")
+	return false
+end
+
+-- Upvalue `name` of f; with depth n also of the functions behind it (wrappers around the original keep it as an upvalue).
+function upvalue(f, name, depth)
+	if type(f) ~= "function" then return nil end
+	local v, holder, index = own_upvalue(f, name)
+	if holder then return v, holder, index end
+	if type(depth) ~= "number" or depth < 1 then return nil end
+	return upvalue_below(f, name, depth, { [f] = true })
+end
+
+-- A private function of a mod, reached through its upvalue slot: wrapped like a module function (listed under label), then
+-- put back into the slot, so every caller of the slot and the callback that holds it keep their place and priority.
+function wrap_upvalue(fn, holder, index, label, make)
+	local slot = { fn = fn }
+	if not wrap(slot, "fn", label, make) then return nil end
+	debug.setupvalue(holder, index, slot.fn)
+	return slot.fn
 end
 
 -- A file local of a script: looked up as an upvalue of the module's functions and class methods
@@ -221,7 +464,7 @@ function find_local(module, name)
 		end
 	end
 	for _, f in ipairs(fns) do
-		local val, holder, idx = upvalue_deep(f, name)
+		local val, holder, idx = upvalue(f, name, 1)
 		if holder then return val, holder, idx end
 	end
 	return nil
@@ -230,19 +473,32 @@ end
 -------------------------------------------------------------------------------
 -- Ids and players
 -------------------------------------------------------------------------------
+local MAX_OBJECT_ID = 65534 -- 65535 is "no object"
+
+function object_id(v, allow_zero, coerce)
+	if coerce then v = tonumber(v) end
+	if type(v) ~= "number" or v ~= math_floor(v) or v > MAX_OBJECT_ID or v < (allow_zero and 0 or 1) then return nil end
+	return v
+end
+
 -- local id -> host numbering (only the actor/own proxy pair differs on a client)
 function hid(id)
 	if not (api and type(id) == "number") then return id end
 	local ok, v = pcall(api.to_host_id, id)
-	if ok then return v end -- nil: the engine rejected it (NaN, fraction, out of range), W5
+	if ok then return v end -- nil: the engine rejected it (NaN, fraction, out of range)
 	return nil
 end
 
 function lid(id)
 	if not (api and type(id) == "number") then return id end
 	local ok, v = pcall(api.to_local_id, id)
-	if ok then return v end -- nil: rejected (level.object_by_id(NaN) would be the actor, W5)
+	if ok then return v end -- nil: rejected (level.object_by_id(NaN) would be the actor)
 	return nil
+end
+
+function wire_id(v)
+	if not object_id(v) then return nil end
+	return object_id(lid(v), true)
 end
 
 function players()
@@ -306,8 +562,7 @@ function player_objects()
 	return out
 end
 
-function all_players()
-	local out = player_objects()
+local function with_far_players(out)
 	local qc = mod("coop_quests_core")
 	if not (qc and qc.far_body and active()) then return out end
 	for _, p in ipairs(players()) do
@@ -319,13 +574,65 @@ function all_players()
 	return out
 end
 
+-- opts (optional), each a filter: others leaves out this machine's actor (by id: game objects have no == in luabind), alive
+-- keeps obj:alive(), standing keeps coop_npc_players.standing (the engine keeps a downed player alive).
+local function picked(p, opts)
+	if opts.others then
+		local actor = db.actor
+		if actor and p.obj:id() == actor:id() then return false end
+	end
+	if opts.alive and not p.obj:alive() then return false end
+	if opts.standing and not coop_npc_players.standing(p.obj) then return false end
+	return true
+end
+
+function all_players(opts)
+	local out = with_far_players(player_objects())
+	if type(opts) ~= "table" then return out end
+	local kept = {}
+	for _, p in ipairs(out) do
+		if picked(p, opts) then kept[#kept + 1] = p end
+	end
+	return kept
+end
+
+-- A faction the way task scripts name it: "actor_army" and "army" are one (coop_util.bare_faction).
+function any_player_of(faction)
+	for _, p in ipairs(all_players()) do
+		if coop_util.bare_faction(character_community(p.obj)) == faction then return true end
+	end
+	return false
+end
+
+-- A character id in host numbering (a map fact names him so): his player's row says which level he is on; a joining
+-- player's level is not his yet.
+function plays_on_map(character, map)
+	if not object_id(character) then return false end
+	local id = lid(character)
+	if not id then return false end
+	for _, p in ipairs(players()) do
+		if p.avatar_id == id and p.level ~= nil and coop_mode.seat_plays(p.id)
+			and coop_mode.where(p.id) ~= "joining" and alife():level_name(p.level) == map then return true end
+	end
+	return false
+end
+
+local function dist_sqr_to(obj, pos) return obj:position():distance_to_sqr(pos) end
+
 function nearest_player(pos)
 	local best, best_d
 	for _, p in ipairs(player_objects()) do
-		local ok, d = pcall(function() return p.obj:position():distance_to_sqr(pos) end)
+		local ok, d = pcall(dist_sqr_to, p.obj, pos)
 		if ok and d and (best_d == nil or d < best_d) then best, best_d = p.obj, d end
 	end
 	return best, best_d or math_huge
+end
+
+local function dist_sqr_between(a, b) return a:position():distance_to_sqr(b:position()) end
+
+function near(obj, who, dist)
+	local ok, d = pcall(dist_sqr_between, obj, who)
+	return ok and d <= dist * dist
 end
 
 -- Top parent of an object (the object itself when it has none).
@@ -349,6 +656,55 @@ function holder_peer(item_id)
 end
 
 -------------------------------------------------------------------------------
+-- Items: what a player works with, and the sources a request used up
+-------------------------------------------------------------------------------
+WORK_REACH = 12 -- metres from a player to a box, a corpse or a weapon he works with
+
+-- In this machine's actor's bag, belt or slots: the actor is its top parent (and the item is not the actor).
+function actor_carries(id)
+	return type(id) == "number" and id ~= 0 and root_of(id) == 0
+end
+
+local function parent_of(obj) return obj:parent() end
+
+-- The box or the dead body (not a player's) that holds obj. The parent is read under pcall: a stale object raises.
+function holder_box(obj)
+	local ok, p = pcall(parent_of, obj)
+	if not (ok and p) or p:id() == 0 then return nil end
+	if IsInvbox(p) then return p end
+	if (IsStalker(p) or IsMonster(p)) and not p:alive() and not is_player(p:id()) then return p end
+	return nil
+end
+
+-- The stock backpack stash book (item_backpack keeps it in the save): the section a player's stash box was made of.
+function stash_section(id)
+	local book = alife_storage_manager.get_state().player_created_stashes
+	return type(book) == "table" and book[id] or nil
+end
+
+-- An online release queues GE_DESTROY: until the object is gone a replayed request would use it again. One set for every
+-- adapter; the decider prunes it in this file's frame handler, a load empties it.
+local spent_ids = {}
+
+function spend(id)
+	spent_ids[id] = true
+end
+
+function spent(id)
+	return id ~= nil and spent_ids[id] == true
+end
+
+local function prune_spent()
+	for id in pairs(spent_ids) do
+		if not alife_object(id) then spent_ids[id] = nil end
+	end
+end
+
+local function forget_spent()
+	spent_ids = {}
+end
+
+-------------------------------------------------------------------------------
 -- Identity: run a function with db.actor = another player's character (host)
 -------------------------------------------------------------------------------
 local identity = nil -- { obj, peer }
@@ -359,8 +715,8 @@ local function finish_identity(real, ok, ...)
 	return ok, ...
 end
 
--- Live 2026-10-24 (FATAL on the first story mission): game_object has no == in luabind, two different objects raise
--- "No such operator __eq defined in class [game_object]". Objects are compared by id.
+-- game_object has no == in luabind: two different objects raise "No such operator __eq defined in class [game_object]".
+-- Objects are compared by id.
 function as_player(obj, f, ...)
 	local real = db.actor
 	if obj == nil or identity ~= nil or (real ~= nil and obj:id() == real:id()) then return pcall(f, ...) end
@@ -381,23 +737,38 @@ end
 -- Network
 -------------------------------------------------------------------------------
 -- Host side flood guard: per sender and verb, burst then a steady rate.
-local buckets = {}
+local buckets = {} -- sender -> verb -> { tokens, at }; a sender's go once he is out of the session (prune_buckets)
 local limits = {} -- verb -> { burst, per_s }
+local DEFAULT_LIMIT = { 20, 10 }
 
 -- on_limited(t, from), optional: runs for a request the limit drops, so the requester can be told (a dropped strip was silent).
 function set_limit(verb, burst, per_s, on_limited)
 	limits[verb] = { burst, per_s, type(on_limited) == "function" and on_limited or nil }
 end
 
+-- A sender seen for the first time is a moment to drop the buckets of those who left: no list grows with every join.
+local function prune_buckets()
+	local here = {}
+	for _, p in ipairs(players()) do here[p.id] = true end
+	for peer in pairs(buckets) do
+		if not here[peer] then buckets[peer] = nil end
+	end
+end
+
 local function rate_ok(from, verb)
 	if from == 0 or not (coop_mode.decides_world() or coop_mode.leads_here()) then return true end
-	local lim = limits[verb] or { 20, 10 }
-	local k = tostring(from) .. ":" .. verb
-	local b = buckets[k]
+	local lim = limits[verb] or DEFAULT_LIMIT
+	local of = buckets[from]
+	if not of then
+		prune_buckets()
+		of = {}
+		buckets[from] = of
+	end
+	local b = of[verb]
 	local now = time_global()
 	if not b then
 		b = { tokens = lim[1], at = now }
-		buckets[k] = b
+		of[verb] = b
 	end
 	b.tokens = math.min(lim[1], b.tokens + (now - b.at) * lim[2] / 1000)
 	b.at = now
@@ -409,7 +780,7 @@ end
 -- This process has a player of its own: a client's machine, or the host's process (the host player). A map server's and the dedicated
 -- host's actor is a ghost.
 local function own_player()
-	if is_client() then return true end
+	if coop_mode.is_player_mirror() then return true end
 	return coop_mode.decides_world() and coop_mode.actor_is_player()
 end
 
@@ -463,7 +834,7 @@ end
 local function payload_of(verb, t)
 	if not active() then return nil end
 	-- coop.is_live is coop.send_event's own acceptance test ("not in a co-op world"): the process that decides the world,
-	-- or a client that is Live in it. A player's machine offers nothing while it loads (build 56 ran no sender then); every
+	-- or a client that is Live in it. A player's machine offers nothing while it loads; every
 	-- send the engine accepts passes here unchanged, in every process kind
 	if api.is_live and api.is_live() ~= true then return nil end
 	local cm = mod("coop_main")
@@ -589,7 +960,6 @@ end
 local function vec(x, y, z)
 	return vector():set(tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0)
 end
-_vec = vec
 
 -- Moves a player's own actor: the server orders, his machine moves its character (the owner moves it; the host only asks). The host
 -- player is no exception (docs\DEBUG_DESIGN.md A.2 p. 3, C.2): the order to peer 0 comes back to the Lua of the host's process from 0,
@@ -660,6 +1030,8 @@ local function ser_into(v, out, depth, budget)
 	return false, "type " .. tv
 end
 
+function pack(...) return { n = select("#", ...), ... } end
+
 function ser(v)
 	local out = {}
 	local ok, why = ser_into(v, out, 0, { n = 0 })
@@ -715,7 +1087,7 @@ function deser(str)
 end
 
 -------------------------------------------------------------------------------
--- Notifications from the engine or other coop scripts (see Requests in the W4 report).
+-- Notifications from the engine or other coop scripts.
 -- They call these entry points when they exist; nothing here depends on them being called.
 --   coop_mods_core.on_actor_revived(reviver_peer, medkit_section)   owner of the revived actor, after a revive
 --   coop_respawned (engine callback)                                owner, a fresh body after a death: "actor_respawned"
@@ -723,6 +1095,8 @@ end
 --   coop_mods_core.on_container_opened(peer, container_id)          host, a client opened a box or a corpse
 --   coop_mods_core.on_new_character(peer)                           host, a player joined with a new character
 --   coop_mods_core.on_avatar_step(avatar_id, material, power, move_state)   any machine, footstep of an avatar
+--   coop_mods_core.on_corpse_used(npc, who)                          the corpse's decider, after a player's search of it:
+--                                                                    listen("corpse_used", f) gets f(npc, who)
 -------------------------------------------------------------------------------
 local listeners = {} -- name -> { f, ... }
 
@@ -742,50 +1116,15 @@ local function fire(name, ...)
 	end
 end
 
-local revive = { last = -100000, low_since = nil, engine = false, by_poll = false }
-
+-- A revive is only what the engine reports on the revived player's machine (coop_actor_revived): health alone looks the
+-- same after a medkit used near zero or a respawn, and the listeners undo what being downed left on the player.
 function on_actor_revived(reviver_peer, medkit_section)
 	if not active() then return end
-	revive.last = time_global()
-	revive.by_poll = false
-	fire("actor_revived", reviver_peer, medkit_section)
+	fire("actor_revived", tonumber(reviver_peer), type(medkit_section) == "string" and medkit_section or nil)
 end
 
--- The engine's callback (C1.6, W5): from now on the health poll below is off. A revive the poll already
--- reported in the last 3 s is not reported twice.
-local function engine_revived(reviver_peer, medkit_section)
-	revive.engine = true
-	revive.low_since = nil
-	if revive.by_poll and time_global() - revive.last < 3000 then
-		revive.by_poll = false
-		return
-	end
-	on_actor_revived(tonumber(reviver_peer), type(medkit_section) == "string" and medkit_section or nil)
-end
-
--- Until the engine reports revives: a downed player's health is pinned just above zero and the revive sets
--- it in one step, so "near zero for a while, then at least 0.1" counts as a revive (healing up from near
--- zero counts too; the listeners only lift values that are at zero).
-local function revive_poll()
-	if revive.engine or not (listeners.actor_revived and db.actor) then return end
-	local tg = time_global()
-	local h = db.actor.health
-	if type(h) ~= "number" then return end
-	if h < 0.03 then
-		revive.low_since = revive.low_since or tg
-	elseif revive.low_since then
-		local was = revive.low_since
-		revive.low_since = nil
-		if h >= 0.1 and tg - was > 1000 and tg - revive.last > 3000 then
-			revive.last = tg
-			revive.by_poll = true
-			fire("actor_revived", nil, nil)
-		end
-	end
-end
-
--- A fresh body after a death (live 2026-11-08: a G.A.M.M.A. player killed by psi stood up with the psy health and the body
--- parts that killed him and died again and again). The engine's coop_respawned names a camp respawn; a hardcore run's new
+-- A fresh body after a death: without it a player killed by psi stands up with the psy health and the body parts that
+-- killed him and dies again and again. The engine's coop_respawned names a camp respawn; a hardcore run's new
 -- character has none, and the engine's callback queue is bounded (a callback can be lost), so the life of this machine's
 -- actor is looked at too: respawning, dead or spectating -> alive is a respawn (a revive goes wounded -> alive). One respawn
 -- seen both ways (or an order repeated in the RTT window) is one "actor_respawned".
@@ -823,6 +1162,11 @@ function on_avatar_step(avatar_id, material, power, move_state)
 	if active() and tonumber(avatar_id) then fire("avatar_step", tonumber(avatar_id), material, power, move_state) end
 end
 
+-- A corpse a player searched (who: his character on the decider): the use callback the stock gives the actor alone.
+function on_corpse_used(npc, who)
+	if active() then fire("corpse_used", npc, who) end
+end
+
 -------------------------------------------------------------------------------
 -- Text
 -------------------------------------------------------------------------------
@@ -842,9 +1186,24 @@ end
 -------------------------------------------------------------------------------
 -- Status (appended to coop_status) and receivers that every machine needs
 -------------------------------------------------------------------------------
+local startup_finished = false
+
+-- Count inactive points once at the end of startup. Individual entries stay visible in coop_status.
+function finish_startup()
+	if startup_finished then return end
+	startup_finished = true
+	local inactive = 0
+	for _, e in ipairs(unattached) do
+		if e.message and string_sub(e.message, 1, 2) ~= "! " then inactive = inactive + 1 end
+	end
+	if inactive > 0 then
+		log("core", "%d adapter point(s) inactive: their mods or stock scripts are not in this build (coop_status lists them)", inactive)
+	end
+end
+
 function print_status()
 	log("core", "role %s | events sent %d (failed %d), received %d (rejected %d, rate-limited %d), big %d (dropped %d), errors %d",
-		(coop_mode.decides_world() or coop_mode.leads_here()) and "host" or is_client() and "client" or "off", stats.sent, stats.send_failed, stats.received,
+		(coop_mode.decides_world() or coop_mode.leads_here()) and "host" or coop_mode.is_player_mirror() and "client" or "off", stats.sent, stats.send_failed, stats.received,
 		stats.rejected, stats.limited, stats.big_in, stats.big_dropped, stats.errors)
 	local tags = {}
 	for tag in pairs(status_lines) do tags[#tags + 1] = tag end
@@ -854,6 +1213,14 @@ function print_status()
 		if ok and line then log(tag, "%s", tostring(line)) end
 	end
 	if #wrapped > 0 then log("core", "wrapped: %s", table_concat(wrapped, ", ")) end
+	for i = 1, #unattached do
+		local e = unattached[i]
+		if e.waits then
+			log("core", "waiting for script %s: function %s (%s)", e.waits, tostring(e.key), e.label)
+		else
+			log("core", "%s", e.message)
+		end
+	end
 end
 
 local cams = {}
@@ -882,20 +1249,22 @@ local function on_tp(t, from)
 end
 
 local function actor_on_update()
-	if active() then
-		revive_poll()
-		respawn_poll()
-	end
+	-- Every script's on_game_start has run by the first update: the inactive points are summed up once, here, and not
+	-- from a hook in a stock script that a build of mods may replace.
+	if not startup_finished then finish_startup() end
+	if next(spent_ids) and (coop_mode.decides_world() or coop_mode.leads_here()) then prune_spent() end
+	if active() then respawn_poll() end
 end
 
 function on_game_start()
+	coop_util.add_status("coop_mods_core", 220)
 	if not api then return end
 	on("fx", on_fx, "client")
 	on("tp", on_tp, "player") -- a client's machine and the host player's half of the host's process alike
-	-- coop_status: coop_main.print_status calls print_status above (W5)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
-	-- engine notifications (W5); coop_main creates the callback names at load
-	RegisterScriptCallback("coop_actor_revived", engine_revived)
+	RegisterScriptCallback("load_state", forget_spent)
+	-- engine notifications; coop_main creates the callback names at load
+	RegisterScriptCallback("coop_actor_revived", on_actor_revived)
 	RegisterScriptCallback("coop_respawned", on_actor_respawned)
 	RegisterScriptCallback("coop_on_container_opened", on_container_opened)
 	RegisterScriptCallback("coop_avatar_step", on_avatar_step)

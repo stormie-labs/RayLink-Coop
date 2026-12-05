@@ -1,0 +1,358 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - the small helpers every Core script needs (gamedata\scripts\coop_util.script), one copy each
+	(docs\CODE_RULES.md LUA-1). Adapters keep coop_mods_core; the Core never calls it.
+
+	Constants:
+		MAX_PEER                   16: the last player seat on the wire, the host's seat 0 included (coop_protocol.h)
+	Log and start:
+		logger(head[, write, format])      printf("<head> <line>"); a format error prints fmt itself by default
+		start_step(tag, what, f, ...) -> ok f(...) protected: on_game_start must not throw (axr_main runs every script's
+		                                    on_game_start in one unprotected loop); a fault is "! [<tag>] <what> failed: <e>"
+		add_status(name[, place])           module `name` prints its coop_status lines (its print_status); once per name.
+		                                    place: a number, where its lines stand among the modules' (ascending); a
+		                                    module that names none prints after those that do. Equal places, and no
+		                                    places, keep the order of registration
+		print_statuses(log)                 every registered module's print_status in that order, protected; a fault goes
+		                                    to log("! %s.print_status: %s", name, e)
+	Engine:
+		active() -> active, ok             a co-op session is running; ok is false if the query raised
+		call(f, ...) -> v                   the first result of f(...), nil when f is no function or raises (false stays false)
+		module(name) -> table | nil         a script module by name, loaded on first access; nil when the file is not there
+	Session roles (the facade's answers, asked only while a session runs: a world server's layer answers before its
+	session starts):
+		decides_in_session()                a session is running and this process decides in it: the world, or the map it
+		                                    has loaded (coop_mode.decides_world or leads_here). World logic runs here
+		live_mirror()                       a session is running, this process is a player's machine
+		                                    (coop_mode.is_player_mirror) and it is in the world (coop.is_live)
+		decided_here(peer) -> bool          that seat plays, its player stands on this process's map and this process
+		                                    decides for him (coop_mode.seat_plays, where == "here", decider == "this")
+	Text (each caller keeps its fallback):
+		tr(id, fallback)                    the string table's text; fallback (or id) when it has no such id. "" is a text
+		tr_nonempty(id, fallback)           as tr, an empty text counts as missing too
+		trs(id, fallback, ...)              as tr_nonempty, then every %s filled in order with tostring of the next argument
+	Players (read once per frame from coop.players()):
+		players() -> { row, ... }           this frame's list, the same table for every caller in the frame: read only. No
+		                                    sort, insert, remove or field write, on the list or on a row: the next caller
+		                                    would get it changed. A caller that sorts or changes it takes players_by_id()
+		players_by_id() -> { row, ... }     a private copy of this frame's list, sorted by peer id: the caller's own array
+		                                    (the rows in it are still shared and read only)
+		player_row(peer) -> row | nil       that peer's row of this frame
+		nick(peer) -> string | nil          his nick, nil when he has no row or no nick
+		nick_or_peer(peer) -> string | nil  his nick or "#<peer>"; numeric strings are accepted
+		self_peer() -> number              this process's peer, or seat 0 when the engine cannot answer
+		to_host_id(id) / to_local_id(id)    translate an object id; keep the input when the engine has no mapping
+		nick_of_character(id) -> string|nil the nick of the player whose character has local id `id`
+	Game data:
+		bare_faction(f) -> string | nil     "actor_stalker" and "stalker" are one faction: the name without "actor_"; nil for
+		                                    anything that is not a name (a non-string, "", "actor_")
+		level_of_gvid(gvid[, as_name])     the level id of a game vertex; as_name: the level's name (alife():level_name)
+		                                    instead. nil when the vertex is invalid or no number, or the engine raises
+		option(name, def) -> v              the game option `name` (ui_options.get) once the options script is loaded; def
+		                                    when it is not, the read raises or the option has no value (false is a value)
+	Storage:
+		storage_epoch(identity) -> number  stable token for a save table; nil is 0
+	Values:
+		in_range(v, min, max) -> bool       v is a number and min <= v <= max
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local type, ipairs, pcall, tostring, tonumber, select = type, ipairs, pcall, tostring, tonumber, select
+local table_sort = table.sort
+local string_format = string.format
+
+MAX_PEER = 16
+
+-------------------------------------------------------------------------------
+-- Log and start
+-------------------------------------------------------------------------------
+local function log_format(fmt, ...)
+	local ok, line = pcall(string_format, fmt, ...)
+	return ok and line or tostring(fmt)
+end
+
+local function log_write(head, line)
+	printf("%s %s", head, line)
+end
+
+function logger(head, write, format)
+	write, format = write or log_write, format or log_format
+	return function(fmt, ...)
+		write(head, format(fmt, ...))
+	end
+end
+
+function start_step(tag, what, f, ...)
+	local ok, err = pcall(f, ...)
+	if not ok then printf("! [%s] %s failed: %s", tag, what, tostring(err)) end
+	return ok
+end
+
+local status_names = {} -- in the order of registration
+local status_known = {} -- name -> its number in that order
+local status_place = {} -- name -> the place its module named
+local status_printed = nil -- the names in the order coop_status prints them; nil: a registration changed it
+
+function add_status(name, place)
+	if type(name) ~= "string" or status_known[name] then return end
+	status_names[#status_names + 1] = name
+	status_known[name] = #status_names
+	if type(place) == "number" then status_place[name] = place end
+	status_printed = nil
+end
+
+local function status_before(a, b)
+	local pa, pb = status_place[a], status_place[b]
+	if pa ~= pb then
+		if pa == nil then return false end
+		if pb == nil then return true end
+		return pa < pb
+	end
+	return status_known[a] < status_known[b]
+end
+
+function print_statuses(log)
+	if not status_printed then
+		status_printed = {}
+		for i, name in ipairs(status_names) do status_printed[i] = name end
+		table_sort(status_printed, status_before)
+	end
+	for _, name in ipairs(status_printed) do
+		local m = rawget(_G, name)
+		if m and m.print_status then
+			local ok, err = pcall(m.print_status)
+			if not ok then log("! %s.print_status: %s", name, tostring(err)) end
+		end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Engine
+-------------------------------------------------------------------------------
+function active()
+	if not api then return false, true end
+	local ok, v = pcall(api.is_active)
+	return ok and v == true, ok
+end
+
+function call(f, ...)
+	if type(f) ~= "function" then return nil end
+	local ok, v = pcall(f, ...)
+	if ok then return v end
+	return nil
+end
+
+local file_known = {} -- name -> the script file is there
+
+local function script_exists(name) return getFS():exist("$game_scripts$", name .. ".script") end
+-- _G.__index loads gamedata\scripts\<name>.script on the first access
+local function global_of(name) return _G[name] end
+
+-- The file is checked before _G is touched, so an absent addon costs one look, once.
+function module(name)
+	if type(name) ~= "string" then return nil end
+	local m = rawget(_G, name)
+	if m == nil then
+		local known = file_known[name]
+		if known == nil then
+			local ok, ex = pcall(script_exists, name)
+			known = (not ok) or (ex ~= nil and ex ~= false) -- cannot check: let _G decide
+			file_known[name] = known
+		end
+		if not known then return nil end
+		local ok, r = pcall(global_of, name)
+		m = ok and r or nil
+	end
+	return type(m) == "table" and m or nil
+end
+
+-------------------------------------------------------------------------------
+-- Session roles
+-------------------------------------------------------------------------------
+function decides_in_session()
+	return active() and (coop_mode.decides_world() or coop_mode.leads_here())
+end
+
+function live_mirror()
+	return active() and coop_mode.is_player_mirror() and api.is_live()
+end
+
+-- A question about a player, not about this process (decides_in_session is that one): his seat plays, he stands on the map
+-- this process has loaded, and this process decides for him.
+function decided_here(peer)
+	return coop_mode.seat_plays(peer) and coop_mode.where(peer) == "here" and coop_mode.decider(peer) == "this"
+end
+
+-------------------------------------------------------------------------------
+-- Text
+-------------------------------------------------------------------------------
+-- the string table's text of `id`, nil when it has none (it returns the id itself) or cannot be asked
+local function translated(id)
+	local g = rawget(_G, "game")
+	local f = g and g.translate_string
+	if type(f) ~= "function" then return nil end
+	local ok, s = pcall(f, id)
+	if ok and type(s) == "string" and s ~= id then return s end
+	return nil
+end
+
+function tr(id, fallback)
+	return translated(id) or fallback or id
+end
+
+function tr_nonempty(id, fallback)
+	local s = translated(id)
+	if s ~= nil and s ~= "" then return s end
+	return fallback or id
+end
+
+function trs(id, fallback, ...)
+	local s = translated(id)
+	if s == nil or s == "" then s = fallback end
+	if select("#", ...) > 0 then
+		local args, i = { ... }, 0
+		s = s:gsub("%%s", function()
+			i = i + 1
+			return tostring(args[i])
+		end)
+	end
+	return s
+end
+
+-------------------------------------------------------------------------------
+-- Players
+-------------------------------------------------------------------------------
+-- One coop.players() per frame. Input: the engine's player list (a new table on every call of it, so this file owns the
+-- one it keeps); reset: the next frame (time_global moves). Handed out as it is, with no copy: every caller reads it.
+local NO_ROWS = {} -- no session, or the engine cannot list: shared and read only like any frame's list
+local rows_at = nil
+local rows = NO_ROWS
+
+local function frame_rows()
+	local now = time_global()
+	if now == rows_at then return rows end
+	rows_at = now
+	rows = NO_ROWS
+	if api then
+		local ok, list = pcall(api.players)
+		if ok and type(list) == "table" then rows = list end
+	end
+	return rows
+end
+
+players = frame_rows
+
+local function by_id(a, b) return (tonumber(a.id) or 0) < (tonumber(b.id) or 0) end
+
+function players_by_id()
+	local list = frame_rows()
+	local out = {}
+	for i = 1, #list do out[i] = list[i] end
+	table_sort(out, by_id)
+	return out
+end
+
+function player_row(peer)
+	for _, p in ipairs(frame_rows()) do
+		if type(p) == "table" and p.id == peer then return p end
+	end
+	return nil
+end
+
+local function nick_of_row(p)
+	if p and type(p.nick) == "string" and p.nick ~= "" then return p.nick end
+	return nil
+end
+
+function nick(peer)
+	return nick_of_row(player_row(peer))
+end
+
+function nick_or_peer(peer)
+	peer = tonumber(peer)
+	if peer == nil then return nil end
+	return nick(peer) or "#" .. tostring(peer)
+end
+
+function self_peer()
+	local v = api and call(api.self_id)
+	return tonumber(v) or 0
+end
+
+function to_host_id(id)
+	if not (api and api.to_host_id and type(id) == "number") then return id end
+	return api.to_host_id(id) or id
+end
+
+function to_local_id(id)
+	if not (api and api.to_local_id and type(id) == "number") then return id end
+	return api.to_local_id(id) or id
+end
+
+function nick_of_character(id)
+	if type(id) ~= "number" then return nil end
+	for _, p in ipairs(frame_rows()) do
+		if type(p) == "table" and p.avatar_id == id then return nick_of_row(p) end
+	end
+	return nil
+end
+
+-------------------------------------------------------------------------------
+-- Game data
+-------------------------------------------------------------------------------
+function bare_faction(f)
+	if type(f) ~= "string" then return nil end
+	f = f:gsub("^actor_", "")
+	return f ~= "" and f or nil
+end
+
+local function level_id_of(gvid, as_name)
+	local graph = game_graph and game_graph()
+	if not (graph and graph:valid_vertex_id(gvid)) then return nil end
+	local id = graph:vertex(gvid):level_id()
+	if not as_name then return id end
+	if id == nil then return nil end
+	return alife():level_name(id)
+end
+
+function level_of_gvid(gvid, as_name)
+	if type(gvid) ~= "number" then return nil end
+	local ok, v = pcall(level_id_of, gvid, as_name)
+	if ok then return v end
+	return nil
+end
+
+local function read_option(options, name) return options.get(name) end
+
+-- rawget: asking for an option never loads the options script
+function option(name, def)
+	local options = rawget(_G, "ui_options")
+	if options then
+		local ok, v = pcall(read_option, options, name)
+		if ok and v ~= nil then return v end
+	end
+	return def
+end
+
+-------------------------------------------------------------------------------
+-- Values
+-------------------------------------------------------------------------------
+-- Weak keys keep a stable token for each visible save table without retaining old saves.
+local storage_epochs = setmetatable({}, { __mode = "k" })
+local last_storage_epoch = 0
+
+function storage_epoch(identity)
+	if identity == nil then return 0 end
+	local epoch = storage_epochs[identity]
+	if epoch == nil then
+		last_storage_epoch = last_storage_epoch + 1
+		epoch = last_storage_epoch
+		storage_epochs[identity] = epoch
+	end
+	return epoch
+end
+
+function in_range(v, min, max)
+	return type(v) == "number" and v >= min and v <= max
+end

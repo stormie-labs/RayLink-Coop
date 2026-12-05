@@ -1,0 +1,30 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Adapter of 125- New Safe Zones - Tweaki_Breeki: tb_coordinate_based_safe_zones. The client checks coordinate-based
+-- safe zones for its own cover report. The host owns the world objects (the zones' cubes) and supplies their icons to
+-- the shared PDA, so a player's machine adds and removes neither.
+
+local function patch_tb()
+	local tb = coop_util.module("tb_coordinate_based_safe_zones") or coop_util.module("TB_Coordinate_Based_Safe_Zones")
+	if type(tb) ~= "table" then return end
+
+	for _, name in ipairs({ "add_tiny_cubes_to_world", "remove_tiny_cubes_from_world", "addsafeicons", "removesafeicons" }) do
+		local f = tb[name]
+		if type(f) == "function" then
+			tb[name] = function(...)
+				if coop_mode.is_player_mirror() then return end
+				return f(...)
+			end
+		end
+	end
+end
+
+local patched = false
+
+function on_game_start()
+	if patched or not rawget(_G, "coop") then return end
+	patched = true
+	local ok, err = pcall(patch_tb)
+	if not ok then coop_npc_players.report("compat", "install tb", err) end
+end
+
+_test = { patch_tb = patch_tb }

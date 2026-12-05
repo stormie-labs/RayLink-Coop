@@ -8,7 +8,6 @@ overlays are the second review's attacks (temp/modes_review2/new_attacks.py: N2-
 Run: python -m pytest tests\\tools\\test_layers.py -q
 """
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,36 +16,7 @@ import pytest
 
 import check_layers as check
 from conftest import ROOT
-
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "layers"
-SCRIPT = ROOT / "tools" / "check_layers.py"
-LINE = re.compile(r"^(?P<path>[^\s:][^:]*):(?P<line>\d+): \[(?P<rule>L\d+C?)\] ")
-
-
-def make(work: Path, *overlays: str) -> Path:
-    root = work / "tree"
-    shutil.copytree(FIXTURES / "clean", root)
-    for name in overlays:
-        shutil.copytree(FIXTURES / name, root, dirs_exist_ok=True)
-    return root
-
-
-def run(root: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> tuple[int, str]:
-    code = check.main(["--root", str(root), *extra])
-    return code, capsys.readouterr().out
-
-
-def violations(out: str) -> list[tuple[str, int, str]]:
-    found = []
-    for line in out.splitlines():
-        m = LINE.match(line)
-        if m:
-            found.append((m.group("path"), int(m.group("line")), m.group("rule")))
-    return found
-
-
-def rules(out: str) -> set[str]:
-    return {rule for _, _, rule in violations(out)}
+from layers_support import FIXTURES, SCRIPT, make, run, violations
 
 
 # --- the clean tree ---------------------------------------------------------------------------------------------------
@@ -176,7 +146,7 @@ XS = "gamedata/scripts/coop_x.script"
     ("rv_l3a_include_macro", {(X, 3, "L3")}),                    # #include HDR
     ("rv_l4b_default_in_cpp", {(X, 4, "L4")}),                   # a bool mode default in a .cpp
 ])
-def test_review_hole_is_caught(work, capsys, overlay, expected):
+def test_layer_rules_cover_indirect_references_and_mode_predicates(work, capsys, overlay, expected):
     code, out = run(make(work, overlay), capsys)
     assert code == 1, out
     assert expected <= set(violations(out)), out
@@ -270,6 +240,18 @@ def test_stock_patch_scripts_are_scanned(work, capsys):
     assert {("engine/gamedata/scripts/axr_main.script", 3, "L3"), ("engine/gamedata/scripts/axr_main.script", 5, "L5"),
             ("gamedata_gamma/scripts/coop_menu_theme.script", 3, "L3")} <= found, out
     assert ("engine/gamedata/scripts/axr_main.script", 4, "L3") not in found, out  # coop_items is Ядро
+
+
+def test_our_scripts_in_the_gamma_set_are_scanned_as_ours(work, capsys):
+    # gamedata_gamma/scripts holds a build's set of our files beside the build's own scripts: a coop_*.script there is
+    # ours (an adapter is Ядро: its mode check is L1; a coop_srv_* is Сервер by layers.txt and may name the predicates),
+    # every other script there stays stock Lua (its mode word is L5)
+    code, out = run(make(work, "gamma_ours"), capsys)
+    found = set(violations(out))
+    assert ("gamedata_gamma/scripts/coop_mods_gamma_thing.script", 9, "L1") in found, out
+    assert not any(path.endswith("coop_srv_gamma_tasks.script") for path, _, _ in found), out
+    assert ("gamedata_gamma/scripts/gamma_stock_patch.script", 3, "L5") in found, out
+    assert not any(path.endswith("coop_mods_gamma_thing.script") and rule == "L5" for path, _, rule in found), out
 
 
 def test_member_l4_in_a_cpp_counts_only_true(work, capsys):
@@ -507,7 +489,8 @@ def test_core_file_moved_into_srv_leaves_a_stale_entry_only(work, capsys):
 
 # --- inputs and the script ------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name", ["layers.txt", "layers_allow.txt", "srv_entry.txt", "persisted_keys.txt"])
+@pytest.mark.parametrize("name", ["layers.txt", "layers_allow.txt", "srv_entry.txt", "persisted_keys.txt",
+                                  "mod_names.txt"])
 def test_missing_input_is_exit_2(work, capsys, name):
     root = make(work)
     (root / "tools" / name).unlink()
@@ -558,10 +541,291 @@ def found(out: str, name: str, rule: str = "L9") -> list[int]:
     return sorted(line for path, line, r in violations(out) if r == rule and path.endswith(name))
 
 
+# --- P106: engine C++ cannot name a mod --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("source", "note"), [
+    ("drx_da_main::tick();", "names the mod script 'drx_da_main' (tools/mod_names.txt:1, fixture)"),
+    ('lua_getglobal(L,"drx_da_main");', "a string names the mod script 'drx_da_main'"),
+    ('"drx_da_main.on_tick";', "a string names the mod script 'drx_da_main'"),
+    (r'"\tdrx_da_main";', "a string names the mod script 'drx_da_main'"),
+    ('"drx_da" "_main";', "a string names the mod script 'drx_da_main'"),
+    ('R"(drx_da_main)";', "a string names the mod script 'drx_da_main'"),
+    ('#include "drx_da_main.h"', "a string names the mod script 'drx_da_main'"),
+    ('#include <drx_da_main.h>', "names the mod script 'drx_da_main'"),
+    ('#if 0\ndrx_da_main::tick();\n#endif', "names the mod script 'drx_da_main'"),
+    ('"// drx_da_main";', "a string names the mod script 'drx_da_main'"),
+    ('R"(/* DAO */)";', "a string names the mod script 'DAO'"),
+    ('R"tag(\ndrx_da_main\n)tag";', "a string names the mod script 'drx_da_main'"),
+    ('lua_getglobal(L,"coop_mods_items");', "a string names the mods layer 'coop_mods_items'"),
+    ('Msg("failed: coop_mods_x.%s", drx_da_main);', "a string names the mods layer 'coop_mods_x'"),
+])
+def test_l12_mod_names_in_code_and_literals(work, capsys, source, note):
+    code, out = run(tree(work, {X: "\n" + source + "\n"}), capsys)
+    assert code == 1, out
+    assert found(out, X, "L12") == ([3] if source.startswith("#if") else [2]), out
+    assert note in out
+
+
+def test_l12_ignores_comments_and_nonmatching_tokens(work, capsys):
+    root = tree(work, {X: """\
+// drx_da_main
+/* larp
+drx_da_main DAO coop_mods_items */
+'"' // drx_da_main
+drx_da_main2; my_drx_da_main; "drx_da_mainx"; arm; larp; dao; coop_mods_count;
+"""})
+    code, out = run(root, capsys)
+    assert code == 0, out
+    assert violations(out) == []
+
+
+def test_l12_scans_only_engine_cpp_under_src_outside_third_party(work, capsys):
+    root = tree(work, {
+        "engine/gamedata/scripts/mod.script": 'local name = "drx_da_main"\n',
+        "gamedata/scripts/coop_mods_fixture.script": '-- Ядро: без проверок режима (docs/MODES.md)\nlocal name = "drx_da_main"\n',
+        "engine/src/3rd party/mod.cpp": "drx_da_main::tick();\n",
+        "tests/test_srv_mod.cpp": 'constexpr auto name = "drx_da_main";\n',
+    })
+    code, out = run(root, capsys)
+    assert code == 0 and not violations(out), out
+
+
+L12_STOCK = "engine/src/xrEngine/stock_mod.cpp"
+
+
+def mark_stock(root: Path, path: str) -> None:
+    with (root / "tools/stock_files.txt").open("a", encoding="utf-8") as stock:
+        stock.write(f"\n{path}\n")
+
+
+def test_l12_checks_every_cpp_layer(work, capsys):
+    dying = "engine/src/xrCoop/coop_soft_move.h"
+    paths = {
+        X: "core",
+        "engine/src/xrGame/coop/srv/mod.cpp": "srv",
+        "engine/src/xrGame/coop/hostplay/mod.cpp": "hostplay",
+        L12_STOCK: "stock",
+        dying: "dying",
+    }
+    root = tree(work, {path: "drx_da_main::tick();\n" for path in paths})
+    mark_stock(root, L12_STOCK)
+    with (root / "tools/layers.txt").open("a", encoding="utf-8") as layers_file:
+        layers_file.write(f"\ndying {dying}\n")
+    layers = check.parse_layers((root / "tools/layers.txt").read_text(encoding="utf-8"), root)
+    assert {path: layers.layer_of(path) for path in paths} == paths
+    code, out = run(root, capsys)
+    assert code == 1, out
+    assert {v for v in violations(out) if v[2] == "L12"} == {(path, 1, "L12") for path in paths}, out
+
+
+def test_l12_gate_model_checks_lazy_stock_without_mutating_it(work, capsys):
+    root = tree(work, {L12_STOCK: "drx_da_main::tick();\n"})
+    mark_stock(root, L12_STOCK)
+    layers = check.parse_layers((root / "tools/layers.txt").read_text(encoding="utf-8"), root)
+    entries = check.parse_names((root / "tools/srv_entry.txt").read_text(encoding="utf-8"))
+    model = check.build(root, layers, entries)
+    stock = model.by_path[L12_STOCK]
+    assert stock.data and not stock.code
+    assert check.main(["--root", str(root)], model=model) == 1
+    out = capsys.readouterr().out
+    assert found(out, L12_STOCK, "L12") == [1], out
+    assert stock.data and not stock.raw and not stock.code and not stock.code_strings
+
+
+@pytest.mark.parametrize("source", [
+    '"drx_da" "_main";\n',
+    '"drx_da" /* comment */ "_main";\n',
+    r'"\tdrx_da_main";' + "\n",
+])
+def test_l12_stock_prefilter_accepts_names_only_visible_after_literal_processing(work, capsys, source):
+    root = tree(work, {L12_STOCK: source})
+    mark_stock(root, L12_STOCK)
+    code, out = run(root, capsys)
+    assert code == 1 and found(out, L12_STOCK, "L12") == [1], out
+
+
+def test_l12_debt_uses_the_allow_counts_and_warns_when_moved(work, capsys):
+    source = "zonepath::Path p;\n"
+    root = tree(work, {X: source * 2, "tools/mod_names.txt": "debt R1 zonepath\nignore unused\n"})
+    allow = allow_text(root).replace("# ceiling: 2", "# ceiling: 4") + f"L12|{X}|{source.strip()}|2\n"
+    (root / "tools/layers_allow.txt").write_text(allow, encoding="utf-8")
+    code, out = run(root, capsys)
+    assert code == 0, out
+    assert "warning: tools/mod_names.txt:2: ignore 'unused' covers no script row" in out
+    (root / X).write_text(source * 3, encoding="utf-8")
+    code, out = run(root, capsys)
+    assert code == 1 and "3 found, 2 allowed" in out, out
+    assert "P106 R1 debt 'zonepath' (tools/mod_names.txt:1)" in out
+    (root / X).write_text("", encoding="utf-8")
+    code, out = run(root, capsys)
+    assert code == 0, out
+    assert ("warning: tools/mod_names.txt:1: debt R1 'zonepath' names no line any more: "
+            "the item is moved, delete the row") in out
+    assert "warning: stale allow entry (allowed 2, found 0): L12|" in out
+
+
+def test_l12_debt_path_scope_and_mod_names_override(work, capsys):
+    root = tree(work, {
+        X: 'const auto section = "script_zone";\n',
+        "engine/src/xrCoop/coop_local_zones.h": 'const auto section = "script_zone";\n',
+        "tools/scoped.txt": "debt R4 script_zone engine/src/xrCoop/coop_*_zones.h\n",
+    })
+    code, out = run(root, capsys, "--mod-names", str(root / "tools/scoped.txt"))
+    assert code == 1, out
+    assert [v for v in violations(out) if v[2] == "L12"] == [
+        ("engine/src/xrCoop/coop_local_zones.h", 1, "L12"),
+    ], out
+
+
+def test_l12_write_allow_requires_a_ceiling_reset_for_new_entries(work, capsys):
+    root = tree(work, {X: "drx_da_main::tick();\n"})
+    code, out = run(root, capsys, "--write-allow")
+    assert code == 1 and "refusing --write-allow" in out, out
+    assert "L12|" not in allow_text(root)
+    code, out = run(root, capsys, "--write-allow", "--reset-ceiling")
+    assert code == 0 and "ceiling 3" in out, out
+    assert f"L12|{X}|drx_da_main::tick();|1" in allow_text(root)
+
+
+@pytest.mark.parametrize("row", [
+    "script valid", "script some-name fixture", "name !DAO", "ignore", "debt R5 word",
+    "debt R1 word path extra", "build gamma-b61 wrong-date E:/stand 10 3", "unknown word",
+])
+def test_l12_bad_input_reports_the_line(work, capsys, row):
+    root = tree(work, {"tools/mod_names.txt": f"# test\nname DAO\n{row}\n"})
+    code, out = run(root, capsys)
+    assert code == 2 and "mod_names.txt line 3:" in out, out
+
+
+# Remove entries and lower counts here as the P106 adapters replace the engine debt.
+P106_TODAY = {
+    ("engine/src/" + path, code): count
+    for path, entries in {
+        'xrCoop/coop_local_zones.h': {
+            'inline bool local_section(std::string_view section) { return section == "script_zone"; }': 1,
+        },
+        'xrCoop/coop_trade_permit.h': {
+            'bool issue(uint32_t player, uint16_t computer, uint16_t trader, uint64_t now, uint64_t ttl_ms, float reach)': 1,
+            'case Verdict::FarFromComputer: return "far from the computer";': 1,
+            'case Verdict::NoComputer: return "no computer";': 1,
+            'const uint16_t c = object_of(computer);': 1,
+            'float to_computer = -1.f;': 1,
+            'if (!(f.to_computer >= 0.f))': 1,
+            'if (f.to_computer > p->reach)': 1,
+            'if (player == 0 || player == kNoPlayer || computer == 0 || computer == kNoObject || trader == 0 ||': 1,
+            'inline Window window_of(uint16_t trader, double computer, double ms_left, uint64_t now)': 1,
+            'inline bool window_keeps(const Window& w, uint16_t partner, uint64_t now, float to_computer)': 1,
+            'p.computer = computer;': 1,
+            'return w.computer != kNoObject && w.trader != kNoObject && w.trader == partner && now < w.until && to_computer >= 0.f &&': 1,
+            'to_computer <= kWindowReach;': 1,
+            'trader == kNoObject || computer == trader || ttl == 0 || !(reach > 0.f) || std::isinf(reach))': 1,
+            'uint16_t computer = kNoObject;': 2,
+            'w.computer = c;': 1,
+        },
+        'xrCoop/coop_zone_path_rules.h': {
+            'namespace zonepath': 1,
+        },
+        'xrGame/coop/coop_objects.cpp': {
+            '!zonepath::same_zone(run.p.section_hash, zonepath::name_hash(zone->cNameSect().c_str()), run.p.origin, pos))': 1,
+            '#include "xrCoop/coop_zone_path_rules.h"': 1,
+            'const u32 tick = zonepath::tick_at(run.p, ran);': 1,
+            'const u64 ran = zonepath::run_at(run.base_ms, run.base_run, now);': 1,
+            'const zonepath::Point to = zonepath::point_at(run.p, run.ys, ran);': 1,
+            'here = zonepath::same_zone(s.p.section_hash, zonepath::name_hash(zone->cNameSect().c_str()), s.p.origin, pos);': 1,
+            'if (!(v > -double(zonepath::kMaxCoord) && v < double(zonepath::kMaxCoord)))': 1,
+            'if (!r.ok() || count > zonepath::kMaxPathsPerMessage)': 1,
+            'if (!zonepath::read_path(r, p, phase))': 1,
+            'if (run.zone || now - run.received > zonepath::kPendingTtlMs)': 1,
+            'int l_zone_path(lua_State* L)': 1,
+            'lua_api::arg_whole(L, 7, 1, zonepath::kMaxJStep, j_step) && path_coord(L, 8, p.x_mod) && path_coord(L, 9, p.z_mod) &&': 1,
+            'lua_api::arg_whole_u32(L, 5, zonepath::kCircle - 1, i0) && lua_api::arg_whole(L, 6, 1, zonepath::kMaxIStep, i_step) &&': 1,
+            'ok = zonepath::valid(p) && zonepath::same_zone(p.section_hash, p.section_hash, p.origin, pos);': 1,
+            'p.section_hash = zonepath::name_hash(zone->cNameSect().c_str());': 1,
+            'return zonepath::heights(p, [graph](float x, float y, float z, float& out) {': 1,
+            'static const luaL_Reg fns[] = {{"zone_path", &l_zone_path}, {nullptr, nullptr}};': 1,
+            'std::vector<float> path_heights(const zonepath::Path& p)': 1,
+            'zonepath::Path p;': 4,
+            'zonepath::write_path(w, run.p, zonepath::phase_ms(run.p, zonepath::run_at(run.base_ms, run.base_run, now)));': 1,
+        },
+        'xrGame/coop/coop_trade.cpp': {
+            '::Msg("[coop] trade #%u: the computer permit does not hold (%s), the stock rules apply", d.seq,': 1,
+            '::Msg("[coop] trade computer: %u permits held, %llu issued, %llu not kept, %llu deals let through",': 1,
+        },
+        'xrGame/coop/coop_requests_item_events.cpp': {
+            'int lua_silencer_state(lua_State* L)': 1,
+            'lua_getfield(L, -1, "native_silencer_state");': 1,
+            'lua_getglobal(L, "coop_mods_items");': 1,
+            'lua_pushcfunction(L, lua_silencer_state);': 1,
+        },
+        'xrGame/coop/coop_requests_moves.cpp': {
+            'constexpr const char* kRiderScript = "coop_mods_item_state";': 1,
+            'lua_getglobal(L, "coop_mods_move_limits");': 1,
+        },
+        'xrGame/coop/coop_trade_views.cpp': {
+            'const float to_computer = distance_to(Actor(), find_object(g_view.remote.computer));': 1,
+            'return trade_permit::window_keeps(g_view.remote, g_view.id, mgr().now_ms(), to_computer);': 1,
+        },
+        'xrGame/coop/coop_trade_window_lua.cpp': {
+            'bool call_trade_computer(const char* fn, double a, double b, double out[3])': 1,
+            'const luafn::Fail f = call_lua("coop_mods_trade_computer", fn, " (the stock rules stand)", g_permit_errors, push, 3, read);': 1,
+            'f.to_computer = distance_to(smart_cast<CGameObject*>(find_object(join::proxy_of_peer(from))), find_object(computer));': 1,
+            'f.to_computer = distance_to(smart_cast<CGameObject*>(proxy), find_object(p->computer));': 1,
+            'if (!call_trade_computer("take_grant", double(from), double(trader_id), g))': 1,
+            'if (call_trade_computer("window_grant", double(trader), 0.0, g))': 1,
+        },
+    }.items()
+    for code, count in entries.items()
+}
+
+P106_DEBT_TODAY = {
+    ("R1", "zonepath", ""),
+    ("R1", "l_zone_path", ""),
+    ("R1", "zone_path", ""),
+    ("R1", "coop_zone_path_rules", ""),
+    ("R2", "to_computer", ""),
+    ("R2", "call_trade_computer", ""),
+    ("R2", "computer", "engine/src/xrCoop/coop_trade_permit.h"),
+    ("R2", "computer", "engine/src/xrGame/coop/coop_trade.cpp"),
+    ("R3", "native_silencer_state", ""),
+    ("R3", "lua_silencer_state", ""),
+    ("R4", "script_zone", "engine/src/xrCoop/coop_local_zones.h"),
+}
+
+
+def test_l12_real_allow_and_debt_only_shrink():
+    _, allowed = check.parse_allow((ROOT / "tools/layers_allow.txt").read_text(encoding="utf-8"))
+    assert {(path, code): count for (rule, path, code), count in allowed.items()
+            if rule == "L12" and count > P106_TODAY.get((path, code), 0)} == {}
+    mods = check.parse_mod_names((ROOT / "tools/mod_names.txt").read_text(encoding="utf-8"))
+    debt = {(row.build_or_debt, row.token, row.scope) for row in mods if row.kind == "debt"}
+    assert debt <= P106_DEBT_TODAY
+
+
+
+STOCK_MOD_SCRIPTS = Path("D:/Projects/ForEverything/anomaly-ref/unpacked/scripts")
+
+
+def test_l12_real_mod_names_are_well_formed():
+    mods = check.parse_mod_names((ROOT / "tools/mod_names.txt").read_text(encoding="utf-8"))
+    scripts = [row.token for row in mods if row.kind == "script"]
+    assert scripts == sorted(set(scripts))
+    assert scripts
+    local = {p.stem for folder in ("engine/gamedata/scripts", "gamedata/scripts", "gamedata_gamma/scripts")
+             for p in (ROOT / folder).glob("*.script")}
+    assert local.isdisjoint(scripts)
+
+
+@pytest.mark.skipif(not STOCK_MOD_SCRIPTS.is_dir(), reason="stock Anomaly scripts are unavailable")
+def test_l12_real_mod_names_exclude_stock_scripts_ignoring_case():
+    mods = check.parse_mod_names((ROOT / "tools/mod_names.txt").read_text(encoding="utf-8"))
+    stock = {p.stem.casefold() for p in STOCK_MOD_SCRIPTS.glob("*.script")}
+    assert stock.isdisjoint(row.token.casefold() for row in mods if row.kind == "script")
+
+
 FAR_CFG = "-- Ядро: limits\nmax_squads = 4\n\nfunction may_spawn(n)\n\treturn n < max_squads\nend\n"
 
 
-def test_x2_a_load_time_helper_patching_its_parameter_is_l9(work, capsys):
+def test_a_load_time_helper_patching_its_parameter_is_l9(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_srv_far_board.script":
                        "-- srv: far squads keep their targets\n"
                        "local function wrap(tbl, key, fn)\n\tlocal base = tbl[key]\n"
@@ -574,7 +838,7 @@ def test_x2_a_load_time_helper_patching_its_parameter_is_l9(work, capsys):
     assert "sim_board" in out
 
 
-def test_x3_x4_a_copy_of_a_foreign_table_through_rawget_or_a_file_level_global_is_not_own(work, capsys):
+def test_l9_a_foreign_table_alias_through_rawget_or_a_file_global_stays_foreign(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_far_cfg.script": FAR_CFG,
                        "gamedata/scripts/coop_srv_far_cfg.script":
                        "-- srv: the world server's limits\nlocal cfg = rawget(_G, \"coop_far_cfg\")\n"
@@ -591,7 +855,7 @@ def test_x3_x4_a_copy_of_a_foreign_table_through_rawget_or_a_file_level_global_i
     assert found(out, "coop_srv_far_cfg2.script") == [9, 10], out  # 11, 12: its own tables
 
 
-def test_x5_x6_a_function_literal_run_at_load_is_load_time(work, capsys):
+def test_l9_an_immediately_called_function_literal_runs_at_load_time(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_srv_far_hud2.script":
                        "-- srv: no map spots for far players\nlocal started = (function()\n"
                        "\tcoop_items.set_spots_enabled(false)\n\texec_console_cmd(\"ai_use_old_vision 1\")\n"
@@ -610,7 +874,7 @@ def test_x5_x6_a_function_literal_run_at_load_is_load_time(work, capsys):
     assert found(out, "coop_srv_far_names.script") == [3, 4, 6], out
 
 
-def test_x7_core_building_a_script_name_is_l3(work, capsys):
+def test_core_building_a_script_name_is_l3(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_price_kinds.script":
                        "-- Ядро\nlocal KINDS = { \"group\", \"srv_far\" }\nfunction factor(item)\n\tlocal f = 1\n"
                        "\tfor _, kind in ipairs(KINDS) do\n\t\tlocal m = rawget(_G, \"coop_\" .. kind .. \"_prices\")\n"
@@ -678,7 +942,7 @@ F2_NET = ("// Ядро\n#include \"xrCoop/coop_mode.h\"\nnamespace coop\n{\nvoid
           "\tif (mode().roles() & 16) return;\n"                                              # 10 H4
           "\tif (&mode() == mode_for(Entry::MapServer, SessionMode::Server)) return;\n"       # 11 H5
           "\tswitch (mgr().session().session_mode()) { case SessionMode::Server: return; default: break; }\n"  # 12 H9
-          "\tif (mode().takes_own_ids()) return;\n"                                           # 13 H10: an answer
+          "\tif (mode().may_create(nullptr)) return;\n"                                       # 13 H10: an answer
           "\t::Msg(\"[coop] mode %s\", mode().name());\n"                                     # 14 printed, not compared
           "\tif (mgr().roles() == 19) return;\n"                                              # 15 Manager's roles
           "\tif (roles_of(Phase::Live) & 16) return;\n"                                       # 16 roles_of outside set_phase
@@ -724,7 +988,7 @@ F2_H11 = ("// Ядро\nnamespace coop\n{\nvoid boot()\n{\n\tstatic coop::Layer*
           "\ts_srv->boot_frame();\n}\n}\n")
 
 
-def test_r8_core_asking_the_mode_interface_is_l1(work, capsys):
+def test_core_asking_the_mode_interface_is_l1(work, capsys):
     root = tree(work, {X: F2_NET})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -733,7 +997,7 @@ def test_r8_core_asking_the_mode_interface_is_l1(work, capsys):
     assert "the session's mode" in out
 
 
-def test_r8_the_mode_interface_is_asked_only_in_the_starts_split_and_roles_of(work, capsys):
+def test_l1_mode_interface_exemptions_are_local_to_start_split_and_roles(work, capsys):
     root = tree(work, {MGR: F2_MGR, LEVELS: F2_LEVELS})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -742,7 +1006,7 @@ def test_r8_the_mode_interface_is_asked_only_in_the_starts_split_and_roles_of(wo
     assert found(out, "coop_levels.cpp", "L1") == [4, 12], out
 
 
-def test_r8_the_words_own_definitions_pass_and_a_new_user_beside_them_fails(work, capsys):
+def test_l1_allows_mode_vocabulary_definitions_but_refuses_new_callers(work, capsys):
     root = tree(work, {"engine/src/xrCoop/coop_roles.h": F2_ROLES, "engine/src/xrCoop/coop_protocol.cpp": F2_PROTOCOL,
                        "engine/src/xrGame/coop/srv/coop_srv_mode.cpp": F2_SRV_MODE})
     code, out = run(root, capsys)
@@ -752,15 +1016,36 @@ def test_r8_the_words_own_definitions_pass_and_a_new_user_beside_them_fails(work
     assert not found(out, "coop_srv_mode.cpp", "L1"), out  # a srv file may ask what it likes
 
 
-def test_r8_h11_a_brace_initialized_address_of_a_srv_function_is_l3(work, capsys):
+def test_a_brace_initialized_address_of_a_srv_function_is_l3(work, capsys):
     root = tree(work, {X: F2_H11, "engine/src/xrGame/coop/srv/coop_srv_mode.cpp": F2_SRV_MODE})
     code, out = run(root, capsys)
     assert code == 1 and found(out, "coop_x.cpp", "L3") == [6], out
 
 
-def test_r8_the_frozen_lists_only_name_their_functions():
-    # the exemptions are functions of named files (review A-S4C F2: only split() and roles_of, plus the starts the
-    # switchboard serves and the words' own definitions); a list entry is never a whole file
+def test_core_range_for_call_to_srv_function_is_l3(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tree(work, {
+        X: (
+            "std::vector<int> srv_fn(int);\n"
+            "namespace ns { void srv_fn(int); }\n"
+            "struct Obj { void srv_fn(); };\n"
+            "void read_squads(int x, Obj obj, Obj* ptr)\n"
+            "{\n"
+            "\tns::srv_fn(x);\n"
+            "\tobj.srv_fn();\n"
+            "\tptr->srv_fn();\n"
+            "\tfor (auto s : srv_fn(x)) {}\n"
+            "}\n"
+        ),
+        "engine/src/xrGame/coop/srv/coop_range.cpp": "std::vector<int> srv_fn(int) { return {}; }\n",
+    })
+    code, out = run(root, capsys)
+    assert found(out, "coop_x.cpp", "L3") == [9], out
+    assert code == 1, out
+
+
+def test_l1_frozen_mode_interface_exemptions_name_specific_functions():
+    # Exemptions name functions in specific files: split(), roles_of, the switchboard's start functions and the
+    # interface definitions.
     for (path, qual, name), kinds in check.IFACE_ALLOWED.items():
         assert path == path.lower() and path.startswith("engine/src/") and name and kinds, (path, qual, name)
         assert kinds <= set(check.IFACE_KINDS), kinds
@@ -795,7 +1080,7 @@ B4_QC = ("-- Ядро\nlocal held = { parts = {} }\nfunction set_part(name, t) h
          "function is_server() return part(\"far\") ~= nil end\n")                         # 6
 
 
-def test_r8_lua_a_server_part_used_as_a_mode_test_is_l1(work, capsys):
+def test_lua_a_server_part_used_as_a_mode_test_is_l1(work, capsys):
     root = tree(work, {"gamedata/scripts/coop_x.script": B4_CORE, "gamedata/scripts/coop_quests_core.script": B4_QC})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -823,7 +1108,7 @@ SESSION_SELF = ("// Ядро\nnamespace coop\n{\nvoid Session::Impl::bridge_join
                 "\tif (m_self.on_bridge_joined)\n\t\tm_self.on_bridge_joined(id);\n}\n}\n")
 
 
-def test_r8_core_calling_the_server_members_of_session_is_l11(work, capsys):
+def test_core_calling_the_server_members_of_session_is_l11(work, capsys):
     root = tree(work, {X: H2_CORE, "engine/src/xrCoop/coop_session.cpp": SESSION_SELF})
     code, out = run(root, capsys)
     assert code == 1, out
@@ -837,7 +1122,7 @@ def frozen_tree(work: Path, path: str, code_line: str, times: int) -> Path:
     return tree(work, {path: "// Ядро\nnamespace coop\n{\nvoid f()\n{\n" + body + "}\n}\n"})
 
 
-def test_r8_l11_is_never_allowed_and_the_frozen_callers_pass_once(work, capsys):
+def test_l11_frozen_session_callers_pass_the_rule_and_cannot_be_allowlisted(work, capsys):
     assert "L11" not in check.ALLOWABLE
     for k, (path, code_line) in enumerate(sorted(check.SESSION_SRV_FROZEN)):
         name = path.rsplit("/", 1)[-1]
@@ -863,7 +1148,7 @@ SESSION_SRV_TODAY = {
 }
 
 
-def test_r8_the_frozen_session_callers_only_shrink():
+def test_l11_frozen_session_callers_only_shrink():
     assert set(check.SESSION_SRV_FROZEN) <= SESSION_SRV_TODAY
     assert all(n == 1 for n in check.SESSION_SRV_FROZEN.values())
 

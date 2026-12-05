@@ -1,0 +1,837 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	479- Voiced Actor Refined - SaloEater: agdd_voiced_actor, axr_companions_varefined, zzz_player_injuries.
+
+	Actor voice (agdd_voiced_actor.actor_speak_base): a voice line goes out after it plays here, and plays at the speaking
+	player's head on the other machines. A player who is down or dead says nothing: grunts over the teammate he watches.
+	The long shout cooldown (its save_state) is the player's own after a load.
+	Squad distance answers (agdd_voiced_actor.squad_near, squad_can_hear, squad_out) look for this player's companions.
+
+	Companion commands (axr_companions_varefined): the level decider has the companion, attacker and player's proxy. In
+	Co-op it is the playing host. In Server it is the map process reached through the world. Players choose the actual VAR
+	sound locally. No save data.
+
+	Injuries (zzz_player_injuries): after a co-op revive head/torso get back above zero and the medkit heals the limbs (the
+	mod's own heal never runs on a revive); head_tbl and the body parts are per player (the parts live in the actor's
+	pstor, which comes with the host's save). Its concussion waits until the player stands: hits on a body would turn the
+	volume down and up again and again. A co-op respawn is a fresh body.
+--]]
+local api = rawget(_G, "coop")
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
+
+local OPTIONAL = { required = false }
+
+local installed = {}
+
+-------------------------------------------------------------------------------
+-- Actor voice: every line the player says is heard at his head on the other machines
+-------------------------------------------------------------------------------
+local REQ, VOICE = "core.actor_voice_req", "core.actor_voice"
+local GAP_MS, SLACK_MS = 400, 50
+local MIN_DISTANCE, NORMAL_DISTANCE, LOUD_DISTANCE = 2, 24, 60
+local HEAD = "bip01_head"
+local MAX_PEER_ID = 0xfffffffe -- PeerId is u32; the number of playable seats is a separate limit.
+
+local next_from, playing = {}, {}
+local last_sent
+local started, first_update, wrapped
+-- absent: lines VAR said here whose sound file this machine does not have either (not shared, see share).
+local stats = { sent = 0, relayed = 0, played = 0, local_rate = 0, rate = 0, bad = 0, non_player = 0, foreign = 0,
+	absent = 0 }
+
+local function refuse(event, peer, counter, reason)
+	stats[counter] = stats[counter] + 1
+	if coop_trust then coop_trust.guard(event .. "." .. counter, false, "peer %s: %s", tostring(peer), reason) end
+end
+
+local function peer_id(peer)
+	return type(peer) == "number" and peer >= 0 and peer <= MAX_PEER_ID and peer % 1 == 0
+end
+
+local function coord(n)
+	return type(n) == "number" and math.abs(n) < 100000
+end
+
+local function valid_line(t)
+	local file, lvl, gain = t.file, t.level, t.volume
+	return type(file) == "string" and #file <= 160 and file:match("^[a-z0-9_./%-]+$")
+		and file:sub(1, 1) ~= "/" and not file:find("..", 1, true)
+		and type(lvl) == "string" and #lvl <= 64 and lvl:match("^[A-Za-z0-9_.%-]+$")
+		and type(gain) == "number" and gain >= 0 and gain <= 10 and type(t.loud) == "boolean"
+		and coord(t.x) and coord(t.y) and coord(t.z)
+end
+
+local function local_path(file)
+	local path = file:gsub("/", "\\")
+	if getFS():exist("$game_sounds$", path .. ".ogg") then return path end
+end
+
+local function local_player()
+	if api.is_active() and coop_mode.actor_is_player() and (coop_mode.decides_world() or api.is_live()) then
+		return db.actor
+	end
+end
+
+local function stop(peer)
+	local voice = playing[peer]
+	if voice then
+		playing[peer] = nil
+		if voice.sound:playing() then voice.sound:stop() end
+	end
+end
+
+local function clear()
+	for peer in pairs(playing) do stop(peer) end
+	next_from, last_sent = {}, nil
+end
+
+local function avatar_at_head(peer)
+	if coop_mode.where(peer) ~= "here" then return end
+	local avatar = core.avatar(peer)
+	if not avatar then return end
+	local ok, pos = pcall(avatar.bone_position, avatar, HEAD)
+	return avatar, (ok and pos) or avatar:position()
+end
+
+local function receiver_gain(gain)
+	local var = core.mod("agdd_voiced_actor")
+	local options = var and var.on_option_change
+	local shouts = core.upvalue(options, "mcm_shouts_volume") or 2
+	local master = core.upvalue(options, "mcm_master_volume") or 1
+	local influence = core.upvalue(options, "mcm_va_global_volume_influence") or 0
+	return shouts * gain * (1 + (master - 1) * influence)
+end
+
+local function flat_gain(gain, distance, limit)
+	return gain * math.max(0, math.min(1, (limit - distance) / (limit - MIN_DISTANCE)))
+end
+
+local function at_origin(pos)
+	return pos.x == 0 and pos.y == 0 and pos.z == 0
+end
+
+local function spatial_flag()
+	-- Older luabind builds raise on an unknown enum value.
+	local ok, downmix = pcall(function() return sound_object.mono3d end)
+	return ok and downmix or sound_object.s3d
+end
+
+local function play_at_head(path, pos, distance, limit, gain, avatar_id, lvl)
+	-- CSoundPlayer's Lua play_sound only takes timing and a variant index. sound_object
+	-- uses the same 3D mixer and lets us set VAR's gain and range per line.
+	local sound = sound_object(path)
+	-- A legacy forced-2D stereo emitter pins its position to zero. Starting with a
+	-- nonzero position distinguishes it from a real 3D source at the world origin.
+	local at_zero = at_origin(pos)
+	local start = at_zero and vector():set(1, 0, 0) or pos
+	sound:play_at_pos(nil, start, 0, spatial_flag())
+	if not sound:playing() then return end
+	local flat = at_origin(sound:get_position())
+	if at_zero and not flat then sound:set_position(pos) end
+	sound.min_distance, sound.max_distance = MIN_DISTANCE, limit
+	sound.volume = flat and flat_gain(gain, distance, limit) or gain
+	return { sound = sound, flat = flat, gain = gain, limit = limit, avatar_id = avatar_id, level = lvl }
+end
+
+local function receive(t)
+	local actor, peer = local_player(), t.speaker
+	if not actor or peer == core.self_peer() or t.level ~= level.name() then return end
+	stop(peer)
+	if not coop_menu_options.actor_voice_enabled() then return end
+	local avatar, pos = avatar_at_head(peer)
+	if not avatar then return end
+	local limit = t.loud and LOUD_DISTANCE or NORMAL_DISTANCE
+	local distance = pos:distance_to(actor:position())
+	if distance > limit then return end
+	local path = local_path(t.file)
+	if not path then return refuse(VOICE, peer, "bad", "sound file " .. t.file .. " does not exist on the listener") end
+	local voice = play_at_head(path, pos, distance, limit, receiver_gain(t.volume), avatar:id(), t.level)
+	if voice then
+		playing[peer] = voice
+		stats.played = stats.played + 1
+	end
+end
+
+local function on_voice(payload, from)
+	if not api.is_active() or coop_mode.decides_world() then return end
+	if from ~= 0 then return refuse(VOICE, from, "foreign", "relay did not come from the world") end
+	local t = coop_main.decode(payload)
+	if not (valid_line(t) and peer_id(t.speaker)) then
+		return refuse(VOICE, from, "bad", "invalid voice relay")
+	end
+	receive(t)
+end
+
+local function accept(t, from, now)
+	if not valid_line(t) then return refuse(REQ, from, "bad", "invalid voice request") end
+	for peer, due in pairs(next_from) do
+		if due <= now or due > now + GAP_MS + SLACK_MS then next_from[peer] = nil end
+	end
+	local due = next_from[from]
+	if due and now < due - SLACK_MS then return refuse(REQ, from, "rate", "voice line sent too soon") end
+	if not local_path(t.file) then return refuse(REQ, from, "bad", "sound file " .. t.file .. " does not exist on the world") end
+	-- Borrow a little time for jitter without letting successive sends run faster than 400 ms.
+	next_from[from] = (due or now) + GAP_MS
+	local line = { file = t.file, volume = t.volume, level = t.level, x = t.x, y = t.y, z = t.z,
+		loud = t.loud, speaker = from }
+	if coop_mode.publish(VOICE, line) then stats.relayed = stats.relayed + 1 end
+	receive(line) -- the playing decider's own Lua does not get its broadcast back
+	return true
+end
+
+local function on_request(payload, from)
+	if not (api.is_active() and coop_mode.decides_world()) then return end
+	if not (peer_id(from) and from ~= 0 and coop_mode.seat_plays(from)) then
+		return refuse(REQ, from, "non_player", "sender is not a remote player")
+	end
+	accept(coop_main.decode(payload), from, time_global())
+end
+
+local function is_loud(file, can_hear)
+	if can_hear == true then return true end
+	-- Random long shouts and mid/far commands pass no squad flag to actor_speak_base.
+	local family, category = file:match("^characters_voice/([a-z_]+)/([^/]+)/")
+	if family == "random_shouts" or family == "random_shouts_eng" then return category == "random_long" end
+	if family == "commands" or family == "commands_eng" then
+		local command = category:gsub("_aic$", "")
+		return command:match("_com_mid$") ~= nil or command:match("_com_far$") ~= nil
+	end
+	return false
+end
+
+local function share(file, gain, can_hear)
+	local actor = local_player()
+	if not actor or type(file) ~= "string" then return end
+	local now = time_global()
+	if last_sent and now >= last_sent and now - last_sent < GAP_MS then
+		stats.local_rate = stats.local_rate + 1
+		return
+	end
+	file = file:gsub("\\", "/"):lower()
+	local pos = actor:position()
+	local line = { file = file, volume = gain, level = level.name(), x = pos.x, y = pos.y, z = pos.z,
+		loud = is_loud(file, can_hear) }
+	if not valid_line(line) then return end
+	-- A name with no file here is no line anybody can hear (the engine plays its $no_sound instead): it stays here,
+	-- counted, its first lines named, so the world's "!" means a file this machine has and the world lacks.
+	if not local_path(file) then
+		stats.absent = stats.absent + 1
+		if stats.absent <= 4 or stats.absent % 64 == 0 then
+			printf("[coop-mods] [actor_voice] VAR said %s, but no such sound file is here: not shared (%d so far)", file,
+				stats.absent)
+		end
+		return
+	end
+	local sent
+	if coop_mode.decides_world() then
+		sent = accept(line, core.self_peer(), now)
+	else
+		sent = api.send_event(REQ, coop_main.encode(line), 0) -- a request to the world decider
+	end
+	if sent then
+		last_sent = now
+		stats.sent = stats.sent + 1
+	end
+end
+
+local function install_wrapper()
+	if wrapped or not api.is_active() or not coop_mode.actor_is_player() then return end
+	wrapped = core.wrap(core.mod("agdd_voiced_actor"), "actor_speak_base", "actor_voice.share", function(original)
+		return function(file, gain, cooldown, chance, near, can_hear, ...)
+			local accepted = original(file, gain, cooldown, chance, near, can_hear, ...)
+			if accepted == true then
+				local ok, err = pcall(share, file, gain, can_hear)
+				if not ok then core.report("actor_voice", "share", err) end
+			end
+			return accepted
+		end
+	end, "agdd_voiced_actor", { required = false })
+end
+
+local function on_first_update()
+	-- axr_main starts all the mods first, including the Gunslinger and standing wrappers.
+	first_update = true
+	install_wrapper()
+end
+
+local function update()
+	if not api.is_active() then
+		if last_sent or next(next_from) or next(playing) then clear() end
+		return
+	end
+	if first_update and not wrapped then install_wrapper() end -- a session can start after the first update
+	if not next(playing) then return end
+	local actor = local_player()
+	if not actor or not coop_menu_options.actor_voice_enabled() then
+		for peer in pairs(playing) do stop(peer) end
+		return
+	end
+	local here, listener = level.name(), actor:position()
+	for peer, voice in pairs(playing) do
+		local avatar, pos
+		if voice.level == here and voice.sound:playing() then avatar, pos = avatar_at_head(peer) end
+		if not avatar or avatar:id() ~= voice.avatar_id then
+			stop(peer)
+		elseif voice.flat then
+			voice.sound.volume = flat_gain(voice.gain, pos:distance_to(listener), voice.limit)
+		else
+			voice.sound:set_position(pos)
+		end
+	end
+end
+
+local function on_destroy()
+	first_update = nil
+	clear()
+end
+
+local function voice_status()
+	return string.format("sent %d, relayed %d, played %d, refused: local rate %d, rate %d, bad %d, non-player %d, foreign %d"
+		.. ", not here %d", stats.sent, stats.relayed, stats.played, stats.local_rate, stats.rate, stats.bad, stats.non_player,
+		stats.foreign, stats.absent)
+end
+
+local function install_voice()
+	coop_main.add_event_handler(REQ, on_request)
+	coop_main.add_event_handler(VOICE, on_voice)
+	RegisterScriptCallback("actor_on_first_update", on_first_update)
+	RegisterScriptCallback("actor_on_update", update)
+	RegisterScriptCallback("actor_on_net_destroy", on_destroy)
+	core.status_line("actor_voice", voice_status)
+end
+
+-- The long shout cooldown: its save_state is a global (agdd_voiced_actor.script:1481), the remaining ms of the cooldown.
+local function install_cooldown()
+	local voiced = core.mod("agdd_voiced_actor")
+	if core.wrap(voiced, "save_state", "misc.voiced_actor.save_state", nil, "agdd_voiced_actor", OPTIONAL) then
+		pdata.register("varefined_random_long_cd", { prime = { "agdd_voiced_actor" } })
+		installed[#installed + 1] = "prefs(1 keys)"
+	end
+end
+
+-- Every line of the player's voice goes through actor_speak_base: a player who is down or dead says nothing.
+local function install_standing()
+	local v = core.mod("agdd_voiced_actor")
+	local speak = v and v.actor_speak_base
+	if not core.wrap(v, "actor_speak_base", "misc.voiced_actor", nil, "agdd_voiced_actor",
+		{ required = false, present = type(speak) == "function" }) then return end
+	v.actor_speak_base = function(...)
+		if not coop_npc_players.standing(0) then return false end
+		return speak(...)
+	end
+	installed[#installed + 1] = "voiced_actor"
+end
+
+-- The squad distance answers: this player's own living companions, not the stock squad table (no mirror).
+-- key, lower bound, upper bound, held here only, inverse
+local SQUAD = {
+	{ "squad_near", nil, 24 }, { "squad_can_hear", 24, 60 }, { "squad_out", nil, 60, false, true },
+}
+local squad_done = {} -- key -> the function this adapter installed there (a function the mod puts back is wrapped again)
+
+local function patch_squad()
+	local voiced = core.mod("agdd_voiced_actor")
+	if not voiced then return end
+	for _, spec in ipairs(SQUAD) do
+		local key, lo, hi, personal, inverse = spec[1], spec[2], spec[3], spec[4], spec[5]
+		if squad_done[key] ~= voiced[key] then
+			local ok = core.wrap(voiced, key, "compui." .. key, function(orig) return function(...)
+				if not core.active() then return orig(...) end
+				if not coop_mode.actor_is_player() then return false end
+				local found = coop_npc_companions_ui.companion_in_range(lo, hi, personal)
+				if inverse then return not found end
+				return found
+			end end)
+			if ok then squad_done[key] = voiced[key] end
+		end
+	end
+end
+
+local function squad_first_update()
+	local ok, err = pcall(patch_squad)
+	if not ok then core.report("compui", "VAR", err) end
+end
+
+-------------------------------------------------------------------------------
+-- Companion commands: the level decider runs the order, the ordering player's machine says the line
+-------------------------------------------------------------------------------
+local ORDER, WOUND = "voice_fx_order", "voice_fx_wound"
+-- The level decider sends the "squadmate hit" line once per companion in this many ms: the bound on messages while a
+-- companion is under fire. It is also the cooldown VAR starts on the player when the line plays, so after a line that
+-- played the gap drops only hits VAR would refuse as well. VAR's cooldown is one for all the actor's lines and starts
+-- only when a line plays: a try VAR refuses (another line's cooldown, a dialog, the MCM chance) is repeated in single
+-- player by the very next hit, and here by the first hit after the gap. So after a refused try that companion's line
+-- comes up to this much later than in single player, or not at all when no hit follows the gap.
+local WOUND_GAP_MS = 3500
+local pending, command_range
+local wound_at = {} -- companion id -> time_global of its last line; only companions hit within WOUND_GAP_MS stay in it
+
+-- Only these voice-only VAR helpers may be selected by an order acknowledgement.
+local commands = {
+	wait = "to_wait_state",
+	follow = "to_follow_state",
+	attack = "to_attack_state",
+	hide = "hide_in_cover",
+	ignore = "to_ignore_combat_state",
+	help = "to_attack_only_actor_combat_enemy_state",
+	stealth = "to_stealth_substate",
+	unstealth = "to_default_substate",
+	closer = "to_come_closer",
+	farther = "to_move_away",
+	add_waypoint = "add_waypoints",
+	clear_waypoints = "remove_waypoints",
+}
+
+-- These setters speak inline, using their new flag to pick the line.
+local toggles = {
+	switch_companion_patrol_mode = { "npcx_beh_patrol_mode", "start_patrol", "stop_patrol" },
+	switch_companion_gather_items = { "npcx_beh_gather_items", "loot_items", "stop_loot" },
+	switch_companion_loot_corpses = { "npcx_beh_loot_corpses", "loot_corpses", "stop_loot" },
+}
+local inline = {
+	start_patrol = { "start_patrolling", 1700 }, stop_patrol = { "stop_patrolling", 1700 },
+	loot_items = { "loot_com_close", 2200 }, loot_corpses = { "loot_com_near", 2200 },
+	stop_loot = { "dont_loot_com_close", 3000 },
+}
+
+local function player_can_speak()
+	return core.active() and coop_mode.actor_is_player() and db.actor and db.actor:alive()
+end
+
+local function range_of(npc, actor)
+	local distance = npc:position():distance_to(actor:position())
+	if distance <= 12 then return 1 end
+	if distance <= 24 then return 2 end
+	if distance <= 40 then return 3 end
+	if distance <= 60 then return 4 end
+	return 5
+end
+
+local function note_order(key)
+	-- A dialog can run the same setter on every member of a squad.
+	if not pending.key then pending.key = key end
+end
+
+local function run_order(handler, t, from)
+	if not core.active() or not coop_mode.leads_here() or from == 0 then return end
+	local id = t.i
+	local valid_id = type(id) == "number" and id >= 1 and id < 65535 and id % 1 == 0
+	if not coop_trust.pass("voice_fx_companion_id", valid_id, "peer %s sent an invalid companion id", tostring(from)) then return end
+	if not valid_id then return end -- the stock handler passes this id to the engine
+
+	local npc = level.object_by_id(id)
+	local was_companion = npc and npc:has_info("npcx_is_companion")
+	local previous, order = pending, {}
+	pending = order
+	local ok, err = pcall(handler, t, from)
+	pending = previous
+	if not ok then
+		core.report("voice_fx", "companion action", err)
+		return
+	end
+	if not (order.key and npc and coop_mode.where(from) == "here") then return end
+	local actor = core.avatar(from)
+	if not (actor and actor:alive()) then return end
+	local is_companion = npc:has_info("npcx_is_companion")
+	if order.key == "joined" and (was_companion or not is_companion) then return end
+	if order.key == "left" and (not was_companion or is_companion) then return end
+	local range
+	if order.key ~= "joined" and order.key ~= "left" then range = range_of(npc, actor) end
+	core.to_peer(from, ORDER, { k = order.key, r = range })
+end
+
+-- axr_main loads every file before it calls any on_game_start. Interpose at registration
+-- so the existing companion handler still performs the action and its acceptance checks.
+local function install_order_route()
+	local players = core.mod("coop_npc_players")
+	core.wrap(players, "on", "voice_fx.companion_route", function(orig)
+		return function(name, handler, side, ...)
+			if name ~= "npc.comp" or side ~= "host" or not core.mod("axr_companions_varefined") then
+				return orig(name, handler, side, ...)
+			end
+			return coop_mode.on_level_request(name, function(payload, from)
+				run_order(handler, coop_main.decode(payload), from)
+			end)
+		end
+	end)
+end
+
+local function play_order(t)
+	if not player_can_speak() then return end
+	local var = core.mod("axr_companions_varefined")
+	if not var then return end
+	if t.k == "joined" then
+		return var.actor_speak_npc_joined()
+	elseif t.k == "left" then
+		return var.actor_speak_npc_left()
+	end
+	local spec, simple = commands[t.k], inline[t.k]
+	local r = t.r
+	if not (spec or simple) or type(r) ~= "number" or not (r >= 1 and r <= 5 and r % 1 == 0) then return end
+	local ac, voiced = core.mod("axr_companions"), core.mod("agdd_voiced_actor")
+	if not (ac and voiced) then return end
+	local previous = command_range
+	command_range = r
+	local ok, err = pcall(function()
+		if spec then
+			ac["voiceover_companion_" .. spec]()
+		elseif core.upvalue(var.on_option_change, "mcm_enable_companions_commands_shouts") then
+			ac.actors_command(voiced.commands_with_lang_muffle_random(simple[1]), 1.0, simple[2], true, false, false, false, false)
+		end
+	end)
+	command_range = previous
+	if not ok then error(err, 0) end -- the mod event dispatcher reports it
+end
+
+local function install_orders()
+	local var = core.mod("axr_companions_varefined")
+	if not core.wrap(var, "<script>", "voice_fx.orders", nil, "axr_companions_varefined", { required = false }) then return end
+	local ac = core.mod("axr_companions")
+	if not core.wrap(ac, "<script>", "voice_fx.orders.companions", nil, "axr_companions", { required = true }) then return end
+	for key, suffix in pairs(commands) do
+		local helper = "voiceover_companion_" .. suffix
+		core.wrap(ac, helper, "voice_fx." .. helper, function(orig)
+			return function(...)
+				if not pending then return orig(...) end
+				note_order(key)
+			end
+		end)
+	end
+	for setter, spec in pairs(toggles) do
+		core.wrap(ac, setter, "voice_fx." .. setter, function(orig)
+			return function(npc, ...)
+				if not pending then return orig(npc, ...) end
+				local result = core.pack(orig(npc, ...))
+				note_order(npc:has_info(spec[1]) and spec[2] or spec[3])
+				return unpack(result, 1, result.n)
+			end
+		end)
+	end
+	core.wrap(ac, "actors_command", "voice_fx.actors_command", function(orig)
+		return function(file, volume, cooldown, ...)
+			if pending then return end
+			if not command_range then return orig(file, volume, cooldown, ...) end
+			-- VAR still picks combat variants and checks the recipient's MCM. The
+			-- range belongs to the ordered NPC, which may be another player's follower.
+			if select(command_range, ...) then return orig(file, volume, cooldown, false, false, false, false, false) end
+		end
+	end)
+	for _, key in ipairs({ "joined", "left" }) do
+		local helper = "actor_speak_npc_" .. key
+		core.wrap(var, helper, "voice_fx." .. helper, function(orig)
+			return function(...)
+				if not pending then return orig(...) end
+				pending.key = key -- the stock recruit can also run command setters
+			end
+		end)
+	end
+	core.on(ORDER, play_order, "player")
+end
+
+local function play_wound()
+	if not player_can_speak() then return end
+	local v = core.mod("agdd_voiced_actor")
+	if v then v.actor_speak_default(v.squad_with_lang_muffle("squadmate_hit"), 1.0, WOUND_GAP_MS, 100) end
+end
+
+-- As in single player, only the hit companion's own player hears it. That is the player the companion takes for the
+-- actor here (coop_npc_companions.follows): its leader on this map, and with no leader here the nearest player of a
+-- map whose own actor is nobody's. Nobody named: the companion acts for this process's player, and play_wound stays
+-- silent where that actor is nobody's.
+local function on_npc_hit(npc, amount, _, attacker)
+	if not core.active() or not coop_mode.leads_here() then return end
+	if not (npc and attacker and type(amount) == "number" and amount > 0 and npc:has_info("npcx_is_companion")) then return end
+	local id, now = npc:id(), time_global()
+	local last = wound_at[id]
+	if last and now - last < WOUND_GAP_MS then return end
+	-- An entry as old as the gap decides nothing, so a companion that died or left the map does not stay in the table.
+	for other, at in pairs(wound_at) do
+		if now - at >= WOUND_GAP_MS then wound_at[other] = nil end
+	end
+	wound_at[id] = now
+	local player = coop_npc_companions.follows(npc)
+	if not player then return play_wound() end
+	local peer = core.peer_of(player:id())
+	if peer then core.to_peer(peer, WOUND, { m = level.name() }) end
+end
+
+local function install_wounds()
+	local v = core.mod("agdd_voiced_actor")
+	local label = "voice_fx.stock_wound"
+	local has_voice = core.wrap(v, "<script>", label, nil, "agdd_voiced_actor", { required = false })
+	local has_dialogs = has_voice and core.wrap(core.mod("dialogs_axr_companion"), "<script>", label .. ".dialogs", nil,
+		"dialogs_axr_companion", { required = true })
+	if not (has_voice and has_dialogs) then return end
+	local has_default = core.wrap(v, "actor_speak_default", label, nil, "agdd_voiced_actor", { required = true })
+	local has_muffle = core.wrap(v, "squad_with_lang_muffle", label, nil, "agdd_voiced_actor", { required = true })
+	if not (has_default and has_muffle) then
+		core.wrap(v, "npc_on_hit_callback", label, nil, "agdd_voiced_actor", { required = true })
+		return
+	end
+	-- Keep the original hit closure, its callback domain and its combat-intensity
+	-- logic, including when world.fight calls it directly. Redirect just its wound
+	-- predicate, even if VAR already registered the closure by value.
+	local patched = core.wrap(v, "npc_on_hit_callback", label, function(orig)
+		local env = getfenv(orig)
+		local dialog = { is_actor_companion = function(...)
+			if core.active() then return false end
+			return env.dialogs_axr_companion.is_actor_companion(...)
+		end }
+		setfenv(orig, setmetatable({ dialogs_axr_companion = dialog }, { __index = env, __newindex = env }))
+		return orig
+	end)
+	if not patched then return end
+	core.on(WOUND, function(t)
+		if t.m == level.name() then play_wound() end
+	end, "player")
+	RegisterScriptCallback("npc_on_hit_callback", on_npc_hit)
+end
+
+-------------------------------------------------------------------------------
+-- Injuries: revive, per-player body parts, a fresh body at a respawn
+-------------------------------------------------------------------------------
+local PARTS = { "head", "torso", "leftarm", "rightarm", "leftleg", "rightleg" }
+
+local function bhs_tables(b)
+	return b and type(b.health) == "table" and type(b.maxhp) == "table" and type(b.timedhp) == "table"
+end
+
+-- The drain diagnostic (coop_debug_drain) reads the parts through this: their health and timed healing, or nothing.
+local function bhs_parts()
+	local b = core.mod("zzz_player_injuries")
+	if bhs_tables(b) then return b.health, b.timedhp end
+end
+
+-- What the mod's own load reads back.
+local function bhs_save(b)
+	if not (utils_obj and utils_obj.save_var) then return end
+	for _, k in ipairs(PARTS) do
+		pcall(utils_obj.save_var, db.actor, "health." .. k, b.health[k])
+		pcall(utils_obj.save_var, db.actor, "timedhp." .. k, b.timedhp[k])
+	end
+end
+
+-- What a concussion left behind when the player fell: its stage, its two effectors, the head's last value. The effects
+-- volume is not ours to write: a fade still running ends by the mod's own timer (set_stage_two, a second after it began),
+-- and head_tbl.volume is the master volume option of the session the table was saved in, not always the one he plays with.
+local function bhs_clear_concussion(b)
+	local head = core.find_local(b, "head_tbl")
+	if type(head) ~= "table" then return end
+	head.previous, head.stage = nil, 0
+	level.remove_pp_effector(99123)
+	level.remove_pp_effector(99133)
+end
+
+local function bhs_revive_dose(b, section)
+	local kit = type(b.medkits) == "table" and type(section) == "string" and b.medkits[section]
+	if type(kit) == "table" then
+		-- BHS converts temporary HP after filling the limb, then saves both values on the patient.
+		local use = core.upvalue(b.on_game_start, "actor_on_item_use", 1)
+		if type(use) == "function" then
+			use(nil, section)
+			return
+		end
+		-- Preserve the temporary dose when only the kit tables are exposed.
+		for _, k in ipairs(PARTS) do
+			local bonus = tonumber(kit[k])
+			local hp, max = tonumber(b.health[k]), tonumber(b.maxhp[k])
+			if bonus and hp and max then
+				local add = math.max(0, math.min(bonus, max - hp))
+				b.health[k] = hp + add
+				b.timedhp[k] = (tonumber(b.timedhp[k]) or 0) + add
+			end
+		end
+		b.medkits.lastregen = time_global()
+		b.medkits.timedhealth = kit.timeregen
+	end
+	bhs_save(b)
+end
+
+local function bhs_on_revived(reviver, section)
+	local b = core.mod("zzz_player_injuries")
+	if not (bhs_tables(b) and db.actor) then return end
+	bhs_clear_concussion(b)
+	-- The mod keeps the player down while head or torso is at zero.
+	if (b.health.head or 0) <= 0 then b.health.head = 1 end
+	if (b.health.torso or 0) <= 0 then b.health.torso = 1 end
+	bhs_revive_dose(b, section)
+	core.log("bhs", "revived (%s): head %s, torso %s", tostring(section), tostring(b.health.head), tostring(b.health.torso))
+end
+
+-- The body parts are each player's own (otherwise a GAMMA client breaks a leg at a level change). The mod keeps them in
+-- the actor's pstor ("health.<part>", "timedhp.<part>", utils_obj.save_var), and the pstor comes with the host's save: a client
+-- would get the HOST's parts at every load. A client's own parts are per-player data (coop_mods_pdata, BHS_KEY: the host keeps them
+-- in its save, the session stash carries them over a level change; a change is reported within BHS_TICK_MS). At the actor's
+-- first update, before the mod's own load (its first actor_on_update: LoadHealthStatus), they go into the mod and into the
+-- pstor; a player the host has no record of starts whole. The host and single player keep the mod's own pstor.
+-- The drain diagnostic (coop_debug_drain) names the last co-op apply that touched the player's state.
+local BHS_KEY = "coop_bhs_parts"
+local BHS_TICK_MS = 1000
+local bhs_st = { pending = false, own = nil, last = nil, next = 0, applied = 0, reports = 0 }
+
+local function bhs_snapshot()
+	local b = core.mod("zzz_player_injuries")
+	if not bhs_tables(b) then return nil end
+	local h, t = {}, {}
+	for _, k in ipairs(PARTS) do
+		h[k] = tonumber(b.health[k])
+		t[k] = tonumber(b.timedhp[k])
+	end
+	return { h = h, t = t }
+end
+
+-- Order-stable text of the parts (what tells a change).
+local function bhs_text(s)
+	if type(s) ~= "table" then return "" end
+	local out = {}
+	for _, k in ipairs(PARTS) do
+		out[#out + 1] = tostring(s.h and s.h[k]) .. "/" .. tostring(s.t and s.t[k])
+	end
+	return table.concat(out, " ")
+end
+
+local function bhs_clamp(v, lo, hi, default)
+	v = tonumber(v)
+	if v == nil or v ~= v then return default end
+	if v < lo then return lo end
+	if v > hi then return hi end
+	return v
+end
+
+-- load_state: what coop_mods_pdata restored for this player (nil: none), applied at the actor's first update.
+local function bhs_on_load(m)
+	bhs_st.pending = true
+	local own = type(m) == "table" and m[BHS_KEY] or nil
+	bhs_st.own = type(own) == "table" and own or nil
+end
+
+local function bhs_apply_own()
+	if not bhs_st.pending then return end
+	bhs_st.pending = false
+	if not coop_mode.is_player_mirror() then return end
+	local b = core.mod("zzz_player_injuries")
+	if not (bhs_tables(b) and db.actor) then return end
+	local own = bhs_st.own
+	local h = own and type(own.h) == "table" and own.h or {}
+	local t = own and type(own.t) == "table" and own.t or {}
+	for _, k in ipairs(PARTS) do
+		local max = tonumber(b.maxhp[k]) or 0
+		local hp = bhs_clamp(h[k], 0, max, max)
+		b.health[k] = hp
+		b.timedhp[k] = bhs_clamp(t[k], 0, hp, 0)
+	end
+	bhs_save(b)
+	bhs_st.last = bhs_text(bhs_snapshot())
+	bhs_st.applied = bhs_st.applied + 1
+	coop_debug_drain.note_apply(own and "the world load: my BHS record" or "the world load: no BHS record, whole")
+	core.log("bhs", "my body parts (%s): head %s, torso %s, arms %s/%s, legs %s/%s", own and "mine" or "no record: whole",
+		tostring(b.health.head), tostring(b.health.torso), tostring(b.health.leftarm), tostring(b.health.rightarm),
+		tostring(b.health.leftleg), tostring(b.health.rightleg))
+end
+
+local function bhs_tick()
+	if bhs_st.pending or not core.live_player_mirror() then return end
+	local now = time_global()
+	if now < bhs_st.next then return end
+	bhs_st.next = now + BHS_TICK_MS
+	local text = bhs_text(bhs_snapshot())
+	if text == "" or text == bhs_st.last then return end
+	bhs_st.last = text
+	local ok, e = pcall(pdata.report_now)
+	if not ok then core.report("bhs", "report_now", e) end
+	bhs_st.reports = bhs_st.reports + 1
+end
+
+-- The engine's respawn knows only its own condition (health, wounds, radiation). The stock never respawns, so the mod never
+-- resets what killed the player: with a head or a torso still at zero it sets health to -1 on its next update (a player
+-- would stand up at his respawn point with the head and torso red and die again and again). Every respawn (coop_mods_core
+-- "actor_respawned": a camp, a hardcore run's new character) gives the parts back, and at once into the per-player
+-- records: a level change right after must not bring the dead values back. A teammate's revive is not a respawn: the damage
+-- stays (bhs_on_revived lifts only head and torso off zero).
+local function bhs_fresh()
+	local b = core.mod("zzz_player_injuries")
+	if not (bhs_tables(b) and db.actor) then return end
+	for _, k in ipairs(PARTS) do
+		b.health[k] = b.maxhp[k]
+		b.timedhp[k] = 0
+	end
+	bhs_clear_concussion(b)
+	bhs_save(b)
+	-- The respawn came before the first update of a new world: the record that load brought is from before the death.
+	if bhs_st.pending then bhs_st.own = nil end
+	bhs_st.last = bhs_text(bhs_snapshot())
+	if core.live_player_mirror() then
+		local ok, e = pcall(pdata.report_now)
+		if not ok then core.report("bhs", "report_now", e) end
+	end
+end
+
+local function on_respawned()
+	if not db.actor then return end
+	local ok, e = pcall(bhs_fresh)
+	if not ok then core.report("respawn", "bhs", e) end
+end
+
+local function install_bhs()
+	local b = core.mod("zzz_player_injuries")
+	if not core.wrap(b, "<script>", "misc.bhs", nil, "zzz_player_injuries", OPTIONAL) then return end
+	local tables_present = true
+	for _, key in ipairs({ "health", "maxhp", "timedhp" }) do
+		if not core.wrap(b, key, "misc.bhs", nil, "zzz_player_injuries",
+			{ required = true, present = type(b[key]) == "table", reason = "expected a table" }) then
+			tables_present = false
+		end
+	end
+	if not tables_present then return end
+	pdata.register("head_tbl", { prime = { "zzz_player_injuries" } })
+	pdata.register(BHS_KEY, { get = bhs_snapshot })
+	RegisterScriptCallback("load_state", bhs_on_load)
+	RegisterScriptCallback("actor_on_first_update", bhs_apply_own)
+	RegisterScriptCallback("actor_on_update", bhs_tick)
+	local concussion = b.bhs_concussion
+	if core.wrap(b, "bhs_concussion", "misc.bhs", nil, "zzz_player_injuries",
+		{ required = true, present = type(concussion) == "function" }) then
+		b.bhs_concussion = function(...)
+			if not coop_npc_players.standing(0) then return end
+			return concussion(...)
+		end
+	end
+	core.listen("actor_revived", bhs_on_revived)
+	installed[#installed + 1] = "bhs"
+	installed[#installed + 1] = "respawn"
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+local function status()
+	if #installed == 0 then return nil end
+	return "installed: " .. table.concat(installed, ", ")
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if started or not api then return end
+	started = true
+	core.install("voiced_actor_refined", "voice", install_voice)
+	core.install("voiced_actor_refined", "cooldown", install_cooldown)
+	core.install("voiced_actor_refined", "install_bhs", install_bhs)
+	core.install("voiced_actor_refined", "drain body", function() coop_debug_drain.set_body_reader(bhs_parts) end)
+	core.install("voiced_actor_refined", "install_voiced", install_standing)
+	core.install("voiced_actor_refined", "orders", install_orders)
+	core.install("voiced_actor_refined", "wounds", install_wounds)
+	core.install("voiced_actor_refined", "squad", patch_squad)
+	RegisterScriptCallback("actor_on_first_update", squad_first_update)
+	core.status_line("voiced_actor_refined", status)
+end
+
+-- Load time (before any on_game_start): the companion route interposes at registration, and the fresh body comes first
+-- among the respawn resets of the adapters.
+if api then
+	core.install("voiced_actor_refined", "companion route", install_order_route)
+	core.listen("actor_respawned", on_respawned)
+end

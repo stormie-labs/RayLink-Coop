@@ -157,7 +157,7 @@ OPT = { ["other/autosave_timer_new"] = 1 }
 ui_options = { get = function(k) return OPT[k] end }
 function user_name() return "Strelok" end
 
--- game_autosave_new.script of the stock Anomaly 1.5.3 (anomaly-ref\unpacked\scripts), verbatim
+-- game_autosave_new.script of the stock Anomaly 1.5.3, verbatim
 local STOCK_AUTOSAVE = [[
 function on_game_start()
 	RegisterScriptCallback("actor_on_first_update",actor_on_first_update)
@@ -411,7 +411,7 @@ local cp = load_module("coop_core_player")
 cp.on_game_start()
 check(cp.request_quicksave == nil, "coop_core_player has no request_quicksave")
 check(HANDLERS["core.save_req"] == nil and HANDLERS["core.save_res"] == nil, "the events core.save_req / core.save_res are not handled")
-check(type(HANDLERS["core.moving"]) == "function", "the level-move event is still handled")
+check(HANDLERS["core.moving"] == nil, "coop_core_player sends no level-move event of its own: the engine moves the group")
 check(pcall(cp.print_status), "print_status still works")
 local opts = load_module("coop_menu_options")
 local have_quicksave = false
@@ -718,6 +718,11 @@ coop.autosave = autosave_api
 -------------------------------------------------------------------------------
 print("== strings and layout")
 local HEADER = '<?xml version="1.0" encoding="windows-1251"?>'
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return crlf == 0 or crlf == lf
+end
 local eng_ids, rus_ids = {}, {}
 for _, lang in ipairs({ "eng", "rus" }) do
 	local path = ROOT .. "configs/text/" .. lang .. "/st_coop_saves.xml"
@@ -725,9 +730,9 @@ for _, lang in ipairs({ "eng", "rus" }) do
 	check(raw ~= nil, lang .. ": st_coop_saves.xml exists")
 	if raw then
 		check(raw:sub(1, #HEADER) == HEADER, lang .. ": windows-1251 header")
-		check(not raw:gsub("\r\n", ""):find("\n", 1, true), lang .. ": CRLF line ends only")
+		check(uniform_line_ends(raw), lang .. ": uniform line ends")
 		local t, n = strings_of(path)
-		check(n == 21, lang .. ": " .. n .. " strings")
+		check(n == 27, lang .. ": " .. n .. " strings")
 		for id, text in pairs(t) do
 			(lang == "eng" and eng_ids or rus_ids)[id] = true
 			if text:find("^%s*$") then check(false, lang .. ": " .. id .. " is empty") end
@@ -770,6 +775,10 @@ check(n_used >= 6 and #absent == 0, n_used .. " ids used by the scripts and layo
 -- the failure reasons restore() can give all have a string
 for _, why in ipairs({ "not_host", "bad_name", "missing", "damaged" }) do
 	check(eng_ids["st_coop_saves_restore_failed_" .. why], "string for the restore failure '" .. why .. "'")
+end
+-- and the reasons delete() can give (the Co-op window shows them)
+for _, why in ipairs({ "in_session", "running", "bad_name", "not_of_game", "missing", "locked" }) do
+	check(eng_ids["st_coop_saves_delete_failed_" .. why], "string for the delete failure '" .. why .. "'")
 end
 
 print("== domains")

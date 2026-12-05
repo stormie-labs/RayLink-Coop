@@ -1,0 +1,5 @@
+# the fixture's sets: anomaly is declared before its folder exists
+common   common   gamedata
+anomaly  anomaly  gamedata_anomaly
+alpha    build    gamedata_alpha  tools/builds/alpha.txt
+beta     build    gamedata_beta   tools/builds/beta.txt

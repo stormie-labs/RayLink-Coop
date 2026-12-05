@@ -1,0 +1,1156 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - the adapter of New Tasks Addon by iTheon (403- New Tasks).
+
+	NTA tasks are ordinary tasks of the host's task manager, so coop_tasks already gives, mirrors and rewards them
+	like quests. What NTA itself does with `db.actor` is fixed here, on the host (its helpers of nta_utils are the Tasks QoL
+	adapter's, coop_mods_tasks_qol):
+
+	- Status functors of the NTA tasks that wait for "the actor" (to come near, to hold a position, to carry the
+	  item) are evaluated for the group: when the host's own pass changes nothing, the functor runs again once for
+	  every other player's character as the actor. The first pass that moves the stage wins; a defence fails only
+	  when no player holds the position any more.
+	  A player who is down counts for nothing: no trigger, no pass, no hold (he lies where the fight was).
+	- Teleports of the Baba Yaga and Mirage tasks move the player the task means (mods.tp to that player's machine). The
+	  forced return of both ("you do not leave the fight") is off in a session: it undid a checkpoint respawn, on any
+	  level, and the fight is on the map to walk back to. Baba Yaga's trap is about the players at the artefact: it fires
+	  when the last of them leaves or a client takes it, and takes along whoever stands there.
+	- The Living Fire: a client's hit on Prometheus is judged for that player (his revenge burns and kills that
+	  player, not the host; the Gauss finale works for him); the revenge of stage 25 goes to the player nearest to
+	  Prometheus; the earthquake of the finale is shown on every machine.
+	- Mirage: the wave uses the triggering player's name and rank. The map's authority samples one nearby player for each
+	  mirage's appearance, weapon issue and selection. The gravity blasts follow the player nearest the fight's centre.
+	- Skyfall: the map's authority records the shooters. The world owner changes their Army standing, and each shooter loses
+	  cover on his machine. The shooter of a hit and the participant of a pass are characters of the co-op relations
+	  (coop_npc_relations); the task's heli turns through the standing players (coop_npc_compat.aim_heli).
+	- Mystery of the Swamps: the ghost's blow lands on the player nearest to it. The barman's hint goes out once, by the world
+	  owner, when a player enters Bar (a map server reports him). A body a player searched reaches the task's use handler
+	  (coop_mods_core "corpse_used").
+	- Urgent Orders start for a player of the faction, not only for a host of it; a client joins after the stock checks of
+	  the first update, so they run again when somebody joins.
+	- A fight nobody is at any more (coop_encounters, the checkpoint death mode): Skyfall, Big Game, Baba Yaga and Mirage
+	  go back to their start or heal what is left of their enemies.
+	- The writer of a Flea Market defence squad spawns its replacement wave, and the world's replay of the death still
+	  advances the task counter.
+--]]
+
+local api = rawget(_G, "coop")
+
+local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
+
+local core = coop_mods_core
+local function world_active() return core.active() and coop_mode.decides_world() end
+-- The tasks whose status functor is evaluated for the group: tasks_<task>.script puts <task>_task_status_functor into
+-- task_status_functor.
+local GROUP_TASKS = { "house_of_horrors", "no_step_back", "hold_the_ground", "big_game", "baba_yaga", "mirage", "nta_stash" }
+local PROMETHEUS_SID = "the_living_fire_prometheus"
+local QUAKE_CAM = 3
+local REVENGE_RANGE_SQR = 40000 -- 200 m: the revenge of stage 25 needs somebody at the finale
+local PULL_RANGE_SQR = 2500 -- 50 m: who stands at Baba Yaga's artefact goes with the one who took it
+local MIRAGE_LOOP_S = 6 -- tasks_mirage: seconds between two blasts
+local POLL_MS = 5000
+local SKY_RETRY_MS = 1000
+
+local st = { party_stage = 0, party_hold = 0, teleports = 0, revenge = 0, errors = 0, heli = false }
+local late_done = false
+local pass_stage = nil -- the stage the running status pass started from
+
+-------------------------------------------------------------------------------
+-- Players
+-------------------------------------------------------------------------------
+-- Every other player, standing (the engine keeps a player who is down alive): the list of coop_mods_core.all_players.
+local OTHERS = { others = true, alive = true, standing = true }
+
+-- A standing player whose machine plays on this map: the one a scene of this map may be about.
+local function standing_here(obj)
+	if not coop_npc_players.standing(obj) then return false end
+	local peer = coop_npc_players.peer_of(obj)
+	return peer ~= nil and coop_mode.where(peer) == "here" and coop_mode.seat_plays(peer)
+end
+
+local function split_levels()
+	local l = core.engine().levels
+	return l ~= nil and l.split ~= nil and l.split() == true
+end
+
+-- A player of the faction on that level. level.name() answers for this process, with split levels each player stands on his own level.
+local function faction_on_level(name, lvl)
+	local split = split_levels()
+	for _, p in ipairs(core.all_players()) do
+		if coop_util.bare_faction(character_community(p.obj)) == name then
+			local id = split and core.engine().levels.level_of_player(p.peer)
+			if (id and alife():level_name(id) or level.name()) == lvl then return true end
+		end
+	end
+	return false
+end
+
+-------------------------------------------------------------------------------
+-- Task installs
+-------------------------------------------------------------------------------
+-- The intercept tasks: their precondition intercept_artifact_check rolls the stalker and the artefact into
+-- tasks_intercept_artifact's own tables of the process that runs it, and their on_init (spawn_intercept_artifact_artifact)
+-- spawns the artefact from those tables. The offer cannot carry that roll to a give on another process, so the tasks are
+-- offered only where they are given (coop_quests_offer declare_local_roll).
+local function declare_intercept_offers()
+	assert(coop_quests_offer.declare_local_roll("intercept_artifact_check"), "the offers refused the intercept condition")
+end
+
+-- Replaying the last member's death calls the squad's stock death effect on
+-- the world too. Keep its task progress, and let the squad writer spawn the wave.
+local function install_hold_the_ground()
+	local task = core.mod("tasks_hold_the_ground")
+	local effects = core.mod("xr_effects")
+	local key = "on_flea_market_defense_squad_death"
+	if not core.wrap(task, "spawn", "tasks_hold_the_ground.spawn", nil, "tasks_hold_the_ground",
+		{ required = false }) then return end
+	if not core.wrap(effects, key, "xr_effects." .. key, nil, "xr_effects", { required = true }) then return end
+
+	local record_only = false
+	core.wrap(task, "spawn", "tasks_hold_the_ground.spawn", function(orig)
+		return function(...)
+			if not record_only then return orig(...) end
+		end
+	end)
+	core.wrap(effects, key, "xr_effects." .. key, function(orig)
+		return function(actor, squad, ...)
+			if not (core.active() and squad and not coop_mode.writes(squad.id)) then
+				return orig(actor, squad, ...)
+			end
+			local previous = record_only
+			record_only = true
+			local ok, err = pcall(orig, actor, squad, ...)
+			record_only = previous
+			if not ok then error(err, 0) end
+		end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- Status functors evaluated for the group
+-------------------------------------------------------------------------------
+-- The functor as this player, on his level: level.name and the objects are his.
+local function as_his_level(p, f, ...)
+	return coop_quests_core.with_level_of(p.peer, core.as_player, p.obj, f, ...)
+end
+
+local function party_functor(name, orig)
+	return function(tsk, task_id, ...)
+		if not (world_active() and tsk ~= nil) or core.identity_peer() then return orig(tsk, task_id, ...) end
+		local pre = tsk.stage
+		local held, failed = false, false
+		pass_stage = pre
+		local actor_pass = name ~= "mirage_task_status_functor" or not coop_mode or coop_mode.actor_is_player()
+		if actor_pass and coop_npc_players.standing(db.actor) then
+			local r = coop_quests_core.at_home(orig, tsk, task_id, ...)
+			if tsk.stage ~= pre or (r ~= nil and r ~= "fail") then
+				pass_stage = nil
+				return r
+			end
+			held, failed = r == nil, r == "fail"
+		end
+		-- every other player, on any level: each pass looks at his level (as_his_level)
+		for _, p in ipairs(core.all_players(OTHERS)) do
+			local ok, r2 = as_his_level(p, orig, tsk, task_id, ...)
+			if not ok then
+				st.errors = st.errors + 1
+				core.report("nta", name, r2)
+			elseif tsk.stage ~= pre then
+				st.party_stage = st.party_stage + 1
+				core.log("nta", "%s: stage %s -> %s by player #%s", task_id, tostring(pre), tostring(tsk.stage), tostring(p.peer))
+				pass_stage = nil
+				if r2 == "fail" then return nil end
+				return r2
+			elseif r2 ~= nil and r2 ~= "fail" then
+				pass_stage = nil
+				return r2
+			elseif r2 == nil then
+				held = true
+			else
+				failed = true
+			end
+		end
+		pass_stage = nil
+		if failed and held then
+			st.party_hold = st.party_hold + 1
+			return nil
+		end
+		return failed and "fail" or nil
+	end
+end
+
+-- Baba Yaga, stage 1. actor_on_item_take sees the host's pick up only, and the pass of a player across the map must not spring
+-- the trap: a client's pick up is read from the artefact's holder, "he walked off" from the player nearest to the spot.
+local function baba_stage_1(tsk, task_id, orig)
+	if tsk.stage ~= 1 then return false end
+	local by, cfg = core.mod("tasks_baba_yaga"), core.mod("baba_yaga_configs")
+	local state = by and core.find_local(by, "state")
+	if not (state and cfg and cfg.art_location) then return false end
+	local se = state.art_id and alife_object(state.art_id)
+	if se and not state.was_teleported and core.is_remote_player(se.parent_id) then
+		state.was_teleported = true
+		core.as_player(level.object_by_id(se.parent_id), by.teleport)
+		by.spawn()
+		tsk.stage = 2
+		return true
+	end
+	local near = coop_quests_core.nearest_character(cfg.art_location.vector, false, coop_npc_players.standing)
+	if near then
+		local ok, e = core.as_player(near, orig, tsk, task_id)
+		if not ok then core.report("nta", "baba yaga", e) end
+	end
+	return true
+end
+
+-- Big Game, stage 1: level.object_by_id is nil for a giant that went offline, and the task takes that for a dead one.
+local function big_game_offline(tsk)
+	if tsk.stage ~= 1 then return false end
+	local state = core.find_local(core.mod("tasks_big_game"), "state")
+	for _, id in ipairs(state and state.small_giants_ids or {}) do
+		local se = alife_object(id)
+		if se and se:alive() and not level.object_by_id(id) then return true end
+	end
+	return false
+end
+
+local BEFORE_PASS = { baba_yaga_task_status_functor = baba_stage_1, big_game_task_status_functor = big_game_offline }
+
+local function group_functor(name, orig)
+	local party = party_functor(name, orig)
+	local before = BEFORE_PASS[name]
+	if not before then return party end
+	return function(tsk, task_id, ...)
+		if world_active() and tsk ~= nil and not core.identity_peer() and before(tsk, task_id, orig) then return nil end
+		return party(tsk, task_id, ...)
+	end
+end
+
+local function install_functors()
+	local tsf = core.mod("task_status_functor")
+	local n = 0
+	for _, task in ipairs(GROUP_TASKS) do
+		local name = task .. "_task_status_functor"
+		local script = "tasks_" .. task
+		-- With the shared table available, let an unloaded task register its own functor.
+		local policy
+		if not tsf then
+			policy = { required = false, reason = "task_status_functor table unavailable" }
+		elseif rawget(_G, script) ~= nil then
+			policy = { required = false }
+		end
+		if core.wrap(tsf, name, "task_status_functor." .. name, function(orig) return group_functor(name, orig) end,
+			script, policy) then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+-------------------------------------------------------------------------------
+-- Teleports for the player the task means
+-------------------------------------------------------------------------------
+-- forced_from: from this stage on a teleport in a status pass is the forced return.
+local function teleport_wrapper(label, dest_of, forced_from)
+	return function(orig)
+		return function(...)
+			if world_active() and pass_stage and pass_stage >= forced_from then return end
+			local peer = core.identity_peer()
+			if not (world_active() and peer and peer ~= core.self_peer()) then return orig(...) end
+			local ok, dest = pcall(dest_of, orig)
+			if ok and dest then
+				core.teleport(peer, dest)
+				st.teleports = st.teleports + 1
+				core.log("nta", "%s: player #%s moved", label, tostring(peer))
+			else
+				core.log("nta", "! %s: destination unknown, player #%s not moved", label, tostring(peer))
+			end
+		end
+	end
+end
+
+-- The trap took one player: who stands at the artefact goes along. After the status pass, out of its identity.
+local function pull_from_artefact()
+	local cfg = core.mod("baba_yaga_configs")
+	if not (cfg and cfg.art_location and cfg.teleport_to_location) then return true end
+	for _, p in ipairs(core.player_objects()) do
+		if coop_npc_players.standing(p.obj) and p.obj:position():distance_to_sqr(cfg.art_location.vector) < PULL_RANGE_SQR then
+			core.teleport(p.peer, cfg.teleport_to_location.vector)
+		end
+	end
+	return true
+end
+
+local function install_teleports()
+	local by = core.mod("tasks_baba_yaga")
+	if by then
+		core.wrap(by, "teleport", "tasks_baba_yaga.teleport", teleport_wrapper("baba_yaga", function()
+			local cfg = core.mod("baba_yaga_configs")
+			return cfg and cfg.teleport_to_location and cfg.teleport_to_location.vector
+		end, 2), "tasks_baba_yaga", { required = false })
+		core.wrap(by, "spawn", "tasks_baba_yaga.spawn", function(orig)
+			return function(...)
+				local r = orig(...)
+				if world_active() then CreateTimeEvent("coop_mods_nta", "baba_pull", 0, pull_from_artefact) end
+				return r
+			end
+		end, "tasks_baba_yaga", { required = false })
+	else
+		core.wrap(by, "teleport", "tasks_baba_yaga.teleport", nil, "tasks_baba_yaga", { required = false })
+		core.wrap(by, "spawn", "tasks_baba_yaga.spawn", nil, "tasks_baba_yaga", { required = false })
+	end
+	local mi = core.mod("tasks_mirage")
+	core.wrap(mi, "teleport", "tasks_mirage.teleport", teleport_wrapper("mirage", function(orig)
+		local smart = core.upvalue(orig, "iron_forest_smart")
+		local se = smart and SIMBOARD and SIMBOARD:get_smart_by_name(smart)
+		return se and se.position
+	end, 1), "tasks_mirage", { required = false })
+end
+
+-------------------------------------------------------------------------------
+-- Mirage
+-------------------------------------------------------------------------------
+-- The player the fight is about: on his feet, in the fight's circle.
+local function mirage_player(here_only)
+	local cfg = core.mod("mirage_configs")
+	local pos = cfg and cfg.teleport_activator_center_point
+	if not pos then return nil end
+	local who, _, d = coop_quests_core.nearest_character(pos, false, here_only and standing_here or coop_npc_players.standing)
+	local r = cfg.teleport_activation_distance
+	return d ~= nil and d <= r * r and who or nil
+end
+
+-- The world task pass has already picked the player who reached this wave. Only this stock function's ALife actor
+-- lookup needs replacing: the spawn, logic setup and saved enemy list remain in the world task's context.
+local function spawn_mirages_for_player(orig)
+	return function(...)
+		if not core.active() then return orig(...) end
+		if not coop_mode.decides_world() then return end
+		local who = core.identity_obj() or (coop_mode.actor_is_player() and db.actor)
+		if not who then return end
+		local se = alife_object(who:id())
+		if not se then error("Mirage wave has no server object for its player", 0) end
+		local env = getfenv(orig)
+		setfenv(orig, setmetatable({ alife = function() return { actor = function() return se end } end }, { __index = env }))
+		local ok, err = pcall(orig, ...)
+		setfenv(orig, env)
+		if not ok then error(err, 0) end
+	end
+end
+
+local mirage_weapons = {} -- online mirage id -> the sample's weapon section and any pending issue
+
+local function mirage_gun(npc, sec)
+	local gun
+	npc:iterate_inventory(function(_, held)
+		if held:section() == sec then gun = held:id() end
+	end)
+	return gun
+end
+
+-- A visual's name without its extension; the set of visuals is the game's, so the table stays small.
+local visual_base = setmetatable({}, { __index = function(t, name)
+	local base = str_explode(name, "%.")[1]
+	t[name] = base
+	return base
+end })
+
+-- A map can identify its online mirages by section even while the world task's local enemy list lives elsewhere.
+-- Appearance and inventory use one read of the player. Selection uses that applied sample until the next update.
+-- The section test comes first: this runs on every NPC's update.
+local function sample_mirage(mi, npc)
+	if not (mi.is_mirage(npc) and core.active() and coop_mode.leads_here() and npc:alive()) then return end
+	local nu = core.mod("nta_utils")
+	if not (nu and nu.actor_on_level(nu.levels.zaton)) then return end
+	local id = npc:id()
+	local who = mirage_player(true)
+	if not who then
+		mirage_weapons[id] = nil
+		return
+	end
+	local item = who:active_item()
+	local sec = item and IsWeapon(item) and not nu.is_melee(item) and item:section() or "wpn_pkp"
+	local visual = visual_base[who:get_visual_name()]
+	if visual ~= visual_base[npc:get_visual_name()] then npc:set_visual_name(visual) end
+	local sample = mirage_weapons[id]
+	if not sample or sample.section ~= sec then
+		sample = { section = sec }
+		mirage_weapons[id] = sample
+	end
+	local issued = sample.issued and alife_object(sample.issued)
+	if not (issued and issued.parent_id == id) and not mirage_gun(npc, sec) then
+		local created = alife_create_item(sec, npc)
+		sample.issued = created and created.id
+	end
+end
+
+local function install_mirage()
+	local mi = core.mod("tasks_mirage")
+	if not core.wrap(mi, "<script>", "tasks_mirage", nil, "tasks_mirage", { required = false }) then return end
+	-- The blast comes down where db.actor stands, every 6 s, and the loop calls itself through this name. With nobody in the
+	-- circle nobody is hit (the stock would blast a player at his camp); the loop goes on, for the group that comes back.
+	core.wrap(mi, "start_explosions_loop", "tasks_mirage.start_explosions_loop", function(orig)
+		return function()
+			if not world_active() then return orig() end
+			local who = mirage_player()
+			if who then
+				local ok, e = core.as_player(who, orig)
+				if not ok then core.report("nta", "mirage blasts", e) end
+				return
+			end
+			CreateTimeEvent("coop_mods_nta", "mirage_wait", MIRAGE_LOOP_S, function()
+				mi.start_explosions_loop()
+				return true
+			end)
+		end
+	end, "tasks_mirage", { required = true })
+	core.wrap(mi, "spawn_mirages", "tasks_mirage.spawn_mirages", spawn_mirages_for_player,
+		"tasks_mirage", { required = true })
+	-- Copying is done with the online NPC and player on their map, outside the world task's status passes.
+	for _, name in ipairs({ "update_mirages_visual", "give_mirages_weapon" }) do
+		core.wrap(mi, name, "tasks_mirage." .. name, function(orig)
+			return function(...)
+				if not core.active() then return orig(...) end
+			end
+		end, "tasks_mirage", { required = true })
+	end
+	local wrapped, old = core.wrap(mi, "npc_on_choose_weapon", "tasks_mirage.npc_on_choose_weapon", function(orig)
+		return function(npc, curr_wpn, flags, ...)
+			if not core.active() then return orig(npc, curr_wpn, flags, ...) end
+			if not (flags and mi.is_mirage(npc) and coop_mode.leads_here()) then return end
+			local sample = mirage_weapons[npc:id()]
+			local gun = sample and mirage_gun(npc, sample.section)
+			if gun then flags.gun_id = gun end
+		end
+	end, "tasks_mirage", { required = true })
+	if wrapped then
+		core.swap_callback("npc_on_choose_weapon", old, mi.npc_on_choose_weapon)
+		RegisterScriptCallback("npc_on_update", function(npc) sample_mirage(mi, npc) end)
+		RegisterScriptCallback("npc_on_net_destroy", function(npc) mirage_weapons[npc:id()] = nil end)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- The Living Fire
+-------------------------------------------------------------------------------
+local fire = { orig_hit = nil, wrapped_hit = nil, in_hit = false }
+
+local function remote_drafts(s_hit)
+	local ok, id = pcall(function() return s_hit.draftsman:id() end)
+	return ok and core.is_remote_player(id) and id or nil
+end
+
+local function install_living_fire()
+	local lf = core.mod("tasks_the_living_fire")
+	if not core.wrap(lf, "<script>", "tasks_the_living_fire", nil, "tasks_the_living_fire",
+		{ required = false }) then return end
+	local ok = core.wrap(lf, "npc_on_before_hit", "tasks_the_living_fire.npc_on_before_hit", function(orig)
+		fire.orig_hit = orig
+		return function(npc, s_hit, bone_id, ...)
+			-- Registered as a callback, this wrapper would run on clients (coop_* scripts are view): the mod's
+			-- script is host-only there.
+			if core.world_client() then return end
+			if world_active() and s_hit then
+				local id = remote_drafts(s_hit)
+				if id then
+					-- The handler compares the draftsman with AC_ID: inside the call that name is this player. Not a rewrite of
+					-- the file: the rewrite runs the script again after this wrapper is in place, and drops it.
+					local who = level.object_by_id(id)
+					lf.AC_ID = id
+					local done, e = core.as_player(who, orig, npc, s_hit, bone_id, ...)
+					lf.AC_ID = nil
+					if not done then core.report("nta", "living fire hit", e) end
+					return
+				end
+			end
+			fire.in_hit = true
+			local done, e = pcall(orig, npc, s_hit, bone_id, ...)
+			fire.in_hit = false
+			if not done then error(e, 0) end
+		end
+	end, "tasks_the_living_fire", { required = true })
+	if ok then fire.wrapped_hit = lf.npc_on_before_hit end
+
+	-- Revenge on a client's character: the burn at that character, the death on that player's machine.
+	core.wrap(lf, "prometheus_kill_actor", "tasks_the_living_fire.prometheus_kill_actor", function(orig)
+		return function(...)
+			local peer = core.identity_peer()
+			local who = core.identity_obj()
+			-- Stage 25's timer: no hit says who. The stock takes the host wherever he is.
+			if world_active() and not peer and not fire.in_hit then
+				local se = get_story_se_object(PROMETHEUS_SID)
+				local d
+				if se then
+					local _
+					who, _, d = coop_quests_core.nearest_character(se.position, false, coop_npc_players.standing)
+				end
+				if not (who and d < REVENGE_RANGE_SQR) then return end
+				if who:id() == db.actor:id() then return orig(...) end
+				peer = core.peer_of(who:id())
+			end
+			if not (world_active() and peer and who and peer ~= core.self_peer()) then return orig(...) end
+			st.revenge = st.revenge + 1
+			local id = who:id()
+			CreateTimeEvent("coop_mods_nta", "revenge_" .. tostring(id), 2, function()
+				local obj = level.object_by_id(id)
+				local nu = core.mod("nta_utils")
+				if obj and nu and nu.obj_position_to_spawn_config_partial and nu.spawn_helper then
+					local cfg = nu.obj_position_to_spawn_config_partial(obj)
+					cfg.section, cfg.is_anomaly = "zone_zhar", true
+					cfg.vector.y = cfg.vector.y - 1
+					pcall(nu.spawn_helper, cfg)
+				end
+				core.fx_sound([[new_tasks_addon\zhar_blow]])
+				core.to_peer(peer, "nta_kill", {})
+				return true
+			end)
+		end
+	end, "tasks_the_living_fire", { required = true })
+
+	-- Army squads of X-18 turn on every player, not only on the host.
+	core.wrap(lf, "set_x18_military_relation", "tasks_the_living_fire.set_x18_military_relation", function(orig)
+		return function(...)
+			local r = orig(...)
+			if world_active() then
+				for _, p in ipairs(core.all_players(OTHERS)) do core.as_player(p.obj, orig, ...) end
+			end
+			return r
+		end
+	end, "tasks_the_living_fire", { required = true })
+
+	core.wrap(lf, "earthquake_effect", "tasks_the_living_fire.earthquake_effect", function(orig)
+		return function(...)
+			local r = orig(...)
+			if world_active() then
+				core.fx_sound([[new_tasks_addon\blowout_boom_02_old]])
+				core.fx_sound([[new_tasks_addon\earthquake_old]])
+				core.fx_cam([[camera_effects\earthquake.anm]], QUAKE_CAM, true)
+				CreateTimeEvent("coop_mods_nta", "quake_stop", 6, function()
+					core.fx_stop_cam(QUAKE_CAM)
+					return true
+				end)
+			end
+			return r
+		end
+	end, "tasks_the_living_fire", { required = true })
+end
+
+local function rebind_living_fire()
+	if not fire.wrapped_hit then return end
+	core.swap_callback("npc_on_before_hit", fire.orig_hit, fire.wrapped_hit)
+	-- a coop_* wrapper is view: the hit relay of a map server's level does not find it by its domain
+	coop_mode.add_death_listener("npc_on_before_hit", fire.wrapped_hit)
+end
+
+local function on_kill_order()
+	if not db.actor then return end
+	core.log("nta", "killed by Prometheus' revenge")
+	db.actor:kill(db.actor)
+end
+
+-------------------------------------------------------------------------------
+-- Skyfall, Mystery of the Swamps (coop_npc_compat runs their files a second time in its on_game_start: wrapped at the first
+-- update, after it)
+-------------------------------------------------------------------------------
+local SKY_HIT, SKY_COVER = "nta_sky_hit", "nta_sky_cover"
+local SKY_HELI = "new_tasks_addon_heli_strong_static"
+local sky_hits = {} -- heli id -> one 0.1 s window; values contain character ids, never game objects
+
+local function skyfall_current(sky, hid)
+	local state = core.upvalue(sky.save_state, "state") or core.find_local(sky, "state")
+	return state and state.static_heli_id ~= nil and core.hid(state.static_heli_id) == hid
+end
+
+local function skyfall_lose_cover(t)
+	if not (core.object_id(t.c, true) and coop_mode.actor_is_player() and db.actor and core.hid(db.actor:id()) == t.c) then return end
+	local disguise = core.mod("gameplay_disguise")
+	if disguise then disguise.set_comm(disguise.get_default_comm()) end
+	local news = core.mod("dynamic_news_helper")
+	if news then
+		news.send_tip(game.translate_string("skyfall_cover_blow_message"), game.translate_string("army"),
+			nil, nil, "ui_icon_news_trx_army", nil, "npc")
+	end
+end
+
+local function skyfall_penalize(cid)
+	local id = core.lid(cid)
+	if id == nil then return end
+	local who = coop_mode.leads_here() and level.object_by_id(id)
+	local se = alife_object(id)
+	local faction = who and who:character_community() or (se and se:community())
+	if not faction then return end
+	local reputation = core.mod("coop_reputation")
+	local goodwill = reputation.goodwill_of("army", id)
+	if goodwill == -3000 or relation_registry.community_relation(faction, "army") + goodwill <= game_relations.ENEMIES then return end
+	relation_registry.set_community_goodwill("army", id, -3000)
+	if cid == 0 and coop_mode.actor_is_player() then
+		skyfall_lose_cover({ c = cid })
+	else
+		coop_credit.to_owner(cid, SKY_COVER, { c = cid })
+	end
+end
+
+local function skyfall_apply(sky, t)
+	if t.b then sky.blow_static_heli() else skyfall_penalize(t.c) end
+end
+
+local function skyfall_fact(t, from)
+	-- Only a map server reports the hits: a player cannot report physics.
+	local sky = core.mod("tasks_skyfall")
+	local valid = coop_mode.decides_world() and coop_mode.from_level(from) and sky and core.object_id(t.o) and skyfall_current(sky, t.o)
+	if valid then
+		if t.b == true then
+			valid = t.c == nil
+		else
+			local id = t.b == nil and core.object_id(t.c) and core.lid(t.c)
+			local se = id and alife_object(id)
+			valid = se and se:section_name() == "coop_player_avatar"
+		end
+	end
+	if not coop_trust.pass("nta_sky_hit", valid, "invalid Skyfall map fact from peer %s", tostring(from)) or not valid then return end
+	skyfall_apply(sky, t)
+end
+
+local function skyfall_finish(sky, hid, batch, explode)
+	sky_hits[hid] = nil
+	if not (core.active() and coop_mode.leads_here()) then return end
+	local owns_world = coop_mode.decides_world()
+	if owns_world and not skyfall_current(sky, hid) then return end
+	local function report(t)
+		if owns_world then skyfall_apply(sky, t) else core.publish(SKY_HIT, t) end
+	end
+	for cid in pairs(batch and batch.shooters or {}) do report({ o = hid, c = cid }) end
+	if explode or (batch and batch.count > 15) then report({ o = hid, b = true }) end
+end
+
+local function skyfall_hit(sky, obj, who)
+	local hid = core.hid(obj:id())
+	if not hid or (coop_mode.decides_world() and not skyfall_current(sky, hid)) then return end
+	local batch = sky_hits[hid]
+	local timer = "skyfall_hits_" .. hid
+	local section = who:section()
+	if section == "rpg_new_blow" or section == "ied_new_blow" then
+		if batch then RemoveTimeEvent("coop_mods_nta", timer) end
+		skyfall_finish(sky, hid, batch, true)
+		return
+	end
+	local id = who:id()
+	local peer = core.peer_of(id)
+	if not (peer and coop_mode.seat_plays(peer) and coop_mode.decider(peer) == "this") then return end
+	local cid = core.hid(id)
+	if cid == nil then return end
+	if not batch then
+		batch = { count = 0, shooters = {} }
+		sky_hits[hid] = batch
+		CreateTimeEvent("coop_mods_nta", timer, 0.1, function()
+			if sky_hits[hid] == batch then skyfall_finish(sky, hid, batch, false) end
+			return true
+		end)
+	end
+	batch.count = batch.count + 1
+	batch.shooters[cid] = true
+end
+
+-- The ghost's blow is inside a timer the function starts, where db.actor is the host's: the timer runs as the player nearest
+-- to the ghost.
+local function install_mystery()
+	local mots, nu = core.mod("tasks_mystery_of_the_swamps"), core.mod("nta_utils")
+	local has_spawn = core.wrap(mots, "spawn_garbage_ghost", "tasks_mystery_of_the_swamps.spawn_garbage_ghost", nil,
+		"tasks_mystery_of_the_swamps", { required = false })
+	if not mots then return end
+	local has_utils = core.wrap(nu, "<script>", "tasks_mystery_of_the_swamps.spawn_garbage_ghost", nil,
+		"nta_utils", { required = true })
+	if not (has_spawn and has_utils) then return end
+	core.wrap(mots, "spawn_garbage_ghost", "tasks_mystery_of_the_swamps.spawn_garbage_ghost", function(orig)
+		return function(args, ...)
+			if not (world_active() and type(args) == "table" and args.bonk_actor) then return orig(args, ...) end
+			local cfg = core.mod("mystery_of_the_swamps_configs")
+			local spot = cfg and cfg.garbage_ghost_configs and cfg.garbage_ghost_configs[1]
+			local timer = nu.set_timeout
+			nu.set_timeout = function(cb, delay)
+				return timer(function()
+					local who = spot and coop_quests_core.nearest_character(spot.vector, false, coop_npc_players.standing) or db.actor
+					local ok, e = core.as_player(who, cb)
+					if not ok then core.report("nta", "ghost", e) end
+				end, delay)
+			end
+			local ok, e = pcall(orig, args, ...)
+			nu.set_timeout = timer
+			if not ok then error(e, 0) end
+		end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- Skyfall's characters: the shooter of a hit and the participant of a pass are characters of the co-op relations
+-- (coop_npc_relations). Attached at the first update after the other Skyfall wraps, and again whenever a rewrite of
+-- tasks_skyfall replaced them (the retry of the adapter's per-frame handler).
+-------------------------------------------------------------------------------
+local rel = nil -- coop_npc_relations, taken when the hooks are attached
+
+local function chosen(who)
+	if who == nil then return nil end
+	local cid = type(who) == "number" and who or core.hid(who:id())
+	return rel.is_character(cid) and cid or nil
+end
+local skyfall_hook, skyfall_hit_hook, skyfall_batch_hook
+local SKY_REQUIRED = { required = true }
+local function install_skyfall_hit(m)
+	local event = "physic_object_on_hit_callback"
+	local current = m[event]
+	if current and (current == skyfall_hit_hook or current == skyfall_batch_hook) then return end
+	local wrapped, old = core.wrap(m, event, "npcrel.skyfall_hit_shooter", function(original)
+		return function(obj, damage, direction, who, ...)
+			if not rel.enter_session() then return original(obj, damage, direction, who, ...) end
+			if not (coop_mode.leads_here() and who) then return end
+			if not coop_npc_players.is_player_id(who:id()) then return original(obj, damage, direction, who, ...) end
+			local cid = chosen(who)
+			if cid == nil then return end
+
+			-- Keep NTA's shared hit count and blast logic. Only its queued check
+			-- and cover effect use the character named by the physics callback.
+			local env = getfenv(original)
+			local scoped = setmetatable({}, { __index = env })
+			scoped.CreateTimeEvent = function(id, name, delay, fn, ...)
+				if id == 0 and name == "counting_hits" then
+					setfenv(fn, setmetatable({
+						is_enemies_with_military = function()
+							return not rel.is_character(cid) or m.is_enemies_with_military(cid)
+						end,
+						blow_cover = function() return rel.as_character(cid, m.blow_cover) end,
+					}, { __index = env }))
+					-- The mod's raw timer is routed to the world owner. The hit
+					-- and the resulting timer belong to the same map authority.
+					local on_timer = fn
+					fn = function(...)
+						if not (rel.enter_session() and coop_mode.leads_here()) then return true end
+						return on_timer(...)
+					end
+				end
+				return env.CreateTimeEvent(id, name, delay, fn, ...)
+			end
+			setfenv(original, scoped)
+			local ok, err = pcall(original, obj, damage, direction, who, ...)
+			setfenv(original, env)
+			if not ok then error(err, 0) end
+		end
+	end, "tasks_skyfall", SKY_REQUIRED)
+	if wrapped then
+		skyfall_hit_hook = m[event]
+		core.swap_callback(event, old, skyfall_hit_hook)
+	end
+end
+
+local function install_skyfall_character()
+	rel = core.mod("coop_npc_relations")
+	local m = core.mod("tasks_skyfall")
+	if not (m and rel) then return end
+	install_skyfall_hit(m)
+	if skyfall_hook and m.is_enemies_with_military == skyfall_hook then return end
+	if core.wrap(m, "is_enemies_with_military", "npcrel.skyfall_character", function(original)
+		return function(who, ...)
+			if not rel.enter_session() then return original(who, ...) end
+			-- The task pass scopes db.actor to the participant. Its reward scope can name someone else.
+			who = who or db.actor
+			local cid = chosen(who)
+			if cid == nil then return false end
+			local obj = who
+			if type(who) == "number" then obj = rel.character_body(cid) end
+			-- Skyfall uses the player's current community, which includes their cover.
+			local f = obj and obj:character_community() or rel.character_faction(cid)
+			if not f then return false end
+			return relation_registry.community_relation(f, "army") + coop_reputation.goodwill_of("army", cid) <= game_relations.ENEMIES
+		end
+	end, "tasks_skyfall", SKY_REQUIRED) then skyfall_hook = m.is_enemies_with_military end
+end
+
+local function install_skyfall()
+	local sky = core.mod("tasks_skyfall")
+	if not core.wrap(sky, "<script>", "tasks_skyfall", nil, "tasks_skyfall", { required = false }) then return end
+	-- The batch handles the static heli; other hits reach the mod's timer with its shooter's identity.
+	rel = core.mod("coop_npc_relations")
+	if rel then install_skyfall_hit(sky) end
+	local event = "physic_object_on_hit_callback"
+	local wrapped, old = core.wrap(sky, event, "tasks_skyfall.physic_object_on_hit_callback", function(orig)
+		return function(obj, damage, dir, who, ...)
+			if not core.active() then return orig(obj, damage, dir, who, ...) end
+			if not (coop_mode.leads_here() and obj and who) then return end
+			if obj:section() ~= SKY_HELI then return orig(obj, damage, dir, who, ...) end
+			skyfall_hit(sky, obj, who)
+		end
+	end, "tasks_skyfall", { required = true })
+	if wrapped then
+		skyfall_batch_hook = sky[event]
+		core.swap_callback(event, old, skyfall_batch_hook)
+	end
+	core.wrap(sky, "is_enemies_with_military", "tasks_skyfall.is_enemies_with_military", function(orig)
+		return function(...)
+			if orig(...) then return true end
+			if core.identity_peer() or not world_active() then return false end
+			for _, p in ipairs(core.all_players(OTHERS)) do
+				local ok, r = core.as_player(p.obj, orig, ...)
+				if ok and r then return true end
+			end
+			return false
+		end
+	end, "tasks_skyfall", { required = true })
+	-- stage 1 and 2 fail on "not on Agroprom": in the checkpoint mode the task goes back to its start instead
+	core.wrap(core.mod("task_status_functor"), "skyfall_task_status_functor", "task_status_functor.skyfall_task_status_functor",
+		function(orig)
+			return function(tsk, task_id, ...)
+				local enc = core.mod("coop_encounters")
+				if enc and tsk and enc.left_level("skyfall", tsk) then return nil end
+				return orig(tsk, task_id, ...)
+			end
+		end, "tasks_skyfall", { required = true })
+end
+
+-- Skyfall sets its heli on db.actor at every status check (tasks_skyfall set_player_enemy -> heli_combat:set_enemy), past
+-- the co-op heli rules: where the map or the world is decided, that one call aims the heli at the players in turns
+-- (coop_npc_compat.aim_heli), and a standing player keeps its attention for his turn.
+local function install_skyfall_heli()
+	local sky = core.mod("tasks_skyfall")
+	if not sky or st.heli then return end
+	st.heli = core.wrap(sky, "set_player_enemy", "tasks_skyfall.set_player_enemy", function(aim)
+		return function(...)
+			if not (core.active() and (coop_mode.decides_world() or coop_mode.leads_here())) then return aim(...) end
+			local go = sky.get_dynamic_heli()
+			local bound = go and go:binded_object()
+			local combat = bound and bound.st and bound.st.combat
+			if not combat then return end
+			local now = time_global()
+			local cur = combat.st.enemy_id
+			if cur and coop_npc_players.is_player_id(cur) and coop_npc_players.standing(cur) and now < (combat.coop_until or 0) then return end
+			coop_npc_compat.aim_heli(combat, go:get_helicopter())
+		end
+	end, "tasks_skyfall", SKY_REQUIRED)
+end
+
+-------------------------------------------------------------------------------
+-- Urgent Orders start for a player of the faction
+-------------------------------------------------------------------------------
+local URGENT_DUTY = "bar_dolg_leader_task_urgent_orders"
+local URGENT_ARMY = "agr_smart_terrain_1_6_near_2_military_colonel_kovalski_task_urgent_orders"
+
+-- Whose Urgent Orders these are: the running task says; before it, a player of the faction on the faction's level.
+local function urgent_side()
+	local info = task_manager.get_task_manager().task_info
+	if info[URGENT_DUTY] then return "dolg" end
+	if info[URGENT_ARMY] then return "army" end
+	local nu = core.mod("nta_utils")
+	if faction_on_level("dolg", nu.levels.bar) then return "dolg" end
+	if faction_on_level("army", nu.levels.agroprom) then return "army" end
+	return nil
+end
+
+local function install_factions()
+	local uo = core.mod("tasks_urgent_orders")
+	core.wrap(uo, "is_from_duty", "tasks_urgent_orders.is_from_duty", function(orig)
+		return function(...)
+			if not world_active() then return orig(...) end
+			return urgent_side() == "dolg"
+		end
+	end, "tasks_urgent_orders", { required = false })
+	core.wrap(uo, "is_from_army", "tasks_urgent_orders.is_from_army", function(orig)
+		return function(...)
+			if not world_active() then return orig(...) end
+			return urgent_side() == "army"
+		end
+	end, "tasks_urgent_orders", { required = false })
+end
+
+-- The checks of the first update run when clients are not there yet.
+local function on_new_player()
+	local uo = core.mod("tasks_urgent_orders")
+	if uo and split_levels() then
+		for _, p in ipairs(core.all_players()) do coop_quests_core.with_level_of(p.peer, uo.actor_on_first_update) end -- it reads level.name()
+	elseif uo then
+		uo.actor_on_first_update()
+	end
+end
+
+local poll = { next = 0, players = 1 }
+
+local function poll_players()
+	local now = time_global()
+	if now < poll.next then return end
+	poll.next = now + POLL_MS
+	local n = #core.all_players() -- a character that is there: a faction can be read
+	if n > poll.players then
+		local ok, e = pcall(on_new_player)
+		if not ok then core.report("nta", "new player", e) end
+	end
+	poll.players = n
+end
+
+-------------------------------------------------------------------------------
+-- Mystery of the Swamps, the barman's hint: a report says who entered Bar. Only the world may consume the hint.
+-- The map leader has the bodies and restrictors; the world owner keeps the story flag. In co-op the same process has both.
+-------------------------------------------------------------------------------
+local SWAMPS_TAG = "presence_gamma"
+local BAR, BAR_ZONE = "l05_bar", "bar_visitors_sr_light"
+local HINT_FACT, HINT_ORDER = "g85_swamps_bar", "g85_swamps_hint"
+local HINT_READY = "task_mystery_of_the_swamps_available"
+local HINT_SENT = "task_mystery_of_the_swamps_barman_hint_sent"
+local HINT_PASSED = "yan_stalker_sakharov_mystery_of_the_swamps_1_passed"
+local HINT_TEXT = "mystery_of_the_swamps_barman_msg_1"
+local BARMAN = "bar_visitors_barman_stalker_trader"
+local swamps, swamps_nta, swamps_news
+local hint_due = 0
+
+local function hint_pending()
+	return has_alife_info(HINT_READY) and not has_alife_info(HINT_SENT) and not has_alife_info(HINT_PASSED)
+end
+
+local function show_hint(t)
+	if not (core.active() and coop_mode.actor_is_player() and db.actor) then return end
+	CreateTimeEvent(0, HINT_ORDER, 2, function()
+		local icon = t.i
+		swamps_news.send_tip(HINT_TEXT, t.n, nil, 7, icon, nil, icon and "npc" or nil)
+		return true
+	end)
+end
+
+local function send_hint()
+	if not hint_pending() then return end
+	local props = swamps_nta.get_sender_props_by_story_id(BARMAN) or {}
+	local t = { n = props.name, i = props.icon }
+	if core.to_all(HINT_ORDER, t) then
+		give_info(HINT_SENT) -- the stock info portion is the shared, persisted one-shot guard
+		if coop_mode.actor_is_player() then show_hint(t) end
+	end
+end
+
+local function hint_fact(t, from)
+	if coop_trust.check_fact(HINT_FACT, coop_mode.from_level(from) and core.plays_on_map(t.c, BAR), from) then send_hint() end
+end
+
+local function hint_scan(now)
+	local world_here = coop_mode.decides_world()
+	if not world_here and now <= hint_due then return end
+	if level.name() ~= BAR or has_alife_info(HINT_SENT) then return end
+	if world_here and not hint_pending() then return end
+	local zone = db.zone_by_name[BAR_ZONE]
+	if not zone then return end
+	for _, p in ipairs(coop_npc_players.standing_on(BAR)) do
+		local player = p.obj
+		if zone:inside(player:position()) then
+			if world_here then
+				send_hint()
+			else
+				local c = core.hid(player:id())
+				if c and core.publish(HINT_FACT, { c = c }) then hint_due = now + 2000 end
+			end
+			return
+		end
+	end
+end
+
+local function install_swamps_update()
+	-- The NPC compatibility adapter reloads the task module during game start. Wrap its final callback.
+	local wrapped, original = core.wrap(swamps, "actor_on_update", SWAMPS_TAG .. ".swamps_update", function(orig)
+		return function(...)
+			if not core.active() then return orig(...) end
+		end
+	end)
+	if wrapped then core.swap_callback("actor_on_update", original, swamps.actor_on_update) end
+end
+
+local function install_swamps()
+	local mod = core.mod("tasks_mystery_of_the_swamps")
+	if not core.wrap(mod, "<script>", SWAMPS_TAG .. ".swamps_update", nil, "tasks_mystery_of_the_swamps",
+		{ required = false }) then return end
+	swamps_nta, swamps_news = core.mod("nta_utils"), core.mod("dynamic_news_helper")
+	local has_sender = core.wrap(swamps_nta, "get_sender_props_by_story_id", SWAMPS_TAG .. ".swamps_update", nil, "nta_utils",
+		{ required = true })
+	local has_tip = core.wrap(swamps_news, "send_tip", SWAMPS_TAG .. ".swamps_update", nil, "dynamic_news_helper", { required = true })
+	if not (has_sender and has_tip) then return end
+	swamps = mod
+	local installed = false
+	RegisterScriptCallback("actor_on_first_update", function()
+		if not installed then
+			installed = true
+			core.install(SWAMPS_TAG, "Swamps callback", install_swamps_update)
+		end
+	end)
+	core.set_limit(HINT_FACT, 4, 2)
+	core.on(HINT_FACT, hint_fact, "world")
+	core.on(HINT_ORDER, show_hint, "player")
+end
+
+local function swamps_reset() hint_due = 0 end
+
+-- After the adapter's own start steps: the hint's load reset comes after NTA's handlers, as before. The hint's scan has
+-- no handler of its own: it runs in the adapter's one per-frame handler (actor_on_update below).
+local function start_swamps()
+	core.install(SWAMPS_TAG, "install Swamps", install_swamps)
+	if swamps then
+		core.install(SWAMPS_TAG, "register updates", function()
+			RegisterScriptCallback("load_state", swamps_reset)
+		end)
+	end
+end
+
+-------------------------------------------------------------------------------
+-- A fight nobody is at any more (coop_encounters): the entries of the NTA fights
+-------------------------------------------------------------------------------
+local SKYFALL = "mil_smart_terrain_7_7_freedom_leader_stalker_task_skyfall"
+local BIG_GAME = "jup_b220_trapper_task_big_game"
+
+-- Skyfall. The zone is twice the radius that starts the fight, around the pad: stage 0 of the task is "come to the pad", and
+-- a player coming back gets a new heli at full health through spawn_dynamic_heli. Stage 1 (the static heli on the pad, no
+-- fight yet) goes back only when the level is empty.
+local function skyfall_zone(tsk)
+	local pad = core.find_local(core.mod("tasks_skyfall"), "landing_pad_location")
+	if not pad then return nil end
+	if tsk.stage == 2 then return pad.vector, 300 end
+	return pad.vector, nil
+end
+
+local function skyfall_reset(tsk)
+	local m = core.mod("tasks_skyfall")
+	local state = core.find_local(m, "state")
+	if not state then return end
+	if state.dynamic_heli_id then
+		safe_release_manager.release({ id = state.dynamic_heli_id })
+		state.dynamic_heli_id = nil
+	end
+	if state.static_heli_id then m.despawn_static_heli_and_barrels() end
+	tsk.stage = 0 -- with the ids: stage 1 reads a missing static heli as a kill
+end
+
+-- Big Game: back to "come to the tunnel"; stage 0 spawns the small giants again.
+local function big_game_reset(tsk)
+	local state = core.find_local(core.mod("tasks_big_game"), "state")
+	if not state then return end
+	for _, id in ipairs(state.small_giants_ids or {}) do coop_encounters.release_alive(id) end
+	coop_encounters.release_alive(state.big_giant_id)
+	state.small_giants_ids, state.big_giant_id = {}, nil
+	tsk.stage = 0
+end
+
+local function add_encounters()
+	local enc = coop_encounters
+	enc.add({ id = "skyfall", task = SKYFALL, level = "l03_agroprom", armed = true, reset = skyfall_reset, zone = skyfall_zone,
+		live = function(tsk) return tsk.stage == 1 or tsk.stage == 2 end })
+	enc.add({ id = "big_game", task = BIG_GAME, level = "jupiter", armed = true, reset = big_game_reset,
+		zone = function() return enc.smart_pos("jup_sim_2"), 150 end,
+		live = function(tsk) return tsk.stage == 1 or tsk.stage == 2 end })
+	enc.add({ id = "baba_yaga", task = "bar_visitors_barman_stalker_trader_task_baba_yaga", level = "l02_garbage",
+		zone = function()
+			local cfg = core.mod("baba_yaga_configs")
+			return cfg and cfg.teleport_to_location and cfg.teleport_to_location.vector, 100
+		end,
+		live = function(tsk) return tsk.stage == 2 end,
+		heal = function()
+			local state = core.find_local(core.mod("tasks_baba_yaga"), "state")
+			return state and state.hag_id and { state.hag_id } or {}
+		end })
+	enc.add({ id = "mirage", task = "zat_a2_stalker_barmen_task_mirage", level = "zaton",
+		zone = function()
+			local cfg = core.mod("mirage_configs")
+			return cfg and cfg.teleport_activator_center_point, cfg and cfg.teleport_activation_distance
+		end,
+		live = function(tsk) return tsk.stage > 0 and tsk.stage < 7 end,
+		heal = function()
+			local state = core.find_local(core.mod("tasks_mirage"), "state")
+			return state and state.enemy_ids or {}
+		end })
+end
+
+-- A body a player searched (coop_mods_core "corpse_used", on the decider of the corpse, with the searcher's character): the
+-- Swamps task waits for a player to search the ecologists' bodies, and the stock callback runs on the searcher's machine,
+-- where the task's host-only handler is skipped.
+local function listen_corpse_used()
+	if not core.mod("tasks_mystery_of_the_swamps") then return end
+	core.listen("corpse_used", function(npc, who)
+		local handler = core.fn(core.mod("tasks_mystery_of_the_swamps"), "npc_on_use")
+		if not handler then return end
+		local done, err = pcall(handler, npc, who)
+		if not done then core.report("nta", "tasks_mystery_of_the_swamps.npc_on_use", err) end
+	end)
+end
+
+-------------------------------------------------------------------------------
+-- Start
+-------------------------------------------------------------------------------
+-- Functors are added to task_status_functor and callbacks registered by NTA in its own on_game_start
+-- (after this file's): both are taken over at the first update, before the task manager's first check of this world
+-- (bind_stalker runs actor_on_first_update first, and actor_on_update after the task manager).
+-- One job at the actor's first update: whichever of the two callbacks comes first runs it, and the per-frame one goes.
+local function late_install()
+	UnregisterScriptCallback("actor_on_update", late_install)
+	if late_done then return end
+	late_done = true
+	local ok, n = pcall(install_functors)
+	if not ok then core.report("nta", "functors", n) else core.log("nta", "%d task functor(s) evaluated for the group", n) end
+	ok, n = pcall(rebind_living_fire)
+	if not ok then core.report("nta", "living fire", n) end
+	-- The character checks wrap the group checks, so an explicitly selected actor is never substituted.
+	for _, s in ipairs({ { "skyfall", install_skyfall }, { "Skyfall", install_skyfall_character },
+		{ "skyfall heli", install_skyfall_heli }, { "mirage", install_mirage }, { "mystery", install_mystery },
+		{ "factions", install_factions } }) do
+		ok, n = pcall(s[2])
+		if not ok then core.report("nta", s[1], n) end
+	end
+end
+
+-- The adapter's one per-frame handler: the world's poll of the players, the map leader's scan for the Swamps hint, then
+-- once a second (after the first update) Skyfall's character hooks again, which a later rewrite of tasks_skyfall drops.
+-- Each runs behind its own timer, and their state is disjoint (the poll's timer and player count; the hint's hint_due
+-- and story flags; the hooks), so one handler keeps the order the separate handlers had.
+local sky_retry = 0
+
+local function actor_on_update()
+	if world_active() then poll_players() end
+	if swamps and core.active() and coop_mode.leads_here() then hint_scan(time_global()) end
+	if late_done then
+		local now = time_global()
+		if now >= sky_retry then
+			sky_retry = now + SKY_RETRY_MS
+			local ok, e = pcall(install_skyfall_character)
+			if not ok then core.report("nta", "Skyfall", e) end
+		end
+	end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	local nu = core.mod("nta_utils")
+	local utils_required = false
+	if not nu then
+		for _, point in ipairs({ { "tasks_hold_the_ground", "spawn" }, { "tasks_baba_yaga", "teleport" },
+			{ "tasks_mirage", "teleport" }, { "tasks_the_living_fire", "npc_on_before_hit" } }) do
+			local script, key = point[1], point[2]
+			local task = core.mod(script)
+			if task then utils_required = true end
+			core.wrap(task, key, script .. "." .. key, nil, script, { required = false })
+		end
+	end
+	-- the task installs below call nta_utils (its helpers are the Tasks QoL adapter's): a task script without it is loud
+	if core.wrap(nu, "<script>", "nta.tasks", nil, "nta_utils", { required = utils_required }) then
+		core.install("nta", "intercept offers", declare_intercept_offers)
+		core.install("nta", "hold the ground", install_hold_the_ground)
+		core.install("nta", "install_teleports", install_teleports)
+		core.install("nta", "install_living_fire", install_living_fire)
+	end
+	core.on("nta_kill", on_kill_order, "client")
+	core.install("nta", "encounters", add_encounters)
+	core.install("nta", "corpse search", listen_corpse_used)
+	core.install("nta", "skyfall events", function()
+		if not core.wrap(core.mod("tasks_skyfall"), "<script>", "tasks_skyfall", nil, "tasks_skyfall",
+			{ required = false }) then return end
+		core.set_limit(SKY_HIT, 64, 32)
+		core.on(SKY_HIT, skyfall_fact, "world")
+		core.on(SKY_COVER, skyfall_lose_cover, "player")
+	end)
+	RegisterScriptCallback("actor_on_first_update", late_install)
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("actor_on_update", late_install)
+	start_swamps()
+	core.status_line("nta", function()
+		return string.format("group stage changes %d, defences held by others %d, teleports %d, revenges %d, errors %d%s",
+			st.party_stage, st.party_hold, st.teleports, st.revenge, st.errors, st.heli and " | applied: heli:skyfall" or "")
+	end)
+end

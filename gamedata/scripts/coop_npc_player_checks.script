@@ -1,5 +1,5 @@
 -- Ядро: без проверок режима (docs/MODES.md)
--- Dev 57 G13-3: actor checks in the Facer, panic and bribe schemes.
+-- Actor checks in the Facer, panic and bribe schemes.
 local TAG = "npc-player-checks"
 local PANIC = "npc_player_checks_panic"
 local WARNING = "npc_player_checks_bribe_warning"
@@ -28,7 +28,7 @@ end
 
 local function install_facer()
 	local core = coop_mods_core
-	local m = core.mod("xrs_facer")
+	local m = coop_util.module("xrs_facer")
 	if not m then return end
 	-- facer_sets: a file local of xrs_facer.script, or a module field where G.A.M.M.A.'s
 	-- configs\unlocalizers\unlocalizer_modded_exes_xrs_facer_script_fixes.ltx has the engine (script_storage.cpp) turn
@@ -150,7 +150,7 @@ end
 
 local function install_panic()
 	local core = coop_mods_core
-	local m = core.mod("axr_stalker_panic")
+	local m = coop_util.module("axr_stalker_panic")
 	if not m then return false end
 	local select_target, holder, index = core.upvalue(
 		core.fn(m.evaluator_stalker_panic, "evaluate"), "find_valid_target")
@@ -196,7 +196,7 @@ end
 
 local function install_dialogue()
 	local core = coop_mods_core
-	local dialogs = core.mod("dialogs")
+	local dialogs = coop_util.module("dialogs")
 	if not (dialogs and core.fn(dialogs, "surrender_victim_answers_2")) then return end
 	core.set_limit(PANIC, 4, 2)
 	core.on(PANIC, dialogue_panic, "host")
@@ -265,7 +265,7 @@ end
 
 local function install_bribe()
 	local core = coop_mods_core
-	local bribe = core.mod("xr_bribe")
+	local bribe = coop_util.module("xr_bribe")
 	if not bribe then return end
 	local _, holder, index = core.find_local(bribe, "M_DATA")
 	if not holder then return end
@@ -283,7 +283,10 @@ local function install_bribe()
 		return function(comm, ...)
 			if warning_peer == nil then return orig(comm, ...) end
 			local times = warning_times[comm]
-			if not times then times = {}; warning_times[comm] = times end
+			if not times then
+				times = {}
+				warning_times[comm] = times
+			end
 			local now = game.get_game_time()
 			local last = times[warning_peer]
 			local elapsed = last and now:diffSec(last)
@@ -337,7 +340,7 @@ local function install_bribe()
 			return not (row and who) or who:position():distance_to_sqr(npc:position()) > row.distance + bribe.WARNING_DISTANCE + 1
 		end
 	end)
-	core.wrap(core.mod("xr_remark"), "init_target", TAG .. ":xr_remark.init_target", function(orig)
+	core.wrap(coop_util.module("xr_remark"), "init_target", TAG .. ":xr_remark.init_target", function(orig)
 		return function(npc, spec, ...)
 			if on_map() and type(spec) == "string" and spec:match("^story%s*|%s*actor$") then
 				local st = db.storage[npc:id()]

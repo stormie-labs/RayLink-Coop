@@ -1,7 +1,7 @@
 # Dev 57 SS. Start a dedicated world and two mirrors. One goes through a real
 # level changer, the other checks the resulting PDA spot without following.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27994,
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -11,7 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
 $Stand = [System.IO.Path]::GetFullPath($Stand).TrimEnd('\')
-foreach ($dir in @('E:\RayLinkGames\GAMMA\game', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
+foreach ($dir in @('C:\RayLinkGames\GAMMA', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {
     if ($Stand.Equals($dir, [StringComparison]::OrdinalIgnoreCase) -or
         $Stand.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'use a dedicated test stand' }
 }
@@ -38,7 +38,7 @@ $logs = @{ world = $serverLog; observer = $observerLog; mover = $moverLog }
 
 function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {
     $until = (Get-Date).AddSeconds($Seconds)
-    while ((Get-Date) -lt $until) {
+    $hit = Wait-StandLogLine $File $Pattern $until -PollMs 2000 -Last -Check {
         foreach ($proc in @($server, $observer, $mover)) {
             if ($proc -and $proc.HasExited) { throw "stand process $($proc.Id) exited ($($proc.ExitCode))" }
         }
@@ -48,12 +48,8 @@ function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {
                 if ($bad) { throw (Hide-Hex $bad.Line) }
             }
         }
-        if (Test-Path -LiteralPath $File) {
-            $line = Select-String -LiteralPath $File -Pattern $Pattern | Select-Object -Last 1
-            if ($line) { return $line.Matches[0] }
-        }
-        Start-Sleep -Seconds 2
     }
+    if ($hit) { return $hit.Matches[0] }
     throw "timed out waiting for '$Pattern' in $File"
 }
 
@@ -68,14 +64,8 @@ $server = $observer = $mover = $null
 $created = [System.Collections.Generic.List[string]]::new()
 $runStarted = $false
 try {
-    $encoding = [System.Text.Encoding]::GetEncoding(1251)
-    $text = [System.IO.File]::ReadAllText($observerFs, $encoding)
-    $fsPattern = '(?m)^(\$app_data_root\$\s*=.*\|\s*)appdata_t\\'
-    if ($text -notmatch $fsPattern) { throw 'fsgame_t.ltx does not reference appdata_t' }
     $created.Add($moverFs)
-    Write-StandText -Path $moverFs -Text ($text -replace $fsPattern, '${1}appdata_allymark\') -Encoding $encoding
-    Copy-StandTree -From (Join-Path $Stand 'appdata_t') -To (Join-Path $Stand 'appdata_allymark') `
-        -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
+    $null = New-StandTestProfile $Stand 'fsgame_t.ltx' 'appdata_t' 'fsgame_allymark.ltx' 'appdata_allymark' -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots')
 
     # The game uses its executable directory to distinguish running instances.
     Get-ChildItem -LiteralPath (Join-Path $Stand 'bin') -File | ForEach-Object {
@@ -92,14 +82,8 @@ try {
     # (b57 stand: stalker gave k00_marsh and l01_escape). Duty has one start, the Bar.
     Write-StandText -Path $stage -Text "[world]`nfaction = dolg`ntitle = allymark`n" -Encoding ([System.Text.Encoding]::ASCII)
 
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $exe
-    $psi.WorkingDirectory = $Stand
-    $psi.Arguments = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -silent_error_mode -dbg"
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $server = [System.Diagnostics.Process]::Start($psi)
+    $argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stageName -silent_error_mode -dbg"
+    $server = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
     $null = Wait-Line $serverLog '\[coop\] dedicated: the session is up on port' $UpTimeoutS
     $observer = Start-Mirror $exe 'fsgame_t.ltx' 'allyobserver'
     $null = Wait-Line $observerLog '\[coop\] phase loading-world -> live' $JoinTimeoutS
@@ -120,16 +104,12 @@ catch {
 }
 finally {
     try {
-        foreach ($proc in @($mover, $observer)) {
-            if ($proc -and -not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
-        }
+        $stuck = @(Stop-StandClients @($mover, $observer) -WaitMs 15000)
+        if ($stuck) { Write-Host "! stand process $($stuck -join ', ') did not stop in 15 s" }
         if ($server -and -not $server.HasExited) {
-            $server.StandardInput.WriteLine('quit')
-            $server.StandardInput.Flush()
-            if (-not $server.WaitForExit(150000)) {
-                $server.Kill()
-                throw 'the world server did not quit'
-            }
+            $shutdown = Stop-StandServer -Process $server -DumpName "${Tag}_allymark_server_hung" -Log $serverLog
+            if ($shutdown.Outcome -eq 'TimedOut') { throw 'the world server did not quit' }
+            if ($shutdown.InputError) { throw $shutdown.InputError }
         }
     }
     finally {

@@ -8,13 +8,15 @@ UI units (alignment "c"), stretched to the screen: px = x * 768 * W / 1024 = 0.7
 The round map has a diameter of height * H (CUIMiniMap::Draw scales its x by kx), the background a side of 0.38 * H:
 everything that is seen scales with the screen height, so the frame centre must keep its margins in screen heights.
 """
+import os
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
+import pytest
+
+import check_gates
 from conftest import ROOT
 
 UI = ROOT / "gamedata_gamma" / "configs" / "ui"
-GAMMA_16 = Path(r"E:\RayLink2\gamma-dev\gamedata\configs\ui\zone_map_16.xml")  # read-only reference stand, if present
 
 REF_X, REF_Y = 1.242, 0.8673  # GAMMA's zone_map_16.xml level_frame
 REF_ASPECT = 16 / 9
@@ -71,23 +73,33 @@ def test_21_9_file_matches_16_9_margins():
         assert 0.75 * x > 0.9, aspect  # the centre is in the right tenth of the UI width
 
 
-def test_overrides_are_gammas_16_file_but_x():
+def without_x(root):
+    root.find("minimap/level_frame").set("x", "X")
+    return ET.tostring(root)
+
+
+def test_overrides_match_except_for_x():
     a, _, _ = frame("zone_map.xml")
     b, _, _ = frame("zone_map_21.xml")
-    for root in (a, b):
-        root.find("minimap/level_frame").set("x", "X")
-    assert ET.tostring(a) == ET.tostring(b)
-    if GAMMA_16.exists():  # the reference stand of this machine; CI has no GAMMA
-        g = parse(GAMMA_16.read_bytes())
-        assert float(g.find("minimap/level_frame").get("x")) == REF_X
-        assert float(g.find("minimap/level_frame").get("y")) == REF_Y
-        g.find("minimap/level_frame").set("x", "X")
-        assert ET.tostring(g) == ET.tostring(a)
+    assert without_x(a) == without_x(b)
 
 
-def test_overrides_keep_crlf_and_ascii():
+@pytest.mark.external_input
+def test_overrides_are_gammas_16_file_but_x():
+    assert os.environ.get("GAMMA_SCRIPTS"), "set GAMMA_SCRIPTS to the unpacked script directory for this comparison"
+    scripts = check_gates.gamma_scripts()
+    assert scripts, "GAMMA_SCRIPTS must name an existing scripts directory"
+    reference = scripts.parent / "configs" / "ui" / "zone_map_16.xml"
+    assert reference.is_file(), f"missing 16:9 minimap in the GAMMA_SCRIPTS tree: {reference}"
+    g = parse(reference.read_bytes())
+    assert float(g.find("minimap/level_frame").get("x")) == REF_X
+    assert float(g.find("minimap/level_frame").get("y")) == REF_Y
+    assert without_x(g) == without_x(frame("zone_map.xml")[0])
+
+
+def test_overrides_keep_uniform_line_ends_and_ascii():
     for name in ("zone_map.xml", "zone_map_21.xml"):
         raw = (UI / name).read_bytes()
         raw.decode("ascii")
-        assert b"\n" not in raw.replace(b"\r\n", b"")
+        assert raw.count(b"\r\n") in (0, raw.count(b"\n")), f"{name}: expected uniform line ends"
         assert b"--" not in raw.split(b"<!--", 1)[1].split(b"-->", 1)[0]  # a comment must not hold "--"

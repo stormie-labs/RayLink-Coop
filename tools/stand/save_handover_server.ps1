@@ -1,6 +1,6 @@
 # Dev 57 A-S7, Server. Reload the exact save committed while the native transfer ledger was busy.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateRange(1024, 65535)][int]$Port = 27991,
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 600,
@@ -260,7 +260,7 @@ Invoke-S7Scenario 'save_handover_server' {
         $cursor = $trip.WorldLine
         do {
             Assert-S7Running $ctx
-            $worldLines = @(Get-Content -LiteralPath $ctx.Logs.world)
+            $worldLines = @(Read-StandLogLines $ctx.Logs.world)
             while ($candidate = Find-S7Handover $worldLines $trip -After $cursor) {
                 $cursor = $candidate.Line
                 $hashes = @(Get-S7SaveHashes $ctx $candidate.Name)
@@ -274,7 +274,7 @@ Invoke-S7Scenario 'save_handover_server' {
             if ($save) { break }
             $now = [DateTime]::UtcNow
             if ($settleBy -eq [DateTime]::MaxValue -and
-                (Find-S7Line $ctx.Logs.s7move "\[s7\] arrival seq=$($trip.Sequence) $s7Player" $trip.ClientLine)) {
+                (Find-StandLogLine $ctx.Logs.s7move "\[s7\] arrival seq=$($trip.Sequence) $s7Player" $trip.ClientLine)) {
                 $settleBy = $now.AddSeconds(20)  # a last chance for transfers out of the emptied map
             }
             if ($now -ge $askAt -and $requests -lt 25) {
@@ -316,7 +316,7 @@ Invoke-S7Scenario 'save_handover_server' {
     $level = Get-S7PlayerLevel (Get-S7Status $ctx) $restored $mover.Map
     Assert-S7Player $restored $mover $mover.Map -ExpectedLevel $save.GoalLevel -RequireAlive
     if ($level -ne $save.GoalLevel) { throw 'the world did not restore the creator to the saved destination' }
-    if (Find-S7Line $ctx.Logs.world "transfer journal .* damaged|'s7move' chose \w+: character \d+ made before the world|is the operator and the world's creator") {
+    if (Find-StandLogLine $ctx.Logs.world "transfer journal .* damaged|'s7move' chose \w+: character \d+ made before the world|is the operator and the world's creator") {
         throw 'save reload rejected the journal or recreated the returning character'
     }
     $settled = Assert-S7Audit $ctx @($level) -FixtureIds @($fixtures.Keys)

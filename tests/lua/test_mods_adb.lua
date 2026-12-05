@@ -1,5 +1,5 @@
--- Grok's actor damage balancer in a session (coop_mods_misc install_adb): it counts the armour and the body part, and it stops at
--- a bullet whose weapon is not on this machine. Run: tools\test_lua.cmd mods_adb
+-- Grok's actor damage balancer in a session (its adapter coop_mods_gamma_actor_damage_balancer, the step install_adb): it counts
+-- the armour and the body part, and it stops at a bullet whose weapon is not on this machine. Run: tools\test_lua.cmd mods_adb
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
@@ -29,8 +29,8 @@ end
 RegisterScriptCallback("actor_on_before_hit", g.actor_on_before_hit)
 
 modes.live(load_script("coop_mode"), load_script)
-load_script("coop_mods_misc")
-coop_mods_misc.on_game_start()
+load_script("coop_mods_gamma_actor_damage_balancer")
+coop_mods_gamma_actor_damage_balancer.on_game_start()
 local on_hit = g.actor_on_before_hit
 
 local _, gun = spawn("wpn_ak74", vec3(1, 0, 0), nil, { id = 700 })
@@ -60,5 +60,13 @@ s = { type = hit.wound, power = 0.2, weapon_id = 500, draftsman = friend }
 BOOSTED = {}
 on_hit(s, 12, {})
 check(#BOOSTED == 0 and s.power == 0, "a blow is the stock's own")
+
+local paw = load_script("coop_mods_paw")
+paw.on_game_start()
+local personal_without_paw = PERSONAL.script_zone
+tasks_placeable_waypoints = {}
+ui_paw_reticle = { UIPAWReticle = { GetTargetName = function() return "stock" end } }
+paw.on_game_start()
+check(personal_without_paw == nil and PERSONAL.script_zone == true, "the PAW adapter makes script_zone personal only with the waypoint mod")
 
 print(string.format("%d passed, %d failed", PASSES or 0, FAILS or 0))

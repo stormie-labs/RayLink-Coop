@@ -1,0 +1,49 @@
+-- Сервер (srv): the Scorcher ceasefire, a joint with the stock xr_effects.stalker_ceasefire (docs/MODES.md).
+-- Co-op keeps the stock effect: the host has both the map and the group's faction.
+-- Server: the world owns task recipients and their true factions. It applies the ceasefire once per eligible faction
+-- of the recipients: the direct recipient and the task's scoped personal-effect recipients can differ, and both are
+-- character ids, saved characters that have no live peer included. A build's version of xr_effects keeps the effect.
+
+local TAG = "srv_ceasefire"
+local CEASEFIRE_BLACKLIST = { bandit = true, monolith = true, zombied = true, army = true }
+
+local function apply_ceasefire()
+	local factions = {}
+	local function collect()
+		local id = coop_tasks.personal_character()
+		if not coop_mods_core.object_id(id) then return end
+		local faction = coop_faction.faction_of_character(id)
+		if faction and not CEASEFIRE_BLACKLIST[faction] then factions[faction] = true end
+	end
+
+	collect()
+	coop_tasks.each_personal(collect)
+	local relations = game_relations
+	for faction in pairs(factions) do
+		if relations.is_factions_enemies("stalker", faction) then
+			relations.save_relation("stalker", faction, 2000)
+			relations.save_relation("actor_stalker", faction, 2000)
+			relations.save_relation("stalker", "actor_" .. faction, 2000)
+			coop_core_world_news.in_world_scope(relations.send_news, "stalker", faction, "st_relations_cease_fire", nil)
+		end
+	end
+end
+
+local function install_ceasefire()
+	local effects = coop_util.module("xr_effects")
+	coop_mods_core.wrap(effects, "stalker_ceasefire", TAG .. ".stalker_ceasefire", function(original)
+		return function(...)
+			if not coop_mods_core.active() then return original(...) end
+			-- The earlier server task wrapper supplies one faction via the global getter.
+			-- The relation writes here come from the entire explicit recipient scope.
+			return apply_ceasefire()
+		end
+	end)
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	coop_mode.when_srv(function()
+		if coop_mode.decides_world() then coop_mods_core.install(TAG, "Scorcher ceasefire", install_ceasefire) end
+	end)
+end

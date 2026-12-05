@@ -3,8 +3,9 @@
 -- GAMMA_SCRIPTS overrides the current RayLink profile; originals are only read.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua") -- load_build_libraries
 
-local GAMMA = os.getenv("GAMMA_SCRIPTS") or "E:/RayLink2/gamma/gamedata/scripts"
+local GAMMA = os.getenv("GAMMA_SCRIPTS") or "GAMMA_SCRIPTS-is-not-set"
 local function read_source(name)
 	local path = GAMMA .. "/" .. name .. ".script"
 	local file = assert(io.open(path, "rb"), "GAMMA source required: " .. path)
@@ -43,6 +44,7 @@ local function weapon(id, section)
 end
 
 local function load_real(M, name)
+	load_build_libraries(M.env, GAMMA .. "/" .. name .. ".script", SOURCES[name])
 	local env = setmetatable({}, { __index = M.env })
 	M.env[name] = env
 	local chunk = assert(loadstring(SOURCES[name], "@" .. GAMMA .. "/" .. name .. ".script"))
@@ -137,8 +139,10 @@ local function canted(M, mode, base, scope, refused)
 	M.target, M.refused = target, refused
 	local entries = { [10] = { wpn_base = base, section = "test_canted", kind = "irons" } }
 	local entry = entries[10]
+	-- Newer upstream versions keep standard sights in a second table; older ones ignore it.
+	local standards = { [10] = { wpn_base = base, section = "test_standard" } }
 	local mod = E.scripted_canted_irons
-	mod.load_state({ scripted_canted_irons = entries })
+	mod.load_state({ scripted_canted_irons = entries, scripted_standard_irons = standards })
 	upvalue(mod.on_game_start, "install_clone_patches")()
 	upvalue(mod.on_game_start, "install_item_weapon_patches")()
 	E.db.actor.iterate_inventory = function(_, callback)
@@ -155,8 +159,10 @@ local function canted(M, mode, base, scope, refused)
 		timer.f(unpack(timer.p))
 		i = i + 1
 	end
-	return entries, entry
+	return entries, entry, standards
 end
+
+local HAS_STANDARD = SOURCES.scripted_canted_irons:find("scripted_standard_irons", 1, true) ~= nil
 
 print("== controls reproduce both GAMMA defects")
 do
@@ -166,8 +172,9 @@ do
 	check(parts.wpn_vityaz == 83 and salvage.wpn_vityaz == 83, "control: scoped kit salvages a weapon baseline")
 	for _, mode in ipairs({ "attach", "detach" }) do
 		M = boot(false)
-		local entries, entry = canted(M, mode, "wpn_protecta_nimble", "c79", false)
-		check(entries[11] == entry and entries[12] == entry, "control: canted " .. mode .. " duplicates onto same-section sibling")
+		local entries, entry = canted(M, mode, "wpn_protecta_nimble", "c79", true)
+		-- Every upstream version hands a refused clone's entry to a same-section sibling.
+		check(entries[11] == nil and entries[12] == entry, "control: refused canted " .. mode .. " lands on same-section sibling")
 	end
 end
 
@@ -195,11 +202,18 @@ for _, role in ipairs({ "host", "client", "single" }) do
 		for _, mode in ipairs({ "attach", "detach" }) do
 			for _, refused in ipairs({ false, true }) do
 				local M = boot(true, role)
-				local entries, entry = canted(M, mode, base_scope[1], base_scope[2], refused)
+				local entries, entry, standards = canted(M, mode, base_scope[1], base_scope[2], refused)
 				local tag = role .. " " .. base_scope[1] .. " " .. mode .. (refused and " refused" or " accepted")
 				check(entries[12] == nil, tag .. ": same-section sibling keeps its own state")
 				check(refused and entries[10] == entry and entries[11] == nil
 					or not refused and entries[10] == nil and entries[11] == entry, tag .. ": entry follows the actual clone result")
+				if HAS_STANDARD then
+					local standard = standards[10] or standards[11] or standards[12]
+					check(standards[12] == nil, tag .. ": same-section sibling keeps its own standard sight")
+					check(standard ~= nil and (refused and standards[10] == standard and standards[11] == nil
+						or not refused and standards[10] == nil and standards[11] == standard),
+						tag .. ": standard sight follows the actual clone result")
+				end
 			end
 		end
 	end
@@ -215,17 +229,22 @@ do
 			local lf = SOURCES[name]:gsub("\r\n", "\n")
 			for _, newline in ipairs({ "\n", "\r\n" }) do
 				local source = lf:gsub("\n", newline)
-				local out, why = compat.rewrite_text(source, recipe)
+				local out, why = compat.rewrite_version(source, recipe)
 				local tag = name .. (newline == "\n" and " LF" or " CRLF")
 				check(out and loadstring(out) ~= nil, tag .. ": all real-source replacements compile (" .. tostring(why) .. ")")
 				check(out and (newline == "\n" and not out:find("\r", 1, true)
 					or newline == "\r\n" and not out:gsub("\r\n", ""):find("\n", 1, true)), tag .. ": preserves line endings")
 			end
-			local needle = recipe[1][1]:gsub("\r\n", "\n")
-			local first, last = assert(lf:find(needle, 1, true))
-			local changed = lf:sub(1, first - 1) .. "-- unsupported upstream change\n" .. lf:sub(last + 1)
-			check(compat.rewrite_text(changed, recipe) == nil, name .. ": changed source rejects the entire recipe")
-			check(compat.rewrite_text(lf .. "\n" .. needle, recipe) == nil, name .. ": ambiguous source rejects the entire recipe")
+			-- The version that fits this corpus; every guard below runs on its own pairs.
+			local _, _, version = compat.rewrite_version(lf, recipe)
+			check(version ~= nil, name .. ": a known upstream version fits the real source")
+			for _, pairs_list in ipairs(version and { version } or {}) do
+				local needle = pairs_list[1][1]:gsub("\r\n", "\n")
+				local first, last = assert(lf:find(needle, 1, true))
+				local changed = lf:sub(1, first - 1) .. "-- unsupported upstream change\n" .. lf:sub(last + 1)
+				check(compat.rewrite_version(changed, recipe) == nil, name .. ": changed source rejects the entire recipe")
+				check(compat.rewrite_version(lf .. "\n" .. needle, recipe) == nil, name .. ": ambiguous source rejects the entire recipe")
+			end
 		end
 	end
 end

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 -- One host-owned snapshot source for trader supplies and the PDA. Restock stays with trade_manager.
 local api = rawget(_G, "coop")
 local STORE = "coop_trader_reputation"
@@ -8,7 +9,6 @@ local installed = false
 local personal_goodwill = nil
 
 local function state() return coop_trader_state end
-local function active() return api and api.is_active() == true end
 
 local function storage()
 	local asm = rawget(_G, "alife_storage_manager")
@@ -23,13 +23,14 @@ local function clock()
 end
 
 local function key_of(id, player)
+	-- Use the session identity even when the player's world object or its parsed spawn data is unavailable.
+	local sync = api.sync
+	if sync and type(sync.player_digest) == "function" then
+		local ok, key = pcall(sync.player_digest, player.id)
+		if ok and state().valid_key(key) then return key end
+	end
+	if player.is_self then return nil end
 	local ok, key = pcall(function()
-		-- Native actor 0 has no key line. Resolve its actual player identity through the public API.
-		if player.is_self then
-			local sync = api.sync
-			if sync and type(sync.player_digest) == "function" then return sync.player_digest(player.id) end
-			return nil
-		end
 		local entity = alife_object(id)
 		local ini = entity and entity:spawn_ini()
 		if ini and ini:section_exist("coop") and ini:line_exist("coop", "key") then return ini:r_string("coop", "key") end
@@ -38,7 +39,7 @@ local function key_of(id, player)
 end
 
 function refresh()
-	if not (active() and coop_mode.decides_world()) then return end
+	if not (coop_util.active() and coop_mode.decides_world()) then return end
 	local m, now = storage(), clock()
 	if not m then return end
 	book = state().restore(book or m[STORE], now)
@@ -86,7 +87,7 @@ function mode()
 end
 
 local function view_of()
-	if not active() then return nil end
+	if not coop_util.active() then return nil end
 	local m = storage()
 	local view = m and m[VIEW]
 	if type(view) ~= "table" or type(view.means) ~= "table" then return nil end
@@ -117,7 +118,7 @@ function info()
 end
 
 function goodwill_ge(actor, npc, params)
-	if not active() then return personal_goodwill(actor, npc, params) end
+	if not coop_util.active() then return personal_goodwill(actor, npc, params) end
 	local threshold = params and tonumber(params[2])
 	if not threshold or threshold ~= threshold or math.abs(threshold) == math.huge then return false end
 	local value, count = average(params[1])
@@ -125,7 +126,7 @@ function goodwill_ge(actor, npc, params)
 end
 
 function tier_ge(actor, npc, params)
-	if not active() then return true end
+	if not coop_util.active() then return true end
 	for i = 1, #(params or {}), 2 do
 		if goodwill_ge(actor, npc, { params[i], params[i + 1] }) then return true end
 	end
@@ -157,7 +158,7 @@ function rewrite_supplies(source)
 end
 
 function save_state(m)
-	if active() and not coop_mode.decides_world() then return end
+	if coop_util.active() and not coop_mode.decides_world() then return end
 	refresh()
 	if api and api.saving_for_join and api.saving_for_join() then
 		m[STORE] = nil
@@ -167,12 +168,12 @@ function save_state(m)
 end
 
 function load_state(m)
-	if active() and not coop_mode.decides_world() then return end
+	if coop_util.active() and not coop_mode.decides_world() then return end
 	book = state().restore(m[STORE])
 end
 
 local function update()
-	if not active() then return end
+	if not coop_util.active() then return end
 	local now = time_global()
 	if now >= next_poll then
 		next_poll = now + 1000

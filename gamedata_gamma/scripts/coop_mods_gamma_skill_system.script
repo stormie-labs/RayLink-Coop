@@ -1,0 +1,158 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	G.A.M.M.A. Skill System Balance (haru_skills): the skills of `db.actor`, the player of THIS machine, and the experience
+	a hit gives them (haru_skills.creature_on_before_hit). In a session a client's shot is applied on the level's leader,
+	where db.actor is the leader's character: a hit whose draftsman is another player's character skips the leader's skill
+	handler (the shooter's skills belong to the shooter's machine). Per player: skills_levels (coop_mods_pdata); a world
+	correction of them reloads the mod's skills, then rebuilds the bonuses they give (on_game_load), as a load does.
+	The mod registers its handler by value in its own on_game_start: at the first update the registered one is swapped for
+	the wrapped one.
+
+	Corpse search (coop_credit_loot.on_search): the scavenging XP is personal and goes to the first confirmed searcher's
+	machine (mods.g93_search_xp, once per corpse and award); the world bonus of his checked scavenging skill is rolled on the
+	corpse by the map authority. Haru's own delayed scavenger roll does not run in a session.
+--]]
+
+local api = rawget(_G, "coop")
+
+local pcall = pcall
+
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+local XP = "g93_search_xp"
+
+local st = { skipped_hits = 0 }
+local skills_orig, skills_wrapper = nil, nil
+
+local function remote_drafts(s_hit)
+	local ok, id = pcall(function() return s_hit.draftsman:id() end)
+	return ok and core.is_remote_player(id)
+end
+
+local function install_skills()
+	local hs = core.mod("haru_skills")
+	-- the prime load reads the corrected skills; the bonuses they give are rebuilt by the mod's own on_game_load
+	if hs then pdata.register("skills_levels", { prime = { "haru_skills" }, fix = function()
+		local rebuild = core.fn(hs, "on_game_load")
+		if rebuild and not pcall(rebuild) then core.log("pdata", "! progress correction could not rebuild Haru bonuses") end
+	end }) end
+	local ok, orig = core.wrap(hs, "creature_on_before_hit", "haru_skills.creature_on_before_hit", function(orig)
+		return function(npc, s_hit, ...)
+			if core.active() and coop_mode.leads_here() and s_hit and remote_drafts(s_hit) then
+				st.skipped_hits = st.skipped_hits + 1
+				return
+			end
+			return orig(npc, s_hit, ...)
+		end
+	end, "haru_skills", { required = false })
+	if ok then skills_orig, skills_wrapper = orig, hs.creature_on_before_hit end
+end
+
+local function skill_bonus(haru, character)
+	if character == 0 then
+		local scavenging = haru.skills_stats.scavenging
+		return scavenging and scavenging.scavenging_skill or 0
+	end
+	local checked = coop_progress_check.skill_of(character, "scavenging")
+	local stats = haru.skills_ini:collect_section("scavenging_stats")
+	local base = tonumber(stats and stats.scavenging_skill)
+	local increment = tonumber(stats and stats.scavenging_skill_increment)
+	return base and increment and base + increment * checked or 0
+end
+
+local function install_search()
+	local haru = core.mod("haru_skills")
+	local effect = core.fn(haru, "scavanger_effect")
+	local increase = core.fn(haru, "increase_skill")
+	if not (effect and increase) then return end
+	-- A file local of haru_skills.script, or a module field where an unlocalizer has the engine (script_storage.cpp) turn
+	-- the local into one before the script compiles: G.A.M.M.A.'s configs\unlocalizers\dotmarks_unlocalizers.ltx lists
+	-- [haru_skills] lists rank_table so the searcher can resolve it and award search XP.
+	local function haru_local(name)
+		local value = core.upvalue(effect, name)
+		if value == nil then value = rawget(haru, name) end
+		return value
+	end
+	local kept = haru_local("always_keep_item")
+	local rank_xp = haru_local("rank_table")
+	local random = haru_local("math_random")
+	if not (type(kept) == "table" and type(rank_xp) == "table" and type(random) == "function") then
+		core.log("credit_loot", "Haru scavenging effects could not be identified (always_keep_item %s, rank_table %s, math_random %s)",
+			type(kept), type(rank_xp), type(random))
+		return
+	end
+
+	local function award(t)
+		local character = core.object_id(t.c, true, true)
+		local corpse = core.object_id(t.n, true, true)
+		local at = coop_economy_core.int(t.at, 0, 0xffffffff)
+		local amount = coop_economy_core.int(t.xp, 0, 100)
+		if not (core.active() and coop_mode.actor_is_player() and character and character == core.hid(0)
+			and corpse and at and amount and amount >= 25) then return end
+		if not (haru.skills_levels.scavenging and haru.options.exp_multiplier_scavenging) then return end
+		if coop_credit.once(character .. ":" .. corpse .. ":" .. at, XP) then increase("scavenging", amount) end
+	end
+
+	local function bonus(npc, character)
+		local chance = skill_bonus(haru, character)
+		if chance <= 0 then return end
+		local extra = {}
+		npc:iterate_inventory(function(_, item)
+			local sec = item and item:section()
+			if sec and chance > random(100) and not kept[sec]
+				and not (IsWeapon(item) or IsOutfit(item) or IsHeadgear(item)) then
+				extra[#extra + 1] = sec
+			end
+		end, npc)
+		-- The engine walks the live inventory. Finish the roll before adding items to it.
+		for _, sec in ipairs(extra) do alife_create_item(sec, npc, { uses = 1, cond_r = { 0.05, 0.2 } }) end
+	end
+
+	-- A settled corpse (the service reserved it first): the world bonus here, the XP to the searcher's machine.
+	local function settle(npc, character)
+		local ok, err = pcall(bonus, npc, character)
+		if not ok then core.report("credit_loot", "Haru world bonus", err) end
+		local amount = rank_xp[ranks.get_obj_rank_name(npc)] or 25
+		coop_credit.to_owner(character, XP, { c = core.hid(character), n = core.hid(npc:id()),
+			at = time_global(), xp = amount })
+	end
+
+	if not coop_credit_loot.on_search(settle) then return end
+	coop_credit.on_owner(XP, award)
+	core.wrap(haru, "scavanger_effect", "g93.haru_skills.scavanger_effect", function(orig)
+		return function(...)
+			-- Both the Haru timer and the FDDA inventory callback converge here.
+			if not core.active() then return orig(...) end
+		end
+	end)
+end
+
+-- After every on_game_start: the mod may have registered the original by value.
+local function rebind_skills()
+	if not skills_wrapper then return end
+	for _, name in ipairs({ "npc_on_before_hit", "monster_on_before_hit" }) do
+		core.swap_callback(name, skills_orig, skills_wrapper)
+	end
+end
+
+-- One job at the first update: the handler goes once it is done.
+local function actor_on_update()
+	UnregisterScriptCallback("actor_on_update", actor_on_update)
+	core.install("perks", "rebind skills", rebind_skills)
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
+-- error here would skip all the scripts after this one, single player included.
+function on_game_start()
+	if not api then return end
+	core.install("perks", "install_skills", install_skills)
+	core.install("credit_loot", "search", install_search)
+	if not skills_wrapper then return end
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	core.status_line("skills", function()
+		return string.format("haru_skills | host: skipped hits %d", st.skipped_hits)
+	end)
+end
+
+_test = { remote_drafts = remote_drafts, stats = st }

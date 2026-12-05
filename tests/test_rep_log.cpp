@@ -31,7 +31,8 @@ TEST(rep_log_coop_silence_cleanup_does_not_claim_the_host_replied)
 	const std::string src = game_source("coop/coop_manager.cpp");
 	const std::string disconnect = section(src, "session.on_disconnected = ", "session.on_chat = ");
 	const std::string step = section(src, "void host_silence_step()", "void Manager::frame()");
-	CHECK(disconnect.find("host_silence_off(SilenceEnd::StoppedWaiting)") != std::string::npos);
+	const std::string session_end = section(src, "void Manager::set_phase(Phase p)", "const char* Manager::build_id()");
+	CHECK(session_end.find("host_silence_off(SilenceEnd::StoppedWaiting)") != std::string::npos);
 	const std::regex recovery_line(R"(if \(reason == SilenceEnd::HostAnswered\)\s*::Msg\("\[coop\] the host answers again)");
 	CHECK(std::regex_search(src, recovery_line));
 	CHECK(step.find("SilenceEnd::HostAnswered") != std::string::npos);
@@ -43,11 +44,11 @@ TEST(rep_log_coop_silence_cleanup_does_not_claim_the_host_replied)
 TEST(rep_log_server_world_bye_is_a_plain_client_line)
 {
 	using namespace coop;
-	t::Node world("World", 37290), player("Player", 37290);
+	t::Node world("World", t::port(37290)), player("Player", t::port(37290));
 	world.cfg.mode = SessionMode::Server;
 	world.cfg.host_plays = false;
 	REQUIRE(world.host());
-	REQUIRE(player.connect(37290));
+	REQUIRE(player.connect(t::port(37290)));
 	REQUIRE(t::pump_until({&world.s, &player.s}, 5000, [&] { return player.welcomed; }));
 	world.s.shutdown("world stopped");
 	REQUIRE(t::pump_until({&player.s}, 3000, [&] { return player.disconnected; }));
@@ -87,10 +88,13 @@ TEST(rep_log_stalker_torso_fallback_is_plain_and_logs_each_visual_and_motion_onc
 	CHECK(torso.find("no_object_animation(body_state())") != std::string::npos);
 }
 
-TEST(rep_log_script_animation_assert_names_the_item_model_and_animation_section)
+// A script animation whose item model has no fitting motion does not stop the game; its log line names the animation's own
+// section and item model, not the weapon's.
+TEST(rep_log_script_animation_missing_motion_names_the_item_model_and_animation_section)
 {
 	const auto anim = section(game_source("player_hud.cpp"), "u32 player_hud::script_anim_play(", "void player_hud::");
 	CHECK(anim.find("r_string(section, \"item_visual\")") != std::string::npos);
 	CHECK(anim.find("r_string(m_sect_name, \"item_visual\")") == std::string::npos);
-	CHECK(std::regex_search(anim, std::regex(R"(R_ASSERT4\(M2.valid\(\), "[^"]+\[idle\]", section, item_visual)")));
+	CHECK(anim.find("R_ASSERT4(M2.valid()") == std::string::npos);
+	CHECK(std::regex_search(anim, std::regex(R"(item_motion\(script_anim_item_model, [^;]+, section, item_visual)")));
 }

@@ -177,8 +177,7 @@ TEST(initial_rules_only_an_eatable_class_has_uses)
 		CHECK(initial::is_eatable_class(c));
 	for (const char* c : {"WP_AK74", "W_AK74", "AMMO", "D_PDA", "D_CUSTOM", "ARTEFACT", "II_DOC", "II_ATTCH", "", "II_FOO", "ii_food"})
 		CHECK(!initial::is_eatable_class(c));
-	// Each eatable class is an item class of the game, with a plain item entity (coop_spawn.h, checked against the object factory
-	// by tools/check_spawn_classes.py).
+	// Each eatable class has an entry in coop_spawn.h with a plain item entity.
 	for (const char* c : {"II_MEDKI", "II_BANDG", "II_ANTIR", "II_FOOD", "II_BOTTL", "S_FOOD"})
 	{
 		const spawn::ClassRule* rule = spawn::class_rule(c);
@@ -303,7 +302,7 @@ TEST(initial_state_rides_the_entity_spawn_tail)
 	CHECK(apply < registered); // before its object can come online: net_Spawn reads the stock bytes
 	// a repeat: the writer's own state stands, a game object's too; an offline copy takes the writer's state and versions together
 	// (verify-D finding 6, reconcile::repeat_takes_state)
-	CHECK(spawn.find("reconcile::repeat_takes_state(writing::writes(id), game_object_here(id));") != std::string::npos);
+	CHECK(spawn.find("reconcile::repeat_takes_state(writing::writes(id), world::object_here(id) != nullptr);") != std::string::npos);
 	CHECK(spawn.find("items::read_initial(state, takes ? known : nullptr);") != std::string::npos);
 
 	// and nobody else calls them: the layout has one writer pair and one reader

@@ -8,9 +8,9 @@ coop.is_dedicated = function() return dedicated end
 coop.levels = { map_servers = function()
 	return connected and { { bridge = bridge, level = 2 } } or {}
 end }
-coop_trust.reset_for_test({ default = "log" })
+coop_trust._test.reset({ default = "log" })
 
-local furniture, death_dropped, magazines_data = {}, {}, {}
+local furniture, death_dropped = {}, {}
 hf_obj_manager = {
 	get_data = function(id) return furniture[id] end,
 	update_data = function(id, data) furniture[id] = data end,
@@ -22,23 +22,14 @@ function se_save_var(id, _, key, value)
 	if key == "death_dropped" then death_dropped[id] = value end
 end
 item_backpack = { actor_on_item_use = function() end, actor_on_item_take_from_box = function() end }
-magazines = { eject_magazine = function() end }
-magazine_binder = {
-	get_data = function(id) return magazines_data[id] end,
-	set_data = function(id, data) magazines_data[id] = data end,
-}
 
 make_actor(vec3(0, 0, 0))
 spawn("coop_player_avatar", vec3(1, 0, 0), nil, { id = 500 })
-local loose = spawn("mag_ak", vec3(1, 0, 0))
-local carried = spawn("mag_ak", vec3(1, 0, 0), 500)
 start_all()
+load_script("coop_mods_trade_computer").on_game_start()
 local world = alife_storage_manager.get_state()
 local function report(verb, payload, from)
 	coop_main.on_event("mods." .. verb, coop_main.encode(payload), from)
-end
-local function magazine(id, ammo)
-	return { n = 1, i1 = id, d1 = coop_mods_core.ser({ loaded = { ammo } }), _peer = bridge }
 end
 local cases = {
 	{ "hf_data", { o = 801, d = coop_mods_core.ser({ condition = 0.5 }), _peer = bridge }, function()
@@ -54,9 +45,6 @@ local cases = {
 	{ "stash_book", { b = 804, s = "itm_backpack", o = 500, _peer = bridge }, function()
 		return world.player_created_stashes and world.player_created_stashes[804]
 	end, "itm_backpack" },
-	{ "mg_data", magazine(loose.id, "ammo_545"), function()
-		return magazines_data[loose.id] and magazines_data[loose.id].loaded[1]
-	end, "ammo_545" },
 }
 
 for _, case in ipairs(cases) do
@@ -79,18 +67,11 @@ for _, case in ipairs(cases) do
 	end
 end
 
-report("mg_data", magazine(carried.id, "server_carrier"), player)
-check(magazines_data[carried.id] and magazines_data[carried.id].loaded[1] == "server_carrier",
-	"the Server world still accepts data from the magazine's carrier")
-
 dedicated = false
 LOG, SENT = {}, {}
 report("hf_data", { o = 801, x = true }, bridge)
 check(furniture[801] ~= nil and #SENT == 0 and log_has("[coop-trust] ! hf_data_sender:"),
 	"the Co-op host rejects a map report even if the engine registry still lists that ID")
-report("mg_data", magazine(carried.id, "coop_carrier"), player)
-check(magazines_data[carried.id] and magazines_data[carried.id].loaded[1] == "coop_carrier",
-	"the Co-op host still accepts data from the magazine's carrier")
 
 MODE = "client"
 report("hf_data", { o = 801, x = true }, 0)

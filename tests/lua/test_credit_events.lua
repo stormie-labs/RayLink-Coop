@@ -1,7 +1,8 @@
 -- Dev 57 G9-2. Real adapters, mod handlers and map judge. The test transports events between isolated Lua roles.
+-- coop_credit_events keeps the hit credit of the stock health bar; the kill, silent kill and loot credits of the mods
+-- come from their adapters (coop_mods_npe, coop_mods_stealth_kill_detection, coop_mods_gamma_zcp) on coop_credit.
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local merged = "temp/review/corpus/merged/"
-local stock = "temp/stock_scripts/scripts/"
 local npe_event = "mods.credit_npe_kill"
 local silent_event = "mods.credit_silent_kill"
 local hit_event = "mods.credit_enemy_hit"
@@ -10,10 +11,11 @@ local loot_event = "mods.credit_zcp_loot"
 local total_pass, total_fail = 0, 0
 local function nop() end
 
-local function mod_file(dir, name)
+-- NPE and ZCP are G.A.M.M.A. mods: every script is the one that build runs
+local function mod_file(name)
 	local env = setmetatable({}, { __index = _G })
 	_G[name] = env
-	setfenv(assert(loadfile(dir .. name .. ".script")), env)()
+	setfenv(assert(loadfile((build_script("gamma", name)))), env)()
 	return env
 end
 
@@ -25,7 +27,8 @@ end
 
 local function fresh(set, self, map, other_here)
 	for _, name in ipairs({ "coop_main", "coop_mode", "coop_route", "coop_mods_core", "coop_mods_items",
-		"coop_mods_misc", "coop_npc_players", "coop_npc_world", "coop_credit", "coop_credit_events" }) do
+		"coop_mods_gamma_zcp", "coop_mods_npe", "coop_mods_stealth_kill_detection", "coop_npc_players", "coop_npc_world",
+		"coop_npc_compat", "coop_credit", "coop_credit_events" }) do
 		rawset(_G, name, nil)
 	end
 	MODE = set == "none" and "sp" or self > 0 and "client" or "host"
@@ -85,7 +88,6 @@ local function fresh(set, self, map, other_here)
 	}, { __call = function(_, h)
 		return { draftsman = h and h.draftsman, type = h and h.type, power = h and h.power }
 	end })
-	coop_npc_compat = { credit_silent_kill = function() w.stats = w.stats + 1 end }
 	ui_options = { get = function(key)
 		if key == "video/hud/show_enemy_health" then return w.show_health end
 		return true
@@ -113,12 +115,12 @@ local function fresh(set, self, map, other_here)
 		"monster_on_hit_callback", "heli_on_hit_callback", "npc_on_update", "monster_on_update",
 		"physic_object_on_use_callback", "npe_on_log_init", "actor_on_net_destroy", "actor_on_before_death",
 		"npe_execution_manager_started" }) do AddScriptCallback(name) end
-	mod_file(merged, "npe")
-	mod_file(merged, "npe_director")
-	mod_file(stock, "gameplay_silent_kills")
-	mod_file(merged, "stealth_kill_detection")
-	mod_file(merged, "smr_loot")
-	mod_file(stock, "ui_enemy_health")
+	mod_file("npe")
+	mod_file("npe_director")
+	mod_file("gameplay_silent_kills")
+	mod_file("stealth_kill_detection")
+	mod_file("smr_loot")
+	mod_file("ui_enemy_health")
 	load_script("coop_main")
 	local hbar = ui_enemy_health.hbar
 	local timer = CreateTimeEvent
@@ -151,7 +153,11 @@ local function fresh(set, self, map, other_here)
 	if coop_credit_events then coop_credit_events.on_game_start() end
 	coop_npc_world.on_game_start()
 	coop_mods_items.on_game_start()
-	coop_mods_misc.on_game_start()
+	coop_mods_gamma_zcp.on_game_start()
+	-- the adapters of NPE and Stealth Kill Detection, in the engine's startup order after the ZCP adapter
+	for _, name in ipairs({ "coop_mods_npe", "coop_mods_stealth_kill_detection" }) do
+		if our_file("scripts", name .. ".script") then load_script(name).on_game_start() end
+	end
 	gameplay_silent_kills.on_game_start()
 	ui_enemy_health.on_game_start()
 	smr_loot.on_game_start()
@@ -215,7 +221,8 @@ local function remote_action(set, separated)
 	local stabbed = object(779, "stalker")
 	local flags = { ret_value = true }
 	SendScriptCallback("npc_on_before_hit", stabbed, { draftsman = w.player, type = hit.wound, power = 1 }, 15, flags)
-	check(flags.ret_value == false and not stabbed:alive() and w.stats == 1, label .. "real map judge applies and counts the silent stab")
+	check(flags.ret_value == false and not stabbed:alive() and sent_count("npc.stat") == 1,
+		label .. "real map judge applies the silent stab and counts it for its killer")
 	SendScriptCallback("npc_on_before_hit", stabbed, { draftsman = w.player, type = hit.wound, power = 1 }, 15, { ret_value = true })
 	local shot = object(780, "stalker")
 	w.player._weapon = w.firearm
@@ -223,7 +230,8 @@ local function remote_action(set, separated)
 	local missed = object(781, "stalker")
 	SendScriptCallback("npc_on_before_hit", missed, { draftsman = w.player, type = hit.fire_wound, power = 1 }, 2, { ret_value = true })
 	local stealth = send_only(silent_event, 1, 2, label .. "silent shot or stab produces one packet per confirmed victim")
-	check(missed:alive() and w.stats == 2, label .. "a shot the judge declined adds no silent kill")
+	check(missed:alive() and sent_count("npc.stat") == 2, label .. "a shot the judge declined adds no silent kill")
+	local kill_stats = send_only("npc.stat", 1, 2, label .. "the killer's machine gets one statistic per confirmed silent kill")
 	check(sent_count(npe_event) == 4, label .. "NPE credits confirmed silent kills without the ordinary death callback")
 	check(#w.kills == 0, label .. "authority leaves the remote Kill Tracker entry to the shooter")
 
@@ -245,9 +253,32 @@ local function remote_action(set, separated)
 	local loot = send_only(loot_event, 1, 1, label .. "first ZCP bonus roll notifies the opener despite the authority's setting")
 	check(#CREATED == 1 and CREATED[1].parent == w.box:id() and #w.notifications == 0,
 		label .. "confirmed box is filled once without local news")
+	-- the credits of the mods are their adapters': the credit file names none of their scripts
+	local function written_in(f, file)
+		return type(f) == "function" and debug.getinfo(f, "S").source:find(file, 1, true) ~= nil
+	end
+	local judge
+	for _, h in ipairs(coop_route.handlers_from("npc_on_before_hit", "coop_npc_world")) do
+		judge = judge or coop_mods_core.upvalue(h, "silent_kill")
+	end
+	check(written_in(npe_director.Activate_contexts_on, "coop_mods_npe.script"), label .. "the NPE kill credit is the NPE adapter's")
+	check(written_in(judge, "coop_mods_stealth_kill_detection.script"),
+		label .. "the silent kill credit is the Stealth Kill Detection adapter's")
+	check(written_in(coop_mods_core.find_local(smr_loot, "pda_message"), "coop_mods_gamma_zcp.script"),
+		label .. "the ZCP loot notice is the ZCP adapter's")
+	local fh = assert(io.open(assert(our_file("scripts", "coop_credit_events.script")), "rb"))
+	local src = fh:read("*a")
+	fh:close()
+	local named = {}
+	for _, script in ipairs({ '"npe"', "npe_director", "gameplay_silent_kills", "stealth_kill_detection", "smr_loot" }) do
+		if src:find(script, 1, true) then named[#named + 1] = script end
+	end
+	check(#named == 0, label .. "coop_credit_events names no mod script: " .. table.concat(named, ", "))
 	done_role()
 
 	local client = fresh(set, 1, map, true)
+	if kill_stats[1] then deliver(kill_stats[1], 0) end
+	check(client.stats == 1, label .. "the killer's machine counts his silent kill in its own statistics")
 	object(80, "stalker")
 	client.actor._weapon = client.weapon -- changed since the firearm kill
 	client.show_health = false

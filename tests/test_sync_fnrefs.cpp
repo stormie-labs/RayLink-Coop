@@ -185,14 +185,15 @@ TEST(sync_fnrefs_coop_sync_keeps_and_calls_through_coop_lua_fn)
 	REQUIRE(!code.empty());
 	CHECK(code.find("#include \"xrCoop/coop_lua_fn.h\"") != std::string::npos);
 	CHECK(body_of(code, "bool arg_function(").find("luafn::keep(") != std::string::npos);
-	CHECK(body_of(code, "bool same_function(").find("luafn::same(") != std::string::npos);
+	CHECK(body_of(code, "int l_on_change(").find("luafn::same(L, w.ref, 3)") != std::string::npos);
+	CHECK(body_of(code, "int l_on(").find("luafn::same(L, ref, 2)") != std::string::npos);
 	CHECK(body_of(code, "void unref(").find("luafn::drop(") != std::string::npos);
 	const std::string pcall = body_of(code, "bool pcall_ref(");
 	CHECK(pcall.find("luafn::call(") != std::string::npos);
 	// every kind of failure is logged (a Lua error with its traceback; a call not made with why), none silently
 	CHECK(pcall.find("lua error in coop.sync") != std::string::npos);
 	CHECK(pcall.find("not called") != std::string::npos);
-	CHECK(pcall.find("log_allowed(") != std::string::npos);
+	CHECK(pcall.find("line_allowed(") != std::string::npos);
 	CHECK(pcall.find("return false") == pcall.rfind("return false")); // one way out on failure, after the log
 }
 

@@ -1,9 +1,9 @@
-; Anomaly Coop - what a player's search starts where the body or the box is: guaranteed_loot (a count of searches, Anomaly) and PBA's less
-; artefacts (zz_treasure_manager_pba_less_artys, GAMMA). Read after every coop_route*.ltx (coop_route.ltx explains the order).
+; Anomaly Coop - what a player's search starts where the body or the box is: guaranteed_loot (a count of searches, Anomaly).
+; Read after every coop_route*.ltx (coop_route.ltx explains the order). A build's own scripts of the same kind are in its
+; set (G.A.M.M.A.: coop_compat_box_search_gamma.ltx).
 ;
-; Both stay host (generated coop_route_stock.ltx, coop_route_gamma.ltx): their callbacks are the world's. coop_mods_items calls them on the
-; authority of the level for a client's search, and they finish in a time event, which a map server has to run.
+; It stays host (generated coop_route_stock.ltx): its callbacks are the world's. coop_mods_items calls it on the authority of
+; the level for a client's search, and it finishes in a time event, which a map server has to run.
 
 [route_pairs]
 time_event@guaranteed_loot = level
-time_event@zz_treasure_manager_pba_less_artys = level

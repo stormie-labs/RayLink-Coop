@@ -1,170 +1,402 @@
-"""Copy finished work from the main engine tree into the engine-ci worktree for a test build.
-
-Files owned by work packages that are still in progress are skipped (patterns below), so their
-half-written edits never reach a test build. New coop sources that are copied get registered in
-the CI xrGame.vcxproj. Usage: python tools/ci_sync.py [--dry] [--committed] [--build N]
-  --committed  build only what is committed: a file changed in the working tree goes in as its HEAD version, an
-               untracked file stays out (night runs while agents edit the tree, 2026-10-23)
-  --build N    number this CI build: the exe calls itself "RayLink Engine bN" (window title, main menu, log, crash
-               dialogs) and tools/package.ps1 -Version 0.N.0 accepts it. Without it the CI tree is a development build,
-               "RayLink Engine dev". Only src/xrCore/raylink_build.h of the CI tree changes (the main tree keeps 0), and
-               only when the number changes, so MSBuild recompiles just the few files that name the engine.
-"""
+"""Advance the dedicated engine-ci worktree to engine HEAD and label the build."""
 import argparse
-import fnmatch
+from contextlib import contextmanager
+from dataclasses import dataclass
+import os
+from pathlib import Path, PurePosixPath
 import re
-import shutil
+import stat
 import subprocess
 import sys
-from pathlib import Path
+import tempfile
+from typing import Iterator
+
 
 ROOT = Path(__file__).resolve().parent.parent
-MAIN = ROOT / "engine"
-CI = ROOT / "engine-ci"
-
-# Work packages still running: their files stay out of the test build.
-SKIP = [
-    # all work packages landed (2026-10-20 17:59); project files are patched separately
-    "src/xrGame/xrGame.vcxproj", "src/xrGame/xrGame.vcxproj.filters",
-]
-
-# The engine's build number. Not copied: the CI tree's copy is written by --build (write_build_number).
+MAIN, CI = ROOT / "engine", ROOT / "engine-ci"
 BUILD_HEADER = "src/xrCore/raylink_build.h"
-BUILD_DEFINE = re.compile(rb"^#define RAYLINK_BUILD[ \t]+\d+[ \t]*$", re.M)
-
-# .rc: the exe's version resource (src/xrEngine/resource.rc names the engine in the file properties)
-SOURCE_EXT = (".cpp", ".h", ".hpp", ".inl", ".c", ".md", ".rc")
-# luabind: its error path is ours since 2026-11-12 (coop_lua_errors); it was not in the list and build 44a failed with
-# "set_error_survive_callback is not a member of luabind". tools/ci_gap.py lists committed sources outside these folders
-# that differ from the CI tree.
-SOURCE_DIRS = ("src/xrGame", "src/xrCoop", "src/xrEngine", "src/xrServerEntities", "src/xrCore", "src/Layers",
-               "src/xrSound",  # Native instrument playback extends the sound interface as well as xrGame.
-               "src/3rd party/luabind",
-               # LuaJIT's memory: xr_alloc.c is ours since 2026-11-13 (the Lua arena is committed as it is used).
-               "src/3rd party/luajit-2/src")
+BUILD_DEFINE = re.compile(rb"(?m)^(#define[ \t]+RAYLINK_BUILD[ \t]+)([0-9]+)(?=[ \t]*\r?$)")
+SOURCE_ROOTS = ("src", "sdk")
+BUILD_SUFFIXES = frozenset({".asm", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".inl", ".inc",
+                            ".rc", ".sln", ".vcxproj", ".filters", ".props", ".targets", ".def",
+                            ".lib", ".natvis", ".idl", ".bat", ".cmd", ".ps1", ".py"})
 
 
-def same_text(a: Path, b: Path) -> bool:
-    return b.is_file() and a.read_bytes().replace(b"\r\n", b"\n") == b.read_bytes().replace(b"\r\n", b"\n")
+class SyncError(Exception):
+    pass
 
 
-_TRACKED = None
+def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
+    done = subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args], input=data,
+                          capture_output=True, check=False)
+    if done.returncode:
+        raise SyncError(done.stderr.decode("utf-8", "replace").strip())
+    return done.stdout
 
 
-def tracked_path(rel: str) -> str:
-    """The path as git tracks it. The disk may spell it in another case (src/xrEngine/igame_persistent.h on disk,
-    IGame_Persistent.h in git): git show is case-sensitive, so the committed header was skipped and the build failed
-    (2026-10-23, build 10a)."""
-    global _TRACKED
-    if _TRACKED is None:
-        out = subprocess.run(["git", "-C", str(MAIN), "ls-files"], capture_output=True, text=True, check=True).stdout
-        _TRACKED = {line.lower(): line for line in out.splitlines()}
-    return _TRACKED.get(rel.lower(), rel)
+def paths(raw: bytes) -> list[str]:
+    return [part.decode("utf-8", "surrogateescape") for part in raw.split(b"\0") if part]
 
 
-def head_bytes(rel: str):
-    """The committed (HEAD) content of a main-tree file, or None when HEAD has no such file."""
-    r = subprocess.run(["git", "-C", str(MAIN), "show", f"HEAD:{tracked_path(rel)}"], capture_output=True)
-    return r.stdout if r.returncode == 0 else None
+def commit_id(root: Path) -> str:
+    return git(root, "rev-parse", "--verify", "HEAD^{commit}").strip().decode("ascii")
 
 
-def changed_files():
-    """Uncommitted files plus every source file whose content differs from the CI tree: committed work
-    in the main tree is not in the CI worktree either (git status alone missed it, 2026-10-20 19:45).
-    Yields (path, untracked)."""
-    out = subprocess.run(["git", "-C", str(MAIN), "status", "--porcelain", "-uall"], capture_output=True,
-                         text=True, check=True).stdout
-    seen = set()
-    for line in out.splitlines():
-        path = line[3:].strip().strip('"')
-        if " -> " in path:
-            path = path.split(" -> ", 1)[1]
-        path = path.replace("\\", "/")
-        seen.add(path)
-        yield path, line.startswith("??")
-    for d in SOURCE_DIRS:
-        for src in (MAIN / d).rglob("*"):
-            if src.suffix.lower() not in SOURCE_EXT or not src.is_file():
-                continue
-            rel = src.relative_to(MAIN).as_posix()
-            if rel not in seen and not same_text(src, CI / rel):
-                yield rel, False
+def tree_blobs(engine: Path, head: str) -> dict[str, str]:
+    result = {}
+    for entry in paths(git(engine, "ls-tree", "-rz", "--full-tree", head)):
+        info, name = entry.split("\t", 1)
+        _, kind, oid = info.split()
+        if kind == "blob":
+            result[name] = oid
+    return result
 
 
-def build_number_arg(argv) -> int:
-    """--build N (N >= 1) gives N; no --build gives 0, a development build."""
-    if "--build" not in argv:
-        return 0
-    i = argv.index("--build")
-    value = argv[i + 1] if i + 1 < len(argv) else ""
-    if not re.fullmatch(r"[1-9][0-9]{0,5}", value):
-        sys.exit(f"ci_sync: --build needs a build number (1, 2, ...), got {value!r}")
-    return int(value)
+def read_blobs(root: Path, oids: set[str]) -> dict[str, bytes]:
+    if not oids:
+        return {}
+    output = git(root, "cat-file", "--batch", data="".join(f"{oid}\n" for oid in sorted(oids)).encode("ascii"))
+    blobs = {}
+    offset = 0
+    while offset < len(output):
+        end = output.index(b"\n", offset)
+        header = output[offset:end].split()
+        if len(header) != 3 or header[1] != b"blob":
+            raise SyncError(f"Expected a Git blob, got {output[offset:end]!r}")
+        oid, _, size = header
+        start = end + 1
+        offset = start + int(size) + 1
+        blobs[oid.decode("ascii")] = output[start:offset - 1]
+    return blobs
 
 
-def write_build_number(build: int, dry: bool, committed: bool) -> str:
-    """Makes the CI tree's raylink_build.h say RAYLINK_BUILD `build` (0 = dev): the main tree's file (its HEAD version
-    with --committed) with the number replaced. Written only when the text changes: a fresh mtime makes MSBuild recompile
-    every file that names the engine. Returns what happened."""
-    base = head_bytes(BUILD_HEADER) if committed else None
-    if base is None:
-        base = (MAIN / BUILD_HEADER).read_bytes()
-    text, n = BUILD_DEFINE.subn(b"#define RAYLINK_BUILD %d" % build, base.replace(b"\r\n", b"\n"), count=1)
-    if n != 1:
-        sys.exit(f"ci_sync: no '#define RAYLINK_BUILD <n>' line in {MAIN / BUILD_HEADER}")
-    dst = CI / BUILD_HEADER
-    if dst.is_file() and dst.read_bytes().replace(b"\r\n", b"\n") == text:
-        return "unchanged"
+def in_sources(name: str) -> bool:
+    return name.partition("/")[0].lower() in SOURCE_ROOTS
+
+
+def build_input(name: str) -> bool:
+    return in_sources(name) and (
+        name.lower().startswith("sdk/") or PurePosixPath(name).suffix.lower() in BUILD_SUFFIXES
+    )
+
+
+def index_blobs(ci: Path) -> tuple[dict[str, str], set[str]]:
+    result, hidden = {}, set()
+    for entry in paths(git(ci, "ls-files", "-v", "--stage", "-z")):
+        meta, name = entry.split("\t", 1)
+        flag, mode, oid, stage = meta.split()
+        if flag == "S" or flag.islower():
+            hidden.add(name)
+        if stage == "0" and mode != "160000":
+            result[name] = oid
+    return result, hidden
+
+
+def untracked_paths(ci: Path) -> set[str]:
+    return set(paths(git(ci, "ls-files", "--others", "--exclude-standard", "-z")))
+
+
+def newline_normal(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n") if b"\0" not in data else data
+
+
+def same_bytes(actual: bytes, expected: bytes) -> bool:
+    return actual == expected or newline_normal(actual) == newline_normal(expected)
+
+
+def label_match(data: bytes) -> re.Match[bytes]:
+    matches = list(BUILD_DEFINE.finditer(data))
+    if len(matches) != 1:
+        raise SyncError(f"{BUILD_HEADER} must have exactly one numeric RAYLINK_BUILD definition")
+    return matches[0]
+
+
+def with_label(data: bytes, label: bytes) -> bytes:
+    match = label_match(data)
+    return data[:match.start(2)] + label + data[match.end(2):]
+
+
+def same_build_header(actual: bytes, expected: bytes) -> bool:
+    try:
+        return same_bytes(with_label(actual, b"0"), with_label(expected, b"0"))
+    except SyncError:
+        return False
+
+
+@dataclass(frozen=True)
+class SourceDelta:
+    missing: tuple[str, ...]
+    differs: tuple[str, ...]
+    extra: tuple[str, ...]
+    mtimes: dict[str, int]
+
+    def show(self) -> None:
+        for label, entries in (("MISSING", self.missing), ("DIFFERS", self.differs), ("EXTRA", self.extra)):
+            for name in entries:
+                print(f"{label}: {name}")
+        print(f"total {len(self.missing) + len(self.differs) + len(self.extra)}")
+
+
+def path_key(name: str) -> str:
+    return name.casefold() if os.name == "nt" else name
+
+
+def _source_delta(engine: Path, ci: Path, heads: dict[str, str], index: dict[str, str],
+                  hidden: set[str], untracked: set[str]) -> SourceDelta:
+    heads = {name: oid for name, oid in heads.items() if in_sources(name)}
+    indexed = {path_key(name): oid for name, oid in index.items()}
+    changed = {path_key(name) for name in paths(git(ci, "diff-files", "--name-only", "-z", "--", *SOURCE_ROOTS))}
+    changed.update(path_key(name) for name in hidden)
+    compare = {}
+    missing, differs = [], []
+    mtimes = {}
+    for name, oid in sorted(heads.items()):
+        key = path_key(name)
+        target = ci / name
+        try:
+            info = target.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            missing.append(name)
+            continue
+        if is_reparse(info):
+            differs.append(name)
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            missing.append(name)
+            continue
+        mtimes[name] = info.st_mtime_ns
+        if name == BUILD_HEADER or key in changed or key not in indexed:
+            compare[name] = oid
+        elif indexed[key] != oid:
+            differs.append(name)
+    expected = read_blobs(engine, set(compare.values()))
+    for name, oid in compare.items():
+        target = ci / name
+        actual = target.read_bytes()
+        matches = same_build_header if name == BUILD_HEADER else same_bytes
+        if not matches(actual, expected[oid]):
+            differs.append(name)
+    known = {path_key(name) for name in heads}
+    candidates = {name for name in index if in_sources(name)} | {name for name in untracked if build_input(name)}
+    extra = sorted(name for name in candidates if path_key(name) not in known and (ci / name).exists())
+    return SourceDelta(tuple(missing), tuple(sorted(differs)), tuple(extra), mtimes)
+
+
+def source_delta(engine: Path, ci: Path, head: str) -> SourceDelta:
+    """Compare the canonical HEAD build-input paths with the CI index and working bytes."""
+    index, hidden = index_blobs(ci)
+    return _source_delta(engine, ci, tree_blobs(engine, head), index, hidden, untracked_paths(ci))
+
+
+def is_reparse(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def checked_path(root: Path, name: str) -> Path:
+    parts = PurePosixPath(name).parts
+    if not parts or any(part in {"/", ".."} or "\\" in part or ":" in part for part in parts):
+        raise SyncError(f"Unsafe CI path: {name}")
+    path = root
+    for part in parts:
+        path = path / part
+        try:
+            info = path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if is_reparse(info):
+            raise SyncError(f"CI path traverses a symlink or junction: {path}")
+    return path
+
+
+def verify_worktree(engine: Path, ci: Path) -> None:
+    if not ci.is_dir() or is_reparse(ci.lstat()) or not (ci / ".git").is_file():
+        raise SyncError(f"{ci} must be a dedicated linked engine worktree")
+    checked_path(ci, ".git")
+    root, common = git(ci, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                       "--git-common-dir").decode("utf-8").splitlines()
+    main, main_common = git(engine, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                           "--git-common-dir").decode("utf-8").splitlines()
+    worktrees = paths(git(engine, "worktree", "list", "--porcelain", "-z"))
+    if (Path(root).resolve() != ci.resolve() or Path(main).resolve() != engine.resolve()
+            or Path(common).resolve() != Path(main_common).resolve()
+            or not any(entry.startswith("worktree ") and Path(entry[9:]).resolve() == ci.resolve()
+                       for entry in worktrees)):
+        raise SyncError(f"{ci} is not a linked worktree of {engine}")
+    if git(ci, "rev-parse", "--abbrev-ref", "HEAD").strip() != b"HEAD":
+        raise SyncError(f"{ci} must be a detached engine worktree")
+
+
+@contextmanager
+def worktree_lock(ci: Path, dry: bool) -> Iterator[None]:
     if dry:
-        return "would be written"
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(text.replace(b"\n", b"\r\n"))
-    return "written"
+        yield
+        return
+    admin = Path(os.fsdecode(git(ci, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
+    lock = admin / "ci_sync.lock"
+    try:
+        stream = lock.open("x", encoding="ascii")
+    except FileExistsError as exc:
+        raise SyncError(f"Another CI sync owns {lock}") from exc
+    try:
+        with stream:
+            stream.write(f"{os.getpid()}\n")
+            stream.flush()
+            yield
+    finally:
+        lock.unlink()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry", action="store_true", help="List changes without writing files")
-    parser.add_argument("--committed", action="store_true", help="Copy committed sources only")
-    parser.add_argument("--build", type=int, help="Positive release build number; omitted for a dev build")
-    args = parser.parse_args()  # Help and invalid options exit before inspecting or changing either tree.
-    dry = args.dry
-    committed = args.committed
-    build = build_number_arg(sys.argv)
-    copied, skipped, new_coop = [], [], []
-    for rel, untracked in changed_files():
-        if rel == BUILD_HEADER:
-            continue  # the build number: write_build_number below
-        if any(fnmatch.fnmatch(rel, pat) for pat in SKIP) or (committed and untracked):
-            skipped.append(rel)
-            continue
-        src = MAIN / rel
-        if not src.is_file():
-            continue
-        dst = CI / rel
-        data = head_bytes(rel) if committed else src.read_bytes()
-        if data is None:
-            skipped.append(rel)
-            continue
-        if dst.is_file() and dst.read_bytes().replace(b"\r\n", b"\n") == data.replace(b"\r\n", b"\n"):
-            continue  # already there: copying would only force a rebuild
-        if not dry:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            # a fresh write (fresh mtime), or MSBuild keeps the old .obj of an older source
-            dst.write_bytes(data)
-        copied.append(rel)
-        if rel.startswith("src/xrGame/coop/") and rel.endswith((".cpp", ".h")):
-            # the path under src/xrGame with its subfolders (coop\srv\..., coop\hostplay\...): the name alone registered
-            # a missing coop\<name> for every srv/hostplay source and broke build 58 (C1083)
-            new_coop.append(rel[len("src/xrGame/"):].replace("/", "\\"))
-    if new_coop and not dry:
-        subprocess.run([sys.executable, str(ROOT / "tools" / "vcxproj_add.py"),
-                        str(CI / "src/xrGame/xrGame.vcxproj"), "Coop", *new_coop], check=True)
-    state = write_build_number(build, dry, committed)
-    print(f"copied {len(copied)}:", *copied, sep="\n  ")
-    print(f"skipped {len(skipped)} (work in progress):", *skipped, sep="\n  ")
+def obsolete_paths(ci: Path, names: set[str], old: str) -> dict[str, bytes]:
+    """A past CI checkout and matching bytes establish ownership of a leftover."""
+    if not names:
+        return {}
+    revisions = tuple(dict.fromkeys(git(ci, "reflog", "show", "--format=%H", "HEAD").decode("ascii").splitlines()))
+    queries = [(name, f"{revision}:{name}") for name in sorted(names) for revision in revisions if revision != old]
+    if not queries:
+        return {}
+    payload = b"".join(os.fsencode(query) + b"\0" for _, query in queries)
+    rows = paths(git(ci, "cat-file", "--batch-check", "-Z", data=payload))
+    prior = {name: set() for name in names}
+    for (name, _), row in zip(queries, rows, strict=True):
+        fields = row.split()
+        if len(fields) == 3 and fields[1] == "blob" and fields[2].isdigit():
+            prior[name].add(fields[0])
+    blobs = read_blobs(ci, set().union(*prior.values()))
+    managed = {}
+    for name, oids in prior.items():
+        target = checked_path(ci, name)
+        if oids and stat.S_ISREG(target.lstat().st_mode):
+            data = target.read_bytes()
+            if any(same_bytes(data, blobs[oid]) for oid in oids):
+                managed[name] = data
+    return managed
+
+
+def write_header(path: Path, data: bytes) -> None:
+    # Replace the file atomically and leave other hard links untouched.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(data)
+        except BaseException:
+            stream.close()
+            temp.unlink()
+            raise
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def sync(engine: Path, ci: Path, *, build: int, dry: bool) -> None:
+    head = commit_id(engine)
+    verify_worktree(engine, ci)
+    with worktree_lock(ci, dry):
+        sync_head(engine, ci, head, build, dry)
+
+
+def sync_head(engine: Path, ci: Path, head: str, build: int, dry: bool) -> None:
+    old = commit_id(ci)
+    heads = tree_blobs(engine, head)
+    index, hidden = index_blobs(ci)
+    if hidden:
+        raise SyncError("CI index hides paths: " + ", ".join(sorted(hidden)))
+    changed = paths(git(ci, "status", "--porcelain=v1", "-z", "--no-renames",
+                        "--untracked-files=no", "--ignore-submodules=none"))
+    dirty = [entry[3:] for entry in changed if entry != f" M {BUILD_HEADER}"]
+    if dirty:
+        raise SyncError("CI worktree has local tracked changes: " + ", ".join(dirty))
+
+    header = checked_path(ci, BUILD_HEADER)
+    if BUILD_HEADER not in heads or BUILD_HEADER not in index or not header.is_file():
+        raise SyncError(f"CI worktree or engine HEAD is missing {BUILD_HEADER}")
+    before = header.read_bytes()
+    expected = read_blobs(engine, {heads[BUILD_HEADER], index[BUILD_HEADER]})
+    old_header = expected[index[BUILD_HEADER]]
+    new_header = expected[heads[BUILD_HEADER]]
+    if not same_build_header(before, old_header):
+        raise SyncError(f"CI worktree has a local change beyond the numeric label: {BUILD_HEADER}")
+    label = str(build).encode("ascii")
+    label_match(new_header)
+
+    untracked = untracked_paths(ci)
+    canonical = {path_key(name) for name in heads}
+    candidates = {name for name in untracked if build_input(name) and path_key(name) not in canonical}
+    managed = obsolete_paths(ci, candidates, old)
+    unexpected = sorted(untracked - managed.keys())
+    if unexpected:
+        raise SyncError("CI worktree has unexplained untracked paths: " + ", ".join(unexpected))
+
+    old_paths = {path_key(name) for name in index}
+    changed_paths = {name for name in heads.keys() | index.keys() if heads.get(name) != index.get(name)}
+    for name in sorted(changed_paths):
+        target = checked_path(ci, name)
+        key = path_key(name)
+        if key not in old_paths and target.exists() and (
+            not target.is_dir() or not any(path.startswith(key + "/") for path in old_paths)
+        ):
+            raise SyncError(f"CI worktree has an ignored checkout conflict: {name}")
+
+    print(f"engine HEAD: {head}")
+    _source_delta(engine, ci, heads, index, hidden, untracked).show()
+    if dry:
+        for name in sorted(managed):
+            print(f"would remove managed leftover: {name}")
+        for name in sorted(changed_paths):
+            if in_sources(name):
+                continue
+            action = "ADD" if name not in index else "DELETE" if name not in heads else "CHANGE"
+            print(f"{action}: {name}")
+        state = "unchanged" if old == head and not managed and before == with_label(before, label) else "would be written"
+    else:
+        if old != head:
+            if changed:
+                write_header(header, with_label(before, label_match(old_header)[2]))
+            try:
+                git(ci, "-c", f"core.hooksPath={os.devnull}", "switch", "--detach", "--no-overwrite-ignore", head)
+            except SyncError:
+                if changed and commit_id(ci) == old:
+                    write_header(header, before)
+                raise
+        current = header.read_bytes()
+        if not same_build_header(current, new_header):
+            raise SyncError(f"CI checkout did not supply the selected build header: {BUILD_HEADER}")
+        numbered = with_label(current, label)
+        state = "unchanged"
+        # Removing an input invalidates an old link even if the surviving inputs have the same bytes.
+        if numbered != current or old != head or managed:
+            write_header(header, numbered)
+            state = "written"
+        for name, data in managed.items():
+            target = checked_path(ci, name)
+            if not stat.S_ISREG(target.lstat().st_mode) or target.read_bytes() != data:
+                raise SyncError(f"Managed leftover changed during sync: {name}")
+            target.unlink()
+            print(f"removed managed leftover: {name}")
     print(f"engine build: RayLink Engine {'b%d' % build if build else 'dev'} ({BUILD_HEADER} {state})")
 
 
+def build_number(value: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", value):
+        raise argparse.ArgumentTypeError("expected a build number from 1 through 999999")
+    return int(value)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry", action="store_true", help="List changes without writing files")
+    parser.add_argument("--committed", action="store_true", help="Sync engine HEAD (also the default)")
+    parser.add_argument("--build", default=0, type=build_number, help="Positive release build number, omitted for dev")
+    args = parser.parse_args()
+    try:
+        sync(MAIN, CI, build=args.build, dry=args.dry)
+    except (SyncError, OSError) as exc:
+        print(f"ci_sync: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

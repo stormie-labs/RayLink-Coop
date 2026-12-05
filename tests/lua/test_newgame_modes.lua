@@ -7,6 +7,7 @@
 -- (coop_game_record) and the view are the real scripts; the field names are checked against the real stock script below.
 -- Not shipped. Run: tools\test_lua.cmd newgame_modes
 dofile("tests/lua/support/menu_stubs.lua")
+dofile("tests/lua/support/set_ini.lua")
 
 -- ------------------------------------------------------------------------------------------------ strings
 STRINGS, RUS = {}, {}
@@ -137,10 +138,9 @@ local STOCK_FIELDS = {
 	{ "ck_survival", "check_survival" }, { "ck_warfare", "check_warfare" },
 }
 do
-	local fh = io.open(REF .. "scripts/ui_mm_faction_select.script", "rb")
-	if not fh then
-		print("  note: the stock script is not here (" .. REF .. "), field names not checked against it")
-	else
+	-- the stock screen is the model: a missing stock input fails the run (TEST-3) instead of skipping the check
+	local fh = assert(io.open((stock_script("ui_mm_faction_select")), "rb"))
+	do
 		local src = fh:read("*a")
 		fh:close()
 		local missing = {}
@@ -508,8 +508,8 @@ local tab_texts = {}
 for _, tab in ipairs(view.tabs) do tab_texts[#tab_texts + 1] = view.buttons[tab].text end
 check(table.concat(tab_texts, "|") == "Death|Party|World|Saves|Other", "the strip: " .. table.concat(tab_texts, "|"))
 check(view.tab == "death" and view.scrolls.death.shown and not view.scrolls.world.shown, "the first tab is open")
-check(#view.rows.death == 13 and #view.rows.party == 19 and #view.rows.world == 15 and #view.rows.saves == 2,
-	"rows: 13 / 19 / 15 (no addon) / 2")
+check(#view.rows.death == 14 and #view.rows.party == 19 and #view.rows.world == 15 and #view.rows.saves == 2,
+	"rows: 14 / 19 / 15 (no addon) / 2")
 check(view.rows.death[1].list.parent == view.rows.death[1].row and d.registered[view.rows.death[1].name] == view.rows.death[1].list,
 	"a combo sits in its row and is registered in the dialog")
 check(d.coop_hint and d.coop_hint.text == STRINGS.st_coop_newgame_hint and d.coop_hint.shown ~= false, "the hint is under the block")
@@ -521,8 +521,18 @@ check(DEFAULTS["c|coop_death_mode"] == "checkpoint", "changing the view does not
 view.values["c|coop_death_mode"] = "checkpoint"
 check(d.coop_snapshot_at ~= nil and d.coop_snapshot_at:find("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d$") ~= nil, "the time of the snapshot is taken: " .. tostring(d.coop_snapshot_at))
 view:select("other")
+ini_sys = set_ini("anomaly") -- a plain install: its main menu has no mod settings menu
+view:refresh()
+check(view.page_text.other.text == string.format(STRINGS.st_coop_newgame_other_plain, "2", d.coop_snapshot_at),
+	"'other' in a plain install: the number of other options (2) and the time: " .. tostring(view.page_text.other.text))
+check(not view.page_text.other.text:find("MCM", 1, true) and not view.page_text.other.text:find("Mod settings", 1, true),
+	"no word of MCM or a mod settings menu where there is none")
+ini_sys = set_ini("gamma") -- a build whose set declares that menu
+view:refresh()
 check(view.page_text.other.text == string.format(STRINGS.st_coop_newgame_other, "2", "1", d.coop_snapshot_at),
-	"'other': the number of other options (2), of the addons' (1) and the time: " .. tostring(view.page_text.other.text))
+	"'other' where the menu is: also the addons' options (1): " .. tostring(view.page_text.other.text))
+ini_sys = nil
+view:refresh()
 view:select("saves")
 check(view.note_text.saves.text == STRINGS.st_coop_newgame_saves_note, "'saves' ends with its note")
 view:select("death")
@@ -893,10 +903,14 @@ for _, lang in ipairs({ { "eng", STRINGS }, { "rus", RUS } }) do
 	check(fits(tbl.st_coop_newgame_hint, font.W16, g.text_gs_hint.w), lang[1] .. ": the hint is one line ("
 		.. font.width(font.W16, tbl.st_coop_newgame_hint) .. " of " .. g.text_gs_hint.w .. " units)")
 	if tight(tbl.st_coop_newgame_hint, font.W16, g.text_gs_hint.w) then tight_list[#tight_list + 1] = lang[1] .. " hint" end
-	local other = string.format(tbl.st_coop_newgame_other, "123", "456", "2026-10-23 20:50")
-	local lines = font.lines(font.W16, other, g.text_gs_line.w)
 	local room = math.floor(g.scroll_gs.h / 20)
-	check(lines <= room, lang[1] .. ": the text of 'other' takes " .. lines .. " lines of " .. room)
+	for _, variant in ipairs({ { "st_coop_newgame_other", "123", "456" }, { "st_coop_newgame_other_plain", "123" } }) do
+		local args = { unpack(variant, 2) }
+		args[#args + 1] = "2026-10-23 20:50"
+		local other = string.format(tbl[variant[1]], unpack(args))
+		local lines = font.lines(font.W16, other, g.text_gs_line.w)
+		check(lines <= room, lang[1] .. ": the text of " .. variant[1] .. " takes " .. lines .. " lines of " .. room)
+	end
 	local note_lines = font.lines(font.W16, tbl.st_coop_newgame_saves_note, g.text_gs_line.w)
 	check(note_lines <= 2, lang[1] .. ": the note of 'saves' takes " .. note_lines .. " lines (two at most, with the two rows above it)")
 end
@@ -1007,6 +1021,11 @@ do
 	check(#unused == 0, "no string of the file is left unused (" .. table.concat(unused, ",") .. ")")
 	check(STRINGS.st_coop_newgame_other:find("%%s.*%%s.*%%s") ~= nil and RUS.st_coop_newgame_other:find("%%s.*%%s.*%%s") ~= nil,
 		"the text of 'other' has three %s (options, addons' options, time) in both languages")
+	for _, tbl in ipairs({ STRINGS, RUS }) do
+		local plain = tbl.st_coop_newgame_other_plain or ""
+		local _, n = plain:gsub("%%s", "")
+		check(n == 2 and not plain:find("MCM", 1, true), "the text of 'other' without the menu has two %s (options, time) and no MCM")
+	end
 end
 
 print("== the title typed in the Co-op window")

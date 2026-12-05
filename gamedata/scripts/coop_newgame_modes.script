@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the new game screen of a co-op host (gamedata\scripts\coop_newgame_modes.script), owner's rulings of
 	2026-10-23. The stock screen (ui_mm_faction_select.UINewGame, tab "Modes") offers things that do not work in co-op or are
@@ -64,10 +65,7 @@ local function coop_api()
 	return rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
 end
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-newgame] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-newgame]")
 
 -- a step that may fail must not stop the ones after it
 local function try(what, f, ...)
@@ -291,6 +289,12 @@ local function count_other(values)
 	return n_o, n_m
 end
 
+-- Does the main menu of this install have a mod settings menu? Declared by the build that has one, in its set.
+local function mod_settings_menu()
+	local section = "coop_game_menus"
+	return ini_sys ~= nil and ini_sys:section_exist(section) and ini_sys:r_bool_ex(section, "mod_settings_menu", false) == true
+end
+
 local function build_block(dlg)
 	local xml = CScriptXmlInit()
 	xml:ParseFile("ui_coop_newgame.xml") -- ui_coop_newgame_16.xml on wide screens
@@ -306,7 +310,12 @@ local function build_block(dlg)
 		pages = {
 			other = function()
 				local n_o, n_m = count_other(values)
-				return string_format(tr("st_coop_newgame_other"), tostring(n_o), tostring(n_m), dlg.coop_snapshot_at)
+				-- the mod settings part only where the main menu has that menu: a build that has it declares so in its
+				-- set ([coop_game_menus] mod_settings_menu); a plain install has none
+				if mod_settings_menu() then
+					return string_format(tr("st_coop_newgame_other"), tostring(n_o), tostring(n_m), dlg.coop_snapshot_at)
+				end
+				return string_format(tr("st_coop_newgame_other_plain"), tostring(n_o), dlg.coop_snapshot_at)
 			end,
 		},
 		notes = { saves = "st_coop_newgame_saves_note" },

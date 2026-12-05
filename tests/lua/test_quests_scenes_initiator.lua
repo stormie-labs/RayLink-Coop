@@ -33,53 +33,10 @@ local function cut(text, header)
 	return text:sub(a, b + 3)
 end
 
--- The parts of the GAMMA function this unit is about, for a tree without the review corpus.
-local WISH_SHAPE = [[
-function make_a_wish(actor, npc, p)
-	disable_info("drx_sl_on_find_wish_granter")
-	local list = {}
-	list[1] = function() error(game.translate_string("st_zone_disappeared"), 2) end
-	list[2] = function() give_info("actor_made_wish") give_info("actor_made_wish_for_control") end
-	list[4] = function()
-		local sim = alife()
-		local pos, lid, gid = db.actor:position(), db.actor:level_vertex_id(), db.actor:game_vertex_id()
-		ini_sys:section_for_each(function(section)
-			local cost = ini_sys:r_float_ex(section, "cost")
-			if cost and cost > 0 and ini_sys:r_float_ex(section, "inv_grid_x") then sim:create(section, pos, lid, gid, AC_ID) end
-		end)
-		local function remove_backpack()
-			db.actor:iterate_inventory(function(_, itm)
-				if itm:section() == "itm_actor_backpack" or itm:section() == "itm_backpack" then alife_release_id(itm:id()) end
-			end, db.actor)
-		end
-		CreateTimeEvent(0, "remove_backpack", 1, remove_backpack, 0)
-		give_info("actor_made_wish_for_riches")
-		give_info("actor_made_wish")
-	end
-	list[5] = function()
-		local se = alife():actor()
-		local data = utils_stpk.get_actor_data(se)
-		if data then
-			data.specific_character = "actor_zombied"
-			utils_stpk.set_actor_data(data, se)
-		end
-		set_actor_true_community("zombied")
-		give_info("actor_made_wish_immortal")
-		give_info("actor_made_wish")
-		inc_faction_goodwill_to_actor(db.actor, nil, { "monolith", 5000 })
-		inc_faction_goodwill_to_actor(db.actor, nil, { "zombied", 5000 })
-		ChangeLevel(vector():set(266.99, 0.00, -131.07), 310937, 181, VEC_ZERO)
-	end
-	if character_community(db.actor) == "actor_zombied" or character_community(db.actor) == "actor_monolith" then
-		list[5] = nil
-		ui_dyn_msg_box.multi_choice(list, "st_wish_1", "st_wish_2", "st_wish_3", "st_wish_4", "st_wish_99")
-	else
-		ui_dyn_msg_box.multi_choice(list, "st_wish_1", "st_wish_2", "st_wish_3", "st_wish_4", "st_wish_5", "st_wish_99")
-	end
-end
-]]
-local WISH_SRC = cut(read("temp/review/corpus/merged/xr_effects.script"), "function make_a_wish(") or WISH_SHAPE
-print(WISH_SRC == WISH_SHAPE and "== make_a_wish: the shape (no review corpus)" or "== make_a_wish: the merged GAMMA file")
+-- make_a_wish as each script variant runs it (script_sets.lua game_script: a build's replacement, else the stock one)
+dofile("tests/lua/support/script_sets.lua")
+local WISH_PATH = game_script("xr_effects")
+local WISH_SRC = assert(cut(read(WISH_PATH), "function make_a_wish("), WISH_PATH .. ": make_a_wish")
 
 -------------------------------------------------------------------------------
 -- One process. kind: an S4 set name, or "client" (a player's machine: a copy of the world)

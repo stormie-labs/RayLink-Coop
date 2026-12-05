@@ -1,5 +1,6 @@
 -- World parity sound H1, M3 (coop_world_fight.script): the fighter list of each player, the hit handlers of mods on the
--- attacker's machine; routing R2, R6, R8 (coop_world_compat.script). Run: tools\test_lua.cmd world_fight
+-- attacker's machine; routing R2 (coop_world_compat.script), R6 and R8 (coop_mods_dotmarks, coop_mods_tb_safe_zones).
+-- Run: tools\test_lua.cmd world_fight
 dofile("tests/lua/support/harness_world.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
@@ -162,6 +163,11 @@ do
 	local CH, CC = load_script(H, "coop_world_compat"), load_script(C, "coop_world_compat")
 	CH.on_game_start()
 	CC.on_game_start()
+	-- the safe zones and the player-mark filter are their mods' adapters (axr_main starts them before coop_world_compat)
+	for _, M in ipairs({ H, C }) do
+		load_script(M, "coop_mods_dotmarks")._test.start_marks()
+		load_script(M, "coop_mods_tb_safe_zones")._test.patch_tb()
+	end
 
 	C.fire("actor_on_info_callback", C.env.db.actor, "ui_pda")
 	check(C.ranks == 1, "a client raises the PDA: the rankings are asked for")

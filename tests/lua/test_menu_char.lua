@@ -1,5 +1,5 @@
 -- Anomaly Coop temp test (W4 menu): coop_menu_char.script - new character offer, choice window, host check and
--- kit. Real configs\items\settings\new_game_loadouts.ltx from anomaly-ref, engine/UI stand-ins. Not shipped.
+-- kit. Real configs\items\settings\new_game_loadouts.ltx of the stock configs, engine/UI stand-ins. Not shipped.
 -- Game settings patch T7 (docs/GAME_SETTINGS.md section 8): the faction is the world's, the client does not choose it;
 -- the kit is bought from that faction's list only; join_spawn says where the new player appears.
 dofile("tests/lua/support/menu_stubs.lua")
@@ -191,6 +191,10 @@ function utils_ui.UIHint() return { Update = function(_, txt) HINT = txt end } e
 
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
+load_module("coop_util") -- again, now that `coop` stands in: the engine has it before any script
+load_module("coop_allies")
+load_module("coop_economy_core")
+load_module("coop_economy_mdata") -- a character made before the world gets his kit's bolts in his record there
 local mc = load_module("coop_menu_char")
 check(coop_main.handlers["menu.char_offer"] and coop_main.handlers["menu.new_character"]
 	and coop_main.handlers["menu.char_result"], "event handlers registered at load")
@@ -494,10 +498,14 @@ check(picks[1] == 4 and #picks == 1 and s5.id == "construction_site", "one of th
 print("== host: plan and make a character before the world")
 MODE = "host"
 ECO = 1
+local vertex_reads = 0
 function game_graph()
 	return {
 		valid_vertex_id = function(_, gv) return GV_LEVEL[gv] ~= nil end,
-		vertex = function(_, gv) return { level_id = function() return GV_LEVEL[gv] end } end,
+		vertex = function(_, gv)
+			vertex_reads = vertex_reads + 1
+			return { level_id = function() return GV_LEVEL[gv] end }
+		end,
 	}
 end
 INFOS = { story_mode_disabled = true }
@@ -509,6 +517,24 @@ local host_actor = {
 }
 db.actor = host_actor
 math.random = function(n) return n and 1 or 0.5 end
+
+do
+	-- The Co-op host chooses the start using its own actor's map and the engine's graph.
+	local graph, actor_vertex = game_graph, host_actor.game_vertex_id
+	game_graph = nil
+	check(mc.host_start("bandit") == nil, "Co-op: no graph binding gives no start")
+	game_graph = function() return nil end
+	check(mc.host_start("bandit") == nil, "Co-op: an unavailable graph gives no start")
+	game_graph = function() error("graph unavailable") end
+	local ok, start = pcall(mc.host_start, "bandit")
+	check(ok and start == nil, "Co-op: a graph lookup error gives no start")
+	game_graph = graph
+	host_actor.game_vertex_id = function() return 65535 end
+	local reads_before = vertex_reads
+	check(mc.host_start("bandit") == nil and vertex_reads == reads_before,
+		"Co-op: an invalid game vertex gives no start without reading the vertex")
+	host_actor.game_vertex_id = actor_vertex
+end
 
 JOIN_SPAWN = "faction_start" -- the starts of the faction, as before join_spawn (the default is the host)
 local plan = mc.host_plan_character(1, "bandit", "wpn_ak74_old")
@@ -647,7 +673,15 @@ SE[500] = {}
 
 SE_OBJ = {}
 function alife_object(id) return SE_OBJ[id] end
-SE_OBJ[900] = { id = 900, position = { x = 106.27, y = -2.86, z = -1.75 }, m_level_vertex_id = 436975, m_game_vertex_id = 440 }
+-- the world's m_data: the players' records (coop_peer_mdata) of coop_economy_mdata
+STORAGE = {}
+alife_storage_manager = { get_state = function() return STORAGE end }
+-- a server object of a player's character: its name is the section's with the id, as the engine names a new entity
+local function character_se(id)
+	return { id = id, name = function() return string.format("coop_player_avatar%04d", id) end }
+end
+SE_OBJ[900] = character_se(900)
+SE_OBJ[900].position, SE_OBJ[900].m_level_vertex_id, SE_OBJ[900].m_game_vertex_id = { x = 106.27, y = -2.86, z = -1.75 }, 436975, 440
 CALLBACKS.se_stalker_on_spawn({ id = 900, section_name = function() return "coop_player_avatar" end,
 	name = function() return "coop_player_avatar0900" end })
 check(mc.is_new(900), "the engine's spawn marks it new")
@@ -668,6 +702,14 @@ for _, c in ipairs(CREATED) do made[#made + 1] = c.sec .. (c.ammo and ("x" .. c.
 local made_s = table.concat(made, ",")
 check(made_s:find("trenchcoat_outfit", 1, true) and made_s:find("wpn_ak74_old", 1, true)
 	and made_s:find("ammo_5.45x39_fmjx30", 1, true), "faction kit + bought + ammo (" .. made_s .. ")")
+local rec900 = STORAGE.coop_peer_mdata and STORAGE.coop_peer_mdata[900]
+local kit_bolt -- the bolt of the bandit kit (the stock bolt class: bolt, bolt_bullet)
+for _, s in ipairs(mc.read_kit("bandit", 1).free) do
+	if s == "bolt" or s == "bolt_bullet" then kit_bolt = s end
+end
+check(kit_bolt and not ("," .. made_s .. ","):find("," .. kit_bolt .. ",", 1, true) and rec900
+	and rec900.keys.bolt_slot == kit_bolt,
+	"the kit's bolt is not made into the offline character: it is in his bolts record, in the slot (" .. tostring(kit_bolt) .. ")")
 check(#RELEASED == 0, "nothing released by Lua: the engine strips the profile's supplies before")
 check(#MONEY_CALLS == 1 and MONEY_CALLS[1].fn == "money_set" and MONEY_CALLS[1].peer == 1 and MONEY_CALLS[1].n == 1000
 	and MONEY_CALLS[1].ok, "the faction's money on the host ledger")
@@ -894,17 +936,18 @@ check(not gj.shown, "the session ended (kicked, host gone): the window closes")
 print("== client: where the character appears (owner, live test 2026-10-23: Clear Sky came up in the rookie village)")
 -- Until split levels (F3a) every player is on the host's map. GAMMA gives Clear Sky two starts: hidden_base on the Great
 -- Swamps and rookie_village on Cordon; the host was on Cordon, so the village was used, and the window did not say so.
+local STARTS_GAMMA = dofile("tests/lua/support/scratch.lua") .. "menu_char_gamma_starts.ltx"
 do
 	local fh = assert(io.open(STOCK_STARTS, "r"))
-	local stock_src = fh:read("*a")
+	local stock_src = fh:read("*a"):gsub("\r\n", "\n")
 	fh:close()
 	local gamma_src, n_csky = stock_src:gsub("(%[csky_start_locations%][^\n]*\n)", "%1rookie_village = l01_escape\n")
 	check(n_csky == 1, "GAMMA start list for the test: Clear Sky also starts in the rookie village")
-	local out = assert(io.open("temp/menu_char_gamma_starts.ltx", "w"))
+	local out = assert(io.open(STARTS_GAMMA, "w"))
 	out:write(gamma_src)
 	out:close()
 end
-STARTS_FILE = "temp/menu_char_gamma_starts.ltx"
+STARTS_FILE = STARTS_GAMMA
 SESSION = { active = true, phase = "receiving-world", nick = "Guest" }
 db.actor = nil
 do
@@ -976,7 +1019,12 @@ local server_kind, server_starts = mg.start_preview("csky", "", false)
 check(server_kind == "start" and #server_starts.here > 0 and #server_starts.away == 0,
 	"server offer without a host map lists the faction's starts")
 
--- the string tables: every id in both languages, CRLF kept, the Russian one in cp1251
+local function uniform_line_ends(text)
+	local _, crlf = text:gsub("\r\n", "")
+	local _, lf = text:gsub("\n", "")
+	return lf > 0 and (crlf == 0 or crlf == lf)
+end
+-- the string tables: every id in both languages, uniform line ends, the Russian one in cp1251
 for _, lang in ipairs({ "eng", "rus" }) do
 	local fh = assert(io.open(ROOT .. "configs/text/" .. lang .. "/st_coop_menu.xml", "rb"))
 	local src = fh:read("*a")
@@ -984,7 +1032,7 @@ for _, lang in ipairs({ "eng", "rus" }) do
 	for _, id in ipairs({ "start", "camp", "near", "camp_or_near" }) do
 		check(src:find('<string id="st_coop_char_where_' .. id .. '">', 1, true) ~= nil, lang .. " has st_coop_char_where_" .. id)
 	end
-	check(src:find("\r\n", 1, true) ~= nil and not src:find("[^\r]\n"), lang .. " string table keeps CRLF line ends")
+	check(uniform_line_ends(src), lang .. " string table has uniform line ends")
 	check(not src:find("st_coop_char_start_faction", 1, true) and not src:find("st_coop_char_start_camp", 1, true),
 		lang .. ": the strings of the old start line are gone")
 	if lang == "rus" then
@@ -1313,7 +1361,7 @@ CALLBACKS = {}
 local mb = load_module("coop_menu_char")
 mb.on_game_start()
 -- a client's character made before the world: the engine passes kit = false (coop_hardcore_new_kit off)
-SE_OBJ[910] = { id = 910 }
+SE_OBJ[910] = character_se(910)
 CALLBACKS.se_stalker_on_spawn({ id = 910, section_name = function() return "coop_player_avatar" end,
 	name = function() return "coop_player_avatar0910" end })
 for i = #MONEY_CALLS, 1, -1 do MONEY_CALLS[i] = nil end
@@ -1323,7 +1371,7 @@ check(okb == true and moneyb == 0 and givenb == 0 and #CREATED == 0, "no kit: no
 check(#MONEY_CALLS == 1 and MONEY_CALLS[1].fn == "money_set" and MONEY_CALLS[1].peer == 1 and MONEY_CALLS[1].n == 0
 	and MONEY_CALLS[1].ok, "no faction money: his balance on the ledger is 0")
 check(not mb.is_new(910) and SE[910].coop_new_char_hook == nil, "made: not new, and no mods' starter kit either")
-SE_OBJ[911] = { id = 911 }
+SE_OBJ[911] = character_se(911)
 CALLBACKS.se_stalker_on_spawn({ id = 911, section_name = function() return "coop_player_avatar" end,
 	name = function() return "coop_player_avatar0911" end })
 for i = #MONEY_CALLS, 1, -1 do MONEY_CALLS[i] = nil end
@@ -1404,7 +1452,7 @@ db.actor = nil
 command_line = nil
 STASH = {}
 
--- T7: the table of the world's faction texts: every id in both languages, CRLF kept, the Russian one in cp1251
+-- T7: the table of the world's faction texts: every id in both languages, uniform line ends, the Russian one in cp1251
 print("== T7: string table st_coop_char_world.xml")
 for _, lang in ipairs({ "eng", "rus" }) do
 	local fh = assert(io.open(ROOT .. "configs/text/" .. lang .. "/st_coop_char_world.xml", "rb"))
@@ -1414,7 +1462,12 @@ for _, lang in ipairs({ "eng", "rus" }) do
 		"st_coop_char_world_info_join", "st_coop_char_world_info_bare" }) do
 		check(src:find('<string id="' .. id .. '">', 1, true) ~= nil, lang .. " has " .. id)
 	end
-	check(src:find("\r\n", 1, true) ~= nil and not src:find("[^\r]\n"), lang .. " world table keeps CRLF line ends")
+	local function uniform_line_ends(text) -- the first copy lives in an earlier block
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return lf > 0 and (crlf == 0 or crlf == lf)
+	end
+	check(uniform_line_ends(src), lang .. " world table has uniform line ends")
 	check(src:find('<?xml version="1.0" encoding="windows-1251"?>', 1, true) == 1, lang .. " world table declares windows-1251")
 	check(src:find("%s", 1, true) ~= nil, lang .. " world table keeps its %s")
 	if lang == "rus" then

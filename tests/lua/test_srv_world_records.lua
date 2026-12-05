@@ -1,12 +1,11 @@
 -- Dev 57 G16-4: two map authorities and a world save, using the real share transport.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
+-- the script as each script variant runs it (script_sets.lua game_script: a build's replacement, else the stock one)
 local function stock(M, name)
-	local file = name .. ".script"
-	local path = "temp/review/corpus/merged/" .. file
-	local f = loadfile(path)
-	if not f then f = assert(loadfile("../anomaly-ref/unpacked/scripts/" .. file)) end
+	local f = assert(loadfile((game_script(name))))
 	local mod = setmetatable({}, { __index = M.env })
 	M.env[name] = mod
 	setfenv(f, mod)()
@@ -68,7 +67,7 @@ local function boot(mode, peer, map)
 	modes.live(load_script(M, "coop_mode"), function(name) return load_script(M, name) end)
 	load_script(M, "coop_mods_core")
 	load_script(M, "coop_trust")
-	e.coop_trust.reset_for_test({ default = "log" })
+	e.coop_trust._test.reset({ default = "log" })
 	load_script(M, "coop_quests_core")
 	load_script(M, "coop_npc_players")
 	stock(M, "xr_bribe")

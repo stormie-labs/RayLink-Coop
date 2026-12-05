@@ -137,13 +137,13 @@ local function setup(M, set)
 	end
 	E.coop_mods_core = load_script(M, "coop_mods_core")
 	E.coop_trust = load_script(M, "coop_trust")
-	E.coop_trust.reset_for_test({ default = "refuse" })
+	E.coop_trust._test.reset({ default = "refuse" })
 	E.coop_quests_punch = load_script(M, "coop_quests_punch")
 	E.coop_quests_punch.on_game_start()
 	E.coop_npc_logic = load_script(M, "coop_npc_logic")
 	E.coop_npc_logic.on_game_start()
 	M.fire("actor_on_first_update")
-	if set == "hostplay" or set == "srv_map" then E.coop_npc_logic._set_host_on(true) end
+	if set == "hostplay" or set == "srv_map" then E.coop_npc_players.host_on = function() return true end end
 end
 
 local function zone(M)
@@ -308,7 +308,7 @@ local function run_scene(set, second_map)
 		label .. " s42:4 the decider records a use of no NPC stalker through coop_trust")
 	NOW = NOW + 2000
 	local trust = host.env.coop_trust
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	host.env.coop.life_of = function(id) return id == client_body and "wounded" or "alive" end
 	local logs = #host.log
 	client.env.coop_mods_core.to_host("npc_abuse_use", { i = npc_id })
@@ -331,7 +331,7 @@ local function run_scene(set, second_map)
 	local reach = trust.status().npc_abuse_reach
 	check(abuse.abuse_value == 8 and reach and reach.failed == 0, label .. " REP-TRUST: USE passes at 2.5 m")
 	body._pos = vec(27, 0, 0)
-	trust.reset_for_test({ default = "refuse" })
+	trust._test.reset({ default = "refuse" })
 	logs = #host.log
 	client.fire("on_key_press", client.env.key_bindings.kUSE)
 	dispatch()

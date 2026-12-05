@@ -1,0 +1,33 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	G.A.M.M.A. Radiation Effects Overhaul: grok_progressive_rad_damages.
+
+	A co-op respawn is a fresh body (coop_mods_core "actor_respawned"). The engine clears the dose, but the mod leaves
+	grok_rads at 1 until another radiation cough roll, and the injury mod reads it to skip injury damage even with zero
+	dose: the respawn resets the mod's state and removes its cough blur effectors. The separate co-op contusion stays: its
+	stamina penalty is part of respawning.
+--]]
+local api = rawget(_G, "coop")
+local core = coop_mods_core
+
+local pcall = pcall
+
+local function radiation_fresh()
+	local r = core.mod("grok_progressive_rad_damages")
+	if not r then return end
+	r.grok_rads, r.coughing, r.coughing_time, r.tg = 0, false, 0, nil
+	-- This mod picks one of these IDs for its cough blur.
+	for id = 645808, 645820 do pcall(level.remove_pp_effector, id) end
+end
+
+local function on_respawned()
+	if not db.actor then return end
+	local ok, e = pcall(radiation_fresh)
+	if not ok then core.report("respawn", "radiation", e) end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not api then return end
+	core.listen("actor_respawned", on_respawned)
+end

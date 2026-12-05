@@ -1,7 +1,6 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
-	Anomaly Coop - NPC group (W4 "npc"): companions for every player (SPEC R-4.3).
-	Port of the behaviour of xrRazom 1.4 xrr_patch_companions, extended: a client's companion follows that
-	client, not the host (xrRazom put every companion in the host's squad).
+	Anomaly Coop - NPC group: companions for every player. A client's companion follows that client, not the host.
 
 	Companions are squads in the host's ALife (axr_companions). A client's dialog runs on the client, where
 	the squads are frozen copies, so:
@@ -11,23 +10,23 @@
 	  with "the actor" = the player's proxy (dropped where that player stands). While a companion of a client thinks (axr_beh), "actor" in its logic is that client's
 	  proxy: it follows, covers and keeps distance to its own player. The leader is saved with the game.
 	  The NPC flags the dialogs read (npcx_is_companion, npcx_beh_*) are mirrored to every player (npc.comp_info): a companion
-	  is the group's. Every player gives it orders and uses its inventory (owner 2026-11-01); control says whom it follows.
-	Recruit (Ruling F2-34, F2 T12 round 2): the host takes it only if that player held the talk lock of the NPC, or of
+	  is the group's. Every player gives it orders and uses its inventory; control says whom it follows.
+	Recruit: the host takes it only if that player held the talk lock of the NPC, or of
 	  another member of its squad, now or in the last 5 s (coop.talk_recent). The stock recruit conditions live in the
 	  dialog, which runs on the client; without a talk a modified client could recruit any free squad in 15 m and
-	  open its inventory (F2-32b: one's own companion's inventory needs no talk). 5 s and not "holds now": the host
+	  open its inventory (one's own companion's inventory needs no talk). 5 s and not "holds now": the host
 	  applies the DialogUnlock of the closing talk window in the session update, before the npc.comp event reaches Lua.
 	Companions a task gives (setup_companion_task, add_task_companion, add_speaker_companion, add_special_squad,
 	  nta_utils.spawn_companion_squad) join the player the task was taken by (coop_tasks.reward_peer): the squads such
 	  a call adds are led by his proxy. add_speaker_companion takes the giver of the request for the speaker (the host
 	  is not talking while a client takes the task).
-	Control (owner's request 2026-11-01): a companion squad follows one leader, a player. Only he dismisses it (dm_companion_leave,
+	Control: a companion squad follows one leader, a player. Only he dismisses it (dm_companion_leave,
 	  any other player gets refused, with the reason; the same action in a story's dialog, the Fanatic's training, is anybody's in a talk with it, and the
 	  story's next recruit gives the companion back to who led it), the other orders are everybody's. The leader hands it to another
 	  player (a line of the companion's list of commands, then a line per player; a character with no such list, the Fanatic, has the
 	  dialog dm_coop_companion_hand), any other player takes it (the dialog dm_coop_companion_take, modxml_coop_companions). The host
 	  decides (host_lead, its own dialog takes the same path): the asker must be a player of the session, the NPC a living companion
-	  within 15 m, and only the leader hands over. Control passes between players of one level (owner 2026-11-02): a player of another
+	  within 15 m, and only the leader hands over. Control passes between players of one level: a player of another
 	  level stays in the list, says so, and the process that leads the level refuses by the engine's table (coop.levels.level_of_player);
 	  a story's NPC of a task the same.
 	  Both players get a short message. leaders[] holds the character (a proxy id, which a character keeps in the save); a
@@ -38,15 +37,15 @@
 	  "passes to the host for good": nobody finds his companions gone after a reconnect, and over "waits for him": the group
 	  is not left with idle companions.
 	Every "the actor" of a companion is its leader:
-	  axr_beh and the combat of Useful Idiots run with_identity; Useful Idiots' follower list is per leader (formations);
-	  who is an enemy (on_enemy_eval) is judged for the leader; offline travel: get_current_task of a squad that goes to
+	  axr_beh runs with_identity, and so do the mods' companion code their adapters hand to it (lead_for, led_here);
+	  who is an enemy (a mod's on_enemy_eval rule, offer_enemy_eval) is judged for the leader; offline travel: get_current_task of a squad that goes to
 	  "the actor" (target 0, the stock's scripted_target) goes to the leader instead, and Useful Idiots' offline rule stays;
 	  the keys, the wheel, the panel and the squad list of the host cover the squads he leads (filtered companion_squads,
 	  own_squads_only); a client's orders reach his companions at any distance; a client's go-to key: npc.comp_go.
 	  A group's level change: nothing to do. The stock on_level_changing puts the squads at the group's arrival, and the engine
 	  puts every mover's character there too (host_place_movers), a late one next to the host (bring_proxy_to_level).
 	  Inventory: one backpack for the group. The host's stock table is the truth, a client's moves go there (npc.comp_item), the
-	  list goes to every player (npc.comp_items), so what one gave another can take; F2-32b reads is_group_companion.
+	  list goes to every player (npc.comp_items), so what one gave another can take; the inventory rule reads is_group_companion.
 	Split levels (docs\SPLIT_LEVELS.md 7a): leaders[] and the stock's table are the business of the process that leads the squad's level.
 	  A map server's actor is a ghost: a companion with no leader here goes to the nearest player (follows). Its leaders go up into the
 	  world server's save and down onto a new map server (coop_srv_levels_share). A squad claimed by a task on a map server's level goes there
@@ -57,10 +56,13 @@
 	  world server took it, npc.comp_drop with m; the save keeps the owner of a squad on its way); a squad the stock forbids to teleport
 	  (told to wait, the Fanatic) stays and keeps its leader's entry. A map server does this with nobody left on its level too; the world
 	  server stands in for a level nobody leads (a level entered together leaves a squad behind while its leader comes along).
-	A client's "my companions" (list_actor_squad_by_id, NPC.getCompanions) are the NPCs npc.comp_info says he controls: the stock table
-	  is empty or false there. Not covered: the stock's panel on a client (activate_hud is an axr_companions callback, host), the
-	  orders of Useful Idiots' wheel and keys on a client (this file forwards none of them), unstuck()'s distance to the host, the overweight
-	  gate on a client.
+	A client's "my companions" (list_actor_squad_by_id, a mod's list through client_own_ids) are the NPCs npc.comp_info says he
+	  controls: the stock table is empty or false there. Not covered: the stock's panel on a client (activate_hud is an axr_companions
+	  callback, host), unstuck()'s distance to the host, the overweight gate on a client.
+	Hooks for the adapters of the mods that extend the companions (MOD-5): set_go_key (the client's go-to key), set_go_order (a
+	  member's go-to on the host), offer_enemy_eval (who is an enemy, run as the leader), set_travel_rule (do his squads travel with
+	  him on a trip on his map); the questions lead_for, led_here, client_own_ids, players_lead, players_lead_anywhere, own_squads
+	  and the action bring_now.
 
 	Events (ids in host numbering):
 	  npc.comp       client -> host  { f = "module.function", i = npc, d = dialog id }
@@ -73,21 +75,19 @@
 	  npc.comp_item  client -> host  { i = npc, o = item, g = true: gave, false: took }
 	  npc.comp_items host -> client  { i = npc, s = "id,id,...": what the group may take back }
 	  npc.comp_bring client -> the authority of his level  {}: he just moved on his map by a trip, his following squads come to him;
-	                 { f = true }: FFT's companion key (bring_companions_to_actor(true)): they come at once, past FFT's switch (G12-1)
+	                 { f = true }: a mod's companion key (bring_now): they come at once, past the trip rule
 	  The count of companions per player (npc.comp_count) and G_FLAT's individual recruit (npc.comp_one): coop_npc_companions_hire.
-	A trip on one's own map (Fair Fast Travel, backpack travel, a guide, a "yes" to another player's trip; coop_economy_travel calls
+	A trip on one's own map (a fast travel, backpack travel, a guide, a "yes" to another player's trip; coop_economy_travel calls
 	  bring_mine): the squads the traveller leads that may follow (may_follow: not told to wait, not a hostage), less a member that waits,
-	  come to him, as FFT's bring_companions_to_actor does in single player, and only while FFT's switch (companions_travel_with_actor) is
-	  on. The authority moves them: the host's own at once; a client's from his word, which carries nothing it trusts: the squads are those
-	  the sender's character leads, the place is that character as the authority sees it, once its view of him moved (it lags a snapshot)
-	  or after BRING_WAIT_MS. FFT's own walk over the stock table runs on the host for the squads he leads only (wrap_fft), on a client for
-	  none (his table is no truth).
+	  come to him, and only while the trip rule a mod's adapter set says so (set_travel_rule); without one (the stock fast travel moves
+	  only the actor) nobody is brought on such a trip. The authority moves them: the host's own at once; a client's from his word, which
+	  carries nothing it trusts: the squads are those the sender's character leads, the place is that character as the authority sees
+	  it, once its view of him moved (it lags a snapshot) or after BRING_WAIT_MS.
 	Stock functions wrapped: dialogs_axr_companion.<the actions below>, is_not_actor_companion,
 	dm_init_is_actor_companion, dialogs_lostzone and dialogs_agr_u companion setters (if present),
 	axr_beh.action_beh.execute, sim_squad_scripted:get_current_task, axr_companions.cycle_state, move_to_point,
 	list_actor_squad_by_id, get_nearby_companion, is_assigned_item, is_assigned_companion, transfer_item, companion_squad_can_teleport,
-dismiss_special_squad; xr_effects.force_talk; of Useful Idiots
-	NPC.getCompanions, getTargetCompanion, the surge patch's companion helpers, onEvalEnemy, its combat actions.
+	dismiss_special_squad; xr_effects.force_talk; the enemy rule offered by a mod's adapter (offer_enemy_eval).
 --]]
 
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
@@ -95,7 +95,6 @@ local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber,
 local TAG = "companions"
 local P -- coop_npc_players
 
-local function log(fmt, ...) P.log(TAG, fmt, ...) end
 local function report(what, err) P.report(TAG, what, err) end
 
 local EV_CMD, EV_INFO = "npc.comp", "npc.comp_info"
@@ -117,7 +116,7 @@ local ACTIONS = {
 	["dialogs_escape.set_esc_2_12_stalker_fanat_as_companion"] = "add",
 	-- a hire: the stock contract table is read by the host's timer, the days the client paid come with the order (paid_period)
 	["txr_paid_companions.register_paid_companion"] = true,
-	-- G12-1 (m31:1): G_FLAT's individual recruit, its clone and all, is one request; the authority clones (coop_npc_companions_hire)
+	-- G_FLAT's individual recruit, its clone and all, is one request; the authority clones (coop_npc_companions_hire)
 	["individually_recruitable_companions.become_actor_companion_individually"] = "one",
 	["individually_recruitable_companions.become_paid_actor_companion_individually_and_register"] = "one",
 }
@@ -147,7 +146,6 @@ local FLAGS = {
 }
 
 local installed = false
-local host_on = false
 local orig = {}
 local leaders = {} -- host: squad id -> proxy id (host numbering) of the client that leads it
 local last_leader = {} -- host: squad id -> who led it when a story's line let it go (0: the world server's player): he gets it back
@@ -156,16 +154,18 @@ local view = {} -- client: NPC id -> peer who holds control of it (npc.comp_info
 local waiting_flags = {} -- client: NPC id -> flags that came while the NPC was not here
 local visible = {} -- client: NPC id -> { item id = true }: what the leader may take back (npc.comp_items)
 local asked = false -- client: this Lua state asked the host for everything (npc.comp_req)
-local every_companion = 0 -- host: > 0 while Useful Idiots' surge code runs: it needs every companion, whoever leads
+local go_key_rule, go_order, travel_rule -- the hooks an adapter set (set_go_key, set_go_order, set_travel_rule); nil: the stock's
+local enemy_offers = {} -- { module, key, rank } of offer_enemy_eval, run as the leader at the patch time
+local enemy_rule_patched = false -- the patch time is over: an offer now comes too late
 local stats = { cmd_out = 0, cmd_in = 0, refused = 0, refused_talk = 0, info_out = 0, info_in = 0, follow = 0, task_squads = 0,
 	lead = 0, lead_refused = 0, go = 0, recall = 0, bring = 0 }
-local RECRUIT_TALK_MS = 5000 -- Ruling F2-34: a recruit within this long after a talk with the squad
+local RECRUIT_TALK_MS = 5000 -- a recruit within this long after a talk with the squad
 local FACE_TO_FACE_SQR = 225 -- 15 m: the dialog was face to face
 local OTHER_PLAYERS = 7 -- lines of the choice of player: a full session less the asker (peers 0..7)
 local PHRASE_HAND, PHRASE_WHOM, PHRASE_BACK, PHRASE_SLOTS = 7000, 7001, 7002, 7010 -- free ids of dm_is_actor_companion_dialog
 local PHRASE_GOODWILL = -10001 -- the engine sorts by this: after the stock lines (-10000)
 local paid_period = nil -- client: the seconds of the contract he just paid for
-local paid_mult = nil -- client (B-REV F4): the multiplier of the price his paid dialog showed (txr_paid_companions' roll)
+local paid_mult = nil -- client: the multiplier of the price his paid dialog showed (txr_paid_companions' roll)
 local TAKE_WAIT_MS = 3000 -- a line of control just used stays away this long, the host's answer is on its way
 local asked_lead = {} -- NPC id -> time_global() of this machine's last request about its control
 local refuse_dismiss -- host: its own dismiss of a companion somebody else leads (set below, it needs lead_for)
@@ -197,28 +197,27 @@ local function npc_of(a, b)
 end
 
 local function nick_of(peer)
-	for _, p in ipairs(P.players()) do
-		if p.id == peer then return tostring(p.nick) end
-	end
-	return "?"
+	local p = coop_util.player_row(peer)
+	return p and tostring(p.nick) or "?"
 end
 
 -- The other players in the world, in the order of the choice of player. One of another level stays in the list.
 local function other_players()
 	local list = {}
-	for _, p in ipairs(P.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if not p.is_self and (type(p.avatar_id) == "number" or p.elsewhere == true) then list[#list + 1] = p end
 	end
 	return list
 end
 
 -- The level a squad stands on: its id and its name; nil when this process cannot tell.
+local function level_name_of(lid) return alife():level_name(lid) end
+
 local function level_of_squad(squad)
-	local ok, id, name = pcall(function()
-		local lid = game_graph():vertex(squad.m_game_vertex_id):level_id()
-		return lid, alife():level_name(lid)
-	end)
-	if ok then return id, name end
+	local lid = squad and coop_util.level_of_gvid(squad.m_game_vertex_id)
+	if lid == nil then return nil end
+	local ok, name = pcall(level_name_of, lid)
+	if ok then return lid, name end
 	return nil
 end
 
@@ -230,17 +229,11 @@ local function on_other_level(a, b)
 	return transfer ~= nil and transfer.on_other_level(a, b)
 end
 
-local function idiots_lib(name)
-	local t = type(package) == "table" and package.loaded and package.loaded[name]
-	return type(t) == "table" and t or nil
-end
-
 -------------------------------------------------------------------------------
 -- Client: dialog actions go to the host
 -------------------------------------------------------------------------------
--- B-REV F4: a paid dialog's take_guard_money_1/2 `f` (named fn) on a player's machine in a session takes no money: the authority of
--- his map does (coop_npc_companions_hire). It names the multiplier this machine's dialog showed (the stock's file local dialog_squad,
--- its roll for the squad) and shows the stock's line of the money (relocate_money_from_actor's news_manager.relocate_money).
+-- In a session, the map authority collects the money. The player's take_guard_money_1/2 action records the
+-- multiplier shown in the dialog (the squad's roll in dialog_squad) and displays the stock payment message.
 -- -> the multiplier, nil when this machine has none
 local function shown_price(f, fn, a, b)
 	local core = rawget(_G, "coop_mods_core") or _G["coop_mods_core"]
@@ -267,7 +260,7 @@ local function patch_client_actions()
 			orig[full] = f
 			m[fn] = function(a, b, dialog_id, ...)
 				local npc = (a and a:id() == 0) and b or a
-				if not P.client_live() then
+				if not P.live_player_mirror() then
 					local kind = ACTIONS[full]
 					if kind == "remove" then
 						if refuse_dismiss(npc, dialog_id) then return end
@@ -291,8 +284,8 @@ local function patch_client_actions()
 		if type(f) == "function" then
 			paid[fn] = function(a, b, ...)
 				paid_period = seconds
-				-- B-REV F4: in a session the price is taken by the authority of his map, nothing here (nothing paid twice)
-				if P.client_live() then
+				-- The authority of his map collects the price once in a session.
+				if P.live_player_mirror() then
 					local ok, m = pcall(shown_price, f, fn, a, b)
 					if not ok then report("paid hire price", m) end
 					paid_mult = ok and m or nil
@@ -334,7 +327,7 @@ end
 
 -- Client: the NPCs of the squads this player leads, by the authority's word (npc.comp_info). The stock table is no help here: its rows
 -- are false after a load until squad_on_first_update, a host-domain callback, and a recruit writes it on the authority only.
-local function client_own_ids()
+function client_own_ids()
 	local me, ids = P.self_peer(), {}
 	for id, peer in pairs(view) do
 		if peer == me then ids[#ids + 1] = id end
@@ -377,7 +370,7 @@ local function note_item(npc_id, item_id, gave)
 end
 
 local function on_item_after_move(npc_id, obj, mode, bag_from)
-	if not (mode == "loot" and P.client_live() and view[npc_id] ~= nil) then return end
+	if not (mode == "loot" and P.live_player_mirror() and view[npc_id] ~= nil) then return end
 	if bag_from == EDDListType.iActorBag then
 		note_item(npc_id, obj:id(), true)
 	elseif bag_from == EDDListType.iDeadBodyBag then
@@ -409,7 +402,7 @@ local function patch_items()
 			local take = from and from:id() ~= 0
 			local npc_id = take and from:id() or (to and to:id())
 			local set = npc_id and visible[npc_id]
-			if not (P.client_live() and to and npc_id and view[npc_id] ~= nil and (not take or (set and set[item_id]))) then
+			if not (P.live_player_mirror() and to and npc_id and view[npc_id] ~= nil and (not take or (set and set[item_id]))) then
 				return transfer(item_id, from, to, no_snd)
 			end
 			local item = level.object_by_id(item_id)
@@ -421,18 +414,14 @@ local function patch_items()
 	end
 end
 
--- Client: the go-to order of the stock (kCUSTOM3) or of Useful Idiots (its point key).
+-- Client: the key of the go-to order: the stock's kCUSTOM3, or the one a mod's adapter set (set_go_key).
 local function go_key(dik)
-	local mcm = idiots_lib("illish.lib.npc") and _G["ui_mcm"]
-	if mcm then
-		local key = mcm.get("idiots/keybinds/point/move_key")
-		return key ~= nil and key > 0 and key == dik and mcm.get_mod_key(mcm.get("idiots/keybinds/point/move_mod")) and true or false
-	end
+	if go_key_rule then return go_key_rule(dik) end
 	return dik_to_bind(dik) == key_bindings.kCUSTOM3
 end
 
 local function on_key_press(dik)
-	if not (P.client_live() and go_key(dik)) then return end
+	if not (P.live_player_mirror() and go_key(dik)) then return end
 	local me = P.self_peer()
 	for _, peer in pairs(view) do
 		if peer == me then
@@ -482,7 +471,7 @@ end
 local function push_info(npc, leader_peer)
 	local id = npc:id()
 	sent_info[id] = sent_info[id] or {}
-	for _, p in ipairs(P.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if not p.is_self then
 			local s = leader_peer ~= nil and flags_of(npc) or ""
 			local mark = tostring(leader_peer) .. ":" .. s
@@ -504,7 +493,7 @@ local function push_items(npc)
 	local s = table.concat(ids, ",")
 	local id = npc:id()
 	sent_items[id] = sent_items[id] or {}
-	for _, p in ipairs(P.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if not p.is_self and sent_items[id][p.id] ~= s and P.send(EV_ITEMS, { i = id, s = s }, p.id) then
 			sent_items[id][p.id] = s
 		end
@@ -587,7 +576,7 @@ give_back = function(before)
 	end
 end
 
--- Ruling F2-34: did player `from` talk to the NPC, or to a member of its squad, now or in the last RECRUIT_TALK_MS
+-- Did player `from` talk to the NPC, or to a member of its squad, now or in the last RECRUIT_TALK_MS
 -- (the host's talk locks, coop.talk_recent)? False without the engine function.
 local function talked_recently(from, npc, squad)
 	local api = rawget(_G, "coop") or coop
@@ -626,7 +615,7 @@ local function host_on_cmd(t, from)
 		stats.refused = stats.refused + 1
 		return
 	end
-	-- a companion of the group: everybody's orders, only who holds control dismisses it, and nobody recruits it away (W5)
+	-- a companion of the group: everybody's orders, only who holds control dismisses it, and nobody recruits it away
 	if squad and axr_companions and axr_companions.companion_squads[squad.id] then
 		if kind == "add" or kind == "one" then
 			stats.refused = stats.refused + 1
@@ -641,26 +630,26 @@ local function host_on_cmd(t, from)
 			-- a story's line comes out of a talk with it: the dialog's name is a client's word
 			if not talked_recently(from, npc, squad) then
 				stats.refused_talk = stats.refused_talk + 1
-				log("dismissal of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
+				P.log(TAG, "dismissal of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
 					tostring(npc:id()), tostring(from), RECRUIT_TALK_MS)
 				return
 			end
 		end
 	end
-	-- Ruling F2-34: a recruit only right after this player's talk with the NPC or its squad
+	-- a recruit only right after this player's talk with the NPC or its squad
 	if (kind == "add" or kind == "one") and not talked_recently(from, npc, squad) then
 		stats.refused_talk = stats.refused_talk + 1
-		log("recruit of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
+		P.log(TAG, "recruit of %s (%s) by player #%s refused: no talk with it or its squad in the last %d ms", npc:name(),
 			tostring(npc:id()), tostring(from), RECRUIT_TALK_MS)
 		return
 	end
-	-- G12-1 (s35:2, m13:3): the mod's own room rule again, with his companions on every map (coop_npc_companions_hire)
+	-- the mod's own room rule again, with his companions on every map (coop_npc_companions_hire)
 	local hire = _G["coop_npc_companions_hire"]
 	if hire and not hire.room_on_decider(full, from, npc, t.d) then
 		stats.refused = stats.refused + 1
 		return
 	end
-	-- B-REV F4: the stock paid hire is paid here, before the squad joins him (his machine named the days and the price)
+	-- Collect the stock hire payment before the squad joins, using the days and price from the player's machine.
 	if kind == "add" and hire and not hire.pay_hire(t, from, npc) then
 		stats.refused = stats.refused + 1
 		return
@@ -675,7 +664,7 @@ local function host_on_cmd(t, from)
 		end
 	end
 	stats.cmd_in = stats.cmd_in + 1
-	if kind == "one" then -- G12-1 (m31:1): the clone is made here and joins him when it is online
+	if kind == "one" then -- the clone is made here and joins him when it is online
 		if hire then hire.recruit_one(full, t, from, npc) end
 		return
 	end
@@ -691,7 +680,7 @@ local function host_on_cmd(t, from)
 	squad = squad_of(npc)
 	if full == PAID then
 		local e = squad and txr_paid_companions.paid_companions[squad.id]
-		-- B-REV F4: the days he paid for here; none paid and no contract running: the days his machine named.
+		-- Use the days paid for here. With neither payment nor an active contract, use the days his machine named.
 		if e then e.guard_period = days or (t.p == PAID_SECONDS.take_guard_money_2 and t.p or PAID_SECONDS.take_guard_money_1) end
 	end
 	if kind == "add" then
@@ -702,17 +691,17 @@ local function host_on_cmd(t, from)
 		if se and se_load_var(cid, se:name(), "companion") then axr_companions.companion_squads[squad.id] = squad end
 		claim_new_squads(before, from)
 		give_back(before)
-		if hire then hire.hire_done(from, npc, is_companion_squad(squad)) end -- B-REV F4: paid for, did not join: his money back
+		if hire then hire.hire_done(from, npc, is_companion_squad(squad)) end -- refund if the squad fails to join
 	elseif kind == "remove" and squad then
 		leaders[squad.id] = nil
 	end
 	local peer = is_companion_squad(squad) and control_peer(squad) or nil
 	for _, o in ipairs(members(squad)) do push_info(o, peer) end
 	if not squad then push_info(npc, nil) end
-	if hire and kind ~= true then hire.push_counts() end -- G12-1: his count at once, not at the next tick
+	if hire and kind ~= true then hire.push_counts() end -- his count at once, not at the next tick
 end
 
--- G12-1 (m31:1), for coop_npc_companions_hire: the end of an individual recruit on the authority. The clone joins player `from` as the
+-- For coop_npc_companions_hire: the end of an individual recruit on the authority. The clone joins player `from` as the
 -- stock dialog's recruit does (host_on_cmd), paid: the stock contract of `paid` seconds. -> it is a companion now
 function recruit_for(from, npc, paid)
 	local full = "dialogs_axr_companion.become_actor_companion"
@@ -736,12 +725,12 @@ function recruit_for(from, npc, paid)
 	return is_companion_squad(squad)
 end
 
--- B-REV F4, for coop_npc_companions_hire: a refused hire, told to that player (key: a string id of the game's texts).
+-- Tell the player why the hire is refused using a game text key.
 function tell_refused(peer, key)
 	tell(peer, key)
 end
 
--- G12-1, for coop_npc_companions_hire (the count of ordinary companions per player): whose this squad is here. A character id: its
+-- For coop_npc_companions_hire (the count of ordinary companions per player): whose this squad is here. A character id: its
 -- leader; nil: this process's own player's (no leader here); false: another process holds its word (a squad of another map).
 function hire_owner(squad_id)
 	if far_leader(squad_id) ~= nil then return false end
@@ -771,13 +760,13 @@ function follows(npc)
 		local lead = leader_of(npc)
 		if lead then return lead end
 	end
-	if not (coop_mode.leads_here() and not coop_mode.decides_world()) then return nil end
+	if not coop_mode.leads_for_world_elsewhere() then return nil end
 	local cs = axr_companions and axr_companions.companion_squads
 	if type(cs) ~= "table" or next(cs) == nil or not is_companion_squad(squad_of(npc)) then return nil end
 	return (P.nearest(npc))
 end
 
--- Ruling F2-32b, the owner's change of 2026-11-01: a companion's inventory is the group's. Asked by the engine for an item move.
+-- A companion's inventory is the group's. Asked by the engine for an item move.
 function is_group_companion(npc)
 	return is_companion_squad(squad_of(npc)) and true or false
 end
@@ -796,7 +785,7 @@ end
 local function host_lead(from, act, npc_id, to)
 	local function refuse(why, about)
 		stats.lead_refused = stats.lead_refused + 1
-		log("%s of %s by player #%s refused: %s", tostring(act), tostring(npc_id), tostring(from), why)
+		P.log(TAG, "%s of %s by player #%s refused: %s", tostring(act), tostring(npc_id), tostring(from), why)
 		tell(from, "st_coop_comp_refused_" .. why, nil, nil, about)
 	end
 	local npc = level.object_by_id(npc_id)
@@ -821,7 +810,7 @@ local function host_lead(from, act, npc_id, to)
 	if not who then return refuse("player") end
 	leaders[squad.id] = target ~= P.self_peer() and who or nil
 	stats.lead = stats.lead + 1
-	log("squad %s (%s): control %s -> player #%s", tostring(squad.id), npc:name(), tostring(holder), tostring(target))
+	P.log(TAG, "squad %s (%s): control %s -> player #%s", tostring(squad.id), npc:name(), tostring(holder), tostring(target))
 	push_squad(squad, target)
 	local name = npc:character_name()
 	if act == "give" then
@@ -843,7 +832,7 @@ local function host_on_req(_, from)
 	for _, told in pairs(sent_info) do told[from] = nil end
 	for _, told in pairs(sent_items) do told[from] = nil end
 	local hire = _G["coop_npc_companions_hire"]
-	if hire then hire.forget(from) end -- G12-1: his companion count too
+	if hire then hire.forget(from) end -- his companion count too
 	if axr_companions then
 		for squad_id in pairs(axr_companions.companion_squads) do
 			local squad = alife_object(squad_id)
@@ -863,24 +852,20 @@ local function host_on_item(t, from)
 	end
 end
 
--- A client's go-to: stock move_to_point or Useful Idiots' point key, for the squads he leads.
+-- A client's go-to, for the squads he leads: the stock's follow state at the spot, or a mod's go-to order (set_go_order).
 local function host_on_go(t, from)
 	if not (t.x == t.x and t.y == t.y and t.z == t.z and type(t.x) == "number" and type(t.y) == "number" and type(t.z) == "number") then
 		return -- a peer's numbers: nan is the one that differs from itself
 	end
 	local pos = vector():set(t.x, t.y, t.z)
-	local NPC = idiots_lib("illish.lib.npc")
-	local mcm = NPC and _G["ui_mcm"]
-	local wait, guard = mcm and mcm.get("idiots/options/autoWait"), mcm and mcm.get("idiots/options/autoGuard")
+	local order = go_order
 	for id in pairs(squad_ids()) do
 		local squad = alife_object(id)
 		if squad and control_peer(squad) == from and not axr_task_manager.hostages_by_id[squad:commander_id()] then
 			for _, o in ipairs(members(squad)) do
 				stats.go = stats.go + 1
-				if NPC then
-					NPC.moveToPoint(o, pos)
-					if wait then NPC.setState(o, "movement", "wait", true) end
-					if guard then NPC.setState(o, "combat", "guard", true) end
+				if order then
+					order(o, pos)
 				else
 					local lvid = level.vertex_id(pos)
 					axr_companions.set_companion_to_follow_state(o)
@@ -918,7 +903,7 @@ local function patch_beh()
 	if type(ex) ~= "function" or orig.beh then return end
 	orig.beh = ex
 	ab.execute = function(self, ...)
-		if host_on and not P.in_identity() then
+		if P.host_on() and not P.in_identity() then
 			-- this target reads a var of the actor, which a proxy has not (axr_beh set_desired_target)
 			local anomaly = self.st and self.st.target == "task_target_anomaly"
 			local lead = not anomaly and (follows(self.object) or hunted_player(self))
@@ -932,8 +917,8 @@ local function patch_beh()
 end
 
 -- The leader of this companion for stock code outside axr_beh; nil: run it as it is.
-local function lead_for(npc)
-	if host_on and not P.in_identity() then return follows(npc) end
+function lead_for(npc)
+	if P.host_on() and not P.in_identity() then return follows(npc) end
 	return nil
 end
 
@@ -944,18 +929,13 @@ refuse_dismiss = function(npc, dialog_id)
 	return true
 end
 
-local function run_as_leader(cls, name)
-	local f = cls and cls[name]
-	if type(f) ~= "function" then return end
-	cls[name] = function(self, ...)
-		local lead = lead_for(self.object)
-		if lead then return P.with_identity(lead, f, self, ...) end
-		return f(self, ...)
-	end
-end
+-- Do players of this process's world lead companion squads: here (players_lead), or here or on another authority's level
+-- (players_lead_anywhere, the companion handoff hooks)?
+function players_lead() return next(leaders) ~= nil end
+function players_lead_anywhere() return players_lead() or (transfer and transfer.has_remote_leaders()) or false end
 
--- The squads of the stock table the player of this process leads (false: loaded, no update yet).
-local function own_of(all)
+-- The squads of the stock table `all` the player of this process leads (false: loaded, no update yet).
+function own_squads(all)
 	local own = {}
 	for id, squad in pairs(all) do
 		if not squad or (control_peer(squad) == P.self_peer() and not far_leader(id)) then own[id] = squad end
@@ -968,115 +948,101 @@ local function own_squads_only(ac, name)
 	local f = ac[name]
 	if type(f) ~= "function" then return end
 	ac[name] = function(...)
-		if not (host_on and (next(leaders) ~= nil or (transfer and transfer.has_remote_leaders()))) then return f(...) end
-		local all, own = ac.companion_squads, own_of(ac.companion_squads)
+		if not (P.host_on() and players_lead_anywhere()) then return f(...) end
+		local all, own = ac.companion_squads, own_squads(ac.companion_squads)
 		ac.companion_squads = own
 		local res = { pcall(f, ...) }
 		ac.companion_squads = all
 		if not res[1] then error(res[2], 0) end
 		return unpack(res, 2)
 	end
-end
-
--- Fair Fast Travel's bring_companions_to_actor (its time event after a trip on the same map) walks the stock table: on the host that holds
--- the squads of every player, and a client's would be dragged to the host. It sees the host's own; a client's machine none (its table is
--- no truth, bring_mine asks the authority). Read through the module at call time (game_fast_travel.bring_companions_to_actor), so the
--- wrapper goes on in the update too, over a later patch.
-local function wrap_fft()
-	local fft = rawget(_G, "game_fast_travel")
-	local f = type(fft) == "table" and fft.bring_companions_to_actor
-	if type(f) ~= "function" or f == orig.fft_wrapped then return end
-	local function wrapped(...)
-		local ac = axr_companions
-		local all = ac and ac.companion_squads
-		if type(all) ~= "table" then return f(...) end
-		local own
-		if P.client_live() then
-			own = {}
-			-- G12-1 (m21:6): FFT's companion key calls it forced (on_key_release): the authority of his map brings the squads he leads
-			-- at once, past FFT's switch (host_on_bring); the time event after a trip is bring_mine's
-			local forced = ...
-			if forced == true and installed then P.send(EV_BRING, { f = true }, 0) end
-		elseif host_on and (next(leaders) ~= nil or (transfer and transfer.has_remote_leaders())) then
-			own = own_of(all)
-		else
-			return f(...)
-		end
-		ac.companion_squads = own
-		local res = { pcall(f, ...) }
-		ac.companion_squads = all
-		if not res[1] then error(res[2], 0) end
-		return unpack(res, 2)
-	end
-	orig.fft_wrapped = wrapped
-	fft.bring_companions_to_actor = wrapped
 end
 
 -- Is this companion led by the player the code runs for: the one under with_identity, else the host?
-local function led_here(npc)
+function led_here(npc)
 	local lead = follows(npc)
 	if P.in_identity() then return lead ~= nil and lead:id() == db.actor:id() end
 	return lead == nil
 end
 
--- Useful Idiots keeps "the companions" in one list. Its formations, the panel and the keys want those of one player; its surge
--- rules protect or expose every companion alike.
-local function patch_idiots(NPC)
-	local get, target = NPC.getCompanions, NPC.getTargetCompanion
-	NPC.getCompanions = function()
-		if P.client_live() then -- the wheel opened only on a companion under the cursor: getTargetCompanion reads the NPC's flag
-			local own = {}
-			for _, id in ipairs(client_own_ids()) do
-				local npc = level.object_by_id(id)
-				if npc and npc:alive() then own[#own + 1] = npc end
-			end
-			return own
-		end
-		local list = get()
-		if not (host_on and next(leaders) ~= nil) or every_companion > 0 then return list end
-		local own = {}
-		for _, npc in ipairs(list) do
-			if led_here(npc) then own[#own + 1] = npc end
-		end
-		return own
-	end
-	NPC.getTargetCompanion = function(...)
-		local npc = target(...)
-		if npc and lead_for(npc) then return nil end
-		return npc
-	end
-	local surge = idiots_lib("illish.patches.surge_manager")
-	for _, name in ipairs({ "obfuscateCompanions", "addCompanionStoryIds", "removeCompanionStoryIds" }) do
-		local f = surge and surge[name]
-		if type(f) == "function" then
-			surge[name] = function()
-				every_companion = every_companion + 1
-				local ok, err = pcall(f)
-				every_companion = every_companion - 1
-				if not ok then error(err, 0) end
-			end
-		end
-	end
-	for _, name in ipairs({ "assault", "guard", "snipe", "support" }) do
-		local m = _G["idiots_combat_" .. name]
-		local cls = m and m["action_combat_" .. name]
-		run_as_leader(cls, "initialize")
-		run_as_leader(cls, "execute")
-	end
+-- A client's word that the squads he leads come to him at once (a mod's companion key; host_on_bring brings them past the
+-- trip rule). -> whether it was sent
+function bring_now()
+	if not (installed and P.live_player_mirror()) then return false end
+	return P.send(EV_BRING, { f = true }, 0)
 end
 
--- "He is with me" and its Useful Idiots replacement: no fight between a companion and whoever is no enemy of "the actor".
+-------------------------------------------------------------------------------
+-- Hooks for the adapters of the mods that extend the companions (MOD-5). An adapter sets them from its on_game_start, which
+-- comes before this file's (axr_main starts the scripts in file-name order).
+-------------------------------------------------------------------------------
+-- set_go_key(fn): fn(dik) -> bool is the client's go-to key in place of the stock's kCUSTOM3.
+function set_go_key(fn)
+	if fn ~= nil and type(fn) ~= "function" then return false end
+	go_key_rule = fn
+	return true
+end
+
+-- set_go_order(fn): fn(npc, pos) is a member's go-to in host_on_go in place of the stock's follow state at the spot.
+function set_go_order(fn)
+	if fn ~= nil and type(fn) ~= "function" then return false end
+	go_order = fn
+	return true
+end
+
+-- set_travel_rule(fn): fn() -> bool, do the squads he leads travel with him on a trip on his map (bring_mine). None: they
+-- do not (the stock fast travel moves only the actor on such a trip).
+function set_travel_rule(fn)
+	if fn ~= nil and type(fn) ~= "function" then return false end
+	travel_rule = fn
+	return true
+end
+
+-- offer_enemy_eval(module, key, rank): module[key] is a mod's rule of who is an enemy of a companion (an on_enemy_eval
+-- handler). At the patch time the rule of the lowest rank that is a function runs as the companion's leader (or the
+-- leader of the companion it judges); every offered slot that holds that same function gets the wrapper (a mod that replaces
+-- another's rule puts its function in both slots). An offer after the patch time comes too late: refused, with a line.
+function offer_enemy_eval(module, key, rank)
+	if (type(module) ~= "table" and type(module) ~= "userdata") or type(key) ~= "string" or type(rank) ~= "number" then
+		return false
+	end
+	if enemy_rule_patched then
+		P.log(TAG, "! the enemy rule %s came after the companions started: not run as the leader", key)
+		return false
+	end
+	enemy_offers[#enemy_offers + 1] = { module = module, key = key, rank = rank }
+	return true
+end
+
+-- No fight between a companion and whoever is no enemy of "the actor": the offered rule runs for the companion's leader.
 local function patch_enemy_rule()
-	local ignore, with_me = idiots_lib("illish.patches.xr_combat_ignore"), _G["he_is_with_me"]
-	local f = ignore and ignore.onEvalEnemy or with_me and with_me.escorteval
-	if type(f) ~= "function" then return end
+	enemy_rule_patched = true
+	table.sort(enemy_offers, function(a, b) return a.rank < b.rank end)
+	local f
+	for _, o in ipairs(enemy_offers) do
+		local v = o.module[o.key]
+		if type(v) == "function" then
+			f = v
+			break
+		end
+	end
+	if not f then return end
 	local function eval(npc, enemy, flags)
 		local lead = lead_for(npc) or lead_for(enemy)
 		if lead then return P.with_identity(lead, f, npc, enemy, flags) end
 		return f(npc, enemy, flags)
 	end
-	if ignore and ignore.onEvalEnemy then ignore.onEvalEnemy = eval end
-	if with_me and with_me.escorteval == f then with_me.escorteval = eval end
+	local route = rawget(_G, "coop_route")
+	local script = route and route.script_of and route.script_of(f)
+	if script == "?" then script = nil end
+	for _, o in ipairs(enemy_offers) do
+		if o.module[o.key] == f then
+			local label = TAG .. "." .. o.key
+			if not coop_mods_core.wrap(o.module, o.key, label, function() return eval end, script) then
+				report("attach " .. label, "enemy rule unavailable")
+			end
+		end
+	end
 end
 
 local function patch_leader_paths()
@@ -1088,7 +1054,7 @@ local function patch_leader_paths()
 		local list = ac.list_actor_squad_by_id
 		if type(list) == "function" then
 			ac.list_actor_squad_by_id = function(...) -- the stock's panel, the PDA's relations tab: a client's own companions
-				if P.client_live() then return client_own_ids() end
+				if P.live_player_mirror() then return client_own_ids() end
 				return list(...)
 			end
 		end
@@ -1106,7 +1072,7 @@ local function patch_leader_paths()
 	local task = cls and cls.get_current_task
 	if type(task) == "function" then
 		cls.get_current_task = function(self)
-			local id = host_on and self.assigned_target_id == 0 and leaders[self.id] -- 0: the stock's "actor"
+			local id = P.host_on() and self.assigned_target_id == 0 and leaders[self.id] -- 0: the stock's "actor"
 			local lead = id and level.object_by_id(id)
 			if lead and P.peer_of(id) then return CALifeSmartTerrainTask(lead:game_vertex_id(), lead:level_vertex_id()) end
 			return task(self)
@@ -1116,7 +1082,7 @@ local function patch_leader_paths()
 	local teleport = rawget(_G, "TeleportSquad")
 	if type(teleport) == "function" then
 		_G.TeleportSquad = function(squad, pos, lvid, gvid)
-			local id = host_on and squad and leaders[squad.id]
+			local id = P.host_on() and squad and leaders[squad.id]
 			local lead = id and level.object_by_id(id)
 			if lead and P.peer_of(id) and pos:distance_to_sqr(db.actor:position()) < 1 then
 				return teleport(squad, lead:position(), lead:level_vertex_id(), lead:game_vertex_id())
@@ -1124,8 +1090,6 @@ local function patch_leader_paths()
 			return teleport(squad, pos, lvid, gvid)
 		end
 	end
-	local NPC = idiots_lib("illish.lib.npc")
-	if NPC then patch_idiots(NPC) end
 	patch_enemy_rule()
 end
 
@@ -1137,13 +1101,13 @@ local function patch_force_talk()
 	if type(f) ~= "function" or orig.force_talk then return end
 	orig.force_talk = f
 	fx.force_talk = function(actor, npc, p)
-		local lead = host_on and npc and follows(npc)
+		local lead = P.host_on() and npc and follows(npc)
 		local peer = lead and P.peer_of(lead)
 		if type(peer) == "number" then
 			P.send(EV_TALK, { i = npc:id(), b = p and p[1] == "true" or false }, peer)
 			return
 		end
-		if not (coop_mode.leads_here() and not coop_mode.decides_world()) then return f(actor, npc, p) end
+		if not coop_mode.leads_for_world_elsewhere() then return f(actor, npc, p) end
 	end
 end
 
@@ -1291,32 +1255,21 @@ end
 -------------------------------------------------------------------------------
 -- A trip on one's own map: the squads he leads come to him (bring_mine, npc.comp_bring)
 -------------------------------------------------------------------------------
--- FFT's switch on this machine (squad_local_travel, a trip's nosquad): its own answer, falsy is "no" as in bring_companions_to_actor.
--- Without FFT the companions come along.
-local function fft_allows()
-	local fft = rawget(_G, "game_fast_travel")
-	local f = type(fft) == "table" and fft.companions_travel_with_actor
-	if type(f) ~= "function" then return true end
-	local ok, v = pcall(f)
-	if not ok then return true end
-	return v and true or false
-end
-
--- The squads character `who` leads here; nil who: the squads of this process's player (own_of: no client leads them).
+-- The squads character `who` leads here; nil who: the squads of this process's player (own_squads: no client leads them).
 local function squads_led_by(who)
 	local list = {}
 	local cs = axr_companions and axr_companions.companion_squads
 	if type(cs) ~= "table" then return list end
-	for id, squad in pairs(who == nil and own_of(cs) or cs) do
+	for id, squad in pairs(who == nil and own_squads(cs) or cs) do
 		if squad and (who == nil or (leaders[id] == who and not far_leader(id))) then list[#list + 1] = squad end
 	end
 	return list
 end
 
--- Puts the squad at `at` (an AI node's point by the leader `pos`), as the stock's sim_squad_scripted:set_squad_position and FFT do: an
+-- Puts the squad at `at` (an AI node's point by the leader `pos`), as the stock's sim_squad_scripted:set_squad_position does: an
 -- online member by game_object:set_npc_position, so the NPC itself stands there. Not TeleportSquad: alife():teleport_object takes an online
 -- object offline first (alife_update_manager.cpp, CALifeUpdateManager::teleport_object) and the NPC would vanish until it switched back
--- online. An offline squad: force_change_position, as FFT. A squad that may not follow, a hostage, another level's: it stays; a member
+-- online. An offline squad: force_change_position. A squad that may not follow, a hostage, another level's: it stays; a member
 -- told to wait or already within BRING_NEAR_SQR of him stays. -> members moved
 -- May this squad go after its leader? Stock's rule (Useful Idiots' over it): not one told to wait, not one that cannot teleport.
 local function may_follow(squad)
@@ -1383,7 +1336,7 @@ local function host_on_bring(t, from)
 	local body = level.object_by_id(who)
 	if not body then return end
 	bring_last[from] = now
-	-- G12-1 (m21:6): FFT's companion key (forced): he did not travel, his squads come to where this process sees him now; the stock's
+	-- a mod's companion key (forced, bring_now): he did not travel, his squads come to where this process sees him now; the stock's
 	-- limits stay (bring_squad: a squad told to wait or that may not teleport, a hostage, another map's)
 	if t.f == true then
 		bring_wait[from] = nil
@@ -1414,10 +1367,10 @@ end
 
 -- For coop_economy_travel: the player of this process just moved on his map by a trip; his following squads come to him. Any machine, in
 -- or out of a session: the authority of his level (the host) moves them at once, a client asks it (npc.comp_bring); a map server's and a
--- dedicated host's actor is nobody, single player is FFT's own.
+-- dedicated host's actor is nobody, single player is the fast travel's own.
 function bring_mine()
-	if not (installed and P and P.active()) or not coop_mode.actor_is_player() or not fft_allows() then return end
-	if P.client_live() then
+	if not (installed and P and P.active()) or not coop_mode.actor_is_player() or not (travel_rule and travel_rule()) then return end
+	if P.live_player_mirror() then
 		P.send(EV_BRING, {}, 0)
 	elseif coop_mode.decides_world() and db.actor then
 		bring_to(db.actor, squads_led_by(nil))
@@ -1486,7 +1439,7 @@ end
 
 local function ask_lead(act, npc, to)
 	asked_lead[npc:id()] = time_global()
-	if P.client_live() then
+	if P.live_player_mirror() then
 		P.send(EV_LEAD, { a = act, i = P.to_host(npc:id()), to = to }, 0)
 	else
 		host_lead(P.self_peer(), act, npc:id(), to)
@@ -1582,9 +1535,8 @@ local function actor_on_update()
 	local now = time_global()
 	if now < next_tick then return end
 	next_tick = now + 250
-	host_on = installed and P.host_with_clients()
+	local host_on = installed and P.host_on()
 	if transfer then transfer.wrap_teleport() end
-	wrap_fft()
 	if next(bring_wait) ~= nil then
 		local ok, err = pcall(bring_tick)
 		if not ok then
@@ -1600,7 +1552,7 @@ local function actor_on_update()
 		if transfer then transfer.refresh() end
 	end
 	if not host_on then sent_info, sent_items = {}, {} end
-	if P.client_live() then
+	if P.live_player_mirror() then
 		if not asked then asked = P.send(EV_REQ, {}, 0) end
 		for id, flags in pairs(waiting_flags) do
 			local npc = level.object_by_id(id)
@@ -1641,14 +1593,13 @@ end
 function print_status()
 	local n = 0
 	for _ in pairs(leaders) do n = n + 1 end
-	log("installed %s | squads led by clients %d | orders out %d in %d refused %d, recruits without a talk %d | flags out %d in %d | follow ticks %d, recalls %d | control changed %d refused %d | go-to %d | brought after a trip %d | errors %d",
+	P.log(TAG, "installed %s | squads led by clients %d | orders out %d in %d refused %d, recruits without a talk %d | flags out %d in %d | follow ticks %d, recalls %d | control changed %d refused %d | go-to %d | brought after a trip %d | errors %d",
 		tostring(installed), n, stats.cmd_out, stats.cmd_in, stats.refused, stats.refused_talk, stats.info_out, stats.info_in,
 		stats.follow, stats.recall, stats.lead, stats.lead_refused, stats.go, stats.bring, P.error_count(TAG))
-	local hire = _G["coop_npc_companions_hire"]
-	if hire then hire.print_status() end -- G12-1: counts per player, individual recruits
 end
 
 function on_game_start()
+	coop_util.add_status("coop_npc_companions", 160)
 	P = coop_npc_players
 	if not rawget(_G, "coop") then return end
 	if not installed then
@@ -1670,7 +1621,6 @@ function on_game_start()
 	P.on(EV_ITEMS, client_on_items, "client", TAG)
 	P.on(EV_TALK, client_on_talk, "client", TAG)
 	P.on(EV_BRING, host_on_bring, "host", TAG) -- with split levels the world server passes it to the map server of his level
-	pcall(wrap_fft)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("on_key_press", on_key_press)
 	RegisterScriptCallback("ActorMenu_on_item_after_move", on_item_after_move)
@@ -1695,8 +1645,7 @@ function set_transfer_hooks(hooks)
 	}
 end
 
-function _set_host_on(v) host_on = v end
-function _follow_tick() if transfer then transfer.follow_tick() end end
+local function _follow_tick() if transfer then transfer.follow_tick() end end
 function _leaders() return leaders end
 function _stats() return stats end
 function _bring_wait() return bring_wait end

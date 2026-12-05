@@ -1,10 +1,10 @@
-// Anomaly Coop unit tests: the move rules for a move into a player's character (R32 WP18 P4, temp/r30/design/R32-final.md
-// §8a A21 E-3; xrCoop/coop_move_admission.h route_of / judge / refusal_text).
+// Anomaly Coop unit tests: the move rules for a move into a player's character (xrCoop/coop_move_admission.h route_of / judge /
+// refusal_text).
 //
-// The Weapon Showcase display copy rule (coop_mods_hf.script hf_showcase_display, in coop_mods_move_limits.admit) refuses every
-// move of a display copy, but the engine's admitted_move (coop_requests.cpp) asked the move rules only for a container: a move
-// whose destination root is a player was applied unasked, so a player could still pick a display copy up. Now the decider (the
-// co-op host; in the Server mode the map server of the player's level, and the world server for its own script moves) asks:
+// A display copy rule (coop_mods_hf.script hf_showcase_display, in coop_mods_move_limits.admit) refuses every move of a display
+// copy, so a move whose destination root is a player asks the rules too: unasked, a player could pick a display copy up.
+// admitted_move in coop_requests_moves.cpp runs on the decider (the co-op host; in the Server mode the map server of the
+// player's level, and the world server for its own script moves) and asks:
 //   - onto the ground: nothing (the stock game's limits), as before;
 //   - into a character whose root is a player: the rules, with nothing held and no admission book (no settle, hold or release);
 //     only a refusal stops the move (Reason::NotAllowed, the rule's text or "refused by a move rule"); a let-in, no rule or a

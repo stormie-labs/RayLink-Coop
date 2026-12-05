@@ -2,9 +2,10 @@
 audit_package.py and temp/dev-42.1/{verify,publish,finish}.py).
 
   python -I tools/release.py --channel dev --build 57 prepare
-  python -I tools/release.py --channel dev --build 57 verify [--since dev-42.1 [--since-override]] [--exe PATH]
+  python -I tools/release.py --channel dev --build 57 verify [--since dev-42.1 [--since-override]] [--stand DIR] [--exe PATH]
   python -I tools/release.py --channel dev --build 57 draft   [--dry-run]
   python -I tools/release.py --channel dev --build 57 publish [--dry-run]
+  python -I tools/release.py --channel stable --build 57 stable-release [--stand DIR] [--exe PATH] [--launcher-root PATH]
 
 Channels (the owner's words: a new build goes to Dev first, to Stable only on a separate word; every build ships only on
 the owner's word for that build, CLAUDE.md):
@@ -22,12 +23,14 @@ verify   gates from the last release tag of the channel (the newest local b* or 
          one process and one model: tools/check_layers.py passes on the tree, then the release rule (review 3): both
          stand marks and tests.ok of both HEADs whatever the changed files' layers (the stand marks name both HEADs,
          that exe and the stand's own folder), and the exe is engine-ci's build of engine HEAD (check_gates.exe_source);
-         then both working trees clean (no tracked change; no untracked product file), the exe's label, the package
+         then both working trees clean (no tracked change; no untracked product file), the exact numbered exe stamp at
+         or above the minimum declared in package.ps1, the package
          (entries, layers byte for byte with the working files AND with HEAD's blobs: only committed files ship;
-         release.txt, fomod version), the public diff free of secret-like text, the notes free of the lines the owner
-         forbade. Writes temp/<tag>/verified.json with the notes' SHA-256. Talks to no network. The exe is copied into
-         temp/<tag>/ first: the gate, the label, the hash, the package comparison and draft's upload all use that one
-         copy, and verify refuses when it changed while verify ran (review 6, residual a).
+         release.txt, fomod version, raylink_parts.txt as parts_text yields it), the public diff free of secret-like
+         text, the notes free of the lines the owner forbade. Writes temp/<tag>/verified.json with the notes' SHA-256.
+         Talks to no network. The exe is copied into temp/<tag>/ first: the gate, the label, the hash, the package
+         comparison and draft's upload all use that one copy, and verify refuses when it changed while verify ran
+         (review 6, residual a).
 draft    (GitHub) refuses unless verified.json is of this tag and channel, both HEADs are the verified ones, the notes
          are the verified ones, the --since tag is the last published release of the channel on GitHub (an override:
          an ancestor of it) (stable: and dev-<N> is published on the same project commit); then pushes the tag (and
@@ -38,12 +41,15 @@ publish  (GitHub) refuses unless the same holds and both drafts are still drafts
          again and tags the release in the local repositories (the next verify starts there).
 draft and publish need `gh` signed in; --dry-run prints the commands and runs only local git reads. No token is read,
 stored or printed by this tool (gh keeps its own); any text it prints passes through scrub().
+stable-release runs verify, checks GitHub authentication, drafts and publishes. With --launcher-root it also builds
+the launcher from that checkout and pushes its source to the private launcher repository.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -52,19 +58,51 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import asdict, dataclass
-from typing import Callable, Optional, Sequence
+from typing import Callable, Iterable, NamedTuple, Optional, Sequence
+
+# -I omits the script directory
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import check_sets  # noqa: E402  (its parse_sets is the one reader of tools/sets.txt)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ORG = "stormie-labs"
 COOP_REPO, ENGINE_REPO = "RayLink-Coop", "RayLink-Engine"
+LAUNCHER_REPO, LAUNCHER_SOURCE_REPO = "RayLink-Launcher", "RayLink-Launcher-Source"
 EXE_NAME = "AnomalyCoopDX11AVX.exe"
-DEFAULT_EXE = ROOT / "engine-ci" / "_build" / "_game" / "bin_dbg" / "AnomalyDX11AVX.exe"
 PROTOCOL_HEADER = ROOT / "engine" / "src" / "xrCoop" / "coop_protocol.h"
 SECRET_PATTERNS = [rb"gh[pousr]_[A-Za-z0-9]{30,}", rb"github_pat_[A-Za-z0-9_]{40,}",
                    rb"sk-(?:proj-)?[A-Za-z0-9_-]{40,}", rb"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"]
-# (prefix in the package, folder in the project, (repository, path of that folder in it))
-LAYER_DIRS = [("Anomaly Coop - Core/gamedata/", "gamedata"), ("Anomaly Coop - Engine/gamedata/", "engine/gamedata"),
-              ("Anomaly Coop - GAMMA/gamedata/", "gamedata_gamma")]
+
+
+class Part(NamedTuple):
+    """One part of the package: one MO2 mod."""
+    folder: str       # its folder in the package, the name of the MO2 mod
+    source: str       # the project folder its gamedata/ is staged from and compared with
+    readme: str = ""  # a file of packaging/ it carries beside its gamedata/
+    note: str = ""    # what anomaly-coop-release.txt says of it after its name
+
+
+ENGINE_PART, CORE_PART = "Anomaly Coop - Engine", "Anomaly Coop - Core"
+# The parts of the package, in the order its release text names them: the one map of the parts and the project folders
+# they come from. tools/package.ps1 stages what it lists (print_layout), parts_text gives each part its builds, verify
+# compares each part's gamedata/ with its project folder, so a new build set's part is one row here.
+PARTS = (
+    # the engine build's scripts and configs (it knows no mod and goes into every build, MOD-1); lowest priority in
+    # MO2, covering only the modded exes of the game folder; it also carries bin/EXE_NAME
+    Part(ENGINE_PART, "engine/gamedata"),
+    # our mod, highest priority; it also carries PARTS_FILE
+    Part(CORE_PART, "gamedata"),
+    # the G.A.M.M.A. build set (patches for G.A.M.M.A. mods), right above Core
+    Part("Anomaly Coop - GAMMA", "gamedata_gamma", readme="readme_gamma.txt", note="G.A.M.M.A. only"),
+)
+# raylink_parts.txt tells the launcher which part goes into which build: it installs the "*" parts and the parts of the
+# chosen build, never another build's part. parts_text is the one writer of that text, from the declaration of the sets
+# beside this tool: tools/package.ps1 runs write_parts on its stage, verify compares the archive's file with parts_text.
+PARTS_FILE = f"{CORE_PART}/raylink_parts.txt"
+PARTS_HEADER = ("; written by tools/package.ps1 from tools/sets.txt: which part of this package goes into which build of "
+                "the game")
+INSTALLER_DIR = "fomod"
+SETS = pathlib.Path(__file__).with_name("sets.txt")
 NOTES = ("notes-coop.md", "notes-engine.md")
 TAG_RX = {"dev": re.compile(r"dev-(\d+)(?:\.(\d+))?"), "stable": re.compile(r"b(\d+)(?:\.(\d+))?(?:-r(\d+))?")}
 
@@ -129,7 +167,7 @@ def names_for(channel: str, build: str, title: Optional[str] = None) -> Names:
     version = f"0.{int(major)}.{int(minor or 0)}"
     if channel == "dev":
         tag, version = f"dev-{build}", version + "-dev"
-        labels = ("RayLink Engine dev", f"RayLink Engine b{major}")
+        labels = (f"RayLink Engine b{major}",)
         coop_title = f"Dev {build}" + (f" — {title}" if title else "")
         engine_title = f"RayLink Engine — Dev {build}"
     else:
@@ -219,7 +257,8 @@ Runner = Callable[[list[str], pathlib.Path], subprocess.CompletedProcess]
 
 
 def default_runner(args: list[str], cwd: pathlib.Path) -> subprocess.CompletedProcess:
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    env = dict(os.environ, GH_HOST="github.com") if args[0] == "gh" else None
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
 
 
 def must(run: Runner, args: list[str], cwd: pathlib.Path) -> str:
@@ -237,7 +276,7 @@ WAIVED_LINE = re.compile(r"missing|does not count|stale|FAIL|refused", re.I)
 
 
 def check_waiver(root: pathlib.Path, waiver: str) -> None:
-    """An owner's waiver names a decision row of TZ.md (`| Р24 | ...`): the owner's words, in the project's own record."""
+    """An owner's waiver names a decision row of TZ.md (`| R24 | ...`): the owner's words, in the project's own record."""
     if not OWNER_WAIVER.match(waiver):
         raise Refused(f"--owner-waiver {waiver!r}: the waiver is a decision row of TZ.md, like Р24")
     tz = root / "TZ.md"
@@ -247,15 +286,18 @@ def check_waiver(root: pathlib.Path, waiver: str) -> None:
 
 
 def gate_checks(run: Runner, root: pathlib.Path, since: str, exe: pathlib.Path,
-                waiver: Optional[str] = None) -> tuple[list[str], str]:
+                waiver: Optional[str] = None, *, stand: Optional[pathlib.Path] = None) -> tuple[list[str], str]:
     """check_layers and check_gates, first, in one process (check_gates --layers builds the layer model once and runs
     check_layers on it before the gate; exit 3: the layer check failed): the lines to show, and what an owner's waiver
     waived. Raises Refused when either fails. --release: the release rule (both stand marks and tests.ok whatever the
     files' layers) and the exe built from engine HEAD.
-    An owner's waiver (TZ.md Р24, 2026-11-21: Dev 57 after a stand round whose marks did not match HEAD) waives the
+    An owner's waiver (TZ.md R24, 2026-11-21: Dev 57 after a stand round whose marks did not match HEAD) waives the
     marks only: the layers still decide, and the exe must still be engine-ci's build of engine HEAD (--exe-source)."""
+    if stand is None:
+        import check_gates
+        stand = check_gates.DEFAULT_STAND
     gates = run([sys.executable, "-I", str(root / "tools" / "check_gates.py"), f"{since}..HEAD", "--release", "--layers",
-                 "--root", str(root), "--exe", str(exe)], root)
+                 "--root", str(root), "--stand", str(stand), "--exe", str(exe)], root)
     out = gates.stdout or ""
     layer_lines = [l for l in out.splitlines() if l.startswith("check_layers:")]
     shown = [scrub(layer_lines[-1])] if layer_lines else []
@@ -295,9 +337,29 @@ def protocol_version(root: pathlib.Path) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+def check_exe_stamp(n: Names, data: bytes) -> None:
+    stamps = set(re.findall(rb"RayLink Engine (b[1-9][0-9]*|dev)\x00", data))
+    if len(stamps) > 1:
+        raise Refused("the exe names more than one RayLink Engine build")
+    stamp = next(iter(stamps), b"").decode("ascii")
+    if f"RayLink Engine {stamp}" not in n.exe_labels:
+        raise Refused(f"the exe carries none of the labels {n.exe_labels}")
+    packager = pathlib.Path(__file__).with_name("package.ps1")
+    floor = re.search(r"^\$MinimumEngineBuild = ([1-9][0-9]*)$", packager.read_text(encoding="utf-8-sig"), re.M)
+    if floor is None:
+        raise Refused("tools/package.ps1 must declare $MinimumEngineBuild")
+    if int(stamp[1:]) < int(floor[1]):
+        raise Refused(f"RayLink Engine {stamp} is below the minimum supported engine build b{floor[1]}")
+
+
+def source_repository(root: pathlib.Path, source: str) -> tuple[pathlib.Path, str]:
+    """(the repository that holds the project folder `source`, the folder's path in it): engine/... is the engine's."""
+    return (root / "engine", source[len("engine/"):]) if source.startswith("engine/") else (root, source)
+
+
 def head_blobs(run: Runner, root: pathlib.Path, source: str) -> dict[str, str]:
     """path under the project -> blob id at HEAD of the repository that holds source (engine/gamedata: the engine's)."""
-    repo, inside = (root / "engine", source[len("engine/"):]) if source.startswith("engine/") else (root, source)
+    repo, inside = source_repository(root, source)
     prefix = "engine/" if source.startswith("engine/") else ""
     out: dict[str, str] = {}
     for item in must(run, ["git", "ls-tree", "-r", "-z", "HEAD", "--", inside], repo).split("\0"):
@@ -308,12 +370,71 @@ def head_blobs(run: Runner, root: pathlib.Path, source: str) -> dict[str, str]:
     return out
 
 
+def parts_text(folders: Iterable[str], root: pathlib.Path = ROOT) -> str:
+    """The raylink_parts.txt of a package whose top-level folders are `folders`: one line per part folder (the installer
+    is no part), sorted. The engine knows no mod (MOD-1) and goes into every build; another part goes where the set of
+    tools/sets.txt that declares its project folder (PARTS) goes: a common or an anomaly set into every build ("*"), a
+    build set into that build only. A declaration check_sets refuses and a part of no declared folder are refused, and
+    so is a set that no part carries while its folder exists in the project `root`: a guessed line would hand one
+    build's set to another build, or leave a build without its set. A set declared ahead of its folder is no error
+    (tools/sets.txt) and has no part and no line yet."""
+    try:
+        sets = check_sets.parse_sets(SETS.read_text(encoding="utf-8-sig"))
+    except (OSError, check_sets.SetsError) as e:
+        raise Refused(f"tools/sets.txt: {e}")
+    sources = {part.folder: part.source for part in PARTS}
+    lines, carried = [PARTS_HEADER, "[parts]"], set()
+    for part in sorted(set(folders) - {INSTALLER_DIR}):
+        if part == ENGINE_PART:
+            lines.append(f"{part} = *")
+            continue
+        source = sources.get(part)
+        if source is None:
+            raise Refused(f"part {part}: no row in PARTS of tools/release.py, so no set of tools/sets.txt can say "
+                          "which builds it goes into")
+        decl = next((s for s in sets if s.folder.casefold() == source.casefold()), None)
+        if decl is None:
+            raise Refused(f"part {part}: no set of tools/sets.txt declares the folder it comes from ({source}/)")
+        carried.add(decl.name)
+        lines.append(f"{part} = {decl.name if decl.kind == 'build' else '*'}")
+    for decl in sets:
+        if decl.name not in carried and (root / decl.folder).is_dir():
+            raise Refused(f"set {decl.name} of tools/sets.txt ({decl.folder}/) is in no part of the package")
+    return "\n".join(lines) + "\n"
+
+
+def print_layout() -> int:
+    """tools/package.ps1 runs this (python -I -B -c) for the parts it stages: one line of JSON with the engine part, the
+    core part, PARTS_FILE and every row of PARTS in order. JSON escapes every letter outside ASCII, so a part's name
+    reaches PowerShell whatever the console's code page."""
+    print(json.dumps({"engine": ENGINE_PART, "core": CORE_PART, "parts_file": PARTS_FILE,
+                      "parts": [part._asdict() for part in PARTS]}))
+    return 0
+
+
+def write_parts(stage: str) -> int:
+    """tools/package.ps1 runs this on its stage (python -I -B -c) so that the package carries the text verify expects:
+    writes PARTS_FILE for the stage's top-level folders, UTF-8 without BOM, LF, and prints its lines. A refusal is
+    printed, nothing is written, and the exit code is 1."""
+    root = pathlib.Path(stage)
+    try:
+        text = parts_text(path.name for path in root.iterdir() if path.is_dir())
+    except Refused as e:
+        print(e)
+        return 1
+    (root / PARTS_FILE).write_bytes(text.encode("utf-8"))
+    print(f"{PARTS_FILE}: {'; '.join(text.splitlines()[2:])}")
+    return 0
+
+
 def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash: str, project: str, engine: str,
                   protocol: Optional[int], run: Optional[Runner] = None) -> dict:
     """The package against the sources (from audit_package.py and the verify of b56 / dev-42.1). With a runner, every
     layer entry must also be HEAD's blob of that file: only committed (and so gated) files ship."""
     compared = 0
-    blobs = {source: head_blobs(run, root, source) for _, source in LAYER_DIRS} if run else {}
+    # (prefix in the package, folder in the project) of every part's gamedata/
+    layers = [(f"{part.folder}/gamedata/", part.source) for part in PARTS]
+    blobs = {source: head_blobs(run, root, source) for _, source in layers} if run else {}
     with zipfile.ZipFile(archive) as package:
         if package.testzip() is not None:
             raise Refused("the package has a broken entry")
@@ -322,7 +443,7 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
             raise Refused("duplicate entries in the package")
         if any("\\" in x or x.startswith("/") or ".." in x.split("/") for x in names):
             raise Refused("an entry path is not relative")
-        if sha256(package.read(f"Anomaly Coop - Engine/bin/{EXE_NAME}")) != exe_hash:
+        if sha256(package.read(f"{ENGINE_PART}/bin/{EXE_NAME}")) != exe_hash:
             raise Refused("the package's exe is not the exe being released")
         text = package.read("anomaly-coop-release.txt").decode("utf-8-sig")
         wanted = [f"Anomaly Coop {n.version}", project[:7], engine[:7], exe_hash]
@@ -331,18 +452,24 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
         for value in wanted:
             if value not in text:
                 raise Refused(f"anomaly-coop-release.txt lacks {scrub(value)!r}")
-        if not any(label in text for label in n.exe_labels):
+        if not any(re.search(rf"^engine +{re.escape(label)}, commit ", text, re.M) for label in n.exe_labels):
             raise Refused("anomaly-coop-release.txt names no engine label of this build")
         version = ET.fromstring(package.read("fomod/info.xml")).find("Version")
         if version is None or version.text != n.version:
             raise Refused(f"fomod/info.xml version is not {n.version}")
         ET.fromstring(package.read("fomod/ModuleConfig.xml"))
+        if PARTS_FILE not in names:
+            raise Refused(f"the package has no {PARTS_FILE} (tools/package.ps1 writes it): the launcher could not tell "
+                          "which part goes into which build")
+        parts = parts_text((name.split("/", 1)[0] for name in names if "/" in name), root)
+        if package.read(PARTS_FILE) != parts.encode("utf-8"):
+            raise Refused(f"{PARTS_FILE} is not what tools/sets.txt yields for this package: package it again")
         for name in names:
             if name.endswith("/"):
                 continue
             if any(part in name for part in ("/temp/", "__pycache__")) or name.endswith((".pdb", ".log", ".pyc", ".env")):
                 raise Refused(f"a file that must not ship: {name}")
-            for prefix, source in LAYER_DIRS:
+            for prefix, source in layers:
                 if name.startswith(prefix):
                     data = package.read(name)
                     rel = source + "/" + name[len(prefix):]
@@ -390,7 +517,8 @@ def choose_since(n: Names, run: Runner, root: pathlib.Path, since: Optional[str]
 
 
 def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path, run: Runner = default_runner,
-           archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None) -> dict:
+           archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
+           *, stand: Optional[pathlib.Path] = None) -> dict:
     work = root / n.work
     if waiver:
         check_waiver(root, waiver)
@@ -405,15 +533,20 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
             shutil.copy2(exe, asset)
         judged = asset
     before = sha256(judged.read_bytes()) if judged.is_file() else None
-    shown, waived = gate_checks(run, root, since, judged, waiver)
+    shown, waived = gate_checks(run, root, since, judged, waiver, stand=stand)
     for line in shown:
         print("verify:", line)
     engine = root / "engine"
     for repo in (root, engine):
         if must(run, ["git", "status", "--porcelain", "--untracked-files=no"], repo):
             raise Refused(f"uncommitted changes in {repo.name}")
-    # an untracked product file is in no HEAD and in no mark (the engine's: the exe may hold it; review 3, C12)
-    for repo, paths in ((root, ["gamedata", "gamedata_gamma"]), (engine, ["src", "gamedata"])):
+    # an untracked product file is in no HEAD and in no mark (the engine's: the exe may hold it; review 3, C12): the
+    # project folder of every part, and the engine's source
+    product: dict[pathlib.Path, list[str]] = {root: [], engine: ["src"]}
+    for part in PARTS:
+        repo, inside = source_repository(root, part.source)
+        product[repo].append(inside)
+    for repo, paths in product.items():
         untracked = must(run, ["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], repo)
         if untracked:
             raise Refused(f"untracked product files in {repo.name}: "
@@ -430,8 +563,7 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
     exe_hash = sha256(data)
     if exe_hash != before:
         raise Refused(f"the exe {judged} changed while verify ran (the gate judged other bytes): run verify again")
-    if not any(label.encode() + b"\0" in data or label.encode() in data for label in n.exe_labels):
-        raise Refused(f"the exe carries none of the labels {n.exe_labels}")
+    check_exe_stamp(n, data)
     archive = archive or root / "releases" / n.asset
     if not archive.is_file():
         raise Refused(f"no package {archive} (tools/package.ps1 makes it)")
@@ -567,10 +699,61 @@ def check_drafts(n: Names, verified: dict, run: Runner, root: pathlib.Path) -> N
             raise Refused(f"{repo}: the uploaded asset's digest differs from verified.json")
 
 
+def public_engine_main(run: Runner, root: pathlib.Path, stable: bool) -> str:
+    url = f"https://github.com/{ORG}/{ENGINE_REPO}.git"
+    refs = must(run, ["git", "ls-remote", url, "refs/heads/main"], root).split()
+    if not refs:
+        raise Refused(f"{ENGINE_REPO} has no public main to base the engine snapshot on")
+    main = refs[0]
+    if stable:
+        engine = root / "engine"
+        must(run, ["git", "fetch", "--no-tags", "-q", url, "main"], engine)
+        branch = run(["git", "rev-parse", "--verify", "--quiet", "refs/heads/publish"], engine)
+        if branch.returncode == 0 and (branch.stdout or "").strip() == main:
+            return main
+        if must(run, ["git", "tag", "--list", "--points-at", main], engine) or is_ancestor(run, engine, main, "HEAD"):
+            return main
+        raise Refused(f"{ENGINE_REPO} main ({main[:12]}) has commits made outside this checkout's releases: "
+                      "bring them into the engine's coop branch before publishing")
+    return main
+
+
+def private_coop_path(path: str) -> bool:
+    allowed = {"docs/COOP_API.md", "docs/debug.md", "docs/debug.ru.md",
+               "docs/game-settings.md", "docs/game-settings.ru.md"}
+    first = path.split("/", 1)[0].lower()
+    return (first in {".claude", ".codex", ".opencode", ".agents"}
+            or path.lower().startswith("tests/tools/fixtures/schedule/build-57/")
+            or (first == "docs" and path not in allowed)
+            or ("/" not in path and pathlib.PurePosixPath(path).suffix.lower()
+                in {".md", ".rst", ".adoc", ".pdf", ".doc", ".docx", ".odt"}
+                and path not in {"README.md", "README.ru.md"}))
+
+
+def check_public_sources(root: pathlib.Path, verified: dict, run: Runner) -> None:
+    history = must(run, ["git", "-c", "core.quotePath=false", "log", "--full-history", "--diff-merges=separate",
+                         "--root", "--no-renames",
+                         "--format=", "--name-only", "-z", verified["project"]], root)
+    for path in history.split("\0"):
+        path = path.lstrip("\n")
+        if private_coop_path(path):
+            raise Refused(f"internal path in Coop history: {path}")
+    tree = must(run, ["git", "-c", "core.quotePath=false", "ls-tree", "-rz", "--name-only",
+                      verified["engine"]], root / "engine")
+    for path in tree.split("\0"):
+        lower = path.lower()
+        if lower in {"headless_audit.md", "src/xrgame/coop/readme.md", "agents.md", "claude.md", "tz.md", "spec.md",
+                     "design.md", "modlog.md", "docs/code_rules.md", "docs/testers.md"} or lower.startswith(
+                         ("docs/plans/", "docs/reviews/", "logic-md/", "temp/")):
+            raise Refused(f"internal path in Engine tree: {path}")
+
+
 def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step]:
     work = root / n.work
     verified = load_verified(n, root, run)
     engine = root / "engine"
+    if not dry_run:
+        check_public_sources(root, verified, run)
     if dry_run:
         snapshot = "<snapshot of the engine tree on the public main>"
         print(f"would check: {n.channel} release tags of {COOP_REPO} (the gated range starts at the last published one"
@@ -582,7 +765,7 @@ def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step
                 raise Refused(f"{repo} already has the tag {n.tag}")
             latest = gh_json(run, root, f"repos/{ORG}/{repo}/releases/latest")
             (work / f"{repo}-stable-before.json").write_text(json.dumps(latest, ensure_ascii=False, indent=2), encoding="utf-8")
-        public_main = must(run, ["git", "ls-remote", f"https://github.com/{ORG}/{ENGINE_REPO}.git", "refs/heads/main"], root).split()[0]
+        public_main = public_engine_main(run, root, n.moves_main)
         tree = must(run, ["git", "rev-parse", "HEAD^{tree}"], engine)
         message = work / "engine-source.txt"
         message.write_text(f"{n.engine_title}\n\nSource tree: {verified['engine']}\n", encoding="utf-8")
@@ -640,6 +823,62 @@ def publish(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[St
     return steps
 
 
+def launcher_visibility(run: Runner, root: pathlib.Path, repo: str) -> Optional[str]:
+    result = run(["gh", "api", "--hostname", "github.com", f"repos/{ORG}/{repo}", "--jq", ".visibility"], root)
+    if result.returncode == 0:
+        return (result.stdout or "").strip().upper()
+    if "HTTP 404" in (result.stderr or ""):
+        return None
+    raise Refused(f"could not check {ORG}/{repo} visibility: {scrub((result.stderr or '')[-600:])}")
+
+
+def require_private_launcher_source(run: Runner, root: pathlib.Path, *, allow_create: bool = False) -> None:
+    source = f"{ORG}/{LAUNCHER_SOURCE_REPO}"
+    visibility = launcher_visibility(run, root, LAUNCHER_SOURCE_REPO)
+    if visibility is None and allow_create:
+        must(run, ["gh", "repo", "create", source, "--private", "--description", "Private source for RayLink Launcher"], root)
+        visibility = launcher_visibility(run, root, LAUNCHER_SOURCE_REPO)
+    if visibility != "PRIVATE":
+        raise Refused(f"the launcher source destination {source} must be PRIVATE")
+
+
+def publish_launcher(run: Runner, root: pathlib.Path, launcher_root: pathlib.Path) -> None:
+    if launcher_visibility(run, root, LAUNCHER_REPO) is None:
+        must(run, ["gh", "repo", "create", f"{ORG}/{LAUNCHER_REPO}", "--public", "--description",
+                   "RayLink Launcher - downloads, updates and support (proprietary application)"], root)
+    must(run, ["npm.cmd" if sys.platform == "win32" else "npm", "run", "build"], launcher_root)
+    must(run, ["powershell.exe", "-NoProfile", "-File", "scripts/build-release.ps1"], launcher_root)
+    require_private_launcher_source(run, root)
+    must(run, ["git", "push", f"https://github.com/{ORG}/{LAUNCHER_SOURCE_REPO}.git", "HEAD:refs/heads/main"], launcher_root)
+    print(f"launcher release: upload only releases/v<VERSION>/RayLinkSetup.exe to {ORG}/{LAUNCHER_REPO}")
+
+
+def stable_release(n: Names, root: pathlib.Path, run: Runner, since: Optional[str], exe: pathlib.Path,
+                   archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
+                   launcher_root: Optional[pathlib.Path] = None, *, stand: Optional[pathlib.Path] = None) -> None:
+    if n.channel != "stable":
+        raise Refused("stable-release requires --channel stable")
+    verify(n, root, since, exe, run, archive, since_override, waiver, stand=stand)
+    if run(["gh", "auth", "status", "--hostname", "github.com"], root).returncode != 0:
+        raise Refused("gh is not logged in to github.com: run gh auth login")
+    must(run, ["gh", "auth", "setup-git", "--hostname", "github.com"], root)
+    if launcher_root is not None:
+        launcher_root = launcher_root.resolve()
+        if not (launcher_root / "scripts" / "build-release.ps1").is_file():
+            raise Refused("--launcher-root must name a launcher checkout with scripts/build-release.ps1")
+        top = must(run, ["git", "rev-parse", "--show-toplevel"], launcher_root)
+        if pathlib.Path(top).resolve() != launcher_root:
+            raise Refused("--launcher-root must be the launcher repository root")
+        require_private_launcher_source(run, root, allow_create=True)
+    draft(n, root, run, dry_run=False)
+    publish(n, root, run, dry_run=False)
+    if launcher_root is not None:
+        try:
+            publish_launcher(run, root, launcher_root)
+        except Refused as error:
+            raise Refused(f"{n.tag} is published for Coop and Engine. Launcher: {error}") from error
+
+
 def prepare(n: Names, root: pathlib.Path) -> pathlib.Path:
     work = root / n.work
     work.mkdir(parents=True, exist_ok=True)
@@ -654,6 +893,8 @@ def prepare(n: Names, root: pathlib.Path) -> pathlib.Path:
 
 
 def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, root: pathlib.Path = ROOT) -> int:
+    import check_gates
+
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("--channel", required=True, choices=["stable", "dev"])
     ap.add_argument("--build", required=True, help="57, or 42.1 for a dev point build")
@@ -662,27 +903,37 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
     ap.add_argument("--since-override", action="store_true",
                     help="gate from an older --since than the last release tag of the channel: widens the gated range "
                          "(an ancestor of that tag only; printed, recorded)")
-    ap.add_argument("--exe", default=str(DEFAULT_EXE), help="the exe being released")
+    ap.add_argument("--stand", type=pathlib.Path, default=check_gates.DEFAULT_STAND, help="the stand whose marks count")
+    ap.add_argument("--exe", type=pathlib.Path, help="the exe being released (defaults to the selected stand's exe)")
     ap.add_argument("--owner-waiver", metavar="ROW",
                     help="verify: the owner's decision row of TZ.md (Р24) that waives the stand and tests marks; the "
                          "layers and the exe built from engine HEAD still decide (printed, recorded in verified.json)")
     ap.add_argument("--archive", help="the package (default releases/anomaly-coop-<version>.zip)")
     ap.add_argument("--dry-run", action="store_true", help="draft/publish: print the commands, run only local git reads")
-    ap.add_argument("command", choices=["prepare", "verify", "draft", "publish"])
+    ap.add_argument("--launcher-root", type=pathlib.Path, help="stable-release: also build the launcher and push its private source")
+    ap.add_argument("command", choices=["prepare", "verify", "draft", "publish", "stable-release"])
     args = ap.parse_args(argv)
+    exe = args.exe or check_gates.stand_exe(args.stand)
     try:
         n = names_for(args.channel, args.build, args.title)
         if args.since_override and not args.since:
             raise Refused("--since-override needs --since")
+        if args.launcher_root is not None and args.command != "stable-release":
+            raise Refused("--launcher-root requires stable-release")
+        if args.command == "stable-release" and args.dry_run:
+            raise Refused("stable-release needs a live release; use draft and publish for --dry-run")
+        archive = pathlib.Path(args.archive) if args.archive else None
         if args.command == "prepare":
             prepare(n, root)
         elif args.command == "verify":
-            verify(n, root, args.since, pathlib.Path(args.exe), run, pathlib.Path(args.archive) if args.archive else None,
-                   args.since_override, args.owner_waiver)
+            verify(n, root, args.since, exe, run, archive, args.since_override, args.owner_waiver, stand=args.stand)
         elif args.command == "draft":
             draft(n, root, run, args.dry_run)
-        else:
+        elif args.command == "publish":
             publish(n, root, run, args.dry_run)
+        else:
+            stable_release(n, root, run, args.since, exe, archive, args.since_override,
+                           args.owner_waiver, args.launcher_root, stand=args.stand)
     except Refused as error:
         print(f"release: refused: {scrub(str(error))}")
         return 1

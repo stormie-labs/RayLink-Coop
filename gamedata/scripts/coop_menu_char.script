@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - new character for a joining player (W4 menu), gamedata\scripts\coop_menu_char.script
 	Port of xrRazom's peer faction screen on our architecture. Layout: the stock configs\ui\ui_mm_faction_select.xml
@@ -21,8 +22,8 @@
 		menu.new_character   player -> host   { faction, buy = "sec,sec,..." } bought items only (the host player: from node 0)
 		menu.char_result     host -> player   { ok, faction, money, items } | { ok = false, reason }
 
-	Protocol 9 (owner, 2026-10-23, docs/GAME_SETTINGS.md section 8: "creating the faction is part of creating the world;
-	other clients must not choose it"): the faction is the world's, chosen by the host when it made the game. The window
+	The faction (docs/GAME_SETTINGS.md section 8: creating the faction is part of creating the world, other clients do not
+	choose it): the faction is the world's, chosen by the host when it made the game. The window
 	shows it (the offer names it; the faction button is off, a caption says whose it is) and lists the kit of that
 	faction only. The host never reads the faction a client sends or the engine passes: world_faction() (coop_game_settings
 	-> coop.game.world_faction() -> the community of the host's actor -> stalker) is the faction of the plan, of the kit
@@ -31,10 +32,9 @@
 	coop/coop_session/join_spawn (join_spawn()): "host" (default) gives no point and the engine puts the new player next to
 	the host, "faction_start" the start of the world's faction (host_start).
 
-	Protocol 8 (owner, live test 2026-10-23: "first choose the faction, then appear where needed, in my faction"):
-	a player whose key has no character chooses BEFORE the world, in the main menu, and the events above are left for
-	characters still marked new in an older save. The engine (coop_join.cpp, xrCoop/coop_newchar.h) carries the offer
-	and the choice (Msg::CharOffer / Msg::CharChoice) and calls, on the main thread:
+	A player whose key has no character chooses a faction and then its starting place in the main menu before joining
+	the world. The events above handle characters still marked new in a save. The engine (coop_join.cpp,
+	xrCoop/coop_newchar.h) carries Msg::CharOffer and Msg::CharChoice and calls on the main thread:
 		host:   join_terms() -> eco, points, story                the terms of the offer
 		        host_plan_character(peer, faction, buy) -> { ok, faction, money, where, x, y, z, lvid, gvid } |
 		                                                   { ok = false, reason }
@@ -94,7 +94,6 @@ end
 local function is_player() return role("is_player", "is_client") end
 
 local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
-local string_format = string.format
 
 local PROXY_SECTION = "coop_player_avatar"
 local NEW_VAR = "coop_new_char"
@@ -121,32 +120,7 @@ local function known_faction(f)
 	return nil
 end
 
--- A script module (coop_game_settings may not be there: an older game), loaded by the engine's _G on first use.
-local function module_of(name)
-	local m = rawget(_G, name)
-	if m == nil then
-		local ok, r = pcall(function() return _G[name] end)
-		m = ok and r or nil
-	end
-	return type(m) == "table" and m or nil
-end
-
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	line = "[coop-char] " .. (ok and line or tostring(fmt))
-	local pf = rawget(_G, "printf")
-	if pf then pcall(pf, "%s", line) end
-end
-
-local function tr(id, ...)
-	local cm = rawget(_G, "coop_menu")
-	if cm == nil then
-		local ok, m = pcall(function() return coop_menu end) -- _G.__index loads the script
-		cm = ok and m or nil
-	end
-	if type(cm) == "table" and cm.tr then return cm.tr(id, ...) end
-	return game.translate_string(id)
-end
+local log = coop_util.logger("[coop-char]")
 
 local function encode(t) return coop_main.encode(t) end
 local function decode(s) return coop_main.decode(s) end
@@ -264,7 +238,7 @@ end
 -- memory (coop.game.world_faction, "" = none) -> the community of the host's actor, without actor_ -> stalker, as the
 -- engine's newchar::character_faction. A name that has no kit (zombied, junk) is passed over.
 function world_faction()
-	local gs = module_of("coop_game_settings")
+	local gs = coop_util.module("coop_game_settings")
 	if gs and type(gs.world_faction) == "function" then
 		local ok, f = pcall(gs.world_faction)
 		f = ok and known_faction(f)
@@ -293,13 +267,13 @@ end
 local JOIN_SPAWN_PATH = "coop/coop_session/join_spawn"
 function join_spawn()
 	local v
-	local gs = module_of("coop_game_settings")
+	local gs = coop_util.module("coop_game_settings")
 	if gs and type(gs.value) == "function" then
 		local ok, r = pcall(gs.value, "o", JOIN_SPAWN_PATH)
 		if ok then v = r end
 	end
 	if v == nil then
-		local am = module_of("axr_main")
+		local am = coop_util.module("axr_main")
 		local cfg = am and am.config
 		if cfg then
 			local ok, r = pcall(function() return cfg:r_value("options", JOIN_SPAWN_PATH, 0) end)
@@ -347,6 +321,23 @@ local function ini_map()
 	return ini_map_cache
 end
 
+local starts_logged = false
+local MAX_START_NAMES = 10
+
+local function start_point(ini, id, value, story)
+	local fields = explode(value)
+	local marker = fields[2]
+	if (story and marker ~= "true" and marker ~= "false") or (not story and marker == "false") then
+		return nil, "story rule"
+	end
+	if type(id) ~= "string" or id == "" then return nil, "empty section id" end
+	if not ini:section_exist(id) then return nil, "missing section" end
+	local x, y, z = ini:r_float_ex(id, "x"), ini:r_float_ex(id, "y"), ini:r_float_ex(id, "z")
+	local lvid, gvid = ini:r_float_ex(id, "lvid"), ini:r_float_ex(id, "gvid")
+	if not (x and y and z and lvid and gvid) then return nil, "incomplete point" end
+	return { id = id, image = fields[1], x = x, y = y, z = z, lvid = math.floor(lvid), gvid = math.floor(gvid) }
+end
+
 -- The starts of a faction as the stock new game lists them (ui_mm_faction_select.script LoadMap, on_game_load):
 -- [<faction>_start_locations] id = picture_level[,story]. Story mode lists the ones marked true or false, a game
 -- without the story the ones not marked false. { {id, image, x, y, z, lvid, gvid}, ... } in the file's order.
@@ -354,19 +345,36 @@ function faction_starts(faction, story, ini)
 	ini = ini or ini_map()
 	local list = tostring(faction) .. "_start_locations"
 	local out = {}
-	if not ini:section_exist(list) then return out end
-	for i = 0, (ini:line_count(list) or 0) - 1 do
+	local exists = ini:section_exist(list)
+	local total = exists and ini:line_count(list) or 0
+	local reasons = not starts_logged and {} or nil
+	local dropped = 0
+	for i = 0, total - 1 do
 		local _, id, value = ini:r_line(list, i, "", "")
-		local t = explode(value)
-		local listed
-		if story then listed = t[2] == "true" or t[2] == "false" else listed = t[2] ~= "false" end
-		if listed and type(id) == "string" and id ~= "" and ini:section_exist(id) then
-			local x, y, z = ini:r_float_ex(id, "x"), ini:r_float_ex(id, "y"), ini:r_float_ex(id, "z")
-			local lvid, gvid = ini:r_float_ex(id, "lvid"), ini:r_float_ex(id, "gvid")
-			if x and y and z and lvid and gvid then
-				out[#out + 1] = { id = id, image = t[1], x = x, y = y, z = z, lvid = math.floor(lvid), gvid = math.floor(gvid) }
+		local point, reason = start_point(ini, id, value, story)
+		if point then
+			out[#out + 1] = point
+		elseif reasons then
+			dropped = dropped + 1
+			local names = reasons[reason] or {}
+			reasons[reason] = names
+			if dropped <= MAX_START_NAMES then
+				names[#names + 1] = type(id) == "string" and id ~= "" and id or "<unnamed>"
+			elseif names[#names] ~= "..." then
+				names[#names + 1] = "..."
 			end
 		end
+	end
+	if reasons then
+		local details = {}
+		for reason, names in pairs(reasons) do
+			details[#details + 1] = reason .. ": " .. table.concat(names, ", ")
+		end
+		table.sort(details)
+		if not exists then details[1] = "missing list: " .. list end
+		local suffix = #details > 0 and " (" .. table.concat(details, "; ") .. ")" or ""
+		printf("[coop] faction starts: kept %d, dropped %d%s", #out, dropped, suffix)
+		starts_logged = true
 	end
 	return out
 end
@@ -392,12 +400,6 @@ function start_for(faction, opts)
 	return nil
 end
 
-local function level_of(gvid)
-	local gg = game_graph and game_graph()
-	if not (gg and type(gvid) == "number" and gg:valid_vertex_id(gvid)) then return nil end
-	return gg:vertex(gvid):level_id()
-end
-
 -- Host: the nearest smart terrain of the level that is a base of the faction (misc\simulation_objects_props.ltx
 -- base = 1 and <faction> = 1: squads of the faction live there), or nil.
 function faction_camp(faction, level, from)
@@ -408,7 +410,7 @@ function faction_camp(faction, level, from)
 		local smart = type(s) == "table" and s.smrt
 		local props = smart and smart.props
 		if props and (tonumber(props.base) or 0) > 0 and (tonumber(props[faction]) or 0) > 0
-			and level_of(smart.m_game_vertex_id) == level then
+			and coop_util.level_of_gvid(smart.m_game_vertex_id) == level then
 			local p = smart.position
 			local d = 0
 			if from then d = (p.x - from.x) ^ 2 + (p.y - from.y) ^ 2 + (p.z - from.z) ^ 2 end
@@ -429,12 +431,12 @@ end
 function host_start(faction)
 	local own_levels = not coop_mode.actor_is_player()
 	local actor = not own_levels and db and db.actor
-	local level = actor and level_of(actor:game_vertex_id())
+	local level = actor and coop_util.level_of_gvid(actor:game_vertex_id())
 	if level == nil and not own_levels then return nil end
 	local from = actor and actor:position()
 	return start_for(faction, {
 		level = (not own_levels) and level or nil,
-		level_of = level_of,
+		level_of = coop_util.level_of_gvid,
 		story = story_mode(),
 		camp = function(f) return faction_camp(f, level, from) end,
 		pick = function(n) return math.random(n) end,
@@ -463,13 +465,11 @@ local function se_stalker_on_spawn(se)
 end
 
 local function nick_of(peer)
-	for _, p in ipairs(api.players()) do
-		if p.id == peer then return tostring(p.nick) end
-	end
-	return "?"
+	local p = coop_util.player_row(peer)
+	return p and tostring(p.nick) or "?"
 end
 
--- Other groups' start kit of a new character (W5: Mags Redux magazines, coop_mods_core listeners). Needs the
+-- Other groups' start kit of a new character (coop_mods_core listeners). Needs the
 -- character in the world (its game object).
 function new_character_hook(peer)
 	local mc = rawget(_G, "coop_mods_core")
@@ -482,7 +482,7 @@ end
 function host_news(peer, faction)
 	local nick = nick_of(peer)
 	pcall(function()
-		db.actor:give_game_news("Co-op", tr("st_coop_char_host_news", nick, game.translate_string("st_faction_" .. faction)),
+		db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_host_news", nick, game.translate_string("st_faction_" .. faction)),
 			"ui_iconsTotal_grouping", 0, 6000)
 	end)
 end
@@ -647,7 +647,7 @@ end
 
 -- Plan 2026-11-12 stage 5: the creator of a world staged from coop_new_world.ltx (coop_game_settings.creator, the record's `creator`), nil.
 local function creator_record()
-	local gs = module_of("coop_game_settings")
+	local gs = coop_util.module("coop_game_settings")
 	if not (gs and type(gs.creator) == "function") then return nil end
 	local ok, c = pcall(gs.creator)
 	return ok and type(c) == "table" and c or nil
@@ -726,8 +726,9 @@ function host_plan_character(peer, faction, buy, exact)
 end
 
 -- The engine made the character (`proxy`, offline, its profile's supplies stripped, the faction's community): the
--- kit, its ammo and the faction's money, as the in-world choice does; the world save follows. On false the engine
--- releases the character and offers the choice again.
+-- faction's money, then the kit and its ammo, as the in-world choice does; the kit's bolts go into his bolts record
+-- (coop_economy_mdata.record_kit_bolts), the only carrier of a bolt into his world. The world save follows. On false the
+-- engine releases the character and offers the choice again.
 -- Ruling F3-10: `kit` false (a retired key, coop_hardcore_new_kit off): the faction only - no items, no mods' starter
 -- kit, money 0 on the ledger (not the faction's). nil is an engine before F3-10: the kit.
 -- Plan 2026-11-12 stage 5: `exact` true, the creator's character: the items, the ammo and the money of exact_plan (the record's creator),
@@ -742,13 +743,21 @@ function host_make_character(peer, proxy, faction, buy, kit, exact)
 	faction = plan.faction -- protocol 9: the world's, whatever the engine passed
 	local se = alife_object(proxy)
 	if not se then return false, "no_character" end
+	-- The money first: a refusal leaves nothing made and nothing written, and the engine releases the character.
+	local set_ok, set_why = false, "coop.money_set is missing"
+	if type(api.money_set) == "function" then set_ok, set_why = api.money_set(peer, bare and 0 or plan.money) end
+	if not set_ok then
+		log("! money of player #%s not set: %s", tostring(peer), tostring(set_why))
+		return false, "busy"
+	end
+	-- His kit's bolts go into his bolts record, never into a create here: his character is offline at this process, and a bolt
+	-- created into it would reach no save. A bare character's record tells no bolt, so the host's own counts are not his.
+	local items = coop_economy_mdata.record_kit_bolts(proxy, bare and {} or plan.items)
+	if not items then
+		log("! player #%s: the bolts record of character %d cannot be written: the character is not made", tostring(peer), proxy)
+		return false, "busy"
+	end
 	if bare then
-		local set_ok, set_why = false, "coop.money_set is missing"
-		if type(api.money_set) == "function" then set_ok, set_why = api.money_set(peer, 0) end
-		if not set_ok then
-			log("! money of player #%s not set: %s", tostring(peer), tostring(set_why))
-			return false, "busy"
-		end
 		se_save_var(proxy, nil, NEW_VAR, nil)
 		log("player #%s: new character %d, faction %s, with nothing (hardcore, no kit), before the world", tostring(peer),
 			proxy, tostring(faction))
@@ -756,22 +765,16 @@ function host_make_character(peer, proxy, faction, buy, kit, exact)
 		return true, 0, 0
 	end
 	local given = 0
-	for _, sec in ipairs(plan.items) do
+	for _, sec in ipairs(items) do
 		if alife_create_item(sec, se) then given = given + 1 end
 	end
-	for sec, cnt in pairs(ammo_for(plan.items)) do
+	for sec, cnt in pairs(ammo_for(items)) do
 		if alife_create_item(sec, se, { ammo = cnt }) then given = given + 1 end
-	end
-	local set_ok, set_why = false, "coop.money_set is missing"
-	if type(api.money_set) == "function" then set_ok, set_why = api.money_set(peer, plan.money) end
-	if not set_ok then
-		log("! money of player #%s not set: %s", tostring(peer), tostring(set_why))
-		return false, "busy"
 	end
 	se_save_var(proxy, nil, NEW_VAR, nil)
 	se_save_var(proxy, nil, HOOK_VAR, true)
-	log("player #%s: new character %d, faction %s, %d item(s), money %d, before the world", tostring(peer), proxy,
-		tostring(faction), given, plan.money)
+	log("player #%s: new character %d, faction %s, %d item(s), %d bolt(s) in his record, money %d, before the world",
+		tostring(peer), proxy, tostring(faction), given, #plan.items - #items, plan.money)
 	host_news(peer, faction)
 	return true, plan.money, given
 end
@@ -819,18 +822,11 @@ local function level_name()
 	return ok and type(n) == "string" and n or nil
 end
 
--- The player's colour (W6 palette, slot = peer id): r, g, b.
+-- Use the player's seat colour and keep the default if reading the palette fails.
 local function own_color()
-	local al = rawget(_G, "coop_allies")
-	if al == nil then
-		local ok, m = pcall(function() return coop_allies end)
-		al = ok and m or nil
-	end
 	local peer = api and api.self_id and api.self_id() or 1
-	if type(al) == "table" and al.color then
-		local ok, r, g, b = pcall(al.color, peer)
-		if ok and r then return r, g, b end
-	end
+	local ok, r, g, b = pcall(coop_allies.color, peer)
+	if ok and r then return r, g, b end
 	return 83, 140, 224
 end
 
@@ -952,17 +948,17 @@ function UICoopNewChar:Fill(o)
 	-- (an old host) or one that has no kit shows stalker, never an empty faction.
 	self.faction = known_faction(o.faction) or "stalker"
 	self.btn_faction:Enable(false)
-	self.world:SetText(tr("st_coop_char_world_faction", game.translate_string("st_faction_" .. self.faction)))
+	self.world:SetText(coop_menu.tr("st_coop_char_world_faction", game.translate_string("st_faction_" .. self.faction)))
 	local nick = tostring(o.nick or "")
 	self.name:SetText(nick)
 	if o.bare then -- Ruling F3-10
-		self.info:SetText(tr("st_coop_char_world_info_bare"))
+		self.info:SetText(coop_menu.tr("st_coop_char_world_info_bare"))
 	else
-		self.info:SetText(tr(o.join and "st_coop_char_world_info_join" or "st_coop_char_world_info", host_nick(), nick))
+		self.info:SetText(coop_menu.tr(o.join and "st_coop_char_world_info_join" or "st_coop_char_world_info", host_nick(), nick))
 	end
-	self.btn_back:TextControl():SetText(tr(o.join and "st_coop_char_btn_leave" or "st_coop_char_btn_later"))
+	self.btn_back:TextControl():SetText(coop_menu.tr(o.join and "st_coop_char_btn_leave" or "st_coop_char_btn_later"))
 	if o.refusal then
-		self:SetStatus("bad", tr("st_coop_char_refused", tr("st_coop_char_reason_" .. o.refusal)))
+		self:SetStatus("bad", coop_menu.tr("st_coop_char_refused", coop_menu.tr("st_coop_char_reason_" .. o.refusal)))
 	else
 		self:SetStatus("ready")
 	end
@@ -998,9 +994,9 @@ function UICoopNewChar:UpdateStart()
 		self.start:SetText("")
 		self.where:SetText(C_VALUE .. tostring(main) .. (note and ("\\n" .. C_WAIT .. note) or ""))
 	elseif lvl_name and not o.join then
-		self.start:SetText(tr("st_coop_char_start", lvl_name))
+		self.start:SetText(coop_menu.tr("st_coop_char_start", lvl_name))
 	else
-		self.start:SetText(tr("st_coop_char_start_near"))
+		self.start:SetText(coop_menu.tr("st_coop_char_start_near"))
 	end
 end
 
@@ -1008,9 +1004,9 @@ end
 function UICoopNewChar:SetStatus(kind, text)
 	if kind == "ready" then
 		local join_mode = self.offer and self.offer.join
-		self.status:SetText(C_READY .. tr(join_mode and "st_coop_char_ready_join" or "st_coop_char_ready"))
+		self.status:SetText(C_READY .. coop_menu.tr(join_mode and "st_coop_char_ready_join" or "st_coop_char_ready"))
 	elseif kind == "waiting" then
-		self.status:SetText(C_WAIT .. tr("st_coop_char_waiting"))
+		self.status:SetText(C_WAIT .. coop_menu.tr("st_coop_char_waiting"))
 	else
 		self.status:SetText(C_BAD .. tostring(text or ""))
 	end
@@ -1029,7 +1025,7 @@ function UICoopNewChar:UpdateFacts()
 	}
 	local parts = {}
 	for _, row in ipairs(rows) do
-		parts[#parts + 1] = C_LABEL .. tr(row[1]) .. " " .. C_VALUE .. tostring(row[2])
+		parts[#parts + 1] = C_LABEL .. coop_menu.tr(row[1]) .. " " .. C_VALUE .. tostring(row[2])
 	end
 	self.facts:SetText(table.concat(parts, "\\n"))
 end
@@ -1161,7 +1157,7 @@ function UICoopNewChar:OnStart()
 	-- to the world server; the answer is menu.char_result for both.
 	local ok, why = api.send_event("menu.new_character", encode({ faction = self.faction, buy = buy }), HOST_PEER)
 	if not ok then
-		self:SetStatus("bad", tr("st_coop_char_refused", tostring(why)))
+		self:SetStatus("bad", coop_menu.tr("st_coop_char_refused", tostring(why)))
 		return
 	end
 	state.waiting = true
@@ -1183,7 +1179,7 @@ function UICoopNewChar:OnLater()
 	-- the host player's new character (F3a T6): his window comes back a minute after Later, as it always did
 	if self.offer and self.offer.renew then later_until = now_ms() + OFFER_EVERY_MS end
 	self:Close()
-	pcall(function() db.actor:give_game_news("Co-op", tr("st_coop_char_later_hint"), "ui_iconsTotal_grouping", 0, 5000) end)
+	pcall(function() db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_later_hint"), "ui_iconsTotal_grouping", 0, 5000) end)
 end
 
 function UICoopNewChar:Close()
@@ -1268,7 +1264,7 @@ function UICoopNewChar:Update()
 		end
 	end
 	-- the faction button is off: say why while the cursor is on it
-	self.hint_wnd:Update(cursor_on(self.btn_faction) and tr("st_coop_char_world_locked") or nil)
+	self.hint_wnd:Update(cursor_on(self.btn_faction) and coop_menu.tr("st_coop_char_world_locked") or nil)
 end
 
 function UICoopNewChar:OnKeyboard(dik, keyboard_action)
@@ -1365,12 +1361,12 @@ local function on_result(payload, from)
 		local money = math.floor(tonumber(t.money) or 0) -- for the log only: the host set it (coop.money_set)
 		if GUI then GUI:Close() end
 		local name = game.translate_string("st_faction_" .. t.faction)
-		pcall(function() db.actor:give_game_news("Co-op", tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
+		pcall(function() db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
 		log("new character set up: %s, %d item(s), money %d", t.faction, tonumber(t.items) or 0, money)
 		return
 	end
 	local reason = tostring(t.reason or "?")
-	local text = tr("st_coop_char_refused", tr("st_coop_char_reason_" .. reason))
+	local text = coop_menu.tr("st_coop_char_refused", coop_menu.tr("st_coop_char_reason_" .. reason))
 	log("host refused the choice: %s", reason)
 	if reason == "not_new" then
 		state.done = true
@@ -1445,13 +1441,13 @@ function where_text(faction, level, story, camp_on)
 				names[#names + 1] = n
 			end
 		end
-		return tr("st_coop_char_where_start", table.concat(names, " / "))
+		return coop_menu.tr("st_coop_char_where_start", table.concat(names, " / "))
 	elseif kind == "camp" then
-		return tr("st_coop_char_where_camp", game.translate_string("st_faction_" .. tostring(faction)))
+		return coop_menu.tr("st_coop_char_where_camp", game.translate_string("st_faction_" .. tostring(faction)))
 	elseif kind == "near" then
-		return tr("st_coop_char_where_near")
+		return coop_menu.tr("st_coop_char_where_near")
 	end
-	return tr("st_coop_char_where_camp_or_near")
+	return coop_menu.tr("st_coop_char_where_camp_or_near")
 end
 
 local function own_nick()
@@ -1554,6 +1550,7 @@ end
 
 -- The world arrives (or the session ended): the window closes.
 function join_closed(why)
+	starts_logged = false -- a new join can build its preview before a world loads
 	noted = {} -- the next offer's branches are logged again
 	auto_retried = false
 	join.choice = nil
@@ -1650,7 +1647,7 @@ local function actor_on_update()
 		api.stash_set(STASH_JOINED, nil)
 		state.done = true
 		local name = game.translate_string("st_faction_" .. joined)
-		pcall(function() db.actor:give_game_news("Co-op", tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
+		pcall(function() db.actor:give_game_news("Co-op", coop_menu.tr("st_coop_char_done", name), "ui_iconsTotal_grouping", 0, 7000) end)
 		log("in the world as %s (chosen before it)", joined)
 	end
 	if state.show and not state.waiting and now_ms() >= later_until then
@@ -1659,6 +1656,7 @@ local function actor_on_update()
 end
 
 function on_game_start()
+	starts_logged = false
 	if not api then return end
 	RegisterScriptCallback("se_stalker_on_spawn", se_stalker_on_spawn)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
@@ -1668,14 +1666,7 @@ end
 
 -- Event handlers at load time (like coop_settings): they must exist before the first event of this world.
 if api then
-	local cm = rawget(_G, "coop_main")
-	if cm == nil then
-		local ok, m = pcall(function() return coop_main end)
-		cm = ok and m or nil
-	end
-	if cm and cm.add_event_handler then
-		cm.add_event_handler("menu.char_offer", on_offer)
-		cm.add_event_handler("menu.new_character", on_new_character)
-		cm.add_event_handler("menu.char_result", on_result)
-	end
+	coop_main.add_event_handler("menu.char_offer", on_offer)
+	coop_main.add_event_handler("menu.new_character", on_new_character)
+	coop_main.add_event_handler("menu.char_result", on_result)
 end

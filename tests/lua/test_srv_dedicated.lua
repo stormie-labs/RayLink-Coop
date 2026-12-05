@@ -61,6 +61,8 @@ local function fresh(dedicated, new_world, p)
 		players = function() return {} end,
 		levels = { split = function() return p.split == true end },
 	}
+	module("coop_util") -- coop_mode registers its coop_status lines there
+	module("coop_srv_roles")
 	local facade, script, layer = module("coop_mode"), module("coop_srv_dedicated"), module("coop_srv_mode")
 	facade.on_game_start()
 	script.on_game_start()
@@ -156,6 +158,8 @@ local LOGS = {}
 local function staging()
 	printf = function(fmt, ...) LOGS[#LOGS + 1] = string.format(fmt, ...) end
 	coop = { is_dedicated = function() return true end, dedicated_new_world = function() return true end }
+	module("coop_util")
+	module("coop_srv_roles")
 	return load_mod("coop_srv_dedicated")
 end
 local function logged(pat)

@@ -1,0 +1,3 @@
+# a row of an unknown kind
+common  common  gamedata
+gamma   mods    gamedata_gamma

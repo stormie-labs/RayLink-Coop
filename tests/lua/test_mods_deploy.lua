@@ -1,17 +1,18 @@
--- Items a client puts into the world: the backpack stash, the campfire, the deployable gun (coop_mods_items). The real item_backpack and
+-- Items a client puts into the world: the backpack stash, the deployable gun (coop_mods_items), the campfire
+-- (coop_mods_gamma_cooking_overhaul). The real item_backpack and
 -- campfire_placeable of GAMMA, the real functions of ui_hud_dotmarks and itms_manager, on the answers a client's engine gives: a world
 -- spawn without a parent is nil (alife_simulator_script.cpp), the rest asks the authority of the level.
 -- Run: tools\test_lua.cmd mods_deploy
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
+dofile("tests/lua/support/set_ini.lua")
 print("== deploy (client)")
+-- system.ltx as G.A.M.M.A. has it: the stash spot type of its item_backpack ([coop_backpack_stash] of its set)
+INI.coop_backpack_stash = set_ini("gamma").sections.coop_backpack_stash
 local BS = string.char(92)
-if not have_file(GAMMA_DIR .. BS .. "item_backpack.script") then
-	print("-- skipped: no GAMMA scripts")
-	done("DEPLOY CLIENT")
-	return
-end
+build_script("gamma", "item_backpack") -- G.A.M.M.A.'s scripts are an input: a missing one fails the run
 
 local actor = make_actor(vec3(20, 0, 0))
 local GO = getmetatable(actor).__index
@@ -54,7 +55,7 @@ _G.class = function(name)
 end
 
 local function real_script(name)
-	local path = GAMMA_DIR .. BS .. name .. ".script"
+	local path = build_script("gamma", name)
 	local fh = assert(io.open(path, "rb"))
 	local src = fh:read("*a")
 	fh:close()
@@ -76,14 +77,21 @@ trader_autoinject = { update = function() end }
 real_script("campfire_placeable")
 campfire_placeable.is_flat_surface = function() return FLAT end
 ui_hud_dotmarks = { get_game_object = function(id) return OBJ[id] end, gts = function(s) return s end }
-assert(mod_chunk(GAMMA_DIR .. BS .. "ui_hud_dotmarks.script", { "function deploy_backpack(id)", "function remove_placed_backpack(id, mapspot)" },
+assert(mod_chunk(build_script("gamma", "ui_hud_dotmarks"), { "function deploy_backpack(id)", "function remove_placed_backpack(id, mapspot)" },
 	"ui_hud_dotmarks", "return true"))
 itms_manager = {}
-assert(mod_chunk(GAMMA_DIR .. BS .. "itms_manager.script", { "function use_deployable_mgun(obj)" }, "itms_manager", "return true"))
+assert(mod_chunk(build_script("gamma", "itms_manager"), { "function use_deployable_mgun(obj)" }, "itms_manager", "return true"))
 
 -- campfire_placeable comes before coop_mods_* in the file list, item_backpack after
 campfire_placeable.on_game_start()
 local stock_use = campfire_placeable.actor_on_item_use
+-- The adapters of the mods these paths serve start with the item adapter, in the game's file-name order.
+for _, adapter in ipairs({ "coop_mods_gamma_cooking_overhaul" }) do
+	local listed = false
+	for _, module in ipairs(MODS_FILES) do listed = listed or module == adapter end
+	if not listed then MODS_FILES[#MODS_FILES + 1] = adapter end
+end
+table.sort(MODS_FILES)
 start_all()
 item_backpack.on_game_start()
 local C = coop_mods_core
@@ -170,7 +178,9 @@ check(q ~= nil and q.b == 7001, "the last item taken: the authority is asked")
 check(#CREATED == 0, "no free backpack here: a client's copy of the book gave one, the box stayed")
 check(SE[7001] ~= nil, "the box stays until the authority frees it")
 check(INV_HIDDEN == 1 and STASH_GONE and STASH_GONE.stash_id == 7001, "the window closes, actor_on_stash_remove as in the stock")
-check(SPOTS_GONE[#SPOTS_GONE].id == 7001 and SPOTS_GONE[#SPOTS_GONE].spot == "treasure_player", "its spot goes")
+local gone_spots = {}
+for _, s in ipairs(SPOTS_GONE) do if s.id == 7001 then gone_spots[s.spot] = true end end
+check(gone_spots.treasure_player and gone_spots.treasure, "its spot goes, of either kind")
 SENT = {}
 book()[7002] = "itm_backpack"
 for id, se in pairs(SE) do if se.parent_id == 7002 then se.parent_id = 0 end end
@@ -214,7 +224,9 @@ run_time_events(3000)
 check(TIP == "st_bad_surface" and sent("mods.cf_place") == nil, "bad ground: the stock's tip, nothing asked")
 FLAT = true
 SendScriptCallback("actor_on_item_use", fire)
-check(FADED == "fade_nine_sec.ppe" and TIME_ASKED ~= nil, "the player sees the stock's fade, the time is asked for")
+-- the stock's preparation runs (its fade); the Cooking Overhaul adapter that places the campfire also keeps the
+-- preparation from moving the shared clock, as it does in the game
+check(FADED == "fade_nine_sec.ppe" and TIME_ASKED == nil, "the player sees the stock's fade, no shared time is skipped")
 check(sent("mods.cf_place") == nil, "the request waits for the fade, as the stock's place")
 run_time_events(3000)
 q, raw = sent("mods.cf_place")

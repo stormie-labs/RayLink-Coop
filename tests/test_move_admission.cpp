@@ -1,8 +1,8 @@
-// Anomaly Coop unit tests: admission of an item move into a container on the process that decides (xrCoop/coop_move_admission.h,
-// F4 G6-1, finding m17:4 - Hideout Furniture's stash capacity was checked only in the mover's window, so two players filling
-// one stash at once went over it). coop_requests.cpp asks the mods' move rules (coop_mods_move_limits.admit, Lua) before
-// apply_move, for a client's request (host_move) and this process's own moves (host_transfer_item); the moves it let in are
-// held here until the container's game inventory shows them.
+// Anomaly Coop unit tests: admission of an item move into a container on the process that decides (xrCoop/coop_move_admission.h).
+// A container's capacity checked only in the mover's window lets two players filling one stash at once go over it, so
+// coop_requests_moves.cpp asks the mods' move rules (coop_mods_move_limits.admit, Lua) before apply_move, for a client's request
+// (host_move) and this process's own moves (host_transfer_item); the moves it let in are held here until the container's game
+// inventory shows them.
 #include "test_util.h"
 
 #include "coop_move_admission.h"

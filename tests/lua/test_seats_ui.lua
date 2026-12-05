@@ -47,20 +47,23 @@ end
 local function near(a, b, eps) return type(a) == "number" and type(b) == "number" and math.abs(a - b) <= (eps or 1e-6) end
 
 -- ---------------------------------------------------------------- the ltx
-local function ltx(path)
-	local data, order, sec = {}, {}, nil
-	for line in (readfile(path) or ""):gmatch("[^\r\n]+") do
-		line = line:gsub(";.*$", "")
-		local s = line:match("^%s*%[([%w_]+)%]")
-		if s then
-			sec = s
-			data[sec] = data[sec] or {}
-			order[sec] = order[sec] or {}
-		elseif sec then
-			local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
-			if k then
-				data[sec][k] = v
-				table.insert(order[sec], k)
+local function ltx(paths)
+	local data, order = {}, {}
+	for _, path in ipairs(type(paths) == "table" and paths or { paths }) do
+		local sec
+		for line in (readfile(path) or ""):gmatch("[^\r\n]+") do
+			line = line:gsub(";.*$", "")
+			local s = line:match("^%s*!?%[([%w_]+)%]") -- a later file's ![section] overrides keys, as DLTX does
+			if s then
+				sec = s
+				data[sec] = data[sec] or {}
+				order[sec] = order[sec] or {}
+			elseif sec then
+				local k, v = line:match("^%s*([%w_%$]+)%s*=%s*(.-)%s*$")
+				if k then
+					if data[sec][k] == nil then table.insert(order[sec], k) end
+					data[sec][k] = v
+				end
 			end
 		end
 	end
@@ -72,7 +75,8 @@ local function ltx(path)
 		order = order,
 	}
 end
-local INI = ltx(ROOT .. "configs/mod_system_coop.ltx")
+-- the Visor panel at the top left is the G.A.M.M.A. layer's declaration (the common default: test_hud_party_skin)
+local INI = ltx({ ROOT .. "configs/mod_system_coop.ltx", ROOT .. "../gamedata_gamma/configs/mod_system_coop_hud_gamma.ltx" })
 local NO_INI = ltx("")
 
 -- ---------------------------------------------------------------- engine stand-ins
@@ -110,6 +114,7 @@ local function window(M, path)
 	function w:AdjustWidthToText() self.w = #self.text * 7 * 1024 / DEV.width end
 	function w:EnableHeading() end
 	function w:SetHeading(r) self.heading = r end
+	function w:SetProgressPos(p) self.progress = p end
 	M.made[#M.made + 1] = w
 	return w
 end
@@ -119,6 +124,7 @@ local function xml_stub(M)
 	function x:ParseFile(f) self.file = f end
 	function x:InitStatic(path) return window(M, path) end
 	x.InitTextWnd = x.InitStatic
+	x.InitProgressBar = x.InitStatic
 	function x:NodeExist(name) return name:match("^coop_ally_%d+$") ~= nil or name == "coop_ally_down" or name == "coop_ally_dead" end
 	return x
 end
@@ -141,7 +147,7 @@ local function class_stub(name)
 end
 local CUIScriptWnd = { Update = function() end }
 
-local SCRIPTS = { "coop_mode", "coop_hud_layout", "coop_allies", "coop_allies_map", "coop_core_hud", "coop_hud_glare",
+local SCRIPTS = { "coop_util", "coop_hud_kit", "coop_hud_hold", "coop_mode", "coop_hud_layout", "coop_allies", "coop_allies_map", "coop_core_hud", "coop_hud_glare",
 	"coop_economy_money", "coop_debug_cmds" }
 
 -- A process of a session.
@@ -243,6 +249,7 @@ local function machine(opts)
 	-- coop_economy_core stand-in: what coop_economy_money asks
 	local inv_cls = { InitProperties = function() return "stock" end }
 	M.inv_cls = inv_cls
+	env.ui_inventory = { UIInventory = inv_cls }
 	env.coop_economy_core = {
 		live = function() return opts.set ~= "none" end,
 		engine = function() return true end,
@@ -467,6 +474,35 @@ section("team panel, server: 15 rows in the compact layout", function()
 	check(#P7.rows == 15, "and rows for 15 are there")
 end)
 
+-- a plain install (no build's layer): the players stand in the stock companion column as stock companion slots; the
+-- look and the places are test_hud_party_skin's, here only that every seat of the session gets its row
+local PLAIN = ltx(ROOT .. "configs/mod_system_coop.ltx")
+
+section("team panel, a plain install, co-op: a row for each of the 7 others in the companion column", function()
+	local M = machine({ seats = 8, set = "hostplay", self = 0, others = others(1, 7), ini = PLAIN })
+	local P, shown = panel(M)
+	local L = M.env.coop_hud_layout.get()
+	check(L.team_corner == "column" and L.team_skin == "companion" and P.S == M.env.coop_hud_layout.SKINS.companion,
+		"the companion column and the companion look (" .. tostring(L.team_corner) .. ", " .. tostring(L.team_skin) .. ")")
+	check(#P.rows == 7 and #shown == 7, "7 rows made and shown (" .. #P.rows .. ", " .. #shown .. ")")
+	local seen = {}
+	for _, r in ipairs(shown) do seen[r.view.peer] = r.plate ~= nil and r.base.e.visible end
+	local all = true
+	for peer = 1, 7 do if not seen[peer] then all = false end end
+	check(all, "every other player has a visible slot")
+end)
+
+section("team panel, a plain install, server: a row for each of the 15 others", function()
+	local M = machine({ seats = 16, set = "srv_player", self = 1, others = others(2, 16), ini = PLAIN })
+	local P, shown = panel(M)
+	check(#P.rows == 15 and #shown == 15, "15 rows made and shown (" .. #P.rows .. ", " .. #shown .. ")")
+	local seen = {}
+	for _, r in ipairs(shown) do seen[r.view.peer] = r.plate ~= nil and r.base.e.visible end
+	local all = true
+	for peer = 2, 16 do if not seen[peer] then all = false end end
+	check(all, "every other player has a visible slot")
+end)
+
 section("team panel: the seats a Welcome says after the panel was made", function()
 	local M = machine({ seats = nil, set = "srv_player", self = 1, others = others(2, 12) })
 	local P, shown = panel(M)
@@ -643,10 +679,8 @@ section("fallbacks: the menus follow the session, else the co-op's 8", function(
 	check(bare.max_players() == 8, "coop_menu.max_players: an engine without session_info: the co-op's 8")
 
 	-- the line under the main menu's Co-op button: "no games yet, up to <seats>"
-	local mm = load_alone("coop_main_menu", api, {
-		coop_menu = menu,
-		game = { translate_string = function(id) return id .. " %s" end },
-	})
+	menu.game = { translate_string = function(id) return id .. " %s" end } -- the main menu's words are coop_menu.tr's
+	local mm = load_alone("coop_main_menu", api, { coop_menu = menu })
 	local sub = local_of(mm, "coop_sub")
 	check(type(sub) == "function", "coop_main_menu's coop_sub found")
 	if not sub then return end

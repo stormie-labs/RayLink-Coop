@@ -1,8 +1,8 @@
 // Anomaly Coop: a bitmap font atlas for CGameFont (the engine's UI font): <name>_h<N>.dds + <name>_h<N>.ini per screen height.
 //
 // Generic: any font file(s), weight and pixel size. The glyphs are drawn by the canvas of a headless Edge (playwright-core
-// of the raylink-launcher project), the DDS is written here (A8R8G8B8, one level, no mips, white glyphs with the coverage in
-// the alpha: the font shader tints them with the colour of the text). Nothing is downloaded, no package is added.
+// from the launcher workspace). The shared DDS encoder writes white glyphs with coverage in the alpha channel so the
+// font shader can tint them with the colour of the text.
 //
 // What the engine reads (CGameFont::Initialize, [symbol_coords]): `height` = the line (cell) height in px, and for each of the
 // 256 codes of the single-byte text `NNN = x1, y1, x2, y2`: the glyph cell in the atlas, its width x2 - x1 is also the advance.
@@ -12,13 +12,14 @@
 // size at --ref-height scaled by N / ref-height, which keeps the text the same part of the screen at every resolution.
 //
 // Usage:
-//   node tools/make_font_atlas.mjs --spec tools/menu_fonts.json [--out DIR] [--preview DIR] [--only NAME[,NAME]]
-//   node tools/make_font_atlas.mjs --name ui_font_x --font FILE.woff2[=U+RANGE] [--font FILE2.woff2=U+RANGE ...]
+//   node tools/make_font_atlas.mjs --deps-root DIR --spec tools/menu_fonts.json [--out DIR] [--preview DIR] [--only NAME[,NAME]]
+//   node tools/make_font_atlas.mjs --deps-root DIR --name ui_font_x --font FILE.woff2[=U+RANGE] [--font FILE2.woff2=U+RANGE ...]
 //        --weight 600 --size 28 [--ref-height 1080] [--heights 720,1080,1440] [--line-height 1.3] [--pad 2] [--tabular-digits]
 //        [--out DIR] [--preview DIR]
 // --tabular-digits ("tabularDigits": true in a spec) gives all ten digits the width of the widest, each centred in its cell,
 // for numbers that change (a clock). A spec file is {"out", "refHeight", "heights", "fonts": [{"name", "weight", "size",
-// "lineHeight", "tabularDigits", "files": [{"path",, relative paths are taken from the repository root. `range` is a CSS unicode-range ("U+0000-00FF,U+0131"):
+// "lineHeight", "tabularDigits", "files": [{"path", "range"}]}]}. Spec font paths starting with node_modules/ are relative
+// to --deps-root. Other relative font paths are relative to the repository root. `range` is a CSS unicode-range ("U+0000-00FF,U+0131"):
 // with two files of one family (latin + cyrillic) it says which characters each one serves.
 // --out defaults to gamedata/textures/ui. --preview writes <name>_h<N>.png (the atlas) and <name>_h<N>_sample.png (text laid
 // out exactly as the engine does, from the atlas and the ini).
@@ -30,9 +31,8 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { encodeDdsArgb } from './dds_argb.mjs';
 
-const require = createRequire('D:/Projects/ForEverything/raylink-launcher/package.json');
-const { chromium } = require('playwright-core');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // ---------------------------------------------------------------- arguments
@@ -44,7 +44,8 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--spec') o.spec = need(i++);
+    if (a === '--deps-root') o.depsRoot = need(i++);
+    else if (a === '--spec') o.spec = need(i++);
     else if (a === '--out') o.out = need(i++);
     else if (a === '--preview') o.preview = need(i++);
     else if (a === '--only') o.only = need(i++).split(',');
@@ -86,7 +87,10 @@ function jobsFrom(o) {
         refHeight: f.refHeight || o.refHeight || defaults.refHeight,
         heights: f.heights || o.heights || defaults.heights,
         pad: f.pad || o.pad || defaults.pad,
-        files: f.files.map((x) => ({ path: resolvePath(x.path), range: x.range || '' })),
+        files: f.files.map((x) => ({
+          path: x.path.startsWith('node_modules/') ? path.resolve(o.depsRoot, x.path) : resolvePath(x.path),
+          range: x.range || '',
+        })),
       });
     }
   } else {
@@ -322,31 +326,10 @@ async function pageRender(a) {
 }
 
 // ---------------------------------------------------------------- files
-function ddsArgb(w, h, alpha) {
-  const hdr = Buffer.alloc(128);
-  hdr.write('DDS ', 0, 'latin1');
-  hdr.writeUInt32LE(124, 4);
-  hdr.writeUInt32LE(0x100f, 8); // CAPS | HEIGHT | WIDTH | PIXELFORMAT | PITCH
-  hdr.writeUInt32LE(h, 12);
-  hdr.writeUInt32LE(w, 16);
-  hdr.writeUInt32LE(w * 4, 20);
-  hdr.writeUInt32LE(1, 28); // one level
-  hdr.writeUInt32LE(32, 76); // pixel format: A8R8G8B8
-  hdr.writeUInt32LE(0x41, 80); // RGB | ALPHAPIXELS
-  hdr.writeUInt32LE(32, 88);
-  hdr.writeUInt32LE(0x00ff0000, 92);
-  hdr.writeUInt32LE(0x0000ff00, 96);
-  hdr.writeUInt32LE(0x000000ff, 100);
-  hdr.writeUInt32LE(0xff000000, 104);
-  hdr.writeUInt32LE(0x1000, 108); // TEXTURE
-  const px = Buffer.alloc(w * h * 4);
-  for (let i = 0; i < w * h; i++) {
-    px[i * 4] = 255; // B
-    px[i * 4 + 1] = 255; // G
-    px[i * 4 + 2] = 255; // R
-    px[i * 4 + 3] = alpha[i];
-  }
-  return Buffer.concat([hdr, px]);
+function whiteRgba(alpha) {
+  const rgba = Buffer.alloc(alpha.length * 4, 255);
+  for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i];
+  return rgba;
 }
 
 function iniText(job, tier, r) {
@@ -382,6 +365,10 @@ const SAMPLE = [
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (!args.depsRoot) throw new Error('--deps-root is required (the launcher workspace containing playwright-core)');
+  const require = createRequire(path.resolve(args.depsRoot, 'package.json'));
+  require('./package.json');
+  const { chromium } = require('playwright-core');
   const { jobs, out } = jobsFrom(args);
   if (!jobs.length) throw new Error('nothing to do');
   fs.mkdirSync(out, { recursive: true });
@@ -428,7 +415,8 @@ async function main() {
           }
           console.log(`${base}: not in the font, drawn from ${args.fallback}: ${list}`);
         }
-        fs.writeFileSync(path.join(out, `${base}.dds`), ddsArgb(r.W, r.H, Buffer.from(r.alpha, 'base64')));
+        const rgba = whiteRgba(Buffer.from(r.alpha, 'base64'));
+        fs.writeFileSync(path.join(out, `${base}.dds`), encodeDdsArgb(r.W, r.H, rgba));
         fs.writeFileSync(path.join(out, `${base}.ini`), iniText(job, tier, r), 'latin1');
         if (args.preview) {
           fs.writeFileSync(path.join(resolvePath(args.preview), `${base}.png`), Buffer.from(r.atlasPng, 'base64'));

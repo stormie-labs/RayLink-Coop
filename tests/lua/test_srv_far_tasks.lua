@@ -105,6 +105,8 @@ Hm.my_level, Cm.my_level, Ms.my_level = 1, 2, 2
 world(Hm); world(Cm); world(Ms)
 Hm.env.coop.is_dedicated = function() return true end
 Ms.env.coop.is_map_server = function() return true end
+Hm.env.coop.writes = function() return false end
+Ms.env.coop.writes = function() return true end
 -- the stock reward of the map server's copy of a condlist: its ghost's, never run in a session (the world pays the share)
 Ms.env.xr_effects.reward_item = function() Ms.stock_rewards = (Ms.stock_rewards or 0) + 1 end
 
@@ -249,7 +251,7 @@ check(Ms.env.death_manager.get_items_by_npc(700) ~= nil, "the answer is kept whe
 
 print("== give_npc: under the far view")
 Hm.created = nil
-Hm.env.coop_tasks.party_take = function() return 1 end
+Hm.env.coop_tasks_items.party_take = function() return 1 end
 Hm.env.ini_sys.section_exist = function() return true end
 Hm.env.alife_create_item = function(sec, place) Hm.created = { sec = sec, far = type(place) == "table" and place.far, id = place[4] } end
 Cm.env.coop_quests_core.request_host_action("give_npc", { s = "bread", n = 700, c = 1 })
@@ -261,9 +263,9 @@ Hm.ini.logic_task = {}
 local T = Hm.env.coop_tasks
 Ms.env.coop.send_event("coop_tq", "", 0) -- nothing: a bad request must not break the handler
 step()
-check(T.player_of_request(BRIDGE, "logic_task") == 1, "the player of its level stands for it")
-check(T.player_of_request(1, "logic_task") == 1, "a player is himself")
-check(T.player_of_request(0x102, "logic_task") == 0, "a bridge with no level: the host")
+check(Hm.env.coop_tasks_requests.player_of_request(BRIDGE, "logic_task") == 1, "the player of its level stands for it")
+check(Hm.env.coop_tasks_requests.player_of_request(1, "logic_task") == 1, "a player is himself")
+check(Hm.env.coop_tasks_requests.player_of_request(0x102, "logic_task") == 0, "a bridge with no level: the host")
 
 print("== a task check looks at the level of its target")
 Hm.ini.far_task = { status_functor = "far_sf" }
@@ -424,9 +426,34 @@ check(far.orders_held() == held + 1, "an NPC not online there yet: the order wai
 Ms.new_obj(701, "stalker_far", vec(300, 0, 300), { _stalker = true })
 killed = 0
 NOW = NOW + 4000
-Hm.env.coop_srv_quests_far._tick()
+Hm.env.coop_srv_quests_far._test.tick()
 pump()
 check(killed == 1 and far.orders_held() == held, "it came online: the next try finds it")
+
+print("== a failed far kill answers failure and retries the same order")
+do
+	local attempts, kills = 0, 0
+	Ms.ObjMT.kill = function()
+		attempts = attempts + 1
+		if attempts == 1 then error("kill failed before applying", 0) end
+		kills = kills + 1
+	end
+	far.order(700, "kill")
+	local order = Hm.env.coop_main.decode(Hm.sent[#Hm.sent].payload)
+	pump()
+	local ack = Ms.env.coop_main.decode(Ms.sent[#Ms.sent].payload)
+	check(ack.q == order.q and ack.r == 0, "caught execution error returns far_ack r = 0")
+	check(attempts == 1 and kills == 0 and far.orders_held() == held + 1, "world retains the failed kill")
+	NOW = NOW + 4000
+	far._test.tick()
+	pump()
+	ack = Ms.env.coop_main.decode(Ms.sent[#Ms.sent].payload)
+	check(ack.q == order.q and ack.r == 1 and kills == 1 and attempts == 2 and far.orders_held() == held,
+		"retry succeeds under the same number and clears the order")
+	Ms.handlers["quests.far_do"](Ms.env.coop_main.encode(order), 0)
+	pump()
+	check(attempts == 2, "duplicate after success does not execute again")
+end
 
 print("== the host's move: the world server's numbers are new, the map server's memory of them goes")
 do
@@ -920,10 +947,10 @@ do
 	check(pstor.coop_lost_gives == true, "the world server looked when it started, and the world keeps that")
 	pstor.coop_lost_gives = nil -- a world of an older build
 	Hm.infos.fanat_training_start_done = true
-	T._heal_once()
+	T._test.heal_once()
 	check(Hm.infos.fanat_training_start_done == nil and pstor.coop_lost_gives == true, "an older world is looked at once")
 	Hm.infos.fanat_training_start_done = true
-	T._heal_once()
+	T._test.heal_once()
 	check(Hm.infos.fanat_training_start_done == true, "and not again in this world")
 	Hm.infos.fanat_training_start_done = nil
 end
@@ -932,7 +959,7 @@ print("== roles")
 check(Ms.env.coop_quests_core.host_party() == true, "a map server's logic pays players")
 local Q = Ms.env.coop_tasks
 Ms.env.coop.money_grant = function(peer, n) Ms.granted = { peer, n } return true end
-Q.give_to_peer(1, 0, { "bread" })
+Ms.env.coop_tasks_items.give_to_peer(1, 0, { "bread" })
 check(Ms.created == nil or Ms.created[1].owner == 500, "give_to_peer on a map server: into his avatar, not its ghost")
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

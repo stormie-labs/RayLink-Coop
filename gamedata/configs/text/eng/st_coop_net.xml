@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<!-- Anomaly Coop: the stage a failed connection reached, for the co-op window's error line (coop_menu.error_text: st_coop_menu_reason_ and the code of the engine's Session::end_code). windows-1251, CRLF. -->
+<string_table>
+	<string id="st_coop_menu_reason_no_response">
+		<text>no answer from the host's address - check the address, the port and the VPN</text>
+	</string>
+	<string id="st_coop_menu_reason_no_welcome">
+		<text>the host answered, but its game did not let you in</text>
+	</string>
+</string_table>

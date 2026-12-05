@@ -1,12 +1,15 @@
 -- Dev 57 G7-2: PBA active abilities as verified commands (review m08:4 ability state, m08:6 Tapeworm stun, m08:7 the death
--- lamp's reaction). The real merged PBA functions (temp\review\corpus\merged\perk_based_artefacts.script, identical to the
--- stand's copy), loaded by slices at their own line numbers; every S4 answer set. No game, no network, no live-game reads.
+-- lamp's reaction). The real PBA functions (perk_based_artefacts.script as G.A.M.M.A. runs it), loaded by slices at
+-- their own line numbers; every S4 answer set. No game, no network, no live-game reads.
 -- One Lua state plays both machines: the player's (a co-op client / a server player: MODE "client", peer 1, his character
 -- is local id 0 = host id 500) and the decider (co-op host / the map server of his level: MODE "host").
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
+-- a G.A.M.M.A. mod's script as that build runs it
 local function source(name)
-	local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "rb"))
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s
@@ -174,14 +177,16 @@ for _, set in ipairs(modes.names()) do
 	load_script("coop_mods_core")
 	coop_main.on_game_start()
 	coop_mods_core.on_game_start()
-	local path = io.open("gamedata/scripts/coop_mods_perk_abilities.script", "r")
-	local ab = nil
+	-- the mod's one adapter (G.A.M.M.A. Artefacts Reinvention); the abilities are its part file
+	local path = io.open(assert(our_file("scripts", "coop_mods_gamma_artefacts_reinvention.script")), "r")
+	local adapter, ab = nil, nil
 	if path then
 		path:close()
-		ab = load_script("coop_mods_perk_abilities")
-		ab.on_game_start()
+		adapter = load_script("coop_mods_gamma_artefacts_reinvention")
+		adapter.on_game_start()
+		ab = coop_artefacts_reinvention_abilities
 	end
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 
 	local function as_owner()
 		MODE, SELF = "client", 1
@@ -328,12 +333,12 @@ for _, set in ipairs(modes.names()) do
 		check(ignored(npc, remote), "m08:4: a forged long duration is accepted only up to its bound")
 		NOW = NOW + 60100
 		check(not ignored(npc, remote), "m08:4: ... and ends at 60 s")
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		deliver(forged({ k = "phantom", q = next_q(), d = 10, n = 1 }))
 		check(not ignored(npc, remote), "m08:4: refuse mode: a state without the artefact he carries is refused")
 		deliver(forged({ k = "phantom", q = next_q(), d = 10, n = 1, i1 = host_tapeworm:id() }))
 		check(not ignored(npc, remote), "m08:4: refuse mode: another player's (or the wrong) artefact does not count")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		deliver(forged({ k = "phantom", q = next_q(), d = 10, n = 1 }))
 		local c = coop_trust.status().pba_phantom_item
 		check(c and c.failed >= 1 and ignored(npc, remote), "m08:4: log mode: counted and logged, let through (build 57)")
@@ -484,7 +489,7 @@ for _, set in ipairs(modes.names()) do
 		stun_of(0)
 		check(remote._log == nil and calls(actor, "move") == 0, "m08:6: a player is never stunned (always on)")
 		far._log = nil
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		stun_of(far:id())
 		check(far._log == nil, "m08:6: refuse mode: a target out of range is refused")
 		local cnt = npc._hits
@@ -493,7 +498,7 @@ for _, set in ipairs(modes.names()) do
 		corpse._log = nil
 		stun_of(corpse:id())
 		check(corpse._log == nil and corpse._force == nil, "m08:6: refuse mode: a dead target is refused")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		stun_of(npc:id(), { i1 = host_tapeworm:id() })
 		check(npc._hits == cnt + 1 and coop_trust.status().pba_stun_item and coop_trust.status().pba_stun_item.failed >= 1,
 			"m08:6: log mode: an artefact he does not carry is counted, the stun let through")
@@ -577,17 +582,17 @@ for _, set in ipairs(modes.names()) do
 		check(blows() == 1, "m08:7: the same request again makes no second explosion")
 		deliver(forged({ k = "blow", q = next_q(), i1 = lucifer:id() }))
 		check(blows() == 1, "m08:7: a new request within 5 s makes no second explosion (always on)")
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		NOW = NOW + 11000
 		deliver(forged({ k = "blow", q = next_q() }))
 		check(blows() == 1, "m08:7: refuse mode: a reaction without Lucifer is refused")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		lamp_released(PROXY)
 		deliver(forged({ k = "blow", q = next_q() }))
 		check(blows() == 2 and coop_trust.status().pba_blow_item and coop_trust.status().pba_blow_item.failed >= 1,
 			"m08:7: log mode: counted, let through (at his own character, once)")
 		run_time_events(200)
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		remote._pos = vec3(0, 0, 0)
 
 		---------------------------------------------------------------------------------------------------------------
@@ -596,7 +601,7 @@ for _, set in ipairs(modes.names()) do
 		---------------------------------------------------------------------------------------------------------------
 		for _, mode in ipairs({ "refuse", "log", "off" }) do
 			forget()
-			coop_trust.reset_for_test({ default = mode })
+			coop_trust._test.reset({ default = mode })
 			local made0, lamp0 = blows(), lamp_failed()
 			for _ = 1, 3 do
 				NOW = NOW + 10001
@@ -605,7 +610,7 @@ for _, set in ipairs(modes.names()) do
 			check(blows() == made0 and (mode == "off" or lamp_failed() == lamp0 + 3),
 				"B-REV F2 (" .. mode .. "): probe B3, three requests with his Lucifer and no lamp released make no charge, dropped")
 		end
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		forget()
 		local made0 = blows()
 		NOW = NOW + 10001
@@ -624,13 +629,13 @@ for _, set in ipairs(modes.names()) do
 		NOW = NOW + 10001
 		lamp_released(PROXY)
 		lamp_released(PROXY)
-		check(ab._state().lamps == 2, "B-REV F2: (two lamps of his released)")
+		check(ab._test.state().lamps == 2, "B-REV F2: (two lamps of his released)")
 		deliver(forged({ k = "blow", q = next_q(), n = 1, i1 = lucifer:id() }))
-		check(blows() == made0 + 2 and ab._state().lamps == 1, "B-REV F2: one request, one charge, one lamp spent")
+		check(blows() == made0 + 2 and ab._test.state().lamps == 1, "B-REV F2: one request, one charge, one lamp spent")
 		run_time_events(200)
 		NOW = NOW + 3100
 		tick(1100)
-		check(ab._state().lamps == 0, "B-REV F2: the other lamp is forgotten after 3 s")
+		check(ab._test.state().lamps == 0, "B-REV F2: the other lamp is forgotten after 3 s")
 		-- whose lamp: another's, another artefact, his while he was dead, a release on a process without his map
 		NOW = NOW + 10001
 		-- (rv_FIX-PBA R2: a lamp whose holder is no player counts for the living players within 15 m of that holder, as a
@@ -669,7 +674,7 @@ for _, set in ipairs(modes.names()) do
 		for _, case in ipairs({ { box, false, "a box 1 m from him" }, { corpse, false, "a corpse 2 m from him" },
 			{ box, true, "a box 1 m from him (online release)" } }) do
 			forget()
-			coop_trust.reset_for_test({ default = "refuse" })
+			coop_trust._test.reset({ default = "refuse" })
 			local made1, lamp2 = blows(), lamp_failed()
 			NOW = NOW + 11000
 			lamp_released(case[1]:id(), case[2])
@@ -680,7 +685,7 @@ for _, set in ipairs(modes.names()) do
 			run_time_events(200)
 		end
 		forget()
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		local made2, lamp3 = blows(), lamp_failed()
 		NOW = NOW + 11000
 		lamp_released(far_box:id())
@@ -688,7 +693,7 @@ for _, set in ipairs(modes.names()) do
 		deliver(forged({ k = "blow", q = next_q(), n = 1, i1 = lucifer:id() }))
 		check(blows() == made2 and lamp_failed() == lamp3 + 1,
 			"rv_FIX-PBA R2: a death lamp released from a box 20 m from him gives no charge")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 
 		-- an effect a load brought back (the mod rebuilds it from its saved string) is finished the same way
 		as_owner()
@@ -719,7 +724,7 @@ for _, set in ipairs(modes.names()) do
 			run_time_events(200)
 			CARRIED = { lucifer }
 		end
-		check(ab ~= nil, "the adapter coop_mods_perk_abilities is loaded")
+		check(ab ~= nil, "the Artefacts Reinvention adapter is loaded with its abilities part")
 	else
 		---------------------------------------------------------------------------------------------------------------
 		-- single player: every ability is the stock one
@@ -748,13 +753,13 @@ for _, set in ipairs(modes.names()) do
 		check(sent_count("mods.pba_cmd") == 0, "single player: Seraphim unchanged, nothing sent")
 	end
 
-	if ab then
+	if adapter then
 		-- startup never throws and registers once; an absent PBA installs nothing
 		local count = axr_main.count("on_enemy_eval")
-		ab.on_game_start()
+		adapter.on_game_start()
 		check(axr_main.count("on_enemy_eval") == count, "repeated startup registers nothing twice")
 		perk_based_artefacts = nil
-		local fresh = load_script("coop_mods_perk_abilities")
+		local fresh = load_script("coop_mods_gamma_artefacts_reinvention")
 		check(pcall(fresh.on_game_start), "without PBA the startup does not throw")
 	end
 	done("mods perk abilities " .. set)

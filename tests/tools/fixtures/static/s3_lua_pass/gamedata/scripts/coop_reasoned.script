@@ -1,0 +1,24 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- late binding: G.A.M.M.A. replaces item_weapon.x after load
+local function x(...) return item_weapon.x(...) end
+-- public API: mods read coop_reasoned.now
+function now() return time_global() end
+-- facade: the stock hooks see one name
+function alife_frozen() return coop.alife_frozen() end
+local function scaled(a) return target(a * 2) end
+local function swapped(a, b) return target(b, a) end
+local function counted(a)
+	calls = calls + 1
+	return target(a)
+end
+local M = {}
+function M:__finalize() self.rows = nil end
+function M:inner(a) return self.other:run(a) end
+function M:kill(who) end
+-- public API: the engine calls on_world by name
+function on_world() return coop_mode.decides_world() end
+
+function use()
+	RegisterScriptCallback("on_key_press", function(key) return on_key(key) end)
+	return x(1), scaled(2), swapped(3, 4), counted(5), M
+end

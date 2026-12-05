@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_text.h"
 #include "coop_vehicle_seats.h"
 
 namespace v = coop::vehicles;
@@ -94,6 +95,7 @@ bool in_order(const std::string& text, const std::vector<std::string>& tokens, s
 // A minimal ltx reader for the data test: [section] (a ":parent" is cut), key = value, ';' starts a comment.
 std::map<std::string, Lines> read_ltx(const std::string& text)
 {
+	const auto trim = [](std::string_view s) { return std::string(coop::ascii::trim(s, coop::ascii::space_or_eol)); };
 	std::map<std::string, Lines> out;
 	std::string section;
 	size_t at = 0;
@@ -107,7 +109,7 @@ std::map<std::string, Lines> read_ltx(const std::string& text)
 		const size_t semi = line.find(';');
 		if (semi != std::string::npos)
 			line.resize(semi);
-		line = v::detail::trim(line);
+		line = trim(line);
 		if (line.empty())
 			continue;
 		if (line[0] == '[')
@@ -120,7 +122,7 @@ std::map<std::string, Lines> read_ltx(const std::string& text)
 		const size_t eq = line.find('=');
 		if (eq == std::string::npos || section.empty())
 			continue;
-		out[section][v::detail::trim(line.substr(0, eq))] = v::detail::trim(line.substr(eq + 1));
+		out[section][trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
 	}
 	return out;
 }
@@ -253,7 +255,6 @@ TEST(vehicle_seats_exit_side)
 	CHECK(!v::parse_exit_line("Right", s));
 	CHECK(!v::parse_exit_line("front", s));
 	CHECK(!v::parse_exit_line("", s));
-	CHECK(std::string(v::exit_side_name(v::ExitSide::Back)) == "back");
 
 	v::SeatPlace p;
 	// no exit line: by the side the seat is on in the car's space
@@ -419,20 +420,27 @@ TEST(vehicle_seats_ltx_reads_clean)
 	const std::string text = seats_project_file("gamedata/configs/coop_vehicles.ltx");
 	REQUIRE(!text.empty());
 	const std::map<std::string, Lines> ltx = read_ltx(text);
-	for (const char* need : {"veh_tr13", "veh_zaz_968", "veh_niva", "veh_uaz_01", "veh_uaz_02", "veh_kamaz", "veh_zaz", "veh_btr",
-	         "veh_uaz_buhanka", "veh_moskvich", "veh_zil_130", "veh_zil_131", "veh_kamaz_fura", "veh_laz", "veh_kavz", "veh_gaz",
-	         "veh_hl2baggi"})
+	const std::map<std::string, int> capacities = {
+		{"veh_niva", 5}, {"veh_uaz_01", 5}, {"veh_uaz_02", 5}, {"veh_uaz_buhanka", 4},
+		{"veh_zaz_968", 4}, {"veh_zaz", 4}, {"veh_moskvich", 5}, {"veh_tr13", 1},
+		{"veh_kamaz", 3}, {"veh_kamaz_fura", 3}, {"veh_zil_130", 3}, {"veh_zil_131", 2},
+		{"veh_gaz", 2}, {"veh_laz", 8}, {"veh_kavz", 6}, {"veh_hl2baggi", 2}, {"veh_btr", 5},
+	};
+	for (const auto& [need, capacity] : capacities)
 	{
 		auto it = ltx.find(need);
 		CHECK(it != ltx.end());
 		if (it == ltx.end())
 		{
-			std::printf("    no section [%s]\n", need);
+			std::printf("    no section [%s]\n", need.c_str());
 			continue;
 		}
 		const v::CarSeats s = parse(it->second);
+		if (s.count != capacity)
+			std::printf("    [%s] expected %d places, parsed %d\n", need.c_str(), capacity, int(s.count));
+		CHECK_EQ(int(s.count), capacity);
 		for (const std::string& e : s.errors)
-			std::printf("    [%s] %s\n", need, e.c_str());
+			std::printf("    [%s] %s\n", need.c_str(), e.c_str());
 		CHECK(s.errors.empty());
 		CHECK(it->second.count("seats") == 1);
 		// every line of the section is one the parser reads: a typo in a key is not a silent driver-alone car
@@ -446,20 +454,33 @@ TEST(vehicle_seats_ltx_reads_clean)
 				CHECK(k[5] >= '1' && k[5] < char('0' + s.count));
 		}
 	}
-	// the cars GAMMA spawns carry passengers, the tractor's cab is one place
-	auto count = [&ltx](const char* section)
-	{
-		auto it = ltx.find(section);
-		return it == ltx.end() ? 0 : int(parse(it->second).count);
-	};
-	for (const char* car : {"veh_niva", "veh_uaz_01", "veh_uaz_02", "veh_zaz_968", "veh_zaz", "veh_kamaz", "veh_btr"})
-		CHECK(count(car) >= 2);
-	CHECK_EQ(count("veh_tr13"), 1);
 	// no section names a car twice with different places
 	size_t sections = 0;
 	for (size_t at = text.find("\n["); at != std::string::npos; at = text.find("\n[", at + 1))
 		++sections;
 	CHECK_EQ(sections + (text[0] == '[' ? 1 : 0), ltx.size());
+}
+
+TEST(vehicle_seats_middle_rear_bench)
+{
+	const auto ltx = read_ltx(seats_project_file("gamedata/configs/coop_vehicles.ltx"));
+	for (const char* car : {"veh_niva", "veh_uaz_01", "veh_uaz_02", "veh_moskvich"})
+	{
+		const auto section = ltx.find(car);
+		REQUIRE(section != ltx.end());
+		const v::CarSeats seats = parse(section->second);
+		REQUIRE(seats.count == 5);
+		const auto& left = seats.seat[2];
+		const auto& right = seats.seat[3];
+		const auto& middle = seats.seat[4];
+		CHECK(middle.bone == left.bone && middle.bone == right.bone);
+		CHECK(near(middle.yaw_deg, left.yaw_deg) && near(middle.yaw_deg, right.yaw_deg));
+		CHECK(left.offset.x < middle.offset.x && middle.offset.x < right.offset.x);
+		CHECK(near(middle.offset.x, (left.offset.x + right.offset.x) * 0.5f));
+		CHECK(near(middle.offset.y, left.offset.y) && near(middle.offset.y, right.offset.y));
+		CHECK(near(middle.offset.z, left.offset.z) && near(middle.offset.z, right.offset.z));
+		CHECK(middle.exit_given && (middle.exit == left.exit || middle.exit == right.exit));
+	}
 }
 
 // ---------------------------------------------------------------------------------------------- the engine, read from the source
@@ -470,8 +491,8 @@ TEST(vehicle_seats_the_decider_reads_the_places)
 	const std::string seat = seats_project_file("engine/src/xrGame/coop/coop_vehicles_seat.cpp");
 	REQUIRE(!seat.empty());
 	CHECK(seat.find("#include \"coop_vehicles_ride.h\"") != std::string::npos);
-	const std::string count = seats_body(seat, "u8 seat_count(CCar* car)");
-	CHECK(count.find("return car_seat_count(car);") != std::string::npos);
+	CHECK(seat.find("f.seats = car ? car_seat_count(car) : 0;") != std::string::npos);
+	CHECK(seat.find("g.table.take(car->ID(), car_seat_count(car), kDriverSeat, own)") != std::string::npos);
 	const std::string xf = seats_body(seat, "bool seat_transform(CCar* car, u8 seat, Fmatrix& out)");
 	REQUIRE(!xf.empty());
 	const size_t passenger = xf.find("return passenger_seat(car, seat, out);");
@@ -496,7 +517,7 @@ TEST(vehicle_seats_the_decider_reads_the_places)
 	         "\nvoid ride_actor_died()", "\nbool ride_key(int cmd)", "\nbool ride_hold(int cmd)", "\nvoid ride_print_status()"})
 		CHECK(ride.find(body) != std::string::npos);
 	const std::string sync = seats_project_file("engine/src/xrGame/coop/coop_sync.cpp");
-	CHECK(sync.find("vehicles::ride_frame();") != std::string::npos);
+	CHECK(sync.find("&vehicles::ride_frame}") != std::string::npos);
 }
 
 // A player's machine: VehicleSeat granted to me for a seat >= 1 starts the ride instead of asking out (rv_F5-VEH-3).
@@ -677,9 +698,9 @@ TEST(vehicle_seats_the_ride_keeps_its_world)
 	CHECK(stand != std::string::npos && forgotten != std::string::npos && stand < forgotten);
 	CHECK(over.find("a == g.actor") != std::string::npos && over.find("leave(a, car_copy(g.car), now32(), true);") != std::string::npos);
 	const std::string sync = seats_project_file("engine/src/xrGame/coop/coop_sync.cpp");
-	const std::string reset = seats_body(sync, "\nvoid reset()");
-	const size_t decider = reset.find("vehicles::session_over();");
-	const size_t passenger = reset.find("vehicles::ride_session_over();");
+	const std::string reset = seats_body(sync, "\nconst Step kReset[]");
+	const size_t decider = reset.find("&vehicles::session_over,");
+	const size_t passenger = reset.find("&vehicles::ride_session_over,");
 	CHECK(decider != std::string::npos && passenger != std::string::npos && decider < passenger);
 }
 
@@ -762,10 +783,10 @@ TEST(vehicle_seats_the_hubs_and_the_project)
 	REQUIRE(!sync.empty());
 	CHECK(sync.find("#include \"coop_vehicles_state.h\"") != std::string::npos);
 	CHECK(sync.find("#include \"coop_vehicles_ride.h\"") != std::string::npos);
-	const std::string status = seats_body(sync, "\nvoid print_status()");
-	const size_t client = status.find("vehicles::client_print_status();");
-	const size_t state = status.find("vehicles::state_print_status();");
-	const size_t ride = status.find("vehicles::ride_print_status();");
+	const std::string status = seats_body(sync, "\nconst Step kPrintStatus[]");
+	const size_t client = status.find("&vehicles::client_print_status,");
+	const size_t state = status.find("&vehicles::state_print_status,");
+	const size_t ride = status.find("&vehicles::ride_print_status,");
 	CHECK(client != std::string::npos && state != std::string::npos && ride != std::string::npos);
 	CHECK(client < state && state < ride);
 

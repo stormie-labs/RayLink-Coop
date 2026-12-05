@@ -7,14 +7,17 @@ tools/check_gates.py imports it for core_reach: a srv or hostplay file that Яд
 calls, names in Lua, in a C++ string or in a config, declares extern, owns the class of; static initializers) counts as
 Ядро for the gate, and so does everything a reached file reaches in turn (to a fixed point).
 
-  python -I tools/check_layers.py [--root DIR] [--write-allow [--reset-ceiling]] [--top N]
+  python -I tools/check_layers.py [--root DIR] [--mod-names PATH] [--write-allow [--reset-ceiling [--introduce RULE]]]
+                                  [--top N]
 
 Inputs (under <root>/tools unless given): layers.txt (the layer of every file; its `stock-list` row names the list of
 GSC files, tools/stock_files.txt), layers_allow.txt (today's violations: a ceiling that only goes down), srv_entry.txt
-(server functions that stock hooks reach), persisted_keys.txt (saved names that never disappear). Scanned: engine/src
-(without "3rd party") .cpp .h .hpp .inl, gamedata/scripts/*.script, and as stock Lua engine/gamedata/scripts/*.script
-and gamedata_gamma/scripts/*.script (the stock scripts the mod patches and the GAMMA layer: axr_main runs every
-script's file level and on_game_start in every process). core_reach also reads gamedata/configs,
+(server functions that stock hooks reach), persisted_keys.txt (saved names that never disappear), mod_names.txt
+(mod script stems, hand-listed names, ignores and frozen P106 debt). Scanned: engine/src
+(without "3rd party") .cpp .h .hpp .inl, gamedata/scripts/*.script and our coop_*.script / modxml_coop_*.script of a build's
+set (gamedata_gamma/scripts, tools/sets.txt), and as stock Lua engine/gamedata/scripts/*.script and the other scripts
+of gamedata_gamma/scripts (the stock scripts the mod patches and the GAMMA layer: axr_main runs every script's file
+level and on_game_start in every process). core_reach also reads gamedata/configs,
 engine/gamedata/configs and gamedata_gamma/configs (*.ltx, *.xml).
 
 Layers: the last matching row of layers.txt wins; a path no row matches is core. A `stock` row covers only the files of
@@ -42,7 +45,8 @@ Rules (ids as in docs/MODES.md section 5):
       a value `local s = srv`, _G.srv, _G["srv"], rawget(_G, "srv")) and dedicated_new_world; a stock script's use is
       L5, the co-op layer's L3, the server layer's own
   L2  Ядро uses an overloaded role: C++ is_host( is_client( is_map_authority( has_role(ProcessRole::WorldClient);
-      Lua is_world_server( is_host(; and wrappers of those (taint as L1)
+      Lua is_world_server( is_host( is_client( and an alias of one (`local c = coop.is_client`); and wrappers of those
+      (taint as L1); a role as a value (`pcall(api.is_client)`) is tools/layers/lua_rules.py's
   L3  a reference across layers: Ядро or stock -> srv / hostplay, srv <-> hostplay. C++ #include of a file of that
       layer (an #include of a macro is refused in Ядро: it cannot be resolved), a call of a server entry point
       (srv_entry.txt) or of any function defined only in a file of that layer, a string that names a script of that
@@ -84,8 +88,14 @@ Rules (ids as in docs/MODES.md section 5):
       virtual_*, is_virtual, host_virtual, on_bridge_*, on_operator_command, operator_refused, operator_token; review
       A-S4S probe h2): only srv reaches it, through srv::SessionSrv. Never an allow entry: today's callers are
       SESSION_SRV_FROZEN (a list that only shrinks); coop_session.cpp/.h are the class itself
+  L12 engine C++ in any layer names a mod in code or a literal: a coop_mods_ literal, a name in mod_names.txt, or a
+      P106 debt token within its scope. The inventory is generated separately by tools/gen_mod_names.py.
+  L13-L22 the Lua rules of tools/layers/lua_rules.py (its docstring holds each): bridge numbers (L13), facade answer
+      pairs and the level API in Ядро (L14), mod names in common scripts (L15), the layer label on line 1 (L16), an
+      adapter's own machinery (L17), source rewriting (L18), adapter module names (L19), one mod function wrapped from
+      two files (L20), adapters patching our modules (L21), srv scripts calling api.is_host( (L22)
 Comments are not code; string contents are not code either (L6, L8, the command-line keys and the Lua module
-references read them).
+references and mod names read them).
 
 Allow list: `rule|path|code of the line, comments dropped, white space collapsed|count`, first line `# ceiling: N`.
 No line numbers: an edit elsewhere in a file does not break an entry. A (rule, path, code) found more often than
@@ -93,7 +103,9 @@ allowed fails on every line of it; found less often is a stale entry (a warning:
 The sum of the counts may not exceed the ceiling. --write-allow rewrites the list from the tree (sorted, so the same
 tree always gives the same file) and sets the ceiling to the new sum; it refuses a new entry or a raised count, and a
 higher ceiling, unless --reset-ceiling is given too (only the lead does that, after reviewing the added entries): a
-dropped line cannot be traded for a new one.
+dropped line cannot be traded for a new one. A refuse-new row (lua_rules.refuses_new: L19, L20, L21, an L18 row of a
+file outside the adapters with no L18 row yet) enters even then only with --introduce RULE (the run that lands the
+rule and freezes today's debt).
 No `layer-ok` marker exists: an exception is an allow-list entry under the ceiling, visible in review.
 
 Output: one line per violation `path:line: [Ln] text — why`, warnings, then
@@ -110,7 +122,12 @@ import re
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Iterable, NamedTuple, Optional, Sequence
+from datetime import date
+from typing import Iterable, Iterator, NamedTuple, Optional, Sequence
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # -I leaves the script's folder out
+from layers import allow as allow_list  # noqa: E402
+from layers import lua_rules  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LAYERS = ("core", "hostplay", "srv", "stock", "dying")
@@ -120,6 +137,10 @@ HEADER_SUFFIXES = (".h", ".hpp", ".inl")
 # stock Lua: the stock scripts the mod patches and the GAMMA layer's scripts (axr_main.script runs every script's
 # file level and on_game_start in every process)
 STOCK_LUA_ROOTS = ("engine/gamedata/scripts", "gamedata_gamma/scripts")
+# the folders of our scripts: the common set's, then a build's set, where only our names are ours (the rest of that
+# folder is the build's stock Lua); layers.txt gives our files there their layer as in gamedata/scripts
+OUR_LUA_ROOTS = ("gamedata/scripts", "gamedata_gamma/scripts")
+OUR_SCRIPT = re.compile(r"(?:modxml_)?coop_\w*\.script", re.I)
 # configs that name script functions (dialog preconditions and actions, logic condlists)
 CONFIG_ROOTS = ("gamedata/configs", "engine/gamedata/configs", "gamedata_gamma/configs")
 LOCALS_LIMIT = 190
@@ -214,7 +235,7 @@ LUA_PART_TEST_BEFORE = re.compile(r"(?:\b(?:if|elseif|while|until|not)|==|~=)\s*
 # ---- rule patterns ------------------------------------------------------------------------------------------------
 
 CPP_MODE = re.compile(
-    r"\bis_map_server\b|\bis_world_server\b|\bdedicated\s*::|\bg_coop_dedicated\b|\bg_coop_headless\b"
+    r"\bis_map_server\b|\bis_world_server\b|\bdedicated\s*::|\bg_coop_dedicated\b"
     r"|\bg_coop_(?:split_levels|world_server|story_together|soft_host_move|max_map_servers|map_servers_rev"
     r"|mapserver_\w+)\b"
     r"|\bsplit\s*\(\s*\)|\blevels\s*::\s*split\b|(?<![A-Za-z0-9])story_together\b|\bghost_actor\b|\bon_host_level\b"
@@ -243,7 +264,7 @@ LUA_MODE = re.compile(
 LUA_SRV = re.compile(LUA_SRV_TABLE)
 CPP_ROLE = re.compile(r"\bis_host\s*\(|\bis_client\s*\(|\bis_map_authority\s*\("
                       r"|\bhas_role\s*\(\s*ProcessRole\s*::\s*WorldClient\b")
-LUA_ROLE = re.compile(r"\bis_world_server\s*\(|\bis_host\s*\(")
+LUA_ROLE = re.compile(r"\bis_world_server\s*\(|\bis_host\s*\(|\bis_client\s*\(")
 STOCK_HOOK = re.compile(r"\bcoop_console\s*::")
 TOMBSTONE = re.compile(
     r"coop_soft_move|\bsoftmove\s*::|\bstory_together\b|coop_world_wait|coop_world_server\.h|\bHostProcess\b"
@@ -281,7 +302,7 @@ LUA_KEYWORDS = frozenset({"if", "elseif", "while", "until", "return", "and", "or
 # pure lookups a srv script may make at load: they change nothing in the process
 LUA_PURE = frozenset({"rawget", "rawequal", "rawlen", "type", "pairs", "ipairs", "next", "select", "tostring", "tonumber",
                       "unpack", "getmetatable", "class", "table.concat", "table.unpack", "table.getn",
-                      "table.maxn", "coop_mode.when_srv", "printf", "print"})
+                      "table.maxn", "coop_mode.when_srv", "printf", "print", "coop_util.logger"})
 # pcall / xpcall run their first argument: pure only when that is a pure function (`pcall(string.format, ...)`)
 LUA_PROTECTED = frozenset({"pcall", "xpcall"})
 # calls that change their first argument: allowed at load only on a table of the script's own (setmetatable also on a
@@ -319,7 +340,7 @@ LIT_LUA_MODE = ("is_map_server", "is_dedicated", "split", "levels", "actor_is_no
                 "story_together", "on_host_level", "led_by_host_process", "host_character_elsewhere", "body_facts",
                 "ghost_actor", "is_bridge", "world_server_now", "-coop_", "dedicated_new_world", "srv")
 LIT_CPP_ROLE = ("is_host", "is_client", "is_map_authority", "has_role")
-LIT_LUA_ROLE = ("is_world_server", "is_host")
+LIT_LUA_ROLE = ("is_world_server", "is_host", "is_client")
 LIT_STOCK = ("coop", "has_role", "split", "story_together", "ghost_actor", "on_host_level", "host_character_elsewhere",
              "body_facts", "led_by_host_process", "is_bridge", "leads_my_level", "world_server_now")
 LIT_TOMBSTONE = ("coop_soft_move", "softmove", "story_together", "coop_world_wait", "coop_world_server.h", "HostProcess",
@@ -350,8 +371,26 @@ WHY = {
     "L10": "a saved key disappeared from the scripts; saved names are never renamed or dropped (§3 rule 10)",
     "L11": "Ядро calls the server's part of Session (bridges, virtual host, operator token): only srv does, through "
            "srv::SessionSrv (docs/MODES.md §4; never an allow entry, SESSION_SRV_FROZEN only shrinks)",
+    "L12": "the engine knows no mod (TZ P106): a mod's names, data and formulas live in its adapter "
+           "gamedata/scripts/coop_mods_*.script; give the engine a generic mechanism the adapter registers with",
+    "L13": "a bridge or map-server number in Lua; ask coop_mode.from_level(from), a srv file takes a bridge from "
+           "levels.map_servers() (CODE_RULES LAYER-4)",
+    "L14": "Ядро asks the engine's level API or a pair of facade answers that only one kind of process passes; ask "
+           "one facade question (CODE_RULES LAYER-1, BUG-11, LUA-11)",
+    "L15": "a common script names a mod; the owner gives a hook and the adapter registers in it (CODE_RULES MOD-2)",
+    "L16": "line 1 of a script is the label of its layer (CODE_RULES LUA-7, docs/MODES.md §2)",
+    "L17": "an adapter's own network verb, identity swap, reach-in or wrap; their number only goes down (CODE_RULES "
+           "MOD-3, MOD-4)",
+    "L18": "a mod's source is never rewritten or reloaded at run time (CODE_RULES MOD-6)",
+    "L19": "the adapter names a script that is no mod of tools/mod_names.txt, no stock script and none of ours "
+           "(CODE_RULES MOD-7)",
+    "L20": "one mod function is wrapped from two files: one mod, one adapter, one wrap (CODE_RULES MOD-3)",
+    "L21": "an adapter wraps or patches our module; it registers in the module's declared hook (CODE_RULES MOD-5)",
+    "L22": "the srv layer calls the overloaded api.is_host(; take the role from coop_mode or coop_srv_roles "
+           "(CODE_RULES LAYER-5)",
 }
-ALLOWABLE = frozenset({"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L9C"})
+ALLOWABLE = frozenset({"L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L9C", "L12", "L13", "L14", "L15", "L16",
+                       "L17", "L18", "L19", "L20", "L21", "L22"})
 
 
 def rule_order(rule: str) -> tuple[int, str]:
@@ -493,6 +532,62 @@ def parse_keys(text: str) -> list[tuple[int, str, str]]:
         if len(parts) != 2:
             raise InputError(f"persisted_keys.txt line {number}: expected '<kind> <key>', got {raw!r}")
         rows.append((number, parts[0], parts[1].strip()))
+    return rows
+
+
+MOD_WORD = re.compile(r"\w+")
+MOD_BUILD_TAG = re.compile(r"[\w-]+")
+MOD_DEBT_IDS = frozenset({"R1", "R2", "R3", "R4"})
+
+
+class ModRow(NamedTuple):
+    line: int
+    kind: str
+    token: str
+    build_or_debt: str = ""
+    scope: str = ""
+
+
+def valid_mod_build(fields: list[str]) -> bool:
+    # Split the stand path from the right so it may contain spaces.
+    if len(fields) != 4 or not MOD_BUILD_TAG.fullmatch(fields[1]):
+        return False
+    tail = fields[3].rsplit(None, 2)
+    if len(tail) != 3 or not all(re.fullmatch(r"[0-9]+", n) for n in tail[1:]):
+        return False
+    try:
+        return date.fromisoformat(fields[2]).isoformat() == fields[2]
+    except ValueError:
+        return False
+
+
+def parse_mod_names(text: str) -> list[ModRow]:
+    rows = []
+    seen: set[tuple[str, ...]] = set()
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        fields = line.split()
+        kind = fields[0]
+        if (kind == "script" and len(fields) == 3
+                and MOD_WORD.fullmatch(fields[1]) and MOD_BUILD_TAG.fullmatch(fields[2])):
+            row = ModRow(number, kind, fields[1], fields[2])
+        elif kind in ("name", "ignore") and len(fields) == 2 and MOD_WORD.fullmatch(fields[1]):
+            row = ModRow(number, kind, fields[1])
+        elif (kind == "debt" and len(fields) in (3, 4)
+              and fields[1] in MOD_DEBT_IDS and MOD_WORD.fullmatch(fields[2])):
+            scope = fields[3].replace("\\", "/") if len(fields) == 4 else ""
+            row = ModRow(number, kind, fields[2], fields[1], scope)
+        elif kind == "build" and valid_mod_build(line.split(None, 3)):
+            row = ModRow(number, kind, fields[1])
+        else:
+            raise InputError(f"mod_names.txt line {number}: malformed row {raw!r}")
+        key = tuple(row[1:] if kind == "debt" else row[1:3])
+        if key in seen:
+            raise InputError(f"mod_names.txt line {number}: duplicate row {raw!r}")
+        seen.add(key)
+        rows.append(row)
     return rows
 
 
@@ -1124,12 +1219,15 @@ def collect(root: pathlib.Path, layers: LayerMap) -> list[Source]:
             continue
         raw = decode(data)
         sources.append(Source(rel, layer, "cpp", raw, *strip_both(raw, CPP_TOKENS, "/"), includes=includes))
-    scripts = root / "gamedata" / "scripts"
-    if scripts.is_dir():
-        for path in sorted(scripts.glob("*.script")):
-            rel = path.relative_to(root).as_posix()
-            raw = read_source(path)
-            sources.append(Source(rel, layers.layer_of(rel), "lua", raw, *strip_both(raw, LUA_TOKENS, "--")))
+    for folder in OUR_LUA_ROOTS:
+        base = root / folder
+        if base.is_dir():
+            for path in sorted(base.glob("*.script")):
+                rel = path.relative_to(root).as_posix()
+                if not is_gamedata_script(rel):
+                    continue
+                raw = read_source(path)
+                sources.append(Source(rel, layers.layer_of(rel), "lua", raw, *strip_both(raw, LUA_TOKENS, "--")))
     # the stock scripts the mod patches (axr_main.script ...) and the GAMMA layer's scripts: stock Lua, scanned for
     # references to srv / hostplay scripts (L3) and mode names (L5); Ядро for tools/check_gates.py anyway
     for folder in STOCK_LUA_ROOTS:
@@ -1137,22 +1235,29 @@ def collect(root: pathlib.Path, layers: LayerMap) -> list[Source]:
         if base.is_dir():
             for path in sorted(base.glob("*.script")):
                 rel = path.relative_to(root).as_posix()
+                if is_gamedata_script(rel):
+                    continue
                 raw = read_source(path)
                 sources.append(Source(rel, "stock", "lua", raw, *strip_both(raw, LUA_TOKENS, "--")))
     return sources
 
 
 def stock_script_names(root: pathlib.Path) -> set[str]:
-    """Module names of the stock scripts the mod patches (engine/gamedata/scripts, gamedata_gamma/scripts)."""
+    """Module names of the stock scripts the mod patches (engine/gamedata/scripts, the build's own scripts of
+    gamedata_gamma/scripts)."""
     names = set()
     for folder in STOCK_LUA_ROOTS:
         if (root / folder).is_dir():
-            names |= {p.stem for p in (root / folder).glob("*.script")}
+            names |= {p.stem for p in (root / folder).glob("*.script") if not is_gamedata_script(f"{folder}/{p.name}")}
     return names
 
 
 def is_gamedata_script(path: str) -> bool:
-    return path.startswith("gamedata/scripts/")
+    """One of our scripts: any script of gamedata/scripts, our coop_*.script / modxml_coop_*.script of a build's set."""
+    if path.startswith("gamedata/scripts/"):
+        return True
+    folder, _, name = path.rpartition("/")
+    return folder in OUR_LUA_ROOTS[1:] and OUR_SCRIPT.fullmatch(name) is not None
 
 
 @dataclass
@@ -1306,7 +1411,7 @@ def taint_lua(sources: list[Source]) -> tuple[dict[str, dict[str, Taint]], dict[
                 if name in in_file[src.path]:
                     continue
                 rule = "L1" if LUA_MODE.search(expr) else (
-                    "L2" if re.search(r"\bis_world_server\b|\bis_host\b", expr) else None)
+                    "L2" if re.search(r"\bis_world_server\b|\bis_host\b|\bis_client\b", expr) else None)
                 if rule is None and src.lines()[line - 1].startswith("local"):
                     # file level only (a function's own `local orig = cls.update` is another name):
                     # `local f = wrapper` (a tainted name of this file) or `local f = coop_x.wrapper` (of another)
@@ -1512,15 +1617,13 @@ def srv_refs(src: Source, line: str, defs: Defs, exclusive: bool) -> list[tuple[
             out.append((key, defs.srv[key]))
     visible = src.visible() | {""}
     for m in CALL_TOKEN.finditer(line):
-        if m.group(1) is not None:
-            continue
         nm = m.group(3)
         if nm not in defs.names:
             continue
-        before = line[:m.start()].rstrip()
-        if before.endswith((".", "->", ":")):
+        before = line[:m.start(3)]
+        if before.rstrip().endswith((".", "->", "::")):
             continue
-        if is_definition(line[:m.start()]):
+        if is_definition(before):
             continue
         if exclusive and any((ns, nm) in defs.other for ns in visible):
             continue  # an Ядро function of the same name is nearer (not exclusive: an overload may be the srv one, C9)
@@ -1631,7 +1734,7 @@ def build(root: pathlib.Path, layers: LayerMap, srv_entry: Sequence[str]) -> Mod
             src.usings = {re.split(r"\s*::\s*", u)[-1] for u in USING_NS.findall(src.code)}
         elif src.lang == "lua":
             src.lua_functions, src.lua_aliases = parse_lua(src.path, src.code, src.lua_spans)
-    # a script's layer by its module name: gamedata/scripts first (the stock roots only add the names they alone have)
+    # a script's layer by its module name: our scripts first (the stock roots only add the names they alone have)
     script_layer: dict[str, str] = {}
     for s in sources:
         if s.lang == "lua" and is_gamedata_script(s.path):
@@ -2489,7 +2592,8 @@ def scan_model(model: Model, keys: list[tuple[int, str, str]], keys_path: str) -
                                               for v in variants) if t), None)
                         if t:
                             add("L2", number, f"calls a wrapper: {t.origin}")
-                        elif number in alias_lines and re.search(r"\bis_world_server\b|\bis_host\b", line):
+                        elif number in alias_lines and re.search(r"\bis_world_server\b|\bis_host\b|\bis_client\b",
+                                                                 line):
                             add("L2", number, "an alias of a role")
                 if layer == "stock":
                     # a stock-patch script runs in every process: a mode name in it is a stock hook (as L5 in C++)
@@ -2589,7 +2693,7 @@ def scan_model(model: Model, keys: list[tuple[int, str, str]], keys_path: str) -
     for line, kind, key in keys:
         word = key.split("|", 1)[1] if key.startswith("c|") else key
         if not re.search(rf"(?<![\w]){re.escape(word)}(?![\w])", script_text):
-            findings.append(Finding("L10", keys_path, line, f"{kind} {key}", "not found in gamedata/scripts"))
+            findings.append(Finding("L10", keys_path, line, f"{kind} {key}", "not found in our scripts"))
 
     # one finding per (rule, path, line)
     unique: dict[tuple[str, str, int], Finding] = {}
@@ -2625,6 +2729,149 @@ def scan(root: pathlib.Path, layers: LayerMap, srv_entry: list[str], keys: list[
          keys_path: str) -> tuple[list[Finding], list[Source]]:
     model = build(root, layers, srv_entry)
     return scan_model(model, keys, keys_path), model.sources
+
+
+# ---- L12: mod names in engine C++ ----------------------------------------------------------------------------------
+
+MOD_ADAPTER = "coop_mods_"
+MOD_ADAPTER_RX = re.compile(r"coop_mods_\w*")
+CPP_ESCAPE = r"\\(?:x[0-9A-Fa-f]+|[0-7]{1,3}|.)"
+MOD_ESCAPE = re.compile(CPP_ESCAPE, re.S)
+# A name may not be a whole word until an escape is replaced or adjacent literals are joined. Comments between
+# literals are whitespace after strip_both; the bytes prefilter must allow those joins as well.
+CPP_LITERAL_JOIN = r"""["'](?:\s+|//[^\r\n]*|/\*[\s\S]*?\*/)*+(?:["'](?=\w)|R")"""
+MOD_JOIN = re.compile(CPP_LITERAL_JOIN)
+MOD_JOIN_BYTES = re.compile(CPP_LITERAL_JOIN.encode("ascii"))
+
+
+def cpp_literal_bodies(text: str) -> Iterator[tuple[int, str]]:
+    """Starting offset and body with escapes replaced, joining adjacent literals in comment-free C++."""
+    end = start = 0
+    parts: list[str] = []
+    for match in CPP_TOKENS.finditer(text):
+        literal = match[0]
+        if not literal.startswith(("R\"", '"', "'")):
+            continue
+        if parts and (gap := text[end:match.start()]) and not gap.isspace():
+            yield start, "".join(parts)
+            parts.clear()
+        if not parts:
+            start = match.start()
+        if (delimiter := match[1]) is not None:
+            body = literal[3 + len(delimiter):-2 - len(delimiter)]
+        else:
+            body = literal[1:-1] if len(literal) > 1 and literal.endswith(literal[0]) else literal[1:]
+        parts.append(MOD_ESCAPE.sub(" ", body))
+        end = match.end()
+    if parts:
+        yield start, "".join(parts)
+
+
+class ModLine(NamedTuple):
+    path: str
+    number: int
+    code: str
+    code_tokens: list[str]
+    string_tokens: list[str]
+    adapter: str
+
+
+def mod_lines(sources: Iterable[Source], words: set[str], adapters: bool = False) -> Iterator[ModLine]:
+    """Lines matching the named tokens, or (for L12 itself) containing a coop_mods_ literal."""
+    if not words and not adapters:
+        return
+    trie = trie_regex(words) if words else r"(?!)"
+    word = re.compile(rf"(?<!\w)(?:{trie})(?!\w)")
+    escaped = re.compile(rf"{CPP_ESCAPE}(?:{trie})(?!\w)")
+    byte_word = re.compile(rb"(?<![A-Za-z0-9_])(?:" + trie.encode() + rb")(?![A-Za-z0-9_])")
+    byte_escaped = re.compile(CPP_ESCAPE.encode() + rb"(?:" + trie.encode() + rb")(?![A-Za-z0-9_])")
+    # A non-ASCII input word could occur in a cp1251 stock file as well as in its usual UTF-8 encoding.
+    unicode_words = any(not token.isascii() for token in words)
+    for src in sources:
+        if src.lang != "cpp":
+            continue
+        code, kept = src.code, src.code_strings
+        if src.data:
+            data = src.data
+            if not (unicode_words or (adapters and b"coop_mods_" in data) or byte_word.search(data)
+                    or (b"\\" in data and byte_escaped.search(data)) or MOD_JOIN_BYTES.search(data)):
+                continue
+            code, kept = strip_both(decode(data), CPP_TOKENS, "/")
+
+        code_hits: dict[int, list[str]] = defaultdict(list)
+        string_hits: dict[int, list[str]] = defaultdict(list)
+        adapter_hits: dict[int, str] = {}
+        starts = []
+        for hit in word.finditer(code):
+            if not starts:
+                starts = line_starts(code)
+            code_hits[bisect.bisect_right(starts, hit.start())].append(hit[0])
+        if ((adapters and MOD_ADAPTER in kept) or word.search(kept)
+                or ("\\" in kept and escaped.search(kept)) or MOD_JOIN.search(kept)):
+            literal_starts = []
+            for offset, body in cpp_literal_bodies(kept):
+                tokens = word.findall(body)
+                adapter = MOD_ADAPTER_RX.search(body) if adapters else None
+                if not tokens and not adapter:
+                    continue
+                # code and kept have equal line layout but different offsets.
+                if not literal_starts:
+                    literal_starts = line_starts(kept)
+                number = bisect.bisect_right(literal_starts, offset)
+                string_hits[number].extend(tokens)
+                if adapter:
+                    adapter_hits.setdefault(number, adapter[0])
+        numbers = code_hits.keys() | string_hits.keys() | adapter_hits.keys()
+        if numbers:
+            lines = kept.split("\n")
+            for number in sorted(numbers):
+                yield ModLine(src.path, number, norm(lines[number - 1]), code_hits[number],
+                              string_hits[number], adapter_hits.get(number, ""))
+
+
+def mod_findings(sources: Iterable[Source], mods: Sequence[ModRow]) -> tuple[list[Finding], list[str]]:
+    scripts = {row.token: row for row in mods if row.kind == "script"}
+    ignores = {row.token for row in mods if row.kind == "ignore"}
+    watched = {row.token: row for row in mods if row.kind == "name"}
+    watched.update((word, row) for word, row in scripts.items() if len(word) >= 4)
+    for word in ignores:
+        watched.pop(word, None)
+    debt = [row for row in mods if row.kind == "debt"]
+    debt_tokens: dict[str, list[tuple[ModRow, Optional[re.Pattern[str]]]]] = defaultdict(list)
+    for row in debt:
+        debt_tokens[row.token].append((row, glob_regex(row.scope) if row.scope else None))
+
+    findings = []
+    used_debt: set[ModRow] = set()
+    for line in mod_lines(sources, set(watched) | debt_tokens.keys(), adapters=True):
+        tokens = line.code_tokens + line.string_tokens
+        matched_debt = [row for word in tokens for row, scope in debt_tokens.get(word, ())
+                        if scope is None or scope.match(line.path)]
+        used_debt.update(matched_debt)
+        named = next((watched[word] for word in tokens if word in watched), None)
+        if line.adapter:
+            note = f"a string names the mods layer '{line.adapter}'"
+        elif named:
+            prefix = "" if named.token in line.code_tokens else "a string "
+            location = f"tools/mod_names.txt:{named.line}"
+            if named.kind == "script":
+                location += f", {named.build_or_debt}"
+            note = f"{prefix}names the mod script '{named.token}' ({location})"
+        elif matched_debt:
+            item = matched_debt[0]
+            note = f"P106 {item.build_or_debt} debt '{item.token}' (tools/mod_names.txt:{item.line})"
+        else:
+            continue  # A debt word outside its configured path.
+        findings.append(Finding("L12", line.path, line.number, line.code, note))
+    warnings = [
+        f"warning: tools/mod_names.txt:{row.line}: debt {row.build_or_debt} '{row.token}' names no line any more: "
+        "the item is moved, delete the row"
+        for row in debt if row not in used_debt
+    ] + [
+        f"warning: tools/mod_names.txt:{row.line}: ignore '{row.token}' covers no script row"
+        for row in mods if row.kind == "ignore" and row.token not in scripts
+    ]
+    return findings, warnings
 
 
 # ---- what Ядро reaches (tools/check_gates.py) ---------------------------------------------------------------------
@@ -2673,8 +2920,12 @@ def core_reach(model: Model, roots: Iterable[str] = ()) -> dict[str, str]:
         if layers.layer_of(path) in ("srv", "hostplay"):
             reach.setdefault(path.lower(), why)
 
+    our_paths = {pathlib.PurePosixPath(s.path).stem: s.path for s in reversed(model.sources)
+                 if s.lang == "lua" and is_gamedata_script(s.path)}
+
     def script(name: str) -> str:
-        return f"gamedata/scripts/{name}.script"
+        # the folder our script lies in (a build's set too); a name no file has keeps the common folder
+        return our_paths.get(name, f"gamedata/scripts/{name}.script")
 
     def lua_refs(src: Source) -> list[tuple[int, str]]:
         """(line, script) of the srv / hostplay scripts a Lua file names."""
@@ -2866,8 +3117,9 @@ def format_allow(found: dict[Key, list[Finding]]) -> str:
         f"# ceiling: {total}\n"
         "# Today's violations of the layer rules (tools/check_layers.py, docs/MODES.md section 5).\n"
         "# rule|path|code of the line, comments dropped, white space collapsed|count. The ceiling only goes down:\n"
-        "# a migration step deletes lines here and lowers the ceiling in the same commit (python -I tools\\check_layers.py\n"
-        "# --write-allow). Any change to a file listed here is an Ядро change (critique H9, tools/check_gates.py).\n"
+        "# lower the rows and their ceiling together. Re-freeze from the repository root:\n"
+        "# python -B -I tools/check_layers.py --root . --write-allow\n"
+        "# The gate treats any change to a listed file as a Core change.\n"
     )
     return header + "".join(e + "\n" for e in entries)
 
@@ -2898,22 +3150,29 @@ def main(argv: Optional[Sequence[str]] = None, model: Optional[Model] = None) ->
     ap.add_argument("--allow", help="layers_allow.txt (default <root>/tools/layers_allow.txt)")
     ap.add_argument("--srv-entry", help="srv_entry.txt (default <root>/tools/srv_entry.txt)")
     ap.add_argument("--keys", help="persisted_keys.txt (default <root>/tools/persisted_keys.txt)")
+    ap.add_argument("--mod-names", help="mod_names.txt (default <root>/tools/mod_names.txt)")
     ap.add_argument("--write-allow", action="store_true", help="rewrite the allow list from the tree, ceiling = its sum")
     ap.add_argument("--reset-ceiling", action="store_true",
                     help="with --write-allow: accept new entries and let the ceiling go up (the lead, after review)")
+    ap.add_argument("--introduce", action="append", default=[], metavar="RULE",
+                    help="with --reset-ceiling: the run that lands a refuse-new rule takes today's rows of it")
     ap.add_argument("--top", type=int, default=0, help="also print the N Ядро files with the most allowed lines")
     args = ap.parse_args(argv)
 
     root = pathlib.Path(args.root).resolve()
     allow_path = pathlib.Path(args.allow) if args.allow else root / "tools" / "layers_allow.txt"
+    mods_path = pathlib.Path(args.mod_names) if args.mod_names else root / "tools" / "mod_names.txt"
     try:
         if not args.write_allow and not allow_path.is_file():
             raise InputError(f"missing input file layers_allow.txt: {allow_path}")
         layers, srv_entry, keys, keys_file, _ = load_inputs(root, args)
+        if not mods_path.is_file():
+            raise InputError(f"missing input file mod_names.txt: {mods_path}")
+        mods = parse_mod_names(mods_path.read_text(encoding="utf-8"))
         ceiling, allowed = (parse_allow(allow_path.read_text(encoding="utf-8")) if allow_path.is_file() else (None, {}))
         if not args.write_allow and ceiling is None:
             raise InputError(f"layers_allow.txt has no '# ceiling: N' line: {allow_path}")
-    except (OSError, InputError) as error:
+    except (OSError, UnicodeError, InputError) as error:
         print(f"check_layers: {error}")
         return 2
 
@@ -2925,9 +3184,16 @@ def main(argv: Optional[Sequence[str]] = None, model: Optional[Model] = None) ->
         findings, sources = scan_model(model, keys, keys_rel), model.sources
     else:
         findings, sources = scan(root, layers, srv_entry, keys, keys_rel)
+    mod_hits, mod_warnings = mod_findings(sources, mods)
+    findings.extend(mod_hits)
+    lua_hits = lua_rules.scan(root, sources, layers.layer_of, mods, stock_script_names(root), findings)
+    findings.extend(Finding(*h) for h in lua_hits)
     findings, frozen_warnings = apply_session_frozen(findings, root)
     found = group(findings)
     total = sum(len(v) for v in found.values())
+
+    for w in mod_warnings:
+        print(w)
 
     if args.write_allow:
         if not args.reset_ceiling:
@@ -2942,6 +3208,14 @@ def main(argv: Optional[Sequence[str]] = None, model: Optional[Model] = None) ->
             if ceiling is not None and total > ceiling:
                 print(f"check_layers: refusing --write-allow: {total} violation(s) > ceiling {ceiling}. Fix the new "
                       f"ones, or (the lead, after review) add --reset-ceiling")
+                return 1
+        else:
+            refused = allow_list.write_refusals({k: len(v) for k, v in found.items()}, allowed, ceiling, True,
+                                                frozen=lua_rules.refuses_new(allowed), introduce=args.introduce)
+            if refused:
+                for line in refused:
+                    print(line)
+                print(f"check_layers: refusing --write-allow: {len(refused)} row(s) of refuse-new rules")
                 return 1
         allow_path.write_text(format_allow(found), encoding="utf-8", newline="\n")
         print(f"check_layers: wrote {allow_path} ({len(found)} entries, ceiling {total})")
@@ -2986,6 +3260,8 @@ def main(argv: Optional[Sequence[str]] = None, model: Optional[Model] = None) ->
         for (rule, _, _), items in found.items():
             per_rule[rule] += len(items)
         print("rules: " + ", ".join(f"{r} {per_rule[r]}" for r in sorted(per_rule, key=rule_order)))
+    else:
+        print(f"L12: {len(mod_hits)} findings")
     files = len(sources)
     if failures:
         print(f"check_layers: FAIL ({len(failures)})")

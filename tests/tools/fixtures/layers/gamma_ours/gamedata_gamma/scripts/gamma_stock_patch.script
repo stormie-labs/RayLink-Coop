@@ -1,0 +1,4 @@
+-- a script of the build itself (stock Lua): a mode word there is L5, the rule of the stock roots
+function on_game_start()
+	if coop.is_map_server() then return end
+end

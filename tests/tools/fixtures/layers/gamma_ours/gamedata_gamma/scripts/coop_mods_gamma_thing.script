@@ -1,0 +1,11 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- An adapter of the GAMMA set: our script, so its mode check is an L1 finding like one in gamedata/scripts.
+local function here()
+	return true
+end
+
+function attach()
+	if not here() then return end
+	if coop.levels.split() then return false end
+	return true
+end

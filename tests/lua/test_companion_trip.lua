@@ -4,9 +4,11 @@
 -- Ordinary co-op: the host (peer 0) and two clients (peers 1, 2; proxies 500, 501). Split levels: the world server, a map server of
 -- l02_garbage (bridge 0x101) and a client on it. Squads are luabind stand-ins (tests\lua\support\luabind_like.lua).
 -- Run: tools\test_lua.cmd companion_trip
+-- A plain install's game_fast_travel (the stock script) moves only the actor on a same-map trip, so nobody is brought there.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 dofile("tests/lua/support/luabind_like.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 local NAMES = { [1] = "l01_escape", [2] = "l02_garbage" }
 local LEVEL_OF_VERTEX = { [10] = 1, [20] = 2 }
@@ -91,7 +93,7 @@ local function stock(M, W)
 	E.alife = function() return { level_name = function(_, id) return NAMES[id] end } end
 end
 
--- Fair Fast Travel as it is (temp\gamma_ref\scripts\game_fast_travel.script 1244-1289, tp_respects_waitfollow and tp_ignores_hostages on):
+-- Fair Fast Travel as it is (G.A.M.M.A.'s game_fast_travel.script 1244-1289, tp_respects_waitfollow and tp_ignores_hostages on):
 -- the stock's own walk over axr_companions.companion_squads, run by the time event after a trip on the same map.
 local function fft(M, on)
 	local E = M.env
@@ -121,6 +123,44 @@ local function fft(M, on)
 	return m
 end
 
+local function read_script(path)
+	local fh = assert(io.open(path, "rb"), "cannot read " .. path)
+	local src = fh:read("*a"):gsub("\r", "")
+	fh:close()
+	return src
+end
+
+-- The game_fast_travel of a plain install: the stock script, loaded whole on machine M. It offers no companion switch.
+local function stock_fft(M)
+	local path = stock_script("game_fast_travel")
+	local m = setmetatable({}, { __index = M.env })
+	setfenv(assert(loadstring(read_script(path), "@" .. path)), m)()
+	M.env.game_fast_travel = m
+	return m
+end
+
+-- A build's game_fast_travel: its real companions_travel_with_actor (the switch squad_local_travel, a trip's nosquad) over
+-- the stand-in walk above. m.real is that function's module: set its trip to change the answer.
+local function build_fft(M, build)
+	local m = fft(M, true)
+	local path = build_script(build, "game_fast_travel")
+	local body = assert(read_script(path):match("\n(function companions_travel_with_actor%(%).-\nend)"),
+		"companions_travel_with_actor in " .. path)
+	local real = setmetatable({ squad_local_travel = true, reset_trip_data = function() return {} end, vl = function() end,
+		strbool = function(v) return v == true or v == "true" end }, { __index = M.env })
+	setfenv(assert(loadstring(body, "@" .. path)), real)()
+	m.companions_travel_with_actor = real.companions_travel_with_actor
+	m.real = real
+	return m
+end
+
+-- A build's adapter of Fair Fast Travel (coop_mods_fair_fast_travel) starts before the companions (axr_main: file-name order):
+-- its trip rule and the wrap of FFT's walk over the stock table are the companions' hooks. A plain install has no such adapter.
+local function fft_adapter(M)
+	if not M.env.coop_mods_core then load_script(M, "coop_mods_core") end
+	if our_file("scripts", "coop_mods_fair_fast_travel.script") then load_script(M, "coop_mods_fair_fast_travel").on_game_start() end
+end
+
 -- Squads on the host: 300 (member 201) A's, follows; 330 (231) A's, told to wait; 340 (241) A's, may not teleport (a hostage, the
 -- Fanatic); 310 (211) B's; 320 (221) the host's own. Members stand at x = 50..58, the host at 0, A at 5, B at 6.
 local function stand(opts)
@@ -141,7 +181,7 @@ local function stand(opts)
 		M.env.coop_npc_players = load_script(M, "coop_npc_players")
 		stock(M, W)
 		lv_env(M)
-		if opts.env then opts.env(M) end
+		if opts.env then opts.env(M) else fft(M, true) end
 	end
 	W.proxy_a = H.add(make_obj(500, 5, 0, 0, { _name = "proxy_a" }))
 	W.proxy_b = H.add(make_obj(501, 6, 0, 0, { _name = "proxy_b" }))
@@ -157,6 +197,9 @@ local function stand(opts)
 	W.CH = load_script(H, "coop_npc_companions")
 	W.CA = load_script(A, "coop_npc_companions")
 	W.CB = load_script(B, "coop_npc_companions")
+	if not opts.plain then
+		for _, M in ipairs({ H, A, B }) do fft_adapter(M) end
+	end
 	W.CH.on_game_start()
 	W.CA.on_game_start()
 	W.CB.on_game_start()
@@ -298,7 +341,7 @@ do
 	check(#sent_named(H, "npc.comp_bring") == 0, "the host asks nobody")
 end
 
-print("== the host's own trip without Fair Fast Travel: bring_mine brings his squads")
+print("== the host's own trip with the switch on: bring_mine brings his squads")
 do
 	local W = stand()
 	local H = W.H
@@ -306,6 +349,67 @@ do
 	W.CH.bring_mine()
 	check(at(W[221], 2000) and W[221].placed == 1, "his own squad comes with him")
 	check(at(W[201], 50) and at(W[231], 52) and at(W[241], 54) and at(W[211], 56), "nobody else's, no waiting one, no hostage")
+end
+
+print("== a plain install (the stock game_fast_travel): a trip on his map brings nobody")
+do
+	local W = stand({ env = stock_fft, plain = true })
+	local H, A = W.H, W.A
+	check(H.env.game_fast_travel.companions_travel_with_actor == nil, "the stock script offers no companion switch")
+	place(A, A.env.db.actor, 1000)
+	W.CA.bring_mine()
+	check(#sent_named(A, "npc.comp_bring") == 0, "the client asks nothing")
+	pump()
+	place(H, W.proxy_a, 1000)
+	W.tick(300)
+	W.tick(2000)
+	check(at(W[201], 50) and W[201].placed == nil, "his squad stays where it was")
+	place(H, H.env.db.actor, 2000)
+	W.CH.bring_mine()
+	check(at(W[221], 58) and W[221].placed == nil, "the host's own squad stays too")
+end
+
+print("== Fair Fast Travel without its adapter: the companions attach nothing to it and bring nobody")
+do
+	local raw
+	local W = stand({ env = function(M) raw = raw or {}; raw[M] = fft(M, true).bring_companions_to_actor end, plain = true })
+	local H, A = W.H, W.A
+	check(H.env.game_fast_travel.bring_companions_to_actor == raw[H] and A.env.game_fast_travel.bring_companions_to_actor == raw[A],
+		"FFT's walk over the stock table is not wrapped by the companions")
+	place(A, A.env.db.actor, 1000)
+	W.CA.bring_mine()
+	check(#sent_named(A, "npc.comp_bring") == 0, "no trip rule set: the client asks nothing")
+end
+
+print("== a build's game_fast_travel: its own switch decides")
+do
+	local W = stand({ env = function(M) build_fft(M, "gamma") end })
+	local H, A = W.H, W.A
+	place(A, A.env.db.actor, 1000)
+	W.CA.bring_mine()
+	check(#sent_named(A, "npc.comp_bring") == 1, "switch on: the client asks the authority")
+	pump()
+	place(H, W.proxy_a, 1000)
+	W.tick(300)
+	check(at(W[201], 1000), "and his following squad comes to him")
+	W.tick(3000)
+	A.env.game_fast_travel.real.trip = { nosquad = "true" }
+	W.CA.bring_mine()
+	check(#sent_named(A, "npc.comp_bring") == 1, "a trip that leaves the squad: nothing more is asked")
+end
+
+print("== a brought member's animation state is reset first (sim_squad_scripted.reset_animation)")
+do
+	local W = stand()
+	local H, A = W.H, W.A
+	local reset = {}
+	H.env.sim_squad_scripted.reset_animation = function(o) reset[#reset + 1] = { id = o:id(), x = o._pos.x } end
+	W.CA.bring_mine()
+	pump()
+	place(H, W.proxy_a, 1000)
+	W.tick(300)
+	check(#reset == 1 and reset[1].id == 201 and reset[1].x == 50, "his member is reset once, before he is moved")
+	check(at(W[201], 1000), "then moved")
 end
 
 print("== an offline squad of his: moved as the stock does (force_change_position)")
@@ -367,6 +471,7 @@ do
 	local B = machine("client", 2, { [0] = 501, [1] = 500, [2] = 0 })
 	B.to_host, B.to_local = swap(0, 501), swap(0, 501)
 	Mk.env.coop.is_map_server = function() return true end
+	H.env.coop.is_dedicated = function() return true end -- the engine splits the levels of a -coop_dedicated world only
 	Mk.env.coop.is_mirror = function() return false end
 	Mk.env.level.name = function() return NAMES[2] end
 	for _, M in ipairs({ H, Mk, B }) do
@@ -377,6 +482,7 @@ do
 		M.env.coop_npc_players = load_script(M, "coop_npc_players")
 		stock(M, W)
 		lv_env(M)
+		fft(M, true)
 		M.env.coop.levels = {
 			split = function() return true end,
 			level_of_player = function(p) return level_of[p] end,
@@ -392,6 +498,7 @@ do
 	local m301 = npc(Mk, 301, 50)
 	m301:give_info_portion("npcx_is_companion")
 	local CH, CM, CB = load_script(H, "coop_npc_companions"), load_script(Mk, "coop_npc_companions"), load_script(B, "coop_npc_companions")
+	for _, M in ipairs({ H, Mk, B }) do fft_adapter(M) end
 	CH.on_game_start()
 	CM.on_game_start()
 	CB.on_game_start()
@@ -420,6 +527,13 @@ do
 	check(at(m301, 900), "then brings his squad on its level")
 	check(H.teleported == nil and Mk.teleported == nil, "no ALife teleport anywhere")
 	check(CM._leaders()[400] == 501, "the squad stays his")
+	tick(3000)
+	stock_fft(B)
+	place(B, B.env.db.actor, 1800)
+	CB.bring_mine()
+	pump()
+	check(#sent_named(B, "npc.comp_bring") == 1 and #sent_named(H, "npc.comp_bring") == 1,
+		"with the stock game_fast_travel his next trip on the map asks nothing: nobody is brought")
 end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

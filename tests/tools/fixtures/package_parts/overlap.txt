@@ -1,0 +1,4 @@
+# two sets whose folders overlap
+common  common   gamedata
+gamma   build    gamedata_gamma    tools/builds/gamma-b61.txt
+stock   anomaly  gamedata/scripts

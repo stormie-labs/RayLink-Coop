@@ -116,14 +116,14 @@ constexpr uint16_t kCar = 0x0123;
 TEST(vehicle_state_quantization_of_the_stock_fields)
 {
 	// rpm: of m_max_rpm, rounded; back to the copy's m_max_rpm within half a step
-	CHECK_EQ(v::rpm_byte(0.f, 600.f), uint8_t(0));
-	CHECK_EQ(v::rpm_byte(600.f, 600.f), uint8_t(255));
-	CHECK_EQ(v::rpm_byte(900.f, 600.f), uint8_t(255)); // above the max (a script's SetRPM): clamped
-	CHECK_EQ(v::rpm_byte(-5.f, 600.f), uint8_t(0));
-	CHECK_EQ(v::rpm_byte(std::nanf(""), 600.f), uint8_t(0));
-	CHECK_EQ(v::rpm_byte(300.f, 0.f), uint8_t(0)); // no max: nothing to measure against
+	CHECK_EQ(v::fraction_byte(0.f, 600.f), uint8_t(0));
+	CHECK_EQ(v::fraction_byte(600.f, 600.f), uint8_t(255));
+	CHECK_EQ(v::fraction_byte(900.f, 600.f), uint8_t(255)); // above the max (a script's SetRPM): clamped
+	CHECK_EQ(v::fraction_byte(-5.f, 600.f), uint8_t(0));
+	CHECK_EQ(v::fraction_byte(std::nanf(""), 600.f), uint8_t(0));
+	CHECK_EQ(v::fraction_byte(300.f, 0.f), uint8_t(0)); // no max: nothing to measure against
 	for (float rpm = 0.f; rpm <= 600.f; rpm += 7.3f)
-		CHECK(std::fabs(v::rpm_of(v::rpm_byte(rpm, 600.f), 600.f) - rpm) <= 600.f / 255.f / 2.f + 1e-3f);
+		CHECK(std::fabs(v::fraction_of(v::fraction_byte(rpm, 600.f)) * 600.f - rpm) <= 600.f / 255.f / 2.f + 1e-3f);
 	// health of 1.0
 	CHECK_EQ(v::health_byte(1.f), uint8_t(255));
 	CHECK_EQ(v::health_byte(0.5f), uint8_t(128));
@@ -157,7 +157,7 @@ TEST(vehicle_state_what_the_decider_reads_goes_on_the_wire)
 	const v::StateMsg m = v::state_of(kCar, r);
 	CHECK_EQ(m.car, kCar);
 	CHECK_EQ(m.flags, uint8_t(v::kStateEngine | v::kStateLights));
-	CHECK_EQ(m.rpm, v::rpm_byte(450.f, 600.f));
+	CHECK_EQ(m.rpm, v::fraction_byte(450.f, 600.f));
 	CHECK_EQ(m.gear, int8_t(2));
 	CHECK_EQ(m.health, v::health_byte(0.9f));
 	CHECK_EQ(m.fuel, v::fuel_byte(30.f, 60.f));
@@ -353,7 +353,7 @@ TEST(vehicle_state_copy_engine_sound_follows_the_deciders_rpm)
 	CHECK(std::fabs(c.rpm_fraction(1000 + 10 * v::kStateRepeatMs) - 1.f) < 1e-4f); // holds the last word
 	// the next state starts from what plays now
 	f.engine = true;
-	m.rpm = v::rpm_byte(300.f, 600.f);
+	m.rpm = v::fraction_byte(300.f, 600.f);
 	c.apply(m, f, 1000 + v::kStateRepeatMs / 2 + 10000);
 	CHECK(std::fabs(c.rpm_fraction(1000 + v::kStateRepeatMs / 2 + 10000) - 1.f) < 1e-4f);
 	CHECK(std::fabs(c.rpm_fraction(1000 + v::kStateRepeatMs + 10000 + v::kStateRepeatMs / 2) - v::fraction_of(m.rpm)) < 1e-4f);
@@ -397,9 +397,10 @@ TEST(vehicle_state_car_has_the_state_friend)
 	const size_t state = h.find("friend struct CoopCarState;");
 	CHECK(driver != std::string::npos);
 	CHECK(state != std::string::npos && driver < state);
-	// CRLF kept: every line of the stock header ends with \r\n
+	// uniform line ends: every line of the stock header ends the same way (CRLF or LF, by the checkout)
 	const std::string bytes = project_bytes("engine/src/xrGame/Car.h");
-	CHECK(std::count(bytes.begin(), bytes.end(), '\n') == std::count(bytes.begin(), bytes.end(), '\r'));
+	const auto cr = std::count(bytes.begin(), bytes.end(), '\r');
+	CHECK(cr == 0 || cr == std::count(bytes.begin(), bytes.end(), '\n'));
 	CHECK(bytes.find("friend struct CoopCarState;") != std::string::npos);
 }
 
@@ -452,7 +453,9 @@ TEST(vehicle_state_dolls_sit_where_their_car_puts_them)
 	CHECK(seated != std::string::npos && doll < seated);
 	CHECK(snapshots != std::string::npos && seated < snapshots);
 	CHECK(players.find("#include \"coop_vehicles_state.h\"") != std::string::npos);
-	CHECK(project_bytes("engine/src/xrGame/coop/coop_players.cpp").find("if (vehicles::doll_frame(avatar))\r\n") != std::string::npos);
+	const std::string players_bytes = project_bytes("engine/src/xrGame/coop/coop_players.cpp");
+	CHECK(players_bytes.find("if (vehicles::doll_frame(avatar))\r\n") != std::string::npos ||
+		players_bytes.find("if (vehicles::doll_frame(avatar))\n") != std::string::npos);
 
 	// the pose: hidden as the stock Owner without driver_place, else the idle of the doll's own animations, else hidden
 	CHECK(v::doll_pose(v::kDriverSeat, false, true) == v::DollPose::Hidden);
@@ -695,7 +698,8 @@ TEST(vehicle_state_client_items_of_the_review)
 		std::string no_crlf = xml;
 		for (size_t at = no_crlf.find("\r\n"); at != std::string::npos; at = no_crlf.find("\r\n", at))
 			no_crlf.erase(at, 2);
-		CHECK(no_crlf.find('\n') == std::string::npos); // CRLF only
+		// uniform line ends: all CRLF or none (git writes either, by the checkout's autocrlf)
+		CHECK(no_crlf.find('\n') == std::string::npos || xml.find("\r\n") == std::string::npos);
 		const std::string text = between(xml, "<string id=\"st_coop_f5_vehstate_no_answer\">", "</string>");
 		CHECK(!text.empty());
 		CHECK(text.find("server") == std::string::npos && text.find("Server") == std::string::npos);
@@ -859,9 +863,9 @@ TEST(vehicle_state_rate_rows_are_twice_the_honest_rate)
 	CHECK(bucket_drops(*req, flood) > 0);
 }
 
-TEST(vehicle_state_rate_row_vehicle_req_on_a_session) { check_row_on_a_session(Msg::VehicleReq, 39410); }
+TEST(vehicle_state_rate_row_vehicle_req_on_a_session) { check_row_on_a_session(Msg::VehicleReq, t::port(39410)); }
 
-TEST(vehicle_state_rate_row_vehicle_input_on_a_session) { check_row_on_a_session(Msg::VehicleInput, 39411); }
+TEST(vehicle_state_rate_row_vehicle_input_on_a_session) { check_row_on_a_session(Msg::VehicleInput, t::port(39411)); }
 
 // ---------------------------------------------------------------- the link gap
 

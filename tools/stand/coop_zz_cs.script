@@ -1,5 +1,4 @@
--- Stand only (temp/stand/carry_server.ps1 puts it into the stand's gamedata and takes it away). 2026-11-18: build 56 keeps a
--- client's own state through a world load; in the SERVER mode (a world server, map servers) this was never run. A client
+-- tools/stand/carry_server.ps1 installs and removes this probe for the client's state through a Server world load. A client
 -- started with `-coop_probe cs` takes boosters, walks into the nearest level changer by himself, says yes, and reports his
 -- state before the load and after it: "[cs] <step>: <result>". The Lua state is new after the load: the stage is kept in
 -- the session stash (coop.stash).

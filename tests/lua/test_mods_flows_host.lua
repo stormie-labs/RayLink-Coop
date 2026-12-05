@@ -137,9 +137,6 @@ do
 		return radio_ch, radio_ch_out, radio_now, radio_session, radio_session_out, radio_session_now, path_radio_ch, path_radio_session
 	end }
 end
-magazines = { eject_magazine = function(w) EJECTED = w:id() end, func_unload_ammo = function() end, on_item_drag_dropped = function() end }
-MAGS = {}
-magazine_binder = { set_data = function(id, d) MAGS[id] = d end, get_data = function(id) return MAGS[id] end }
 ish_kill_tracker = { safename = function() return "The Zone" end }
 ui_sleep_dialog = { get_immersive_sleep_hours = function() end, UISleep = {
 	TestAndShow = function() SLEEP_SEEN = actor_status_sleep.get_last_sleep() end, OnButtonSleep = function() end } }
@@ -149,6 +146,12 @@ guitar_anim = { play_guitar = function() local snd = sound_object([[guitarsong1]
 smr_loot = { try_spawn = function(box) ZCP_ROLL = { box = box:id(), actor = db.actor:id() } end }
 
 axr_main.callback_add("server_entity_on_unregister") -- the stock axr_main has it (the stub lists only what tests used before)
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
 local C = coop_mods_core
 SendScriptCallback("actor_on_update") -- late installs (NTA functors, rebinds)
@@ -438,30 +441,6 @@ local fm = sent("mods.fm")
 check(fm and fm.ch == 1 and fm.k == 0 and fm.n == "t2", "Zone FM: the host's track sent by file name")
 
 -------------------------------------------------------------------------------
--- Magazines
--------------------------------------------------------------------------------
-local _, box = spawn("box", vec3(20, 0, 1))
-box._kind = "box"
-local wpn = spawn("wpn_ak", vec3(20, 0, 1), box:id())
-from_client("mg_eject", { w = wpn.id })
-check(EJECTED == wpn.id, "mags: eject in a box runs on the host")
-EJECTED = nil
-local own_w = spawn("wpn_ak", vec3(0, 0, 0), 0)
-from_client("mg_eject", { w = own_w.id })
-check(EJECTED == nil, "mags: eject of an item not in a box refused")
-SENT = {}
-magazine_binder.set_data(wpn.id, { loaded = { "ammo_545" } })
-NOW = NOW + 600
-SendScriptCallback("actor_on_update")
-local md = sent("mods.mg_data")
-check(md and md.n == 1 and md.i1 == wpn.id, "mags: the host's change of a box magazine goes to clients")
-local cm = spawn("mag_ak", vec3(20, 0, 0), 500)
-from_client("mg_data", { n = 1, i1 = cm.id, d1 = coop_mods_core.ser({ loaded = { "x" } }) })
-check(MAGS[cm.id] and MAGS[cm.id].loaded[1] == "x", "mags: a client's report of its own magazine accepted")
-from_client("mg_data", { n = 1, i1 = wpn.id, d1 = coop_mods_core.ser({ loaded = {} }) })
-check(#MAGS[wpn.id].loaded == 1, "mags: a client's report of a box magazine refused")
-
--------------------------------------------------------------------------------
 -- Misc
 -------------------------------------------------------------------------------
 check(ish_kill_tracker.safename(OBJ[500]) == "joiner" and ish_kill_tracker.safename(victim) == "The Zone", "kill tracker: a player's character named by the nick")
@@ -481,8 +460,6 @@ local zcp_before = ZCP_ROLL
 coop_mods_core.on_container_opened(1, death_bag:id())
 check(ZCP_ROLL == zcp_before, "ZCP: a fallen player's bag is no treasure")
 check(ZCP_ROLL and ZCP_ROLL.box == zbox:id() and ZCP_ROLL.actor == 500, "ZCP: a client's container rolled with that player as the actor")
-coop_main.on_event("mods.song", coop_main.encode({ s = "guitar\\song1", l = 3000 }), 1)
-check(SOUNDS[#SOUNDS] and SOUNDS[#SOUNDS].name == "guitar\\song1" and SOUNDS[#SOUNDS].at == 500, "guitar: a client's song plays at its character")
 
 local reload_source = spawn("device_glowstick", vec3(20, 0, 0), 500)
 gs_request(reload_source.id, true)

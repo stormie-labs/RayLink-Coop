@@ -1,5 +1,5 @@
 -- F4 unit G14-2 (review m15:1, m15:2; docs\reports\2026-11-18-f4-gamma-review.md, G14): the fetch tasks of the Tasks QoL Pack
--- (tasks_fetch.script, the real file: the stand's copy GAMMA_SCRIPTS, else temp\review\corpus\merged) in a session.
+-- (tasks_fetch.script, the real file as G.A.M.M.A. runs it) in a session.
 --   m15:1  the mod pays a fetch task one second after the hand-over from CreateTimeEvent(0, "delay_reward"): the queue keeps one
 --          event per key, a second hand-over within that second lost its payment. Every hand-over gets its own key (task,
 --          character, counter) and its reward context: each player is paid once, to himself, also when he reconnected meanwhile.
@@ -14,7 +14,6 @@
 -- Run: tools\test_lua.cmd quests_fetch
 dofile("tests/lua/support/harness_quests.lua")
 
-local BS = string.char(92)
 
 local function read_file(path)
 	local fh = io.open(path, "rb")
@@ -24,21 +23,9 @@ local function read_file(path)
 	return s
 end
 
-local MOD_SRC, MOD_FROM = nil, nil
-do
-	local list = {}
-	local real = os.getenv("GAMMA_SCRIPTS")
-	if real and real ~= "" then list[#list + 1] = real .. BS .. "tasks_fetch.script" end
-	list[#list + 1] = "temp/review/corpus/merged/tasks_fetch.script"
-	for _, p in ipairs(list) do
-		if not MOD_SRC then MOD_SRC, MOD_FROM = read_file(p), p end
-	end
-end
-if not MOD_SRC then
-	print("  FAIL the real tasks_fetch.script is required (GAMMA_SCRIPTS or temp/review/corpus/merged)")
-	print("0 passed, 1 failed")
-	os.exit(1)
-end
+dofile("tests/lua/support/script_sets.lua")
+local MOD_FROM = build_script("gamma", "tasks_fetch") -- the Tasks QoL Pack's file, as G.A.M.M.A. runs it
+local MOD_SRC = assert(read_file(MOD_FROM), MOD_FROM)
 print("tasks_fetch.script: " .. MOD_FROM)
 
 local COST = { af_x = 4000, bread = 100, medkit = 300 }
@@ -53,8 +40,27 @@ local function setup(M)
 		for _, it in ipairs(list) do f(self, it) end
 	end
 	function O:get_weapon_type() return 255 end
+	-- The engine's move between two inventories is two net events (CScriptGameObject::TransferItem: GE_TRADE_SELL, GE_TRADE_BUY),
+	-- applied in a later frame. M.defer = true: the move waits in M.pending for the frame of settle M.defer_ms later (nil: the
+	-- next frame); false: at once.
+	M.pending = {}
+	M.scans = 0 -- walks of the actor's inventory
+	local walk = O.iterate_inventory
+	function O:iterate_inventory(...)
+		if rawequal(self, M.actor) then M.scans = M.scans + 1 end
+		return walk(self, ...)
+	end
 	-- game objects have no == (luabind): the harness's own release and transfer compare with it, these compare by identity
 	function O:transfer_item(item, to)
+		if M.defer then
+			M.pending[#M.pending + 1] = { at = NOW + (M.defer_ms or 0), apply = function()
+				local d = M.defer
+				M.defer = false
+				O.transfer_item(self, item, to)
+				M.defer = d
+			end }
+			return
+		end
 		for i, it in ipairs(self._inv) do
 			if rawequal(it, item) then
 				table.remove(self._inv, i)
@@ -122,6 +128,14 @@ end
 local function settle(list, ms)
 	for _ = 1, math.floor((ms or 1500) / 100) do
 		NOW = NOW + 100
+		for _, M in ipairs(list) do
+			local due, later = {}, {}
+			for _, p in ipairs(M.pending or {}) do
+				if p.at <= NOW then due[#due + 1] = p else later[#later + 1] = p end
+			end
+			M.pending = later
+			for _, p in ipairs(due) do p.apply() end
+		end
 		pump()
 		for _, M in ipairs(list) do process(M) end
 	end
@@ -333,6 +347,7 @@ hand_over(Hm, "fetch_d", 1)
 settle(CO, 1500)
 check(holder(Hm, worn_c.id) == 500, "[m15:2] the client's worn artefact stays in his character")
 check(Hm.objects[spare_h._id] == nil, "[m15:2] the host's spare artefact is taken")
+check(Hm.news[#Hm.news] == "out:af_xx1", "[G047] co-op: the host whose artefact the client's task took sees it taken")
 g1, n1 = granted(Hm, 1)
 check(n1 - n0 == 1 and g1 - g0 == 3600, "[m15:2] the client is paid for the artefact (3600 RU), got " .. tostring(g1 - g0))
 check(trust(Hm, "quest_take") == take0 + 1, "[m15:2] the take went through coop_quests_trust.check_take (quest_take)")
@@ -347,6 +362,122 @@ settle(CO, 1500)
 check(Hm.objects[mk_c.id] == nil, "[m15:2] the client's medkit is taken")
 check(holder(Hm, mk_h._id) == 0, "[m15:2] the host keeps his medkit")
 check(Hm.count(Hm.actor, "medkit") == 1, "[m15:2] no client item is left behind in the host's inventory")
+
+print("== [G047] co-op: the host turns in, the task takes the client's items too: the client sees what was taken from him")
+clear_co()
+fetch_task(Hm, "fetch_g047", "medkit", 3)
+Hm.give_item(Hm.actor, "medkit")
+local g047a, g047b = client_item("medkit"), client_item("medkit")
+local cn0, hn0 = #Cm.news, #Hm.news
+hand_over(Hm, "fetch_g047", 0)
+settle(CO, 1500)
+check(Hm.objects[g047a.id] == nil and Hm.objects[g047b.id] == nil and Hm.count(Hm.actor, "medkit") == 0,
+	"[G047] co-op: the take rule is as before: the host's one and the client's two are taken")
+local cl_lines = {}
+for i = cn0 + 1, #Cm.news do cl_lines[#cl_lines + 1] = Cm.news[i] end
+check(#cl_lines == 1 and cl_lines[1] == "out:medkitx2",
+	"[G047] co-op: the client sees one line, his two medkits taken: " .. table.concat(cl_lines, ","))
+check(#Hm.news == hn0 + 1 and Hm.news[#Hm.news] == "out:medkitx3", "[G047] co-op: the host (it is his task) sees the mod's line of all three")
+
+-- The engine moves an item between two inventories with net events of a later frame (CScriptGameObject::TransferItem), so the
+-- items brought from the client are not in the host's actor in the frame of the move. Patches, tools: what the client handed
+-- over stayed with the host, unpaid or in place of the host's own.
+print("== [G004] co-op: the client's items reach the host's actor a frame after the move")
+clear_co()
+fetch_task(Hm, "fetch_patch", "patch_mlr_freedom", 2)
+local pa, pb = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
+g0, n0 = granted(Hm, 1)
+Hm.defer = true
+hand_over(Hm, "fetch_patch", 1)
+settle(CO, 1500)
+Hm.defer = false
+g1, n1 = granted(Hm, 1)
+check(Hm.objects[pa.id] == nil and Hm.objects[pb.id] == nil, "[G004] co-op: both of the client's patches are taken")
+check(Hm.count(Hm.actor, "patch_mlr_freedom") == 0, "[G004] co-op: none of them is left with the host")
+check(n1 - n0 == 1 and g1 - g0 == 180, "[G004] co-op: the client is paid once (180 RU), got " .. tostring(g1 - g0))
+
+print("== [G004] co-op: the host has his own patches, the client's reach the host a frame after the move")
+clear_co()
+fetch_task(Hm, "fetch_patch2", "patch_mlr_freedom", 2)
+local ha, hb = Hm.give_item(Hm.actor, "patch_mlr_freedom"), Hm.give_item(Hm.actor, "patch_mlr_freedom")
+local pc, pd = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
+g0, n0 = granted(Hm, 1)
+Hm.defer = true
+hand_over(Hm, "fetch_patch2", 1)
+settle(CO, 1500)
+Hm.defer = false
+g1, n1 = granted(Hm, 1)
+check(Hm.objects[pc.id] == nil and Hm.objects[pd.id] == nil, "[G004] co-op: the turning-in client's patches are taken")
+check(holder(Hm, ha._id) == 0 and holder(Hm, hb._id) == 0 and Hm.count(Hm.actor, "patch_mlr_freedom") == 2,
+	"[G004] co-op: the host keeps his own two, nothing of the client's stays with him")
+check(n1 - n0 == 1 and g1 - g0 == 180, "[G004] co-op: the client is paid once (180 RU), got " .. tostring(g1 - g0))
+
+local function queued(M, task)
+	local prefix = "0|delay_reward|" .. task .. "|"
+	for k in pairs(M.evq) do if k:sub(1, #prefix) == prefix then return true end end
+	return false
+end
+
+print("== [G004] co-op: patches of the host's own reach him while the client's are on their way")
+clear_co()
+fetch_task(Hm, "fetch_unrel", "patch_mlr_freedom", 2)
+local ua, ub = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
+g0, n0 = granted(Hm, 1)
+Hm.defer, Hm.defer_ms = true, 1000
+hand_over(Hm, "fetch_unrel", 1)
+settle(CO, 1100) -- the mod's second is over: the client's patches are moved, they land 1 s later
+local own1, own2 = Hm.give_item(Hm.actor, "patch_mlr_freedom"), Hm.give_item(Hm.actor, "patch_mlr_freedom")
+local scans0 = Hm.scans
+settle(CO, 800)
+local wait_scans = Hm.scans - scans0
+settle(CO, 1700)
+Hm.defer, Hm.defer_ms = false, nil
+g1, n1 = granted(Hm, 1)
+check(Hm.objects[own1._id] ~= nil and Hm.objects[own2._id] ~= nil and holder(Hm, own1._id) == 0 and holder(Hm, own2._id) == 0,
+	"[G004] co-op: the host's own patches that came meanwhile stay with him")
+check(Hm.objects[ua.id] == nil and Hm.objects[ub.id] == nil, "[G004] co-op: the client's two patches are taken once they land")
+check(n1 - n0 == 1 and g1 - g0 == 180, "[G004] co-op: the client is paid once (180 RU), got " .. tostring(g1 - g0))
+check(wait_scans == 0, "[G004] co-op: waiting for moved items does not walk the host's inventory, walks " .. tostring(wait_scans))
+
+print("== [G004] co-op: the client's patches land later than the wait; the host's own, not chosen, stay with him")
+clear_co()
+fetch_task(Hm, "fetch_late_mv", "patch_mlr_freedom", 2)
+local keep1, keep2 = Hm.give_item(Hm.actor, "patch_mlr_freedom"), Hm.give_item(Hm.actor, "patch_mlr_freedom")
+local late1, late2 = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
+Hm.defer, Hm.defer_ms = true, 4000
+hand_over(Hm, "fetch_late_mv", 1)
+settle(CO, 4500)
+check(not queued(Hm, "fetch_late_mv"), "[G004] co-op: the hand-over does not wait for ever")
+check(has_log(Hm, "did not all reach"), "[G004] co-op: the host says the moved items did not arrive in time")
+check(Hm.objects[keep1._id] ~= nil and Hm.objects[keep2._id] ~= nil,
+	"[G004] co-op: none of the host's own patches is taken in place of the client's")
+settle(CO, 1500)
+Hm.defer, Hm.defer_ms = false, nil
+-- the decider's tick (coop_route.every while something is followed)
+Hm.env.coop_quests_fetch.return_late()
+settle(CO, 200)
+check(holder(Hm, late1.id) == 500 and holder(Hm, late2.id) == 500,
+	"[G004] co-op: the client's patches that landed after the hand-over go back to his character")
+check(Hm.count(Hm.actor, "patch_mlr_freedom") == 2 and holder(Hm, keep1._id) == 0 and holder(Hm, keep2._id) == 0,
+	"[G004] co-op: the host keeps only his own two")
+check(Hm.env.coop_quests_fetch.late_count() == 0 and has_log(Hm, "landed after the hand-over: back to character 500"),
+	"[G004] co-op: nothing is followed any more, the host's log says where they went")
+
+print("== [G004] co-op: the client hands over two tasks of one section in one frame")
+clear_co()
+fetch_task(Hm, "fetch_same_a", "patch_mlr_freedom", 1)
+fetch_task(Hm, "fetch_same_b", "patch_mlr_freedom", 1)
+local sa, sb = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
+g0, n0 = granted(Hm, 1)
+Hm.defer = true
+hand_over(Hm, "fetch_same_a", 1)
+hand_over(Hm, "fetch_same_b", 1)
+settle(CO, 1500)
+Hm.defer = false
+g1, n1 = granted(Hm, 1)
+check(Hm.objects[sa.id] == nil and Hm.objects[sb.id] == nil, "[G004] co-op: each task takes its own patch of the client")
+check(n1 - n0 == 2 and g1 - g0 == 180, "[G004] co-op: two payments of 90 RU in the mod's second, got " .. tostring(n1 - n0) .. " for "
+	.. tostring(g1 - g0))
 
 print("== [m15:2] co-op: the client's answer comes after the mod's second: the reward waits for it")
 clear_co()
@@ -489,7 +620,15 @@ do
 		end
 		return release(id)
 	end
-	W.env.itms_manager = { create_item = function(sec, to) return W.give_item(W.objects[to:id()], sec) end }
+	-- the new item of a record's move is a spawn: in the actor's inventory a frame later when W.defer is set
+	W.env.itms_manager = { create_item = function(sec, to)
+		local owner = W.objects[to:id()]
+		if W.defer then
+			W.pending[#W.pending + 1] = { at = NOW + (W.defer_ms or 0), apply = function() W.give_item(owner, sec) end }
+			return
+		end
+		return W.give_item(owner, sec)
+	end }
 end
 W.players = { { id = 0, is_self = true, nick = "world" }, { id = 1, is_self = false, avatar_id = 501, nick = "p1" },
 	{ id = 2, is_self = false, avatar_id = 502, nick = "p2" } }
@@ -529,6 +668,58 @@ local s2, sn2 = granted(W, 2)
 check(sn1 == 1 and s1 == 90, "[m15:1] server: player 1 is paid once for his bread (90 RU), got " .. tostring(s1))
 check(sn2 == 1 and s2 == 270, "[m15:1] server: player 2 is paid once for his medkit (270 RU), got " .. tostring(s2))
 check(#CARRIED[501] == 0 and #CARRIED[502] == 0, "[m15:1] server: both items left their records")
+
+print("== [G004] server: the player's items reach the world server's actor a frame after the move (a new item's spawn)")
+clear_srv()
+fetch_task(W, "fetch_patch_s", "patch_mlr_freedom", 2)
+player_item(P1, 501, "patch_mlr_freedom")
+player_item(P1, 501, "patch_mlr_freedom")
+s1, sn1 = granted(W, 1)
+W.defer = true
+hand_over(W, "fetch_patch_s", 1)
+settle(SRV, 1500)
+W.defer = false
+local s1b, sn1b = granted(W, 1)
+check(#CARRIED[501] == 0, "[G004] server: both patches left his record")
+check(W.count(W.actor, "patch_mlr_freedom") == 0, "[G004] server: none of them is left with the world server's actor")
+check(sn1b - sn1 == 1 and s1b - s1 == 180, "[G004] server: he is paid once (180 RU), got " .. tostring(s1b - s1))
+
+print("== [G004] server: a player's patch lands later than the wait; the world server's own stays")
+clear_srv()
+fetch_task(W, "fetch_late_s", "patch_mlr_freedom", 1)
+local w_own = W.give_item(W.actor, "patch_mlr_freedom")
+player_item(P1, 501, "patch_mlr_freedom")
+W.defer, W.defer_ms = true, 4000
+hand_over(W, "fetch_late_s", 1)
+settle(SRV, 1100)
+local wscan0 = W.scans
+settle(SRV, 2900)
+local w_wait_scans = W.scans - wscan0
+settle(SRV, 500)
+check(W.objects[w_own._id] ~= nil, "[G004] server: the world server's own patch is not taken in place of the player's")
+check(w_wait_scans <= 14, "[G004] server: waiting for a record's new item walks the inventory at most every 250 ms, walks "
+	.. tostring(w_wait_scans))
+settle(SRV, 1500)
+W.defer, W.defer_ms = false, nil
+
+print("== [G004] server: two players hand over one section in one frame, their new items land a frame later")
+clear_srv()
+fetch_task(W, "fetch_same_s1", "patch_mlr_freedom", 1)
+fetch_task(W, "fetch_same_s2", "patch_mlr_freedom", 1)
+player_item(P1, 501, "patch_mlr_freedom")
+player_item(P2, 502, "patch_mlr_freedom")
+s1, sn1 = granted(W, 1)
+s2, sn2 = granted(W, 2)
+W.defer = true
+hand_over(W, "fetch_same_s1", 1)
+hand_over(W, "fetch_same_s2", 2)
+settle(SRV, 1500)
+W.defer = false
+local s1c, sn1c = granted(W, 1)
+local s2c, sn2c = granted(W, 2)
+check(#CARRIED[501] == 0 and #CARRIED[502] == 0 and W.count(W.actor, "patch_mlr_freedom") == 0,
+	"[G004] server: both patches left their records and none stays with the world server's actor")
+check(sn1c - sn1 == 1 and s1c - s1 == 90 and sn2c - sn2 == 1 and s2c - s2 == 90, "[G004] server: each is paid once (90 RU)")
 
 print("== [m15:2] server: a player hands over with an artefact on his belt and a spare one")
 clear_srv()

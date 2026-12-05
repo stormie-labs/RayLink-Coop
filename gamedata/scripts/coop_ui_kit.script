@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the widgets of a window built by script (gamedata\scripts\coop_ui_kit.script)
 	Shared by the co-op window (coop_menu) and the main menu (coop_main_menu). A window asks for one object and builds everything

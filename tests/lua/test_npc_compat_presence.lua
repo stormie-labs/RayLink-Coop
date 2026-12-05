@@ -2,8 +2,9 @@
 -- Removing one presence patch must reproduce its finding, including on a map server.
 dofile("tests/lua/support/harness_npc.lua")
 local modes = dofile("tests/lua/support/modes.lua")
-local REF = "../anomaly-ref/unpacked/scripts/"
-local FIXES = "temp/review/corpus/merged/"
+dofile("tests/lua/support/script_sets.lua")
+-- every real script as the script variant runs it (script_sets.lua game_script)
+local function real(file) return (game_script((file:gsub("%.script$", "")))) end
 
 local function read(path)
 	local f = assert(io.open(path, "rb"), path)
@@ -37,11 +38,11 @@ local function boot(name, packed)
 	E.clsid = { online_offline_group_s = 90 }
 	E.getFS = function() return { update_path = function(_, _, file)
 		if packed then return "temp/g8_missing/" .. file end
-		return (file == "aaaa_script_fixes_mp.script" and FIXES or REF) .. file
+		return real(file)
 	end } end
 	E.r_file_as_string = function(path)
 		M.archive_reads = (M.archive_reads or 0) + 1
-		return read(REF .. assert(path:match("([^/]+)$")))
+		return read(real(assert(path:match("([^/]+)$"))))
 	end
 	local K = load_script(M, "coop_npc_compat")
 	return M, E, K, a
@@ -76,7 +77,7 @@ local function anomaly(name)
 	m.is_not_empty = function(t) return next(t) ~= nil end
 	m.clamp = function(n, lo, hi) return math.min(hi, math.max(lo, n)) end
 	m.get_object_by_id = E.level.object_by_id
-	original(K, m, FIXES .. "aaaa_script_fixes_mp.script", "function anomaly_restrictor_update()",
+	original(K, m, real("aaaa_script_fixes_mp"), "function anomaly_restrictor_update()",
 		"local anomaly_restrictor_db, db_online_monsters = ...; local anomaly_restrictor_db_k, anomaly_restrictor_db_v; " ..
 		"local anomaly_amount_per_update, anomaly_cycle_start_time, anomaly_restrictor_db_count = 2, nil, 0; ",
 		registry, { [30] = monster })
@@ -119,7 +120,7 @@ local function crows(name, packed)
 	m.patrol = function() return { point = function() return pos end, level_vertex_id = function() return 1 end,
 		game_vertex_id = function() return 1 end } end
 	m.alife_create = function() M.spawned = (M.spawned or 0) + 1 end
-	original(K, m, REF .. "sr_crow_spawner.script", "function crowkiller:check_for_spawn_new_crow()")
+	original(K, m, real("sr_crow_spawner"), "function crowkiller:check_for_spawn_new_crow()")
 	install(K, M)
 	if packed then check((M.archive_reads or 0) > 0, name .. ": crow rewrite reads packed stock source through VFS") end
 	local spawner = setmetatable({ st = { path_table = { "crows" } }, spawn_points_idle = {} }, { __index = m.crowkiller })
@@ -148,7 +149,7 @@ local function target(name)
 	local companions = load_script(M, "coop_npc_companions")
 	local leaders = companions._leaders()
 	local m = setmetatable({}, { __index = E }); E.tasks_faction_control = m
-	local chunk = assert(loadstring(read(REF .. "tasks_faction_control.script"), "@tasks_faction_control.script"))
+	local chunk = assert(loadstring(read(real("tasks_faction_control")), "@tasks_faction_control.script"))
 	setfenv(chunk, m); chunk()
 	install(K, M)
 	local task = { stage = 1, task_giver_id = 99 }
@@ -187,7 +188,23 @@ local function target(name)
 	end
 end
 
+-- R68 (spawnface): whether host_on ever turns on where the actor is a ghost was not seen live; the first switch-on there
+-- writes one line, and no other process or frame writes it
+local function host_on_line(name)
+	local M, E, K = boot(name)
+	install(K, M)
+	for _ = 1, 3 do
+		M.fire("actor_on_update")
+		NOW = NOW + 1000
+	end
+	local n = 0
+	for _, line in ipairs(M.log) do if line:find("host_on: on", 1, true) then n = n + 1 end end
+	local ghost = name == "srv_map" or name == "srv_world"
+	check(n == (ghost and 1 or 0), name .. ": host_on says once that it is on where the actor is no player")
+end
+
 for _, name in ipairs(modes.names()) do
+	host_on_line(name)
 	anomaly(name)
 	crows(name)
 	crows(name, true)

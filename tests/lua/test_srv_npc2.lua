@@ -50,9 +50,10 @@ do
 	modes.live(load("coop_mode"), load)
 	load("coop_npc_players")
 	local trust = load("coop_trust")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	load("coop_mods_core")
 	load("coop_quests_core")
+	load("coop_arena")
 	load("coop_encounters").on_game_start()
 	local function tell(from, t)
 		for _, handle in ipairs(M.handlers["mods.enc_arena"] or {}) do
@@ -84,7 +85,7 @@ do
 	M.add(make_obj(500, 0, 0, 0, { _section = "coop_player_avatar",
 		_spawn_ini = make_ini({ coop = { { "key", key } } }) }))
 	local row = { items = {}, kit = {} }
-	arena._state().ledger["500:" .. key] = row
+	E.coop_arena_returns._test.state().ledger["500:" .. key] = row
 	local function tell_kit(i, from, peer)
 		for _, handle in ipairs(M.handlers["arena.kit"]) do
 			handle(E.coop_main.encode({ i = i, _peer = peer }), from)
@@ -102,6 +103,62 @@ do
 end
 
 do
+	reset_world()
+	local W = machine("host", 0, { [16] = 500 })
+	local M = machine("client", 0x101, { [16] = 500 })
+	local bridge = 0x101
+	W.env.coop.is_dedicated = function() return true end
+	W.env.coop.levels = {
+		map_servers = function() return { { bridge = bridge } } end,
+		bridge_of_player = function() return bridge end,
+	}
+	M.env.coop.is_map_server = function() return true end
+	local function load(machine, name) return load_script(machine, name) end
+	local calls = 0
+	for _, server in ipairs({ W, M }) do
+		modes.live(load(server, "coop_mode"), function(name) return load(server, name) end)
+		load(server, "coop_trust")
+		load(server, "coop_npc_players").on("npc.player_sender_test", function(_, from)
+			if server == M and from == 16 then calls = calls + 1 end
+		end, "host")
+		load(server, "coop_npc_disguise").on_game_start()
+	end
+
+	local payload = W.env.coop_main.encode({ d = true, c = "bandit", def = "stalker" })
+	for _, from in ipairs({ 0, 16, 17, 1.5, 255, 256, 257, 263, 264, 0xffffffff }) do
+		for _, name in ipairs({ "npc.player_sender_test", "npc.disg" }) do
+			for _, receive in ipairs(W.handlers[name]) do receive(payload, from) end
+		end
+	end
+	pump()
+	local sender = W.env.coop_trust.status().npc_level_sender
+	check(calls == 1 and sender.checked == 10 and sender.failed == 9 and sender.guard
+		and #sent_named(W, "npc.player_sender_test") == 1,
+		"the Server world audits the sender slot before relaying NPC requests")
+	local disguise = M.env.coop_npc_disguise
+	check(#sent_named(W, "npc.disg") == 1 and disguise.disguised_as(16) == "bandit"
+		and disguise.disguised_as(17) == nil and disguise.disguised_as(255) == nil,
+		"the Server map receives the disguise of the relayed player slot")
+
+	for _, server in ipairs({ W, M }) do
+		load(server, "coop_mods_core")
+		load(server, "coop_npc_relations").on_game_start()
+	end
+	local policy = W.env.coop_main.encode({ s = 200, x = true })
+	for _, from in ipairs({ 0, 16, 17, 255, 256, 257, 258, 263, 264, 0xfffffffe }) do
+		for _, receive in ipairs(W.handlers["mods.npcrel_policy"]) do receive(policy, from) end
+	end
+	local source = W.env.coop_trust.status().npcrel_policy_sender
+	check(source.checked == 10 and source.failed == 8 and source.guard,
+		"the Server world accepts relation facts from seat zero and the registered bridge")
+	for _, from in ipairs({ 0, 257 }) do
+		for _, receive in ipairs(M.handlers["mods.npcrel_policy"]) do receive(policy, from) end
+	end
+	source = M.env.coop_trust.status().npcrel_policy_sender
+	check(source.checked == 2 and source.failed == 1 and source.guard, "the Server map accepts relation facts from the world seat")
+end
+
+do
 	local M, C = world_pair()
 	local api = M.env.coop
 	api.is_map_server = function() return true end
@@ -113,7 +170,7 @@ do
 	for _, machine in ipairs({ M, C }) do
 		local function load(name) return load_script(machine, name) end
 		modes.live(load("coop_mode"), load)
-		load("coop_trust").reset_for_test({ default = "log" })
+		load("coop_trust")._test.reset({ default = "log" })
 		machine.env.xr_combat_ignore = { fighting_with_actor_npcs = {} }
 		load("coop_world_fight").on_game_start()
 	end
@@ -172,6 +229,16 @@ do
 	M.objects[700]._alive = false
 	tick()
 	check(next(fights) == nil, "the map server clears a fight that ended")
+end
+
+
+do
+	local file = assert(io.open("gamedata/configs/mod_system_coop_trust.ltx", "r"))
+	local shipped = file:read("*a")
+	file:close()
+	for _, family in ipairs({ "progress_tally_", "progress_fight_", "progress_skills_", "level_map_" }) do
+		check(not shipped:find("\n" .. family, 1, true), "Server guard or unused family needs no refuse policy: " .. family)
+	end
 end
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

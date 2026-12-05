@@ -24,7 +24,13 @@ local next_item_id = 1000
 -- ---------------------------------------------------------------- one machine
 local function machine(role, self_peer)
 	local M = { role = role, self_peer = self_peer, log = {}, handlers = {}, sent = {} }
-	local env = setmetatable({}, { __index = _G })
+	-- The engine loads the common helpers and task parts into this machine on first use.
+	local env = setmetatable({}, { __index = function(_, k)
+		if type(k) == "string" and (k == "coop_util" or k == "coop_codec" or k == "coop_trust" or k:find("^coop_tasks_")) then
+			return M.load(k)
+		end
+		return _G[k]
+	end })
 	env._G = env
 	M.env = env
 
@@ -139,6 +145,8 @@ local function machine(role, self_peer)
 		is_host = function() return role == "host" end,
 		is_client = function() return role == "client" end,
 		is_live = function() return true end,
+		is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+		is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 		self_id = function() return self_peer end,
 		players = function() return M.players end,
 		avatar_of = function(peer)
@@ -273,7 +281,7 @@ local function machine(role, self_peer)
 
 	-- task manager (luabind-like class: methods looked up in the class table)
 	local ini = { fetch_1 = true, fetch_2 = true, story_1 = true, cf_1 = true, stage_t = true, bounty_1 = true, dawn_1 = true,
-		ghost_1 = true, cord_1 = true, owl_1 = true, comm_1 = true }
+		ghost_1 = true, cord_1 = true, owl_1 = true, comm_1 = true, rest_1 = true }
 	M.on_init = {}
 	M.on_complete = {}
 	local CRandomTask = {}
@@ -300,11 +308,17 @@ local function machine(role, self_peer)
 			if f then f(t, id) end
 		end
 	end
+	-- the stock: a forced complete becomes last_check_task, which stays on the record, and answers "complete" from then on
 	function CRandomTask:task_complete(id)
 		local t = self.task_info[id]
 		if t == nil then return true end
-		if t.forced_status == "complete" then t.forced_status = nil return true end
-		return false
+		if t.forced_status == "complete" then
+			t.forced_status = nil
+			t.last_check_task = "complete"
+		elseif t.forced_status == "fail" then
+			return false
+		end
+		return t.last_check_task == "complete"
 	end
 	function CRandomTask:task_fail(id)
 		local t = self.task_info[id]
@@ -436,10 +450,59 @@ check(H.env.task_manager.CRandomTask.give_task ~= nil, "class patched")
 -- ---------------------------------------------------------------- codec
 print("== payload codec")
 do
+	local codec = H.env.coop_tasks_base
+	local values = { ["%"] = "a;b=c,d:e%f", ["!"] = 0.1, zz = false, nested = { [2] = "a:b,c", key = true } }
+	local scalar = "!=n0.10000000000000001;%25=sa%3Bb%3Dc%2Cd%3Ae%25f;zz=b0"
+	local nested = "!=n0.10000000000000001;%25=sa%3Bb%3Dc%2Cd%3Ae%25f;nested=t#2%3Asa%253Ab%252Cc%2C$key%3Ab1;zz=b0"
+	check(codec.pack(values) == scalar and codec.pack(values, true) == nested, "task payloads keep their exact scalar and nested bytes")
+	local decoded = codec.unpack_payload(nested)
+	check(decoded["!"] == 0.1 and decoded["%"] == values["%"] and decoded.zz == false
+		and decoded.nested[2] == "a:b,c" and decoded.nested.key == true, "task decoder retains the typed fields in the saved wire spelling")
 	-- reach the module's local codec through a round trip of task vars
 	local id = "fetch_1"
 	C.env.db.storage[0].pstor["fetch_1_weird"] = "a;b=c,d:e%f"
 	C.env.db.storage[0].pstor["fetch_1_tbl"] = { [1] = "x", [2] = 3, k = true, kk = "q;:," }
+end
+
+print("== saved personal effects")
+do
+	local original, answered = {}, {}
+	H.mod.save_effects(original)
+	C.mod.save_effects(answered)
+	C.mod.load_effects({})
+	local old_first = "f=srept;k=sstat;n=n-2;q=n39"
+	local old_second = "f=srept;k=sstat;n=n5;q=n41"
+	local other = { q = 42, s = "f=srept;k=sstat;n=n1;q=n42" }
+	H.mod.load_effects({ coop_task_fx = { seq = 42, wait = {
+		[500] = { { q = 39, s = old_first }, { q = 41, s = old_second } },
+		[600] = { other },
+	} } })
+	local stats, applied = C.env.game_statistics, {}
+	C.env.game_statistics = { increment_reputation = function(n) applied[#applied + 1] = n end }
+	local rewards = H.env.coop_tasks_rewards
+	local sent_before = #H.sent
+	rewards.host_resend_effects(1)
+	rewards.host_resend_effects(1)
+	for i, payload in ipairs({ old_first, old_second, old_first, old_second }) do
+		local packet = H.sent[sent_before + i]
+		check(packet and packet.name == "coop_trw" and packet.target == 1 and packet.payload == payload,
+			"Co-op: loaded effect " .. i .. " replays its exact bytes to the original character")
+	end
+	H.mod.with_character(500, function() rewards.send_personal({ k = "stat", f = "rept", n = 7 }) end)
+	local saved = {}
+	H.mod.save_effects(saved)
+	local fx = saved.coop_task_fx
+	local newest = fx.wait and fx.wait[500] and fx.wait[500][3]
+	check(fx.seq == 43 and newest and newest.q == 43 and newest.s == "f=srept;k=sstat;n=n7;q=n43;t=s",
+		"Co-op: new effects continue the saved sequence high-water mark")
+	pump()
+	local wait = rewards.fx_pending()
+	check(#applied == 3 and applied[1] == -2 and applied[2] == 5 and applied[3] == 7
+		and wait[500] and #wait[500] == 0 and wait[600] and wait[600][1] == other,
+		"Co-op: duplicate deliveries apply once and ACKs affect only their recipient")
+	C.env.game_statistics = stats
+	H.mod.load_effects(original)
+	C.mod.load_effects(answered)
 end
 
 -- ---------------------------------------------------------------- client takes a task
@@ -465,7 +528,7 @@ check(H.mod.recipient("fetch_1") == 1, "taker recorded")
 pump()
 stub = C.tm.task_info.fetch_1
 check(stub.coop_stub and stub.pending_at == nil and stub.task_giver_id == 77, "client stub confirmed by the host state")
-C.engine_tasks.fetch_1 = { state = "in" } -- what coop_story (WP4) mirrors on the engine side
+C.engine_tasks.fetch_1 = { state = "in" } -- what coop_story_tasks mirrors on the engine side
 
 -- ---------------------------------------------------------------- client never evaluates
 print("== client does not evaluate tasks")
@@ -478,7 +541,7 @@ check(C.env.task_manager.task_complete("fetch_1") == false and C.env.task_manage
 print("== quest items in another player's inventory (R-7.5)")
 H.give_item(proxy_on_host, "medkit")
 H.give_item(proxy_on_host, "medkit")
-check(H.mod.party_count("medkit") == 2 and H.mod.party_has("medkit", 2), "party_count sees the proxy inventory")
+check(H.env.coop_tasks_items.party_count("medkit") == 2 and H.env.coop_tasks_items.party_has("medkit", 2), "party_count sees the proxy inventory")
 H.tm:update()
 check(H.tm.task_info.fetch_1.stage == 1, "fetch status functor completes from the group inventory")
 tick(H)
@@ -635,7 +698,7 @@ H.on_complete.cf_1 = function()
 	H.env.xr_effects.drx_sl_money_task_payment(H.actor, nil, { "cf_1_fetch" })
 	H.env.xr_effects.drx_sl_change_factions(H.actor, nil, { "army" })
 end
-H.mod.host_note("cf_1", "finisher", 1) -- what coop_story.cpp does for TaskReqState
+H.mod.host_note("cf_1", "finisher", 1) -- what coop_story_tasks.cpp host_on_task_state does for TaskReqState
 H.tm:set_task_completed("cf_1")
 check(H.mod.recipient("cf_1") == 1, "engine note keeps the client as finisher")
 hm, cm = H.actor._money, C.actor._money
@@ -752,6 +815,66 @@ do
 	check(H.actor._money == hm0, "nothing lands on the ghost")
 	check(#g == n0 + 1 and g[#g][1] == 1 and g[#g][2] == 1001, "the players share the whole sum: coop.money_grant(1, 1001)")
 	H.env.coop.is_dedicated = nil
+	H.share = 0
+end
+
+-- ---------------------------------------------------------------- the remainder of a split
+print("== coop_share_rewards 1: the remainder when the player the reward is for is not among the sharers")
+-- n RU over k sharers leaves n % k. It goes to the player the reward is for when he shares, else to the first sharer: the
+-- parts always add up to the reward.
+do
+	H.new_obj(620)
+	H.new_obj(630)
+	local players0, talking0 = H.players, H.talking
+	H.players = { players0[1], players0[2], { id = 2, is_self = false, avatar_id = 620 },
+		{ id = 3, is_self = false, avatar_id = 630 } }
+	H.talking = false
+	H.share = 1
+	H.on_complete.rest_1 = function() H.env.dialogs.relocate_money(H.actor, 1001, "in") end
+	-- The task is given by peer `taker` (nil: by a script nobody is located for, so its taker is the seat 0) and ended by a
+	-- script, so the reward is for its taker. Peer 3 is on his loading screen when it ends. Returns the reward's recipient and
+	-- the RU each peer got (0: the host's actor).
+	local function payout(taker)
+		H.players[4].avatar_id = 630
+		if taker then H.mod.run_as(taker, function() H.tm:give_task("rest_1", 5) end) else H.tm:give_task("rest_1", 5) end
+		pump()
+		H.players[4].avatar_id = nil
+		local rcpt = H.mod.recipient("rest_1")
+		local hm0, n0 = H.actor._money, #money_calls(H, "money_grant")
+		H.tm:set_task_completed("rest_1")
+		H.engine_check()
+		pump()
+		local got, g = { [0] = H.actor._money - hm0 }, money_calls(H, "money_grant")
+		for i = n0 + 1, #g do got[g[i][1]] = (got[g[i][1]] or 0) + g[i][2] end
+		return rcpt, got
+	end
+	local function sum(got)
+		local s = 0
+		for _, n in pairs(got) do s = s + n end
+		return s
+	end
+
+	-- Server: the world server's seat 0 plays no character, so it is never a sharer
+	H.env.coop.is_dedicated = function() return true end
+	local rcpt, got = payout(nil)
+	check(rcpt == 0, "Server: the reward of a task nobody took is for the seat 0")
+	check(sum(got) == 1001 and got[0] == 0, "Server, the seat 0: the parts add up to 1001 (" .. sum(got) .. "), the ghost gets none")
+	check(got[1] == 501 and got[2] == 500 and got[3] == nil, "Server, the seat 0: the remainder goes to the first sharer, peer 1")
+	rcpt, got = payout(3)
+	check(rcpt == 3, "Server: the reward is for peer 3, who is off the level")
+	check(sum(got) == 1001 and got[0] == 0 and got[3] == nil,
+		"Server, peer 3 off the level: the parts add up to 1001 (" .. sum(got) .. "), he gets none")
+	check(got[1] == 501 and got[2] == 500, "Server, peer 3 off the level: the remainder goes to the first sharer, peer 1")
+
+	-- Coop: the host plays seat 0 and is the first sharer, so the remainder is his as before
+	H.env.coop.is_dedicated = nil
+	rcpt, got = payout(3)
+	check(rcpt == 3, "Coop: the reward is for peer 3, who is off the level")
+	check(sum(got) == 1001 and got[0] == 335 and got[1] == 333 and got[2] == 333 and got[3] == nil,
+		"Coop, peer 3 off the level: 333 each and the remainder 2 to the host, the first sharer")
+
+	H.on_complete.rest_1 = nil
+	H.players, H.talking = players0, talking0
 	H.share = 0
 end
 
@@ -972,7 +1095,7 @@ do
 	setfenv(tf, trust)
 	tf()
 	H.env.coop_trust = trust
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	local function lines(name)
 		local n = 0
 		for _, l in ipairs(H.log) do if l:find("[coop-trust] ! " .. name .. ":", 1, true) then n = n + 1 end end
@@ -1003,7 +1126,7 @@ do
 	bt.forced_status, bt.cancelled_by_actor = nil, nil
 
 	-- refuse: nothing changes, the requester gets the host's view back
-	trust.reset_for_test({ default = "log", task_fail = "refuse", task_cancel = "refuse" })
+	trust._test.reset({ default = "log", task_fail = "refuse", task_cancel = "refuse" })
 	local function to_two()
 		local n = 0
 		for _, e in ipairs(H.sent) do if e.name == "coop_tl" and e.target == 2 then n = n + 1 end end
@@ -1020,10 +1143,16 @@ do
 	H.mod.load_effects(saved)
 	req(C2, "fail", "bounty_1")
 	check(bt.forced_status == nil, "after the host's save and load the taker is still known")
-	-- a map server's logic (a timer, a target that died on its level) is no player: it is not asked who took it
+	-- a sender that is neither a player's slot nor a registered map server's route is nobody: its request is dropped
 	local n0 = lines("task_fail")
 	H.handlers.coop_tq("op=sfail;i=sbounty_1", 0x100)
-	check(bt.forced_status == "fail" and lines("task_fail") == n0, "a map server's fail goes through, no line")
+	check(bt.forced_status == nil, "an unregistered route's fail is dropped")
+	-- a map server's logic (a timer, a target that died on its level) is no player: it is not asked who took it
+	local keep_levels, keep_dedicated = H.env.coop.levels, H.env.coop.is_dedicated
+	server_dialogue(H, { map_servers = function() return { { bridge = 0x101 } } end })
+	H.handlers.coop_tq("op=sfail;i=sbounty_1", 0x101)
+	H.env.coop.levels, H.env.coop.is_dedicated = keep_levels, keep_dedicated
+	check(bt.forced_status == "fail" and lines("task_fail") == n0, "a registered map server's fail goes through, no line")
 	bt.forced_status = nil
 	-- the taker himself
 	req(C, "fail", "bounty_1")
@@ -1041,10 +1170,10 @@ do
 	bt.forced_status = nil
 	H.mod.load_effects(keep)
 
-	-- the engine's request (TaskReqState): coop_story.cpp asks coop_tasks.host_state_verdict before it finishes the task
+	-- the engine's request (TaskReqState): coop_story_tasks.cpp lua_task_state_ok asks coop_tasks.host_state_verdict before it finishes the task
 	check(type(H.mod.host_state_verdict) == "function", "host_state_verdict exported for the engine")
 	local V = H.mod.host_state_verdict or function() return nil end
-	trust.reset_for_test({ default = "log", task_complete = "refuse", task_fail = "refuse" })
+	trust._test.reset({ default = "log", task_complete = "refuse", task_fail = "refuse" })
 	H.env.db.storage[0].pstor["bounty_1_fetch"] = "vodka"
 	H.env.db.storage[0].pstor["bounty_1_fetch_count"] = 1
 	check(V("bounty_1", 2, 1, false, false) == false, "engine complete: the group holds no vodka, refused")
@@ -1070,19 +1199,20 @@ do
 	check(V("bounty_1", 0, 2, false, true) == true, "engine fail by another player whose timer ran out (the host sees it): ok")
 	check(V("bounty_1", 0, 0x100, true, false) == true, "engine fail by a map server: ok")
 	check(V("bounty_1", 0, 1, false, false) == true, "engine fail by the taker: ok")
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	check(V("bounty_1", 0, 2, false, false) == true, "log: the engine fail of another player is let through")
 	check(V("nope", 2, 2, false, false) == true, "a task the Lua manager does not run: nothing to check, ok")
 	check(bt.forced_status == nil, "the verdict itself changes no task")
 
 	-- the engine's handler asks before it notes the finisher or changes the task, on both branches (explicit or not)
-	local ef = io.open("engine/src/xrGame/coop/coop_story.cpp", "r")
+	local ef = io.open("engine/src/xrGame/coop/coop_story_tasks.cpp", "r")
 	local esrc = ef and ef:read("*a") or ""
 	if ef then ef:close() end
 	local body = esrc:match("void host_on_task_state%(PeerId from, Reader& r%)(.-)\n}\n") or ""
 	local ask = body:find("lua_task_state_ok(", 1, true)
 	local fin = body:find("g_finisher[id] = from", 1, true)
-	check(ask ~= nil and fin ~= nil and ask < fin, "coop_story.cpp host_on_task_state asks lua_task_state_ok before the finisher note")
+	check(ask ~= nil and fin ~= nil and ask < fin,
+		"coop_story_tasks.cpp host_on_task_state asks lua_task_state_ok before the finisher note")
 	H.players[#H.players] = nil
 	H.env.coop_trust = nil
 	for i = #MACHINES, 1, -1 do if MACHINES[i] == C2 then table.remove(MACHINES, i) end end
@@ -1098,7 +1228,7 @@ do
 	setfenv(tf, trust)
 	tf()
 	H.env.coop_trust = trust
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	local function lines(name)
 		local n = 0
 		for _, l in ipairs(H.log) do if l:find("[coop-trust] ! " .. name .. ":", 1, true) then n = n + 1 end end
@@ -1168,7 +1298,7 @@ do
 		"coop_status counts them under task_auto_end [log]: " .. tostring(sl))
 	drx.forced_status, drx.cancelled_by_actor, def.forced_status, def.cancelled_by_actor = nil, nil, nil, nil
 	-- the owner switches task_auto_end to "refuse" later: then they change nothing, still without a line each
-	trust.reset_for_test({ default = "log", task_auto_end = "refuse" })
+	trust._test.reset({ default = "log", task_auto_end = "refuse" })
 	logs0 = #H.log
 	req(C2, "fail", "drx_sl_x")
 	req(C2, "cancel", "drx_sl_x")
@@ -1179,12 +1309,12 @@ do
 	sl = status_line(H, "task_auto_end")
 	check(sl ~= nil and sl:find("24", 1, true) ~= nil and sl:find("[refuse]", 1, true) ~= nil and sl:find("refused 3", 1, true) ~= nil,
 		"coop_status: 24 counted, 3 refused: " .. tostring(sl))
-	trust.reset_for_test({ default = "log", task_auto_end = "off" })
+	trust._test.reset({ default = "log", task_auto_end = "off" })
 	req(C2, "cancel", "faction_base_defense")
 	check(def.cancelled_by_actor == true and (status_line(H, "task_auto_end") or ""):find("24", 1, true) ~= nil,
 		"task_auto_end = off: through, not counted")
 	def.forced_status, def.cancelled_by_actor = nil, nil
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	-- the taker's own machine ends them as before
 	req(C, "fail", "drx_sl_x")
 	check(drx.forced_status == "fail", "the taker's own DRX fail goes through")
@@ -1192,7 +1322,7 @@ do
 
 	-- F5 (b, c): a player who did not take it talks to its giver a moment ago (dialogs.npc_cancel_task at the giver), or, for a
 	-- task with no giver, to the NPC of the dialog (dialogs_lostzone.fail_task_lttz_hb_4_1_crossfire): his choice, it goes through
-	trust.reset_for_test({ default = "log", task_fail = "refuse", task_cancel = "refuse" })
+	trust._test.reset({ default = "log", task_fail = "refuse", task_cancel = "refuse" })
 	local npc777, npc779 = C2.new_obj(777), C2.new_obj(779)
 	local speaker = npc777
 	C2.env.get_speaker = function() return speaker end
@@ -1236,21 +1366,21 @@ do
 	C2.talking = false
 	H.env.coop.talk_recent = nil
 	-- log mode: a failed check goes through as round 1, and nobody is told
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	req(C2, "cancel", "cord_2")
 	check(cord.cancelled_by_actor == true and #told == 3, "log mode: let through, nobody told")
 	cord.forced_status, cord.cancelled_by_actor = nil, nil
 	-- a nick that came over the network never becomes the format of the line
 	local stock_nick = H.players[2].nick
 	H.players[2].nick = "%s%n%d"
-	trust.reset_for_test({ default = "log", task_cancel = "refuse" })
+	trust._test.reset({ default = "log", task_cancel = "refuse" })
 	req(C2, "cancel", "cord_2")
 	check(#told == 4 and told[4]:find("%s%n%d", 1, true) ~= nil, "a nick with % signs is shown as it is: " .. tostring(told[4]))
 	H.players[2].nick = stock_nick
 
 	-- round 3 (R2-S3), Server: a player on a map server's level is judged by that server's word "he is in some dialog", which
 	-- names no partner. The dialog's exception then holds only for a task without a giver.
-	trust.reset_for_test({ default = "log", task_fail = "refuse", task_cancel = "refuse" })
+	trust._test.reset({ default = "log", task_fail = "refuse", task_cancel = "refuse" })
 	H.env.coop_quests_core = { is_far_peer = function(p) return p == 2 end }
 	server_dialogue(H, { talking = function(p) return p == 2 end })
 	H.env.coop.talk_recent = function() return false end -- (the world server has no talk lock of his: he is on another level)
@@ -1280,10 +1410,10 @@ do
 	server_dialogue(H)
 	H.env.coop_quests_core, H.env.coop.talk_recent = nil, nil
 	C2.talking = false
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 
 	-- F2: the engine's turn-in of a task the host runs: refused while the host's own check says it is still running
-	trust.reset_for_test({ default = "log", task_complete = "refuse" })
+	trust._test.reset({ default = "log", task_complete = "refuse" })
 	local V = H.mod.host_state_verdict
 	local n0 = lines("task_complete")
 	check(V("cord_2", 2, 1, false, false, true) == false, "explicit engine complete of a task still running by the host's check: refused")
@@ -1298,21 +1428,21 @@ do
 	check(V("cord_2", 2, 0x100, true, false, true) == true,
 		"a map server's turn-in: the facts of the task are on its level, the world server does not judge them (ok)")
 	-- the engine passes the explicit flag
-	local ef = io.open("engine/src/xrGame/coop/coop_story.cpp", "r")
+	local ef = io.open("engine/src/xrGame/coop/coop_story_tasks.cpp", "r")
 	local esrc = ef and ef:read("*a") or ""
 	if ef then ef:close() end
-	check(esrc:find("local id, st, peer, bridge, timed_out, explicit = ...", 1, true) ~= nil
-		and esrc:find("m.host_state_verdict, id, st, peer, bridge, timed_out, explicit)", 1, true) ~= nil
+	local call = 'luafn::call_named(ai().script_engine().lua(), "coop_tasks", "host_state_verdict", nullptr,'
+	check(esrc:find(call, 1, true) ~= nil
 		and esrc:find("lua_pushboolean(L, explicit_call ? 1 : 0);", 1, true) ~= nil
-		and esrc:find("lua_pcall(L, 6, 1, 0)", 1, true) ~= nil
+		and esrc:find("return 6;", 1, true) ~= nil
 		and esrc:find("task_time_ran_out(t), explicit_call))", 1, true) ~= nil,
-		"coop_story.cpp gives host_state_verdict the explicit flag")
+		"coop_story_tasks.cpp gives host_state_verdict the explicit flag")
 
 	-- F2: a stage goes only up, one step at a time (check task_stage). Round 3 (R2-S2): a step also needs his talk a moment ago,
 	-- which the host saw, with the task's giver or with the NPC the task points to now (its target, the NPC or his squad):
 	-- aysd (Ashot and Yar) steps +1 in a talk with Ashot while the task points to Ashot's squad, with Yar (its giver) while it
 	-- points to Yar's.
-	trust.reset_for_test({ default = "log", task_stage = "refuse" })
+	trust._test.reset({ default = "log", task_stage = "refuse" })
 	H.env.coop.talk_recent = function(peer, npc) return peer == 1 and (npc == 777 or npc == 779 or npc == 780) end
 	-- (an engine without coop.talk_lock_of: the host cannot tell one talk from the next, the round 4 rule "one step per talk"
 	-- has no facts here and holds; it is tested below with the locks)
@@ -1371,7 +1501,7 @@ do
 		"30 steps in a talk with the giver while the task points to another squad: none (stage " .. cord.stage .. ")")
 	-- (b) One step per talk the host saw (coop.talk_lock_of: the lock he holds; a new lock is a new talk). (Fresh counters: a
 	-- check writes its first 8 lines, then every 64th.)
-	trust.reset_for_test({ default = "log", task_stage = "refuse" })
+	trust._test.reset({ default = "log", task_stage = "refuse" })
 	local lock = {}
 	H.env.coop.talk_lock_of = function(peer) return lock[peer] end
 	H.env.task_functor.tf_fixed = function() return 7790 end
@@ -1437,7 +1567,7 @@ do
 	local talking = true
 	server_dialogue(H, { talking = function(p) return p == 1 and talking end })
 	H.env.coop.talk_recent = function() return false end -- (the world server holds no talk lock of his)
-	trust.reset_for_test({ default = "log", task_stage = "refuse" })
+	trust._test.reset({ default = "log", task_stage = "refuse" })
 	f0 = failed("task_stage")
 	req(C, "stage", "cord_2", ";st=n16;sp=n779")
 	said = ""
@@ -1467,7 +1597,7 @@ do
 	story.target, story.stage = nil, 0
 	H.env.task_functor, H.env.alife_object, H.env.coop.talk_recent = nil, nil, nil
 	cord.target_functor, cord.current_target = nil, nil
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	req(C, "stage", "cord_2", ";st=n9")
 	check(cord.stage == 9 and lines("task_stage") >= 1, "log mode: a jump goes through, logged")
 
@@ -1476,7 +1606,7 @@ do
 	-- (tasks_delivery complete_simulation_task: the parcel's receiver), or with an NPC of a task without a giver (dialogs_lostzone,
 	-- tasks_defense). Check task_complete_talk asks for that talk, which the host saw; Server: "in some dialog" (the partner is not
 	-- reported there). "log" in build 57.
-	trust.reset_for_test({ default = "log", task_complete_talk = "refuse" })
+	trust._test.reset({ default = "log", task_complete_talk = "refuse" })
 	H.env.coop.talk_recent = function(peer, npc) return peer == 1 and (npc == 777 or npc == 779 or npc == 780) end
 	local function turned(tsk)
 		local yes = tsk.forced_status == "complete"
@@ -1530,7 +1660,7 @@ do
 	C.talking = false
 	check(turned(cord) and failed("task_complete_talk") == 4, "the client's turn-in in a dialog with the giver names him: ok")
 	-- log mode: through as before, logged
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	H.env.coop.talk_recent = function() return false end
 	req(C, "complete", "cord_2", ";sp=n777")
 	check(turned(cord) and lines("task_complete_talk") >= 1, "log mode: a turn-in without a talk goes through, logged")
@@ -1544,7 +1674,7 @@ do
 	H.env.coop.talk_recent = function(peer, npc) return peer == 1 and (npc == 777 or npc == 780) end
 	-- (round 6: a bounty also asks its target dead, test_trust_r6_tasks; here a task of another functor)
 	cord.status_functor, cord.stage, cord.last_check_task, cord.forced_status = "fate_task", 0, nil, nil
-	trust.reset_for_test({ default = "log", task_complete = "refuse", task_complete_state = "refuse" })
+	trust._test.reset({ default = "log", task_complete = "refuse", task_complete_state = "refuse" })
 	check(H.mod.host_state_verdict("cord_2", 2, 1, false, false, true) == false, "(the engine path refuses a bounty still running)")
 	req(C, "complete", "cord_2", ";sp=n777")
 	local sline = ""
@@ -1600,7 +1730,7 @@ do
 		"a money task: not judged by its state (" .. trust.status().task_complete_state.checked .. " checked)")
 	-- log mode: through as before, a line
 	cord.status_functor = "fate_task"
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	req(C, "complete", "cord_2", ";sp=n777")
 	check(turned(cord) and lines("task_complete_state") >= 3, "log mode: a turn-in of a task still running goes through, logged")
 	H.tm.task_info.lttz_hb_task_4_1_crossfire, H.engine_tasks.lttz_hb_task_4_1_crossfire = nil, nil
@@ -1608,7 +1738,7 @@ do
 	-- Round 5 (S1 of the round 4 review): DRX gives a task with the giver's squad id (dialogs.drx_sl_give_sl_task: giver_id =
 	-- se_obj.group_id), and its stock turn-in accepts any member of that squad (axr_task_manager.get_first_finished_task)
 	print("== R5 S1: a member of the giver's squad counts as the giver")
-	trust.reset_for_test({ default = "log", task_complete_talk = "refuse", task_cancel = "refuse", task_stage = "refuse" })
+	trust._test.reset({ default = "log", task_complete_talk = "refuse", task_cancel = "refuse", task_stage = "refuse" })
 	H.env.alife_object = function(id)
 		if id == 779 then return { id = 779, group_id = 7790 } end
 		if id == 781 then return { id = 781, group_id = 7810 } end
@@ -1636,7 +1766,7 @@ do
 	-- Round 5 (S4 of the round 4 review): z_gavrilenko_tasks_fix turns the task in 1 s after the dialog opens, the dialog may be
 	-- closed by then. The client keeps the NPC of its last talk for the host's window (15 s) and names him.
 	print("== R5 S4: a turn-in a moment after the dialog closed names the NPC of the last talk")
-	trust.reset_for_test({ default = "log", task_complete_talk = "refuse" })
+	trust._test.reset({ default = "log", task_complete_talk = "refuse" })
 	H.env.coop.talk_recent = function(peer, npc) return peer == 1 and npc == 777 end
 	local gav = C.new_obj(777)
 	C.env.get_speaker = function() return gav end
@@ -1657,7 +1787,7 @@ do
 	-- (0.5 s) is a new talk. The engine asks coop_npc_meet.talk_verdict before it grants a client's lock (coop_dialog.cpp
 	-- host_try_lock): a lock granted while he does not hold this NPC's is a new talk; a request repeated while he holds it is not.
 	print("== R5 S5: a quick re-talk with the same NPC is a new talk")
-	trust.reset_for_test({ default = "log", task_stage = "refuse" })
+	trust._test.reset({ default = "log", task_stage = "refuse" })
 	local lock = {}
 	H.env.coop.talk_lock_of = function(peer) return lock[peer] end
 	H.env.coop.talk_recent = function(peer, npc) return peer == 1 and npc == 779 end
@@ -1701,7 +1831,7 @@ do
 	H.env.coop_npc_meet, H.env.task_functor, H.env.alife_object, H.env.coop.talk_recent = nil, nil, nil, nil
 	H.env.coop.talk_lock_of = stock_lock
 	cord.target_functor, cord.status_functor, cord.stage = nil, "actor_has_fetch_item", 0
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 
 	for _, id in ipairs({ "drx_sl_x", "faction_base_defense", "cord_2", "story_2" }) do
 		H.tm.task_info[id] = nil
@@ -1757,7 +1887,7 @@ do
 		talk_partner = function(p) if p == 1 then return partner end end,
 	})
 	H.env.coop.talk_recent = function() return false end
-	trust.reset_for_test({ default = "log", task_stage = "refuse", task_complete_talk = "refuse" })
+	trust._test.reset({ default = "log", task_stage = "refuse", task_complete_talk = "refuse" })
 
 	partner = 777
 	req("stage", "s5_talk", ";st=n1;sp=n777")
@@ -1801,17 +1931,17 @@ do
 	req("stage", "s5_talk", ";st=n2;sp=n777")
 	check(tk.stage == 1 and failed("task_stage") == s0 + 1, "(the talk with 777 a step used: a second step is refused)")
 	local T = H.env.coop_tasks
-	check(type(T.far_talk_new) == "function", "the Core takes a map server's word of a new talk (coop_tasks.far_talk_new)")
-	if type(T.far_talk_new) == "function" then
+	check(type(H.env.coop_tasks_requests.far_talk_new) == "function", "the Core takes a map server's word of a new talk (coop_tasks_requests.far_talk_new)")
+	if type(H.env.coop_tasks_requests.far_talk_new) == "function" then
 		for _, junk in ipairs({ { 1, 0 }, { 1, 65535 }, { 1, 1.5 }, { 1, "777" }, { 0, 777 }, { 2, 777 }, { "1", 777 }, { 1.5, 777 } }) do
-			T.far_talk_new(junk[1], junk[2])
+			H.env.coop_tasks_requests.far_talk_new(junk[1], junk[2])
 		end
 		req("stage", "s5_talk", ";st=n2;sp=n777")
 		check(tk.stage == 1 and failed("task_stage") == s0 + 2, "a word with junk ids or of another player renews nothing")
-		T.far_talk_new(1, 779)
+		H.env.coop_tasks_requests.far_talk_new(1, 779)
 		req("stage", "s5_talk", ";st=n2;sp=n777")
 		check(tk.stage == 1 and failed("task_stage") == s0 + 3, "a new talk with another NPC renews nothing with 777")
-		T.far_talk_new(1, 777)
+		H.env.coop_tasks_requests.far_talk_new(1, 777)
 		req("stage", "s5_talk", ";st=n2;sp=n777")
 		check(tk.stage == 2 and failed("task_stage") == s0 + 3, "a step in the talk with 777 his map server granted again: ok")
 		req("stage", "s5_talk", ";st=n3;sp=n777")
@@ -1834,7 +1964,7 @@ do
 	for _, id in ipairs({ "s5_talk", "s5_story" }) do
 		H.tm.task_info[id], H.engine_tasks[id], C.tm.task_info[id] = nil, nil, nil
 	end
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	H.env.coop_trust = nil
 end
 
@@ -1868,7 +1998,7 @@ do
 		H.tm.task_info.s5_bty, H.engine_tasks.s5_bty, C.tm.task_info.s5_bty = nil, nil, nil
 		hb.s5_bty, cb.s5_bty = nil, nil
 	end
-	trust.reset_for_test({ default = "log", task_give_offer = "refuse" })
+	trust._test.reset({ default = "log", task_give_offer = "refuse" })
 	cb.s5_bty = 4702 -- a target he killed already; his giver id 8800 is an item, no talker
 	C.tm:give_task("s5_bty", 8800)
 	pump()
@@ -1881,7 +2011,7 @@ do
 	check(H.tm.task_info.s5_bty ~= nil and hb.s5_bty == nil,
 		"refuse, P-STALE F3: he names none; the last run's dead target (4700) is not kept: " .. tostring(hb.s5_bty))
 	again()
-	trust.reset_for_test({ default = "log" })
+	trust._test.reset({ default = "log" })
 	cb.s5_bty = 4702
 	C.tm:give_task("s5_bty", 8800)
 	pump()
@@ -2012,13 +2142,127 @@ do
 		and rolls[b:id()] == nil and draws == 3, "a plain create at a task's end rolls no copy: the stock path rolls none")
 	-- a story share (coop_quests_story share_reward -> give_to_peer) is rolled only when the stock effect that made it rolls
 	local held = #guest._inv
-	host.mod.give_to_peer(1, 0, { "bandage_pack" }, "give_actor")
+	host.env.coop_tasks_items.give_to_peer(1, 0, { "bandage_pack" }, "give_actor")
 	local given = guest._inv[held + 1]
 	check(given and given:section() == "bandage_pack" and rolls[given:id()] == nil and draws == 3,
 		"a client's copy of a give_actor share is made as stock makes it: no roll")
-	host.mod.give_to_peer(1, 0, { "bandage_pack" }, "reward_item")
+	host.env.coop_tasks_items.give_to_peer(1, 0, { "bandage_pack" }, "reward_item")
 	given = guest._inv[held + 2]
 	check(given and rolls[given:id()] ~= nil and draws == 4, "a client's copy of a reward_item share gets the stock roll")
+end
+
+-- ---------------------------------------------------------------- one end per task record
+print("== a task's end pays once: an engine task that comes back to progress after its end does not end it again")
+do
+	-- The stock check_task keeps the engine task object on the record (self.t) while the task runs and moves its map spot
+	-- when the target changes; the engine's CGameTask::ChangeMapLocation puts a finished task back in progress. The stock
+	-- task_callback lets go of it (t = nil, or drops the record) only after on_complete; an effect that raises in between
+	-- leaves both, and task_complete keeps answering "complete" (last_check_task).
+	local function stock_check_task(id)
+		local rt = H.tm.task_info[id]
+		if rt and rt.t then rt.t.state = "in" end
+	end
+	local function grants() return #money_calls(H, "money_grant") end
+	C.tm:give_task("story_1", 9)
+	pump()
+	H.tm.task_info.story_1.t = H.engine_tasks.story_1
+	H.on_complete.story_1 = function()
+		H.env.dialogs.relocate_money(H.actor, 6500, "in")
+		error("an effect of on_complete after the payout raised")
+	end
+	local g0, news0, err0 = grants(), #C.money_news, H.env.coop_tasks_base.stats.errors
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	check(grants() == g0 + 1 and #C.money_news == news0 + 1, "the end paid 6500 to the one who turned it in")
+	check(H.env.coop_tasks_base.stats.errors == err0 + 1, "the raised effect is reported")
+	for _ = 1, 3 do
+		stock_check_task("story_1")
+		H.engine_check()
+		pump()
+	end
+	check(grants() == g0 + 1 and #C.money_news == news0 + 1, "a target change after a half-done end does not pay the task again")
+	check(H.engine_tasks.story_1.state == "done", "the finished engine task stays finished")
+	-- any other way back to progress (another script moves the spot of the same engine task): the record has ended
+	H.engine_tasks.story_1.state = "in"
+	H.engine_check()
+	pump()
+	check(grants() == g0 + 1 and #C.money_news == news0 + 1, "an ended record does not run the stock end a second time")
+	-- the next give makes a new record, which ends and pays as usual
+	H.on_complete.story_1 = function() H.env.dialogs.relocate_money(H.actor, 6500, "in") end
+	C.tm:give_task("story_1", 9)
+	pump()
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	check(grants() == g0 + 2 and #C.money_news == news0 + 2, "the same task given again pays again, once")
+	H.on_complete.story_1 = nil
+end
+
+-- ---------------------------------------------------------------- who gives the patches, who is paid
+print("== a client turns in a patch task (remove_fetch_item): his patches go, he is paid; the host's stay")
+do
+	C.tm:give_task("story_1", 9)
+	pump()
+	H.env.save_var(H.actor, "story_1_fetch", "patch_mlr_bandit")
+	H.env.save_var(H.actor, "story_1_fetch_count", 2)
+	local p1, p2 = H.give_item(proxy_on_host, "patch_mlr_bandit"), H.give_item(proxy_on_host, "patch_mlr_bandit")
+	local own = H.give_item(H.actor, "patch_mlr_bandit")
+	H.on_complete.story_1 = function()
+		H.env.dialogs.relocate_money(H.actor, 7000, "in")
+		H.env.xr_effects.remove_fetch_item(H.actor, nil, { "story_1_fetch" })
+	end
+	local g0, cn0, hn0 = #money_calls(H, "money_grant"), #C.news, #H.news
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	local g = money_calls(H, "money_grant")
+	check(#g == g0 + 1 and g[#g][1] == 1 and g[#g][2] == 7000, "the money goes to the client who turned it in")
+	check(H.count(proxy_on_host, "patch_mlr_bandit") == 0 and H.actor:object("patch_mlr_bandit") == own,
+		"his two patches are taken, the host keeps his own one")
+	check(#C.news == cn0 + 1 and C.news[#C.news] == "out:patch_mlr_banditx2" and #H.news == hn0,
+		"the client sees his two patches go; the host, who gave none, sees no line")
+	H.on_complete.story_1 = nil
+	H.env.alife_release_id(own._id)
+	H.env.save_var(H.actor, "story_1_fetch", nil) -- the stock's pstor_reset
+	H.env.save_var(H.actor, "story_1_fetch_count", nil)
+end
+
+print("== a task takes items of several players (remove_item): each whose items it took sees a line; the take rule is as before")
+do
+	H.tm:give_task("rest_1", 5) -- the host's own task
+	H.give_item(H.actor, "af_g047")
+	H.give_item(proxy_on_host, "af_g047")
+	H.give_item(proxy_on_host, "af_g047")
+	H.on_complete.rest_1 = function() H.env.xr_effects.remove_item(H.actor, nil, { "af_g047", 3 }) end
+	local cn0, hn0 = #C.news, #H.news
+	H.talking = true
+	H.tm:set_task_completed("rest_1")
+	H.talking = false
+	H.engine_check()
+	pump()
+	check(H.count(H.actor, "af_g047") == 0 and H.count(proxy_on_host, "af_g047") == 0, "the host's one and the client's two are taken")
+	check(#H.news == hn0 + 1 and H.news[#H.news] == "out:af_g047x3", "the host, whose task it is, sees the line of all three")
+	check(#C.news == cn0 + 1 and C.news[#C.news] == "out:af_g047x2", "the client sees his two taken")
+	-- the client's task takes the host's items too: the host sees what he gave
+	C.tm:give_task("story_1", 9)
+	pump()
+	H.give_item(proxy_on_host, "af_g047")
+	H.give_item(H.actor, "af_g047")
+	H.give_item(H.actor, "af_g047")
+	H.on_complete.story_1 = function() H.env.xr_effects.remove_item(H.actor, nil, { "af_g047", 3 }) end
+	cn0, hn0 = #C.news, #H.news
+	C.tm:set_task_completed("story_1")
+	pump()
+	H.engine_check()
+	pump()
+	check(H.count(H.actor, "af_g047") == 0 and H.count(proxy_on_host, "af_g047") == 0, "his one and the host's two are taken")
+	check(#C.news == cn0 + 1 and C.news[#C.news] == "out:af_g047x3", "the client, who turned it in, sees the line of all three")
+	check(#H.news == hn0 + 1 and H.news[#H.news] == "out:af_g047x2", "the host sees his two taken")
+	H.on_complete.story_1, H.on_complete.rest_1 = nil, nil
 end
 
 -- ---------------------------------------------------------------- single player untouched

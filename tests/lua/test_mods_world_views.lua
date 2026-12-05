@@ -1,6 +1,6 @@
 -- Dev 57 G10-4. Run the adapter through mod entry points and the real Lua event and world-data handlers.
 local modes = dofile("tests/lua/support/modes.lua")
-local CORPUS = "temp/review/corpus/merged/"
+dofile("tests/lua/support/mod_source.lua")
 local FFT_EVENT = "mods.wv_fft"
 local FFT_REQUEST = "mods.wv_fft_req"
 local PARTS_EVENT = "mods.wv_workshop"
@@ -21,9 +21,9 @@ local function fixture(name, source, env)
 	return env
 end
 
-local function use_corpus(name, headers, preamble)
-	local file = io.open(CORPUS .. name .. ".script", "r")
-	if not file then return end -- the review corpus is absent from a clean checkout
+local function use_mod_source(name, headers, preamble)
+	local file = io.open(GAMMA_DIR .. "/" .. name .. ".script", "r")
+	if not file then return end -- the local fixtures cover the case without the external scripts
 	local source = "\n" .. file:read("*a"):gsub("\r\n", "\n") .. "\n"
 	file:close()
 	local parts = { preamble or "" }
@@ -56,6 +56,9 @@ local function setup(name, mirror)
 		answers.decides_world = function() return false end
 		answers.actor_is_player = function() return true end
 		answers.is_player_mirror = function() return true end
+	elseif name == "srv_world" then
+		-- this world has two map servers (workshop_two_maps): both are registered bridges of the mode layer
+		answers.from_level = function(from) return from == BRIDGE or from == BRIDGE + 1 end
 	end
 	modes.install(coop_mode, name, answers)
 	load_script("coop_mods_core")
@@ -134,7 +137,7 @@ local function setup(name, mirror)
 		get_space_restrictor_data = function() return {} end,
 		set_space_restrictor_data = function() end,
 	}
-	use_corpus("game_fast_travel", { "spawn_fast_travel_zones", "actor_on_first_update", "save_state", "load_state",
+	use_mod_source("game_fast_travel", { "spawn_fast_travel_zones", "actor_on_first_update", "save_state", "load_state",
 		"actor_in_travel_zone" }, "local zone_spawn_version")
 	db.actor_inside_zones = {}
 	RegisterScriptCallback("actor_on_first_update", fft.actor_on_first_update)
@@ -158,7 +161,7 @@ local function setup(name, mirror)
 		local se = id and alife_object(id)
 		return not not (se and se:name() == name and se.position:distance_to(db.actor:position()) < (distance or 50))
 	end }, { __index = _G })
-	use_corpus("npe_events", { "on_near_smart_terrain" }, "local default_limit_distance = 50")
+	use_mod_source("npe_events", { "on_near_smart_terrain" }, "local default_limit_distance = 50")
 
 	local stash, box = spawn("workshop_stash", vec3(10, 0, 0), nil, { id = 800 })
 	stash.name = se_name
@@ -181,18 +184,18 @@ local function setup(name, mirror)
 		data[PARTS][id] = items
 	end, delete_store = function() data[PARTS] = {} end, printdebug = function() end }, { __index = _G })
 	box.name = function(self) return self:section() .. "_" .. self:id() end
-	use_corpus("zone_keeper", { "LogItems", "delete_store" })
+	use_mod_source("zone_keeper", { "LogItems", "delete_store" })
 	utils_ui = setmetatable({ UIInfoItem = {
 		Pass = function(self, obj) return obj ~= nil end,
 		Update = function(self, obj)
 			if not self:Pass(obj) or self.id == obj:id() then return end
 			self.id = obj:id()
-			local items = data[PARTS][800]
+			local items = data[PARTS] and data[PARTS][800] or {}
 			self.workshop_count = #items
 			self.refreshes = (self.refreshes or 0) + 1
 		end,
 	}, get_time = time_global }, { __index = _G })
-	use_corpus("utils_ui", { "UIInfoItem:Pass" })
+	use_mod_source("utils_ui", { "UIInfoItem:Pass" })
 
 	local reads = 0
 	local invbox = { items = { [810] = "bearing" } }
@@ -205,7 +208,7 @@ local function setup(name, mirror)
 		gts = function(key) return key end,
 	}, { __index = _G })
 	dotmarks_main.init_inventory_box = function() return invbox end
-	use_corpus("dotmarks_main", { "init_inventory_box", "is_invbox_found" })
+	use_mod_source("dotmarks_main", { "init_inventory_box", "is_invbox_found" })
 	axr_companions = { get_inventory_weight = function(items)
 		local weight = 0
 		for _ in pairs(items) do weight = weight + 1 end
@@ -238,7 +241,7 @@ local function setup(name, mirror)
 		mark.weight_string_set = true
 		mark.update_weight_now = nil
 	end
-	use_corpus("ui_hud_dotmarks", { "marker_loop_container_updates", "update_prompt_weight_string", "get_inventory_table" })
+	use_mod_source("ui_hud_dotmarks", { "marker_loop_container_updates", "update_prompt_weight_string", "get_inventory_table" })
 	hud.marker_loop_container_updates = function(mark, obj)
 		mark.body_claimed = hud.is_body_claimed(mark)
 		if not mark.body_claimed then
@@ -253,15 +256,28 @@ local function setup(name, mirror)
 		end
 	end
 
-	local file = io.open("gamedata/scripts/coop_mods_world_views.script", "r")
-	if file then
-		file:close()
-		load_script("coop_mods_world_views").on_game_start()
+	-- One adapter per mod (Interaction Dot Marks, Fair Fast Travel, New Player Experience, Workshop Parts Inventory), in the
+	-- file-name order axr_main starts them. Their periodic work is an entry of coop_route's tick service (HOT-8), whose one
+	-- frame handler coop_route's own on_game_start registers after them, as in the game.
+	load_script("coop_route")
+	local every, ticks = coop_route.every, {}
+	coop_route.every = function(ms, fn)
+		local source = type(fn) == "function" and debug.getinfo(fn, "S").source or ""
+		ticks[#ticks + 1] = { ms = ms, script = source:match("([%w_]+)%.script$") }
+		return every(ms, fn)
 	end
+	local own_updates = {}
+	for _, name in ipairs({ "coop_mods_dotmarks", "coop_mods_fair_fast_travel", "coop_mods_npe", "coop_mods_zone_keeper" }) do
+		local updates = axr_main.count("actor_on_update")
+		if our_file("scripts", name .. ".script") then load_script(name).on_game_start() end
+		own_updates[name] = axr_main.count("actor_on_update") - updates
+	end
+	coop_route.every = every
+	coop_route.on_game_start()
 
 	return {
 		actor = actor, fft = fft, data = data, stash = stash, box = box, part = part,
-		hud = hud, invbox = invbox, reads = function() return reads end,
+		hud = hud, invbox = invbox, reads = function() return reads end, own_updates = own_updates, ticks = ticks,
 	}
 end
 
@@ -347,6 +363,27 @@ local function npe_local_distance(name)
 	check(not npe_events.on_near_smart_terrain("nearby_camp"), "m14:5 proximity follows the observer, independently of the scheduler")
 end
 
+-- The world views' periodic work: no frame handler of the two adapters, two entries of coop_route's tick service, due every
+-- frame, Fair Fast Travel's before the workshop's (the order world_views ran them in).
+local function world_view_ticks(name)
+	local ctx = setup(name)
+	check(ctx.own_updates.coop_mods_fair_fast_travel == 0 and ctx.own_updates.coop_mods_zone_keeper == 0,
+		name .. ": Fair Fast Travel and the workshop register no actor_on_update of their own ("
+		.. tostring(ctx.own_updates.coop_mods_fair_fast_travel) .. ", " .. tostring(ctx.own_updates.coop_mods_zone_keeper) .. ")")
+	local order = {}
+	for _, t in ipairs(ctx.ticks) do order[#order + 1] = tostring(t.script) .. "/" .. tostring(t.ms) end
+	check(table.concat(order, ",") == "coop_mods_fair_fast_travel/1,coop_mods_zone_keeper/1",
+		name .. ": their ticks are entries of coop_route's service, Fair Fast Travel's first, due every frame ("
+		.. table.concat(order, ",") .. ")")
+	local late = function() return "late original" end
+	ctx.fft.bring_companions_to_actor = late
+	tick(1)
+	local wrapped = ctx.fft.bring_companions_to_actor
+	tick(1)
+	check(wrapped ~= late and ctx.fft.bring_companions_to_actor == wrapped and wrapped() == "late original",
+		name .. ": the FFT tick attaches once when a later patch supplies the bring function")
+end
+
 local function workshop_same_index(name)
 	local map = setup(name)
 	tick()
@@ -365,6 +402,9 @@ local function workshop_same_index(name)
 		receive(after_take, 1)
 		check(rows(world)[1] and rows(world)[1].section == "older",
 			"m31:7 a playing peer cannot attest the map inventory")
+		receive(after_take, BRIDGE + 2)
+		check(rows(world)[1] and rows(world)[1].section == "older",
+			"a reserved peer that is no registered map server (coop_mode.from_level) cannot attest the map inventory")
 		receive(after_take, BRIDGE)
 		check(#rows(world) == 0, "m31:7 world merges the empty box reported by its map")
 		receive(after_put, BRIDGE)
@@ -396,6 +436,20 @@ local function workshop_same_index(name)
 	tooltip:Update(displayed)
 	tooltip:Update(displayed)
 	check(tooltip.workshop_count == 1 and tooltip.refreshes == 2, "m31:7 the open part tooltip rebuilds once for the new workshop index")
+	local index = player.data[PARTS]
+	local get_state = alife_storage_manager.get_state
+	local replacement = { [PARTS] = index }
+	alife_storage_manager.get_state = function() return replacement end
+	tooltip:Update(displayed)
+	check(tooltip.refreshes == 2, "a new save table with the same parts index leaves the tooltip cached")
+	alife_storage_manager.get_state = get_state
+	player.data[PARTS] = nil
+	tooltip:Update(displayed)
+	tooltip:Update(displayed)
+	check(tooltip.workshop_count == 0 and tooltip.refreshes == 3, "an absent parts index invalidates the tooltip once")
+	player.data[PARTS] = index
+	tooltip:Update(displayed)
+	check(tooltip.workshop_count == 1 and tooltip.refreshes == 4, "returning to the earlier parts index invalidates the tooltip again")
 	zone_keeper.LogItems(800, { "i_part" })
 	zone_keeper.delete_store()
 	check(rows(player)[1] and rows(player)[1].section == "bearing",
@@ -468,6 +522,7 @@ local function run(label, f, ...)
 end
 
 for _, name in ipairs(modes.names()) do
+	run("world view ticks " .. name, world_view_ticks, name)
 	if name == "none" then
 		run("single player", function()
 			local ctx = setup(name)

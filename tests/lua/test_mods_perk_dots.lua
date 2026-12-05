@@ -1,5 +1,5 @@
 -- Dev 57 G7-3: PBA bleeding, heal and weaken on the decider (review m08:5 Thistle / Chain / Ball, m24:2 Momopate's Thistle).
--- The real merged PBA functions (temp\review\corpus\merged\perk_based_artefacts.script, identical to the stand's copy), loaded
+-- The real PBA functions (perk_based_artefacts.script as G.A.M.M.A. runs it), loaded
 -- by slices at their own line numbers, and the real merged momopate_pba_tweaks.script (G.A.M.M.A. Actor Damage Balancer) as a
 -- module; every S4 answer set. No game, no network, no live-game reads. One Lua state plays both machines: the player's (a
 -- co-op client / a server player: MODE "client", peer 1, his character is local id 0 = host id 500) and the decider (co-op
@@ -7,9 +7,12 @@
 -- another's creature are refused (coop_calls.h:308,738: class Owner), and a hit waits for the frame's end, where the client's
 -- before-hit chain may cancel it (coop_requests.cpp client_hit_perks).
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua")
 
+-- a G.A.M.M.A. mod's script as that build runs it
 local function source(name)
-	local f = assert(io.open("temp/review/corpus/merged/" .. name .. ".script", "rb"))
+	local path = build_script("gamma", name)
+	local f = assert(io.open(path, "rb"), path)
 	local s = f:read("*a"):gsub("\r\n", "\n")
 	f:close()
 	return s
@@ -239,17 +242,17 @@ for _, set in ipairs(modes.names()) do
 	load_script("coop_mods_core")
 	coop_main.on_game_start()
 	coop_mods_core.on_game_start()
-	local ab = load_script("coop_mods_perk_abilities")
-	ab.on_game_start()
-	local path = io.open("gamedata/scripts/coop_mods_perk_dots.script", "r")
-	local dots = nil
+	-- the mod's one adapter (G.A.M.M.A. Artefacts Reinvention); the bleeding, heal and kick are its part file
+	local path = io.open(assert(our_file("scripts", "coop_mods_gamma_artefacts_reinvention.script")), "r")
+	local adapter, dots = nil, nil
 	if path then
 		path:close()
-		dots = load_script("coop_mods_perk_dots")
-		dots.on_game_start()
+		adapter = load_script("coop_mods_gamma_artefacts_reinvention")
+		adapter.on_game_start()
+		dots = coop_artefacts_reinvention_dots
 	end
-	check(dots ~= nil, "the adapter coop_mods_perk_dots is loaded")
-	coop_trust.reset_for_test({ default = "log" })
+	check(dots ~= nil, "the Artefacts Reinvention adapter is loaded with its bleeding, heal and kick part")
+	coop_trust._test.reset({ default = "log" })
 
 	local function as_owner()
 		MODE, SELF = "client", 1
@@ -332,7 +335,7 @@ for _, set in ipairs(modes.names()) do
 		local c = coop_trust.status()[name]
 		return c and c.failed or 0
 	end
-	local function n_dots() return dots and dots._state and dots._state().dots or -1 end
+	local function n_dots() return dots and dots._test and dots._test.state().dots or -1 end
 	local thistle_mon = pba.artefact_on_monster_before_hit_functions
 	local thistle_npc = pba.artefact_on_npc_before_hit_functions
 	-- B-REV F1: his hit as the decider applies it. The engine runs the victim's before-hit chain there with his character as
@@ -373,6 +376,8 @@ for _, set in ipairs(modes.names()) do
 		-- m24:2  Momopate's Thistle (the Actor Damage Balancer replaces artefact_props.af_repei at load)
 		---------------------------------------------------------------------------------------------------------------
 		local momo = load_momopate()
+		-- the balancer's adapter starts with the mod it serves: Momopate's timer joins the Thistle capture
+		load_script("coop_mods_gamma_actor_damage_balancer").on_game_start()
 		check(pba.artefact_props.af_repei ~= PBA_REPEI and momo.s_event ~= nil, "m24:2: Momopate's Thistle is the active one")
 		as_owner()
 		fresh(dog)
@@ -447,7 +452,7 @@ for _, set in ipairs(modes.names()) do
 			-- rv_integA probe N2: the host's own stalker hit in G.A.M.M.A.: grok_bo hands PBA its own power (head 3.65 x ap 0.75 x 1.1 x
 			-- difficulty 1.3 x ammo ~1.2 = ~4.7 times the engine's power that note_hit saw first)
 			for _, tm in ipairs({ "log", "refuse" }) do
-				coop_trust.reset_for_test({ default = tm })
+				coop_trust._test.reset({ default = tm })
 				local amt0 = trust_failed("pba_bleed_amount")
 				fresh(bandit)
 				NOW = NOW + 600
@@ -458,7 +463,7 @@ for _, set in ipairs(modes.names()) do
 					"rv_integA N2 (" .. tm .. "): the host's own grok-powered stalker bleed is the mod's own, no cheat line (dh "
 					.. tostring(bandit._dh) .. ", health " .. tostring(bandit.health) .. ", amount fails +" .. (trust_failed("pba_bleed_amount") - amt0) .. ")")
 			end
-			coop_trust.reset_for_test({ default = "log" })
+			coop_trust._test.reset({ default = "log" })
 		end
 
 		-- several procs within the pacing gap go as one request (the shared verb's budget), the same total
@@ -542,17 +547,17 @@ for _, set in ipairs(modes.names()) do
 		bleed_of(0)
 		bleed_of(65000)
 		check(n_dots() == before, "m24:2: a player or a missing object is never a bleeding's target")
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		bleed_of(boar:id(), { i1 = host_repei:id() })
 		bleed_of(boar:id(), { b = 10 })
 		bleed_of(far:id())
 		check(n_dots() == before, "m24:2: refuse mode: another's Thistle, an amount over the bound, a target out of range")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		for _ = 1, 40 do bleed_of(boar:id()) end
 		check(n_dots() == 24 and trust_failed("pba_bleed_dots") >= 1, "m24:2: at most 24 bleedings of one player at once (always on)")
 		run(5000)
 		check(n_dots() == 0, "m24:2: every bleeding ends at its bound")
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		bleed_of(boar:id())
 		local rate0 = trust_failed("pba_bleed_rate")
 		bleed_of(boar:id(), nil, 249)
@@ -562,7 +567,7 @@ for _, set in ipairs(modes.names()) do
 		check(n_dots() == 2 and trust_failed("pba_bleed_rate") == rate0 + 1,
 			"m24:2: refuse mode: an interval of 250 ms is accepted")
 		run(4000)
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 
 		---------------------------------------------------------------------------------------------------------------
 		-- B-REV F1 (BLOCKER): a bleeding needs his own recent hits of that creature on the decider (always-on guard
@@ -570,7 +575,7 @@ for _, set in ipairs(modes.names()) do
 		---------------------------------------------------------------------------------------------------------------
 		for _, mode in ipairs({ "refuse", "log", "off" }) do
 			forget()
-			coop_trust.reset_for_test({ default = mode })
+			coop_trust._test.reset({ default = mode })
 			local hit0 = trust_failed("pba_bleed_hit")
 			-- probe B1: his own Thistle carried, a dog 1000 m away he never shot, the largest stack
 			local lone = creature("dog_weak", vec3(1000, 0, 0), "monster", { health = 1 })
@@ -600,7 +605,7 @@ for _, set in ipairs(modes.names()) do
 			run(1500)
 			check(old._dh == nil, "B-REV F1 (" .. mode .. "): a hit of his 15.1 s before the request does not count")
 		end
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		forget()
 		-- his hit, then the request: applied once; the same hit cannot carry a second request
 		local shot1 = creature("dog_weak", vec3(3, 0, 6), "monster")
@@ -643,12 +648,12 @@ for _, set in ipairs(modes.names()) do
 		run(1200)
 		check(trust_failed("pba_bleed_hit") == hit0 + 1, "B-REV F1: ... and both hits are spent")
 		run(4000)
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		local weak2 = creature("dog_weak", vec3(3, 0, 11), "monster")
 		bleed_of(weak2:id(), { b = 1.0 }, 500, 0.2)
 		run(1500)
 		check(weak2._dh == nil, "B-REV F1 refuse mode: an amount over his hit's power is refused")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 
 		---------------------------------------------------------------------------------------------------------------
 		-- rv_FIX-PBA R1: a pack fight. His machine sends one creature's batch every 0.5 s, oldest first (bleed_flush), so
@@ -701,7 +706,7 @@ for _, set in ipairs(modes.names()) do
 			for _, e in ipairs(SENT) do e._pack = true end
 			for _, N in ipairs({ 6, 8 }) do
 				forget()
-				coop_trust.reset_for_test({ default = "log" })
+				coop_trust._test.reset({ default = "log" })
 				local hit0 = trust_failed("pba_bleed_hit")
 				local pack = {}
 				NOW = NOW + 5000
@@ -718,7 +723,7 @@ for _, set in ipairs(modes.names()) do
 					.. "); the always-on pba_bleed_hit never fails")
 			end
 			GO.change_health, GO.kill = real_ch, real_kill
-			coop_trust.reset_for_test({ default = "log" })
+			coop_trust._test.reset({ default = "log" })
 		end
 
 		-- a bleeding outlives its shooter on the map: its kill falls to the engine's last hitter
@@ -830,13 +835,13 @@ for _, set in ipairs(modes.names()) do
 		mate.health = 0.5
 		chain_of(nil, 100)
 		check(near(mate.health, 0.5), "m08:5: a heal 0.1 s after the last is dropped (always on)")
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		chain_of({ i1 = host_chelust:id() })
 		check(near(mate.health, 0.5), "m08:5: refuse mode: a heal without his own Chain is refused")
 		remote._comm = "stalker"
 		chain_of()
 		check(near(mate.health, 0.5), "m08:5: refuse mode: a character outside the Chain's community heals nobody")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		chain_of()
 		check(near(mate.health, 0.5 + 20 * 0.0015) and trust_failed("pba_chain_community") >= 1,
 			"m08:5: log mode: counted, let through (build 57)")
@@ -956,7 +961,7 @@ for _, set in ipairs(modes.names()) do
 		fresh(dog)
 		kick_of(dog:id(), nil, 500)
 		check(dog._log == nil, "m08:5: a second kick within 1.5 s is dropped (always on)")
-		coop_trust.reset_for_test({ default = "refuse" })
+		coop_trust._test.reset({ default = "refuse" })
 		kick_of(dog:id(), nil, 1000) -- 1500 ms since the accepted kick
 		check(dog._killed_by == PROXY and trust_failed("pba_ball_rate") == 0,
 			"m08:5: refuse mode: a Ball interval of 1500 ms is accepted")
@@ -972,7 +977,7 @@ for _, set in ipairs(modes.names()) do
 		fresh(dog)
 		kick_of(dog:id(), { i1 = host_ball:id() })
 		check(dog._log == nil, "m08:5: refuse mode: a kick without his own Ball is refused")
-		coop_trust.reset_for_test({ default = "log" })
+		coop_trust._test.reset({ default = "log" })
 		fresh(boar)
 		kick_of(boar:id())
 		check(boar._alive == false and trust_failed("pba_ball_kind") >= 1, "m08:5: log mode: counted, let through (build 57)")
@@ -1039,14 +1044,14 @@ for _, set in ipairs(modes.names()) do
 		check(sent_count() == 0, "single player: nothing is sent")
 	end
 
-	if dots then
+	if adapter then
 		-- startup never throws and registers once; an absent PBA installs nothing
 		local count = axr_main.count("actor_on_update")
-		dots.on_game_start()
+		adapter.on_game_start()
 		check(axr_main.count("actor_on_update") == count, "repeated startup registers nothing twice")
 		perk_based_artefacts = nil
-		local fresh_dots = load_script("coop_mods_perk_dots")
-		check(pcall(fresh_dots.on_game_start), "without PBA the startup does not throw")
+		local fresh = load_script("coop_mods_gamma_artefacts_reinvention")
+		check(pcall(fresh.on_game_start), "without PBA the startup does not throw")
 	end
 	done("mods perk dots " .. set)
 end

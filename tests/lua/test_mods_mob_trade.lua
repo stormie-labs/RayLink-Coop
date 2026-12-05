@@ -58,7 +58,7 @@ RegisterScriptCallback(OPEN, mob_trade.ActorMenu_on_trade_started)
 RegisterScriptCallback(CLOSE, mob_trade.ActorMenu_on_trade_closed)
 
 load_script("coop_trust")
-load_script("coop_npc_adapters").install(load_script("coop_npc_players"), coop_mods_core.active, {})
+load_script("coop_npc_adapters").install(load_script("coop_npc_players"), {})
 local on_trade = mob_trade.mob_trade.on_trade
 local engine_peer_present = true
 coop.avatar_of = function(id)
@@ -70,11 +70,7 @@ coop.talk_recent = function(from, id)
 end
 
 -- With only the stock callbacks installed, the assertions below expose the missing lifecycle.
-local file = io.open("gamedata/scripts/coop_mods_mob_trade.script", "r")
-if file then
-	file:close()
-	load_script("coop_mods_mob_trade").on_game_start()
-end
+if our_file("scripts", "coop_mods_mob_trade.script") then load_script("coop_mods_mob_trade").on_game_start() end
 
 local function event(verb, from, id, serial, extra)
 	local t = extra or {}

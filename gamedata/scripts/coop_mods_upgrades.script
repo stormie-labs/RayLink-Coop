@@ -1,22 +1,27 @@
--- Ядро: без проверок режима (docs/MODES.md).
--- Dev 57 G14-3 / s36:1: delayed repairs belong to the current player's mechanic queue.
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Delayed repairs belong to the current player's mechanic queue.
 -- A different player's collection can clear the shared *_is_repairing info portion.
 -- RepairItemList is already personal through coop_economy_mdata; save_state reads its live file local,
 -- whereas m_data can be stale (load_state removes the key). No new saved keys or wire events.
 
+local core = coop_mods_core
 local installed = false
 
 local function install()
 	if installed then return end
-	local mod = coop_mods_core.mod("inventory_upgrades")
-	if not (mod and coop_mods_core.fn(mod, "save_state")) then return end
-	installed = coop_mods_core.wrap(mod, "has_repair_info", "inventory_upgrades.has_repair_info", function(orig)
+	local mod = core.mod("inventory_upgrades")
+	local policy = { required = true }
+	if not core.wrap(mod, "save_state", "inventory_upgrades.save_state", nil, "inventory_upgrades", policy) then
+		core.wrap(mod, "has_repair_info", "inventory_upgrades.has_repair_info", nil, "inventory_upgrades", policy)
+		return
+	end
+	installed = core.wrap(mod, "has_repair_info", "inventory_upgrades.has_repair_info", function(orig)
 		return function(a, b, ...)
-			if not coop_mods_core.active() then return orig(a, b, ...) end
+			if not core.active() then return orig(a, b, ...) end
 			local scratch = {}
 			local ok, err = pcall(mod.save_state, scratch)
 			if not ok then
-				coop_mods_core.report("upgrades", "read repair queue", err)
+				core.report("upgrades", "read repair queue", err)
 				return false
 			end
 			local queues = scratch.RepairItemList
@@ -25,11 +30,9 @@ local function install()
 			local queue = queues[npc:section()]
 			return type(queue) == "table" and next(queue) ~= nil
 		end
-	end)
+	end, "inventory_upgrades", policy)
 end
 
--- axr_main calls every startup in one unprotected loop: a foreign mod must not stop the others.
 function on_game_start()
-	local ok, err = pcall(install)
-	if not ok then printf("! [coop_mods_upgrades] install failed: %s", tostring(err)) end
+	core.install("upgrades", "install", install)
 end

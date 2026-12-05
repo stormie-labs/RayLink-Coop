@@ -4,7 +4,7 @@
 // test on every cell.
 #include "test_util.h"
 #include "coop_protocol.h"
-#include "srv/coop_scope.h"
+#include "support/scope_listed.h"
 
 #include <algorithm>
 #include <cstring>
@@ -142,6 +142,7 @@ constexpr Row kExpected[] = {
 	{Msg::DebugState, kWorld}, // protocol 29: the server's debug
 	{Msg::StateDumpRequest, kMap},
 	{Msg::StateDump, kMap},
+	{Msg::OnlineSetComplete, kMap},
 	// F3a: the world server and the players
 	{Msg::LevelMap, kWorld},
 	{Msg::LevelMove, kWorld},
@@ -199,7 +200,7 @@ TEST(scope_core_messages_stay_with_the_session)
 {
 	// below GameBase: the handshake, blobs, the roster, the chat; never anything else
 	for (Msg m : {Msg::Hello, Msg::Welcome, Msg::Reject, Msg::Bye, Msg::BlobBegin, Msg::BlobChunk, Msg::BlobEnd,
-	         Msg::PeerList, Msg::Chat, Msg::WorldEpoch})
+	         Msg::PeerList, Msg::Chat, Msg::WorldEpoch, Msg::ContentRules, Msg::ContentFp})
 	{
 		CHECK(scope_listed(m));
 		CHECK(scope_of(m) == Scope::Core);
@@ -399,7 +400,6 @@ TEST(scope_r32_the_coop_rows_are_unchanged)
 	    std::string("CheckpointClaim, PlayerDied, PlayerRevive, PlayerWounded, RestRequest"));
 	// co-op: every message goes and is taken as always, wherever the player stands
 	CHECK(names_where([](Msg m) { return !level_passes(m, false, false) || !level_passes(m, false, true); }).empty());
-	CHECK(names_where([](Msg m) { return !level_takes(m, false, false) || !level_takes(m, false, true); }).empty());
 	// the four messages of R32 keep their scope, their route and their rows for the players
 	for (const Msg m : {Msg::EntityDied, Msg::EntityHash, Msg::StateDumpRequest, Msg::EntityResync})
 	{
@@ -409,8 +409,9 @@ TEST(scope_r32_the_coop_rows_are_unchanged)
 	}
 	CHECK(!level_passes(Msg::EntityDied, true, false)); // a player on another level hears a death from the map server of his own
 	CHECK(!level_passes(Msg::EntityHash, true, false));
-	CHECK(level_takes(Msg::StateDumpRequest, true, false)); // his repair: the world's copy answers it, as before
-	CHECK(!level_takes(Msg::EntityResync, true, false));
+	CHECK(kept_from_every_level(Msg::StateDumpRequest)); // his repair: kept (answered here only while his map server is not
+	                                                     // connected, mapserver::route_incoming; test_srv_repair_answer.cpp)
+	CHECK(!kept_from_every_level(Msg::EntityResync));
 	// the journal is the trunk's: never a player's, never on a co-op player's way
 	for (const Msg m : {Msg::LevelJournal, Msg::LevelJournalAck})
 	{

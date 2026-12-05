@@ -9,7 +9,7 @@ local function load_modes(M)
 	modes.live(facade, function(name) return load_script(M, name) end)
 	load_script(M, "coop_trust")
 	-- Faction tests exercise the real handlers with the Dev 57 trust default.
-	M.env.coop_trust.reset_for_test({ default = "log" })
+	M.env.coop_trust._test.reset({ default = "log" })
 end
 SETUP_HOOK = load_modes
 
@@ -106,6 +106,10 @@ do
 	check(count_sent(B, "coop_fac_req") == 1, "the client asks the host once it is in the game")
 	tick(B)
 	check(count_sent(B, "coop_fac_req") == 1, "and not every frame")
+	NOW = NOW + 2000
+	fire(B, "coop_world_back")
+	tick(B)
+	check(count_sent(B, "coop_fac_req") == 1, "Co-op rejoin sends one faction request while its reply is pending")
 	pump()
 	check(comm(B) == "actor_dolg", "boris is in Duty now (" .. comm(B) .. ")")
 	check(has_tip(B, "While you were away the group joined the Duty faction."), "and is told why")
@@ -216,7 +220,7 @@ do
 		env.RegisterScriptCallback = function() end
 		env.db = { actor = { character_community = function() return "actor_stalker" end, character_name = function() return "Strelok" end } }
 		env.level = { present = function() return true end }
-		for _, name in ipairs({ "coop_game_schema", "coop_game_record", "coop_game_settings" }) do
+		for _, name in ipairs({ "coop_util", "coop_game_schema", "coop_game_record", "coop_game_settings" }) do
 			local fh = assert(io.open("gamedata/scripts/" .. name .. ".script", "r"))
 			local src = fh:read("*a")
 			fh:close()

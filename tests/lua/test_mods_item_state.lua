@@ -3,15 +3,17 @@
 -- G3-1c: the engine's part (riders carried by a move, ticks of arrivals and releases) is modelled below and runs always.
 dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
+dofile("tests/lua/support/script_sets.lua") -- load_build_libraries
 local CAMO, JAM = "coop_weapon_camo", "coop_weapon_jam"
+local RIDER_ADAPTERS = { "coop_mods_3dss", "coop_mods_gamma_unjam_reload" } -- in file-name order, as axr_main starts them
 
 local function corpus(w, name)
 	local file = name .. ".script"
-	local f = io.open("temp/review/corpus/merged/" .. file, "r")
-	local gamma = os.getenv("GAMMA_SCRIPTS")
-	if not f and gamma then f = io.open(gamma .. "/" .. file, "r") end
-	assert(f, "real GAMMA script required: " .. file .. " (corpus or GAMMA_SCRIPTS)")
+	local gamma = assert(os.getenv("GAMMA_SCRIPTS"), "real GAMMA scripts required (GAMMA_SCRIPTS)")
+	local path = gamma .. "/" .. file
+	local f = assert(io.open(path, "r"), path)
 	local src = f:read("*a") f:close()
+	load_build_libraries(w, path, src)
 	local module = setmetatable({}, { __index = w })
 	w[name] = module
 	local chunk = assert(loadstring(src, "@corpus/" .. name .. ".script"))
@@ -38,9 +40,10 @@ end
 -- The engine part (F4 G3-1c, engine/src/xrCoop/coop_item_rider_rules.h) as coop_script.cpp runs it: one counter per
 -- process numbers the events reaching its Lua inbox (deliver_later) and the releases of entities there
 -- (coop_entities.cpp host_on_entity_released -> script::note_released); coop.event_tick() -> arrival, now;
--- coop.released_after(local id, tick) -> riders::ReleaseBook::released_after.
+-- coop.released_after(local id, tick) -> riders::ReleaseBook::released_after; coop.release_serial() -> the releases noted
+-- (every note_released in a session, a kept instance's too), which lets the inventory walk skip asking about its items.
 local function engine(w)
-	local e = { now = 0, delivering = nil, released = {} }
+	local e = { now = 0, delivering = nil, released = {}, serial = 0 }
 	w.ENGINE = e
 	w.coop.event_tick = function() return e.delivering or e.now, e.now end
 	w.coop.released_after = function(id, tick)
@@ -48,11 +51,13 @@ local function engine(w)
 		local last = e.released[id]
 		return last ~= nil and last > tick
 	end
+	w.coop.release_serial = function() return e.serial end
 end
 
 local function arrive(w) w.ENGINE.now = w.ENGINE.now + 1 return w.ENGINE.now end
 local function release(w, id, keep_instance)
 	local tick = arrive(w)
+	w.ENGINE.serial = w.ENGINE.serial + 1
 	if not keep_instance then w.ENGINE.released[id] = tick end
 end
 local function deliver(w, tick, f) w.ENGINE.delivering = tick f() w.ENGINE.delivering = nil end
@@ -95,8 +100,13 @@ local function setup(peer, set, mirror)
 		wpn_test = { textures = { body = "base" }, drop_factions = {}, faction_rarities = {}, rarity = 0 },
 		wpn_test_green = { textures = { body = "green" }, drop_factions = {}, faction_rarities = {}, rarity = 1 },
 	} }
-	local f = io.open("gamedata/scripts/coop_mods_item_state.script", "r")
-	if f then f:close() load_script(w, "coop_mods_item_state").on_game_start() end
+	if our_file("scripts", "coop_mods_item_state.script") then
+		local state = load_script(w, "coop_mods_item_state")
+		-- The riders are their mods' adapters' (3DSS the camo, Unjam Reload the jam): both sort before item_state and
+		-- register their rider at their start, before item_state's riders install.
+		for _, adapter in ipairs(RIDER_ADAPTERS) do load_script(w, adapter)._test.install_rider() end
+		state.on_game_start()
+	end
 	return w
 end
 
@@ -175,6 +185,8 @@ end
 local function native_cases(name)
 	local server, same_map = name ~= "hostplay", name == "srv_map"
 	local h, a, b = worlds(server, same_map)
+	check(a.HOOKS.rider_carry == "coop_mods_item_state.carry" and
+		mover_of(h, server).HOOKS.rider_carried == "coop_mods_item_state.carried", "the item-state adapter binds both rider points")
 	local owner_trust = (h.coop_trust.status().item_state_owner or {}).failed or 0
 	a.z_3dss_gamma_camo_system.select_camo(a.OBJ[800], "test.ltx", "wpn_test_green")
 	a.arti_jamming.set_jam_status(800, 3)
@@ -310,6 +322,116 @@ local function native_cases(name)
 	check(not h.HANDLER_ERRORS, "no handler errors on the world after a stale rider")
 end
 
+local function storage_lifecycle(w)
+	local original = w.MDATA
+	local replacement = { se_object = {}, game_object = {} }
+	local epoch = w.coop_util.storage_epoch
+	check(type(epoch) == "function", "shared storage epoch is available")
+	if epoch then
+		local first, second = epoch(original), epoch(replacement)
+		check(first ~= 0 and second ~= 0 and first ~= second, "different save tables have different epochs")
+		check(epoch(nil) == 0 and epoch(nil) == 0, "absent storage has a stable epoch")
+		check(epoch(replacement) == second and epoch(original) == first, "the same table keeps its epoch after intervening observations")
+	end
+
+	local id, clone = 851, 852
+	local entity = add_entity(w, id, "wpn_test", 501)
+	entity.online = false
+	local instance = entity:name()
+	original[JAM] = original[JAM] or {}
+	original[JAM][id] = { instance = instance, state = 2 }
+	replacement[JAM] = { [id] = { instance = instance, state = 3 } }
+	local jams = w.arti_jamming.jammed_guns
+	fire(w, "load_state", original)
+	check(jams[id] == 2, "an explicit load restores riders from the current save table")
+	local em = w.coop_economy_mdata
+	local function stage()
+		local data = assert(em.clone_export(id))
+		return em.clone_stage(id, clone, "wpn_test852", data, 0, "clone/852")
+	end
+	check(stage(), "a clone can be staged in the original save table")
+	jams[id] = 1
+	tick(w, 1)
+	check(em.clone_pending(clone) and jams[id] == 1, "an unchanged save table keeps the clone and does not restore riders again")
+	w.MDATA = replacement
+	tick(w, 1)
+	check(not em.clone_pending(clone) and jams[id] == 3, "a replacement save resets clones and restores its riders")
+	check(stage(), "a clone can be staged in the replacement save table")
+	w.MDATA = nil
+	tick(w, 1)
+	check(not em.clone_pending(clone) and jams[id] == 3, "missing storage resets clones without a new rider to restore")
+	w.MDATA = original
+	tick(w, 1)
+	check(jams[id] == 2, "returning to an earlier save table restores that table's riders")
+end
+
+-- The hooks item_state gives the item adapters (a rider, its observe and capture, the parts asks and the parts UI)
+-- answer as its own locals did. w: a player's machine of the mode with item_state started; the weapon 800 is his.
+local function hook_cases(w, tag)
+	local state = w.coop_mods_item_state
+	local function copy(v) return v end
+	check(state.add_rider({ key = CAMO, module = "coop_test_mod", field = "values", copy = copy }) == false
+		and state.add_rider({ key = JAM, module = "coop_test_mod", field = "values", copy = copy }) == false,
+		tag .. ": add_rider refuses a key a rider has")
+	check(state.add_rider({ key = "coop_test_rider", module = "coop_test_mod", copy = copy }) == false
+		and state.add_rider({ module = "coop_test_mod", field = "values", copy = copy }) == false
+		and state.add_rider({ key = "coop_test_rider", module = "coop_test_mod", field = "values" }) == false,
+		tag .. ": add_rider refuses a rider without its field, its key or its copy rule")
+	w.coop_test_mod = { values = {} }
+	check(state.add_rider({ key = "coop_test_rider", module = "coop_test_mod", field = "values", copy = copy }) == true
+		and state.add_rider({ key = "coop_test_rider", module = "coop_test_mod", field = "values", copy = copy }) == false,
+		tag .. ": a rider registered after item_state's start is taken once")
+	w.coop_test_mod.values[800] = 7
+	state.observe(800)
+	state.capture_rider("coop_test_rider", 800)
+	local record = w.MDATA.coop_test_rider and w.MDATA.coop_test_rider[800]
+	check(type(record) == "table" and record.state == 7 and type(record.instance) == "string",
+		tag .. ": a late rider's change is captured as the weapon's record (" .. tostring(record and record.state) .. ")")
+	local carried = state.carry(800)
+	check(type(carried) == "string" and carried:find("coop_test_rider", 1, true) ~= nil,
+		tag .. ": a late rider travels with the weapon's move")
+	check(state.capture_rider("coop_no_rider", 800) == nil and not w.MDATA.coop_no_rider,
+		tag .. ": capture_rider of an unknown key writes nothing")
+
+	local gun = w.OBJ[800]
+	check(state.parts_missing(gun) == false, tag .. ": parts_missing: no parts service here, nothing is missing")
+	local asked = state.ask_parts(gun)
+	check(type(asked) == "table" and asked.w == w.coop_mods_core.hid(800) and asked.name == gun:name(),
+		tag .. ": ask_parts asks for the item by its host id and name")
+	check(state.ask_parts(gun) == asked, tag .. ": ask_parts shares the ask that is out")
+	check(state.asking_parts(800) == asked, tag .. ": asking_parts: the ask that is out")
+	local again = state.ask_parts_now(gun)
+	check(type(again) == "table" and again ~= asked and again.q > asked.q and state.asking_parts(800) == again,
+		tag .. ": ask_parts_now asks again while an ask is out")
+	release(w, 800, false)
+	check(state.asking_parts(800) == nil, tag .. ": asking_parts: an ask of a released instance is not out")
+	check(state.parts_gui() == nil and state.parts_shown(800) == false, tag .. ": no inventory window: no parts cell")
+	local cell = { GetCell_ID = function(_, id) return id == 800 or nil end }
+	w.ui_inventory = { GUI = { IsShown = function() return true end, CC = { inventory = cell } } }
+	local gui = state.parts_gui()
+	check(gui == w.ui_inventory.GUI and state.parts_shown(800) and state.parts_shown(800, gui) and not state.parts_shown(801, gui),
+		tag .. ": parts_gui is the shown inventory, parts_shown its cell of the item")
+	w.ui_inventory = nil
+	local table_of = { barrel = 90 }
+	w.item_parts = { get_parts_con = function(obj) return obj == gun and table_of or 5 end }
+	check(state.parts_of(gun) == table_of and state.parts_of({}) == nil,
+		tag .. ": parts_of: the table the parts module gives, nil when it is no table")
+	w.item_parts = { get_parts_con = function() error("stale object") end }
+	check(state.parts_of(gun) == nil, tag .. ": parts_of: nil when the read raises")
+	w.item_parts = nil
+	local tip
+	local send_tip = w.news_manager.send_tip
+	w.news_manager.send_tip = function(actor, text, _, icon, ms) tip = { text = text, icon = icon, ms = ms } end
+	state.say_unknown()
+	check(tip and tip.icon == "swiss_knife" and tip.ms == 6000 and tip.text:find("could not be done", 1, true) ~= nil,
+		tag .. ": say_unknown tells the player in a PDA tip with the knife icon")
+	w.news_manager.send_tip = function() error("no tips") end
+	local hud = #w.HUD
+	state.say_unknown()
+	check(#w.HUD == hud + 1, tag .. ": a failed PDA tip leaves the line to the HUD")
+	w.news_manager.send_tip = send_tip
+end
+
 for _, name in ipairs(modes.names()) do
 	section("item state / " .. name)
 	if name == "none" then
@@ -328,6 +450,7 @@ for _, name in ipairs(modes.names()) do
 			"SP carries nothing with a move")
 	else
 		local h, a, b, decider = worlds(name ~= "hostplay")
+		storage_lifecycle(name == "srv_map" and decider or h)
 		-- m01:2: concrete-item selection, ownership transfer and real clone rider migration.
 		a.z_3dss_gamma_camo_system.select_camo(a.OBJ[800], "test.ltx", "wpn_test_green")
 		settle()
@@ -629,9 +752,82 @@ for _, name in ipairs(modes.names()) do
 				and owner_trust.item_state_owner and owner_trust.item_state_owner.failed == before + 1,
 				event .. " non-owner is checked through trust and cannot write or relay a weapon rider")
 		end
+		-- dev66 carry_group: the owner line says what the world holds for the item, so a refusal tells a stale view from
+		-- a moved item (the probe of the decider's last carry).
+		local owner_lines = {}
+		for _, line in ipairs(h.LOG) do
+			if line:find("item_state_owner: item 820: sender 1 is not its carrier: [wpn_test] parent 502, root ", 1, true) then
+				owner_lines[#owner_lines + 1] = line
+			end
+		end
+		check(#owner_lines == 2 and owner_lines[1]:find(" rider, no carry of it seen here (would be refused", 1, true) ~= nil,
+			"the owner line names the item, its parent and root, the rider path and the last carry: " .. tostring(owner_lines[1]))
 
 		native_cases(name)
+		local _, mine = worlds(name ~= "hostplay")
+		hook_cases(mine, name)
 	end
+end
+
+-- Requests that arrive before a map route exists stay distinguishable from refusals on a loaded map.
+for _, name in ipairs(modes.names()) do
+	local peer = name == "srv_map" and 0x101 or 0
+	PLAYERS = { [1] = { nick = "asker", proxy = 501 } }
+	BRIDGES = name == "srv_map" and { [peer] = { players = { 1 } } } or {}
+	POS, QUEUE, WORLDS = {}, {}, {}
+	local w = make_world(peer)
+	w.ACTIVE = name ~= "none"
+	w.coop.is_map_server = function() return name == "srv_map" end
+	w.coop.is_dedicated = function() return name == "srv_world" end
+	modes.live(load_script(w, "coop_mode"), function(script) return load_script(w, script) end)
+	load_script(w, "coop_mods_core")
+	load_script(w, "coop_mods_item_state").install_parts({
+		evaluate_parts = function() end,
+		get_parts_con = function() end,
+	})
+	local ask = { n = 1, w1 = 800, s1 = "wpn_test800", q1 = 7 }
+	if name == "srv_map" then ask._peer = 1 end
+	w.coop_main.on_event("mods.wpo_eval", CM_ENCODE(ask), name == "srv_map" and 0 or 1)
+	local reply = last(w.SENT)
+	if name == "none" then
+		check(reply == nil, "single player sends no parts refusal")
+	else
+		local t = reply and CM_DECODE(reply.payload)
+		local unrouted = name == "srv_world" and true or nil
+		check(reply and reply.name == "mods.wpo_eval_no" and reply.target == 1
+			and t.w == 800 and t.name == ask.s1 and t.q == 7 and t.unrouted == unrouted,
+			name .. ": a parts refusal carries the no-route flag only when the world has no route")
+		if name == "srv_map" then
+			-- A relay can reach a process that no longer leads the map. Only the world can report a missing route.
+			local layer = w.coop_srv_mode.LAYER
+			layer.leads_here = function() return false end
+			ask.q1 = 8
+			w.coop_main.on_event("mods.wpo_eval", CM_ENCODE(ask), 0)
+			reply = last(w.SENT)
+			t = reply and CM_DECODE(reply.payload)
+			check(reply and reply.name == "mods.wpo_eval_no" and reply.target == 1
+				and t.w == 800 and t.name == ask.s1 and t.q == 8 and t.unrouted == nil,
+				"a relay recipient that loses map leadership omits the missing-route flag")
+		end
+	end
+end
+
+-- item_state is the generic rider and parts mechanism: it names no mod script (tools/mod_names.txt); each mod's rider,
+-- binds and parts readers are its own adapter's.
+do
+	local path = our_file("scripts", "coop_mods_item_state.script")
+	local fh = path and io.open(path, "r")
+	local src = fh and fh:read("*a") or ""
+	if fh then fh:close() end
+	local named, n = {}, 0
+	for line in io.lines("tools/mod_names.txt") do
+		local script = line:match("^script (%S+)")
+		if script then
+			n = n + 1
+			if src:find("%f[%w_]" .. script:gsub("%p", "%%%0") .. "%f[^%w_]") then named[#named + 1] = script end
+		end
+	end
+	check(src ~= "" and n > 0 and #named == 0, "item_state names no mod script (" .. table.concat(named, ", ") .. ")")
 end
 print(string.format("mods item state: %d passed, %d failed", CHECKS - FAILS, FAILS))
 if FAILS > 0 then error("mods item state FAILED") end

@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - host-owned gameplay settings (R-11.3), gamedata\scripts\coop_settings.script
 
@@ -34,7 +35,6 @@
 
 	For other scripts:
 		coop_settings.owner_of(store, path) -> "host" | "player"   (store "options" / "mcm")
-		coop_settings.is_host_owned(store, path)
 		coop_settings.is_game_owned(store, path) -> bool   (store "options" / "mcm" or the source "o" / "m")
 		coop_settings.host_value(store, path) -> raw string or nil (client, host's value)
 		coop_settings.rule("economy/<id>") -> the session rule (defaults: coop_game_schema o|coop/coop_session/<id>)
@@ -65,10 +65,7 @@ local STORAGE_KEYS = { "trader_buy_condition_override" }
 -------------------------------------------------------------------------------
 -- Logging, counters, module access
 -------------------------------------------------------------------------------
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("[coop-settings] %s", ok and line or tostring(fmt))
-end
+local log = coop_util.logger("[coop-settings]")
 
 local stats = {
 	full_in = 0, delta_in = 0, requests = 0, -- client
@@ -268,10 +265,6 @@ end
 -- store: "options" (stock menu) or "mcm"
 function owner_of(store, path)
 	return owner_src(SRC_OF[store] or store, path)
-end
-
-function is_host_owned(store, path)
-	return owner_of(store, path) == "host"
 end
 
 -- What a game owns (Ruling GS-1): the host's options that an explicit host list names. A client takes every host-owned
@@ -814,6 +807,7 @@ function apply_factor_table(t, reason)
 	local saved_give = rawget(_G, "give_info")
 	if saved_give then _G.give_info = function() end end
 	local n = 0
+	local prices = false -- TZ R92 (W6): an economy factor of trade prices changed
 	local ok, err = pcall(function()
 		for _, src in ipairs({ "g", "e" }) do
 			local set, get = setters[src], getters[src]
@@ -830,6 +824,7 @@ function apply_factor_table(t, reason)
 					if get(k) ~= v then
 						set(k, v)
 						n = n + 1
+						if src == "e" and (k == "buy" or k == "sell") then prices = true end
 					end
 				end
 			end
@@ -853,6 +848,13 @@ function apply_factor_table(t, reason)
 	if n > 0 then
 		stats.factor_sets = stats.factor_sets + n
 		log("%d difficulty/economy factor(s) set (%s)", n, reason or "update")
+	end
+	-- TZ R92 (W6): a trade window copied the trader's discounts when it opened; an open one reads them again (a window only exists
+	-- when its script is loaded: not loaded here for it)
+	local window = prices and rawget(_G, "coop_trade_window")
+	if window and type(window.on_factors) == "function" then
+		local done, why = pcall(window.on_factors)
+		if not done then log("! the open trade window did not read the new prices: %s", tostring(why)) end
 	end
 	return n
 end
@@ -880,9 +882,9 @@ local OWN_CONSOLE_READERS = { "free_zoomv2_mcm", "lam_fov_manager" }
 -- activation queue and its event handler runs again. A lesson that is already counting down (npe_director.script:866-891)
 -- is activated a second time and played twice; Timed Tutorial Prompts (z_npe_timed_prompt) opens the second offer under the
 -- same tutorial id, its timer CreateTimeEvent(uid, 0, ...) (ui_timed_prompt.script:418) is dropped while the first offer's
--- is queued, and that offer never closes (TZ Р43, Dev 58: "Artefact System Tutorial" on a server-mode player, whom the
--- host's settings reach at every world entry). Its options (npe/*) and its lessons (npe_module/*) are the player's
--- (configs\coop_settings.ltx [mcm_player]): nothing it reads comes with the host's settings.
+-- is queued, and the duplicate offer never closes. The world's settings arrive on each Server player entry, which can
+-- leave the Artefact System Tutorial on the HUD. The NPE options (npe/*) and lessons (npe_module/*) belong to the player
+-- (configs/coop_settings.ltx [mcm_player]), so the world's settings carry none of the values NPE reads.
 local OWN_SETTINGS_READERS = { "npe_director" }
 
 local function hold_console_readers()
@@ -1074,12 +1076,15 @@ end
 --   host     the options the host's game owns, in a level with the record; "set in the game's settings"
 --   machine  the main menu of a machine with the co-op exe: nothing is locked, the page says these are the machine's
 --            defaults for new games (a created game has its own); only the pages that have options a game owns
+-- In a client session and in the host's game, a page whose every option is the player's own says so instead: nothing on
+-- it comes from the host or the game, and nothing on it reaches another player.
 local LOCK_TYPES = { check = true, list = true, input = true, track = true, radio_h = true, radio_v = true }
 local LOCK_NOTES = {
 	client = { id = "coop_locked_note", type = "desc", text = "st_coop_opt_locked_note", clr = { 255, 230, 140, 90 } },
 	host = { id = "coop_locked_note", type = "desc", text = "st_coop_opt_game_note", clr = { 255, 230, 140, 90 } },
 	machine = { id = "coop_machine_note", type = "desc", text = "st_coop_opt_machine_note", clr = { 255, 200, 200, 200 } },
 }
+local PERSONAL_NOTE = { id = "coop_personal_note", type = "desc", text = "st_coop_opt_personal_note", clr = { 255, 200, 200, 200 } }
 local lock_stats = { pages = 0, controls = 0, errors = 0 }
 
 local function page_mode()
@@ -1110,6 +1115,19 @@ local function locked_keys(src, curr_tree, path, mode)
 	return out
 end
 
+-- A page with at least one option, every one of them the player's (the host owns the rest, the game only a part of it).
+local function personal_page(src, curr_tree, path)
+	local any = false
+	for i = 1, #curr_tree.gr do
+		local v = curr_tree.gr[i]
+		if type(v) == "table" and LOCK_TYPES[v.type] and type(v.id) == "string" then
+			if owner_src(src, path .. "/" .. v.id) ~= "player" then return false end
+			any = true
+		end
+	end
+	return any
+end
+
 -- Control ids are "<path>/<option>/<n>" (UIOptions:Stacker); _Track is keyed "<path>/<option>".
 local function lock_matches(id, keys)
 	for i = 1, #keys do
@@ -1127,10 +1145,12 @@ local function patch_option_lock(cls, src, what)
 	if not (ok and type(orig_reset) == "function") then return false end
 	cls.Reset_opt = function(self, curr_tree, path, flags, ...)
 		local mode = page_mode()
-		local keys = mode and type(curr_tree) == "table" and type(curr_tree.gr) == "table"
-			and type(path) == "string" and locked_keys(src, curr_tree, path, mode)
-		if not keys then return orig_reset(self, curr_tree, path, flags, ...) end
-		local note, lock = LOCK_NOTES[mode], mode ~= "machine"
+		local page = mode and type(curr_tree) == "table" and type(curr_tree.gr) == "table" and type(path) == "string"
+		local keys = page and locked_keys(src, curr_tree, path, mode)
+		local note = keys and LOCK_NOTES[mode]
+			or page and mode ~= "machine" and personal_page(src, curr_tree, path) and PERSONAL_NOTE
+		if not note then return orig_reset(self, curr_tree, path, flags, ...) end
+		local lock = keys and mode ~= "machine"
 		-- Register(ctrl, id) is the only place every control of the page passes through: shadow it for this render.
 		local captured = {}
 		local orig_register = self.Register
@@ -1150,6 +1170,7 @@ local function patch_option_lock(cls, src, what)
 			log("! %s: page %s failed to draw with the %s note: %s", what, path, mode, tostring(err))
 			return
 		end
+		if not keys then return end
 		lock_stats.pages = lock_stats.pages + 1
 		if not lock then return end
 		for _, c in ipairs(captured) do
@@ -1165,7 +1186,7 @@ local function patch_option_lock(cls, src, what)
 			end
 		end
 	end
-	log("%s: pages with locked options are shown with a note (client, the host's game, the main menu)", what)
+	log("%s: pages with locked options, and pages of the player's own options, are shown with a note (client, the host's game, the main menu)", what)
 	return true
 end
 

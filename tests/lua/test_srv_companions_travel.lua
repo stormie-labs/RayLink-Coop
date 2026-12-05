@@ -71,7 +71,7 @@ local function server(w, bridge, before_session)
 	}
 	e.level.name = function() return MAPS[bridge] or "fake_start" end
 	e.game_graph = function()
-		return { vertex = function(_, id) return { level_id = function() return math.floor(id / 100) end } end }
+		return { valid_vertex_id = function(_, id) return BRIDGE[math.floor(id / 100)] ~= nil end, vertex = function(_, id) return { level_id = function() return math.floor(id / 100) end } end }
 	end
 	e.alife = function() return { level_name = function(_, id) return MAPS[BRIDGE[id]] end } end
 	e.alife_object = function(id) return objects[id] end
@@ -116,7 +116,7 @@ local function server(w, bridge, before_session)
 	load_script(m, "coop_economy_core")
 	load_script(m, "coop_mods_core")
 	load_script(m, "coop_npc_players")
-	load_script(m, "coop_trust").reset_for_test({ default = "log" })
+	load_script(m, "coop_trust")._test.reset({ default = "log" })
 	local mode = load_script(m, "coop_mode")
 	mode.on_game_start()
 	m.core = load_script(m, "coop_npc_companions")

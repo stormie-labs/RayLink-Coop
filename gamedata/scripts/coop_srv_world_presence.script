@@ -11,7 +11,7 @@ end
 local function player_on(se, standing_only)
 	local level_id = level_of(se)
 	if level_id == nil then return false end
-	for _, player in ipairs(coop_mods_core.players()) do
+	for _, player in ipairs(coop_util.players()) do
 		-- The engine roster omits transport bridges and the world server's ghost.
 		if player.level == level_id and player.avatar_id
 			and (not standing_only or coop_npc_players.standing(player.avatar_id)) then
@@ -32,7 +32,7 @@ function on_game_start()
 		local core = coop_mods_core
 
 		start_step("release_npc_inventory", function()
-			local cleaner = core.mod("release_npc_inventory")
+			local cleaner = coop_util.module("release_npc_inventory")
 			if not cleaner then return end
 			core.wrap(cleaner, "clean_npc_inv", "srv_world_presence.npc_cleanup", function(original)
 				return function(npc, ...)
@@ -48,8 +48,8 @@ function on_game_start()
 		end)
 
 		start_step("target_prior", function()
-			local prior = core.mod("target_prior")
-			local objects = core.mod("simulation_objects")
+			local prior = coop_util.module("target_prior")
+			local objects = coop_util.module("simulation_objects")
 			if not core.fn(prior, "is_on_the_same_level") or not core.fn(objects, "evaluate_prior") then return end
 
 			-- GAMMA uses this helper in the actor and smart-terrain branches too. Replace only the

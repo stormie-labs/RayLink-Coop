@@ -74,7 +74,7 @@
 		<text>Session closed.</text>
 	</string>
 	<string id="st_coop_menu_err_nick">
-		<text>Set your nickname in the options: Co-op. 1-32 characters, no quotes or ;</text>
+		<text>This nickname cannot be used (1-32 characters, no quotes or ;): set the name of your profile in the launcher.</text>
 	</string>
 	<string id="st_coop_menu_err_port">
 		<text>Set the port in the options: Co-op. A number from 1 to 65535.</text>
@@ -141,6 +141,18 @@
 	</string>
 	<string id="st_coop_end_title_failed">
 		<text>The session was interrupted</text>
+	</string>
+	<string id="st_coop_end_title_no_response">
+		<text>No response from the host</text>
+	</string>
+	<string id="st_coop_end_title_no_welcome">
+		<text>Connection handshake did not finish</text>
+	</string>
+	<string id="st_coop_end_title_unspecified">
+		<text>Connection ended without a reason</text>
+	</string>
+	<string id="st_coop_end_title_unknown">
+		<text>Connection ended (%s)</text>
 	</string>
 	<string id="st_coop_menu_pending_title">
 		<text>Waiting for the world to load</text>
@@ -376,11 +388,8 @@
 	<string id="ui_mm_menu_coop_session">
 		<text>Session rules</text>
 	</string>
-	<string id="ui_mm_coop_coop_player_nick">
-		<text>Nickname</text>
-	</string>
-	<string id="ui_mm_coop_coop_player_nick_desc">
-		<text>Your name in co-op: other players see it above your head and in the chat. Applies to the next session.</text>
+	<string id="st_coop_menu_nick_note">
+		<text>Your name in co-op is the name of your profile in the launcher: change it there. Other players see it above your head and in the chat from the next start of the game.</text>
 	</string>
 	<string id="ui_mm_coop_coop_player_host_port">
 		<text>Port for hosting (UDP)</text>
@@ -759,5 +768,14 @@
 	</string>
 	<string id="st_coop_key_delete">
 		<text>Delete</text>
+	</string>
+	<string id="st_coop_menu_delete">
+		<text>Delete</text>
+	</string>
+	<string id="st_coop_menu_delete_title">
+		<text>Delete this save?</text>
+	</string>
+	<string id="st_coop_menu_delete_text">
+		<text>The save of %s is removed from the disk for good. The other saves of this game stay.</text>
 	</string>
 </string_table>

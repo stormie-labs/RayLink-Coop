@@ -2,10 +2,10 @@
 -- gamedata\scripts\coop_srv_scorcher.script (coop_scorcher before step S4), its stock answers in gamedata\scripts\coop_conditions_stock.script,
 -- gamedata\scripts\modxml_coop_scorcher.script, gamedata\configs\misc\task\tm_coop_scorcher.ltx
 -- and the DLTX files gamedata\configs\scripts\**\mod_*_coop_scorcher.ltx merged over the stock logic files
--- (temp\stock_configs\configs\scripts\...) the way engine\src\xrCore\Xr_ini.cpp merges them (an ![section] overrides keys,
+-- (the stock configs\scripts\..., beside the stock scripts) the way engine\src\xrCore\Xr_ini.cpp merges them (an ![section] overrides keys,
 -- a [section] is new and must not exist in the base). Condlists are parsed and picked by the stock xr_logic code, copied below.
 -- Machines: a world server, the map server of X10 and a player, each its own sealed copy of the script and of the Core's
--- coop_conditions_stock; the transport (coop_srv_levels_share up/down, events) is played by the test. Step S4: the script starts
+-- coop_conditions_stock; the transport (the shares up/down, events) is played by the test. Step S4: the script starts
 -- from coop_mode.when_srv (the machine's stand-in runs it in split mode only); in a group world and without co-op the stock
 -- answers are coop_conditions_stock's. Not shipped. Run: tools\test_lua.cmd srv_scorcher
 local PASSES, FAILS = 0, 0
@@ -38,14 +38,14 @@ local FLAG = "bar_deactivate_radar_done"
 -- The stock condlist parser and picker
 -------------------------------------------------------------------------------
 local STOCK_XR_LOGIC = [==[
--- temp/stock_scripts/scripts/xr_logic.script:6-10
+-- stock xr_logic.script:6-10
 local sign_add = "+" -- 1
 local sign_sub = "-" -- 2
 local sign_equ = "=" -- 3
 local sign_neg = "!" -- 4
 local sign_prb = "~" -- 5
 
--- temp/stock_scripts/scripts/xr_logic.script:365-499
+-- stock xr_logic.script:365-499
 function pick_section_from_condlist(obj, npc, condlist) -- New
 	if not (condlist) then
 		return ""
@@ -182,13 +182,13 @@ function pick_section_from_condlist(obj, npc, condlist) -- New
 	return
 end
 
--- temp/stock_scripts/scripts/xr_logic.script:629-632
+-- stock xr_logic.script:629-632
 function abort_syntax_error_in_cond(section,field,c)
 	callstack()
 	abort("section '%s': field '%s': syntax error in switch condition [%s]",section,field,c)
 end
 
--- temp/stock_scripts/scripts/xr_logic.script:733-812
+-- stock xr_logic.script:733-812
 function extract_conditions(c,lst,n,index) -- New
 	for sign,infop in c:gmatch("([=%-%+!~]+)([^=%-%+!~%s]+)") do
 		if not (lst[n][index]) then
@@ -315,10 +315,13 @@ end
 -------------------------------------------------------------------------------
 -- ltx: the engine's DLTX merge (Xr_ini.cpp: StashCurrentSection 452-495, SortAndFilterSection 497-538: override keys win)
 -------------------------------------------------------------------------------
+local function normalized_text(text)
+	return (text:gsub("\r\n", "\n"))
+end
+
 local function parse_ltx(text)
 	local secs, order, overrides, cur = {}, {}, {}, nil
-	for raw in (text .. "\n"):gmatch("([^\n]*)\n") do
-		local line = raw:gsub("\r", "")
+	for line in (normalized_text(text) .. "\n"):gmatch("([^\n]*)\n") do
 		local c = line:find(";", 1, true)
 		local c2 = line:find("//", 1, true)
 		if c2 and (not c or c2 < c) then c = c2 end
@@ -512,7 +515,6 @@ local function machine(role, mode, faction, opts)
 		end,
 		coop = api,
 		coop_main = { encode = encode, decode = decode, add_event_handler = function(n, f) m.events[n] = f end },
-		coop_srv_levels_share = { up = function(n, g, s) m.ups[n] = { get = g, set = s } end, down = function(n, g, s) m.downs[n] = { get = g, set = s } end },
 		-- the facade: the server layer answers in a split world (an active session with split levels), never in a group one
 		coop_mode = {
 			when_srv = function(fn)
@@ -524,10 +526,37 @@ local function machine(role, mode, faction, opts)
 			end,
 			decides_world = function() return role == "world" and mode ~= "none" end,
 			group_travels = function() return mode == "group" end,
+			share_up = function(n, g, s) m.ups[n] = { get = g, set = s } return true end,
+			share_down = function(n, g, s) m.downs[n] = { get = g, set = s } return true end,
 		},
 	}
 	if mode ~= "none" then env.coop_faction = { split_mode = function() return mode == "split" end } end
 	env._G = env
+	-- the facade's two start helpers as coop_mode.script has them, over this machine's callbacks and save
+	env.coop_mode.at_first_update = function(fn)
+		local seen = false
+		local function late()
+			env.UnregisterScriptCallback("actor_on_update", late)
+			if not seen then fn() end
+		end
+		env.RegisterScriptCallback("actor_on_first_update", function()
+			seen = true
+			fn()
+		end)
+		env.RegisterScriptCallback("actor_on_update", late)
+	end
+	env.coop_mode.late_load = function(load_state)
+		local saved = env.alife_storage_manager.get_state()
+		if type(saved) == "table" then load_state(saved) end
+	end
+	-- the helpers the script names, the real files in this machine's environment
+	for _, name in ipairs({ "coop_util", "coop_srv_roles" }) do
+		local hf = assert(loadfile("gamedata/scripts/" .. name .. ".script"))
+		local henv = setmetatable({}, { __index = env })
+		setfenv(hf, henv)
+		hf()
+		env[name] = henv
+	end
 	-- the Core's stock answers first (axr_main runs the scripts by name: coop_conditions_stock before coop_srv_scorcher)
 	local cenv = setmetatable({}, { __index = env })
 	local cf = assert(loadstring(STOCK, "=coop_conditions_stock.script"))
@@ -543,7 +572,7 @@ local function machine(role, mode, faction, opts)
 	return m
 end
 
--- coop_srv_levels_share: up from a map server (its level is the bridge's), down to it
+-- the shares: up from a map server (its level is the bridge's), down to it
 local function up(map, world)
 	local v = map.ups.scorcher and map.ups.scorcher.get()
 	if v then world.ups.scorcher.set(v, map.level) end
@@ -565,7 +594,7 @@ local W = machine("world", "split")
 W.infos[FLAG] = true -- a Monolith world: the Scorcher starts off
 check(W.env.state().on == false and W.env.state().flips == 0, "start: off (from the flag), no flips")
 check(W.env.apply_flip(true) == true and W.env.state().on == true and not W.infos[FLAG], "off -> on: the flip counts, the flag is dropped")
-check(W.env.apply_flip(false) == false and W.env._stats().refused == 1, "a flip inside the cooldown is refused")
+check(W.env.apply_flip(false) == false and W.env._test.stats().refused == 1, "a flip inside the cooldown is refused")
 GAME_SEC = W.env.COOLDOWN_SEC - 60
 check(W.env.apply_flip(false) == false, "one minute before three game days: still refused (a month's end is crossed)")
 GAME_SEC = W.env.COOLDOWN_SEC
@@ -644,7 +673,7 @@ down(Wd, Z)
 Z.env.xr_effects.coop_scorcher_flipped(nil, nil, { "off" })
 GAME_SEC = 10 * Wd.env.COOLDOWN_SEC
 up(Z, Wd)
-check(Wd.env.state().on == true and Wd.env._stats().forged >= 1, "a report from another level's map server is ignored")
+check(Wd.env.state().on == true and Wd.env._test.stats().forged >= 1, "a report from another level's map server is ignored")
 Wd.ups.scorcher.set({ on = false, base = 0 }, "l10u_bunker")
 check(Wd.env.state().on == true, "a report made on an old state (base 0) is ignored")
 Wd.ups.scorcher.set({ on = "off", base = 1 }, "l10u_bunker")
@@ -783,8 +812,10 @@ check(E.env.ending_ok("monolith") == true and E.env.ending_ok("freedom") == fals
 -------------------------------------------------------------------------------
 section("the logic files: stock vs merged with the DLTX file")
 -------------------------------------------------------------------------------
-local STOCKDIR = "temp/stock_configs/configs/scripts/"
-local GAMMADIR = "temp/gamma_ref/configs/scripts/"
+dofile("tests/lua/support/script_sets.lua")
+-- the stock logic files (beside the stock scripts) and G.A.M.M.A.'s (beside its scripts: the build's file when it ships one)
+local STOCKDIR = stock_data_dir() .. "configs/scripts/"
+local GAMMADIR = build_input_dir("gamma") .. "/../configs/scripts/"
 local FILES = {
 	"radar/rad_psy_zone_1.ltx", "radar/rad_psy_zone_2.ltx", "radar/rad_psy_zone_3.ltx", "radar/rad_psy_zone_8.ltx",
 	"pripyat/pri_psy_zone_1.ltx", "stancia_1/aes1_psy_zone_1.ltx", "stancia_2/aes2_psy_zone_1.ltx", "bunker/bun_psi_radiotion_75.ltx",
@@ -811,6 +842,15 @@ local function set_conditions(t)
 	end
 end
 
+local function line_ending(text)
+	local rest, crlf = text:gsub("\r\n", "")
+	if rest:find("\r", 1, true) then return nil end
+	if crlf == 0 then return "\n" end
+	if not rest:find("\n", 1, true) then return "\r\n" end
+end
+
+local TM = read_file("gamedata/configs/misc/task/tm_coop_scorcher.ltx")
+local task_ending = TM and line_ending(TM)
 local all_same, all_reach = true, true
 for _, rel in ipairs(FILES) do
 	local gamma = read_file(GAMMADIR .. rel)
@@ -818,7 +858,7 @@ for _, rel in ipairs(FILES) do
 	local mod_text = read_file(mod_path(rel))
 	check(stock_text ~= nil and mod_text ~= nil, rel .. ": the stock file and the DLTX file exist")
 	if stock_text and mod_text then
-		check(not mod_text:find("\r", 1, true), rel .. ": the DLTX file has LF endings like the mod's other ltx")
+		check(task_ending ~= nil and line_ending(mod_text) == task_ending, rel .. ": the DLTX file has uniform line ends matching tm_coop_scorcher.ltx")
 		local ok, m = pcall(merged, stock_text, mod_text)
 		check(ok, rel .. ": merges by the DLTX rules (" .. tostring(ok or m) .. ")")
 		local s = merged(stock_text, nil)
@@ -897,8 +937,7 @@ set_conditions(OUTSIDE)
 -------------------------------------------------------------------------------
 section("the 'on' task (stock task loader rules, task_objects.script:34-119) and the 'off' task's override")
 -------------------------------------------------------------------------------
-local TM = read_file("gamedata/configs/misc/task/tm_coop_scorcher.ltx")
-check(TM ~= nil and not TM:find("\r", 1, true), "tm_coop_scorcher.ltx exists, LF endings")
+check(task_ending ~= nil, "tm_coop_scorcher.ltx exists, uniform line ends")
 local tsecs, _, tover = parse_ltx(TM or "")
 local t = tsecs.coop_scorcher_on_task and tsecs.coop_scorcher_on_task.keys
 check(t ~= nil, "section coop_scorcher_on_task")
@@ -925,8 +964,8 @@ local strings_rus = read_file("gamedata/configs/text/rus/st_coop_news.xml") or "
 local strings_eng = read_file("gamedata/configs/text/eng/st_coop_news.xml") or ""
 local function has_string(id) return strings_rus:find('id="' .. id .. '"', 1, true) ~= nil and strings_eng:find('id="' .. id .. '"', 1, true) ~= nil end
 check(has_string(t.title) and has_string(t.descr), "title and descr are in st_coop_news, both languages")
-local radar = read_file("temp/stock_configs/configs/misc/task/tm_radar.ltx")
-local rs = merged(radar, TM:gsub("%[coop_scorcher_on_task%].-\n\n", "", 1))
+local radar = read_file(stock_data_dir() .. "configs/misc/task/tm_radar.ltx")
+local rs = merged(radar, normalized_text(TM):gsub("%[coop_scorcher_on_task%].-\n\n", "", 1))
 local off = rs.turn_off_brain_scorcher
 check(off and off.condlist_0 == "{+" .. FLAG .. "} complete" and off.condlist_1 == "{!coop_scorcher_locked}, fail" and off.on_complete == "%=stalker_ceasefire()%",
 	"turn_off_brain_scorcher: the stock keys stay, condlist_1 is added")
@@ -977,7 +1016,7 @@ setfenv(xf, xenv)
 xf()
 xenv.on_xml_read()
 check(xcbs.on_xml_read ~= nil and xcbs.on_specific_character_dialog_list ~= nil, "co-op exe: both callbacks are registered")
-local DLG = read_file("temp/stock_configs/configs/gameplay/dialogs.xml")
+local DLG = read_file(stock_data_dir() .. "configs/gameplay/dialogs.xml")
 local dx = fake_xml(DLG)
 xcbs.on_xml_read([[gameplay\dialogs.xml]], dx)
 check(#dx.inserted == 1 and dx.text:find('<dialog id="coop_scorcher_on_dialog">', 1, true) ~= nil, "the dialog is added to the real dialogs.xml")
@@ -994,7 +1033,7 @@ for fn in d:gmatch("<precondition>coop_conditions_stock%.([%w_]+)</precondition>
 for fn in d:gmatch("<action>coop_conditions_stock%.([%w_]+)</action>") do fns_ok = fns_ok and type(pcs[fn]) == "function" end
 check(fns_ok and d:find("coop_conditions_stock.dlg_can_offer_on", 1, true) and not d:find("coop_srv_", 1, true),
 	"its precondition and action are coop_conditions_stock's (the Core names no server script)")
-local YAN = read_file("temp/stock_configs/configs/gameplay/dialogs_yantar.xml")
+local YAN = read_file(stock_data_dir() .. "configs/gameplay/dialogs_yantar.xml")
 local yx = fake_xml(YAN)
 xcbs.on_xml_read([[gameplay\dialogs_yantar.xml]], yx)
 local gated = 0
@@ -1012,7 +1051,7 @@ xcbs.on_specific_character_dialog_list("lider_monolith_haron", list)
 xcbs.on_specific_character_dialog_list("lider_monolith_haron", list)
 xcbs.on_specific_character_dialog_list("yan_stalker_sakharov", list)
 check(#list.items == 1 and list.items[1] == "coop_scorcher_on_dialog", "only Charon gets it, once")
-local CH = read_file("temp/stock_configs/configs/gameplay/character_desc_pripyat.xml") or ""
+local CH = read_file(stock_data_dir() .. "configs/gameplay/character_desc_pripyat.xml") or ""
 check(CH:find('<specific_character id="lider_monolith_haron"', 1, true) ~= nil, "Charon's id is the real one (character_desc_pripyat.xml)")
 local xenv2 = { rawget = function() return nil end, RegisterScriptCallback = function(n) xcbs["sp_" .. n] = true end }
 xenv2._G = xenv2

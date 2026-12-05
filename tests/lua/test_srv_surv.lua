@@ -15,7 +15,7 @@ coop_main = {
 	encode = function(t) return t.r or "" end,
 	decode = function(s) return { r = s ~= "" and s or nil } end,
 }
-coop_trust.reset_for_test({ default = "log" })
+coop_trust._test.reset({ default = "log" })
 coop.checkpoint = {
 	story = function(reason) stories[#stories + 1] = reason or false end,
 	claim_tent = function() error("a server ghost must not make a claim") end,

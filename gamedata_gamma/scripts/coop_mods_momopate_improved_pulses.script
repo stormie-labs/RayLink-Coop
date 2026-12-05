@@ -1,0 +1,70 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Momopate's Improved Pulses (pulse_vortex_consistency_fix): the pulse anomaly's hit of the stock binder
+	(bind_anomaly_field.pulse_anomaly_hit) with the mod's radii, helmet policy and protection.
+	The world patches the binder's pulse update (coop_npc_world) so the hit is scheduled from one roll; its hit slot
+	(pulse_anomaly_update's upvalue pa_hit) gets the mod's hit on the machine whose actor is a player. The active stock
+	binder keeps its light and article radius private; the mod reads them as public fields, so they are lent for the call.
+	The slot resolves after startup: the first update and a try once a second (a tick of coop_route.every that leaves the
+	service once the slot is attached) attach it.
+--]]
+
+local core = coop_mods_core
+local installed, started = false, false
+local startup_install = true
+local RETRY_MS = 1000
+
+local function install_pulse()
+	if installed then return end
+	local label = "coop_npc_world.pulse_hit:mod"
+	local mod = core.mod("pulse_vortex_consistency_fix")
+	if not core.wrap(mod, "<script>", label, nil, "pulse_vortex_consistency_fix", { required = false }) then return end
+	local baf = core.mod("bind_anomaly_field")
+	if not core.wrap(baf, "pulse_anomaly_hit", label, nil, "bind_anomaly_field", { required = true }) then return end
+	-- through wrapper chains, eight levels down; never rewrite the mod's source or other callbacks
+	local original, holder, index = core.upvalue(baf.pulse_anomaly_update, "pa_hit", 8)
+	-- The world patches the binder after startup, so the first update can resolve this slot.
+	local lookup = "pulse_anomaly_update.pa_hit"
+	if not core.wrap(baf, lookup, label, nil, "bind_anomaly_field",
+		{ required = true, present = holder ~= nil, pending = startup_install }) then return end
+	local pa = core.upvalue(original, "pa")
+	local defaults = core.upvalue(original, "PA")
+	local has_pa = core.wrap(baf, lookup .. ".pa", label, nil, "bind_anomaly_field", { required = true, present = not not pa })
+	local has_defaults = core.wrap(baf, lookup .. ".PA", label, nil, "bind_anomaly_field",
+		{ required = true, present = not not defaults })
+	if not (has_pa and has_defaults) then return end
+	local wrapped = core.wrap_upvalue(original, holder, index, label, function(orig)
+		return function(pos)
+			if not core.active() then return orig(pos) end
+			if not (coop_mode.actor_is_player() and db.actor) then return true end
+			local light, article = baf.pAno_light, baf.pAno_article_distance
+			-- The active stock binder keeps these fields private; the mod reads public fields.
+			baf.pAno_light, baf.pAno_article_distance = pa.light, article or defaults.article
+			local ok, result = pcall(baf.pulse_anomaly_hit, pos)
+			baf.pAno_light, baf.pAno_article_distance = light, article
+			if not ok then core.log("combat", "! mod pulse hit failed: %s", tostring(result)) end
+			return true
+		end
+	end)
+	installed = wrapped ~= nil
+end
+
+local function install() core.install("combat_fixes", "pulse", install_pulse) end
+
+-- A try once a second after startup, until the slot is attached: true then, and the tick leaves the service.
+local function retry()
+	if not installed then install() end
+	return installed
+end
+
+function on_game_start()
+	if started then return end
+	started = true
+	core.install("combat_fixes", "register callbacks", function()
+		RegisterScriptCallback("actor_on_first_update", install)
+		coop_route.every(RETRY_MS, retry)
+	end)
+	install()
+	startup_install = false
+end
+

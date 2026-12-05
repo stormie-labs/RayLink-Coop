@@ -2,7 +2,7 @@
 # through the console (run_string needs -dbg), closes the pipe (-coop_hidden: save and quit) and prints the answers.
 #   powershell -ExecutionPolicy Bypass -File tools/ded_probe.ps1 -World new -WaitFor 'g_actor is null'
 param(
-    [string]$GameDir = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$GameDir = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateSet('new', 'last')][string]$World = 'new',
     [int]$Port = 27991,
     [string]$WaitFor = 'dedicated: waiting for the world \(the actor is not online',

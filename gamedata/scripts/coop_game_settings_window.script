@@ -1,0 +1,566 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - the settings of an existing game (gamedata\scripts\coop_game_settings_window.script)
+
+	docs\GAME_SETTINGS.md 4.2. The gear of the Co-op window opens this window on the game of the tile. "Game:" lists the
+	cards (coop_game_settings.list_games) and switches between them; the tabs are coop_game_settings_view over the card's
+	values; the tab "Difficulty and economy" adds the save's own difficulty factors (g| e| s| keys, kept typed as the save
+	keeps them) with the steps of the stock option pages (ui_options gameplay/gameplay_diff and gameplay/economy_diff), a
+	factor the card holds no value of stays blank. What is set when a game is created is shown, disabled, and says so. The
+	line under the tabs describes the row under the cursor. Save writes the keys that changed to the card
+	(coop_game_settings.save_edits: all or nothing, rev + 1): they apply the next time the game is loaded. The Other tab
+	takes the machine's current options into the game (coop_game_settings.take_machine) after a second click. Cancel and
+	Esc close the window and show the Co-op window again.
+
+	Who may: a world's settings are changed where the world is decided. A process that follows another one's world (a
+	client of either mode, the operator of a world server, a map server) has no gear, open() refuses and Save refuses
+	there (a window left open when a session began). The rules of a world server's world are changed by its operator in
+	the game's options (coop_settings sends coop_game_set to the server), not here. The window is built only where a
+	player plays (LUA-11).
+
+		open(owner, id) -> window | nil    shown over the Co-op window `owner`, which is hidden while it is open
+		can_open(game) -> bool              may the gear of a game of the Co-op window ({ id = card id }) open it
+		may_edit() -> bool                  may this process change the settings of its games
+
+	Layout: ui_coop_game_settings.xml (the engine reads ui_coop_game_settings_16.xml on a wide screen); colours: the theme
+	of the Co-op window (coop_menu_theme_base), so the window looks like the menu it is opened from. The texts of the
+	window are st_coop_game_*; the factors keep the stock option pages' captions and descriptions (ui_mm_*).
+--]]
+
+local tostring, tonumber, type, pairs, ipairs, pcall, next, select = tostring, tonumber, type, pairs, ipairs, pcall, next, select
+local string_format, math_floor, math_abs, table_concat = string.format, math.floor, math.abs, table.concat
+
+local XML_FILE = "ui_coop_game_settings.xml"
+local P = "panel:" -- the nodes of the panel
+local UI_W, UI_H = 1024, 768
+
+local TABS = { "death", "party", "world", "difficulty", "saves", "other" }
+-- the stock option pages of the save's factors and the source each one's keys have in the record
+local FACTOR_PAGES = { { page = "gameplay_diff", src = "g" }, { page = "economy_diff", src = "e" } }
+-- options of these pages that are a value of the save of their own (alife_storage_manager), not a factor
+local SAVE_VALUES = { condition_buy_override = "s|trader_buy_condition_override" }
+local WORLD_FLAGS = { "story", "routes", "difficulty", "economy" }
+-- a slider with more steps than this is not offered as a list
+local MAX_STEPS = 400
+-- two numbers this close are one value (a factor the save keeps as a float)
+local SAME_NUMBER = 1e-6
+
+local function log(fmt, ...)
+	local ok, line = pcall(string_format, fmt, ...)
+	printf("[coop-gs-window] %s", ok and line or tostring(fmt))
+end
+
+-- The text of a string id, formatted with the arguments when there are any; the id when there is no string.
+local function tr(id, ...)
+	local ok, s = pcall(function() return game.translate_string(id) end)
+	s = (ok and s ~= nil) and tostring(s) or tostring(id)
+	if select("#", ...) > 0 then
+		local ok2, f = pcall(string_format, s, ...)
+		if ok2 then return f end
+	end
+	return s
+end
+
+local function data()
+	return coop_util.module("coop_game_settings")
+end
+
+local function schema()
+	return coop_game_schema
+end
+
+local function same(a, b)
+	if a == b then return true end
+	return type(a) == "number" and type(b) == "number" and math_abs(a - b) < SAME_NUMBER
+end
+
+local function copy(t)
+	local out = {}
+	for k, v in pairs(t) do out[k] = v end
+	return out
+end
+
+-------------------------------------------------------------------------------
+-- Who may
+-------------------------------------------------------------------------------
+function may_edit()
+	return coop_mode.actor_is_player() and not coop_mode.follows_world()
+end
+
+function can_open(game)
+	return type(game) == "table" and type(game.id) == "string" and game.id ~= "" and may_edit()
+end
+
+-------------------------------------------------------------------------------
+-- The save's difficulty factors, as the stock option pages offer them
+-------------------------------------------------------------------------------
+-- The entries of an option of a page: a flag is on / off, a list its entries, a slider its steps; nil for anything else
+-- (a slider of presets, a text, a field).
+local function page_steps(leaf)
+	local kind = leaf.type
+	if kind == "check" then return { { true, "st_coop_game_on" }, { false, "st_coop_game_off" } } end
+	if kind == "list" and type(leaf.content) == "table" then
+		local out = {}
+		for _, c in ipairs(leaf.content) do
+			if type(c) == "table" and c[1] ~= nil and type(c[2]) == "string" then out[#out + 1] = { c[1], "ui_mm_lst_" .. c[2] } end
+		end
+		return #out > 0 and out or nil
+	end
+	if kind == "track" then
+		local lo, hi, step = tonumber(leaf.min), tonumber(leaf.max), tonumber(leaf.step)
+		if not (lo and hi and step and step > 0 and hi >= lo) then return nil end
+		local n = math_floor((hi - lo) / step + 0.5)
+		if n > MAX_STEPS then return nil end
+		local out = {}
+		for i = 0, n do out[#out + 1] = { math_floor((lo + i * step) * 1e6 + 0.5) / 1e6 } end
+		return out
+	end
+	return nil
+end
+
+local function child(list, id)
+	for _, e in ipairs(type(list) == "table" and list or {}) do
+		if type(e) == "table" and e.id == id then return e end
+	end
+	return nil
+end
+
+-- One own row of the view per option of the two pages: { key, text, desc, values, base }. The stock builds its option
+-- tree on first use (ui_options.get); so does this.
+local function factor_items()
+	local uo = coop_util.module("ui_options")
+	if not uo then return {} end
+	if type(uo.options) ~= "table" or #uo.options == 0 then
+		local ok, err = pcall(uo.init_opt_base)
+		if not ok then
+			log("! the stock option pages cannot be built: %s", tostring(err))
+			return {}
+		end
+	end
+	local group = child(uo.options, "gameplay")
+	local out = {}
+	for _, fp in ipairs(FACTOR_PAGES) do
+		local page = group and child(group.gr, fp.page)
+		for _, leaf in ipairs(page and type(page.gr) == "table" and page.gr or {}) do
+			local steps = type(leaf) == "table" and type(leaf.id) == "string" and page_steps(leaf) or nil
+			if steps then
+				-- the stock caption: ui_mm_<path with _> or ui_mm_<hint>; its description: the caption's id .. _desc
+				local cap = "ui_mm_" .. (type(leaf.hint) == "string" and leaf.hint or ("gameplay_" .. fp.page .. "_" .. leaf.id))
+				out[#out + 1] = { key = SAVE_VALUES[leaf.id] or (fp.src .. "|" .. leaf.id), text = cap, desc = cap .. "_desc",
+					values = copy(steps), base = steps }
+			end
+		end
+	end
+	return out
+end
+
+-------------------------------------------------------------------------------
+-- The window
+-------------------------------------------------------------------------------
+class "UICoopGameSettings" (CUIScriptWnd)
+
+function UICoopGameSettings:__init(owner) super()
+	self.owner = owner
+	self.values, self.base, self.games = {}, {}, {}
+	self.id, self.card = nil, nil
+	self.armed, self.other_shown, self.filling = false, nil, false
+	self.factors = factor_items()
+	self:Build()
+end
+
+-- A flat rectangle of the panel in a colour of the theme.
+function UICoopGameSettings:Box(x, y, w, h, role)
+	local b = self.xml:InitStatic(P .. "gs_line_tpl", self.panel)
+	b:SetWndRect(Frect():set(x, y, x + w, y + h))
+	b:SetTextureColor(self.ui:color(role))
+	return b
+end
+
+-- A one-unit frame around a node of the layout.
+function UICoopGameSettings:Outline(wnd, role)
+	local p = wnd:GetWndPos()
+	local w, h = wnd:GetWidth(), wnd:GetHeight()
+	return { self:Box(p.x, p.y, w, 1, role), self:Box(p.x, p.y + h - 1, w, 1, role), self:Box(p.x, p.y, 1, h, role),
+		self:Box(p.x + w - 1, p.y, 1, h, role) }
+end
+
+function UICoopGameSettings:Text(node, role)
+	local t = self.xml:InitTextWnd(P .. node, self.panel)
+	t:SetTextColor(self.ui:color(role))
+	return t
+end
+
+-- A button: filled with the accent (Save) or outlined, its caption, and the invisible button over them.
+function UICoopGameSettings:Button(name, text, filled)
+	local frame = self.xml:InitStatic(P .. "frame_gs_" .. name, self.panel)
+	local pieces
+	if filled then
+		frame:SetTextureColor(self.ui:color("accent"))
+		pieces = { frame }
+	else
+		pieces = self:Outline(frame, "line")
+	end
+	local cap = self:Text("cap_gs_" .. name, filled and "on_accent" or "text")
+	cap:SetText(text)
+	local btn = self.xml:Init3tButton(P .. "btn_gs_" .. name, self.panel)
+	self:Register(btn, "btn_gs_" .. name)
+	self.ui:on_hover(btn, function(on)
+		if filled then self.ui:tint(pieces, on and "accent_hi" or "accent") else self.ui:tint(pieces, on and "accent" or "line") end
+	end)
+	local list = { frame, cap, btn }
+	for _, w in ipairs(pieces) do list[#list + 1] = w end
+	return { btn = btn, cap = cap, list = list }
+end
+
+function UICoopGameSettings:Build()
+	self:SetWndRect(Frect():set(0, 0, UI_W, UI_H))
+	self.T = coop_menu_theme_base.load()
+	self.ui = coop_ui_kit.new(self, XML_FILE, self.T)
+	local ui, xml = self.ui, self.ui.xml
+	self.xml = xml
+
+	-- the Co-op window is hidden under this one: the backdrop covers the screen, and a click beside the panel is nobody's
+	xml:InitStatic("back", self):SetTextureColor(ui:color("ink"))
+	self:Register(xml:Init3tButton("btn_gs_back", self), "btn_gs_back")
+	local p = xml:InitStatic("panel", self)
+	self.panel = p
+	local bg = xml:InitStatic(P .. "panel_bg", p)
+	bg:SetTextureColor(ui:color("panel"))
+	self:Outline(bg, "line")
+
+	self.title = self:Text("cap_gs_title", "text")
+	self.title:SetText(tr("st_coop_game_title"))
+	self.game_cap = self:Text("cap_gs_game", "dim")
+	self.game_cap:SetText(tr("st_coop_game_game"))
+	self.game_list = xml:InitComboBox(P .. "list_gs_game", p)
+	self:Register(self.game_list, "list_gs_game")
+	self.info = self:Text("text_gs_info", "dim")
+	xml:InitStatic(P .. "gs_tabs_line", p):SetTextureColor(ui:color("line"))
+
+	local labels = {}
+	for _, tab in ipairs(TABS) do labels[tab] = "st_coop_game_tab_" .. tab end
+	self.view = coop_game_settings_view.new(self, {
+		xml = xml, parent = p, path = P, values = self.values, tabs = TABS, labels = labels, existing = true,
+		pages = { other = function() return self:OtherPage() end },
+		notes = { difficulty = "st_coop_game_factors_note", saves = "st_coop_newgame_saves_note" },
+		rows = { difficulty = self.factors },
+		on_hover = function(key, text) self:ShowDesc(text) end,
+	})
+	if self.view.mark then self.view.mark:SetTextureColor(ui:color("accent")) end
+	-- what is fixed when a game is created says so after its caption
+	local sc = schema()
+	for _, tab in ipairs(TABS) do
+		for _, rec in ipairs(self.view.rows[tab] or {}) do
+			if sc.item(rec.key) and not sc.editable(rec.key, true) then
+				local text = tr(rec.item.text) .. " (" .. tr("st_coop_game_created_only") .. ")"
+				pcall(function() rec.cap:TextControl():SetText(text) end)
+			end
+		end
+	end
+
+	self.take = self:Button("take", tr("st_coop_game_take_machine"), false)
+	xml:InitStatic(P .. "gs_desc_line", p):SetTextureColor(ui:color("line"))
+	self.desc = self:Text("text_gs_desc", "dim")
+	self.status = self:Text("text_gs_status", "text")
+	self.cancel = self:Button("cancel", tr("st_coop_menu_btn_cancel"), false)
+	self.save = self:Button("save", tr("st_coop_game_save"), true)
+
+	self:AddCallback("list_gs_game", ui_events.LIST_ITEM_SELECT, self.OnGamePick, self)
+	self:AddCallback("btn_gs_save", ui_events.BUTTON_CLICKED, self.OnSave, self)
+	self:AddCallback("btn_gs_cancel", ui_events.BUTTON_CLICKED, self.Close, self)
+	self:AddCallback("btn_gs_take", ui_events.BUTTON_CLICKED, self.OnTake, self)
+	self:ShowDesc("")
+	self:ShowTake(false)
+end
+
+-------------------------------------------------------------------------------
+-- A game into the window
+-------------------------------------------------------------------------------
+local function games_list()
+	local gs = data()
+	if not (gs and gs.list_games) then return {} end
+	local ok, rows = pcall(gs.list_games)
+	if ok and type(rows) == "table" then return rows end
+	log("! the games cannot be listed: %s", tostring(rows))
+	return {}
+end
+
+local function day(stamp)
+	local G = coop_util.module("coop_games")
+	if G and G.day_time_text then
+		local ok, s = pcall(G.day_time_text, stamp)
+		if ok and type(s) == "string" then return s end
+	end
+	return tostring(stamp)
+end
+
+local function title_of(row)
+	local G = coop_util.module("coop_games")
+	if G and G.display_title then
+		local ok, s = pcall(G.display_title, row)
+		if ok and type(s) == "string" then return s end
+	end
+	return tostring(row.title or row.name or row.id)
+end
+
+-- The faction of the world and the dates of the game, under the list.
+local function info_text(card)
+	local parts = {}
+	if type(card.faction) == "string" and card.faction ~= "" then
+		local id = "st_faction_" .. card.faction
+		local name = tr(id)
+		parts[#parts + 1] = name ~= id and name or card.faction
+	end
+	if type(card.created) == "string" and card.created ~= "" then parts[#parts + 1] = tr("st_coop_game_created_at", day(card.created)) end
+	if type(card.last_played) == "string" and card.last_played ~= "" then
+		parts[#parts + 1] = tr("st_coop_game_played_at", day(card.last_played))
+	end
+	return table_concat(parts, ", ")
+end
+
+-- The card of a game into the window: the list of the games, the values of the tabs (the card's values and, to be shown,
+-- the world's flags and presets), what Save compares with. false when the game has no card.
+function UICoopGameSettings:Load(id, keep_status)
+	local gs = data()
+	local ok, card = false, nil
+	if gs and gs.load_card then ok, card = pcall(gs.load_card, id) end
+	if not (ok and type(card) == "table") then return false end
+	self.id, self.card = id, card
+
+	self.games = games_list()
+	self.filling = true
+	self.game_list:ClearList()
+	local shown = nil
+	for i, row in ipairs(self.games) do
+		local text = title_of(row)
+		self.game_list:AddItem(text, i)
+		if row.id == id then shown = text end
+	end
+	self.game_list:SetText(shown or title_of(card))
+	self.filling = false
+	self.info:SetText(info_text(card))
+
+	-- the lists start from the catalog and the pages again: a value of another game added to them goes
+	schema().reset_extras()
+	for _, item in ipairs(self.factors) do item.values = copy(item.base) end
+	local values = self.values
+	for k in pairs(values) do values[k] = nil end
+	for k, v in pairs(type(card.values) == "table" and card.values or {}) do values[k] = v end
+	local world = type(card.world) == "table" and card.world or {}
+	for _, f in ipairs(WORLD_FLAGS) do
+		if world[f] ~= nil then values["w|" .. f] = world[f] end
+	end
+	self.base = copy(values)
+	self.view:refresh()
+	self:Disarm()
+	if not keep_status then self:Status("") end
+	return true
+end
+
+-- The keys Save writes: what can be changed on an existing game and differs from the card.
+function UICoopGameSettings:Changes()
+	local sc = schema()
+	local out = {}
+	for k, v in pairs(self.values) do
+		if sc.editable(k, true) and not same(v, self.base[k]) then out[k] = v end
+	end
+	return out
+end
+
+-- The text of the Other tab: how many of the machine's options the game keeps besides the tabs, and when they were taken.
+function UICoopGameSettings:OtherPage()
+	local card = self.card
+	if not card then return "" end
+	local sc = schema()
+	local n_o, n_m = 0, 0
+	for key in pairs(type(card.values) == "table" and card.values or {}) do
+		local src = sc.parse_key(key)
+		if (src == "o" or src == "m") and sc.item(key) == nil then
+			if src == "o" then n_o = n_o + 1 else n_m = n_m + 1 end
+		end
+	end
+	local at = card.machine_snapshot_at or card.created or ""
+	if n_m > 0 then return tr("st_coop_game_other", tostring(n_o), tostring(n_m), at) end
+	return tr("st_coop_game_other_plain", tostring(n_o), at)
+end
+
+-------------------------------------------------------------------------------
+-- Lines
+-------------------------------------------------------------------------------
+function UICoopGameSettings:Status(text, bad)
+	self.status:SetText(text or "")
+	self.status:SetTextColor(self.ui:color(bad and "error" or "text"))
+end
+
+-- The description of the row under the cursor; the hint while there is none. Called by the view, also while it is built.
+function UICoopGameSettings:ShowDesc(text)
+	if not self.desc then return end
+	self.desc:SetText((text ~= nil and text ~= "") and text or tr("st_coop_game_desc_hint"))
+end
+
+-- The button of the Other tab is there with that tab only.
+function UICoopGameSettings:ShowTake(on)
+	self.other_shown = on
+	for _, w in ipairs(self.take.list) do w:Show(on) end
+	self.take.btn:Enable(on)
+	if not on then self:Disarm() end
+end
+
+function UICoopGameSettings:Disarm()
+	if self.armed then
+		self.armed = false
+		self.take.cap:SetText(tr("st_coop_game_take_machine"))
+		self:Status("")
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Events
+-------------------------------------------------------------------------------
+function UICoopGameSettings:Update()
+	CUIScriptWnd.Update(self)
+	self.ui:hover()
+	local view = self.view
+	view:update()
+	local on = view.tab == "other"
+	if on ~= self.other_shown then self:ShowTake(on) end
+end
+
+function UICoopGameSettings:OnGamePick()
+	if self.filling then return end
+	local row = self.games[self.game_list:CurrentID()]
+	if row and row.id ~= self.id and not self:Load(row.id) then
+		log("! game %s has no card", tostring(row.id))
+	end
+end
+
+function UICoopGameSettings:OnSave()
+	self:Disarm()
+	if not self.id then return end
+	if not may_edit() then
+		log("Save refused: this process follows another one's world")
+		self:Status(tr("st_coop_game_host_only"), true)
+		return
+	end
+	local changes = self:Changes()
+	if next(changes) == nil then
+		self:Status(tr("st_coop_game_unchanged"))
+		return
+	end
+	local gs = data()
+	local ok, done, why = false, false, "no coop_game_settings"
+	if gs and gs.save_edits then ok, done, why = pcall(gs.save_edits, self.id, changes) end
+	if not ok then done, why = false, done end
+	if not done then
+		log("! the settings of game %s are not saved: %s", tostring(self.id), tostring(why))
+		self:Status(tr("st_coop_game_save_failed", tostring(why)), true)
+		return
+	end
+	local running = false
+	if gs.running_id then
+		local ok_r, rid = pcall(gs.running_id)
+		running = ok_r and rid == self.id
+	end
+	self:Load(self.id, true)
+	if why == "unchanged" then
+		self:Status(tr("st_coop_game_unchanged"))
+	else
+		log("the settings of game %s are saved (%d key(s)); they apply at its next load", tostring(self.id), self:Count(changes))
+		self:Status(tr(running and "st_coop_game_running" or "st_coop_game_saved"))
+	end
+end
+
+function UICoopGameSettings:Count(t)
+	local n = 0
+	for _ in pairs(t) do n = n + 1 end
+	return n
+end
+
+-- The first click asks (the status line and the button say so), the second one takes the machine's options. The edits on
+-- the tabs stay: what the machine gives is outside them.
+function UICoopGameSettings:OnTake()
+	if not (self.other_shown and self.id) then return end
+	if not may_edit() then
+		self:Status(tr("st_coop_game_host_only"), true)
+		return
+	end
+	if not self.armed then
+		self.armed = true
+		self.take.cap:SetText(tr("st_coop_game_take_machine_yes"))
+		self:Status(tr("st_coop_game_take_machine_confirm"))
+		return
+	end
+	self:Disarm()
+	local gs = data()
+	local ok, done, n = false, false, 0
+	if gs and gs.take_machine then ok, done, n = pcall(gs.take_machine, self.id) end
+	if not (ok and done) then
+		log("! the machine's options are not taken into game %s: %s", tostring(self.id), tostring(done))
+		self:Status(tr("st_coop_game_take_failed"), true)
+		return
+	end
+	local pending = self:Changes()
+	self:Load(self.id, true)
+	for k, v in pairs(pending) do self.values[k] = v end
+	self.view:refresh()
+	self:Status(tr("st_coop_game_took", tostring(n or 0)))
+end
+
+function UICoopGameSettings:OnKeyboard(dik, keyboard_action)
+	local res = CUIScriptWnd.OnKeyboard(self, dik, keyboard_action)
+	if res == false and keyboard_action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		self:Close()
+		return true
+	end
+	return res
+end
+
+-- Closes the window (unsaved edits go) and shows the Co-op window again.
+function UICoopGameSettings:Close()
+	self:Disarm()
+	if self:IsShown() then self:HideDialog() end
+	self:Show(false)
+	local owner = self.owner
+	if owner then
+		local ok, err = pcall(function() owner:Show(true) end)
+		if not ok then log("! the Co-op window cannot be shown again: %s", tostring(err)) end
+	end
+end
+
+-------------------------------------------------------------------------------
+-- Opening
+-------------------------------------------------------------------------------
+-- The window of a game over the Co-op window `owner` (one window per owner, read again at every open); nil when it is not
+-- for this process or the game has no card.
+function open(owner, id)
+	if not coop_mode.actor_is_player() then
+		log("no game settings window: this process has no player")
+		return nil
+	end
+	if coop_mode.follows_world() then
+		log("no game settings window: this process follows another one's world, whose settings are not changed here")
+		return nil
+	end
+	local w = nil
+	local ok, err = pcall(function()
+		local win = owner and owner.coop_game_settings_dlg
+		if not win then
+			win = UICoopGameSettings(owner)
+			if owner then owner.coop_game_settings_dlg = win end
+		end
+		if not win:Load(id) then return end
+		win:ShowDialog(true)
+		win:Show(true)
+		if owner then owner:Show(false) end
+		w = win
+	end)
+	if not ok then
+		log("! the game settings window failed: %s", tostring(err))
+		if owner then owner.coop_game_settings_dlg = nil end
+		return nil
+	end
+	if not w then log("! game %s has no card: no settings window", tostring(id)) end
+	return w
+end
+
+_test = { factor_items = factor_items, page_steps = page_steps, info_text = info_text }

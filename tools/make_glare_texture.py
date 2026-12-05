@@ -10,8 +10,13 @@ Usage: python -I tools/make_glare_texture.py [--gamedata DIR]     (default: game
 """
 import argparse
 import math
-import struct
+import sys
 from pathlib import Path
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from dds_argb import encode_dds_argb
 
 SIZE = 128
 WARM = (255, 244, 224)  # R, G, B
@@ -32,19 +37,8 @@ def pixels():
         for x in range(SIZE):
             r = math.hypot(x + 0.5 - c, y + 0.5 - c) / c
             a = int(round(255 * alpha_at(r) / alpha_at(0.0)))
-            out += bytes((WARM[2], WARM[1], WARM[0], a))
+            out += bytes((*WARM, a))
     return bytes(out)
-
-
-def write_dds(data, path):
-    """DDS A8R8G8B8 (masks R 0xFF0000 / G 0xFF00 / B 0xFF / A 0xFF000000), one level: BGRA bytes."""
-    hdr = struct.pack("<4s7I", b"DDS ", 124, 0x100F, SIZE, SIZE, SIZE * 4, 0, 1)
-    hdr += b"\0" * 44
-    hdr += struct.pack("<2I4s5I", 32, 0x41, b"\0\0\0\0", 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000)
-    hdr += struct.pack("<5I", 0x1000, 0, 0, 0, 0)
-    assert len(hdr) == 128
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(hdr + data)
 
 
 def main():
@@ -52,7 +46,8 @@ def main():
     ap.add_argument("--gamedata", type=Path, default=Path(__file__).resolve().parent.parent / "gamedata")
     args = ap.parse_args()
     dds = args.gamedata / "textures" / "ui" / "coop" / "ui_coop_glare.dds"
-    write_dds(pixels(), dds)
+    dds.parent.mkdir(parents=True, exist_ok=True)
+    dds.write_bytes(encode_dds_argb(SIZE, SIZE, pixels()))
     print("%s (%d bytes)" % (dds, dds.stat().st_size))
 
 

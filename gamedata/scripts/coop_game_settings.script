@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - the settings of the host's game, the host's side (gamedata\scripts\coop_game_settings.script)
 	docs\GAME_SETTINGS.md 3.2-3.5, 4.3, 5. The catalog is coop_game_schema, the record coop_game_record (pure logic); this
@@ -26,6 +27,7 @@
 		defaults() -> values               stage_new(record) -> bool
 		list_games() -> { {id, name, title, faction, created, last_save, last_played, rev, migrated}, ... }
 		game_of_save(stem) -> id | nil, record | nil       load_card(id) -> record | nil
+		save_deleted(id, stem) -> bool     a deleted save: a card that named it names the newest save of the game left, or none
 		save_edits(id, changes) -> ok, why       take_machine(id) -> ok, n       running_id() -> id | nil
 		ensure_record() -> id | nil, why   (a world opened to partners that has no record yet)
 		autosave_game(id | nil) -> bool    the ring of the host's autosaves; the engine keeps it, so every choice of a game says it
@@ -38,14 +40,11 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 local tsort = table.sort
 
 local TAG = "[coop-game]"
-local CARD_EXT, BLOCK_EXT = ".cgame", ".scoc"
+local CARD_EXT, BLOCK_EXT, SAVE_EXT = ".cgame", ".scoc", ".scop"
 -- the names an autosave is written under before it becomes a slot (coop_autosave.cpp): not "the last save" of a game
 local TEMP_STEMS = { coop_auto_tmp = true, coop_auto_bak = true }
 
-local function log(fmt, ...)
-	local ok, line = pcall(string_format, fmt, ...)
-	printf("%s %s", TAG, ok and line or tostring(fmt))
-end
+local log = coop_util.logger(TAG)
 
 -- Script module by name, or nil (loaded by _G.__index on the first use).
 local function mod(name)
@@ -293,19 +292,20 @@ end
 
 -- The readable twin of a card for the launcher, <id>.cgame.json (coop_json_card.script: the launcher cannot read the marshal of the
 -- card). Written with every card and never read back by the game; a failure is a line of the log, the card itself is written.
--- The players are those of the running game's last save (the card does not keep them): a card of another game, or one written
--- before the first save, has none.
-local function write_json_card(dir, card)
+-- The players are those of the game's last save (the card does not keep them): `players` when the caller read them from that save's
+-- block, else the running game's; a card of another game, or one written before the first save, has none.
+local function write_json_card(dir, card, players)
 	local j = mod("coop_json_card")
 	if not (j and type(j.encode) == "function") then return end
-	local players = S.rec and S.rec.id == card.id and S.last_players or nil
+	if type(players) ~= "table" then players = S.rec and S.rec.id == card.id and S.last_players or nil end
 	local text = j.encode(card, players or {})
 	if not text then return end
 	local ok, why = write_file(dir .. card.id .. j.FILE_EXT, text)
 	if not ok then log("! the launcher's card of game %s cannot be written: %s", card.id, why) end
 end
 
-local function write_card(card)
+-- `players`: the nicks of the launcher's card (write_json_card), nil for the running game's.
+local function write_card(card, players)
 	local c, r, dir = codec(), records(), saves_dir()
 	if not (c and r and dir and type(card) == "table" and valid_id(card.id)) then return false end
 	local s = r.encode(card, c)
@@ -316,7 +316,7 @@ local function write_card(card)
 	local ok, why = write_file(dir .. card.id .. CARD_EXT, s)
 	if ok then
 		stats.cards = stats.cards + 1
-		write_json_card(dir, card)
+		write_json_card(dir, card, players)
 	else
 		stats.card_fails = stats.card_fails + 1
 		log("! the card of game %s cannot be written: %s", card.id, why)
@@ -522,6 +522,8 @@ end
 -- The engine's hook
 -------------------------------------------------------------------------------
 local function before_world_start_impl(mode, save)
+	local leftover = mod("coop_newgame_leftover")
+	if leftover then pcall(leftover.on_world_start, mode) end -- R87: every process, the client too
 	reset_state()
 	if not api then return end
 	if client_now() then
@@ -1060,6 +1062,47 @@ function game_of_save(stem)
 	local block = block_of_save(stem)
 	if sig then block_cache[key] = { sig = sig, id = block and block.id or nil, record = block } end
 	return block and block.id or nil, block
+end
+
+-- The newest save of game `id` the card can name (saved_world), other than `skip`: its stem and the players of its block, or nil.
+-- Newest by the file's time, as the folder lists it; a block is read once per name | time | size (game_of_save).
+local function newest_save_of(id, skip)
+	local stem_found, players
+	skip = skip:lower()
+	local ok, err = pcall(function()
+		local flist = getFS():file_list_open_ex("$game_saves$", bit_or(FS.FS_ListFiles, FS.FS_RootOnly), "*" .. SAVE_EXT)
+		local count = flist and flist:Size() or 0
+		if count == 0 then return end
+		flist:Sort(FS.FS_sort_by_modif_down)
+		for i = 0, count - 1 do
+			local full = tostring(flist:GetAt(i):NameFull())
+			local stem = full:sub(1, #full - #SAVE_EXT)
+			if stem ~= "" and stem:lower() ~= skip and saved_world(stem) then
+				local of, block = game_of_save(stem)
+				if of == id then
+					stem_found = stem
+					players = type(block) == "table" and type(block.at) == "table" and block.at.players or nil
+					return
+				end
+			end
+		end
+	end)
+	if not ok then log("! the saves of game %s cannot be listed: %s", id, tostring(err)) end
+	return stem_found, players
+end
+
+-- A save of game `id` was deleted (coop_saves.delete). The card names its game's last save for the launcher, which looks for that
+-- file: when it names this one, it names the newest save of the game that is left, with the players of that save, or none. Nothing
+-- else of the card changes (a revision counts the settings only). -> true when the card was written
+function save_deleted(id, stem)
+	if not (valid_id(id) and valid_stem(stem)) then return false end
+	local card = load_card(id)
+	if not (card and type(card.last_save) == "string" and card.last_save:lower() == stem:lower()) then return false end
+	local next_save, players = newest_save_of(id, stem)
+	card.last_save = next_save
+	if not write_card(card, players or {}) then return false end
+	log("game %s: its last save %s is deleted, the card names %s", id, stem, next_save or "no save")
+	return true
 end
 
 -- The menu's edits of a game: changes = { key = value } (coop_game_record.apply), written to the card with rev + 1.

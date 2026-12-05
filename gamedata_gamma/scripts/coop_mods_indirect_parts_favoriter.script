@@ -1,0 +1,55 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - G_FLAT's Indirect Parts Favoriter (indirect_parts_favoriter): its favourite parts menu and action read
+	an item's parts (gamedata_gamma\scripts\coop_mods_indirect_parts_favoriter.script).
+
+	An item's parts (item_parts) are the authority's: on a player's machine an item may have none yet. The menu and the
+	action wait for them (coop_mods_item_state.with_parts: asked once, the reader runs on the same item when they come, a
+	refusal is told); the menu opens only while the item is still shown in the same window. Both modes alike: the item's
+	authority is the co-op host or the map server of the player's map, the hooks of coop_mods_item_state ask it. Bound at
+	the first update, where the parts module runs.
+--]]
+
+local core = coop_mods_core
+local MOD = "indirect_parts_favoriter"
+local OPTIONAL = { required = false }
+local bound = false
+
+local function bind_favorite_parts()
+	local state = core.mod("coop_mods_item_state")
+	if bound or not (state and core.mod("item_parts")) then return end
+	bound = true
+	local favorite = core.mod(MOD)
+	local wrapped = core.wrap(favorite, "init_favorite_parts_menu", "item_state.parts_favorite_menu", function(orig)
+		return function(obj, bag, mode)
+			if not state.parts_missing(obj) then return orig(obj, bag, mode) end
+			local gui = state.parts_gui()
+			return state.with_parts(obj, function(item)
+				if gui and state.parts_gui() == gui and state.parts_shown(item:id(), gui) then return orig(item, bag, mode) end
+			end)
+		end
+	end, MOD, OPTIONAL)
+	core.wrap(favorite, "act_favorite_part", "item_state.parts_favorite_action", function(orig)
+		return function(id, sec, mode)
+			if not (core.active() and coop_mode.is_player_mirror() and (mode == 2 or mode == 3)) then return orig(id, sec, mode) end
+			local obj = level.object_by_id(id)
+			if not obj then return state.say_unknown() end
+			return state.with_parts(obj, function(item) return orig(item:id(), sec, mode) end)
+		end
+	end, MOD, OPTIONAL)
+	-- Refresh the action registered by value with the inventory's custom functors.
+	if wrapped then
+		local ready, start = core.wrap(favorite, "on_game_start", "item_state.parts_favorite_menu", nil, MOD, { required = true })
+		if ready then start() end
+	end
+end
+
+-- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	RegisterScriptCallback("actor_on_first_update", function()
+		core.install("item_state", "parts readers", bind_favorite_parts)
+	end)
+end
+
+_test = { bind_parts_readers = bind_favorite_parts }

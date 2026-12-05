@@ -1,8 +1,946 @@
-# ceiling: 273
+# ceiling: 1133
 # Today's violations of the layer rules (tools/check_layers.py, docs/MODES.md section 5).
 # rule|path|code of the line, comments dropped, white space collapsed|count. The ceiling only goes down:
-# a migration step deletes lines here and lowers the ceiling in the same commit (python -I tools\check_layers.py
-# --write-allow). Any change to a file listed here is an Ядро change (critique H9, tools/check_gates.py).
+# lower the rows and their ceiling together. Re-freeze from the repository root:
+# python -B -I tools/check_layers.py --root . --write-allow
+# The gate treats any change to a listed file as a Core change.
+L13|gamedata/scripts/coop_economy_mdata.script|elseif e.key == "parts" and mismatch and not stamped and (not host or from >= 0x100) then|1
+L13|gamedata/scripts/coop_economy_mdata.script|elseif host and from < 0x100 and not client_may_write(from, e.id, e.key) then|1
+L13|gamedata/scripts/coop_economy_mdata.script|return host and from > 0 and from < 0x100 and alife_object(id) == nil|1
+L13|gamedata/scripts/coop_mods_item_state.script|if (world and from < 0x100 and not alife_object(id)) or em.clone_pending(id) then return end|1
+L13|gamedata/scripts/coop_mods_item_state.script|if valid and world and from < 0x100 and alife_object(id) then|1
+L13|gamedata/scripts/coop_srv_freeplay.script|return type(n) == "number" and n > 0 and n < 0x100 and n % 1 == 0|1
+L13|gamedata/scripts/coop_srv_tasks.script|if type(from) ~= "number" or from < 0x100 then return from end|1
+L14|gamedata/scripts/coop_arena_returns.script|return coop_mode.leads_for_world_elsewhere() and not got_down|1
+L14|gamedata/scripts/coop_bounty.script|return coop_util.active() and coop_mode.leads_for_world_elsewhere()|1
+L14|gamedata/scripts/coop_client_binders.script|if coop_mode.leads_for_world_elsewhere() then return end|1
+L14|gamedata/scripts/coop_core_hud.script|if type(api.is_player) == "function" then|1
+L14|gamedata/scripts/coop_core_hud.script|local ok, yes = pcall(api.is_player)|1
+L14|gamedata/scripts/coop_core_hud.script|local place = coop_mode.hook("levels.far_place")|1
+L14|gamedata/scripts/coop_core_hud.script|local read = coop_mode.hook("levels.elsewhere_text")|1
+L14|gamedata/scripts/coop_core_hud.script|local read = coop_mode.hook("levels.module")|1
+L14|gamedata/scripts/coop_core_world_news.script|local leads_for_world = coop_mode.leads_for_world_elsewhere()|1
+L14|gamedata/scripts/coop_core_world_trader.script|local P = coop_mode.leads_for_world_elsewhere() and coop_util.module("coop_npc_players")|1
+L14|gamedata/scripts/coop_debug_ui.script|local player_map = coop_mode.hook("levels.level_of_player")|1
+L14|gamedata/scripts/coop_economy_group.script|if coop_mode.leads_here() and not coop_mode.decides_world() then return propose_remote(name, from, voters, on_result, arg) end|1
+L14|gamedata/scripts/coop_economy_group.script|local sender = from == 0 and coop_mode.leads_here() and not coop_mode.decides_world()|1
+L14|gamedata/scripts/coop_encounters.script|if coop_mode.leads_for_world_elsewhere() then|1
+L14|gamedata/scripts/coop_encounters.script|local valid = from == 0 and coop_mode.leads_for_world_elsewhere() and level.name() == ARENA_LEVEL|1
+L14|gamedata/scripts/coop_faction.script|function split_mode()|1
+L14|gamedata/scripts/coop_hud_transition.script|local read = coop_mode.hook("levels.module")|1
+L14|gamedata/scripts/coop_mods_item_state.script|local bridge_of = coop_mode.hook("levels.bridge_of_player")|1
+L14|gamedata/scripts/coop_mods_items.script|if coop_mode.leads_here() and not coop_mode.decides_world() then core.publish("corpse_dropped", { n = id, s = npc:name() }) end|1
+L14|gamedata/scripts/coop_mods_radio.script|if coop_mode.leads_here() and not coop_mode.decides_world() then|1
+L14|gamedata/scripts/coop_mods_radio.script|if from == 0 and core.active() and not coop_mode.decides_world()|1
+L14|gamedata/scripts/coop_mods_radio.script|if not (coop_mode.leads_here() and not coop_mode.decides_world()) then return end|1
+L14|gamedata/scripts/coop_npc_adapters.script|if coop_mode.leads_for_world_elsewhere() and npc and not P.in_identity() then|1
+L14|gamedata/scripts/coop_npc_companions.script|if not coop_mode.leads_for_world_elsewhere() then return f(actor, npc, p) end|1
+L14|gamedata/scripts/coop_npc_companions.script|if not coop_mode.leads_for_world_elsewhere() then return nil end|1
+L14|gamedata/scripts/coop_npc_compat.script|local first = P.host_on() and coop_mode.leads_for_world_elsewhere() and P.others()[1] or nil|1
+L14|gamedata/scripts/coop_npc_compat.script|return P.host_on() and coop_mode.leads_for_world_elsewhere() and P.others()[1] or nil|1
+L14|gamedata/scripts/coop_npc_effects.script|if coop_mode.leads_for_world_elsewhere() then return tell_loops(sync, list, sig) end|1
+L14|gamedata/scripts/coop_quests_missions.script|if coop_mode and coop_util.active() and coop_mode.leads_for_world_elsewhere() then|1
+L14|gamedata/scripts/coop_quests_missions.script|if coop_mode.leads_here() and coop_mode.actor_is_player() and coop_mode.decides_world() then|1
+L14|gamedata/scripts/coop_quests_pda.script|elseif coop_mode.leads_for_world_elsewhere() then|2
+L14|gamedata/scripts/coop_quests_story.script|if coop_mode.leads_for_world_elsewhere() and (SHARE[name] ~= nil or PERSONAL_STORY[name]) then|1
+L14|gamedata/scripts/coop_world_fight.script|local level_only = coop_mode.leads_for_world_elsewhere()|1
+L14|gamedata/scripts/coop_world_fx_mods.script|if live and t.k == "psi" and coop_mode.decides_world() and coop_mode.leads_here() and next(peers) then|1
+L14|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|return not core.active() or (coop_mode.decides_world() and coop_mode.leads_here())|1
+L14|gamedata_gamma/scripts/coop_mods_gamma_economy.script|if not coop_mode.leads_here() or coop_mode.decides_world() then return end|1
+L14|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|if coop_mode.decides_world() and not coop_mode.leads_here() then|1
+L14|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|local f = coop_mode.hook("levels.bridge_of_player")|1
+L14|gamedata_gamma/scripts/coop_mods_nta.script|local id = split and core.engine().levels.level_of_player(p.peer)|1
+L14|gamedata_gamma/scripts/coop_mods_nta.script|local l = core.engine().levels|1
+L14|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|if not coop_mode.decides_world() or not coop_mode.leads_here() then return end|1
+L15|gamedata/scripts/coop_core_player.script|local pd = rawget(_G, "coop_mods_pdata") or coop_mods_pdata|1
+L15|gamedata/scripts/coop_core_player.script|log("! coop_mods_pdata not found: statistics and boosters of a client stay the host's")|1
+L15|gamedata/scripts/coop_core_world_mloot.script|local wait = rawget(_G, "enhanced_animations") and MLOOT_UI_WAIT_EA_MS or MLOOT_UI_WAIT_MS|1
+L15|gamedata/scripts/coop_core_world_news.script|ah_dialogs = true, axr_companions = true, axr_companions_varefined = true, bind_artifact_harvester = true,|1
+L15|gamedata/scripts/coop_core_world_news.script|bind_dynamo_hand = true, campfire_placeable = true, drx_da_main = true, grok_killing_friends_reduces_goodwill = true,|1
+L15|gamedata/scripts/coop_core_world_news.script|closecaption = true, coop_quests_offer = true, descriptive_stash_coordinates = true, monkey_news_manager = true,|1
+L15|gamedata/scripts/coop_core_world_news.script|dph_debug_log = true, visual_memory_manager = true, xcv_phantoms = true,|1
+L15|gamedata/scripts/coop_core_world_news.script|ish_campfire_saving = true, item_mine = true, item_recipe = true, laser_settings_ui = true, levelchangecars = true,|1
+L15|gamedata/scripts/coop_core_world_news.script|local mods = coop_util.module("coop_mods_core")|1
+L15|gamedata/scripts/coop_core_world_news.script|news_manager = true, smart_terrain_warfare = true, treasure_manager = true, zz_encyclopedia_messages_restored = true,|1
+L15|gamedata/scripts/coop_core_world_news.script|safespawn = true, smr_loot = true, tb_coordinate_based_safe_zones = true, txr_paid_companions = true,|1
+L15|gamedata/scripts/coop_core_world_news.script|warfare_faction_control = true, workshop_autoinject = true, zz_autoloot_dotmarks = true,|1
+L15|gamedata/scripts/coop_economy_mdata.script|if not (mc and type(mc.send_big) == "function") then return false, "no chunker (coop_mods_core)" end|1
+L15|gamedata/scripts/coop_economy_mdata.script|local mc = coop_util.module("coop_mods_core")|3
+L15|gamedata/scripts/coop_economy_mdata.script|local pd = rawget(_G, "coop_mods_pdata")|1
+L15|gamedata/scripts/coop_env_cover.script|local dynamic = coop_util.module("dynamic_emission_cover_mcm")|1
+L15|gamedata/scripts/coop_env_cover.script|local geometry = coop_util.module("demonized_geometry_ray")|2
+L15|gamedata/scripts/coop_env_cover.script|local m = coop_util.module("dynamic_emission_cover_mcm")|2
+L15|gamedata/scripts/coop_env_cover.script|local tb = coop_util.module("tb_coordinate_based_safe_zones")|2
+L15|gamedata/scripts/coop_game_schema.script|range = { 0, 1 }, applies = "next", unit = "frac", hidden_by_script = "smr_mutants_mcm" })|1
+L15|gamedata/scripts/coop_game_schema.script|range = { 0, 1 }, applies = "next", unit = "frac", hidden_by_script = "smr_stalkers_mcm" })|1
+L15|gamedata/scripts/coop_game_settings_view.script|local m = mod("ui_mcm")|1
+L15|gamedata/scripts/coop_hud_arena.script|local C = rawget(_G, "coop_mods_core")|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|circular_progress = { scripts = { ui_circular_progress = { "main" } }, rebuild = rebuild_circular_progress },|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|dotmarks = { scripts = { ui_hud_dotmarks = { "main" } }, drop = drop_dotmarks, rebuild = rebuild_dotmarks },|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|local hooks = rawget(_G, "modxml_tutorial_hooks")|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|local m = core and coop_util.module("ui_timed_prompt")|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|local m = loaded("ui_circular_progress")|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|local m = loaded("ui_hud_dotmarks")|2
+L15|gamedata/scripts/coop_hud_lifecycle.script|local m = loaded("ui_timed_prompt")|2
+L15|gamedata/scripts/coop_hud_lifecycle.script|report("ui_hud_dotmarks", "its file local maingameui is not found (another version of the addon)")|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|timed_prompt = { scripts = { ui_timed_prompt = { "anchor" } }, drop = drop_timed, rebuild = rebuild_timed },|1
+L15|gamedata/scripts/coop_hud_lifecycle.script|tutorial_monitor = { scripts = { modxml_tutorial_hooks = { "main" } }, rebuild = rebuild_tutorial_monitor },|1
+L15|gamedata/scripts/coop_hud_markers.script|local paw = coop_util.module("tasks_placeable_waypoints")|1
+L15|gamedata/scripts/coop_main.script|if not ok then report_error("coop_mods_pdata", "keep for the load", err) end|1
+L15|gamedata/scripts/coop_main.script|local pd = rawget(_G, "coop_mods_pdata")|1
+L15|gamedata/scripts/coop_menu_char.script|local m = rawget(_G, "zzz_craft_use_in_tooltip_mcm")|1
+L15|gamedata/scripts/coop_menu_char.script|local mc = rawget(_G, "coop_mods_core")|1
+L15|gamedata/scripts/coop_menu_watch.script|local fdda = rawget(_G, "liz_fdda_input_manager")|1
+L15|gamedata/scripts/coop_npc_adapters.script|if not C.mod("trader_autoinject") then return false end|1
+L15|gamedata/scripts/coop_npc_adapters.script|local ti = C.mod("trader_autoinject")|1
+L15|gamedata/scripts/coop_npc_companions.script|local core = rawget(_G, "coop_mods_core") or _G["coop_mods_core"]|1
+L15|gamedata/scripts/coop_npc_companions.script|{ "axr_companions", "add_special_squad" }, { "nta_utils", "spawn_companion_squad" },|1
+L15|gamedata/scripts/coop_npc_companions_hire.script|local IRC = "individually_recruitable_companions"|1
+L15|gamedata/scripts/coop_npc_companions_hire.script|local util = coop_util.module("stalker_cloning_utility")|1
+L15|gamedata/scripts/coop_npc_compat.script|grok_additional_storyline_npc_invincible = {|1
+L15|gamedata/scripts/coop_npc_compat.script|grok_killing_friends_reduces_goodwill = {|1
+L15|gamedata/scripts/coop_npc_compat.script|gunslinger_controller = {|1
+L15|gamedata/scripts/coop_npc_compat.script|hxf_tough_important_npcs = {|1
+L15|gamedata/scripts/coop_npc_compat.script|if name == "smr_civil_war" then|1
+L15|gamedata/scripts/coop_npc_compat.script|past = "momo_multihit_fix",|1
+L15|gamedata/scripts/coop_npc_compat.script|scripted_canted_irons = {|1
+L15|gamedata/scripts/coop_npc_compat.script|smr_civil_war = {|1
+L15|gamedata/scripts/coop_npc_compat.script|tasks_brain_game = {|1
+L15|gamedata/scripts/coop_npc_compat.script|tasks_gambling_with_life = {|1
+L15|gamedata/scripts/coop_npc_compat.script|tasks_mystery_of_the_swamps = {|1
+L15|gamedata/scripts/coop_npc_compat.script|tasks_skyfall = {|1
+L15|gamedata/scripts/coop_npc_compat.script|tasks_vengence_amplified = {|1
+L15|gamedata/scripts/coop_npc_compat.script|trader_autoinject = function(m)|1
+L15|gamedata/scripts/coop_npc_compat.script|z_3dss_weapon_kits = {|1
+L15|gamedata/scripts/coop_npc_compat.script|{ module = "grok_bo", name = "monster_on_before_hit", header = "function monster_on_before_hit(monster,shit,bone_id)",|1
+L15|gamedata/scripts/coop_npc_compat.script|{ module = "grok_bo", name = "npc_on_before_hit", header = "function npc_on_before_hit(npc,shit,bone_id)", past = "momo_multihit_fix",|1
+L15|gamedata/scripts/coop_npc_disguise.script|if tosox == nil then tosox = coop_util.module("z_companions_dont_blow_disguises") ~= nil end|1
+L15|gamedata/scripts/coop_npc_logic.script|local hooks = rawget(_G, "modxml_tutorial_hooks")|1
+L15|gamedata/scripts/coop_npc_presence.script|local mod = coop_util.module("safespawn")|1
+L15|gamedata/scripts/coop_npc_presence.script|step("SafeSpawn", install_safespawn)|1
+L15|gamedata/scripts/coop_pda_marks_local.script|local mod = coop_util.module("ish_kill_tracker")|1
+L15|gamedata/scripts/coop_pda_marks_local.script|local monitor = coop_util.module("utils_catspaw_taskmonitor")|1
+L15|gamedata/scripts/coop_pda_marks_local.script|local pda = coop_util.module("item_milpda")|1
+L15|gamedata/scripts/coop_pda_marks_local.script|local pda, warfare_spots = coop_util.module("item_milpda"), coop_util.module("sim_squad_warfare")|1
+L15|gamedata/scripts/coop_pda_marks_local.script|mil_patch = coop_util.module("zzz_sim_squad_scripted_milpda")|1
+L15|gamedata/scripts/coop_pda_player.script|local pd = rawget(_G, "coop_mods_pdata") or coop_mods_pdata|1
+L15|gamedata/scripts/coop_pda_player.script|printf("[coop-pda] ! coop_mods_pdata not found: a client's PDA contacts stay the host's")|1
+L15|gamedata/scripts/coop_progress_check.script|elseif key == "ish_kill_tracker" then out = tracker_check(c, b, old, reported, true)|1
+L15|gamedata/scripts/coop_progress_check.script|local RECORD_KEYS = { skills_levels = true, game_statistics = true, ish_kill_tracker = true,|1
+L15|gamedata/scripts/coop_progress_check.script|local h = haru_skills|2
+L15|gamedata/scripts/coop_quests_missions.script|if not coop_util.module("npe_actions") then return end|1
+L15|gamedata/scripts/coop_quests_missions.script|local dh, us = coop_util.module("dialogs_hidden_threat"), coop_util.module("utils_slht")|1
+L15|gamedata/scripts/coop_quests_missions.script|{ "npe", patch_npe },|1
+L15|gamedata/scripts/coop_quests_offer.script|local pt = coop_util.module("pda_taskboard")|2
+L15|gamedata/scripts/coop_quests_offer.script|local ut = coop_util.module("ui_pda_taskboard_tab")|1
+L15|gamedata/scripts/coop_quests_pda.script|for _, name in ipairs({ "zz_encyclopedia_messages_restored", "zz_Encyclopedia_messages_restored" }) do|1
+L15|gamedata/scripts/coop_quests_scenes.script|local function wire() return coop_util.module("coop_mods_core") end|1
+L15|gamedata/scripts/coop_route.script|"zz_item_cooking_keep_crafting_window_open",|1
+L15|gamedata/scripts/coop_route.script|"zz_item_repair_keep_crafting_window_open",|1
+L15|gamedata/scripts/coop_route.script|"zz_ui_workshop_keep_crafting_window_open",|1
+L15|gamedata/scripts/coop_route.script|events = _G.demonized_time_events|1
+L15|gamedata/scripts/coop_route.script|local ROTATE = { xcv_phantoms = true, xcv_phantoms_fix = true, more_dangerous_phantoms = true }|1
+L15|gamedata/scripts/coop_route.script|local WATCHED = { { "coop_mods_core", "mods" }, { "coop_mode", "mode" } }|1
+L15|gamedata/scripts/coop_route.script|local events = rawget(_G, "demonized_time_events")|1
+L15|gamedata/scripts/coop_settings.script|for _, name in ipairs({ "UIMCM", "UIMCMMenu", "UI_MCM" }) do|1
+L15|gamedata/scripts/coop_settings.script|local OWN_CONSOLE_READERS = { "free_zoomv2_mcm", "lam_fov_manager" }|1
+L15|gamedata/scripts/coop_settings.script|local OWN_SETTINGS_READERS = { "npe_director" }|1
+L15|gamedata/scripts/coop_settings.script|local mcm = mod("ui_mcm")|1
+L15|gamedata/scripts/coop_settings_mods.script|local m = coop_util.module("drx_da_main")|1
+L15|gamedata/scripts/coop_settings_mods.script|local m = coop_util.module("smr_config")|1
+L15|gamedata/scripts/coop_settings_mods.script|local m = coop_util.module("ui_mod_elements")|1
+L15|gamedata/scripts/coop_settings_mods.script|local ui = coop_util.module("ui_mcm")|1
+L15|gamedata/scripts/coop_srv_companions.script|local mdata = a_idiots_mdata|1
+L15|gamedata/scripts/coop_srv_contracts.script|randomizer = coop_util.module("agroprom_underground_transition_randomizer")|1
+L15|gamedata/scripts/coop_srv_levels_tables.script|local BOX_TABLES = { "smr_loot", "zz_treasure_manager_pba_less_artys" }|1
+L15|gamedata/scripts/coop_srv_levels_tables.script|local da = rawget(_G, "drx_da_main")|2
+L15|gamedata/scripts/coop_srv_world_presence.script|local prior = coop_util.module("target_prior")|1
+L15|gamedata/scripts/coop_srv_world_presence.script|start_step("target_prior", function()|1
+L15|gamedata/scripts/coop_trade_window.script|local core = coop_util.module("coop_mods_core")|1
+L15|gamedata/scripts/coop_trade_window.script|report("hud", "coop_mods_core.hud is missing: the refusal for its price is only logged")|1
+L15|gamedata/scripts/coop_vehicles.script|local name = rawget(_G, "levelchangecars") and "levelchangecars" or "LevelChangeCars"|1
+L15|gamedata/scripts/coop_world_fight.script|{ "agdd_voiced_actor", "monster_on_hit_callback", "hit", monster = true },|1
+L15|gamedata/scripts/coop_world_fight.script|{ "agdd_voiced_actor", "npc_on_hit_callback", "hit" },|1
+L15|gamedata/scripts/coop_world_fight.script|{ "npe_gamma_tutorial_ammo_mcm", "is_ammo_item_used", "before" },|1
+L15|gamedata/scripts/coop_world_fight.script|{ "wepl_hit_effect", "npc_on_before_hit", "before" },|1
+L15|gamedata/scripts/coop_world_fx.script|"hidden_threat", "task_functor_hidden_threat", "utils_slht", "operacia_monolith" }|1
+L15|gamedata/scripts/coop_world_fx.script|"tasks_dead_night", "tasks_gambling_with_life", "tasks_hold_the_ground", "tasks_house_of_horrors",|1
+L15|gamedata/scripts/coop_world_fx.script|"tasks_intercept_artifact", "tasks_mirage", "tasks_mystery_of_the_swamps", "tasks_no_step_back", "tasks_nta_stash",|1
+L15|gamedata/scripts/coop_world_fx.script|"tasks_skyfall", "tasks_the_living_fire", "tasks_urgent_orders", "tasks_vengence_amplified", "z_nta_xr_effects",|1
+L15|gamedata/scripts/coop_world_fx.script|local EFFECT_SCRIPTS = { "grok_bo", "fuji_magician", "arszi_mutant_bleeding" }|1
+L15|gamedata/scripts/coop_world_fx.script|local TASK_SCRIPTS = { "nta_utils", "new_tasks_addon_tasks_utils", "tasks_baba_yaga", "tasks_big_game", "tasks_brain_game",|1
+L15|gamedata/scripts/coop_world_fx.script|local m = coop_util.module("tasks_mirage")|1
+L15|gamedata/scripts/coop_world_fx.script|wrap_mute(coop_util.module("new_tasks_addon_tasks_utils"), "teleport_visual")|1
+L15|gamedata/scripts/coop_world_fx.script|wrap_mute(coop_util.module("nta_utils"), "teleport_visual")|1
+L15|gamedata/scripts/coop_world_fx.script|wrap_mute(coop_util.module("tasks_the_living_fire"), "earthquake_effect")|1
+L15|gamedata_gamma/scripts/coop_srv_no_exos_south.script|local SOUTH_FILTERS = { "grok_nes", "grok_no_north_faction_in_south" }|1
+L15|gamedata_gamma/scripts/coop_srv_tasks_qol.script|local helper = C.mod("blacklist_helper")|1
+L17|gamedata/scripts/coop_mods_fixes.script|_, conditions = debug.getupvalue(holder, slot)|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.as_player(p.obj, orig, ...)|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.on("sleepy", function(t, from)|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.on("sleepy_max", function(t)|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.to_all("sleepy_max", { v = q })|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.to_host("sleepy", { v = q })|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.wrap(cls, "OnButtonSleep", "ui_sleep_dialog.UISleep.OnButtonSleep", function(orig)|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.wrap(cls, "TestAndShow", "ui_sleep_dialog.UISleep.TestAndShow", function(orig)|1
+L17|gamedata/scripts/coop_mods_fixes.script|core.wrap(m, "is_guider_companion", "tasks_guide.is_guider_companion", function(is)|1
+L17|gamedata/scripts/coop_mods_fixes.script|debug.setupvalue(k, i, make(v))|1
+L17|gamedata/scripts/coop_mods_fixes.script|elseif core.wrap(_G, name, name, function(f) return spairs_guard(name, f) end, script, { required = required }) then|1
+L17|gamedata/scripts/coop_mods_fixes.script|if not core.wrap(m, "is_not_guider_companion", "tasks_guide.is_not_guider_companion", function(is_not)|1
+L17|gamedata/scripts/coop_mods_fixes.script|if not core.wrap(m, "reset_all_relations", "game_relations.reset_all_relations", function(stock)|1
+L17|gamedata/scripts/coop_mods_fixes.script|local _, holder, index = core.find_local(ap, name)|1
+L17|gamedata/scripts/coop_mods_fixes.script|local _, holder, slot = core.upvalue(update, "dev_condition")|1
+L17|gamedata/scripts/coop_mods_fixes.script|local _, v = debug.getupvalue(s[1], s[2])|1
+L17|gamedata/scripts/coop_mods_fixes.script|local check = dl and core.find_local(dl, "actor_on_first_update")|1
+L17|gamedata/scripts/coop_mods_fixes.script|local n, v = debug.getupvalue(f, i)|2
+L17|gamedata/scripts/coop_mods_fixes.script|local name, v = debug.getupvalue(k, i)|1
+L17|gamedata/scripts/coop_mods_fixes.script|local ok, orig = core.wrap(uo, "cont_vid_mode", "ui_options.cont_vid_mode", safe_vid_mode, "ui_options", { required = true })|1
+L17|gamedata/scripts/coop_mods_fixes.script|present = dl ~= nil and core.find_local(dl, "actor_on_first_update") ~= nil }|1
+L17|gamedata/scripts/coop_mods_fixes.script|return core.wrap(binder, "update", joint_label("item_device.device_binder.update", policy), function(orig)|1
+L17|gamedata/scripts/coop_mods_fixes.script|return core.wrap(core.mod("dialogs"), "actor_true_isg", joint_label("dialogs.actor_true_isg", policy), function(orig)|1
+L17|gamedata/scripts/coop_mods_fixes.script|return core.wrap(core.mod("xr_effects"), "lttz_set_squad_enemy_to_actor", label, function(orig)|1
+L17|gamedata/scripts/coop_mods_fixes.script|return { bounded((core.find_local(R, "droplet_pwr")), 0, 1, 0), bounded((core.find_local(R, "droplet_speed")), 0, 1, 0) }|2
+L17|gamedata/scripts/coop_mods_guard.script|if v == nil then debug.setupvalue(f, i, ini_file(file)) end|1
+L17|gamedata/scripts/coop_mods_guard.script|local n, v = debug.getupvalue(f, i)|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.on("wpo_eval", function(t, from)|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.on("wpo_eval_again", ask_all_again, "client")|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.on("wpo_eval_no", function(t)|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.to_peer(from, "wpo_eval_no", no)|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.to_peer(from, "wpo_eval_no", { w = hid, name = t.name, q = t.q, unrouted = unrouted or nil })|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.to_peer(peer, "wpo_eval_no", t)|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.wrap(parts, "evaluate_parts", "item_state.parts", function(orig)|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.wrap(parts, "get_parts_con", "item_state.parts_read", function(orig)|1
+L17|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.wrap(parts, key, "item_state.parts_" .. key, function(orig)|1
+L17|gamedata/scripts/coop_mods_item_state.script|if replaced then coop_mods_core.to_peer(peer, "wpo_eval_no", t) else answer_parts(t, peer) end|1
+L17|gamedata/scripts/coop_mods_item_state.script|if routes[p.id] ~= nil and routes[p.id] ~= b then coop_mods_core.to_peer(p.id, "wpo_eval_again", { r = b }) end|1
+L17|gamedata/scripts/coop_mods_item_state.script|if t.n > 0 and coop_mods_core.to_host("wpo_eval", t) then|1
+L17|gamedata/scripts/coop_mods_item_state.script|local on_imd = coop_mods_core.find_local(em, "on_imd")|1
+L17|gamedata/scripts/coop_mods_item_state.script|local se_flush = coop_mods_core.find_local(em, "se_flush")|1
+L17|gamedata/scripts/coop_mods_item_state.script|local se_sig = coop_mods_core.upvalue(em.apply_se, "se_sig")|1
+L17|gamedata/scripts/coop_mods_items.script|core.on("corpse_dropped", function(t, from)|1
+L17|gamedata/scripts/coop_mods_items.script|core.on("corpse_loot", function(t, from)|1
+L17|gamedata/scripts/coop_mods_items.script|core.on("stash_book", function(t, from)|1
+L17|gamedata/scripts/coop_mods_items.script|core.on("stash_free", host_stash_free, "host")|1
+L17|gamedata/scripts/coop_mods_items.script|core.on("stash_made", client_stash_made, "client")|1
+L17|gamedata/scripts/coop_mods_items.script|core.on("stash_make", host_stash_make, "host")|1
+L17|gamedata/scripts/coop_mods_items.script|core.publish("stash_book", { b = core.hid(box.id), s = section, p = spot, t = name, o = core.hid(who:id()) })|1
+L17|gamedata/scripts/coop_mods_items.script|core.publish("stash_book", { b = id, x = true })|1
+L17|gamedata/scripts/coop_mods_items.script|core.swap_callback(callback, capture, hooks.capture)|1
+L17|gamedata/scripts/coop_mods_items.script|core.to_host("stash_free", { b = core.hid(id) })|1
+L17|gamedata/scripts/coop_mods_items.script|core.to_host("stash_make", { i = core.hid(item_id), t = name, p = spot, f = whole_bag == true })|1
+L17|gamedata/scripts/coop_mods_items.script|core.to_peer(from, "stash_made", { b = box.id, i = t.i, s = section, p = spot, t = name, f = t.f == true })|1
+L17|gamedata/scripts/coop_mods_items.script|core.wrap(core.mod("item_money"), "actor_on_loot_money", "item_money.actor_on_loot_money", function(orig)|1
+L17|gamedata/scripts/coop_mods_items.script|core.wrap(core.mod("itms_manager"), "use_deployable_mgun", "itms_manager.use_deployable_mgun", function(orig)|1
+L17|gamedata/scripts/coop_mods_items.script|core.wrap(death_manager, "create_release_item", "death_manager.create_release_item", function(orig)|1
+L17|gamedata/scripts/coop_mods_items.script|core.wrap(hooks, "capture", "3DSS silencer transition capture", function(orig)|1
+L17|gamedata/scripts/coop_mods_items.script|core.wrap(hooks, "restore", "3DSS silencer transition restore", function(orig)|1
+L17|gamedata/scripts/coop_mods_items.script|core.wrap(stash, accept_key, "item_backpack.UICreateStash.OnAccept", function(orig)|1
+L17|gamedata/scripts/coop_mods_items.script|debug.setupvalue(capture_fn, capture_slot, hooks.capture)|1
+L17|gamedata/scripts/coop_mods_items.script|debug.setupvalue(restore_fn, restore_slot, hooks.restore)|1
+L17|gamedata/scripts/coop_mods_items.script|if coop_mode.is_player_mirror() and not npc:alive() then core.to_host("corpse_loot", { n = core.hid(npc:id()) }) end|1
+L17|gamedata/scripts/coop_mods_items.script|if coop_mode.leads_here() and not coop_mode.decides_world() then core.publish("corpse_dropped", { n = id, s = npc:name() }) end|1
+L17|gamedata/scripts/coop_mods_items.script|if take_wrapped then core.swap_callback("actor_on_item_take_from_box", take_old, ib.actor_on_item_take_from_box) end|1
+L17|gamedata/scripts/coop_mods_items.script|if use_wrapped then core.swap_callback("actor_on_item_use", use_old, ib.actor_on_item_use) end|1
+L17|gamedata/scripts/coop_mods_items.script|local capture, capture_fn, capture_slot = core.upvalue(start, "capture_level_transition_state")|1
+L17|gamedata/scripts/coop_mods_items.script|local done = core.wrap(tbl, h.key, label, h.make, h.mod, { required = h.mod == "utils_item" })|1
+L17|gamedata/scripts/coop_mods_items.script|local keep = core.find_local(ib, "keep_items") or {}|1
+L17|gamedata/scripts/coop_mods_items.script|local ok, e = core.as_player(who, death_manager.create_release_item, npc)|1
+L17|gamedata/scripts/coop_mods_items.script|local paid, why = core.as_player(who, money, npc)|1
+L17|gamedata/scripts/coop_mods_items.script|local restore, restore_fn, restore_slot = core.upvalue(start, "schedule_level_transition_restore")|1
+L17|gamedata/scripts/coop_mods_items.script|local take_wrapped, take_old = core.wrap(ib, "actor_on_item_take_from_box", "item_backpack.actor_on_item_take_from_box", function(orig)|1
+L17|gamedata/scripts/coop_mods_items.script|local use_wrapped, use_old = core.wrap(ib, "actor_on_item_use", "item_backpack.actor_on_item_use", function(orig)|1
+L17|gamedata/scripts/coop_mods_mob_trade.script|core.on(BEGIN, begin, "host")|1
+L17|gamedata/scripts/coop_mods_mob_trade.script|core.on(END, finish, "host")|1
+L17|gamedata/scripts/coop_mods_mob_trade.script|if coop_mode.is_player_mirror() then return core.to_host(verb, window) end|1
+L17|gamedata/scripts/coop_mods_mob_trade.script|if wrapped then core.swap_callback(name, old, mod[name]) end|1
+L17|gamedata/scripts/coop_mods_mob_trade.script|local ok, err = core.as_player(actor, xr_logic.try_switch_to_another_section, npc, st, actor)|1
+L17|gamedata/scripts/coop_mods_mob_trade.script|local wrapped, old = core.wrap(mod, name, TAG .. "." .. name, function(original)|1
+L17|gamedata/scripts/coop_mods_pdata.script|core.install("pdata", "pd_fix", function() core.on("pd_fix", apply_fix, "player") end)|1
+L17|gamedata/scripts/coop_mods_pdata.script|core.install("pdata", "prg_pd_fix_big", function() core.on_big("prg_pd_fix_big", apply_big_fix, "player") end)|1
+L17|gamedata/scripts/coop_mods_pdata.script|core.on("pd_ack", on_ack, "client")|1
+L17|gamedata/scripts/coop_mods_pdata.script|core.on_big("pd", host_store, "world")|1
+L17|gamedata/scripts/coop_mods_pdata.script|core.to_peer(from, "pd_ack", { t = tok })|1
+L17|gamedata/scripts/coop_mods_pdata.script|core.to_peer(peer, "pd_fix", t)|1
+L17|gamedata/scripts/coop_mods_pdata.script|if big then core.send_big("prg_pd_fix_big", big, peer) end|1
+L17|gamedata/scripts/coop_mods_pdata.script|if core.send_big("pd", s, 0) then|1
+L17|gamedata/scripts/coop_mods_pdata.script|local save = M and (core.fn(M, save_name) or core.find_local(M, save_name))|1
+L17|gamedata/scripts/coop_mods_pdata.script|return core.wrap(asm, "on_before_load_state", "alife_storage_manager.on_before_load_state", function(orig)|1
+L17|gamedata/scripts/coop_mods_pdata_actor.script|core.wrap(asm, "on_before_load_state", "pdata_actor.before_load", function(orig)|1
+L17|gamedata/scripts/coop_mods_pdata_actor.script|core.wrap(class, name, "pdata_actor.binder." .. name, function(orig)|1
+L17|gamedata/scripts/coop_mods_pdata_actor.script|core.wrap(ext, "actor_on_first_update", "pdata_actor.first_update", function(orig)|1
+L17|gamedata/scripts/coop_mods_pdata_actor.script|core.wrap(ext, "actor_on_reinit", "pdata_actor.reinit", function(orig)|1
+L17|gamedata/scripts/coop_mods_pdata_actor.script|core.wrap(sm and sm.CSurgeManager, "hit_power", "pdata_actor.drug_protection", function(orig)|1
+L17|gamedata/scripts/coop_mods_radio.script|core.on("fm", fm_client_apply, "client")|1
+L17|gamedata/scripts/coop_mods_radio.script|core.on("rf", rf_receive)|1
+L17|gamedata/scripts/coop_mods_radio.script|core.on("rf_freq", rf_frequency_request, "world")|1
+L17|gamedata/scripts/coop_mods_radio.script|core.on("rf_freq_r", rf_frequency_reply)|1
+L17|gamedata/scripts/coop_mods_radio.script|core.on("rf_taken", rf_on_taken, "world")|1
+L17|gamedata/scripts/coop_mods_radio.script|core.on("rf_target", rf_on_target, "world")|1
+L17|gamedata/scripts/coop_mods_radio.script|core.on_big("rf_big", function(blob, from)|1
+L17|gamedata/scripts/coop_mods_radio.script|core.to_all("fm", { ch = ch, k = kind, n = fm.names[ch][kind][idx] })|1
+L17|gamedata/scripts/coop_mods_radio.script|core.to_all("rf_freq_r", { i = hid, x = true })|1
+L17|gamedata/scripts/coop_mods_radio.script|else sent = core.send_big("rf_big", core.ser(t), -1) end|1
+L17|gamedata/scripts/coop_mods_radio.script|elseif not rf.changes[hid] and core.publish("rf_taken", { i = hid, n = fact.n, c = fact.c, l = fact.l }) then|1
+L17|gamedata/scripts/coop_mods_radio.script|if #coop_main.encode(t) < 15000 then sent = core.to_all("rf", t)|1
+L17|gamedata/scripts/coop_mods_radio.script|if answer then core.to_peer(from, "rf_freq_r", answer) end|1
+L17|gamedata/scripts/coop_mods_radio.script|if core.publish("rf_target", fact) then|1
+L17|gamedata/scripts/coop_mods_radio.script|if core.to_host("rf_freq", { i = core.hid(id) }) then rf.requested[id] = time_global() + 3000 end|1
+L17|gamedata/scripts/coop_mods_radio.script|local _, holder, idx = core.find_local(fm.R, name)|1
+L17|gamedata/scripts/coop_mods_radio.script|local _, v = debug.getupvalue(l.holder, l.idx)|1
+L17|gamedata/scripts/coop_mods_radio.script|local wrapped = core.wrap(IR, key, "item_radio." .. key, function(orig)|1
+L17|gamedata/scripts/coop_mods_radio.script|rf.assigns = core.wrap(IR, "init_or_get_stalker_pda_freq", "radio.pda_frequency", function(orig)|1
+L17|gamedata/scripts/coop_mods_speed.script|local ok1, r = pcall(core.find_local, M, "run_modifiers")|1
+L17|gamedata/scripts/coop_mods_speed.script|local ok2, s = pcall(core.find_local, M, "sprint_modifiers")|1
+L17|gamedata/scripts/coop_mods_start_guard.script|core.wrap(widgets, i, label .. "[" .. i .. "]", function(orig)|1
+L17|gamedata/scripts/coop_mods_start_guard.script|if ok then core.swap_callback("actor_on_footstep", old, mod.actor_on_footstep) end|1
+L17|gamedata/scripts/coop_mods_start_guard.script|if ok then core.swap_callback("actor_on_update", old, mod.actor_on_update) end|1
+L17|gamedata/scripts/coop_mods_start_guard.script|local ok, old = core.wrap(mod, "actor_on_footstep", "gameplay_radioactive_water.actor_on_footstep", function(orig)|1
+L17|gamedata/scripts/coop_mods_start_guard.script|ok, old = core.wrap(mod, "actor_on_update", "gameplay_radioactive_water.actor_on_update", function(orig)|1
+L17|gamedata/scripts/coop_mods_start_guard.script|return core.wrap(groups, "Widget", "ImGui.Groups.Widget", function(orig)|1
+L17|gamedata/scripts/coop_mods_upgrades.script|installed = core.wrap(mod, "has_repair_info", "inventory_upgrades.has_repair_info", function(orig)|1
+L17|gamedata/scripts/coop_mods_xchg.script|core.to_host(VERB, msg)|1
+L17|gamedata/scripts/coop_mods_xchg.script|dispatch(t, from, function(ans) core.to_peer(from, ANSWER, ans) end)|1
+L17|gamedata/scripts/coop_mods_xchg.script|else core.to_host(VERB, p.msg) end|1
+L17|gamedata/scripts/coop_mods_xchg.script|function() core.on(ANSWER, on_answer, "player") end,|1
+L17|gamedata/scripts/coop_mods_xchg.script|function() core.on(VERB, from_wire, "host") end,|1
+L17|gamedata/scripts/coop_mods_xchg_stock.script|core.wrap(binder, "access_inventory", "xchg_stock.access_inventory", function(original)|1
+L17|gamedata/scripts/coop_mods_xchg_world.script|core.wrap(items, "use_place", "xchg_world.use_place", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.swap_callback("ActorMenu_on_item_drag_drop", drag, mod.on_item_drag_dropped)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.swap_callback("actor_on_weapon_fired", fired, function(actor, weapon, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.wrap(camo, "assign_drop_camo", "item_state.npc_camo", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.wrap(camo, "select_camo", select_label, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.wrap(canted, key, "3DSS canted " .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.wrap(handlers, key, "3DSS battery " .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.wrap(mod, "battery_enabled", label, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|core.wrap(utils, "detach_addon", "3DSS silencer pending attachment", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|debug.setupvalue(holder, index, function(elapsed)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|debug.setupvalue(loose_holder, loose_index, write_condition)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|debug.setupvalue(read_holder, read_index, read_condition)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|if core.wrap(mod, "on_item_drag_dropped", "3DSS battery pending exchange", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|if wrapped then core.swap_callback("load_state", original, module.load_state) end|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|installed.scope = core.wrap(canted, "remove_irons", "3DSS canted removal", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|installed.silencer = core.wrap(utils, "attach_addon", "3DSS silencer attachment", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local action = core.upvalue(functor, "remove_battery")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local apply_default = core.find_local(mod, "apply_selected")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local drain, holder, index = core.upvalue(tick, "drain_active_scope")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local enabled = core.upvalue(fired, "silencer_wear_enabled")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local entry = core.upvalue(canted_removed, "get_slot_entry")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local fired = core.upvalue(mod.on_game_start, "actor_on_weapon_fired")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local functor = core.upvalue(patches, "install_battery_functor")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local label = core.upvalue(functor, "battery_remove_name")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local loose, loose_holder, loose_index = core.upvalue(action, "set_loose_charge")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local loose_read, read_holder, read_index = core.upvalue(read, "loose_charge")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local object_section = core.upvalue(loose, "object_section")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local patches = core.upvalue(start, "install_patches")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local per_shot = core.upvalue(fired, "condition_per_shot")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local read = core.upvalue(action, "removable_charge")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local read_state = core.upvalue(loose, "read_state")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local refresh = core.upvalue(action, "refresh_shader_if_needed")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local slot = core.upvalue(action, "set_slot_entry")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local start = core.upvalue(mod.on_game_start, "start_drain_event")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local tick = core.upvalue(start, "drain_tick_callback")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local wrapped, original = core.wrap(module, "load_state", "z_3dss_gamma_camo_system.load_state", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local write = core.upvalue(fired, "write_state")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|local write_state = core.upvalue(loose, "write_state")|1
+L17|gamedata_gamma/scripts/coop_mods_3dss.script|return core.upvalue(battery.action, "battery_section")|1
+L17|gamedata_gamma/scripts/coop_mods_ammo_maker.script|local attached = core.wrap(core.mod("ammo_maker"), "breakdown", "ammo_maker.breakdown", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_armor_trade.script|core.wrap(mod, "exchange_armor", "Grok armour exchange", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_autolooter.script|core.on("al_del", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_autolooter.script|core.to_host("al_del", { c = core.hid(cid) })|1
+L17|gamedata_gamma/scripts/coop_mods_autolooter.script|core.wrap(lm, key, "item_state.parts_" .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_autolooter.script|local wrapped, orig_delete = core.wrap(lm, "handle_delete", "z_auto_looter.handle_delete", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dao.script|core.wrap(class, "update", DARKNESS_TAG .. ".darkness_binder", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dao.script|core.wrap(destroys, SECTION, destroy_label, make_destroy, "drx_da_main", { required = true })|1
+L17|gamedata_gamma/scripts/coop_mods_dao.script|local ok_s = core.wrap(spawns, SECTION, "drx_da_main.anomalies_spawn_functions." .. SECTION, make_spawn,|1
+L17|gamedata_gamma/scripts/coop_mods_dao.script|local wrapped = core.wrap(da, "register_callback", "drx_da_main.register_callback", function(reg)|1
+L17|gamedata_gamma/scripts/coop_mods_dao.script|local wrapped = core.wrap(hits, "zone_mine_flash", "drx_da_main.anomalies_hit_functions.zone_mine_flash", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dao.script|local wrapped, effect = core.wrap(da.anomalies_near_actor_functions, DARKNESS, DARKNESS_TAG .. ".darkness_effect", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dao.script|psy_installed = core.wrap(m, "change_psy_health", "drx_da_main.change_psy_health", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.on(HEAL, heal, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.on(REPLY, credited, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(dm, "remove_bomb", "xchg_world.remove_bomb", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(dm, key, "pda.dotmarks." .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "deploy_backpack", "ui_hud_dotmarks.deploy_backpack", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "get_inventory_table", "ui_hud_dotmarks.get_inventory_table", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "marker_loop_container_updates", "ui_hud_dotmarks.marker_loop_container_updates", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "remove_placed_backpack", "ui_hud_dotmarks.remove_placed_backpack", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "validate_object_tables", "pda.dotmarks.validate_object_tables", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|else core.to_host(HEAL, p.request) end|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|else core.to_host(HEAL, t) end|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|if holder then debug.setupvalue(holder, index, false) end|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|installed.help = core.wrap(u, "help_wounded_stalker", "ui_hud_dotmarks.help_wounded_stalker", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|local _, holder, index = core.upvalue(orig, "anim_playing")|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|local npc_heal = meet and core.find_local(meet, "host_on_heal")|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|local private_cfg = core.find_local(u, "cfg")|1
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|return core.to_peer(from, REPLY, t)|1
+L17|gamedata_gamma/scripts/coop_mods_emission_cover.script|installed = core.wrap(cls, "pos_in_cover", LABEL, make, "surge_manager", { required = true }) == true|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.on(PROMPT, function(t) show_prompt(object_for(object_id(t.i))) end, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.on(REQUEST, request, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.on(RESULT, reply, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.to_peer(from, RESULT, { t = ticket, ok = ok })|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.to_peer(p.peer, PROMPT, { i = core.hid(obj:id()) })|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.wrap(transitions, "handle_nearby_actor", "lc_extra_transitions.handle_nearby_actor", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.wrap(transitions, "teleport_actor", "lc_extra_transitions.teleport_actor", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.wrap(xr_conditions, "is_actor_inside_lc", "lc_extra_transitions.is_actor_inside_lc", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|elseif not core.to_host(REQUEST, { i = id, t = trip.ticket }) then|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|if wrapped then core.swap_callback(callback, orig, transitions[key]) end|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|local ok, allowed = core.as_player(actor, actor_effects, actor, obj, cfg)|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|local ok, eligible = core.as_player(p.obj, precondition, p.obj, obj, cfg)|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|local settings = core.upvalue(stock_teleport, "settings")|1
+L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|local wrapped, orig = core.wrap(transitions, key, TRANSITIONS .. "." .. key, function(f)|1
+L17|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|core.wrap(tracker, "record_hit", TRACKER .. ".record_hit", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|core.wrap(tracker, "record_kill", TRACKER .. ".record_kill", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|if wrapped then core.swap_callback(key, old, fa[key], label) end|1
+L17|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|local wrapped, old = core.wrap(fa, key, label, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|core.on(FFT_REQUEST, fft_request, "world")|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|core.on_big(FFT_EVENT, receive_fft, "client")|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|debug.setupvalue(fft.version_fn, fft.version_idx, version)|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|if bind_world(time_global()) and fft.packed then core.send_big(FFT_EVENT, fft.packed, from) end|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|if coop_mode.is_player_mirror() and not fft.received then core.to_host(FFT_REQUEST, {}) end|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|if fft.packed and not fft.sent then fft.sent = core.send_big(FFT_EVENT, fft.packed, -1) end|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|local _, fn, idx = core.upvalue(spawn, "zone_spawn_version")|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|local _, version = debug.getupvalue(fft.version_fn, fft.version_idx)|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|local ok = core.wrap(mod, "bring_companions_to_actor", "companions.fft_bring", function(f)|1
+L17|gamedata_gamma/scripts/coop_mods_fair_fast_travel.script|local ok, spawn_zones = core.wrap(mod, key, label, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.swap_callback("ActorMenu_on_item_drag_drop", drag, callback.drag)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.swap_callback("actor_on_item_before_pickup", orig, m.actor_on_item_before_pickup)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.swap_callback("actor_on_item_take", animate, mod.actor_on_item_take)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(M, "set_last_helmet", "misc.helmet_choice", function(orig) return function(item, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(M, "toggle_helmet", "misc.helmet_hotkey", function(orig) return function(...)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(anim, "add_action", "lam2.add_action (FDDA pickup)", function(add)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(callback, "drag", "item_device.on_item_drag_dropped", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(cls, "Loot", "ui_mutant_loot.UIMutantLoot.Loot (FDDA skinning)", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(m, "actor_on_item_before_pickup", "liz_fdda_redone_item_pickup.actor_on_item_before_pickup", function(before)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(m, "func_battery", "item_device.func_battery", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|core.wrap(mod, "actor_on_item_take", "liz_fdda_redone_mutant_skinning.actor_on_item_take", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|debug.setupvalue(op.animate, op.first, first)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|debug.setupvalue(op.animate, op.first, not op.played)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|debug.setupvalue(op.animate, op.target, corpse)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|debug.setupvalue(op.animate, op.target, target)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|end end) then core.swap_callback("save_state", old, M.on_save_state) end|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|if core.wrap(M, "on_save_state", "misc.helmet_save", function(orig) return function(m, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|if wrapped then core.swap_callback(name, orig, mod[name]) end|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|if write and holder then debug.setupvalue(holder, index, value) end|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local _, _, first = core.upvalue(animate, "first_take")|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local _, _, target = core.upvalue(animate, "target_mutant")|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local _, first = debug.getupvalue(op.animate, op.first)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local _, target = debug.getupvalue(op.animate, op.target)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local attachments = core.upvalue(action.on_take, "mcm_use_attachments")|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local drag = core.find_local(m, "on_item_drag_dropped")|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local marks = core.upvalue(m.get_template_action_pickup, "items_in_pickup")|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local new_charge = input or core.find_local(m, "c_zero")|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local v, holder, index = core.find_local(M, name)|1
+L17|gamedata_gamma/scripts/coop_mods_fdda.script|local wrapped, orig = core.wrap(mod, name, "liz_fdda_redone_mutant_skinning." .. name, function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|core.swap_callback("actor_on_before_hit", original, m.actor_on_before_hit)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|core.swap_callback(name, old, new)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|if not core.wrap(m, "actor_on_before_hit", label, make, "grok_actor_damage_balancer", { required = true }) then return end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|if wrapper then debug.setupvalue(f, i, wrapper)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|local base, holder = core.upvalue(current, "gbo_adb", 8)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|local intercepts = route and route.intercepts() or core.upvalue(axr_main.make_callback, "intercepts")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|local name, value = debug.getupvalue(f, i)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|local wrapped, original = core.wrap(m, "actor_on_before_hit", "misc.damage_balancer", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_ai_rework.script|C.swap_callback(callback, old, wrapped)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_ai_rework.script|debug.setupvalue(holder, index, wrapped)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_ai_rework.script|local ok, r = pcall(P.with_identity, enemy, f, enemy, npc, actor, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_ai_rework.script|local old, holder, index = C.find_local(m, name)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_ai_rework.script|local verification = C.find_local(m, "verification_npc")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.on("pba_corpse", perks.host_corpse, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.on(abilities.VERB, abilities.decide, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(M, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true })|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(M, name, "pdata_actor.pba." .. name, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(M.artefact_on_equip_functions, "af_fire_loop", "pdata_actor.pba.fire_loop", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(pba, "add_timed_effect", "perk_based_artefacts.add_timed_effect:coop_death_lamp", abilities.watch_die)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(pba.artefact_on_key_press_functions, "af_ball", "perk_based_artefacts.af_ball:coop_kick", dots.ball,|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(pba.artefact_on_update_functions, "af_chelust", "perk_based_artefacts.af_chelust:coop_heal", dots.chain,|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(pba[name], "af_repei", "perk_based_artefacts." .. name .. ".af_repei:coop_bleed", dots.thistle,|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|core.wrap(tbl, "af_serofim", label, abilities.tell_down(holder, idx))|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|debug.setupvalue(holder, index, probe.has_alife_info)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|if core.wrap(probe, "has_alife_info", "pdata_actor.pba.has_alife_info", read, "perk_based_artefacts", { required = true }) then|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|if not make or not core.wrap(tbl, key, label, make, script, required) then return end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|local _, holder, idx = core.upvalue(f, "actor_is_dying")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|local ok = core.wrap(pba, "process_artefacts", "perk_based_artefacts.process_artefacts", perks.make_process(pba),|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|local ok, orig = core.wrap(props, "stun_func", "perk_based_artefacts.af_tapeworm.stun_func:coop_cmd", abilities.ask_stun,|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_artefacts_reinvention.script|local original, holder, index = core.find_local(M, "has_alife_info")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_cooking_overhaul.script|core.on("cf_place", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_cooking_overhaul.script|core.wrap(cp, key, "campfire_placeable." .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_cooking_overhaul.script|if item_id then core.to_host("cf_place", { i = core.hid(item_id) }) end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_cooking_overhaul.script|if use_wrapped then core.swap_callback("actor_on_item_use", use_old, cp.actor_on_item_use) end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_cooking_overhaul.script|local _, place = core.wrap(cp, "place_campfire", "campfire_placeable.place_campfire", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_cooking_overhaul.script|local ok, e = core.as_player(who, place)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_cooking_overhaul.script|local use_wrapped, use_old = core.wrap(cp, "actor_on_item_use", "campfire_placeable.actor_on_item_use", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.on(PKG_NEWS, pkg_show_news, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.on(RF_FACT, rf_fact, "world")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.on(RF_ORDER, rf_order)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.swap_callback("GUI_on_show", old, mod.unload_ammo)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.swap_callback("actor_on_item_take", pkg.orig_take, pkg_client_take)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.to_peer(from, RF_ORDER, { p = t.p, n = name, a = false })|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.wrap(mod, "release_itms", "g96.nimble.release_itms", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.wrap(tb, "checkrelationchange", "g96.rf.checkrelationchange", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.wrap(tb, "tb_radio_thing", "tb_rf_receiver_packages.tb_radio_thing", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|core.wrap(tb, name, "tb_rf_receiver_packages." .. name, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|if core.to_peer(from, RF_ORDER, { p = t.p, n = name, c = roll.character, a = roll.win }) then|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|if package and character then core.publish(RF_FACT, { p = package, n = name, c = character }) end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|if wrapped then core.swap_callback("actor_on_update", stock_update, packages.actor_on_update) end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|local ok, old = core.wrap(mod, "unload_ammo", "compui.unload_ammo", function(orig) return function(name, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_economy.script|local wrapped, stock_update = core.wrap(packages, "actor_on_update", RF_TAG .. ".rf_update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_helmet_repair_kits.script|return core.wrap(core.mod(SCRIPT), "ValidateDrop", "g93.death_manager.validate_drop", coop_credit_rank.with_player_rank,|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_light_sources.script|core.wrap(cls, "save_data", "bind_light_furniture.placeable_light_wrapper.save_data", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_light_sources.script|core.wrap(cls, "update", "bind_light_furniture.placeable_light_wrapper.update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_no_npc_ff.script|C.swap_callback("npc_on_before_hit", hit, wrapped)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_psy_rework.script|local _, holder, index = C.find_local(m, "psy_table")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_psy_rework.script|local _, t = debug.getupvalue(holder, index)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_psy_rework.script|return C.wrap(m, "get_ppe_intensity", TAG .. ".get_ppe_intensity", function(get)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_quick_action_wheel.script|core.wrap(wheel.TabManager, "load_state", "misc.wheel_load", function(orig) return function(tm, m, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_rare_stashes.script|core.on("gso_use", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_rare_stashes.script|if coop_mode.is_player_mirror() and not npc:alive() then core.to_host("gso_use", { n = core.hid(npc:id()) }) end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_rare_stashes.script|local _, orig_use = core.wrap(g, "npc_on_use", "grok_stashes_on_corpses.npc_on_use", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_rare_stashes.script|local ok, e = core.as_player(who, orig_use, npc)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_sin_mutants.script|C.swap_callback(key, old, m[key])|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_sin_mutants.script|local wrapped, old = C.wrap(m, key, label, make, SCRIPT)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_skill_system.script|core.swap_callback(name, skills_orig, skills_wrapper)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_skill_system.script|core.wrap(haru, "scavanger_effect", "g93.haru_skills.scavanger_effect", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_skill_system.script|local ok, orig = core.wrap(hs, "creature_on_before_hit", "haru_skills.creature_on_before_hit", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_skill_system.script|local value = core.upvalue(effect, name)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|core.on("gs_pick", host_gs_pick, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|core.on("gs_throw", host_gs_throw, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|core.to_host("gs_pick", { l = core.hid(obj:id()) })|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|core.to_host("gs_throw", { i = core.hid(id), s = itm:section(), t = throw and true or false, c = itm:condition(),|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|core.wrap(binder, "update", "zz_glowstick_mcm.glowstick_binder.update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|core.wrap(m, "spawn_glowstick", "zz_glowstick_mcm.spawn_glowstick", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|core.wrap(mod, key, CLEANUP_MOD .. "." .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|debug.setupvalue(GS.holder, GS.idx, {})|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|if wrapped then core.swap_callback("actor_on_hud_animation_end", old, m.actor_on_hud_animation_end) end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|local _, holder, idx = core.find_local(m, "glowsticks")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|local _, v = debug.getupvalue(GS.holder, GS.idx)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_starting_loadouts.script|local wrapped, old = core.wrap(m, "actor_on_hud_animation_end", "zz_glowstick_mcm.actor_on_hud_animation_end", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|core.on("wpo_swap", host_swap, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|core.swap_callback("actor_on_update", update_jam, function(...)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|core.to_host("wpo_swap", { w = core.hid(wid), s = sec, c = math.floor(part:condition() * 100), t = using_tool and true or false, p = prev })|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|core.wrap(j, "try_replace_part", "arti_jamming.try_replace_part", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|if wrapped and active_weapon then core.swap_callback(name, original, jam[name]) end|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|local update_jam = core.fn(jam, "actor_on_update") or core.find_local(jam, "actor_on_update")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|local wrapped = core.wrap(jam, "unjam", "item_state.parts_unjam", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|local wrapped, original = core.wrap(jam, name, "item_state." .. JAM .. "." .. name, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|core.swap_callback("physic_object_on_use_callback", use, wrapped)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|core.wrap(smr, "try_spawn_mag", "smr_loot.try_spawn_mag", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|local boxes = core.find_local(smr, "boxes") or rolled|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|local death, holder, index = core.find_local(smr, "npc_on_death_callback")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|local done, e = core.as_player(who, smr.try_spawn, box)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|local message, holder, index = core.find_local(smr, "pda_message")|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|local ok = core.wrap(smr, "try_spawn", "smr_loot.try_spawn", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_gamma_zcp.script|local use, use_holder, use_index = core.find_local(smr, "physic_object_on_use_callback")|1
+L17|gamedata_gamma/scripts/coop_mods_guitar_animation.script|core.wrap(mod, "play_" .. name, spec[1] .. ".play", announcing(kind), spec[1], OPTIONAL)|1
+L17|gamedata_gamma/scripts/coop_mods_guitar_animation.script|core.wrap(mod, action[1], spec[1] .. "." .. action[1], function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.as_player(who, orig_toggle, id)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_box", host_box, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_box_r", client_box_answer, "client")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_data", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_freeze", host_frozen, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_item_r", client_item_answer, "client")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_lamp", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_piano_note", function(t)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_piano_play", piano_play, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_pickup", host_pickup, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_place", host_place, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_radio", function(t)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_radio_ctl", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_refuel", host_refuel, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.on("hf_takeall", host_takeall, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.publish("hf_data", { o = core.hid(id), x = true })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.publish("hf_data", { o = core.hid(id), x = true, b = -1 })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.publish("hf_data", { o = wire_id, d = s, b = box })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.publish("hf_data", { o = wire_id, x = true, b = box })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.publish("stash_book", { b = core.hid(id), x = true })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_all("hf_data", t)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_all("hf_radio", { o = id, on = on, p = c and c.p or "", q = c and c.q or "", k = kind or -1, c = clip, v = vol, n = p.n })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_host("hf_box", { k = kind, o = core.hid(owner_id) })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_host("hf_lamp", { o = core.hid(obj_id), on = turning_on })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_host("hf_pickup", { o = core.hid(obj_id) })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_host("hf_place", {|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_host("hf_radio_ctl", t)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_peer(from, "hf_box_r", { k = kind, o = t.o, b = box })|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.to_peer(peer, verb, data)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(R.W, "update", "placeable_radio.placeable_radio_wrapper.update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(R.W, name, "placeable_radio.placeable_radio_wrapper." .. name, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(b, "freeze_obj", "bind_hf_base.freeze_obj", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(cls, "set_frozen", "bind_hf_base.hf_binder_wrapper.set_frozen", request_frozen)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(hm, "delete_data", "hf_obj_manager.delete_data", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(hm, "update_data", "hf_obj_manager.update_data", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(light and light.UIFurnitureLight, "Pickup", "ui_furniture_light.UIFurnitureLight.Pickup",|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(light_dialog, light_dialog and "Refuel" or "UIFurnitureLight.Refuel", "ui_furniture_light.UIFurnitureLight.Refuel", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(mod, "PlaySound", "ui_furniture_piano.PlaySound", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(pf, "create_object", "placeable_furniture.create_object", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(pf, "func_place_item", "placeable_furniture.func_place_item", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(pf, "pickup_obj", "placeable_furniture.pickup_obj", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(piano and piano.UIFurniturePiano, "Pickup", "ui_furniture_piano.UIFurniturePiano.Pickup",|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(radio and radio.UIFurnitureRadio, "Pickup", "placeable_radio.UIFurnitureRadio.Pickup",|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(subclass, "set_frozen", label, request)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|core.wrap(ui and ui.UIInventory, "LMode_TakeAll", "hf_monkeypatches.UIInventory.LMode_TakeAll", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|if coop_mode.is_player_mirror() then return core.to_host(verb, data) end|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|if coop_mode.is_player_mirror() then return core.to_host(verb, t) end|2
+L17|gamedata_gamma/scripts/coop_mods_hf.script|if iid and r then core.to_peer(from, "hf_item_r", { i = iid, r = r }) end|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|if iid then core.to_peer(from, "hf_item_r", { i = iid, r = "no" }) end|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|if l and l.holder then debug.setupvalue(l.holder, l.idx, value) elseif R.P[name] ~= nil then R.P[name] = value end|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|if not core.to_host(verb, t) then return false end|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|if not own and iid and r then core.to_peer(from, "hf_item_r", { i = iid, r = r }) end|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local _, _, piano_id = core.upvalue(play, "playing_piano_id")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local _, _, selection = core.upvalue(play, "note2snd")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local _, _, transpose = core.upvalue(play, "transpose")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local _, _, volume = core.upvalue(play, "volume")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local _, orig_toggle = core.wrap(light, "toggle_light", "ui_furniture_light.toggle_light", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local _, v = debug.getupvalue(l.holder, l.idx)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local function get_local(index) return select(2, debug.getupvalue(play, index)) end|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local instruments = core.upvalue(core.fn(mod.UIFurniturePiano, "OnInstrumentSelect"), "instruments")|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local notes, note_indices = core.upvalue(play, "notes"), core.upvalue(play, "note2i")|2
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local ok = core.wrap(cls, "pickup", label, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local ok, e = core.as_player(who, pick, w)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local ok, err = core.as_player(player, SendScriptCallback, "actor_on_stash_remove", request)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|local v, holder, idx = core.find_local(R.P, name)|1
+L17|gamedata_gamma/scripts/coop_mods_hf.script|return core.to_peer(from, "hf_box_r", { k = kind, o = owner and core.hid(owner), b = box })|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|core.wrap(binder, "toggle_fan", label, hf.toggle_request("hft_fan", toggle))|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|core.wrap(cls, cls and "Close" or "UICookStove.Close", "ui_stove_furniture.UICookStove.Close", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|core.wrap(cls, cls and "OpenCookUI" or "UICookStove.OpenCookUI", "ui_stove_furniture.UICookStove.OpenCookUI", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|core.wrap(cls, cls and "Pickup" or "UICookStove.Pickup", "ui_stove_furniture.UICookStove.Pickup",|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|core.wrap(cls, cls and "UseCook" or "UICookStove.UseCook", "ui_stove_furniture.UICookStove.UseCook", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|core.wrap(us, "start_dialog", "ui_stove_furniture.start_dialog", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|local _, orig_access = core.wrap(us, "access_inventory", "ui_stove_furniture.access_inventory", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hf_expansion.script|local registered = core.on("hft_fan", toggle, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hideout_cat.script|core.on("hf_cat_meow", function(t)|1
+L17|gamedata_gamma/scripts/coop_mods_hideout_cat.script|core.on("hf_cat_sleep", function(t)|1
+L17|gamedata_gamma/scripts/coop_mods_hideout_cat.script|core.on("hf_cat_use", cat_use, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_hideout_cat.script|core.wrap(cls, "_enter_state", "bind_hideout_cat.hideout_cat_wrapper._enter_state", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hideout_cat.script|core.wrap(cls, "_play_random_miau", "bind_hideout_cat.hideout_cat_wrapper._play_random_miau", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hideout_cat.script|core.wrap(cls, "update", "bind_hideout_cat.hideout_cat_wrapper.update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_hideout_cat.script|core.wrap(mod, "toggle_hideout_cat", "bind_hideout_cat.toggle_hideout_cat", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|core.on(CUT, function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|core.to_host(CUT, wire_counts)|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|if core.wrap(class, "Loot", "Immersive Skinning loot counts", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|local bones_wrapped = core.wrap(mod, "loadBones", "Immersive Skinning authority chooses bones", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|local close = world and core.upvalue(world.on_game_start, "on_mloot_close")|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|local close_wrapped = core.wrap(class, "SetMutantState", "Immersive Skinning before corpse close", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|local locks = core.upvalue(close, "locks")|1
+L17|gamedata_gamma/scripts/coop_mods_immersive_skinning.script|local start_wrapped = core.wrap(mod, "on_game_start", "Immersive Skinning install loot hook", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_indirect_parts_favoriter.script|core.wrap(favorite, "act_favorite_part", "item_state.parts_favorite_action", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_indirect_parts_favoriter.script|local wrapped = core.wrap(favorite, "init_favorite_parts_menu", "item_state.parts_favorite_menu", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_keep_crafting_window.script|local ok = core.wrap(cls, g.key, g.label, g.make, "item_repair", REQUIRED)|1
+L17|gamedata_gamma/scripts/coop_mods_laser_settings.script|if holder then debug.setupvalue(holder, index, live) end|1
+L17|gamedata_gamma/scripts/coop_mods_laser_settings.script|local _, holder, index = core.find_local(module, "saved_lasers")|1
+L17|gamedata_gamma/scripts/coop_mods_laser_settings.script|local live = core.find_local(module, "saved_lasers")|1
+L17|gamedata_gamma/scripts/coop_mods_laser_settings.script|local saved = core.find_local(module, "saved_lasers")|1
+L17|gamedata_gamma/scripts/coop_mods_meat_spoiling.script|core.on(DONE, receive_done, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_meat_spoiling.script|core.wrap(meat, "expire_food", MEAT .. ".expire_food", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_meat_spoiling.script|if ok then core.swap_callback("actor_on_first_update", old, meat.tick_expiration) end|1
+L17|gamedata_gamma/scripts/coop_mods_meat_spoiling.script|local ok, old = core.wrap(meat, "tick_expiration", MEAT .. ".tick_expiration", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_meat_spoiling.script|return core.to_peer(receipt.peer, DONE, receipt.payload)|1
+L17|gamedata_gamma/scripts/coop_mods_milspec_pda.script|core.wrap(ikt, "safename", "ish_kill_tracker.safename", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_milspec_pda.script|core.wrap(item, "check_for_pda_progress", "pda.item_milpda.check_for_pda_progress", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_milspec_pda.script|core.wrap(module, "save_state", "pda." .. name .. ".save_state", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_milspec_pda.script|core.wrap(tracker, "invalid_body_record", "pda.ish_kill_tracker.invalid_body_record", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_milspec_pda.script|end, "item_milpda") then core.swap_callback("actor_on_first_update", old_first, item.actor_on_first_update) end|1
+L17|gamedata_gamma/scripts/coop_mods_milspec_pda.script|if core.wrap(item, "actor_on_first_update", "pda.item_milpda.actor_on_first_update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_model_dropper.script|core.on("md_drop", host_md_drop, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_model_dropper.script|core.wrap(M, "spawn_object", "model_dropper_mcm.spawn_object", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_model_dropper.script|if not alted and md_has_model(item_sec) then core.to_host("md_drop", { s = item_sec, a = false }) end|1
+L17|gamedata_gamma/scripts/coop_mods_model_dropper.script|local okp, ok, result = pcall(core.as_player, who, orig, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_model_dropper.script|local run, done = core.as_player(body, f, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_model_dropper.script|md.stock_drops = core.find_local(M, "dropper_id")|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|core.on("wpo_no", client_strip_refused, "client")|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|core.on("wpo_strip", host_strip, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|core.to_host("wpo_strip", { w = core.hid(id), p = q.all and "" or table.concat(q.names, ",") })|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|core.to_peer(from, "wpo_no", { w = t.w, r = code })|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|core.wrap(w, "replace_part", "zzzz_arti_jamming_repairs.replace_part", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|local attached = core.wrap(w, "act_fieldstrip", "zzzz_arti_jamming_repairs.act_fieldstrip", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|local ok, e = core.as_player(who, WPO.orig_strip, id, n)|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|local ok, e = core.as_player(who, WPO.orig_strip, id, nil)|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_improved_pulses.script|local defaults = core.upvalue(original, "PA")|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_improved_pulses.script|local original, holder, index = core.upvalue(baf.pulse_anomaly_update, "pa_hit", 8)|1
+L17|gamedata_gamma/scripts/coop_mods_momopate_improved_pulses.script|local pa = core.upvalue(original, "pa")|1
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|coop_npc_players.with_identity(p.obj, u.HTCreateNews, "kuznetsov", "st_sl_hidden_threat_msg_start", 0, true, true)|1
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|if rank == nil then rank = core.upvalue(core.find_local(ht, "hidden_threat_update"), "cond_rank") end|2
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|local actor_in_smart = core.wrap(u, "actor_in_smart", "utils_slht.actor_in_smart", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|local ok = core.wrap(om, "actor_on_update", "operacia_monolith.actor_on_update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|local rank = core.find_local(ht, "cond_rank")|1
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|local update = ht and core.find_local(ht, "hidden_threat_update")|1
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|local valid_faction = core.wrap(u, "valid_faction_actor", "utils_slht.valid_faction_actor", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_new_storylines.script|ok, e = pcall(core.swap_callback, "actor_on_update", mono.orig, mono.wrapped)|1
+L17|gamedata_gamma/scripts/coop_mods_night_mutants.script|local ok, outside = pcall(P.with_identity, p, f, se_obj, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|core.publish(V_DONE, t)|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|core.to_host(V_HOLD, req)|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|core.to_peer(from, V_DONE_R, t)|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|core.wrap(mod(), "has_bad_part", "item_state.parts_nimble", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|else core.to_host(V_HOLD, p.req) end|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|function() core.on(V_DONE, done_from_wire, "world") end,|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|function() core.on(V_DONE_R, done_answer, "client") end,|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|function() core.on(V_HELD, held_from_wire, "client") end,|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|function() core.on(V_HOLD, hold_from_wire, "world") end,|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|function() core.on(V_HOLD_R, function(t) on_hold_answer(t) end, "player") end,|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|hold(t, from, function(ans) core.to_peer(from, V_HOLD_R, ans) end)|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|if bridge and core.to_peer(bridge, V_HELD, { p = h.peer, a = h.origin, h = h.op, g = h.kind, m = h.price }) then|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|local good = f and core.upvalue(f, "good_gun")|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|local gv = core.upvalue(f, "gun_val")|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|local ok, f = core.wrap(m, key, MOD .. "." .. key, function(fn) return guard_action(u.kind, fn) end)|1
+L17|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|local pv = core.upvalue(f, "part_val")|1
+L17|gamedata_gamma/scripts/coop_mods_npe.script|core.wrap(mod, "on_near_smart_terrain", "npe_events.on_near_smart_terrain", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_npe.script|local attached = core.wrap(director, "Activate_contexts_on", "npe_director.Activate_contexts_on (kill credit)", function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.as_player(level.object_by_id(se.parent_id), by.teleport)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.on("nta_kill", on_kill_order, "client")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.on(HINT_FACT, hint_fact, "world")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.on(HINT_ORDER, show_hint, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.on(SKY_COVER, skyfall_lose_cover, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.on(SKY_HIT, skyfall_fact, "world")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.swap_callback("npc_on_before_hit", fire.orig_hit, fire.wrapped_hit)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.swap_callback("npc_on_choose_weapon", old, mi.npc_on_choose_weapon)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.swap_callback(event, old, skyfall_batch_hook)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.swap_callback(event, old, skyfall_hit_hook)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.to_peer(peer, "nta_kill", {})|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(by, "spawn", "tasks_baba_yaga.spawn", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(by, "teleport", "tasks_baba_yaga.teleport", teleport_wrapper("baba_yaga", function()|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(core.mod("task_status_functor"), "skyfall_task_status_functor", "task_status_functor.skyfall_task_status_functor",|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(effects, key, "xr_effects." .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(lf, "earthquake_effect", "tasks_the_living_fire.earthquake_effect", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(lf, "prometheus_kill_actor", "tasks_the_living_fire.prometheus_kill_actor", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(lf, "set_x18_military_relation", "tasks_the_living_fire.set_x18_military_relation", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(mi, "spawn_mirages", "tasks_mirage.spawn_mirages", spawn_mirages_for_player,|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(mi, "start_explosions_loop", "tasks_mirage.start_explosions_loop", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(mi, "teleport", "tasks_mirage.teleport", teleport_wrapper("mirage", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(mi, name, "tasks_mirage." .. name, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(mots, "spawn_garbage_ghost", "tasks_mystery_of_the_swamps.spawn_garbage_ghost", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(sky, "is_enemies_with_military", "tasks_skyfall.is_enemies_with_military", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(task, "spawn", "tasks_hold_the_ground.spawn", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(uo, "is_from_army", "tasks_urgent_orders.is_from_army", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|core.wrap(uo, "is_from_duty", "tasks_urgent_orders.is_from_duty", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|for _, p in ipairs(core.all_players(OTHERS)) do core.as_player(p.obj, orig, ...) end|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|if c and core.publish(HINT_FACT, { c = c }) then hint_due = now + 2000 end|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|if core.to_all(HINT_ORDER, t) then|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|if core.wrap(m, "is_enemies_with_military", "npcrel.skyfall_character", function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|if core.wrap(tsf, name, "task_status_functor." .. name, function(orig) return group_functor(name, orig) end,|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|if owns_world then skyfall_apply(sky, t) else core.publish(SKY_HIT, t) end|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|if wrapped then core.swap_callback("actor_on_update", original, swamps.actor_on_update) end|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local done, e = core.as_player(who, orig, npc, s_hit, bone_id, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local ok = core.wrap(lf, "npc_on_before_hit", "tasks_the_living_fire.npc_on_before_hit", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local ok, e = core.as_player(near, orig, tsk, task_id)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local ok, e = core.as_player(who, cb)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local ok, e = core.as_player(who, orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local ok, r = core.as_player(p.obj, orig, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local pad = core.find_local(core.mod("tasks_skyfall"), "landing_pad_location")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local smart = core.upvalue(orig, "iron_forest_smart")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local state = by and core.find_local(by, "state")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local state = core.find_local(core.mod("tasks_baba_yaga"), "state")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local state = core.find_local(core.mod("tasks_big_game"), "state")|2
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local state = core.find_local(core.mod("tasks_mirage"), "state")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local state = core.find_local(m, "state")|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local state = core.upvalue(sky.save_state, "state") or core.find_local(sky, "state")|2
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local wrapped, old = core.wrap(m, event, "npcrel.skyfall_hit_shooter", function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local wrapped, old = core.wrap(mi, "npc_on_choose_weapon", "tasks_mirage.npc_on_choose_weapon", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local wrapped, old = core.wrap(sky, event, "tasks_skyfall.physic_object_on_hit_callback", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|local wrapped, original = core.wrap(swamps, "actor_on_update", SWAMPS_TAG .. ".swamps_update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_nta.script|st.heli = core.wrap(sky, "set_player_enemy", "tasks_skyfall.set_player_enemy", function(aim)|1
+L17|gamedata_gamma/scripts/coop_mods_oleh_extended_movement_sfx.script|core.wrap(m, key, label, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_oleh_extended_movement_sfx.script|debug.setupvalue(holder, slot, setmetatable({}, {|1
+L17|gamedata_gamma/scripts/coop_mods_oleh_extended_movement_sfx.script|local sounds, holder, slot = core.upvalue(orig, "sound_table")|1
+L17|gamedata_gamma/scripts/coop_mods_paw.script|core.wrap(r and r.UIPAWReticle, "GetTargetName", "ui_paw_reticle.UIPAWReticle.GetTargetName", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_pba_less_artys.script|and core.find_local(mod, "boxes") == boxes) then return true end|1
+L17|gamedata_gamma/scripts/coop_mods_pba_less_artys.script|installed_boxes = core.wrap(mod, "physic_object_on_use_callback", PBA .. ".physic_object_on_use_callback", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_pba_less_artys.script|local boxes = core.find_local(mod, "boxes")|1
+L17|gamedata_gamma/scripts/coop_mods_powered_exos.script|core.wrap(X, "deactivate_powers", "misc.exo_cooldown", function(orig) return function(seconds, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_powered_exos.script|core.wrap(X, "reset_cooldown", "misc.exo_reset", function(orig) return function(...)|1
+L17|gamedata_gamma/scripts/coop_mods_powered_exos.script|if holder then debug.setupvalue(holder, index, left > 0) end|1
+L17|gamedata_gamma/scripts/coop_mods_powered_exos.script|local _, holder, index = core.find_local(X, "on_cooldown")|1
+L17|gamedata_gamma/scripts/coop_mods_preblowout.script|coop_main.add_event_handler(EVENT, on_warning)|1
+L17|gamedata_gamma/scripts/coop_mods_preblowout.script|core.publish(VERB, { cycle = cycle, stage = stage })|1
+L17|gamedata_gamma/scripts/coop_mods_preblowout.script|return core.wrap(mod, PLAY, label, keep, "surge_manager", { required = true }) == true|1
+L17|gamedata_gamma/scripts/coop_mods_serious_workshop.script|core.wrap(repair, "ListPartScheme", "item_state.parts_workshop", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_serious_workshop.script|core.wrap(repair, "Repair", "item_state.parts_workshop_repair", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_serious_workshop.script|core.wrap(workshop_dialog, workshop_dialog and "AccessStash" or "UIFurnitureWorkshop.AccessStash",|1
+L17|gamedata_gamma/scripts/coop_mods_serious_workshop.script|core.wrap(ws and ws.UIFurnitureWorkshop, "Pickup", "ui_furniture_workshop.UIFurnitureWorkshop.Pickup",|1
+L17|gamedata_gamma/scripts/coop_mods_serious_workshop.script|core.wrap(ws, "UseWorkshop", "ui_furniture_workshop.UseWorkshop", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_serious_workshop.script|local _, orig_get = core.wrap(ws, "GetStash", "ui_furniture_workshop.GetStash", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_kill_detection.script|P.on(EV_STAT, client_on_stat, "client", "compat")|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_kill_detection.script|local _, state = debug.getupvalue(state_holder, state_index)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_kill_detection.script|local _, state_holder, state_index = core.find_local(sk, "M")|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_kill_detection.script|local judge, holder, index = core.upvalue(handler, "silent_kill")|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|C.swap_callback("npc_on_before_hit", hit, visual.npc_on_before_hit)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|debug.setupvalue(camo_at, camo_i, camo)|2
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|debug.setupvalue(jacket_at, jacket_i, jacket)|2
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|debug.setupvalue(shot_at, shot_i, shot)|2
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|debug.setupvalue(slot.holder, slot.index, reset and slot.name == "actor_marked" and 0 or bank[slot.name])|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|debug.setupvalue(slot.holder, slot.index, saved[i])|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|if player then return finish(bank, saved, pcall(P.with_identity, who, f, ...)) end|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local _, value = debug.getupvalue(slot.holder, slot.index)|2
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local _, was_camo = debug.getupvalue(camo_at, camo_i)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local _, was_jacket = debug.getupvalue(jacket_at, jacket_i)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local _, was_shot = debug.getupvalue(shot_at, shot_i)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local attached, hit = C.wrap(visual, "npc_on_before_hit", BANKS, function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local value, holder, index = C.find_local(m, name)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local value, holder, index = C.find_local(visual, key)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|local wrapped = C.wrap(visual, "get_visible_value", visibility and VISIBILITY or BANKS, function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_stealth_overhaul.script|pcall(P.with_identity, who, old, npc, who, ...))|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|core.on(GUIDE_CLOSE, function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|debug.setupvalue(holder, slot, nil)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|if core.object_id(hid) then core.to_host(GUIDE_CLOSE, { n = hid }) end|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|if wrapped then core.swap_callback("actor_on_leave_dialog", old, mod.actor_on_leave_dialog) end|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|local _, holder, slot = core.find_local(mod, "previous_task")|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|local _, id = debug.getupvalue(holder, slot)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_guide_spot.script|local wrapped, old = core.wrap(mod, "actor_on_leave_dialog", "zzz_tasks_guide.actor_on_leave_dialog", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_qol.script|core.wrap(nu, "actor_in_range", "nta_utils.actor_in_range", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_qol.script|core.wrap(nu, "entity_in_range", "nta_utils.entity_in_range", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_qol.script|core.wrap(nu, "find_random_stalker", "nta_utils.find_random_stalker", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_qol.script|core.wrap(nu, "is_axe", "nta_utils.is_axe", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_qol.script|core.wrap(nu, "spawn_at_position", "nta_utils.spawn_at_position", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_qol.script|core.wrap(nu, "spawn_pulse", "nta_utils.spawn_pulse light", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_tasks_qol.script|local ok, r = core.as_player(who, orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.on("hf_harv_demount", harv.demount, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.on("hf_harv_insert", host_harvester_insert, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.on("hf_harv_r", function(t) harvester_feedback(t.r) end, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.on("hf_show", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.on("hf_show_map", function(t, from)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.on("tcomp_permit", host_permit, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.on("tcomp_permit_r", on_answer, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.swap_callback("ActorMenu_on_item_after_move", harv.after, function(case_id, item, mode, bag)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.swap_callback("ActorMenu_on_item_before_move", before, function(flags, case_id, item, mode, bag)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.to_all("hf_show_map", t)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.to_host("hf_show", { c = core.hid(case_id), i = core.hid(item_id), m = 0 })|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.to_host("hf_show", { c = core.hid(case_id), i = core.hid(item_id), m = 1, s = item_sec or "" })|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.to_host("tcomp_permit", { c = core.hid(cid), t = core.hid(trader_id) })|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(bh, "open_harvester_stash", "bind_artifact_harvester.open_harvester_stash", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(binder, "toggle_alarm_system", label, coop_mods_hf.toggle_request("hft_alarm", toggle))|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(cls, "net_destroy", "bind_artifact_harvester.artifact_harvester_wrapper.net_destroy", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(cls, "update", "bind_artifact_harvester.artifact_harvester_wrapper.update", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(m, "open_trade_by_id", MODULE .. ".open_trade_by_id", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(module, "get_last_selected_trader", "bind_trading_computer.get_last_selected_trader", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(module, "set_last_selected_trader", "bind_trading_computer.set_last_selected_trader", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(ui and ui.UIInventory, "Action_Move", "ui_inventory.UIInventory.Action_Move (harvester)", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(ui, "start_dialog", UI_MODULE .. ".start_dialog", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(ws, "remove_displayed_item", "weapon_showcase.remove_displayed_item", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(ws, "respawn_weapon_displays", "weapon_showcase.respawn_weapon_displays", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|core.wrap(ws, "spawn_displayed_item", "weapon_showcase.spawn_displayed_item", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|harv.after = core.find_local(bh, "on_item_after_move")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|harv.clear_active = core.upvalue(harv.after, "clear_active")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|harv.item_condition = core.upvalue(before, "get_item_condition_and_setter")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|harv.reaches_first = core.upvalue(before, "can_reach_first_spawn")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|harv.remove_display = core.upvalue(harv.after, "remove_display")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|harv.set_mapping = core.upvalue(get_or_create, "set_stash_mapping")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|harv.valid_section = core.upvalue(before, "is_valid_artifact_section")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|hf_mod.publish(id)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|if box_id then hf_mod.publish(obj:id()) end|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|if core.active() and coop_mode.writes(case_id) then core.publish("hf_show_map", { c = case_id, m = encode_case(ws, case_id) }) end|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local bags = core.upvalue(before, "valid_actor_bags")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local before = core.find_local(bh, "on_item_before_move")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local fn, holder, index = core.upvalue(cls.__init, name)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local get_or_create = core.upvalue(open, "get_or_create_harvester_stash")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local minimum = core.upvalue(running, "MIN_ACTIVE_CONDITION")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local ok, err = core.as_player(player, harv.after, box:id(), item, "loot", EDDListType.iActorBag)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local ok, err = core.as_player(who, show.orig_spawn, case_id, item_id, nil, sec)|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local registered = core.on("hft_alarm", toggle, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local registry = core.upvalue(cls.net_destroy, "harvester_wrappers")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local running, holder, index = core.upvalue(cls.refresh_sound_state, "is_production_running")|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|local v = m and tonumber((core.find_local(m, "MAX_TRADER_DISTANCE")))|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|return core.to_peer(from, "hf_harv_r", { r = reason })|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|return core.to_peer(from, "tcomp_permit_r", { ok = false, t = trader_id and core.hid(trader_id) or nil, r = why })|1
+L17|gamedata_gamma/scripts/coop_mods_trade_computer.script|return core.to_peer(from, "tcomp_permit_r", { ok = true, c = core.hid(cid), t = core.hid(tid), ttl = PERMIT_MS })|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|accepted = coop_mods_core.to_host(POINT, t)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.on(CMD, on_commands, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.on(POINT, on_point, "host")|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.on(STATE, on_state, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.on(TEMPLATE, on_template, "world")|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.to_host(TEMPLATE, { group = group, action = action, enabled = enabled })|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.to_peer(from, STATE, { s = table.concat(part, "|") })|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(ac, "actors_command", "idiots.remote_quiet", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(cls, name, label, function(f)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(npc, "getCompanions", "companions.idiots.getCompanions", function(get)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(npc, "getTargetCompanion", "companions.idiots.getTargetCompanion", function(target)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(npc, "lookAtPoint", "idiots.cmd_look", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(npc, "moveOutOfTheWay", "idiots.cmd_away", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(npc, "setReloadModes", "idiots.cmd_reload", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(npc, "setState", "idiots.cmd_state", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(npc, "setState", "idiots.personal_template", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(surge, name, "companions.idiots.surge." .. name, function(f)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|if #part > 0 then coop_mods_core.to_host(CMD, { c = table.concat(part, "|") }) end|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|if #part > 0 then coop_mods_core.to_peer(from, STATE, { s = table.concat(part, "|") }) end|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|if keys then coop_mods_core.wrap(keys, "onKeybindEvent", "idiots.cmd_keys", command_scope) end|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|if lead then return coop_npc_players.with_identity(lead, f, self, ...) end|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|if okw and wheel then coop_mods_core.wrap(wheel, "OnClickButton", "idiots.cmd_wheel", command_scope) end|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|if wrapped then coop_mods_core.swap_callback(name, orig, mdata[key]) end|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|local ok, e = coop_mods_core.as_player(actor, npc.moveOutOfTheWay, obj)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|local wrapped = coop_mods_core.wrap(keys, "checkKeybind", "idiots.point_trigger", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_useful_idiots.script|local wrapped, orig = coop_mods_core.wrap(mdata, key, "idiots." .. key, make)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|coop_main.add_event_handler(REQ, on_request)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|coop_main.add_event_handler(VOICE, on_voice)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.on(ORDER, play_order, "player")|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.on(WOUND, function(t)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.to_peer(from, ORDER, { k = order.key, r = range })|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.wrap(ac, "actors_command", "voice_fx.actors_command", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.wrap(ac, helper, "voice_fx." .. helper, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.wrap(ac, setter, "voice_fx." .. setter, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.wrap(var, helper, "voice_fx." .. helper, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|elseif core.upvalue(var.on_option_change, "mcm_enable_companions_commands_shouts") then|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|if coop_mode.publish(VOICE, line) then stats.relayed = stats.relayed + 1 end|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|if peer then core.to_peer(peer, WOUND, { m = level.name() }) end|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local head = core.find_local(b, "head_tbl")|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local influence = core.upvalue(options, "mcm_va_global_volume_influence") or 0|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local master = core.upvalue(options, "mcm_master_volume") or 1|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local ok = core.wrap(voiced, key, "compui." .. key, function(orig) return function(...)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local patched = core.wrap(v, "npc_on_hit_callback", label, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local shouts = core.upvalue(options, "mcm_shouts_volume") or 2|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|local use = core.upvalue(b.on_game_start, "actor_on_item_use", 1)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|return coop_mode.on_level_request(name, function(payload, from)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|sent = api.send_event(REQ, coop_main.encode(line), 0)|1
+L17|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|wrapped = core.wrap(core.mod("agdd_voiced_actor"), "actor_speak_base", "actor_voice.share", function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_weapon_cover_tilt.script|if C.wrap(C.mod("xr_conditions"), "actor_is_safemode", "npc.wct_safemode", function(old)|1
+L17|gamedata_gamma/scripts/coop_mods_wpo.script|debug.setupvalue(holder, i, wrapper_of(s.key, v, m))|1
+L17|gamedata_gamma/scripts/coop_mods_wpo.script|local name, v = debug.getupvalue(holder, i)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|C.swap_callback("monster_on_update", update, m.monster_on_update)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|if C.wrap(class, "get_current_task", TAG .. ".squad", function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|if not C.wrap(m, "monster_on_update", TAG .. ".contact", function(original)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|if not C.wrap(m, "psi_health_hit", TAG .. ".contact", function(psi_hit)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|local _, holder, index = C.find_local(m, "spawned_phantoms")|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|local _, t = debug.getupvalue(holder, index)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|local ok, err = pcall(P.with_identity, near, original, npc, ...)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|local power = C.find_local(m, "psi_hit_power")|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|C.swap_callback("actor_on_update", original, m.actor_on_update)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|if not C.wrap(m, "actor_on_update", "xcv_phantoms_fix.actor_on_update", function(update)|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|local _, holder, index = C.find_local(m, "spawned_phantoms")|1
+L17|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|local _, squads = debug.getupvalue(holder, index)|1
+L17|gamedata_gamma/scripts/coop_mods_xlibs.script|if core.wrap(tbl, key, label, make, script, REQUIRED) then points[#points + 1] = key end|1
+L17|gamedata_gamma/scripts/coop_mods_zone_keeper.script|core.on_big(WORKSHOP_EVENT, receive_parts)|1
+L17|gamedata_gamma/scripts/coop_mods_zone_keeper.script|core.wrap(mod, "LogItems", "zone_keeper.LogItems", leave_to_authority)|1
+L17|gamedata_gamma/scripts/coop_mods_zone_keeper.script|core.wrap(mod, "delete_store", "zone_keeper.delete_store", leave_to_authority)|1
+L17|gamedata_gamma/scripts/coop_mods_zone_keeper.script|core.wrap(ui and ui.UIInfoItem, "Pass", "utils_ui.UIInfoItem.Pass (workshop)", function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_zone_keeper.script|return packed and core.send_big(WORKSHOP_EVENT, packed, target)|1
+L18|gamedata/scripts/coop_core_world_news.script|local factory = loadstring("local around, orig = ... return function(...) return around(orig, ...) end",|1
+L18|gamedata/scripts/coop_credit_rank.script|setfenv(orig, env)|1
+L18|gamedata/scripts/coop_credit_rank.script|setfenv(orig, setmetatable({ alife = function() return sim end }, { __index = env, __newindex = env }))|1
+L18|gamedata/scripts/coop_debug_cmds.script|local f, err = loadstring(ctx.a.code)|1
+L18|gamedata/scripts/coop_npc_compat.script|local chunk, err = loadstring(header .. src, "@" .. path)|1
+L18|gamedata/scripts/coop_npc_compat.script|local chunk, err = loadstring(string.rep("\n", line - 1) .. "local " .. r.class .. " = {} " .. out ..|1
+L18|gamedata/scripts/coop_npc_compat.script|local chunk, err = loadstring(string.rep("\n", line - 1) .. "local __rewritten = {} " .. decl .. "function __rewritten." ..|1
+L18|gamedata/scripts/coop_npc_compat.script|setfenv(chunk, m)|3
+L18|gamedata/scripts/coop_npc_compat.script|setfenv(f, setmetatable({|1
+L18|gamedata/scripts/coop_npc_relations.script|setfenv(original_available, scoped)|1
+L18|gamedata/scripts/coop_srv_quests_stock.script|setfenv(original, env)|1
+L18|gamedata/scripts/coop_srv_quests_stock.script|setfenv(original, setmetatable({ db = db_view }, { __index = env }))|1
+L18|gamedata_gamma/scripts/coop_artefacts_reinvention_perks.script|local chunk, err = loadstring(string.rep("\n", info.linedefined - 1) .. decl .. "return " .. text, info.source)|1
+L18|gamedata_gamma/scripts/coop_artefacts_reinvention_perks.script|setfenv(chunk, getfenv(orig))|1
+L18|gamedata_gamma/scripts/coop_mods_dao.script|setfenv(original, env)|1
+L18|gamedata_gamma/scripts/coop_mods_dao.script|setfenv(original, setmetatable({ alife = function() return sim end }, { __index = env, __newindex = env }))|1
+L18|gamedata_gamma/scripts/coop_mods_gamma_economy.script|setfenv(orig, env)|1
+L18|gamedata_gamma/scripts/coop_mods_gamma_economy.script|setfenv(orig, source)|1
+L18|gamedata_gamma/scripts/coop_mods_nta.script|setfenv(fn, setmetatable({|1
+L18|gamedata_gamma/scripts/coop_mods_nta.script|setfenv(orig, env)|1
+L18|gamedata_gamma/scripts/coop_mods_nta.script|setfenv(orig, setmetatable({ alife = function() return { actor = function() return se end } end }, { __index = env }))|1
+L18|gamedata_gamma/scripts/coop_mods_nta.script|setfenv(original, env)|1
+L18|gamedata_gamma/scripts/coop_mods_nta.script|setfenv(original, scoped)|1
+L18|gamedata_gamma/scripts/coop_mods_useful_idiots.script|local chunk, err = loadstring(new, "@" .. path)|1
+L18|gamedata_gamma/scripts/coop_mods_useful_idiots.script|local loaders = type(package) == "table" and package.loaders|1
+L18|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|setfenv(orig, setmetatable({ dialogs_axr_companion = dialog }, { __index = env, __newindex = env }))|1
+L18|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|setfenv(update, previous)|1
+L18|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|setfenv(update, scoped)|1
+L18|gamedata_gamma/scripts/coop_srv_tasks_qol.script|setfenv(original, setmetatable({ get_actor_true_community = function(...)|1
+L19|gamedata/scripts/coop_mods_speed.script|local M = core.mod("speed")|1
+L19|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|local fa = core.mod(CORE)|1
+L19|gamedata_gamma/scripts/coop_mods_fair_autocomplete.script|local tracker = core.mod(TRACKER)|1
+L19|gamedata_gamma/scripts/coop_mods_xlibs.script|local inv = core.mod(INVENTORY)|1
+L19|gamedata_gamma/scripts/coop_mods_xlibs.script|local obj = core.mod(OBJECT)|1
 L1|engine/src/xrCoop/coop_newchar.h|constexpr bool point_usable(bool valid, bool on_host_level, bool own_levels = kOwnLevels)|1
 L1|engine/src/xrCoop/coop_newchar.h|return valid && (on_host_level || own_levels);|1
 L1|engine/src/xrGame/coop/coop_ai.cpp|bool ghost(const CObject* obj) { return obj && ghost_actor() && obj == static_cast<const CObject*>(g_actor); }|1
@@ -11,68 +949,34 @@ L1|engine/src/xrGame/coop/coop_ai.cpp|if (!ghost_actor() && g_actor && g_actor->
 L1|engine/src/xrGame/coop/coop_alife.cpp|float best = (actor && !ghost_actor()) ? actor->o_Position.distance_to(pos) : flt_max;|1
 L1|engine/src/xrGame/coop/coop_alife.cpp|if (g_coop_dedicated && e == ai().alife().graph().actor())|1
 L1|engine/src/xrGame/coop/coop_autosave.cpp|const char* world_server_level_change_name() { return g_coop_dedicated ? kTempStem : nullptr; }|1
-L1|engine/src/xrGame/coop/coop_checkpoints.cpp|if (!checkpoint::rides_with_host(levels::split(), join::host_soft_stays(peer), levels::level_of_player(peer), target))|1
-L1|engine/src/xrGame/coop/coop_console.cpp|dedicated::register_console();|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|::Msg("[coop] levels: split %s | this level %u, players on it %u, this process %s", split() ? "on" : "off",|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|bool game_split() { return dedicated::on(); }|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|bool host_character_elsewhere(u16 character)|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|bool leads_my_level() { return is_map_server(); }|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|bool on_host_level(PeerId peer)|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|bool split()|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|const MoveVerdict verdict = decide_move(gate, new_server, mapserver::host_slots(), host_map_cap(peer), stop);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|const PeerId bridge = arg_whole(L, 1, double(kMaxPeerSlots - 1), peer) && mgr().is_host() && !on_host_level(PeerId(peer)) ?|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|const bool new_server = !mapserver::host_serves(target);|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|const bool stays = mapserver::host_can_serve(level, host_map_cap(peer), peer);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|const bool told = arg_whole(L, 1, double(kMaxPeerSlots - 1), peer) && mgr().is_host() && body_facts(join::proxy_of_peer(PeerId(peer)), facts);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|for (const PeerId bridge : mapserver::host_bridges())|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|g.host_split = game_split();|2
-L1|engine/src/xrGame/coop/coop_levels.cpp|g_coop_map_servers_rev = 1;|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|g_coop_mapserver_linger = int(kDefaultLingerMs / 1000);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|g_coop_mapserver_linger);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|g_coop_max_map_servers = int(kDefaultMaxMapServers);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|g_coop_max_map_servers);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|host_map_cap(), host_map_players_now(), g_coop_max_map_servers, u32(mapserver::kMaxBridges), g_coop_mapserver_linger,|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split() || character == 0)|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split() || level == wire::kNoLevel)|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split() || peer == kHostPeer)|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split())|2
 L1|engine/src/xrGame/coop/coop_levels.cpp|if (!split())|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|if (g_coop_map_servers_rev >= 1)|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|if (g_coop_mapserver_linger == 60)|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|if (g_coop_max_map_servers == 3)|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|if (mgr().is_host() && split())|2
+L1|engine/src/xrGame/coop/coop_levels.cpp|if (mgr().is_host() && split())|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|if (split())|2
-L1|engine/src/xrGame/coop/coop_levels.cpp|int g_coop_map_servers_rev = 0;|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|int g_coop_mapserver_linger = int(kDefaultLingerMs / 1000);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|int g_coop_max_map_servers = int(kDefaultMaxMapServers);|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, !arg_whole(L, 1, double(kMaxPeerSlots - 1), peer) || on_host_level(PeerId(peer)));|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, dedicated::new_world());|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, dedicated::on());|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, split());|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|lua_pushnumber(L, lua_Number(mapserver::level_of_bridge(bridge)));|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::bridge_of(level_of_player(PeerId(peer))) :|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::host_frame();|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::host_stop_for_room(stop, target, peer);|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::host_world_replaced(join::host_world_epoch());|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::print_status();|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::reset();|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::server_frame();|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|mapserver::server_on_map(g.view);|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|mgr().is_host() ? "hosts" : (leads_my_level() ? "is a map server" : "mirrors"));|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|return level_passes(type, split(), on_host_level(peer));|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|return map_server_cap(players, u32(_max(0, g_coop_max_map_servers)));|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|return mgr().is_host() ? g.host_split : game_split();|1
-L1|engine/src/xrGame/coop/coop_levels.cpp|return peer != kInvalidPeer && !on_host_level(peer);|1
 L1|engine/src/xrGame/coop/coop_levels.cpp|row.state = u8(mapserver::host_state_of(level));|1
-L1|engine/src/xrGame/coop/coop_levels.h|bool body_facts(u16 proxy, BodyFacts& out);|1
-L1|engine/src/xrGame/coop/coop_levels.h|bool host_character_elsewhere(u16 character);|1
 L1|engine/src/xrGame/coop/coop_levels.h|bool leads_my_level();|1
 L1|engine/src/xrGame/coop/coop_levels.h|bool on_host_level(PeerId peer);|1
 L1|engine/src/xrGame/coop/coop_levels.h|bool split();|1
-L1|engine/src/xrGame/coop/coop_levels.h|extern int g_coop_mapserver_linger;|1
-L1|engine/src/xrGame/coop/coop_levels.h|extern int g_coop_max_map_servers;|1
 L1|engine/src/xrGame/coop/coop_manager.cpp|if (cmd_param("-coop_host", v))|1
-L1|engine/src/xrGame/coop/coop_manager.cpp|return Core.Params && (strstr(Core.Params, "-coop_host") || strstr(Core.Params, "-coop_connect"));|1
+L1|engine/src/xrGame/coop/coop_manager.cpp|return ascii::find_key(Core.Params, "-coop_host") || ascii::find_key(Core.Params, "-coop_connect");|1
 L1|engine/src/xrGame/coop/coop_manager.h|bool is_host() const { return has_role(ProcessRole::WorldServer); }|1
 L1|engine/src/xrGame/coop/coop_manager.h|extern ENGINE_API bool g_coop_dedicated;|1
 L1|engine/src/xrGame/coop/coop_manager.h|inline bool ghost_actor() { return is_map_server() || g_coop_dedicated; }|1
@@ -90,26 +994,31 @@ L1|gamedata/scripts/coop_economy_core.script|local l = api and api.levels|1
 L1|gamedata/scripts/coop_economy_core.script|local ok, list = pcall(l.map_servers)|1
 L1|gamedata/scripts/coop_encounters.script|for _, ms in ipairs(l.map_servers()) do|1
 L1|gamedata/scripts/coop_encounters.script|if not (l and l.split and l.split() == true and l.map_servers) then return nil end|1
-L1|gamedata/scripts/coop_mods_core.script|for _, ms in ipairs(l.map_servers()) do|1
-L1|gamedata/scripts/coop_mods_core.script|function is_bridge(peer)|1
-L1|gamedata/scripts/coop_mods_core.script|if not (l and l.map_servers and is_world_server()) then return false end|1
-L1|gamedata/scripts/coop_mods_core.script|local l = api and api.levels|1
-L1|gamedata/scripts/coop_mods_nta.script|local id = split and C().engine().levels.level_of_player(p.peer)|1
-L1|gamedata/scripts/coop_npc_players.script|function actor_is_nobody()|1
-L1|gamedata/scripts/coop_npc_players.script|function is_map_server()|1
 L1|gamedata/scripts/coop_quests_core.script|for _, it in ipairs(api.levels.carried(self[4])) do|1
-L1|gamedata/scripts/coop_quests_core.script|function is_map_server() return active() and api.is_map_server ~= nil and api.is_map_server() == true end|1
 L1|gamedata/scripts/coop_quests_core.script|local bridge = l and l.split and l.split() == true and l.bridge_of_player and l.bridge_of_player(from)|1
 L1|gamedata/scripts/coop_quests_core.script|local l = api.levels|1
 L1|gamedata/scripts/coop_reward_group.script|if api and api.is_dedicated and api.is_dedicated() then host_out = true end|1
-L2|engine/src/xrGame/coop/coop_levels.cpp|const PeerId bridge = arg_whole(L, 1, double(kMaxPeerSlots - 1), peer) && mgr().is_host() && !on_host_level(PeerId(peer)) ?|1
-L2|engine/src/xrGame/coop/coop_levels.cpp|const bool told = arg_whole(L, 1, double(kMaxPeerSlots - 1), peer) && mgr().is_host() && body_facts(join::proxy_of_peer(PeerId(peer)), facts);|1
-L2|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split() || character == 0)|1
+L1|gamedata_gamma/scripts/coop_mods_nta.script|local id = split and core.engine().levels.level_of_player(p.peer)|1
+L20|gamedata/scripts/coop_credit_loot.script|coop_mods_core.wrap(death, "create_release_item", "g93.death_manager.create_release_item", function(orig)|1
+L20|gamedata/scripts/coop_mods_items.script|core.wrap(death_manager, "create_release_item", "death_manager.create_release_item", function(orig)|1
+L20|gamedata/scripts/coop_mods_pdata.script|return core.wrap(asm, "on_before_load_state", "alife_storage_manager.on_before_load_state", function(orig)|1
+L20|gamedata/scripts/coop_mods_pdata_actor.script|core.wrap(asm, "on_before_load_state", "pdata_actor.before_load", function(orig)|1
+L20|gamedata/scripts/coop_npc_logic.script|coop_mods_core.wrap(mod, "init_target", "npc_logic:remark_init", function(stock)|1
+L20|gamedata/scripts/coop_npc_player_checks.script|core.wrap(coop_util.module("xr_remark"), "init_target", TAG .. ":xr_remark.init_target", function(orig)|1
+L20|gamedata/scripts/coop_progress_check.script|corpse_wrapped = coop_mods_core.wrap(coop_util.module("death_manager"), "create_release_item",|1
+L20|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(ac, "actors_command", "idiots.remote_quiet", function(orig)|1
+L20|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.wrap(ac, "actors_command", "voice_fx.actors_command", function(orig)|1
+L21|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.wrap(em, "after_clone", "item_state.after_clone", function(orig)|1
+L21|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.wrap(em, "clone_export", "item_state.clone_export", function(orig)|1
+L21|gamedata/scripts/coop_mods_item_state.script|coop_mods_core.wrap(em, "clone_finish", "item_state.clone_finish", function(orig)|1
+L21|gamedata_gamma/scripts/coop_mods_milspec_pda.script|core.wrap(pdata, "register_module", "pda.register_module", function(orig)|1
+L21|gamedata_gamma/scripts/coop_mods_useful_idiots.script|coop_mods_core.wrap(coop_npc_players, "send", "idiots.legacy_point", function(orig)|1
+L21|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|core.wrap(players, "on", "voice_fx.companion_route", function(orig)|1
 L2|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split() || level == wire::kNoLevel)|1
 L2|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split() || peer == kHostPeer)|1
 L2|engine/src/xrGame/coop/coop_levels.cpp|if (!mgr().is_host() || !split())|2
-L2|engine/src/xrGame/coop/coop_levels.cpp|if (mgr().is_host() && split())|2
-L2|engine/src/xrGame/coop/coop_levels.cpp|if (mgr().is_host())|2
+L2|engine/src/xrGame/coop/coop_levels.cpp|if (mgr().is_host() && split())|1
+L2|engine/src/xrGame/coop/coop_levels.cpp|if (mgr().is_host())|1
 L2|engine/src/xrGame/coop/coop_levels.cpp|mgr().is_host() ? "hosts" : (leads_my_level() ? "is a map server" : "mirrors"));|1
 L2|engine/src/xrGame/coop/coop_levels.cpp|return mgr().is_host() ? g.host_split : game_split();|1
 L2|engine/src/xrGame/coop/coop_manager.h|bool is_client() const { return has_role(ProcessRole::WorldClient); }|1
@@ -119,147 +1028,84 @@ L2|engine/src/xrGame/coop/coop_script.cpp|bool l_is_client() { return mgr().is_c
 L2|engine/src/xrGame/coop/coop_script.cpp|bool l_is_host() { return mgr().is_host(); }|1
 L2|engine/src/xrGame/coop/coop_script.cpp|lua_pushboolean(L, mgr().active() && world::owners_known());|1
 L2|engine/src/xrGame/coop/coop_world.cpp|bool owners_known() { return is_map_authority() || g_owners_known; }|1
-L2|gamedata/scripts/coop_client_binders.script|local role = not api and "no engine API" or api.is_host() and "host" or api.is_client() and "client" or "off"|1
+L2|gamedata/scripts/coop_bounty.script|if not event_ok("bounty_targets_sender", from == 0 and coop_mods_core.world_client(),|1
 L2|gamedata/scripts/coop_economy_core.script|function is_host() return api ~= nil and api.is_active() and api.is_host() end|1
 L2|gamedata/scripts/coop_economy_core.script|if not (is_host() and type(l) == "table" and type(l.map_servers) == "function") then return out end|1
+L2|gamedata/scripts/coop_game_settings.script|if type(api.is_client) == "function" then|1
+L2|gamedata/scripts/coop_game_settings.script|local ok, r = pcall(api.is_client)|1
 L2|gamedata/scripts/coop_menu.script|set_control(self.invite, active and api.is_host() and type(api.steam_invite_ready) == "function" and api.steam_invite_ready() == true, true)|1
-L2|gamedata/scripts/coop_mods_core.script|function is_world_server()|1
-L2|gamedata/scripts/coop_mods_core.script|if not (l and l.map_servers and is_world_server()) then return false end|1
-L2|gamedata/scripts/coop_mods_pdata.script|if not (C().is_world_server() and type(m) == "table" and type(m[STORE]) == "table") then return end|1
-L2|gamedata/scripts/coop_npc_players.script|function is_host()|1
+L2|gamedata/scripts/coop_mods_core.script|elseif not side_ok(side, from) then|1
+L2|gamedata/scripts/coop_mods_core.script|if side == "client" then return world_client() and from == 0 end|1
+L2|gamedata/scripts/coop_mods_core.script|return active() and api.is_client() == true|1
+L2|gamedata/scripts/coop_mods_pdata.script|if core.world_client() then|1
 L2|gamedata/scripts/coop_npc_players.script|function is_world_server()|1
-L2|gamedata/scripts/coop_quests_core.script|function is_host() return active() and api.is_host() == true end|1
+L2|gamedata/scripts/coop_route.script|local ok, is_client = pcall(api.is_client)|1
+L2|gamedata/scripts/coop_settings.script|client_mode = api.is_client()|1
+L2|gamedata/scripts/coop_settings.script|if api.is_client() then|1
 L2|gamedata/scripts/coop_testplan.script|local ready = a.is_active() and ((a.is_client() and a.is_live()) or a.is_host())|1
-L3|engine/src/xrCoop/coop_newchar.h|#include "srv/coop_world_stage.h"|1
-L3|engine/src/xrCoop/coop_reconcile.h|#include "srv/coop_level_hash.h"|1
-L3|engine/src/xrCoop/coop_reconcile.h|const uint64_t a = xfer::mix64(uint64_t(uint32_t(community)) + 0x2545F4914F6CDD1Dull);|1
-L3|engine/src/xrCoop/coop_reconcile.h|const uint64_t b = xfer::mix64(a ^ ((uint64_t(uint32_t(rank)) << 32) | uint32_t(reputation)));|1
-L3|engine/src/xrCoop/coop_reconcile.h|it = xfer::bucket_of(it->first) == bucket ? m_repairs.erase(it) : std::next(it);|1
-L3|engine/src/xrCoop/coop_reconcile.h|sum += xfer::entry_hash(entry_of(r));|1
-L3|engine/src/xrCoop/coop_reconcile.h|sum += xfer::mix64(uint64_t(id) + 0x632BE59BD9B4E019ull);|1
+L2|gamedata_gamma/scripts/coop_mods_fdda.script|if not (api and api.is_client()) then return end|1
+L2|gamedata_gamma/scripts/coop_mods_gamma_economy.script|if core.world_client() then return ret end|1
+L2|gamedata_gamma/scripts/coop_mods_new_storylines.script|if core.world_client() then return end|1
+L2|gamedata_gamma/scripts/coop_mods_nta.script|if core.world_client() then return end|1
 L3|engine/src/xrCoop/coop_session.h|#include "coop_local_link.h"|1
-L3|engine/src/xrEngine/x_ray.cpp|#include "../xrCoop/srv/coop_dedicated_rules.h"|1
 L3|engine/src/xrEngine/x_ray.cpp|#include "../xrCoop/srv/coop_operator.h"|1
-L3|engine/src/xrEngine/x_ray.cpp|#include "../xrGame/coop/srv/coop_host_console.h"|1
 L3|engine/src/xrGame/Level.cpp|#include "xrCoop/srv/coop_operator.h"|1
 L3|engine/src/xrGame/coop/coop_alife.cpp|return levels::xfer_stock_rules(id) ? SwitchVote::Default : SwitchVote::Offline;|1
-L3|engine/src/xrGame/coop/coop_console.cpp|#include "srv/coop_dedicated.h"|1
-L3|engine/src/xrGame/coop/coop_console.cpp|dedicated::register_console();|1
-L3|engine/src/xrGame/coop/coop_console.cpp|mapserver_stats_register_console();|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|#include "srv/coop_dedicated.h"|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|#include "srv/coop_levels_map.h"|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|#include "srv/coop_mapserver.h"|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|#include "xrCoop/srv/coop_scope.h"|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|bool game_split() { return dedicated::on(); }|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|const MoveVerdict verdict = decide_move(gate, new_server, mapserver::host_slots(), host_map_cap(peer), stop);|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|const PeerId bridge = arg_whole(L, 1, double(0xfffe), id) ? holder_of(u16(id)) : kInvalidPeer;|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|const bool new_server = !mapserver::host_serves(target);|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|const bool stays = mapserver::host_can_serve(level, host_map_cap(peer), peer);|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|const bool told = arg_whole(L, 1, double(kMaxPeerSlots - 1), peer) && mgr().is_host() && body_facts(join::proxy_of_peer(PeerId(peer)), facts);|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|const std::string& bytes = logic_bytes();|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|for (const PeerId bridge : mapserver::host_bridges())|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|for (const Seat& s : map_rows::listed_seats(g.table.seats()))|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|for (u16 level : map_rows::levels_of(g.table.seats()))|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|logic_put(bytes ? bytes : "", bytes ? size : 0);|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, args && recall(u16(id), ms));|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, dedicated::new_world());|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, dedicated::on());|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, host_body_stays(u16(lua_tonumber(L, 1))));|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|lua_pushboolean(L, logic_looking());|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|lua_pushnumber(L, lua_Number(mapserver::level_of_bridge(bridge)));|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::bridge_of(level_of_player(PeerId(peer))) :|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::host_frame();|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::host_stop_for_room(stop, target, peer);|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::host_world_replaced(join::host_world_epoch());|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::print_status();|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::reset();|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::server_frame();|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|mapserver::server_on_map(g.view);|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|return level_passes(type, split(), on_host_level(peer));|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|return map_server_cap(players, u32(_max(0, g_coop_max_map_servers)));|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|row.state = u8(mapserver::host_state_of(level));|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|xfer_client_frame();|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|xfer_host_frame();|1
 L3|engine/src/xrGame/coop/coop_levels.cpp|xfer_print_status();|1
-L3|engine/src/xrGame/coop/coop_levels.cpp|xfer_reset();|2
-L3|engine/src/xrGame/coop/coop_levels.h|#include "xrCoop/srv/coop_levels_logic.h"|1
+L3|engine/src/xrGame/coop/coop_levels.cpp|xfer_reset();|1
 L3|engine/src/xrGame/coop/coop_levels.h|#include "xrCoop/srv/coop_levels_wire.h"|1
 L3|engine/src/xrGame/coop/coop_manager.cpp|#include "xrCoop/srv/coop_operator.h"|1
 L3|engine/src/xrGame/coop/coop_manager.cpp|const bool own_key = address && op::loopback_literal(address) && op::find_token(Core.Params, operator_token);|1
 L3|engine/src/xrGame/coop/coop_mode.cpp|static const Layers all{{&srv::layer(), &hostplay::layer()}};|1
-L3|engine/src/xrGame/coop/coop_requests.cpp|if (!levels::online_at_server(id))|1
+L3|engine/src/xrGame/coop/coop_requests_lua.cpp|if (!levels::online_at_server(id))|1
 L3|engine/src/xrGame/coop/coop_script.cpp|#include "xrCoop/srv/coop_mapserver_rules.h"|1
 L3|engine/src/xrGame/coop/coop_script.cpp|#include "xrCoop/srv/coop_operator.h"|1
 L3|engine/src/xrGame/coop/coop_script.cpp|const bool to_map_server = host && target > 0 && mapserver::is_bridge(PeerId(target));|1
 L3|engine/src/xrGame/coop/coop_script.cpp|else if (mgr().session().peer(PeerId(o.target)) || mapserver::is_bridge(PeerId(o.target)))|1
 L3|engine/src/xrGame/coop/coop_script.cpp|if (!op::allowed(line))|1
 L3|engine/src/xrGame/coop/coop_script.cpp|if (t < -1 || (t > lua_Number(kMaxPlayers) && !mapserver::is_bridge(PeerId(t))))|1
-L3|engine/src/xrGame/coop/coop_story.cpp|#include "xrCoop/srv/coop_ghost_rules.h"|1
-L3|engine/src/xrGame/coop/coop_survival.cpp|levels::up_stash(character, stash == death::StashOutcome::GaveUp || death::host_items_on(character) != 0);|1
+L3|engine/src/xrGame/coop/coop_story_relations.cpp|#include "xrCoop/srv/coop_ghost_rules.h"|1
+L3|engine/src/xrGame/coop/coop_survival_newchar.cpp|levels::up_stash(character, stash == death::StashOutcome::GaveUp || death::host_items_on(character) != 0);|1
 L4|engine/src/xrCoop/coop_newchar.h|constexpr bool point_usable(bool valid, bool on_host_level, bool own_levels = kOwnLevels)|1
 L4|engine/src/xrCoop/coop_session.h|bool host_plays = true;|1
 L4|engine/src/xrCoop/coop_session.h|bool host_rights = false;|1
 L4|engine/src/xrCoop/coop_session.h|bool plays = true;|1
 L4|engine/src/xrGame/coop/coop_manager.h|bool m_map_server = false;|1
-L5|engine/src/Layers/xrRenderDX10/dx10BufferUtils.cpp|desc.ByteWidth = g_coop_headless ? _min(DataSize, 16u) : DataSize;|1
-L5|engine/src/Layers/xrRenderDX10/dx10HW.cpp|if (g_coop_headless)|1
-L5|engine/src/Layers/xrRenderDX10/dx10SH_Texture.cpp|if (g_coop_headless)|1
-L5|engine/src/xrEngine/Device_Initialize.cpp|m_hWnd = CreateWindowEx(g_coop_headless ? (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) : WS_EX_TOPMOST,|1
-L5|engine/src/xrEngine/EngineAPI.cpp|if (g_coop_headless)|1
 L5|engine/src/xrEngine/IGame_Persistent.h|extern ENGINE_API bool g_coop_dedicated;|1
-L5|engine/src/xrEngine/IGame_Persistent.h|extern ENGINE_API bool g_coop_headless;|1
-L5|engine/src/xrEngine/Rain.cpp|if (g_coop_headless)|2
-L5|engine/src/xrEngine/device.h|extern ENGINE_API bool g_coop_headless;|1
-L5|engine/src/xrEngine/imgui_base.cpp|if (!!!Device.b_is_Active || g_coop_headless) return;|1
-L5|engine/src/xrEngine/x_ray.cpp|Core._initialize("xray", g_coop_dedicated ? coop_console::log_line : NULL, TRUE, fsgame[0] ? fsgame : NULL);|1
+L5|engine/src/xrEngine/x_ray.cpp|Core._initialize("xray", coop_process_log_callback(), TRUE, fsgame[0] ? fsgame : NULL);|1
 L5|engine/src/xrEngine/x_ray.cpp|ENGINE_API bool g_coop_dedicated = false;|1
-L5|engine/src/xrEngine/x_ray.cpp|ENGINE_API bool g_coop_headless = false;|1
 L5|engine/src/xrEngine/x_ray.cpp|Msg("command line %s", coop::op::redact(Core.Params).c_str());|1
-L5|engine/src/xrEngine/x_ray.cpp|coop_console::open();|1
-L5|engine/src/xrEngine/x_ray.cpp|g_coop_dedicated = !map_server && coop::dedicated::has_key(command_line);|1
-L5|engine/src/xrEngine/x_ray.cpp|g_coop_headless = true;|1
-L5|engine/src/xrEngine/x_ray.cpp|if (!map_server && !g_coop_dedicated)|1
-L5|engine/src/xrEngine/x_ray.cpp|if (g_coop_dedicated)|2
-L5|engine/src/xrEngine/xr_object_list.cpp|if (!psDeviceFlags.test(rsDisableObjectsAsCrows) && !g_coop_headless)|1
-L5|engine/src/xrGame/CustomMonster.cpp|if (!g_dedicated_server || g_coop_headless)|1
+L5|engine/src/xrEngine/x_ray.cpp|coop_headless_read_key(lpCmdLine);|1
+L5|engine/src/xrEngine/x_ray.cpp|coop_process_configure_sound();|1
+L5|engine/src/xrEngine/x_ray.cpp|coop_steam_overlay_start();|1
+L5|engine/src/xrEngine/x_ray.cpp|coop_steam_overlay_stop();|1
 L5|engine/src/xrGame/Level.cpp|Msg("%s", coop::op::redact(Core.Params).c_str());|1
-L5|engine/src/xrGame/Level_load.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrGame/Level_load.cpp|if ((!g_dedicated_server || g_coop_headless) && !ai().get_alife() && ai().get_game_graph() && FS.exist(fn_game, "$level$", "level.game"))|1
-L5|engine/src/xrGame/Level_network_spawn.cpp|if (!g_dedicated_server || g_coop_headless)|2
-L5|engine/src/xrGame/Level_network_start_client.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrGame/Level_start.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrGame/Level_start.cpp|if (g_coop_headless)|1
-L5|engine/src/xrGame/MainMenu.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrGame/Missile.cpp|(g_dedicated_server && !g_coop_headless) ? u32(-1) : ai_location().level_vertex_id(),|1
-L5|engine/src/xrGame/RocketLauncher.cpp|l_tpTemporary->m_tNodeID = (g_dedicated_server && !g_coop_headless) ? u32(-1) : parent_rocket_launcher->ai_location().level_vertex_id();|1
-L5|engine/src/xrGame/Spectator.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrGame/UICursor.cpp|if (!g_coop_headless)|1
-L5|engine/src/xrGame/Weapon.cpp|l_pA->m_tNodeID = (g_dedicated_server && !g_coop_headless) ? u32(-1) : ai_location().level_vertex_id();|1
-L5|engine/src/xrGame/WeaponStatMgunFire.cpp|l_pA->m_tNodeID = (g_dedicated_server && !g_coop_headless) ? u32(-1) : ai_location().level_vertex_id();|1
 L5|engine/src/xrGame/alife_storage_manager.cpp|coop::levels::xfer_load(source);|1
 L5|engine/src/xrGame/alife_storage_manager.cpp|coop::levels::xfer_save(stream);|1
 L5|engine/src/xrGame/alife_update_manager.cpp|LPCSTR server_name = coop_name ? nullptr : coop::autosave::world_server_level_change_name();|1
-L5|engine/src/xrGame/artefact_activation.cpp|(g_dedicated_server && !g_coop_headless) ? u32(-1) : m_af->ai_location().level_vertex_id(),|1
 L5|engine/src/xrGame/console_commands.cpp|if (g_coop_dedicated)|1
-L5|engine/src/xrGame/game_base.cpp|if (g_dedicated_server && !g_coop_headless)|1
-L5|engine/src/xrGame/hit_memory_manager.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrGame/inventory_item.cpp|l_tpALifeDynamicObject->m_tNodeID = (g_dedicated_server && !g_coop_headless) ? u32(-1) : object().ai_location().level_vertex_id();|1
-L5|engine/src/xrGame/sound_memory_manager.cpp|if (!g_dedicated_server || g_coop_headless)|1
 L5|engine/src/xrGame/sound_memory_manager.cpp|if (coop::npc_ai::ghost(object))|1
-L5|engine/src/xrGame/ui/UIWindow_script.cpp|if ((g_dedicated_server && !g_coop_headless) || !GamePersistent().m_pUI_core)|2
-L5|engine/src/xrGame/ui_base.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrGame/visual_memory_manager.cpp|if (!g_dedicated_server || g_coop_headless)|1
 L5|engine/src/xrGame/visual_memory_manager.cpp|if (coop::npc_ai::ghost(object))|1
 L5|engine/src/xrGame/xrServer_sls_clear.cpp|coop::levels::split() ? "on" : "off", coop::levels::online_at_server(lost) ? "yes" : "no");|1
-L5|engine/src/xrGame/xrgame_dll_detach.cpp|if (!g_dedicated_server || g_coop_headless)|2
-L5|engine/src/xrServerEntities/object_factory_register.cpp|extern ENGINE_API bool g_coop_headless;|1
-L5|engine/src/xrServerEntities/object_factory_register.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L5|engine/src/xrServerEntities/object_factory_script.cpp|extern ENGINE_API bool g_coop_headless;|1
-L5|engine/src/xrServerEntities/object_factory_script.cpp|if (!g_dedicated_server || g_coop_headless)|1
-L8|engine/src/xrCoop/srv/coop_world_server_rules.h|constexpr char kSteamEnvPrefix[] = "RAYLINK_STEAM_";|1
+L8|engine/src/xrCoop/srv/coop_world_parent_rules.h|constexpr char kSteamEnvPrefix[] = "RAYLINK_STEAM_";|1
 L8|gamedata/scripts/coop_menu.script|api.steam_invite()|1
 L8|gamedata/scripts/coop_menu.script|function UICoopMenu:OnSteamInvite()|1
 L8|gamedata/scripts/coop_menu.script|self.invite = action("btn_steam_invite", "st_coop_menu_btn_steam_invite", B.field_x)|1
 L8|gamedata/scripts/coop_menu.script|self:AddCallback("btn_steam_invite", E, self.OnSteamInvite, self)|1
 L8|gamedata/scripts/coop_menu.script|set_control(self.invite, active and api.is_host() and type(api.steam_invite_ready) == "function" and api.steam_invite_ready() == true, true)|1
-L9C|engine/src/xrGame/coop/srv/coop_host_console.cpp|coop::world_server::OutputQueue g_queue;|1

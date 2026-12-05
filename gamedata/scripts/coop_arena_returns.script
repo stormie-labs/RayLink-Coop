@@ -1,0 +1,531 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Owns arena gear custody, its saved and carried ledger, and exit acknowledgments.
+-- The arena provides round decisions and plays the stock effects through the hooks passed to install.
+
+BOX_IN, BOX_OUT = "bar_arena_inventory_box", "bar_arena_inventory_box_2"
+AVATAR_SECTION = "coop_player_avatar"
+local TAG, ARENA_LEVEL = "arena", "l05_bar"
+local RETURN_LIMIT, RETURN_SLOW_MS = 5, 60000
+local ledger, cleared = {}, {}
+local world_copy, got_down, legacy_due
+local serial, applied_exit = 0, nil
+local hooks, P, stats
+
+function parent_id(item)
+	local ok, p = pcall(item.parent, item)
+	return ok and p and hooks.id_of(p) or nil
+end
+
+-- The online inventory can still show an item under its old holder.
+function item_place(id, item)
+	local se = alife_object(id)
+	if se and type(se.parent_id) == "number" then return se.parent_id, se end
+	if not item then item = level.object_by_id(id) end
+	return item and parent_id(item), se
+end
+
+function items_of(o)
+	local list = {}
+	o:inventory_for_each(function(item) list[#list + 1] = item end)
+	return list
+end
+
+local function avatar_key(obj)
+	local ini = obj and obj:spawn_ini()
+	if ini and ini:section_exist("coop") and ini:line_exist("coop", "key") then
+		local key = ini:r_string("coop", "key")
+		if type(key) == "string" and key ~= "" then return key end
+	end
+end
+
+function character_key(id)
+	if id == nil then return nil end
+	if id == 0 then return coop_mode.actor_is_player() and "actor" or nil end
+	-- The live object's ini has the join key even if ALife cached its ini before the engine set custom data.
+	local o = hooks.obj_of(id)
+	if o and o:section() ~= AVATAR_SECTION then return nil end
+	local key = avatar_key(o) or avatar_key(alife_object(id))
+	return key and (tostring(id) .. ":" .. key) or nil
+end
+
+local function row_key(r)
+	if type(r) == "table" and type(r.id) == "number" and type(r.items) == "table" then
+		return type(r.character) == "string" and r.character or ("legacy:" .. r.id)
+	end
+end
+
+local function clear_record(key)
+	ledger[key] = nil
+	if not got_down and not coop_mode.decides_world() then cleared[key] = true end
+end
+
+-- A legacy row belongs to its character when first read. If the character no longer exists, do not adopt it later.
+local function adopt_legacy(id, key)
+	local lk = "legacy:" .. tostring(id)
+	local old = ledger[lk]
+	if not old or old.orphan then return nil end
+	if not key then
+		local se = id ~= 0 and alife_object(id)
+		if not (se and se:section_name() == AVATAR_SECTION) then
+			old.orphan = true
+			P.log(TAG, "! a ledger row of an older save names character %s, who is not in the world: it stays in the save", tostring(id))
+		end
+		return nil
+	end
+	if ledger[key] then return nil end
+	clear_record(lk)
+	old.character = key
+	ledger[key] = old
+	P.log(TAG, "a ledger row of an older save is character %s's: %d thing(s) of his wait in %s", tostring(id), #old.items, BOX_IN)
+	return old
+end
+
+function record_of(id)
+	if id == nil then return nil, nil end
+	local key = character_key(id)
+	local rec = key and ledger[key]
+	if not rec then rec = adopt_legacy(id, key) end
+	return rec, key
+end
+
+-- Read-only traversal; use rows when the loop can adopt a legacy row under another key.
+function each_row()
+	return next, ledger
+end
+
+function rows()
+	local list = {}
+	for _, rec in pairs(ledger) do list[#list + 1] = rec end
+	return list
+end
+
+function count_rows()
+	local n = 0
+	for _ in pairs(ledger) do n = n + 1 end
+	return n
+end
+
+function forget_character(id)
+	for key, rec in pairs(ledger) do
+		if rec.id == id then clear_record(key) end
+	end
+	for i = #(world_copy or {}), 1, -1 do
+		local rec = world_copy[i]
+		if type(rec) == "table" and rec.id == id then table.remove(world_copy, i) end
+	end
+end
+
+function legacy_tick()
+	if not legacy_due then return end
+	legacy_due = false
+	for _, rec in ipairs(rows()) do
+		if not rec.character and not rec.orphan then
+			record_of(rec.id)
+			-- A key that cannot be read yet is checked again.
+			if not rec.character and not rec.orphan then legacy_due = true end
+		end
+	end
+end
+
+-- Custody includes unconfirmed moves and originals already back while exit is still due.
+local function add_originals(rec, set)
+	for _, iid in ipairs(rec.items) do set[iid] = true end
+	for _, iid in ipairs(rec.strip or {}) do set[iid] = true end
+	for _, iid in ipairs(rec.exit_items or {}) do set[iid] = true end
+end
+
+function originals(rec, set)
+	set = set or {}
+	if rec then
+		add_originals(rec, set)
+	else
+		for _, row in pairs(ledger) do add_originals(row, set) end
+	end
+	return set
+end
+
+-- What a living fighter holds in the pit is the arena's: the stock way out takes everything there. The kit his machine tells
+-- names only what its stock call got back, so a piece the host made for him on request, a weapon the game made anew (a
+-- scope fitted), magazines and rounds are added here, so that a give back outside the pit takes them by their ids too.
+-- `protected`: originals(), which are never the arena's.
+local KIT_MAX = 128 -- a row of the saved and shared ledger stays small
+
+function hold_in_pit(o, rec, protected)
+	local kit, known = rec.kit or {}, {}
+	for _, iid in ipairs(kit) do known[iid] = true end
+	for _, item in ipairs(items_of(o)) do
+		if #kit >= KIT_MAX then break end
+		local iid = hooks.id_of(item)
+		if iid and not known[iid] and not protected[iid] then
+			known[iid] = true
+			kit[#kit + 1] = iid
+		end
+	end
+	rec.kit = kit
+end
+
+-- At the deadline, admit only after confirming all originals in the authority's box.
+function confirm_stow(rec)
+	local box = get_story_object(BOX_IN)
+	local box_id = box and hooks.id_of(box)
+	local strip = rec.strip
+	local n = 0
+	for _, iid in ipairs(strip) do
+		if box_id and item_place(iid) == box_id then
+			if not (rec.debt and rec.debt[iid]) then rec.items[#rec.items + 1] = iid end
+			if rec.debt then rec.debt[iid] = nil end
+			stats.stowed = stats.stowed + 1
+		else
+			n = n + 1
+			strip[n] = iid
+		end
+	end
+	for i = #strip, n + 1, -1 do strip[i] = nil end
+	rec.strip = n > 0 and strip or nil
+	if not box_id or rec.strip then return false end
+	for _, iid in ipairs(rec.items) do
+		if not (rec.debt and rec.debt[iid]) and item_place(iid) ~= box_id then return false end
+	end
+	return true
+end
+
+function blocks_stow(rec)
+	return rec and (rec.strip ~= nil or rec.exit ~= nil) or false
+end
+
+function stow(o, kind)
+	local box = get_story_object(BOX_IN)
+	if not box then
+		P.log(TAG, "! %s is not here: %s keeps his gear", BOX_IN, tostring(o:name()))
+		return kind == "fight" and "" or nil -- Without box 1, a fighter may enter unchanged because no gear can be stowed.
+	end
+	local id = hooks.id_of(o)
+	local old, key = record_of(id)
+	if not key then
+		P.log(TAG, "! no character key for %s: his gear stays with him", tostring(id))
+		return nil
+	end
+	if not old and count_rows() >= coop_util.MAX_PEER then
+		stats.ledger_refused = stats.ledger_refused + 1
+		P.log(TAG, "! arena ledger full: character %s keeps his gear", tostring(id))
+		return nil, nil, "ledger_full"
+	end
+	local rec = { id = id, character = key, items = old and old.items or {}, kit = {}, strip = {}, kind = kind, at = time_global(),
+		retries = old and old.retries or {}, debt = {} }
+	for _, iid in ipairs(rec.items) do rec.debt[iid] = true end
+	local moved = {}
+	local box_id = hooks.id_of(box)
+	for _, item in ipairs(items_of(o)) do
+		local iid = hooks.id_of(item)
+		o:transfer_item(item, box)
+		if box_id and item_place(iid, item) == box_id then
+			if not rec.debt[iid] then rec.items[#rec.items + 1] = iid end
+			rec.debt[iid] = nil
+			moved[#moved + 1] = iid
+			stats.stowed = stats.stowed + 1
+		else
+			rec.strip[#rec.strip + 1] = iid
+		end
+	end
+	if #rec.strip == 0 then rec.strip = nil end
+	ledger[key], cleared[key] = rec, nil
+	return table.concat(moved, ","), rec
+end
+
+-- Sweep once, without touching originals that still appear in the fighter's inventory.
+local function start_return(o, rec, bet_end)
+	if rec.cancelled then return nil end
+	local all = bet_end or hooks.in_arena(o)
+	local custody = all or rec.kind == "bet" or rec.inside or rec.loose or rec.fell or rec.cut
+	local box2 = get_story_object(BOX_OUT)
+	if box2 then
+		local original, kit = originals(rec), {}
+		for _, iid in ipairs(rec.kit or {}) do kit[iid] = true end
+		local box2_id = hooks.id_of(box2)
+		for _, item in ipairs(items_of(o)) do
+			local iid = hooks.id_of(item)
+			if not original[iid] and (all or kit[iid]) then
+				o:transfer_item(item, box2)
+				local at, se = item_place(iid, item)
+				if at == box2_id then
+					stats.to_box2 = stats.to_box2 + 1
+				else
+					P.log(TAG, "item %s of %s (section %s, parent %s) is not in %s: not moved",
+						tostring(iid), tostring(o:name()), tostring(se and se:section_name() or item:section()), tostring(at), BOX_OUT)
+				end
+			end
+		end
+	end
+	if custody then hooks.purge(rec.id) end
+	return custody and (rec.kind == "bet" and "bet_out" or "out") or "none"
+end
+
+function next_round()
+	serial = serial + 1
+	return serial
+end
+
+-- Reconcile every tick, even during cooldown. Only an actual box transfer spends an item's fast budget.
+function give_back(id, bet_end)
+	local o = hooks.obj_of(id)
+	if not o then return false end
+	local rec, key = record_of(id)
+	if not rec then return true, hooks.in_arena(o) and "out" or "none" end
+	local now = time_global()
+	local box = get_story_object(BOX_IN)
+	local box_id = box and hooks.id_of(box)
+	local starting = not rec.returning
+	if starting then
+		if not box_id and not rec.cancelled then return false end
+		rec.returning = true
+		local action = start_return(o, rec, bet_end)
+		if action == "out" or action == "bet_out" then
+			rec.exit, rec.exit_id, rec.exit_items = action, next_round(), {}
+			for iid in pairs(originals(rec)) do rec.exit_items[#rec.exit_items + 1] = iid end
+		elseif action then
+			hooks.go(id, action)
+		end
+	end
+	local items, strip = rec.items, rec.strip
+	if strip then
+		local n = 0
+		for _, iid in ipairs(strip) do
+			local at = item_place(iid)
+			if box_id and at == box_id then
+				if not (rec.debt and rec.debt[iid]) then items[#items + 1] = iid end
+			elseif at ~= id then
+				n = n + 1
+				strip[n] = iid
+			end
+		end
+		for i = #strip, n + 1, -1 do strip[i] = nil end
+		rec.strip = n > 0 and strip or nil
+	end
+	rec.retries = rec.retries or {}
+	local n = 0
+	for _, iid in ipairs(items) do
+		local at, se = item_place(iid)
+		local retry = rec.retries[iid]
+		local due = not retry or now >= retry.at or (starting and rec.debt and rec.debt[iid])
+		local item = box_id and at == box_id and due and P.standing(id) and level.object_by_id(iid)
+		if item then
+			box:transfer_item(item, o)
+			at, se = item_place(iid, item)
+			if at == id then
+				stats.returned = stats.returned + 1
+			else
+				local attempts = retry and retry.attempts or 0
+				if attempts == RETURN_LIMIT - 1 then
+					stats.slow_returns = stats.slow_returns + 1
+					local section = se and se:section_name() or item:section()
+					P.log(TAG, "! item %s of %s (section %s): slow retry after %d return attempts",
+						tostring(iid), tostring(o:name()), tostring(section), RETURN_LIMIT)
+				end
+				attempts = math.min(RETURN_LIMIT, attempts + 1)
+				if not retry then
+					retry = {}
+					rec.retries[iid] = retry
+				end
+				retry.attempts = attempts
+				retry.at = now + (attempts == RETURN_LIMIT and RETURN_SLOW_MS or hooks.tick_ms)
+				stats.missing = stats.missing + 1
+			end
+		end
+		if at ~= id then
+			n = n + 1
+			items[n] = iid
+		else
+			rec.retries[iid] = nil
+			if rec.debt then rec.debt[iid] = nil end
+		end
+	end
+	for i = #items, n + 1, -1 do items[i] = nil end
+	if rec.exit and hooks.fighting_life(id) and now >= (rec.offer_at or 0) then
+		rec.offer_at = now + hooks.tick_ms
+		hooks.go(id, rec.exit, nil, { character = rec.character, exit_id = rec.exit_id })
+	end
+	if n > 0 or rec.strip or rec.exit then return false end
+	if ledger[key] == rec then clear_record(key) end
+	return true
+end
+
+function acknowledge_exit(id, character, exit_id, action, from)
+	local rec, key = record_of(id)
+	local valid = rec and rec.exit and action == rec.exit and exit_id == rec.exit_id and character == rec.character
+	if from ~= nil then
+		if not coop_trust.guard("arena.out", valid == true, "unmatched arena exit from peer %s", tostring(from)) then return end
+	elseif not valid then return end
+	rec.exit, rec.exit_items = nil, nil
+	-- A local acknowledgment runs inside give_back, which still owns completion of the row.
+	if from ~= nil and #rec.items == 0 and not rec.strip then clear_record(key) end
+end
+
+function apply_exit(what, character, exit_id)
+	if type(exit_id) ~= "number" or exit_id < 1 or exit_id % 1 ~= 0 or not coop_mode.actor_is_player() then return end
+	local id = hooks.own_id()
+	local authoritative = hooks.authority()
+	local own = authoritative and character_key(id)
+	if not authoritative and id ~= nil then
+		local host_id = P.to_host(id)
+		local digest = coop.sync and coop.sync.player_digest(P.self_peer())
+		if host_id and host_id ~= 0 and digest then own = tostring(host_id) .. ":" .. digest end
+	end
+	if not own or character ~= own then return end
+	if not applied_exit or applied_exit.character ~= character or exit_id > applied_exit.exit_id then
+		if not hooks.fighting_life(id) or not hooks.play_exit(what) then return end
+		applied_exit = { character = character, exit_id = exit_id, action = what }
+		hooks.finish_exit()
+	elseif exit_id ~= applied_exit.exit_id or what ~= applied_exit.action then
+		return
+	end
+	if authoritative then
+		acknowledge_exit(id, character, exit_id, what)
+	else
+		P.send("arena.out", { character = character, exit_id = exit_id, ack = what }, 0)
+	end
+end
+
+local function ledger_list()
+	local list = {}
+	for _, rec in pairs(ledger) do
+		local attempts, debt = {}, {}
+		for iid, retry in pairs(rec.retries or {}) do
+			attempts[#attempts + 1] = { id = iid, n = retry.attempts, wait = math.max(0, retry.at - time_global()) }
+		end
+		table.sort(attempts, function(a, b) return a.id < b.id end)
+		for iid in pairs(rec.debt or {}) do debt[#debt + 1] = iid end
+		table.sort(debt)
+		list[#list + 1] = { id = rec.id, character = rec.character, kind = rec.kind, items = rec.items, kit = rec.kit,
+			inside = rec.inside, loose = rec.loose, fell = rec.fell, cut = rec.cut, orphan = rec.orphan,
+			strip = rec.strip, cancelled = rec.cancelled, returning = rec.returning, retries = #attempts > 0 and attempts or nil,
+			exit = rec.exit, exit_id = rec.exit_id, exit_items = rec.exit_items, debt = #debt > 0 and debt or nil }
+	end
+	table.sort(list, function(a, b) return row_key(a) < row_key(b) end)
+	return list
+end
+
+function numbers(t)
+	local out = {}
+	if type(t) == "table" then
+		for _, v in ipairs(t) do
+			if type(v) == "number" then out[#out + 1] = v end
+		end
+	end
+	return out
+end
+
+-- A first share fills gaps without overriding rows from carried state or their removals.
+local function take_list(list, only_new)
+	for _, r in ipairs(type(list) == "table" and list or {}) do
+		local key = row_key(r)
+		if key and not (only_new and (ledger[key] or cleared[key])) then
+			local strip = numbers(r.strip)
+			local retries, debt, now = {}, {}, time_global()
+			for _, iid in ipairs(numbers(r.debt)) do debt[iid] = true end
+			for _, retry in ipairs(type(r.retries) == "table" and r.retries or {}) do
+				if type(retry) == "table" and type(retry.id) == "number" and type(retry.n) == "number" and type(retry.wait) == "number" then
+					retries[retry.id] = { attempts = math.max(0, math.min(RETURN_LIMIT, retry.n)), at = now + math.max(0, math.min(RETURN_SLOW_MS, retry.wait)) }
+				end
+			end
+			local exit_id = tonumber(r.exit_id or r.round)
+			local action = exit_id and (r.exit == "out" or r.exit == "bet_out") and r.exit or nil
+			if exit_id and exit_id > serial then serial = exit_id end
+			ledger[key] = { id = r.id, character = r.character, kind = r.kind == "bet" and "bet" or "fight",
+				items = numbers(r.items), kit = numbers(r.kit), at = time_global(),
+				inside = r.inside == true or nil, loose = r.loose == true or nil, fell = r.fell == true or nil,
+				cut = r.cut == true or nil, orphan = r.orphan == true or nil, strip = #strip > 0 and strip or nil,
+				cancelled = r.cancelled == true or nil, returning = r.returning == true or r.return_attempts ~= nil,
+				retries = retries, exit = action, exit_id = exit_id, exit_items = action and numbers(r.exit_items) or nil, debt = debt }
+			if not r.character then legacy_due = true end
+		end
+	end
+end
+
+function save_state(m_data, round_state, keep_round)
+	m_data.coop_arena_exit = applied_exit
+	if coop_mode.is_player_mirror() then return end
+	if not (keep_round or next(ledger) or (world_copy and #world_copy > 0) or serial > 0) then
+		m_data.coop_arena = nil
+		return
+	end
+	local a = round_state
+	a.ledger, a.split, a.serial = ledger_list(), world_copy, serial
+	m_data.coop_arena = a
+end
+
+function load_state(m_data)
+	local applied = m_data.coop_arena_exit
+	applied_exit = type(applied) == "table" and type(applied.exit_id) == "number" and applied or nil
+	ledger, world_copy, cleared, got_down, serial = {}, nil, {}, false, 0
+	stats.slow_returns, stats.ledger_refused = 0, 0
+	local a = m_data.coop_arena
+	if type(a) ~= "table" or coop_mode.is_player_mirror() then return end
+	serial = tonumber(a.serial) or 0
+	take_list(a.ledger)
+	if type(a.split) == "table" then world_copy = a.split end
+end
+
+function waiting_for_snapshot()
+	return coop_mode.leads_for_world_elsewhere() and not got_down
+end
+
+-- The world stores the Bar's rows. The replacement Bar takes its first snapshot before inventory-changing entry.
+function install(round_hooks, stats_line)
+	hooks, stats, P = round_hooks, stats_line, coop_npc_players
+	coop_mode.share_up("arena_ledger", function()
+		if level.name() ~= ARENA_LEVEL then return nil end
+		local removed = {}
+		for key in pairs(cleared) do removed[#removed + 1] = key end
+		table.sort(removed)
+		local bout, abort = hooks.abort_offer()
+		return { list = ledger_list(), based = got_down, removed = removed, serial = serial, bout = bout, abort = abort }
+	end, function(t, source_level)
+		local from_bar = type(source_level) == "number" and alife():level_name(source_level) == ARENA_LEVEL
+		if not coop_trust.guard("arena_ledger_source", from_bar, "arena ledger from level %s", tostring(source_level)) then return end
+		if type(t) ~= "table" or type(t.list) ~= "table" then return end
+		local by, list = {}, {}
+		if not t.based then
+			for _, r in ipairs(world_copy or {}) do
+				local key = row_key(r)
+				if key then by[key] = r end
+			end
+		end
+		for _, key in ipairs(type(t.removed) == "table" and t.removed or {}) do
+			if type(key) == "string" then by[key] = nil end
+		end
+		for _, r in ipairs(t.list) do
+			local key = row_key(r)
+			local se = key and alife_object(r.id)
+			if se and se:section_name() == AVATAR_SECTION then
+				local owner = avatar_key(se)
+				if not r.character or not owner or key == tostring(r.id) .. ":" .. owner then by[key] = r end
+			end
+		end
+		for _, r in pairs(by) do list[#list + 1] = r end
+		table.sort(list, function(a, b) return row_key(a) < row_key(b) end)
+		world_copy = list
+		local seq = tonumber(t.serial) or 0
+		serial = math.max(serial, seq)
+		if t.based == true then hooks.decide_abort(t.bout, t.abort) end
+	end)
+	coop_mode.share_down("arena_ledger", function()
+		local attempt, decision = hooks.abort_answer()
+		return { list = world_copy or {}, serial = serial, attempt = attempt, decision = decision }
+	end, function(t)
+		if level.name() ~= ARENA_LEVEL or type(t) ~= "table" or type(t.list) ~= "table" then return end
+		serial = math.max(serial, tonumber(t.serial) or 0)
+		if not got_down then
+			take_list(t.list, true)
+			got_down = true
+			cleared = {}
+		end
+		hooks.receive_abort(t.attempt, t.decision)
+	end)
+end
+
+-- Tests only.
+_test = {
+	state = function()
+		return { ledger = ledger, world_copy = world_copy, got_down = got_down }
+	end,
+}

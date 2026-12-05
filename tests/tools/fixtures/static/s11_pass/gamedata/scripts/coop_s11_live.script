@@ -1,0 +1,42 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+local helper
+
+function from_config()
+	return 1
+end
+
+function from_engine()
+	return 2
+end
+
+function from_script()
+	return 3
+end
+
+function by_itself()
+	return 4
+end
+
+function from_table_key()
+	return 5
+end
+
+function dynamic_one()
+	return 6
+end
+
+function on_handler()
+	return 7
+end
+
+local rows = {
+	field_fn = function() return 8 end,
+}
+
+function helper()
+	return by_itself() + rows.field_fn()
+end
+
+rows = {
+	draw = function() end,
+}

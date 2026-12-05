@@ -19,35 +19,41 @@
 ; x < 0 is his side) and the cars' sizes. Nobody has seen them in game yet: the lead checks them on the stand with screenshots.
 ; Most places are given from the driver's place, so a seat moves with it if a model's driver_place moves.
 
-; VAZ-2121 Niva, 2 doors, 4 places: the driver (camera_pos x -0.4), the front passenger mirrored, the rear bench
+; VAZ-2121 Niva, 2 doors, 5 places: the driver (camera_pos x -0.4), the front passenger mirrored, the rear bench
 [veh_niva]
-seats  = 4
+seats  = 5
 seat_1 = driver, 0.8, 0, 0
 exit_1 = right
 seat_2 = driver, 0.05, 0.05, -0.85
 exit_2 = left
 seat_3 = driver, 0.75, 0.05, -0.85
 exit_3 = right
+seat_4 = driver, 0.4, 0.05, -0.85
+exit_4 = right
 
 ; UAZ-469, 4 doors (camera_pos x -0.4): the front passenger, the rear bench
 [veh_uaz_01]
-seats  = 4
+seats  = 5
 seat_1 = driver, 0.8, 0, 0
 exit_1 = right
 seat_2 = driver, 0.05, 0.05, -0.9
 exit_2 = left
 seat_3 = driver, 0.75, 0.05, -0.9
 exit_3 = right
+seat_4 = driver, 0.4, 0.05, -0.9
+exit_4 = right
 
 ; UAZ-469, the second body of the same car
 [veh_uaz_02]
-seats  = 4
+seats  = 5
 seat_1 = driver, 0.8, 0, 0
 exit_1 = right
 seat_2 = driver, 0.05, 0.05, -0.9
 exit_2 = left
 seat_3 = driver, 0.75, 0.05, -0.9
 exit_3 = right
+seat_4 = driver, 0.4, 0.05, -0.9
+exit_4 = right
 
 ; UAZ-452 van (camera_pos x -0.3): the cab passenger, the salon behind the cab (its door is on the right)
 [veh_uaz_buhanka]
@@ -81,13 +87,15 @@ exit_3 = right
 
 ; Moskvich-412, 4 doors (camera_pos x -0.4)
 [veh_moskvich]
-seats  = 4
+seats  = 5
 seat_1 = driver, 0.8, 0, 0
 exit_1 = right
 seat_2 = driver, 0.05, 0.05, -0.9
 exit_2 = left
 seat_3 = driver, 0.75, 0.05, -0.9
 exit_3 = right
+seat_4 = driver, 0.4, 0.05, -0.9
+exit_4 = right
 
 ; The tractor: its cab seats the driver alone (camera_pos x 0, in the middle)
 [veh_tr13]

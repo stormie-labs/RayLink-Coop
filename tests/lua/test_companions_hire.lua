@@ -8,8 +8,8 @@
 --   m21:6          Fair Fast Travel's companion key (on_key_release -> bring_companions_to_actor(true)) on a player's machine
 --                  asks the authority of his map (npc.comp_bring f = true), which brings his squads at once, past FFT's switch,
 --                  with the stock's limits (a squad told to wait, one that may not teleport)
--- The mods' functions are the real ones (GAMMA_DIR of tests\lua\support\mod_source.lua: the stand's scripts, else the review
--- corpus): individually_recruitable_companions (become_*_individually, is_room_for_one_in_actor_squad),
+-- The mods' functions are the real ones (build_script of tests\lua\support\script_sets.lua: the build's scripts by its
+-- provider map): individually_recruitable_companions (become_*_individually, is_room_for_one_in_actor_squad),
 -- custom_companion_squad_size (its dialogs_axr_companion.is_room_in_actor_squad), game_fast_travel (companions_travel_with_actor,
 -- bring_companions_to_actor, on_key_release). Stock axr_companions / dialogs_axr_companion / txr_paid_companions: stubs with the
 -- stock's bodies (axr_companions.script:310 get_companion_count, :393 add_to_actor_squad; dialogs_axr_companion.script:311;
@@ -21,6 +21,7 @@
 dofile("tests/lua/support/harness_npc.lua")
 dofile("tests/lua/support/luabind_like.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 local BS = string.char(92)
@@ -47,8 +48,8 @@ end
 
 local REAL = {}
 local function function_text(script, header)
-	REAL[script] = REAL[script] or read_lines(GAMMA_DIR .. BS .. script .. ".script")
-		or error("real GAMMA script required: " .. script .. ".script (GAMMA_SCRIPTS or temp\\review\\corpus\\merged)")
+	REAL[script] = REAL[script] or read_lines((build_script("gamma", script)))
+		or error("real GAMMA script required: " .. script .. ".script")
 	local lines = REAL[script]
 	for i, line in ipairs(lines) do
 		if line:sub(1, #header) == header then
@@ -412,12 +413,16 @@ end
 
 local function start(M)
 	M.env.coop_npc_players = load_script(M, "coop_npc_players")
-	load_script(M, "coop_trust").reset_for_test({ default = W.trust or "refuse" })
+	load_script(M, "coop_trust")._test.reset({ default = W.trust or "refuse" })
 	load_script(M, "coop_mods_core")
 	local mode = load_script(M, "coop_mode")
 	mode.on_game_start()
 	modes.live(mode, function(name) return load_script(M, name) end)
-	load_script(M, "coop_npc_companions").on_game_start()
+	local companions = load_script(M, "coop_npc_companions")
+	-- the build's adapter of Fair Fast Travel starts before the companions (axr_main: file-name order): FFT's companion key
+	-- and its trip rule reach the companions through their hooks
+	if our_file("scripts", "coop_mods_fair_fast_travel.script") then load_script(M, "coop_mods_fair_fast_travel").on_game_start() end
+	companions.on_game_start()
 	load_script(M, "coop_npc_companions_hire").on_game_start()
 end
 
@@ -702,7 +707,7 @@ do
 	pump()
 	check(H.clones == 1, "a companion of the group, and A at the limit: nothing cloned")
 	check(room_refused(H) == 1, "the limit counted by coop_trust")
-	W.CH.print_status()
+	H.env.coop_util.print_statuses(H.env.printf)
 	check(has_line(H, "hire: counts sent") and has_line(H, "individual recruits 1, done 1"), "coop_status: the hire line")
 	check(errors(H) == 0 and errors(B) == 0, "no error")
 end

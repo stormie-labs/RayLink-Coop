@@ -1,0 +1,67 @@
+# ceiling: 63
+# Today's violations of the set rules S1-S3 (tools/check_sets.py, generated: python -I tools\check_sets.py
+# --write-baseline). rule|path|what|count. It only shrinks: moving an adapter to its set deletes its rows and
+# lowers the ceiling in the same commit; a new row needs --reset-ceiling (the lead, after review).
+S2|gamedata/scripts/coop_economy_group.script|gamma: G.A.M.M.A. Books Pass Time (belongs to set gamma)|1
+S2|gamedata/scripts/coop_env_cover.script|gamma: 125- New Safe Zones - Tweaki_Breeki (belongs to set gamma)|1
+S2|gamedata/scripts/coop_env_cover.script|gamma: 426- Dynamic Emission Cover - Utjan (belongs to set gamma)|1
+S2|gamedata/scripts/coop_hud_lifecycle.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
+S2|gamedata/scripts/coop_hud_lifecycle.script|gamma: Catspaw's Timed Tutorial Prompts (belongs to set gamma)|1
+S2|gamedata/scripts/coop_hud_markers.script|gamma: 330- Personal Adjustable Waypoint - Catspaw (belongs to set gamma)|1
+S2|gamedata/scripts/coop_menu_char.script|gamma: 279- Crafting Info in Tooltips - Utjan (belongs to set gamma)|1
+S2|gamedata/scripts/coop_menu_watch.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
+S2|gamedata/scripts/coop_mods_guard.script|gamma: 279- Crafting Info in Tooltips - Utjan (belongs to set gamma)|1
+S2|gamedata/scripts/coop_mods_guard.script|gamma: 447- FDDA Redone - lizzardman (belongs to set gamma)|1
+S2|gamedata/scripts/coop_mods_guard.script|gamma: 471- Craft From Stashes - tetrider (belongs to set gamma)|1
+S2|gamedata/scripts/coop_mods_guard.script|gamma: G.A.M.M.A. Quick Action Wheel Balance (belongs to set gamma)|1
+S2|gamedata/scripts/coop_mods_guard.script|gamma: Momopate's Barrel Condition Effects Display (belongs to set gamma)|1
+S2|gamedata/scripts/coop_mods_guard.script|gamma: Serious Workshop optimization (belongs to set gamma)|1
+S2|gamedata/scripts/coop_mods_items.script|gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50 (belongs to set gamma)|1
+S2|gamedata/scripts/coop_npc_companions_hire.script|gamma: G_FLAT's Individualy Recruitable Companions (belongs to set gamma)|1
+S2|gamedata/scripts/coop_npc_disguise.script|gamma: 399- Tosox Mini Mods Repo - Tosox (belongs to set gamma)|1
+S2|gamedata/scripts/coop_npc_logic.script|gamma: 452- Interaction Dot Marks - Catspaw (belongs to set gamma)|1
+S2|gamedata/scripts/coop_npc_presence.script|gamma: Cypret's SafeSpawn (belongs to set gamma)|1
+S2|gamedata/scripts/coop_pda_marks_local.script|gamma: 413- Milspec PDA - Catspaw (belongs to set gamma)|1
+S2|gamedata/scripts/coop_quests_missions.script|gamma: 197- New Storylines (DLTX minimodpack) - Demonized (belongs to set gamma)|1
+S2|gamedata/scripts/coop_quests_missions.script|gamma: 448- New Player Experience - strangerism (belongs to set gamma)|1
+S2|gamedata/scripts/coop_quests_offer.script|gamma: 478- Custom iTheon's PDA Taskboard - lizzardman (belongs to set gamma)|1
+S2|gamedata/scripts/coop_settings_mods.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
+S2|gamedata/scripts/coop_settings_mods.script|gamma: 287- G.A.M.M.A. Massive Text Overhaul Project - SageDaHerb and Dr.Pr1nkos (belongs to set gamma)|1
+S2|gamedata/scripts/coop_settings_mods.script|gamma: G.A.M.M.A. ZCP 1.4 Balanced Spawns (belongs to set gamma)|1
+S2|gamedata/scripts/coop_srv_contracts.script|gamma: G.A.M.M.A. Agroprom Underground Transition Randomizer (belongs to set gamma)|1
+S2|gamedata/scripts/coop_srv_levels_tables.script|gamma: 234- Dynamic Anomalies Overhaul - Demonized (belongs to set gamma)|1
+S2|gamedata/scripts/coop_srv_world_presence.script|gamma: G.A.M.M.A. Economy (don't disable, turn on Black Market to buy gear) (belongs to set gamma)|1
+S2|gamedata/scripts/coop_vehicles.script|gamma: Darkasleif's Cars Fixes (belongs to set gamma)|1
+S2|gamedata/scripts/coop_world_fx.script|gamma: 403- New Tasks - iTheon (belongs to set gamma)|1
+S3|gamedata/scripts/coop_mods_guard.script|several gamma: 279- Crafting Info in Tooltips - Utjan|1
+S3|gamedata/scripts/coop_mods_guard.script|several gamma: 447- FDDA Redone - lizzardman|1
+S3|gamedata/scripts/coop_mods_guard.script|several gamma: 471- Craft From Stashes - tetrider|1
+S3|gamedata/scripts/coop_mods_guard.script|several gamma: G.A.M.M.A. Quick Action Wheel Balance|1
+S3|gamedata/scripts/coop_mods_guard.script|several gamma: Momopate's Barrel Condition Effects Display|1
+S3|gamedata/scripts/coop_mods_guard.script|several gamma: Serious Workshop optimization|1
+S3|gamedata/scripts/coop_mods_guard.script|shared gamma: 447- FDDA Redone - lizzardman|1
+S3|gamedata/scripts/coop_mods_guard.script|shared gamma: G.A.M.M.A. Quick Action Wheel Balance|1
+S3|gamedata/scripts/coop_mods_guard.script|shared gamma: Momopate's Barrel Condition Effects Display|1
+S3|gamedata/scripts/coop_mods_guard.script|shared gamma: Serious Workshop optimization|1
+S3|gamedata/scripts/coop_mods_items.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
+S3|gamedata_gamma/scripts/coop_mods_3dss.script|shared gamma: 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50|1
+S3|gamedata_gamma/scripts/coop_mods_fdda.script|shared gamma: 447- FDDA Redone - lizzardman|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|several gamma: G.A.M.M.A. Actor Damage Balancer|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|several gamma: G.A.M.M.A. Close Quarter Combat|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_actor_damage_balancer.script|shared gamma: G.A.M.M.A. Close Quarter Combat|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_close_quarter_combat.script|shared gamma: G.A.M.M.A. Close Quarter Combat|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_quick_action_wheel.script|shared gamma: G.A.M.M.A. Quick Action Wheel Balance|1
+S3|gamedata_gamma/scripts/coop_mods_gamma_unjam_reload.script|shared gamma: G.A.M.M.A. Unjam Reload on the same key|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|several gamma: G.A.M.M.A. Unjam Reload on the same key|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|several gamma: Momopate's Barrel Condition Effects Display|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|shared gamma: G.A.M.M.A. Unjam Reload on the same key|1
+S3|gamedata_gamma/scripts/coop_mods_momopate_barrel_condition.script|shared gamma: Momopate's Barrel Condition Effects Display|1
+S3|gamedata_gamma/scripts/coop_mods_powered_exos.script|several gamma: 47- Powered Exos - arti|1
+S3|gamedata_gamma/scripts/coop_mods_powered_exos.script|several gamma: G.A.M.M.A. Armors repair like WPO|1
+S3|gamedata_gamma/scripts/coop_mods_serious_workshop.script|shared gamma: Serious Workshop optimization|1
+S3|gamedata_gamma/scripts/coop_mods_useful_idiots.script|several gamma: 450- Useful Idiots - bellyillish|1
+S3|gamedata_gamma/scripts/coop_mods_useful_idiots.script|several gamma: G.A.M.M.A. Books Pass Time|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms.script|shared gamma: 56- Phantoms at low psy health - xcvb|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|several gamma: 56- Phantoms at low psy health - xcvb|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|several gamma: Maybelline's Restore XCV phantoms|1
+S3|gamedata_gamma/scripts/coop_mods_xcv_phantoms_fix.script|shared gamma: 56- Phantoms at low psy health - xcvb|1

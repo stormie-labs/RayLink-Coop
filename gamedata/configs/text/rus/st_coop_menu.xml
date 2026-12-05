@@ -74,7 +74,7 @@
 		<text>Сессия закрыта.</text>
 	</string>
 	<string id="st_coop_menu_err_nick">
-		<text>Задай ник в настройках: Кооператив. 1-32 символа, без кавычек и ;</text>
+		<text>Этот ник не подходит (1-32 символа, без кавычек и ;): задай имя профиля в лаунчере.</text>
 	</string>
 	<string id="st_coop_menu_err_port">
 		<text>Задай порт в настройках: Кооператив. Число от 1 до 65535.</text>
@@ -141,6 +141,18 @@
 	</string>
 	<string id="st_coop_end_title_failed">
 		<text>Сессия прервана</text>
+	</string>
+	<string id="st_coop_end_title_no_response">
+		<text>Хост не отвечает</text>
+	</string>
+	<string id="st_coop_end_title_no_welcome">
+		<text>Не удалось завершить подключение к хосту</text>
+	</string>
+	<string id="st_coop_end_title_unspecified">
+		<text>Соединение завершено без указания причины</text>
+	</string>
+	<string id="st_coop_end_title_unknown">
+		<text>Соединение завершено (%s)</text>
 	</string>
 	<string id="st_coop_menu_pending_title">
 		<text>Ждём загрузки мира</text>
@@ -376,11 +388,8 @@
 	<string id="ui_mm_menu_coop_session">
 		<text>Правила сессии</text>
 	</string>
-	<string id="ui_mm_coop_coop_player_nick">
-		<text>Ник</text>
-	</string>
-	<string id="ui_mm_coop_coop_player_nick_desc">
-		<text>Ваше имя в кооперативе: его видят над головой и в чате. Действует со следующей сессии.</text>
+	<string id="st_coop_menu_nick_note">
+		<text>Ваше имя в кооперативе — это имя вашего профиля в лаунчере: сменить его можно там. Другие игроки видят его над головой и в чате со следующего запуска игры.</text>
 	</string>
 	<string id="ui_mm_coop_coop_player_host_port">
 		<text>Порт для создания игры (UDP)</text>
@@ -759,5 +768,14 @@
 	</string>
 	<string id="st_coop_key_delete">
 		<text>Delete</text>
+	</string>
+	<string id="st_coop_menu_delete">
+		<text>Удалить</text>
+	</string>
+	<string id="st_coop_menu_delete_title">
+		<text>Удалить это сохранение?</text>
+	</string>
+	<string id="st_coop_menu_delete_text">
+		<text>Сохранение %s будет удалено с диска насовсем. Остальные сохранения этой игры останутся.</text>
 	</string>
 </string_table>

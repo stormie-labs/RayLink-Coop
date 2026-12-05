@@ -1,5 +1,5 @@
--- Stand only (temp/stand/taskboard*.ps1 puts it into the stand's gamedata and takes it away). 2026-11-18, complaint
--- "на раздельных нет квестов": what does the PDA task board of a client get? A process started with `-coop_probe tb`
+-- tools/stand/taskboard_ws.ps1 installs and removes this probe for the client's Server PDA task board.
+-- A process started with `-coop_probe tb`
 -- asks for the board the way the PDA's Refresh button does, 35 s after its session is live, and writes "[tb] ..." lines.
 -- Every other machine that has this file (the host, a world server, a map server) only logs each task generation it runs.
 
@@ -52,7 +52,7 @@ end
 
 local function ask()
 	local qc = coop_quests_core
-	if not (qc and qc.client_live and qc.client_live()) then return false end
+	if not (qc and qc.live_player_mirror and qc.live_player_mirror()) then return false end
 	local pt = pda_taskboard
 	if not (pt and pt.get_nearby_npcs) then
 		out("! no pda_taskboard here")
@@ -81,7 +81,7 @@ local function actor_on_update()
 	local now = time_global()
 	if not started then
 		local qc = coop_quests_core
-		if not (qc and qc.client_live and qc.client_live()) then return end
+		if not (qc and qc.live_player_mirror and qc.live_player_mirror()) then return end
 		started = now
 		out("clock: the session is live here")
 		return

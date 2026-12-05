@@ -101,11 +101,15 @@ local function run_timers(H)
 end
 
 local function start_nta(H)
-	local E = H.E
 	local N = load_script(H, "coop_mods_nta")
 	N.on_game_start()
 	H.fire("actor_on_update")
 	return N
+end
+
+local function start_storylines(H)
+	load_script(H, "coop_route").on_game_start()
+	load_script(H, "coop_mods_new_storylines").on_game_start()
 end
 
 if have_gamma then
@@ -117,6 +121,8 @@ if have_gamma then
 	E.heli_combat, E.heli_fire = nil, nil
 	local K = load_script(H, "coop_npc_compat")
 	K.on_game_start()
+	-- The isolated task checks here exercise the group fallback. The relations integration checks the selected actor.
+	local N = start_nta(H)
 	sky.load_state({ skyfall_task_data = { dynamic_heli_id = 900, barrels_ids = {} } })
 	local aimed
 	local combat = { st = { enemy_id = 0 } }
@@ -156,7 +162,6 @@ if have_gamma then
 	print("== Skyfall: the Army's standing is any player's")
 	E.community_rel = 0
 	E.relation_registry.community_relation = function(comm) return comm == "actor_army" and -5000 or 0 end
-	local N = start_nta(H)
 	check(not sky.is_enemies_with_military(), "nobody is an enemy of the Army")
 	H.objects[500]._comm = "actor_army"
 	check(sky.is_enemies_with_military(), "the client's faction counts")
@@ -274,7 +279,7 @@ if have_gamma then
 
 	print("== Operation Monolith: an item with any player starts its stage")
 	H, E = host_world()
-	E.coop_tasks = { party_object = function(sec) return sec == "pda_barbos" and H.objects[500] or nil end }
+	E.coop_tasks_items = { party_object = function(sec) return sec == "pda_barbos" and H.objects[500] or nil end }
 	E.level.get_time_hours = function() return 12 end
 	E.alife = function() return { create = function() end } end
 	E.news_manager = { send_tip = function() end }
@@ -284,7 +289,7 @@ if have_gamma then
 	local om = load_real(H, "operacia_monolith")
 	E.db.actor.object = function(self, sec) return nil end
 	H.callbacks.actor_on_update = {}
-	N = start_nta(H)
+	start_storylines(H)
 	local given = {}
 	E.db.actor.give_info_portion = function(_, i) given[i] = true end
 	NOW = NOW + 20000
@@ -353,7 +358,12 @@ do
 		E.hidden_threat = { touch = function() return hidden_threat_update end }
 	end
 	E.SIMBOARD = { smarts_by_names = { pri_b35 = { position = vec(5, 0, 0) } } }
+	load_script(H, "coop_mods_fixes")
+	load_script(H, "coop_mods_stop_selling_documents").on_game_start()
+	load_script(H, "coop_mods_gamma_quests_rebalance").on_game_start()
+	start_storylines(H)
 	start_nta(H)
+	H.fire("actor_on_first_update")
 	local uo = E.tasks_urgent_orders
 	E.LEVEL = "l05_bar"
 	check(not uo.is_from_duty(), "nobody of Duty")
@@ -413,15 +423,15 @@ do
 	end
 	E.utils_slht = { valid_faction_actor = function() return false end }
 	E.INFOS.hidden_threat_disabled = true
-	start_nta(H)
+	local joined = H.objects[500]
+	H.objects[500] = nil
+	start_storylines(H)
 	NOW = NOW + 6000
 	H.fire("actor_on_update")
 	check(E.INFOS.hidden_threat_disabled == true, "nobody of the Army: the storyline stays off")
-	H.objects[500]._comm = "actor_army"
-	H.coop_players = true
-	local N2 = load_script(H, "coop_mods_nta")
-	N2.on_game_start()
-	H.callbacks.actor_on_update = { H.callbacks.actor_on_update[#H.callbacks.actor_on_update] }
+	joined._comm = "actor_army"
+	H.objects[500] = joined
+	E.coop_npc_players.invalidate()
 	H.timers = {}
 	NOW = NOW + 6000
 	H.fire("actor_on_update")
@@ -446,7 +456,7 @@ do
 	H.objects[500]._comm = "actor_army"
 	H.objects[500].character_rank = function() return 400 end
 	E.db.actor.character_rank = function() return 100 end
-	start_nta(H)
+	start_storylines(H)
 	NOW = NOW + 6000
 	H.fire("actor_on_update")
 	check(E.INFOS.hidden_threat_start == nil, "under the rank: not yet")
@@ -498,7 +508,7 @@ if have_file(gamma("hidden_threat")) then
 			H.objects[500]._comm = "actor_army"
 			H.objects[500].character_rank = function() return rank end
 		end
-		start_nta(H)
+		start_storylines(H)
 		NOW = NOW + 6000
 		H.fire("actor_on_update")
 		check(E.INFOS.hidden_threat_start == nil and #NEWS == 0, "rank 999: under the script's cond_rank, not yet")
@@ -529,7 +539,7 @@ if have_file(gamma("hidden_threat")) then
 		E.db.actor._comm = "actor_army"
 		E.db.actor.character_rank = function() return 1200 end
 		E.db.actor.give_info_portion = function(_, i) E.INFOS[i] = true end
-		start_nta(H)
+		start_storylines(H)
 		NOW = NOW + 6000
 		H.fire("actor_on_update")
 		check(E.INFOS.hidden_threat_start == nil and #NEWS == 0, "no session: the co-op poll starts nothing")

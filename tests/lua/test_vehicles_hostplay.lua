@@ -8,8 +8,9 @@ local attach = "actor_on_attach_vehicle"
 local detach = "actor_on_detach_vehicle"
 for _, name in ipairs({ before_change, attach, detach }) do AddScriptCallback(name) end
 
-local mod_file = io.open("temp/review/corpus/merged/LevelChangeCars.script", "r")
-	or assert(io.open(assert(os.getenv("GAMMA_SCRIPTS")) .. "/LevelChangeCars.script", "r"))
+dofile("tests/lua/support/script_sets.lua")
+local cars_path = build_script("gamma", "LevelChangeCars") -- a G.A.M.M.A. mod, as that build runs it
+local mod_file = assert(io.open(cars_path, "r"), cars_path)
 local cars = setmetatable({}, { __index = _G })
 levelchangecars = cars -- the namespace used by the VFS
 setfenv(assert(loadstring(mod_file:read("*a"), "@gamedata/scripts/levelchangecars.script")), cars)()

@@ -1,0 +1,149 @@
+-- Stand-only probe of tools\stand\perf_single.ps1. Guest and moving runs take their window boundaries from the frame probe.
+-- Swap entries before actor updates begin, retaining the router and the original callback priority.
+local clocks = {}
+local since
+
+local function upvalue(fn, wanted)
+	for i = 1, 255 do
+		local name, value = debug.getupvalue(fn, i)
+		if not name or name == wanted then return value end
+	end
+end
+
+local function label_of(callback, fn)
+	if callback == "game_object_on_net_spawn" then
+		if upvalue(fn, "parts_asked") then return "parts retry" end
+		if upvalue(fn, "sync") then return "sync_spawned" end
+	elseif type(upvalue(fn, "update")) == "function" then
+		return "update"
+	end
+	return "line " .. tostring(debug.getinfo(fn, "S").linedefined)
+end
+
+local function stopped(c, timer, before, ok, ...)
+	timer:stop()
+	local us = timer:time() - before
+	c.total = c.total + us
+	c.worst = math.max(c.worst, us)
+	c.depth = c.depth - 1
+	if not ok then error((...), 0) end
+	return ...
+end
+
+local function actor_stopped(timer, ok, ...)
+	timer:stop()
+	if not ok then error((...), 0) end
+	return ...
+end
+
+local function timed(c, fn)
+	if not c.spawn then
+		return function(...)
+			if not since then return fn(...) end
+			c.n = c.n + 1
+			c.timer:start()
+			return actor_stopped(c.timer, pcall(fn, ...))
+		end
+	end
+	return function(...)
+		if not since then return fn(...) end
+		c.n = c.n + 1
+		local frame = device().frame
+		if c.frame ~= frame then c.frame, c.count, c.sample_count = frame, 0, 0 end
+		c.count = c.count + 1
+		c.sample_count = c.sample_count + 1
+		c.peak = math.max(c.peak, c.count)
+		c.sample_peak = math.max(c.sample_peak, c.sample_count)
+		-- A spawn can trigger another spawn. Each active call needs its own timer.
+		c.depth = c.depth + 1
+		local timer = c.timers[c.depth]
+		if not timer then
+			timer = profile_timer()
+			c.timers[c.depth] = timer
+		end
+		local before = timer:time()
+		timer:start()
+		return stopped(c, timer, before, pcall(fn, ...))
+	end
+end
+
+local function swap()
+	local route = rawget(_G, "coop_route")
+	local lists = route and route.intercepts and route.intercepts()
+	if not (type(lists) == "table" and route.handlers_from) then
+		printf("[coop-perf-items] ! axr_main's callback table or coop_route.handlers_from unavailable: no item_state timing")
+		return
+	end
+	local made, timer = pcall(rawget(_G, "profile_timer"))
+	if not (made and timer) then
+		printf("[coop-perf-items] ! no profile_timer in this exe: no item_state timing")
+		return
+	end
+	for _, callback in ipairs({ "actor_on_update", "game_object_on_net_spawn" }) do
+		local list = lists[callback]
+		local count = 0
+		for _, fn in ipairs(route.handlers_from(callback, "coop_mods_item_state")) do
+			local key = route.wrapper_of and route.wrapper_of(callback, fn) or fn
+			if list and list[key] == nil then key = fn end
+			if list and list[key] ~= nil then
+				local c = { callback = callback, label = label_of(callback, fn), spawn = callback == "game_object_on_net_spawn",
+					n = 0, total = 0, worst = 0, peak = 0, sample_peak = 0, depth = 0, timers = {} }
+				if not c.spawn then c.timer = profile_timer() end
+				local priority = list[key]
+				list[key] = nil
+				list[timed(c, key)] = priority
+				clocks[#clocks + 1] = c
+				count = count + 1
+			end
+		end
+		if count == 0 then
+			printf("[coop-perf-items] ! no item_state handler found for " .. callback)
+		else
+			printf(string.format("[coop-perf-items] timing %d %s handler(s) of coop_mods_item_state", count, callback))
+		end
+	end
+end
+
+function begin_window(now)
+	since = now
+end
+
+function sample(now)
+	local secs = (now - since) / 1000
+	for _, c in ipairs(clocks) do
+		local us = c.spawn and c.total or c.timer:time()
+		local ms = us / 1000
+		local line = string.format("[coop-perf-items] item_state %s %s: %.3f ms, %d calls, %.2f us/call, %.3f ms/s, window %.1f s",
+			c.callback, c.label, ms, c.n, c.n > 0 and us / c.n or 0, secs > 0 and ms / secs or 0, secs)
+		if c.spawn then
+			line = line .. string.format(", worst %.2f us, max %d calls/frame, last sample max %d calls/frame",
+				c.worst, c.peak, c.sample_peak)
+			c.sample_peak, c.sample_count = 0, 0
+		end
+		printf(line)
+	end
+end
+
+function on_game_start()
+	local ok, line = pcall(command_line)
+	if not ok or type(line) ~= "string" then return end
+	line = " " .. line:gsub("%s+", " ") .. " "
+	if line:find(" -coop_perf ", 1, true) and line:find(" -coop_perf_items ", 1, true) then
+		RegisterScriptCallback("actor_on_first_update", swap)
+		if not (line:find(" -coop_perf_wait_peer ", 1, true) or line:find(" -coop_perf_move ", 1, true)) then
+			-- The standalone items probe uses the original 20-second warm-up and ten-second samples.
+			local started, next_at
+			RegisterScriptCallback("actor_on_update", function()
+				local now = time_global()
+				started = started or now
+				if not since and now - started >= 20000 then
+					begin_window(now)
+					next_at = now + 10000
+				elseif next_at and now >= next_at then
+					sample(now)
+					next_at = now + 10000
+				end
+			end)
+		end
+	end
+end

@@ -1,0 +1,2 @@
+-- fixture: a mod script that calls the shared library by namespace
+function run(x) return z_3dss_shared.twice(x) end

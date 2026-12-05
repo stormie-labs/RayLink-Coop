@@ -1,7 +1,7 @@
 # Dev 57 / K-61, co-op. Run through tools\stand_hostplay.ps1 after integrating the scenario.
 # -DryRun exercises the log verdict without touching the stand or starting a game.
 param(
-    [string]$Stand = 'E:\RayLinkGames\GAMMA\game-dev',
+    [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [int]$Port = 27986,
     [ValidatePattern('^[A-Za-z0-9_.-]+$')][string]$Tag = 'b57',
     [int]$UpTimeoutS = 900,
@@ -71,57 +71,11 @@ $restoreOptions = $false
 $installedProbe = $false
 
 function New-CompanionProfile([string]$Suffix, [string]$Nick) {
-    $profile = "appdata_$Suffix"
-    $replacement = '$' + '{1}' + "$profile\"
-    $text = [IO.File]::ReadAllText((Join-Path $Stand 'fsgame.ltx'), $cp1251) -replace '(?m)^(\$app_data_root\$\s*=.*\|\s*)appdata\\', $replacement
-    if ($text -notmatch [regex]::Escape("$profile\")) { throw 'fsgame.ltx format unexpected' }
-    Write-StandText -Path (Join-Path $Stand "fsgame_$Suffix.ltx") -Text $text -Encoding $cp1251
-    $data = Join-Path $Stand $profile
-    $copy = @{
-        From = (Join-Path $Stand 'appdata_t')
-        To = $data
-        ExcludeFiles = @('coop_player.key', 'axr_options.ltx')
-        ExcludeDirs = @('savedgames', 'logs', 'raylink', 'screenshots')
+    $result = New-StandTestProfile $Stand 'fsgame.ltx' 'appdata_t' "fsgame_$Suffix.ltx" "appdata_$Suffix" -ExcludeFiles @('coop_player.key', 'axr_options.ltx') -ExcludeDirs @('savedgames', 'logs', 'raylink', 'screenshots') -EditUser {
+        param([string[]]$SeedLines)
+        @($SeedLines | Where-Object { $_ -notmatch '^coop_nick\s' }) + "coop_nick $Nick"
     }
-    Copy-StandTree @copy
-    $user = Join-Path $data 'user.ltx'
-    $lines = @([IO.File]::ReadAllLines($user, $cp1251) | Where-Object { $_ -notmatch '^coop_nick\s' })
-    Write-StandLines -Path $user -Lines ($lines + "coop_nick $Nick") -Encoding $cp1251
-    return (Join-Path $data ('logs\xray_' + $env:USERNAME + '.log'))
-}
-
-# The same free items and faction money as carry_group's new stalker game.
-function Get-StartKit([string]$Path) {
-    $sections = @{}
-    $section = $null
-    foreach ($raw in [IO.File]::ReadAllLines($Path, $cp1251)) {
-        $line = ($raw -replace ';.*$', '').Trim()
-        if ($line -match '^\[([^\]]+)\]\s*(?::\s*(.+))?$') {
-            $section = @{ Values = [ordered]@{}; Parents = @() }
-            $sections[$Matches[1]] = $section
-            if ($Matches[2]) { $section.Parents = @($Matches[2].Split(',') | ForEach-Object { $_.Trim() }) }
-        } elseif ($section -and $line -match '^([^=\s]+)\s*=\s*(.*)$') {
-            $section.Values[$Matches[1]] = $Matches[2].Trim()
-        }
-    }
-    $resolve = {
-        param($name)
-        $result = [ordered]@{}
-        if ($sections.ContainsKey($name)) {
-            foreach ($parent in $sections[$name].Parents) {
-                foreach ($pair in (& $resolve $parent).GetEnumerator()) { $result[$pair.Key] = $pair.Value }
-            }
-            foreach ($pair in $sections[$name].Values.GetEnumerator()) { $result[$pair.Key] = $pair.Value }
-        }
-        $result
-    }
-    $items = foreach ($pair in (& $resolve 'stalker_loadout').GetEnumerator()) {
-        $parts = $pair.Value.Split(',')
-        if ($parts[0].Trim() -eq 'false') {
-            for ($i = 0; $i -lt [int]$parts[1]; $i++) { $pair.Key }
-        }
-    }
-    [pscustomobject]@{ Items = $items -join ','; Money = (& $resolve 'stalker_money')['money'] }
+    return $result.LogPath
 }
 
 function Get-CompanionLog([string]$Path) {
@@ -130,7 +84,7 @@ function Get-CompanionLog([string]$Path) {
 
 function Wait-CompanionLine([string]$Path, [string]$Pattern, [int]$Seconds) {
     $until = (Get-Date).AddSeconds($Seconds)
-    while ((Get-Date) -lt $until) {
+    $hit = Wait-StandLogLine $Path $Pattern $until -PollMs 1000 -Last -Check {
         foreach ($process in @($gameHost, $client)) {
             if ($process -and $process.HasExited) { throw "game process $($process.Id) exited ($($process.ExitCode))" }
         }
@@ -140,12 +94,8 @@ function Wait-CompanionLine([string]$Path, [string]$Pattern, [int]$Seconds) {
                 if ($failure) { throw (Hide-Hex $failure.Line) }
             }
         }
-        if ($Path -and (Test-Path -LiteralPath $Path)) {
-            $hit = Select-String -LiteralPath $Path -Pattern $Pattern | Select-Object -Last 1
-            if ($hit) { return $hit }
-        }
-        Start-Sleep -Seconds 1
     }
+    if ($hit) { return $hit }
     throw "timed out waiting for $Pattern"
 }
 
@@ -159,8 +109,8 @@ try {
     $clientLog = New-CompanionProfile 'cmpag' 'cmp_client'
     foreach ($log in @($hostLog, $clientLog)) { Remove-StandFile -Path $log }
     Copy-StandFile -From $options -To $backup
-    $kit = Get-StartKit (Join-Path $Stand 'gamedata\configs\items\settings\new_game_loadouts.ltx')
-    if (-not $kit.Items) { throw 'no free kit for stalker' }
+    $kit = Get-StandStartKit (Join-Path $Stand 'gamedata\configs\items\settings\new_game_loadouts.ltx')
+    if (-not $kit.Loadout) { throw 'no free kit for stalker' }
     $lines = [Collections.Generic.List[string]]::new()
     $lines.AddRange([string[]][IO.File]::ReadAllLines($options, $cp1251))
     $start = $lines.FindIndex([Predicate[string]] { param($l) $l -match '^\[character_creation\]' })
@@ -172,7 +122,7 @@ try {
     $lines.AddRange([string[]]@(
         '[character_creation]', 'new_game_difficulty = 1', 'new_game_economy = 1', 'new_game_economy_treasure = 1',
         'new_game_story_mode = true', 'new_game_character_name = CmpHost', 'new_game_faction = stalker',
-        "new_game_loadout = $($kit.Items)", 'new_game_map = rookie_village'
+        "new_game_loadout = $($kit.Loadout)", 'new_game_map = rookie_village'
     ))
     if ($kit.Money) { $lines.Add("new_game_money = $($kit.Money)") }
     $restoreOptions = $true
@@ -180,13 +130,9 @@ try {
     Copy-StandFile -From (Join-Path $PSScriptRoot 'coop_zz_companions.script') -To $probe
     $installedProbe = $true
     $hostArgs = "-fsltx fsgame_cmph.ltx -coop_nick cmp_host -coop_host $Port -coop_probe h -zz_cmp_token $token -dbg -silent_error_mode -start server(all/single/alife/new) client(localhost)"
-    $gameHost = Start-Process -FilePath $exe -WorkingDirectory $Stand -PassThru -ArgumentList $hostArgs
-    $null = $gameHost.Handle
+    $gameHost = Start-StandServer -Stand $Stand -Exe $exe -Arguments $hostArgs
     $until = (Get-Date).AddSeconds($UpTimeoutS)
-    while (-not (Get-NetUDPEndpoint -LocalPort $Port -OwningProcess $gameHost.Id -ErrorAction SilentlyContinue)) {
-        if ($gameHost.HasExited -or (Get-Date) -ge $until) { throw 'the host did not open its session' }
-        Start-Sleep -Seconds 2
-    }
+    if (-not (Wait-StandHostPort $gameHost $Port $until -PollMs 2000 -RequireOwner)) { throw 'the host did not open its session' }
     $clientArgs = "-fsltx fsgame_cmpag.ltx -coop_nick cmp_client -coop_autochoose stalker -coop_connect 127.0.0.1:$Port -coop_probe ag -zz_cmp_token $token -silent_error_mode"
     $client = Start-Process -FilePath $exeB -WorkingDirectory $Stand -PassThru -ArgumentList $clientArgs
     $null = $client.Handle
@@ -209,12 +155,8 @@ catch {
 }
 finally {
     try {
-        foreach ($process in @($client, $gameHost)) {
-            if ($process -and -not $process.HasExited) {
-                Stop-Process -Id $process.Id -Force
-                $null = $process.WaitForExit(5000)
-            }
-        }
+        $stuck = @(Stop-StandClients @($client, $gameHost) -WaitMs 5000)
+        if ($stuck) { Write-Host "! stand process $($stuck -join ', ') did not stop in 5 s" }
         foreach ($pair in @(@($hostLog, 'host'), @($clientLog, 'client'))) {
             if ($pair[0] -and (Test-Path -LiteralPath $pair[0])) {
                 Copy-StandFile -From $pair[0] -To (Join-Path $outDir "$($Tag)_companions_$($pair[1]).log")

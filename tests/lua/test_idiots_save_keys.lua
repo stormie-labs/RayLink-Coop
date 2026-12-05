@@ -1,18 +1,14 @@
 -- G12-2: exercise the actual Useful Idiots callbacks with game objects and its Lua libraries stubbed.
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 local function stock(name)
-	local sources = { "temp/review/corpus/merged", os.getenv("GAMMA_SCRIPTS") }
-	for _, path in ipairs(sources) do
-		local chunk = loadfile(path .. "/" .. name .. ".script")
-		if chunk then
-			local env = setmetatable({}, { __index = _G })
-			setfenv(chunk, env)()
-			return env
-		end
-	end
-	error("Useful Idiots script missing from corpus and GAMMA_SCRIPTS: " .. name)
+	local path = build_script("gamma", name) -- Useful Idiots is a G.A.M.M.A. mod
+	local chunk = assert(loadfile(path))
+	local env = setmetatable({}, { __index = _G })
+	setfenv(chunk, env)()
+	return env
 end
 
 local function copy(t)
@@ -131,7 +127,10 @@ coop_npc_players = {
 for _, mode in ipairs(modes.names()) do
 	MODE = mode == "none" and "sp" or "host"
 	local facade = load_script("coop_mode")
-	modes.install(facade, mode)
+	-- the world server here has two map servers (coop.levels.map_servers below): both are levels it hears from
+	modes.install(facade, mode, mode == "srv_world" and {
+		from_level = function(from) return from == 0x101 or from == 0x102 end,
+	} or nil)
 	coop.is_host = function() return MODE == "host" and mode ~= "srv_map" end
 	coop.is_map_server = function() return mode == "srv_map" end
 	coop.is_dedicated = function() return mode == "srv_world" end
@@ -153,13 +152,9 @@ for _, mode in ipairs(modes.names()) do
 		if dik == 42 and MODE == "client" then coop_npc_players.send("npc.comp_go", { x = 12, y = 4, z = 8 }, 0) end
 	end)
 	load_script("coop_main")
-	local adapter = load_script("coop_npc_idiots")
+	local adapter = load_script("coop_mods_useful_idiots")
 	if adapter.on_game_start then adapter.on_game_start() end
-	local file = io.open("gamedata/scripts/coop_srv_idiots.script", "r")
-	if file then
-		file:close()
-		load_script("coop_srv_idiots").on_game_start()
-	end
+	if our_file("scripts", "coop_srv_idiots.script") then load_script("coop_srv_idiots").on_game_start() end
 	if coop.levels.split() then load_script("coop_srv_levels_share").on_game_start() end
 	load({})
 
@@ -238,7 +233,7 @@ for _, mode in ipairs(modes.names()) do
 		hit("idiots_point", t, 0)
 		check(#moves == 1 and moves[1].id == 201 and states[201].combat.guard and not states[201].movement.wait,
 			"m21:3 the map server applies options using the transport-relayed player identity")
-		coop_srv_levels_share._tick()
+		coop_srv_levels_share._test.tick()
 		local t = sent("coop_share")
 		local rows = t and t.k == "idiots_state" and coop_quests_core.des(t.d)
 		check(rows and rows[201] and rows[201].states.combat.guard and rows[202] and rows[202].beh.keepType == "from-map-202",

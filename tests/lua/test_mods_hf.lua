@@ -3,6 +3,7 @@ local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 
 make_actor()
 spawn("coop_player_avatar", vec3(1, 0, 0), nil, { id = 500 })
@@ -63,6 +64,18 @@ placeable_radio = {
 }
 function base:set_frozen(value) self.is_frozen = value end
 bind_hf_base.freeze_obj = function(id) wrappers[id].is_frozen = true; return true end
+-- LuaBind copies the base's members into a subclass when the subclass is declared (the furniture's own radio, and one
+-- binder of each mod that extends the furniture): each adapter names its own classes for the frozen request
+local BASE_SET_FROZEN = base.set_frozen
+placeable_radio.placeable_radio_wrapper.set_frozen = BASE_SET_FROZEN
+bind_light_furniture.placeable_light_wrapper.set_frozen = BASE_SET_FROZEN
+bind_digital_clock_furniture = { haru_placeable_digital_clock_wrapper = { set_frozen = BASE_SET_FROZEN } }
+bind_table_fan = { haru_placeable_fan_wrapper = { set_frozen = BASE_SET_FROZEN } }
+bind_hideout_cat = { hideout_cat_wrapper = { set_frozen = BASE_SET_FROZEN } }
+bind_alarm_system = { alarm_system_wrapper = { set_frozen = BASE_SET_FROZEN } }
+-- the furniture's own workbench and Gadgets' trading computer: classes that hold the base's own set_frozen too
+bind_workshop_furniture = { hf_workshop_wrapper = { set_frozen = BASE_SET_FROZEN, pickup = base.pickup } }
+bind_trading_computer = { trading_computer_wrapper = { set_frozen = BASE_SET_FROZEN } }
 hf_monkeypatches = {}
 ui_inventory = { UIInventory = { LMode_TakeAll = function() end } }
 function level.map_remove_object_spot() end
@@ -74,6 +87,10 @@ local function load_harvester()
 	env.class = function(key)
 		return function(parent)
 			local cls = {}
+			-- LuaBind copies the parent's methods into a class when it is declared (the mod's own override them)
+			for k, v in pairs(parent) do
+				if type(v) == "function" then cls[k] = v end
+			end
 			cls.__index = cls
 			env[key] = setmetatable(cls, { __index = parent, __call = function(_, obj)
 				local self = setmetatable({}, cls)
@@ -83,8 +100,7 @@ local function load_harvester()
 			end })
 		end
 	end
-	local dir = os.getenv("GAMMA_SCRIPTS") or "E:/RayLinkGames/GAMMA/game-dev/gamedata/scripts"
-	setfenv(assert(loadfile(dir .. "/bind_artifact_harvester.script")), env)()
+	setfenv(assert(loadfile((build_script("gamma", "bind_artifact_harvester")))), env)()
 	return env
 end
 bind_artifact_harvester = load_harvester()
@@ -115,8 +131,75 @@ local function pickup(id)
 	request("hf_pickup", { o = id })
 end
 
+-- the adapters of the mods that extend Hideout Furniture start with it, in axr_main's file-name order
+for _, n in ipairs(listed_present({ "coop_mods_gamma_light_sources", "coop_mods_hf_expansion", "coop_mods_hideout_cat",
+	"coop_mods_serious_workshop", "coop_mods_trade_computer" })) do
+	MODS_FILES[#MODS_FILES + 1] = n
+end
+table.sort(MODS_FILES)
 start_all()
 modes.install(coop_mode, name, { writes = function(id) return not foreign[id] end })
+
+-- The frozen pass across the adapters (axr_main's file-name order): Hideout Furniture wraps the base's set_frozen, then
+-- its own subclasses, then the classes an adapter that started before it named (Light Sources), then freeze_obj; each
+-- adapter that starts later wraps its own classes at its start (Expansion, Cat, Gadgets). Every slot is wrapped once.
+do
+	local FROZEN_ORDER = {
+		"bind_hf_base.hf_binder_wrapper.set_frozen",
+		"bind_workshop_furniture.hf_workshop_wrapper.set_frozen",
+		"placeable_radio.placeable_radio_wrapper.set_frozen",
+		"bind_light_furniture.placeable_light_wrapper.set_frozen",
+		"bind_hf_base.freeze_obj",
+		"bind_digital_clock_furniture.haru_placeable_digital_clock_wrapper.set_frozen",
+		"bind_table_fan.haru_placeable_fan_wrapper.set_frozen",
+		"bind_hideout_cat.hideout_cat_wrapper.set_frozen",
+		"bind_alarm_system.alarm_system_wrapper.set_frozen",
+		"bind_artifact_harvester.artifact_harvester_wrapper.set_frozen",
+		"bind_trading_computer.trading_computer_wrapper.set_frozen",
+	}
+	local at, twice = {}, {}
+	for i, label in ipairs(coop_mods_core.wrapped) do
+		if at[label] then twice[#twice + 1] = label end
+		at[label] = at[label] or i
+	end
+	local last, in_order, missing = 0, true, {}
+	for _, label in ipairs(FROZEN_ORDER) do
+		if not at[label] then missing[#missing + 1] = label
+		elseif at[label] < last then in_order = false
+		else last = at[label] end
+	end
+	check(#missing == 0, name .. ": every frozen slot is wrapped (" .. table.concat(missing, ", ") .. ")")
+	check(in_order, name .. ": the frozen pass runs base, the furniture's own, the earlier adapters', freeze_obj, the later adapters'")
+	local frozen_twice = {}
+	for _, label in ipairs(twice) do
+		if label:find("set_frozen", 1, true) or label:find("freeze_obj", 1, true) then frozen_twice[#frozen_twice + 1] = label end
+	end
+	check(#frozen_twice == 0, name .. ": no frozen slot is wrapped twice (" .. table.concat(frozen_twice, ", ") .. ")")
+	local classes = { placeable_radio.placeable_radio_wrapper, bind_light_furniture.placeable_light_wrapper,
+		bind_digital_clock_furniture.haru_placeable_digital_clock_wrapper, bind_table_fan.haru_placeable_fan_wrapper,
+		bind_hideout_cat.hideout_cat_wrapper, bind_alarm_system.alarm_system_wrapper,
+		bind_workshop_furniture.hf_workshop_wrapper, bind_artifact_harvester.artifact_harvester_wrapper,
+		bind_trading_computer.trading_computer_wrapper }
+	local wrapped = base.set_frozen ~= BASE_SET_FROZEN
+	for _, cls in ipairs(classes) do wrapped = wrapped and cls.set_frozen ~= BASE_SET_FROZEN end
+	check(wrapped, name .. ": every subclass that held the base's own set_frozen asks the decider as the base does")
+end
+
+-- The workbench links (m_data.workshop_stashes, bind_workshop_furniture's bench -> box) are a world key of Hideout
+-- Furniture's adapter: registered at its start, before the economy's first snapshot or load (coop_economy_mdata keeps
+-- only the stock stash book itself)
+do
+	local keys = {}
+	local register = coop_economy_mdata.register_world_key
+	for i = 1, 64 do
+		local n, v = debug.getupvalue(register, i)
+		if n == nil then break end
+		if n == "world_keys" then keys = v end
+	end
+	local found = false
+	for _, k in ipairs(keys) do found = found or k == "workshop_stashes" end
+	check(found, name .. ": the workbench links are Hideout Furniture's world key, registered at its start")
+end
 local first = furniture(600)
 if name == "hostplay" or name == "srv_map" then
 	pickup(600)
@@ -272,8 +355,20 @@ local _, stash = spawn("hf_stash", vec3(1, 0, 0), nil, { id = 645, kind = "box" 
 alife_storage_manager.get_state().player_created_stashes = { [645] = "hf_stash_item" }
 foreign[645] = name == "srv_map"
 if name == "srv_map" or name == "hostplay" then
+	local stash_section, reads = coop_mods_core.stash_section, 0
+	coop_mods_core.stash_section = function(id)
+		if id == stash:id() then reads = reads + 1 end
+		return stash_section(id)
+	end
 	request("hf_takeall", { o = stash:id() })
 	check((alife_object(stash:id()) ~= nil) == foreign[645], "empty Take All packs only on the stash writer")
+	if foreign[645] then
+		foreign[645] = false
+		NOW = NOW + 1000
+		request("hf_takeall", { o = stash:id() })
+	end
+	coop_mods_core.stash_section = stash_section
+	check(reads == 1 and not alife_object(stash:id()), name .. ": the stash writer reads its section once through the shared stash book")
 end
 
 done("mods_hf@" .. name)

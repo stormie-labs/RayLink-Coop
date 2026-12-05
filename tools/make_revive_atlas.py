@@ -21,10 +21,16 @@ No external generators, no network: Pillow only.
 """
 import argparse
 import math
-import struct
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from atlas_raster import canvas, downsample, layer, transparent_canvas
+from dds_argb import write_dds_argb
 
 SS = 4  # supersampling
 ATLAS = 256
@@ -41,14 +47,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 # ---------------------------------------------------------------- masks, in pixels of the final cell
-def canvas(w, h=None):
-    h = w if h is None else h
-    return Image.new("L", (w * SS, h * SS), 0)
-
-
 def sector(w, cx, cy, r_out, r_in, a0, a1, h=None):
     """Annular sector, angles clockwise from 12 o'clock in degrees."""
-    m = canvas(w, h)
+    m = canvas(w, h, SS)
     steps = max(2, int(abs(a1 - a0) * 2) + 1)
 
     def pt(r, a):
@@ -62,7 +63,7 @@ def sector(w, cx, cy, r_out, r_in, a0, a1, h=None):
 
 
 def disc(w, cx, cy, r, h=None):
-    m = canvas(w, h)
+    m = canvas(w, h, SS)
     ImageDraw.Draw(m).ellipse([(cx - r) * SS, (cy - r) * SS, (cx + r) * SS, (cy + r) * SS], fill=255)
     return m
 
@@ -73,19 +74,19 @@ def ring(w, r_out, r_in):
 
 
 def rrect(w, h, x0, y0, x1, y1, radius):
-    m = canvas(w, h)
+    m = canvas(w, h, SS)
     ImageDraw.Draw(m).rounded_rectangle([x0 * SS, y0 * SS, x1 * SS, y1 * SS], radius=radius * SS, fill=255)
     return m
 
 
 def rect(w, h, x0, y0, x1, y1):
-    m = canvas(w, h)
+    m = canvas(w, h, SS)
     ImageDraw.Draw(m).rectangle([x0 * SS, y0 * SS, x1 * SS, y1 * SS], fill=255)
     return m
 
 
 def poly(w, h, pts):
-    m = canvas(w, h)
+    m = canvas(w, h, SS)
     ImageDraw.Draw(m).polygon([(x * SS, y * SS) for x, y in pts], fill=255)
     return m
 
@@ -116,49 +117,24 @@ def dilate(m, px):
 
 
 # ---------------------------------------------------------------- compose and downsample
-def layer(big, mask, rgb, alpha=255):
-    lay = Image.new("RGBA", big.size, rgb + (0,))
-    lay.putalpha(mask.point(lambda v: v * alpha // 255))
-    return Image.alpha_composite(big, lay)
-
-
-def downsample(big):
-    """premultiply -> box average SS x SS -> unpremultiply (no dark or light fringes)."""
-    r, g, b, a = big.split()
-    pre = [ImageChops.multiply(c, a) for c in (r, g, b)] + [a]
-    small = [c.reduce(SS) for c in pre]
-    w, h = small[3].size
-    out = Image.new("RGBA", (w, h))
-    px = out.load()
-    R, G, B, A = (c.load() for c in small)
-    for y in range(h):
-        for x in range(w):
-            al = A[x, y]
-            if al == 0:
-                px[x, y] = (0, 0, 0, 0)
-            else:
-                px[x, y] = tuple(min(255, int(round(c[x, y] * 255 / al))) for c in (R, G, B)) + (al,)
-    return out
-
-
 def white_shape(mask):
-    big = Image.new("RGBA", mask.size, (0, 0, 0, 0))
-    return downsample(layer(big, mask, (255, 255, 255)))
+    big = transparent_canvas(*mask.size)
+    return downsample(layer(big, mask, (255, 255, 255)), SS)
 
 
 def dark_shape(mask, alpha):
-    big = Image.new("RGBA", mask.size, (0, 0, 0, 0))
-    return downsample(layer(big, mask, OUTLINE_RGB, alpha))
+    big = transparent_canvas(*mask.size)
+    return downsample(layer(big, mask, OUTLINE_RGB, alpha), SS)
 
 
 def outlined(mask, w, h, outline_px=1.4, inner=None):
     """White `mask` over a dark outline; `inner` (a mask inside it) is painted dark on top."""
-    big = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
+    big = transparent_canvas(w * SS, h * SS)
     big = layer(big, dilate(mask, outline_px), OUTLINE_RGB, OUTLINE_ALPHA)
     big = layer(big, mask, (255, 255, 255))
     if inner is not None:
         big = layer(big, inner, OUTLINE_RGB, OUTLINE_ALPHA)
-    return downsample(big)
+    return downsample(big, SS)
 
 
 # ---------------------------------------------------------------- the cells
@@ -213,7 +189,7 @@ def badge(kind):
     w, h = 48, 32
     plate = rrect(w, h, 2.5, 2.5, 45.5, 29.5, 5)
     red = (216, 53, 42)
-    big = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
+    big = transparent_canvas(w * SS, h * SS)
     big = layer(big, dilate(plate, 1.2), OUTLINE_RGB, OUTLINE_ALPHA)
     big = layer(big, plate, (236, 232, 220))
     if kind == "medkit":
@@ -235,7 +211,7 @@ def badge(kind):
         big = layer(big, union(barrel, needle, collar, rod, thumb), red)
         window = rot_rect(w, h, *at(0), 11, 3, a)
         big = layer(big, window, (236, 232, 220))
-    return downsample(big)
+    return downsample(big, SS)
 
 
 def solid(n=8):
@@ -260,7 +236,7 @@ CELLS = [
 
 
 def build():
-    atlas = Image.new("RGBA", (ATLAS, ATLAS), (0, 0, 0, 0))
+    atlas = transparent_canvas(ATLAS, ATLAS)
     ids = []
     for tid, maker, x, y, w, h in CELLS:
         img = maker()
@@ -271,19 +247,6 @@ def build():
     atlas.paste(solid(8), (64, 224))
     ids.append(("coop_rev_white", 66, 226, 4, 4))
     return atlas, ids
-
-
-def write_dds_argb(img, path):
-    """DDS A8R8G8B8 (masks R 0xFF0000 / G 0xFF00 / B 0xFF / A 0xFF000000), one level: BGRA bytes."""
-    w, h = img.size
-    hdr = struct.pack("<4s7I", b"DDS ", 124, 0x100F, h, w, w * 4, 0, 1)
-    hdr += b"\0" * 44
-    hdr += struct.pack("<2I4s5I", 32, 0x41, b"\0\0\0\0", 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
-    hdr += struct.pack("<4I", 0x1000, 0, 0, 0) + b"\0" * 4
-    assert len(hdr) == 128
-    r, g, b, a = img.split()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(hdr + Image.merge("RGBA", (b, g, r, a)).tobytes())
 
 
 def write_descr(ids, path):

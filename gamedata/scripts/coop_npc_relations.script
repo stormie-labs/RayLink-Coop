@@ -1,10 +1,13 @@
--- Ядро: без проверок режима (docs/MODES.md).
--- Dev 57 G13-2. Relations belong to explicit real characters, never the scene actor.
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Relations belong to explicit real characters, never the scene actor.
 -- Co-op: the host has the bodies and world data. Server: the level leader applies
 -- object actions; world changes are published to the world-data owner. All role
 -- answers come from coop_mode. Outside a session the installed mods run unchanged.
 -- Saved: coop_npc_relations_v1 (squad audiences and per-character overrides).
 -- Wire: mods.npcrel_policy, mods.npcrel_reset, mods.npcrel_offer.
+-- For the adapters of mods that ask about characters: enter_session() (an action: it reads the save loaded before the
+-- session, once, and answers whether a session runs), is_character(cid), character_body(cid), character_faction(cid),
+-- as_character(cid, fn, ...) (fn as that character, in his scope and identity).
 
 local C, P
 local policies, applied = {}, {}
@@ -22,11 +25,9 @@ local function number(v, low, high)
 	v = tonumber(v)
 	return v and v == v and v >= low and v <= high and v % 1 == 0 and v or nil
 end
-local function normalize(f)
-	return type(f) == "string" and (f:gsub("^actor_", "")) or nil
-end
 local function remember(sid, cid, rel)
-	local policy = policies[sid] or { chars = {} }; policies[sid] = policy
+	local policy = policies[sid] or { chars = {} }
+	policies[sid] = policy
 	if cid == nil then policy.all, policy.chars = rel, {} else policy.chars[cid] = rel end
 end
 local function read_saved(saved)
@@ -42,10 +43,10 @@ local function read_saved(saved)
 end
 -- A co-op host loads its save before its session starts (coop_manager.cpp autostart waits for level_ready; the in-game
 -- Host comes later still): load_state found no session, and the first save in the session wrote the empty table back.
--- The loaded record waits here until the first live() that finds the session running reads it, before that caller
--- reads, changes or saves a policy.
+-- The loaded record waits here until the first enter_session() that finds the session running reads it, before that
+-- caller reads, changes or saves a policy.
 local pending_save = nil
-local function live()
+function enter_session()
 	if not C.active() then return false end
 	if pending_save ~= nil then
 		local saved = pending_save
@@ -63,12 +64,12 @@ end
 local function own_actor()
 	return P.own_actor and P.own_actor() or db.actor
 end
-local function body(cid)
+function character_body(cid)
 	local id = C.lid(cid)
 	if id == 0 and coop_mode.actor_is_player() then return own_actor() end
 	local obj = (coop_mode.leads_here() or coop_mode.is_player_mirror()) and level.object_by_id(id) or nil
 	if obj then return obj end
-	local q = C.mod("coop_quests_core")
+	local q = coop_util.module("coop_quests_core")
 	return q and q.body_for_character and q.body_for_character(cid) or nil
 end
 
@@ -79,7 +80,8 @@ local function characters()
 	local function add(cid)
 		cid = number(cid, 0, 65534)
 		if cid == nil or seen[cid] or (cid == 0 and not coop_mode.seat_plays(0)) then return end
-		seen[cid] = true; out[#out + 1] = cid
+		seen[cid] = true
+		out[#out + 1] = cid
 	end
 	local actor = coop_mode.actor_is_player() and own_actor()
 	if actor then add(C.hid(actor:id())) end
@@ -87,38 +89,38 @@ local function characters()
 	if api and type(api.members) == "function" then
 		for _, m in ipairs(api.members() or {}) do add(m.id) end
 	end
-	for _, p in ipairs(P.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if coop_mode.seat_plays(p.id) then add(C.hid(p.avatar_id)) end
 	end
 	table.sort(out)
 	return out, seen
 end
-local function real(cid)
+function is_character(cid)
 	if cid == nil then return false end
 	local _, ids = characters()
 	return ids[cid] == true
 end
-local function faction(cid)
-	local fac = C.mod("coop_faction")
+function character_faction(cid)
+	local fac = coop_util.module("coop_faction")
 	local f = fac and fac.faction_of_character and fac.faction_of_character(cid)
-	if f then return normalize(f) end
-	local obj = body(cid)
-	if obj then return normalize(coop_npc_player_community(obj)) end
+	if f then return coop_util.bare_faction(f) end
+	local obj = character_body(cid)
+	if obj then return coop_util.bare_faction(coop_npc_player_community(obj)) end
 	local se = alife_object(C.lid(cid))
-	return se and normalize(se:community()) or nil
+	return se and coop_util.bare_faction(se:community()) or nil
 end
 local function with_character(cid, fn, ...)
 	return coop_tasks.with_character(cid, fn, ...)
 end
-local function as_character(cid, fn, ...)
-	local obj = body(cid)
+function as_character(cid, fn, ...)
+	local obj = character_body(cid)
 	if not obj then return nil end
 	return with_character(cid, P.with_identity, obj, fn, ...)
 end
 
 local function write_member(member, se, cid, relation)
 	local npc = coop_mode.leads_here() and level.object_by_id(member.id) or nil
-	local target = body(cid)
+	local target = character_body(cid)
 	if npc and target and not (type(target) == "table" and target.far) then
 		game_relations.set_npcs_relation(npc, target, relation)
 		return true
@@ -135,7 +137,8 @@ local function apply(sid, squad, force_cid, cids, real_ids)
 	local policy = policies[sid]
 	if not (policy and squad and squad.squad_members and owner()) then return end
 	if not cids then cids, real_ids = characters() end
-	local cache = applied[sid] or {}; applied[sid] = cache
+	local cache = applied[sid] or {}
+	applied[sid] = cache
 	for member in squad:squad_members() do
 		if member.id ~= 0 and not P.is_player_id(member.id) and not real_ids[C.hid(member.id)] then
 			local se = member.object or alife_object(member.id)
@@ -156,7 +159,7 @@ end
 
 -- Apply a squad relation to one known character and persist the override.
 function set_squad_relation_for(squad, relation, cid)
-	if not (live() and owner() and squad and REL[relation] and real(cid)) then return end
+	if not (enter_session() and owner() and squad and REL[relation] and is_character(cid)) then return end
 	local sid = C.hid(squad.id)
 	if not number(sid, 1, 65534) then return end
 	remember(sid, cid, relation)
@@ -167,16 +170,17 @@ local function set_audience(squad, relation)
 	if not REL[relation] or is_squad_monster[squad.player_id] then return end
 	local sid = C.hid(squad.id)
 	if not number(sid, 1, 65534) then return end
-	remember(sid, nil, relation); applied[sid] = nil
+	remember(sid, nil, relation)
+	applied[sid] = nil
 	apply(sid, squad)
 	publish_policy(sid, nil, relation)
 end
 local function install_squad()
-	local m = C.mod("sim_squad_scripted")
+	local m = coop_util.module("sim_squad_scripted")
 	if not m then return end
 	C.wrap(m.sim_squad_scripted, "set_squad_relation", "npcrel.squad_audience", function(original)
 		return function(squad, relation, ...)
-			if not live() then return original(squad, relation, ...) end
+			if not enter_session() then return original(squad, relation, ...) end
 			if not owner() then return end
 			relation = relation or squad.relationship
 			return set_audience(squad, relation)
@@ -184,7 +188,7 @@ local function install_squad()
 	end)
 	C.wrap(m.sim_squad_scripted, "remove_squad", "npcrel.squad_remove", function(original)
 		return function(squad, ...)
-			if not live() then return original(squad, ...) end
+			if not enter_session() then return original(squad, ...) end
 			if not owner() then return end
 			local sid = C.hid(squad.id) -- the mod releases its server entity
 			local result = { original(squad, ...) }
@@ -193,96 +197,44 @@ local function install_squad()
 			return unpack(result)
 		end
 	end)
+	-- A squad wiped out in a fight releases itself here, when its last member is gone, never through remove_squad. Its
+	-- policy goes with it, or it stays in the save for good and the update writes it onto the next squad given that id.
+	-- The squad's entity outlives the call (safe_release_manager releases it on a later update).
+	C.wrap(m.sim_squad_scripted, "remove_npc", "npcrel.squad_emptied", function(original)
+		return function(squad, ...)
+			local result = { original(squad, ...) }
+			if enter_session() and owner() and squad:npc_count() == 0 then
+				local sid = C.hid(squad.id)
+				if sid ~= nil and policies[sid] then
+					policies[sid], applied[sid] = nil, nil
+					C.publish("npcrel_policy", { s = sid, x = true })
+				end
+			end
+			return unpack(result)
+		end
+	end)
 end
 
 local function chosen(who)
 	if who == nil then return nil end
 	local cid = type(who) == "number" and who or C.hid(who:id())
-	return real(cid) and cid or nil
+	return is_character(cid) and cid or nil
 end
-local skyfall_hook, skyfall_hit_hook
-local function install_skyfall_hit(m)
-	local event = "physic_object_on_hit_callback"
-	if m[event] == skyfall_hit_hook then return end
-	local wrapped, old = C.wrap(m, event, "npcrel.skyfall_hit_shooter", function(original)
-		return function(obj, damage, direction, who, ...)
-			if not live() then return original(obj, damage, direction, who, ...) end
-			if not (coop_mode.leads_here() and who) then return end
-			if not P.is_player_id(who:id()) then return original(obj, damage, direction, who, ...) end
-			local cid = chosen(who)
-			if cid == nil then return end
-
-			-- Keep NTA's shared hit count and blast logic. Only its queued check
-			-- and cover effect use the character named by the physics callback.
-			local env = getfenv(original)
-			local scoped = setmetatable({}, { __index = env })
-			scoped.CreateTimeEvent = function(id, name, delay, fn, ...)
-				if id == 0 and name == "counting_hits" then
-					setfenv(fn, setmetatable({
-						is_enemies_with_military = function()
-							return not real(cid) or m.is_enemies_with_military(cid)
-						end,
-						blow_cover = function() return as_character(cid, m.blow_cover) end,
-					}, { __index = env }))
-					-- The mod's raw timer is routed to the world owner. The hit
-					-- and the resulting timer belong to the same map authority.
-					local on_timer = fn
-					fn = function(...)
-						if not (live() and coop_mode.leads_here()) then return true end
-						return on_timer(...)
-					end
-				end
-				return env.CreateTimeEvent(id, name, delay, fn, ...)
-			end
-			setfenv(original, scoped)
-			local ok, err = pcall(original, obj, damage, direction, who, ...)
-			setfenv(original, env)
-			if not ok then error(err, 0) end
-		end
-	end)
-	if wrapped then
-		skyfall_hit_hook = m[event]
-		C.swap_callback(event, old, skyfall_hit_hook)
-	end
-end
-
-local function install_skyfall()
-	local m = C.mod("tasks_skyfall")
-	if not m then return end
-	install_skyfall_hit(m)
-	if m.is_enemies_with_military == skyfall_hook then return end
-	if C.wrap(m, "is_enemies_with_military", "npcrel.skyfall_character", function(original)
-		return function(who, ...)
-			if not live() then return original(who, ...) end
-			-- The task pass scopes db.actor to the participant. Its reward scope can name someone else.
-			who = who or db.actor
-			local cid = chosen(who)
-			if cid == nil then return false end
-			local obj = who
-			if type(who) == "number" then obj = body(cid) end
-			-- Skyfall uses the player's current community, which includes their cover.
-			local f = obj and obj:character_community() or faction(cid)
-			if not f then return false end
-			return relation_registry.community_relation(f, "army") + coop_reputation.goodwill_of("army", cid) <= game_relations.ENEMIES
-		end
-	end) then skyfall_hook = m.is_enemies_with_military end
-end
-
 local function reset_goodwill(a, b)
-	a, b = normalize(a), normalize(b)
+	a, b = coop_util.bare_faction(a), coop_util.bare_faction(b)
 	if not (FACTIONS[a] and FACTIONS[b] and ui_options.get("alife/general/war_goodwill_reset")) then return end
 	for _, cid in ipairs(characters()) do
-		local f, other = faction(cid)
+		local f, other = character_faction(cid)
 		if f == a then other = b elseif f == b then other = a end
 		if other then with_character(cid, relation_registry.set_community_goodwill, other, cid, 0) end
 	end
 end
 local function install_reset()
-	local m = C.mod("game_relations")
+	local m = coop_util.module("game_relations")
 	if not m then return end
 	C.wrap(m, "reset_goodwill", "npcrel.war_characters", function(original)
 		return function(a, b, ...)
-			if not live() then return original(a, b, ...) end
+			if not enter_session() then return original(a, b, ...) end
 			if coop_mode.decides_world() then return reset_goodwill(a, b) end
 			if not coop_mode.leads_here() then return end
 			reset_seq = reset_seq + 1
@@ -296,52 +248,18 @@ local function patch_callback(m, key, event, label, make)
 	local old = m[key]
 	if C.wrap(m, key, label, make) then C.swap_callback(event, old, m[key]) end
 end
-local function install_sin()
-	local m = C.mod("grok_sin_allied_to_mutants")
-	if not m then return end
-	patch_callback(m, "monster_on_before_hit", "monster_on_before_hit", "npcrel.sin_shooter", function(original)
-		return function(npc, hit, ...)
-			if not live() then return original(npc, hit, ...) end
-			if not coop_mode.leads_here() then return end
-			local who = hit and hit.draftsman
-			if not (npc and IsMonster(npc) and who and P.is_player_id(who:id())) then return end
-			local cid = C.hid(who:id())
-			if not real(cid) or normalize(coop_npc_player_community(who)) ~= "greh" then return end
-			m.void_pact = m.void_pact or {}; m.void_pact[npc:id()] = true
-			local squad = get_object_squad(npc)
-			if squad then for member in squad:squad_members() do m.void_pact[member.id] = true end end
-		end
-	end)
-	patch_callback(m, "on_enemy_eval", "on_enemy_eval", "npcrel.sin_behaviour", function(original)
-		return function(npc, enemy, flags, ...)
-			if not live() then return original(npc, enemy, flags, ...) end
-			if not coop_mode.leads_here() then return end
-			local mutant, player
-			if npc and enemy and IsMonster(npc) then mutant, player = npc, enemy
-			elseif npc and enemy and IsMonster(enemy) then mutant, player = enemy, npc end
-			if player and P.is_player_id(player:id()) then
-				if not real(C.hid(player:id())) or normalize(coop_npc_player_community(player)) ~= "greh" then return end
-				if m.void_pact and m.void_pact[mutant:id()] then flags.override = false
-				else flags.override, flags.result = true, false end
-				return
-			end
-			return original(npc, enemy, flags, ...)
-		end
-	end)
-end
-
 local function defense_faction(cid)
 	if coop_mode.group_travels() then
-		local fac = C.mod("coop_faction")
-		return normalize(fac and fac.group_faction and fac.group_faction()) or faction(cid)
+		local fac = coop_util.module("coop_faction")
+		return coop_util.bare_faction(fac and fac.group_faction and fac.group_faction()) or character_faction(cid)
 	end
-	return faction(cid)
+	return character_faction(cid)
 end
 local function defense_candidates(who, include_hostile)
 	local out = {}
-	for _, p in ipairs(P.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		local cid = C.hid(p.avatar_id)
-		if coop_mode.seat_plays(p.id) and real(cid) and (who == nil or chosen(who) == cid) then
+		if coop_mode.seat_plays(p.id) and is_character(cid) and (who == nil or chosen(who) == cid) then
 			local f = defense_faction(cid)
 			if include_hostile or (f and not game_relations.is_factions_enemies(f, "freedom")) then
 				out[#out + 1] = { cid = cid, peer = p.id }
@@ -376,7 +294,7 @@ local function offer_to(p, tid, expire)
 	return C.to_peer(p.peer, "npcrel_offer", t)
 end
 local function install_defense()
-	local m = C.mod("tasks_defense")
+	local m = coop_util.module("tasks_defense")
 	if not m then return end
 	local original_available = m.barrier_defense_available
 	if type(original_available) ~= "function" then return end
@@ -385,7 +303,7 @@ local function install_defense()
 	local env = getfenv(original_available)
 	local scoped = setmetatable({}, { __index = env })
 	scoped.character_community = function(obj)
-		if live() then
+		if enter_session() then
 			local cid = chosen(obj)
 			if cid ~= nil then return defense_faction(cid) end
 		end
@@ -400,7 +318,7 @@ local function install_defense()
 	end
 	C.wrap(m, "barrier_defense_available", "npcrel.defense_audience", function(original)
 		return function(tid, who, ...)
-			if not live() then return original(tid, who, ...) end
+			if not enter_session() then return original(tid, who, ...) end
 			return available(tid, who)
 		end
 	end)
@@ -415,7 +333,7 @@ local function install_defense()
 	local offer_pending = false
 	patch_callback(m, "actor_on_first_update", "actor_on_first_update", "npcrel.defense_offers", function(original)
 		return function(...)
-			if not live() then return original(...) end
+			if not enter_session() then return original(...) end
 			if not coop_mode.decides_world() then return end
 			local data = defense_data()
 			if not data then return end
@@ -428,7 +346,7 @@ local function install_defense()
 				offer_pending = true
 				CreateTimeEvent(0, "npcrel_defense_offer", 20, function()
 					offer_pending = false
-					if not (live() and coop_mode.decides_world()) then return true end
+					if not (enter_session() and coop_mode.decides_world()) then return true end
 					local sent = false
 					for _, p in ipairs(defense_candidates()) do
 						if offer_to(p, tid) then sent = true end
@@ -450,19 +368,18 @@ local function install_defense()
 	end)
 end
 
--- These verbs carry authority facts. The transport reserves 0x101..0x107 for
--- map-process connections (coop_mapserver_rules.h); player seats can disappear from the roster.
+-- The world can publish these facts to its mirrors. It accepts facts from registered map authorities.
 local function authority_sender(from)
-	return from == 0 or (coop_mode.decides_world() and number(from, 0x101, 0x107) ~= nil)
+	return from == 0 or (coop_mode.decides_world() and coop_mode.from_level(from))
 end
 local function wire_policy(t, from)
 	local authorized = authority_sender(from)
-	if not coop_trust.pass("npcrel_policy_sender", authorized, "sender %s published squad relations", tostring(from)) or not authorized then return end
+	if not coop_trust.guard("npcrel_policy_sender", authorized, "sender %s published squad relations", tostring(from)) then return end
 	local sid, cid = number(t.s, 1, 65534), number(t.c, -1, 65534)
 	local shape = sid ~= nil and (t.x == true or (cid ~= nil and REL[t.r] ~= nil))
 	if not coop_trust.pass("npcrel_policy_shape", shape, "invalid squad relation fields") then return end
 	if not shape then return end -- malformed data cannot index a record even in diagnostic log mode
-	if not (live() and owner()) then return end
+	if not (enter_session() and owner()) then return end
 	if t.x == true then
 		policies[sid], applied[sid] = nil, nil
 		if from ~= 0 and coop_mode.decides_world() then C.publish("npcrel_policy", { s = sid, x = true }) end
@@ -474,36 +391,39 @@ local function wire_policy(t, from)
 end
 local function wire_reset(t, from)
 	local authorized = authority_sender(from)
-	if not coop_trust.pass("npcrel_reset_sender", authorized, "sender %s published a war reset", tostring(from)) or not authorized then return end
-	local a, b = normalize(t.a), normalize(t.b)
+	if not coop_trust.guard("npcrel_reset_sender", authorized, "sender %s published a war reset", tostring(from)) then return end
+	local a, b = coop_util.bare_faction(t.a), coop_util.bare_faction(t.b)
 	local shape = FACTIONS[a] == true and FACTIONS[b] == true and type(t.o) == "string" and #t.o > 0 and #t.o <= 96
 	if not coop_trust.pass("npcrel_reset_shape", shape, "invalid war reset fields") then return end
 	if not shape or not coop_mode.decides_world() or reset_seen[t.o] then return end
-	reset_seen[t.o] = true; reset_order[#reset_order + 1] = t.o
+	reset_seen[t.o] = true
+	reset_order[#reset_order + 1] = t.o
 	if #reset_order > 128 then reset_seen[table.remove(reset_order, 1)] = nil end
 	reset_goodwill(a, b)
 end
 
 function save_state(data)
-	if live() then data.coop_npc_relations_v1 = policies end
+	if enter_session() then data.coop_npc_relations_v1 = policies end
 end
--- Where the session already runs (a co-op client, the server mode) live() reads the record at once; a co-op host reads
--- it once hosting starts (pending_save). Single player never reads it, and its saves leave m_data's record as loaded.
+-- Where the session already runs (a co-op client, the server mode) enter_session() reads the record at once; a co-op
+-- host reads it once hosting starts (pending_save). Single player never reads it, and its saves leave m_data's record
+-- as loaded.
 function load_state(data)
 	policies, applied, last_audience = {}, {}, nil
 	pending_save = data.coop_npc_relations_v1
-	live()
+	enter_session()
 end
 function update()
-	if not (live() and owner()) then return end
+	if not (enter_session() and owner()) then return end
 	local seats = {}
-	for _, p in ipairs(P.players()) do
+	for _, p in ipairs(coop_util.players()) do
 		if coop_mode.seat_plays(p.id) then seats[#seats + 1] = tostring(p.id) .. ":" .. tostring(p.avatar_id) end
 	end
 	table.sort(seats)
 	local cids, real_ids = characters()
 	local signature = table.concat(cids, ",") .. ";" .. table.concat(seats, ",")
-	local changed = signature ~= last_audience; last_audience = signature
+	local changed = signature ~= last_audience
+	last_audience = signature
 	for sid, policy in pairs(policies) do
 		apply(sid, alife_object(C.lid(sid)), nil, cids, real_ids)
 		if changed and coop_mode.decides_world() then
@@ -512,7 +432,7 @@ function update()
 		end
 	end
 	if changed and coop_mode.decides_world() then
-		local m = C.mod("tasks_defense")
+		local m = coop_util.module("tasks_defense")
 		if m and m.actor_on_first_update then m.actor_on_first_update() end
 	end
 end
@@ -520,25 +440,25 @@ local function actor_on_update()
 	local now = time_global()
 	if now < next_update then return end
 	next_update = now + 1000
-	step("Skyfall", install_skyfall)
 	step("update", update)
 end
 function on_game_start()
 	if installed then return end
 	C, P = coop_mods_core, coop_npc_players
 	installed = true
-	step("squad", install_squad); step("Skyfall", install_skyfall)
-	step("war reset", install_reset); step("Sin", install_sin); step("defense", install_defense)
+	step("squad", install_squad)
+	step("war reset", install_reset)
+	step("defense", install_defense)
 	step("events", function()
-		C.set_limit("npcrel_policy", 32, 16); C.on("npcrel_policy", wire_policy)
-		C.set_limit("npcrel_reset", 8, 2); C.on("npcrel_reset", wire_reset, "world")
+		C.set_limit("npcrel_policy", 32, 16)
+		C.on("npcrel_policy", wire_policy)
+		C.set_limit("npcrel_reset", 8, 2)
+		C.on("npcrel_reset", wire_reset, "world")
 		C.on("npcrel_offer", show_offer, "player")
 	end)
 	step("callbacks", function()
 		RegisterScriptCallback("save_state", save_state)
 		RegisterScriptCallback("load_state", load_state)
-		-- The NTA adapter installs its legacy group search at first update.
-		RegisterScriptCallback("actor_on_first_update", function() step("Skyfall", install_skyfall) end)
 		RegisterScriptCallback("actor_on_update", actor_on_update)
 	end)
 end

@@ -1,7 +1,8 @@
 -- Anomaly Coop temp test harness for the W4 "mods" scripts (not shipped).
 -- Set MODE ("host" / "client" / "sp") before dofile. Scripts load like CScriptStorage does (file_header_old),
--- unknown globals load gamedata\scripts\<name>.script on demand, fake mods are plain tables in _G.
+-- unknown globals load our scripts\<name>.script (our_file of stubs.lua) on demand, fake mods are plain tables in _G.
 ROOT = "gamedata/"
+setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file, our_scripts, ROLE_ANSWERS
 MODE = MODE or "host"
 LOG = {}
 VERBOSE = VERBOSE or false
@@ -52,6 +53,16 @@ function V:set(x, y, z)
 end
 function V:distance_to_sqr(o) return (self.x - o.x) ^ 2 + (self.y - o.y) ^ 2 + (self.z - o.z) ^ 2 end
 function V:distance_to(o) return math.sqrt(self:distance_to_sqr(o)) end
+function V:getH()
+	local x, z = self.x, self.z
+	local eps = 1e-7
+	if math.abs(z) < eps then
+		if math.abs(x) < eps then return 0 end
+		return x > 0 and -math.pi / 2 or math.pi / 2
+	end
+	local h = -math.atan(x / z)
+	return z < 0 and h + math.pi or h
+end
 function vec3(x, y, z) return vector():set(x, y, z) end
 
 -------------------------------------------------------------------------------
@@ -143,7 +154,7 @@ function alife()
 		level_name = function() return "l01_escape" end,
 	}
 end
-function game_graph() return { vertex = function() return { level_id = function() return 1 end } end } end
+function game_graph() return { valid_vertex_id = function(_, id) return type(id) == "number" end, vertex = function() return { level_id = function() return 1 end } end } end
 CREATED = {}
 function alife_create(sec, pos, lv, gv, parent)
 	local p = pos
@@ -312,6 +323,9 @@ end
 -- coop engine API
 -------------------------------------------------------------------------------
 SENT = {}
+HOOKS = {} -- coop.bind_hook: point -> "module.fn"
+PERSONAL = {} -- coop.personal_section
+LOOP_RULES = {} -- coop.loop_path_rule: section -> rule
 STASH = {}
 SELF = MODE == "client" and 1 or 0
 PROXY = 500 -- the client's character in host numbering (peer 1)
@@ -320,6 +334,8 @@ coop = {
 	is_host = function() return MODE == "host" end,
 	is_client = function() return MODE == "client" end,
 	is_live = function() return true end,
+	is_player_peer = function(from) return (coop_native.arg("whole_u32", from, 0, 16)) end,
+	is_map_link = function(from) return (coop_native.arg("whole", from, 17, 0xfffffffe)) end,
 	self_id = function() return MODE == "sp" and -1 or SELF end,
 	players = function()
 		if MODE == "sp" then return {} end
@@ -353,9 +369,15 @@ coop = {
 		return true
 	end,
 	send_chat = function() return true end,
+	bind_hook = function(point, path) HOOKS[point] = path; return true end,
+	personal_section = function(section) PERSONAL[section] = true; return true end,
+	loop_path_rule = function(section, rule) LOOP_RULES[section] = rule; return true end,
 	stash_set = function(k, v) STASH[k] = v; return true end,
 	stash_get = function(k) return STASH[k] end,
+	-- the decider's links of a box to the furniture it is reached through (coop_requests_moves.cpp lua_reach_through)
+	items = { reach_through = function(box, through) REACH_LINKS[box] = through; return true end },
 }
+REACH_LINKS = {}
 -- F2 T10: coop.route (the engine's callback router) over coop_native, rules from configs\coop_route*.ltx
 dofile("tests/lua/support/stubs.d/route.lua")
 
@@ -378,7 +400,8 @@ function deliver(s, from) coop_main.on_event(s.name, s.payload, from) end
 -------------------------------------------------------------------------------
 function ini_file(name)
 	local data = {}
-	local fh = io.open(ROOT .. "configs/" .. name, "r")
+	local path = our_file("configs", name)
+	local fh = path and io.open(path, "r")
 	if fh then
 		local cur
 		for line in fh:lines() do
@@ -413,13 +436,25 @@ local function file_exists(p)
 	return false
 end
 
+-- Our file first, then a build's mod scripts (MODS_SCRIPT_DIR): such a folder is a copy of a build's installed scripts,
+-- which carries an older copy of ours too.
+local mods_script_dir = rawget(_G, "MODS_SCRIPT_DIR")
+local function script_path(file)
+	local path = our_file("scripts", file)
+	if path then return path end
+	if mods_script_dir then
+		path = mods_script_dir .. "/" .. file
+		if file_exists(path) then return path end
+	end
+end
+
 SOUND_DIRS = {} -- path -> { "a.ogg", ... }
 function getFS()
 	return {
 		exist = function(_, alias, file)
 			if alias == "$game_scripts$" then
 				local name = file:gsub("%.script$", "")
-				return (rawget(_G, name) ~= nil or file_exists(ROOT .. "scripts/" .. file)) and {} or nil
+				return (rawget(_G, name) ~= nil or script_path(file)) and {} or nil
 			end
 			return nil
 		end,
@@ -427,7 +462,7 @@ function getFS()
 			local list = {}
 			for _, g in ipairs({ "core", "economy", "menu", "mods", "npc", "quests" }) do
 				local n = "coop_domains_" .. g .. ".ltx"
-				if file_exists(ROOT .. "configs/" .. n) then list[#list + 1] = n end
+				if our_file("configs", n) then list[#list + 1] = n end
 			end
 			return {
 				Size = function() return #list end,
@@ -440,7 +475,7 @@ function getFS()
 				local names = {}
 				for _, g in ipairs({ "core", "economy", "menu", "mods", "npc", "quests" }) do
 					local n = "coop_domains_" .. g .. ".ltx"
-					if file_exists(ROOT .. "configs/" .. n) then names[#names + 1] = n end
+					if our_file("configs", n) then names[#names + 1] = n end
 				end
 				return { Size = function() return #names end, GetAt = function(_, i) return names[i + 1] end, Free = function() end }
 			end
@@ -452,20 +487,26 @@ end
 
 -- file_header_old: module = table with __index = _G
 LOADING = {}
-function load_script(name)
-	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "r"), name)
+function load_script(name, path)
+	local fh = assert(io.open(path or assert(script_path(name .. ".script"), name), "r"), name)
 	local src = fh:read("*a")
 	fh:close()
 	local header = 'local this = {} ' .. name .. ' = this setmetatable(this, {__index = _G}) setfenv(1, this) '
-	local f = assert(loadstring(header .. src, "@D:\\Games\\Anomaly\\gamedata\\scripts\\" .. name .. ".script"))
+	local f = assert(loadstring(header .. src, "@gamedata/scripts/" .. name .. ".script"))
+	setfenv(f, _G)
 	LOADING[name] = true
 	f()
 	LOADING[name] = nil
 	return rawget(_G, name)
 end
+LAZY_LOADED = {} -- name -> true: loaded on its first use (the engine's way), not by a test's load_script
 setmetatable(_G, { __index = function(t, k)
-	if type(k) == "string" and not LOADING[k] and k:match("^[%w_]+$") and file_exists(ROOT .. "scripts/" .. k .. ".script") then
-		return load_script(k)
+	if type(k) == "string" and not LOADING[k] and k:match("^[%w_]+$") then
+		local path = script_path(k .. ".script")
+		if path then
+			LAZY_LOADED[k] = true
+			return load_script(k, path)
+		end
 	end
 	return nil
 end })
@@ -476,18 +517,60 @@ function from_script(script, body)
 	return f()
 end
 
--- Loads coop_main + all coop_mods_* and runs their on_game_start in file order.
-MODS_FILES = { "coop_mods_core", "coop_mods_guard", "coop_mods_hf", "coop_mods_items", "coop_mods_mags", "coop_mods_misc",
-	"coop_mods_nta", "coop_mods_pdata", "coop_mods_perks", "coop_mods_radio" }
+-- Loads coop_main + the listed coop_mods_* that are on disk and runs their on_game_start in file order (coop_mods_core
+-- first). An adapter that takes a block over from a listed file is listed too, so a test that starts them all keeps the
+-- block; a name whose file is not there yet is dropped (listed_present).
+MODS_LISTED = { "coop_mods_core", "coop_mods_autolooter", "coop_mods_doom_inspect", "coop_mods_dotmarks",
+	"coop_mods_fair_autocomplete", "coop_mods_fair_fast_travel", "coop_mods_fixes", "coop_mods_gamma_actor_damage_balancer",
+	"coop_mods_gamma_artefacts_reinvention", "coop_mods_gamma_close_quarter_combat", "coop_mods_gamma_cooking_overhaul",
+	"coop_mods_gamma_economy", "coop_mods_gamma_keybinds_fixes", "coop_mods_gamma_quests_rebalance",
+	"coop_mods_gamma_quick_action_wheel", "coop_mods_gamma_radiation_effects", "coop_mods_gamma_rare_stashes",
+	"coop_mods_gamma_sin_mutants", "coop_mods_gamma_skill_system", "coop_mods_gamma_starting_loadouts",
+	"coop_mods_gamma_unjam_reload", "coop_mods_gamma_zcp", "coop_mods_guard", "coop_mods_guitar_animation",
+	"coop_mods_he_is_with_me", "coop_mods_hf", "coop_mods_immersive_skinning", "coop_mods_indirect_parts_favoriter",
+	"coop_mods_items", "coop_mods_lc_custom", "coop_mods_milspec_pda", "coop_mods_model_dropper",
+	"coop_mods_momopate_barrel_condition",
+	"coop_mods_momopate_improved_pulses", "coop_mods_new_storylines", "coop_mods_npe", "coop_mods_nta",
+	"coop_mods_oleh_extended_movement_sfx", "coop_mods_paw", "coop_mods_pba_less_artys", "coop_mods_pdata",
+	"coop_mods_perks", "coop_mods_powered_exos", "coop_mods_radio", "coop_mods_remember_belt",
+	"coop_mods_screen_space_shaders", "coop_mods_serious_workshop", "coop_mods_sorting_plus",
+	"coop_mods_stealth_kill_detection", "coop_mods_stealth_overhaul", "coop_mods_stop_selling_documents",
+	"coop_mods_tasks_qol", "coop_mods_useful_idiots", "coop_mods_weapon_cover_tilt", "coop_mods_xcv_phantoms",
+	"coop_mods_xcv_phantoms_fix", "coop_mods_xlibs", "coop_mods_zone_keeper" }
+MODS_FILES = listed_present(MODS_LISTED)
 -- the mode facade and its layers (docs\MODES.md section 4), loaded and started as axr_main does in the game
 MODE_FILES = { "coop_hostplay_mode", "coop_mode", "coop_srv_mode" }
-function start_all()
+function start_all(install_mode)
 	load_script("coop_main")
 	for _, n in ipairs(MODE_FILES) do load_script(n) end
-	for _, n in ipairs(MODS_FILES) do load_script(n) end
+	-- a file another one already loaded on its first use is that one instance, as in the game (a script binds its
+	-- neighbours when it loads)
+	LAZY_LOADED = {}
+	for _, n in ipairs(MODS_FILES) do
+		if not LAZY_LOADED[n] then load_script(n) end
+	end
 	coop_main.on_game_start()
 	for _, n in ipairs(MODE_FILES) do _G[n].on_game_start() end
+	if install_mode then install_mode(coop_mode) end
 	for _, n in ipairs(MODS_FILES) do _G[n].on_game_start() end
+	local core = rawget(_G, "coop_mods_core")
+	if core and core.finish_startup then core.finish_startup() end
+end
+
+-- ROLE_INSTALL.<role>: an install_mode of start_all (or a call later) that makes the engine's coop.* answer as that process
+-- does (ROLE_ANSWERS of stubs.lua) and installs the real mode layers over it, as axr_main does in the game.
+local modes = dofile("tests/lua/support/modes.lua")
+ROLE_INSTALL = {}
+for role, a in pairs(ROLE_ANSWERS) do
+	ROLE_INSTALL[role] = function(facade)
+		coop.is_active = function() return true end
+		coop.is_host = function() return a.host == true end
+		coop.is_client = function() return a.client == true end
+		coop.self_id = function() return a.self end
+		coop.players = function() return a.rows end
+		for k, v in pairs(role_api(a)) do coop[k] = v end
+		modes.live(facade, load_script)
+	end
 end
 
 function done(tag)

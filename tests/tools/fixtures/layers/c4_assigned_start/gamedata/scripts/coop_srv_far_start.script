@@ -1,4 +1,4 @@
--- srv: the far tick (review 3, C4: a function assigned to on_game_start, and what it calls, runs at load)
+-- Сервер (srv): the far tick (review 3, C4: a function assigned to on_game_start, and what it calls, runs at load)
 local function far_tick()
 	return false
 end

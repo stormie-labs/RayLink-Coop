@@ -131,7 +131,7 @@ function get_console() return { execute = function() end } end
 
 -------------------------------------------------------------------------------
 -- Stock: the script-window registration and the key gate (Anomaly 1.5 _g.script 56 and 139-174, 227-238;
--- bind_stalker_ext.script 241-264, the same in temp/stock_scripts and temp/anomaly_unpack)
+-- bind_stalker_ext.script 241-264)
 -------------------------------------------------------------------------------
 KEYS_UNLOCK = true
 _GUIs, _GUIsInstances, _GUIs_keyfree = {}, {}, {}

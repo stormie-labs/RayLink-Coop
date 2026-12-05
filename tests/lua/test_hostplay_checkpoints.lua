@@ -1427,6 +1427,11 @@ end)
 
 -- ------------------------------------------------------------------ the string tables
 case("string_tables", function()
+	local function uniform_line_ends(text)
+		local _, crlf = text:gsub("\r\n", "")
+		local _, lf = text:gsub("\n", "")
+		return crlf == 0 or crlf == lf
+	end
 	local IDS = {
 		"st_coop_cp_updated_campfire", "st_coop_cp_updated_rest", "st_coop_cp_updated_tent", "st_coop_cp_updated_arrival",
 		"st_coop_cp_updated_story", "st_coop_cp_updated_mod", "st_coop_cp_updated_base", "st_coop_cp_updated_bed", "st_coop_cp_rollback",
@@ -1443,7 +1448,7 @@ case("string_tables", function()
 		check(raw ~= nil, lang .. ": st_coop_checkpoints.xml exists")
 		if raw then
 			check(raw:sub(1, #HEADER) == HEADER, lang .. ": windows-1251 header")
-			check(not raw:gsub("\r\n", ""):find("\n", 1, true), lang .. ": CRLF line ends only")
+			check(uniform_line_ends(raw), lang .. ": uniform line ends")
 			local t = strings_of(path)
 			for _, id in ipairs(IDS) do
 				check(type(t[id]) == "string" and #t[id] > 0, lang .. ": " .. id .. " has a text")

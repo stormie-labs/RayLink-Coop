@@ -1,3 +1,4 @@
+-- Ядро: без проверок режима (docs/MODES.md)
 --[[
 	Anomaly Coop - game settings catalog (gamedata\scripts\coop_game_schema.script)
 
@@ -43,7 +44,7 @@
 local floor, abs, huge, max, min = math.floor, math.abs, math.huge, math.max, math.min
 local lower = string.lower
 local tonumber, tostring, type, pairs, ipairs = tonumber, tostring, type, pairs, ipairs
-local tinsert, tsort = table.insert, table.sort
+local tinsert = table.insert
 local string_format = string.format
 
 TABS = { "death", "party", "world", "difficulty", "saves", "other" }
@@ -208,6 +209,10 @@ c_item("death", "coop_bleedout", "list", { v = { 30, 60, 90, 120, 180, 300 }, un
 c_item("death", "coop_revive_health", "list", { v = { 0.1, 0.2, 0.3, 0.5, 0.75, 1 }, unit = "frac" })
 c_item("death", "coop_checkpoints_group", "check")
 c_item("death", "coop_npc_finish_downed", "check")
+-- The group's tasks when every player is down for good (coop_wipe): cancelled as the stock cancel, or all kept. A rollback
+-- world has no wipe.
+add("death", RULE .. "wipe_tasks", "list", { v = { "cancel", "keep" }, def = "cancel",
+	shown_if = { key = "c|coop_death_mode", any = { "checkpoint", "hardcore" } } })
 
 -- Tab 2. Group and economy
 c_item("party", "coop_friendly_fire", "check")
@@ -444,26 +449,4 @@ function reset_extras()
 			if it.values[i].extra then table.remove(it.values, i) end
 		end
 	end
-end
-
--- Ids the string table st_coop_game.xml has to define for the catalog (sorted): tabs, items, values, hints. The stock
--- strings (st_diff_N, st_econ_N) are not in it.
-function text_ids()
-	local seen, out = {}, {}
-	local function put(id)
-		if id and id:find("^" .. TEXT) and not seen[id] then
-			seen[id] = true
-			out[#out + 1] = id
-		end
-	end
-	for _, tab in ipairs(TABS) do
-		put(TEXT .. "tab_" .. tab)
-		for _, it in ipairs(BY_TAB[tab]) do
-			put(it.text)
-			put(it.note)
-			for _, e in ipairs(it.values) do put(e[2]) end
-		end
-	end
-	tsort(out)
-	return out
 end

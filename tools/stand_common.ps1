@@ -18,6 +18,7 @@ $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $script:StandDir = Join-Path $script:Root 'temp\stand'
 $script:ScenarioDir = Join-Path $script:Root 'tools\stand'
 $script:HeadTool = Join-Path $script:ScenarioDir 'stand_head.py'
+$script:AnomalyStandTool = Join-Path $script:Root 'tools\anomaly_stand.py'
 $script:MarkDir = Join-Path $script:Root 'temp\gates'
 
 $script:ErrorPattern = @(
@@ -43,6 +44,20 @@ $script:StandGammaSource = '(?<source>(?:(?:[A-Z]:)?[^:\r\n]*[\\/])?(?:' + (@(
 ) -join '|') + '))\s*$'
 $script:StandGammaDetail = $script:StandBang + '\[LUA\] ' + $script:StandGammaSource
 $script:StandGammaReport = $script:StandBang + '\[SCRIPT ERROR\]: ' + $script:StandGammaSource
+
+# The build kind of the stand this process works on (check_gates.STAND_KINDS): gamma, the launcher's G.A.M.M.A. stand (the
+# default), or anomaly, a plain Anomaly install made by tools\anomaly_stand.py. The runners take it as -Kind and set
+# RAYLINK_STAND_KIND before they load this file, so every scenario process they start inherits it. The known load errors
+# of G.A.M.M.A.'s mods are noise on the gamma stand only: on the anomaly stand the same line is an error.
+$script:StandKinds = @('gamma', 'anomaly')
+$script:StandKind = if ($env:RAYLINK_STAND_KIND) { $env:RAYLINK_STAND_KIND } else { 'gamma' }
+if ($script:StandKinds -cnotcontains $script:StandKind) { throw "unknown stand kind '$($script:StandKind)' (RAYLINK_STAND_KIND)" }
+if ($script:StandKind -ne 'gamma') {
+    $script:StandGammaDetail = '(?!)'
+    $script:StandGammaReport = '(?!)'
+}
+# Each kind keeps its own backup of what stand_head.py replaced: a deploy restores a mod's file from it.
+$script:HeadBackup = Join-Path $script:StandDir $(if ($script:StandKind -eq 'gamma') { 'head_backup' } else { "head_backup_$($script:StandKind)" })
 
 # A regex for `$Literal` cut anywhere (any prefix of it, the empty one too), then `$Inner` after the whole of it: a game or
 # a map server stopped while writing a line leaves it cut at any character.
@@ -82,6 +97,7 @@ $script:StandAxrReAdd = '^\s*!\s*(?:\[[0-9:.]+\] +)?\[axr_main callback_add\] ca
 $script:StandStackLine = '^\s*(?:(?:\.\.\. |[A-Za-z]:[\\/]|\[C\]: )[^\r\n]*\bin (?:function|main chunk)\b.*|(?:\[[0-9:.]+\] *)?|~ (?:\[[0-9:.]+\] +)?STACK TRACEBACK:\s*)$'
 $script:StandStackRule = '^~ (?:\[[0-9:.]+\] +)?-{20,}\s*$'
 $script:StandNpeReAdd = '\bnpe_director\.script \(line: \d+\) in function ''Register_npe_callbacks''\s*$'
+if ($script:StandKind -ne 'gamma') { $script:StandNpeReAdd = '(?!)' } # npe_director is G.A.M.M.A.'s
 $script:StandStackContext = 40
 
 function Test-StandNpeReAddFrame([Microsoft.PowerShell.Commands.MatchInfo]$Hit) {
@@ -100,19 +116,70 @@ function Test-StandNpeReAddFrame([Microsoft.PowerShell.Commands.MatchInfo]$Hit) 
     return $false
 }
 
-$script:StandLuaContext = 8 # the debug header in b56/b57 has up to seven [LUA] lines before its [SCRIPT ERROR] report
+# Stock death of a stalker in an animpoint with its animation item in hand: xr_motivator death_callback releases the item
+# (death_manager keep_item, IsItem "anim"), then resets the state manager, whose detach (state_mgr_animation
+# process_special_action) releases the same item again; _g alife_release prints its callstack and "no server object" and
+# goes on (single player and a Coop host do the same). On a map server the death callback runs through our pcall wrappers
+# (coop_reputation, coop_client_binders), so our frames are in that stack. A frame is noise only when the lines before it,
+# read back, are frames of one callstack up to its opening rule, and that stack's two top frames are that release and that
+# detach.
+$script:StandStackHeader = '^~ (?:\[[0-9:.]+\] +)?STACK TRACEBACK:\s*$'
+$script:StandStackFrame = '^\t(?:[^\r\n]*\(line: \d+\) in function|\[C\]: in function)'
+$script:StandAnimRelease = '[\\/]_g\.script \(line: \d+\) in function ''alife_release_id''\s*$'
+$script:StandAnimDetach = '\bstate_mgr_animation\.script \(line: \d+\) in function ''process_special_action''\s*$'
+
+function Test-StandAnimReleaseFrame([Microsoft.PowerShell.Commands.MatchInfo]$Hit) {
+    if ($Hit.Line -notmatch $script:StandStackFrame) { return $false }
+    $pre = @($Hit.Context.PreContext)
+    for ($i = $pre.Count - 1; $i -ge 0; $i--) {
+        $line = $pre[$i]
+        if ($line -match $script:StandStackRule) {
+            # the opening rule has the callstack's header right under it; any other rule closed a block before this frame
+            if ($i + 1 -ge $pre.Count -or $pre[$i + 1] -notmatch $script:StandStackHeader) { return $false }
+            $top = [Collections.Generic.List[string]]::new()
+            for ($k = $i + 2; $k -lt $pre.Count -and $top.Count -lt 2; $k++) {
+                if ($pre[$k] -match $script:StandStackFrame) { $top.Add($pre[$k]) }
+            }
+            # the hit itself is a caller below both
+            return ($top.Count -eq 2 -and $top[0] -match $script:StandAnimRelease -and $top[1] -match $script:StandAnimDetach)
+        }
+        if ($line -notmatch $script:StandStackLine) { return $false }
+    }
+    return $false
+}
+
+$script:StandLuaContext = 8 # the debug header has up to seven [LUA] lines before its [SCRIPT ERROR] report (axr_main on_game_start: 3 frames, the detail, 3 frames)
+# A report the end of the file cut anywhere after its tag; the text so far is in `text`.
+$script:StandLuaReportCut = $script:StandBang + '\[SCRIPT ERROR\](?::(?: (?<text>.*))?)?$'
+
+# -Live: the file's last line is a [SCRIPT ERROR] report the game is still writing: its text so far begins the message of a
+# known GAMMA load error whose detail is the line above its frames. The log reaches the file in 4 KB pieces between the log
+# thread's flushes (engine xrCore\log.cpp), so a read can end anywhere in a line.
+function Test-StandGammaReportCut([Microsoft.PowerShell.Commands.MatchInfo]$Hit) {
+    if ($Hit.Line -notmatch $script:StandLuaReportCut) { return $false }
+    $text = [string]$Matches.text
+    $pre = @($Hit.Context.PreContext)
+    for ($i = $pre.Count - 1; $i -ge 0; $i--) {
+        if ($pre[$i] -match $script:StandLuaFrame) { continue }
+        return ($pre[$i] -match $script:StandGammaDetail -and $Matches.source.StartsWith($text, [StringComparison]::Ordinal))
+    }
+    return $false
+}
 
 # -Live: the log is read while the game writes it (a scenario polling its logs). A header block the end of the file cuts
-# before a decision (a line cut short, a report not written yet) is left for the next read: the b57 stand's progress_group
-# failed on the header of a known GAMMA load error read before its report (2026-11-21). The final read (no -Live) flags it.
+# before a decision (a line cut short, a report not written yet) is left for the next read, and so is a cut report of a
+# known GAMMA load error. The final read (no -Live) flags both.
 function Test-StandLogNoise([Microsoft.PowerShell.Commands.MatchInfo]$Hit, [switch]$Live) {
     if ($Hit.Line -match $script:StandNoise) { return $true }
     if (Test-StandNpeReAddFrame $Hit) { return $true }
+    if (Test-StandAnimReleaseFrame $Hit) { return $true }
+    $post = @($Hit.Context.PostContext)
+    if ($Live -and $post.Count -eq 0 -and (Test-StandGammaReportCut $Hit)) { return $true }
     if ($Hit.Line -notmatch $script:StandLuaHeader) { return $false }
     # CScriptStorage prints the error detail, then repeats it in the [SCRIPT ERROR] report.
     # Suppress the bare header only when both lines identify the same known load error.
-    $post = @($Hit.Context.PostContext)
-    $cut = $Live -and $post.Count -lt $script:StandLuaContext # the file ended inside this block's context
+    # The context reads one line past the longest block: fewer means the file ended inside this block, its report too.
+    $cut = $Live -and $post.Count -le $script:StandLuaContext
     $detail = $null
     for ($i = 0; $i -lt $post.Count; $i++) {
         $line = $post[$i]
@@ -131,7 +198,7 @@ function Select-StandLogLine([string]$Path, [string]$Pattern = '', [int]$Last = 
     $patterns = @($script:ErrorPattern)
     if ($Pattern) { $patterns += $Pattern }
     $select = {
-        Select-String -LiteralPath $Path -Pattern $patterns -Context $script:StandStackContext, $script:StandLuaContext |
+        Select-String -LiteralPath $Path -Pattern $patterns -Context $script:StandStackContext, ($script:StandLuaContext + 1) |
             Where-Object { -not (Test-StandLogNoise $_ -Live:$Live) }
     }
     if ($Last -le 0) { & $select; return }
@@ -142,12 +209,75 @@ function Select-StandLogLine([string]$Path, [string]$Pattern = '', [int]$Last = 
     $hits | Where-Object { $_.LineNumber -ge $first -or (Test-StandErrorLine $_.Line) }
 }
 
-function Show-StandLogLines([string]$Path, [string]$Pattern, [int]$Last) {
+function Show-StandLogLines([string]$Path, [string]$Pattern, [int]$Last, [int]$ContextAfter = 0, [int]$MaxChars = 0) {
     if (-not (Test-Path -LiteralPath $Path)) { Write-Host "  no log $Path"; return }
-    Select-StandLogLine $Path $Pattern -Last $Last | ForEach-Object { Write-Host ('  ' + (Hide-Hex $_.Line)) }
+    $hits = if ($MaxChars -gt 0 -or $ContextAfter -gt 0) {
+        Select-String -LiteralPath $Path -Pattern $Pattern -Context 0, $ContextAfter | Select-Object -Last $Last
+    } else { Select-StandLogLine $Path $Pattern -Last $Last }
+    foreach ($hit in $hits) {
+        foreach ($line in @($hit.Line) + @($hit.Context.PostContext | Where-Object { $ContextAfter -gt 0 })) {
+            $safe = Hide-Hex $line
+            if ($MaxChars -gt 0 -and $safe.Length -gt $MaxChars) { $safe = $safe.Substring(0, $MaxChars) }
+            Write-Host "  $safe"
+        }
+    }
 }
 
 function Hide-Hex([string]$text) { return ($text -replace '[0-9a-fA-F]{32,}', '<hidden>') }
+
+function Read-StandLogLines([string]$Path, [Text.Encoding]$Encoding = [Text.Encoding]::UTF8) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    try {
+        $file = [IO.File]::Open($Path, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete')
+    } catch {
+        if ($_.Exception.InnerException -is [IO.FileNotFoundException] -or
+            $_.Exception.InnerException -is [IO.DirectoryNotFoundException]) { return }
+        throw
+    }
+    $reader = [IO.StreamReader]::new($file, $Encoding, $true)
+    try { $content = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    $end = $content.LastIndexOf([char]10)
+    if ($end -ge 0) {
+        # The writer can split a record across flushes. Only a newline commits it as evidence.
+        if ($end -gt 0 -and $content[$end - 1] -eq [char]13) { $end-- }
+        $content.Substring(0, $end) -split '\r?\n'
+    }
+}
+
+function Find-StandLogLine([string[]]$Paths, [string]$Pattern, [int]$After = 0, [switch]$Last) {
+    $expression = [regex]::new($Pattern, [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    foreach ($path in $Paths) {
+        $lines = @(Read-StandLogLines $path)
+        for ($offset = $After; $offset -lt $lines.Count; $offset++) {
+            $index = if ($Last) { $lines.Count - 1 - ($offset - $After) } else { $offset }
+            $match = $expression.Match($lines[$index])
+            if (-not $match.Success) { continue }
+            $hit = [Microsoft.PowerShell.Commands.MatchInfo]::new()
+            $hit.Path = $path
+            $hit.Line = $lines[$index]
+            $hit.LineNumber = $index + 1
+            $hit.Pattern = $Pattern
+            $hit.IgnoreCase = $true
+            $hit.Matches = @($match)
+            return $hit
+        }
+    }
+}
+
+function Wait-StandLogLine([string[]]$Paths, [string]$Pattern, [datetime]$Deadline, [int]$After = 0,
+    [int]$PollMs = 500, [Diagnostics.Process[]]$Processes = @(), [scriptblock]$Check,
+    [switch]$Last, [switch]$CheckOnce) {
+    $until = $Deadline.ToUniversalTime()
+    while ($CheckOnce -or [datetime]::UtcNow -lt $until) {
+        $CheckOnce = $false
+        if ($Check) { $null = & $Check }
+        $hit = Find-StandLogLine $Paths $Pattern $After -Last:$Last
+        if ($hit) { return $hit }
+        foreach ($process in $Processes) { if ($process -and $process.HasExited) { return } }
+        $remaining = ($until - [datetime]::UtcNow).TotalMilliseconds
+        if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min($PollMs, [Math]::Ceiling($remaining))) }
+    }
+}
 
 # A path outside the stand folder (or none).
 function Test-StandForeignPath([string]$Path, [string]$Stand) {
@@ -177,9 +307,122 @@ function Get-StandForeignGame {
     }
 }
 
+function Start-StandServer([string]$Stand, [string]$Exe, [string]$Arguments, [switch]$Dedicated, [switch]$CaptureStdout) {
+    $root = Get-StandFullPath $Stand
+    $file = Get-StandFullPath $Exe
+    if (Test-StandForeignPath $file $root) { throw "executable is outside the stand: $file" }
+    Assert-NoJunction -Dir ([IO.Path]::GetDirectoryName($file))
+    $item = Get-Item -LiteralPath $file
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "expected a stand executable file: $file"
+    }
+    if (-not $Dedicated) {
+        if ($CaptureStdout) { throw 'stdout capture requires a dedicated console' }
+        $child = Start-Process -FilePath $file -WorkingDirectory $root -PassThru -ArgumentList $Arguments
+    } else {
+        $info = [Diagnostics.ProcessStartInfo]::new()
+        $info.FileName = $file
+        $info.WorkingDirectory = $root
+        $info.Arguments = $Arguments
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardInput = $true
+        if ($CaptureStdout) {
+            $info.RedirectStandardOutput = $true
+            $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+        }
+        $child = [Diagnostics.Process]::Start($info)
+    }
+    $null = $child.Handle
+    return $child
+}
+
+function Wait-StandHostPort([Diagnostics.Process]$Process, [int]$Port, [datetime]$Deadline,
+    [int]$PollMs = 2000, [switch]$RequireOwner, [scriptblock]$Check) {
+    if ($RequireOwner) {
+        $testPort = { Get-NetUDPEndpoint -LocalPort $Port -OwningProcess $Process.Id -ErrorAction SilentlyContinue }
+    } else {
+        $testPort = { Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue }
+    }
+    $until = $Deadline.ToUniversalTime()
+    while ($RequireOwner -or ([datetime]::UtcNow -lt $until -and -not $Process.HasExited)) {
+        if (& $testPort) { return $true }
+        if ($Check) { $null = & $Check }
+        if ($Process.HasExited -or [datetime]::UtcNow -ge $until) { break }
+        Start-Sleep -Milliseconds $PollMs
+    }
+    return $false
+}
+
+function Stop-StandClients([Diagnostics.Process[]]$Processes, [int]$WaitMs = 15000) {
+    $pending = foreach ($process in $Processes) {
+        if (-not $process) { continue }
+        try { if (-not $process.HasExited) { $process.Kill() } } catch {
+            # A process can exit while being signaled. The wait determines whether it survived.
+        }
+        $process
+    }
+    foreach ($process in $pending) {
+        try {
+            # HasExited can observe the exit code before Windows signals the process handle.
+            if (-not $process.WaitForExit($WaitMs)) { [int]$process.Id }
+        } catch {
+            [int]$process.Id
+        }
+    }
+}
+
+function Stop-StandServer([Diagnostics.Process]$Process, [string]$DumpName, [string]$Log,
+    [int]$QuitTimeoutMs = 150000, [int]$KillTimeoutMs = 15000, [IO.TextWriter]$InputWriter,
+    [scriptblock]$RequestQuit) {
+    $outcome = 'AlreadyExited'
+    $inputError = $null
+    $stuck = @()
+    if (-not $Process.HasExited) {
+        $outcome = 'Quit'
+        $ownedWriter = $null
+        try {
+            if ($RequestQuit) { $null = & $RequestQuit }
+            else {
+                if (-not $InputWriter) {
+                    $ownedWriter = [IO.StreamWriter]::new($Process.StandardInput.BaseStream, [Text.UTF8Encoding]::new($false), 1024, $true)
+                    $ownedWriter.NewLine = "`n"
+                    $InputWriter = $ownedWriter
+                }
+                $InputWriter.WriteLine('quit')
+                $InputWriter.Flush()
+            }
+        } catch {
+            $outcome = 'InputFailed'
+            $inputError = $_
+        }
+        if ($outcome -eq 'Quit' -and -not $Process.WaitForExit($QuitTimeoutMs)) { $outcome = 'TimedOut' }
+        if ($outcome -ne 'Quit' -and -not $Process.HasExited) {
+            try {
+                if (-not (Get-Command Save-StandDump -CommandType Function -ErrorAction SilentlyContinue)) {
+                    . (Join-Path $script:ScenarioDir 'stand_dump.ps1')
+                }
+                Write-Host "world server $($Process.Id) is still up: $(Get-StandLogAge $Log)"
+                $null = Save-StandDump -Process $Process -Name $DumpName
+            } catch {
+                Write-Host "dump: process $($Process.Id): $_"
+            }
+            $stuck = @(Stop-StandClients $Process -WaitMs $KillTimeoutMs)
+            if ($stuck) { Write-Host "! server $($Process.Id) did not stop after the kill" }
+        }
+        if ($ownedWriter -and -not $inputError) { $ownedWriter.Dispose() }
+    }
+    return [pscustomobject]@{
+        Outcome = $outcome
+        ExitCode = $(if ($Process.HasExited) { $Process.ExitCode })
+        InputError = $inputError
+        Stuck = [bool]$stuck
+    }
+}
+
 # ---- writing into a stand (TZ.md R21) -----------------------------------------------------------------------------------
-# The launcher builds the stand (E:\RayLinkGames\GAMMA\game-dev) from hard links to the mods' own files
-# (E:\RayLinkGames\GAMMA\mo2\mods, about 60,700 of 61,800 files). Copy-Item -Force, [IO.File]::WriteAll*, Set-Content,
+# The launcher builds the stand (C:\RayLinkGames\stands\gamma-dev) from hard links to the mods' own files
+# (C:\RayLinkGames\GAMMA\mo2\mods, about 60,700 of 61,800 files). Copy-Item -Force, [IO.File]::WriteAll*, Set-Content,
 # Out-File and robocopy write INTO an existing file: through a link that changes the mod's file for everything that
 # links it. Remove-Item -Force clears a read-only attribute, which every link shares. So every write into a stand
 # (the scenarios of tools\stand, the runners, tools\deploy.ps1, tools\launch.ps1) goes through these helpers: the bytes
@@ -236,6 +479,40 @@ function Remove-StandFile {
             throw "cannot delete the read-only $full without changing the attribute its links share"
         }
         [System.IO.File]::Delete($full)
+    }
+}
+
+function Remove-StandTree {
+    # Deletes files through Remove-StandFile and prunes empty folders so the next run has less to walk.
+    # A file that cannot go (a process still maps or holds it) does not stop the others: the files left are said in one line
+    # and stay for the next run's cleanup. Junctions are refused before walking or deleting a folder.
+    param([Parameter(Mandatory = $true)][string]$Dir)
+    $left = [System.Collections.Generic.List[string]]::new()
+    $dirs = [System.Collections.Generic.Stack[string]]::new()
+    $visited = [System.Collections.Generic.Stack[string]]::new()
+    $dirs.Push((Get-StandFullPath $Dir))
+    while ($dirs.Count) {
+        $dir = $dirs.Pop()
+        Assert-NoJunction -Dir $dir
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        $visited.Push($dir)
+        foreach ($entry in @(Get-ChildItem -LiteralPath $dir -Force)) {
+            if ($entry.PSIsContainer) { $dirs.Push($entry.FullName); continue }
+            try { Remove-StandFile -Path $entry.FullName }
+            catch { $left.Add("$($entry.FullName): $($_.Exception.Message)") }
+        }
+    }
+    if ($left.Count) {
+        Write-Host "left for the next run's cleanup: $($left.Count) file(s) under $Dir (first: $($left[0]))"
+    }
+    while ($visited.Count) {
+        $dir = $visited.Pop()
+        Assert-NoJunction -Dir $dir
+        # A non-recursive delete also leaves a folder alone if it fills during cleanup.
+        try { [IO.Directory]::Delete($dir, $false) }
+        catch [IO.IOException] {
+            if ($_.Exception.HResult -ne 0x80070091) { throw } # ERROR_DIR_NOT_EMPTY
+        }
     }
 }
 
@@ -363,6 +640,239 @@ function Copy-StandTree {
     }
 }
 
+function New-StandTestProfile([string]$Stand, [string]$Template, [string]$SeedAppdata, [string]$FsRelative,
+    [string]$AppdataRelative, [string[]]$ExcludeFiles = @(), [string[]]$ExcludeDirs = @(),
+    [scriptblock]$EditUser, [switch]$ExplicitFsRoot, [switch]$SeedConfigOnly) {
+    $root = (Get-StandFullPath $Stand).TrimEnd('\')
+    $templatePath = Get-StandFullPath (Join-Path $root $Template)
+    $seed = Get-StandFullPath (Join-Path $root $SeedAppdata)
+    $fs = Get-StandFullPath (Join-Path $root $FsRelative)
+    $appdata = Get-StandFullPath (Join-Path $root $AppdataRelative)
+    foreach ($path in @($templatePath, $seed, $fs, $appdata)) {
+        if (Test-StandForeignPath $path $root) { throw "profile path is outside the stand: $path" }
+    }
+    if ($seed -eq $appdata -or $templatePath -eq $fs) { throw 'profile must have its own paths' }
+    Assert-NoJunction -Dir ([IO.Path]::GetDirectoryName($templatePath))
+    Assert-NoJunction -Dir ([IO.Path]::GetDirectoryName($fs))
+    Assert-NoJunction -Dir $seed
+    Assert-NoJunction -Dir $appdata
+    $encoding = [Text.Encoding]::GetEncoding(1251)
+    $text = [IO.File]::ReadAllText($templatePath, $encoding)
+    $expectedRoot = if ($Template -eq 'fsgame.ltx') { 'appdata' } else { [IO.Path]::GetFileName($seed) }
+    $tail = if ($ExplicitFsRoot) { '(?=[ \t]*\r?$)' } else { '(?=[ \t]*(?:;[^\r\n]*)?\r?$)' }
+    $pattern = '(?im)^([ \t]*\$app_data_root\$[ \t]*=[^\r\n]*\|[ \t]*\$fs_root\$[ \t]*\|[ \t]*)' +
+        [regex]::Escape($expectedRoot + '\') + $tail
+    if ([regex]::Matches($text, $pattern).Count -ne 1 -or
+        [regex]::Matches($text, '(?im)^[ \t]*\$app_data_root\$[ \t]*=').Count -ne 1) {
+        throw "unexpected appdata path in $Template"
+    }
+    if ($ExplicitFsRoot) {
+        if ($text -match '(?im)^[ \t]*\$fs_root\$[ \t]*=' -or
+            $text -notmatch '(?im)^\$logs\$\s*=.*\|\s*\$app_data_root\$\s*\|\s*logs\\' -or
+            $text -notmatch '(?im)^\$game_saves\$\s*=.*\|\s*\$app_data_root\$\s*\|\s*savedgames\\') {
+            throw "unexpected fs root, log or save paths in $Template"
+        }
+    }
+    $relative = $appdata.Substring($root.Length + 1)
+    $text = $text -replace $pattern, ('$' + '{1}' + $relative.Replace('$', '$$') + '\')
+    if ($ExplicitFsRoot) {
+        # LocatorAPI would resolve a nested fsgame against its own directory.
+        $text = ('$fs_root$ = false | false | ' + $root + '\') + [Environment]::NewLine + $text
+    }
+    $user = Join-Path $appdata 'user.ltx'
+    $seedUser = Join-Path $seed 'user.ltx'
+    if ($EditUser) { $lines = @(& $EditUser ([IO.File]::ReadAllLines($seedUser, $encoding))) }
+    Write-StandText -Path $fs -Text $text -Encoding $encoding
+    if ($SeedConfigOnly) {
+        if (-not $EditUser) { Copy-StandFile -From $seedUser -To $user }
+        $options = Join-Path $seed 'axr_options.ltx'
+        if (Test-Path -LiteralPath $options -PathType Leaf) {
+            Copy-StandFile -From $options -To (Join-Path $appdata 'axr_options.ltx')
+        }
+    } else {
+        Copy-StandTree -From $seed -To $appdata -ExcludeFiles $ExcludeFiles -ExcludeDirs $ExcludeDirs
+    }
+    if ($EditUser) { Write-StandLines -Path $user -Lines $lines -Encoding $encoding }
+    return [pscustomobject]@{
+        FsRelative = $FsRelative
+        Appdata = $appdata
+        UserLtx = $user
+        LogPath = Join-Path $appdata ('logs\xray_' + $env:USERNAME + '.log')
+    }
+}
+
+function Get-StandStartKit([string]$Ltx, [string]$Faction = 'stalker', [switch]$NoMoney) {
+    $own = @{}
+    $parents = @{}
+    $section = $null
+    $encoding = [Text.Encoding]::GetEncoding(1251)
+    foreach ($raw in [IO.File]::ReadAllLines($Ltx, $encoding)) {
+        $line = ($raw -replace ';.*$', '').Trim()
+        if ($line -match '^\[([^\]]+)\]\s*(?::\s*(.+))?$') {
+            $section = $Matches[1]
+            $own[$section] = [ordered]@{}
+            $parents[$section] = if ($Matches[2]) { @($Matches[2].Split(',') | ForEach-Object { $_.Trim() }) }
+        } elseif ($section -and $line -match '^([^=\s]+)\s*=\s*(.*)$') {
+            $own[$section][$Matches[1]] = $Matches[2].Trim()
+        }
+    }
+    $resolve = {
+        param([string]$Name)
+        $values = [ordered]@{}
+        foreach ($parent in $parents[$Name]) {
+            foreach ($entry in (& $resolve $parent).GetEnumerator()) { $values[$entry.Key] = $entry.Value }
+        }
+        if ($own.ContainsKey($Name)) {
+            foreach ($entry in $own[$Name].GetEnumerator()) { $values[$entry.Key] = $entry.Value }
+        }
+        return $values
+    }
+    $loadout = foreach ($entry in (& $resolve "$($Faction)_loadout").GetEnumerator()) {
+        $parts = $entry.Value.Split(',')
+        if ($parts[0].Trim() -eq 'false') {
+            for ($i = 0; $i -lt [int]$parts[1]; $i++) { $entry.Key }
+        }
+    }
+    [pscustomobject]@{
+        Loadout = $loadout -join ','
+        Money = if (-not $NoMoney) { (& $resolve "$($Faction)_money")['money'] }
+    }
+}
+
+function Invoke-GroupScenario([hashtable]$Spec) {
+    $stand = Get-StandFullPath $Spec.Stand
+    $exe = Join-Path $stand 'bin\AnomalyCoopDX11AVX.exe'
+    $outDir = Join-Path $script:Root 'temp\stand'
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
+    $binB = Join-Path $stand 'bin_b'
+    Assert-NoJunction -Dir $binB
+    New-Item -ItemType Directory -Force -Path $binB | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $stand 'bin') -File | ForEach-Object {
+        $dst = Join-Path $binB $_.Name
+        Remove-StandFile -Path $dst
+        New-Item -ItemType HardLink -Path $dst -Target $_.FullName | Out-Null
+    }
+    $exeB = Join-Path $binB 'AnomalyCoopDX11AVX.exe'
+    if (Get-NetUDPEndpoint -LocalPort $Spec.Port -ErrorAction SilentlyContinue) { throw "UDP port $($Spec.Port) is taken" }
+    if (-not (Test-Path -LiteralPath (Join-Path $stand 'fsgame_t.ltx'))) {
+        throw 'no fsgame_t.ltx: run tools\stand\auto_world.ps1 -PrepareOnly'
+    }
+
+    $hostProfile = New-StandTestProfile $stand 'fsgame.ltx' 'appdata_t' 'fsgame_h.ltx' 'appdata_h' @(
+        'coop_player.key', 'axr_options.ltx') @('savedgames', 'logs', 'raylink', 'screenshots') -EditUser {
+        param([string[]]$SeedLines)
+        $lines = [Collections.Generic.List[string]]::new()
+        $lines.AddRange($SeedLines)
+        $nick = $lines.FindIndex([Predicate[string]] { param($line) $line -match '^coop_nick\s' })
+        if ($nick -ge 0) { $lines[$nick] = 'coop_nick hoster' } else { $lines.Add('coop_nick hoster') }
+        $lines
+    }
+    $run = @{
+        HostLog = $hostProfile.LogPath
+        ClientLog = Join-Path $stand ('appdata_t\logs\xray_' + $env:USERNAME + '.log')
+        GameHost = $null
+        Client = $null
+        Failure = ''
+    }
+    foreach ($log in @($run.HostLog, $run.ClientLog)) { Remove-StandFile -Path $log }
+    $scripts = Join-Path $stand 'gamedata\scripts'
+    Get-ChildItem -LiteralPath $scripts -Filter 'coop_zz_*.script' | ForEach-Object { Remove-StandFile -Path $_.FullName }
+    Copy-StandFile -From (Join-Path $script:ScenarioDir $Spec.ProbeScript) -To (Join-Path $scripts $Spec.ProbeScript)
+    if ($Spec.StepFileFilter) {
+        Get-ChildItem -LiteralPath $stand -Filter $Spec.StepFileFilter | ForEach-Object { Remove-StandFile -Path $_.FullName }
+    }
+
+    $options = Join-Path $stand 'gamedata\configs\axr_options.ltx'
+    $backup = Join-Path $outDir $Spec.OptionsBackup
+    if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $options -Destination $backup }
+    try {
+        $kit = Get-StandStartKit (Join-Path $stand 'gamedata\configs\items\settings\new_game_loadouts.ltx') $Spec.Faction
+        if (-not $kit.Loadout) { throw "no free kit for faction '$($Spec.Faction)'" }
+        $encoding = [Text.Encoding]::GetEncoding(1251)
+        $lines = [Collections.Generic.List[string]]::new()
+        $lines.AddRange([IO.File]::ReadAllLines($options, $encoding))
+        $start = $lines.FindIndex([Predicate[string]] { param($line) $line -match '^\[character_creation\]' })
+        if ($start -ge 0) {
+            $end = $lines.FindIndex($start + 1, [Predicate[string]] { param($line) $line -match '^\[' })
+            if ($end -lt 0) { $end = $lines.Count }
+            $lines.RemoveRange($start, $end - $start)
+        }
+        $lines.AddRange([string[]]@(
+            '[character_creation]', 'new_game_difficulty = 1', 'new_game_economy = 1', 'new_game_economy_treasure = 1',
+            'new_game_story_mode = true', "new_game_character_name = $($Spec.LoadoutPatch.CharacterName)",
+            "new_game_faction = $($Spec.Faction)", "new_game_loadout = $($kit.Loadout)", "new_game_map = $($Spec.LoadoutPatch.Map)"
+        ))
+        if ($kit.Money) { $lines.Add("new_game_money = $($kit.Money)") }
+        Write-StandLines -Path $options -Lines $lines -Encoding $encoding
+        Write-Host "new game: $($Spec.Faction) at $($Spec.LoadoutPatch.Map), $($kit.Money) RU"
+
+        try {
+            $run.GameHost = Start-StandServer -Stand $stand -Exe $exe -Arguments $Spec.HostArguments
+            Write-Host "host pid $($run.GameHost.Id)"
+            if (-not (Wait-StandHostPort $run.GameHost $Spec.Port ([datetime]::UtcNow.AddSeconds($Spec.UpTimeoutS)))) {
+                if ($run.GameHost.HasExited) {
+                    Write-Host ("the host's process ended by itself: exit code {0} (0x{0:X8})" -f $run.GameHost.ExitCode)
+                }
+                throw 'the host did not open its session'
+            }
+            Write-Host ("the host's session is up ({0:HH:mm:ss})" -f (Get-Date))
+            Start-Sleep -Seconds 10
+            $run.Client = Start-Process -FilePath $exeB -WorkingDirectory $stand -PassThru -ArgumentList $Spec.ClientArguments
+            $null = $run.Client.Handle
+            Write-Host "client pid $($run.Client.Id)"
+            if (-not (Wait-StandLogLine $run.ClientLog '\[coop\] phase loading-world -> live' (
+                [datetime]::UtcNow.AddSeconds($Spec.JoinTimeoutS)) -PollMs 2000 -Processes $run.Client)) {
+                if ($run.Client.HasExited) {
+                    Write-Host ("the client's process ended by itself: exit code {0} (0x{0:X8})" -f $run.Client.ExitCode)
+                }
+                throw 'the client did not get into the world'
+            }
+            Write-Host ("the client is in the world ({0:HH:mm:ss})" -f (Get-Date))
+            $null = & $Spec.Steps $run $Spec.StepsTimeoutS
+        } catch {
+            if (-not $Spec.CaptureFailure) { throw }
+            $run.Failure = "$_"
+            Write-Host "! $($run.Failure)"
+        }
+    } finally {
+        $stuck = @(Stop-StandClients @($run.Client, $run.GameHost) -WaitMs $Spec.StopTimeoutMs)
+        if ($stuck) { Write-Host "! stand process $($stuck -join ', ') did not stop in $($Spec.StopTimeoutMs / 1000) s" }
+        Get-Process -Name 'AnomalyCoop*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and -not (Test-StandForeignPath $_.Path $stand) } |
+            ForEach-Object { Write-Host "! left running: $($_.Id), stopped"; Stop-Process -Id $_.Id -Force }
+        foreach ($pair in @(@($run.ClientLog, 'client'), @($run.HostLog, 'host'))) {
+            if (Test-Path -LiteralPath $pair[0]) {
+                Copy-Item -LiteralPath $pair[0] -Destination (Join-Path $outDir "$($Spec.Tag)_$($Spec.Name)_$($pair[1]).log") -Force
+            }
+        }
+        Get-ChildItem -LiteralPath $scripts -Filter 'coop_zz_*.script' | ForEach-Object { Remove-StandFile -Path $_.FullName }
+        if ($Spec.StepFileFilter) {
+            Get-ChildItem -LiteralPath $stand -Filter $Spec.StepFileFilter | ForEach-Object { Remove-StandFile -Path $_.FullName }
+        }
+        Copy-StandFile -From $backup -To $options
+    }
+    return $run
+}
+
+function Get-ScenarioRun {
+    # where one scenario's output goes and the arguments of the powershell.exe that runs it under tools\stand\run_guarded.ps1
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Scenario,
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [Parameter(Mandatory = $true)][string]$Stand
+    )
+    $out = "${Tag}_stand_$($Scenario.Name).out"
+    $scArgs = $Scenario.Args
+    if ($Scenario.TagArg) { $scArgs = "$scArgs -Tag $Tag" }
+    if ($Scenario.StandArg) { $scArgs = "$scArgs $($Scenario.StandArg) `"$Stand`"" }
+    $guard = Join-Path $script:ScenarioDir 'run_guarded.ps1'
+    $guardArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $guard, '-Script', $Scenario.Script, '-Out', $out,
+        '-Stand', $Stand, '-OutDir', $script:StandDir)
+    if ($scArgs.Trim()) { $guardArgs += @('-ScriptArgs', $scArgs.Trim()) }  # an empty argument would vanish on the way
+    return [pscustomobject]@{ Out = $out; OutPath = (Join-Path $script:StandDir $out); ScriptArgs = $scArgs; GuardArgs = $guardArgs }
+}
+
 function Invoke-Scenario {
     param(
         [Parameter(Mandatory = $true)][hashtable]$Scenario,
@@ -370,15 +880,12 @@ function Invoke-Scenario {
         [Parameter(Mandatory = $true)][string]$Stand
     )
     $name = $Scenario.Name
-    $out = "${Tag}_stand_$name.out"
-    $outPath = Join-Path $script:StandDir $out
-    $scArgs = $Scenario.Args
-    if ($Scenario.TagArg) { $scArgs = "$scArgs -Tag $Tag" }
-    if ($Scenario.StandArg) { $scArgs = "$scArgs $($Scenario.StandArg) `"$Stand`"" }
-    Write-Host ("=== {0} ({1:HH:mm:ss}): {2} {3}" -f $name, (Get-Date), $Scenario.Script, $scArgs)
+    $planned = Get-ScenarioRun -Scenario $Scenario -Tag $Tag -Stand $Stand
+    $out = $planned.Out
+    $outPath = $planned.OutPath
+    Write-Host ("=== {0} ({1:HH:mm:ss}): {2} {3}" -f $name, (Get-Date), $Scenario.Script, $planned.ScriptArgs)
     # the mode of every stand process comes from HEAD: the profiles' mode cvars, which the last run wrote back (S2)
     Invoke-HeadProfile -Stand $Stand
-    $guard = Join-Path $script:ScenarioDir 'run_guarded.ps1'
     $problems = [System.Collections.Generic.List[string]]::new()
     # review 4, B1: only this run's output is judged. The tag stays the same all cycle, so the output of an older run
     # of the same tag goes first; if it cannot (an orphaned scenario still holds it), this run is not judged at all.
@@ -393,12 +900,22 @@ function Invoke-Scenario {
         Write-Host "  FAIL $name"; foreach ($p in $problems) { Write-Host "    $p" }
         return [pscustomobject]@{ Name = $name; Ok = $false; Problems = $problems; Out = $outPath }
     }
-    $guardArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $guard, '-Script', $Scenario.Script, '-Out', $out,
-        '-Stand', $Stand, '-OutDir', $script:StandDir)
-    if ($scArgs.Trim()) { $guardArgs += @('-ScriptArgs', $scArgs.Trim()) }  # an empty argument would vanish on the way
-    $guardOut = @(& powershell.exe @guardArgs)
-    $guardCode = $LASTEXITCODE
+    $guardArgs = $planned.GuardArgs
+    # The guard's stderr is this scenario's problem and never reaches the runner's own stderr: a caller that redirects the
+    # runner's streams under $ErrorActionPreference Stop (Windows PowerShell 5.1 turns each stderr line into an error record)
+    # ends at the first such line, and the scenarios after this one would never run.
+    $guardOut = [System.Collections.Generic.List[string]]::new()
+    $guardErr = [System.Collections.Generic.List[string]]::new()
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & powershell.exe @guardArgs 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $guardErr.Add("$_") } else { $guardOut.Add("$_") }
+        }
+        $guardCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $eap }
     if ($guardCode -ne 0) { $problems.Add("run_guarded.ps1 failed (exit $guardCode)") }
+    if ($guardErr.Count) { $problems.Add('run_guarded.ps1 wrote to stderr: ' + (Hide-Hex $guardErr[0])) }
     $guardStop = $guardOut | Where-Object { $_ -match '^GUARD:' } | Select-Object -First 1
     if ($guardStop) { $problems.Add($guardStop) }
     if (-not ($guardOut | Where-Object { $_ -eq 'run finished' })) { $problems.Add("run_guarded.ps1 did not report 'run finished'") }
@@ -446,11 +963,21 @@ function Get-DirtyProductCount {
     return $n
 }
 
+function Get-HeadToolArgs {
+    # python's arguments for tools\stand\stand_head.py <Command> on this process's stand kind. deploy and check name a kind
+    # other than the default; profile writes the same cvars on every kind and only takes the kind's backup folder.
+    param([Parameter(Mandatory = $true)][string]$Command, [Parameter(Mandatory = $true)][string]$Stand, [string]$Backup)
+    $toolArgs = @('-I', $script:HeadTool, $Command, '--stand', $Stand)
+    if ($Command -ne 'profile' -and $script:StandKind -ne 'gamma') { $toolArgs += @('--kind', $script:StandKind) }
+    $toolArgs += @('--root', $script:Root)
+    if ($Backup) { $toolArgs += @('--backup', $Backup) }
+    return , $toolArgs
+}
+
 function Invoke-HeadTool {
     # tools\stand\stand_head.py deploy|check: its key=value lines as a hashtable; a refusal throws
     param([string]$Command, [string]$Stand, [string]$Backup)
-    $toolArgs = @('-I', $script:HeadTool, $Command, '--stand', $Stand, '--root', $script:Root)
-    if ($Backup) { $toolArgs += @('--backup', $Backup) }
+    $toolArgs = Get-HeadToolArgs -Command $Command -Stand $Stand -Backup $Backup
     $out = @(& python @toolArgs)
     $code = $LASTEXITCODE
     foreach ($l in $out) { Write-Host "  $l" }
@@ -465,18 +992,19 @@ function Invoke-HeadTool {
 
 # what stand_head deploy / check print and the mark carries; none may change between the deploy and the check
 $script:MarkKeys = @('mod_head', 'engine_head', 'scenarios_sha256', 'gamedata_sha256', 'exe_sha256', 'exe_source',
-    'stand_fingerprint', 'stand_extra', 'stand_foreign', 'profile_sha256')
+    'stand_fingerprint', 'stand_extra', 'stand_foreign', 'profile_sha256', 'stand_kind')
 
 function Invoke-HeadProfile {
     # the mode cvars of tools\stand\stand_profile.ltx into the stand's profiles; a refusal throws
     param([Parameter(Mandatory = $true)][string]$Stand)
-    $out = @(& python -I $script:HeadTool 'profile' '--stand' $Stand '--root' $script:Root '--backup' (Join-Path $script:StandDir 'head_backup'))
+    $toolArgs = Get-HeadToolArgs -Command 'profile' -Stand $Stand -Backup $script:HeadBackup
+    $out = @(& python @toolArgs)
     if ($LASTEXITCODE -ne 0) { throw "stand_head profile refused: $($out -join ' ')" }
 }
 
 function Invoke-HeadDeploy {
     # refuses a dirty tree (product or scenario files); deploys HEAD's gamedata to the stand before any scenario
-    param([Parameter(Mandatory = $true)][string]$Stand, [string]$Backup = (Join-Path $script:StandDir 'head_backup'))
+    param([Parameter(Mandatory = $true)][string]$Stand, [string]$Backup = $script:HeadBackup)
     return Invoke-HeadTool -Command 'deploy' -Stand $Stand -Backup $Backup
 }
 
@@ -486,11 +1014,26 @@ function Invoke-HeadCheck {
     return Invoke-HeadTool -Command 'check' -Stand $Stand
 }
 
+function Get-StandMarkPath([string]$Mode) {
+    # the gamma stand's marks are the ones tools\check_gates.py counts (<mode>.ok); another kind's go beside them
+    # (<mode>_<kind>.ok), so a run of one kind never removes or stands in for the other's
+    $name = if ($script:StandKind -eq 'gamma') { "$Mode.ok" } else { "${Mode}_$($script:StandKind).ok" }
+    return Join-Path $script:MarkDir $name
+}
+
+function Invoke-AnomalyStandCheck {
+    # tools\anomaly_stand.py check: every archive of the plain stand is still a link to the install's own, untouched file
+    param([Parameter(Mandatory = $true)][string]$Stand)
+    $out = @(& python -I $script:AnomalyStandTool 'check' '--stand' $Stand)
+    foreach ($l in $out) { Write-Host "  $l" }
+    if ($LASTEXITCODE -ne 0) { throw "anomaly_stand check refused: $($out -join ' ')" }
+}
+
 function Write-GateMark {
     # $Head: what Invoke-HeadDeploy deployed (both HEAD ids and the two digests)
     param([string]$Mode, [string]$Exe, [string[]]$Names, [Parameter(Mandatory = $true)][hashtable]$Head)
     New-Item -ItemType Directory -Force -Path $script:MarkDir | Out-Null
-    $mark = Join-Path $script:MarkDir "$Mode.ok"
+    $mark = Get-StandMarkPath $Mode
     $lines = @(
         "mode=$Mode",
         "mod_head=$($Head['mod_head'])",
@@ -508,18 +1051,66 @@ function Write-GateMark {
         "stand_foreign=$($Head['stand_foreign'])",
         "profile_sha256=$($Head['profile_sha256'])"
     )
+    if ($script:StandKind -ne 'gamma') { $lines += "stand_kind=$($Head['stand_kind'])" }
     [System.IO.File]::WriteAllLines($mark, $lines, [System.Text.Encoding]::ASCII)
     Write-Host "mark written: $mark"
 }
 
+function Assert-StandRootGiven([bool]$Given) {
+    # only the gamma stand has a default root; a stand of another kind is wherever tools\anomaly_stand.py made it
+    if ($script:StandKind -ne 'gamma' -and -not $Given) {
+        throw "the $($script:StandKind) stand has no default root: pass -Stand (the folder tools\anomaly_stand.py made)"
+    }
+}
+
+function Format-StandCommand([string]$Exe, [string[]]$Arguments) {
+    # one command of a dry run: every argument in brackets, so its bounds survive the spaces inside it
+    return (@($Exe) + @($Arguments | ForEach-Object { "[$_]" })) -join ' '
+}
+
+function Show-StandPlan {
+    # -DryRun: what Invoke-Stand would run, from the same functions it runs them with; nothing is read or written
+    param([string]$Mode, [object[]]$Picked, [string]$Tag, [string]$Stand, [string]$Exe, [switch]$NoMark)
+    Write-Host "dry run: stand_${Mode}, kind $($script:StandKind), stand $Stand"
+    Write-Host "dry run: exe $Exe"
+    if ($script:StandKind -eq 'anomaly') {
+        Write-Host ('dry run: links: ' + (Format-StandCommand 'python' @('-I', $script:AnomalyStandTool, 'check', '--stand', $Stand)))
+    }
+    Write-Host ('dry run: deploy: ' + (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'deploy' -Stand $Stand -Backup $script:HeadBackup)))
+    foreach ($s in $Picked) {
+        $planned = Get-ScenarioRun -Scenario $s -Tag $Tag -Stand $Stand
+        Write-Host ("dry run: scenario $($s.Name) profile: " +
+            (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'profile' -Stand $Stand -Backup $script:HeadBackup)))
+        Write-Host ("dry run: scenario $($s.Name) run: " + (Format-StandCommand 'powershell.exe' $planned.GuardArgs))
+        Write-Host "dry run: scenario $($s.Name) output: $($planned.OutPath)"
+    }
+    if ($script:StandKind -eq 'anomaly') {
+        Write-Host ('dry run: links: ' + (Format-StandCommand 'python' @('-I', $script:AnomalyStandTool, 'check', '--stand', $Stand)))
+    }
+    if ($NoMark) { Write-Host 'dry run: no mark (a part of the stand)'; return }
+    Write-Host ('dry run: check: ' + (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'check' -Stand $Stand)))
+    Write-Host "dry run: mark $(Get-StandMarkPath $Mode)"
+}
+
 function Invoke-Stand {
-    param([string]$Mode, [object[]]$Scenarios, [string]$Tag, [string]$Stand, [string[]]$Only, [switch]$NoMark)
+    # The scenarios of this process's stand kind: every scenario on the gamma stand, on another kind those whose Kinds
+    # name it (check_gates.KIND_SCENARIOS). -DryRun prints the commands and paths of the run and touches nothing.
+    param([string]$Mode, [object[]]$Scenarios, [string]$Tag, [string]$Stand, [string[]]$Only, [switch]$NoMark,
+        [switch]$DryRun)
     $exe = Join-Path $Stand 'bin\AnomalyCoopDX11AVX.exe'
+    $mark = Get-StandMarkPath $Mode
+    $ofKind = @($Scenarios | Where-Object { $script:StandKind -eq 'gamma' -or @($_.Kinds) -contains $script:StandKind })
+    $picked = @($ofKind | Where-Object { -not $Only -or $Only -contains $_.Name })
+    if ($picked.Count -eq 0) { throw "no scenario picked for the $($script:StandKind) stand (-Only $($Only -join ','))" }
+    $partial = $Only -or $NoMark
+    if ($DryRun) {
+        Show-StandPlan -Mode $Mode -Picked $picked -Tag $Tag -Stand $Stand -Exe $exe -NoMark:$partial
+        return 0
+    }
     if (-not (Test-Path -LiteralPath $exe)) { throw "no stand exe: $exe" }
-    $mark = Join-Path $script:MarkDir "$Mode.ok"
     if (Test-Path -LiteralPath $mark) { Remove-Item -LiteralPath $mark -Force } # an old mark never outlives a new run
-    $picked = @($Scenarios | Where-Object { -not $Only -or $Only -contains $_.Name })
-    if ($picked.Count -eq 0) { throw "no scenario picked (-Only $($Only -join ','))" }
+    # a plain stand's archives are links to the install's own files: proven untouched before and after the run
+    if ($script:StandKind -eq 'anomaly') { Invoke-AnomalyStandCheck -Stand $Stand }
     # the stand runs HEAD: refused while either working tree has a product change or a scenario differs from HEAD
     Write-Host "=== deploy HEAD's gamedata to $Stand"
     $head = Invoke-HeadDeploy -Stand $Stand
@@ -530,15 +1121,30 @@ function Invoke-Stand {
         Write-Host '*****************************************************************************************************'
     }
     $results = @()
-    foreach ($s in $picked) { $results += Invoke-Scenario -Scenario $s -Tag $Tag -Stand $Stand }
+    foreach ($s in $picked) {
+        # A scenario that throws here fails alone: the run goes on to the next one.
+        try { $results += Invoke-Scenario -Scenario $s -Tag $Tag -Stand $Stand }
+        catch {
+            $why = 'the runner failed on it: ' + (Hide-Hex "$_")
+            Write-Host "  FAIL $($s.Name)"; Write-Host "    $why"
+            $results += [pscustomobject]@{ Name = $s.Name; Ok = $false; Problems = @($why); Out = $null }
+        }
+    }
     $failed = @($results | Where-Object { -not $_.Ok })
     Write-Host ''
     foreach ($r in $results) { Write-Host ("{0,-14} {1}" -f $r.Name, $(if ($r.Ok) { 'PASS' } else { 'FAIL' })) }
+    if ($script:StandKind -eq 'anomaly') {
+        try { Invoke-AnomalyStandCheck -Stand $Stand }
+        catch {
+            Write-Host "stand_${Mode}: FAIL ($(Hide-Hex "$_"))"
+            return 1
+        }
+    }
     if ($failed.Count -gt 0) {
         Write-Host "stand_${Mode}: FAIL ($($failed.Count) of $($results.Count))"
         return 1
     }
-    if ($Only -or $NoMark) {
+    if ($partial) {
         Write-Host "stand_${Mode}: PASS (part of the stand: no mark written)"
         return 0
     }

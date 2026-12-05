@@ -94,14 +94,14 @@ else
 end
 
 -- the stock window must still honour bool_to_num, otherwise the flag above means nothing
-local stock = io.open(REF .. "scripts/ui_options.script", "rb")
-if stock then
+-- (the window as each script variant runs it: a build's replacement must honour it too)
+do
+	local path = game_script("ui_options")
+	local stock = assert(io.open(path, "rb"), path)
 	local src = stock:read("*a")
 	stock:close()
 	check(src:find("if v.bool_to_num then", 1, true) ~= nil and src:find('cmd_value and "1" or "0"', 1, true) ~= nil,
-		"stock ui_options.script still maps bool_to_num to 1/0")
-else
-	print("  note: " .. REF .. "scripts/ui_options.script not found, stock behaviour not cross-checked")
+		"ui_options.script (" .. path .. ") still maps bool_to_num to 1/0")
 end
 
 -- check boxes without a console variable live in axr_options.ltx as booleans and must stay untouched
@@ -127,7 +127,25 @@ for _, id in ipairs({ "friendly_fire", "share_rewards", "death_mode", "death_dro
 	"autosave_interval", "autosave_count", "party_fast_travel", "gather_radius", "sleep_rule", "max_money_transfer", "give_radius" }) do
 	check(ids[id] == nil, "no host rule '" .. id .. "' on the page")
 end
-check(ids.nick and ids.nick.cmd == "coop_nick" and ids.host_port and ids.compass_hud and ids.chat_feed, "the player's own options are all there")
+check(ids.host_port and ids.compass_hud and ids.chat_feed, "the player's own options are all there")
+-- The co-op name is the launcher profile's: the launcher sets coop_nick at every start (-coop_nick, user.ltx), so a field here
+-- could not keep what was typed. The page says where the name comes from instead.
+local nick_controls = {}
+for _, group in ipairs(page.gr) do
+	for _, opt in ipairs(group.gr) do
+		if opt.cmd == "coop_nick" then nick_controls[#nick_controls + 1] = opt.id end
+	end
+end
+check(#nick_controls == 0 and ids.nick == nil, "no control of the page edits the co-op name (" .. table.concat(nick_controls, ",") .. ")")
+check(ids.nick_note and ids.nick_note.type == "desc" and ids.nick_note.text == "st_coop_menu_nick_note",
+	"the page says the name comes from the launcher profile")
+for _, lang in ipairs({ "eng", "rus" }) do
+	local fh = assert(io.open("gamedata/configs/text/" .. lang .. "/st_coop_menu.xml", "rb"))
+	local src = fh:read("*a")
+	fh:close()
+	check(src:find('<string id="st_coop_menu_nick_note">', 1, true) ~= nil, lang .. ": the note has its text")
+	check(lang == "eng" or src:find('encoding="windows-1251"', 1, true) ~= nil, lang .. ": the table stays windows-1251")
+end
 -- no console variable of the game's rules is left bound to a control (the 17 are the catalog's, coop_game_schema.CVARS)
 local sc = load_module("coop_game_schema")
 local bound = {}

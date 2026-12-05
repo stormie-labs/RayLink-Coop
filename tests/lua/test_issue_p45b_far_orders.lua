@@ -25,6 +25,7 @@
 MODE = "host"
 dofile("tests/lua/support/stubs.lua")
 dofile("tests/lua/support/mod_source.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 
 local BS = string.char(92)
@@ -127,12 +128,14 @@ alife_object = function(id) return RECORDS[id] end
 
 local PLAYERS = { { id = 0, is_self = true, avatar_id = 0 }, { id = 1, is_self = false, avatar_id = 500 } }
 local SET = nil
+local world_writes = true
 coop.is_active = function() return SET ~= "none" end
 coop.is_host = function() return SET == "srv_world" or SET == "hostplay" end -- the world's role: the world server, the co-op host
 coop.is_client = function() return false end
 coop.is_dedicated = function() return SET == "srv_world" end
 coop.is_map_server = function() return SET == "srv_map" end
 coop.self_id = function() return 0 end
+coop.writes = function() return world_writes end
 coop.players = function() return PLAYERS end
 coop.avatar_of = function(peer) return peer == 1 and 500 or nil end
 coop.levels = {
@@ -150,8 +153,9 @@ coop_main = {
 	encode = function(t) return t end,
 	decode = function(s) return s end,
 }
-local CLOCK = 1000
+local CLOCK, EPOCH = 1000, 1
 time_global = function() return CLOCK end
+coop.world_epoch = function() return EPOCH end
 AddScriptCallback("server_entity_on_unregister") -- the stubs' axr_main knows only a few callbacks
 
 -- A fresh process of the set: its own level, db and loaded scripts (each script installs its views once per table).
@@ -160,7 +164,7 @@ local function boot(set)
 	reset_world()
 	HANDLERS = {}
 	SENT = {}
-	CLOCK = 1000
+	CLOCK, EPOCH = 1000, 1
 	srv = SRV
 	hit = STOCK_HIT
 	alife = function() return SIM end
@@ -176,6 +180,7 @@ local function boot(set)
 	load_script_file("coop_srv_quests_far")
 	load_script_file("coop_mods_core")
 	coop.sync = { on = function() end }
+	load_script_file("coop_npc_players")
 	load_script_file("coop_world_fx").on_game_start()
 	local qc, far = coop_quests_core, coop_srv_quests_far
 	qc.on_game_start()
@@ -242,13 +247,8 @@ xr_sound = { get_safe_sound_object = function(path)
 	SOUNDS[path] = SOUNDS[path] or sound_object(path)
 	return SOUNDS[path]
 end }
-local function stock_sound_script(name)
-	local path = GAMMA_DIR .. BS .. name .. ".script"
-	if have_file(path) then return path end
-	path = "../anomaly-ref/unpacked/scripts/" .. name .. ".script"
-	if have_file(path) then return path end
-	return "temp/stock_scripts/scripts/" .. name .. ".script"
-end
+-- the sound scripts as G.A.M.M.A. runs them (its mods, else the engine's or the stock file)
+local function stock_sound_script(name) return (build_script("gamma", name)) end
 local ZERO = vec(0, 0, 0)
 local CAPTION_OWNER
 sound_theme = {
@@ -303,7 +303,7 @@ local function superseded_settings(far)
 	local function online_retry(verb, newest, apply)
 		SENT = {}
 		CLOCK = CLOCK + 4000
-		far._tick()
+		far._test.tick()
 		local sends = far_do(verb, 620)
 		-- Deliver the retries newest first to expose any stale setting that can still overwrite it.
 		for i = #sends, 1, -1 do
@@ -318,12 +318,12 @@ local function superseded_settings(far)
 	local map_npc = engine_object(620)
 	local a = offline_send(function() npc:set_health_ex(1) end)
 	local b = offline_send(function() npc:set_health_ex(0.5) end)
-	check(far.orders_held() == 1 and far._stats().superseded == 1, "health A was superseded once")
+	check(far.orders_held() == 1 and far._test.stats().superseded == 1, "health A was superseded once")
 	far.print_status()
 	check(LOG[#LOG]:find("superseded 1", 1, true) ~= nil, "far status counts superseded orders")
-	local acked = far._stats().acks
+	local acked = far._test.stats().acks
 	ack(a, 0)
-	check(far._stats().acks == acked and far.orders_held() == 1, "late r = 0 of health A is ignored")
+	check(far._test.stats().acks == acked and far.orders_held() == 1, "late r = 0 of health A is ignored")
 	online_retry("health", b, function(p) map_npc:set_health_ex(p.a) end)
 	check(map_npc.health == 0.5 and far.orders_held() == 0, "map server ends on health B and answers it")
 
@@ -336,47 +336,47 @@ local function superseded_settings(far)
 		if p.v == "info" then map_npc:give_info_portion(p.a) else map_npc:disable_info_portion(p.a) end
 	end)
 	check(not map_npc:has_info(name), "map server ends on uninfo")
-	far._orders_clear()
+	far._test.orders_clear()
 
 	print("== srv_world: A, B, A makes a new A and retires both earlier orders")
 	a = offline_send(function() npc:set_health_ex(1) end)
 	b = offline_send(function() npc:set_health_ex(0.5) end)
 	local last = offline_send(function() npc:set_health_ex(1) end)
 	check(last.q ~= a.q and last.q ~= b.q, "last A is a new order")
-	acked = far._stats().acks
+	acked = far._test.stats().acks
 	ack(a, 1)
-	check(far._stats().acks == acked, "late r = 1 of the first A is ignored")
-	local sent_count, repeats = #SENT, far._stats().repeats
-	check(far.order(620, "health", 1) == true and #SENT == sent_count and far._stats().repeats == repeats + 1,
+	check(far._test.stats().acks == acked, "late r = 1 of the first A is ignored")
+	local sent_count, repeats = #SENT, far._test.stats().repeats
+	check(far.order(620, "health", 1) == true and #SENT == sent_count and far._test.stats().repeats == repeats + 1,
 		"repeating the newest A merges")
 	online_retry("health", last, function(p) map_npc:set_health_ex(p.a) end)
 	check(map_npc.health == 1 and far.orders_held() == 0, "map server ends on the last A")
 
 	print("== srv_world: money and kill still have independent orders")
-	local n = far._stats().superseded
+	local n = far._test.stats().superseded
 	SENT = {}
 	local kill = offline_send(function() npc:kill(npc) end)
 	offline_send(function() npc:give_money(100) end)
 	offline_send(function() npc:give_money(100) end)
 	check(#far_do("money", 620) == 2 and qs(far_do("money", 620)) == 2 and far.orders_held() == 3
-		and far._stats().superseded == n, "two identical payments and the kill are all held")
+		and far._test.stats().superseded == n, "two identical payments and the kill are all held")
 	offline_send(function() npc:set_health_ex(0.5) end)
 	offline_send(function() npc:set_health_ex(1) end)
 	SENT = {}
 	CLOCK = CLOCK + 4000
-	far._tick()
+	far._test.tick()
 	local kills = far_do("kill", 620)
 	check(#kills == 1 and kills[1].q == kill.q and #far_do("money", 620) == 2, "setting changes do not retire kill or money")
-	far._orders_clear()
+	far._test.orders_clear()
 
 	print("== srv_world: a map server gone, only the last info setting is carried out on the ALife record")
 	SIM:give_info(620, name)
 	offline_send(function() npc:give_info_portion(name) end)
 	offline_send(function() npc:disable_info_portion(name) end)
-	local carried = far._stats().on_record
+	local carried = far._test.stats().on_record
 	MAP_SERVERS = {}
-	far._tick()
-	check(far._stats().on_record == carried + 1 and not SIM:has_info(620, name) and far.orders_held() == 0,
+	far._test.tick()
+	check(far._test.stats().on_record == carried + 1 and not SIM:has_info(620, name) and far.orders_held() == 0,
 		"only uninfo was carried out on the record")
 	MAP_SERVERS = { { bridge = 0x101, level = 2 } }
 	SENT = {}
@@ -408,7 +408,7 @@ local function world_server()
 	print("== the resends between the checks: at most five sends of each, then the record takes them")
 	for _ = 1, 6 do
 		CLOCK = CLOCK + 4000
-		local okt, errt = pcall(far._tick)
+		local okt, errt = pcall(far._test.tick)
 		check(okt, "the tick ends: " .. tostring(errt))
 		for _ = 1, N do task_check(qc) end
 	end
@@ -418,6 +418,83 @@ local function world_server()
 	check(#KILLS == 1 and KILLS[1].id == 600 and not RECORDS[600].alive(), "the corpse died once, through srv.kill_record: " .. #KILLS)
 	check(SIM:has_info(650, "mutant_to_kill"), "the critter's record has the info")
 	check(far.orders_held() == 0, "nothing held: the checks see a dead corpse and the info: " .. far.orders_held())
+
+	print("== a silent writer still owns the kill after the retry budget")
+	world_writes = false
+	RECORDS[600].alive = alive_fn(true)
+	KILLS, SENT = {}, {}
+	far.order(600, "kill")
+	for _ = 1, 8 do
+		CLOCK = CLOCK + 4000
+		far._test.tick()
+	end
+	check(qs(far_do("kill", 600)) == 1 and #far_do("kill", 600) == 5, "send budget is bounded and retries reuse the order number")
+	check(far.orders_held() == 1 and #KILLS == 0 and RECORDS[600].alive(), "a silent writer keeps the kill off the world record")
+	local servers = MAP_SERVERS
+	MAP_SERVERS = {}
+	far._test.tick()
+	check(far.orders_held() == 1 and #KILLS == 0, "losing the bridge does not return ownership")
+	MAP_SERVERS = servers
+	world_writes = true
+	far._test.tick()
+	far._test.tick()
+	check(far.orders_held() == 0 and #KILLS == 1 and not RECORDS[600].alive(), "ownership returned: world commits the death once")
+
+	print("== unregister cancels held orders for that target before its id is reused")
+	do
+		world_writes = false
+		KILLS, SENT = {}, {}
+		far.order(600, "kill")
+		far.order(600, "info", "old_incarnation")
+		far.order(620, "health", 0.5)
+		for _ = 1, 4 do
+			CLOCK = CLOCK + 4000
+			far._test.tick()
+		end
+		check(#far_do("kill", 600) == 5 and #far_do("info", 600) == 5, "kill and info are still held after their last send")
+		local old = RECORDS[600]
+		SendScriptCallback("server_entity_on_unregister", old)
+		SendScriptCallback("server_entity_on_unregister", old)
+		RECORDS[600] = { id = 600, m_game_vertex_id = 20, parent_id = 65535, online = false, alive = alive_fn(true) }
+		check(far.orders_held() == 1, "unregister cancels both target orders but leaves the other target")
+		world_writes = true
+		CLOCK = CLOCK + 4000
+		far._test.tick()
+		check(#KILLS == 0 and RECORDS[600].alive() and not SIM:has_info(600, "old_incarnation"),
+			"neither old order falls back onto the reused id")
+		far.order(600, "kill")
+		check(#far_do("kill", 600) == 6 and qs(far_do("kill", 600)) == 2, "an order for the replacement gets a fresh number")
+		HANDLERS["quests.far_ack"]({ q = far_do("kill", 600)[6] and far_do("kill", 600)[6].q, r = 1 }, 0x101)
+		RECORDS[600] = old
+	end
+
+	print("== epoch change cancels held orders before fallback, new orders, or an old acknowledgement")
+	do
+		KILLS, SENT = {}, {}
+		far.order(620, "info", "old_epoch")
+		for _ = 1, 4 do
+			CLOCK = CLOCK + 4000
+			far._test.tick()
+		end
+		EPOCH = EPOCH + 1
+		CLOCK = CLOCK + 4000
+		far._test.tick()
+		check(far.orders_held() == 0 and not SIM:has_info(620, "old_epoch"), "epoch change discards the exhausted order before fallback")
+		check(not far.object(620):has_info("old_epoch"), "old order's info is not visible in the new epoch")
+		far.order(620, "kill")
+		local old_q = far_do("kill", 620)[1].q
+		EPOCH = EPOCH + 1
+		far.order(620, "kill")
+		local latest = far_do("kill", 620)[2]
+		check(latest and latest.q ~= old_q, "same order after epoch change is sent under a fresh number")
+		HANDLERS["quests.far_ack"]({ q = old_q, r = 1 }, 0x101)
+		check(far.orders_held() == 1, "a late acknowledgement cannot finish the new epoch's order")
+		EPOCH = EPOCH + 1
+		HANDLERS["quests.far_ack"]({ q = latest and latest.q, r = 1 }, 0x101)
+		check(far.orders_held() == 0, "epoch change also invalidates when an acknowledgement arrives before the tick")
+		far.print_status()
+		check(LOG[#LOG]:find("invalidated 5", 1, true) ~= nil, "far status counts each invalidated order once")
+	end
 
 	print("== a map server that answers at once (r = 1): the info it gave is the stand-in's, the stock's guard holds")
 	-- the world's record does not learn an info a map server gives (no caller of LevelSide::level_info_up yet): has_info of the
@@ -445,14 +522,14 @@ local function world_server()
 	far.object(660):give_info_portion("mutant_to_kill")
 	SendScriptCallback("server_entity_on_unregister", RECORDS[660])
 	check(not far.object(660):has_info("mutant_to_kill"), "the record unregistered: the far view forgets what it gave")
-	far._orders_clear()
+	far._test.orders_clear()
 
 	print("== the hits a task waits for, relayed: the stock's set_health_ex at each one is one held order (tasks_the_living_fire)")
 	SENT = {}
 	qc.add_death_listener("npc_on_before_hit", function(npc, h) npc:set_health_ex(1) end)
 	for _ = 1, N do HANDLERS["quests.far_hit"]({ c = "npc_on_before_hit", i = 620, k = 500, p = 1, t = 5 }, 0x101) end
 	check(#far_do("health", 620) == 1 and far.orders_held() == 1, "one health order: " .. #far_do("health", 620))
-	far._orders_clear()
+	far._test.orders_clear()
 
 	print("== answered, carried out or dropped: a new one may be made")
 	SENT = {}
@@ -464,35 +541,35 @@ local function world_server()
 	s:give_info_portion("p45b_a")
 	check(#far_do("info", 620) == 2 and qs(far_do("info", 620)) == 2 and far.orders_held() == 1, "the next one is a new order")
 	MAP_SERVERS = {}
-	pcall(far._tick)
+	pcall(far._test.tick)
 	check(far.orders_held() == 0 and SIM:has_info(620, "p45b_a"), "its map server is gone: carried out on the record")
 	MAP_SERVERS = { { bridge = 0x101, level = 2 } }
 	s:give_info_portion("p45b_a")
 	check(far.orders_held() == 1 and qs(far_do("info", 620)) == 3, "and after that a new one again")
-	far._orders_clear()
+	far._test.orders_clear()
 	RECORDS[630] = { id = 630, position = vec(9, 0, 9), m_level_vertex_id = 9, m_game_vertex_id = 20, parent_id = 65535, online = true,
 		alive = alive_fn(true) }
 	for _ = 1, 3 do far.object(630):kill() end
 	check(far.orders_held() == 1, "a kill on a record: held once")
-	local kill_dropped, log_from = far._stats().dropped, #LOG
+	local kill_dropped, log_from = far._test.stats().dropped, #LOG
 	RECORDS[630] = nil
 	CLOCK = CLOCK + 4000
-	pcall(far._tick)
+	pcall(far._test.tick)
 	check(far.orders_held() == 0, "the record is no more: the order is dropped")
-	check(far._stats().dropped == kill_dropped + 1 and LOG[log_from + 1]
+	check(far._test.stats().dropped == kill_dropped + 1 and LOG[log_from + 1]
 		and LOG[log_from + 1]:find("far: order kill on 630 dropped: the object is no more", 1, true),
 		"a missing kill target still counts as dropped and logs why")
 	far.order(630, "kill")
 	check(far.orders_held() == 1, "after the drop a new one may be made")
-	far._orders_clear()
+	far._test.orders_clear()
 
 	print("== srv_world: a held release whose record is gone is done silently")
 	RECORDS[630] = { id = 630, m_game_vertex_id = 20, parent_id = 65535 }
 	check(far.order(630, "release") and far.orders_held() == 1, "the release waits for its map server")
-	local carried, dropped, release_log_from = far._stats().on_record, far._stats().dropped, #LOG
+	local carried, dropped, release_log_from = far._test.stats().on_record, far._test.stats().dropped, #LOG
 	RECORDS[630] = nil
-	far._tick()
-	check(far.orders_held() == 0 and far._stats().on_record == carried + 1 and far._stats().dropped == dropped,
+	far._test.tick()
+	check(far.orders_held() == 0 and far._test.stats().on_record == carried + 1 and far._test.stats().dropped == dropped,
 		"the gone release is cleared and counts as carried out")
 	check(#LOG == release_log_from, "the gone release writes no log line: " .. tostring(LOG[release_log_from + 1]))
 
@@ -515,12 +592,12 @@ local function world_server()
 	}
 	for _, c in ipairs(calls) do
 		SENT = {}
-		far._orders_clear()
+		far._test.orders_clear()
 		for _ = 1, 5 do c[2]() end
 		check(#far_do(c[1], 620) == 1 and far.orders_held() == 1, c[1] .. ": one order: " .. #far_do(c[1], 620))
 	end
 	SENT = {}
-	far._orders_clear()
+	far._test.orders_clear()
 	s:give_info_portion("p45b_x")
 	s:give_info_portion("p45b_y")
 	s:give_info_portion("p45b_x")
@@ -528,10 +605,10 @@ local function world_server()
 	s:kill(s)
 	check(far.orders_held() == 4 and #far_do() == 4, "another info, another killer: their own orders: " .. far.orders_held())
 	SENT = {}
-	far._orders_clear()
+	far._test.orders_clear()
 	for _ = 1, 3 do s:give_money(100) end
 	check(#far_do("money", 620) == 3 and far.orders_held() == 3, "give_money adds up: three payments, three orders")
-	far._orders_clear()
+	far._test.orders_clear()
 
 	print("== a setting given A, B, A while A is held: the map server ends on the last call, as before P45b (FP45b)")
 	-- the merge is with the newest order of the same setting only: info and uninfo of one name are one setting, a relation and a
@@ -558,7 +635,7 @@ local function world_server()
 	}
 	for _, c in ipairs(settings) do
 		SENT = {}
-		far._orders_clear()
+		far._test.orders_clear()
 		c[3]()
 		c[4]()
 		c[3]()
@@ -570,7 +647,7 @@ local function world_server()
 	check(far.object(620):has_info("p45b_z") and not far.object(620):dont_has_info("p45b_z"),
 		"the stand-in answers the last call, the one the map server ends on")
 	SENT = {}
-	far._orders_clear()
+	far._test.orders_clear()
 	s:set_health_ex(1)
 	s:set_health_ex(0.5)
 	s:set_health_ex(0.5)
@@ -582,7 +659,7 @@ local function world_server()
 	HANDLERS["quests.far_ack"]({ q = far_do("health", 620)[2].q, r = 1 }, 0x101)
 	s:set_health_ex(0.5)
 	check(sent_values("health") == "1,0.5,0.5", "the newest answered: the same value again is a new order")
-	far._orders_clear()
+	far._test.orders_clear()
 	return qc, far
 end
 
@@ -621,7 +698,7 @@ local function mystery_ghost(qc, far)
 	check(#PLAYS == 1 and PLAYS[1].owner == nil and PLAYS[1].flags == sound_object.s2d,
 		"its 2D sound plays on the world server as one of nobody (a stand-in is no owner of the engine's): " .. #PLAYS)
 	check(#ACTOR.hits == 0, "the ghost is not hit")
-	far._orders_clear()
+	far._test.orders_clear()
 
 	print("== srv_world: nobody stands on that level: no player is meant, no order, the ghost is not hit")
 	local life_of = coop.life_of
@@ -831,7 +908,7 @@ do
 	end
 	check(#found == 1 and found[1] == "tasks_mystery_of_the_swamps.script",
 		"only Mystery of the Swamps (its ghost's blow): " .. table.concat(found, ", "))
-	local fh = assert(io.open("gamedata" .. BS .. "scripts" .. BS .. "coop_mods_nta.script", "rb"))
+	local fh = assert(io.open(assert(our_file("scripts", "coop_mods_nta.script")), "rb"))
 	local nta = fh:read("*a")
 	fh:close()
 	check(nta:find("\"spawn_garbage_ghost\"", 1, true) ~= nil and nta:find("as_player(who, cb)", 1, true) ~= nil,

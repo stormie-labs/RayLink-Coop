@@ -1,5 +1,6 @@
 -- G14-4: run the stock quest entry points and the active GAMMA assault functor.
 dofile("tests/lua/support/stubs_mods.lua")
+dofile("tests/lua/support/script_sets.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 local TOP = "snitch_top_10_task"
 local QUERY, ANSWER = "mods.quest_stock_rank_req", "mods.quest_stock_rank"
@@ -7,12 +8,8 @@ local rows, owners, factions, vars, ranking, fresh, cfg, tm
 local foreign_community = "actor_bandit"
 
 local function load_quest(name)
-	local path = "temp/review/corpus/merged/" .. name .. ".script"
-	local source = io.open(path, "r")
-	if not source then
-		path = "../anomaly-ref/unpacked/scripts/" .. name .. ".script"
-		source = assert(io.open(path, "r"), path)
-	end
+	local path = game_script(name)
+	local source = assert(io.open(path, "r"), path)
 	local chunk = assert(loadstring(source:read("*a"), "@" .. path))
 	source:close()
 	local env = setmetatable({}, { __index = _G })
@@ -115,7 +112,7 @@ local function fixture(name, set)
 
 	install_authority(name, set)
 	coop_main.on_game_start()
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	load_script("coop_tasks")
 	coop_tasks.on_game_start()
 	local saved_owner = coop_tasks.taker_character
@@ -174,7 +171,7 @@ local function check_issue(name)
 	check(not request_give(1, false, "prior_guard"), name .. ": earlier issue guards still apply")
 	local stats = coop_trust.status().task_top_10_take
 	check(stats and stats.failed == 3, name .. ": issue failures passed through trust")
-	coop_trust.reset_for_test({ default = "log" })
+	coop_trust._test.reset({ default = "log" })
 	local took = request_give(2)
 	stats = coop_trust.status().task_top_10_take
 	check(took and stats and stats.failed == 1,
@@ -201,7 +198,7 @@ local function check_world_ranking()
 		-- A projected ALife actor can reorder ranks at the cutoff.
 		if projected then ranking = { 20, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 21 } end
 	end
-	coop_trust.reset_for_test({ default = "refuse" })
+	coop_trust._test.reset({ default = "refuse" })
 	check(request_give(1), "server: a far-view give uses the same world ranking as its offer")
 	pda.calculate_rankings = calc
 	core.at_home, core.with_level_of = prior_home, prior_level

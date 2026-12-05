@@ -60,7 +60,10 @@ coop_game_settings = {
 		return nil
 	end,
 }
-coop_menu = { get_nick = function() return "stormie" end, plain = function(s) return s end, max_players = function() return 8 end }
+-- the co-op window: its translation is the real one (the menus' tr), the rest stand-ins
+local menu_tr = load_module("coop_menu").tr
+coop_menu = { get_nick = function() return "stormie" end, plain = function(s) return s end, max_players = function() return 8 end,
+	tr = menu_tr }
 anomaly_flavor = { get_flavor = function() return "GAMMA" end }
 
 -- RegisterScriptCallback: the name of what the module asked for
@@ -386,8 +389,10 @@ do
 	function alife() return nil end
 	local commands = {}
 	function exec_console_cmd(cmd) commands[#commands + 1] = cmd end
-	local stock = load_module("ui_main_menu", REF .. "scripts/")
-	local options = load_module("ui_options", REF .. "scripts/")
+	-- the stock main menu (G.A.M.M.A.'s MCM replacement is checked beside it below) and the options window as each script
+	-- variant runs it
+	local stock = load_module("ui_main_menu", (stock_script("ui_main_menu"):gsub("[^/\\]+$", "")))
+	local options = load_module("ui_options", (game_script("ui_options"):gsub("[^/\\]+$", "")))
 	local fs = getFS
 	local reads = 0
 	function getFS()
@@ -429,16 +434,11 @@ do
 	local installed_cancel = options.UIOptions.On_Cancel
 	local ok, err = pcall(stock.main_menu.OnButton_last_save, empty)
 	local stock_raises = not ok and tostring(err):find("GetAt index out of range", 1, true)
-	local mcm_dir = "E:/GAMMA/mods/109- MCM Mod Configuration Menu - RavenAscendant/gamedata/scripts/"
-	local mcm_file = io.open(mcm_dir .. "ui_main_menu.script", "r")
-	if mcm_file then
-		mcm_file:close()
-		local mcm = load_module("ui_main_menu", mcm_dir)
+	do -- G.A.M.M.A.'s main menu is MCM's (the build's provider map): the same dead handler
+		local mcm = load_module("ui_main_menu", (build_script("gamma", "ui_main_menu"):gsub("[^/\\]+$", "")))
 		local mcm_ok, mcm_err = pcall(mcm.main_menu.OnButton_last_save, empty)
 		stock_raises = stock_raises and not mcm_ok and tostring(mcm_err):find("GetAt index out of range", 1, true)
 		_G.ui_main_menu = stock
-	else
-		print("  note: GAMMA MCM reference absent; only vanilla handler checked")
 	end
 	check(stock_raises, "real stock and installed MCM last-save handlers raise on an empty list")
 	check(not names(empty.coop_view):find("btn_lastsave", 1, true), "view removes the stock dead last-save button")
