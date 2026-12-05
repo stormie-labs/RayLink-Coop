@@ -94,7 +94,7 @@ TEST(world_gate_the_join_lifecycle_and_world_free_handlers_run_without_a_world)
 TEST(world_gate_snapshots_and_stale_news_are_dropped_not_kept)
 {
 	// What the sender repeats, or what is stale when the world is back, is never kept: the live crash was one of these.
-	for (Msg m : {Msg::PlayerState, Msg::PlayerVitals, Msg::PlayerEquip, Msg::PlayerShot, Msg::PlayerHit,
+	for (Msg m : {Msg::PlayerState, Msg::PlayerVitals, Msg::PlayerEquip, Msg::PlayerShot, Msg::VoiceFrame, Msg::PlayerHit,
 	         Msg::EntitySnapshot, Msg::EntitySound, Msg::EntityState, Msg::ZoneState, Msg::MoneyBalance,
 	         Msg::DeathMarker, Msg::WorldLoaded, Msg::TransitionVote})
 	{

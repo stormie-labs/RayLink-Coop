@@ -287,6 +287,13 @@ def transition():  # a level changer: a gate with an arrow through it
     return glyph(arch, dark=arrow)
 
 
+def microphone():  # speaking indicator, also used by the party panel and world name tags
+    head = rect(-0.27, -0.78, 0.27, 0.24, radius=0.24)
+    stem = rect(-0.075, 0.16, 0.075, 0.58)
+    stand = union(rect(-0.42, 0.48, 0.42, 0.62, radius=0.08), rect(-0.10, 0.60, 0.10, 0.78))
+    return glyph(union(head, stem, stand))
+
+
 def white(n=8):
     return Image.new("RGBA", (n, n), (255, 255, 255, 255))
 
@@ -337,6 +344,7 @@ GLYPHS = [
     ("coop_hud_npc", npc, 192, 128),
     ("coop_hud_sleep", sleep, 224, 128),
     ("coop_hud_transition", transition, 0, 160),
+    ("coop_hud_mic", microphone, 128, 160),
 ]
 
 
