@@ -31,6 +31,30 @@ local DETAIL_KEYS = {
 	{ "insert", "st_coop_key_insert", "DIK_INSERT" },
 	{ "delete", "st_coop_key_delete", "DIK_DELETE" },
 }
+local function device_choices(kind)
+	local content = { { "-1", "Windows default" } }
+	local api = rawget(_G, "coop")
+	local ok, devices = pcall(function() return api and api.voice_devices and api.voice_devices(kind == "input") end)
+	if ok and type(devices) == "table" then
+		for _, device in ipairs(devices) do
+			if type(device) == "table" and tonumber(device.id) and type(device.name) == "string" then
+				if tonumber(device.id) == -1 then content[1][2] = device.name
+				else content[#content + 1] = { tostring(device.id), device.name } end
+			end
+		end
+	end
+	return content
+end
+
+local function bound_voice_key()
+	local action = key_bindings and key_bindings.kCUSTOM25
+	if not action or type(dik_to_bind) ~= "function" then return nil end
+	for dik = 1, 255 do
+		local ok, bound = pcall(dik_to_bind, dik)
+		if ok and bound == action then return dik end
+	end
+	return nil
+end
 
 -- Check box bound to an integer console variable (coop_nametags*: CCC_Integer 0..1). R5 I1: without bool_to_num the
 -- stock ui_options.On_Accept sends "on"/"off", which CCC_Integer reads as 0, so the box could never switch it on.
@@ -47,7 +71,53 @@ local function slide(id, link)
 	return { id = "slide_" .. id, type = "slide", link = link, text = "ui_mm_menu_" .. id, size = { 512, 50 } }
 end
 
+-- Stock ui_options passes v.val (the value *type*: 0 string, 1 bool, 2 float) as the r_value default, not v.def.
+-- A missing line therefore showed a track at its minimum and a list at its first item while the engine used the
+-- real default (the VAD threshold looked like 100 although the engine ran with 650). Write the intended defaults
+-- once, before the tree is built; existing player values are never touched.
+local function seed_option(cfg, id, value)
+	local key = "coop/coop_player/" .. id
+	local ok, current = pcall(function() return cfg:r_value("options", key, 0, nil) end)
+	if not ok or current ~= nil then return end
+	pcall(function() cfg:w_value("options", key, value) end)
+end
+
+local function seed_defaults()
+	local am = rawget(_G, "axr_main")
+	local cfg = am and am.config
+	if not cfg then return end
+	seed_option(cfg, "voice_mode", "0")
+	seed_option(cfg, "voice_threshold", 650)
+	seed_option(cfg, "voice_input", "-1")
+	seed_option(cfg, "voice_output", "-1")
+	seed_option(cfg, "voice_key", 47)
+	seed_option(cfg, "compass_fov", "160")
+	seed_option(cfg, "hud_parallax_strength", 100)
+	seed_option(cfg, "hud_detail_key", DETAIL_DEFAULT)
+	seed_option(cfg, "voice_hud", true)
+
+	-- One-time repair of the old options bug: a missing threshold was read as v.val (2, the float type), clamped to
+	-- the track minimum 100 and saved. VAD at 100 hears the room and never releases, which is exactly the "PTT stays
+	-- on" report. Move that known-bad pair to the real default (PTT, 650); a later deliberate VAD 100 is left alone.
+	local ok, fixed = pcall(function() return cfg:r_value("options", "coop/coop_player/voice_fix_20261130", 1, false) end)
+	if ok and fixed ~= true then
+		local okm, mode = pcall(function() return cfg:r_value("options", "coop/coop_player/voice_mode", 0, "0") end)
+		local okt, threshold = pcall(function() return cfg:r_value("options", "coop/coop_player/voice_threshold", 2, 650) end)
+		if okm and okt and tostring(mode) == "1" and tonumber(threshold) == 100 then
+			pcall(function()
+				cfg:w_value("options", "coop/coop_player/voice_mode", "0")
+				cfg:w_value("options", "coop/coop_player/voice_threshold", 650)
+			end)
+			if type(log) == "function" then pcall(log, "[coop-voice] old VAD/100 setting moved to PTT/650") end
+		end
+		pcall(function() cfg:w_value("options", "coop/coop_player/voice_fix_20261130", true) end)
+		-- Persist the marker (and the defaults seeded above) so a deliberate VAD 100 set later is not migrated again.
+		pcall(function() cfg:save() end)
+	end
+end
+
 function build_page()
+	seed_defaults()
 	return {
 		id = "coop", gr = {
 			{ id = "coop_player", sh = true, gr = {
@@ -60,6 +130,16 @@ function build_page()
 				flag("player_spots", true),
 				flag("chat_feed", true),
 				flag("actor_voice", true),
+				check("voice_enabled", "coop_voice"),
+				{ id = "voice_mode", type = "list", val = 0, def = "0", no_str = true,
+					content = { { "0", "st_coop_voice_ptt" }, { "1", "st_coop_voice_vad" } } },
+				{ id = "voice_key_note", type = "desc", text = "kb_coop_voice", clr = { 255, 200, 200, 200 } },
+				{ id = "voice_threshold", type = "track", val = 2, min = 100, max = 5000, step = 100, def = 650 },
+				{ id = "voice_input", type = "list", val = 0, def = "-1", no_str = true, content = device_choices("input") },
+				{ id = "voice_output", type = "list", val = 0, def = "-1", no_str = true, content = device_choices("output") },
+				check("voice_test", "coop_voice_loopback"),
+				flag("voice_hud", true),
+				{ id = "voice_devices_note", type = "desc", text = "st_coop_voice_devices_note", clr = { 255, 200, 200, 200 } },
 				-- HUD v2 (docs\HUD_V2.md): the compass bar, its field of view, where the ping key is
 				flag("compass_hud", true),
 				{ id = "compass_fov", type = "list", val = 0, def = "160", no_str = true,
@@ -158,13 +238,49 @@ function apply_player_flags()
 	if chat and chat.set_feed_enabled then pcall(chat.set_feed_enabled, player_flag("chat_feed")) end
 	local net = rawget(_G, "coop_hud_netgraph")
 	if net and net.set_enabled then pcall(net.set_enabled, player_flag("netgraph", false)) end
+	local voice = rawget(_G, "coop_hud_voice")
+	if voice and voice.set_enabled then pcall(voice.set_enabled, player_flag("voice_hud")) end
 end
 
-local function on_option_change() apply_player_flags() end
-local function actor_on_first_update() apply_player_flags() end
+local function voice_command(name, value)
+	if type(exec_console_cmd) == "function" then pcall(exec_console_cmd, name .. " " .. tostring(value)) end
+end
+
+local function apply_voice_settings()
+	local mode = tonumber(player_value("voice_mode", "0")) or 0
+	local key = bound_voice_key() or tonumber(player_value("voice_key", "47")) or 47
+	local threshold = tonumber(player_value("voice_threshold", 650, 2)) or 650
+	local input = tonumber(player_value("voice_input", "-1")) or -1
+	local output = tonumber(player_value("voice_output", "-1")) or -1
+	voice_command("coop_voice_mode", math.min(1, math.max(0, mode)))
+	voice_command("coop_voice_key", math.min(255, math.max(1, key)))
+	voice_command("coop_voice_threshold", math.min(10000, math.max(0, threshold)))
+	voice_command("coop_voice_input", math.min(255, math.max(-1, input)))
+	voice_command("coop_voice_output", math.min(255, math.max(-1, output)))
+end
+
+local function on_option_change() apply_player_flags(); apply_voice_settings() end
+local function actor_on_first_update() apply_player_flags(); apply_voice_settings() end
+local last_voice_key, next_voice_key_check = nil, 0
+local function sync_voice_key()
+	local tg = type(time_global) == "function" and time_global() or 0
+	if tg < next_voice_key_check then return end
+	next_voice_key_check = tg + 500
+	local key = bound_voice_key() or tonumber(player_value("voice_key", "47")) or 47
+	if key ~= last_voice_key then
+		last_voice_key = key
+		voice_command("coop_voice_key", math.min(255, math.max(1, key)))
+	end
+end
 
 function on_game_start()
 	if not rawget(_G, "coop") then return end
+	seed_defaults() -- also when the player never opens Options: the first update must see the repaired mode
+	-- Apply at once, not only on the first actor update: the level is already up while it loads, and a stale
+	-- user.ltx VAD/100 would open the microphone for those frames.
+	apply_player_flags()
+	apply_voice_settings()
 	RegisterScriptCallback("on_option_change", on_option_change)
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
+	RegisterScriptCallback("actor_on_update", sync_voice_key)
 end

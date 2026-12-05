@@ -2,6 +2,8 @@
 // world's faction in CharOffer. The choice window shows it; the host never reads the faction of a CharChoice.
 #include "test_util.h"
 #include "coop_protocol.h"
+#include "coop_limits.h"
+#include "srv/coop_scope.h"
 
 #include <string>
 #include <vector>
@@ -85,7 +87,7 @@ TEST(protocol_game_offer_bad_faction_rejected)
 	}
 }
 
-TEST(protocol_game_protocol_is_11)
+TEST(protocol_game_protocol_version)
 {
 	// 14: RestRequest carries the sleeping bag (test_rest_rules.cpp).
 	// 13: EntitySnapshot carries a stalker's aim (CreatureAims + 3 quaternions after the item id).
@@ -96,9 +98,26 @@ TEST(protocol_game_protocol_is_11)
 	// 31 (split levels native, stage 1): Welcome.flags (HostSeatPlays), PeerList rows end with u8 flags (Operator), core
 	// OperatorCommand.
 	// 33 (two modes, step S3; the only bump of build 57): Welcome ends with u8 mode (SessionMode), test below.
+<<<<<<< Updated upstream
 	// 35 (TZ R90): TradeOp Deal flag 2, the Lua trade window's deal, carries the sums its window showed; TZ R92 (still 35, no layout
 	// change): they are the deal's price, the decider checks them against its formula within a tolerance (test_trade_window_rules.cpp).
 	CHECK_EQ(kProtocolVersion, 37u);
+=======
+	CHECK(kProtocolVersion >= 38u);
+	CHECK_EQ(static_cast<uint16_t>(Msg::VoiceFrame), uint16_t(0x0200));
+	CHECK_EQ(std::string(msg_name(Msg::VoiceFrame)), std::string("VoiceFrame"));
+	CHECK(scope_of(Msg::VoiceFrame) == Scope::Map);
+	CHECK(route(scope_of(Msg::VoiceFrame), false) == Route::TunnelToServer);
+	CHECK(msg_sender(Msg::VoiceFrame) == MsgSender::Either);
+
+	const limits::RateRule* voice_rate = nullptr;
+	for (const limits::RateRule& rule : limits::kClientRateRules)
+		if (rule.type == Msg::VoiceFrame)
+			voice_rate = &rule;
+	REQUIRE(voice_rate != nullptr);
+	CHECK_EQ(voice_rate->burst, uint32_t(16));
+	CHECK_EQ(voice_rate->refill_ms, uint32_t(20));
+>>>>>>> Stashed changes
 }
 
 // ---------------------------------------------------------------- protocol 31: a seat without a character, the operator

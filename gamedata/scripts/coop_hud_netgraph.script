@@ -3,7 +3,7 @@
 	Anomaly Coop - the net graph (gamedata\scripts\coop_hud_netgraph.script): a small CS2-style block at the top right of the
 	screen, switched on separately by the player's option (Options > Co-op > "Net graph", coop/coop_player/netgraph, off by
 	default; coop_menu_options applies it).
-		FPS      from the frame time, over the last ~0.5 s
+		FPS      from the engine's device().frame counter and elapsed time, over the last ~0.5 s
 		PING     the round trip to the host (a client); the host shows the worst of its clients ("PING max")
 		LOSS     packet loss, the same way (the transport's smoothed value, percent)
 		PLAYERS  (the host) how many players are in the session
@@ -174,6 +174,26 @@ local function server_link()
 	return ok and type(link) == "table" and link or nil
 end
 
+<<<<<<< Updated upstream
+=======
+local function engine_frame()
+	local ok, frame = pcall(function() return tonumber(device().frame) end)
+	if not ok or not frame or frame < 0 or frame >= 4294967296 then return nil end
+	return math_floor(frame)
+end
+
+local function hud_visible()
+	local f = rawget(_G, "main_hud_shown")
+	if not f then return true end
+	local ok, v = pcall(f)
+	return not ok or v == true
+end
+
+local function argb(a, c)
+	return GetARGB(math_max(0, math_min(255, math_floor(a + 0.5))), c[1], c[2], c[3])
+end
+
+>>>>>>> Stashed changes
 -------------------------------------------------------------------------------
 -- The window
 -------------------------------------------------------------------------------
@@ -185,6 +205,7 @@ function UICoopNetgraph:__init() super()
 	self.vis = nil
 	self.vis_at = 0
 	self.frames = 0 -- frames since the last refresh
+	self.last_device_frame = nil
 	self.last_at = nil -- time of the last refresh; nil: the next frame starts the count
 	self.buckets = {} -- { f = frames, ms = time } of the last refreshes
 	self.n_rows = 0
@@ -352,13 +373,27 @@ function UICoopNetgraph:Frame(tg)
 			self.vis = vis
 			self.root:Show(vis)
 			-- hidden for a while: the frames counted before it say nothing about the fps after it
-			self.last_at, self.frames, self.buckets = nil, 0, {}
+			self.last_at, self.frames, self.buckets, self.last_device_frame = nil, 0, {}, nil
 		end
 		local dev = device()
 		if dev.width ~= self.g.W or dev.height ~= self.g.H or coop_hud_layout.get() ~= self.g.L then self:Relayout() end
 	end
 	if not self.vis then return end
-	self.frames = self.frames + 1
+	local frame = engine_frame()
+	if frame == nil then
+		self.frames = self.frames + 1
+		self.last_device_frame = nil
+	elseif self.last_device_frame ~= nil then
+		local delta = frame - self.last_device_frame
+		if delta >= 0 then
+			self.frames = self.frames + delta
+		else
+			self.frames, self.buckets, self.last_at = 0, {}, tg
+		end
+		self.last_device_frame = frame
+	else
+		self.last_device_frame = frame
+	end
 	if not self.last_at or tg - self.last_at >= REFRESH_MS or tg < self.last_at then self:Refresh(tg) end
 end
 

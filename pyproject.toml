@@ -1,3 +1,4 @@
+<<<<<<< Updated upstream
 # The Python tests of this repository: tools/ and tests/tools/ (pytest). There is no package to build.
 # tools\run_all_tests.cmd runs pytest as python -B -m pytest so user site-packages are visible.
 [project]
@@ -18,3 +19,25 @@ markers = [
     "slow: runs a build or an expensive integration fixture",
     "external_input: real-source comparison outside T (GAMMA_SCRIPTS, engine import history or a packaged engine build)",
 ]
+=======
+# The Python tests of this repository: tools/ and tests/tools/ (pytest). There is no package to build.
+# tools\run_all_tests.cmd runs pytest as python -B -m pytest so user site-packages are visible.
+[project]
+name = "raylink-coop-tests"
+version = "0"
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+test = ["pytest", "pytest-xdist", "Pillow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/tools"]
+# the cache folder would be written next to the tests; every run starts clean
+addopts = "-p no:cacheprovider"
+markers = [
+    "native: needs the Windows native test toolchain",
+    "powershell: needs Windows PowerShell",
+    "slow: runs a build or an expensive integration fixture",
+    "external_input: real-source comparison outside T (GAMMA_SCRIPTS, engine import history or a packaged engine build)",
+]
+>>>>>>> Stashed changes

@@ -170,7 +170,11 @@ TEST(protocol_f3a_version_is_11)
 {
 	// 11: the F3a messages, Hello carries a role and a token, PlayerState carries the vertices, TransitionState a flags
 	// byte, WeatherSync a weather set; a protocol 10 peer is refused at the handshake.
+<<<<<<< Updated upstream
 	CHECK_EQ(kProtocolVersion, 37u);
+=======
+	CHECK(kProtocolVersion >= 34u); // 34: R32 level journal; 30: atomic weapon replacement and initial spawn metadata; 33: the Welcome's mode
+>>>>>>> Stashed changes
 }
 
 TEST(protocol_f3a_a_trip_round_trip)

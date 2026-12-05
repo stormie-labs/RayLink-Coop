@@ -77,7 +77,7 @@ local RUS_IDS, RUS = string_ids(ROOT .. "configs/text/rus/st_coop_netgraph.xml")
 
 -- ---------------------------------------------------------------- engine stand-ins
 local NOW = 100000
-local DEV = { width = 1920, height = 1080 }
+local DEV = { width = 1920, height = 1080, frame = 0 }
 
 local function window(path, a)
 	a = a or {}
@@ -188,7 +188,9 @@ local function machine(self_peer, opts)
 	env.GetARGB = function(a, r, g, b) return a * 16777216 + r * 65536 + g * 256 + b end
 	env.vector2 = function() return { set = function(self, x, y) self.x, self.y = x, y return self end } end
 	env.CScriptXmlInit = function() return xml_stub() end
-	env.device = function() return { width = DEV.width, height = DEV.height } end
+	env.device = function() return { width = DEV.width, height = DEV.height, frame = DEV.frame } end
+	env.exec_console_cmd = function() end
+	env.key_bindings = {}
 	env.class = class_stub
 	env.super = function() end
 	env.CUIScriptWnd = CUIScriptWnd
@@ -262,8 +264,23 @@ local function run(M, ms, dt)
 	dt = dt or 16
 	local t_end = NOW + ms
 	repeat
+		DEV.frame = DEV.frame + 1
 		fire(M, "actor_on_update")
 		for w in pairs(M.hud) do w:Update() end
+		NOW = NOW + dt
+	until NOW >= t_end
+end
+
+local function run_with_duplicate_hud_updates(M, ms, dt)
+	dt = dt or 16
+	local t_end = NOW + ms
+	repeat
+		DEV.frame = DEV.frame + 1
+		fire(M, "actor_on_update")
+		for w in pairs(M.hud) do
+			w:Update()
+			w:Update()
+		end
 		NOW = NOW + dt
 	until NOW >= t_end
 end
@@ -413,6 +430,10 @@ section("client window", function()
 	run(M, 800, 10)
 	f = row(W, 1)
 	check(f.text == "100" and same_rgb(f.color, M.net.color_of("ok")), "10 ms frames: 100 fps, green (" .. f.text .. ")")
+	run_with_duplicate_hud_updates(M, 800, 16)
+	f = row(W, 1)
+	local n = tonumber(f.text)
+	check(n and n >= 61 and n <= 64, "duplicate HUD updates do not double the engine FPS (" .. f.text .. ")")
 	-- the labels are dim and the same for every state; the numbers are opaque
 	local lab = W.rows[2].label
 	check(lab.color and alpha_of(lab.color) > 150 and not same_rgb(lab.color, M.net.color_of("ok")), "labels are dim, not the traffic-light colours")

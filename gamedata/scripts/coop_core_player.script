@@ -85,9 +85,13 @@ local function session_owner()
 end
 
 -- PDA tip + a chat line.
-local function notice(text, icon)
+local function notice(text, icon, voice_nick)
 	local chat = rawget(_G, "coop_core_chat")
-	if chat and chat.system then pcall(chat.system, text) end
+	if voice_nick and chat and chat.voice_notice then
+		pcall(chat.voice_notice, voice_nick, tr("st_coop_voice_speaking", "speaking"))
+	elseif chat and chat.system then
+		pcall(chat.system, text)
+	end
 	local actor = db.actor
 	if actor then
 		pcall(function()
@@ -97,6 +101,15 @@ local function notice(text, icon)
 	log("%s", text)
 end
 
+<<<<<<< Updated upstream
+=======
+function voice_notice(nick)
+	nick = tostring(nick or "")
+	if nick == "" then return end
+	notice(string_format("%s %s", nick, tr("st_coop_voice_speaking", "speaking")), "coop_hud_mic", nick)
+end
+
+>>>>>>> Stashed changes
 local stats = { boosters_applied = 0 }
 
 -------------------------------------------------------------------------------

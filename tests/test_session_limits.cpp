@@ -727,7 +727,7 @@ TEST(limits_client_rate_rules)
 		// protocol 31: the operator's console lines (a core message, Session takes the token itself)
 		{Msg::OperatorCommand, 4, 1000}, {Msg::ContentFp, 2, 1000},
 		// F5 (F5-VEH-4): a player's seat requests and his car's input, twice their honest top rate (tests/test_vehicle_state.cpp)
-		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}};
+		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}, {Msg::VoiceFrame, 16, 20}};
 	for (const Expected& e : expected)
 	{
 		const limits::RateRule* rule = nullptr;
@@ -1280,6 +1280,7 @@ constexpr Direction kDirections[] = {
 	{Msg::VehicleSeat, kHost},
 	{Msg::VehicleInput, kClient},
 	{Msg::VehicleState, kHost},
+	{Msg::VoiceFrame, kBoth},
 };
 } // namespace
 
