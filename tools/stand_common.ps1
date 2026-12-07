@@ -863,9 +863,69 @@ function Set-SharedInput($State, $Path, [byte[]]$Bytes) {
     [IO.File]::WriteAllText("$base.sha", (Get-StandSha256 "$base.new"))
     if ($State.Mode -eq 'group' -and $path -eq $State.Paths[-1]) {
         if ((Get-StandSha256 $path) -ne [IO.File]::ReadAllText("$($State.Dir)\group")) { throw "options changed: $path" }
+        [IO.File]::Copy("$base.new", "$base.prepared")
         [IO.File]::Move($path, "$base.original")
     }
     [IO.File]::Move("$base.new", $path)
+}
+
+# Compare the game's serialized LTX with this run's prepared input, ignoring layout only.
+function Read-SharedOptions($Path) {
+    $values = @{}
+    $section = ''
+    foreach ($line in [IO.File]::ReadAllLines($Path, [Text.Encoding]::GetEncoding(1251))) {
+        if ($line -match '^\s*(;.*)?$') { continue }
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') { $section = $Matches[1]; continue }
+        if (-not $section -or $line -notmatch '^\s*([^=]+?)\s*=\s*(.*?)\s*$') { return $null }
+        $key = "$section/$($Matches[1])"
+        if ($values.ContainsKey($key)) { return $null }
+        $values[$key] = $Matches[2]
+    }
+    return $values
+}
+
+function Save-SharedGameOptions($State, $Base) {
+    $started = Join-Path $State.Dir 'host.pid'
+    if (-not (Test-Path -LiteralPath $started)) { return $false }
+    $hostId = [IO.File]::ReadAllText($started)
+    if ($hostId -notmatch '^[1-9]\d*$' -or
+        (Get-StandSha256 "$Base.prepared") -ne [IO.File]::ReadAllText("$Base.sha")) { return $false }
+    $before = Read-SharedOptions "$Base.prepared"
+    $after = Read-SharedOptions "$Base.returned"
+    if (-not $before -or -not $after) { return $false }
+    if (-not $before['character_creation/new_game_map'] -or -not $before['character_creation/new_game_faction']) { return $false }
+    # Plain Anomaly can have no MCM counters. If present, both must advance.
+    $counters = @('mcm/session_id','mcm/session_start')
+    $present = $counters | Where-Object { $before.ContainsKey($_) -or $after.ContainsKey($_) }
+    if ($script:StandKind -ne 'anomaly' -or $present) {
+        foreach ($key in $counters) {
+            if ($before[$key] -notmatch '^\d+$' -or $after[$key] -notmatch '^\d+$' -or
+                [long]$after[$key] -le [long]$before[$key]) { return $false }
+            $before[$key] = $after[$key]
+        }
+    }
+    foreach ($key in 'mcm/safespawn/debug','mcm/safespawn/show_messages') {
+        if ($after[$key] -match '^(true|false)$') { $before[$key] = $after[$key] }
+    }
+    if ($before.Count -ne $after.Count) { return $false }
+    foreach ($key in $before.Keys) {
+        if (-not $after.ContainsKey($key)) { return $false }
+        if ($key -like 'character_creation/new_game_*') {
+            if ($after[$key] -ne '') { return $false }
+        } elseif ($before[$key] -cne $after[$key]) { return $false }
+    }
+    Assert-NoJunction -Dir $script:StandDir
+    $archive = Join-Path $script:StandDir ('shared_options_' + [Guid]::NewGuid().ToString('N'))
+    [IO.File]::Copy("$Base.returned", "$archive.ltx")
+    $digest = Get-StandSha256 "$archive.ltx"
+    if ($digest -ne (Get-StandSha256 "$Base.returned")) { throw "options archive mismatch: $archive.ltx" }
+    [IO.File]::WriteAllLines("$archive.txt", [string[]]@(
+        "run=$($State.Dir)", "host_pid=$hostId", "session_id=$($after['mcm/session_id'])",
+        "session_start=$($after['mcm/session_start'])", "original_sha256=$(Get-StandSha256 "$Base.original")",
+        "prepared_sha256=$(Get-StandSha256 "$Base.prepared")", "game_sha256=$digest"
+    ))
+    Write-Host "game options preserved in $archive.ltx (diagnostics in $archive.txt)"
+    return $true
 }
 
 function Restore-SharedFiles($State) {
@@ -892,8 +952,15 @@ function Restore-SharedFiles($State) {
                     # Claim the exact file before comparing. A later replacement at the public path survives.
                     [IO.File]::Move($target, "$base.returned")
                     if ((Get-StandSha256 "$base.returned") -ne [IO.File]::ReadAllText("$base.sha")) {
-                        [IO.File]::Move("$base.returned", $target)
-                        throw "shared input changed: $target"
+                        $accepted = $false
+                        try {
+                            if ($State.Mode -eq 'group' -and $path -eq $State.Paths[-1]) {
+                                $accepted = Save-SharedGameOptions $State $base
+                            }
+                        } finally {
+                            if (-not $accepted) { [IO.File]::Move("$base.returned", $target) }
+                        }
+                        if (-not $accepted) { throw "shared input changed: $target" }
                     }
                     Remove-StandFile "$base.returned"
                 }
@@ -903,6 +970,10 @@ function Restore-SharedFiles($State) {
         } catch { $errors += "$_" }
     }
     if ($errors.Count) { throw "recovery kept at $($State.Dir): $($errors -join ', ')" }
+    if ($State.Mode -eq 'group') {
+        Remove-StandFile "$($State.Dir)\host.pid"
+        Remove-StandFile "$($State.Dir)\axr_options.ltx.prepared"
+    }
     Remove-StandFile "$($State.Dir)\$($State.Mode)"
     [IO.Directory]::Delete($State.Dir, $false)
 }
@@ -985,6 +1056,7 @@ function Invoke-GroupScenario([hashtable]$Spec) {
 
         try {
             $run.GameHost = Start-StandServer -Stand $stand -Exe $exe -Arguments $Spec.HostArguments
+            if ($Spec.Shared) { [IO.File]::WriteAllText("$($Spec.Shared.Dir)\host.pid", "$($run.GameHost.Id)") }
             Write-Host "host pid $($run.GameHost.Id)"
             if (-not (Wait-StandHostPort $run.GameHost $Spec.Port ([datetime]::UtcNow.AddSeconds($Spec.UpTimeoutS)))) {
                 if ($run.GameHost.HasExited) {
