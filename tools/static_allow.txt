@@ -1,4 +1,4 @@
-# ceiling: 92146
+# ceiling: 92139
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -1941,8 +1941,8 @@ S26|engine/src/xrEngine/Rain.cpp|@added|11
 S26|engine/src/xrEngine/SkeletonMotions.cpp|@added|33
 S26|engine/src/xrEngine/SkeletonMotions.h|@added|10
 S26|engine/src/xrEngine/ai_script_lua_extension.cpp|@added|6
-S26|engine/src/xrEngine/device.cpp|@added|117
-S26|engine/src/xrEngine/device.h|@added|33
+S26|engine/src/xrEngine/device.cpp|@added|108
+S26|engine/src/xrEngine/device.h|@added|34
 S26|engine/src/xrEngine/imgui_base.cpp|@added|1
 S26|engine/src/xrEngine/thunderbolt.cpp|@added|34
 S26|engine/src/xrEngine/thunderbolt.h|@added|6
@@ -2140,6 +2140,7 @@ S26|engine/src/xrGame/script_game_object3.cpp|@added|21
 S26|engine/src/xrGame/script_game_object4.cpp|@added|8
 S26|engine/src/xrGame/script_game_object_inventory_owner.cpp|@added|80
 S26|engine/src/xrGame/script_game_object_use.cpp|@added|3
+S26|engine/src/xrGame/script_render_device_script.cpp|@added|1
 S26|engine/src/xrGame/script_sound.cpp|@added|6
 S26|engine/src/xrGame/script_sound_script.cpp|@added|3
 S26|engine/src/xrGame/sight_manager.cpp|@added|7

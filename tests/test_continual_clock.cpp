@@ -115,3 +115,23 @@ TEST(continual_survives_the_timer_wrapping_u32)
 	CHECK(w.read(near_wrap + 0x2000u) == held);
 	CHECK(w.read(near_wrap + 0x2010u) == held + 0x10u);
 }
+
+TEST(rendered_frames_publish_only_at_tick_start)
+{
+	coop::RenderedFrames frames;
+	CHECK(frames.read() == 0);
+	frames.begin_tick();
+	frames.completed();
+	CHECK(frames.read() == 0);
+	frames.begin_tick();
+	CHECK(frames.read() == 1);
+	CHECK(frames.read() == 1);
+
+	// A background tick or a failed Begin has no completed pass.
+	frames.begin_tick();
+	CHECK(frames.read() == 1);
+	frames.completed();
+	CHECK(frames.read() == 1);
+	frames.begin_tick();
+	CHECK(frames.read() == 2);
+}

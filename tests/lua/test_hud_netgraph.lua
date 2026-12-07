@@ -76,6 +76,7 @@ local ENG_IDS, STR = string_ids(ROOT .. "configs/text/eng/st_coop_netgraph.xml")
 local RUS_IDS, RUS = string_ids(ROOT .. "configs/text/rus/st_coop_netgraph.xml")
 
 -- ---------------------------------------------------------------- engine stand-ins
+local FRAME, OFFSET = 0, 0
 local NOW = 100000
 local DEV = { width = 1920, height = 1080 }
 
@@ -188,7 +189,11 @@ local function machine(self_peer, opts)
 	env.GetARGB = function(a, r, g, b) return a * 16777216 + r * 65536 + g * 256 + b end
 	env.vector2 = function() return { set = function(self, x, y) self.x, self.y = x, y return self end } end
 	env.CScriptXmlInit = function() return xml_stub() end
-	env.device = function() return { width = DEV.width, height = DEV.height } end
+	env.device = function()
+		local dev = { width = DEV.width, height = DEV.height, frame = FRAME,
+			rendered_frame = M.rendered, time_continual = function() return NOW + OFFSET end }
+		return setmetatable(dev, { __index = function(_, key) error("unknown device field " .. key) end })
+	end
 	env.class = class_stub
 	env.super = function() end
 	env.CUIScriptWnd = CUIScriptWnd
@@ -264,6 +269,7 @@ local function run(M, ms, dt)
 	repeat
 		fire(M, "actor_on_update")
 		for w in pairs(M.hud) do w:Update() end
+		FRAME = FRAME + 1
 		NOW = NOW + dt
 	until NOW >= t_end
 end
@@ -413,6 +419,44 @@ section("client window", function()
 	run(M, 800, 10)
 	f = row(W, 1)
 	check(f.text == "100" and same_rgb(f.color, M.net.color_of("ok")), "10 ms frames: 100 fps, green (" .. f.text .. ")")
+	-- Duplicate callbacks alone must not inflate the rate.
+	for i = 1, 80 do
+		W:Update()
+		W:Update()
+		NOW, FRAME = NOW + 10, FRAME + 1
+	end
+	check(row(W, 1).text == "100", "two callbacks per engine frame still show 100 fps")
+	-- The game clock can pause while the engine keeps rendering.
+	for i = 1, 4 do
+		OFFSET, FRAME = OFFSET + 250, FRAME + 15
+		W:Update()
+		W:Update()
+	end
+	check(row(W, 1).text == "60", "skipped and duplicate callbacks during pause count only engine frames")
+	FRAME = 0
+	OFFSET = OFFSET + 250
+	W:Update()
+	check(not tonumber(row(W, 1).text), "frame rollback discards old samples")
+	OFFSET, FRAME = OFFSET + 250, 15
+	W:Update()
+	check(row(W, 1).text == '60', 'fresh interval after frame rollback')
+	OFFSET = 0
+	W:Update()
+	check(not tonumber(row(W, 1).text), "clock rollback starts a fresh sample")
+	run(M, 800, 20)
+	check(row(W, 1).text == "50", "sampling recovers after clock and frame resets")
+	OFFSET = 10000
+	W:Update()
+	check(not tonumber(row(W, 1).text), "long gap discards stale samples")
+	OFFSET = 0
+	W:Update()
+	FRAME = FRAME + 500
+	W:Update()
+	NOW = NOW + 250
+	W:Update()
+	check(not tonumber(row(W, 1).text), "legacy engine discards ticks accumulated with frozen clock")
+	run(M, 800, 20)
+	check(row(W, 1).text == "50", "legacy sampling resumes after focus returns")
 	-- the labels are dim and the same for every state; the numbers are opaque
 	local lab = W.rows[2].label
 	check(lab.color and alpha_of(lab.color) > 150 and not same_rgb(lab.color, M.net.color_of("ok")), "labels are dim, not the traffic-light colours")
@@ -423,6 +467,7 @@ end)
 section("host window", function()
 	NOW = 300000
 	local M = machine(0)
+	M.rendered = 0
 	M.net.set_enabled(true)
 	M.players = roster(0, { { id = 1, rtt = 40, loss = 0.002 }, { id = 2, rtt = 160, loss = 0.07 }, { id = 3, rtt = 90, loss = 0.01 } })
 	run(M, 900)
@@ -435,6 +480,14 @@ section("host window", function()
 	check(ping.text == "160 ms" and same_rgb(ping.color, M.net.color_of("bad")), "the worst client's ping (160 ms) in red (" .. ping.text .. ")")
 	check(loss.text == "7.0%" and same_rgb(loss.color, M.net.color_of("bad")), "the worst client's loss (7 %) in red (" .. loss.text .. ")")
 	check(pl.shown and pl.text == "4", "the player count: 4 (" .. pl.text .. ")")
+	check(row(W, 1).text == "0", "ticks without completed renders contribute zero frames")
+	for i = 1, 3 do
+		FRAME = FRAME + 500
+		W:Update()
+		NOW, M.rendered = NOW + 250, M.rendered + 15
+		W:Update()
+	end
+	check(row(W, 1).text == "60", "only completed renders count across frozen-clock background ticks")
 	-- the worst one leaves: the rest are green
 	M.players = roster(0, { { id = 1, rtt = 40, loss = 0.002 } })
 	run(M, 300)

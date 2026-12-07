@@ -52,13 +52,15 @@ def idle_hook(device: str) -> str:
 @pytest.fixture(scope="module")
 def switch_runner(module_work):
     device = text(DEVICE)
+    assert '#include "coop/coop_device_frames.h"' in device
+    frames = text(ENGINE / "xrEngine/coop/coop_device_frames.h")
     files = {
         "window_switch_coop.inc": definition(ENGINE / "xrGame/coop/coop_manager.cpp", "void on_blocking_work()\n{"),
         "window_switch_game.inc": definition(ENGINE / "xrGame/GamePersistent.cpp",
                                              "void CGamePersistent::OnWindowSwitchBegin()"),
         "window_switch_device.inc": "\n".join([
-            declaration(device, "static coop::device::FrameWatch g_coop_frames"),
-            definition(device, "static void coop_tell("),
+            declaration(frames, "static coop::device::FrameWatch g_coop_frames"),
+            definition(frames, "static void coop_tell("),
             definition(device, "static u64 coop_window_switch_begins()"),
             definition(device, "static void coop_window_switch_ended("),
             definition(device, ACTIVATE),
