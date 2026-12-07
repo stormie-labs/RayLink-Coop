@@ -321,6 +321,214 @@ def command(lines: list[str], step: str) -> list[str]:
     return re.findall(r"\[([^\]]*)\]", hit[0])
 
 
+@pytest.mark.powershell
+@pytest.mark.parametrize("mode,suffix", [("hostplay", "group"), ("srv", "server")])
+def test_shared_paths_selection(mode, suffix):
+    first, second = "bolts_" + suffix, "sidor_board_" + suffix
+    for selection, expected in [(first, first), (second, second), (second + "," + first, first)]:
+        lines = dry_run(mode, "-Only", selection)
+        runs = [line for line in lines if " run: " in line[9:]]
+        assert len(runs) == 1 and expected + ".ps1" in runs[0]
+        assert ("-WithSidor" in runs[0]) == ("," in selection)
+        assert "no mark" in lines[-1]
+
+
+@pytest.mark.powershell
+def test_shared_verdict_requires_each_pass_and_clean_guard():
+    result = ps(r"""
+$ErrorActionPreference = 'Stop'
+. .\tools\stand_common.ps1
+foreach ($name in 'bolts_group','sidor_board_group') {
+    $judge = @{ Name=$name; Pass=@("(?m)^${name}: PASS$"); Bad=@('^! ', "^${name}: FAIL") }
+    foreach ($case in @(
+        @{ Lines=@('bolts_group: PASS'); Common=@() },
+        @{ Lines=@('bolts_group: PASS','sidor_board_group: FAIL'); Common=@() },
+        @{ Lines=@('bolts_group: PASS','sidor_board_group: PASS'); Common=@('guard stopped') },
+        @{ Lines=@('bolts_group: PASS','sidor_board_group: PASS'); Common=@() }
+    )) {
+        $v = Get-ScenarioVerdict $judge $case.Lines ($case.Lines -join [char]10) $case.Common 'shared'
+        "result $($v.Ok)"
+    }
+}
+""")
+    assert result.returncode == 0, result.stderr
+    assert re.findall(r"result (True|False)", result.stdout) == [
+        "True", "True", "False", "True", "False", "False", "False", "True"]
+
+
+@pytest.mark.powershell
+@pytest.mark.parametrize("mode,runner", [("group", "hostplay"), ("server", "srv")])
+def test_shared_refuses_direct_and_unknown_selection(work, mode, runner):
+    script = ROOT / "tools/stand" / f"bolts_{mode}.ps1"
+    dry = ps_file(script, "-WithSidor", "-DryRun")
+    assert dry.returncode == 0 and f"sidor_board_{mode} dry run:" in dry.stdout
+    direct = ps_file(script, "-WithSidor", "-Stand", str(work))
+    assert direct.returncode and "requires run_guarded" in direct.stderr
+    bad = ps_file(ROOT / "tools" / f"stand_{runner}.ps1", "-DryRun", "-Only", f"bolts_{mode},unknown")
+    assert bad.returncode and "unknown" in bad.stderr
+
+
+@pytest.mark.powershell
+@pytest.mark.parametrize("mode", ["group", "server"])
+@pytest.mark.parametrize("conflict", ["none", "busy", "changed"])
+def test_shared_recovery_restores_only_owned_files(work, mode, conflict):
+    scripts = work / "gamedata/scripts"
+    scripts.mkdir(parents=True)
+    other = scripts / "coop_zz_old.script"
+    if conflict == "busy":
+        other.write_bytes(b"old")
+    (scripts / ".coop_zz_bolts.script.12345.new").write_bytes(b"foreign")
+    options = work / "gamedata/configs/axr_options.ltx"
+    options.parent.mkdir()
+    options.write_bytes(b"original")
+    stage = work / "appdata_server/zz_bolts_server_stage_test.ltx"
+    stage.parent.mkdir()
+    (stage.parent / "other.ltx.used").write_bytes(b"unrelated")
+    before = {p: p.read_bytes() for p in work.rglob("*") if p.is_file()}
+    result = ps("$fixtureStand = " + lit(work) + f"\n$mode='{mode}'\n$conflict='{conflict}'\n" + r"""
+$ErrorActionPreference = 'Stop'
+. .\tools\stand_common.ps1
+$state = New-SharedFiles $fixtureStand $mode 'test'
+$scripts = Join-Path $fixtureStand 'gamedata\scripts'
+foreach ($name in 'coop_zz_bolts.script','coop_zz_sidor.script') {
+    Set-SharedInput $state (Join-Path $scripts $name) ([byte[]](1,2))
+}
+if ($mode -eq 'group') {
+    $target = Join-Path $fixtureStand 'gamedata\configs\axr_options.ltx'
+    Set-SharedInput $state $target ([byte[]](3,4))
+} else {
+    $target = Join-Path $fixtureStand 'appdata_server\zz_bolts_server_stage_test.ltx'
+    Set-SharedInput $state $target ([byte[]](3,4))
+    [IO.File]::Move($target, "$target.used")
+    $target += '.used'
+}
+if ($conflict -eq 'changed') { [IO.File]::WriteAllBytes($target, [byte[]](9)) }
+Restore-SharedFiles $state
+""")
+    if conflict == "none":
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode and ("occupied" if conflict == "busy" else "changed") in result.stderr
+    if conflict == "changed" and mode == "group":
+        assert (work / ".shared_test/axr_options.ltx.original").read_bytes() == b"original"
+    if conflict == "changed":
+        before[options if mode == "group" else Path(str(stage) + ".used")] = bytes([9])
+    assert {p: p.read_bytes() for p in work.rglob("*") if p.is_file() and ".shared_test" not in p.parts} == before
+
+
+@pytest.mark.powershell
+@pytest.mark.parametrize("mode", ["group", "server"])
+def test_shared_judges_read_the_same_logs_in_order(work, mode):
+    result = ps("$folder = " + lit(work) + "\n$mode = '" + mode + "'\n" + r"""
+$ErrorActionPreference = 'Stop'
+. .\tools\stand_common.ps1
+. .\tools\stand\player_paths.ps1
+$case = @(Get-PathCases 'sidor' $mode 'owner')[0]
+$player = Join-Path $folder 'player.log'
+$owner = Join-Path $folder 'owner.log'
+$world = Join-Path $folder 'world.log'
+$other = Join-Path $folder 'other.log'
+$run = @{ ClientLog=$player; PlayerLog=$player; HostLog=$owner; WorldLog=$world; MapLogs=@($other,$owner) }
+$case.Deciders.owner | Set-Content $owner
+'world' | Set-Content $world
+$done = '[bolts-stand] boltsp done: 5'
+@($done) + $case.Lines | Set-Content $player
+Write-SharedPaths $run $mode @('bad count')
+$case.Lines + $done | Set-Content $player
+Write-SharedPaths $run $mode @()
+if ($mode -eq 'server') {
+    @($done) + $case.Lines | Set-Content $player
+    'offer generation failed for peer' | Set-Content $other
+    Write-SharedPaths $run $mode @()
+    'ok' | Set-Content $other
+    'offer generation failed for peer' | Set-Content $world
+    Write-SharedPaths $run $mode @()
+}
+""")
+    assert result.returncode == 0, result.stderr
+    verdicts = re.findall(r"^((?:bolts|sidor_board)_\w+): (PASS|FAIL)", result.stdout, re.M)
+    bolts, board = f"bolts_{mode}", f"sidor_board_{mode}"
+    assert verdicts == [(bolts, "FAIL"), (board, "PASS")] + [(bolts, "PASS"), (board, "FAIL")] * (
+        3 if mode == "server" else 1)
+
+
+@pytest.mark.powershell
+@pytest.mark.parametrize("failure", ["cleanup", "exit", "stderr", "missing", "occupied", "none"])
+def test_shared_runner_requires_clean_guard_before_mark(work, failure):
+    (work / "bin").mkdir()
+    (work / "bin/AnomalyCoopDX11AVX.exe").touch()
+    scripts = work / "gamedata/scripts"
+    scripts.mkdir(parents=True)
+    if failure == "occupied":
+        (scripts / "coop_zz_foreign.script").write_bytes(b"foreign")
+    result = ps("$fixtureStand = " + lit(work) + f"\n$failure='{failure}'\n" + r"""
+$ErrorActionPreference = 'Stop'
+. .\tools\stand_common.ps1
+$script:StandDir = $script:MarkDir = $fixtureStand
+$script:StandKind = 'gamma'
+function Invoke-HeadDeploy { Write-Host 'deployed'; return @{} }
+function Invoke-HeadProfile {}
+function Invoke-HeadCheck { return @{} }
+function Write-GateMark { param($Names) Write-Host "marked $Names" }
+function powershell.exe {
+    $global:LASTEXITCODE = 0
+    $out = Join-Path $fixtureStand 'test_stand_bolts_group.out'
+    'bolts_group: PASS' | Set-Content $out
+    if ($failure -ne 'missing') { 'sidor_board_group: PASS' | Add-Content $out }
+    if ($failure -eq 'stderr') { 'error' | Set-Content "$out.err" }
+    if ($failure -eq 'cleanup') { 'GUARD: cleanup failed' }
+    'run finished'
+    if ($failure -eq 'exit') { 'scenario exit code: 17' } else { 'scenario exit code: 0' }
+}
+$rows = foreach ($name in 'bolts_group','sidor_board_group') {
+    @{ Name=$name; Script="$name.ps1"; Pass=@("(?m)^${name}: PASS$"); Bad=@('^! ', "^${name}: FAIL") }
+}
+exit (Invoke-Stand -Mode hostplay -Scenarios $rows -Tag test -Stand $fixtureStand)
+""")
+    if failure == "none":
+        assert result.returncode == 0 and "marked bolts_group sidor_board_group" in result.stdout, result
+    else:
+        assert result.returncode != 0 and "marked " not in result.stdout, result
+        if failure == "occupied":
+            assert "deployed" not in result.stdout and "occupied" in result.stderr
+        elif failure != "missing":
+            assert "FAIL bolts_group" in result.stdout and "FAIL sidor_board_group" in result.stdout
+
+
+@pytest.mark.powershell
+def test_shared_requires_live_admission_for_matching_mode(work):
+    result = ps("$fixtureStand = " + lit(work) + r"""
+$ErrorActionPreference = 'Stop'
+. .\tools\stand_common.ps1
+$id = $env:RAYLINK_SHARED_ID = [guid]::NewGuid().ToString('N')
+$state = New-SharedFiles $fixtureStand server $id
+$event = [Threading.EventWaitHandle]::new($false, 'ManualReset', "Local\RayLink_Stand_$id")
+try {
+    try { Assert-SharedGuard $fixtureStand server } catch { Write-Host 'closed refused' }
+    $null = $event.Set()
+    try { Assert-SharedGuard $fixtureStand group } catch { Write-Host 'wrong mode refused' }
+    $null = Assert-SharedGuard $fixtureStand server
+} finally { $event.Dispose() }
+try { Assert-SharedGuard $fixtureStand server } catch { Write-Host 'stale refused' }
+Restore-SharedFiles $state
+""")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["closed refused", "wrong mode refused", "stale refused"]
+
+
+@pytest.mark.powershell
+def test_shared_recovery_keeps_unclaimed_temporary_file(work):
+    result = ps("$fixtureStand = " + lit(work) + r"""
+$ErrorActionPreference = 'Stop'
+. .\tools\stand_common.ps1
+$state = New-SharedFiles $fixtureStand server 'test'
+[IO.File]::WriteAllText("$($state.Dir)\coop_zz_bolts.script.new", 'foreign')
+Restore-SharedFiles $state
+""")
+    assert result.returncode != 0
+    assert (work / ".shared_test/coop_zz_bolts.script.new").read_bytes() == b"foreign"
+
+
 def gamma_commands(mode: str, stand: str, tag: str) -> dict[str, list[str]]:
     """The gamma stand's commands, spelled out here apart from the runner's own functions: stand_head.py with no kind
     and the backup temp/stand/head_backup, each scenario through run_guarded.ps1 with its tag and stand arguments."""
@@ -330,7 +538,11 @@ def gamma_commands(mode: str, stand: str, tag: str) -> dict[str, list[str]]:
            "check": ["-I", head, "check", "--stand", stand, "--root", str(ROOT)]}
     rows = runner_rows(mode)
     for name in gates.SCENARIOS[mode]:
+        if name.startswith("sidor_board_"):
+            continue
         script, args, tag_arg, stand_arg = rows[name]
+        if name.startswith("bolts_"):
+            args = "-WithSidor"
         if tag_arg:
             args += f" -Tag {tag}"
         if stand_arg:
@@ -356,7 +568,7 @@ def test_a_gamma_run_keeps_its_commands_and_paths(work, mode):
     for step, args in want.items():
         assert command(lines, step) == args, step
     ran = [m for l in lines for m in re.findall(r"^dry run: scenario (\S+) run: ", l)]
-    assert tuple(ran) == gates.SCENARIOS[mode]
+    assert ran == [n for n in gates.SCENARIOS[mode] if not n.startswith("sidor_board_")]
     assert lines[-1] == f"dry run: mark {ROOT / 'temp' / 'gates' / f'{mode}.ok'}"
     assert not [l for l in lines if "--kind" in l or "head_backup_anomaly" in l or "anomaly_stand" in l], lines
 
@@ -368,7 +580,7 @@ def test_an_anomaly_run_runs_its_scenarios_with_its_kind_backup_and_mark(work, m
     stand = str(work / "plain")
     lines = dry_run(mode, "-Kind", "anomaly", "-Stand", stand, "-Tag", "t7")
     ran = [m for l in lines for m in re.findall(r"^dry run: scenario (\S+) run: ", l)]
-    assert tuple(ran) == gates.KIND_SCENARIOS["anomaly"][mode]
+    assert ran == [n for n in gates.KIND_SCENARIOS["anomaly"][mode] if not n.startswith("sidor_board_")]
     backup = str(ROOT / "temp" / "stand" / "head_backup_anomaly")
     head = str(ROOT / "tools" / "stand" / "stand_head.py")
     assert command(lines, "deploy") == ["-I", head, "deploy", "--stand", stand, "--kind", "anomaly", "--root", str(ROOT),

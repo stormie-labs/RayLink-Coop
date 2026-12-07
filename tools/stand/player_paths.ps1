@@ -434,12 +434,53 @@ function Test-PathJudge([string]$Name, [string]$Path, [ValidateSet('Co-op', 'Ser
     Write-Host "$Name dry run: $passed passed, 0 failed"
 }
 
-function Write-PathVerdict([string]$Name, [string[]]$Problems) {
+function Wait-BoardAfterBolts($Run, $Log, $Processes) {
+    try {
+        $null = Wait-PathLine $Log '\[sidor-stand\] done\s*$' 180 $Processes '\[sidor-stand\] FAIL\b'
+    } catch {
+        $Run.BoardFailure = Hide-Hex "$_"
+    }
+}
+
+function Write-SharedPaths($Run, $Mode, $BoltProblems) {
+    $board = @()
+    if ($Run.Failure) { $board += $Run.Failure }
+    if ($Run.BoardFailure) { $board += $Run.BoardFailure }
+    if ($Mode -eq 'server') {
+        $logs = Get-PathServerLogs $Run
+        $playerLog = $Run.PlayerLog
+        $deciders = Get-PathMapLines $Run
+        if (-not $deciders.Count) { $board += 'no map logs' }
+        $deciders['the world server'] = @(Read-StandLogLines $Run.WorldLog)
+        if (-not $deciders['the world server'].Count) { $board += 'no world log' }
+    } else {
+        $logs = @(@($Run.HostLog, 'host'), @($Run.ClientLog, 'client'))
+        $playerLog = $Run.ClientLog
+        $deciders = @{ 'the host' = @(Read-StandLogLines $Run.HostLog) }
+    }
+    Show-PathLogs $logs '\[sidor-stand\]|\[coop-quests\]\[offer\]|offer generation|is not offered here'
+    $lines = @(Read-StandLogLines $playerLog)
+    $done = $false
+    $ordered = $false
+    foreach ($line in $lines) {
+        if ($line -match '\[bolts-stand\] boltsp done:') { $done = $true }
+        if ($line -match '\[sidor-stand\] ready map=') { $ordered = $done; break }
+    }
+    if (-not $ordered) { $board += 'no board start after the player finished bolts' }
+    $board += @(Get-SidorProblems $lines $deciders)
+    # Both judges must finish. The parent checks each verdict and applies guard errors to both.
+    Write-PathVerdict "bolts_$Mode" $BoltProblems -Shared
+    Write-PathVerdict "sidor_board_$Mode" $board -Shared
+}
+
+function Write-PathVerdict([string]$Name, [string[]]$Problems, [switch]$Shared) {
+    $prefix = if ($Shared) { "$Name problem:" } else { "!" }
     $list = @($Problems | Where-Object { $_ })
-    foreach ($p in $list) { Write-Host "! $p" }
+    foreach ($p in $list) { Write-Host "$prefix $p" }
     if ($list.Count -gt 0) {
         $line = '{0}: FAIL ({1} problem(s))' -f $Name, $list.Count
         Write-Host $line
+        if ($Shared) { return }
         throw $line
     }
     Write-Host "${Name}: PASS"
@@ -494,17 +535,20 @@ function Invoke-PathServerScenario([hashtable]$Spec) {
     }
     $scripts = Join-Path $stand 'gamedata\scripts'
     $probe = Join-Path $scripts $Spec.ProbeScript
-    $stageName = "zz_$($Spec.Name)_stage_" + [Guid]::NewGuid().ToString('N') + '.ltx'
+    $stageId = [Guid]::NewGuid().ToString('N')
+    if ($Spec.ExtraProbe -and $env:RAYLINK_SHARED_ID -match '^[a-f0-9]{32}$') { $stageId = $env:RAYLINK_SHARED_ID }
+    $stageName = "zz_$($Spec.Name)_stage_$stageId.ltx"
     $stage = Join-Path $stand "appdata_server\$stageName"
     $token = [Guid]::NewGuid().ToString('N')
     foreach ($path in @($stage, "$stage.used")) { if (Test-Path -LiteralPath $path) { throw "scenario file already exists: $path" } }
     foreach ($log in @($run.WorldLog, $run.PlayerLog) + $run.MapLogs) { Remove-StandFile -Path $log }
-    Get-ChildItem -LiteralPath $scripts -Filter 'coop_zz_*.script' | ForEach-Object { Remove-StandFile -Path $_.FullName }
     New-Item -ItemType Directory -Force -Path $script:StandDir | Out-Null
     $started = $false
     try {
-        Copy-StandFile -From (Join-Path $script:ScenarioDir $Spec.ProbeScript) -To $probe
-        Write-StandText -Path $stage -Text (Get-PathStageText $Spec $stand) -Encoding ([Text.Encoding]::ASCII)
+        Install-StandProbes $Spec $scripts
+        $stageText = Get-PathStageText $Spec $stand
+        if ($Spec.Shared) { Set-SharedInput $Spec.Shared $stage ([Text.Encoding]::ASCII.GetBytes($stageText)) }
+        else { Write-StandText -Path $stage -Text $stageText -Encoding ([Text.Encoding]::ASCII) }
         $worldArgs = "-fsltx fsgame_server.ltx -coop_dedicated $($Spec.Port) -coop_new -coop_stage $stageName -coop_operator $token -silent_error_mode -dbg"
         $run.World = Start-StandServer -Stand $stand -Exe $exe -Arguments $worldArgs -Dedicated
         $started = $true
@@ -549,7 +593,9 @@ function Invoke-PathServerScenario([hashtable]$Spec) {
                 }
             }
         }
-        foreach ($path in @($probe, $stage, "$stage.used")) { Remove-StandFile -Path $path }
+        if (-not $Spec.Shared) {
+            foreach ($path in @($probe, $stage, "$stage.used")) { Remove-StandFile -Path $path }
+        }
     }
     return $run
 }

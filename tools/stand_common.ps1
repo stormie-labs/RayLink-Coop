@@ -804,6 +804,121 @@ function Sync-StandGroupBin([string]$Stand, [hashtable]$Spec) {
     }
 }
 
+# The child publishes each input by a same-volume move. The guard can tell whether the
+# move happened even if the child dies, and keeps the original options on a conflict.
+function Get-SharedFiles($Stand, $Mode, $Id) {
+    $root = Get-StandFullPath $Stand
+    $paths = @("$root\gamedata\scripts\coop_zz_bolts.script", "$root\gamedata\scripts\coop_zz_sidor.script")
+    if ($Mode -eq 'group') { $paths += "$root\gamedata\configs\axr_options.ltx" }
+    else { $paths += "$root\appdata_server\zz_bolts_server_stage_$Id.ltx" }
+    return @{ Dir = "$root\.shared_$Id"; Paths = $paths; Mode = $Mode }
+}
+
+function Assert-SharedStandFree($Stand) {
+    $scripts = Join-Path $Stand 'gamedata\scripts'
+    Assert-NoJunction -Dir $scripts
+    if (Get-ChildItem -LiteralPath $Stand -Force -Directory -Filter '.shared_*') {
+        throw "occupied stand: an active run or recovery directory remains in $Stand"
+    }
+    if ((Test-Path -LiteralPath $scripts) -and (Get-ChildItem -LiteralPath $scripts -Force -Filter 'coop_zz_*.script')) {
+        throw "occupied stand: probes in $scripts"
+    }
+}
+
+function New-SharedFiles($Stand, $Mode, $Id) {
+    Assert-SharedStandFree $Stand
+    $state = Get-SharedFiles $Stand $Mode $Id
+    foreach ($path in $state.Paths) { Assert-NoJunction -Dir (Split-Path $path) }
+    $last = $state.Paths[-1]
+    if ($Mode -eq 'server' -and ((Test-Path -LiteralPath $last) -or (Test-Path -LiteralPath "$last.used"))) {
+        throw "occupied stage: $last"
+    }
+    $original = if ($Mode -eq 'group') { Get-StandSha256 $last } else { 'server' }
+    $null = New-Item -ItemType Directory -Path $state.Dir -ErrorAction Stop
+    [IO.File]::WriteAllText("$($state.Dir)\$Mode", $original)
+    return $state
+}
+
+function Assert-SharedGuard($Stand, $Mode) {
+    $id = $env:RAYLINK_SHARED_ID
+    $message = '-WithSidor requires run_guarded.ps1 for this stand and mode'
+    if ($id -notmatch '^[a-f0-9]{32}$' -or -not $Stand) { throw $message }
+    $state = Get-SharedFiles $Stand $Mode $id
+    Assert-NoJunction -Dir $state.Dir
+    if (-not (Test-Path -LiteralPath "$($state.Dir)\$Mode" -PathType Leaf)) { throw $message }
+    try { $event = [Threading.EventWaitHandle]::OpenExisting("Local\RayLink_Stand_$id") }
+    catch { throw $message }
+    try { if (-not $event.WaitOne(0)) { throw $message } } finally { $event.Dispose() }
+    return $state
+}
+
+function Set-SharedInput($State, $Path, [byte[]]$Bytes) {
+    $path = Get-StandFullPath $Path
+    if ($path -notin $State.Paths) { throw "unexpected shared input: $path" }
+    Assert-NoJunction -Dir (Split-Path $path)
+    Assert-NoJunction -Dir $State.Dir
+    $base = Join-Path $State.Dir (Split-Path $path -Leaf)
+    $stream = [IO.File]::Open("$base.new", 'CreateNew', 'Write')
+    try { $stream.Write($Bytes, 0, $Bytes.Length) } finally { $stream.Dispose() }
+    [IO.File]::WriteAllText("$base.sha", (Get-StandSha256 "$base.new"))
+    if ($State.Mode -eq 'group' -and $path -eq $State.Paths[-1]) {
+        if ((Get-StandSha256 $path) -ne [IO.File]::ReadAllText("$($State.Dir)\group")) { throw "options changed: $path" }
+        [IO.File]::Move($path, "$base.original")
+    }
+    [IO.File]::Move("$base.new", $path)
+}
+
+function Restore-SharedFiles($State) {
+    Assert-NoJunction -Dir $State.Dir
+    $errors = @()
+    foreach ($path in $State.Paths) {
+        try {
+            Assert-NoJunction -Dir (Split-Path $path)
+            $base = Join-Path $State.Dir (Split-Path $path -Leaf)
+            if (Test-Path -LiteralPath "$base.new") {
+                # Without a completed digest ownership is uncertain. Keep even a partial write.
+                if (-not (Test-Path -LiteralPath "$base.sha") -or
+                    (Get-StandSha256 "$base.new") -ne [IO.File]::ReadAllText("$base.sha")) {
+                    throw "unclaimed or changed temporary file: $base.new"
+                }
+                Remove-StandFile "$base.new"
+            } elseif (Test-Path -LiteralPath "$base.sha") {
+                $target = $path
+                if ($State.Mode -eq 'server' -and $path -eq $State.Paths[-1] -and (Test-Path -LiteralPath "$path.used")) {
+                    if (Test-Path -LiteralPath $path) { throw "stage changed: both names exist at $path" }
+                    $target = "$path.used"
+                }
+                if (Test-Path -LiteralPath $target) {
+                    # Claim the exact file before comparing. A later replacement at the public path survives.
+                    [IO.File]::Move($target, "$base.returned")
+                    if ((Get-StandSha256 "$base.returned") -ne [IO.File]::ReadAllText("$base.sha")) {
+                        [IO.File]::Move("$base.returned", $target)
+                        throw "shared input changed: $target"
+                    }
+                    Remove-StandFile "$base.returned"
+                }
+            }
+            if (Test-Path -LiteralPath "$base.original") { [IO.File]::Move("$base.original", $path) }
+            Remove-StandFile "$base.sha"
+        } catch { $errors += "$_" }
+    }
+    if ($errors.Count) { throw "recovery kept at $($State.Dir): $($errors -join ', ')" }
+    Remove-StandFile "$($State.Dir)\$($State.Mode)"
+    [IO.Directory]::Delete($State.Dir, $false)
+}
+
+function Install-StandProbes($Spec, $Scripts) {
+    if ($Spec.Shared) {
+        if (Get-ChildItem -LiteralPath $Scripts -Force -Filter 'coop_zz_*.script') { throw "occupied stand: probes in $Scripts" }
+        foreach ($file in @($Spec.ProbeScript, $Spec.ExtraProbe)) {
+            Set-SharedInput $Spec.Shared (Join-Path $Scripts $file) ([IO.File]::ReadAllBytes((Join-Path $script:ScenarioDir $file)))
+        }
+        return
+    }
+    Get-ChildItem -LiteralPath $Scripts -Filter 'coop_zz_*.script' | ForEach-Object { Remove-StandFile -Path $_.FullName }
+    Copy-StandFile -From (Join-Path $script:ScenarioDir $Spec.ProbeScript) -To (Join-Path $Scripts $Spec.ProbeScript)
+}
+
 function Invoke-GroupScenario([hashtable]$Spec) {
     $stand = Get-StandFullPath $Spec.Stand
     $exe = Join-Path (Join-Path $stand 'bin') (Get-StandPlayerExe $Spec Host)
@@ -837,16 +952,15 @@ function Invoke-GroupScenario([hashtable]$Spec) {
     }
     foreach ($log in @($run.HostLog, $run.ClientLog)) { Remove-StandFile -Path $log }
     $scripts = Join-Path $stand 'gamedata\scripts'
-    Get-ChildItem -LiteralPath $scripts -Filter 'coop_zz_*.script' | ForEach-Object { Remove-StandFile -Path $_.FullName }
-    Copy-StandFile -From (Join-Path $script:ScenarioDir $Spec.ProbeScript) -To (Join-Path $scripts $Spec.ProbeScript)
     if ($Spec.StepFileFilter) {
         Get-ChildItem -LiteralPath $stand -Filter $Spec.StepFileFilter | ForEach-Object { Remove-StandFile -Path $_.FullName }
     }
 
     $options = Join-Path $stand 'gamedata\configs\axr_options.ltx'
     $backup = Join-Path $outDir $Spec.OptionsBackup
-    if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $options -Destination $backup }
+    if (-not $Spec.Shared -and -not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $options -Destination $backup }
     try {
+        Install-StandProbes $Spec $scripts
         $kit = Get-StandStartKit (Join-Path $stand 'gamedata\configs\items\settings\new_game_loadouts.ltx') $Spec.Faction
         if (-not $kit.Loadout) { throw "no free kit for faction '$($Spec.Faction)'" }
         $encoding = [Text.Encoding]::GetEncoding(1251)
@@ -864,7 +978,9 @@ function Invoke-GroupScenario([hashtable]$Spec) {
             "new_game_faction = $($Spec.Faction)", "new_game_loadout = $($kit.Loadout)", "new_game_map = $($Spec.LoadoutPatch.Map)"
         ))
         if ($kit.Money) { $lines.Add("new_game_money = $($kit.Money)") }
-        Write-StandLines -Path $options -Lines $lines -Encoding $encoding
+        if ($Spec.Shared) {
+            Set-SharedInput $Spec.Shared $options ($encoding.GetBytes(($lines -join [Environment]::NewLine) + [Environment]::NewLine))
+        } else { Write-StandLines -Path $options -Lines $lines -Encoding $encoding }
         Write-Host "new game: $($Spec.Faction) at $($Spec.LoadoutPatch.Map), $($kit.Money) RU"
 
         try {
@@ -906,11 +1022,13 @@ function Invoke-GroupScenario([hashtable]$Spec) {
                 Copy-Item -LiteralPath $pair[0] -Destination (Join-Path $outDir "$($Spec.Tag)_$($Spec.Name)_$($pair[1]).log") -Force
             }
         }
-        Get-ChildItem -LiteralPath $scripts -Filter 'coop_zz_*.script' | ForEach-Object { Remove-StandFile -Path $_.FullName }
+        if (-not $Spec.Shared) {
+            Get-ChildItem -LiteralPath $scripts -Filter 'coop_zz_*.script' | ForEach-Object { Remove-StandFile -Path $_.FullName }
+        }
         if ($Spec.StepFileFilter) {
             Get-ChildItem -LiteralPath $stand -Filter $Spec.StepFileFilter | ForEach-Object { Remove-StandFile -Path $_.FullName }
         }
-        Copy-StandFile -From $backup -To $options
+        if (-not $Spec.Shared) { Copy-StandFile -From $backup -To $options }
     }
     return $run
 }
@@ -989,13 +1107,6 @@ function Invoke-Scenario {
     }
     $lines = @(Get-Content -LiteralPath $outPath -Encoding UTF8)
     $text = $lines -join "`n"
-    foreach ($p in $Scenario.Pass) {
-        if ($text -notmatch $p) { $problems.Add("pass line missing: $p") }
-    }
-    foreach ($p in $Scenario.Bad) {
-        $hit = $lines | Where-Object { $_ -match $p } | Select-Object -First 1
-        if ($hit) { $problems.Add('bad line: ' + (Hide-Hex $hit.Trim())) }
-    }
     foreach ($l in $lines) {
         if (Test-StandErrorLine $l) { $problems.Add('error line: ' + (Hide-Hex $l.Trim())) }
     }
@@ -1006,6 +1117,22 @@ function Invoke-Scenario {
     }
     $guardLine = $lines | Where-Object { $_ -match '^GUARD:' } | Select-Object -First 1
     if ($guardLine) { $problems.Add($guardLine) }
+    foreach ($judge in @($Scenario, $Scenario.Partner)) {
+        if ($judge) { Get-ScenarioVerdict $judge $lines $text $problems $outPath }
+    }
+}
+
+function Get-ScenarioVerdict($Scenario, $lines, $text, $common, $outPath) {
+    $name = $Scenario.Name
+    $problems = [System.Collections.Generic.List[string]]::new()
+    foreach ($problem in $common) { $problems.Add($problem) }
+    foreach ($p in $Scenario.Pass) {
+        if ($text -notmatch $p) { $problems.Add("pass line missing: $p") }
+    }
+    foreach ($p in $Scenario.Bad) {
+        $hit = $lines | Where-Object { $_ -match $p } | Select-Object -First 1
+        if ($hit) { $problems.Add('bad line: ' + (Hide-Hex $hit.Trim())) }
+    }
     $ok = $problems.Count -eq 0
     if ($ok) { Write-Host "  PASS $name" } else { Write-Host "  FAIL $name"; foreach ($p in $problems) { Write-Host "    $p" } }
     return [pscustomobject]@{ Name = $name; Ok = $ok; Problems = $problems; Out = $outPath }
@@ -1138,6 +1265,7 @@ function Show-StandPlan {
     }
     Write-Host ('dry run: deploy: ' + (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'deploy' -Stand $Stand -Backup $script:HeadBackup)))
     foreach ($s in $Picked) {
+        if ($s.Partner) { Write-Host "dry run: $($s.Name) also checks $($s.Partner.Name)" }
         $planned = Get-ScenarioRun -Scenario $s -Tag $Tag -Stand $Stand
         Write-Host ("dry run: scenario $($s.Name) profile: " +
             (Format-StandCommand 'python' (Get-HeadToolArgs -Command 'profile' -Stand $Stand -Backup $script:HeadBackup)))
@@ -1160,15 +1288,38 @@ function Invoke-Stand {
     $exe = Join-Path $Stand 'bin\AnomalyCoopDX11AVX.exe'
     $mark = Get-StandMarkPath $Mode
     $ofKind = @($Scenarios | Where-Object { $script:StandKind -eq 'gamma' -or @($_.Kinds) -contains $script:StandKind })
+    if ($Only) {
+        $Only = @($Only -split "," | ForEach-Object { $_.Trim() })
+        $available = @($ofKind | ForEach-Object { $_.Name })
+        foreach ($name in $Only) {
+            if ($name -notin $available) { throw "unknown or unavailable scenario in -Only: '$name'" }
+        }
+    }
     $picked = @($ofKind | Where-Object { -not $Only -or $Only -contains $_.Name })
     if ($picked.Count -eq 0) { throw "no scenario picked for the $($script:StandKind) stand (-Only $($Only -join ','))" }
     $partial = $Only -or $NoMark
+    $expected = @($picked | ForEach-Object { $_.Name })
+    $suffix = if ($Mode -eq 'hostplay') { 'group' } else { 'server' }
+    $bolts = $picked | Where-Object Name -eq "bolts_$suffix"
+    $board = $picked | Where-Object Name -eq "sidor_board_$suffix"
+    if ($bolts -and $board) {
+        $picked = @(foreach ($item in $picked) {
+            if ($item -eq $board) { continue }
+            if ($item -eq $bolts) {
+                $item = $item.Clone()
+                $item.Args = '-WithSidor'
+                $item.Partner = $board
+            }
+            $item
+        })
+    }
     if ($DryRun) {
         Show-StandPlan -Mode $Mode -Picked $picked -Tag $Tag -Stand $Stand -Exe $exe -NoMark:$partial
         return 0
     }
     if (-not (Test-Path -LiteralPath $exe)) { throw "no stand exe: $exe" }
     if (Test-Path -LiteralPath $mark) { Remove-Item -LiteralPath $mark -Force } # an old mark never outlives a new run
+    if ($bolts -and $board) { Assert-SharedStandFree $Stand }
     # a plain stand's archives are links to the install's own files: proven untouched before and after the run
     if ($script:StandKind -eq 'anomaly') { Invoke-AnomalyStandCheck -Stand $Stand }
     # the stand runs HEAD: refused while either working tree has a product change or a scenario differs from HEAD
@@ -1188,6 +1339,14 @@ function Invoke-Stand {
             $why = 'the runner failed on it: ' + (Hide-Hex "$_")
             Write-Host "  FAIL $($s.Name)"; Write-Host "    $why"
             $results += [pscustomobject]@{ Name = $s.Name; Ok = $false; Problems = @($why); Out = $null }
+        }
+        # Later scenarios clear every probe. Stop before they can erase another run or a conflict.
+        if ($s.Partner) { Assert-SharedStandFree $Stand }
+    }
+    # A guard/setup failure can end a shared run before either judge. Never infer a pass for its partner.
+    foreach ($name in $expected) {
+        if (@($results | Where-Object Name -eq $name).Count -ne 1) {
+            $results += [pscustomobject]@{ Name = $name; Ok = $false; Problems = @('missing or duplicate verdict'); Out = $null }
         }
     }
     $failed = @($results | Where-Object { -not $_.Ok })
@@ -1217,7 +1376,7 @@ function Invoke-Stand {
             return 1
         }
     }
-    Write-GateMark -Mode $Mode -Exe $exe -Names @($results | ForEach-Object { $_.Name }) -Head $head
+    Write-GateMark -Mode $Mode -Exe $exe -Names $expected -Head $head
     Write-Host "stand_${Mode}: PASS ($($results.Count) scenarios)"
     return 0
 }
