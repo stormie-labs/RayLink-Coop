@@ -213,3 +213,12 @@ def test_cannot_resume_a_different_verified_archive(work, monkeypatch):
     public.verified["zip_sha256"] = "0" * 64
     with pytest.raises(release.Refused):
         public.publish()
+
+
+def test_dev_snapshot_passes_exact_message_without_a_file(work, monkeypatch):
+    public = Public(work, "dev", monkeypatch)
+    public.draft()
+    commands = [args for args in public.calls if args[:2] == ["git", "commit-tree"]]
+    assert commands == [["git", "commit-tree", TREE, "-p", BASE,
+                         "-m", public.n.engine_title, "-m", "Source tree: " + NEW]]
+    assert not (work / public.n.work / "engine-source.txt").exists()
