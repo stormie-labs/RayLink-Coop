@@ -156,25 +156,32 @@ end
 
 local ANOMALY_CLEAR = 2
 
--- One broad query encloses all three rows of overlapping clearance spheres.
-local function lane_in_anomaly(p, forward)
-	local mid = vector():set(p.x + forward.x * 14, p.y, p.z + forward.z * 14)
-	local found = false
+-- The centre spheres cover the required half-width even halfway between samples.
+-- An anomaly in an outer row only costs preference. Keep checking the centre.
+local function lane_clearance(p, forward)
+	local mid = lane_point(p, forward, 14, 0)
+	local clear, wide = true, true
 	level.iterate_nearest(mid, math.sqrt(16 * 16 + MARGIN * MARGIN) + ANOMALY_CLEAR, function(obj)
 		if obj:is_anomaly() then
 			for d = -2, 30, 2 do
-				for _, x in ipairs({-MARGIN, 0, MARGIN}) do
-					if obj:inside(lane_point(p, forward, d, x), ANOMALY_CLEAR) then found = true; return true end
+				if obj:inside(lane_point(p, forward, d, 0), ANOMALY_CLEAR) then
+					clear = false
+					return true
 				end
+				if wide and (obj:inside(lane_point(p, forward, d, -MARGIN), ANOMALY_CLEAR)
+					or obj:inside(lane_point(p, forward, d, MARGIN), ANOMALY_CLEAR)) then wide = false end
 			end
 		end
 		return false
 	end)
-	return found
+	return clear, wide
 end
 
 -- A flat car spot 6 m from `origin` whose lane leads away from it: straight out first, then up to 67.5 degrees off.
 local function find_lane(origin, ignore)
+	-- Both peers use the same order and rounded origin. Keep the first valid
+	-- lane while looking for extra return clearance in this single pass.
+	local first, first_lv, first_h
 	for i = 0, 15 do
 		local angle = i * math.pi / 8
 		local rx, rz = math.cos(angle), math.sin(angle)
@@ -188,12 +195,18 @@ local function find_lane(origin, ignore)
 				for _, k in ipairs({0, 1, -1, 2, -2, 3, -3}) do
 					local h = base + k * math.pi / 8
 					local forward = heading_forward(h)
-					if runway(pos, forward, ignore) and not lane_in_anomaly(pos, forward)
-						and return_space(pos, forward, ignore) then return pos, lv, h end
+					if runway(pos, forward, ignore) then
+						local clear, wide = lane_clearance(pos, forward)
+						if clear then
+							if wide and return_space(pos, forward, ignore) then return pos, lv, h end
+							if not first then first, first_lv, first_h = pos, lv, h end
+						end
+					end
 				end
 			end
 		end
 	end
+	return first, first_lv, first_h
 end
 
 local function spawn_car(origin, body)
