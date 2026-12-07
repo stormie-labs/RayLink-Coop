@@ -153,4 +153,6 @@ def test_combine_timestamps_partition_the_existing_pass():
         begin = body.index(f"MarkPass(Pass::{name}, true)", start)
         end = body.index(f"MarkPass(Pass::{name}, false)", begin)
         assert begin < body.index(operation) < end
+        if name == "Reflections":
+            assert begin < body.index("phase_ssfx_ssr();") < body.index("phase_ssfx_water_blur();") < end
         start = end
