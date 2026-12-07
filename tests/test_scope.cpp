@@ -169,6 +169,8 @@ constexpr Row kExpected[] = {
 	{Msg::VehicleSeat, kMap},
 	{Msg::VehicleInput, kMap},
 	{Msg::VehicleState, kMap},
+	{Msg::VoiceFrame, kMap},
+	{Msg::VoiceAudio, kMap},
 };
 
 std::string verdict(const std::string& what, bool ok)

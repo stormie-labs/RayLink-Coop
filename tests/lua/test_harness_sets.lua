@@ -137,6 +137,13 @@ if type(env.W5_ROLES) == "table" then
 		env.MACHINES, env.QUEUE = {}, {}
 		local M = env.machine(role, nil, { w5 = true })
 		env.start_game(M)
+		check(type(M.env.coop.sync.request) == "function" and type(M.env.coop.sync.handler) == "function",
+			"w5 " .. role .. ": native sync request/handler are available")
+		if role == "coopc" or role == "srvc" then
+			local proxy = role == "coopc" and 500 or 700
+			check(M.env.coop.to_host_id(0) == proxy and M.env.coop.to_local_id(proxy) == 0,
+				"w5 " .. role .. ": the player's actor maps to its actual character proxy")
+		end
 		answers(M.env.coop_mode, role, "w5")
 		check(env.FAILS == 0, "w5 " .. role .. ": no failed harness check")
 	end
@@ -165,6 +172,30 @@ if type(env.W5_ROLES) == "table" then
 	local issues = {}
 	for _, i in ipairs(env.ISSUES) do issues[#issues + 1] = i.kind .. ": " .. i.text end
 	check(#issues == 0, "the w5 world of the roles has no fake-engine issue: " .. table.concat(issues, " | "))
+end
+
+-- Requests use the existing native fake, including asynchronous results and separate sessions.
+do
+	env.MACHINES, env.QUEUE = {}, {}
+	local opts = { files = {} }
+	local host = env.machine("cooph", nil, opts)
+	local client = env.machine("coopc", nil, opts)
+	local server = env.machine("srvw", nil, opts)
+	local player = env.machine("srvc", nil, opts)
+	local single = env.machine("single", 0, opts)
+	local co_op, dedicated, solo
+	host.env.coop.sync.handler("test.harness", function(peer, args) return true, "co-op:" .. peer .. ":" .. args.value end)
+	server.env.coop.sync.handler("test.harness", function(peer, args) return true, "server:" .. peer .. ":" .. args.value end)
+	single.env.coop.sync.handler("test.harness", function(peer, args) return true, "single:" .. peer .. ":" .. args.value end)
+	check(client.env.coop.sync.handler("test.harness", function() return true end) == false,
+		"a native client cannot register a world handler")
+	client.env.coop.sync.request("test.harness", { value = "A" }, function(ok, result) co_op = ok and result end)
+	player.env.coop.sync.request("test.harness", { value = "B" }, function(ok, result) dedicated = ok and result end)
+	single.env.coop.sync.request("test.harness", { value = "C" }, function(ok, result) solo = ok and result end)
+	check(co_op == nil and dedicated == nil and solo == nil, "native request callbacks wait for engine delivery")
+	env.pump()
+	check(co_op == "co-op:1:A" and dedicated == "server:1:B" and solo == "single:0:C",
+		"native requests preserve authenticated peer, result, callbacks and session isolation")
 end
 
 done("HARNESS_SETS")

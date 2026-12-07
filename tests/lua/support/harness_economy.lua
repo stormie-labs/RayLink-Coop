@@ -343,6 +343,21 @@ function make_world(peer)
 		},
 	}
 
+	W.coop.current_entity_name = function(id)
+		local se = W.SE[id]
+		return se and se:name()
+	end
+	W.coop.inventory_item_names = function(actor_id, ids, names)
+		if actor_id ~= 0 or ids == names then return false end
+		for i, id in ipairs(W.INV) do
+			ids[i] = id
+			local se = W.SE[id]
+			names[i] = se and se:name() or false
+		end
+		for i = #ids, #W.INV + 1, -1 do ids[i], names[i] = nil, nil end
+		return true
+	end
+
 	-- stock _g: se_save_var / se_load_var
 	W.alife_storage_manager = {
 		get_state = function() return W.MDATA end,

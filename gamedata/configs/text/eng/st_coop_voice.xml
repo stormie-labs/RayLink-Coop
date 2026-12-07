@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_mm_coop_coop_player_voice_enabled">
+		<text>Voice chat</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_enabled_desc">
+		<text>Hear nearby players and use your microphone. Turning this off also stops receiving voice.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_hud">
+		<text>Show who is speaking</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_hud_desc">
+		<text>Show active speakers beside the minimap.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mute">
+		<text>Mute my microphone</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mute_desc">
+		<text>Keep listening without sending your voice.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mode">
+		<text>Microphone activation</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mode_desc">
+		<text>Hold the assigned key or transmit automatically above the threshold.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_input">
+		<text>Microphone</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_input_desc">
+		<text>Select an input device.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_output">
+		<text>Voice playback</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_output_desc">
+		<text>Select where you hear other players.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_volume">
+		<text>Voice volume</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_volume_desc">
+		<text>Adjust other players separately from game sounds.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_threshold">
+		<text>Activation threshold</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_threshold_desc">
+		<text>For automatic activation. Raise this if background noise triggers the microphone.</text>
+	</string>
+	<string id="kb_coop_voice">
+		<text>Co-op voice chat (hold)</text>
+	</string>
+	<string id="st_coop_voice_controls">
+		<text>Assign the voice key under Controls &gt; Common.</text>
+	</string>
+	<string id="st_coop_voice_default">
+		<text>Windows default</text>
+	</string>
+	<string id="st_coop_voice_ptt">
+		<text>Push to talk</text>
+	</string>
+	<string id="st_coop_voice_vad">
+		<text>Voice activation</text>
+	</string>
+	<string id="st_coop_voice_self">
+		<text>You are speaking</text>
+	</string>
+	<string id="st_coop_voice_input_error">
+		<text>Check microphone</text>
+	</string>
+	<string id="st_coop_voice_output_error">
+		<text>Check audio output</text>
+	</string>
+	<string id="st_coop_voice_transport_error">
+		<text>Voice not sent</text>
+	</string>
+	<string id="st_coop_voice_missing_key">
+		<text>Set a voice key</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_test">
+		<text>Hear my voice</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_test_desc">
+		<text>Play back the transmitted voice. Nearby players can still hear you. Use headphones.</text>
+	</string>
+</string_table>

@@ -20,6 +20,7 @@ local PLAYER = {
 
 local function install_pda(M, set, overrides)
 	local e = M.env
+	e.coop.to_host_id = function(id) return id == 0 and M.role == "client" and (499 + M.self_peer) or id end
 	modes.install(load_script(M, "coop_mode"), set, overrides)
 	local unl = {}
 	M.unl, M.shown, M.achv = unl, {}, {}
@@ -113,9 +114,11 @@ for _, flag in ipairs({ false, true }) do
 
 	-- a server player opens an article himself: up with no name (the world server takes his own from his peer)
 	A.env.ui_pda_encyclopedia_tab.unlock_article(ARTICLE2)
-	local pu = sent_to(A, "quests.ency")
-	check(#pu == 1 and pu[1].target == 0 and pu[1].t.s == ARTICLE2 and pu[1].t.n == nil,
-		label .. ": a server player's own article goes up without a name of his choosing")
+	local requests = A.sync_native.outbox
+	local request = requests[#requests]
+	check(#sent_to(A, "quests.ency") == 0 and request and request.to == 0
+		and request.msg.name == "quests.ency" and request.msg.args.s == ARTICLE2 and request.msg.args.n == nil,
+		label .. ": a server player's own article uses native request without a name of his choosing")
 	pump()
 	check(W.unl[ARTICLE2] == true and W.shown[#W.shown].nick == "Ann" and B.unl[ARTICLE2] == true,
 		label .. ": the world server names him by his peer and tells the other player")

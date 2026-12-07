@@ -1,6 +1,6 @@
 -- coop_mods_item_state asks the engine only what can change, and every result stays the same.
--- The per-frame walk of the player's inventory takes one ALife simulator for the whole walk (alife_object asked alife()
--- for every item), and asks coop.released_after about a walked item only when the engine's count of noted releases
+-- The per-frame walk reads ids and current server names in one native inventory snapshot, and asks
+-- coop.released_after about a walked item only when the engine's count of noted releases
 -- (coop.release_serial) moved since a walk proved the item's instance tick not released: with the count still, the
 -- engine's answer cannot have changed. An engine without the count is asked for every item, as before.
 -- An object that comes online and is not an inventory item, of which this script holds nothing (no rider record, no
@@ -54,6 +54,18 @@ local function engine(w, with_serial)
 		return last ~= nil and last ~= false and last > tick
 	end
 	w.coop.release_serial = with_serial and function() count("coop.release_serial") return e.serial end or nil
+	w.coop.inventory_item_names = function(actor_id, ids, names)
+		count("coop.inventory_item_names")
+		e.in_snapshot = true
+		for i, id in ipairs(w.INV) do
+			ids[i] = id
+			local se = w.SE[id]
+			names[i] = se and se:name() or false
+		end
+		e.in_snapshot = false
+		for i = #ids, #w.INV + 1, -1 do ids[i], names[i] = nil, nil end
+		return true
+	end
 	local base = w.alife
 	w.alife = function()
 		count("alife")
@@ -83,7 +95,7 @@ end
 local function counted_entity(w, id)
 	local e, se = w.ENGINE, w.SE[id]
 	local name = se.name
-	se.name = function(self) e.count("se:name") return name(self) end
+	se.name = function(self) if not e.in_snapshot then e.count("se:name") end return name(self) end
 end
 
 -- A carried item: its entity, its game object (an inventory item) in the actor's inventory.
@@ -275,16 +287,15 @@ for _, name in ipairs(modes.names()) do
 			for _ = 1, 3 do tick(m, 16) end
 		end
 		local t = calls(quiet)
-		local unstamped = N - 5
 		check(c(t, "coop.released_after") == 0,
 			"a steady walk asks coop.released_after about no item (" .. c(t, "coop.released_after") .. ")")
-		check(c(t, "alife") == 1 and c(t, "sim:object") == unstamped and c(t, "se:name") == unstamped,
-			string.format("one ALife simulator per walk, one lookup and one name per unstamped item (%d, %d, %d)",
+		check(c(t, "alife") == 0 and c(t, "sim:object") == 0 and c(t, "se:name") == 0,
+			string.format("no per-item ALife or name calls through Lua (%d, %d, %d)",
 				c(t, "alife"), c(t, "sim:object"), c(t, "se:name")))
-		check(c(t, "obj:name") == 0 and c(t, "obj:id") == N,
-			string.format("the walk takes each game object's id and never its name (%d, %d)", c(t, "obj:id"), c(t, "obj:name")))
+		check(c(t, "coop.inventory_item_names") == 1 and c(t, "obj:name") == 0 and c(t, "obj:id") == 0,
+			"one native inventory snapshot supplies every id and current server name")
 		local tp = calls(still)
-		check(c(tp, "coop.released_after") == N and c(tp, "alife") == 1,
+		check(c(tp, "coop.released_after") == N and c(tp, "coop.inventory_item_names") == 1,
 			string.format("an engine without the count: coop.released_after for every item, as before (%d)",
 				c(tp, "coop.released_after")))
 		release(quiet, 5000) -- an entity elsewhere

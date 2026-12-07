@@ -47,6 +47,17 @@ local function slide(id, link)
 	return { id = "slide_" .. id, type = "slide", link = link, text = "ui_mm_menu_" .. id, size = { 512, 50 } }
 end
 
+local function devices(input)
+	local options = { { "-1", "st_coop_voice_default" } }
+	local api = rawget(_G, "coop")
+	if api then
+		for _, device in ipairs(api.voice_devices(input)) do
+			if device.id >= 0 then options[#options + 1] = { tostring(device.id), device.name } end
+		end
+	end
+	return options
+end
+
 function build_page()
 	return {
 		id = "coop", gr = {
@@ -60,6 +71,17 @@ function build_page()
 				flag("player_spots", true),
 				flag("chat_feed", true),
 				flag("actor_voice", true),
+				check("voice_enabled", "coop_voice"),
+				flag("voice_hud", true),
+				check("voice_mute", "coop_voice_mute"),
+				check("voice_test", "coop_voice_loopback"),
+				{ id = "voice_mode", type = "list", val = 0, cmd = "coop_voice_mode", no_str = true,
+					content = { { "0", "st_coop_voice_ptt" }, { "1", "st_coop_voice_vad" } } },
+				{ id = "voice_note", type = "desc", text = "st_coop_voice_controls", clr = { 255, 200, 200, 200 } },
+				{ id = "voice_input", type = "list", val = 0, cmd = "coop_voice_input", no_str = true, content = { devices, true } },
+				{ id = "voice_output", type = "list", val = 0, cmd = "coop_voice_output", no_str = true, content = { devices, false } },
+				{ id = "voice_volume", type = "track", val = 2, cmd = "coop_voice_volume", min = 0, max = 100, step = 1 },
+				{ id = "voice_threshold", type = "track", val = 2, cmd = "coop_voice_threshold", min = 1, max = 10000, step = 1 },
 				-- HUD v2 (docs\HUD_V2.md): the compass bar, its field of view, where the ping key is
 				flag("compass_hud", true),
 				{ id = "compass_fov", type = "list", val = 0, def = "160", no_str = true,
@@ -156,6 +178,8 @@ function apply_player_flags()
 	if compass and compass.set_fov then pcall(compass.set_fov, player_value("compass_fov", "160")) end
 	local chat = rawget(_G, "coop_core_chat")
 	if chat and chat.set_feed_enabled then pcall(chat.set_feed_enabled, player_flag("chat_feed")) end
+	local voice = rawget(_G, "coop_hud_voice")
+	if voice then voice.set_enabled(player_flag("voice_hud")) end
 	local net = rawget(_G, "coop_hud_netgraph")
 	if net and net.set_enabled then pcall(net.set_enabled, player_flag("netgraph", false)) end
 end

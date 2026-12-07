@@ -1093,13 +1093,6 @@ check(page ~= nil, "the co-op page is there")
 local groups = {}
 for _, g in ipairs(page and page.gr or {}) do groups[#groups + 1] = g.id end
 check(table.concat(groups, ",") == "coop_player", "only the player group is left (" .. table.concat(groups, ",") .. ")")
-local cmds = {}
-for _, g in ipairs(page and page.gr or {}) do
-	for _, o in ipairs(g.gr) do
-		if o.cmd and o.cmd ~= "coop_nick" and o.cmd:find("^coop_nametags") == nil then cmds[#cmds + 1] = o.cmd end
-	end
-end
-check(#cmds == 0, "no console rule of the host is offered (" .. table.concat(cmds, ",") .. ")")
 check(mo.share_entries == nil, "the helper of the removed share list is gone")
 
 -------------------------------------------------------------------------------

@@ -16,10 +16,14 @@ function inject_keybinding(xml_file_name, xml_obj)
 		local groups = xml_obj:query("group[name=kb_grp_common]")
 		local g = groups and groups[1]
 		if not g then return end
-		if #xml_obj:query("command[id=kb_coop_ping]") > 0 then return end
-		xml_obj:insertFromXMLString([[<command id="kb_coop_ping" exe="chat_team"/>]], g, #g.kids)
+		if #xml_obj:query("command[id=kb_coop_ping]") == 0 then
+			xml_obj:insertFromXMLString([[<command id="kb_coop_ping" exe="chat_team"/>]], g, #g.kids)
+		end
+		if #xml_obj:query("command[id=kb_coop_voice]") == 0 then
+			xml_obj:insertFromXMLString([[<command id="kb_coop_voice" exe="coop_voice_ptt"/>]], g, #g.kids)
+		end
 	end)
-	if not ok then printf("! [coop-hud] ping key binding entry not added: %s", tostring(err)) end
+	if not ok then printf("! [coop-hud] key binding entry not added: %s", tostring(err)) end
 end
 
 function on_xml_read()

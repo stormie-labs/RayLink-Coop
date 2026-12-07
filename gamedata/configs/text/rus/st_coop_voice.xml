@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="ui_mm_coop_coop_player_voice_enabled">
+		<text>Голосовой чат</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_enabled_desc">
+		<text>Позволяет слышать игроков рядом и говорить с ними. При отключении чат перестанет принимать и передавать звук.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_hud">
+		<text>Показывать говорящих</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_hud_desc">
+		<text>Рядом с миникартой появятся имена тех, кто сейчас говорит.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mute">
+		<text>Выключить мой микрофон</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mute_desc">
+		<text>Вы слышите остальных, ваш голос не передаётся.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mode">
+		<text>Включение микрофона</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_mode_desc">
+		<text>Говорите при нажатой клавише или включайте передачу автоматически по громкости голоса.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_input">
+		<text>Микрофон</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_input_desc">
+		<text>Выберите устройство записи.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_output">
+		<text>Вывод голоса</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_output_desc">
+		<text>Выберите, через какое устройство слышать других игроков.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_volume">
+		<text>Громкость голосов</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_volume_desc">
+		<text>Громкость других игроков отдельно от звуков игры.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_threshold">
+		<text>Порог активации</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_threshold_desc">
+		<text>Для активации голосом. Повысьте порог, если микрофон срабатывает от фонового шума.</text>
+	</string>
+	<string id="kb_coop_voice">
+		<text>Голосовой чат коопа (удерживать)</text>
+	</string>
+	<string id="st_coop_voice_controls">
+		<text>Клавиша голоса назначается в разделе «Управление» &gt; «Общие».</text>
+	</string>
+	<string id="st_coop_voice_default">
+		<text>По умолчанию в Windows</text>
+	</string>
+	<string id="st_coop_voice_ptt">
+		<text>По нажатию</text>
+	</string>
+	<string id="st_coop_voice_vad">
+		<text>Голосом</text>
+	</string>
+	<string id="st_coop_voice_self">
+		<text>Вы говорите</text>
+	</string>
+	<string id="st_coop_voice_input_error">
+		<text>Проверьте микрофон</text>
+	</string>
+	<string id="st_coop_voice_output_error">
+		<text>Проверьте вывод звука</text>
+	</string>
+	<string id="st_coop_voice_transport_error">
+		<text>Голос не передаётся</text>
+	</string>
+	<string id="st_coop_voice_missing_key">
+		<text>Назначьте клавишу голоса</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_test">
+		<text>Слышать свой голос</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_test_desc">
+		<text>Воспроизводит ваш переданный голос. Игроки рядом тоже вас слышат. Лучше использовать наушники.</text>
+	</string>
+</string_table>

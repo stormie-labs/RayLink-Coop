@@ -3,6 +3,8 @@
 setfenv(assert(loadfile("tests/lua/support/stubs.lua")), getfenv(1))("shared") -- our_file
 dofile("tests/lua/support/stubs.d/money.lua") -- install_money_stubs: coop.money_* of the host ledger (F2 T1)
 dofile("tests/lua/support/luabind_like.lua")
+dofile("tests/lua/support/fake_sync.lua")
+local sync_machines = {}
 
 H = {}
 FAILS, PASSES = 0, 0
@@ -108,6 +110,16 @@ end
 
 -- ------------------------------------------------------------------ one machine
 function machine(role, self_peer)
+	if #MACHINES == 0 then
+		local host, client = fake_sync.machines()
+		sync_machines = { [0] = host, [1] = client }
+	end
+	local native = sync_machines[self_peer]
+	if not native then
+		native = fake_sync.join()
+		native.peer = self_peer
+		sync_machines[self_peer] = native
+	end
 	local M = { role = role, self_peer = self_peer, log = {}, handlers = {}, sent = {}, callbacks = {}, timers = {} }
 	-- the engine loads a script on the first use of its name: the Core's helper modules come that way here, into this machine
 	local env = setmetatable({}, { __index = function(_, k)
@@ -119,6 +131,8 @@ function machine(role, self_peer)
 	env._G = env
 	M.env = env
 	M.active = true
+	M.sync_native = native
+	M.stash = {}
 
 	function env.printf(fmt, ...)
 		local ok, line = pcall(string.format, fmt, ...)
@@ -303,6 +317,20 @@ function machine(role, self_peer)
 
 	-- coop engine API
 	env.coop = {
+		sync = native.sync,
+		stash_get = function(key) return M.active and M.stash[key] or nil end,
+		stash_set = function(key, value)
+			if not M.active then return false end
+			M.stash[key] = value
+			return true
+		end,
+		world_epoch = function() return M.epoch or 1 end,
+		server_link = function()
+			for _, p in ipairs(M.players or {}) do
+				if p.id == 0 then return { nick = p.nick } end
+			end
+			return { nick = M.server_nick or "Host" }
+		end,
 		is_active = function() return M.active end,
 		is_host = function() return role == "host" end,
 		is_client = function() return role == "client" end,
@@ -606,6 +634,7 @@ function load_script(M, name)
 end
 
 function pump()
+	fake_sync.pump()
 	local guard = 0
 	while #QUEUE > 0 and guard < 5000 do
 		guard = guard + 1

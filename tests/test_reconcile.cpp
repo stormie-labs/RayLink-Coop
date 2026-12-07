@@ -1059,7 +1059,7 @@ TEST(reconcile_r32_the_links_get_the_mapless_digest_and_a_map_server_compares_it
 	CHECK(mapless_row.find("reconcile::mapless(here)") != npos);
 	CHECK(mapless_row.find("items::state_digest(e, false)") != npos);
 	const std::string collect = between(src,
-	    "void collect_rows(u8 bucket, std::vector<reconcile::Row>& rows, std::vector<reconcile::Row>* mapless = nullptr)", "\n}\n");
+	    "void collect_rows(", "\n}\n");
 	CHECK(collect.find("mapless->push_back(mapless_row(e, r));") != npos);
 	// the world: its players get today's digest, its links the mapless one
 	const std::string host = between(src, "void host_reconcile()", "\n}\n");
@@ -1152,4 +1152,25 @@ TEST(reconcile_a_map_servers_item_repair_is_taken_as_its_copy_not_as_a_players_r
 	// the world answers a State repair of an item with that ItemState (the message the map server's link now takes)
 	CHECK(between(entities_source(), "void host_on_entity_request(PeerId from, Reader& r)", "\nvoid on_peer_left")
 	          .find("items::host_send_state(from, id)") != npos);
+}
+
+TEST(reconcile_missing_body_recovery_receives_only_current_positive_snapshots)
+{
+	const auto body = between(game_source("coop_snapshots.cpp"), "void client_on_snapshot(", "\n}\n");
+	const auto stale = body.find("continue; // latest wins");
+	const auto repair = body.find("spawn_commit::repair_mirror(");
+	CHECK(stale != npos && repair != npos && stale < repair);
+	const auto last_track_write = body.find("t.samples.pop_front();");
+	CHECK(last_track_write != npos && last_track_write < repair);
+	CHECK(body.find("s.health > 0.f") != npos);
+	CHECK(body.find("!world::object_here(id)") != npos);
+}
+
+TEST(reconcile_mirror_body_receipts_are_drained_in_the_existing_frame)
+{
+	const auto body = between(game_source("coop_entities.cpp"), "void frame()", "\n}\n");
+	const auto mirror = body.find("if (is_mirror() && world_up())");
+	const auto drain = body.find("spawn_commit::frame();", mirror);
+	const auto authority = body.find("if (mode().decides_here())");
+	CHECK(mirror != npos && drain != npos && mirror < drain && drain < authority);
 }

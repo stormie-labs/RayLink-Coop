@@ -727,7 +727,7 @@ TEST(limits_client_rate_rules)
 		// protocol 31: the operator's console lines (a core message, Session takes the token itself)
 		{Msg::OperatorCommand, 4, 1000}, {Msg::ContentFp, 2, 1000},
 		// F5 (F5-VEH-4): a player's seat requests and his car's input, twice their honest top rate (tests/test_vehicle_state.cpp)
-		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}};
+		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}, {Msg::VoiceFrame, 20, 20}};
 	for (const Expected& e : expected)
 	{
 		const limits::RateRule* rule = nullptr;
@@ -1280,13 +1280,13 @@ constexpr Direction kDirections[] = {
 	{Msg::VehicleSeat, kHost},
 	{Msg::VehicleInput, kClient},
 	{Msg::VehicleState, kHost},
+	{Msg::VoiceFrame, kClient}, {Msg::VoiceAudio, kHost},
 };
 } // namespace
 
 TEST(game_messages_have_direction)
 {
-	// F2 T3: the session checks the direction of every game message on receipt (msg_sender): what only the host sends
-	// kicks a client that sends it, what only clients send is ignored by a client. In F0 only the join lifecycle had one.
+	// A client sending a host-only message is kicked. Clients ignore client-only messages.
 	for (const Direction& d : kDirections)
 		CHECK_EQ(std::string(msg_name(d.type)) + ": " + sender_name(msg_sender(d.type)),
 		    std::string(msg_name(d.type)) + ": " + sender_name(d.sender));

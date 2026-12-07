@@ -119,6 +119,13 @@ local proxy = Hm.new_obj(500, "coop_player_avatar", vec(4, 0, 0), { _stalker = t
 local host_av = Cm.new_obj(500, "coop_player_avatar", vec(0, 0, 0), { _stalker = true }) -- host's character on the client
 Hm.players = { { id = 0, is_self = true, avatar_id = 0 }, { id = 1, is_self = false, avatar_id = 500 } }
 Cm.players = { { id = 1, is_self = true, avatar_id = 0 }, { id = 0, is_self = false, avatar_id = 500 } }
+-- This client's local actor 0 is the host's character proxy 500, and vice versa.
+Cm.env.coop.to_host_id = function(id)
+	if id == 0 then return 500 end
+	if id == 500 then return 0 end
+	return id
+end
+Cm.env.coop.to_local_id = Cm.env.coop.to_host_id
 Cm.actor._pos = vec(4, 0, 0) -- the client stands at the trader
 boot(Hm)
 boot(Cm)

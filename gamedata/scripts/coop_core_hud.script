@@ -723,53 +723,20 @@ function corner_place(L, m, bw, h)
 	return x, y
 end
 
--- The minimap of the game's HUD: the stock zone map of the main window, nil while it is off (the option
--- video/hud/show_minimap, or a mod's key that sets `disabled`) or there is no main window. Globals by rawget: an exe or a
--- menu without them has no minimap.
-local function zone_map()
-	local am = rawget(_G, "ActorMenu")
-	local main = am and am.get_maingame and am.get_maingame()
-	local zm = main and main.UIZoneMap
-	if not zm or zm.disabled then return nil end
-	return zm
-end
-
--- Its rect on the screen (units of 1024x768): the round map and its frame (background, compass, clock) together, as the
--- XML of the running build of mods put them (CUIZoneMap::Init). Both are top-level windows of the zone map, so the
--- absolute rect is the window rect with its alignment. nil: nothing drawn.
-function minimap_rect(zm)
-	local rect = rawget(_G, "Frect")
-	if not (zm and rect) then return nil end
-	local out
-	for _, part in ipairs({ zm:Background(), zm:MapFrame() }) do
-		local r = rect():set(0, 0, 0, 0)
-		part:GetAbsoluteRect(r)
-		if r.x2 > r.x1 and r.y2 > r.y1 then
-			if not out then
-				out = { l = r.x1, t = r.y1, r = r.x2, b = r.y2 }
-			else
-				out.l, out.t = math_min(out.l, r.x1), math_min(out.t, r.y1)
-				out.r, out.b = math_max(out.r, r.x2), math_max(out.b, r.y2)
-			end
-		end
-	end
-	return out
-end
-
 -- Bumped when the game UI may have moved the minimap: a resolution change rebuilds the main window, an option change
 -- may switch it. The panel reads the rect again on its next refresh, never in a frame.
 local minimap_gen = 0
 
 -- The minimap's rect the panel avoids, read again only when minimap_gen moved, the screen changed (Relayout) or the
 -- minimap was switched on or off (one field read at the 2 Hz refresh: a mod's key toggles `disabled` without a callback).
-function UICoopParty:Minimap()
-	local ok, zm = pcall(zone_map)
+function visible_minimap(self)
+	local ok, zm = pcall(K.zone_map)
 	if not ok then zm = nil end
 	local on = zm ~= nil
 	if self.mm_gen ~= minimap_gen or self.mm_on ~= on then
 		self.mm_gen, self.mm_on, self.mm = minimap_gen, on, nil
 		if on then
-			local fine, rect = pcall(minimap_rect, zm)
+			local fine, rect = pcall(K.minimap_rect, zm)
 			if fine then
 				self.mm = rect
 			else
@@ -789,7 +756,7 @@ function UICoopParty:Spot(n)
 	local per, cols, w, gap, bw, h = shape(S, m, n, pitch)
 	self.spot_per, self.spot_cols, self.spot_w, self.spot_gap, self.spot_bw = math_max(1, per), cols, w, gap, bw
 	local x, y = corner_place(L, m, bw, h)
-	local mm = self:Minimap()
+	local mm = visible_minimap(self)
 	if not mm or n == 0 then return x, y, pitch end
 	local row_h = uy(S.row_h)
 	local area = L.team_corner == "right" and { l = 0, t = 0, r = 1024, b = L.team_bottom }
@@ -831,7 +798,7 @@ end
 -- the stock NPC companions' cards and off the minimap. Returns how many rows have a place.
 function UICoopParty:ColumnSpot(n)
 	local L, m = self.L, self.m
-	local mm = self:Minimap()
+	local mm = visible_minimap(self)
 	local avoid = self.avoid
 	avoid[1] = mm
 	local slots = coop_hud_layout.column_slots(L, self.S, m, n, coop_hud_layout.npc_top(L, m, npc_cards()),
@@ -1428,11 +1395,18 @@ local function update_spots(tg)
 	spots_down = spots_down and M.is_ready()
 end
 
+-- The optional voice overlay follows the same player session as the party panel, even when that panel is hidden.
+local voice
+function register_voice_overlay(overlay)
+	voice = overlay
+end
+
 local function actor_on_update()
 	if not api then return end
 	local tg = time_global()
 	if live() then
 		if not modules_ok() then return end
+		if voice then voice.open() end
 		party_on()
 		if tg >= next_status then
 			next_status = tg + STATUS_MS
@@ -1456,11 +1430,13 @@ local function actor_on_update()
 		spots_down = false
 		if next(status) then status = {} end
 		sent.payload = nil
+		if voice then voice.close() end
 		party_off()
 	end
 end
 
 local function actor_on_net_destroy()
+	if voice then voice.close() end
 	map_call("clear")
 	spots_down = false
 	party_off()
