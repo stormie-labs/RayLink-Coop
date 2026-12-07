@@ -27,6 +27,18 @@ int main()
             D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_NONE};
         dx12::native::Texture texture;
         OK(texture.Create(device.Get(), desc, D3D12_RESOURCE_STATE_COMMON));
+        // Cache the resolved native description, including automatic mip counts.
+        dx12::native::Texture alias;
+        auto automatic = desc;
+        automatic.MipLevels = 0;
+        OK(alias.Create(device.Get(), automatic, D3D12_RESOURCE_STATE_COMMON));
+        CHECK(alias.Description().MipLevels == alias.Get()->GetDesc().MipLevels);
+        CHECK(alias.Description().MipLevels > 2);
+        OK(alias.Attach(texture.Get(), D3D12_RESOURCE_STATE_COMMON));
+        CHECK(FAILED(alias.Attach(nullptr, D3D12_RESOURCE_STATE_COMMON)));
+        CHECK(alias.Description().MipLevels == 2 && alias.Description().Format == desc.Format);
+        auto moved = std::move(alias);
+        CHECK(moved.Description().SampleDesc.Count == 1 && moved.Description().DepthOrArraySize == 2);
         OK(frames.Begin(0));
         OK(texture.Transition(frames, D3D12_RESOURCE_STATE_COPY_DEST, 3));
         OK(frames.Submit());
