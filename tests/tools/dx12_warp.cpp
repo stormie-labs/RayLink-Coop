@@ -1,5 +1,6 @@
 // Standalone Windows SDK test. No engine or AMD runtime is needed.
 #include "Device.h"
+#include "../xrRenderDX10/dx10ConstantRanges.h"
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <cstdio>
@@ -156,11 +157,56 @@ int main(int argc, char** argv)
                     CHECK(dx12::BeforeResize(true));
                     CHECK(chain->ResizeBuffers(2, desc.Width + size * 17, desc.Height + size * 9, desc.Format, 0));
                 }
+                // Exercise the production arena through submission, resize and device recreation.
+                const UINT64 epoch = dx12::ConstantGeneration();
+                if (!epoch) return 1;
+                unsigned shadow[4] = {frame, 1, 2, 3};
+                dx12::ConstantRange first{}, second{};
+                if (dx12::UploadConstant(first, shadow, sizeof shadow) != S_OK) return 1;
+                shadow[1] = 99;
+                if (dx12::UploadConstant(second, shadow, sizeof shadow) != S_OK) return 1;
+                if (first.first || second.first != 16 || second.count != 16 ||
+                    first.buffer != second.buffer || !second.current(epoch)) return 1;
+                ComPtr<ID3D11DeviceContext1> ranged;
+                CHECK(context.As(&ranged));
+                ranged->VSSetConstantBuffers1(0, 1, &second.buffer, &second.first, &second.count);
+                ComPtr<ID3D11Buffer> bound;
+                UINT boundFirst = 0, boundCount = 0;
+                ranged->VSGetConstantBuffers1(0, 1, &bound, &boundFirst, &boundCount);
+                if (bound.Get() != second.buffer || boundFirst != second.first || boundCount != second.count)
+                    return 1;
+                D3D11_BUFFER_DESC copy{};
+                first.buffer->GetDesc(&copy);
+                copy.Usage = D3D11_USAGE_STAGING;
+                copy.BindFlags = copy.MiscFlags = 0;
+                copy.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                ComPtr<ID3D11Buffer> snapshots;
+                CHECK(device->CreateBuffer(&copy, nullptr, &snapshots));
+                if (!frame)
+                {
+                    unsigned char block[65536]{};
+                    dx12::ConstantRange extra{};
+                    for (UINT i = 1; i < copy.ByteWidth / sizeof block; ++i)
+                        if (dx12::UploadConstant(extra, block, sizeof block) != S_OK) return 1;
+                    if (dx12::UploadConstant(extra, block, sizeof block) != S_FALSE) return 1;
+                }
+                context->CopyResource(snapshots.Get(), first.buffer);
                 const float rgba[] = {float(frame & 1), float((frame >> 1) & 1), 0, 1};
                 context->ClearRenderTargetView(view.Get(), rgba);
                 const UINT index = images->GetCurrentBackBufferIndex();
                 visited |= 1u << index;
                 CHECK(dx12::Submit(chain.Get()));
+                if (second.current(dx12::ConstantGeneration())) return 1;
+                ComPtr<ID3D11Buffer> stale;
+                context->VSGetConstantBuffers(0, 1, &stale);
+                if (stale) return 1;
+                D3D11_MAPPED_SUBRESOURCE data{};
+                CHECK(context->Map(snapshots.Get(), 0, D3D11_MAP_READ, 0, &data));
+                const auto* words = static_cast<const unsigned*>(data.pData);
+                const bool valid = words[0] == frame && words[1] == 1 && words[3] == 3 &&
+                    words[64] == frame && words[65] == 99 && words[67] == 3;
+                context->Unmap(snapshots.Get(), 0);
+                if (!valid) return 1;
                 if (frame >= 6)
                 {
                     ComPtr<ID3D12Resource> image;
