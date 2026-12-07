@@ -2,7 +2,7 @@
 import re
 import subprocess
 import unittest
-from native_slice import ROOT, TOKENS, build, scratch
+from native_slice import ROOT, TOKENS, build, definition, scratch
 
 
 def code_only(source):
@@ -36,8 +36,7 @@ class ConstantUploads(unittest.TestCase):
         self.assertIn("dx12::BindAll(RCache, HW.pContext)", cache)
         for stage, name in zip(("VS", "PS", "GS", "HS", "DS", "CS"),
                                ("Vertex", "Pixel", "Geometry", "Hull", "Domain", "Compute")):
-            methods = f"&ID3D11DeviceContext1::{stage}SetConstantBuffers1, &ID3D11DeviceContext::{stage}SetConstantBuffers"
-            self.assertIn(f"add(cache.m_a{name}Constants, i, context, {methods})", module)
+            self.assertIn(f"BindStage(cache.m_a{name}Constants, context, &Context::{stage}SetConstantBuffers)", module)
         runtime = (dx / "dx10R_Backend_Runtime.h").read_text(encoding="latin1")
         self.assertNotIn("BindRange(", code_only(runtime))
         self.check_draws(runtime)
@@ -48,9 +47,14 @@ class ConstantUploads(unittest.TestCase):
         self.assertEqual([call[1] for call in calls], ["Dispatch"])
         self.assertLess(restore, calls[0].start())
         ui = code_only((layers / "xrRender/dxImGuiRender.cpp").read_text(encoding="latin1"))
-        self.assertLess(ui.index("dx12::ScopedVertexConstants"), ui.index("ImGui_ImplDX11_RenderDrawData"))
-        self.assertIn("VSGetConstantBuffers1", module)
-        self.assertIn("VSSetConstantBuffers1", module)
+        # DX12 records on its own list. A legacy UI draw here would overwrite VS b0 offsets.
+        render = ui.split("void dxImGuiRender::Render(", 1)[1].split("void dxImGuiRender::OnDeviceCreate", 1)[0]
+        native, legacy = render.split("#elif defined(USE_DX11)", 1)
+        self.assertIn("#if defined(RAYLINK_DX12)", native)
+        self.assertIn("dx12::RenderOverlay(data)", native)
+        self.assertNotIn("HW.pContext", native)
+        self.assertIn("ImGui_ImplDX11_RenderDrawData(data)", legacy)
+
 
     def test_rejects_missing_calls_and_stale_flushes(self):
         valid = " ".join(f"constants.flush(); /* marker */ HW.pContext->{op}();"
@@ -67,128 +71,110 @@ class ConstantUploads(unittest.TestCase):
             with self.subTest(source=invalid), self.assertRaises(AssertionError):
                 self.check_draws(invalid)
 
-    def test_stage_batches(self):
-        include = ROOT / "engine/src/Layers/xrRenderDX12"
-        with scratch("constant_batches") as work:
-            source = work / "batches.cpp"
-            source.write_text(r"""
-#include <cassert>
+    def test_sparse_register_and_direct_rebind(self):
+        layers = ROOT / "engine/src/Layers"
+        parse = definition(layers / "xrRenderDX10/dx10r_constants.cpp",
+                           "BOOL R_constant_table::parse(void* _desc, u32 destination)")
+        equal = definition(layers / "xrRender/r_constants.cpp", "BOOL R_constant_table::equal(R_constant_table& C)")
+        source = r"""
 #include "ConstantBindings.h"
+#include <d3d12shader.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <cassert>
+#include <vector>
+using u32 = unsigned;
+using u16 = unsigned short;
+using ID3DShaderReflection = ID3D12ShaderReflection;
+using ID3DShaderReflectionConstantBuffer = ID3D12ShaderReflectionConstantBuffer;
+using D3D_SHADER_DESC = D3D12_SHADER_DESC;
+using D3D_SHADER_BUFFER_DESC = D3D12_SHADER_BUFFER_DESC;
+using D3D_SHADER_INPUT_BIND_DESC = D3D12_SHADER_INPUT_BIND_DESC;
+using Microsoft::WRL::ComPtr;
+namespace dx12 { void Require(HRESULT hr, const char*) { assert(SUCCEEDED(hr)); } }
+struct CBackend { static constexpr unsigned MaxCBuffers = 14; };
 struct Slot {
-    dx12::ConstantRange value{};
-    unsigned flushes = 0;
-    void Flush() { ++flushes; }
-    dx12::ConstantRange Binding() const { return value; }
+    int data = 0;
+    void Flush() { ++data; }
+    int* GetBuffer() { return &data; }
+    bool equal(Slot*) { return true; }
 };
-template<bool Batch = true, class SlotType, size_t N, class ContextType, class Ranges, class Whole>
-void applyStage(SlotType (&slots)[N], ContextType* ctx, Ranges ranges, Whole whole) {
-    dx12::StageBatch<Batch> batch;
-    for (UINT i = 0; i < N; ++i)
-        batch.add(slots, i, ctx, ranges, whole);
-}
-// Also instantiate against the actual SDK member signatures.
-void sdk(Slot* (&slots)[14], ID3D11DeviceContext1* ctx) {
-    applyStage(slots, ctx, &ID3D11DeviceContext1::VSSetConstantBuffers1,
-        &ID3D11DeviceContext::VSSetConstantBuffers);
-}
 struct Context {
-    unsigned calls = 0;
-    ID3D11Buffer* buffers[8]{};
-    UINT first[8]{}, count[8]{};
-    void ranges(UINT start, UINT n, ID3D11Buffer* const* b, const UINT* f, const UINT* c) {
-        ++calls;
-        for (UINT i = 0; i < n; ++i) {
-            buffers[start+i] = b[i];
-            first[start+i] = f[i];
-            count[start+i] = c[i];
-        }
-    }
-    void whole(UINT start, UINT n, ID3D11Buffer* const* b) {
-        UINT zero[8]{};
-        ranges(start, n, b, zero, zero);
+    int* slots[14]{};
+    void CSSetConstantBuffers(unsigned index, unsigned count, int* const* values) {
+        assert(index < 14 && count == 1);
+        slots[index] = *values;
     }
 };
+using ref_cbuffer = Slot*;
+struct dxRenderDeviceRender {
+    Slot item;
+    dxRenderDeviceRender* Resources = this;
+    static dxRenderDeviceRender& Instance() { static dxRenderDeviceRender obj; return obj; }
+    Slot* _CreateConstantBuffer(ID3D12ShaderReflectionConstantBuffer*) { return &item; }
+};
+unsigned dest_to_shift_value(unsigned) { return 28; }
+unsigned dest_to_cbuf_type(unsigned) { return 0x50; }
+bool p_sort(Slot* a, Slot* b) { return a < b; }
+struct R_constant_table {
+    using cb_table_record = std::pair<u32, Slot*>;
+    std::vector<cb_table_record> m_CBTable;
+    std::vector<Slot*> table;
+    unsigned destinationSeen{};
+    void parseConstants(ID3D12ShaderReflectionConstantBuffer*, unsigned dest) { destinationSeen = dest; }
+    void parseResources(ID3DShaderReflection*, UINT, unsigned) {}
+    BOOL parse(void*, u32);
+    BOOL equal(R_constant_table&);
+};
+""" + parse + "\n" + equal + r"""
 int main() {
-    int identities[5]{};
-    auto* p = reinterpret_cast<ID3D11Buffer*>(&identities[0]);
-    auto* q = reinterpret_cast<ID3D11Buffer*>(&identities[1]);
-    auto* external = reinterpret_cast<ID3D11Buffer*>(&identities[2]);
-    Slot a{{p, 1, 16, 32}}, b{{p, 1, 64, 16}}, fallback{{q, 1, 0, 0}};
-    Slot* slots[8] = {nullptr, &a, &b, nullptr, &b, &fallback, &fallback, &a};
+    const char code[] = "cbuffer Sparse : register(b7) { float4 value; };"
+        "float4 main() : SV_Target { return value; }";
+    ComPtr<ID3DBlob> blob;
+    assert(SUCCEEDED(D3DCompile(code, sizeof(code)-1, nullptr, nullptr, nullptr, "main", "ps_5_0",
+        0, 0, &blob, nullptr)));
+    ComPtr<ID3DShaderReflection> info;
+    assert(SUCCEEDED(D3DReflect(blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&info))));
+    R_constant_table table;
+    assert(table.parse(info.Get(), 1));
+    assert(table.destinationSeen == 0x70000001 && table.m_CBTable.at(0).first == 0x57);
+    auto other = table;
+    assert(other.equal(table));
+    Slot direct;
+    other.m_CBTable[0].second = &direct;
+    assert(!other.equal(table));
     Context ctx;
-    ctx.buffers[0] = ctx.buffers[3] = external;
-    auto apply = [&] { applyStage(slots, &ctx, &Context::ranges, &Context::whole); };
-    apply();
-    assert(ctx.calls == 4 && a.flushes == 2 && b.flushes == 2 && fallback.flushes == 2);
-    assert(ctx.buffers[0] == external && ctx.buffers[3] == external);
-    assert(ctx.first[1] == 16 && ctx.count[1] == 32 && ctx.first[2] == 64 && ctx.count[2] == 16);
-    assert(ctx.buffers[4] == p && ctx.buffers[5] == q && ctx.buffers[6] == q && ctx.first[7] == 16);
-    ctx.buffers[1] = external;
-    ctx.first[2] = 0;
-    ctx.buffers[7] = nullptr;
-    a.value = {q, 2, 128, 16};
-    apply();
-    assert(ctx.calls == 8 && ctx.buffers[1] == q && ctx.first[1] == 128);
-    assert(ctx.first[2] == 64 && ctx.buffers[7] == q && ctx.first[7] == 128);
-    Slot* full[8] = {&a, &b, &a, &b, &a, &b, &a, &b};
-    applyStage(full, &ctx, &Context::ranges, &Context::whole);
-    assert(ctx.calls == 9 && ctx.first[0] == 128 && ctx.first[7] == 64);
-    Slot* empty[8]{};
-    applyStage(empty, &ctx, &Context::ranges, &Context::whole);
-    assert(ctx.calls == 9);
-    Context single;
-    applyStage<false>(full, &single, &Context::ranges, &Context::whole);
-    assert(single.calls == 8);
-    for (unsigned i = 0; i < 8; ++i) {
-        assert(single.buffers[i] == ctx.buffers[i]);
-        assert(single.first[i] == ctx.first[i] && single.count[i] == ctx.count[i]);
-    }
+    ctx.slots[3] = &direct.data;
+    dx12::BindCompute(&ctx, table.m_CBTable, 15);
+    Slot* slot = table.m_CBTable[0].second;
+    assert(ctx.slots[7] == &slot->data && slot->data == 1);
+    ctx.slots[7] = &direct.data;
+    Slot* slots[14]{};
+    slots[7] = slot;
+    dx12::BindStage(slots, &ctx, &Context::CSSetConstantBuffers);
+    assert(ctx.slots[7] == &slot->data && slot->data == 2 && ctx.slots[3] == &direct.data);
 }
-""", encoding="ascii")
-            exe = work / "batches.exe"
-            build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [source], exe, [include])
-            subprocess.run([exe], check=True, timeout=30)
+"""
+        with scratch("sparse_constants") as work:
+            unit = work / "sparse.cpp"
+            unit.write_text(source, encoding="utf-8")
+            exe = work / "sparse.exe"
+            build(work, "cl /nologo /EHsc /std:c++17 /DRAYLINK_DX12", [unit], exe,
+                  [layers / "xrRenderDX12"], ["d3dcompiler.lib"])
+            subprocess.run([exe], cwd=work, check=True, timeout=30)
 
-
-    def test_ranges(self):
-        include = ROOT / "engine/src/Layers/xrRenderDX12"
+    def test_native_snapshots(self):
+        dx = ROOT / "engine/src/Layers/xrRenderDX12"
+        native, scene = dx / "Native", dx / "Scene"
+        units = [ROOT / "tests/tools/test_dx12_upload_native.cpp"]
+        units.extend(native / f"{name}.cpp" for name in ("Frames", "Bindings", "Pipelines", "Texture", "Dds"))
+        units.extend(scene / f"{name}.cpp" for name in ("Recorder", "Resources", "Transfers", "Constants"))
         with scratch("constant_ranges") as work:
-            source = work / "ranges.cpp"
-            source.write_text(r"""
-#include <d3d11_1.h>
-#include <cassert>
-#include <cstring>
-#include "ConstantBindings.h"
-int main() {
-    unsigned char page[1024];
-    std::memset(page, 0xa5, sizeof page);
-    unsigned char shadow[272]{};
-    shadow[271] = 42;
-    UINT used = 0;
-    dx12::ConstantRange a{}, b{};
-    assert(!a.current(1));
-    assert(a.append(1, page, sizeof page, used, shadow, sizeof shadow));
-    assert(a.current(1) && !a.current(2));
-    assert(a.first == 0 && a.count == 32 && used == 512);
-    shadow[0] = 7;
-    assert(b.append(1, page, sizeof page, used, shadow, sizeof shadow));
-    assert(b.first == 32 && b.count == 32 && used == 1024);
-    assert(page[0] == 0 && page[512] == 7);
-    assert(page[271] == 42 && page[783] == 42);
-    for (unsigned i = sizeof shadow; i < 512; ++i)
-        assert(page[i] == 0 && page[512 + i] == 0);
-    assert(!b.append(1, page, sizeof page, used, shadow, sizeof shadow));
-    assert(used == 1024 && page[0] == 0);
-    used = 0;
-    assert(!a.append(2, page, sizeof page, used, shadow, 0));
-    assert(!a.append(2, page, sizeof page, used, shadow, 65537));
-    assert(a.append(2, page, sizeof page, used, shadow, sizeof shadow));
-    assert(a.current(2) && page[0] == 7 && page[271] == 42);
-}
-""", encoding="ascii")
             exe = work / "ranges.exe"
-            build(work, "cl /nologo /EHsc /std:c++17", [source], exe, [include])
-            subprocess.run([exe], check=True, timeout=30)
+            build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", units, exe, [scene, native],
+                  ["d3d12.lib", "dxgi.lib", "d3dcompiler.lib", "user32.lib"])
+            subprocess.run([exe], cwd=work, check=True, timeout=120)
 
 
 if __name__ == "__main__":

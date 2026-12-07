@@ -1,4 +1,4 @@
-// Compile this TU with SkinMotion.cpp and d3dcompiler.lib. Substitute failing SDK
+// Substitute failing SDK
 // entry points directly so the actual lifecycle can be checked without a GPU.
 #include "../../engine/src/Layers/RayLinkFsr/Fsr.cpp"
 #include <cstdio>

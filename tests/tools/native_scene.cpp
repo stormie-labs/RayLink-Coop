@@ -1,0 +1,278 @@
+#include "Context.h"
+#include "Layout.h"
+#include <d3dcompiler.h>
+#include <dxgi1_4.h>
+#include <cstdio>
+#include <cstring>
+using namespace dx12::scene;
+using Microsoft::WRL::ComPtr;
+#define CHECK(x) do { if (!(x)) { std::printf("failed %d: %s\n", __LINE__, #x); return 1; } } while (false)
+#define OK(x) do { const HRESULT result = (x); if (FAILED(result)) { std::printf("0x%08lx ", static_cast<unsigned long>(result)); CHECK(false); } } while (false)
+int main(int argc, char** argv)
+{
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12CommandQueue> queue;
+    OK(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+    if (argc == 2 && !std::strcmp(argv[1], "--hardware")) OK(factory->EnumAdapters(0, &adapter));
+    else OK(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
+    OK(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+    D3D12_COMMAND_QUEUE_DESC q{};
+    OK(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)));
+    Recorder recorder;
+    OK(recorder.Initialize(device.Get(), queue.Get(), 2));
+    Context scene(recorder);
+    OK(scene.Initialize());
+    static constexpr char source[] = R"(
+        cbuffer Transform : register(b0) { float4 shift; };
+        cbuffer Tint : register(b3) { float4 tint; };
+        Texture2D<float4> image : register(t7);
+        SamplerState sampleColor : register(s2);
+        float4 vs(float2 p : POSITION) : SV_Position { return float4(p,0.5,1) + shift; }
+        float4 ps() : SV_Target { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
+        float4 motion() : SV_Target2 { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
+        RWTexture2D<float4> result : register(u0);
+        [numthreads(1,1,1)] void cs(uint3 p : SV_DispatchThreadID) { result[p.xy] = tint; }
+    )";
+    auto compile = [](const char* entry, const char* profile, ID3DBlob** blob) {
+        return D3DCompile(source, sizeof(source)-1, nullptr, nullptr, nullptr, entry, profile, 0, 0, blob, nullptr);
+    };
+    ComPtr<ID3DBlob> vs, ps, cs;
+    OK(compile("vs","vs_5_0",&vs));
+    OK(compile("ps","ps_5_0",&ps));
+    OK(compile("cs","cs_5_0",&cs));
+    ComPtr<VertexShader> vertex;
+    ComPtr<PixelShader> pixel;
+    ComPtr<ID3DBlob> sparse;
+    ComPtr<PixelShader> motion;
+    OK(compile("motion","ps_5_0",&sparse));
+    OK(scene.CreatePixelShader(sparse->GetBufferPointer(),sparse->GetBufferSize(),nullptr,&motion));
+    ComPtr<ComputeShader> compute;
+    OK(scene.CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&vertex));
+    OK(scene.CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&pixel));
+    OK(scene.CreateComputeShader(cs->GetBufferPointer(),cs->GetBufferSize(),nullptr,&compute));
+    D3D11_INPUT_ELEMENT_DESC element{"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0};
+    ComPtr<InputLayout> layout;
+    OK(scene.CreateInputLayout(&element,1,vs->GetBufferPointer(),vs->GetBufferSize(),&layout));
+    D3D11_TEXTURE2D_DESC image{};
+    image.Width = image.Height = 8;
+    image.MipLevels = image.ArraySize = image.SampleDesc.Count = 1;
+    image.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    image.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<Image> input, target;
+    OK(scene.CreateTexture2D(&image,nullptr,&input));
+    OK(scene.CreateTexture2D(&image,nullptr,&target));
+    ComPtr<RenderTargetView> rtv;
+    ComPtr<ShaderResourceView> srv;
+    ComPtr<UnorderedAccessView> uav;
+    OK(scene.CreateRenderTargetView(target.Get(),nullptr,&rtv));
+    OK(scene.CreateShaderResourceView(input.Get(),nullptr,&srv));
+    OK(scene.CreateUnorderedAccessView(input.Get(),nullptr,&uav));
+    const float vertices[] = {-1,-1, -1,3, 3,-1};
+    const unsigned short indices[] = {0,1,2};
+    auto buffer = [&](const void* data, UINT size, UINT flags, Buffer** out) {
+        D3D11_BUFFER_DESC d{};
+        d.ByteWidth=size;
+        d.BindFlags=flags;
+        D3D11_SUBRESOURCE_DATA initial{data,0,0};
+        return scene.CreateBuffer(&d,&initial,out);
+    };
+    const float white[] = {1,1,1,1}, red[] = {1,0,0,1}, green[] = {0,1,0,1}, zero[4]{};
+    ComPtr<Buffer> vb, ib, offset, tint, first, second;
+    OK(buffer(vertices,sizeof(vertices),D3D11_BIND_VERTEX_BUFFER,&vb));
+    OK(buffer(indices,sizeof(indices),D3D11_BIND_INDEX_BUFFER,&ib));
+    OK(buffer(zero,sizeof(zero),D3D11_BIND_CONSTANT_BUFFER,&offset));
+    OK(buffer(white,sizeof(white),D3D11_BIND_CONSTANT_BUFFER,&tint));
+    OK(buffer(red,sizeof(red),D3D11_BIND_CONSTANT_BUFFER,&first));
+    OK(buffer(green,sizeof(green),D3D11_BIND_CONSTANT_BUFFER,&second));
+    const UINT stride=8, start=0;
+    scene.IASetVertexBuffers(0,1,vb.GetAddressOf(),&stride,&start);
+    scene.IASetIndexBuffer(ib.Get(),DXGI_FORMAT_R16_UINT,0);
+    scene.IASetInputLayout(layout.Get());
+    scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    scene.VSSetShader(vertex.Get(),nullptr,0);
+    scene.PSSetShader(pixel.Get(),nullptr,0);
+    scene.CSSetShader(compute.Get(),nullptr,0);
+    scene.VSSetConstantBuffers(0,1,offset.GetAddressOf());
+    scene.PSSetConstantBuffers(3,1,tint.GetAddressOf());
+    D3D11_VIEWPORT viewport{0,0,8,8,0,1};
+    scene.RSSetViewports(1,&viewport);
+    scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+    for (UINT i=0;i<6;++i)
+    {
+        ShaderResourceView* noInput{};
+        scene.PSSetShaderResources(7,1,&noInput);
+        scene.CSSetUnorderedAccessViews(0,1,uav.GetAddressOf(),nullptr);
+        scene.CSSetConstantBuffers(3,1,(i%2 ? second : first).GetAddressOf());
+        scene.Dispatch(8,8,1);
+        UnorderedAccessView* noOutput{};
+        scene.CSSetUnorderedAccessViews(0,1,&noOutput,nullptr);
+        scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+        // Sky can write motion alone. Slot 2 must stay at SV_Target2.
+        RenderTargetView* outputs[] = {nullptr, nullptr, rtv.Get()};
+        if (i == 2) {
+            scene.OMSetRenderTargets(3,outputs,nullptr);
+            scene.PSSetShader(motion.Get(),nullptr,0);
+        }
+        if (i == 4) {
+            scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+            scene.PSSetShader(pixel.Get(),nullptr,0);
+        }
+        scene.ClearRenderTargetView(rtv.Get(),zero);
+        if (i%2) scene.DrawIndexed(3,0,0);
+        else scene.Draw(3,0);
+        OK(scene.Status());
+        ComPtr<ID3D12Resource> read;
+        OK(target->Surface().Readback(recorder.Frames(),0,&read));
+        OK(recorder.Submit(true));
+        unsigned pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        for (unsigned p : pixels) CHECK(p == (i%2 ? 0xff00ff00u : 0xff0000ffu));
+    }
+    // Remove the output before drawing. A conflicting input must stay null
+    // until explicitly rebound, whichever binding arrived first.
+    auto drawColor = [&](UINT expected) -> int
+    {
+        scene.ClearRenderTargetView(rtv.Get(), red);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        ComPtr<ID3D12Resource> read;
+        OK(target->Surface().Readback(recorder.Frames(),0,&read));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        for (UINT p : pixels) CHECK(p == expected);
+        return 0;
+    };
+    ComPtr<RenderTargetView> inputTarget;
+    OK(scene.CreateRenderTargetView(input.Get(),nullptr,&inputTarget));
+    for (bool outputFirst : {true,false})
+    {
+        if (!outputFirst) scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+        scene.OMSetRenderTargets(1,inputTarget.GetAddressOf(),nullptr);
+        if (outputFirst) scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+        scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+        CHECK(!drawColor(0));
+
+        if (!outputFirst) scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+        scene.CSSetUnorderedAccessViews(63,1,uav.GetAddressOf(),nullptr);
+        if (outputFirst) scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+        UnorderedAccessView* clear{};
+        scene.CSSetUnorderedAccessViews(63,1,&clear,nullptr);
+        CHECK(!drawColor(0));
+        scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+        CHECK(!drawColor(0xff00ff00));
+    }
+
+    auto arrayShader = [&](const char* text, PixelShader** out) -> HRESULT
+    {
+        ComPtr<ID3DBlob> code;
+        HRESULT hr = D3DCompile(text,std::strlen(text),nullptr,nullptr,nullptr,"main","ps_5_0",0,0,&code,nullptr);
+        if (FAILED(hr)) return hr;
+        return scene.CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,out);
+    };
+    ComPtr<PixelShader> nullBuffers;
+    OK(arrayShader("StructuredBuffer<float4> structured:register(t0);"
+        "ByteAddressBuffer raw:register(t1); Buffer<int> typed:register(t2); Texture2D<int> tex:register(t3);"
+        "float4 main():SV_Target{return structured[0]+float(raw.Load(0))+typed[0]+tex.Load(int3(0,0,0));}",
+        &nullBuffers));
+    dx12::native::Layout reflected;
+    const auto bytes = nullBuffers->Bytes();
+    OK(reflected.Create(device.Get(),&bytes,1));
+    CHECK(reflected.Tables().size() == 1 && reflected.Tables()[0].slots.size() == 4);
+    for (const auto& slot : reflected.Tables()[0].slots)
+    {
+        if (slot.index == 0) CHECK(slot.input == D3D_SIT_STRUCTURED && slot.structureStride == 16);
+        else if (slot.index == 1) CHECK(slot.input == D3D_SIT_BYTEADDRESS);
+        else CHECK(slot.returnType == D3D_RETURN_TYPE_SINT);
+    }
+    scene.PSSetShader(nullBuffers.Get(),nullptr,0);
+    CHECK(!drawColor(0));
+
+    ComPtr<PixelShader> slice, stencil;
+    OK(arrayShader("Texture2DArray<float4> t:register(t127);"
+        "float4 main():SV_Target{return t.Load(int4(0,0,0,0));}", &slice));
+    OK(arrayShader("Texture2DArray<uint2> t:register(t127);"
+        "float4 main():SV_Target{return float(t.Load(int4(0,0,0,0)).y)/255.0;}", &stencil));
+    scene.PSSetShader(slice.Get(),nullptr,0);
+    image.MipLevels = image.ArraySize = 2;
+    ComPtr<Image> array;
+    OK(scene.CreateTexture2D(&image,nullptr,&array));
+    D3D11_RENDER_TARGET_VIEW_DESC out{};
+    out.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+    out.Texture2DArray = {0,0,1};
+    OK(scene.CreateRenderTargetView(array.Get(),&out,&inputTarget));
+    scene.ClearRenderTargetView(inputTarget.Get(),green);
+    D3D11_SHADER_RESOURCE_VIEW_DESC in{};
+    in.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+    in.Texture2DArray = {0,1,0,1};
+    OK(scene.CreateShaderResourceView(array.Get(),&in,&srv));
+    for (UINT index : {1u,2u,0u})
+    {
+        out.Texture2DArray = {index%2,index/2,1};
+        OK(scene.CreateRenderTargetView(array.Get(),&out,&inputTarget));
+        for (bool outputFirst : {false,true})
+        {
+            if (!outputFirst) scene.PSSetShaderResources(127,1,srv.GetAddressOf());
+            scene.OMSetRenderTargets(1,inputTarget.GetAddressOf(),nullptr);
+            if (outputFirst) scene.PSSetShaderResources(127,1,srv.GetAddressOf());
+            scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+            CHECK(!drawColor(index ? 0xff00ff00 : 0));
+        }
+    }
+
+    // The SRV spans two levels. Only mip zero shares a depth/stencil attachment.
+    image.Format = DXGI_FORMAT_R24G8_TYPELESS;
+    image.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<Image> depth;
+    OK(scene.CreateTexture2D(&image,nullptr,&depth));
+    D3D11_DEPTH_STENCIL_VIEW_DESC ds{};
+    ds.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+    ds.Texture2DArray = {0,1,1};
+    ComPtr<DepthStencilView> dsv;
+    OK(scene.CreateDepthStencilView(depth.Get(),&ds,&dsv));
+    scene.ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,1.f,255);
+    D3D11_DEPTH_STENCIL_DESC disabled{};
+    ComPtr<DepthStencilState> noTests;
+    OK(scene.CreateDepthStencilState(&disabled,&noTests));
+    scene.OMSetDepthStencilState(noTests.Get(),0);
+    for (bool useStencil : {false,true})
+    {
+        scene.PSSetShader(useStencil ? stencil.Get() : slice.Get(),nullptr,0);
+        in.Format = useStencil ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+        in.Texture2DArray = {0,2,1,1};
+        OK(scene.CreateShaderResourceView(depth.Get(),&in,&srv));
+        const UINT readFlag = useStencil ? D3D11_DSV_READ_ONLY_STENCIL : D3D11_DSV_READ_ONLY_DEPTH;
+        ds.Flags = 0;
+        ds.Texture2DArray.FirstArraySlice = 0;
+        OK(scene.CreateDepthStencilView(depth.Get(),&ds,&dsv));
+        scene.OMSetRenderTargets(1,rtv.GetAddressOf(),dsv.Get());
+        scene.PSSetShaderResources(127,1,srv.GetAddressOf());
+        CHECK(!drawColor(useStencil ? 0xffffffffu : 0xff0000ffu));
+
+        ds.Texture2DArray.FirstArraySlice = 1;
+        for (UINT flags : {0u,1u,2u,3u})
+        {
+            ds.Flags = flags;
+            OK(scene.CreateDepthStencilView(depth.Get(),&ds,&dsv));
+            for (bool outputFirst : {false,true})
+            {
+                scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+                if (!outputFirst) scene.PSSetShaderResources(127,1,srv.GetAddressOf());
+                scene.OMSetRenderTargets(1,rtv.GetAddressOf(),dsv.Get());
+                if (outputFirst) scene.PSSetShaderResources(127,1,srv.GetAddressOf());
+                CHECK(!drawColor(flags & readFlag ? (useStencil ? 0xffffffffu : 0xff0000ffu) : 0));
+                if (flags & readFlag)
+                {
+                    const UINT sub = useStencil ? 6 : 2;
+                    CHECK(depth->Surface().IsInState(sub,D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE |
+                        D3D12_RESOURCE_STATE_DEPTH_READ));
+                    CHECK(depth->Surface().IsInState(sub+1,D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE));
+                }
+            }
+        }
+    }
+    CHECK(!GetModuleHandleW(L"d3d11on12.dll") && !GetModuleHandleW(L"d3d11.dll"));
+    std::puts("Native scene compute, material sampling, indexed and linear draws passed");
+}

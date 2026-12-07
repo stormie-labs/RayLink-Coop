@@ -83,7 +83,7 @@ function Get-Process {
 function Start-Process {
     param($FilePath, $ArgumentList, $WorkingDirectory, [switch]$PassThru, $WindowStyle,
           $RedirectStandardOutput, $RedirectStandardError)
-    "$FilePath`n$ArgumentList`n$WindowStyle" | Set-Content -LiteralPath $c.state
+    "$FilePath`n$ArgumentList`n$WindowStyle`ncl=$env:_CL_" | Set-Content -LiteralPath $c.state
     'fake MSBuild' | Set-Content -LiteralPath $RedirectStandardOutput
     if ($c.case -in @('success', 'failure')) {
         [IO.File]::SetLastWriteTimeUtc($c.artifact, [datetime]::UtcNow.AddSeconds(5))
@@ -91,13 +91,16 @@ function Start-Process {
         [IO.File]::SetLastWriteTimeUtc($c.other_artifact, [datetime]::UtcNow.AddSeconds(5))
     }
     $exitCode = if ($c.case -eq 'failure') { 17 } else { 0 }
-    $process = [pscustomobject]@{ Id = 456; Handle = 1; HasExited = ($c.case -ne 'guard-mid'); ExitCode = $exitCode }
+    $process = [pscustomobject]@{ Id = 456; PriorityClass = 'Normal'; Handle = 1; HasExited = ($c.case -ne 'guard-mid'); ExitCode = $exitCode }
     $process | Add-Member ScriptMethod WaitForExit { param($Milliseconds) $this.HasExited }
     $process
 }
 function taskkill.exe { $args -join ' ' | Set-Content -LiteralPath $c.kill_log }
 $env:MSBUILD = $c.unused  # check_gates.py reads the variable; the guard takes its answer
-& $c.guard -Log $c.log -Stand $c.stand -Configuration $c.configuration
+$background = $c.configuration -eq 'DX12-AVX'
+$oldFlags = $env:_CL_
+& $c.guard -Log $c.log -Stand $c.stand -Configuration $c.configuration -BackgroundBuild:$background
+if ($env:_CL_ -ne $oldFlags) { throw 'compiler flags leaked into the parent process' }
 exit $LASTEXITCODE
 """
     done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", harness],
@@ -113,7 +116,7 @@ exit $LASTEXITCODE
         assert not state.exists()
         assert not log.exists()
     else:
-        executable, args, style = state.read_text().splitlines()
+        executable, args, style, flags = state.read_text().splitlines()
         assert Path(executable) == msbuild
         assert str(solution) in args
         dx12 = configuration in ("DX12-AVX", "DX12-NV-AVX")
@@ -123,6 +126,11 @@ exit $LASTEXITCODE
         assert ("-p:RayLinkNvidia=true" in args) == (configuration == "DX12-NV-AVX")
         assert "-nr:false" in args
         assert style == "Hidden"
+        if configuration == "DX12-AVX":
+            assert " -m:3 " in args
+            assert flags.endswith("/MP2")
+        else:
+            assert " -m " in args
     if case == "guard-mid":
         assert kill_log.read_text().strip() == "/PID 456 /T /F"
     else:

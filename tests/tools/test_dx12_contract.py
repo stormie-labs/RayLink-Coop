@@ -85,13 +85,30 @@ class RendererContract(unittest.TestCase):
         self.assertIn("dx12::SelectOutput(m_pFactory, GetStartupMonitor()", hw, "profile monitor")
         self.assertNotIn("R_CHK(dx12::Create(", hw, "unsupported runtime must return a clear exit code")
 
+    def test_output_uses_native_slots_and_retires_constants_on_the_same_queue(self):
+        code = source("Layers/xrRenderDX12/Device.cpp")
+        submit = code.split("HRESULT Submit(", 1)[1].split("HRESULT Present(", 1)[0]
+        self.assertIn("GetCurrentBackBufferIndex()", submit)
+        self.assertEqual(submit.count("CopyResource("), 1)
+        self.assertLess(submit.index("KeepAlive(output.Get())"), submit.index("CopyResource("))
+        self.assertLess(submit.index("CopyResource("), submit.index("rec.Submit(false)"))
+        self.assertNotIn("ExecuteCommandLists", submit)
+        self.assertNotIn("D3D11On12CreateDevice", code)
+        recorder = source("Layers/xrRenderDX12/Scene/Recorder.cpp")
+        self.assertLess(recorder.index("frames.Begin(index)"), recorder.index("slot.first.Reset()"))
+        self.assertIn("frames.LastSubmission()", recorder)
+        rotate = recorder.split("HRESULT Recorder::RotateBindings()", 1)[1].split("HRESULT Recorder::Submit", 1)[0]
+        self.assertIn("++bindingGeneration", rotate)
+        self.assertNotIn("Submit(", rotate)
+        self.assertIn("rec.RotateBindings()", source("Layers/xrRenderDX12/Scene/Material.cpp"))
+
     def test_failed_drain_prevents_release_and_present(self):
         code = source("Layers/xrRenderDX12/Device.cpp")
         present = code.split("HRESULT Present(", 1)[1]
         self.assertLess(present.index("DX_TRY(RayLinkFsr::BeforePresent())"), present.index("Submit(chain)"))
         shutdown = code.split("HRESULT Shutdown()", 1)[1]
-        for step in ("DX_TRY(gpu.wrapped ? BeforeResize() : WaitIdle())", "DX_TRY(RayLinkFsr::Shutdown())"):
-            self.assertLess(shutdown.index(step), shutdown.index("gpu = Graphics{}"))
+        for step in ("DX_TRY(BeforeResize())", "DX_TRY(RayLinkFsr::Shutdown())"):
+            self.assertLess(shutdown.index(step), shutdown.index("gpu.reset()"))
         for file in ("Layers/xrRenderDX10/dx10HW.cpp", "Layers/xrRender/dxRenderDeviceRender.cpp"):
             self.assertNotIn("R_CHK(dx12::BeforeResize(", source(file), file)
 

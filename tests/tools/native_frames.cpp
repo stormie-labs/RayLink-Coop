@@ -1,0 +1,126 @@
+#include "Frames.h"
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+#include <cstdio>
+#include <cstdlib>
+using Microsoft::WRL::ComPtr;
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
+#define OK(x) CHECK(SUCCEEDED(x))
+
+// Stack-owned probes make the recorder's references observable without relying
+// on implementation-specific return values from a D3D12 object's AddRef.
+struct Lease final : IUnknown
+{
+    ULONG refs = 1;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override
+    {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (id != __uuidof(IUnknown)) return E_NOINTERFACE;
+        *out = static_cast<IUnknown*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs; }
+};
+
+static void Retention(dx12::native::Frames& frames)
+{
+    Lease leases[1024];
+    auto& first = leases[0];
+    OK(frames.Begin(0));
+    for (UINT i = 0; i < 256; ++i) OK(frames.KeepAlive(&first));
+    CHECK(first.refs == 2);
+    for (auto& lease : leases) OK(frames.KeepAlive(&lease));
+    for (auto& lease : leases) CHECK(lease.refs >= 2);
+    OK(frames.Discard());
+    for (auto& lease : leases) CHECK(lease.refs == 1);
+
+    // A new list needs its own reference even if the pointer was just cached.
+    OK(frames.Begin(0));
+    OK(frames.KeepAlive(&leases[1023]));
+    CHECK(leases[1023].refs == 2);
+    OK(frames.Submit());
+    CHECK(leases[1023].refs == 2);
+    OK(frames.Begin(1));
+    const ULONG previous = leases[1023].refs;
+    OK(frames.KeepAlive(&leases[1023]));
+    CHECK(leases[1023].refs == previous + 1);
+    OK(frames.Discard());
+    OK(frames.WaitIdle());
+    CHECK(leases[1023].refs == 1);
+}
+
+static ComPtr<ID3D12Resource> Buffer(ID3D12Device* device, D3D12_HEAP_TYPE type)
+{
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = type;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = 65536;
+    desc.Height = desc.SampleDesc.Count = 1;
+    desc.DepthOrArraySize = desc.MipLevels = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ComPtr<ID3D12Resource> result;
+    OK(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+        type == D3D12_HEAP_TYPE_UPLOAD ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&result)));
+    return result;
+}
+
+int main()
+{
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12CommandQueue> queue;
+    OK(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+    OK(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
+    OK(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    OK(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)));
+    dx12::native::Frames frames;
+    CHECK(FAILED(frames.Begin(0)));
+    CHECK(FAILED(frames.Initialize(device.Get(), queue.Get(), 0)));
+    OK(frames.Initialize(device.Get(), queue.Get(), 2));
+    Retention(frames);
+    CHECK(FAILED(frames.Begin(2)));
+    CHECK(FAILED(frames.Discard()));
+    OK(frames.Begin(0));
+    OK(frames.Discard());
+    CHECK(!frames.List() && FAILED(frames.Submit()));
+    auto output = Buffer(device.Get(), D3D12_HEAP_TYPE_READBACK);
+    for (UINT i = 0; i < 12; ++i)
+    {
+        OK(frames.Begin(i % 2));
+        CHECK(FAILED(frames.Begin(0)));
+        auto source = Buffer(device.Get(), D3D12_HEAP_TYPE_UPLOAD);
+        void* data = nullptr;
+        OK(source->Map(0, nullptr, &data));
+        *static_cast<UINT*>(data) = i + 1;
+        source->Unmap(0, nullptr);
+        OK(frames.KeepAlive(source.Get()));
+        for (UINT j = 0; j < 64; ++j)
+            frames.List()->CopyBufferRegion(output.Get(), i * 4096, source.Get(), 0, 4096);
+        source.Reset();
+        OK(frames.Submit());
+        CHECK(!frames.List() && FAILED(frames.Submit()));
+    }
+    OK(frames.WaitIdle());
+    void* data = nullptr;
+    OK(output->Map(0, nullptr, &data));
+    for (UINT i = 0; i < 12; ++i)
+        CHECK(static_cast<UINT*>(data)[i * 1024] == i + 1);
+    output->Unmap(0, nullptr);
+    CHECK(frames.LastGpuMs() > 0 && frames.LastWaitMs() >= 0);
+    std::printf("GPU %.6f ms, wait %.6f ms\n", frames.LastGpuMs(), frames.LastWaitMs());
+    OK(frames.Initialize(device.Get(), queue.Get(), 1));
+    OK(frames.Begin(0));
+    OK(frames.Submit());
+    ComPtr<ID3D12Device5> removable;
+    OK(device.As(&removable));
+    removable->RemoveDevice();
+    CHECK(FAILED(frames.Begin(0)));
+    CHECK(FAILED(frames.WaitIdle()));
+}

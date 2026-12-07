@@ -1,6 +1,9 @@
-// Independent hardware validation of the packed character motion pass.
-// Link SkinMotion.cpp, d3d11.lib and d3dcompiler.lib in an x64 MSVC developer shell.
+// Exercise delayed character replay on WARP or the selected hardware adapter.
+#include "../../engine/src/Layers/xrRenderDX12/Scene/Context.h"
+#include <dxgi1_4.h>
 #include "../../engine/src/Layers/RayLinkFsr/SkinMotion.h"
+#include "../../engine/src/Layers/RayLinkFsr/GeometrySampler.h"
+#include <array>
 #include <wrl/client.h>
 #include <algorithm>
 #include <chrono>
@@ -20,13 +23,42 @@ static void bone(void*, unsigned index, float* rows)
 }
 static void stationary(void*, unsigned, float* rows) { bone(nullptr, 0, rows); }
 
-int main()
+using namespace dx12::scene;
+float RayLinkFsr::GeometryMipBias() { return -1.5f; }
+int main(int argc, char** argv)
 {
-    ComPtr<ID3D11Device> device;
-    ComPtr<ID3D11DeviceContext> ctx, deferred;
-    DX(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
-        D3D11_SDK_VERSION, &device, nullptr, &ctx));
-    DX(device->CreateDeferredContext(0, &deferred));
+    const bool hardware = argc > 1 && !std::strcmp(argv[1], "--hardware");
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter> adapter;
+    DX(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+    if (!hardware) DX(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
+    ComPtr<ID3D12Device> native;
+    DX(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&native)));
+    D3D12_COMMAND_QUEUE_DESC q{};
+    ComPtr<ID3D12CommandQueue> queue;
+    DX(native->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)));
+    Recorder rec;
+    DX(rec.Initialize(native.Get(), queue.Get()));
+    Context scene(rec);
+    DX(scene.Initialize());
+    auto* device = &scene;
+    auto* ctx = &scene;
+    D3D11_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D11_FILTER_ANISOTROPIC;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    sampler.MaxAnisotropy = 4;
+    sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    ComPtr<SamplerState> base;
+    DX(scene.CreateSamplerState(&sampler, &base));
+    struct Record { GeometrySampler geometry; };
+    Record records[1]{};
+    SamplerState* bound[]{base.Get()};
+    ApplyGeometrySamplers(&scene, records, std::array<UINT,1>{0}, bound, 0.f,
+        [](const char* message, long) { std::puts(message); });
+    REQUIRE(bound[0] != base.Get());
+    bound[0]->GetDesc(&sampler);
+    REQUIRE(sampler.MipLODBias == -1.5f);
+    records[0].geometry.Reset();
     constexpr UINT size = 256;
     D3D11_TEXTURE2D_DESC d{};
     d.Width = d.Height = size;
@@ -37,12 +69,15 @@ int main()
     for (UINT y = 0; y < size; ++y)
         for (UINT x = 0; x < size/2; ++x) depth[y * size + x] = 0.1f;
     D3D11_SUBRESOURCE_DATA initial{depth.data(), size * sizeof(float), 0};
-    ComPtr<ID3D11Texture2D> z, readback;
-    ComPtr<ID3D11ShaderResourceView> view;
+    ComPtr<Image> z, readback;
+    ComPtr<ShaderResourceView> view;
     DX(device->CreateTexture2D(&d, &initial, &z));
     DX(device->CreateShaderResourceView(z.Get(), nullptr, &view));
-    REQUIRE(SkinMotion::Create(device.Get(), size, size, [](const char* message) { std::puts(message); }));
     d.Format = DXGI_FORMAT_R16G16_FLOAT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<Image> velocityTarget;
+    DX(device->CreateTexture2D(&d, nullptr, &velocityTarget));
+    REQUIRE(SkinMotion::Create(device, velocityTarget.Get(), [](const char* message) { std::puts(message); }));
     d.BindFlags = 0;
     d.Usage = D3D11_USAGE_STAGING;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -52,7 +87,7 @@ int main()
     bd.BindFlags = D3D11_BIND_INDEX_BUFFER;
     bd.ByteWidth = sizeof(indices);
     initial.pSysMem = indices;
-    ComPtr<ID3D11Buffer> ib;
+    ComPtr<Buffer> ib;
     DX(device->CreateBuffer(&bd, &initial, &ib));
     const float identity[] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     const D3D11_VIEWPORT viewport{0,0,float(size),float(size),0,1};
@@ -76,22 +111,41 @@ int main()
         }
         bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
         bd.ByteWidth = UINT(vertices.size());
+        bd.Usage = D3D11_USAGE_DYNAMIC;
+        bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         initial.pSysMem = vertices.data();
-        ComPtr<ID3D11Buffer> vb;
+        ComPtr<Buffer> vb;
         DX(device->CreateBuffer(&bd, &initial, &vb));
         for (unsigned frame = 0; frame < 3; ++frame)
         {
-            SkinMotion::Begin(deferred.Get(), view.Get(), frame != 1);
+            if (frame == 1)
+            {
+                std::vector<float> occluded(size * size, 0.1f);
+                DX(ctx->UpdateSubresource(z.Get(), 0, nullptr, occluded.data(), size * sizeof(float), 0));
+            }
+            SkinMotion::Begin(ctx, view.Get(), frame != 1);
             SkinMotion::Draw(vb.Get(), vb.Get(), ib.Get(), stride, weights, 0, 3, 2,
                 frame ? bone : stationary, identity, identity, viewport);
+            if (frame == 1)
+            {
+                // The captured geometry must survive a stream wrap. Occlusion
+                // must use the final scene depth written after capture.
+                D3D11_MAPPED_SUBRESOURCE renamed{};
+                DX(ctx->Map(vb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &renamed));
+                std::memset(renamed.pData, 0, vertices.size());
+                DX(ctx->Unmap(vb.Get(), 0));
+                DX(ctx->UpdateSubresource(z.Get(), 0, nullptr, depth.data(), size * sizeof(float), 0));
+            }
             auto* velocity = SkinMotion::Finish();
             REQUIRE(velocity);
-            ComPtr<ID3D11Resource> result;
-            velocity->GetResource(&result);
-            ComPtr<ID3D11CommandList> list;
-            DX(deferred->FinishCommandList(FALSE, &list));
-            ctx->ExecuteCommandList(list.Get(), TRUE);
-            ctx->CopyResource(readback.Get(), result.Get());
+            DX(ctx->CopyResource(readback.Get(), velocity->Target()));
+            if (frame == 1)
+            {
+                D3D11_MAPPED_SUBRESOURCE restored{};
+                DX(ctx->Map(vb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &restored));
+                std::memcpy(restored.pData, vertices.data(), vertices.size());
+                DX(ctx->Unmap(vb.Get(), 0));
+            }
             D3D11_MAPPED_SUBRESOURCE map{};
             DX(ctx->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &map));
             const auto* row = reinterpret_cast<unsigned short*>(static_cast<unsigned char*>(map.pData) + size/2 * map.RowPitch);
@@ -107,46 +161,17 @@ int main()
         std::vector<double> gpu, cpu;
         for (int sample = 0; sample < 12; ++sample)
         {
-            D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-            ComPtr<ID3D11Query> disjoint, start, end;
-            DX(device->CreateQuery(&query, &disjoint));
-            query.Query = D3D11_QUERY_TIMESTAMP;
-            DX(device->CreateQuery(&query, &start));
-            DX(device->CreateQuery(&query, &end));
             const auto before = std::chrono::steady_clock::now();
-            SkinMotion::Begin(deferred.Get(), view.Get(), false);
+            SkinMotion::Begin(ctx, view.Get(), false);
             for (unsigned draw = 0; draw < 100; ++draw)
                 SkinMotion::Draw(vb.Get(), vb.Get(), ib.Get(), stride, weights, 0, 3, 64,
                     bone, identity, identity, viewport);
-            SkinMotion::Finish();
-            ComPtr<ID3D11CommandList> list;
-            DX(deferred->FinishCommandList(FALSE, &list));
+            REQUIRE(SkinMotion::Finish());
             const auto after = std::chrono::steady_clock::now();
-            ctx->Begin(disjoint.Get());
-            ctx->End(start.Get());
-            ctx->ExecuteCommandList(list.Get(), TRUE);
-            ctx->End(end.Get());
-            ctx->End(disjoint.Get());
-            ctx->Flush();
-            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT timing{};
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-            auto ready = [&](ID3D11Query* item, auto& value)
-            {
-                HRESULT hr;
-                while ((hr = ctx->GetData(item, &value, sizeof(value), 0)) == S_FALSE)
-                {
-                    if (std::chrono::steady_clock::now() >= deadline) return false;
-                    Sleep(1);
-                }
-                return hr == S_OK;
-            };
-            REQUIRE(ready(disjoint.Get(), timing));
-            if (sample < 3 || timing.Disjoint || !timing.Frequency) continue;
-            UINT64 a{}, b{};
-            REQUIRE(ready(start.Get(), a));
-            REQUIRE(ready(end.Get(), b));
-            REQUIRE(b >= a);
-            gpu.push_back(1000. * double(b - a) / double(timing.Frequency));
+            DX(ctx->Status());
+            DX(rec.Submit(true));
+            if (sample < 3) continue;
+            gpu.push_back(rec.Frames().LastGpuMs());
             cpu.push_back(std::chrono::duration<double, std::milli>(after - before).count());
         }
         REQUIRE(!gpu.empty());
