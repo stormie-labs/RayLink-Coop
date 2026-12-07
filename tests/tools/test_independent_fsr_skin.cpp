@@ -129,18 +129,23 @@ int main()
             ctx->End(disjoint.Get());
             ctx->Flush();
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT timing{};
-            HRESULT hr;
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-            while ((hr = ctx->GetData(disjoint.Get(), &timing, sizeof(timing), 0)) == S_FALSE)
+            auto ready = [&](ID3D11Query* item, auto& value)
             {
-                REQUIRE(std::chrono::steady_clock::now() < deadline);
-                Sleep(1);
-            }
-            DX(hr);
+                HRESULT hr;
+                while ((hr = ctx->GetData(item, &value, sizeof(value), 0)) == S_FALSE)
+                {
+                    if (std::chrono::steady_clock::now() >= deadline) return false;
+                    Sleep(1);
+                }
+                return hr == S_OK;
+            };
+            REQUIRE(ready(disjoint.Get(), timing));
             if (sample < 3 || timing.Disjoint || !timing.Frequency) continue;
             UINT64 a{}, b{};
-            REQUIRE(ctx->GetData(start.Get(), &a, sizeof(a), 0) == S_OK);
-            REQUIRE(ctx->GetData(end.Get(), &b, sizeof(b), 0) == S_OK);
+            REQUIRE(ready(start.Get(), a));
+            REQUIRE(ready(end.Get(), b));
+            REQUIRE(b >= a);
             gpu.push_back(1000. * double(b - a) / double(timing.Frequency));
             cpu.push_back(std::chrono::duration<double, std::milli>(after - before).count());
         }

@@ -84,10 +84,7 @@ def test_copy_way_keeps_the_exe_out_of_the_mods_bin() -> None:
     """Way 2 copies the exe into <Anomaly>/bin; an exe left in the mod's bin/ would win in MO2's VFS and run from
     mods/.../bin instead (no ReShade, the copy pointless). So that pattern installs the exe elsewhere."""
     files = _installs()[frozenset({("part", "engine"), ("exe", "copy")})]
-    exe = [f for f in files if f[1].replace("/", "\\").lower().endswith("anomalycoopdx11avx.exe")]
-    assert len(exe) == 1 and exe[0][0] == "file"
-    assert not exe[0][2].replace("/", "\\").lower().startswith("bin\\")
-    assert ("folder", ENGINE + "\\gamedata", "gamedata") in files
+    assert set(files) == {("folder", ENGINE + "\\bin", "exe_copy"), ("folder", ENGINE + "\\gamedata", "gamedata")}
 
 
 def test_fomod_flags_are_set_somewhere() -> None:
@@ -136,6 +133,7 @@ def test_readmes_describe_three_parts() -> None:
     for path in (README_RUS, README_ENG):
         text = path.read_text(encoding="utf-8-sig")
         assert launcher in text.splitlines()[:8], f"{path.name}: show the launcher page before the archive contents"
+        assert "DirectX 12" in text and "AMD FSR" in text and "exe_copy" in text
         for name in (ENGINE, CORE, GAMMA):
             assert name in text, f"{path.name}: no {name!r}"
     gamma = README_GAMMA.read_text(encoding="utf-8-sig")

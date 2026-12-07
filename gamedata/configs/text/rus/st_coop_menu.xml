@@ -778,4 +778,91 @@
 	<string id="st_coop_menu_delete_text">
 		<text>Сохранение %s будет удалено с диска насовсем. Остальные сохранения этой игры останутся.</text>
 	</string>
+	<string id="ui_mm_video_basic_coop_graphics_api">
+		<text>DirectX при следующем запуске</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_graphics_api_desc">
+		<text>Примените настройки и перезапустите игру через RayLink. По умолчанию используется DirectX 11. При ручном запуске через MO2 выберите соответствующий EXE.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_upscaler">
+		<text>Масштабирование</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_upscaler_desc">
+		<text>Восстанавливает изображение до разрешения экрана. Для сглаживания без масштабирования выберите родное разрешение. Нужен перезапуск игры.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_quality">
+		<text>Качество масштабирования</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_quality_desc">
+		<text>Более быстрые режимы снижают разрешение рендеринга. Native AA сохраняет разрешение экрана. Нужен перезапуск игры.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_sharpness">
+		<text>Резкость FSR</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_sharpness_desc">
+		<text>Меняет контраст деталей при активном масштабировании FSR. Действует сразу после применения.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_framegen">
+		<text>Генерация кадров</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_framegen_desc">
+		<text>Добавляет промежуточные кадры и может увеличить задержку ввода. Для одновременной работы обеих функций выберите одного производителя. При несовпадении генерация кадров отключается.</text>
+	</string>
+	<string id="st_coop_graphics_dx11">
+		<text>DirectX 11</text>
+	</string>
+	<string id="st_coop_graphics_dx12">
+		<text>DirectX 12</text>
+	</string>
+	<string id="st_coop_graphics_fsr">
+		<text>AMD FSR</text>
+	</string>
+	<string id="st_coop_graphics_off">
+		<text>Выкл.</text>
+	</string>
+	<string id="st_coop_graphics_native_aa">
+		<text>Native AA</text>
+	</string>
+	<string id="st_coop_graphics_quality">
+		<text>Качество</text>
+	</string>
+	<string id="st_coop_graphics_balanced">
+		<text>Баланс</text>
+	</string>
+	<string id="st_coop_graphics_performance">
+		<text>Производительность</text>
+	</string>
+	<string id="st_coop_graphics_ultra_performance">
+		<text>Макс. скорость</text>
+	</string>
+	<string id="st_coop_up_active_off">
+		<text>Масштабирование сейчас выключено.</text>
+	</string>
+	<string id="st_coop_up_active_fsr">
+		<text>Сейчас работает AMD FSR.</text>
+	</string>
+	<string id="st_coop_fg_active_off">
+		<text>Генерация кадров сейчас выключена.</text>
+	</string>
+	<string id="st_coop_fg_active_fsr">
+		<text>Сейчас работает генерация кадров AMD FSR.</text>
+	</string>
+	<string id="st_coop_dx11_requested_dx11">
+		<text>Сейчас работает DirectX 11. Выберите DirectX 12, чтобы настроить масштабирование и генерацию кадров. Примените настройки и перезапустите игру.</text>
+	</string>
+	<string id="st_coop_dx11_requested_dx12">
+		<text>Сейчас работает DirectX 11. Ниже можно настроить DirectX 12. Примените настройки и перезапустите игру через RayLink. Если снова запустился DirectX 11, проверьте версию лаунчера. В MO2 запускайте AnomalyCoopDX12AVX.exe.</text>
+	</string>
+	<string id="st_coop_dx12_requested_dx11">
+		<text>Сейчас работает DirectX 12. Для перехода на DirectX 11 примените настройки и перезапустите игру через RayLink. В MO2 запускайте AnomalyCoopDX11AVX.exe.</text>
+	</string>
+	<string id="st_coop_dx12_requested_dx12">
+		<text>Сейчас работает DirectX 12. Все изменения, кроме резкости FSR, требуют перезапуска. Для FSR отключите MSAA и HDR10.</text>
+	</string>
+	<string id="st_coop_mixed">
+		<text>Генерация кадров останется выключенной. Выберите одного производителя для обеих функций или отключите масштабирование.</text>
+	</string>
+	<string id="st_coop_graphics_unavailable">
+		<text>Недоступно (сохранено)</text>
+	</string>
 </string_table>

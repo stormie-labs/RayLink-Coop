@@ -26,7 +26,7 @@ int main(int argc, char** argv)
             REQUIRE(RequestedGeneration() == ((!scale || scale == generate) ? generate : 0));
         }
     }
-    framegen = 0;
+    upscaler = framegen = Off;
     Camera camera{};
     camera.forward[2] = camera.right[0] = camera.up[1] = 1;
     camera.nearPlane = 0.1f;
@@ -58,6 +58,12 @@ int main(int argc, char** argv)
     if (warp) DX(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
     ComPtr<ID3D12Device> device;
     DX(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+    ComPtr<IDXGIAdapter1> selected;
+    DX(factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&selected)));
+    DXGI_ADAPTER_DESC1 details{};
+    DX(selected->GetDesc1(&details));
+    REQUIRE(warp || !(details.Flags & DXGI_ADAPTER_FLAG_SOFTWARE));
+    std::printf("Adapter %ls (%04x:%04x)\n", details.Description, details.VendorId, details.DeviceId);
     D3D12_COMMAND_QUEUE_DESC desc{};
     ComPtr<ID3D12CommandQueue> queue;
     DX(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue)));
@@ -71,7 +77,7 @@ int main(int argc, char** argv)
     ComPtr<IDXGISwapChain4> chain;
     if (fg)
     {
-        framegen = 1;
+        framegen = Fsr;
         window = CreateWindowW(L"STATIC", L"FidelityFX test", WS_OVERLAPPEDWINDOW, 0, 0, w, h,
             nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         REQUIRE(window);
@@ -81,7 +87,7 @@ int main(int argc, char** argv)
         swap.Format = format;
         swap.SampleDesc.Count = 1;
         swap.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        swap.BufferCount = 3;
+        swap.BufferCount = 2;
         swap.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         DXGI_SWAP_CHAIN_FULLSCREEN_DESC full{};
         full.Windowed = TRUE;
@@ -119,7 +125,7 @@ int main(int argc, char** argv)
     {
         const auto initial = GeneratedFrameDispatches();
         quality = mode;
-        upscaler = !fg || mode != 0;
+        upscaler = !fg || mode != 0 ? Fsr : Off;
         auto t = Initialize(scene.Get(), ctx.Get(), device.Get(), queue.Get(), w, h, format,
             [](const char* message) { std::puts(message); });
         if (missing)
@@ -129,7 +135,7 @@ int main(int argc, char** argv)
             return 0;
         }
         std::printf("mode %u, %ux%u\n", mode, t.width, t.height);
-        REQUIRE(t.color && t.depth && upscaleActive == bool(upscaler));
+        REQUIRE(t.color && t.depth && upscaleActive == upscaler);
         REQUIRE(mode == 0 ? t.width == w : t.width < w);
         float previousX{}, previousY{};
         for (int i = 0; i < 5; ++i)
@@ -153,7 +159,7 @@ int main(int argc, char** argv)
             ctx->Unmap(depthReadback.Get(), 0);
             REQUIRE((packed & 0xffffff) > 0xcc0000 && (packed & 0xffffff) < 0xcd0000);
             REQUIRE((packed >> 24) == (mode == 0 ? 7u : 0u));
-            REQUIRE(upscaleActive == bool(upscaler));
+            REQUIRE(upscaleActive == upscaler);
             DX(BeforePresent());
             if (fg)
             {
@@ -195,6 +201,8 @@ int main(int argc, char** argv)
         DX(queue->Signal(fence.Get(), 1));
         DX(fence->SetEventOnCompletion(1, nullptr));
         DX(BeforeResize());
+        if (fg && mode == 0)
+            DX(chain->ResizeBuffers(2, w, h, format, 0));
     }
     chain.Reset();
     DX(Shutdown());
