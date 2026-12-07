@@ -739,9 +739,17 @@ function Get-StandStartKit([string]$Ltx, [string]$Faction = 'stalker', [switch]$
     }
 }
 
+function Get-StandPlayerExe([hashtable]$Spec, [ValidateSet('Host', 'Client')][string]$Role) {
+    $key = $Role + 'Renderer'
+    if (!$Spec.ContainsKey($key) -or $Spec[$key] -eq 'DX11') { return 'AnomalyCoopDX11AVX.exe' }
+    if ($Spec[$key] -eq 'DX12') { return 'AnomalyCoopDX12AVX.exe' }
+    throw "Unknown renderer for $Role"
+}
+
 function Invoke-GroupScenario([hashtable]$Spec) {
     $stand = Get-StandFullPath $Spec.Stand
-    $exe = Join-Path $stand 'bin\AnomalyCoopDX11AVX.exe'
+    $exe = Join-Path (Join-Path $stand 'bin') (Get-StandPlayerExe $Spec Host)
+    $clientExe = Get-StandPlayerExe $Spec Client
     $outDir = Join-Path $script:Root 'temp\stand'
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
@@ -753,7 +761,7 @@ function Invoke-GroupScenario([hashtable]$Spec) {
         Remove-StandFile -Path $dst
         New-Item -ItemType HardLink -Path $dst -Target $_.FullName | Out-Null
     }
-    $exeB = Join-Path $binB 'AnomalyCoopDX11AVX.exe'
+    $exeB = Join-Path $binB $clientExe
     if (Get-NetUDPEndpoint -LocalPort $Spec.Port -ErrorAction SilentlyContinue) { throw "UDP port $($Spec.Port) is taken" }
     if (-not (Test-Path -LiteralPath (Join-Path $stand 'fsgame_t.ltx'))) {
         throw 'no fsgame_t.ltx: run tools\stand\auto_world.ps1 -PrepareOnly'

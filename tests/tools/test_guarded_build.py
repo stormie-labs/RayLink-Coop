@@ -37,6 +37,7 @@ def test_documented_guard_command_exists():
 
 @pytest.mark.parametrize(("configuration", "output"), [
     ("DX11-AVX", "_game/bin_dbg/AnomalyDX11AVX.exe"),
+    ("DX12-AVX", "_game/bin_dbg/AnomalyDX12AVX.exe"),
     ("ProfiledDX11", "_game_profiled/bin_dbg/AnomalyDX11.exe"),
 ])
 @pytest.mark.parametrize(("case", "exit_code"), [
@@ -114,7 +115,10 @@ exit $LASTEXITCODE
         executable, args, style = state.read_text().splitlines()
         assert Path(executable) == msbuild
         assert str(solution) in args
-        assert f"-p:Configuration={configuration}" in args
+        dx12 = configuration == "DX12-AVX"
+        solution_config = "DX11-AVX" if dx12 else configuration
+        assert f"-p:Configuration={solution_config}" in args
+        assert ("-p:RayLinkDX12=true" in args) == dx12
         assert "-nr:false" in args
         assert style == "Hidden"
     if case == "guard-mid":

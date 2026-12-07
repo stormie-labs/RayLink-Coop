@@ -5,7 +5,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Log,
     [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
-    [ValidateSet('DX11-AVX', 'ProfiledDX11')][string]$Configuration = 'DX11-AVX',
+    [ValidateSet('DX11-AVX', 'DX12-AVX', 'ProfiledDX11')][string]$Configuration = 'DX11-AVX',
     [string]$MSBuild = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,7 @@ $ci = Join-Path $root 'engine-ci'
 $sln = Join-Path $ci 'src\engine-vs2022.sln'
 $outputs = @{
     'DX11-AVX' = '_game\bin_dbg\AnomalyDX11AVX.exe'
+    'DX12-AVX' = '_game\bin_dbg\AnomalyDX12AVX.exe'
     'ProfiledDX11' = '_game_profiled\bin_dbg\AnomalyDX11.exe'
 }
 $exe = Join-Path (Join-Path $ci '_build') $outputs[$Configuration]
@@ -47,7 +48,11 @@ if ($foreign.Count) {
 }
 
 $started = Get-Date
-$arguments = "`"$sln`" -p:Configuration=$Configuration -p:Platform=x64 -m -nr:false -nologo -v:minimal"
+$properties = "-p:Configuration=$Configuration"
+if ($Configuration -eq 'DX12-AVX') {
+    $properties = '-p:Configuration=DX11-AVX -p:RayLinkDX12=true'
+}
+$arguments = "`"$sln`" $properties -p:Platform=x64 -m -nr:false -nologo -v:minimal"
 $process = Start-Process -FilePath $MSBuild -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $sln) `
     -PassThru -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errPath
 $null = $process.Handle
