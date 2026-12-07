@@ -1,4 +1,4 @@
-"""A compact sort key may collide. Replay the production binding loop with both passes."""
+"""A compact sort key may collide. Replay the production binding loop with stale state."""
 import subprocess
 
 from native_slice import ROOT, build, scratch
@@ -33,28 +33,29 @@ struct Packet {
     int *pState, *pGS, *pHS, *pDS, *pVS, *pPS, *pCS, *pTextures;
 };
 struct Cache {
-    int *state, *gs, *hs, *ds, *ps;
+    int *state, *gs, *hs, *ds, *ps, *vs, *constants, *textures;
     void set_States(int* p) { state=p; }
     void set_GS(int* p) { gs=p; }
     void set_HS(int* p) { hs=p; }
     void set_DS(int* p) { ds=p; }
     void set_PS(int* p) { ps=p; }
-    void set_VS(int*) {}
-    void set_Constants(int*) {}
-    void set_Textures(int*) {}
+    void set_VS(int* p) { vs=p; }
+    void set_Constants(int* p) { constants=p; }
+    void set_Textures(int* p) { textures=p; }
     void apply_lmaterial() {}
 };
 int main() {
     int a=1,b=2;
-    Cache RCache{&b,&b,&b,&b,&b}, RImplementation{};
+    Cache RCache{&b,&b,&b,&b,&b,&b,&b,&b}, RImplementation{};
     std::array<Packet,2> queue{{
-        {{7},&a,nullptr,nullptr,nullptr,&a,nullptr,&a,&a},
-        {{7},&b,&a,&a,&a,&a,&a,&a,&a}
+        {{7},&a,nullptr,nullptr,nullptr,&a,nullptr,nullptr,&a},
+        {{7},&b,&a,&a,&a,&b,&a,&a,&b}
     }};
     // LOOP
         if (RCache.state != packet.pState || RCache.gs != packet.pGS ||
             RCache.hs != packet.pHS || RCache.ds != packet.pDS ||
-            RCache.ps != packet.pPS) return &packet == &queue.front() ? 1 : 2;
+            RCache.ps != packet.pPS || RCache.vs != packet.pVS ||
+            RCache.constants != packet.pCS || RCache.textures != packet.pTextures) return &packet == &queue.front() ? 1 : 2;
     }
 }
 """

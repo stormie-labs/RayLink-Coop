@@ -52,6 +52,64 @@ static void Retention(dx12::native::Frames& frames)
     CHECK(leases[1023].refs == 1);
 }
 
+static void PassSamples(dx12::native::Frames& frames)
+{
+    using dx12::native::Pass;
+    CHECK(!frames.LastPasses().submission);
+    OK(frames.Begin(1));
+    frames.MarkPass(Pass::Opaque, true);
+    frames.MarkPass(Pass::Opaque, false);
+    frames.MarkPass(Pass::Sun, true);
+    OK(frames.Submit());
+    OK(frames.Begin(0));
+    frames.MarkPass(Pass::Sun, false); // split across lists
+    frames.MarkPass(Pass::Combine, true);
+    frames.MarkPass(Pass::Combine, false);
+    frames.FinishPasses();
+    OK(frames.Submit());
+    const auto first = frames.LastSubmission();
+    OK(frames.WaitIdle());
+    auto sample = frames.LastPasses();
+    CHECK(sample.submission == first && sample.Us(Pass::Opaque) >= 0 && sample.Us(Pass::Combine) >= 0);
+    CHECK(sample.Us(Pass::Sun) < 0 && sample.Us(Pass::Lights) < 0);
+
+    OK(frames.Begin(1));
+    frames.MarkPass(Pass::Lights, true);
+    frames.MarkPass(Pass::Lights, false);
+    OK(frames.Submit());
+    OK(frames.Begin(0));
+    frames.FinishPasses();
+    OK(frames.Discard());
+    OK(frames.WaitIdle());
+    CHECK(frames.LastPasses().submission == first);
+    OK(frames.Begin(0));
+    for (int i = 0; i < 2; ++i)
+    {
+        frames.MarkPass(Pass::Opaque, true);
+        frames.MarkPass(Pass::Opaque, false);
+    }
+    frames.MarkPass(Pass::Details, true);
+    frames.MarkPass(Pass::Details, false);
+    frames.FinishPasses();
+    OK(frames.Submit());
+    OK(frames.WaitIdle());
+    sample = frames.LastPasses();
+    CHECK(sample.submission > first && sample.Us(Pass::Details) >= 0);
+    CHECK(sample.Us(Pass::Opaque) < 0 && sample.Us(Pass::Lights) < 0 && sample.Us(Pass::Combine) < 0);
+    OK(frames.Begin(1));
+    frames.MarkPass(Pass::Lights, true);
+    frames.MarkPass(Pass::Lights, false);
+    OK(frames.Submit());
+    OK(frames.Begin(0));
+    OK(frames.Discard()); // abandon an output before its final list
+    OK(frames.Begin(0));
+    frames.FinishPasses(); // menu or skipped scene
+    OK(frames.Submit());
+    OK(frames.WaitIdle());
+    CHECK(frames.LastPasses().Us(Pass::Details) < 0);
+    CHECK(frames.LastPasses().Us(Pass::Lights) < 0);
+}
+
 static ComPtr<ID3D12Resource> Buffer(ID3D12Device* device, D3D12_HEAP_TYPE type)
 {
     D3D12_HEAP_PROPERTIES heap{};
@@ -85,6 +143,7 @@ int main()
     CHECK(FAILED(frames.Initialize(device.Get(), queue.Get(), 0)));
     OK(frames.Initialize(device.Get(), queue.Get(), 2));
     Retention(frames);
+    PassSamples(frames);
     CHECK(FAILED(frames.Begin(2)));
     CHECK(FAILED(frames.Discard()));
     OK(frames.Begin(0));
@@ -116,6 +175,7 @@ int main()
     CHECK(frames.LastGpuMs() > 0 && frames.LastWaitMs() >= 0);
     std::printf("GPU %.6f ms, wait %.6f ms\n", frames.LastGpuMs(), frames.LastWaitMs());
     OK(frames.Initialize(device.Get(), queue.Get(), 1));
+    CHECK(!frames.LastPasses().submission);
     OK(frames.Begin(0));
     OK(frames.Submit());
     ComPtr<ID3D12Device5> removable;

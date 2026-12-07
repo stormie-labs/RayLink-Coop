@@ -32,6 +32,16 @@ int main(int argc, char** argv)
         float4 vs(float2 p : POSITION) : SV_Position { return float4(p,0.5,1) + shift; }
         float4 ps() : SV_Target { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
         float4 motion() : SV_Target2 { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
+        struct Varying { float4 position : SV_Position; float3 color : COLOR; };
+        Varying streams(uint i : SV_VertexID, float a : TEXCOORD0, float b : TEXCOORD1, float c : TEXCOORD2) {
+            Varying output;
+            output.position = float4(i == 2 ? 3 : -1, i == 1 ? 3 : -1, 0, 1);
+            output.color = float3(a,b,c);
+            return output;
+        }
+        float4 channels(Varying input) : SV_Target { return float4(input.color,1); }
+        Buffer<float4> streamColor : register(t6);
+        float4 fromBuffer() : SV_Target { return streamColor[0]; }
         RWTexture2D<float4> result : register(u0);
         [numthreads(1,1,1)] void cs(uint3 p : SV_DispatchThreadID) { result[p.xy] = tint; }
     )";
@@ -204,12 +214,54 @@ int main(int argc, char** argv)
         scene.IASetVertexBuffers(0,1,vb.GetAddressOf(),&stride,&start);
     }
 
+    // Two draws share the same SRV object. DISCARD changes its backing
+    // allocation while the first draw still needs the earlier descriptor.
+    {
+        ComPtr<ID3DBlob> code;
+        ComPtr<PixelShader> shader;
+        OK(compile("fromBuffer","ps_5_0",&code));
+        OK(scene.CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&shader));
+        scene.PSSetShader(shader.Get(),nullptr,0);
+        D3D11_BUFFER_DESC dynamic{16,D3D11_USAGE_DYNAMIC,D3D11_BIND_SHADER_RESOURCE,D3D11_CPU_ACCESS_WRITE,0,0};
+        ComPtr<Buffer> stream;
+        OK(scene.CreateBuffer(&dynamic,nullptr,&stream));
+        D3D11_SHADER_RESOURCE_VIEW_DESC typed{};
+        typed.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        typed.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+        typed.Buffer.NumElements = 1;
+        ComPtr<ShaderResourceView> view;
+        OK(scene.CreateShaderResourceView(stream.Get(),&typed,&view));
+        scene.PSSetShaderResources(6,1,view.GetAddressOf());
+        ComPtr<ID3D12Resource> read[2];
+        for (UINT i=0;i<2;++i)
+        {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            OK(scene.Map(stream.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));
+            const float value[]{float(1-i),float(i),0,1};
+            std::memcpy(mapped.pData,value,sizeof(value));
+            OK(scene.Unmap(stream.Get(),0));
+            scene.Draw(3,0);
+            OK(scene.Status());
+            OK(target->Surface().Readback(recorder.Frames(),0,&read[i]));
+        }
+        OK(recorder.Submit(true));
+        for (UINT i=0;i<2;++i)
+        {
+            UINT pixels[64]{};
+            OK(dx12::native::Texture::ReadPixels(read[i].Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+            for (UINT p : pixels) CHECK(p == (i ? 0xff00ff00u : 0xff0000ffu));
+        }
+        scene.PSSetShaderResources(6,1,&detached);
+        scene.PSSetShader(pixel.Get(),nullptr,0);
+    }
+
     // A raw writer can call into the scene, change state and call back again.
     scene.Draw(3,0);
     {
         Recorder::ExternalGraphics external(recorder);
         for (int i=0;i<2;++i)
         {
+            recorder.List()->SetDescriptorHeaps(0,nullptr);
             recorder.List()->RSSetViewports(0,nullptr);
             recorder.List()->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
             scene.ClearRenderTargetView(rtv.Get(),red);
@@ -226,6 +278,78 @@ int main(int argc, char** argv)
         recorder.List()->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
     }
     CHECK(!drawColor(0xff00ff00u));
+
+    // Slots 0, 1 and 31 feed RGB. Shrink the active prefix across contexts
+    // on one list, then let a raw writer populate an otherwise unused high slot.
+    {
+        ComPtr<ID3DBlob> streamCode, colorCode;
+        OK(compile("streams","vs_5_0",&streamCode));
+        OK(compile("channels","ps_5_0",&colorCode));
+        ComPtr<VertexShader> streamVS;
+        ComPtr<PixelShader> colorPS;
+        OK(scene.CreateVertexShader(streamCode->GetBufferPointer(),streamCode->GetBufferSize(),nullptr,&streamVS));
+        OK(scene.CreatePixelShader(colorCode->GetBufferPointer(),colorCode->GetBufferSize(),nullptr,&colorPS));
+        const D3D11_INPUT_ELEMENT_DESC fields[] = {
+            {"TEXCOORD",0,DXGI_FORMAT_R32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",1,DXGI_FORMAT_R32_FLOAT,1,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",2,DXGI_FORMAT_R32_FLOAT,31,0,D3D11_INPUT_PER_VERTEX_DATA,0}};
+        ComPtr<InputLayout> streamLayout;
+        OK(scene.CreateInputLayout(fields,3,streamCode->GetBufferPointer(),streamCode->GetBufferSize(),&streamLayout));
+        Context a(recorder), b(recorder);
+        for (Context* ctx : {&a,&b})
+        {
+            OK(ctx->Initialize());
+            ctx->IASetInputLayout(streamLayout.Get());
+            ctx->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx->VSSetShader(streamVS.Get(),nullptr,0);
+            ctx->PSSetShader(colorPS.Get(),nullptr,0);
+            ctx->RSSetViewports(1,&viewport);
+            ctx->OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+        }
+        ComPtr<Buffer> ones;
+        OK(buffer(white,sizeof(white),D3D11_BIND_VERTEX_BUFFER,&ones));
+        Buffer* slots[] = {ones.Get(),ones.Get()};
+        const UINT steps[] = {4,4};
+        a.IASetVertexBuffers(0,2,slots,steps,nullptr);
+        b.IASetVertexBuffers(0,1,slots,steps,nullptr);
+        ComPtr<ID3D12Resource> reads[4];
+        for (UINT i=0;i<4;++i)
+        {
+            if (i==2)
+            {
+                Buffer* empty[2]{};
+                a.IASetVertexBuffers(0,2,empty,nullptr,nullptr);
+            }
+            if (i==3)
+            {
+                Recorder::ExternalGraphics external(recorder);
+                const D3D12_VERTEX_BUFFER_VIEW high{ones->Native()->GetGPUVirtualAddress(),sizeof(white),4};
+                recorder.List()->IASetVertexBuffers(31,1,&high);
+            }
+            auto& ctx = i==1 ? b : a;
+            ctx.ClearRenderTargetView(rtv.Get(),zero);
+            ctx.Draw(3,0);
+            if (FAILED(ctx.Status())) std::printf("stream draw %u: %s\n",i,ctx.FailedOperation());
+            OK(ctx.Status());
+            OK(target->Surface().Readback(recorder.Frames(),0,&reads[i]));
+        }
+        OK(recorder.Submit(true));
+        const UINT expected[] = {0xff00ffffu,0xff0000ffu,0xff000000u,0xff000000u};
+        bool matched = true;
+        for (UINT i=0;i<4;++i)
+        {
+            UINT pixels[64]{};
+            OK(dx12::native::Texture::ReadPixels(reads[i].Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+            for (UINT p : pixels)
+                if (p != expected[i])
+                {
+                    std::printf("stream draw %u: got %08x, expected %08x\n",i,p,expected[i]);
+                    matched = false;
+                    break;
+                }
+        }
+        CHECK(matched);
+    }
 
     ComPtr<RenderTargetView> inputTarget;
     OK(scene.CreateRenderTargetView(input.Get(),nullptr,&inputTarget));

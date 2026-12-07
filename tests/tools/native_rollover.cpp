@@ -117,7 +117,8 @@ int main()
             const D3D11_VIEWPORT viewport{float(strip*2),0,2,2,0,1};
             scene.RSSetViewports(1, &viewport);
             SamplerState* selected = strip == 2 ? alternate.Get() : nullptr;
-            scene.PSSetSamplers(0, 1, &selected);
+            // Strip one keeps the same sampler across a forced heap rollover.
+            if (strip != 1) scene.PSSetSamplers(0, 1, &selected);
             float tint[] = {0,0,0,1};
             tint[strip] = 1;
             std::memcpy(color->ConstantData(), tint, sizeof tint);
@@ -133,6 +134,11 @@ int main()
             {
                 OK(rec.Bindings().Table(resources, fillResources.data(), 65534, &unused));
                 CHECK(rec.Bindings().Table(resources, &nullBuffer, 1, &unused) == full);
+                // An unchanged draw still fits. The next tint must allocate
+                // a distinct immutable table and rotate without closing the query.
+                scene.Draw(3, 0);
+                OK(scene.Status());
+                CHECK(previous == &rec.Bindings());
             }
             if (strip == 1)
             {
@@ -151,7 +157,7 @@ int main()
     {
         UINT64 samples{};
         OK(scene.GetData(visibility[i].Get(), &samples, sizeof samples, D3D11_ASYNC_GETDATA_DONOTFLUSH));
-        CHECK(samples == 12);
+        CHECK(samples == 4 * 4); // Three 2x2 strips and the repeated first draw.
         unsigned pixels[12]{};
         OK(dx12::native::Texture::ReadPixels(read[i].Get(), target->Native()->GetDesc(), 0,
             pixels, sizeof pixels, 24, 0));
