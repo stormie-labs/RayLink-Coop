@@ -1,6 +1,6 @@
 // Standalone peer workload. Compile with cl /O2 /EHsc /std:c++17 dx12_background.cpp d3d12.lib.
-// Run dx12_background.exe <seconds> alongside the client and once without it.
-// The 60 Hz deadline includes waking up and completing a small GPU copy.
+// Run dx12_background.exe <seconds> [1080p] alongside the client and once without it.
+// The 60 Hz deadline includes waking up and copying 256 KiB or one 1080p RGBA frame.
 // This measures scheduling contention, not desktop presentation or input lag.
 // Compare matching UTC windows on the same adapter. Misses include skipped slots.
 #define NOMINMAX
@@ -12,13 +12,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono;
-constexpr UINT64 copyBytes = 256 * 1024;
 
 void check(HRESULT result) {
     if (FAILED(result)) {
@@ -36,7 +36,7 @@ struct Handle {
 };
 
 ComPtr<ID3D12Resource> buffer(ID3D12Device* device, D3D12_HEAP_TYPE type,
-                            D3D12_RESOURCE_STATES state) {
+                            D3D12_RESOURCE_STATES state, UINT64 copyBytes) {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = type;
     heap.CreationNodeMask = heap.VisibleNodeMask = 1;
@@ -73,8 +73,12 @@ long long utcMillis() {
 
 int main(int argc, char** argv) try {
     char* end = nullptr;
-    const long count = argc == 2 ? std::strtol(argv[1], &end, 10) : 0;
-    if (count < 1 || count > 3600 || *end) throw std::runtime_error("usage: dx12_background.exe seconds (1-3600)");
+    const bool fullHD = argc == 3 && std::strcmp(argv[2], "1080p") == 0;
+    const long count = argc == 2 || fullHD ? std::strtol(argv[1], &end, 10) : 0;
+    if (count < 1 || count > 3600 || !end || *end)
+        throw std::runtime_error("usage: dx12_background.exe seconds (1-3600) [1080p]");
+    const UINT64 copyBytes = fullHD ? 1920 * 1080 * 4 : 256 * 1024;
+    std::fprintf(stderr, "bytes per copy %llu\n", copyBytes);
     ComPtr<ID3D12Device> device;
     check(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
     const LUID adapter = device->GetAdapterLuid();
@@ -84,8 +88,8 @@ int main(int argc, char** argv) try {
     queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     ComPtr<ID3D12CommandQueue> queue;
     check(device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue)));
-    auto source = buffer(device.Get(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    auto dest = buffer(device.Get(), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+    auto source = buffer(device.Get(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, copyBytes);
+    auto dest = buffer(device.Get(), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, copyBytes);
     ComPtr<ID3D12CommandAllocator> allocator;
     check(device->CreateCommandAllocator(queueDesc.Type, IID_PPV_ARGS(&allocator)));
     ComPtr<ID3D12GraphicsCommandList> list;
