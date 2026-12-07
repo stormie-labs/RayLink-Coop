@@ -1143,9 +1143,7 @@ def new_dev_snapshot(n: Names, root: pathlib.Path, run: Runner, parent: str, sou
             run, ["git", "rev-parse", parent + "^{tree}"], engine):
         raise Refused("public Engine dev differs from its recorded source tree")
     tree = must(run, ["git", "rev-parse", source + "^{tree}"], engine)
-    path = root / n.work / "engine-source.txt"
-    path.write_text(f"{n.engine_title}\n\nSource tree: {source}\n", encoding="utf-8")
-    return must(run, ["git", "commit-tree", tree, "-p", parent, "-F", str(path)], engine)
+    return must(run, ["git", "commit-tree", tree, "-p", parent, "-m", n.engine_title, "-m", f"Source tree: {source}"], engine)
 
 
 def save_once(path: pathlib.Path, data: dict) -> None:
