@@ -11,6 +11,31 @@ using namespace dx12::scene;
 #define CHECK(x) do { if (!(x)) { std::printf("Failed line %d: %s\n", __LINE__, #x); return 1; } } while (false)
 #define OK(x) CHECK(SUCCEEDED(x))
 
+static int BufferBarriers()
+{
+    using namespace dx12::scene;
+    detail::BufferAccess access{};
+    constexpr auto vertex = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
+    constexpr auto index = D3D12_RESOURCE_STATE_INDEX_BUFFER;
+    constexpr auto copy = D3D12_RESOURCE_STATE_COPY_DEST;
+    CHECK(!access.Change(vertex));
+    CHECK(!access.Change(index));
+    CHECK(!access.Change(vertex));
+    CHECK(access.current == (vertex | index));
+    CHECK(access.Change(copy));
+    CHECK(access.current == copy);
+    CHECK(!access.Change(copy));
+    CHECK(access.Change(vertex));
+    CHECK(access.Change(index)); // Explicit read states cannot accumulate by promotion.
+    CHECK(!access.Change(index));
+    access = {}; // New execution or discarded list.
+    CHECK(!access.Change(D3D12_RESOURCE_STATE_COPY_SOURCE));
+    CHECK(access.Change(D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+    CHECK(access.Change(D3D12_RESOURCE_STATE_COMMON));
+    CHECK(!access.Change(index));
+    return 0;
+}
+
 static int Prefetch(Recorder& rec, Resources& r)
 {
     const D3D11_BUFFER_DESC vb{16, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
@@ -119,7 +144,32 @@ int main()
     Recorder rec;
     OK(rec.Initialize(device.Get(), queue.Get(), 2));
     Resources r(rec);
+    CHECK(!BufferBarriers());
     CHECK(!Prefetch(rec, r));
+
+    // A promoted read followed by an update and another read in one list
+    // must preserve the contents seen by each copy.
+    {
+        const UINT first[]{1,2,3,4}, second[]{5,6,7,8};
+        const D3D11_SUBRESOURCE_DATA initial{first,0,0};
+        D3D11_BUFFER_DESC bd{16, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+        ComPtr<Buffer> source, a, b;
+        OK(r.CreateBuffer(&bd, &initial, &source));
+        bd = {16, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
+        OK(r.CreateBuffer(&bd, nullptr, &a));
+        OK(r.CreateBuffer(&bd, nullptr, &b));
+        OK(r.CopyResource(a.Get(), source.Get()));
+        OK(r.UpdateSubresource(source.Get(), 0, nullptr, second, 0, 0));
+        OK(r.CopyResource(b.Get(), source.Get()));
+        OK(rec.Submit(true));
+        D3D11_MAPPED_SUBRESOURCE m{};
+        OK(r.Map(a.Get(), 0, D3D11_MAP_READ, 0, &m));
+        CHECK(!std::memcmp(m.pData, first, sizeof(first)));
+        OK(r.Unmap(a.Get(), 0));
+        OK(r.Map(b.Get(), 0, D3D11_MAP_READ, 0, &m));
+        CHECK(!std::memcmp(m.pData, second, sizeof(second)));
+        OK(r.Unmap(b.Get(), 0));
+    }
 
     for (UINT bind : {D3D11_BIND_VERTEX_BUFFER, D3D11_BIND_INDEX_BUFFER, D3D11_BIND_CONSTANT_BUFFER})
     {

@@ -145,6 +145,88 @@ int main(int argc, char** argv)
         for (UINT p : pixels) CHECK(p == expected);
         return 0;
     };
+    // Both contexts share one command list. The second changes the viewport
+    // and owns a separate root signature. The first must restore a full draw.
+    {
+        Context other(recorder);
+        OK(other.Initialize());
+        other.IASetVertexBuffers(0,1,vb.GetAddressOf(),&stride,&start);
+        other.IASetInputLayout(layout.Get());
+        other.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        other.VSSetShader(vertex.Get(),nullptr,0);
+        other.PSSetShader(pixel.Get(),nullptr,0);
+        other.VSSetConstantBuffers(0,1,offset.GetAddressOf());
+        other.PSSetConstantBuffers(3,1,tint.GetAddressOf());
+        other.PSSetShaderResources(7,1,srv.GetAddressOf());
+        other.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+        D3D11_VIEWPORT corner{0,0,2,2,0,1};
+        other.RSSetViewports(1,&corner);
+        scene.Draw(3,0);
+        other.Draw(3,0);
+        OK(other.Status());
+        CHECK(!drawColor(0xff00ff00u));
+    }
+    scene.Draw(3,0);
+    OK(scene.Status());
+    OK(recorder.Discard());
+    CHECK(!drawColor(0xff00ff00u));
+
+    // Dispatch replaces the shared PSO even when both graphics draws are identical.
+    scene.Draw(3,0);
+    ShaderResourceView* detached{};
+    scene.PSSetShaderResources(7,1,&detached);
+    scene.CSSetUnorderedAccessViews(0,1,uav.GetAddressOf(),nullptr);
+    scene.Dispatch(8,8,1);
+    UnorderedAccessView* finished{};
+    scene.CSSetUnorderedAccessViews(0,1,&finished,nullptr);
+    scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+    CHECK(!drawColor(0xff00ff00u));
+
+    // WRITE_DISCARD changes the GPU address behind an unchanged vertex binding.
+    {
+        D3D11_BUFFER_DESC dynamic{};
+        dynamic.ByteWidth = sizeof(vertices);
+        dynamic.Usage = D3D11_USAGE_DYNAMIC;
+        dynamic.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        dynamic.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        ComPtr<Buffer> renamed;
+        OK(scene.CreateBuffer(&dynamic,nullptr,&renamed));
+        scene.IASetVertexBuffers(0,1,renamed.GetAddressOf(),&stride,&start);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        OK(scene.Map(renamed.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));
+        std::memset(mapped.pData,0,sizeof(vertices));
+        OK(scene.Unmap(renamed.Get(),0));
+        scene.Draw(3,0);
+        OK(scene.Map(renamed.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));
+        std::memcpy(mapped.pData,vertices,sizeof(vertices));
+        OK(scene.Unmap(renamed.Get(),0));
+        CHECK(!drawColor(0xff00ff00u));
+        scene.IASetVertexBuffers(0,1,vb.GetAddressOf(),&stride,&start);
+    }
+
+    // A raw writer can call into the scene, change state and call back again.
+    scene.Draw(3,0);
+    {
+        Recorder::ExternalGraphics external(recorder);
+        for (int i=0;i<2;++i)
+        {
+            recorder.List()->RSSetViewports(0,nullptr);
+            recorder.List()->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
+            scene.ClearRenderTargetView(rtv.Get(),red);
+            scene.Draw(3,0);
+            OK(scene.Status());
+        }
+        ComPtr<ID3D12Resource> read;
+        OK(target->Surface().Readback(recorder.Frames(),0,&read));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        for (UINT p : pixels) CHECK(p == 0xff00ff00u);
+        scene.Draw(3,0);
+        recorder.List()->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
+    }
+    CHECK(!drawColor(0xff00ff00u));
+
     ComPtr<RenderTargetView> inputTarget;
     OK(scene.CreateRenderTargetView(input.Get(),nullptr,&inputTarget));
     for (bool outputFirst : {true,false})
