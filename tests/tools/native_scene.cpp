@@ -209,6 +209,54 @@ int main(int argc, char** argv)
         for (UINT p : pixels) CHECK(p == expected);
         return 0;
     };
+    // Reuse a material while changing only the sample mask, target identity
+    // (same format), or dynamic index allocation. Read both targets after
+    // dropping the temporary bindings, while their commands are still pending.
+    {
+        ComPtr<Image> alternate;
+        ComPtr<RenderTargetView> otherTarget;
+        OK(scene.CreateTexture2D(&image,nullptr,&alternate));
+        OK(scene.CreateRenderTargetView(alternate.Get(),nullptr,&otherTarget));
+        D3D11_BUFFER_DESC dynamic{sizeof(indices),D3D11_USAGE_DYNAMIC,D3D11_BIND_INDEX_BUFFER,
+            D3D11_CPU_ACCESS_WRITE,0,0};
+        ComPtr<Buffer> renamed;
+        OK(scene.CreateBuffer(&dynamic,nullptr,&renamed));
+        scene.IASetIndexBuffer(renamed.Get(),DXGI_FORMAT_R16_UINT,0);
+        scene.ClearRenderTargetView(rtv.Get(),red);
+        scene.ClearRenderTargetView(otherTarget.Get(),red);
+        for (UINT i=0;i<4;++i)
+        {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            OK(scene.Map(renamed.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));
+            if (i==0) std::memset(mapped.pData,0,sizeof(indices));
+            else std::memcpy(mapped.pData,indices,sizeof(indices));
+            OK(scene.Unmap(renamed.Get(),0));
+            if (i==2) scene.OMSetRenderTargets(1,otherTarget.GetAddressOf(),nullptr);
+            if (i==3) scene.OMSetBlendState(nullptr,nullptr,0);
+            const D3D11_VIEWPORT strip{float(2*i),0,2,8,0,1};
+            scene.RSSetViewports(1,&strip);
+            scene.DrawIndexed(3,0,0);
+            OK(scene.Status());
+        }
+        scene.OMSetBlendState(nullptr,nullptr,UINT_MAX);
+        scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+        scene.RSSetViewports(1,&viewport);
+        scene.IASetIndexBuffer(ib.Get(),DXGI_FORMAT_R16_UINT,0);
+        ComPtr<ID3D12Resource> read[2];
+        OK(target->Surface().Readback(recorder.Frames(),0,&read[0]));
+        OK(alternate->Surface().Readback(recorder.Frames(),0,&read[1]));
+        renamed.Reset();
+        otherTarget.Reset();
+        alternate.Reset();
+        OK(recorder.Submit(true));
+        for (UINT i=0;i<2;++i)
+        {
+            UINT pixels[64]{};
+            OK(dx12::native::Texture::ReadPixels(read[i].Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+            for (UINT j=0;j<64;++j)
+                CHECK(pixels[j] == ((j%8)/2 == i+1 ? 0xff00ff00u : 0xff0000ffu));
+        }
+    }
     // Both contexts share one command list. The second changes the viewport
     // and owns a separate root signature. The first must restore a full draw.
     {
@@ -365,6 +413,7 @@ int main(int argc, char** argv)
         Buffer* slots[] = {ones.Get(),ones.Get()};
         const UINT steps[] = {4,4};
         a.IASetVertexBuffers(0,2,slots,steps,nullptr);
+        a.IASetVertexBuffers(31,1,slots,steps,nullptr);
         b.IASetVertexBuffers(0,1,slots,steps,nullptr);
         ComPtr<ID3D12Resource> reads[4];
         for (UINT i=0;i<4;++i)
@@ -373,6 +422,7 @@ int main(int argc, char** argv)
             {
                 Buffer* empty[2]{};
                 a.IASetVertexBuffers(0,2,empty,nullptr,nullptr);
+                a.IASetVertexBuffers(31,1,empty,nullptr,nullptr);
             }
             if (i==3)
             {
@@ -388,7 +438,7 @@ int main(int argc, char** argv)
             OK(target->Surface().Readback(recorder.Frames(),0,&reads[i]));
         }
         OK(recorder.Submit(true));
-        const UINT expected[] = {0xff00ffffu,0xff0000ffu,0xff000000u,0xff000000u};
+        const UINT expected[] = {0xffffffffu,0xff0000ffu,0xff000000u,0xff000000u};
         bool matched = true;
         for (UINT i=0;i<4;++i)
         {

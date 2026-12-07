@@ -140,3 +140,17 @@ def test_level_workers_only_request_shadow_reset():
     render = definition(r4 / "r4_R_render.cpp", "void CRender::Render()")
     assert render.index("resetFarSun.exchange(false)") < render.index("Target->farSun = {}")
     assert render.index("Target->farSun = {}") < render.index("Target->farSun.expire(")
+
+
+def test_combine_timestamps_partition_the_existing_pass():
+    layers = ROOT / "engine/src/Layers"
+    body = definition(layers / "xrRenderPC_R4/r4_rendertarget_phase_combine.cpp",
+                      "void CRenderTarget::phase_combine()")
+    start = 0
+    for name, operation in (("Lighting", "phase_ssfx_ao();"), ("Reflections", "render_forward();"),
+                            ("Atmosphere", "phase_sunshafts();"), ("Blur", "phase_blur();"),
+                            ("Final", "phase_ssfx_taa();")):
+        begin = body.index(f"MarkPass(Pass::{name}, true)", start)
+        end = body.index(f"MarkPass(Pass::{name}, false)", begin)
+        assert begin < body.index(operation) < end
+        start = end
