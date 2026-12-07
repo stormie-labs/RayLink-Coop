@@ -78,7 +78,13 @@ local function fixture(role, wrong_authority)
 				end
 			end,
 			ray_pick = function(pos, dir, _, _, result)
-				if dir.y == -1 then result.range = pos.y; return true end
+				if dir.y == -1 then
+					local y = f.ground and f.ground(pos)
+					if y == false then return false end
+					result.range = pos.y - (y or 0)
+					return true
+				end
+				result.range = 3
 				return f.wall and f.wall(pos, dir) or false
 			end,
 			press_action = function(key) record(assert(({[17] = "forward", [31] = "back"})[key])) end,
@@ -193,9 +199,36 @@ case("A wall in the lane behind the car fails the host drive before any input", 
 	local f = authority("h")
 	f.wall = function(_, dir) return dir.x < -0.5 end
 	host_driving(f)
-	assert(f:has("FAIL host_drive") and f:has("no clear lane"))
+	assert(f:has("FAIL host_drive") and f:has("no clear lane") and f:has("static side=-1.25 range=3.00 hit="))
 	local commands = table.concat(f.commands, "|")
 	assert(not commands:find("back", 1, true) and not commands:find("throttle", 1, true))
+end)
+
+case("Reverse reports the missing or uneven ground before input", function()
+	for _, missing in ipairs({true, false}) do
+		local f = authority("h")
+		f.ground = function() if missing then return false end; return -1 end
+		host_driving(f)
+		assert(f:has("FAIL host_drive") and f:has("ground d=2") and f:has(missing and "missing" or "gap=1.000"), table.concat(f.lines, " | "))
+		assert(not table.concat(f.commands, "|"):find("throttle", 1, true))
+	end
+end)
+
+case("Spawn allows room for drift and checks terrain between the old marks", function()
+	for _, obstacle in ipairs({"side", "dip"}) do
+		local f = fixture("h")
+		if obstacle == "side" then
+			f.wall = function(p, dir) return math.abs(p.z - 2.5) < 0.01 and dir.x > 0.99 end
+		else
+			f.ground = function(p)
+				if math.abs(p.x - 14) < 0.01 and math.abs(p.z) < 0.01 then return -0.6 end
+				if math.abs(p.x - 18) < 0.01 and math.abs(p.z) < 0.01 then return 0.4 end
+			end
+		end
+		f:tick("ready")
+		f:tick("spawn 0.000 0.000 0.000")
+		assert(f.spawned and math.abs(f.spawned.angle.y + math.pi / 2) > 0.01, obstacle)
+	end
 end)
 
 local function driver()
@@ -353,7 +386,7 @@ end)
 case("The authority turns the lane away from an anomaly between ground marks", function()
 	for _, role in ipairs({"h", "map"}) do
 		local f = fixture(role)
-		f.anomalies = {{x = 11, z = 0, r = 0.4}}
+		f.anomalies = {{x = 13, z = -1, r = 0.4}}
 		f.car_dir = {x = 0.707, y = 0, z = 0.707}
 		f:tick("ready")
 		f:tick("spawn 0.000 0.000 0.000")
@@ -472,12 +505,12 @@ case("A post between the old side rays keeps the car off that spot", function()
 	-- apart; the car came online over the first one, was shoved 1.27 m off it, and 3 s of forward moved it 0.645 m.
 	local f = fixture("map")
 	f:tick("ready")
-	-- The first spot (6, 0) has this post 0.25 m ahead and 0.3 m left of it; the next (22.5 degrees round) is clear.
+	-- The first spot (6, 0) has this post 0.25 m ahead and 0.3 m left of it; the wider return lane also clips it at 22.5 degrees. The 45 degree spot is clear.
 	f.wall = post(6.25, 0.3, 0.15)
-	f.online, f.spawn_x = false, 5.543
+	f.online, f.spawn_x = false, 4.243
 	f:tick("spawn 0.000 0.000 0.000")
 	assert(f.commands[1] == "spawn" and not f:has("FAIL"), table.concat(f.lines, " | "))
-	f.online, f.car_pos, f.car_dir = true, {x = 5.543, y = 0, z = 2.296}, {x = 0.924, y = 0, z = 0.383}
+	f.online, f.car_pos, f.car_dir = true, {x = 4.24264, y = 0, z = 4.24264}, {x = 0.707, y = 0, z = 0.707}
 	f:tick(nil, 16)
 	assert(not f:has("FAIL") and f:has("spawned car=40 body=71 distance=6.000"), table.concat(f.lines, " | "))
 end)

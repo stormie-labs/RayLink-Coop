@@ -100,27 +100,72 @@ local function runway(p, forward, ignore, reach, marks)
 	local side = vector():set(forward.z, 0, -forward.x)
 	for _, x in ipairs(LANE_RAYS) do
 		local start = vector():set(p.x + side.x * x - forward.x * 2, p.y + 1, p.z + side.z * x - forward.z * 2)
-		if level.ray_pick(start, forward, reach or 32, rq_target.rqtStatic, rq_result(), ignore) then return false end
+		local ray = rq_result()
+		if level.ray_pick(start, forward, reach or 32, rq_target.rqtStatic, ray, ignore) then
+			if not reach then return false end
+			return false, string.format("static side=%.2f range=%.2f hit=%.3f %.3f %.3f", x, ray.range,
+				start.x + forward.x * ray.range, start.y, start.z + forward.z * ray.range)
+		end
 	end
 	for _, d in ipairs(marks or {-2, 4, 10, 16, 22, 28}) do
-		local gap = ground_gap(vector():set(p.x + forward.x * d, p.y, p.z + forward.z * d), ignore)
-		if not gap or math.abs(gap) > 0.8 then return false end
+		local at = vector():set(p.x + forward.x * d, p.y, p.z + forward.z * d)
+		local gap = ground_gap(at, ignore)
+		if not gap or math.abs(gap) > 0.8 then
+			if not reach then return false end
+			return false, string.format("ground d=%d at=%.3f %.3f %.3f %s", d, at.x, at.y, at.z,
+				gap and string.format("gap=%.3f", gap) or "missing")
+		end
+	end
+	return true
+end
+
+-- The car stopped 0.53 m off centre. Allow another metre for a slight turn
+-- over the 10 m return, beyond the original 1.25 m half-width.
+local MARGIN = 1.5
+local EDGE = 1.25 + MARGIN
+local function lane_point(p, forward, d, x)
+	return vector():set(p.x + forward.x * d + forward.z * x, p.y, p.z + forward.z * d - forward.x * x)
+end
+
+local function return_space(p, forward, ignore)
+	-- Only cast the extra side rays after the original lane has passed.
+	for i = 1, MARGIN * 4 do
+		local x = 1.25 + i * 0.25
+		for _, offset in ipairs({-x, x}) do
+			local start = lane_point(p, forward, -2, offset)
+			start.y = start.y + 1
+			if level.ray_pick(start, forward, 32, rq_target.rqtStatic, rq_result(), ignore) then return false end
+		end
+	end
+	-- Compare nearby cross sections, so a gradual slope over the full lane is allowed.
+	local lows, highs = {}, {}
+	for d = -2, 30, 2 do
+		local low, high = math.huge, -math.huge
+		for _, x in ipairs({-EDGE, 0, EDGE}) do
+			local gap = ground_gap(lane_point(p, forward, d, x), ignore)
+			if not gap or math.abs(gap) > 0.8 then return false end
+			low, high = math.min(low, gap), math.max(high, gap)
+		end
+		lows[d], highs[d] = low, high
+		for prev = math.max(-2, d - 10), d, 2 do
+			if high - lows[prev] > 0.8 or highs[prev] - low > 0.8 then return false end
+		end
 	end
 	return true
 end
 
 local ANOMALY_CLEAR = 2
 
--- Query once around the whole spawn lane. Overlapping 2 m spheres every 2 m cover
--- both edges (1.25 m off centre), including the rear overhang and the far end.
+-- One broad query encloses all three rows of overlapping clearance spheres.
 local function lane_in_anomaly(p, forward)
 	local mid = vector():set(p.x + forward.x * 14, p.y, p.z + forward.z * 14)
 	local found = false
-	level.iterate_nearest(mid, 16 + ANOMALY_CLEAR, function(obj)
+	level.iterate_nearest(mid, math.sqrt(16 * 16 + MARGIN * MARGIN) + ANOMALY_CLEAR, function(obj)
 		if obj:is_anomaly() then
 			for d = -2, 30, 2 do
-				local at = vector():set(p.x + forward.x * d, p.y, p.z + forward.z * d)
-				if obj:inside(at, ANOMALY_CLEAR) then found = true; return true end
+				for _, x in ipairs({-MARGIN, 0, MARGIN}) do
+					if obj:inside(lane_point(p, forward, d, x), ANOMALY_CLEAR) then found = true; return true end
+				end
 			end
 		end
 		return false
@@ -143,7 +188,8 @@ local function find_lane(origin, ignore)
 				for _, k in ipairs({0, 1, -1, 2, -2, 3, -3}) do
 					local h = base + k * math.pi / 8
 					local forward = heading_forward(h)
-					if runway(pos, forward, ignore) and not lane_in_anomaly(pos, forward) then return pos, lv, h end
+					if runway(pos, forward, ignore) and not lane_in_anomaly(pos, forward)
+						and return_space(pos, forward, ignore) then return pos, lv, h end
 				end
 			end
 		end
@@ -344,8 +390,9 @@ local function host_drive(_, now)
 		local flat = math.sqrt(dir.x * dir.x + dir.z * dir.z)
 		assert(flat > 0.5, "the car is not on its wheels")
 		local back = vector():set(-dir.x / flat, 0, -dir.z / flat)
-		assert(runway(p, back, car, HOST_REACH, HOST_MARKS),
-			string.format("no clear lane %d m behind the car at %.3f %.3f %.3f", HOST_REACH - 2, p.x, p.y, p.z))
+		local clear, reason = runway(p, back, car, HOST_REACH, HOST_MARKS)
+		assert(clear, string.format("no clear lane %d m behind the car at %.3f %.3f %.3f back=%.3f %.3f %s",
+			HOST_REACH - 2, p.x, p.y, p.z, back.x, back.z, reason or ""))
 		start_engine(physics)
 		physics:SetThrottle(1)
 		state.host_origin, state.host_back = copy(p), {x = back.x, z = back.z}
