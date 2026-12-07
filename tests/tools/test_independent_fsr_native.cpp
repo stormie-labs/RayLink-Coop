@@ -174,6 +174,7 @@ int main(int argc, char** argv)
             if (fg)
             {
                 if (i) REQUIRE(generationActive);
+                if (i > 1) REQUIRE(proxyWaitUs == 0);
                 ComPtr<ID3D12Resource> buffer;
                 DX(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&buffer)));
                 ComPtr<Image> back;
@@ -190,6 +191,46 @@ int main(int argc, char** argv)
             REQUIRE(pixel[0] > pixel[1] && pixel[1] > pixel[2]);
             ctx->Unmap(readback.Get(), 0);
             if (fg) DX(chain->Present(0, 0));
+        }
+        if (fg)
+        {
+            // Keep several changing frames in flight. Read the real scene colors
+            // only after all presents, without a per-frame CPU readback fence.
+            ComPtr<ID3D12Resource> colors[8];
+            for (unsigned i = 0; i < 8; ++i)
+            {
+                ++camera.frame;
+                float x, y;
+                DX(PrepareScene());
+                Start(camera, x, y);
+                const float color[]{i % 2 ? .05f : .95f, i % 2 ? .95f : .05f, .05f, 1.f};
+                ctx->ClearRenderTargetView(t.color, color);
+                ctx->ClearDepthStencilView(t.depth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, .8f, 7);
+                REQUIRE(Resolve(target.Get(), true));
+                REQUIRE(ResolveDepth(depthTarget.Get(), true));
+                DX(BeforePresent());
+                REQUIRE(generationActive && proxyWaitUs == 0);
+                ComPtr<ID3D12Resource> buffer;
+                DX(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&buffer)));
+                ComPtr<Image> back;
+                DX(scene->Attach(buffer.Get(), D3D12_RESOURCE_STATE_PRESENT, &back));
+                DX(ctx->CopyResource(back.Get(), display.Get()));
+                DX(back->Surface().Readback(rec.Frames(), 0, &colors[i]));
+                DX(back->Surface().Transition(rec.Frames(), D3D12_RESOURCE_STATE_PRESENT));
+                DX(rec.Submit(false));
+                DX(chain->Present(0, 0));
+            }
+            DX(rec.Frames().WaitIdle());
+            for (unsigned i = 0; i < 8; ++i)
+            {
+                void* data{};
+                const D3D12_RANGE read{0,4}, empty{};
+                DX(colors[i]->Map(0, &read, &data));
+                const auto* pixel = static_cast<const unsigned char*>(data);
+                const bool matches = pixel[i % 2] > pixel[1 - i % 2];
+                colors[i]->Unmap(0, &empty);
+                REQUIRE(matches);
+            }
         }
         DX(PrepareScene());
         const float fallback[]{0,1,0,1};
@@ -208,6 +249,10 @@ int main(int argc, char** argv)
         DX(ctx->Unmap(readback.Get(), 0));
         DX(BeforePresent());
         REQUIRE(!generationActive);
+        // A second menu output can skip PrepareScene entirely.
+        proxyWaitUs = 123;
+        DX(BeforePresent());
+        REQUIRE(proxyWaitUs == 0);
         DX(Suspend());
         if (fg)
         {

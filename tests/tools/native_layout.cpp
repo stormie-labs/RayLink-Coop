@@ -59,5 +59,20 @@ int main()
     for (const auto& slot : layout.Tables()[0].slots)
         if (slot.type == D3D12_DESCRIPTOR_RANGE_TYPE_UAV && slot.index == 2) output = true;
     CHECK(output);
+    // Scene opts into a separate bounded CBV table. The default layout above
+    // retains its original root parameter numbering for other callers.
+    CHECK(SUCCEEDED(layout.Create(device.Get(), graphics, 2, Layout::Packing::SeparateConstants)));
+    CHECK(layout.Tables().size() == 4);
+    for (const auto& table : layout.Tables())
+    {
+        CHECK(!table.slots.empty());
+        for (const auto& slot : table.slots)
+            CHECK(slot.type == table.slots.front().type);
+    }
+    CHECK(SUCCEEDED(layout.Create(device.Get(), mixed, 1, Layout::Packing::SeparateConstants)));
+    CHECK(layout.IsCompute() && layout.Tables().size() == 2);
+    CHECK(layout.Tables()[0].slots.size() == 1);
+    CHECK(layout.Tables()[0].slots.front().type == D3D12_DESCRIPTOR_RANGE_TYPE_CBV);
+    CHECK(layout.Tables()[1].slots.size() == 2);
     std::puts("Native reflected stage bindings, arrays and compute passed");
 }

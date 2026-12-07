@@ -67,7 +67,11 @@ int main() {
 def test_client_paces_between_dispatch_and_render_only_when_limited():
     idle = definition(ENGINE / "device.cpp", "void CRenderDevice::on_idle()")
     gate = idle.index("if (!g_dedicated_server && (menuLimit || cap))")
-    assert "effective_cap(m_window_focused, ps_framelimiter, ps_background_framelimiter)" in idle[:gate]
+    # The window can start behind another app without ever receiving WA_INACTIVE.
+    assert "GetForegroundWindow() == m_hWnd" in idle[:gate]
+    assert "!IsIconic(m_hWnd)" in idle[:gate]
+    assert "effective_cap(focused, ps_framelimiter, ps_background_framelimiter)" in idle[:gate]
+    assert "last_limited_frame, rr, timer, focused)" in idle[gate:]
     wait = idle.index("frame_limiter::wait")
     assert idle.index("FrameMove();") < idle.index("secondary_tasks.run(&XRay::Engine::GameThread)") < gate
     assert gate < idle.index("#ifdef RAYLINK_DX12", gate) < wait < idle.index("seqRender.Process")
