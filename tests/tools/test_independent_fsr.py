@@ -136,3 +136,17 @@ def test_depth_and_failed_detach_reach_the_renderer():
     for operation in ("BeforePresent", "BeforeResize", "Suspend", "Shutdown"):
         assert f"HRESULT {operation}();" in read(FSR / "Fsr.h")
         assert f"RayLinkFsr::{operation}()" in device
+
+
+def test_generation_reuses_color_only_on_the_same_ordered_queue():
+    from native_slice import definition
+    source = FSR / "Fsr.cpp"
+    assert "cfg.allowAsyncWorkloads = false" in definition(source, "bool configure(")
+    assert "proxyQueue = queue" in definition(source, "bool CreateSwapChain(")
+    assert "proxyQueue == queue" in definition(source, "Targets Initialize(")
+    for signature in ("HRESULT PrepareScene()", "bool dispatch("):
+        body = definition(source, signature)
+        assert "waitForOutput(" not in body and "waitForPresents(" not in body
+    detach = definition(source, "HRESULT disableGeneration(")
+    assert detach.count("waitForPresents()") == 2
+    assert detach.index("waitForPresents()") < detach.index("configure(false)") < detach.rindex("waitForPresents()")

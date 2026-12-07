@@ -10,6 +10,8 @@ STUBS = r"""
 #include <cstring>
 #include <cstdlib>
 #include <cmath>
+#include <vector>
+template<class T> using xr_vector = std::vector<T>;
 #define IC inline
 #define VERIFY(x) do { if (!(x)) std::abort(); } while (0)
 #define NODEFAULT std::abort()
@@ -18,8 +20,8 @@ using u16 = unsigned short;
 using u32 = unsigned;
 enum { RC_float, RC_int };
 enum { RC_1x1, RC_1x4, RC_1x3, RC_1x2, RC_2x4, RC_3x4, RC_4x4 };
-struct R_constant { int type; };
 struct R_constant_load { u16 index, cls; };
+struct R_constant { int type; u32 destination{}; R_constant_load vs{}; };
 struct Fvector4 {
     float v[4];
     const float& operator[](int i) const { return v[i]; }
@@ -50,6 +52,9 @@ int main() {
     float data[64]{};
     Buffer buffer{};
     dx10ConstantBuffer b{sizeof data, data, true, &buffer};
+#ifdef RAYLINK_DX12
+    b.m_memberRanges = {{64, 96}, {16, 8}, {24, 4}, {0, 4}};
+#endif
     auto flush = [&]() {
 #ifdef RAYLINK_DX12
         b.Flush();
@@ -95,6 +100,15 @@ int main() {
     CHECK(!b.m_bChanged && data[6] == 3);
     b.set(&f, vec, Fvector4{{1,9,0,0}});
     CHECK(b.m_bChanged && data[5] == 9 && flush());
+#ifdef RAYLINK_DX12
+    CHECK(!b.AccessDirect(vec, 9)); // The next byte belongs to another variable.
+    CHECK(!b.AccessDirect(vec, ~0u));
+    CHECK(!b.AccessDirect(vec, 0));
+    R_constant_load interior{20, RC_1x1}, invalid{65535, RC_1x1};
+    CHECK(!b.AccessDirect(interior, 4) && !b.AccessDirect(invalid, 4));
+    CHECK(!b.m_bChanged && !b.m_directAccess);
+    CHECK(b.AccessDirect(vec, 8) == data + 4);
+#endif
     auto* external = static_cast<float*>(b.AccessDirect(vec, 4));
     CHECK(external == data + 4 && b.m_bChanged && flush());
     *external = 42;

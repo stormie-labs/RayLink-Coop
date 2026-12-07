@@ -41,7 +41,7 @@ int main(int argc, char** argv)
         }
         float4 channels(Varying input) : SV_Target { return float4(input.color,1); }
         Buffer<float4> streamColor : register(t6);
-        float4 fromBuffer() : SV_Target { return streamColor[0]; }
+        float4 fromBuffer() : SV_Target { return streamColor[0] * tint; }
         RWTexture2D<float4> result : register(u0);
         [numthreads(1,1,1)] void cs(uint3 p : SV_DispatchThreadID) { result[p.xy] = tint; }
     )";
@@ -139,6 +139,60 @@ int main(int argc, char** argv)
         unsigned pixels[64]{};
         OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
         for (unsigned p : pixels) CHECK(p == (i%2 ? 0xff00ff00u : 0xff0000ffu));
+    }
+    // Bracket each draw with one descriptor. The distance between handles
+    // counts actual resource descriptors copied to the visible heap.
+    {
+        constexpr auto heap = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        const UINT step = device->GetDescriptorHandleIncrementSize(heap);
+        ComPtr<Buffer> shadow;
+        OK(scene.CreateConstantShadow(sizeof(white), &shadow));
+        ComPtr<RenderTargetView> inputRtv;
+        OK(scene.CreateRenderTargetView(input.Get(), nullptr, &inputRtv));
+        scene.PSSetConstantBuffers(3, 1, shadow.GetAddressOf());
+        scene.ClearRenderTargetView(rtv.Get(), red);
+        D3D12_CPU_DESCRIPTOR_HANDLE marker{};
+        OK(srv->Handle(recorder, &marker));
+        D3D12_GPU_DESCRIPTOR_HANDLE before{};
+        OK(recorder.Bindings().Table(heap, &marker, 1, &before));
+        const auto generation = recorder.BindingGeneration();
+        const UINT copies[] = {3, 1, 1, 1, 1, 1, 0, 0};
+        const UINT expected[] = {0xff00ff00u, 0xff0000ffu, 0, 0xff00ff00u, 0, 0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
+        UINT64 measured[8]{};
+        for (UINT i = 0; i < 8; ++i)
+        {
+            const D3D11_VIEWPORT strip{float(i),0,1,8,0,1};
+            scene.RSSetViewports(1, &strip);
+            // A descriptor hit must still restore the image state after a write.
+            if (i == 1 || i == 3) scene.ClearRenderTargetView(inputRtv.Get(), i == 1 ? red : green);
+            if (i < 2 || i == 3)
+            {
+                std::memcpy(shadow->ConstantData(), i == 1 ? red : white, sizeof(white));
+                shadow->ConstantChanged();
+            }
+            Buffer* cb = i == 2 ? nullptr : shadow.Get();
+            ShaderResourceView* imageView = i == 4 ? nullptr : srv.Get();
+            scene.PSSetConstantBuffers(3, 1, &cb);
+            scene.PSSetShaderResources(7, 1, &imageView);
+            scene.Draw(3, 0);
+            OK(scene.Status());
+            CHECK(recorder.BindingGeneration() == generation);
+            D3D12_GPU_DESCRIPTOR_HANDLE after{};
+            OK(recorder.Bindings().Table(heap, &marker, 1, &after));
+            measured[i] = (after.ptr - before.ptr) / step - 1;
+            before = after;
+        }
+        ComPtr<ID3D12Resource> read;
+        OK(target->Surface().Readback(recorder.Frames(), 0, &read));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(read.Get(), target->Native()->GetDesc(), 0, pixels, sizeof(pixels), 32, 0));
+        for (UINT i = 0; i < 64; ++i) CHECK(pixels[i] == expected[i % 8]);
+        std::printf("Mixed stage descriptor copies: CBV change %llu, SRV change %llu, unchanged %llu\n",
+            measured[1], measured[4], measured[6]);
+        for (UINT i = 0; i < 8; ++i) CHECK(measured[i] == copies[i]);
+        scene.PSSetConstantBuffers(3, 1, tint.GetAddressOf());
+        scene.RSSetViewports(1, &viewport);
     }
     // Remove the output before drawing. A conflicting input must stay null
     // until explicitly rebound, whichever binding arrived first.
