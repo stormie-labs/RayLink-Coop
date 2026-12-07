@@ -109,6 +109,25 @@ local function runway(p, forward, ignore, reach, marks)
 	return true
 end
 
+local ANOMALY_CLEAR = 2
+
+-- Query once around the whole spawn lane. Overlapping 2 m spheres every 2 m cover
+-- both edges (1.25 m off centre), including the rear overhang and the far end.
+local function lane_in_anomaly(p, forward)
+	local mid = vector():set(p.x + forward.x * 14, p.y, p.z + forward.z * 14)
+	local found = false
+	level.iterate_nearest(mid, 16 + ANOMALY_CLEAR, function(obj)
+		if obj:is_anomaly() then
+			for d = -2, 30, 2 do
+				local at = vector():set(p.x + forward.x * d, p.y, p.z + forward.z * d)
+				if obj:inside(at, ANOMALY_CLEAR) then found = true; return true end
+			end
+		end
+		return false
+	end)
+	return found
+end
+
 -- A flat car spot 6 m from `origin` whose lane leads away from it: straight out first, then up to 67.5 degrees off.
 local function find_lane(origin, ignore)
 	for i = 0, 15 do
@@ -123,7 +142,8 @@ local function find_lane(origin, ignore)
 				local base = math.atan2(-rx, rz)
 				for _, k in ipairs({0, 1, -1, 2, -2, 3, -3}) do
 					local h = base + k * math.pi / 8
-					if runway(pos, heading_forward(h), ignore) then return pos, lv, h end
+					local forward = heading_forward(h)
+					if runway(pos, forward, ignore) and not lane_in_anomaly(pos, forward) then return pos, lv, h end
 				end
 			end
 		end
@@ -155,8 +175,6 @@ end
 -- dev66b (l01_escape): the 10 m candidate -228.9 -172.2 lies in a gravitational mine of the save (b57j/b57l: a weak one struck
 -- the client there 0.4 s after it was placed; dev66b: a strong one, strike 1.090 at 6 s). The mine pulls a living body to its
 -- centre (GraviZone.cpp AffectPullAlife), the client left its printed spot and the authority's copy followed it 1.1 m away.
--- Metres of clearance a spot keeps from the shape of any anomaly.
-local ANOMALY_CLEAR = 2
 
 local function in_anomaly(p)
 	local found = false

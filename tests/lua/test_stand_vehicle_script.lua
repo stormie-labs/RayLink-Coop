@@ -86,7 +86,7 @@ local function fixture(role, wrong_authority)
 		},
 		alife_create = function(section, pos, lv, gv)
 			assert(section == "veh_niva" and math.abs(pos.x - (f.spawn_x or 6)) < 0.01 and lv == 1 and gv == 2)
-			record("spawn"); return {id = 40}
+			record("spawn"); f.spawned = {id = 40}; return f.spawned
 		end,
 		coop = {
 			is_live = function() return true end,
@@ -337,6 +337,30 @@ case("A client spot in an anomaly is passed over for the next candidate", functi
 	assert(f.commands[1] == "teleport" and math.abs(f.actor_pos.x - 10) < 0.01)
 	f:tick()
 	assert(f:has("client placed pos=10.000 0.000 0.000"))
+end)
+
+case("The client rejects a spot when every car spawn is in an anomaly", function()
+	local f = fixture("ag")
+	f.anomalies = {}
+	for i = 0, 15 do
+		local a = i * math.pi / 8
+		table.insert(f.anomalies, {x = 6 * math.cos(a), z = 6 * math.sin(a), r = 0.3})
+	end
+	f:tick("ready")
+	assert(not f:has("client placed") and not f:has("FAIL"))
+end)
+
+case("The authority turns the lane away from an anomaly between ground marks", function()
+	for _, role in ipairs({"h", "map"}) do
+		local f = fixture(role)
+		f.anomalies = {{x = 11, z = 0, r = 0.4}}
+		f.car_dir = {x = 0.707, y = 0, z = 0.707}
+		f:tick("ready")
+		f:tick("spawn 0.000 0.000 0.000")
+		f:tick(nil, 16)
+		assert(math.abs(f.spawned.angle.y + math.pi / 4) < 1e-6, role .. ' must select the first clear heading')
+		assert(f:has("spawned car=40") and not f:has("FAIL"), table.concat(f.lines, " | "))
+	end
 end)
 
 case("A client body pulled off its placed spot says so once before the car comes", function()
