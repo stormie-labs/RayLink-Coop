@@ -107,6 +107,19 @@ int main() {
     R_constant_load interior{20, RC_1x1}, invalid{65535, RC_1x1};
     CHECK(!b.AccessDirect(interior, 4) && !b.AccessDirect(invalid, 4));
     CHECK(!b.m_bChanged && !b.m_directAccess);
+    Fvector4 bank[4]{};
+    float before[64];
+    memcpy(before,data,sizeof(data));
+    // Reject both writes if either bank would overrun the reflected member.
+    b.SetVectorBanks(matrix, 4, 3, bank, bank);
+    b.SetVectorBanks(matrix, ~0u, 1, bank, bank);
+    b.SetVectorBanks(matrix, 1, ~0u, bank, bank);
+    b.SetVectorBanks(matrix, 2, 3, bank, bank);
+    b.SetVectorBanks(matrix, 4, 0, bank, bank);
+    b.SetVectorBanks(matrix, 4, 1, nullptr, bank);
+    b.SetVectorBanks(matrix, 4, 1, bank, nullptr);
+    b.SetVectorBanks(interior, 1, 1, bank, bank);
+    CHECK(!b.m_bChanged && !b.m_directAccess && !memcmp(before,data,sizeof(data)));
     CHECK(b.AccessDirect(vec, 8) == data + 4);
 #endif
     auto* external = static_cast<float*>(b.AccessDirect(vec, 4));

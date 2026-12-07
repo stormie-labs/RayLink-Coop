@@ -151,6 +151,17 @@ int main() {
         b.m_bChanged=false;
         dx12::SetGrassBenders(&cur,&prev,n,player,g);
         CHECK(!b.m_bChanged);
+        // A change confined to the last direction must survive an identical first bank.
+        g.prev_dir[n-1].v[0]=-0.0f;
+        dx12::SetGrassBenders(&cur,&prev,n,player,g);
+        expected[48+n].v[0]=-0.0f;
+        CHECK(b.m_bChanged && !memcmp(data,expected,sizeof(data)));
+        b.m_bChanged=false;
+        g.prev_dir[n-1].v[0]=0.0f;
+        dx12::SetGrassBenders(&cur,&prev,n,player,g);
+        CHECK(b.m_bChanged && !std::signbit(data[48+n][0]));
+        g.prev_dir[n-1].v[0]=11;
+        b.m_bChanged=false;
         dx12::SetGrassBenders(&shortVar,nullptr,n,player,g);
         CHECK(b.m_bChanged == (n<=3));
         CHECK(data[84][0]==-1);
@@ -177,12 +188,18 @@ int main() {
     dx12::GrassArray matrices(&cur,dx12::GrassArray::InstanceRows), extras(&shortVar), absent(nullptr);
     dx12::GrassArray rows(&matrix,dx12::GrassArray::InstanceRows), invalidExtra(&matrix);
     CHECK(rows.BatchSize(61,extras)==8 && rows.Map(32)==data+116 && !rows.Map(33));
+    // A prior writable mapping disables equality suppression across flushes.
+    dx12::SetGrassBenders(&cur,&prev,9,player,g);
+    b.m_bChanged=false;
+    dx12::SetGrassBenders(&cur,&prev,9,player,g);
+    CHECK(b.m_directAccess && b.m_bChanged);
     CHECK(!invalidExtra.Map(1));
     matrix.vs.cls=RC_3x4;
     CHECK(!dx12::GrassArray(&matrix,dx12::GrassArray::InstanceRows).Map(4));
     CHECK(matrices.BatchSize(10,extras)==8 && matrices.BatchSize(3,absent)==3);
     CHECK(extras.BatchSize(10,absent)==4 && absent.BatchSize(10,extras)==0);
     CHECK(matrices.Map(32)==data+1 && !matrices.Map(33) && !absent.Map(1));
+    CHECK(!matrices.Map(0x10000001u));
     return 0;
 }
 """
