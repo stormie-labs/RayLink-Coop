@@ -30,9 +30,6 @@
 	<string id="st_coop_up_active_dlss">
 		<text>Сейчас работает NVIDIA® DLSS.</text>
 	</string>
-	<string id="st_coop_fg_active_dlss">
-		<text>Сейчас работает генерация кадров NVIDIA® DLSS.</text>
-	</string>
 	<string id="st_coop_reflex_active_off">
 		<text>Reflex сейчас выключен.</text>
 	</string>

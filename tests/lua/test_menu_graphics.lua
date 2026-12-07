@@ -163,7 +163,8 @@ for _, early in ipairs({false, true}) do
 				vars.r4_upscaler_active, vars.r4_framegen_active = up, fg
 				local status = visible()
 				check(status.coop_up_active.text == "st_coop_up_active_" .. up, "live upscaling status")
-				check(status.coop_fg_active.text == "st_coop_fg_active_" .. fg, "live frame generation status")
+				local expected = fg == "off" and "st_coop_fg_active_off" or "st_coop_fg_menu"
+				check(status.coop_fg_active.text == expected, "menu cannot confirm gameplay generation")
 				translated(status.coop_up_active.text)
 				translated(status.coop_fg_active.text)
 			end
@@ -186,7 +187,7 @@ for _, fg in ipairs({"off", "on"}) do
 	vars.r4_framegen_active = fg == "on" and "dlss" or "off"
 	rows = visible()
 	check(rows.coop_up_active.text == "st_coop_up_active_dlss", "actual DLSS")
-	check(rows.coop_fg_active.text == "st_coop_fg_active_" .. vars.r4_framegen_active, "actual generation")
+	check(rows.coop_fg_active.text == (fg == "on" and "st_coop_fg_menu" or "st_coop_fg_active_off"), "generation pauses in menu")
 	translated(rows.coop_up_active.text)
 	translated(rows.coop_fg_active.text)
 end
@@ -253,6 +254,18 @@ check(read().coop_mixed and read().coop_mixed.displayed == "st_coop_mixed", "war
 translated(read().coop_mixed.text)
 select_index(read().r4_framegen, 3)
 check(not read().coop_mixed, "clear warning for matching providers")
+check(read().coop_fg_active.displayed == "st_coop_fg_menu", "pending DLSS generation cannot confirm activity")
+setup("dx12", false, {r__graphics_api = "dx12", r4_framegen = "fsr", r4_upscaler_active = "fsr"})
+win, read = window()
+check(read().coop_fg_active.displayed == "st_coop_fg_menu", "selected FSR with inactive generation explains menu pause")
+check(read().coop_up_active.displayed == "st_coop_up_active_fsr", "upscaler keeps its independent engine status")
+translated("st_coop_fg_menu")
+select_index(read().r4_framegen, 1)
+check(read().coop_fg_active.displayed == "st_coop_fg_active_off", "pending Off removes pause hint")
+select_index(read().r4_framegen, 2)
+check(read().coop_fg_active.displayed == "st_coop_fg_menu", "pending FSR restores pause hint")
+setup("dx11", false, {r__graphics_api = "dx12", r4_framegen = "fsr"})
+check(visible().coop_fg_active.displayed == "st_coop_fg_active_off", "DX11 cannot generate frames")
 setup("dx12", false, {r4_nvidia_build = "0", r4_dlss_available = "1", r4_dlss_fg_max = "6", r4_reflex_available = "1"})
 local standard = visible()
 choices(standard.r4_upscaler, "off,fsr", "off")
