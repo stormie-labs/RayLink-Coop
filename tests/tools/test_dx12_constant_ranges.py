@@ -36,7 +36,8 @@ class ConstantUploads(unittest.TestCase):
         self.assertIn("dx12::BindAll(RCache, HW.pContext)", cache)
         for stage, name in zip(("VS", "PS", "GS", "HS", "DS", "CS"),
                                ("Vertex", "Pixel", "Geometry", "Hull", "Domain", "Compute")):
-            self.assertIn(f"BindStage(cache.m_a{name}Constants, context, &Context::{stage}SetConstantBuffers)", module)
+            self.assertIn(f"BindStage(cache.m_a{name}Constants, active.{name.lower()}, context, "
+                          f"&Context::{stage}SetConstantBuffers)", module)
         runtime = (dx / "dx10R_Backend_Runtime.h").read_text(encoding="latin1")
         self.assertNotIn("BindRange(", code_only(runtime))
         self.check_draws(runtime)
@@ -152,7 +153,7 @@ int main() {
     ctx.slots[7] = &direct.data;
     Slot* slots[14]{};
     slots[7] = slot;
-    dx12::BindStage(slots, &ctx, &Context::CSSetConstantBuffers);
+    dx12::BindStage(slots, 1u << 7, &ctx, &Context::CSSetConstantBuffers);
     assert(ctx.slots[7] == &slot->data && slot->data == 2 && ctx.slots[3] == &direct.data);
 }
 """
