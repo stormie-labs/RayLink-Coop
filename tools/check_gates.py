@@ -69,7 +69,7 @@ on success:
   dirty=<uncommitted product files, tracked or not, when the stand ran>
   scenarios_sha256=<the scenario files that ran>  gamedata_sha256=<the gamedata the runner deployed from HEAD>
   exe_source=<the engine HEAD the stand's exe was shown to be built from, or none>
-  stand_fingerprint=<the stand's manifest and the coop scripts a mod ships there>  stand_extra=<leftover files>
+  stand_fingerprint=<manifest, coop scripts and dual-renderer binaries>  stand_extra=<leftover files>
   stand_foreign=<coop scripts a GAMMA mod ships>  profile_sha256=<the mode cvars written into the stand's profiles>
 A stand mark counts only with its own mode, dirty=0, every scenario of its runner (SCENARIOS below), the same two HEAD
 ids (the range's ends), the same exe (--exe, default the stand's exe) at the stand's own path (--stand, default
@@ -116,9 +116,13 @@ import check_layers  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_STAND = pathlib.Path(r"C:\RayLinkGames\stands\gamma-dev")
 STAND_EXE = ("bin", "AnomalyCoopDX11AVX.exe")
+STAND_DX12 = "AnomalyCoopDX12AVX.exe"
+STAND_AMD = "amd_fidelityfx_dx12.dll"
 DEFAULT_EXE = DEFAULT_STAND.joinpath(*STAND_EXE)
 # engine-ci: the worktree tools/ci_sync.py fills and tools/build_guarded_fast.ps1 builds; the exe MSBuild writes
 CI_EXE = ("_build", "_game", "bin_dbg", "AnomalyDX11AVX.exe")
+CI_DX12_EXE = (*CI_EXE[:-1], "AnomalyDX12AVX.exe")
+CI_DX12_NV_EXE = (*CI_EXE[:-1], "AnomalyDX12NVAVX.exe")
 PROTOCOL = "engine/src/xrCoop/coop_protocol.h"
 ROUTE = re.compile(r"^gamedata/configs/coop_route[^/]*\.ltx$", re.I)
 # the product: our gamedata layers and the engine's sources and gamedata (an engine README or CI edit needs no stand)
@@ -478,7 +482,8 @@ def listed(items: Sequence[str]) -> str:
     return ", ".join(items[:5]) + (f" (+{len(items) - 5})" if len(items) > 5 else "")
 
 
-def exe_source(engine: Optional[pathlib.Path], exe: pathlib.Path, ci: pathlib.Path) -> tuple[str, list[str]]:
+def exe_source(engine: Optional[pathlib.Path], exe: pathlib.Path, ci: pathlib.Path,
+               output: tuple[str, ...] = CI_EXE) -> tuple[str, list[str]]:
     """(engine HEAD, []) when exe is engine-ci's build of engine HEAD's committed sources; ("", why) otherwise.
     engine-ci is compared with HEAD by tools/ci_sync.py's own inventory, the one the sync checks out: the gate keeps no
     second list of build inputs and no exception beyond the build number the sync writes."""
@@ -494,7 +499,9 @@ def exe_source(engine: Optional[pathlib.Path], exe: pathlib.Path, ci: pathlib.Pa
     if dirty:
         problems.append(f"engine/{dirty[0][3:].split('/')[0]} has {len(dirty)} uncommitted file(s) ({dirty[0][3:]} ...): "
                         "the exe must come from committed sources")
-    ci_exe = ci.joinpath(*CI_EXE)
+    if output not in (CI_EXE, CI_DX12_EXE, CI_DX12_NV_EXE):
+        return "", ["unknown engine-ci executable"]
+    ci_exe = ci.joinpath(*output)
     if not ci_exe.is_file():
         return "", problems + [f"no engine-ci build {ci_exe}"]
     if not exe.is_file():
@@ -535,6 +542,29 @@ def stand_exe(stand: pathlib.Path) -> pathlib.Path:
     return stand.joinpath(*STAND_EXE)
 
 
+def private_renderer_dlls(folder: pathlib.Path) -> dict[str, pathlib.Path]:
+    private = folder / "RayLinkNv"
+    if not private.is_dir():
+        return {}
+    return {"RayLinkNv/" + p.name: p for p in private.iterdir() if p.suffix.lower() == ".dll" and p.is_file()}
+
+
+def stand_renderer_files(stand: pathlib.Path) -> dict[str, pathlib.Path]:
+    """Installed binaries, keyed like the package. The private NVIDIA runtime is flat."""
+    folder = stand / "bin"
+    names = (STAND_EXE[-1], STAND_DX12, STAND_AMD)
+    files = {name: folder / name for name in names if (folder / name).is_file()}
+    files.update(private_renderer_dlls(folder))
+    return files
+
+
+def dual_renderer(files: dict[str, pathlib.Path]) -> bool:
+    # Even if both DX12 files disappeared, a modern DX11 exe cannot use a legacy mark.
+    dx11 = files.get(STAND_EXE[-1])
+    return bool(files.keys() - {STAND_EXE[-1]}) or (
+        dx11 is not None and b"RayLink renderer DX11" in dx11.read_bytes())
+
+
 def stand_fingerprint(stand: pathlib.Path) -> str:
     """SHA-256 of the stand's manifest (.raylink-stand.json: which mod gave which file) and of every coop_*.script on
     the stand that is not a probe of tools/stand (coop_zz_*): a mark of another folder, of a stand made again, or of a
@@ -547,6 +577,15 @@ def stand_fingerprint(stand: pathlib.Path) -> str:
         for path in sorted(scripts.glob("coop_*.script"), key=lambda p: p.name.lower()):
             if not path.name.lower().startswith("coop_zz_"):
                 h.update(path.name.lower().encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    # Keep legacy DX11 fingerprints stable. Deploy, the post-run check and mark validation
+    # all recompute this same digest, including the names so private DLL additions count.
+    files = stand_renderer_files(stand)
+    if dual_renderer(files):
+        for name, path in sorted(files.items()):
+            digest_hex = sha256_of(path)
+            if digest_hex is None:
+                raise GateError(f"renderer disappeared during verification: {path}")
+            h.update(b"renderer\0" + name.encode("utf-8") + b"\0" + bytes.fromhex(digest_hex))
     return h.hexdigest()
 
 

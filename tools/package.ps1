@@ -11,7 +11,9 @@
     <part>\gamedata\                                the project folder of the part's row (an empty folder while that
                                                     folder is absent; the engine part's and the core part's must exist)
     <part>\<readme>                                 the packaging\ file the part's row names, if any
-    <engine part>\bin\AnomalyCoopDX11AVX.exe        our engine build (engine-ci bin_dbg AnomalyDX11AVX.exe, renamed)
+    <engine part>\bin\AnomalyCoopDX11AVX.exe        default engine
+    Dual-renderer packages also include the DX12 engine, pinned FidelityFX runtime and licenses.
+    -Nvidia explicitly selects the NVIDIA-enabled DX12 build and its private runtime. Verify with --nvidia.
     <core part>\raylink_parts.txt                   for the launcher: which part goes into which build of the game,
                                                     written by tools\release.py from tools\sets.txt (see "which builds
                                                     each part goes into")
@@ -26,7 +28,8 @@
   engine names its build itself (engine\src\xrCore\raylink_version.h: window title, main menu, log, console `version`,
   crash dialogs): "RayLink Engine b28" for a CI tree synced with `python tools\ci_sync.py --build 28`, "RayLink Engine
   dev" without --build. This script reads that stamp out of the exe and stops when it is not the package's build.
-  -EngineBuild <n> packs the exe of another build on purpose (a scripts-only build: 0.29.0 with the b28 exe),
+  Dual-renderer packages require both executables stamped with the package build. Omit -EngineBuild.
+  For older single-renderer packages only, -EngineBuild <n> packs the exe of another build on purpose (a scripts-only build: 0.29.0 with the b28 exe),
   -EngineBuild dev a development exe, -EngineBuild any whatever the exe says (tests; also an exe without a stamp).
   The stamp goes into anomaly-coop-release.txt.
 
@@ -40,7 +43,8 @@ param(
     [string]$EngineBuild = '',
     [switch]$KeepStage,
     [switch]$Force,
-    [string]$OutDir = ''
+    [string]$OutDir = '',
+    [switch]$Nvidia
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,7 +57,7 @@ if ($OutDir -eq '') { $OutDir = Join-Path $Root 'releases' }
 else { $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir) }
 $ProtocolHeader = Join-Path $Root 'engine\src\xrCoop\coop_protocol.h'
 # The packaged Lua scripts require the engine's role, save, debug, instrument, zone-path and talk bindings.
-# tools\release.py verify reads this floor and refuses a release exe below it; packaging itself follows -EngineBuild.
+# tools\release.py verify reads this floor and refuses a release exe below it; dual packages also require matching stamps.
 $MinimumEngineBuild = 57
 
 function Assert-Path([string]$Path, [string]$What) {
@@ -84,7 +88,7 @@ $layout = $layoutSaid | ConvertFrom-Json
 $EngineMod = $layout.engine
 $CoreMod = $layout.core
 $Parts = @($layout.parts | ForEach-Object {
-    [pscustomobject]@{ Folder = $_.folder; Source = (Join-Path $Root $_.source.Replace('/', '\')); Readme = $_.readme; Note = $_.note; Files = $null }
+    [pscustomobject]@{ Folder = $_.folder; Source = (Join-Path $Root $_.source.Replace('/', '\')); Readme = $_.readme; Note = $_.note; Inventory = $layout.inventory.($_.folder); Files = $null }
 })
 
 foreach ($p in @($BuiltExe, $FomodDir, $PackDir, $OutDir) + @($Parts | ForEach-Object { $_.Source })) { Assert-Inside $p }
@@ -112,6 +116,10 @@ if (-not $Force) {
 
 # The zero-terminated version literal identifies the build independently of window titles and crash messages.
 $packageBuild = [int]($Version.Split('.')[1])
+$dual = $packageBuild -ge $layout.dual_renderer_build
+if ($dual -and $EngineBuild -and $EngineBuild -ne "$packageBuild") {
+    throw "-EngineBuild cannot override a dual-renderer package. Both executables must be stamped b$packageBuild."
+}
 $latin1 = [System.Text.Encoding]::GetEncoding(28591)   # one char per byte
 $stamps = @([regex]::Matches($latin1.GetString([System.IO.File]::ReadAllBytes($exe.FullName)), 'RayLink Engine (b[1-9][0-9]*|dev)\x00') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
@@ -126,6 +134,7 @@ switch -Regex ($EngineBuild) {
 }
 if ($wantLabel -and $engineLabel -ne $wantLabel) {
     $has = if ($engineLabel) { "RayLink Engine $engineLabel" } else { 'no RayLink Engine build stamp (an exe from before build 28?)' }
+    if ($dual) { throw "Exe says $has. Build both renderers with stamp $wantLabel for $Version." }
     throw ("Exe says $has, package $Version needs RayLink Engine $wantLabel ($BuiltExe). Number the build: " +
         "python tools\ci_sync.py --build $packageBuild, then MSBuild in engine-ci; or pass -EngineBuild <n> to pack " +
         "another build's exe on purpose (scripts-only build).")
@@ -147,6 +156,14 @@ $engineCommit = Git-Describe (Join-Path $Root 'engine')
 $projectCommit = Git-Describe $Root
 $exeHash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 
+# release.py checks the exact renderer pair and pinned runtime before touching an existing archive.
+$rendererReader = 'import sys; sys.path.insert(0, sys.argv[1]); import release; sys.exit(release.package_renderers(*sys.argv[2:]))'
+$variant = if ($Nvidia) { 'nvidia' } else { 'standard' }
+$payload = @(& $Python.Source -I -B -c $rendererReader $PSScriptRoot $packageBuild $exeHash $variant) -join ' '
+if ($LASTEXITCODE -ne 0) { throw "Renderer package refused: $payload" }
+$extraFiles = $payload | ConvertFrom-Json
+$extraNotes = ''
+
 # --- staging
 $name = "anomaly-coop-$Version"
 $stage = Join-Path $OutDir "_stage\$name"
@@ -166,31 +183,14 @@ function Remove-Stage {
     if ($madeOutDir -and -not (Get-ChildItem -LiteralPath $OutDir -Force)) { Remove-Item -LiteralPath $OutDir -Force }
 }
 
-$ExcludeNames = @('axr_options.ltx', 'cache_dbg.ltx', 'Thumbs.db', 'desktop.ini', '.DS_Store')
-$ExcludeExt = @('.bak', '.tmp', '.log', '.orig', '.back', '.swp', '.pyc', '.rej', '.old')
-$ExcludeDirs = @('temp', 'tmp', '__pycache__', '.git', '.vs')
-
-function Copy-Tree([string]$From, [string]$To) {
-    $count = 0
-    $skipped = New-Object System.Collections.Generic.List[string]
-    $base = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\')
-    Get-ChildItem -LiteralPath $base -Recurse -File -Force | ForEach-Object {
-        $rel = $_.FullName.Substring($base.Length + 1)
-        $parts = $rel.Split('\')
-        $dirHit = $false
-        for ($i = 0; $i -lt $parts.Length - 1; $i++) { if ($ExcludeDirs -contains $parts[$i].ToLowerInvariant()) { $dirHit = $true } }
-        $leaf = $_.Name
-        if ($dirHit -or ($ExcludeNames -contains $leaf) -or ($ExcludeExt -contains $_.Extension.ToLowerInvariant()) -or $leaf.EndsWith('~')) {
-            $skipped.Add($rel)
-            return
-        }
+function Copy-Tree([string]$From, [string]$To, $Inventory) {
+    foreach ($rel in $Inventory.included) {
         $dst = Join-Path $To $rel
         $dstDir = Split-Path -Parent $dst
         if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Force -Path $dstDir | Out-Null }
-        Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
-        $count++
+        Copy-Item -LiteralPath (Join-Path $From $rel) -Destination $dst -Force
     }
-    return [pscustomobject]@{ Count = $count; Skipped = $skipped }
+    return [pscustomobject]@{ Count = $Inventory.included.Count; Skipped = $Inventory.skipped }
 }
 
 # every part: gamedata\ from its project folder (an empty gamedata\ folder while that folder is absent: the part's place
@@ -199,7 +199,7 @@ foreach ($part in $Parts) {
     $partData = Join-Path $stage "$($part.Folder)\gamedata"
     New-Item -ItemType Directory -Force -Path $partData | Out-Null
     if (Test-Path -LiteralPath $part.Source) {
-        $part.Files = Copy-Tree $part.Source $partData
+        $part.Files = Copy-Tree $part.Source $partData $part.Inventory
     } else {
         $part.Files = [pscustomobject]@{ Count = 0; Skipped = (New-Object System.Collections.Generic.List[string]) }
     }
@@ -208,6 +208,17 @@ foreach ($part in $Parts) {
 # the engine part also carries the exe
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "$EngineMod\bin") | Out-Null
 Copy-Item -LiteralPath $exe.FullName -Destination (Join-Path $stage "$EngineMod\bin\$ExeName") -Force
+
+foreach ($file in $extraFiles) {
+    Assert-Inside $file.source
+    $target = Join-Path $stage $file.destination
+    Assert-Inside $target
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+    Copy-Item -LiteralPath $file.source -Destination $target -Force
+    if ($file.digest) {
+        $extraNotes += "runtime       $($file.destination)  sha256 $($file.digest)`n"
+    }
+}
 
 # fomod: ModuleConfig as is, info.xml with this version
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'fomod') | Out-Null
@@ -247,7 +258,7 @@ protocol      $protocol
 engine        $engineName, commit $engineCommit (xray-monolith fork, built $built)
 project       $projectCommit
 exe           $EngineMod\bin\$ExeName  $([math]::Round($exe.Length / 1MB, 1)) MB  sha256 $exeHash
-parts         $($Parts.Count) MO2 mods, one installer run per part: $partNames
+${extraNotes}parts         $($Parts.Count) MO2 mods, one installer run per part: $partNames
 files         $partFiles
 packed        $((Get-Date).ToString('yyyy-MM-dd HH:mm'))
 game          S.T.A.L.K.E.R. Anomaly 1.5.3 (also G.A.M.M.A.); every player of a session needs this same version.
@@ -263,7 +274,7 @@ $stream = [System.IO.File]::Open($zip, [System.IO.FileMode]::CreateNew)
 $archive = New-Object System.IO.Compression.ZipArchive($stream, [System.IO.Compression.ZipArchiveMode]::Create)
 $entries = 0
 try {
-    Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
+    Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
         $rel = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
         $entry = $archive.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
         $entry.LastWriteTime = $_.LastWriteTime
@@ -302,6 +313,14 @@ foreach ($part in $Parts) {
 }
 if (@($names | Where-Object { $_ -match '\\' }).Count -gt 0) { throw 'Archive has backslash entry names' }
 
+if ($extraFiles) {
+    $checked = @(& $Python.Source -I -B -c $rendererReader $PSScriptRoot $packageBuild $exeHash $variant $zip) -join ' '
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -LiteralPath $zip -Force
+        if (-not $KeepStage) { Remove-Stage }
+        throw "Renderer archive refused: $checked"
+    }
+}
 if (-not $KeepStage) { Remove-Stage }
 
 $skippedAll = @($Parts | ForEach-Object { $_.Files.Skipped })

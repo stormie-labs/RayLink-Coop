@@ -100,31 +100,215 @@ function build_page()
 	}
 end
 
-local function has_page(list)
-	for i = 1, #list do
-		if type(list[i]) == "table" and list[i].id == "coop" then return true end
+local function find_row(rows, id)
+	for i, row in ipairs(rows or {}) do
+		if type(row) == "table" and row.id == id then return row, i end
 	end
-	return false
 end
 
--- Appends the page whenever ui_options (re)builds its tree. Append, never insert: init_opt_coder addresses stock
--- subtrees by index. Idempotent per Lua state.
+-- The engine owns these settings. UIOptions reads curr when opening the page, keeps
+-- edits pending until Apply, then executes cmd and cfg_save. Only restart requests
+-- a full restart dialog. The separate vid flag would also force a device reset.
+local function choice(id, cmd, def, values)
+	local content = {}
+	for i, token in ipairs(values) do content[i] = { token, "st_coop_graphics_" .. token } end
+	return { id = id, type = "list", val = 0, cmd = cmd, curr = { get_console_cmd, 0, cmd },
+		def = def, content = content, no_str = true, restart = true }
+end
+
+-- A driver can finish reporting capabilities after the options tree is built.
+-- Refresh the actual rows being drawn, including copies made by Reset_last_opt.
+-- Their indices stay stable while a combo box is open.
+local function capability(cmd)
+	return tonumber(get_console_cmd(0, cmd) or "0") or 0
+end
+
+local function nvidia_build() return capability("r4_nvidia_build") == 1 end
+local function dlss_available() return nvidia_build() and capability("r4_dlss_available") == 1 end
+local function generation_available() return nvidia_build() and capability("r4_dlss_fg_max") >= 2 end
+local function reflex_available() return capability("r4_reflex_available") == 1 end
+
+local function effect(id, cmd, available)
+	local row = choice(id, cmd, "off", { "off", "fsr" })
+	row.refresh_graphics = function(row)
+		local label
+		if available() then
+			label = "st_coop_graphics_dlss"
+		elseif get_console_cmd(0, cmd) == "dlss" then
+			-- A profile moved to another GPU must still let the player clear DLSS.
+			label = nvidia_build() and "st_coop_graphics_dlss_unavailable" or "st_coop_graphics_unavailable"
+		end
+		row.content[3] = label and { "dlss", label } or nil
+		return true
+	end
+	return row
+end
+
+local function status(id, cmd, visible)
+	local row = { id = "coop_" .. id .. "_active", type = "desc" }
+	row.refresh_graphics = function(row)
+		if visible and not visible() then return false end
+		row.text = "st_coop_" .. id .. "_active_" .. (get_console_cmd(0, cmd) or "off")
+		return true
+	end
+	return row
+end
+
+local function multiplier()
+	local row = choice("coop_multiplier", "r4_dlss_multiplier", "2", {})
+	row.refresh_graphics = function(row)
+		local limit = math.min(6, capability("r4_dlss_fg_max"))
+		if limit <= 2 then return false end
+		row.content = {}
+		for n = 2, limit do row.content[n - 1] = { tostring(n), "st_coop_graphics_" .. n } end
+		return true
+	end
+	return row
+end
+
+local WARN = { 255, 255, 196, 92 }
+
+local function add_effects(add)
+	add(effect("coop_upscaler", "r4_upscaler", dlss_available))
+	local quality = choice("coop_quality", "r4_upscaler_quality", "quality",
+		{ "native_aa", "quality", "balanced", "performance", "ultra_performance" })
+	quality.refresh_graphics = function(quality)
+		quality.content[1][2] = dlss_available() and "st_coop_graphics_dlaa" or "st_coop_graphics_native_aa"
+		return true
+	end
+	add(quality)
+	add({ id = "coop_sharpness", type = "track", val = 2, cmd = "r4_upscaler_sharpness",
+		curr = { function() return tonumber(get_console_cmd(0, "r4_upscaler_sharpness")) end },
+		min = 0, max = 1, step = 0.01, prec = 2, def = 0.2 })
+	add(status("up", "r4_upscaler_active"))
+	add(effect("coop_framegen", "r4_framegen", generation_available))
+	add({ id = "coop_mixed", type = "desc", text = "st_coop_mixed", clr = WARN,
+		refresh_graphics = function(_, selected)
+			local up, fg = selected("coop_upscaler"), selected("coop_framegen")
+			return up ~= "off" and fg ~= "off" and up ~= fg
+		end })
+	if nvidia_build() then add(multiplier()) end
+	add(status("fg", "r4_framegen_active"))
+	if not nvidia_build() then return end
+	local reflex = choice("coop_reflex", "r4_reflex", "off", { "off", "on", "boost" })
+	reflex.refresh_graphics = reflex_available
+	add(reflex)
+	add(status("reflex", "r4_reflex_active", reflex_available))
+end
+
+local function add_graphics(options, before_index)
+	local video = find_row(options, "video")
+	local basic = video and find_row(video.gr, "basic")
+	local rows = basic and basic.gr
+	if not rows or find_row(rows, "coop_graphics_api") then return end
+
+	local active = get_console_cmd(0, "r__graphics_api_active")
+	if active ~= "dx11" and active ~= "dx12" then return end -- older engine
+	local renderer, index = find_row(rows, "renderer")
+	if renderer and renderer.cmd == "renderer" and get_console_cmd(0, "renderer") == "renderer_r4" then
+		-- The engine exposes only one lighting renderer. Keep its path for other mods.
+		renderer.precondition = { function() return false end }
+	end
+	-- A tree built before installation already has cached numeric paths. Append
+	-- there so lookups for resolution and every subsequent option stay valid.
+	local pos = before_index and index or #rows
+	local function add(row)
+		pos = pos + 1
+		table.insert(rows, pos, row)
+	end
+	add(choice("coop_graphics_api", "r__graphics_api", "dx11", { "dx11", "dx12" }))
+	add({ id = "coop_api_active", type = "desc" })
+	add_effects(function(row)
+		row.dx12_option = true
+		add(row)
+	end)
+	if not nvidia_build() then return end
+	table.insert(rows, { id = "coop_graphics_credits", type = "title", text = "st_coop_graphics_credits" })
+	table.insert(rows, { id = "coop_rtx_mark", type = "title", text = "st_coop_rtx_mark" })
+	table.insert(rows, { id = "coop_graphics_notice", type = "desc", text = "st_coop_graphics_notice" })
+end
+
+local function hidden() return false end
+
+local function refresh_graphics(win, tree, path, flags)
+	if not find_row(tree.gr, "coop_graphics_api") then return end
+	local function selected(id)
+		local row = find_row(tree.gr, id)
+		if flags and flags.def then return row.def end
+		return win:GetCurrentValue(path, id, row) or row.def
+	end
+	local active = get_console_cmd(0, "r__graphics_api_active")
+	local requested = selected("coop_graphics_api")
+	local show = active == "dx12" or requested == "dx12"
+	local note = find_row(tree.gr, "coop_api_active")
+	note.text = "st_coop_" .. active .. "_requested_" .. requested
+	note.clr = active ~= requested and WARN or { 255, 220, 220, 220 }
+	for _, row in ipairs(tree.gr) do
+		if row.dx12_option then
+			local visible = show and (not row.refresh_graphics or row.refresh_graphics(row, selected))
+			row.precondition = not visible and { hidden } or nil
+		end
+	end
+end
+
+local function hook_video(cls)
+	if not (cls and cls.Reset_opt and cls.Callback_List and cls.Update) then return end
+	local wrap = coop_mods_core.wrap
+	wrap(cls, "Reset_opt", "graphics.reset", function(reset)
+		return function(self, tree, path, flags, ...)
+			if path == "video/basic" then refresh_graphics(self, tree, path, flags) end
+			return reset(self, tree, path, flags, ...)
+		end
+	end)
+	wrap(cls, "Callback_List", "graphics.select", function(select_item)
+		return function(self, ctrl, path, opt, row, ...)
+			if path == "video/basic" and (opt == "coop_graphics_api" or opt == "coop_upscaler" or opt == "coop_framegen") then
+				self.coop_refresh_video = true
+			end
+			return select_item(self, ctrl, path, opt, row, ...)
+		end
+	end)
+	-- Rebuilding during the selection callback would destroy the sending widget.
+	-- On the next frame the stock pending cache already holds the requested settings.
+	wrap(cls, "Update", "graphics.update", function(update)
+		return function(self, ...)
+			if self.coop_refresh_video then
+				self.coop_refresh_video = nil
+				if self.last_path == "video/basic" and self.last_curr_tree then
+					self:Reset_opt(self.last_curr_tree, self.last_path)
+				end
+			end
+			return update(self, ...)
+		end
+	end)
+end
+
+local function extend(options)
+	if type(options) ~= "table" or #options == 0 then return end
+	add_graphics(options, false)
+	if not find_row(options, "coop") then table.insert(options, build_page()) end
+end
+
 function install()
 	if installed then return end
 	local uo = ui_options
 	if not (uo and type(uo.init_opt_base) == "function") then return end
 	installed = true
+	hook_video(uo.UIOptions)
+	if uo.init_opt_coder then
+		coop_mods_core.wrap(uo, "init_opt_coder", "graphics.index", function(coder)
+			return function(...)
+				add_graphics(uo.options, true)
+				return coder(...)
+			end
+		end)
+	end
 	local base = uo.init_opt_base
 	uo.init_opt_base = function(...)
 		base(...)
-		if type(uo.options) == "table" and not has_page(uo.options) then
-			table.insert(uo.options, build_page())
-		end
+		extend(uo.options)
 	end
-	-- Tree already built by someone before us: add the page now.
-	if type(uo.options) == "table" and #uo.options > 0 and not has_page(uo.options) then
-		table.insert(uo.options, build_page())
-	end
+	extend(uo.options)
 end
 
 -------------------------------------------------------------------------------

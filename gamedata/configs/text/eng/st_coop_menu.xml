@@ -778,4 +778,91 @@
 	<string id="st_coop_menu_delete_text">
 		<text>The save of %s is removed from the disk for good. The other saves of this game stay.</text>
 	</string>
+	<string id="ui_mm_video_basic_coop_graphics_api">
+		<text>DirectX on next launch</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_graphics_api_desc">
+		<text>Apply and restart through RayLink to switch DirectX versions. DirectX 11 is the default. For manual MO2 launches, select the matching executable.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_upscaler">
+		<text>Upscaling</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_upscaler_desc">
+		<text>Reconstructs the image at display resolution. Choose native resolution for anti-aliasing alone. Restart required.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_quality">
+		<text>Upscaling quality</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_quality_desc">
+		<text>Faster modes render at a lower resolution. Native AA preserves the display resolution. Restart required.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_sharpness">
+		<text>FSR sharpness</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_sharpness_desc">
+		<text>Adjusts detail contrast when FSR upscaling is active. Takes effect on Apply.</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_framegen">
+		<text>Frame generation</text>
+	</string>
+	<string id="ui_mm_video_basic_coop_framegen_desc">
+		<text>Adds intermediate frames and can increase input latency. With upscaling enabled, select the same provider for both features. Mixing providers disables frame generation.</text>
+	</string>
+	<string id="st_coop_graphics_dx11">
+		<text>DirectX 11</text>
+	</string>
+	<string id="st_coop_graphics_dx12">
+		<text>DirectX 12</text>
+	</string>
+	<string id="st_coop_graphics_fsr">
+		<text>AMD FSR</text>
+	</string>
+	<string id="st_coop_graphics_off">
+		<text>Off</text>
+	</string>
+	<string id="st_coop_graphics_native_aa">
+		<text>Native AA</text>
+	</string>
+	<string id="st_coop_graphics_quality">
+		<text>Quality</text>
+	</string>
+	<string id="st_coop_graphics_balanced">
+		<text>Balanced</text>
+	</string>
+	<string id="st_coop_graphics_performance">
+		<text>Performance</text>
+	</string>
+	<string id="st_coop_graphics_ultra_performance">
+		<text>Ultra performance</text>
+	</string>
+	<string id="st_coop_up_active_off">
+		<text>Upscaling is inactive.</text>
+	</string>
+	<string id="st_coop_up_active_fsr">
+		<text>AMD FSR is active.</text>
+	</string>
+	<string id="st_coop_fg_active_off">
+		<text>Frame generation is inactive.</text>
+	</string>
+	<string id="st_coop_fg_active_fsr">
+		<text>AMD FSR frame generation is active.</text>
+	</string>
+	<string id="st_coop_dx11_requested_dx11">
+		<text>Running DirectX 11. Select DirectX 12 to configure upscaling and frame generation, then apply and restart.</text>
+	</string>
+	<string id="st_coop_dx11_requested_dx12">
+		<text>DirectX 11 is running. Settings below are for DirectX 12. Apply and restart through RayLink. If DirectX 11 stays active, check your launcher version. In MO2, run AnomalyCoopDX12AVX.exe.</text>
+	</string>
+	<string id="st_coop_dx12_requested_dx11">
+		<text>Running DirectX 12. Apply and restart through RayLink to switch to DirectX 11. In MO2, run AnomalyCoopDX11AVX.exe directly.</text>
+	</string>
+	<string id="st_coop_dx12_requested_dx12">
+		<text>Running DirectX 12. Restart after changes except FSR sharpness. Disable MSAA and HDR10 for FSR.</text>
+	</string>
+	<string id="st_coop_mixed">
+		<text>Frame generation will stay off. Choose the same provider for both features or turn off upscaling.</text>
+	</string>
+	<string id="st_coop_graphics_unavailable">
+		<text>Unavailable (saved)</text>
+	</string>
 </string_table>

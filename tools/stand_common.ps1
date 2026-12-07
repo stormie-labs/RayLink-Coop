@@ -8,7 +8,7 @@
 # A mark: mode, mod_head, engine_head (the HEAD ids of both repositories), exe and exe_sha256 (the stand's exe), time,
 # scenarios, dirty (product files changed or untracked, not committed, when the stand ran), scenarios_sha256 (the
 # scenario files that ran), gamedata_sha256 (the gamedata deployed), exe_source (the engine HEAD the exe is engine-ci's
-# build of, or none), stand_fingerprint (the stand's manifest and its coop scripts), stand_extra (leftovers: 0),
+# build of, or none), stand_fingerprint (manifest, coop scripts and dual-renderer binaries), stand_extra (leftovers: 0),
 # stand_foreign (coop scripts a GAMMA mod ships) and profile_sha256 (the profile template). tools\check_gates.py reads it
 # and counts a mark only with dirty=0, every scenario of the runner (check_gates.SCENARIOS), exe_source = engine HEAD,
 # the stand's own exe path and fingerprint, and the digests equal to HEAD's.
@@ -746,6 +746,64 @@ function Get-StandPlayerExe([hashtable]$Spec, [ValidateSet('Host', 'Client')][st
     throw "Unknown renderer for $Role"
 }
 
+function Get-StandSha256([string]$Path) {
+    # Windows PowerShell started by Python can inherit a module path without Get-FileHash.
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead((Get-StandFullPath $Path))
+        try { return [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally { $stream.Dispose() }
+    }
+    finally { $hash.Dispose() }
+}
+
+function Copy-StandRenderer([string]$From, [string]$To) {
+    Copy-StandFile -From $From -To $To
+    if ((Get-StandSha256 $From) -ne (Get-StandSha256 $To)) {
+        throw "client renderer copy differs from $From"
+    }
+}
+
+function Sync-StandGroupBin([string]$Stand, [hashtable]$Spec) {
+    # Only bin is authoritative. A previous run may have left a different build in bin_b.
+    $ErrorActionPreference = 'Stop'
+    $src = Join-Path $Stand 'bin'
+    $dst = Join-Path $Stand 'bin_b'
+    $nv = Join-Path $src 'RayLinkNv'
+    $nvB = Join-Path $dst 'RayLinkNv'
+    foreach ($dir in @($nv, $nvB)) { Assert-NoJunction -Dir $dir }
+    $required = @((Get-StandPlayerExe $Spec Host), (Get-StandPlayerExe $Spec Client))
+    $amd = 'amd_fidelityfx_dx12.dll'
+    if ($required -contains 'AnomalyCoopDX12AVX.exe') { $required += $amd }
+    foreach ($name in $required) {
+        $path = Join-Path $src $name
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "missing stand binary: $path" }
+    }
+    # Refuse an extra DLL from an older variant without deleting unknown files.
+    if (Test-Path -LiteralPath $nvB -PathType Container) {
+        foreach ($dll in Get-ChildItem -LiteralPath $nvB -File -Force -Filter '*.dll') {
+            if (!(Test-Path -LiteralPath (Join-Path $nv $dll.Name) -PathType Leaf)) {
+                throw "unexpected private client DLL: $($dll.FullName)"
+            }
+        }
+    }
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    foreach ($file in Get-ChildItem -LiteralPath $src -File -Force) {
+        $target = Join-Path $dst $file.Name
+        if ($file.Name -in @('AnomalyCoopDX11AVX.exe', 'AnomalyCoopDX12AVX.exe', $amd)) {
+            Copy-StandRenderer -From $file.FullName -To $target
+        } else {
+            Remove-StandFile -Path $target
+            New-Item -ItemType HardLink -Path $target -Target $file.FullName | Out-Null
+        }
+    }
+    if (Test-Path -LiteralPath $nv -PathType Container) {
+        foreach ($dll in Get-ChildItem -LiteralPath $nv -File -Force -Filter '*.dll') {
+            Copy-StandRenderer -From $dll.FullName -To (Join-Path $nvB $dll.Name)
+        }
+    }
+}
+
 function Invoke-GroupScenario([hashtable]$Spec) {
     $stand = Get-StandFullPath $Spec.Stand
     $exe = Join-Path (Join-Path $stand 'bin') (Get-StandPlayerExe $Spec Host)
@@ -753,15 +811,9 @@ function Invoke-GroupScenario([hashtable]$Spec) {
     $outDir = Join-Path $script:Root 'temp\stand'
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
-    $binB = Join-Path $stand 'bin_b'
-    Assert-NoJunction -Dir $binB
-    New-Item -ItemType Directory -Force -Path $binB | Out-Null
-    Get-ChildItem -LiteralPath (Join-Path $stand 'bin') -File | ForEach-Object {
-        $dst = Join-Path $binB $_.Name
-        Remove-StandFile -Path $dst
-        New-Item -ItemType HardLink -Path $dst -Target $_.FullName | Out-Null
-    }
-    $exeB = Join-Path $binB $clientExe
+    Sync-StandGroupBin $stand $Spec
+    $exeB = Join-Path (Join-Path $stand 'bin_b') $clientExe
+    if (!(Test-Path -LiteralPath $exeB -PathType Leaf)) { throw "missing client executable: $exeB" }
     if (Get-NetUDPEndpoint -LocalPort $Spec.Port -ErrorAction SilentlyContinue) { throw "UDP port $($Spec.Port) is taken" }
     if (-not (Test-Path -LiteralPath (Join-Path $stand 'fsgame_t.ltx'))) {
         throw 'no fsgame_t.ltx: run tools\stand\auto_world.ps1 -PrepareOnly'
@@ -1047,7 +1099,7 @@ function Write-GateMark {
         "mod_head=$($Head['mod_head'])",
         "engine_head=$($Head['engine_head'])",
         "exe=$Exe",
-        "exe_sha256=$((Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash.ToLowerInvariant())",
+        "exe_sha256=$(Get-StandSha256 $Exe)",
         "time=$((Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz'))",
         "scenarios=$($Names -join ',')",
         "dirty=$(Get-DirtyProductCount)",

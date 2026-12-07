@@ -1,6 +1,8 @@
 """Build and launcher contracts. Exercise GPU work separately with dx12_warp.cpp."""
 from pathlib import Path
+import subprocess
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 
@@ -13,6 +15,39 @@ def source(path):
 
 
 class RendererContract(unittest.TestCase):
+    def test_device_runner_isolates_build_and_preserves_hardware_opt_in(self):
+        import run_dx12_device as runner
+
+        tool_env = {"PATH": "compiler"}
+        with patch.object(runner, "msvc_env", return_value=tool_env), \
+                patch.object(runner.shutil, "which", return_value="cl.exe"), \
+                patch.object(runner.subprocess, "run") as run:
+            for hardware in (False, True):
+                run.reset_mock()
+                runner.run(hardware)
+                calls = run.call_args_list
+                self.assertEqual(len(calls), 4 if hardware else 3)
+                work = calls[0].kwargs["cwd"]
+                for call in calls:
+                    self.assertEqual(call.kwargs["cwd"], work)
+                    self.assertEqual(call.kwargs["env"]["TMP"], str(work))
+                    self.assertEqual(call.kwargs["env"]["TEMP"], str(work))
+                    self.assertTrue(call.kwargs["check"])
+                self.assertFalse(work.exists())
+                self.assertIn("/Zs", calls[0].args[0])
+                self.assertIn("/WX", calls[1].args[0])
+                self.assertEqual(list(map(Path, calls[2].args[0])), [work / "dx12_warp.exe"])
+                if hardware:
+                    self.assertEqual(calls[3].args[0][-1], "--hardware")
+
+            run.reset_mock()
+            run.side_effect = subprocess.CalledProcessError(1, "cl.exe")
+            with self.assertRaises(subprocess.CalledProcessError):
+                runner.run(True)
+            run.assert_called_once()
+            self.assertFalse(run.call_args.kwargs["cwd"].exists())
+            self.assertEqual(tool_env, {"PATH": "compiler"})
+
     def test_dx12_is_opt_in_and_has_private_intermediates(self):
         for path, target in (
             ("xrEngine/xrEngine.vcxproj", "AnomalyDX12AVX"),
