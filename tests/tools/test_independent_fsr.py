@@ -49,9 +49,20 @@ def test_temporal_and_frame_generation_inputs():
                     "FRAMEGENERATION_PREPARE", "WAIT_FOR_PRESENTS", "HUDLessColor", "motionVectorScale",
                     "cameraFovAngleVertical", "enableSharpening", "frameGenerationCallback"):
         assert feature in source
-    assert "ReleaseWrappedResources" in source
-    assert "AcquireWrappedResources" in source
-    assert "ExecuteCommandList" in source
+    for unit in ("Fsr.cpp", "SkinMotion.cpp", "Scene.cpp", "Fsr.h", "SkinMotion.h", "GeometrySampler.h"):
+        native = read(FSR / unit)
+        assert "ID3D11" not in native
+        assert "WrappedResource" not in native
+        assert "d3d11on12" not in native.lower()
+    assert "s.prepareMotion.Record(" in source
+    assert "s.frames->Submit()" in source
+    assert "CreateRenderTargetView(s.input.Get()" in source
+    assert "CopyResource(s.input." not in source
+    assert "CopyResource(s.output" not in source
+    assert "s.output = s.input" in source
+    assert "PrepareScene()" in read(FSR / "Scene.cpp")
+    assert "CSSetShader(" not in source
+    assert "Motion.cpp" in read(FSR / "RayLinkFsr.props")
 
 
 def test_persisted_controls_and_nonpersistent_status():
@@ -67,7 +78,7 @@ def test_persisted_controls_and_nonpersistent_status():
 
 
 def test_offline_sdk_rejects_unpinned_and_modified_files(work):
-    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    shell = shutil.which("pwsh") or shutil.which("powershell.exe")
     if not shell or not (FSR / "sdk").is_dir():
         pytest.skip("requires PowerShell and a provisioned local SDK")
     for name in ("Acquire.ps1", "sdk.json"):
@@ -118,7 +129,7 @@ def test_depth_and_failed_detach_reach_the_renderer():
     scene = read(FSR / "Scene.cpp")
     assert "ResolveDepth(HW.pBaseZB, temporal)" in scene
     source = read(FSR / "Fsr.cpp")
-    assert "CopyResource(destination.Get(), s.depth.Get())" in source
+    assert "CopyResource(display->Target(), s.depth.Get())" in source
     assert "D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL" in source
     assert "SV_Depth" in read(FSR / "Temporal.hlsl.inl")
     device = read(LAYERS / "xrRenderDX12/Device.cpp")

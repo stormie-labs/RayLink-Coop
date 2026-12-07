@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from run_native_renderer import CASES, SCENE_UNITS
 from native_slice import ROOT, msvc_env, scratch
 
 
@@ -29,8 +30,10 @@ def run(hardware: bool) -> None:
         exe = work / "dx12_warp.exe"
         execute(compiler, "/nologo", "/EHsc", "/std:c++17", "/W4", "/WX",
                 "/DRAYLINK_DX12", "/DRAYLINK_DX12_STANDALONE", f"/I{device}", f"/Fe{exe}",
-                HERE / "dx12_warp.cpp", device / "Device.cpp", "/link",
-                "d3d12.lib", "d3d11.lib", "dxgi.lib", "user32.lib")
+                HERE / "dx12_warp.cpp", device / "Device.cpp",
+                *(device / "Native" / f"{name}.cpp" for name in CASES["scene"]),
+                *(device / "Scene" / f"{name}.cpp" for name in SCENE_UNITS["scene"]), "/link",
+                "d3d12.lib", "windowscodecs.lib", "ole32.lib", "d3dcompiler.lib", "dxgi.lib", "user32.lib")
         execute(exe)
         if hardware:
             execute(exe, "--hardware")
