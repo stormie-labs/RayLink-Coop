@@ -676,12 +676,38 @@ function wraps_by_set(wrap_log, set)
 	return out
 end
 
+-- Each simulated session has the real shared fake_sync implementation; the single-player
+-- process and the two mode sessions must not replace one another's native handlers.
+local sync_worlds = {}
+local function sync_machine(group, peer, session)
+	local world = sync_worlds[group]
+	if not world then
+		local scope = setmetatable({ coop = {} }, { __index = _G })
+		scope._G = scope
+		setfenv(assert(loadfile("tests/lua/support/fake_sync.lua")), scope)()
+		local sync = scope.fake_sync
+		local host, client
+		if session then host, client = sync.machines() else host = sync.single() end
+		sync.now = NOW
+		world = { sync = sync, peers = { [0] = host, [1] = client } }
+		sync_worlds[group] = world
+	end
+	local native = world.peers[peer]
+	if not native then
+		native = world.sync.join()
+		native.peer = peer
+		world.peers[peer] = native
+	end
+	return native
+end
+
 -- role: "host" | "client" | "single" (exe with co-op, no session) | "noapi" (exe without co-op), or a key of W5_ROLES
 -- (peer: its own self id when nil)
 -- opts.w5 = true: the engine functions C1/C2 add in W5 exist
 -- opts.mods = { name = true, ... }: third-party mod scripts that "exist" (chameleon modules)
 -- opts.files = { name, ... }: our scripts of this world (default COOP_FILES)
 function machine(role, peer, opts)
+	if #MACHINES == 0 then sync_worlds = {} end
 	opts = opts or {}
 	local R = W5_ROLES[role]
 	local IS_COOP = {}
@@ -932,10 +958,17 @@ function machine(role, peer, opts)
 		for _, r in ipairs(R.answers.rows) do avatars[r.id] = r.avatar_id end
 	end
 	-- the co-op client's ids: its own actor is 0 here and 501 on the host, the host's avatar is 500 here
-	local local_ids = role == "client" or role == "coopc"
+	local local_ids = role == "client" or role == "coopc" or role == "srvc"
+	local own_host_id = role == "coopc" and 500 or role == "srvc" and 700 or 501
 	M.session = session
 	if role ~= "noapi" then
+		local group = R and (R.answers.split and "server" or "co-op") or "ordinary"
+		if not session then group = "single:" .. tostring(#MACHINES + 1) end
+		M.sync_native = sync_machine(group, M.peer, session)
 		local api = {
+			sync = M.sync_native.sync,
+			world_epoch = function() return M.session and 1 or nil end,
+			server_link = function() return M.session and { nick = "host" } or nil end,
 			is_active = function() return M.session end,
 			is_host = function() return M.session and kind == "host" end,
 			is_client = function() return M.session and kind == "client" end,
@@ -963,12 +996,12 @@ function machine(role, peer, opts)
 			peer_of_avatar = function(id) for p, av in pairs(avatars) do if av == id and av ~= 0 then return p end end end,
 			to_host_id = function(id)
 				if not local_ids then return id end
-				if id == 0 then return 501 elseif id == 500 then return 0 end
+				if id == 0 then return own_host_id elseif id == 500 then return 0 end
 				return id
 			end,
 			to_local_id = function(id)
 				if not local_ids then return id end
-				if id == 501 then return 0 elseif id == 0 then return 500 end
+				if id == own_host_id then return 0 elseif id == 0 then return 500 end
 				return id
 			end,
 			send_event = function(name, payload, target)
@@ -1149,6 +1182,10 @@ end
 -- engine-like driving
 -------------------------------------------------------------------------------
 function pump()
+	for _, world in pairs(sync_worlds) do
+		world.sync.now = NOW
+		world.sync.pump()
+	end
 	local guard = 0
 	while #QUEUE > 0 and guard < 10000 do
 		guard = guard + 1

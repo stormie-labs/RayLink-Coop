@@ -287,6 +287,13 @@ def transition():  # a level changer: a gate with an arrow through it
     return glyph(arch, dark=arrow)
 
 
+def microphone():
+    capsule = rect(-0.25, -0.83, 0.25, 0.15, radius=0.25)
+    cradle = cut(ring(0, -0.07, 0.52, 0.38), rect(-1, -1, 1, -0.07))
+    sides = union(rect(-0.52, -0.23, -0.38, -0.06), rect(0.38, -0.23, 0.52, -0.06))
+    return glyph(union(capsule, cradle, sides, rect(-0.075, 0.4, 0.075, 0.75), rect(-0.32, 0.71, 0.32, 0.84)))
+
+
 def white(n=8):
     return Image.new("RGBA", (n, n), (255, 255, 255, 255))
 
@@ -337,6 +344,7 @@ GLYPHS = [
     ("coop_hud_npc", npc, 192, 128),
     ("coop_hud_sleep", sleep, 224, 128),
     ("coop_hud_transition", transition, 0, 160),
+    ("coop_hud_mic", microphone, 128, 160),
 ]
 
 

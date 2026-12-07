@@ -4,6 +4,8 @@
 // coop_trunk.cpp does in the game: the host's in-filter tunnels a map message, the Tunnel handlers of both sides unwrap it. A client
 // talks to the host's process alone and his session has no idea that a map server exists.
 #include "test_util.h"
+#include "coop_voice_rules.h"
+#include "coop_world_gate.h"
 
 #include "srv/coop_mapserver_rules.h"
 #include "srv/coop_session_srv.h"
@@ -543,3 +545,35 @@ TEST(virtual_a_broadcast_of_the_world_reaches_the_bridge_and_a_stream_does_not)
 	CHECK_EQ(stream, 0u);
 }
 
+TEST(voice_server_real_tunnel_authenticates_player_and_keeps_audio_on_unreliable_lane)
+{
+    Trunk k(t::port(37229));
+    k.host.cfg.mode=SessionMode::Server;k.host.cfg.host_plays=false;
+    REQUIRE(k.host.host());REQUIRE(k.connect_server());
+    Node& speaker=k.add_client("speaker");Node& listener=k.add_client("listener");
+    SessionSrv(k.map).virtual_join(speaker.s.self(),"speaker");
+    SessionSrv(k.map).virtual_join(listener.s.self(),"listener");
+    int at_level=0,heard=0;
+    k.map.on(Msg::VoiceFrame,[&](PeerId from,Reader& r){
+        voice::Audio audio;REQUIRE(audio.frame.read(r));CHECK_EQ(from,speaker.s.self());
+        CHECK_EQ(audio.frame.map,42u);audio.speaker=55;++at_level;
+        Writer w;audio.write(w);k.map.send(listener.s.self(),Lane::Unreliable,Msg::VoiceAudio,w);
+    });
+    listener.s.on(Msg::VoiceAudio,[&](PeerId from,Reader& r){
+        voice::Audio audio;CHECK(audio.read(r));CHECK_EQ(from,kHostPeer);CHECK_EQ(audio.speaker,55u);
+        CHECK_EQ(audio.frame.audio[0],voice::encode_mulaw(7000));++heard;
+    });
+    voice::Frame frame;frame.map=42;frame.sequence=1;frame.audio.fill(voice::encode_mulaw(7000));
+    Writer w;frame.write(w);speaker.s.send(kHostPeer,Lane::Unreliable,Msg::VoiceFrame,w);
+    REQUIRE(k.pump(3000,[&]{return heard==1;}));CHECK_EQ(at_level,1);
+    CHECK(k.last_bridge==mapserver::bridge_peer(kMs));
+    k.map.set_world_gate([]{return wgate::World::Hole;});
+    speaker.s.send(kHostPeer,Lane::Unreliable,Msg::VoiceFrame,w);
+    const uint64_t until=t::now_ms()+80;while(t::now_ms()<until)k.pump_once();
+    CHECK_EQ(at_level,1);CHECK_EQ(heard,1); // not queued into the next level
+    k.map.set_world_gate([]{return wgate::World::Up;});
+    SessionSrv(k.map).virtual_leave(speaker.s.self(),"left level");
+    speaker.s.send(kHostPeer,Lane::Unreliable,Msg::VoiceFrame,w);
+    const uint64_t end=t::now_ms()+80;while(t::now_ms()<end)k.pump_once();
+    CHECK_EQ(at_level,1);CHECK_EQ(heard,1);
+}

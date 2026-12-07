@@ -1330,21 +1330,8 @@ check(M.compass.is_enabled() == false and M.compass.get_fov() == 200, "options a
 M.options["coop/coop_player/compass_hud"] = nil
 M.env.coop_menu_options.apply_player_flags()
 check(M.compass.is_enabled() == true, "absent option: compass on")
--- the key entry in Options > Controls > Common
-local ins, groups = {}, { { kids = {} } }
-local xobj = {
-	query = function(_, q)
-		if q == "group[name=kb_grp_common]" then return groups end
-		if q == "command[id=kb_coop_ping]" then return ins end
-		return {}
-	end,
-	insertFromXMLString = function(_, s) ins[#ins + 1] = s end,
-}
+-- Both key entries and repeated XML reads are covered by test_hud_voice.
 M.env.modxml_coop_hud.on_xml_read()
-fire(M, "on_xml_read", [[ui\ui_keybinding.xml]], xobj)
-fire(M, "on_xml_read", [[ui\ui_keybinding.xml]], xobj)
-fire(M, "on_xml_read", [[ui\ui_hud.xml]], xobj)
-check(#ins == 1 and ins[1]:find('exe="chat_team"', 1, true) and ins[1]:find('id="kb_coop_ping"', 1, true), "Co-op: ping in the key list, once")
 -- default binding: mouse 5 (free in GAMMA), once
 M.binds = {}
 fire(M, "actor_on_first_update")

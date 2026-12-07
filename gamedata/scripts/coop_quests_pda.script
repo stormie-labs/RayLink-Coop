@@ -30,6 +30,8 @@
 local qc = coop_quests_core
 local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type, pairs, ipairs, pcall
 
+local session_key
+local retry_ency, keep_ency_for_load, restore_ency, install_ency_handler
 local TAG = "pda"
 local RANK_COOLDOWN = 5000
 local RANK_CHUNK = 25
@@ -634,6 +636,184 @@ local function valid_ency_section(s)
 	return type(s) == "string" and #s > 0 and #s <= 200
 end
 
+-- Only unconfirmed local unlock events are kept here, never a second encyclopedia.
+-- The engine stash ends with the session; the epoch and character also fence a continued load.
+local ENCY_STASH, ENCY_PENDING_MAX = "coop_quests_pda_ency", 128
+local ENCY_GAP_MS, ENCY_TRIES, ENCY_PER_TICK = 5000, 10, 4
+local pending_ency = { d = {}, next_at = 0 }
+local ency_restore_wait = true
+local ency_delivery = { retries = 0, confirmed = 0, dropped = 0 }
+
+local function ency_identity()
+	local api = qc.engine()
+	local ok, epoch = pcall(api.world_epoch)
+	local character = qc.to_host_id(0)
+	local key = session_key()
+	if not (ok and type(epoch) == "number" and type(character) == "number" and character > 0 and key) then return end
+	return epoch, character, key
+end
+
+local function save_ency()
+	local value = #pending_ency.d > 0 and qc.ser({ e = pending_ency.e, c = pending_ency.c,
+		k = pending_ency.k, d = pending_ency.d }) or nil
+	local ok, done = pcall(qc.engine().stash_set, ENCY_STASH, value)
+	pending_ency.saved = ok and done and value or nil
+	if not (ok and done) and value then qc.log(TAG, "! encyclopedia pending unlocks could not be kept for a load") end
+end
+
+local function drop_ency(reason)
+	local n = #pending_ency.d
+	if n > 0 then
+		ency_delivery.dropped = ency_delivery.dropped + n
+		qc.log(TAG, "! encyclopedia: dropped %d pending unlock(s): %s", n, reason)
+	end
+	pending_ency = { d = {}, next_at = 0 }
+	save_ency()
+end
+
+local function pending_article(s)
+	for i, entry in ipairs(pending_ency.d) do
+		if entry.s == s then return entry, i end
+	end
+end
+
+local function same_ency_owner(owner)
+	local epoch, character, key = ency_identity()
+	local ok, value = pcall(qc.engine().stash_get, ENCY_STASH)
+	return owner.e == epoch and owner.c == character and owner.k == key
+		and type(owner.saved) == "string" and ok and value == owner.saved
+end
+
+local function send_ency(entry)
+	local owner = pending_ency
+	entry.tries = entry.tries + 1
+	entry.at, entry.busy = time_global(), true
+	local ok, sent = pcall(qc.engine().sync.request, "quests.ency", { s = entry.s }, function(accepted)
+		if pending_ency ~= owner or pending_article(entry.s) ~= entry then return end
+		entry.busy = nil
+		if owner.leaving then return end -- the departed Lua state no longer owns the shared stash
+		if not coop_util.active() or not same_ency_owner(owner) then
+			drop_ency("session stash, world or character changed")
+			return
+		end
+		if not qc.live_player_mirror() then return end
+		if accepted == true then
+			apply_ency(entry.s, is_note(entry.s) and "note" or "article")
+			if unlocked(entry.s) then
+				local _, i = pending_article(entry.s)
+				table.remove(owner.d, i)
+				ency_delivery.confirmed = ency_delivery.confirmed + 1
+			end
+		end
+		save_ency()
+	end)
+	if not (ok and sent) then entry.busy = nil end
+end
+
+local function remember_ency(s)
+	local epoch, character, key = ency_identity()
+	if not epoch then return end
+	local target_epoch = pending_ency.leaving and pending_ency.e or epoch
+	if #pending_ency.d > 0 and (pending_ency.e ~= target_epoch or pending_ency.c ~= character or pending_ency.k ~= key) then
+		drop_ency("another world or character")
+	end
+	pending_ency.e, pending_ency.c, pending_ency.k = target_epoch, character, key
+	local entry = pending_article(s)
+	if entry then return entry end
+	if #pending_ency.d == ENCY_PENDING_MAX then
+		table.remove(pending_ency.d, 1)
+		ency_delivery.dropped = ency_delivery.dropped + 1
+		qc.log(TAG, "! encyclopedia: oldest pending unlock dropped at the %d-entry limit", ENCY_PENDING_MAX)
+	end
+	entry = { s = s, tries = 0, at = 0 }
+	pending_ency.d[#pending_ency.d + 1] = entry
+	save_ency() -- keep it before sending: the world may already be rejecting this mover
+	return entry
+end
+
+restore_ency = function()
+	if not coop_mode.is_player_mirror() then return end
+	local ok, value = pcall(qc.engine().stash_get, ENCY_STASH)
+	if not (ok and type(value) == "string") then
+		ency_restore_wait = false
+		return
+	end
+	local epoch, character, key = ency_identity()
+	if not epoch then return end -- the join may not have installed the character's host id yet
+	ency_restore_wait = false
+	local kept = qc.des(value, 65536)
+	if type(kept) ~= "table" or type(kept.d) ~= "table" or #kept.d > ENCY_PENDING_MAX
+		or kept.e ~= epoch or kept.c ~= character or kept.k ~= key then
+		pcall(qc.engine().stash_set, ENCY_STASH, nil)
+		return
+	end
+	for _, entry in ipairs(kept.d) do
+		if type(entry) ~= "table" or not valid_ency_section(entry.s) or type(entry.tries) ~= "number"
+			or entry.tries < 0 or entry.tries > ENCY_TRIES or entry.tries % 1 ~= 0 then
+			pcall(qc.engine().stash_set, ENCY_STASH, nil)
+			return
+		end
+		entry.at, entry.busy = nil, nil -- native requests belong to the old Lua state
+	end
+	pending_ency = kept
+	pending_ency.next_at, pending_ency.saved = 0, value
+	qc.log(TAG, "encyclopedia: restored %d unconfirmed unlock(s) for epoch %s", #kept.d, tostring(epoch))
+end
+
+keep_ency_for_load = function(epoch)
+	if not qc.live_player_mirror() then return end
+	if type(epoch) ~= "number" or epoch < 0 or epoch % 1 ~= 0 then return end
+	pending_ency.e, pending_ency.leaving = epoch, true
+	save_ency()
+end
+
+retry_ency = function()
+	if coop_mode.decides_world() then install_ency_handler() end
+	if ency_restore_wait and ency.orig_article and coop_util.active() then restore_ency() end
+	if #pending_ency.d == 0 then return end
+	if not coop_util.active() then
+		drop_ency("session ended")
+		return
+	end
+	if pending_ency.leaving or not qc.live_player_mirror() or not ency.orig_article then return end
+	local now = time_global()
+	if now >= 0 and now < pending_ency.next_at then return end
+	if not same_ency_owner(pending_ency) then
+		drop_ency("session stash, world or character changed")
+		return
+	end
+	local n, i, changed = 0, 1, false
+	pending_ency.next_at = now + ENCY_GAP_MS
+	while i <= #pending_ency.d do
+		local entry = pending_ency.d[i]
+		if entry.busy then
+			i = i + 1
+		elseif not entry.at or now < entry.at or now - entry.at >= ENCY_GAP_MS then
+			if entry.tries >= ENCY_TRIES then
+				apply_ency(entry.s, is_note(entry.s) and "note" or "article")
+				table.remove(pending_ency.d, i)
+				changed = true
+				ency_delivery.dropped = ency_delivery.dropped + 1
+				qc.log(TAG, "! encyclopedia: %s not confirmed in %d attempts", entry.s, ENCY_TRIES)
+			elseif n < ENCY_PER_TICK then
+				-- A replicated replay is silent even for notes; it has already signalled locally.
+				apply_ency(entry.s, is_note(entry.s) and "note" or "article")
+				send_ency(entry)
+				changed = true
+				ency_delivery.retries = ency_delivery.retries + 1
+				n, i = n + 1, i + 1
+			else
+				pending_ency.next_at = now + 250
+				i = i + 1
+			end
+		else
+			pending_ency.next_at = math.min(pending_ency.next_at, entry.at + ENCY_GAP_MS)
+			i = i + 1
+		end
+	end
+	if changed then save_ency() end
+end
+
 local function apply_ency_batch(t)
 	if not (ency.orig_article and (t.k == "article" or t.k == "note")) then return end
 	local sections = qc.des(t.d, 4300)
@@ -739,9 +919,15 @@ end
 -- Who tells what this machine opened (A-S5S: asked of coop_mode, test_srv_quests_pda): a player's machine its own word, a map
 -- server (it leads its map, the world is decided elsewhere) its map's word with the name of a player there, the decider everybody.
 local function announce_ency(s)
-	if ency.applying or not coop_util.active() then return end
+	if ency.applying or not coop_util.active() or not valid_ency_section(s) then return end
 	if coop_mode.is_player_mirror() then
-		if qc.live_player_mirror() then qc.send("ency", { s = s }, 0) end
+		if qc.live_player_mirror() then
+			local entry = remember_ency(s)
+			if entry and not pending_ency.leaving then
+				send_ency(entry)
+				save_ency()
+			end
+		end
 	elseif coop_mode.leads_for_world_elsewhere() then
 		qc.send("ency", { s = s, n = level_nick() }, 0)
 	elseif qc.host_party() then
@@ -756,21 +942,44 @@ local function on_ency(t, from)
 		if coop_util.active() and not coop_mode.decides_world() then apply_ency_batch(t) end
 		return
 	end
-	if not announcement_check("pda_ency_section", valid_ency_section(t.s), from) then return end
+	if not announcement_check("pda_ency_section", valid_ency_section(t.s), from) then return false end
 	local decides = coop_util.active() and coop_mode.decides_world()
 	local ok, nick = announcement_nick(from, t.n, decides)
 	if not ok then return end
 	if decides then
 		local fresh = apply_ency(t.s)
-		if fresh then announce_other(t.s, nick) end
-		for _, p in ipairs(coop_util.players()) do
-			if not p.is_self and p.id ~= from then qc.send("ency", { s = t.s, n = nick }, p.id) end
+		if fresh then
+			announce_other(t.s, nick)
+			for _, p in ipairs(coop_util.players()) do
+				if not p.is_self and p.id ~= from then qc.send("ency", { s = t.s, n = nick }, p.id) end
+			end
 		end
+		return unlocked(t.s)
 	else
 		local fresh = apply_ency(t.s)
 		-- applied while this machine loads the host's world: silent (no spam at join)
 		if fresh and qc.live_player_mirror() then announce_other(t.s, nick) end
 	end
+end
+
+-- Native request correlation, readiness, limits and callbacks belong to coop.sync.
+-- Registration can happen before mode startup; a process that becomes the world later retries it.
+local ency_handler_installed = false
+local function serve_ency(from, t)
+	if not (coop_util.active() and coop_mode.decides_world() and ency.orig_article) then return false, "not ready" end
+	if not announcement_check("pda_announce_sender", qc.remote_player_slot(from), from) then return false, "sender" end
+	if type(t) ~= "table" then
+		announcement_check("pda_ency_section", false, from)
+		return false, "section"
+	end
+	local accepted = on_ency(t, from) == true
+	return accepted, accepted
+end
+
+install_ency_handler = function()
+	if ency_handler_installed then return end
+	local ok, installed = pcall(qc.engine().sync.handler, "quests.ency", serve_ency)
+	ency_handler_installed = ok and installed == true
 end
 
 local function patch_encyclopedia()
@@ -801,6 +1010,7 @@ local function patch_encyclopedia()
 		if type(s) == "string" and not before and unlocked(s) then announce_ency(s) end
 		return r
 	end
+	restore_ency()
 	if coop_mods_core then
 		wrap_ency_mass(enc, "unlock_all_articles", "article", "get_articles_locked_count", "locked_articles")
 		wrap_ency_mass(enc, "unlock_all_notes", "note", "get_notes_locked_count", "locked_notes")
@@ -895,7 +1105,7 @@ end
 -- the host of another one, which would pay it for an achievement this client never earned in its world.
 -- The host is the client's link (coop.server_link: a world server's seat is in no row); its nick is the nick of row 0
 -- of an ordinary session, so the key is the same there. An older engine: row 0.
-local function session_key()
+session_key = function()
 	local api = qc.engine()
 	local ok, link = pcall(function() return api and api.server_link and api.server_link() end)
 	if ok and type(link) == "table" then return tostring(link.nick) .. "|" .. tostring(coop_util.self_peer()) end
@@ -913,6 +1123,7 @@ local function claim_achv(name)
 end
 
 local function retry_claims()
+	retry_ency()
 	if next(claims) == nil or not qc.live_player_mirror() then return end
 	local t = time_global()
 	local key = session_key()
@@ -1029,6 +1240,8 @@ end
 -- Status, start
 -------------------------------------------------------------------------------
 function print_status()
+	qc.log(TAG, "encyclopedia delivery: pending %d, retries %d, confirmed %d, dropped %d",
+		#pending_ency.d, ency_delivery.retries, ency_delivery.confirmed, ency_delivery.dropped)
 	qc.log(TAG, "rankings: asked %d, answers %d, cached %s | NPC PDAs sent %d received %d asked %d | stash reveals %d, boxes %d | encyclopedia out %d in %d | achievements out %d in %d paid %d",
 		stats.rank_req, stats.rank_in, tostring(rank.cache and #rank.cache or "no"), stats.pda_out, stats.pda_in, stats.pda_req,
 		stats.stash, stats.box, stats.ency_out, stats.ency_in, stats.achv_out, stats.achv_in, stats.achv_paid)
@@ -1049,6 +1262,7 @@ end
 
 function on_game_start()
 	if not qc.engine() then return end
+	install_ency_handler()
 	qc.on("rank_req", host_on_rank_req, TAG)
 	qc.on("rank", client_on_rank, TAG)
 	local ok, err = pcall(install_pda_events)
@@ -1061,6 +1275,7 @@ function on_game_start()
 	qc.register_host_action("stash_reveal", host_stash)
 	qc.register_host_action("box", host_box)
 	RegisterScriptCallback("actor_on_update", retry_claims)
+	RegisterScriptCallback("coop_on_world_leaving", keep_ency_for_load)
 	RegisterScriptCallback("actor_on_achievement_earned", on_earned)
 	RegisterScriptCallback("physic_object_on_use_callback", client_box_use)
 	RegisterScriptCallback("actor_on_item_take", client_item_take)

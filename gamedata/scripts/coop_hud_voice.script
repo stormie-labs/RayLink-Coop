@@ -1,0 +1,165 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Voice is a player overlay. The transport owns activity, including the local sender on a playing host.
+local api = rawget(_G, "coop")
+local kit = coop_hud_kit
+local enabled, win = true, nil
+local WHITE, SELF, WARN, BLACK = { 240, 239, 224 }, { 178, 218, 157 }, { 255, 191, 108 }, { 13, 16, 14 }
+local errors = { input_error = true, output_error = true, transport_error = true, missing_key = true }
+local ROW_H, GAP, KEY_HINT_MS = 23, 8, 7000
+
+-- Anchor to the actual map frame. A left-hand map has room on its right. A hidden one leaves the lower right free.
+function place(map, width, height, gap)
+	local x, y = 1024 - width - 2 * gap, 700 - height
+	if map then
+		x, y = map.l - gap - width, map.b - height
+		if x < gap then
+			x = map.r + gap
+			if x + width > 1024 - gap then
+				x, y = map.r - width, map.t - height - GAP
+				if y < GAP then y = map.b + GAP end
+			end
+		end
+	end
+	return math.max(gap, math.min(x, 1024 - gap - width)), math.max(GAP, math.min(y, 768 - GAP - height))
+end
+
+-- Preserve party order. Zero in the active set is local and cannot prove successful transmission on its own.
+function lines(status, ids, peers)
+	local rows = {}
+	if status == "off" then return rows end
+	if status == "transmitting" then
+		rows[1] = { id = "st_coop_voice_self", color = SELF }
+	elseif errors[status] then
+		rows[1] = { id = "st_coop_voice_" .. status, color = WARN, warning = true }
+	end
+	local speaking = {}
+	for _, id in ipairs(ids) do
+		if id ~= 0 then speaking[id] = true end
+	end
+	for _, p in ipairs(peers) do
+		if speaking[p.avatar] then
+			rows[#rows + 1] = { nick = kit.clean_nick(p.nick), color = WHITE }
+		end
+	end
+	return rows
+end
+
+class "UICoopVoice" (CUIScriptWnd)
+
+function UICoopVoice:__init() super()
+	self.xml = CScriptXmlInit()
+	self.xml:ParseFile("ui_coop_voice.xml")
+	self.root = kit.el(self.xml:InitStatic("voice", self))
+	kit.show(self.root, false)
+	self.rows, self.next_at = {}, 0
+end
+
+function UICoopVoice:Row(i)
+	local row = self.rows[i]
+	if row then return row end
+	local xml = self.xml
+	local bg = kit.el(xml:InitStatic("voice:plate", self.root.e))
+	row = {
+		bg = bg, mic = kit.el(xml:InitStatic("voice:mic", bg.e)),
+		warn = kit.el(xml:InitStatic("voice:warn", bg.e)), label = kit.new_text(xml, bg.e, "voice:name"),
+	}
+	kit.tint(bg, 184, BLACK)
+	self.rows[i] = row
+	return row
+end
+
+function UICoopVoice:Draw(list)
+	local m = kit.metrics()
+	local k = m.kx
+	local width, height = 176 * k, #list * ROW_H
+	local x, y = place(coop_core_hud.visible_minimap(self), width, height, GAP * k)
+	kit.put(self.root, x, y, width, height)
+	for i, line in ipairs(list) do
+		local r = self:Row(i)
+		local text = line.nick or game.translate_string(line.id)
+		kit.text_set(r.label, text, 255, line.color)
+		if r.measured ~= text or r.metrics ~= m then
+			r.label.tx.e:AdjustWidthToText()
+			r.width = math.min(width, r.label.tx.e:GetWidth() + 37 * k)
+			r.label.tx.w, r.measured, r.metrics = nil, text, m
+		end
+		local w = r.width
+		kit.put(r.bg, width - w, (i - 1) * ROW_H, w, ROW_H - 2)
+		kit.show(r.bg, true)
+		kit.show(r.mic, not line.warning)
+		kit.show(r.warn, line.warning)
+		local icon = line.warning and r.warn or r.mic
+		kit.put(icon, w - 22 * k, 2, 17 * k, 17)
+		kit.tint(icon, 255, line.color)
+		kit.text_place(r.label, 5 * k, 0, w - 30 * k, ROW_H - 2, m)
+	end
+	for i = #list + 1, #self.rows do kit.show(self.rows[i].bg, false) end
+	kit.show(self.root, #list > 0)
+end
+
+function UICoopVoice:Refresh(now)
+	if not kit.hud_visible() then
+		kit.show(self.root, false)
+		self.revision = nil
+		return
+	end
+	local rev = api.voice_revision()
+	if rev ~= self.revision then
+		self.revision = rev
+		local status = api.voice_status()
+		if status ~= self.status then
+			self.hint_until = status == "missing_key" and now + KEY_HINT_MS or nil
+			self.status = status
+		end
+		self.ids = api.voice_speakers()
+		self.peers, self.dirty = nil, true
+	end
+	if self.hint_until and now >= self.hint_until then
+		self.hint_until, self.dirty = nil, true
+	end
+	local peers
+	if #self.ids > 0 then peers = coop_core_hud.shared_views(now) end
+	if self.dirty or peers ~= self.peers then
+		local status = self.status
+		if status == "missing_key" and not self.hint_until then status = "idle" end
+		self.list = lines(status, self.ids, peers or {})
+		self.peers, self.dirty = peers, false
+		if #self.list == 0 then kit.show(self.root, false) end
+	end
+	if #self.list > 0 then
+		local m = kit.metrics()
+		if m ~= self.metrics then self.metrics, self.mm_gen = m, nil end
+		self:Draw(self.list)
+	end
+end
+
+function UICoopVoice:Update()
+	CUIScriptWnd.Update(self)
+	local now = time_global()
+	if now < self.next_at and now >= self.next_at - 100 then return end
+	self.next_at = now + 100
+	self:Refresh(now)
+end
+
+function close()
+	if win then
+		get_hud():RemoveDialogToRender(win)
+		win = nil
+	end
+end
+
+function set_enabled(on)
+	enabled = on
+	if not on then close() end
+end
+
+-- The existing player HUD owns the session lifecycle, including a playing host.
+function open()
+	if win or not enabled or not db.actor or not coop_mode.actor_is_player() then return end
+	win = UICoopVoice()
+	get_hud():AddDialogToRender(win)
+end
+
+function on_game_start()
+	if api then coop_core_hud.register_voice_overlay(coop_hud_voice) end
+end
