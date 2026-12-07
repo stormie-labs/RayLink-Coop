@@ -188,7 +188,14 @@ local function add_effects(add)
 			return up ~= "off" and fg ~= "off" and up ~= fg
 		end })
 	if nvidia_build() then add(multiplier()) end
-	add(status("fg", "r4_framegen_active"))
+	-- The engine suspends generation on menu frames. A sample here cannot report gameplay activity.
+	add({ id = "coop_fg_active", type = "desc", refresh_graphics = function(row, selected)
+		local dx12 = get_console_cmd(0, "r__graphics_api_active") == "dx12"
+		local active = get_console_cmd(0, "r4_framegen_active") or "off"
+		local explain = dx12 and (selected("coop_framegen") ~= "off" or active ~= "off")
+		row.text = explain and "st_coop_fg_menu" or "st_coop_fg_active_off"
+		return true
+	end })
 	if not nvidia_build() then return end
 	local reflex = choice("coop_reflex", "r4_reflex", "off", { "off", "on", "boost" })
 	reflex.refresh_graphics = reflex_available

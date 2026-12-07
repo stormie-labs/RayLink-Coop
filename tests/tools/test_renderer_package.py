@@ -1,6 +1,7 @@
 """Exercise both renderer packages with small local fixtures."""
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -47,6 +48,10 @@ def binary(api):
 def source(work):
     root = project(work, ROOT / "tools/sets.txt")
     copy_tools(root, "check_gates.py")
+    (root / "fomod/ModuleConfig.xml").write_bytes(b"<config><installSteps/></config>")
+    (root / "fomod/info.xml").write_bytes(b"\xef\xbb\xbf<fomod>\r\n<Version>0</Version></fomod>")
+    for lang in ("eng", "rus"):
+        (root / f"packaging/readme_{lang}.txt").write_bytes(lang.encode())
     folder = root / "engine-ci/_build/_game/bin_dbg"
     folder.mkdir(parents=True)
     for api in ("DX11", "DX12"):
@@ -85,7 +90,7 @@ def pack(root, nvidia=False, extra=()):
 
 def verify(root, archive, nvidia, run=None):
     return release.check_package(root, release.names_for("dev", "75"), archive, digest(binary("DX11")),
-                                 "unknown", HEAD, 33, run=run, nvidia=nvidia)
+                                 HEAD, HEAD, 33, run=run, nvidia=nvidia)
 
 
 @pytest.mark.parametrize("nvidia", [False, True])
@@ -116,7 +121,8 @@ def test_package_and_verify_both_builds(source, monkeypatch, nvidia):
                 if name.startswith(PREFIX) and not name.endswith("/")} == files
     # The tiny project has no git history. Supply the test HEAD in its generated release note.
     note = "anomaly-coop-release.txt"
-    members[note] += b"\nunknown aaaaaaa\n"
+    members[note] = re.sub(rb"(?m)(^engine +[^,]+, commit )[^\r\n]+?(?= \(xray-monolith)", rb"\g<1>aaaaaaa", members[note])
+    members[note] = re.sub(rb"(?m)(^project +)[^\r\n]+", rb"\g<1>aaaaaaa", members[note])
     seen = []
 
     def provenance(engine, exe, ci, output):
@@ -159,6 +165,23 @@ def test_package_and_verify_both_builds(source, monkeypatch, nvidia):
         return subprocess.CompletedProcess(args, 0, "".join(entries), "")
 
     verify(root, archive, nvidia, tree)
+
+    poisoned = {"fomod/ModuleConfig.xml": b"<config/>",
+                "fomod/info.xml": b"<fomod><Name>other</Name><Version>0.75.0-dev</Version></fomod>",
+                "readme_eng.txt": b"other", "readme_rus.txt": b"other",
+                "Anomaly Coop - GAMMA/readme_gamma.txt": b"other",
+                note: members[note] + b"\r\nextra instructions"}
+    for name, data in poisoned.items():
+        write({**members, name: data})
+        with pytest.raises(release.Refused, match="metadata"):
+            verify(root, archive, nvidia, tree)
+    write(members)
+    for source_name in ("fomod/ModuleConfig.xml", "fomod/info.xml", "packaging/readme_eng.txt",
+                        "packaging/readme_rus.txt", "packaging/readme_gamma.txt", "tools/sets.txt", "tools/package.ps1"):
+        changed = root / source_name
+        with pytest.raises(release.Refused, match="HEAD"):
+            verify(root, archive, nvidia, tree)
+    changed = None
 
     def more_committed(args, cwd):
         result = tree(args, cwd)

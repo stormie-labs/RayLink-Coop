@@ -844,8 +844,8 @@
 	<string id="st_coop_fg_active_off">
 		<text>Генерация кадров сейчас выключена.</text>
 	</string>
-	<string id="st_coop_fg_active_fsr">
-		<text>Сейчас работает генерация кадров AMD FSR.</text>
+	<string id="st_coop_fg_menu">
+		<text>В меню генерация кадров приостанавливается. Если изменили настройку, примените её и перезапустите игру. Во время игры проверьте r4_framegen_active в консоли.</text>
 	</string>
 	<string id="st_coop_dx11_requested_dx11">
 		<text>Сейчас работает DirectX 11. Выберите DirectX 12, чтобы настроить масштабирование и генерацию кадров. Примените настройки и перезапустите игру.</text>

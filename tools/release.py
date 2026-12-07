@@ -615,6 +615,62 @@ def package_renderers(build: str, exe_hash: str, variant: str, archive: str = ""
     return 0
 
 
+def check_metadata(root: pathlib.Path, package: zipfile.ZipFile, n: Names, project: str, engine: str,
+                   files: dict[str, tuple[pathlib.Path, str]], run: Optional[Runner]) -> None:
+    """Verify copied inputs before applying the same transformations as package.ps1."""
+    def source(name: str) -> bytes:
+        try:
+            data = (root / name).read_bytes()
+        except OSError as error:
+            raise Refused(f"missing metadata source {name}") from error
+        if run:
+            blob = head_blobs(run, root, name).get(name)
+            if blob not in (git_blob_id(data), git_blob_id(data.replace(b"\r\n", b"\n"))):
+                raise Refused(f"metadata source differs from HEAD: {name}")
+        return data
+
+    copied = {"fomod/ModuleConfig.xml": "fomod/ModuleConfig.xml", "fomod/info.xml": "fomod/info.xml"}
+    copied.update({f"{part.folder}/{part.readme}": "packaging/" + part.readme for part in PARTS if part.readme})
+    for name in ("readme_eng.txt", "readme_rus.txt"):
+        copied[name] = "packaging/" + name
+    for name, path in copied.items():
+        expected = source(path)
+        if name == "fomod/info.xml":
+            text = expected.decode("utf-8-sig")
+            expected = re.sub(r"<Version>[^<]*</Version>", f"<Version>{n.version}</Version>", text).encode()
+        if name not in package.namelist() or package.read(name) != expected:
+            raise Refused(f"package metadata differs from source: {name}")
+
+    source("tools/sets.txt")  # parts_text checks the generated launcher manifest.
+    header = source("engine/src/xrCoop/coop_protocol.h")
+    protocol = re.search(rb"kProtocolVersion\s*=\s*(\d+)", header)
+    script = source("tools/package.ps1").decode("utf-8-sig").replace("\r\n", "\n")
+    template = re.search(r'(?ms)^\$release = @"\n(.*?)\n"@$', script)
+    if not protocol or not template:
+        raise Refused("missing release metadata template or protocol")
+    # Match the committed text literally. Only timestamps and the length of Git abbreviations vary.
+    parts = ", ".join(p.folder + (f" ({p.note})" if p.note else "") for p in PARTS)
+    counts = ", ".join(f"{p.folder}\\gamedata {len(game_inventory(root / p.source)['included'])}" for p in PARTS)
+    runtime = "".join(f"runtime       {ENGINE_PART}/bin/{name}  sha256 {digest}\n"
+                      for name, (_, digest) in files.items() if name != EXE_NAME)
+    size = package.getinfo(f"{ENGINE_PART}/bin/{EXE_NAME}").file_size / (1024 * 1024)
+    values = {"$Version": n.version, "$protocol": protocol[1].decode(), "$engineName": n.exe_labels[0],
+              "$EngineMod": ENGINE_PART, "$ExeName": EXE_NAME, "$exeHash": files[EXE_NAME][1],
+              "$([math]::Round($exe.Length / 1MB, 1))": f"{size:.1f}".removesuffix(".0"),
+              "${extraNotes}": runtime, "$($Parts.Count)": str(len(PARTS)),
+              "$partNames": parts, "$partFiles": counts}
+    pattern = re.escape(template[1])
+    for key, value in values.items():
+        pattern = pattern.replace(re.escape(key), re.escape(value))
+    for key, sha in (("$engineCommit", engine), ("$projectCommit", project)):
+        pattern = pattern.replace(re.escape(key), "(?:" + "|".join(sha[:i] for i in range(7, len(sha) + 1)) + ")")
+    for key in ("$built", "$((Get-Date).ToString('yyyy-MM-dd HH:mm'))"):
+        pattern = pattern.replace(re.escape(key), r"\d{4}-\d\d-\d\d \d\d:\d\d")
+    note = package.read("anomaly-coop-release.txt").decode("utf-8")
+    if not re.fullmatch(pattern.replace("\n", "\r\n"), note):
+        raise Refused("generated release metadata differs from the package template")
+
+
 def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash: str, project: str, engine: str,
                   protocol: Optional[int], run: Optional[Runner] = None, *, nvidia: bool = False) -> dict:
     """The package against the sources (from audit_package.py and the verify of b56 / dev-42.1). With a runner, every
@@ -648,6 +704,7 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
             files = renderer_payload(root, build, engine, nvidia=nvidia)
             check_renderer_archive(root, package, files, nvidia)
             check_inventory(root, package, files, nvidia, blobs if run else None)
+            check_metadata(root, package, n, project, engine, files, run)
             renderer_hashes = {name: digest for name, (_, digest) in files.items()}
         if sha256(package.read(f"{ENGINE_PART}/bin/{EXE_NAME}")) != exe_hash:
             raise Refused("the package's exe is not the exe being released")

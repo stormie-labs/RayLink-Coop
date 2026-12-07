@@ -844,8 +844,8 @@
 	<string id="st_coop_fg_active_off">
 		<text>Frame generation is inactive.</text>
 	</string>
-	<string id="st_coop_fg_active_fsr">
-		<text>AMD FSR frame generation is active.</text>
+	<string id="st_coop_fg_menu">
+		<text>Frame generation pauses in menus. After changing the setting, apply and restart. During gameplay, check r4_framegen_active in the console.</text>
 	</string>
 	<string id="st_coop_dx11_requested_dx11">
 		<text>Running DirectX 11. Select DirectX 12 to configure upscaling and frame generation, then apply and restart.</text>
