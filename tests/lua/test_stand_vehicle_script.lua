@@ -214,7 +214,37 @@ case("Reverse reports the missing or uneven ground before input", function()
 	end
 end)
 
-case("Spawn allows room for drift and checks terrain between the old marks", function()
+-- The only opening is the original straight lane. Its extra side rays hit walls.
+local function narrow(p, dir)
+	return dir.x < 0.999 or math.abs(p.x - 4) > 0.01 or math.abs(p.z) > 1.251
+end
+
+case("Client and both authorities keep the same narrow opening when no wider lane fits", function()
+	for _, role in ipairs({"ag", "h", "map"}) do
+		local f = fixture(role)
+		f.wall = narrow
+		-- Outside the required corridor, inside the optional margin.
+		f.anomalies = {{x = 16, z = 3, r = 0.1}}
+		f:tick("ready")
+		if role == "ag" then
+			assert(f:has("client placed pos=0.000 0.000 0.000"))
+		else
+			f:tick("spawn 0.000 0.000 0.000")
+			assert(f.spawned and math.abs(f.spawned.angle.y + math.pi / 2) < 1e-6)
+		end
+	end
+end)
+
+case("A narrow opening with an anomaly in the required lane is never a fallback", function()
+	local f = fixture("h")
+	f.wall = narrow
+	f.anomalies = {{x = 16, z = 1, r = 0.1}}
+	f:tick("ready")
+	f:tick("spawn 0.000 0.000 0.000")
+	assert(not f.spawned and f:has("no clear flat lane"))
+end)
+
+case("Spawn prefers a later lane with drift clearance and even terrain between marks", function()
 	for _, obstacle in ipairs({"side", "dip"}) do
 		local f = fixture("h")
 		if obstacle == "side" then
@@ -227,7 +257,7 @@ case("Spawn allows room for drift and checks terrain between the old marks", fun
 		end
 		f:tick("ready")
 		f:tick("spawn 0.000 0.000 0.000")
-		assert(f.spawned and math.abs(f.spawned.angle.y + math.pi / 2) > 0.01, obstacle)
+		assert(f.spawned and math.abs(f.spawned.angle.y + 3 * math.pi / 8) < 1e-6, obstacle)
 	end
 end)
 
