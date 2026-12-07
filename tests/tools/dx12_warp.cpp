@@ -1,6 +1,6 @@
 // Standalone Windows SDK test. No engine or AMD runtime is needed.
 #include "Device.h"
-#include "../xrRenderDX10/dx10ConstantRanges.h"
+#include "ConstantBindings.h"
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <cstdio>
@@ -65,6 +65,25 @@ static HRESULT CheckPixel(ID3D12Resource* image, unsigned expected)
     if (pixel != expected) std::fprintf(stderr, "pixel %08x, expected %08x\n", pixel, expected);
     return pixel == expected ? S_OK : E_FAIL;
 }
+
+// Snapshots here have already passed through the production upload path.
+struct Snapshot
+{
+    dx12::ConstantRange value;
+    void Flush() {}
+    dx12::ConstantRange Binding() const { return value; }
+};
+
+struct TestCache
+{
+    static constexpr UINT MaxCBuffers = 14;
+    Snapshot* m_aVertexConstants[MaxCBuffers]{};
+    Snapshot* m_aPixelConstants[MaxCBuffers]{};
+    Snapshot* m_aGeometryConstants[MaxCBuffers]{};
+    Snapshot* m_aHullConstants[MaxCBuffers]{};
+    Snapshot* m_aDomainConstants[MaxCBuffers]{};
+    Snapshot* m_aComputeConstants[MaxCBuffers]{};
+};
 
 int main(int argc, char** argv)
 {
@@ -149,6 +168,16 @@ int main(int argc, char** argv)
                 std::printf("Hidden 1080p clear + submit + present, 120 frames, %.3f ms/frame wall time\n",
                     std::chrono::duration<double, std::milli>(elapsed).count() / 120.);
             }
+            unsigned block[16384] = {0x1234abcd};
+            D3D11_BUFFER_DESC dynamic{};
+            dynamic.ByteWidth = sizeof block;
+            dynamic.Usage = D3D11_USAGE_DYNAMIC;
+            dynamic.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            dynamic.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            ComPtr<ID3D11Buffer> fallback;
+            CHECK(device->CreateBuffer(&dynamic, nullptr, &fallback));
+            dx12::ConstantRange reusable{};
+            bool dirty = true;
             unsigned visited = 0;
             for (unsigned frame = 0; frame < 10; ++frame)
             {
@@ -169,12 +198,7 @@ int main(int argc, char** argv)
                     first.buffer != second.buffer || !second.current(epoch)) return 1;
                 ComPtr<ID3D11DeviceContext1> ranged;
                 CHECK(context.As(&ranged));
-                ranged->VSSetConstantBuffers1(0, 1, &second.buffer, &second.first, &second.count);
-                ComPtr<ID3D11Buffer> bound;
-                UINT boundFirst = 0, boundCount = 0;
-                ranged->VSGetConstantBuffers1(0, 1, &bound, &boundFirst, &boundCount);
-                if (bound.Get() != second.buffer || boundFirst != second.first || boundCount != second.count)
-                    return 1;
+
                 D3D11_BUFFER_DESC copy{};
                 first.buffer->GetDesc(&copy);
                 copy.Usage = D3D11_USAGE_STAGING;
@@ -182,14 +206,47 @@ int main(int argc, char** argv)
                 copy.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
                 ComPtr<ID3D11Buffer> snapshots;
                 CHECK(device->CreateBuffer(&copy, nullptr, &snapshots));
+                // Force a real overflow, upload the fallback, then reuse the clean
+                // shadow on the next generation without another application write.
                 if (!frame)
                 {
-                    unsigned char block[65536]{};
                     dx12::ConstantRange extra{};
                     for (UINT i = 1; i < copy.ByteWidth / sizeof block; ++i)
                         if (dx12::UploadConstant(extra, block, sizeof block) != S_OK) return 1;
-                    if (dx12::UploadConstant(extra, block, sizeof block) != S_FALSE) return 1;
+                    reusable = second;
+                    if (dx12::TryPrepareConstant(reusable, block, sizeof block, dirty, epoch) != S_FALSE ||
+                        !dirty || reusable.buffer || !reusable.current(epoch)) return 1;
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    CHECK(context->Map(fallback.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+                    std::memcpy(mapped.pData, block, sizeof block);
+                    context->Unmap(fallback.Get(), 0);
+                    dirty = false;
                 }
+                if (dx12::TryPrepareConstant(reusable, block, sizeof block, dirty, epoch) != S_OK ||
+                    dirty || !reusable.current(epoch)) return 1;
+                if (!frame ? reusable.buffer != nullptr :
+                    (reusable.buffer != first.buffer || reusable.first != 32 || reusable.count != 4096)) return 1;
+
+                Snapshot a{second}, b{first}, c{reusable.binding(fallback.Get())};
+                TestCache cache{};
+                cache.m_aVertexConstants[0] = &a;
+                cache.m_aVertexConstants[1] = &b;
+                cache.m_aVertexConstants[2] = &c;
+                dx12::BindAll(cache, ranged.Get());
+                {
+                    dx12::ScopedVertexConstants restore(ranged.Get());
+                    context->VSSetConstantBuffers(0, 1, fallback.GetAddressOf());
+                }
+                for (UINT i = 0; i < 3; ++i)
+                {
+                    const auto wanted = cache.m_aVertexConstants[i]->Binding();
+                    ComPtr<ID3D11Buffer> bound;
+                    UINT offset = 0, count = 0;
+                    ranged->VSGetConstantBuffers1(i, 1, &bound, &offset, &count);
+                    if (bound.Get() != wanted.buffer || offset != wanted.first ||
+                        count != (wanted.count ? wanted.count : 4096u)) return 1;
+                }
+
                 context->CopyResource(snapshots.Get(), first.buffer);
                 const float rgba[] = {float(frame & 1), float((frame >> 1) & 1), 0, 1};
                 context->ClearRenderTargetView(view.Get(), rgba);
@@ -204,7 +261,7 @@ int main(int argc, char** argv)
                 CHECK(context->Map(snapshots.Get(), 0, D3D11_MAP_READ, 0, &data));
                 const auto* words = static_cast<const unsigned*>(data.pData);
                 const bool valid = words[0] == frame && words[1] == 1 && words[3] == 3 &&
-                    words[64] == frame && words[65] == 99 && words[67] == 3;
+                    words[64] == frame && words[65] == 99 && words[67] == 3 && (!frame || words[128] == block[0]);
                 context->Unmap(snapshots.Get(), 0);
                 if (!valid) return 1;
                 if (frame >= 6)
