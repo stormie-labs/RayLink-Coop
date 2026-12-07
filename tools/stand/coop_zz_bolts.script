@@ -76,9 +76,14 @@ local function update()
 	end
 end
 
+function completed()
+	return finished
+end
+
 function on_game_start()
 	local ok, line = pcall(command_line)
 	local role = ok and type(line) == "string" and line:match("%-coop_probe%s+(%w+)") or nil
+	if role == "boltssidor" then role = "boltsp" end
 	if role ~= "boltsh" and role ~= "boltsp" then return end
 	ROLE = role
 	RegisterScriptCallback("actor_on_update", update)
