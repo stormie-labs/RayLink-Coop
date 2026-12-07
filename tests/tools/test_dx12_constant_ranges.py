@@ -1,4 +1,4 @@
-"""Exercise the renderer upload path with a context that rejects overlapping writes."""
+"""Exercise the renderer upload path for immutable, generation-scoped snapshots."""
 import subprocess
 import unittest
 from native_slice import ROOT, build, scratch
@@ -11,10 +11,13 @@ class ConstantUploads(unittest.TestCase):
         for path in (dx / "dx10r_constants_cache.cpp", dx / "dx10R_Backend_Runtime.h"):
             source = path.read_text(encoding="latin1")
             for stage in ("VS", "PS", "GS", "HS", "DS", "CS"):
-                self.assertIn(f"BindRange(i, &ID3D11DeviceContext1::{stage}SetConstantBuffers1)", source)
+                self.assertIn(f"BindRange(i, &ID3D11DeviceContext1::{stage}SetConstantBuffers1, &ID3D11DeviceContext::{stage}SetConstantBuffers)", source)
         dispatch = (layers / "xrRenderPC_R4/ComputeShader.cpp").read_text(encoding="latin1")
-        restore = dispatch.index("BindRange(i, &ID3D11DeviceContext1::CSSetConstantBuffers1)")
-        self.assertLess(dispatch.index("CSSetConstantBuffers("), restore)
+        restore = dispatch.index("BindRange(i, &ID3D11DeviceContext1::CSSetConstantBuffers1, &ID3D11DeviceContext::CSSetConstantBuffers)")
+        self.assertLess(dispatch.index("handler->setup"), dispatch.rindex("->Flush()", 0, restore))
+        ui = (layers / "xrRender/dxImGuiRender.cpp").read_text(encoding="latin1")
+        self.assertLess(ui.index("VSGetConstantBuffers1"), ui.index("ImGui_ImplDX11_RenderDrawData"))
+        self.assertLess(ui.index("ImGui_ImplDX11_RenderDrawData"), ui.index("VSSetConstantBuffers1"))
         self.assertLess(restore, dispatch.index("HW.pContext->Dispatch("))
 
     def test_ranges(self):
@@ -26,46 +29,31 @@ class ConstantUploads(unittest.TestCase):
 #include <cassert>
 #include <cstring>
 #include "dx10ConstantRanges.h"
-struct Context {
-    unsigned char bytes[65536]{};
-    unsigned maps = 0, discards = 0, unmaps = 0;
-    bool fail = false;
-    HRESULT Map(ID3D11Buffer*, UINT, D3D11_MAP mode, UINT, D3D11_MAPPED_SUBRESOURCE* out) {
-        if (fail) return E_FAIL;
-        assert(mode == (maps % 16 ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD));
-        if (mode == D3D11_MAP_WRITE_DISCARD) { ++discards; memset(bytes, 255, sizeof bytes); }
-        ++maps;
-        out->pData = bytes;
-        return S_OK;
-    }
-    void Unmap(ID3D11Buffer*, UINT) { ++unmaps; }
-};
 int main() {
-    assert(ConstantRanges::capacity(32769) == 0);
-    assert(ConstantRanges::capacity(0) == 0);
-    assert(ConstantRanges::capacity(272) == 8192);
-    assert(ConstantRanges::capacity(32768) == 65536);
-    ConstantRanges ranges;
-    ranges.enable(272);
-    Context ctx;
+    unsigned char page[1024];
+    std::memset(page, 0xa5, sizeof page);
     unsigned char shadow[272]{};
     shadow[271] = 42;
-    for (unsigned i = 0; i < 3039; ++i) {
-        shadow[0] = static_cast<unsigned char>(i);
-        unsigned old = ranges.first;
-        ctx.fail = true;
-        assert(FAILED(ranges.upload(ctx, nullptr, shadow, sizeof shadow)));
-        assert(old == ranges.first && ctx.unmaps == i);
-        ctx.fail = false;
-        assert(SUCCEEDED(ranges.upload(ctx, nullptr, shadow, sizeof shadow)));
-        assert(ranges.first == (i % 16) * 32 && ranges.count == 32);
-        for (unsigned j = 0; j <= i % 16; ++j) {
-            auto data = ctx.bytes + j * 512;
-            assert(data[0] == static_cast<unsigned char>(i - i % 16 + j));
-            assert(data[271] == 42 && data[272] == 0 && data[511] == 0);
-        }
-    }
-    assert(ctx.discards == 190 && ctx.unmaps == 3039);
+    UINT used = 0;
+    dx12::ConstantRange a{}, b{};
+    assert(!a.current(1));
+    assert(a.append(1, page, sizeof page, used, shadow, sizeof shadow));
+    assert(a.current(1) && !a.current(2));
+    assert(a.first == 0 && a.count == 32 && used == 512);
+    shadow[0] = 7;
+    assert(b.append(1, page, sizeof page, used, shadow, sizeof shadow));
+    assert(b.first == 32 && b.count == 32 && used == 1024);
+    assert(page[0] == 0 && page[512] == 7);
+    assert(page[271] == 42 && page[783] == 42);
+    for (unsigned i = sizeof shadow; i < 512; ++i)
+        assert(page[i] == 0 && page[512 + i] == 0);
+    assert(!b.append(1, page, sizeof page, used, shadow, sizeof shadow));
+    assert(used == 1024 && page[0] == 0);
+    used = 0;
+    assert(!a.append(2, page, sizeof page, used, shadow, 0));
+    assert(!a.append(2, page, sizeof page, used, shadow, 65537));
+    assert(a.append(2, page, sizeof page, used, shadow, sizeof shadow));
+    assert(a.current(2) && page[0] == 7 && page[271] == 42);
 }
 """, encoding="ascii")
             exe = work / "ranges.exe"
