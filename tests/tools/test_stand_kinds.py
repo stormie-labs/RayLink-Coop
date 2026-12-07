@@ -529,6 +529,50 @@ Restore-SharedFiles $state
     assert (work / ".shared_test/coop_zz_bolts.script.new").read_bytes() == b"foreign"
 
 
+@pytest.mark.powershell
+@pytest.mark.parametrize("change", ["game", "plain", "start_only", "stale", "foreign", "duplicate", "not_started"])
+def test_shared_game_options(work, change):
+    options = work / "gamedata/configs/axr_options.ltx"
+    options.parent.mkdir(parents=True)
+    original = b"; original bytes\r\n"
+    options.write_bytes(original)
+    session = "" if change == "plain" else "[mcm]\nsession_id=7\nsession_start=123\n"
+    if change == "start_only":
+        session = "[mcm]\nsession_start=123\n"
+    staged = "[character_creation]\nnew_game_map=village\nnew_game_faction=stalker\n[options]\nvolume=4\n" + session
+    saved = staged.replace("village", "").replace("stalker", "")
+    if change not in ("plain", "start_only"):
+        saved = saved.replace("=7", "=8").replace("=123", "=456") + "safespawn/debug=false\n"
+    if change == "stale":
+        saved = saved.replace("=456", "=123")
+    if change == "foreign":
+        saved = saved.replace("volume=4", "volume=5")
+    if change == "duplicate":
+        saved += "session_id=9\n"
+    (work / "prepared").write_bytes(staged.encode())
+    (work / "written").write_bytes(saved.encode())
+    result = ps("$fixtureStand = " + lit(work) + f"\n$change='{change}'\n" + r"""
+$ErrorActionPreference = 'Stop'
+. .\tools\stand_common.ps1
+$script:StandDir = $fixtureStand
+if ($change -in 'plain','start_only') { $script:StandKind = 'anomaly' }
+$state = New-SharedFiles $fixtureStand group 'test'
+Set-SharedInput $state $state.Paths[-1] ([IO.File]::ReadAllBytes("$fixtureStand\prepared"))
+if ($change -ne 'not_started') { [IO.File]::WriteAllText("$($state.Dir)\host.pid", '42') }
+[IO.File]::Copy("$fixtureStand\written", $state.Paths[-1], $true)
+Restore-SharedFiles $state
+""")
+    if change in ("game", "plain"):
+        assert result.returncode == 0, result.stderr
+        assert options.read_bytes() == original
+        archived, = work.glob("shared_options_*.ltx")
+        assert archived.read_bytes() == saved.encode() and archived.with_suffix(".txt").is_file()
+    else:
+        assert result.returncode != 0 and "shared input changed" in result.stderr, result.stderr
+        assert options.read_bytes() == saved.encode()
+        assert (work / ".shared_test/axr_options.ltx.original").read_bytes() == original
+
+
 def gamma_commands(mode: str, stand: str, tag: str) -> dict[str, list[str]]:
     """The gamma stand's commands, spelled out here apart from the runner's own functions: stand_head.py with no kind
     and the backup temp/stand/head_backup, each scenario through run_guarded.ps1 with its tag and stand arguments."""
