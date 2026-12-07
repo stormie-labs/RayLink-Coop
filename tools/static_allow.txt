@@ -1,4 +1,4 @@
-# ceiling: 92187
+# ceiling: 92146
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -388,8 +388,7 @@ S19|tools/stand/hybrid_save.ps1|function Show-Lines([string]$file, [string]$patt
 S19|tools/stand/hybrid_save.ps1|function Wait-Log([string]$file, [string]$pattern, [int]$seconds, $proc) {|1
 S19|tools/stand/weather_server.ps1|function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {|1
 S1|engine/src/Layers/xrRender/HW.cpp|@history:date|1
-S1|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@history:date|3
-S1|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@history:review|1
+S1|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@history:date|1
 S1|engine/src/xrCoop/coop_checkpoint_source_rules.h|@history:owner|5
 S1|engine/src/xrCoop/coop_enemy_rules.h|@history:work|2
 S1|engine/src/xrCoop/coop_hits.h|@history:owner|1
@@ -1863,6 +1862,7 @@ S26|engine/src/Layers/xrRender/SkeletonX.cpp|@added|8
 S26|engine/src/Layers/xrRender/TextureDescrManager.cpp|@added|60
 S26|engine/src/Layers/xrRender/TextureDescrManager.h|@added|7
 S26|engine/src/Layers/xrRender/WallmarksEngine.cpp|@added|4
+S26|engine/src/Layers/xrRender/dxImGuiRender.cpp|@added|6
 S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|42
 S26|engine/src/Layers/xrRender/lights_render.cpp|@added|3
 S26|engine/src/Layers/xrRender/r__screenshot.cpp|@added|29
@@ -1878,18 +1878,22 @@ S26|engine/src/Layers/xrRender/rendertarget_phase_sunshafts.cpp|@added|3
 S26|engine/src/Layers/xrRender/xrRender_console.cpp|@added|7
 S26|engine/src/Layers/xrRender/xr_effgamma.cpp|@added|1
 S26|engine/src/Layers/xrRenderDX10/3DFluid/dx103DFluidRenderer.cpp|@added|4
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.cpp|@added|25
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.h|@added|1
+S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.cpp|@added|37
+S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.h|@added|7
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCache.cpp|@added|24
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCache.h|@added|11
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCacheImpl.h|@added|11
 S26|engine/src/Layers/xrRenderDX10/dx10BufferUtils.cpp|@added|3
-S26|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@added|279
+S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.cpp|@added|18
+S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.h|@added|9
+S26|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@added|167
 S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Resources.cpp|@added|1
 S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Scripting.cpp|@added|4
 S26|engine/src/Layers/xrRenderDX10/dx10SH_Texture.cpp|@added|22
+S26|engine/src/Layers/xrRenderDX10/dx10r_constants_cache.cpp|@added|16
 S26|engine/src/Layers/xrRenderPC_R2/r2.cpp|@added|2
 S26|engine/src/Layers/xrRenderPC_R3/r3.cpp|@added|2
+S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|7
 S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|31
 S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|26
 S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|6
