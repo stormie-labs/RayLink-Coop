@@ -79,7 +79,17 @@ int main(int argc, char** argv)
     ComPtr<IDXGIFactory4> factory;
     CHECK(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
     ComPtr<IDXGIAdapter1> warp;
-    if (hardware) { CHECK(factory->EnumAdapters1(0, &warp)); }
+    if (hardware)
+    {
+        if (dx12::Device() || dx12::Queue()) return 2;
+        ComPtr<IDXGIOutput> output;
+        if (dx12::SelectOutput(factory.Get(), nullptr, &warp, &output) != DXGI_ERROR_NOT_FOUND) return 2;
+        const HMONITOR monitor = MonitorFromPoint(POINT{}, MONITOR_DEFAULTTOPRIMARY);
+        CHECK(dx12::SelectOutput(factory.Get(), monitor, &warp, &output));
+        DXGI_OUTPUT_DESC screen{};
+        CHECK(output->GetDesc(&screen));
+        if (screen.Monitor != monitor || !screen.AttachedToDesktop) return 2;
+    }
     else { CHECK(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))); }
     DXGI_ADAPTER_DESC1 adapterDesc{};
     CHECK(warp->GetDesc1(&adapterDesc));

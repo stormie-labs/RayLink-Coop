@@ -3,10 +3,10 @@ import hashlib
 import json
 import shutil
 import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
-from pathlib import Path
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "engine/src/Layers"
@@ -55,7 +55,8 @@ def test_temporal_and_frame_generation_inputs():
 
 
 def test_persisted_controls_and_nonpersistent_status():
-    console = read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    console = read(FSR / "Console.h")
     settings = read(FSR / "Settings.h")
     for key in ("r4_upscaler", "r4_upscaler_quality", "r4_upscaler_sharpness", "r4_framegen",
                 "r4_upscaler_active", "r4_framegen_active"):
@@ -87,3 +88,40 @@ def test_offline_sdk_rejects_unpinned_and_modified_files(work):
     (work / "sdk/LICENSE.txt").write_text("tampered")
     rejected = run()
     assert rejected.returncode != 0 and b"integrity check failed" in rejected.stderr
+
+
+def test_shared_vendor_selection_and_camera_handoff():
+    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    console = read(FSR / "Console.h")
+    for key in ("r4_reflex", "r4_dlss_multiplier", "r4_reflex_active", "r4_dlss_available",
+                "r4_dlss_fg_max", "r4_reflex_available", "r4_nvidia_build"):
+        assert f'"{key}"' in console
+    source = read(FSR / "Fsr.cpp")
+    assert "RequestedGeneration() != Fsr" in source
+    assert "RayLinkNv::InitializeTemporal" in source
+    assert "RayLinkNv::DispatchTemporal" in source
+    assert "RayLinkNv::ReleaseTemporal" in source
+    assert "RAYLINK_NVIDIA" in source
+    assert "camera.projection" in read(FSR / "Scene.cpp")
+
+def test_character_motion_is_gbuffer_only_and_does_not_depend_on_shader_pack():
+    skeleton = read(LAYERS / "xrRender/SkeletonX.cpp")
+    assert "RayLinkFsr::RecordSkin(Parent" in skeleton
+    hook = read(FSR / "Scene.cpp").split("void RecordSkin(", 1)[1].split("void Allocate()", 1)[0]
+    assert "get_ZB() == HW.pBaseZB" in hook and "rt_Position->pRT" in hook
+    assert "LL_GetTransform_R" in hook and "ssfx" not in hook
+    assert "SkinMotion.cpp" in read(FSR / "RayLinkFsr.props")
+    assert "skinVelocity.Load" in read(FSR / "Temporal.hlsl.inl")
+    assert "sceneDepth.Load" in read(FSR / "SkinMotion.hlsl.inl")
+
+def test_depth_and_failed_detach_reach_the_renderer():
+    scene = read(FSR / "Scene.cpp")
+    assert "ResolveDepth(HW.pBaseZB, temporal)" in scene
+    source = read(FSR / "Fsr.cpp")
+    assert "CopyResource(destination.Get(), s.depth.Get())" in source
+    assert "D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL" in source
+    assert "SV_Depth" in read(FSR / "Temporal.hlsl.inl")
+    device = read(LAYERS / "xrRenderDX12/Device.cpp")
+    for operation in ("BeforePresent", "BeforeResize", "Suspend", "Shutdown"):
+        assert f"HRESULT {operation}();" in read(FSR / "Fsr.h")
+        assert f"RayLinkFsr::{operation}()" in device

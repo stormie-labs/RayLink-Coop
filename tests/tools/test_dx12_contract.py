@@ -19,7 +19,8 @@ class RendererContract(unittest.TestCase):
             ("Layers/xrRenderPC_R4/xrRender_R4.vcxproj", "xrRender_R4_DX12"),
         ):
             root = ET.parse(SRC / path).getroot()
-            groups = [g for g in root if "$(RayLinkDX12)" in g.get("Condition", "")]
+            groups = [g for g in root if "$(RayLinkDX12)" in g.get("Condition", "")
+                      and "$(RayLinkNvidia)" not in g.get("Condition", "")]
             self.assertTrue(groups, path)
             self.assertTrue(all("'true'" in g.get("Condition") for g in groups))
             values = {node.tag.split("}")[-1]: node.text for g in groups for node in g.iter()}
@@ -27,16 +28,49 @@ class RendererContract(unittest.TestCase):
             self.assertIn("DX12", values["IntDir"])
             self.assertIn("RAYLINK_DX12", values["PreprocessorDefinitions"])
         links = source("xrEngine/EngineAPI.cpp")
-        self.assertRegex(links, r'(?s)#ifdef RAYLINK_DX12\s+#pragma comment\(lib, "xrRender_R4_DX12.lib"\).*?d3d12.lib.*?#else\s+#pragma comment\(lib, "xrRender_R4.lib"\)')
+        self.assertRegex(links, r'(?s)#ifdef RAYLINK_DX12.*?#pragma comment\(lib, "xrRender_R4_DX12.lib"\).*?d3d12.lib.*?#else\s+#pragma comment\(lib, "xrRender_R4.lib"\)')
+
+    def test_reshade_uses_the_current_present_image_after_hud(self):
+        for file in ("xrEngine/x_ray.cpp", "xrEngine/Device_destroy.cpp", "Layers/xrRenderDX10/dx10HW.cpp"):
+            body = source(file)
+            self.assertNotIn("init_reshade()", body)
+            self.assertIn("EnableManualReShade()", body)
+        policy = source("Layers/xrRenderDX12/ReShade.h")
+        self.assertRegex(policy, r"(?s)#ifdef RAYLINK_DX12.*?return false;.*?#else.*?return init_reshade")
+        present = source("Layers/xrRenderDX12/Device.cpp").split("HRESULT Present(", 1)[1]
+        self.assertLess(present.index("Submit(chain)"), present.index("chain->Present("))
+
+    def test_all_attached_adapters_must_pass_before_profile_selection(self):
+        code = source("Layers/xrRenderDX12/Device.cpp")
+        probe = code.split("bool Probe()", 1)[1].split("HRESULT CreateSwapChain", 1)[0]
+        self.assertNotIn("MONITOR_DEFAULTTOPRIMARY", probe, "probe only checks the primary display")
+        self.assertIn("VisitDisplays(", probe)
+        self.assertIn("AttachedToDesktop", code)
+        hw = source("Layers/xrRenderDX10/dx10HW.cpp")
+        self.assertIn("dx12::SelectOutput(m_pFactory, GetStartupMonitor()", hw, "profile monitor")
+        self.assertNotIn("R_CHK(dx12::Create(", hw, "unsupported runtime must return a clear exit code")
+
+    def test_failed_drain_prevents_release_and_present(self):
+        code = source("Layers/xrRenderDX12/Device.cpp")
+        present = code.split("HRESULT Present(", 1)[1]
+        self.assertLess(present.index("DX_TRY(RayLinkFsr::BeforePresent())"), present.index("Submit(chain)"))
+        shutdown = code.split("HRESULT Shutdown()", 1)[1]
+        for step in ("DX_TRY(gpu.wrapped ? BeforeResize() : WaitIdle())", "DX_TRY(RayLinkFsr::Shutdown())"):
+            self.assertLess(shutdown.index(step), shutdown.index("gpu = Graphics{}"))
+        for file in ("Layers/xrRenderDX10/dx10HW.cpp", "Layers/xrRender/dxRenderDeviceRender.cpp"):
+            self.assertNotIn("R_CHK(dx12::BeforeResize(", source(file), file)
 
     def test_probe_precedes_normal_startup(self):
         entry = source("xrEngine/x_ray.cpp").split("int APIENTRY WinMain(", 1)[1]
         probe = entry.split("XR_EARLY_INIT()", 1)[0]
+        self.assertIn("GraphicsProbeResult()", probe)
+        probe = source("Layers/xrRenderDX12/Startup.h")
         self.assertIn("-raylink_probe_dx12", probe)
         self.assertIn("dx12::Probe() ? 0 : 54034", probe)
 
     def test_requested_setting_persists_and_active_is_read_only(self):
-        commands = source("xrEngine/xr_ioc_cmd.cpp")
+        self.assertIn("RegisterGraphicsCommands()", source("xrEngine/xr_ioc_cmd.cpp"))
+        commands = source("Layers/xrRenderDX12/GraphicsCommands.h")
         self.assertIn('CMD3(CCC_Token, "r__graphics_api"', commands)
         self.assertIn('CMD1(CCC_ActiveGraphicsApi, "r__graphics_api_active")', commands)
         self.assertIn('{"dx11", 0}', commands)

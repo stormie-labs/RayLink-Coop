@@ -1,5 +1,5 @@
 // Standalone MSVC smoke test. Run outside the game with the pinned DLL beside this executable.
-// Link Fsr.cpp, d3d12.lib, d3d11.lib, dxgi.lib and user32.lib. Pass "fg" to test a hidden swap chain.
+// Link Fsr.cpp, SkinMotion.cpp, d3d12.lib, d3d11.lib, dxgi.lib and user32.lib. Pass "fg" to test a hidden swap chain.
 #include "../../engine/src/Layers/RayLinkFsr/Temporal.h"
 #include "../../engine/src/Layers/RayLinkFsr/Settings.h"
 #include <d3d11on12.h>
@@ -17,6 +17,16 @@ int main(int argc, char** argv)
     const bool fg = argc > 1 && !std::strcmp(argv[1], "fg");
     const bool warp = argc > 1 && !std::strcmp(argv[1], "warp");
     const bool missing = argc > 1 && !std::strcmp(argv[1], "missing");
+    for (unsigned scale = 0; scale <= 2; ++scale)
+    {
+        for (unsigned generate = 0; generate <= 2; ++generate)
+        {
+            upscaler = scale;
+            framegen = generate;
+            REQUIRE(RequestedGeneration() == ((!scale || scale == generate) ? generate : 0));
+        }
+    }
+    framegen = 0;
     Camera camera{};
     camera.forward[2] = camera.right[0] = camera.up[1] = 1;
     camera.nearPlane = 0.1f;
@@ -33,6 +43,12 @@ int main(int argc, char** argv)
     next.alternateView = true;
     REQUIRE(CameraCut(camera, next));
     next.alternateView = false;
+    next.scopeActive = true;
+    REQUIRE(CameraCut(camera, next));
+    next.scopeActive = false;
+    next.scopeOverlay = true;
+    REQUIRE(CameraCut(camera, next));
+    next.scopeOverlay = false;
     ++next.frame;
     REQUIRE(CameraCut(camera, next));
 
@@ -86,6 +102,19 @@ int main(int argc, char** argv)
     texture.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     texture.BindFlags = 0;
     DX(scene->CreateTexture2D(&texture, nullptr, &readback));
+    ComPtr<ID3D11Texture2D> displayDepth, depthReadback;
+    ComPtr<ID3D11DepthStencilView> depthTarget;
+    texture.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    texture.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    texture.Usage = D3D11_USAGE_DEFAULT;
+    texture.CPUAccessFlags = 0;
+    DX(scene->CreateTexture2D(&texture, nullptr, &displayDepth));
+    DX(scene->CreateDepthStencilView(displayDepth.Get(), nullptr, &depthTarget));
+    texture.Format = DXGI_FORMAT_R24G8_TYPELESS;
+    texture.BindFlags = 0;
+    texture.Usage = D3D11_USAGE_STAGING;
+    texture.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    DX(scene->CreateTexture2D(&texture, nullptr, &depthReadback));
     for (unsigned mode = 0; mode < (fg ? 2u : 5u); ++mode)
     {
         const auto initial = GeneratedFrameDispatches();
@@ -96,7 +125,7 @@ int main(int argc, char** argv)
         if (missing)
         {
             REQUIRE(!t.color && !upscaleActive);
-            Shutdown();
+            DX(Shutdown());
             return 0;
         }
         std::printf("mode %u, %ux%u\n", mode, t.width, t.height);
@@ -113,10 +142,19 @@ int main(int argc, char** argv)
             previousY = y;
             const float color[] = {0.8f, 0.2f, 0.05f, 1.f};
             ctx->ClearRenderTargetView(t.color, color);
-            ctx->ClearDepthStencilView(t.depth, D3D11_CLEAR_DEPTH, 0.8f, 0);
+            ctx->ClearDepthStencilView(t.depth, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.8f, 7);
+            ctx->ClearDepthStencilView(depthTarget.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.f, 255);
             REQUIRE(Resolve(target.Get(), true));
+            REQUIRE(ResolveDepth(depthTarget.Get(), true));
+            ctx->CopyResource(depthReadback.Get(), displayDepth.Get());
+            D3D11_MAPPED_SUBRESOURCE depthMap{};
+            DX(ctx->Map(depthReadback.Get(), 0, D3D11_MAP_READ, 0, &depthMap));
+            const auto packed = *static_cast<const unsigned*>(depthMap.pData);
+            ctx->Unmap(depthReadback.Get(), 0);
+            REQUIRE((packed & 0xffffff) > 0xcc0000 && (packed & 0xffffff) < 0xcd0000);
+            REQUIRE((packed >> 24) == (mode == 0 ? 7u : 0u));
             REQUIRE(upscaleActive == bool(upscaler));
-            BeforePresent();
+            DX(BeforePresent());
             if (fg)
             {
                 if (i) REQUIRE(generationActive);
@@ -143,9 +181,9 @@ int main(int argc, char** argv)
             if (fg) DX(chain->Present(0, 0));
         }
         REQUIRE(Resolve(target.Get(), false));
-        BeforePresent();
+        DX(BeforePresent());
         REQUIRE(!generationActive);
-        Suspend();
+        DX(Suspend());
         if (fg)
         {
             std::printf("generated dispatches %llu\n", GeneratedFrameDispatches() - initial);
@@ -156,10 +194,10 @@ int main(int argc, char** argv)
         DX(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
         DX(queue->Signal(fence.Get(), 1));
         DX(fence->SetEventOnCompletion(1, nullptr));
-        BeforeResize();
+        DX(BeforeResize());
     }
     chain.Reset();
-    Shutdown();
+    DX(Shutdown());
     if (window) DestroyWindow(window);
     std::puts("PASS");
 }
