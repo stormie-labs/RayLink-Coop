@@ -107,9 +107,12 @@ def read_frames(log: Path, trace: Path) -> dict[int, Frame]:
     return frames
 
 
-def attach(log: Path, trace: Path, numbers: set[int], selected: list[dict]) -> None:
+def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *, require_pair: bool = False) -> None:
     frames = read_frames(log, trace)
-    if numbers.isdisjoint(frames):
+    # read_frames already proved that Lua exported every ID in ascending order.
+    if require_pair and (len(numbers) != 3600 or numbers != list(frames)):
+        raise ValueError("Require the same 3600 frame IDs in order in the CSV and Lua report")
+    if frames.keys().isdisjoint(numbers):
         raise ValueError("Lua report has no frame numbers in common with this probe")
     for row in selected:
         frame = frames.get(row["frame"])
