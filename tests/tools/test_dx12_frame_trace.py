@@ -1,5 +1,9 @@
 """Exercise bounded frame recording, late GPU completion and parallel task ownership."""
+import csv
 import subprocess
+import sys
+
+from dx12_trace_summary import select
 
 from native_slice import ROOT, build, scratch
 
@@ -11,12 +15,54 @@ def test_frame_trace():
         exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "trace.exe",
                     [ROOT / "engine/src/Layers/xrRenderDX12"])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
+        files = list(work.glob("frame_probe_*.csv"))
+        assert len(files) == 1
+        with files[0].open(newline="", encoding="utf-8") as stream:
+            reader = csv.DictReader(stream)
+            assert reader.fieldnames and len(set(reader.fieldnames)) == len(reader.fieldnames)
+            rows = [{key: int(value) for key, value in row.items()} for row in reader]
+        assert len(rows) == 3600
+        assert rows[-1]["fence"] == 0 and rows[-1]["sun_gpu_us"] == -1
+        for row in rows[:-1]:
+            assert row["fence"] == row["frame"] + 100
+            assert row["sun_gpu_us"] == row["frame"]
+            assert row["marked_gpu_us"] == 4100
+            assert (row["submit_us"], row["present_us"], row["fence_wait_total_us"]) == (
+                11, 23, 7 * row["frame"])
+            assert row["sun_end"] - row["sun_start"] == 2
+        selected = select(rows)
+        assert len(selected) == 40
+        assert all(row["game_tid"] == row["main_tid"] for row in selected)
+        summary = work / "summary.csv"
+        tool = ROOT / "tests/tools/dx12_trace_summary.py"
+        subprocess.run([sys.executable, "-B", tool, files[0], summary], cwd=work, check=True, timeout=15)
+        with summary.open(newline="", encoding="utf-8") as stream:
+            exported = list(csv.DictReader(stream))
+        assert len(exported) == 40
+        for record, expected in zip(exported, selected):
+            assert record == {key: "" if value is None else str(value) for key, value in expected.items()}
+            assert record["submit_us"] == "11" and record["present_us"] == "23"
+            matched = int(record["frame"]) < 3600
+            assert record["marked_gpu_us"] == ("4100" if matched else "")
+            assert record["sun_gpu_us"] == (record["frame"] if matched else "")
+            assert float(record["sun_us"]) > 0
+            if int(record["frame"]) > 1:
+                assert record["fence_wait_delta_us"] == "7"
 
 
 PROBE = r"""
 #include "FrameTrace.h"
 #include <cassert>
 #include <thread>
+#include <cstdio>
+#include <cstring>
+using string_path = char[512];
+#define xr_sprintf sprintf_s
+void Msg(const char*, ...) {}
+struct {
+    void update_path(string_path& path, const char*, const char* name) { strcpy_s(path, name); }
+} FS;
+#include "../../xrEngine/frame_trace_output.h"
 using namespace dx12::trace;
 int main() {
     Capture<2, 1> c;
@@ -48,5 +94,38 @@ int main() {
     auto* next = c.Begin();
     c.Receive(old, gpu);
     assert(next->ticket != old && !next->gpu.submission);
+
+    // Drive the real exporter to capacity with a one-frame delay and an
+    // unmatched last submission. Feed its CSV straight to the Python reader.
+    assert(capture.Request());
+    UINT64 pending = 0;
+    for (unsigned frame = 1; frame <= capacity; ++frame) {
+        auto* row = capture.Begin();
+        assert(row);
+        if (pending) {
+            gpu.markedUs = 4100;
+            gpu.submission = frame - 1 + 100;
+            gpu.us[unsigned(dx12::native::Pass::Sun)] = frame - 1;
+            capture.Receive(pending, gpu);
+        }
+        pending = row->ticket;
+        Queue(Part::Game);
+        { Span game(Part::Game); }
+        { Span join(Part::Join); }
+        row->submitUs = 11;
+        row->presentUs = 23;
+        row->totalWaitUs = 7 * frame;
+        auto& sun = row->passes[unsigned(dx12::native::Pass::Sun)];
+        sun.start = row->start;
+        sun.end = row->start + 2;
+        while (Now() < sun.end) SwitchToThread();
+        assert(!capture.End(frame));
+    }
+    for (unsigned i = 1; i <= 8; ++i) {
+        assert(!capture.Begin());
+        assert(capture.End(capacity + i) == (i == 8));
+    }
+    Save();
+    capture.Release();
 }
 """
