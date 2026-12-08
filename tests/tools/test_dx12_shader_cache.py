@@ -8,7 +8,7 @@ from native_slice import ROOT, build, scratch
 def test_shader_cache_outcomes():
     layers = ROOT / "engine/src/Layers"
     source = (layers / "xrRenderPC_R4/r4.cpp").read_bytes().decode("latin1")
-    start = source.index("if (FS.exist(file_name))", source.index("u32 source_crc = 0;"))
+    start = source.index("_result = shader_cache::Read(", source.index("u32 source_crc = 0;"))
     end = source.index("if (FAILED(_result))", start)
     with scratch("shader_cache") as work:
         unit = work / "cache.cpp"
@@ -37,16 +37,21 @@ struct Reader {
 } reader;
 using IReader = Reader;
 struct {
-    bool exist(int) { return reader.size != 0; }
-    Reader* r_open(int) { return &reader; }
+    unsigned closed{};
+    bool exist(LPCSTR) { return reader.size != 0; }
+    Reader* r_open(LPCSTR) { return reader.size == 1 ? nullptr : &reader; }
+    void r_close(Reader*& file) { assert(file == &reader); ++closed; file = nullptr; }
 } FS;
 unsigned crc32(DWORD*, unsigned) { return 7; }
 void Msg(const char*, ...) {}
 struct { bool disasm{}; } o;
-HRESULT create_shader(int, DWORD*, unsigned, int, HRESULT result, bool) { return result; }
+HRESULT create_shader(int, DWORD*, unsigned, LPCSTR, HRESULT result, bool) { return result; }
+#include "../xrRenderPC_R4/ShaderCache.h"
 HRESULT read(bool useGeneratedShaderCache, unsigned size, unsigned source, unsigned saved, HRESULT result = S_OK) {
     reader = {size, source, saved, 0};
-    const int file_name = 0, name = 0, pTarget = 0;
+    const char* file_name = "cache";
+    const char* name = "shader";
+    const int pTarget = 0;
     const unsigned source_crc = 5;
     HRESULT _result = E_FAIL;
     @READ@
@@ -67,13 +72,16 @@ int main() {
     assert(FAILED(read(false,8,0,7,E_INVALIDARG)));
     assert(SUCCEEDED(read(true,12,5,7)));
     assert(SUCCEEDED(read(false,8,0,7)));
+    if (FS.closed != 9) return 17;
+    assert(FAILED(read(true,1,0,0)));
+    assert(FS.closed == 9);
 #ifdef RAYLINK_DX12
     session.End();
     const auto& s = session.stats;
     char flag[2]{};
     const unsigned on = GetEnvironmentVariableA("RAYLINK_DX12_SHADER_TIMINGS", flag, 2) == 1 && flag[0] == '1';
     assert(session.timing == bool(on));
-    assert(s.cache.calls == 9*on && s.absent == on && s.truncated == 2*on);
+    assert(s.cache.calls == 10*on && s.absent == 2*on && s.truncated == 2*on);
     assert(s.sourceMismatch == on && s.bytecodeMismatch == 2*on);
     assert(s.rejected == 2*on && s.generatedHits == on && s.packageHits == on);
 #endif

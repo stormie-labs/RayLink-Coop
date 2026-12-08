@@ -267,7 +267,7 @@ def test_contact_cache_selection():
 
     compiler = definition(R4 / "r4.cpp", "HRESULT CRender::shader_compile(")
     start = compiler.index("string_path folder_name, folder;")
-    selection = compiler[start:compiler.index("if (FS.exist(file_name))", start)]
+    selection = compiler[start:compiler.index("_result = shader_cache::Read(", start)]
     # Reuse the renderer cache fixture, supplying only the real in-memory inputs.
     code = CACHE.split("int main()")[0].replace("@SELECTION@", selection)
     code = code.replace(definition(code, "IReader* r_open("), OPEN)
