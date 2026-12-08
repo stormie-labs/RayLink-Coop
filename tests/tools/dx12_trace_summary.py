@@ -224,11 +224,16 @@ def main() -> None:
                         "Partial frames lost calls or crossed a frame boundary.")
     parser.add_argument("--require-pair", action="store_true",
                         help="require --lua-log and the same 3600 consecutive frame IDs in both inputs")
+    parser.add_argument("--match-lua-profiler", type=Path, metavar="PREVIOUS_CSV",
+                        help="require the same known Lua profiler as every row of a previous selected CSV. "
+                        "Checks measurement generation only. Untagged captures remain readable without this option.")
     parser.add_argument("--lua-report", type=Path, help="write a separate new JSON file for all trace frames "
                         "and the longest 1%% by wall time. Requires --lua-log. Does not change the selected CSV.")
     args = parser.parse_args()
     if args.require_pair and not args.lua_log:
         parser.error("--require-pair requires --lua-log")
+    if args.match_lua_profiler and not args.lua_log:
+        parser.error("--match-lua-profiler requires --lua-log")
     if args.lua_report and not args.lua_log:
         parser.error("--lua-report requires --lua-log")
     if args.lua_report and args.output.resolve() == args.lua_report.resolve():
@@ -240,17 +245,26 @@ def main() -> None:
         rows = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream)]
     selected = select(rows)
     outputs: list[tuple[Path, bytes]] = []
+    lua_metadata: dict[str, str] = {}
     if args.lua_log:
         from dx12_lua_frames import attach, window_report
 
         try:
             numbers = [row["frame"] for row in rows]
-            frames = attach(args.lua_log, args.trace, numbers, selected, require_pair=args.require_pair)
+            capture = attach(args.lua_log, args.trace, numbers, selected, require_pair=args.require_pair)
+            if args.match_lua_profiler:
+                try:
+                    capture.match_profiler(args.match_lua_profiler)
+                except (OSError, ValueError, csv.Error) as error:
+                    parser.error(f"--match-lua-profiler: {error}")
+            lua_metadata = dict(lua_profiler=capture.profiler, lua_comparison=capture.comparison_note())
             if args.lua_report:
+                frames = capture.frames
                 order, count = duration_order(rows)
                 tail = [numbers[i] for i in sorted(order[-count:])]
                 gc = {row["frame"]: gc_tail_us(row) for row in rows}
                 report = dict(
+                    **lua_metadata,
                     notes=[
                         "Longest 1% uses trace wall time, rounded up, with later frames winning ties.",
                         "Observed self includes uninstrumented calls and probe cost. Do not add it to frame stages.",
@@ -272,7 +286,7 @@ def main() -> None:
         except (OSError, ValueError) as error:
             parser.error(f"--lua-log: {error}")
     try:
-        ranking = json.dumps(rank_windows(rows), indent=2) if args.rank else None
+        ranking = json.dumps({**rank_windows(rows), **lua_metadata}, indent=2) if args.rank else None
         status = f"{len(rows)} CPU rows, {sum(bool(r['fence']) for r in rows)} matched GPU results"
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(buffer, fieldnames=list(selected[0]))
@@ -284,6 +298,8 @@ def main() -> None:
         parser.error(str(error))
     if ranking:
         print(ranking)
+    elif lua_metadata:
+        print(f"Lua profiler {lua_metadata['lua_profiler']}. {lua_metadata['lua_comparison']}")
     print(status)
 
 

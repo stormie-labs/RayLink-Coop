@@ -174,7 +174,7 @@ local function hex(byte) return format("%02x", string.byte(byte)) end
 local function export(w, write)
 	if w.last < w.first or w.device.frame <= (w.export_after or w.last) then return false end
 	stop(w)
-	write(format("[coop-lua-frame] begin first=%d last=%d", w.first, w.last))
+	write(format("[coop-lua-frame] begin first=%d last=%d%s", w.first, w.last, w.profiler))
 	local crossed = 0
 	for frame = w.first, w.last do
 		crossed = crossed + (w.delta[frame] or 0)
@@ -191,12 +191,14 @@ local function export(w, write)
 	return true
 end
 
-function new(count)
+function new(count, route_profiler)
 	if type(count) ~= "number" or count < 1 or count > MAX_FRAMES or count % 1 ~= 0 then return nil end
 	local ok, dev, frame = pcall(current_device)
 	if not ok or type(frame) ~= "number" then return nil end
 	local w = { device = dev, first = frame + 1, last = frame + count, active = true, pending = {}, delta = {},
 		frames = {}, rows = {}, spare = {}, keys = 0, stack = {}, depth = 0, enter = enter, stop = stop, export = export }
+	-- A mixed installation cannot establish the overhead of both sets of timers.
+	w.profiler = route_profiler == "cached_methods_v1" and " profiler=" .. route_profiler or ""
 	w.link = { window = w }
 	return w
 end
