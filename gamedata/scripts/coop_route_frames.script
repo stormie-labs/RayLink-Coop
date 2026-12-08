@@ -1,0 +1,200 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Optional companion to coop_route.timing. device().frame is the engine frame
+-- written by r4_frame_probe in this process. Only routed and watched calls are
+-- measured. Self time still includes uninstrumented code and probe overhead.
+local MAX_FRAMES, MAX_KEYS, MAX_DEPTH, TOP = 3600, 1024, 128, 5
+local format = string.format
+local function current_device()
+	local dev = device()
+	return dev, dev.frame
+end
+
+local function summary(w, frame)
+	local s = w.frames[frame]
+	if not s then
+		s = { calls = 0, own = 0, omitted = 0, dropped = 0, top = {} }
+		w.frames[frame] = s
+	end
+	return s
+end
+
+local function before(a, b)
+	if a.own ~= b.own then return a.own > b.own end
+	if a.group ~= b.group then return a.group < b.group end
+	return a.key < b.key
+end
+
+-- Only one frame keeps all its buckets. Retain the five largest self times
+-- without sorting the whole frame or writing to the log on the measured path.
+local function seal(w)
+	local s = w.current
+	if not s then return end
+	for clock, row in pairs(w.rows) do
+		if row.calls > 0 then
+			local i = #s.top + 1
+			while i > 1 and before(row, s.top[i - 1]) do i = i - 1 end
+			if #s.top == TOP then s.omitted = s.omitted + 1 end
+			if i <= TOP then
+				table.insert(s.top, i, row)
+				row, s.top[TOP + 1] = s.top[TOP + 1], nil
+			end
+		end
+		if row then w.spare[#w.spare + 1] = row end
+		w.rows[clock] = nil
+	end
+	w.current, w.keys = nil, 0
+end
+
+-- Mark both ends and all intermediate frames. Store interval boundaries so a
+-- long suspension costs constant work on return. Expand only during export.
+local function gap(w, first, last, count)
+	if last == first then
+		local s = summary(w, first)
+		s.dropped = s.dropped + count
+		return
+	end
+	first, last = math.max(first, w.first), math.min(last, w.last)
+	if first > last then return end
+	local delta = w.delta
+	delta[first] = (delta[first] or 0) + count
+	delta[last + 1] = (delta[last + 1] or 0) - count
+end
+
+-- A suspended stack cannot be subtracted from another coroutine. Track each
+-- detached call up to its actual return, or to the window boundary if still
+-- pending then. The link releases the report even if a coroutine never resumes.
+local function detach(w)
+	if w.depth == 0 then return end
+	w.pending[w.frame] = (w.pending[w.frame] or 0) + w.depth
+	for i = 1, w.depth do
+		local slot = w.stack[i]
+		if slot.row then slot.row.depth = 0 end
+		slot.window, slot.row = nil, nil
+		slot.link, slot.first = w.link, w.frame
+	end
+	w.stack, w.depth = {}, 0
+end
+
+local function finish(slot)
+	local w = slot.window
+	if w then
+		slot.timer:stop()
+		if w.device.frame ~= w.frame then detach(w) end
+	end
+	if slot.link then
+		w = slot.link.window
+		if w then
+			w.pending[slot.first] = w.pending[slot.first] - 1
+			gap(w, slot.first, w.device.frame, 1)
+		end
+		return
+	end
+	local total = slot.timer:time()
+	local elapsed = math.max(0, total - slot.total)
+	slot.total = total
+	local own = math.max(0, elapsed - slot.children)
+	w.depth = w.depth - 1
+	local parent = w.stack[w.depth]
+	if parent then parent.children = parent.children + elapsed end
+	local row = slot.row
+	if row then
+		row.depth = row.depth - 1
+		if row.depth == 0 then row.inclusive = row.inclusive + elapsed end
+		row.calls, row.own = row.calls + 1, row.own + own
+		w.current.calls = w.current.calls + 1
+		w.current.own = w.current.own + own
+	end
+	slot.window, slot.row = nil, nil
+end
+
+local function stop(w)
+	if not w.active then return end
+	local now = w.device.frame
+	detach(w)
+	seal(w)
+	-- A manual stop cannot certify the rest of the current frame.
+	w.export_after = math.min(w.last, now)
+	w.last = math.min(w.last, now - 1)
+	for first, count in pairs(w.pending) do
+		if count > 0 then gap(w, first, now, count) end
+	end
+	w.link.window = nil
+	w.pending = nil
+	w.stack, w.spare, w.thread = nil, nil, nil
+	w.active = false
+end
+
+local function enter(w, clock)
+	local frame = w.device.frame
+	-- Track calls begun after arming that might cross into the first full frame.
+	if frame < w.first - 1 then return end
+	if frame > w.last then
+		stop(w)
+		return
+	end
+	if w.frame ~= frame then
+		detach(w)
+		seal(w)
+		w.frame, w.current = frame, summary(w, frame)
+	end
+	local thread = coroutine.running()
+	if w.thread ~= thread then
+		detach(w)
+		w.thread = thread
+	end
+	if w.depth == MAX_DEPTH then
+		detach(w)
+		w.current.dropped = w.current.dropped + 1
+		return
+	end
+	local row = w.rows[clock]
+	if not row and w.keys < MAX_KEYS then
+		row = table.remove(w.spare) or {}
+		row.group, row.key = clock.group, clock.key
+		row.calls, row.inclusive, row.own, row.depth = 0, 0, 0, 0
+		w.rows[clock], w.keys = row, w.keys + 1
+	end
+	if row then row.depth = row.depth + 1 else w.current.dropped = w.current.dropped + 1 end
+	w.depth = w.depth + 1
+	local slot = w.stack[w.depth]
+	-- profile_timer:time() returns float microseconds. Renew before a large
+	-- accumulated total loses the precision needed for short calls.
+	if not slot or slot.total >= 1000000 then
+		slot = { timer = profile_timer(), total = 0, finish = finish }
+		w.stack[w.depth] = slot
+	end
+	slot.window, slot.row, slot.children = w, row, 0
+	slot.timer:start()
+	return slot
+end
+
+local function hex(byte) return format("%02x", string.byte(byte)) end
+local function export(w, write)
+	if w.last < w.first or w.device.frame <= (w.export_after or w.last) then return false end
+	stop(w)
+	write(format("[coop-lua-frame] begin first=%d last=%d", w.first, w.last))
+	local crossed = 0
+	for frame = w.first, w.last do
+		crossed = crossed + (w.delta[frame] or 0)
+		local s = summary(w, frame)
+		write(format("[coop-lua-frame] frame frame=%d calls=%d self_us=%.3f omitted=%d dropped=%d crossed=%d",
+			frame, s.calls, s.own, s.omitted, s.dropped, crossed))
+		for _, row in ipairs(s.top) do
+			local key = tostring(row.key)
+			write(format("[coop-lua-frame] row frame=%d group=%s key_hex=%s key_cut=%d calls=%d inclusive_us=%.3f self_us=%.3f",
+				frame, row.group, key:sub(1, 160):gsub(".", hex), #key > 160 and 1 or 0, row.calls, row.inclusive, row.own))
+		end
+	end
+	write("[coop-lua-frame] end")
+	return true
+end
+
+function new(count)
+	if type(count) ~= "number" or count < 1 or count > MAX_FRAMES or count % 1 ~= 0 then return nil end
+	local ok, dev, frame = pcall(current_device)
+	if not ok or type(frame) ~= "number" then return nil end
+	local w = { device = dev, first = frame + 1, last = frame + count, active = true, pending = {}, delta = {},
+		frames = {}, rows = {}, spare = {}, keys = 0, stack = {}, depth = 0, enter = enter, stop = stop, export = export }
+	w.link = { window = w }
+	return w
+end

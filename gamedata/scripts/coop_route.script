@@ -70,6 +70,8 @@
 		coop_route.timing(on) -> bool                  opt-in timing of handlers and of the timing_sites of coop_mods_core, coop_mode;
 		                                               on starts a new window
 		coop_route.timing_reset()                      every clock back to zero, a new window
+		coop_route.timing_frames(n)                    start the next 1..3600 device frames, 0 keeps complete frames, false discards
+		coop_route.print_timing_frames([write])        export after the last frame, one line per call to write (default printf)
 		coop_route.timing_top(n, by) -> { {group, key, calls, ms}, ... }   by "ms" (default) or "calls"
 		coop_route.print_timing(n)                     the first n by time and by calls (docs\MEASURE.md)
 --]]
@@ -142,6 +144,7 @@ end
 -- raises the same error again, so a failing function cannot leave its clock running.
 local WATCHED = { { "coop_mods_core", "mods" }, { "coop_mode", "mode" } } -- module, clock group
 local timing_on = false
+local frame_window
 local timing_since, timing_until -- time_global() of the window: switched on or reset, switched off
 local clocks = {} -- group -> key -> { n = calls, t = profile_timer }
 local swapped = {} -- { tbl, key, fn = the function it had, timed = its timed copy } while timing is on
@@ -154,14 +157,15 @@ local function clock(group, key)
 	end
 	local c = g[key]
 	if not c then
-		c = { n = 0, t = profile_timer() }
+		c = { n = 0, t = profile_timer(), group = group, key = key }
 		g[key] = c
 	end
 	return c
 end
 
-local function stopped(c, ok, ...)
+local function stopped(c, slot, ok, ...)
 	c.t:stop()
+	if slot then slot:finish() end
 	if not ok then error((...), 0) end
 	return ...
 end
@@ -169,8 +173,9 @@ end
 local function timed(c, f)
 	return function(...)
 		c.n = c.n + 1
+		local slot = frame_window and frame_window.active and frame_window:enter(c)
 		c.t:start()
-		return stopped(c, pcall(f, ...))
+		return stopped(c, slot, pcall(f, ...))
 	end
 end
 
@@ -841,6 +846,7 @@ function timing(on)
 		swap_all()
 	else
 		timing_on = false
+		if frame_window then frame_window:stop() end
 		timing_until = now_ms()
 		swap_out()
 	end
@@ -850,6 +856,10 @@ end
 
 -- Every clock back to zero, kept where a timed copy holds it.
 function timing_reset()
+	if frame_window then
+		frame_window:stop()
+		frame_window = nil
+	end
 	for _, g in pairs(clocks) do
 		for _, c in pairs(g) do
 			c.n = 0
@@ -858,6 +868,26 @@ function timing_reset()
 	end
 	timing_since = now_ms()
 	timing_until = nil
+end
+
+-- Frame collection uses the existing wrappers. Freezing it leaves aggregate
+-- timing alone. timing(false) freezes both and timing_reset discards the report.
+function timing_frames(count)
+	if count == 0 or count == false then
+		if frame_window then frame_window:stop() end
+		if count == false then frame_window = nil end
+		return false
+	end
+	local window = coop_route_frames.new(count)
+	if not window or not timing(true) then return false end
+	if frame_window then frame_window:stop() end
+	frame_window = window
+	return true
+end
+
+function print_timing_frames(write)
+	if not frame_window then return false end
+	return frame_window:export(write or printf)
 end
 
 -- The clocks with calls, the first n by "ms" (total time, the default) or by "calls": { {group, key, calls, ms}, ... }
