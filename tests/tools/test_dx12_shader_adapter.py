@@ -30,7 +30,7 @@ def test_cache_and_rule():
         "float4\tposition_w\t: TEXCOORD2;",
     ]
     code = (R4 / "r4.cpp").read_text(encoding="utf-8-sig").split("HRESULT CRender::shader_compile(", 1)[1]
-    selection = code[code.index("string_path folder_name, folder;"):code.index("if (FS.exist(file_name))")]
+    selection = code[code.index("string_path folder_name, folder;"):code.index("_result = shader_cache::Read(")]
     assert "pSrcData," in code.split("D3DCompile(", 1)[1].split(");", 1)[0]
     with scratch("shader_cache") as work:
         unit = work / "cache.cpp"
