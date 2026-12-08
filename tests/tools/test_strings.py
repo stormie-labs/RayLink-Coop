@@ -74,3 +74,21 @@ def test_hud_option_strings_translated(lang):
     for opt in ("compass_hud", "compass_fov"):
         need |= {MENU_OPTION_PREFIX + opt, MENU_OPTION_PREFIX + opt + "_desc"}
     assert sorted(need - table_ids(lang)) == []
+
+
+def test_russian_voice_labels_use_legacy_bytes():
+    raw = (TEXT / "rus" / "st_coop_hud.xml").read_bytes()
+    labels = [
+        string for string in ET.fromstring(raw).iter("string")
+        if "voice" in string.get("id", "")
+    ]
+    assert labels
+    for string in labels:
+        label = string.findtext("text", "")
+        if not label.isascii():
+            # The game expands numeric XML references to UTF-8, but its font reads CP1251.
+            key = string.attrib["id"].encode("ascii")
+            body = raw.split(b'id="' + key + b'">', 1)[1].split(b"</string>", 1)[0]
+            references = re.findall(rb"&#(x[0-9a-fA-F]+|[0-9]+);", body)
+            assert all(int(ref[1:], 16) < 128 if ref.startswith(b"x") else int(ref) < 128
+                       for ref in references), string.get("id")

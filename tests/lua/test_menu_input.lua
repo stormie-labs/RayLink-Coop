@@ -67,6 +67,10 @@ local function mouse(self, x, y, action)
 			self.pushed = false
 			self.target:SendMessage(self, ui_events.BUTTON_CLICKED)
 		end
+	elseif self.kind == "trackbar" and action == DOWN then
+		local lo, hi = self.min_value or 0, self.max_value or 100
+		self:SetFValue(lo + (hi - lo) * x / math.max(self.w, 1))
+		return true
 	end
 	return false
 end
@@ -111,7 +115,7 @@ function CScriptXmlInit()
 	local x = {}
 	function x:ParseFile(f) self.file = f end
 	for method, kind in pairs({ InitFrame = "static", InitStatic = "static", InitTextWnd = "static",
-		Init3tButton = "button", InitEditBox = "edit", InitScrollView = "static" }) do
+		Init3tButton = "button", InitEditBox = "edit", InitScrollView = "static", InitTrackBar = "trackbar" }) do
 		local control_kind = kind
 		x[method] = function(self, path, parent)
 			assert(XML_FILES[self.file][path], path)
@@ -245,6 +249,39 @@ for _, screen in ipairs({ { 1920, 1080 }, { 1024, 768 } }) do
 		check(CONNECTED == "10.0.0.7:28001", label .. "typed endpoint reaches Connect after returning idle")
 	end
 end
+print("== per-player voice volume")
+local voice_volumes = { [0] = 100, [1] = 100, [2] = 100 }
+coop.voice_player_volume = function(peer) return voice_volumes[peer] or 100 end
+coop.voice_set_player_volume = function(peer, volume) voice_volumes[peer] = volume; return true end
+INFO = { active = true, phase = "live", host = true, players = {
+	{ id = 0, nick = "Host", is_self = true, is_host = true, rtt = 0 },
+	{ id = 1, nick = "Guest", rtt = 24 },
+	{ id = 2, nick = "Guest 2", rtt = 35 },
+} }
+LOADED, PAUSED = true, true
+local dlg = m.UICoopMenu({})
+dlg:Reset()
+dlg:ShowDialog(true)
+dlg:Refresh(INFO)
+local track = dlg.rows[2].volume_track
+check(track:IsShown() and track:IsEnabled() and dlg.rows[3].volume_track:IsShown(), "active player rows expose their own sliders")
+check(track.native_visuals == false, "the native slider is hidden under the co-op themed track")
+mouse_click(dlg, track)
+poll(dlg)
+check(voice_volumes[1] == 100 and voice_volumes[0] == 100, "the middle of a 0-200 slider sets 100% for only that peer")
+track:SetFValue(200)
+poll(dlg)
+check(voice_volumes[1] == 200 and dlg.rows[2].volume_knob:IsShown(),
+	"the custom slider reaches 200% and keeps its themed knob visible")
+INFO = { active = true, phase = "live", host = true, players = {
+	{ id = 0, nick = "Host", is_self = true, is_host = true, rtt = 0 },
+} }
+dlg:Refresh(INFO)
+check(not dlg.rows[3].volume_track:IsShown() and not dlg.rows[3].volume_track:IsEnabled(),
+	"a departed row cannot leave an invisible but active volume slider behind")
+LOADED, PAUSED = false, false
+INFO = { active = false, phase = "off", players = {} }
+coop.voice_player_volume, coop.voice_set_player_volume = nil, nil
 SCREEN = { w = 1920, h = 1080 }
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))

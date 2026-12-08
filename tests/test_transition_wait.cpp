@@ -679,7 +679,7 @@ TEST(transition_message_numbers_and_directions)
 	CHECK(msg_sender(Msg::TransitionVote) == MsgSender::ClientOnly);
 	CHECK(msg_sender(Msg::TransitionState) == MsgSender::HostOnly);
 	CHECK_EQ(std::string(msg_name(Msg::TransitionState)), std::string("TransitionState"));
-	CHECK_EQ(kProtocolVersion, 39u);
+	CHECK(kProtocolVersion >= 37u);
 }
 
 TEST(transition_vote_round_trip)

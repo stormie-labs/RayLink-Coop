@@ -177,21 +177,6 @@ Bm.new_obj(501, "coop_player_avatar", vec(0, 0, 0), { _stalker = true })
 Bm.players = { { id = 0, nick = "stalker_host", avatar_id = 500 }, { id = 1, nick = "player_a", avatar_id = 501 },
 	{ id = 2, is_self = true, nick = "player_b" } }
 
--- A player's local actor 0 maps to that player's actual proxy on the host.
-for _, player in ipairs({ Am, Bm }) do
-	local own_host_id = player == Am and 501 or 502
-	player.env.coop.to_host_id = function(id)
-		if id == 0 then return own_host_id end
-		if id == 500 then return 0 end
-		return id
-	end
-	player.env.coop.to_local_id = function(id)
-		if id == own_host_id then return 0 end
-		if id == 0 then return 500 end
-		return id
-	end
-end
-
 -- A-S5S: coop_quests_pda asks the facade coop_mode who tells an unlock (the game has it with every script): the co-op host's
 -- answers on the host, a co-op client's on A and B
 local modes = dofile("tests/lua/support/modes.lua")

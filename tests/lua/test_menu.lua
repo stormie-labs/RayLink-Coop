@@ -11,7 +11,7 @@ do
 	-- the option captions of the host's death rules (F3 task 15) are in st_coop_death.xml, next to the texts of coop_death;
 	-- those of HUD v2 (compass, its field of view, the ping line) in st_coop_hud.xml; the failures of a restore
 	-- (F3 task 17) in st_coop_saves.xml; the net graph's in st_coop_netgraph.xml
-	for _, file in ipairs({ "st_coop_menu.xml", "st_coop_death.xml", "st_coop_hud.xml", "st_coop_saves.xml", "st_coop_netgraph.xml", "st_coop_voice.xml" }) do
+	for _, file in ipairs({ "st_coop_menu.xml", "st_coop_death.xml", "st_coop_hud.xml", "st_coop_saves.xml", "st_coop_netgraph.xml" }) do
 		local fh = assert(io.open(ROOT .. "configs/text/eng/" .. file, "r"))
 		local src = fh:read("*a")
 		fh:close()
@@ -28,7 +28,7 @@ do
 	local plain_xml = CScriptXmlInit
 	function CScriptXmlInit()
 		local x = plain_xml()
-		for _, fn in ipairs({ "InitFrame", "InitStatic", "InitTextWnd", "Init3tButton", "InitEditBox", "InitScrollView" }) do
+		for _, fn in ipairs({ "InitFrame", "InitStatic", "InitTextWnd", "Init3tButton", "InitEditBox", "InitScrollView", "InitTrackBar" }) do
 			local f = x[fn]
 			x[fn] = function(self, path, parent)
 				USED_PATHS[path] = true
@@ -52,7 +52,6 @@ INFO = { phase = "off", active = false, host = false, client = false, live = fal
 CALLS = {}
 PREPARED = 0 -- coop.prepare_session(): the window tells the engine a session may come (the manifest is read ahead)
 coop = {
-	voice_devices = function() return {} end,
 	prepare_session = function() PREPARED = PREPARED + 1 end,
 	is_active = function() return INFO.active end,
 	is_host = function() return INFO.host end,
@@ -226,6 +225,11 @@ local pl = m.player_rows({ players = {
 	{ id = 0, nick = "boss", is_host = true, rtt = 44.6 },
 	{ id = 2, nick = "new", joined = false, rtt = 80 } } })
 check(pl[1].nick == "me" and pl[1].sub == "you" and pl[2].sub == "host, 44 ms" and pl[3].sub == "joining, 80 ms", "player rows: who and the ping")
+check(pl[1].peer == 1 and pl[1].voice_volume == nil, "player rows keep the peer id and hide volume until the engine exposes it")
+coop.voice_player_volume = function(peer) return peer == 1 and 37.5 or 100 end
+local with_volume = m.player_rows({ players = { { id = 1, nick = "me" } } })
+check(with_volume[1].voice_volume == 38, "player rows round and clamp the local voice volume")
+coop.voice_player_volume = nil
 check(m.player_rows({ players = { { nick = "a%c[red]", is_self = true } } })[1].nick:find("%", 1, true) == nil, "a nick cannot inject text formatting")
 
 print("== coop_menu: status line (kind, texts)")
@@ -1333,7 +1337,7 @@ end
 check(#no_tex == 0 and atlas.coop_menu_white, "every coop_menu_* texture is in the atlas (" .. table.concat(no_tex, ",") .. ")")
 -- rus has the same ids
 local rus = {}
-for _, file in ipairs({ "st_coop_menu.xml", "st_coop_death.xml", "st_coop_hud.xml", "st_coop_saves.xml", "st_coop_netgraph.xml", "st_coop_voice.xml" }) do
+for _, file in ipairs({ "st_coop_menu.xml", "st_coop_death.xml", "st_coop_hud.xml", "st_coop_saves.xml", "st_coop_netgraph.xml" }) do
 	local fr = assert(io.open(ROOT .. "configs/text/rus/" .. file, "rb"))
 	local rsrc = fr:read("*a")
 	fr:close()

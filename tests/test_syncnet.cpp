@@ -999,31 +999,3 @@ TEST(syncnet_a_cast_stays_on_its_level)
 	CHECK(sn::cast_reaches(there, none, true));
 	CHECK(!sn::cast_reaches(there, none, false));
 }
-
-TEST(limits_voice_live_stream_and_spam_budget)
-{
-	const auto* rule = coop::limits::client_rule(Msg::VoiceFrame);
-	CHECK(rule != nullptr);
-	if (!rule) return;
-	CHECK_EQ(rule->burst, 20u);
-	CHECK_EQ(rule->refill_ms, 20u);
-	HostBucket host{double(rule->burst), double(rule->refill_ms)};
-	uint64_t last = 0;
-	uint32_t dropped = 0;
-	// The microphone sends directly, without Pacer: 50 Hz with three-frame capture batches.
-	for (uint64_t frame = 0; frame < 1000; ++frame)
-	{
-		const uint64_t sent = (frame / 3) * 60;
-		uint64_t arrival = sent + (frame * 37) % 61;
-		if (sent >= 4980 && sent < 5280) arrival = 5340;
-		last = std::max(last, arrival);
-		if (!host.take(last)) ++dropped;
-	}
-	CHECK_EQ(dropped, 0u);
-	HostBucket spam{double(rule->burst), double(rule->refill_ms)};
-	uint32_t accepted = 0;
-	for (unsigned i = 0; i < 1000; ++i) accepted += spam.take(0) ? 1u : 0u;
-	CHECK_EQ(accepted, rule->burst);
-	CHECK(!spam.take(19));
-	CHECK(spam.take(20));
-}

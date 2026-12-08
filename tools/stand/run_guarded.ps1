@@ -177,16 +177,7 @@ $mutex = $job = $admit = $run = $null
 $locked = $false
 $stopped = $false
 $cleanup = ''
-$shared = $null
 try {
-    if ($Script -match '^bolts_(group|server)\.ps1$' -and $ScriptArgs.Contains('-WithSidor')) {
-        $mode = $Matches[1]
-        $env:RAYLINK_SHARED_ID = [Guid]::NewGuid().ToString('N')
-        $mutex = [Threading.Mutex]::new($false, 'Local\RayLink_Shared_' + (Get-StandFullPath $Stand).ToLowerInvariant().Replace('\', '_'))
-        try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
-        if (-not $locked) { throw 'another shared scenario owns the stand' }
-        $shared = New-SharedFiles $Stand $mode $env:RAYLINK_SHARED_ID
-    }
     if ([IO.Path]::GetFileName($Script) -in @('ms_crash_server.ps1','save_handover_server.ps1','soak_hour_server.ps1','creator10_server.ps1')) {
         if ((Get-StandFullPath $Stand).TrimEnd('\') -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand for S7' }
         $mutex = [Threading.Mutex]::new($false, 'RayLink_A_S7_game_dev')
@@ -197,7 +188,6 @@ try {
     Initialize-GuardJob
     $job = [RayLinkStand.GuardJob]::new()
     $eventName = 'Local\RayLink_Stand_' + [Guid]::NewGuid().ToString('N')
-    if ($shared) { $eventName = 'Local\RayLink_Stand_' + $env:RAYLINK_SHARED_ID }
     $admit = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $eventName)
     $bootstrapArgs = Get-GuardBootstrap $eventName $line $claim
     foreach ($old in @($outPath, $errPath)) { Remove-StandFile -Path $old }
@@ -220,10 +210,6 @@ try {
     try {
         if ($job) {
             try { $job.Stop() } catch { $cleanup = "the scenario's processes did not stop: $($_.Exception.Message)" }
-        }
-        if ($shared) {
-            try { Restore-SharedFiles $shared }
-            catch { $cleanup += " shared scenario cleanup failed: $_" }
         }
         if ($claim) {
             try { Clear-S7GuardClaim $Stand $claim }

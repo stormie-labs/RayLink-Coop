@@ -41,7 +41,6 @@ local SAFE = {
 	coop_hud_ping = { dialog = OWN_DIALOG },
 	coop_hud_revive = { dialog = OWN_DIALOG },
 	coop_hud_transition = { dialog = OWN_DIALOG },
-	coop_hud_voice = { dialog = OWN_DIALOG },
 	coop_npc_companions_ui = { dialog = OWN_DIALOG },
 	-- the registry itself: its sr_timer adapter gives sr_timer's st.timer the window of the new hud_timer
 	coop_hud_lifecycle = { static = "the registry: rebuild_sr_timer stores the new hud_timer window into sr_timer's st.timer" },

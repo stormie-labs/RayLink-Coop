@@ -64,8 +64,8 @@ profile (S2) the mode of a stand process comes from its profile too (user.ltx: c
 
 deploy and check print the values a stand mark names, one per line: mod_head=, engine_head=, scenarios_sha256= (the
 scenario files on disk, as git blob ids), gamedata_sha256= (HEAD's deployed gamedata; tools/check_gates.py recomputes
-both from HEAD and refuses a mark that differs), exe_sha256= (DX11), exe_source= (the engine HEAD verified against CI,
-including DX12 and its runtime on dual GAMMA stands, or none), stand_fingerprint=, stand_extra= (leftovers),
+both from HEAD and refuses a mark that differs), exe_sha256= (the stand's exe), exe_source= (the engine HEAD that exe is
+engine-ci's build of, check_gates.exe_source; none when it is not), stand_fingerprint=, stand_extra= (leftovers),
 stand_foreign=, profile_sha256=; then deployed=, replaced=, replaced_links=, added=, listed=, removed=, restored=,
 kept_by_mods=. Exit 0, or 1 with a line
 "stand_head: refused: ..." / "stand_head: the stand's <file> is not HEAD's" / "stand_head: the stand holds ...".
@@ -492,40 +492,11 @@ def verify(stand: pathlib.Path, winner: dict[str, str], entries: dict[str, str])
     return bad
 
 
-def renderer_source(engine: Optional[pathlib.Path], stand: pathlib.Path, ci: pathlib.Path,
-                    kind: str) -> tuple[str, list[str]]:
-    source, why = check_gates.exe_source(engine, check_gates.stand_exe(stand), ci)
-    files = check_gates.stand_renderer_files(stand)
-    if kind == "anomaly" or not check_gates.dual_renderer(files):
-        return source, why
-    dx12 = files.get(check_gates.STAND_DX12)
-    if dx12 is None:
-        return "", why + [f"missing {check_gates.STAND_DX12}"]
-    nv = b"RayLink NVIDIA Streamline" in dx12.read_bytes()
-    output = check_gates.CI_DX12_NV_EXE if nv else check_gates.CI_DX12_EXE
-    other, errors = check_gates.exe_source(engine, dx12, ci, output)
-    why.extend(f"DX12: {error}" for error in errors)
-    # CI may hold both variants. Its private DLLs belong only to the NVIDIA build.
-    folder = ci.joinpath(*output).parent
-    expected = {check_gates.STAND_AMD: folder / check_gates.STAND_AMD}
-    if nv:
-        dlls = check_gates.private_renderer_dlls(folder)
-        if not dlls:
-            why.append(f"missing NVIDIA runtime in {folder / 'RayLinkNv'}")
-        expected.update(dlls)
-    for name in sorted(files.keys() - expected.keys() - {check_gates.STAND_EXE[-1], check_gates.STAND_DX12}):
-        why.append(f"unexpected renderer DLL: {name}")
-    for name, path in expected.items():
-        if name not in files or check_gates.sha256_of(files[name]) != check_gates.sha256_of(path):
-            why.append(f"{name} missing or different from engine-ci")
-    return (source if source == other and not why else ""), why
-
-
 def values(root: pathlib.Path, engine: Optional[pathlib.Path], stand: pathlib.Path, ci: pathlib.Path, mod_head: str,
            engine_head: str, entries: dict[str, str], extra: list[str], foreign: list[str],
            kind: str = DEFAULT_KIND) -> list[str]:
     exe = check_gates.stand_exe(stand)
-    source, why = renderer_source(engine, stand, ci, kind)
+    source, why = check_gates.exe_source(engine, exe, ci)
     lines = [f"mod_head={mod_head}", f"engine_head={engine_head}", f"scenarios_sha256={scenarios_on_disk(root)}",
              f"gamedata_sha256={check_gates.digest(list(entries.items()))}",
              f"exe_sha256={check_gates.sha256_of(exe) or 'none'}", f"exe_source={source or 'none'}",

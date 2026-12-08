@@ -254,8 +254,11 @@ TEST(mode_hooks_stock_files_ask_the_mode)
 	               "coop::spawn_commit::stock_offline(object, publish); coop::mode().switched_offline(object->ID);"));
 
 	const std::string up = code_of(read_text(src + kStockHooks[1]));
-	CHECK(has(collapse(body_of(up, R"(void\s+CALifeUpdateManager::update_scheduled)")),
-	    "if (coop::sync::alife_frozen()) { coop::mode().held_update(); return; }"));
+	CHECK(has(collapse(body_of(up, R"(u32\s+CALifeUpdateManager::run_scheduled)")),
+	    "if (coop::sync::alife_frozen()) { coop::mode().held_update(); return 0; }"));
+	CHECK(calls(body_of(up, R"(void\s+CALifeUpdateManager::update)"), "run_scheduled"));
+	CHECK(calls(body_of(up, R"(void\s+CALifeUpdateManager::update_left)"), "run_scheduled"));
+	CHECK(calls(body_of(up, R"(void\s+CALifeUpdateManager::update_scheduled)"), "run_scheduled"));
 	CHECK(has(collapse(body_of(up, R"(void\s+CALifeUpdateManager::teleport_object)")),
 	    "if (coop::mode().online_elsewhere(id)) return; if (object->m_bOnline) switch_offline(object);"));
 

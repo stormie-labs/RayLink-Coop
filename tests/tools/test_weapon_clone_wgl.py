@@ -41,7 +41,6 @@ def clone_runner(module_work):
     source = source.replace("// SPAWN_COMMIT_RELEASE", "\n".join([
         definition(spawn_commit, "struct Pending") + ";",
         declaration(spawn_commit, "xr_map<u16, Pending> g_pending"),
-        declaration(spawn_commit, "xr_map<u16, std::pair<const CSE_ALifeDynamicObject*, u16>> g_mirror_spent"),
         definition(game / "coop", "void forget(u16 id)\n{"),
     ]))
     source = source.replace("// RELEASE_HOOK", definition(game / "coop/coop_entities.cpp", "void host_on_entity_released("))

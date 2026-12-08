@@ -1,4 +1,4 @@
-# ceiling: 94056
+# ceiling: 91777
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -9,12 +9,12 @@ S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
 S10|engine/src/xrGame/coop/coop_objects.cpp|@lines|3236
-S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2388
+S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2392
 S10|engine/src/xrGame/coop/coop_survival.cpp|@lines|2222
 S10|engine/src/xrGame/coop/coop_sync_api.cpp|@lines|2193
-S10|engine/src/xrGame/coop/srv/coop_levels_xfer.cpp|@lines|2594
+S10|engine/src/xrGame/coop/srv/coop_levels_xfer.cpp|@lines|2595
 S10|gamedata/scripts/coop_arena.script|@lines|2111
-S10|gamedata/scripts/coop_core_hud.script|@lines|1506
+S10|gamedata/scripts/coop_core_hud.script|@lines|1530
 S10|gamedata/scripts/coop_debug_ui.script|@lines|2362
 S10|gamedata/scripts/coop_economy_mdata.script|@lines|1951
 S10|gamedata/scripts/coop_menu.script|@lines|2443
@@ -27,9 +27,9 @@ S10|tests/lua/support/w5/stock_shapes.lua|@lines|3880
 S10|tests/lua/test_arena.lua|@lines|4306
 S10|tests/lua/test_core.lua|@lines|1752
 S10|tests/lua/test_economy.lua|@lines|1570
-S10|tests/lua/test_game_settings.lua|@lines|1618
+S10|tests/lua/test_game_settings.lua|@lines|1625
 S10|tests/lua/test_hostplay_rest.lua|@lines|1571
-S10|tests/lua/test_hud_v2.lua|@lines|1847
+S10|tests/lua/test_hud_v2.lua|@lines|1860
 S10|tests/lua/test_tasks.lua|@lines|2277
 S10|tests/test_death_rules.cpp|@lines|1532
 S10|tests/test_ledger.cpp|@lines|1596
@@ -93,6 +93,7 @@ S11|gamedata/scripts/coop_wipe.script|function pending_count()|1
 S11|tools/check_cpp_syntax.py|@unnamed|1
 S11|tools/ci_gap.py|@unnamed|1
 S11|tools/cleanroom_check.py|@unnamed|1
+S11|tools/ded_probe.ps1|@unnamed|1
 S11|tools/gen_scorcher_overlays.py|@unnamed|1
 S11|tools/list_exports.py|@unnamed|1
 S11|tools/make_news_strings.py|@unnamed|1
@@ -388,7 +389,8 @@ S19|tools/stand/hybrid_save.ps1|function Show-Lines([string]$file, [string]$patt
 S19|tools/stand/hybrid_save.ps1|function Wait-Log([string]$file, [string]$pattern, [int]$seconds, $proc) {|1
 S19|tools/stand/weather_server.ps1|function Wait-Line([string]$File, [string]$Pattern, [int]$Seconds) {|1
 S1|engine/src/Layers/xrRender/HW.cpp|@history:date|1
-S1|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@history:date|1
+S1|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@history:date|3
+S1|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@history:review|1
 S1|engine/src/xrCoop/coop_checkpoint_source_rules.h|@history:owner|5
 S1|engine/src/xrCoop/coop_enemy_rules.h|@history:work|2
 S1|engine/src/xrCoop/coop_hits.h|@history:owner|1
@@ -565,6 +567,7 @@ S1|engine/src/xrGame/coop/coop_rest.h|@history:work|3
 S1|engine/src/xrGame/coop/coop_roster.cpp|@history:owner|8
 S1|engine/src/xrGame/coop/coop_roster.cpp|@history:review|1
 S1|engine/src/xrGame/coop/coop_roster.cpp|@history:work|4
+S1|engine/src/xrGame/coop/coop_script.cpp|@history:build|2
 S1|engine/src/xrGame/coop/coop_snapshots.cpp|@history:date|3
 S1|engine/src/xrGame/coop/coop_snapshots.cpp|@history:review|2
 S1|engine/src/xrGame/coop/coop_snapshots.cpp|@history:work|2
@@ -1504,7 +1507,7 @@ S1|tests/test_session_limits.cpp|@history:date|2
 S1|tests/test_session_limits.cpp|@history:owner|10
 S1|tests/test_session_limits.cpp|@history:review|7
 S1|tests/test_session_limits.cpp|@history:round|3
-S1|tests/test_session_limits.cpp|@history:work|28
+S1|tests/test_session_limits.cpp|@history:work|29
 S1|tests/test_shapes.cpp|@history:review|1
 S1|tests/test_silence_pause.cpp|@history:date|2
 S1|tests/test_sky_jump.cpp|@history:date|1
@@ -1849,111 +1852,34 @@ S24|gamedata/scripts/coop_tasks_requests.script|send(EV_REWARD, pack({ k = "", n
 S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; return false|1
 S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; return true|1
 S25|gamedata/scripts/coop_mods_core.script|if cams[id] then level.remove_cam_effector(id); cams[id] = nil end|1
-S26|engine/src/Layers/xrRender/Blender_Recorder_StandartBinding.cpp|@added|10
-S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|64
-S26|engine/src/Layers/xrRender/FTreeVisual.h|@added|5
 S26|engine/src/Layers/xrRender/HW.cpp|@added|1
-S26|engine/src/Layers/xrRender/HW.h|@added|7
+S26|engine/src/Layers/xrRender/HW.h|@added|2
 S26|engine/src/Layers/xrRender/HWCaps.cpp|@added|3
 S26|engine/src/Layers/xrRender/ModelPool.cpp|@added|243
 S26|engine/src/Layers/xrRender/ModelPool.h|@added|21
-S26|engine/src/Layers/xrRender/QueryHelper.h|@added|8
-S26|engine/src/Layers/xrRender/R_Backend.h|@added|22
-S26|engine/src/Layers/xrRender/R_Backend_Runtime.cpp|@added|6
-S26|engine/src/Layers/xrRender/R_Backend_Runtime.h|@added|11
-S26|engine/src/Layers/xrRender/R_Backend_tree.cpp|@added|3
-S26|engine/src/Layers/xrRender/R_Backend_tree.h|@added|26
-S26|engine/src/Layers/xrRender/R_sun.cpp|@added|125
-S26|engine/src/Layers/xrRender/R_sun_support.h|@added|10
-S26|engine/src/Layers/xrRender/ResourceManager.cpp|@added|79
-S26|engine/src/Layers/xrRender/ResourceManager.h|@added|18
-S26|engine/src/Layers/xrRender/ResourceManager_Loader.cpp|@added|3
-S26|engine/src/Layers/xrRender/ResourceManager_Reset.cpp|@added|3
-S26|engine/src/Layers/xrRender/SH_Atomic.h|@added|3
-S26|engine/src/Layers/xrRender/SH_RT.h|@added|1
-S26|engine/src/Layers/xrRender/SH_Texture.h|@added|44
-S26|engine/src/Layers/xrRender/ShaderResourceTraits.h|@added|3
+S26|engine/src/Layers/xrRender/SH_Texture.h|@added|3
 S26|engine/src/Layers/xrRender/SkeletonAnimated.cpp|@added|7
-S26|engine/src/Layers/xrRender/SkeletonX.cpp|@added|8
 S26|engine/src/Layers/xrRender/TextureDescrManager.cpp|@added|60
 S26|engine/src/Layers/xrRender/TextureDescrManager.h|@added|7
 S26|engine/src/Layers/xrRender/WallmarksEngine.cpp|@added|4
-S26|engine/src/Layers/xrRender/dxImGuiRender.cpp|@added|32
-S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|55
-S26|engine/src/Layers/xrRender/gifPlayer.cpp|@added|7
-S26|engine/src/Layers/xrRender/lights_render.cpp|@added|3
-S26|engine/src/Layers/xrRender/r__dsgraph_build.cpp|@added|44
-S26|engine/src/Layers/xrRender/r__dsgraph_manager.h|@added|2
-S26|engine/src/Layers/xrRender/r__dsgraph_render.cpp|@added|68
-S26|engine/src/Layers/xrRender/r__dsgraph_types.h|@added|2
-S26|engine/src/Layers/xrRender/r__screenshot.cpp|@added|116
-S26|engine/src/Layers/xrRender/r_constants.cpp|@added|4
-S26|engine/src/Layers/xrRender/r_sun_cascades.h|@added|34
-S26|engine/src/Layers/xrRender/rendertarget_phase_blur.cpp|@added|51
-S26|engine/src/Layers/xrRender/rendertarget_phase_dof.cpp|@added|5
-S26|engine/src/Layers/xrRender/rendertarget_phase_gasmask_drops.cpp|@added|4
-S26|engine/src/Layers/xrRender/rendertarget_phase_gasmask_dudv.cpp|@added|4
-S26|engine/src/Layers/xrRender/rendertarget_phase_lut.cpp|@added|4
-S26|engine/src/Layers/xrRender/rendertarget_phase_nightvision.cpp|@added|12
-S26|engine/src/Layers/xrRender/rendertarget_phase_pp_bloom.cpp|@added|3
-S26|engine/src/Layers/xrRender/rendertarget_phase_smaa.cpp|@added|8
-S26|engine/src/Layers/xrRender/rendertarget_phase_sunshafts.cpp|@added|4
-S26|engine/src/Layers/xrRender/xrRender_console.cpp|@added|7
+S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|19
 S26|engine/src/Layers/xrRender/xr_effgamma.cpp|@added|1
-S26|engine/src/Layers/xrRenderDX10/3DFluid/dx103DFluidRenderer.cpp|@added|4
-S26|engine/src/Layers/xrRenderDX10/DXCommonTypes.h|@added|23
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.cpp|@added|37
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.h|@added|7
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10State.cpp|@added|26
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10State.h|@added|3
+S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.cpp|@added|25
+S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.h|@added|1
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCache.cpp|@added|24
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCache.h|@added|11
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCacheImpl.h|@added|11
 S26|engine/src/Layers/xrRenderDX10/dx10BufferUtils.cpp|@added|3
-S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.cpp|@added|44
-S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.h|@added|14
-S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer_impl.h|@added|64
-S26|engine/src/Layers/xrRenderDX10/dx10DetailManager_VS.cpp|@added|44
-S26|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@added|189
-S26|engine/src/Layers/xrRenderDX10/dx10R_Backend_Runtime.h|@added|44
-S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Resources.cpp|@added|96
-S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Scripting.cpp|@added|4
-S26|engine/src/Layers/xrRenderDX10/dx10SH_Texture.cpp|@added|179
-S26|engine/src/Layers/xrRenderDX10/dx10Texture.cpp|@added|48
-S26|engine/src/Layers/xrRenderDX10/dx10TextureUtils.h|@added|5
-S26|engine/src/Layers/xrRenderDX10/dx10r_constants.cpp|@added|17
-S26|engine/src/Layers/xrRenderDX10/dx10r_constants_cache.cpp|@added|20
+S26|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@added|207
+S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Resources.cpp|@added|1
+S26|engine/src/Layers/xrRenderDX10/dx10SH_Texture.cpp|@added|22
 S26|engine/src/Layers/xrRenderPC_R2/r2.cpp|@added|2
 S26|engine/src/Layers/xrRenderPC_R3/r3.cpp|@added|2
-S26|engine/src/Layers/xrRenderPC_R4/CSCompiler.h|@added|4
-S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|31
-S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
-S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
-S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|100
-S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|93
-S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|27
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|8
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_direct.cpp|@added|19
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_reflected.cpp|@added|3
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_draw_rain.cpp|@added|4
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_enable_scissor.cpp|@added|6
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_PP.cpp|@added|7
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_accumulator.cpp|@added|1
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_bloom.cpp|@added|15
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp|@added|96
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdao.cpp|@added|6
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdr10_bloom.cpp|@added|5
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdr10_lens_flare.cpp|@added|5
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_occq.cpp|@added|3
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_rain.cpp|@added|3
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_scene.cpp|@added|5
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_ssao.cpp|@added|33
-S26|engine/src/xrCPU_Pipe/ttapi.cpp|@added|120
+S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|12
+S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|6
 S26|engine/src/xrCore/FS_internal.h|@added|2
 S26|engine/src/xrCore/LocatorAPI.cpp|@added|42
-S26|engine/src/xrCore/ShaderSourceCRC.cpp|@added|9
-S26|engine/src/xrCore/Xr_ini.cpp|@added|116
+S26|engine/src/xrCore/Xr_ini.cpp|@added|115
 S26|engine/src/xrCore/log.cpp|@added|187
 S26|engine/src/xrCore/log.h|@added|11
 S26|engine/src/xrCore/memory_usage.cpp|@added|6
@@ -1961,15 +1887,14 @@ S26|engine/src/xrCore/xrCore.cpp|@added|5
 S26|engine/src/xrCore/xrDebug.h|@added|19
 S26|engine/src/xrCore/xrDebugNew.cpp|@added|240
 S26|engine/src/xrCore/xrMemory.cpp|@added|8
-S26|engine/src/xrCore/xrParams.cpp|@added|1
 S26|engine/src/xrCore/xr_ini.h|@added|38
 S26|engine/src/xrCore/xrstring.cpp|@added|10
 S26|engine/src/xrCore/xrstring.h|@added|4
 S26|engine/src/xrEngine/Device_Initialize.cpp|@added|4
 S26|engine/src/xrEngine/Device_create.cpp|@added|13
-S26|engine/src/xrEngine/Device_destroy.cpp|@added|27
-S26|engine/src/xrEngine/EngineAPI.cpp|@added|26
-S26|engine/src/xrEngine/EngineThreading.cpp|@added|11
+S26|engine/src/xrEngine/Device_destroy.cpp|@added|23
+S26|engine/src/xrEngine/EngineAPI.cpp|@added|12
+S26|engine/src/xrEngine/EngineThreading.cpp|@added|2
 S26|engine/src/xrEngine/FDemoRecord.cpp|@added|3
 S26|engine/src/xrEngine/GameFont.cpp|@added|157
 S26|engine/src/xrEngine/GameFont.h|@added|12
@@ -1978,18 +1903,18 @@ S26|engine/src/xrEngine/IGame_ObjectPool.cpp|@added|2
 S26|engine/src/xrEngine/IGame_Persistent.h|@added|14
 S26|engine/src/xrEngine/MonitorList.cpp|@added|63
 S26|engine/src/xrEngine/MonitorList.h|@added|1
-S26|engine/src/xrEngine/Rain.cpp|@added|11
+S26|engine/src/xrEngine/Rain.cpp|@added|5
 S26|engine/src/xrEngine/SkeletonMotions.cpp|@added|33
 S26|engine/src/xrEngine/SkeletonMotions.h|@added|10
 S26|engine/src/xrEngine/ai_script_lua_extension.cpp|@added|6
-S26|engine/src/xrEngine/device.cpp|@added|196
-S26|engine/src/xrEngine/device.h|@added|34
+S26|engine/src/xrEngine/device.cpp|@added|111
+S26|engine/src/xrEngine/device.h|@added|33
 S26|engine/src/xrEngine/imgui_base.cpp|@added|1
 S26|engine/src/xrEngine/thunderbolt.cpp|@added|34
 S26|engine/src/xrEngine/thunderbolt.h|@added|6
-S26|engine/src/xrEngine/x_ray.cpp|@added|107
+S26|engine/src/xrEngine/x_ray.cpp|@added|95
 S26|engine/src/xrEngine/xrSheduler.cpp|@added|96
-S26|engine/src/xrEngine/xr_ioc_cmd.cpp|@added|51
+S26|engine/src/xrEngine/xr_ioc_cmd.cpp|@added|27
 S26|engine/src/xrEngine/xr_object.cpp|@added|9
 S26|engine/src/xrEngine/xr_object.h|@added|2
 S26|engine/src/xrEngine/xr_object_list.cpp|@added|9
@@ -2060,7 +1985,6 @@ S26|engine/src/xrGame/PHDestroyable.cpp|@added|4
 S26|engine/src/xrGame/PHMovementControl.cpp|@added|2
 S26|engine/src/xrGame/PhysicObject.cpp|@added|2
 S26|engine/src/xrGame/RocketLauncher.cpp|@added|1
-S26|engine/src/xrGame/ScriptXMLInit.cpp|@added|6
 S26|engine/src/xrGame/Spectator.cpp|@added|1
 S26|engine/src/xrGame/Torch.cpp|@added|3
 S26|engine/src/xrGame/TorridZone.cpp|@added|2
@@ -2162,7 +2086,6 @@ S26|engine/src/xrGame/inventory_owner_info.cpp|@added|25
 S26|engine/src/xrGame/inventory_upgrade_group.cpp|@added|18
 S26|engine/src/xrGame/inventory_upgrade_group.h|@added|3
 S26|engine/src/xrGame/inventory_upgrade_manager.cpp|@added|3
-S26|engine/src/xrGame/key_binding_registrator_script.cpp|@added|1
 S26|engine/src/xrGame/level_changer.cpp|@added|18
 S26|engine/src/xrGame/level_script.cpp|@added|70
 S26|engine/src/xrGame/map_location.cpp|@added|24
@@ -2181,7 +2104,6 @@ S26|engine/src/xrGame/script_game_object3.cpp|@added|21
 S26|engine/src/xrGame/script_game_object4.cpp|@added|8
 S26|engine/src/xrGame/script_game_object_inventory_owner.cpp|@added|80
 S26|engine/src/xrGame/script_game_object_use.cpp|@added|3
-S26|engine/src/xrGame/script_render_device_script.cpp|@added|1
 S26|engine/src/xrGame/script_sound.cpp|@added|6
 S26|engine/src/xrGame/script_sound_script.cpp|@added|3
 S26|engine/src/xrGame/sight_manager.cpp|@added|7
@@ -2244,8 +2166,6 @@ S26|engine/src/xrGame/xrServer_process_event_reject.cpp|@added|2
 S26|engine/src/xrGame/xrServer_process_spawn.cpp|@added|13
 S26|engine/src/xrGame/xrServer_process_update.cpp|@added|6
 S26|engine/src/xrGame/xrServer_sls_clear.cpp|@added|22
-S26|engine/src/xrGame/xr_level_controller.cpp|@added|1
-S26|engine/src/xrGame/xr_level_controller.h|@added|1
 S26|engine/src/xrGame/xrgame_dll_detach.cpp|@added|11
 S26|engine/src/xrPhysics/PHCollideValidator.cpp|@added|4
 S26|engine/src/xrPhysics/PHCollideValidator.h|@added|5
@@ -2264,8 +2184,6 @@ S26|engine/src/xrSound/SoundRender_Emitter.h|@added|12
 S26|engine/src/xrSound/SoundRender_Emitter_FSM.cpp|@added|5
 S26|engine/src/xrSound/SoundRender_Emitter_StartStop.cpp|@added|1
 S26|engine/src/xrSound/SoundRender_TargetA.cpp|@added|13
-S26|engine/src/xrXMLParser/xrXMLParser.cpp|@added|11
-S26|engine/src/xrXMLParser/xrXMLParser.h|@added|2
 S27|gamedata/scripts/coop_arena.script|_G.get_story_object = hidden|1
 S27|gamedata/scripts/coop_arena.script|gs.increment_reputation = w|1
 S27|gamedata/scripts/coop_arena.script|if count then gs.increment_statistic = battle end|1
@@ -2619,7 +2537,7 @@ S2|engine/src/xrGame/coop/coop_join_characters.cpp|const bool graph_ok = gvid >=
 S2|engine/src/xrGame/coop/coop_players.cpp|t.applied_legs = t.applied_torso = t.applied_head = 0xffff;|1
 S2|engine/src/xrGame/coop/coop_requests_spawn.cpp|client.set(0xffff);|1
 S2|engine/src/xrGame/coop/coop_script.cpp|const bool ok = net::host() && arg_id(L, 1, peer) && arg_id(L, 2, npc) && npc < lua_Number(0xffff) &&|1
-S2|engine/src/xrGame/coop/coop_script.cpp|if (!arg_id(L, 1, v) || v > 0xffff)|1
+S2|engine/src/xrGame/coop/coop_script.cpp|if (!arg_id(L, 1, v) || v > 0xffff)|2
 S2|engine/src/xrGame/coop/coop_script.cpp|if (!mgr().active() || !arg_id(L, 1, v) || v > 0xffff)|1
 S2|engine/src/xrGame/coop/coop_script.cpp|if (!mgr().active() || !arg_id(L, idx, v) || v >= lua_Number(0xffff))|1
 S2|engine/src/xrGame/coop/coop_script.cpp|if (!net::host() || !arg_id(L, 1, v) || v >= lua_Number(0xffff))|1

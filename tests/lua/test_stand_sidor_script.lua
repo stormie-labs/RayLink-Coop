@@ -150,15 +150,4 @@ case("the deciders", function()
 	check(not plain.has("armed"), "another probe's player is not armed")
 end)
 
-case("shared player waits before starting the board clock", function()
-	local f = fixture("-coop_probe boltssidor")
-	local done = false
-	f.env.coop_zz_bolts = { completed = function() return done end }
-	f.run(180000)
-	check(f.has("armed: player") and not f.has("ready") and #f.w.asks == 0, "armed but waiting")
-	done = true
-	f.run(21500)
-	check(#f.w.asks == 1, "asks after bolts")
-end)
-
 probe.summary()

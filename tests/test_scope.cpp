@@ -169,8 +169,8 @@ constexpr Row kExpected[] = {
 	{Msg::VehicleSeat, kMap},
 	{Msg::VehicleInput, kMap},
 	{Msg::VehicleState, kMap},
+	// Protocol 38: voice is relayed only by the authority of the sender's level.
 	{Msg::VoiceFrame, kMap},
-	{Msg::VoiceAudio, kMap},
 };
 
 std::string verdict(const std::string& what, bool ok)

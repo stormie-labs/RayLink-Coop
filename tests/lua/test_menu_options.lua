@@ -128,6 +128,18 @@ for _, id in ipairs({ "friendly_fire", "share_rewards", "death_mode", "death_dro
 	check(ids[id] == nil, "no host rule '" .. id .. "' on the page")
 end
 check(ids.host_port and ids.compass_hud and ids.chat_feed, "the player's own options are all there")
+check(ids.voice_mic_volume and ids.voice_mic_volume.type == "track" and ids.voice_mic_volume.min == 0
+	and ids.voice_mic_volume.max == 200 and ids.voice_mic_volume.def == 100,
+	"microphone gain is adjustable from 0 to 200% in the co-op options")
+check(types.coop_voice_mic_volume == "Integer", "engine registers microphone gain as an integer console variable")
+for _, lang in ipairs({ "eng", "rus" }) do
+	local fh = assert(io.open("gamedata/configs/text/" .. lang .. "/st_coop_hud.xml", "rb"))
+	local src = fh:read("*a")
+	fh:close()
+	check(src:find('id="ui_mm_coop_coop_player_voice_mic_volume"', 1, true) ~= nil
+		and src:find('id="ui_mm_coop_coop_player_voice_mic_volume_desc"', 1, true) ~= nil,
+		lang .. ": microphone-gain control has translated label and description")
+end
 -- The co-op name is the launcher profile's: the launcher sets coop_nick at every start (-coop_nick, user.ltx), so a field here
 -- could not keep what was typed. The page says where the name comes from instead.
 local nick_controls = {}

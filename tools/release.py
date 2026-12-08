@@ -12,7 +12,7 @@ the owner's word for that build, CLAUDE.md):
   stable  tag b<N>, version 0.<N>.0, asset anomaly-coop-0.<N>.0.zip; main of both public repositories moves to the
           release; the release becomes "latest". Only a project commit that went out as dev-<N> (or dev-<N>.x) first
   dev     tag dev-<N>, version 0.<N>.0-dev (dev-42.1: 0.42.1-dev), asset anomaly-coop-<version>.zip; a GitHub prerelease;
-          dev advances with the immutable tag, main stays; Stable's "latest" must stay where it was (compared with
+          only the new immutable tag is pushed, main stays; Stable's "latest" must stay where it was (compared with
           the one draft saved, before and after the edit). The launcher picks Dev as the newest published prerelease
           whose tag starts with "dev-".
 
@@ -34,7 +34,7 @@ verify   gates from the last release tag of the channel (the newest local b* or 
 draft    (GitHub) refuses unless verified.json is of this tag and channel, both HEADs are the verified ones, the notes
          are the verified ones, the --since tag is the last published release of the channel on GitHub (an override:
          an ancestor of it) (stable: and dev-<N> is published on the same project commit); then pushes the tag (and
-         dev for Dev or main for Stable), creates draft
+         main for stable), creates draft
          releases with one asset each and checks them, and saves where Stable's "latest" points.
 publish  (GitHub) refuses unless the same holds and both drafts are still drafts of this channel with the verified
          digests (dev: prereleases, and Stable's latest is still the one draft saved); undrafts them, checks "latest"
@@ -55,7 +55,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import asdict, dataclass
@@ -70,7 +69,6 @@ ORG = "stormie-labs"
 COOP_REPO, ENGINE_REPO = "RayLink-Coop", "RayLink-Engine"
 LAUNCHER_REPO, LAUNCHER_SOURCE_REPO = "RayLink-Launcher", "RayLink-Launcher-Source"
 EXE_NAME = "AnomalyCoopDX11AVX.exe"
-DX12_NAME = "AnomalyCoopDX12AVX.exe"
 PROTOCOL_HEADER = ROOT / "engine" / "src" / "xrCoop" / "coop_protocol.h"
 SECRET_PATTERNS = [rb"gh[pousr]_[A-Za-z0-9]{30,}", rb"github_pat_[A-Za-z0-9_]{40,}",
                    rb"sk-(?:proj-)?[A-Za-z0-9_-]{40,}", rb"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"]
@@ -405,63 +403,11 @@ def parts_text(folders: Iterable[str], root: pathlib.Path = ROOT) -> str:
     return "\n".join(lines) + "\n"
 
 
-def ships_game_file(relative: str) -> bool:
-    path = pathlib.PurePosixPath(relative.casefold())
-    return not (
-        {"temp", "tmp", "__pycache__", ".git", ".vs"}.intersection(path.parts[:-1])
-        or path.name in {"axr_options.ltx", "cache_dbg.ltx", "thumbs.db", "desktop.ini", ".ds_store"}
-        or path.name.endswith((".bak", ".tmp", ".log", ".orig", ".back", ".swp", ".pyc", ".rej", ".old", "~"))
-    )
-
-
-def game_inventory(folder: pathlib.Path) -> dict[str, list[str]]:
-    inventory: dict[str, list[str]] = {"included": [], "skipped": []}
-    for path in folder.rglob("*"):
-        if path.is_file():
-            relative = path.relative_to(folder).as_posix()
-            inventory["included" if ships_game_file(relative) else "skipped"].append(relative)
-    return inventory
-
-
-def require_inventory(expected: set[str], actual: set[str], origin: str) -> None:
-    if expected != actual:
-        raise Refused(f"{origin} inventory differs: missing {sorted(expected - actual)[:5]}, "
-                      f"unexpected {sorted(actual - expected)[:5]}")
-
-
-def check_inventory(root: pathlib.Path, package: zipfile.ZipFile, binaries: Iterable[str], nvidia: bool,
-                    blobs: Optional[dict[str, dict[str, str]]] = None) -> None:
-    expected = {"fomod/info.xml", "fomod/ModuleConfig.xml", PARTS_FILE, "anomaly-coop-release.txt"}
-    expected.update(name for name in ("readme_eng.txt", "readme_rus.txt") if (root / "packaging" / name).is_file())
-    expected.update(f"{ENGINE_PART}/bin/{name}" for name in binaries)
-    if nvidia:
-        expected.update(NV_TEXT)
-    folders = set()
-    for part in PARTS:
-        prefix = f"{part.folder}/gamedata/"
-        folders.add(prefix)
-        if part.readme:
-            expected.add(f"{part.folder}/{part.readme}")
-        names = set(game_inventory(root / part.source)["included"])
-        if blobs is not None:
-            committed = {path[len(part.source) + 1:] for path in blobs[part.source]}
-            require_inventory({path for path in committed if ships_game_file(path)}, names, part.source + " HEAD")
-        expected.update(prefix + name for name in names)
-    require_inventory(expected, {item.filename for item in package.infolist() if not item.is_dir()}, "package")
-    folders.update(str(parent) + "/" for name in expected for parent in pathlib.PurePosixPath(name).parents
-                   if parent != pathlib.PurePosixPath("."))
-    for item in package.infolist():
-        if item.is_dir() and (item.filename not in folders or item.file_size):
-            raise Refused(f"unexpected directory in package inventory: {item.filename}")
-
-
 def print_layout() -> int:
     """tools/package.ps1 runs this (python -I -B -c) for the parts it stages: one line of JSON with the engine part, the
     core part, PARTS_FILE and every row of PARTS in order. JSON escapes every letter outside ASCII, so a part's name
     reaches PowerShell whatever the console's code page."""
     print(json.dumps({"engine": ENGINE_PART, "core": CORE_PART, "parts_file": PARTS_FILE,
-                      "dual_renderer_build": DUAL_RENDERER_BUILD,
-                      "inventory": {part.folder: game_inventory(ROOT / part.source) for part in PARTS},
                       "parts": [part._asdict() for part in PARTS]}))
     return 0
 
@@ -481,205 +427,14 @@ def write_parts(stage: str) -> int:
     return 0
 
 
-DUAL_RENDERER_BUILD = 75
-SDK_MANIFEST = "engine/src/Layers/RayLinkFsr/sdk.json"
-NV_MANIFEST = "engine/src/Layers/RayLinkNv/sdk.json"
-NV_TEXT_ROOT = "packaging/nvidia/gamedata"
-NV_TEXT = {f"{CORE_PART}/gamedata/{rel}": f"{NV_TEXT_ROOT}/{rel}"
-           for rel in ("configs/text/eng/st_coop_graphics_nv.xml", "configs/text/rus/st_coop_graphics_nv.xml")}
-SDK_RUNTIME = {
-    "amd_fidelityfx_dx12.dll": "PrebuiltSignedDLL/amd_fidelityfx_dx12.dll",
-    "FidelityFX-AMD-LICENSE.txt": "LICENSE.txt",
-    "FidelityFX-Microsoft-LICENSE.txt": "sdk/include/FidelityFX/host/backends/dx12/license.txt",
-}
-
-
-def renderer_payload(root: pathlib.Path, build: int, engine_head: str = "", *,
-                     nvidia: bool = False) -> dict[str, tuple[pathlib.Path, str]]:
-    """Installed name -> (source, SHA-256). Packaging and release verification use the same CI outputs and SDK pins."""
-    import check_gates
-
-    ci = root / "engine-ci"
-    outputs = {"DX11": check_gates.CI_EXE, "DX12": check_gates.CI_DX12_NV_EXE if nvidia else check_gates.CI_DX12_EXE}
-    folder = ci.joinpath(*check_gates.CI_EXE).parent
-    files = {}
-    try:
-        for api, output in outputs.items():
-            path = ci.joinpath(*output)
-            data = path.read_bytes()
-            if not data.startswith(b"MZ") or b"-raylink_probe_dx12" not in data:
-                raise Refused(f"{path.name}: expected a RayLink executable with the DX12 probe")
-            markers = [key for key in outputs if f"RayLink renderer {key}".encode("ascii") in data]
-            if markers != [api]:
-                raise Refused(f"{path.name}: expected only the {api} renderer marker")
-            if (b"RayLink NVIDIA Streamline" in data) != (api == "DX12" and nvidia):
-                raise Refused(f"{path.name}: wrong NVIDIA build marker for the selected package")
-            check_exe_stamp(names_for("dev", str(build)), data)
-            digest = sha256(data)
-            if engine_head:
-                source, why = check_gates.exe_source(root / "engine", path, ci, output)
-                if source != engine_head or why:
-                    raise Refused(f"{path.name} is not from engine HEAD {engine_head}: {'; '.join(why)}")
-                if check_gates.sha256_of(path) != digest:
-                    raise Refused(f"{path.name} changed during verification")
-            files[EXE_NAME if api == "DX11" else DX12_NAME] = (path, digest)
-        pins = json.loads((root / SDK_MANIFEST).read_text(encoding="utf-8-sig"))["files"]
-        for name, key in SDK_RUNTIME.items():
-            path = folder / name
-            digest = sha256(path.read_bytes())
-            if pins[key] != digest:
-                raise Refused(f"{name}: SHA-256 differs from {SDK_MANIFEST}")
-            files[name] = (path, digest)
-        if nvidia:
-            # Acquire.ps1 verifies NVIDIA's Authenticode signatures and pins these exact production
-            # bytes. Keep the private directory intact, including every accompanying license.
-            runtime = json.loads((root / NV_MANIFEST).read_text(encoding="utf-8-sig"))["runtime"]
-            if not isinstance(runtime, dict) or not runtime:
-                raise Refused(f"{NV_MANIFEST} has no NVIDIA runtime")
-            for name, pin in runtime.items():
-                if not re.fullmatch(r"[a-zA-Z0-9_.-]+\.(dll|txt|md)", name):
-                    raise Refused(f"invalid NVIDIA runtime filename: {name}")
-                path = folder / "RayLinkNv" / name
-                digest = sha256(path.read_bytes())
-                if pin != digest:
-                    raise Refused(f"{name}: SHA-256 differs from {NV_MANIFEST}")
-                files["RayLinkNv/" + name] = (path, digest)
-        license_file = root / "engine/License.txt"
-        files["X-Ray-LICENSE.txt"] = (license_file, sha256(license_file.read_bytes()))
-    except (OSError, KeyError, ValueError, TypeError) as error:
-        raise Refused(f"missing or invalid renderer package input: {error}") from error
-    return files
-
-
-def check_renderer_archive(root: pathlib.Path, package: zipfile.ZipFile,
-                           files: dict[str, tuple[pathlib.Path, str]], nvidia: bool) -> None:
-    prefix = f"{ENGINE_PART}/bin/"
-    names = [item.filename for item in package.infolist() if not item.is_dir()]
-    if len(names) != len({name.casefold() for name in names}):
-        raise Refused("duplicate entries in the package")
-    if {name for name in names if name.casefold().endswith("/st_coop_graphics_nv.xml")} != (set(NV_TEXT) if nvidia else set()):
-        raise Refused("wrong graphics localization for the selected package")
-    if nvidia:
-        for name, source in NV_TEXT.items():
-            if package.read(name) != (root / source).read_bytes():
-                raise Refused(f"differs from the source: {name}")
-    if not nvidia:
-        for name in ("readme_eng.txt", "readme_rus.txt", "fomod/ModuleConfig.xml"):
-            if name in names and re.search(rb"NVIDIA|DLSS|RayLinkNv", package.read(name), re.I):
-                raise Refused(f"unexpected NVIDIA instructions in {name}")
-    expected = {prefix + name for name in files}
-    for name in names:
-        if any(not part or part.endswith((" ", ".")) or ":" in part or "\\" in part for part in name.split("/")):
-            raise Refused(f"ambiguous Windows package path: {name}")
-        lower = name.casefold()
-        if (lower.startswith(prefix.casefold()) or lower.endswith((".exe", ".dll"))) and name not in expected:
-            raise Refused(f"unexpected engine file or binary: {name}")
-    note = package.read("anomaly-coop-release.txt").decode("utf-8-sig")
-    for name, (_, digest) in files.items():
-        if prefix + name not in names or sha256(package.read(prefix + name)) != digest:
-            raise Refused(f"missing or mismatched engine file: {name}")
-        if not any(name in line and digest in line for line in note.splitlines()):
-            raise Refused(f"anomaly-coop-release.txt lacks the hash of {name}")
-
-
-def package_renderers(build: str, exe_hash: str, variant: str, archive: str = "") -> int:
-    """PowerShell requests the staging list first, then checks the completed archive."""
-    nvidia = variant == "nvidia"
-    if variant not in ("standard", "nvidia") or (nvidia and int(build) < DUAL_RENDERER_BUILD):
-        print("invalid renderer variant for this build")
-        return 1
-    if int(build) < DUAL_RENDERER_BUILD:
-        if not archive:
-            print("[]")
-        return 0
-    try:
-        files = renderer_payload(ROOT, int(build), nvidia=nvidia)
-        if files[EXE_NAME][1] != exe_hash:
-            raise Refused("the selected DX11 exe differs from the CI build")
-        if archive:
-            with zipfile.ZipFile(archive) as package:
-                check_renderer_archive(ROOT, package, files, nvidia)
-                check_inventory(ROOT, package, files, nvidia)
-        else:
-            entries = [dict(destination=f"{ENGINE_PART}/bin/{name}", source=str(path), digest=digest)
-                       for name, (path, digest) in files.items() if name != EXE_NAME]
-            if nvidia:
-                for name, source in NV_TEXT.items():
-                    if not (ROOT / source).is_file():
-                        raise Refused(f"missing graphics localization: {source}")
-                    entries.append(dict(destination=name, source=str(ROOT / source), digest=""))
-            print(json.dumps(entries))
-    except (Refused, OSError, zipfile.BadZipFile) as error:
-        print(error)
-        return 1
-    return 0
-
-
-def check_metadata(root: pathlib.Path, package: zipfile.ZipFile, n: Names, project: str, engine: str,
-                   files: dict[str, tuple[pathlib.Path, str]], run: Optional[Runner]) -> None:
-    """Verify copied inputs before applying the same transformations as package.ps1."""
-    def source(name: str) -> bytes:
-        try:
-            data = (root / name).read_bytes()
-        except OSError as error:
-            raise Refused(f"missing metadata source {name}") from error
-        if run:
-            blob = head_blobs(run, root, name).get(name)
-            if blob not in (git_blob_id(data), git_blob_id(data.replace(b"\r\n", b"\n"))):
-                raise Refused(f"metadata source differs from HEAD: {name}")
-        return data
-
-    copied = {"fomod/ModuleConfig.xml": "fomod/ModuleConfig.xml", "fomod/info.xml": "fomod/info.xml"}
-    copied.update({f"{part.folder}/{part.readme}": "packaging/" + part.readme for part in PARTS if part.readme})
-    for name in ("readme_eng.txt", "readme_rus.txt"):
-        copied[name] = "packaging/" + name
-    for name, path in copied.items():
-        expected = source(path)
-        if name == "fomod/info.xml":
-            text = expected.decode("utf-8-sig")
-            expected = re.sub(r"<Version>[^<]*</Version>", f"<Version>{n.version}</Version>", text).encode()
-        if name not in package.namelist() or package.read(name) != expected:
-            raise Refused(f"package metadata differs from source: {name}")
-
-    source("tools/sets.txt")  # parts_text checks the generated launcher manifest.
-    header = source("engine/src/xrCoop/coop_protocol.h")
-    protocol = re.search(rb"kProtocolVersion\s*=\s*(\d+)", header)
-    script = source("tools/package.ps1").decode("utf-8-sig").replace("\r\n", "\n")
-    template = re.search(r'(?ms)^\$release = @"\n(.*?)\n"@$', script)
-    if not protocol or not template:
-        raise Refused("missing release metadata template or protocol")
-    # Match the committed text literally. Only timestamps and the length of Git abbreviations vary.
-    parts = ", ".join(p.folder + (f" ({p.note})" if p.note else "") for p in PARTS)
-    counts = ", ".join(f"{p.folder}\\gamedata {len(game_inventory(root / p.source)['included'])}" for p in PARTS)
-    runtime = "".join(f"runtime       {ENGINE_PART}/bin/{name}  sha256 {digest}\n"
-                      for name, (_, digest) in files.items() if name != EXE_NAME)
-    size = package.getinfo(f"{ENGINE_PART}/bin/{EXE_NAME}").file_size / (1024 * 1024)
-    values = {"$Version": n.version, "$protocol": protocol[1].decode(), "$engineName": n.exe_labels[0],
-              "$EngineMod": ENGINE_PART, "$ExeName": EXE_NAME, "$exeHash": files[EXE_NAME][1],
-              "$([math]::Round($exe.Length / 1MB, 1))": f"{size:.1f}".removesuffix(".0"),
-              "${extraNotes}": runtime, "$($Parts.Count)": str(len(PARTS)),
-              "$partNames": parts, "$partFiles": counts}
-    pattern = re.escape(template[1])
-    for key, value in values.items():
-        pattern = pattern.replace(re.escape(key), re.escape(value))
-    for key, sha in (("$engineCommit", engine), ("$projectCommit", project)):
-        pattern = pattern.replace(re.escape(key), "(?:" + "|".join(sha[:i] for i in range(7, len(sha) + 1)) + ")")
-    for key in ("$built", "$((Get-Date).ToString('yyyy-MM-dd HH:mm'))"):
-        pattern = pattern.replace(re.escape(key), r"\d{4}-\d\d-\d\d \d\d:\d\d")
-    note = package.read("anomaly-coop-release.txt").decode("utf-8")
-    if not re.fullmatch(pattern.replace("\n", "\r\n"), note):
-        raise Refused("generated release metadata differs from the package template")
-
-
 def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash: str, project: str, engine: str,
-                  protocol: Optional[int], run: Optional[Runner] = None, *, nvidia: bool = False) -> dict:
+                  protocol: Optional[int], run: Optional[Runner] = None) -> dict:
     """The package against the sources (from audit_package.py and the verify of b56 / dev-42.1). With a runner, every
     layer entry must also be HEAD's blob of that file: only committed (and so gated) files ship."""
     compared = 0
     # (prefix in the package, folder in the project) of every part's gamedata/
     layers = [(f"{part.folder}/gamedata/", part.source) for part in PARTS]
-    sources = [source for _, source in layers] + ([NV_TEXT_ROOT] if nvidia else [])
-    blobs = {source: head_blobs(run, root, source) for source in sources} if run else {}
+    blobs = {source: head_blobs(run, root, source) for _, source in layers} if run else {}
     with zipfile.ZipFile(archive) as package:
         if package.testzip() is not None:
             raise Refused("the package has a broken entry")
@@ -688,24 +443,6 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
             raise Refused("duplicate entries in the package")
         if any("\\" in x or x.startswith("/") or ".." in x.split("/") for x in names):
             raise Refused("an entry path is not relative")
-        build = int(n.build.split(".")[0])
-        if nvidia and build < DUAL_RENDERER_BUILD:
-            raise Refused("--nvidia requires a dual-renderer build")
-        renderer_hashes = {}
-        if build >= DUAL_RENDERER_BUILD:
-            if not engine:
-                raise Refused("missing engine HEAD for renderer verification")
-            if run:
-                for source in [SDK_MANIFEST, "engine/License.txt"] + ([NV_MANIFEST] if nvidia else []):
-                    blob = head_blobs(run, root, source).get(source)
-                    data = (root / source).read_bytes()
-                    if blob not in (git_blob_id(data), git_blob_id(data.replace(b"\r\n", b"\n"))):
-                        raise Refused(f"{source} differs from engine HEAD")
-            files = renderer_payload(root, build, engine, nvidia=nvidia)
-            check_renderer_archive(root, package, files, nvidia)
-            check_inventory(root, package, files, nvidia, blobs if run else None)
-            check_metadata(root, package, n, project, engine, files, run)
-            renderer_hashes = {name: digest for name, (_, digest) in files.items()}
         if sha256(package.read(f"{ENGINE_PART}/bin/{EXE_NAME}")) != exe_hash:
             raise Refused("the package's exe is not the exe being released")
         text = package.read("anomaly-coop-release.txt").decode("utf-8-sig")
@@ -735,23 +472,17 @@ def check_package(root: pathlib.Path, n: Names, archive: pathlib.Path, exe_hash:
             for prefix, source in layers:
                 if name.startswith(prefix):
                     data = package.read(name)
-                    folder, rel = source, source + "/" + name[len(prefix):]
-                    if nvidia and name in NV_TEXT:
-                        folder, rel = NV_TEXT_ROOT, NV_TEXT[name]
+                    rel = source + "/" + name[len(prefix):]
                     if data != (root / rel).read_bytes():
                         raise Refused(f"differs from the source: {name}")
                     if run:
-                        blob = blobs[folder].get(rel)
+                        blob = blobs[source].get(rel)
                         if blob is None:
                             raise Refused(f"not committed (no blob at HEAD): {name}")
                         if blob not in (git_blob_id(data), git_blob_id(data.replace(b"\r\n", b"\n"))):
                             raise Refused(f"differs from HEAD's blob (an uncommitted change): {name}")
                     compared += 1
-    result: dict = {"entries": len(names), "compared": compared}
-    if renderer_hashes:
-        result["engine_files_sha256"] = renderer_hashes
-        result["nvidia"] = nvidia
-    return result
+    return {"entries": len(names), "compared": compared}
 
 
 def is_ancestor(run: Runner, root: pathlib.Path, older: str, newer: str) -> bool:
@@ -785,23 +516,9 @@ def choose_since(n: Names, run: Runner, root: pathlib.Path, since: Optional[str]
     return since, last or ""
 
 
-def check_stand_renderers(stand: pathlib.Path, hashes: dict[str, str]) -> None:
-    import check_gates
-
-    expected = {name for name in hashes if name.lower().endswith((".exe", ".dll"))}
-    try:
-        files = check_gates.stand_renderer_files(stand)
-        require_inventory(expected, set(files), "stand renderer")
-        for name, path in files.items():
-            if sha256(path.read_bytes()) != hashes[name]:
-                raise Refused(f"stand binary differs from verified package: {path}")
-    except (OSError, ValueError) as error:
-        raise Refused(f"cannot verify stand renderer files: {error}") from error
-
-
 def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path, run: Runner = default_runner,
            archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
-           *, stand: Optional[pathlib.Path] = None, nvidia: bool = False) -> dict:
+           *, stand: Optional[pathlib.Path] = None) -> dict:
     work = root / n.work
     if waiver:
         check_waiver(root, waiver)
@@ -829,8 +546,6 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
     for part in PARTS:
         repo, inside = source_repository(root, part.source)
         product[repo].append(inside)
-    if nvidia:
-        product[root].append(NV_TEXT_ROOT)
     for repo, paths in product.items():
         untracked = must(run, ["git", "status", "--porcelain", "--untracked-files=all", "--", *paths], repo)
         if untracked:
@@ -852,11 +567,7 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
     archive = archive or root / "releases" / n.asset
     if not archive.is_file():
         raise Refused(f"no package {archive} (tools/package.ps1 makes it)")
-    zip_hash = sha256(archive.read_bytes())
-    package = check_package(root, n, archive, exe_hash, project, engine_sha, protocol_version(root), run, nvidia=nvidia)
-    if int(n.build.split(".")[0]) >= DUAL_RENDERER_BUILD:
-        import check_gates
-        check_stand_renderers(stand or check_gates.DEFAULT_STAND, package["engine_files_sha256"])
+    package = check_package(root, n, archive, exe_hash, project, engine_sha, protocol_version(root), run)
     for repo in (root, engine):
         diff = run(["git", "diff", since, "HEAD", "--"], repo)
         if diff.returncode != 0:
@@ -871,9 +582,7 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
     work.mkdir(parents=True, exist_ok=True)
     if sha256(asset.read_bytes()) != exe_hash:
         raise Refused(f"the exe {asset} changed while verify ran: run verify again")
-    if sha256(archive.read_bytes()) != zip_hash:
-        raise Refused(f"the archive {archive} changed while verify ran: run verify again")
-    result = dict(asdict(n), project=project, engine=engine_sha, archive=str(archive.resolve()), zip_sha256=zip_hash,
+    result = dict(asdict(n), project=project, engine=engine_sha, archive=str(archive), zip_sha256=sha256(archive.read_bytes()),
                   exe=str(asset), exe_source=str(exe), exe_built_from=engine_sha, exe_sha256=exe_hash, since=since,
                   since_override=since != last, owner_waiver=waiver or None, waived=waived,
                   last_release=last, notes_sha256=notes_digests(work), **package)
@@ -889,34 +598,33 @@ class Step:
     args: list[str]
     cwd: str
     network: bool  # talks to GitHub
-    repo: str
 
     def text(self) -> str:
         return scrub(" ".join(self.args))
 
 
 def draft_plan(n: Names, verified: dict, snapshot: str, root: pathlib.Path) -> list[Step]:
-    """Preflight both repositories before either atomic branch and tag push."""
+    """The commands of `draft`, in order. The engine's public tree is a snapshot commit (`snapshot`) of the source tree on top
+    of the public main; the co-op repository publishes the project's HEAD itself."""
     work = root / n.work
     engine = root / "engine"
     steps: list[Step] = []
     targets = [(ENGINE_REPO, engine, snapshot, work / EXE_NAME, work / "notes-engine.md", n.engine_title),
                (COOP_REPO, root, verified["project"], pathlib.Path(verified["archive"]), work / "notes-coop.md", n.coop_title)]
-    modern = int(n.build.split(".")[0]) >= DUAL_RENDERER_BUILD
-    for dry in (True, False):
-        for repo, cwd, sha, *_ in targets:
-            url = f"https://github.com/{ORG}/{repo}.git"
-            refs = [f"{sha}:refs/tags/{n.tag}"]
-            if modern or n.moves_main:
-                refs.append(f"{sha}:refs/heads/{release_branch(n)}")
-            options = (["--dry-run"] if dry else []) + ["--atomic", "--no-follow-tags"]
-            steps.append(Step(["git", "push", *options, url, *refs], str(cwd), True, repo))
+    for repo, cwd, sha, *_ in targets:
+        url = f"https://github.com/{ORG}/{repo}.git"
+        refs = [f"{sha}:refs/tags/{n.tag}"] + ([f"{sha}:refs/heads/main"] if n.moves_main else [])
+        steps.append(Step(["git", "push", "--dry-run", "--atomic", url, *refs], str(cwd), True))
+    for repo, cwd, sha, *_ in targets:
+        url = f"https://github.com/{ORG}/{repo}.git"
+        refs = [f"{sha}:refs/tags/{n.tag}"] + ([f"{sha}:refs/heads/main"] if n.moves_main else [])
+        steps.append(Step(["git", "push", "--atomic", url, *refs], str(cwd), True))
     for repo, cwd, sha, asset, notes, title in targets:
         create = ["gh", "release", "create", n.tag, str(asset), "--repo", f"{ORG}/{repo}", "--verify-tag", "--draft",
                   "--latest=false", "--title", title, "--notes-file", str(notes)]
         if n.prerelease:
             create.insert(create.index("--draft") + 1, "--prerelease")
-        steps.append(Step(create, str(root), True, repo))
+        steps.append(Step(create, str(root), True))
     return steps
 
 
@@ -925,7 +633,7 @@ def publish_plan(n: Names, root: pathlib.Path) -> list[Step]:
     for repo in (ENGINE_REPO, COOP_REPO):
         edit = ["gh", "release", "edit", n.tag, "--repo", f"{ORG}/{repo}", "--draft=false"]
         edit += ["--prerelease", "--latest=false"] if n.prerelease else ["--prerelease=false", "--latest=true"]
-        steps.append(Step(edit, str(root), True, repo))
+        steps.append(Step(edit, str(root), True))
     return steps
 
 
@@ -946,79 +654,10 @@ def load_verified(n: Names, root: pathlib.Path, run: Runner) -> dict:
         if must(run, ["git", "rev-parse", "HEAD"], local) != verified.get(key):
             raise Refused(f"{local.name} HEAD moved since verify (verified {str(verified.get(key))[:8]}): run verify again")
     check_notes(n, work, verified)
-    if int(n.build.split(".")[0]) >= DUAL_RENDERER_BUILD:
-        # Draft and publish use the exact variant verified earlier. Fail before any network
-        # operation if a second packaging run replaced either local asset at the same path.
-        files = verified.get("engine_files_sha256", {})
-        includes_nv = any(name.startswith("RayLinkNv/") for name in files)
-        if DX12_NAME not in files or verified.get("nvidia") is not includes_nv:
-            raise Refused("verified.json has a missing or inconsistent renderer variant: run verify again")
-        for path, key in ((work / EXE_NAME, "exe_sha256"), (pathlib.Path(verified["archive"]), "zip_sha256")):
-            if not path.is_file() or sha256(path.read_bytes()) != verified.get(key):
-                raise Refused(f"{path} changed since verify: run verify again")
     return verified
 
 
-def published_asset(run: Runner, root: pathlib.Path, repo: str, tag: str, name: str) -> str:
-    release = gh_json(run, root, f"repos/{ORG}/{repo}/releases/tags/{tag}")
-    assets = release.get("assets", [])
-    if (release.get("tag_name") != tag or release.get("draft") is not False or not release.get("prerelease")
-            or len(assets) != 1 or assets[0].get("name") != name):
-        raise Refused(f"{repo}: expected a published Dev release with {name}")
-    return assets[0].get("digest", "")
-
-
-def installed_hashes(path: pathlib.Path) -> dict[str, str]:
-    # Stable changes the version and release note. Every installed file must survive promotion unchanged.
-    with zipfile.ZipFile(path) as archive:
-        names = [item.filename for item in archive.infolist() if not item.is_dir()]
-        if len(names) != len({name.casefold() for name in names}):
-            raise Refused(f"duplicate files in {path.name}")
-        return {name: sha256(archive.read(name)) for name in names
-                if name not in ("anomaly-coop-release.txt", "fomod/info.xml")}
-
-
-def check_dev_payload(n: Names, verified: dict, tags: Sequence[str], run: Runner, root: pathlib.Path) -> str:
-    expected = installed_hashes(pathlib.Path(verified["archive"]))
-    prefix = ENGINE_PART + "/bin/"
-    binaries = {name[len(prefix):]: value for name, value in expected.items() if name.startswith(prefix)}
-    if (binaries != verified["engine_files_sha256"] or binaries.get(EXE_NAME) != verified["exe_sha256"]
-            or any(name.startswith("RayLinkNv/") for name in binaries) != verified["nvidia"]):
-        raise Refused("Stable renderer payload differs from verification")
-    # Engine releases point to public snapshots with their own commit IDs. Compare the actual source trees.
-    tree = must(run, ["git", "rev-parse", verified["engine"] + "^{tree}"], root / "engine")
-    engine_tags = remote_tags(run, root, ENGINE_REPO)
-    errors = []
-    for tag in tags:
-        try:
-            if tag not in engine_tags:
-                raise Refused("missing engine tag")
-            commit = gh_json(run, root, f"repos/{ORG}/{ENGINE_REPO}/git/commits/{engine_tags[tag]}")
-            if commit.get("tree", {}).get("sha") != tree:
-                raise Refused("engine source differs")
-            if published_asset(run, root, ENGINE_REPO, tag, EXE_NAME) != "sha256:" + verified["exe_sha256"]:
-                raise Refused("published engine executable differs")
-            name = names_for("dev", tag[len("dev-"):]).asset
-            digest = published_asset(run, root, COOP_REPO, tag, name)
-            with tempfile.TemporaryDirectory(dir=root / n.work) as directory:
-                must(run, ["gh", "release", "download", tag, "--repo", f"{ORG}/{COOP_REPO}",
-                           "--pattern", name, "--dir", directory], root)
-                archive = pathlib.Path(directory) / name
-                if "sha256:" + sha256(archive.read_bytes()) != digest:
-                    raise Refused("download differs from published digest")
-                actual = installed_hashes(archive)
-                require_inventory(set(expected), set(actual), "published Dev")
-                for path, value in expected.items():
-                    if actual[path] != value:
-                        raise Refused(f"published file differs: {path}")
-            print(f"draft: Stable matches published {tag} sources and installed files")
-            return engine_tags[tag]
-        except (Refused, OSError, zipfile.BadZipFile) as error:
-            errors.append(f"{tag}: {error}")
-    raise Refused("no matching published Dev payload: " + "; ".join(errors))
-
-
-def check_published_since(n: Names, verified: dict, run: Runner, root: pathlib.Path) -> Optional[str]:
+def check_published_since(n: Names, verified: dict, run: Runner, root: pathlib.Path) -> None:
     """The gated range starts at the last published release of the channel; Stable went out as dev-<N> first."""
     published = remote_tags(run, root, COOP_REPO)
     last = last_release_tag(list(published), n.channel, n.tag)
@@ -1036,19 +675,14 @@ def check_published_since(n: Names, verified: dict, run: Runner, root: pathlib.P
         if not dev:
             raise Refused(f"Stable {n.tag}: no published dev-{n.build} tag on the project commit "
                           f"{verified['project'][:8]}: a build goes to Dev first")
-        if int(n.build) >= DUAL_RENDERER_BUILD:
-            return check_dev_payload(n, verified, dev, run, root)
-    return None
 
 
-def release_of_tag(run: Runner, root: pathlib.Path, repo: str, tag: str, *, missing_ok: bool = False) -> dict:
+def release_of_tag(run: Runner, root: pathlib.Path, repo: str, tag: str) -> dict:
     """The release of `tag` in `repo`, a draft included. GitHub serves releases/tags/<tag> for published releases only:
     a draft is 404 there (Dev 57, 2026-11-21: the draft step made both drafts, then its own check refused). The list
     holds drafts for a writer of the repository."""
     items = json.loads(must(run, ["gh", "api", f"repos/{ORG}/{repo}/releases?per_page=100"], root))
     found = [r for r in items if isinstance(r, dict) and r.get("tag_name") == tag] if isinstance(items, list) else []
-    if not found and missing_ok:
-        return {}
     if len(found) != 1:
         raise Refused(f"{repo}: {len(found)} release(s) of the tag {tag}")
     return found[0]
@@ -1114,180 +748,14 @@ def check_public_sources(root: pathlib.Path, verified: dict, run: Runner) -> Non
             raise Refused(f"internal path in Engine tree: {path}")
 
 
-def release_branch(n: Names) -> str:
-    return "main" if n.moves_main else "dev"
-
-
-def branch_refs(n: Names, repo: str, local: pathlib.Path, run: Runner) -> tuple[str, str, str]:
-    url = f"https://github.com/{ORG}/{repo}.git"
-    main, dev, tag = "refs/heads/main", "refs/heads/dev", f"refs/tags/{n.tag}"
-    lines = must(run, ["git", "ls-remote", url, main, dev, tag], local).splitlines()
-    refs = {ref: sha for sha, ref in (line.split() for line in lines)}
-    if not refs.get(main) or not refs.get(dev):
-        raise Refused(f"{repo}: both main and dev must exist")
-    must(run, ["git", "fetch", "--no-tags", "--no-write-fetch-head", url, main, dev], local)
-    if not is_ancestor(run, local, refs[main], refs[dev]):
-        raise Refused(f"{repo}: main and dev have diverged")
-    return refs[main], refs[dev], refs.get(tag, "")
-
-
-def new_dev_snapshot(n: Names, root: pathlib.Path, run: Runner, parent: str, source: str) -> str:
-    # A fast-forward alone cannot protect edits made directly in the public snapshot:
-    # replacing its entire tree would silently undo them. Prove the parent is in the source lineage.
-    engine = root / "engine"
-    message = must(run, ["git", "show", "-s", "--format=%B", parent], engine)
-    previous = re.findall(r"^Source tree: ([0-9a-f]{40})$", message, re.M)
-    if len(previous) != 1 or not is_ancestor(run, engine, previous[0], source):
-        raise Refused("public Engine dev has no unique source ancestor of the verified engine")
-    if must(run, ["git", "rev-parse", previous[0] + "^{tree}"], engine) != must(
-            run, ["git", "rev-parse", parent + "^{tree}"], engine):
-        raise Refused("public Engine dev differs from its recorded source tree")
-    tree = must(run, ["git", "rev-parse", source + "^{tree}"], engine)
-    return must(run, ["git", "commit-tree", tree, "-p", parent, "-m", n.engine_title, "-m", f"Source tree: {source}"], engine)
-
-
-def save_once(path: pathlib.Path, data: dict) -> None:
-    if path.is_file():
-        if json.loads(path.read_text(encoding="utf-8")) != data:
-            raise Refused(f"{path.name} belongs to a different release attempt")
-        return
-    with path.open("x", encoding="utf-8") as output:
-        json.dump(data, output, indent=2)
-
-
-def branch_targets(n: Names, root: pathlib.Path, verified: dict, run: Runner, promoting: Optional[str],
-                   publishing: bool) -> tuple[dict, set[str]]:
-    """Check both repositories before changing either. Only resume a tag created for these exact inputs."""
-    work = root / n.work
-    receipt = work / "source-targets.json"
-    saved = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
-    locals_by_repo = {COOP_REPO: root, ENGINE_REPO: root / "engine"}
-    refs = {repo: branch_refs(n, repo, local, run) for repo, local in locals_by_repo.items()}
-    if n.moves_main:
-        if not promoting:
-            raise Refused("no published Dev engine snapshot to promote")
-        snapshot = promoting
-    elif saved:
-        snapshot = saved.get(ENGINE_REPO, "")
-        # A saved but unpushed object must still have exactly the public parent.
-        _, dev, tag = refs[ENGINE_REPO]
-        if not tag and not publishing:
-            parents = must(run, ["git", "rev-list", "--parents", "-n", "1", snapshot], root / "engine")
-            if parents.split() != [snapshot, dev]:
-                raise Refused("saved snapshot no longer extends public Engine dev")
-    elif publishing or any(tag for _, _, tag in refs.values()):
-        raise Refused("missing release targets for an existing tag or publish attempt")
-    else:
-        snapshot = new_dev_snapshot(n, root, run, refs[ENGINE_REPO][1], verified["engine"])
-    targets = {ENGINE_REPO: snapshot, COOP_REPO: verified["project"], "tag": n.tag,
-               **{key: verified.get(key) for key in ("engine", "zip_sha256", "exe_sha256", "notes_sha256")}}
-    if saved != targets and (saved or publishing or any(tag for _, _, tag in refs.values())):
-        raise Refused("release targets differ from the saved attempt")
-    engine = root / "engine"
-    if must(run, ["git", "rev-parse", snapshot + "^{tree}"], engine) != must(
-            run, ["git", "rev-parse", verified["engine"] + "^{tree}"], engine):
-        raise Refused("public Engine snapshot differs from the verified tree")
-    pushed = set()
-    for repo, local in locals_by_repo.items():
-        main, dev, tag = refs[repo]
-        old = main if n.moves_main else dev
-        target = targets[repo]
-        if tag or publishing:
-            if tag != target or old != target:
-                raise Refused(f"{repo}: release tag or {release_branch(n)} differs from the saved target")
-            pushed.add(repo)
-        elif not is_ancestor(run, local, old, target):
-            raise Refused(f"{repo}: {release_branch(n)} cannot fast-forward to this release")
-        if n.moves_main and not is_ancestor(run, local, target, dev):
-            raise Refused(f"{repo}: Stable target is outside dev")
-        if must(run, ["git", "tag", "--list", n.tag], local):
-            if must(run, ["git", "rev-parse", f"refs/tags/{n.tag}^{{commit}}"], local) != target:
-                raise Refused(f"{repo}: conflicting local tag {n.tag}")
-    return targets, pushed
-
-
-def release_progress(n: Names, root: pathlib.Path, verified: dict, run: Runner, pushed: set[str], *,
-                     started: bool, allow_missing: bool) -> tuple[set[str], set[str]]:
-    """Distinguish our drafts, completed edits and unrelated releases before deciding what remains."""
-    existing, public = set(), set()
-    for repo, key in ((ENGINE_REPO, "exe_sha256"), (COOP_REPO, "zip_sha256")):
-        data = release_of_tag(run, root, repo, n.tag, missing_ok=allow_missing)
-        if data:
-            assets = data.get("assets", [])
-            name = EXE_NAME if repo == ENGINE_REPO else n.asset
-            if (repo not in pushed or data.get("prerelease") != n.prerelease or len(assets) != 1
-                    or assets[0].get("name") != name or assets[0].get("digest") != "sha256:" + verified[key]):
-                raise Refused(f"{repo}: existing release differs from verified draft")
-            existing.add(repo)
-            if data.get("draft") is not True:
-                if not started or data.get("draft") is not False:
-                    raise Refused(f"{repo}: already published outside this attempt")
-                public.add(repo)
-        latest = gh_json(run, root, f"repos/{ORG}/{repo}/releases/latest")
-        before = root / n.work / f"{repo}-stable-before.json"
-        if not before.is_file():
-            if pushed or not allow_missing:
-                raise Refused(f"{repo}: missing saved Stable release")
-            save_once(before, latest)
-        if n.moves_main and repo in public:
-            if latest.get("tag_name") != n.tag:
-                raise Refused(f"{repo}: published Stable is not latest")
-        elif not latest.get("id") or latest["id"] != json.loads(before.read_text(encoding="utf-8")).get("id"):
-            raise Refused(f"{repo}: Stable latest changed during release")
-    return existing, public
-
-
-def branch_release(n: Names, root: pathlib.Path, verified: dict, run: Runner, publishing: bool) -> list[Step]:
-    """Each remote push is atomic. Re-read both remotes on retry, including after a partial GitHub edit."""
-    work = root / n.work
-    check_public_sources(root, verified, run)
-    promoting = check_published_since(n, verified, run, root)
-    targets, pushed = branch_targets(n, root, verified, run, promoting, publishing)
-    intent = work / "publishing.json"
-    resuming = intent.is_file()
-    if resuming:
-        save_once(intent, targets)
-    existing, public = release_progress(n, root, verified, run, pushed, started=resuming,
-                                        allow_missing=not publishing and not resuming)
-    save_once(work / "source-targets.json", targets)
-    if publishing:
-        # Save only after both drafts passed. A retry may then find one or both already published.
-        save_once(intent, targets)
-        steps = [step for step in publish_plan(n, root) if step.repo not in public]
-    else:
-        steps = [step for step in draft_plan(n, verified, targets[ENGINE_REPO], root)
-                 if step.repo not in (pushed if step.args[0] == "git" else existing)]
-    for step in steps:
-        print("run: " + step.text())
-        must(run, step.args, pathlib.Path(step.cwd))
-    _, pushed = branch_targets(n, root, verified, run, promoting, publishing=True)
-    _, public = release_progress(n, root, verified, run, pushed, started=publishing or resuming, allow_missing=False)
-    if publishing:
-        if public != pushed:
-            raise Refused("both releases must be public before recording local tags")
-        for repo, local in ((ENGINE_REPO, root / "engine"), (COOP_REPO, root)):
-            if not must(run, ["git", "tag", "--list", n.tag], local):
-                must(run, ["git", "tag", n.tag, targets[repo]], local)
-    print("publish: verified both releases" if publishing else "draft: verified release targets")
-    return steps
-
-
 def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step]:
     work = root / n.work
     verified = load_verified(n, root, run)
     engine = root / "engine"
-    modern = int(n.build.split(".")[0]) >= DUAL_RENDERER_BUILD
-    if modern and not dry_run:
-        return branch_release(n, root, verified, run, publishing=False)
     if not dry_run:
         check_public_sources(root, verified, run)
     if dry_run:
         snapshot = "<snapshot of the engine tree on the public main>"
-        if modern:
-            snapshot = "<published Dev snapshot>" if n.moves_main else "<new snapshot on public dev>"
-            print(f"would check: both branch histories and resume matching {release_branch(n)} targets only")
-        if n.channel == "stable" and int(n.build) >= DUAL_RENDERER_BUILD:
-            print("would check: published Dev engine tree, executable and installed archive files against Stable")
         print(f"would check: {n.channel} release tags of {COOP_REPO} (the gated range starts at the last published one"
               + ("; dev-" + n.build + " published on the project commit" if n.channel == "stable" else "") + ")")
     else:
@@ -1318,8 +786,6 @@ def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step
 def publish(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step]:
     work = root / n.work
     verified = load_verified(n, root, run)
-    if int(n.build.split(".")[0]) >= DUAL_RENDERER_BUILD and not dry_run:
-        return branch_release(n, root, verified, run, publishing=True)
     steps = publish_plan(n, root)
     saved: dict[str, dict] = {}
     if dry_run:
@@ -1389,11 +855,10 @@ def publish_launcher(run: Runner, root: pathlib.Path, launcher_root: pathlib.Pat
 
 def stable_release(n: Names, root: pathlib.Path, run: Runner, since: Optional[str], exe: pathlib.Path,
                    archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
-                   launcher_root: Optional[pathlib.Path] = None, *, stand: Optional[pathlib.Path] = None,
-                   nvidia: bool = False) -> None:
+                   launcher_root: Optional[pathlib.Path] = None, *, stand: Optional[pathlib.Path] = None) -> None:
     if n.channel != "stable":
         raise Refused("stable-release requires --channel stable")
-    verify(n, root, since, exe, run, archive, since_override, waiver, stand=stand, nvidia=nvidia)
+    verify(n, root, since, exe, run, archive, since_override, waiver, stand=stand)
     if run(["gh", "auth", "status", "--hostname", "github.com"], root).returncode != 0:
         raise Refused("gh is not logged in to github.com: run gh auth login")
     must(run, ["gh", "auth", "setup-git", "--hostname", "github.com"], root)
@@ -1443,7 +908,6 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
     ap.add_argument("--owner-waiver", metavar="ROW",
                     help="verify: the owner's decision row of TZ.md (Р24) that waives the stand and tests marks; the "
                          "layers and the exe built from engine HEAD still decide (printed, recorded in verified.json)")
-    ap.add_argument("--nvidia", action="store_true", help="verify or stable-release: require the NVIDIA-enabled DX12 package")
     ap.add_argument("--archive", help="the package (default releases/anomaly-coop-<version>.zip)")
     ap.add_argument("--dry-run", action="store_true", help="draft/publish: print the commands, run only local git reads")
     ap.add_argument("--launcher-root", type=pathlib.Path, help="stable-release: also build the launcher and push its private source")
@@ -1452,8 +916,6 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
     exe = args.exe or check_gates.stand_exe(args.stand)
     try:
         n = names_for(args.channel, args.build, args.title)
-        if args.nvidia and args.command not in ("verify", "stable-release"):
-            raise Refused("--nvidia selects the package at verification. Draft and publish use the verified bytes.")
         if args.since_override and not args.since:
             raise Refused("--since-override needs --since")
         if args.launcher_root is not None and args.command != "stable-release":
@@ -1464,16 +926,15 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
         if args.command == "prepare":
             prepare(n, root)
         elif args.command == "verify":
-            verify(n, root, args.since, exe, run, archive, args.since_override, args.owner_waiver, stand=args.stand,
-                   nvidia=args.nvidia)
+            verify(n, root, args.since, exe, run, archive, args.since_override, args.owner_waiver, stand=args.stand)
         elif args.command == "draft":
             draft(n, root, run, args.dry_run)
         elif args.command == "publish":
             publish(n, root, run, args.dry_run)
         else:
             stable_release(n, root, run, args.since, exe, archive, args.since_override,
-                           args.owner_waiver, args.launcher_root, stand=args.stand, nvidia=args.nvidia)
-    except (Refused, OSError, json.JSONDecodeError) as error:
+                           args.owner_waiver, args.launcher_root, stand=args.stand)
+    except Refused as error:
         print(f"release: refused: {scrub(str(error))}")
         return 1
     return 0

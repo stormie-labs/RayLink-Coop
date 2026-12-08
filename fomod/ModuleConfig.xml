@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Anomaly Coop: Mod Organizer 2 installer (FOMOD 5.0). Archive layout (tools\package.ps1):
-     Anomaly Coop - Engine\bin        DX11 and DX12 engines, FidelityFX runtime and licenses
+     Anomaly Coop - Engine\bin        AnomalyCoopDX11AVX.exe (our engine build; own name, stock exes stay untouched)
      Anomaly Coop - Engine\gamedata   scripts and configs of that engine build
      Anomaly Coop - Core\gamedata     our scripts, configs, UI, textures
      Anomaly Coop - GAMMA\gamedata    patches for G.A.M.M.A. mods, plus readme_gamma.txt
@@ -49,12 +49,12 @@ Anomaly Coop - это три мода MO2, а один запуск устано
         <group name="Which part are you installing now? / Какую часть вы ставите сейчас?" type="SelectExactlyOne">
           <plugins order="Explicit">
             <plugin name="1. Anomaly Coop - Engine">
-              <description>Install the Engine part first. It includes both DirectX versions, the runtime libraries and engine game files.
+              <description>Our engine build: bin\AnomalyCoopDX11AVX.exe and the gamedata of that build. Install this part first.
 Name (the field at the top of this window, type it exactly): Anomaly Coop - Engine
 After the installer: tick the mod in MO2's left list, then right-click it - Send to... - Lowest priority (the topmost row of the list). Its gamedata then covers only the modded exes in the game folder, and the mods of your list keep winning over it.
 Then run this installer again for the next part: Core (and GAMMA on G.A.M.M.A.).
 
-Сначала установите Engine. В эту часть входят обе версии движка для DirectX, библиотеки и игровые файлы движка.
+Наша сборка движка: bin\AnomalyCoopDX11AVX.exe и gamedata этой сборки. Эту часть ставьте первой.
 Имя (поле Name вверху этого окна, впишите точно): Anomaly Coop - Engine
 После установщика: отметьте мод в левом списке MO2, правый клик - Send to... - Lowest priority (самая верхняя строка списка). Тогда его gamedata перекрывает только modded exes, лежащие в папке игры, а моды вашего списка остаются поверх него.
 Затем запустите установщик ещё раз для следующей части: Core (и GAMMA для G.A.M.M.A.).</description>
@@ -104,10 +104,10 @@ After the installer: tick the mod, then right-click it - Send to... - Highest pr
         <group name="How will you start the co-op exe? / Как будете запускать exe кооператива?" type="SelectExactlyOne">
           <plugins order="Explicit">
             <plugin name="Straight from the mod through MO2 / Прямо из мода через MO2">
-              <description>MO2 makes the Engine mod's bin and gamedata folders available to the game. Add the executable for your preferred DirectX version in MO2.
+              <description>bin\AnomalyCoopDX11AVX.exe stays inside the mod Anomaly Coop - Engine. MO2 shows the mod's bin\ and gamedata\ to the game as if they were in the Anomaly folder, so nothing is copied and the game folder stays clean. After the installer: add the exe to MO2's executables (the last page shows how).
 Your other exes (AnomalyDX11AVX.exe and the rest) are not touched.
 
-MO2 подключает папки bin и gamedata из мода Engine. Добавьте в MO2 исполняемый файл для нужной версии DirectX.
+bin\AnomalyCoopDX11AVX.exe остаётся внутри мода Anomaly Coop - Engine. MO2 показывает игре bin\ и gamedata\ мода так, будто они лежат в папке Anomaly: ничего не копируется, папка игры остаётся чистой. После установщика добавьте exe в программы MO2 (как - на последней странице).
 Остальные exe (AnomalyDX11AVX.exe и другие) не трогаются.</description>
               <conditionFlags><flag name="exe">mod</flag></conditionFlags>
               <typeDescriptor>
@@ -123,12 +123,12 @@ MO2 подключает папки bin и gamedata из мода Engine. Доб
               </typeDescriptor>
             </plugin>
             <plugin name="A copy in the game's bin folder / Копия в папке bin игры">
-              <description>Copy all files from exe_copy into &lt;Anomaly&gt;\bin after installation. Use this method for G.A.M.M.A. when ReShade needs the executable in the game folder.
-The installer keeps the files in exe_copy so MO2 uses your local copy.
+              <description>Also copy AnomalyCoopDX11AVX.exe into &lt;Anomaly&gt;\bin by hand (the last page shows where it is). Recommended for G.A.M.M.A.: GAMMA's ReShade (bin\dxgi.dll) and other files next to the exe load only for an exe that really lies in &lt;Anomaly&gt;\bin. Also use it if the first way does not start.
+With this way the installer puts the exe into the mod's exe_copy\ folder, not into bin\: an exe in the mod's bin\ would win over your copy in MO2 and run from the mod again.
 The file has its own name: it replaces nothing, and the GAMMA launcher does not remove it when it restores its exes.
 
-После установки скопируйте все файлы из exe_copy в &lt;Anomaly&gt;\bin. Этот вариант подходит для G.A.M.M.A., если ReShade требует запуска из папки игры.
-Установщик кладёт файлы в exe_copy, чтобы MO2 запускал вашу локальную копию.
+Дополнительно скопируйте AnomalyCoopDX11AVX.exe в &lt;Anomaly&gt;\bin вручную (где он лежит - на последней странице). Рекомендуется для G.A.M.M.A.: ReShade из GAMMA (bin\dxgi.dll) и другие файлы рядом с exe подхватываются только exe, который реально лежит в &lt;Anomaly&gt;\bin. Подходит и если первый способ не запускается.
+При этом способе установщик кладёт exe в папку exe_copy\ мода, а не в bin\: exe в bin\ мода перекрыл бы в MO2 вашу копию и снова запускался бы из мода.
 У файла своё имя: он ничего не заменяет, и лаунчер GAMMA не удаляет его, когда восстанавливает свои exe.</description>
               <conditionFlags><flag name="exe">copy</flag></conditionFlags>
               <typeDescriptor>
@@ -262,13 +262,13 @@ Get it: ModDB, "xrMPE NPC Animations" by Chemzs (Anomaly / GAMMA version). Insta
   Title: Anomaly Coop
   Binary: &lt;your Anomaly folder&gt;\bin\AnomalyCoopDX11AVX.exe - type the path (the file is inside the mod, the "..." browser does not show it)
   Start in: leave empty.
-For DirectX 12, add AnomalyCoopDX12AVX.exe as a second entry. When launching directly from MO2, select the matching executable and press Run.
+OK, then pick "Anomaly Coop" in the list at the top right and press Run. Same for every player.
 
 MO2 - Tools - Executables... (Ctrl+E) - "+" - Add empty:
   Title: Anomaly Coop
   Binary: &lt;папка Anomaly&gt;\bin\AnomalyCoopDX11AVX.exe - впишите путь вручную (файл внутри мода, обзор "..." его не покажет)
   Start in: оставьте пустым.
-Для DirectX 12 добавьте отдельную запись с AnomalyCoopDX12AVX.exe. При прямом запуске из MO2 выберите нужную версию и нажмите Run.</description>
+OK, затем выберите "Anomaly Coop" в списке справа вверху и нажмите Run. Так же у каждого игрока.</description>
               <conditionFlags><flag name="step_exe">On</flag></conditionFlags>
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>
@@ -306,19 +306,19 @@ MO2 - Tools - Executables... (Ctrl+E) - "+" - Add empty:
               <conditionFlags><flag name="step_enable_engine">On</flag></conditionFlags>
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>
-            <plugin name="2. Copy engine files / Скопируйте файлы движка">
-              <description>In MO2, right-click Anomaly Coop - Engine and choose Open in Explorer. Copy everything inside exe_copy to &lt;your Anomaly folder&gt;\bin after every update. Keep both EXEs, the libraries, licenses and all subfolders together. Back up any existing files with matching names.
+            <plugin name="2. Copy the exe into the game / Скопируйте exe в игру">
+              <description>Right-click Anomaly Coop - Engine in MO2 - Open in Explorer - exe_copy\AnomalyCoopDX11AVX.exe: copy it into &lt;your Anomaly folder&gt;\bin (next to AnomalyDX11AVX.exe). Only this one file; nothing is replaced. Repeat after every Anomaly Coop update.
 
-В MO2 нажмите правой кнопкой на Anomaly Coop - Engine и откройте папку мода в проводнике. После каждого обновления копируйте всё содержимое exe_copy в &lt;папка Anomaly&gt;\bin. Оба EXE, библиотеки, лицензии и вложенные папки должны лежать рядом. Сохраните копии одноимённых файлов перед заменой.</description>
+Правый клик по Anomaly Coop - Engine в MO2 - Open in Explorer - exe_copy\AnomalyCoopDX11AVX.exe: скопируйте его в &lt;папка Anomaly&gt;\bin (рядом с AnomalyDX11AVX.exe). Только этот файл, ничего не заменяется. Повторяйте после каждого обновления Anomaly Coop.</description>
               <conditionFlags><flag name="step_copy">On</flag></conditionFlags>
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>
             <plugin name="3. Add the exe to MO2 / Добавьте exe в MO2">
               <description>MO2 - Tools - Executables... (Ctrl+E) - "+" - Add from file... - &lt;your Anomaly folder&gt;\bin\AnomalyCoopDX11AVX.exe, Title: Anomaly Coop, Start in: leave as it is (the bin folder).
-For DirectX 12, add AnomalyCoopDX12AVX.exe as a second entry. When launching directly from MO2, select the matching executable and press Run.
+OK, then pick "Anomaly Coop" in the list at the top right and press Run. Same for every player.
 
 MO2 - Tools - Executables... (Ctrl+E) - "+" - Add from file... - &lt;папка Anomaly&gt;\bin\AnomalyCoopDX11AVX.exe, Title: Anomaly Coop, Start in: оставьте как есть (папка bin).
-Для DirectX 12 добавьте отдельную запись с AnomalyCoopDX12AVX.exe. При прямом запуске из MO2 выберите нужную версию и нажмите Run.</description>
+OK, затем выберите "Anomaly Coop" в списке справа вверху и нажмите Run. Так же у каждого игрока.</description>
               <conditionFlags><flag name="step_exe">On</flag></conditionFlags>
               <typeDescriptor><type name="Required"/></typeDescriptor>
             </plugin>
@@ -446,7 +446,7 @@ MO2 - Tools - Executables... (Ctrl+E) - "+" - Add from file... - &lt;папка 
         <dependencies operator="And"><flagDependency flag="part" value="engine"/><flagDependency flag="exe" value="copy"/></dependencies>
         <files>
           <folder source="Anomaly Coop - Engine\gamedata" destination="gamedata" priority="0"/>
-          <folder source="Anomaly Coop - Engine\bin" destination="exe_copy" priority="0"/>
+          <file source="Anomaly Coop - Engine\bin\AnomalyCoopDX11AVX.exe" destination="exe_copy\AnomalyCoopDX11AVX.exe" priority="0"/>
         </files>
       </pattern>
       <pattern>

@@ -34,8 +34,6 @@ size_t log_lines_with(std::string_view part)
 	return size_t(std::count_if(g_log.begin(), g_log.end(), [part](const std::string& l) { return l.find(part) != std::string::npos; }));
 }
 
-// PRODUCTION_ONLINE_SET_WIRE
-
 namespace npc_fixture
 {
 using coop::EntityUp;
@@ -45,9 +43,6 @@ using coop::Reader;
 using coop::Where;
 using coop::Writer;
 using coop::kHostPeer;
-using coop::kNoLevel;
-using coop::Lane;
-using coop::OnlineSetCompleteMsg;
 using u8 = uint8_t;
 using u16 = uint16_t;
 using u32 = uint32_t;
@@ -114,7 +109,6 @@ struct CSE_ALifeObject : CSE_Abstract
 struct CSE_ALifeDynamicObject : CSE_ALifeObject
 {
 	u32 m_tNodeID = 0;
-	u16 m_tSpawnID = 1;
 	bool m_bOnline = false;
 	std::string s_name = "fixture";
 	Fvector o_Position, o_Angle;
@@ -125,16 +119,8 @@ struct CSE_ALifeDynamicObject : CSE_ALifeObject
 	const char* name_replace() const { return "fixture"; }
 	void Spawn_Read(NET_Packet&) {}
 };
-struct CSE_ALifeCreatureAbstract : CSE_ALifeDynamicObject
-{
-	bool alive = true;
-	bool g_Alive() const { return alive; }
-};
-struct CSE_ALifeCreatureActor : CSE_ALifeCreatureAbstract {};
-struct CSE_ALifeMonsterAbstract : CSE_ALifeCreatureAbstract { u16 m_group_id = kNoId; };
-struct CSE_ALifeTrader : CSE_ALifeDynamicObject {};
-struct CSE_ALifeGroupAbstract { virtual ~CSE_ALifeGroupAbstract() = default; };
-struct FixtureAggregate : CSE_ALifeMonsterAbstract, CSE_ALifeGroupAbstract {};
+struct CSE_ALifeCreatureActor : CSE_ALifeDynamicObject {};
+struct CSE_ALifeMonsterAbstract : CSE_ALifeDynamicObject { u16 m_group_id = kNoId; };
 struct CSE_ALifeOnlineOfflineGroup : CSE_ALifeDynamicObject
 {
 	std::map<u16, CSE_ALifeMonsterAbstract*> members;
@@ -163,9 +149,7 @@ struct xrServer
 	void initial_spawn(CSE_Abstract* E, xrClientData* CL);
 	void Perform_connect_spawn(CSE_Abstract* E, xrClientData* CL, NET_Packet& P);
 } server;
-struct CGameObject { std::string section = "fixture"; const std::string& cNameSect() const { return section; } };
-struct FixtureObjects { CGameObject* net_Find(u16 id); };
-struct FixtureLevel { bool bReady = false; xrServer* Server = &server; FixtureObjects Objects; };
+struct FixtureLevel { bool bReady = false; xrServer* Server = &server; };
 FixtureLevel level;
 FixtureLevel* g_pGameLevel = &level;
 FixtureLevel& Level() { return *g_pGameLevel; }
@@ -178,12 +162,9 @@ struct FixtureAlife
 	unsigned switches = 0;
 	unsigned object_reads = 0;
 	unsigned removes = 0, adds = 0;
-	std::vector<bool> registry_removes, registry_adds;
 
 	FixtureAlife& graph() { return *this; }
 	FixtureAlife& objects() { return *this; }
-	auto begin() const { return registered.begin(); }
-	auto end() const { return registered.end(); }
 	FixtureAlife& server() { return *this; }
 	CSE_ALifeCreatureActor* actor() { return &local_actor; }
 	CSE_ALifeDynamicObject* object(u16 id, bool)
@@ -202,7 +183,6 @@ struct FixtureAlife
 		registered.emplace(e->ID, e);
 	}
 	void switch_online(CSE_ALifeDynamicObject* e) { ++switches; e->m_bOnline = true; }
-	void switch_offline(CSE_ALifeDynamicObject* e) { e->switch_offline(); }
 	// CALifeSwitchManager's pair a squad's switch uses for each member (alife_switch_manager.cpp): defined below the commit hooks
 	void remove_online(CSE_ALifeDynamicObject* e, bool update_registries);
 	void add_online(CSE_ALifeDynamicObject* e, bool update_registries);
@@ -226,19 +206,13 @@ struct FixtureAi
 FixtureAi ai() { return {}; }
 FixtureAlife& alife_rw() { return alife; }
 
-namespace squad { bool bound(const CSE_ALifeOnlineOfflineGroup&); }
-// PRODUCTION_SQUAD_BOUND
-
 struct Manager
 {
 	bool running = false;
 	uint8_t roles = 0;
 	u32 clock = 0;
 	bool active() const { return running; }
-	bool is_live_client() const { return running && coop::has(roles, coop::ProcessRole::Mirror); }
 	u32 now_ms() const { return clock; }
-	struct Session { u32 world_epoch() const { return 7; } };
-	Session& session() { static Session s; return s; }
 };
 Manager& mgr() { static Manager manager; return manager; }
 bool is_map_server() { return coop::has(mgr().roles, coop::ProcessRole::MapServer); }
@@ -258,7 +232,6 @@ u16 proxy_of_peer(PeerId peer)
 	return it == proxies.end() ? kNoId : it->second;
 }
 u16 to_local(u16 id) { return id; }
-u16 to_host(u16 id) { return id; }
 }
 using join::kMaxPeerSlots;
 
@@ -308,7 +281,6 @@ void client_unadopt(u16) { CHECK(false); }
 void up_member(u16, u16, bool) {}
 void up_item_facts(u16) {}
 u16 echo_now() { return reconcile::kNoEcho; }
-u16 my_level() { return 3; }
 }
 
 struct LevelSide
@@ -347,7 +319,7 @@ struct CGameObject;
 namespace world
 {
 bool is_player_proxy(u16 id) { return id == kOldParent; }
-bool is_player_character(const CSE_Abstract* e) { return smart_cast<const CSE_ALifeCreatureActor*>(e) != nullptr; }
+bool is_player_character(const CSE_Abstract*) { return false; }
 CGameObject* object_here(u16 id); // a body of entities::local_bodies; defined below them
 // PRODUCTION_ALIFE_ENTITY
 }
@@ -356,12 +328,10 @@ namespace spawn_commit
 using namespace coop::spawn_commit;
 // PRODUCTION_COMMIT_DECLARATIONS
 void forget(u16 id);
-void repair_mirror(CSE_ALifeDynamicObject* e, bool confirmed = false);
 }
 namespace entities
 {
 void host_on_switch(CSE_ALifeDynamicObject* entity, bool online);
-bool client_wants_online(u16 id);
 }
 void F_entity_Destroy(CSE_Abstract* e) { CHECK(e == nullptr); }
 namespace spawn_commit
@@ -380,40 +350,28 @@ void xrServer::initial_spawn(CSE_Abstract* E, xrClientData* CL)
 // PRODUCTION_CONNECT_SPAWN
 // The stock pair: remove_online cancels the attempt first (forget) and takes the body; add_online seals a new attempt around
 // Process_spawn, with the local client of a level that is up.
-void FixtureAlife::remove_online(CSE_ALifeDynamicObject* e, bool update_registries)
+void FixtureAlife::remove_online(CSE_ALifeDynamicObject* e, bool)
 {
 	++removes;
-	registry_removes.push_back(update_registries);
 	spawn_commit::forget(e->ID);
 	e->m_bOnline = false;
 }
 void FixtureAlife::add_online(CSE_ALifeDynamicObject* e, bool update_registries)
 {
 	++adds;
-	registry_adds.push_back(update_registries);
 	spawn_commit::SwitchScope scope(e, update_registries);
 	e->m_bOnline = true;
 	npc_fixture::server.initial_spawn(e, &npc_fixture::server.local); // FixtureAlife::server() is the ALife's own accessor
 }
-namespace writing { std::set<u16> local; unsigned queries = 0; bool writes(u16 id) { ++queries; return local.count(id) != 0; } }
-namespace net
-{
-void client_send(coop::Msg, const Writer&) {}
-std::vector<std::pair<Msg, std::vector<u8>>> outbound;
-void host_send(PeerId, Msg type, const Writer& w, Lane = Lane::Reliable) { outbound.emplace_back(type, w.data()); }
-}
+namespace writing { bool writes(u16) { return false; } }
+namespace net { void client_send(coop::Msg, const Writer&) {} }
 namespace requests
 {
-std::set<u16> leases;
-unsigned lease_queries = 0;
-bool client_lease_waiting(u16 id) { ++lease_queries; return leases.count(id) != 0; }
 bool read_clone_initial(Reader&, u16, std::vector<u8>&) { return true; }
 bool stage_clone_initial(CSE_ALifeDynamicObject*, const std::vector<u8>&, bool = false) { return true; }
 bool clone_activate(u16) { return true; }
 void clone_finish(u16, bool) {}
 }
-
-namespace events { bool client_parent_pending(u16) { return false; } }
 
 namespace entities
 {
@@ -426,14 +384,7 @@ bool spawn_group = false;
 CSE_ALifeDynamicObject normal_spawn;
 CSE_ALifeOnlineOfflineGroup group_spawn;
 CSE_Abstract* F_entity_Create(const char*) { return spawn_group ? &group_spawn : &normal_spawn; }
-bool update_revives = false;
-void apply_update(CSE_ALifeDynamicObject* e, const NET_Packet&)
-{
-	if (auto* creature = smart_cast<CSE_ALifeCreatureAbstract*>(e); update_revives && creature) creature->alive = true;
-}
-void place_offline(CSE_ALifeDynamicObject*, const Fvector&, const Fvector&, u32, u16) {}
-void write_switch(Writer& w, CSE_ALifeDynamicObject* e, bool) { w.u16(e->ID); }
-u64 g_host_switches = 0;
+void apply_update(CSE_ALifeDynamicObject*, const NET_Packet&) {}
 void bring_child_online(CSE_ALifeDynamicObject* e) { alife.switch_online(e); }
 void client_on_destroy(PeerId, Reader&) { CHECK(false); }
 // every fixture spawn is new here: nothing is replaced, every clone state is empty
@@ -446,51 +397,20 @@ bool mirror_log_allowed() { return false; }
 bool log_allowed(unsigned&) { return false; }
 struct { void add(u16, unsigned) {} void done(u16) {} } g_id_retry;
 std::set<u16> g_refetched, g_online;
-std::map<u16, unsigned> g_tracks;
-void drop_dead_unbound(CSE_ALifeOnlineOfflineGroup&) {}
-bool client_wants_online(u16 id) { return g_online.count(id) != 0; }
 unsigned g_missing, g_mirror_stale, g_mirror_log_info, g_mirror_online_now, g_mirror_with_holder, g_mirror_broken_holder,
     g_client_spawns, g_stale_spawns, g_replaced;
 
 // PRODUCTION_SPAWN
-
-// The fixture has only the stored header fields; the production hash handler decides when and how to reconcile them.
-int g_coop_reconcile = 1;
-reconcile::Watch g_rc_watch;
-reconcile::Watch g_rc_body_watch;
-reconcile::Queue g_rc_repairs;
-struct { u64 compared = 0, differed = 0, rosters_asked = 0, rosters_in = 0; } g_rc;
-u32 g_rc_log = 0;
-struct { u32 dwPrecacheFrame = 0; } Device;
-bool world_up() { return mgr().active(); }
-bool row_of(CSE_ALifeDynamicObject* e, reconcile::Row& r)
-{
-	r.id = e->ID;
-	r.parent = e->ID_Parent;
-	r.online = online_here(e);
-	const auto* c = smart_cast<const CSE_ALifeCreatureAbstract*>(e);
-	r.alive = !c || c->g_Alive();
-	r.kind = reconcile::kind_of(e->s_name.c_str());
-	return true;
-}
-reconcile::Row mapless_row(CSE_ALifeDynamicObject*, const reconcile::Row& row) { return reconcile::mapless(row); }
-namespace xfer = coop::xfer;
-// PRODUCTION_ROSTER_COLLECT
-// PRODUCTION_ROSTER_HASH
-// PRODUCTION_ROSTER_APPLY
 }
 
 namespace world
 {
-// The fixture body exposes the section identity used by the local receipt check.
+// A fixture body stands for its game object: a non-null address the slices only compare with nullptr.
 CGameObject* object_here(u16 id)
 {
-	static CGameObject body;
-	return entities::local_bodies.count(id) ? &body : nullptr;
+	return entities::local_bodies.count(id) ? reinterpret_cast<CGameObject*>(&entities::local_bodies) : nullptr;
 }
 }
-
-CGameObject* FixtureObjects::net_Find(u16 id) { return world::object_here(id); }
 
 namespace events
 {
@@ -684,15 +604,6 @@ void prepare_commit(const char* name, CSE_ALifeDynamicObject& e)
 	level = {};
 	psNET_direct_connect = false;
 	entities::local_bodies.clear();
-	entities::g_rc_watch.reset();
-	entities::g_rc_body_watch.reset();
-	entities::g_rc_repairs.clear();
-	requests::leases.clear();
-	writing::local.clear();
-	writing::queries = 0;
-	requests::lease_queries = 0;
-	entities::update_revives = false;
-	entities::g_online.clear();
 	entities::switch_reports.clear();
 	g_log.clear();
 	e.ID = kSpawn;
@@ -1207,529 +1118,6 @@ TEST(npc_grant_of_squad_names_the_member_that_keeps_it_unbound_on_map_server)
 	CHECK_EQ(squad.binds, 1u);
 	alife = {};
 }
-
-// Mirrors own their local body attempt, never the authority's online decision.
-void check_mirror_body_receipt(const char* name)
-{
-	CSE_ALifeMonsterAbstract e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	{
-		entities::ClientApply remote;
-		alife.add_online(&e, true);
-	}
-	NET_Packet first = last_local_packet(e.ID);
-	REQUIRE(spawn_commit::ticket(first).token != 0);
-	const u64 token = spawn_commit::ticket(first).token;
-	spawn_commit::frame(); // Still queued: no duplicate body request.
-	CHECK_EQ(alife.adds, 1u);
-	{ spawn_commit::Receipt refused(first); CHECK(!refused.stale()); }
-	spawn_commit::frame();
-	CHECK(e.m_bOnline);
-	CHECK(entities::g_online.count(e.ID) != 0);
-	CHECK_EQ(alife.adds, 2u);
-	CHECK_EQ(alife.removes, 1u);
-	CHECK(entities::switch_reports.empty());
-	NET_Packet retry = last_local_packet(e.ID);
-	REQUIRE(spawn_commit::ticket(retry).token != token);
-	{ spawn_commit::Receipt stale(first); CHECK(stale.stale()); stale.succeed(); }
-	answer(e.ID, true);
-	spawn_commit::frame();
-	CHECK(e.m_bOnline);
-	CHECK(entities::local_bodies.count(e.ID) != 0);
-	CHECK(spawn_commit::g_pending.empty());
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_mirror_receipt_recovers_coop_client) { check_mirror_body_receipt("coop_client"); }
-TEST(npc_mirror_receipt_recovers_server_client) { check_mirror_body_receipt("server_client"); }
-
-void check_mirror_body_retry_bound(const char* name)
-{
-	CSE_ALifeMonsterAbstract e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	{
-		entities::ClientApply remote;
-		alife.add_online(&e, true);
-	}
-	for (u32 attempt = 0; attempt <= kRetries; ++attempt)
-	{
-		answer(e.ID, false);
-		spawn_commit::frame();
-	}
-	CHECK_EQ(alife.adds, kRetries + 1);
-	for (unsigned frame = 0; frame < 20; ++frame) { spawn_commit::repair_mirror(&e); spawn_commit::frame(); }
-	CHECK_EQ(alife.adds, kRetries + 1);
-	CHECK(e.m_bOnline);
-	CHECK(entities::g_online.count(e.ID) != 0);
-	CHECK(entities::switch_reports.empty());
-	spawn_commit::reset();
-}
-TEST(npc_mirror_permanent_failure_stops_coop_client) { check_mirror_body_retry_bound("coop_client"); }
-TEST(npc_mirror_permanent_failure_stops_server_client) { check_mirror_body_retry_bound("server_client"); }
-
-void check_mirror_confirmed_body(const char* name)
-{
-	CSE_ALifeMonsterAbstract e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	// The ALife record says online, but its local game object was lost.
-	NET_Packet update;
-	entities::apply_switch(&e, true, {}, {}, 0, 0, &update);
-	CHECK_EQ(alife.adds, 1u);
-	REQUIRE(spawn_commit::pending(&e) != nullptr);
-	entities::apply_switch(&e, true, {}, {}, 0, 0, &update);
-	CHECK_EQ(alife.adds, 1u); // Repeated online must not race the queued local body.
-	for (u32 attempt = 0; attempt <= kRetries; ++attempt)
-	{
-		answer(e.ID, false);
-		spawn_commit::frame();
-	}
-	const u32 spent = alife.adds;
-	// A later authority confirmation can recover after a temporary refusal, without an offline switch.
-	entities::apply_switch(&e, true, {}, {}, 0, 0, &update);
-	CHECK_EQ(alife.adds, spent + 1);
-	answer(e.ID, true);
-	spawn_commit::frame();
-	CHECK_EQ(entities::local_bodies.count(e.ID), size_t{1});
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_mirror_confirmed_online_recovers_coop_client) { check_mirror_confirmed_body("coop_client"); }
-TEST(npc_mirror_confirmed_online_recovers_server_client) { check_mirror_confirmed_body("server_client"); }
-
-void check_mirror_connection_attempt(const char* name)
-{
-	CSE_ALifeMonsterAbstract e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	// A save already marked this entity online; no add_online scope precedes the connection spawn.
-	NET_Packet initial = connect_spawn(e, true);
-	REQUIRE(spawn_commit::ticket(initial).token != 0);
-	NET_Packet update;
-	entities::apply_switch(&e, true, {}, {}, 0, 0, &update);
-	CHECK_EQ(alife.adds, 0u); // The connection's own pending packet protects it from another spawn.
-	{ spawn_commit::Receipt receipt(initial); entities::local_bodies.insert(e.ID); receipt.succeed(); }
-	spawn_commit::frame();
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_mirror_connection_tracks_coop_client) { check_mirror_connection_attempt("coop_client"); }
-TEST(npc_mirror_connection_tracks_server_client) { check_mirror_connection_attempt("server_client"); }
-
-void check_full_online_preserves_squad(const char* name)
-{
-	CSE_ALifeOnlineOfflineGroup squad;
-	CSE_ALifeMonsterAbstract first, last;
-	prepare_squad(name, squad, first, last);
-	net::outbound.clear();
-	const u64 before_switches = entities::g_host_switches;
-	entities::host_send_online_to(2);
-	CHECK_EQ(entities::g_host_switches - before_switches, u64{1});
-	std::vector<u16> switches, listed;
-	for (const auto& message : net::outbound)
-	{
-		Reader r(message.second.data(), message.second.size());
-		if (message.first == Msg::EntitySwitch) switches.push_back(r.u16());
-		if (message.first == Msg::OnlineSetComplete)
-		{
-			OnlineSetCompleteMsg complete;
-			REQUIRE(complete.read(r));
-			listed = complete.ids;
-		}
-	}
-	CHECK(switches == std::vector<u16>{squad.ID});
-	std::sort(listed.begin(), listed.end());
-	std::vector<u16> all{squad.ID, first.ID, last.ID};
-	std::sort(all.begin(), all.end());
-	CHECK(listed == all); // Completeness must still protect every online member from removal.
-}
-TEST(npc_full_online_preserves_squad_coop_host) { check_full_online_preserves_squad("coop_host"); }
-TEST(npc_full_online_preserves_squad_map_server) { check_full_online_preserves_squad("map_server"); }
-
-void check_mirror_cancelled_attempts(const char* name)
-{
-	for (unsigned cancellation = 0; cancellation != 5; ++cancellation)
-	{
-		CSE_ALifeMonsterAbstract e, replacement;
-		prepare_commit(name, e);
-		level.bReady = true;
-		entities::g_online.insert(e.ID);
-		{ entities::ClientApply remote; alife.add_online(&e, true); }
-		NET_Packet old = last_local_packet(e.ID);
-		REQUIRE(spawn_commit::ticket(old).token != 0);
-		{ spawn_commit::Receipt refused(old); }
-		if (cancellation == 0) entities::g_online.erase(e.ID);
-		if (cancellation == 1) e.alive = false;
-		if (cancellation == 2) { replacement.ID = e.ID; alife.registered[e.ID] = &replacement; server.entities[e.ID] = &replacement; }
-		if (cancellation == 3) ++e.m_tSpawnID;
-		if (cancellation == 4) spawn_commit::reset();
-		spawn_commit::frame();
-		CHECK_EQ(alife.adds, 1u);
-		CHECK(spawn_commit::g_pending.empty());
-		{ spawn_commit::Receipt stale(old); CHECK(stale.stale()); }
-		CHECK(entities::switch_reports.empty());
-	}
-}
-TEST(npc_mirror_cancelled_attempts_coop_client) { check_mirror_cancelled_attempts("coop_client"); }
-TEST(npc_mirror_cancelled_attempts_server_client) { check_mirror_cancelled_attempts("server_client"); }
-
-void check_mirror_existing_body_survives_repeat(const char* name)
-{
-	CSE_ALifeMonsterAbstract e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	entities::local_bodies.insert(e.ID);
-	NET_Packet repeat = connect_spawn(e, true);
-	// The identity gate refuses this repeat because the existing living body already owns the ID.
-	{ spawn_commit::Receipt refused(repeat); }
-	spawn_commit::frame();
-	CHECK_EQ(alife.removes, 0u);
-	CHECK_EQ(alife.adds, 0u);
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_mirror_existing_body_survives_repeat_coop_client) { check_mirror_existing_body_survives_repeat("coop_client"); }
-TEST(npc_mirror_existing_body_survives_repeat_server_client) { check_mirror_existing_body_survives_repeat("server_client"); }
-
-void check_mirror_does_not_revive_dead_record(const char* name)
-{
-	CSE_ALifeMonsterAbstract e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	e.alive = false;
-	entities::update_revives = true; // An earlier positive switch can contain living-state bytes.
-	NET_Packet stale_update;
-	entities::apply_switch(&e, true, {}, {}, 0, 0, &stale_update);
-	spawn_commit::frame();
-	CHECK(!e.alive);
-	CHECK_EQ(alife.adds, 0u);
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_mirror_dead_record_stays_dead_coop_client) { check_mirror_does_not_revive_dead_record("coop_client"); }
-TEST(npc_mirror_dead_record_stays_dead_server_client) { check_mirror_does_not_revive_dead_record("server_client"); }
-
-void check_mirror_squad_member_retry(const char* name)
-{
-	for (bool left : {false, true})
-	{
-		CSE_ALifeOnlineOfflineGroup squad;
-		CSE_ALifeMonsterAbstract first, last;
-		prepare_squad(name, squad, first, last);
-		level.bReady = true;
-		entities::local_bodies.insert(first.ID);
-		entities::g_online = {squad.ID, first.ID, last.ID};
-		{ entities::ClientApply remote; alife.add_online(&last, false); }
-		answer(last.ID, false);
-		if (left) { squad.members.erase(last.ID); last.m_group_id = kNoId; }
-		spawn_commit::frame();
-		CHECK_EQ(alife.adds, 2u);
-		CHECK_EQ(alife.removes, 1u);
-		CHECK_EQ(alife.registry_removes.back(), left);
-		CHECK_EQ(alife.registry_adds.back(), left);
-		CHECK(squad.m_bOnline);
-		CHECK_EQ(first.m_group_id, squad.ID);
-		CHECK(entities::local_bodies.count(first.ID) != 0);
-		CHECK_EQ(squad.members.count(last.ID), left ? size_t{0} : size_t{1});
-		answer(last.ID, true);
-		spawn_commit::frame();
-		CHECK(entities::switch_reports.empty());
-	}
-}
-TEST(npc_mirror_squad_member_retry_coop_client) { check_mirror_squad_member_retry("coop_client"); }
-TEST(npc_mirror_squad_member_retry_server_client) { check_mirror_squad_member_retry("server_client"); }
-
-void check_mirror_static_trader_retry(const char* name)
-{
-	CSE_ALifeTrader e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	NET_Packet update;
-	entities::apply_switch(&e, true, {}, {}, 0, 0, &update);
-	REQUIRE(spawn_commit::pending(&e) != nullptr);
-	answer(e.ID, false);
-	spawn_commit::frame();
-	answer(e.ID, true);
-	spawn_commit::frame();
-	CHECK(e.m_bOnline);
-	CHECK(entities::local_bodies.count(e.ID) != 0);
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_mirror_static_trader_retry_coop_client) { check_mirror_static_trader_retry("coop_client"); }
-TEST(npc_mirror_static_trader_retry_server_client) { check_mirror_static_trader_retry("server_client"); }
-
-void hash_npc(CSE_ALifeDynamicObject& e, bool authority_online, u32 clock)
-{
-	mgr().clock = clock;
-	reconcile::Row row;
-	entities::row_of(&e, row);
-	row.online = authority_online;
-	Writer packet;
-	reconcile::write(packet, reconcile::hash_bucket(coop::xfer::bucket_of(e.ID), {row}));
-	Reader r(packet.ptr(), packet.size());
-	entities::client_on_hash(kHostPeer, r);
-}
-void confirm_online(CSE_ALifeDynamicObject& e, bool online)
-{
-	if (online) entities::g_online.insert(e.ID); else entities::g_online.erase(e.ID);
-	NET_Packet update;
-	entities::apply_switch(&e, online, {}, {}, 0, 0, &update);
-}
-void check_roster_missing_static_trader(const char* name)
-{
-	CSE_ALifeTrader e;
-	prepare_commit(name, e);
-	level.bReady = true;
-	entities::g_online.insert(e.ID);
-	hash_npc(e, true, 0); // Flag-only digest matches, but the live trader has no local body and no snapshot stream.
-	reconcile::Action ask;
-	REQUIRE(entities::g_rc_repairs.pop(ask));
-	CHECK_EQ(ask.id, e.ID);
-	CHECK_EQ(ask.what, u8{reconcile::Switch});
-	confirm_online(e, true);
-	hash_npc(e, true, 1); // A matching digest while the local packet waits must preserve the repair backoff.
-	CHECK(!entities::g_rc_repairs.pop(ask));
-	for (u32 attempt = 0; attempt <= kRetries; ++attempt) { answer(e.ID, false); spawn_commit::frame(); }
-	hash_npc(e, true, 2);
-	CHECK(!entities::g_rc_repairs.pop(ask));
-	hash_npc(e, true, reconcile::kRepairWaitMs);
-	REQUIRE(entities::g_rc_repairs.pop(ask));
-	confirm_online(e, true);
-	answer(e.ID, true);
-	spawn_commit::frame();
-	hash_npc(e, true, reconcile::kRepairWaitMs + 1);
-	CHECK(!entities::g_rc_repairs.pop(ask));
-	CHECK_EQ(entities::g_rc_body_watch.repairing(), size_t{0});
-	CHECK(entities::local_bodies.count(e.ID) != 0);
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_roster_missing_static_trader_coop_client) { check_roster_missing_static_trader("coop_client"); }
-TEST(npc_roster_missing_static_trader_server_client) { check_roster_missing_static_trader("server_client"); }
-
-void check_roster_offline_confirmation(const char* name)
-{
-	for (bool local_online : {false, true})
-	{
-		CSE_ALifeTrader e;
-		prepare_commit(name, e);
-		level.bReady = true;
-		e.m_bOnline = local_online;
-		entities::g_online.insert(e.ID); // A stale local vote must not disappear behind an offline/offline digest match.
-		hash_npc(e, false, 0);
-		if (local_online)
-		{
-			reconcile::Row offline;
-			entities::row_of(&e, offline);
-			offline.online = false;
-			Writer packet;
-			reconcile::write_roster(packet, coop::xfer::bucket_of(e.ID), {offline});
-			Reader r(packet.ptr(), packet.size());
-			entities::client_on_roster(kHostPeer, r); // A genuine flag mismatch uses the complete roster path first.
-		}
-		reconcile::Action ask;
-		REQUIRE(entities::g_rc_repairs.pop(ask));
-		CHECK_EQ(ask.what, u8{reconcile::Switch});
-		confirm_online(e, false);
-		CHECK(!entities::client_wants_online(e.ID));
-		CHECK(!e.m_bOnline);
-		CHECK_EQ(alife.adds, 0u);
-		hash_npc(e, false, reconcile::kRepairWaitMs);
-		CHECK(!entities::g_rc_repairs.pop(ask));
-	}
-}
-TEST(npc_roster_offline_confirmation_coop_client) { check_roster_offline_confirmation("coop_client"); }
-TEST(npc_roster_offline_confirmation_server_client) { check_roster_offline_confirmation("server_client"); }
-
-void check_bound_group_missing_member_confirmation(const char* name)
-{
-	CSE_ALifeOnlineOfflineGroup group;
-	CSE_ALifeMonsterAbstract first, last;
-	prepare_squad(name, group, first, last);
-	level.bReady = true;
-	entities::local_bodies.insert(first.ID);
-	entities::g_online.insert(group.ID);
-	NET_Packet update;
-	entities::apply_group_switch(group, true, {}, {}, 0, 0, update);
-	CHECK_EQ(alife.adds, 1u);
-	CHECK_EQ(alife.removes, 1u);
-	CHECK(group.m_bOnline);
-	CHECK_EQ(group.members.size(), size_t{2});
-	CHECK_EQ(first.m_group_id, group.ID);
-	CHECK_EQ(last.m_group_id, group.ID);
-	CHECK(entities::local_bodies.count(first.ID) != 0);
-	entities::apply_group_switch(group, true, {}, {}, 0, 0, update);
-	CHECK_EQ(alife.adds, 1u); // Do not race an existing local packet for the missing member.
-	answer(last.ID, true);
-	spawn_commit::frame();
-	CHECK(entities::switch_reports.empty());
-}
-TEST(npc_bound_group_missing_member_confirmation_coop_client) { check_bound_group_missing_member_confirmation("coop_client"); }
-TEST(npc_bound_group_missing_member_confirmation_server_client) { check_bound_group_missing_member_confirmation("server_client"); }
-
-void check_mirror_aggregate_has_no_body_attempt(const char* name)
-{
-	FixtureAggregate group;
-	prepare_commit(name, group);
-	level.bReady = true;
-	entities::g_online.insert(group.ID);
-	NET_Packet update;
-	entities::apply_switch(&group, true, {}, {}, 0, 0, &update);
-	CHECK_EQ(alife.adds, 0u);
-	CHECK_EQ(alife.removes, 0u);
-	CHECK(spawn_commit::g_pending.empty());
-}
-TEST(npc_mirror_aggregate_has_no_body_attempt_coop_client) { check_mirror_aggregate_has_no_body_attempt("coop_client"); }
-TEST(npc_mirror_aggregate_has_no_body_attempt_server_client) { check_mirror_aggregate_has_no_body_attempt("server_client"); }
-
-void check_roster_body_confirmation_backoff(const char* name)
-{
-	CSE_ALifeTrader e;
-	prepare_commit(name, e);
-	entities::g_online.insert(e.ID);
-	reconcile::Action ask;
-	const u32 wait = reconcile::kRepairWaitMs;
-	for (u32 clock : {u32{0}, wait, 3 * wait})
-	{
-		hash_npc(e, true, clock);
-		REQUIRE(entities::g_rc_repairs.pop(ask));
-		CHECK_EQ(ask.what, u8{reconcile::Switch});
-		hash_npc(e, true, clock + 1);
-		CHECK(!entities::g_rc_repairs.pop(ask));
-	}
-	hash_npc(e, true, 6 * wait);
-	CHECK(!entities::g_rc_repairs.pop(ask)); // The second retry waits four base intervals; digest matches never reset it.
-	hash_npc(e, true, 7 * wait);
-	CHECK(entities::g_rc_repairs.pop(ask));
-	CHECK_EQ(alife.adds, 0u); // A roster discrepancy only asks; no local or world decision occurs in this handler.
-}
-TEST(npc_roster_body_confirmation_backoff_coop_client) { check_roster_body_confirmation_backoff("coop_client"); }
-TEST(npc_roster_body_confirmation_backoff_server_client) { check_roster_body_confirmation_backoff("server_client"); }
-
-void check_roster_body_confirmation_exclusions(const char* name)
-{
-	for (unsigned exclusion = 0; exclusion != 9; ++exclusion)
-	{
-		CSE_ALifeMonsterAbstract npc;
-		CSE_ALifeCreatureActor player;
-		CSE_ALifeOnlineOfflineGroup squad;
-		FixtureAggregate aggregate;
-		CSE_ALifeDynamicObject item;
-		CSE_ALifeDynamicObject* e = &npc;
-		if (exclusion == 1) e = &player;
-		if (exclusion == 2) e = &squad;
-		if (exclusion == 3) e = &aggregate;
-		if (exclusion == 4) e = &item;
-		prepare_commit(name, *e);
-		entities::g_online.insert(e->ID);
-		if (exclusion == 0) npc.alive = false;
-		if (exclusion == 5) e->ID_Parent = kOldParent;
-		if (exclusion == 6) requests::leases.insert(e->ID);
-		if (exclusion == 7) writing::local.insert(e->ID);
-		if (exclusion == 8) entities::local_bodies.insert(e->ID);
-		hash_npc(*e, true, 0);
-		hash_npc(*e, true, reconcile::kRepairWaitMs);
-		reconcile::Action ask;
-		CHECK(!entities::g_rc_repairs.pop(ask));
-		CHECK_EQ(alife.adds, 0u);
-	}
-}
-TEST(npc_roster_body_confirmation_exclusions_coop_client) { check_roster_body_confirmation_exclusions("coop_client"); }
-TEST(npc_roster_body_confirmation_exclusions_server_client) { check_roster_body_confirmation_exclusions("server_client"); }
-
-TEST(npc_roster_body_confirmation_does_not_change_authorities)
-{
-	for (const char* name : {"coop_host", "map_server", "world_server", "none"})
-	{
-		CSE_ALifeTrader e;
-		prepare_commit(name, e);
-		entities::g_online.insert(e.ID);
-		hash_npc(e, true, 0);
-		hash_npc(e, true, reconcile::kRepairWaitMs);
-		reconcile::Action ask;
-		CHECK(!entities::g_rc_repairs.pop(ask));
-		CHECK_EQ(alife.adds, 0u);
-	}
-}
-
-void roster_npc(u8 bucket, const std::vector<reconcile::Row>& rows)
-{
-	Writer packet;
-	reconcile::write_roster(packet, bucket, rows);
-	Reader r(packet.ptr(), packet.size());
-	entities::client_on_roster(kHostPeer, r);
-}
-void check_body_confirmation_does_not_throttle_full_repair(const char* name)
-{
-	for (bool gone : {false, true})
-	{
-		CSE_ALifeTrader e;
-		prepare_commit(name, e);
-		entities::g_online.insert(e.ID);
-		hash_npc(e, true, 0);
-		reconcile::Action ask;
-		REQUIRE(entities::g_rc_repairs.pop(ask)); // The lightweight confirmation was already sent.
-		mgr().clock = 1;
-		reconcile::Row host;
-		entities::row_of(&e, host);
-		host.kind ^= 1;
-		roster_npc(coop::xfer::bucket_of(e.ID), gone ? std::vector<reconcile::Row>{} : std::vector<reconcile::Row>{host});
-		REQUIRE(entities::g_rc_repairs.pop(ask));
-		CHECK_EQ(ask.id, e.ID);
-		CHECK((ask.what & (gone ? reconcile::Gone : reconcile::Replace)) != 0);
-		CHECK(!entities::g_rc_repairs.pop(ask));
-	}
-}
-TEST(npc_body_confirmation_preserves_full_repair_coop_client) { check_body_confirmation_does_not_throttle_full_repair("coop_client"); }
-TEST(npc_body_confirmation_preserves_full_repair_server_client) { check_body_confirmation_does_not_throttle_full_repair("server_client"); }
-
-void check_mixed_bucket_keeps_body_confirmation(const char* name)
-{
-	CSE_ALifeTrader npc;
-	CSE_ALifeDynamicObject other;
-	prepare_commit(name, npc);
-	entities::g_online.insert(npc.ID);
-	other.ID = npc.ID + coop::xfer::kBuckets;
-	other.m_bOnline = true;
-	alife.registered[other.ID] = &other;
-	std::vector<reconcile::Row> host(2);
-	entities::row_of(&npc, host[0]);
-	entities::row_of(&other, host[1]);
-	host[1].kind ^= 1;
-	const u8 bucket = coop::xfer::bucket_of(npc.ID);
-	Writer packet;
-	reconcile::write(packet, reconcile::hash_bucket(bucket, host));
-	Reader r(packet.ptr(), packet.size());
-	entities::client_on_hash(kHostPeer, r);
-	CHECK_EQ(entities::g_rc_repairs.size(), size_t{0}); // A differing digest first obtains the complete roster.
-	entities::g_rc_repairs.clear();
-	roster_npc(bucket, host);
-	reconcile::Action ask;
-	REQUIRE(entities::g_rc_repairs.pop(ask));
-	CHECK_EQ(ask.id, other.ID);
-	CHECK((ask.what & reconcile::Replace) != 0);
-	REQUIRE(entities::g_rc_repairs.pop(ask));
-	CHECK_EQ(ask.id, npc.ID);
-	CHECK_EQ(ask.what, u8{reconcile::Switch}); // The unrelated mismatch must not hide this body's absence.
-}
-TEST(npc_mixed_bucket_keeps_body_confirmation_coop_client) { check_mixed_bucket_keeps_body_confirmation("coop_client"); }
-TEST(npc_mixed_bucket_keeps_body_confirmation_server_client) { check_mixed_bucket_keeps_body_confirmation("server_client"); }
-
-void check_body_confirmation_ignores_inventory_lookups(const char* name)
-{
-	CSE_ALifeDynamicObject item;
-	prepare_commit(name, item);
-	entities::g_online.insert(item.ID);
-	hash_npc(item, true, 0);
-	CHECK_EQ(writing::queries, 0u);
-	CHECK_EQ(requests::lease_queries, 0u);
-	CHECK(entities::g_rc_repairs.size() == 0);
-}
-TEST(npc_body_confirmation_skips_inventory_coop_client) { check_body_confirmation_ignores_inventory_lookups("coop_client"); }
-TEST(npc_body_confirmation_skips_inventory_server_client) { check_body_confirmation_ignores_inventory_lookups("server_client"); }
 
 TEST(npc_untracked_stock_spawn_keeps_connection_bytes)
 {
