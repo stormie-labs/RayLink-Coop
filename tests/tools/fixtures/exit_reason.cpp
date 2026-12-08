@@ -65,6 +65,7 @@ class xrDebug
 {
 public:
 	void (*handler)() = nullptr;
+	auto get_crashhandler() const { return handler; }
 	bool m_silent_fatal = false; // a map server
 	bool silent_fatal() const { return m_silent_fatal; }
 	void do_exit(const std::string& message);

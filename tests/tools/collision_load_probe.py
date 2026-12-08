@@ -80,6 +80,43 @@ struct CObjectSpace {
     void Load(IReader*,build_callback,u64);
 };
 @LOAD@
+// No crash or report in this probe. Only the consumer may enter the terminal path.
+static std::atomic<DWORD> expectedConsumer{};
+[[noreturn]] void worker_failure::Stop(unsigned code,const char* description) {
+    assert(code==(!strcmp(failStage,"indices") ? 0xE0524301u : 0xE0524302u));
+    assert(attemptedIndices);
+    for (const auto& line:messages) fprintf(stderr,"%s\n",line.c_str());
+    fprintf(stderr,"%s\n",description);
+    fflush(stderr);
+    ExitProcess(!temporaryIndices && expectedConsumer==GetCurrentThreadId() ? 94 : 93);
+}
+int failureProbe(const char* stage,const char* mode) {
+    IReader reader;
+    failStage=stage;
+    {
+        MODEL model;
+        if (!strcmp(mode,"plain")) {
+            expectedConsumer=GetCurrentThreadId();
+            model.build_arrays(reader.data.v,4,reader.data.t,2);
+            model.build_tree();
+            return 91;
+        }
+        LevelLoader loader{{0,collision_load::Start()}};
+        loader.Copy(model,reader.data.v,4,reader.data.t,2,nullptr);
+        loader.Queue(model);
+        auto consume=[&] {
+            expectedConsumer=GetCurrentThreadId();
+            model.syncronize();
+            return 92;
+        };
+        if (!strcmp(mode,"worker")) return std::async(std::launch::async,consume).get();
+        if (!strcmp(mode,"query")) return consume();
+        // An abandoned level must still log the failure and join its task.
+    }
+    assert(attemptedIndices && !temporaryIndices);
+    for (const auto& line:messages) fprintf(stderr,"%s\n",line.c_str());
+    return 0;
+}
 unsigned remaps{};
 void __stdcall remap(Point* v,int nv,TRI* t,int nt,void*) {
     assert(nv==4 && nt==2 && !FS.reader->closed);
