@@ -70,19 +70,8 @@ namespace coop
 {
 struct Session
 {
-	void hold_connection(u32 ms) { g_events.push_back("hold " + std::to_string(ms)); }
-};
-struct Manager
-{
-	bool session_up = true;
-	Session session;
-	static Manager& get()
-	{
-		static Manager m;
-		return m;
-	}
-	bool active() const { return session_up; }
-	Session& world_session() { return session; }
+	void seal_transport_hold() {}
+	void hold_transport(u32 ms) { g_events.push_back("hold " + std::to_string(ms)); }
 };
 std::atomic<bool> g_crashed{false};
 
@@ -232,7 +221,8 @@ int main(int argc, char** argv)
 	const std::string s = argc > 1 ? argv[1] : "";
 	CGamePersistent persistent;
 	g_pGamePersistent = &persistent;
-	coop::Manager& m = coop::Manager::get();
+	coop::Session session;
+	coop::g_world_hold.select(&session);
 
 	if (s == "player-deactivates") // a player's game in exclusive fullscreen alt-tabs out
 	{
@@ -291,7 +281,7 @@ int main(int argc, char** argv)
 	}
 	else if (s == "no-session") // single player: the switch runs as in stock, nothing is held
 	{
-		m.session_up = false;
+		coop::g_world_hold.select(nullptr);
 		Device.b_is_Active = TRUE;
 		Device.OnWM_Activate(WA_INACTIVE, 0);
 		expect({"render deactivate"});

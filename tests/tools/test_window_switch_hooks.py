@@ -54,8 +54,10 @@ def switch_runner(module_work):
     device = text(DEVICE)
     assert '#include "coop/coop_device_frames.h"' in device
     frames = text(ENGINE / "xrEngine/coop/coop_device_frames.h")
+    manager = ENGINE / "xrGame/coop/coop_manager.cpp"
     files = {
-        "window_switch_coop.inc": definition(ENGINE / "xrGame/coop/coop_manager.cpp", "void on_blocking_work()\n{"),
+        "window_switch_coop.inc": (definition(manager, "struct WorldHold") + ";\nWorldHold g_world_hold;\n" +
+                                   definition(manager, "void on_blocking_work()\n{")),
         "window_switch_game.inc": definition(ENGINE / "xrGame/GamePersistent.cpp",
                                              "void CGamePersistent::OnWindowSwitchBegin()"),
         "window_switch_device.inc": "\n".join([
