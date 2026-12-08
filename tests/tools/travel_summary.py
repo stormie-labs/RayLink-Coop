@@ -10,8 +10,10 @@ in either order. Neither measures remote clocks or catch-up completion.
 An optional collision timestamp is sampled by the worker after successful
 publication and reported later by the new world's screen. It covers only the
 level collision tree. The independent DX12 geometry timestamp follows the
-close of level.geom and level.geomx, before visual loading. It establishes
-neither GPU completion nor complete T4 readiness. Missing or zero is unknown.
+close of level.geom and level.geomx. The visuals timestamp follows the CPU
+loader's return and close of fsL_VISUALS. It covers the objects read up to
+the first missing index. Details, sectors and deferred textures can follow.
+Neither timestamp establishes GPU or full T4 readiness. Missing or zero is unknown.
 """
 import argparse
 from dataclasses import dataclass
@@ -35,6 +37,7 @@ class Mark:
     reason: str
     collision_ready_qpc: int = 0
     geometry_files_qpc: int = 0
+    visuals_chunk_qpc: int = 0
 
 
 def parse(payload: str) -> Mark:
@@ -46,12 +49,19 @@ def parse(payload: str) -> Mark:
         fields[name] = value
     mark = Mark(int(fields["pid"]), int(fields["seq"]), int(fields["qpc"]), int(fields["freq"]),
                 fields["mode"], fields["role"], int(fields["epoch"]), fields["event"], fields["reason"],
-                int(fields.get("collision_ready_qpc", "0")), int(fields.get("geometry_files_qpc", "0")))
+                int(fields.get("collision_ready_qpc", "0")), int(fields.get("geometry_files_qpc", "0")),
+                int(fields.get("visuals_chunk_qpc", "0")))
     if mark.freq <= 0 or mark.pid <= 0 or min(
-        mark.qpc, mark.seq, mark.epoch, mark.collision_ready_qpc, mark.geometry_files_qpc
+        mark.qpc, mark.seq, mark.epoch, mark.collision_ready_qpc, mark.geometry_files_qpc, mark.visuals_chunk_qpc
     ) < 0:
         raise ValueError("invalid clock or identifier")
     return mark
+
+
+def sample_ms(prepared: Mark, observed: Mark, tick: int) -> float | None:
+    if prepared.qpc < tick <= observed.qpc:
+        return (tick - prepared.qpc) * 1000 / observed.freq
+    return None
 
 
 def report(marks: list[Mark]) -> dict:
@@ -64,7 +74,7 @@ def report(marks: list[Mark]) -> dict:
     missing_edge = False
     outcome = "incomplete"
     prepared = None
-    local_ready_ms = host_enter_ms = collision_ms = geometry_ms = None
+    local_ready_ms = host_enter_ms = collision_ms = geometry_ms = visuals_ms = None
     events = []
     for m in marks:
         if m.event == "input_locked":
@@ -81,17 +91,16 @@ def report(marks: list[Mark]) -> dict:
         if ended is None:
             if m.event == "prepared":
                 prepared = m
-                local_ready_ms = host_enter_ms = collision_ms = geometry_ms = None
+                local_ready_ms = host_enter_ms = collision_ms = geometry_ms = visuals_ms = None
             elif prepared is not None and m.epoch != prepared.epoch:
                 prepared = None
             elif prepared is not None:
                 # Generic join/arrival and the local timeout bypass have different predicates.
                 if m.event == "world_up" and m.reason in ("screen", "enter") and local_ready_ms is None:
                     local_ready_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
-                    if prepared.qpc < m.collision_ready_qpc <= m.qpc:
-                        collision_ms = (m.collision_ready_qpc - prepared.qpc) * 1000 / m.freq
-                    if prepared.qpc < m.geometry_files_qpc <= m.qpc:
-                        geometry_ms = (m.geometry_files_qpc - prepared.qpc) * 1000 / m.freq
+                    collision_ms = sample_ms(prepared, m, m.collision_ready_qpc)
+                    geometry_ms = sample_ms(prepared, m, m.geometry_files_qpc)
+                    visuals_ms = sample_ms(prepared, m, m.visuals_chunk_qpc)
                 if m.event == "enter" and m.reason == "host" and host_enter_ms is None:
                     host_enter_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
         if m.event in ("live", "host_arrived", "refused", "cancelled") and ended is None:
@@ -103,6 +112,8 @@ def report(marks: list[Mark]) -> dict:
             events[-1]["collision_ready_qpc"] = m.collision_ready_qpc
         if m.geometry_files_qpc:
             events[-1]["geometry_files_qpc"] = m.geometry_files_qpc
+        if m.visuals_chunk_qpc:
+            events[-1]["visuals_chunk_qpc"] = m.visuals_chunk_qpc
     complete_holds = paired and not missing_edge and locked is None
     elapsed = None
     if request is not None and ended is not None and ended >= request:
@@ -111,6 +122,7 @@ def report(marks: list[Mark]) -> dict:
                 outcome=outcome, request_to_outcome_ms=elapsed,
                 request_to_live_ms=elapsed if outcome == "live" else None,
                 prepared_to_collision_ready_ms=collision_ms, prepared_to_geometry_files_ms=geometry_ms,
+                prepared_to_visuals_chunk_ms=visuals_ms,
                 prepared_to_local_ready_ms=local_ready_ms, prepared_to_host_enter_ms=host_enter_ms,
                 observed_locked_ms=held * 1000 / first.freq if complete_holds else None, events=events)
 
