@@ -89,20 +89,26 @@ def test_tree_pass_consumes_only_successful_batches():
 TREES = r"""
 #define NOMINMAX
 #include <windows.h>
+#include <cstdlib>
 enum { MT_TREE_ST = 1 };
 struct CRender { enum { PHASE_NORMAL, PHASE_SMAP }; int phase = PHASE_NORMAL; } RImplementation;
 struct State { bool depth = true; bool WritesOnlyDepth() const { return depth; } };
 struct Visual { int Type = MT_TREE_ST; };
 bool acceptBatch = true;
 #include "../xrRender/ShadowMode.h"
-unsigned color, shadow;
+unsigned color, shadow, batches, singles;
+namespace dx12 { void RecordTreeShadowDraw(unsigned n) { shadow += n; } }
+struct R_constant {};
 struct FTreeVisual_ST : Visual {
     struct { void* _get() const { return nullptr; } } rm_geom;
     int vBase{}, vCount{}, iBase{}, dwPrimitives{};
-    static int* ShadowRows() { static int rows; return &rows; }
+    static R_constant* ShadowRows() { static R_constant rows; return &rows; }
     static bool RenderCanopy(FTreeVisual_ST**, unsigned n) { if (acceptBatch) color += n; return acceptBatch; }
-    static void RenderShadowBatch(FTreeVisual_ST**, unsigned n, int*, R_dsgraph::ShadowMode mode) {
-        if (mode == R_dsgraph::ShadowMode::Sun) shadow += n;
+    void Render(float lod) { if (lod != 0.f) std::abort(); ++singles; }
+    static bool RenderShadowBatch(FTreeVisual_ST**, unsigned n, R_constant*) {
+        if (n != 3) std::abort();
+        ++batches;
+        return true;
     }
 };
 namespace R_dsgraph {
@@ -139,5 +145,9 @@ int main() {
     if (!run(true,true,0)) return 6;
     state.depth = true;
     if (!run(true,true,3) || color != 3 || shadow != 3) return 7;
+    // A one-tree run must draw normally, still count as one sun draw and
+    // leave the next packet untouched. It has no instance rows to upload.
+    packets[0].pTextures = 2;
+    if (!run(true,true,1) || shadow != 4 || singles != 1 || batches != 1) return 8;
 }
 """

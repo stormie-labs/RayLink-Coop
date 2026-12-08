@@ -97,6 +97,18 @@ int main() {
     assert(r[0].x==1 && r[0].y==4 && r[0].z==7 && r[0].w==10);
     assert(r[1].x==2 && r[1].y==5 && r[1].z==8 && r[1].w==11);
     assert(r[2].x==3 && r[2].y==6 && r[2].z==9 && r[2].w==12);
+    // At the end of the queue or before a different binding there is no
+    // second mesh to compare. Consume exactly the first tree without a key.
+    for (int length : {1,2}) {
+        Packet pair[2]{};
+        pair[1].pTextures=1;
+        unsigned draws=0,keys=0;
+        auto* next=dx12::GroupTreeShadows(pair,pair+length,
+            [](const Packet& p){return p.tree;},
+            [&](const Packet& p){++keys;return p.mesh;},
+            [&](Packet* batch,unsigned count){assert(batch==pair && count==1);++draws;});
+        assert(next==pair+1 && draws==1 && !keys && pair[1].pTextures==1);
+    }
     for (auto field : {&Packet::pState,&Packet::pVS,&Packet::pGS,&Packet::pHS,
                        &Packet::pDS,&Packet::pPS,&Packet::pCS,&Packet::pTextures}) {
         for (bool split : {false,true}) {
