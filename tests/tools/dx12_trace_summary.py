@@ -85,14 +85,18 @@ def select(rows: list[dict[str, int]]) -> list[dict]:
             for row in group]
 
 
-def breakdown(row: dict[str, int]) -> dict[str, float]:
+def partition_ticks(row: dict[str, int]) -> dict[str, int]:
     """Partition one iteration in QPC ticks. Parallel work only labels overlap at join."""
     summarize(row, None)  # Validate the same interval and worker contracts as the CSV.
     spans = {}
     parallel = []
     cuts = {row["start"], row["end"]}
-    for name in STAGES + ("limit", "inactive", "server_wait") + WORKERS:
+    # Each renderer pass has CPU boundaries even when the GPU result is absent.
+    passes = {key[:-7] for key in row if key.endswith("_gpu_us") and key != "marked_gpu_us"}
+    for name in set(STAGES + ("limit", "inactive", "server_wait") + WORKERS) | passes:
         a, b = row.get(name + "_start", 0), row.get(name + "_end", 0)
+        if (a or b) and not row["start"] <= a <= b <= row["end"]:
+            raise ValueError(f"Invalid {name} interval at {row['frame']}")
         if name == "join" or a == b:
             continue
         cuts.update((a, b))
@@ -119,7 +123,11 @@ def breakdown(row: dict[str, int]) -> dict[str, float]:
         else:
             owner = "unmarked"
         ticks[owner] = ticks.get(owner, 0) + right - left
-    return {name: value * 1_000_000 / row["hz"] for name, value in ticks.items()}
+    return ticks
+
+
+def breakdown(row: dict[str, int]) -> dict[str, float]:
+    return {name: value * 1_000_000 / row["hz"] for name, value in partition_ticks(row).items()}
 
 
 def episodes(indices: list[int]) -> int:
@@ -131,7 +139,8 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
                              for a, b in zip(rows, rows[1:])):
         raise ValueError("Need at least 40 ordered iterations on one clock")
-    costs = [breakdown(row) for row in rows]
+    costs = [partition_ticks(row) for row in rows]
+    scale = 1_000_000 / rows[0]["hz"]
     durations = [row["end"] - row["start"] for row in rows]
     order = sorted(range(len(rows)), key=durations.__getitem__)
     count = (len(rows) + 99) // 100
@@ -150,8 +159,8 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
             extras[name].append(value)
             if value == peak and peak > 0 and unique:
                 leaders[name].append(i)
-    normal = [dict(part=name, median_us=value) for name, value in baseline.items() if value > 0]
-    excess = [dict(part=name, median_delta_us=median(values), dominant_frames=len(leaders[name]),
+    normal = [dict(part=name, median_us=value * scale) for name, value in baseline.items() if value > 0]
+    excess = [dict(part=name, median_delta_us=median(values) * scale, dominant_frames=len(leaders[name]),
                    dominant_episodes=episodes(leaders[name]))
               for name, values in extras.items() if median(values) > 0]
     return dict(tail_frames=len(tail), tail_episodes=episodes(tail),

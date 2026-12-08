@@ -56,13 +56,18 @@ def test_travel_timing():
                 7: ["request", "refused"],
                 8: ["request", "accepted", "wait_begin", "enter", "hold_released", "input_unlocked",
                     "world_up", "live"],
+                9: ["request", "fade_signal", "cancelled"],
+                10: ["request", "fade_signal", "cancelled"],
+                11: ["request", "fade_signal", "wait_begin", "accepted", "world_up", "live"],
             }
             assert [(e["mode"], e["role"]) for e in events if e["event"] == "request"] == [
-                ("coop", "client"), ("server", "client"), ("server", "client"), ("coop", "host"), ("coop", "host"), ("coop", "host"), ("server", "client")]
+                ("coop", "client"), ("server", "client"), ("server", "client"), ("coop", "host"), ("coop", "host"),
+                ("coop", "host"), ("server", "client"), ("coop", "client"), ("coop", "client"), ("coop", "client")]
             trips = summarize(lines)
             assert [t["seq"] for t in trips] == list(paths)
             assert [t["outcome"] for t in trips] == [
-                "live", "refused", "live", "cancelled", "host_arrived", "cancelled", "refused", "live"]
+                "live", "refused", "live", "cancelled", "host_arrived", "cancelled", "refused", "live",
+                "cancelled", "cancelled", "live"]
             assert trips[0]["request_to_live_ms"] >= 0 and trips[0]["observed_locked_ms"] >= 0
             assert trips[2]["observed_locked_ms"] is None
             assert trips[7]["observed_locked_ms"] is None
@@ -180,9 +185,9 @@ void exercise() {
         Reader r(w.ptr(),w.size());
         client_on_load_wait(kHostPeer,r);
     };
-    auto going=[](u16 goal){
+    auto going=[](u16 goal, transition::State state=transition::State::Going){
         transition::StateMsg board;
-        board.state=transition::State::Going;
+        board.state=state;
         board.changer=goal;
         Writer w;
         board.write(w);
@@ -293,6 +298,20 @@ void exercise() {
     receive(Wait::Prepared);
     player_load_step(116);
     load_screen_off();
+    client_go_live();
+    // An exit vanished during fade. Retrying the same exit is a new request.
+    answers.group=true;
+    travel::request(20,"exit");
+    going(20);
+    going(0,transition::State::Idle);
+    travel::request(20,"exit");
+    going(20);
+    going(20,transition::State::Waiting);
+    travel::request(20,"exit");
+    going(20);
+    travel::reset_world(10);
+    going(0,transition::State::Idle); // old board cleared after the new world took over
+    travel::prepared(10,true);
     client_go_live();
     answers.player=false;
     travel::request(18,"exit");

@@ -14,7 +14,7 @@ def mark(event, tick, *, pid=7, epoch=1, seq=1, freq=10_000_000, mode="coop", ro
 def test_interleaved_clocks_and_disjoint_input_holds():
     rows = summarize([
         "noise", mark("request", 0), mark("accepted", 0, pid=9, role="host"),
-        mark("input_locked", 11), mark("input_locked", 13), mark("hold_released", 24),
+        mark("input_locked", 11), mark("hold_released", 24),
         mark("input_unlocked", 31), mark("input_locked", 40, epoch=2),
         mark("input_unlocked", 60, epoch=2), mark("live", 71, epoch=2),
         mark("cancelled", 10, pid=9, role="host"),
@@ -23,11 +23,16 @@ def test_interleaved_clocks_and_disjoint_input_holds():
     assert client["outcome"] == "live"
     assert client["request_to_live_ms"] == pytest.approx(.0071)
     assert client["observed_locked_ms"] == pytest.approx(.004)
-    assert client["events"][3]["from_request_ms"] == pytest.approx(.0024)
-    assert [point["epoch"] for point in client["events"]] == [1, 1, 1, 1, 1, 2, 2, 2]
+    assert client["events"][2]["from_request_ms"] == pytest.approx(.0024)
+    assert [point["epoch"] for point in client["events"]] == [1, 1, 1, 1, 2, 2, 2]
     assert host["outcome"] == "cancelled"
     assert host["request_to_live_ms"] is None
     assert all(point["from_request_ms"] is None for point in host["events"])
+
+
+def test_missing_unlock_between_two_lock_edges_invalidates_total():
+    row, = summarize([mark("input_locked", 11), mark("input_locked", 13), mark("input_unlocked", 31)])
+    assert row["observed_locked_ms"] is None
 
 
 def test_arrival_and_refusal_have_distinct_end_times_even_if_unlock_follows():

@@ -31,6 +31,28 @@ def test_partition_never_charges_nested_draws_or_parallel_jobs_twice():
     assert costs["join_other"] == 100
 
 
+def test_nested_contact_uses_the_recorded_pass_and_preserves_partial_coverage():
+    row = measured(0)
+    row.update(contact_start=501, contact_end=801, contact_gpu_us=-1)
+    assert breakdown(row)["contact"] == 300
+    assert breakdown(row)["static"] == 700
+    del row["contact_end"]
+    with pytest.raises(ValueError, match="contact"):
+        breakdown(row)
+
+
+def test_equal_tick_increases_do_not_create_a_unique_leader():
+    rows = [measured(i) for i in range(100)]
+    for i, row in enumerate(rows):
+        extra = int(i == 99)
+        a = row["end"]
+        row.update(hz=10_000_000, limit_start=a, limit_end=a + 10 + extra,
+                   inactive_start=a + 10 + extra, inactive_end=a + 21 + 2 * extra, end=a + 21 + 2 * extra)
+    excess = rank_windows(rows)["tail_excess"]
+    assert {r["part"] for r in excess} == {"limit", "inactive"}
+    assert all(r["dominant_frames"] == 0 for r in excess)
+
+
 def test_crossing_spans_are_explicit_and_ticks_are_converted_after_subtraction():
     row = measured(0)
     row.update(hz=2_000_000, sun_start=row["start"] + 600, sun_end=row["start"] + 1400)
