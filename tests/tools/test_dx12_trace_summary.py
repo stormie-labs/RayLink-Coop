@@ -1,7 +1,27 @@
 import pytest
 
 from dx12_trace_fixture import sample
-from dx12_trace_summary import select
+from dx12_trace_summary import partition_ticks, select
+
+
+def test_sun_details_preserve_absence_zero_and_repeat_without_double_counting():
+    rows = [sample(i) for i in range(40)]
+    assert "sun_passes" not in select(rows)[-1]
+    partition = partition_ticks(rows[-1])
+    fields = ["sun_passes", "sun_rays_us", "sun_far_restores", "sun_blend_calls", "sun_blend_us"]
+    fields.extend(f"sun_{cascade}_{metric}" for cascade in ("near", "middle", "far")
+                  for metric in ("calls", "prepare_us", "traverse_us", "capture_us", "map_us", "accum_us"))
+    for row in rows:
+        row.update(dict.fromkeys(fields, -1))
+        row["sun_passes"] = 0
+    values = {key: i for i, key in enumerate(fields)}
+    values.update(sun_passes=2, sun_far_restores=1, sun_middle_capture_us=0)
+    rows[-1].update(values)
+    result = select(rows)
+    assert result[0]["sun_passes"] == 0
+    assert result[0]["sun_far_restores"] is None
+    assert {key: result[-1][key] for key in fields} == values
+    assert partition_ticks(rows[-1]) == partition
 
 
 def test_waits_are_separate_and_old_probes_remain_readable():

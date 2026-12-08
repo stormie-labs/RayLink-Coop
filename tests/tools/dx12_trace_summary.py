@@ -15,6 +15,13 @@ from operator import itemgetter
 from pathlib import Path
 from statistics import median
 
+# Cascade costs are nested CPU times. Multiple sun passes can contribute to
+# these totals, so they cannot be added to the single frame partition.
+SUN_DETAILS = ("sun_passes", "sun_rays_us", *(
+    f"sun_{cascade}_{metric}" for cascade in ("near", "middle", "far")
+    for metric in ("calls", "prepare_us", "traverse_us", "capture_us", "map_us", "accum_us")
+), "sun_far_restores", "sun_blend_calls", "sun_blend_us")
+
 WORKERS = ("pre_render", "transforms", "bones", "game", "lua_gc")
 STAGES = ("move", "render", "output", "join", "sound", "portal", "static", "dynamic", "sun", "combine")
 
@@ -69,7 +76,7 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
     for key in ("opaque_static_packets", "opaque_static_sort_us", "opaque_static_record_us",
                 "opaque_dynamic_packets", "opaque_dynamic_sort_us", "opaque_dynamic_record_us",
                 "opaque_sort_waits", "opaque_sort_wait_us", "opaque_pso_creates",
-                "opaque_pso_create_us", "opaque_pso_max_us"):
+                "opaque_pso_create_us", "opaque_pso_max_us", *SUN_DETAILS):
         if key in row:
             result[key] = row[key] if row[key] >= 0 else None
     for key in ("submit_us", "present_us", "opaque_gpu_us", "sun_gpu_us", "combine_gpu_us"):
