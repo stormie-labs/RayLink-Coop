@@ -78,7 +78,7 @@ end
 local function finish(slot)
 	local w = slot.window
 	if w then
-		slot.timer:stop()
+		slot.stop(slot.timer)
 		if w.device.frame ~= w.frame then detach(w) end
 	end
 	if slot.link then
@@ -89,7 +89,7 @@ local function finish(slot)
 		end
 		return
 	end
-	local total = slot.timer:time()
+	local total = slot.time(slot.timer)
 	local elapsed = math.max(0, total - slot.total)
 	slot.total = total
 	local own = math.max(0, elapsed - slot.children)
@@ -160,11 +160,13 @@ local function enter(w, clock)
 	-- profile_timer:time() returns float microseconds. Renew before a large
 	-- accumulated total loses the precision needed for short calls.
 	if not slot or slot.total >= 1000000 then
-		slot = { timer = profile_timer(), total = 0, finish = finish }
+		-- Keep the native methods with this timer until it is renewed.
+		local t = profile_timer()
+		slot = { timer = t, start = t.start, stop = t.stop, time = t.time, total = 0, finish = finish }
 		w.stack[w.depth] = slot
 	end
 	slot.window, slot.row, slot.children = w, row, 0
-	slot.timer:start()
+	slot.start(slot.timer)
 	return slot
 end
 

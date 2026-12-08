@@ -235,6 +235,49 @@ for _, set in ipairs(modes.names()) do
 	coop_route.timing(false)
 end
 
+-- Looking up a method on a native timer crosses luabind. Once warm, each
+-- timer should keep its own methods, including after renewal or reset.
+for _, set in ipairs(modes.names()) do
+	boot("host", set)
+	load_script_file("coop_route_frames")
+	local dev, lookups = { frame = 10 }, 0
+	device = function() return dev end
+	profile_timer = function()
+		local timer = fake_profile_timer()
+		local methods = { start = timer.start, stop = timer.stop, time = timer.time }
+		timer.start, timer.stop, timer.time = nil, nil, nil
+		return setmetatable(timer, { __index = function(_, key)
+			lookups = lookups + 1
+			return function(self)
+				assert(self == timer, "method from another timer")
+				return methods[key](self)
+			end
+		end })
+	end
+	local site = { work = function(us) TICK = TICK + us end }
+	coop_mode.timing_sites = { [site] = { work = "work" } }
+	check(coop_route.timing_frames(1), set .. ": arm timer lookup check")
+	dev.frame = 11
+	site.work(1000000)
+	site.work(2) -- fresh frame timer after the precision limit
+	local warm = lookups
+	site.work(3)
+	check(lookups == warm, set .. ": no repeated native method lookup on a warm measured call")
+	dev.frame = 12
+	local lines = {}
+	coop_route.print_timing_frames(function(line) lines[#lines + 1] = line end)
+	check(lines[2]:find("calls=3 self_us=1000005.000", 1, true), set .. ": renewal preserves frame time")
+	coop_route.timing_reset()
+	site.work(4)
+	warm = lookups
+	site.work(5)
+	check(lookups == warm, set .. ": no repeated native method lookup after aggregate reset")
+	local row = find(coop_route.timing_top(), "mode", "work")
+	check(row and row.calls == 2 and row.ms == 9 / 1000, set .. ": reset binds the replacement timer")
+	coop_route.timing(false)
+	device = nil
+end
+
 boot("client", modes.names()[1])
 load_script_file("coop_route_frames")
 local dev = { frame = 500 }

@@ -149,6 +149,13 @@ local timing_since, timing_until -- time_global() of the window: switched on or 
 local clocks = {} -- group -> key -> { n = calls, t = profile_timer }
 local swapped = {} -- { tbl, key, fn = the function it had, timed = its timed copy } while timing is on
 
+-- Resolve native methods once per timer instead of going through luabind's
+-- member lookup twice on every timed call. Reset replaces the receiver too.
+local function reset_clock(c)
+	local t = profile_timer()
+	c.n, c.t, c.start, c.stop = 0, t, t.start, t.stop
+end
+
 local function clock(group, key)
 	local g = clocks[group]
 	if not g then
@@ -157,14 +164,15 @@ local function clock(group, key)
 	end
 	local c = g[key]
 	if not c then
-		c = { n = 0, t = profile_timer(), group = group, key = key }
+		c = { group = group, key = key }
+		reset_clock(c)
 		g[key] = c
 	end
 	return c
 end
 
 local function stopped(c, slot, ok, ...)
-	c.t:stop()
+	c.stop(c.t)
 	if slot then slot:finish() end
 	if not ok then error((...), 0) end
 	return ...
@@ -174,7 +182,7 @@ local function timed(c, f)
 	return function(...)
 		c.n = c.n + 1
 		local slot = frame_window and frame_window.active and frame_window:enter(c)
-		c.t:start()
+		c.start(c.t)
 		return stopped(c, slot, pcall(f, ...))
 	end
 end
@@ -862,8 +870,7 @@ function timing_reset()
 	end
 	for _, g in pairs(clocks) do
 		for _, c in pairs(g) do
-			c.n = 0
-			c.t = profile_timer()
+			reset_clock(c)
 		end
 	end
 	timing_since = now_ms()
