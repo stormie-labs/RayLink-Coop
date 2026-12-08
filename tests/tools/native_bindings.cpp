@@ -33,7 +33,18 @@ int main()
     std::vector<unsigned char> large(2 * 1024 * 1024, 7);
     OK(frame.Upload(large.data(), large.size(), 16, &other));
     CHECK(other && other != first && other != cb);
-
+    const auto oversized = other;
+    // The oversized page has 15 spare bytes. Prefer its hot tail, then fall
+    // back to the first page when a full aligned constant no longer fits.
+    D3D12_GPU_VIRTUAL_ADDRESS tail{}, fallback{}, end{};
+    OK(frame.Upload(large.data(), 15, 1, &tail));
+    CHECK(tail == other + large.size());
+    OK(frame.Upload(&value, sizeof(value), 256, &fallback));
+    CHECK(fallback == cb + 256);
+    OK(frame.Upload(large.data(), 1024 * 1024 - 768, 1, &end));
+    CHECK(end == fallback + 256);
+    OK(frame.Upload(&value, sizeof(value), 256, &end));
+    CHECK(end % 256 == 0 && (end < first || end >= first + 1024 * 1024));
     ComPtr<ID3D12DescriptorHeap> samplers, resources;
     D3D12_DESCRIPTOR_HEAP_DESC desc{};
     desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
@@ -67,6 +78,8 @@ int main()
     frame.Reset();
     OK(frame.Upload(&value, sizeof(value), 4, &other));
     CHECK(other == first);
+    OK(frame.Upload(large.data(), large.size(), 16, &tail));
+    CHECK(tail == oversized);
     OK(frame.Table(type, &sampler, 1, &reused));
     CHECK(s.ptr && reused.ptr == s.ptr);
     OK(frame.Table(desc.Type, pair, 1, &reused));

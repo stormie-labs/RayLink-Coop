@@ -43,9 +43,24 @@ int main()
         OK(texture.Transition(frames, D3D12_RESOURCE_STATE_COPY_DEST, 3));
         OK(frames.Submit());
         OK(frames.Begin(0));
+        CHECK(!texture.RecordedIn(frames, D3D12_RESOURCE_STATE_COMMON));
         OK(texture.Transition(frames, D3D12_RESOURCE_STATE_COPY_SOURCE));
+        CHECK(texture.RecordedIn(frames, D3D12_RESOURCE_STATE_COPY_SOURCE));
+        CHECK(!texture.RecordedIn(frames, D3D12_RESOURCE_STATE_COMMON));
+        dx12::native::Frames unrelated;
+        CHECK(!texture.RecordedIn(unrelated, D3D12_RESOURCE_STATE_COPY_SOURCE));
         OK(texture.Transition(frames, D3D12_RESOURCE_STATE_COMMON, 3));
+        CHECK(!texture.RecordedIn(frames, D3D12_RESOURCE_STATE_COPY_SOURCE));
         OK(frames.Discard());
+        CHECK(!texture.RecordedIn(frames, D3D12_RESOURCE_STATE_COPY_SOURCE));
+        OK(frames.Begin(0));
+        OK(texture.Transition(frames, D3D12_RESOURCE_STATE_COMMON));
+        CHECK(texture.RecordedIn(frames, D3D12_RESOURCE_STATE_COMMON));
+        OK(frames.Submit());
+        CHECK(!texture.RecordedIn(frames, D3D12_RESOURCE_STATE_COMMON));
+        OK(frames.Begin(0));
+        OK(texture.Transition(frames, D3D12_RESOURCE_STATE_COPY_DEST, 3));
+        OK(frames.Submit());
         CHECK(texture.IsInState(0, D3D12_RESOURCE_STATE_COMMON));
         CHECK(texture.IsInState(3, D3D12_RESOURCE_STATE_COPY_DEST));
         {
