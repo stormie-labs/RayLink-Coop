@@ -40,6 +40,7 @@ class SunShadows(unittest.TestCase):
 
     def test_slow_pan_keeps_world_grid_and_caster_volume_together(self):
         snap = definition(LAYERS / "xrRender", "static void snap_sun_cascade(")
+        axis = definition(LAYERS / "xrRender/r_sun_cascades.h", "struct CascadeAxisPhase")
         run_slice(r"""
 #include <cmath>
 struct Fvector {
@@ -52,8 +53,36 @@ struct Fmatrix {
         v = {xx*v.x + yx*v.y, xy*v.x + yy*v.y, v.z};
     }
 };
-""" + snap + r"""
+""" + axis + ";\n" + snap + r"""
 int main() {
+    // At 500 m a tiny sun rotation moves the old world-origin grid by
+    // fractions of a texel even when both camera and receiver are still.
+    CascadeAxisPhase px{}, py{};
+    const Fvector eye={500,-350,80};
+    double firstX=0, firstY=0;
+    for (int i=0; i<=400; ++i) {
+        const float angle=0.3f+0.000003f*i;
+        const float c=cosf(angle), s=sinf(angle);
+        Fmatrix map={c/10,s/10,-s/10,c/10};
+        const Fmatrix inverse={10*c,-10*s,10*s,10*c};
+        const Fvector ax={map.xx,map.yx,0}, ay={map.xy,map.yy,0};
+        const double x=px.update(ax,eye,4096), y=py.update(ay,eye,4096);
+        Fvector shift={float(i%2 ? 3 : -3),1,0};
+        map._41=-ax.x*(eye.x+shift.x)-ax.y*(eye.y+shift.y);
+        map._42=-ay.x*(eye.x+shift.x)-ay.y*(eye.y+shift.y);
+        snap_sun_cascade(map,inverse,shift,4096,x,y);
+        const double u=(double(ax.x)*eye.x+double(ax.y)*eye.y+map._41)*2048;
+        const double v=(double(ay.x)*eye.x+double(ay.y)*eye.y+map._42)*2048;
+        if (!i) { firstX=u; firstY=v; }
+        if (fabs(remainder(u-firstX,1.0))>.012 || fabs(remainder(v-firstY,1.0))>.012) return 5;
+        // Moving the eye with unchanged axes must leave the world grid alone.
+        if (px.update(ax,{501,-349,80},4096)!=x || py.update(ay,{501,-349,80},4096)!=y) return 6;
+    }
+    // Change only resolution or only orientation. Both invalidate the phase.
+    auto reverse = px;
+    const auto old = px.previous;
+    if (px.phase == 0 || px.update(old,eye,2048)!=0) return 7;
+    if (reverse.update({-old.x,-old.y,-old.z},eye,4096)!=0) return 8;
     // A rotated light, both pan directions, several resolutions and all cascade sizes.
     const float sizes[] = {20,40,160};
     const float dimensions[] = {1024,2048,4096};

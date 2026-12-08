@@ -208,6 +208,7 @@ int main() {
 
 
 TREE = """uniform float3x4 m_xform;
+float windOrigin() { return m_xform[1][3]; }
 struct v_shadow_direct { float4 P:POSITION; };
 struct v_shadow_direct_aref { float4 P:POSITION; float2 uv:TEXCOORD; };
 #ifdef USE_AREF
@@ -221,6 +222,7 @@ float4 main ( v_shadow_direct I ) : SV_Position
 #ifdef USE_AREF
     pos.xy += I.uv;
 #endif
+    pos.x += windOrigin();
     return float4(pos,h);
 }
 """
@@ -251,6 +253,7 @@ TREE_PROBE = r'''
 #endif
 #include <cassert>
 #include "ShaderAdapter.h"
+#include <cstdlib>
 using Microsoft::WRL::ComPtr;
 // Invoke the entire adapted entry point, including its position and height
 // expressions. Distinct rows and translations expose indexing and layout bugs.
@@ -258,7 +261,12 @@ void checkTransforms(const std::string& shader) {
     auto cs = shader + R"(
         RWStructuredBuffer<float4> outputData : register(u0);
         [numthreads(16,1,1)] void probe(uint id : SV_GroupIndex) {
+#ifdef USE_AREF
+            v_shadow_direct_aref vertex;
+            vertex.uv = float2(0,0);
+#else
             v_shadow_direct vertex;
+#endif
             vertex.P = float4(1,2,3,1);
             outputData[id] = main(vertex,id);
         }
@@ -347,7 +355,8 @@ void checkTransforms(const std::string& shader) {
     for (int i=0;i<16;++i) {
         for (int j=0;j<3;++j) {
             auto row=values+i*12+j*4;
-            assert(data[i*4+j]==row[0]+2*row[1]+3*row[2]+row[3]);
+            const float wind = j == 0 ? values[i*12+7] : 0.f;
+            if (data[i*4+j] != row[0]+2*row[1]+3*row[2]+row[3]+wind) std::exit(31);
         }
         assert(data[i*4+3]==data[i*4+1]-values[i*12+7]);
     }
@@ -359,6 +368,7 @@ int main() {
     auto shader = dx12::AdaptTreeShader(source, rule);
     assert(!shader.empty());
     checkTransforms(shader);
+    checkTransforms("#define USE_AREF 1\n" + shader);
     assert(dx12::AdaptTreeShader(source + " ", rule).empty());
     assert(dx12::AdaptTreeShader(source, rule + "extra").empty());
     auto crlf = source;
