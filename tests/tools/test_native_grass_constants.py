@@ -2,8 +2,8 @@
 import subprocess
 import unittest
 
+from native_constants_support import STUBS
 from native_slice import ROOT, build, definition, scratch
-from test_native_constants import STUBS
 
 
 REFLECTION = r"""
