@@ -1,0 +1,304 @@
+"""Travel events follow the local load screen, generation and script lock, including late releases."""
+import os
+import subprocess
+
+from native_slice import ROOT, build, definition, scratch
+from travel_summary import summarize
+
+
+def test_travel_timing():
+    src = ROOT / "engine/src"
+    coop = src / "xrGame/coop"
+    load = coop / "coop_join_transition_load.cpp"
+    hooks = "\n".join(definition(load, "void " + name + "(") for name in (
+        "set_script_input_disabled", "load_screen_input", "load_screen_off", "client_go_live",
+        "player_load_step", "client_prepared", "client_on_load_wait", "client_on_level_move_result"))
+    hooks += "\n" + definition(load, "bool client_send_move(")
+    hooks += "\n" + definition(coop / "coop_join_transition.cpp", "void client_on_transition_state(")
+    hooks += "\n" + definition(coop / "coop_join_swap.cpp", "void arrival_step(")
+    with scratch("travel_timing") as work:
+        unit = work / "travel.cpp"
+        unit.write_text(PROBE.replace("@HOOKS@", hooks), encoding="utf-8")
+        exe = build(work, "cl /nologo /std:c++17 /EHsc /DNOMINMAX", [unit, src / "xrCoop/coop_wire.cpp"],
+                    work / "travel.exe", [coop, src, src / "xrCoop"])
+        for setting in (None, "0", "11", "1"):
+            env = dict(os.environ)
+            env.pop("RAYLINK_TRAVEL_TIMINGS", None)
+            if setting:
+                env["RAYLINK_TRAVEL_TIMINGS"] = setting
+            lines = subprocess.check_output([exe], cwd=work, env=env, text=True, timeout=15).splitlines()
+            if setting != "1":
+                assert not lines
+                continue
+            events = []
+            for line in lines:
+                tag, *fields = line.split()
+                assert tag == "[travel]"
+                events.append(dict(field.split("=", 1) for field in fields))
+            assert len({e["pid"] for e in events}) == len({e["freq"] for e in events}) == 1
+            assert int(events[0]["freq"]) > 0
+            ticks = [int(e["qpc"]) for e in events]
+            assert ticks == sorted(ticks) and ticks[0] > 0
+            paths = {}
+            for e in events:
+                paths.setdefault(int(e["seq"]), []).append(e["event"])
+                assert e["reason"]
+            assert paths == {
+                1: ["request", "fade_signal", "accepted", "wait_begin", "input_locked", "world_up", "enter",
+                    "hold_released", "live", "input_unlocked"],
+                2: ["request", "refused"],
+                3: ["request", "accepted", "wait_begin", "world_up", "live"],
+                4: ["fade_signal", "accepted", "wait_begin", "input_locked", "cancelled",
+                    "hold_released", "input_unlocked"],
+                5: ["request", "accepted", "fade_signal", "wait_begin", "input_locked", "world_up", "enter",
+                    "hold_released", "input_unlocked", "host_arrived"],
+                6: ["request", "cancelled"],
+                7: ["request", "refused"],
+                8: ["request", "accepted", "wait_begin", "enter", "hold_released", "input_unlocked",
+                    "world_up", "live"],
+            }
+            assert [(e["mode"], e["role"]) for e in events if e["event"] == "request"] == [
+                ("coop", "client"), ("server", "client"), ("server", "client"), ("coop", "host"), ("coop", "host"), ("coop", "host"), ("server", "client")]
+            trips = summarize(lines)
+            assert [t["seq"] for t in trips] == list(paths)
+            assert [t["outcome"] for t in trips] == [
+                "live", "refused", "live", "cancelled", "host_arrived", "cancelled", "refused", "live"]
+            assert trips[0]["request_to_live_ms"] >= 0 and trips[0]["observed_locked_ms"] >= 0
+            assert trips[2]["observed_locked_ms"] is None
+            assert trips[7]["observed_locked_ms"] is None
+            assert trips[7]["request_to_live_ms"] >= 0
+            assert trips[3]["request_to_outcome_ms"] is None
+            assert trips[4]["request_to_live_ms"] is None and trips[4]["request_to_outcome_ms"] >= 0
+            assert [[e["event"] for e in t["events"]] for t in trips] == list(paths.values())
+            assert [int(e["epoch"]) for e in events if e["seq"] == "1"] == [7, 7] + [8] * 8
+
+
+PROBE = r"""
+#include <windows.h>
+#include <cassert>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include "xrCoop/coop_transition.h"
+#include "xrCoop/coop_ui_rules.h"
+#include "xrCoop/srv/coop_levels_wire.h"
+using u32=unsigned;
+using u64=unsigned long long;
+using u16=unsigned short;
+void Msg(const char* fmt,...) {
+    if (strncmp(fmt,"[travel]",8)) return;
+    va_list args;
+    va_start(args,fmt); vprintf(fmt,args); va_end(args);
+    puts("");
+}
+namespace coop::join {
+struct Mode {
+    bool group=true,host=false,player=true;
+    bool group_travels() const { return group; }
+    bool decides_world() const { return host; }
+    bool actor_is_player() const { return player; }
+    void on_world_live() {}
+} answers;
+Mode& mode() { return answers; }
+enum class Phase { Live,LoadingWorld,ReceivingWorld };
+struct Manager {
+    u32 epoch=7;
+    bool active() const { return true; }
+    u32 world_epoch() const { return epoch; }
+    Manager& session() { return *this; }
+    u64 now_ms() { return 100; }
+    Phase state=Phase::Live;
+    Phase phase() { return state; }
+    void set_phase(Phase p) { state=p; }
+    void set_world_epoch(u32 e) { epoch=e; }
+    bool is_live_client() { return state==Phase::Live; }
+    template<class... T> void send(T...) {}
+} manager;
+Manager& mgr() { return manager; }
+}
+bool g_bDisableAllInput{};
+#include "coop_travel_timing.h"
+namespace coop::join {
+u32 g_world_generation=1;
+struct Input { int calls{}; void DeactivateSoft() { ++calls; } } input,*pInput=&input;
+struct {
+    transition::SeatHold move_hold;
+    levels::wire::LevelMoveMsg held_move;
+    bool move_held{};
+    ui_rules::LoadScreenInput screen_input;
+    transition::LoadScreen screen;
+    u32 screen_level{},load_waits_bad{},move_seq=1,move_sent_at{},move_refused{},move_changer{};
+    bool move_board{};
+} g_load;
+struct { bool guide_yes{},consent{}; u32 view_bad{},consent_goal{},view_at{}; transition::StateMsg view; } g_board;
+struct { u32 epoch=9; u16 my_proxy{}; bool swap_done=true,load_issued=true; u64 receive_started{}; } g_join;
+struct { unsigned dwPrecacheFrame{}; } Device;
+bool world_up() { return true; }
+void load_screen_line(bool) {}
+void send_load_ready() {}
+namespace sync { void on_client_live() {} void reset() {} }
+constexpr int kRefusalsLogged=2;
+using Wait=levels::wire::LoadWaitMsg;
+const char* phase_name(Phase) { return ""; }
+void client_seat_steps_now() {}
+void world_leaving(u32) {}
+void transition_world_replaced() {}
+struct CharState { enum class CharStep { None }; CharStep char_step{}; } g_char;
+namespace debug { void keep_own_flags_through_next_reset() {} }
+void arrival_begin(const char*,u16) {}
+std::string level_name_by_id(u16) { return ""; }
+namespace arrival { struct Vitals4 { float health{}; }; }
+arrival::Vitals4 own_vitals() { return {}; }
+bool g_actor=true;
+u32 g_arrival_from=2,g_arrival_lines=0,kArrivalGiveUpMs=99999,kArrivalLines=60;
+struct {
+    bool active(){return true;}
+    void set_to(const char*) {}
+    void frame(float,u64) {}
+    void arrived(u64) {}
+    bool stale(u64,u64) { return false; }
+    bool due(u64) { return false; }
+    std::string finish(arrival::Vitals4) { return {}; }
+} g_arrival;
+void client_stays_on_level() {}
+namespace hud_text { void say(const char*,const char*) {} }
+struct lua_State {};
+namespace vehicles { bool local_seat_attached() { return false; } }
+namespace script {
+enum class CallResult { Done };
+template<class F> CallResult call_now(const char*,const char*,F,void*) { assert(false); return CallResult::Done; }
+}
+void move_out(const levels::wire::LevelMoveMsg&,u64) {}
+@HOOKS@
+void exercise() {
+    Wait packet;
+    packet.epoch=8;
+    auto receive=[&](int state){
+        packet.state=state;
+        Writer w;
+        assert(packet.write(w));
+        Reader r(w.ptr(),w.size());
+        client_on_load_wait(kHostPeer,r);
+    };
+    auto going=[](u16 goal){
+        transition::StateMsg board;
+        board.state=transition::State::Going;
+        board.changer=goal;
+        Writer w;
+        board.write(w);
+        Reader r(w.ptr(),w.size());
+        client_on_transition_state(kHostPeer,r);
+    };
+    using Result=levels::wire::LevelMoveResultMsg;
+    auto reply=[](u32 seq,bool go){
+        Result m;
+        m.seq=seq;
+        m.verdict=go ? Result::Go : Result::Refused;
+        m.reason=go ? Result::None : Result::Cap;
+        Writer w;
+        m.write(w);
+        Reader r(w.ptr(),w.size());
+        client_on_level_move_result(kHostPeer,r);
+    };
+    travel::request(12,"exit");
+    travel::request(12,"exit");
+    going(12);
+    going(12);
+    receive(Wait::Prepared);
+    assert(g_load.screen.loading());
+    manager.state=Phase::LoadingWorld;
+    g_join.load_issued=g_join.swap_done=true;
+    receive(Wait::Prepared);
+    player_load_step(101);
+    player_load_step(102);
+    assert(input.calls==1 && g_bDisableAllInput);
+    ++g_world_generation;
+    set_script_input_disabled(true);
+    player_load_step(103);
+    receive(Wait::Enter);
+    player_load_step(104);
+    assert(g_bDisableAllInput);
+    set_script_input_disabled(false);
+    assert(!g_bDisableAllInput);
+    answers.group=false;
+    auto move=[](u16 changer){
+        levels::wire::LevelMoveMsg m;
+        m.changer=changer;
+        m.seq=++g_load.move_seq;
+        assert(client_send_move(m,100));
+    };
+    move(13);
+    reply(1,false);
+    reply(2,false);
+    move(14);
+    reply(3,true);
+    travel::reset_world(8);
+    client_go_live();
+    going(15);
+    packet.epoch=9;
+    receive(Wait::Prepared);
+    assert(g_load.screen.loading());
+    manager.state=Phase::LoadingWorld;
+    g_join.load_issued=g_join.swap_done=true;
+    player_load_step(105);
+    packet.epoch=7;
+    receive(Wait::Cancel);
+    assert(g_bDisableAllInput);
+    packet.epoch=9;
+    receive(Wait::Cancel);
+    player_load_step(106);
+    assert(!g_bDisableAllInput);
+    answers.group=true; answers.host=true;
+    travel::request(16,"exit");
+    travel::board_go(16);
+    travel::host_started();
+    going(16);
+    receive(Wait::Prepared);
+    player_load_step(107);
+    ++g_world_generation;
+    player_load_step(108);
+    receive(Wait::Enter);
+    player_load_step(109);
+    Device.dwPrecacheFrame=1;
+    arrival_step(110);
+    Device.dwPrecacheFrame=0;
+    arrival_step(111);
+    arrival_step(112);
+    travel::request(17,"exit");
+    reply(3,false); // duplicate reply cannot close a different attempt
+    travel::local_refusal("busy");
+    travel::withdraw("vote");
+    // A server move keeps its epoch. A pre-existing script lock is not a
+    // measured lock edge. Early Enter can release the screen before Live.
+    answers.host=answers.group=false;
+    set_script_input_disabled(true);
+    move(19);
+    travel::withdraw("board_idle"); // unrelated board traffic cannot cancel a numbered move
+    reply(4,true);
+    travel::reset_world(9);
+    manager.state=Phase::LoadingWorld;
+    receive(Wait::Prepared);
+    player_load_step(113);
+    ++g_world_generation;
+    Device.dwPrecacheFrame=1;
+    receive(Wait::Enter);
+    player_load_step(114);
+    assert(!g_bDisableAllInput && manager.state==Phase::LoadingWorld);
+    Device.dwPrecacheFrame=0;
+    player_load_step(115);
+    assert(manager.state==Phase::Live);
+
+    // An ordinary server join can receive the same Prepared without ever travelling.
+    manager.state=Phase::LoadingWorld;
+    receive(Wait::Prepared);
+    player_load_step(116);
+    load_screen_off();
+    client_go_live();
+    answers.player=false;
+    travel::request(18,"exit");
+    going(18);
+    receive(Wait::Prepared);
+}
+}
+int main() { coop::join::exercise(); }
+"""
