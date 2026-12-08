@@ -53,7 +53,7 @@ struct Fmatrix {
 
 // CASCADE_MODEL
 
-static void check_chain(float resolution, int sign, float x, float spread) {
+static void check_chain(float resolution, int sign, float x, float spread, bool shiftedPhase) {
     const float y = -x;
     FixedConvexVolume<false> cube;
     cube.view_ray.P = {x,y,0};
@@ -76,7 +76,7 @@ static void check_chain(float resolution, int sign, float x, float spread) {
         Fvector shift;
         assert(cube.align_caster_model(shift));
         Fmatrix map = {2/size,-2*(x+shift.x)/size,-2*(y+shift.y)/size};
-        snap_sun_cascade(map,{size/2},shift,resolution);
+        snap_sun_cascade(map,{size/2},shift,resolution,shiftedPhase ? 0.37 : 0,shiftedPhase ? -0.43 : 0);
         const auto extent = [&](Fvector p) {
             return std::max(abs(p.x*map.scale+map._41),abs(p.y*map.scale+map._42));
         };
@@ -103,5 +103,6 @@ int main() {
         for (int sign : {-1,1})
             for (int i=-100; i<=100; ++i)
                 for (float spread : {0.5f,0.8f})
-                    check_chain(resolution,sign,sign*(4+i*0.0001f),spread);
+                    for (bool shiftedPhase : {false,true})
+                        check_chain(resolution,sign,sign*(4+i*0.0001f),spread,shiftedPhase);
 }
