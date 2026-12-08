@@ -33,7 +33,8 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
                   total >= previous_wait >= 0 else None)
     last, owner = row["join_start"], "main"
     waits = ("limit", "inactive", "server_wait")
-    for name in STAGES + WORKERS + waits:
+    extra = ("opaque",) if "opaque_start" in row or "opaque_end" in row else ()
+    for name in STAGES + WORKERS + waits + extra:
         # Early probes did not distinguish pacing or sleep from frame work.
         if name in waits and name + "_start" not in row and name + "_end" not in row:
             result[name + "_us"] = None
@@ -61,6 +62,14 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
                 owner += "+" + name
     result.update(last_at_join=owner, worker_tail_us=us(last - row["join_start"]),
                   join_after_last_us=us(row["join_end"] - last))
+    # Pipeline creation is inside recording. These details must stay out of the
+    # additive frame partition. Older captures have none of these columns.
+    for key in ("opaque_static_packets", "opaque_static_sort_us", "opaque_static_record_us",
+                "opaque_dynamic_packets", "opaque_dynamic_sort_us", "opaque_dynamic_record_us",
+                "opaque_sort_waits", "opaque_sort_wait_us", "opaque_pso_creates",
+                "opaque_pso_create_us", "opaque_pso_max_us"):
+        if key in row:
+            result[key] = row[key] if row[key] >= 0 else None
     for key in ("submit_us", "present_us", "opaque_gpu_us", "sun_gpu_us", "combine_gpu_us"):
         value = row.get(key, -1)
         result[key] = value if value >= 0 else None

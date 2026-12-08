@@ -3,7 +3,7 @@ import csv
 import subprocess
 import sys
 
-from dx12_trace_summary import select
+from dx12_trace_summary import select, summarize
 
 from native_slice import ROOT, build, scratch
 
@@ -22,6 +22,11 @@ def test_frame_trace():
             assert reader.fieldnames and len(set(reader.fieldnames)) == len(reader.fieldnames)
             rows = [{key: int(value) for key, value in row.items()} for row in reader]
         assert len(rows) == 3600
+        assert rows[0]["opaque_pso_creates"] == 2 and rows[0]["opaque_pso_create_us"] == 1300
+        assert rows[0]["opaque_pso_max_us"] == 900 and rows[0]["opaque_static_packets"] == 17
+        assert rows[0]["opaque_dynamic_sort_us"] == 420 and rows[0]["opaque_sort_wait_us"] == 13
+        assert rows[1]["opaque_pso_creates"] == 0
+        assert rows[2]["opaque_pso_creates"] == -1
         assert rows[-1]["fence"] == 0 and rows[-1]["sun_gpu_us"] == -1
         for row in rows[:-1]:
             assert row["fence"] == row["frame"] + 100
@@ -34,6 +39,12 @@ def test_frame_trace():
         assert len(selected) == 40
         assert all(row["limit_us"] is not None and row["inactive_us"] is None for row in selected)
         assert all(row["game_tid"] == row["main_tid"] for row in selected)
+        # Pin the exported distinction between measured zero and absent data,
+        # independent of which frames happen to land near the median.
+        details = [summarize(row, None) for row in rows[:3]]
+        assert [row["opaque_pso_creates"] for row in details] == [2, 0, None]
+        assert details[0]["opaque_pso_create_us"] == 1300
+        assert details[0]["opaque_us"] > 0
         summary = work / "summary.csv"
         tool = ROOT / "tests/tools/dx12_trace_summary.py"
         subprocess.run([sys.executable, "-B", tool, files[0], summary], cwd=work, check=True, timeout=15)
@@ -115,12 +126,24 @@ int main() {
         { Span game(Part::Game); }
         { Span limit(Part::Limit); }
         { Span join(Part::Join); }
+        if (frame <= 2) {
+            dx12::opaque::Begin();
+            if (frame == 1) {
+                auto& w = dx12::opaque::current;
+                w.creates=2; w.createNs=1300000; w.maxCreateNs=900000;
+                w.statics.packets=17; w.dynamics.sortNs=420000; w.waitNs=13000;
+            }
+            row->opaque = dx12::opaque::End();
+        }
         row->submitUs = 11;
         row->presentUs = 23;
         row->totalWaitUs = 7 * frame;
+        auto& opaque = row->passes[unsigned(dx12::native::Pass::Opaque)];
+        opaque.start = row->start;
+        opaque.end = row->start + 1;
         auto& sun = row->passes[unsigned(dx12::native::Pass::Sun)];
-        sun.start = row->start;
-        sun.end = row->start + 2;
+        sun.start = opaque.end;
+        sun.end = sun.start + 2;
         while (Now() < sun.end) SwitchToThread();
         EndFrame(frame);
     }
