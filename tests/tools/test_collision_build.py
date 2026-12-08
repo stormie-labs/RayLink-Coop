@@ -35,6 +35,22 @@ def test_collision_tree_identity():
             subprocess.run([exe, "load", stats], cwd=work, env=env, check=True, timeout=30)
 
 
+def test_mandatory_collision_failure():
+    with scratch("collision_failure") as work:
+        exe = build_probe(work)
+        subprocess.run([exe, "fail", "success", "teardown"], cwd=work, check=True, timeout=30)
+        for stage, reason in (("indices", "triangle indices"), ("tree", "collision tree")):
+            for mode in ("plain", "query", "worker", "teardown"):
+                for stats in ("0", "1"):
+                    env = dict(os.environ, RAYLINK_CDB_CENTERS="1", RAYLINK_CDB_LOAD_STATS=stats)
+                    done = subprocess.run([exe, "fail", stage, mode], cwd=work, env=env,
+                                          capture_output=True, text=True, timeout=30)
+                    assert done.returncode == (0 if mode == "teardown" else 94), (stage, mode, done.stderr)
+                    assert reason in done.stderr
+                    assert done.stderr.count("ready=0") == int(mode != "plain" and stats == "1")
+                    assert "ready=1" not in done.stderr
+
+
 SHIM = r"""
 #pragma once
 #include <windows.h>
@@ -74,7 +90,23 @@ template<class T> void xr_free(T*& p) { free(p); p=nullptr; }
 #define CFREE xr_free
 #define CALLOC(type,n) xr_alloc<type>(n)
 #include "opcode.h"
+#define XRCORE_API
+void Msg(const char*,...);
 #include "CollisionModel.h"
+// Faults affect mandatory geometry only. Optional center allocation keeps
+// its independent failure probe below.
+inline const char* failStage{};
+template<class T> T* allocateGeometry(size_t count) {
+    if (!failStage) return xr_alloc<T>(count);
+    if constexpr (std::is_same_v<T,u32>) {
+        if (count==6) ExitProcess(95); // Mandatory indices must bypass the CRT new-handler.
+    }
+    if constexpr (std::is_same_v<T,Opcode::AABBNoLeafNode>)
+        if (!strcmp(failStage,"tree")) return nullptr;
+    return xr_alloc<T>(count);
+}
+#undef CALLOC
+#define CALLOC(type,n) allocateGeometry<type>(n)
 inline std::mutex logLock;
 inline std::vector<std::string> messages;
 inline void Msg(const char* fmt,...) {
@@ -87,10 +119,28 @@ inline void Msg(const char* fmt,...) {
     messages.emplace_back(text);
 }
 inline bool deny{};
+inline void* temporaryIndices{};
+inline bool attemptedIndices{};
 inline void* TestAlloc(HANDLE heap,DWORD flags,SIZE_T size) {
+    // The test mesh needs 24 bytes for both indices and optional centers.
+    // Only the first allocation is mandatory.
+    if (failStage && !attemptedIndices) {
+        assert(heap==GetProcessHeap() && flags==0 && size==6*sizeof(u32));
+        attemptedIndices=true;
+        if (!strcmp(failStage,"indices")) return nullptr;
+        return temporaryIndices=HeapAlloc(heap,flags,size);
+    }
     return deny ? nullptr : HeapAlloc(heap,flags,size);
 }
+inline BOOL TestFree(HANDLE heap,DWORD flags,void* ptr) {
+    if (failStage && ptr==temporaryIndices) {
+        assert(heap==GetProcessHeap() && flags==0);
+        temporaryIndices=nullptr;
+    }
+    return HeapFree(heap,flags,ptr);
+}
 #define HeapAlloc TestAlloc
+#define HeapFree TestFree
 """
 
 PROBE = r"""
@@ -99,9 +149,17 @@ namespace Opcode {
 #include "OPC_TreeBuilders.h"
 }
 #include "CollisionBuild.h"
+#include "CollisionIndices.h"
 using namespace Opcode;
+int failureProbe(const char*,const char*);
 int loadProbe(bool stats);
 int main(int,char** argv) {
+    constexpr size_t stride=3*sizeof(u32), limit=SIZE_MAX/stride;
+    static_assert(CDB::IndexBytes(0)==0 && CDB::IndexBytes(2)==2*stride);
+    static_assert(CDB::IndexBytes(limit)==limit*stride && CDB::IndexBytes(limit+1)==0);
+    static_assert(CDB::IndexBytes(SIZE_MAX)==0);
+    assert(!CDB::AllocateIndices(-1) && !CDB::AllocateIndices(0));
+    if (!strcmp(argv[1],"fail")) return failureProbe(argv[2],argv[3]);
     if (!strcmp(argv[1],"load")) return loadProbe(*argv[2]=='1');
     auto* out=fopen(argv[1],"wb");
     assert(out);
@@ -210,7 +268,7 @@ void Msg(const char* fmt,...) {
 struct MODEL {
     enum { S_READY,S_INIT,S_BUILD,S_TIMED_READY };
     std::atomic<u32> status{S_BUILD};
-    struct Tree { std::atomic<u64> firstQuery{}; bool submitted{}; } owned;
+    struct Tree { std::atomic<u64> firstQuery{}; bool submitted{}; void CheckFailure(bool) {} } owned;
     int tris_count{},verts_count{};
     int *tris{},*verts{};
     ~MODEL();
