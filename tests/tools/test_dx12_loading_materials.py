@@ -63,17 +63,19 @@ void Msg(const char* fmt, ...) {
 void checkReport(bool timing) {
     LevelLoadTimings level;
     level.BeginShaders();
-    RL_SHADER_COUNT(requests);
-    RL_SHADER_COUNT(requests);
+    { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
+    { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
     RL_SHADER_COUNT(misses);
-    { RL_SHADER_TIME(hit, variants); RL_SHADER_TIME(file, cache); RL_SHADER_STOP(file); }
+    { RL_SHADER_TIME(hit, variants); RL_SHADER_TIME(file, cache); RL_SHADER_STOP(file); RL_SHADER_COUNT(generatedHits); }
     { RL_SHADER_TIME(miss, variants); RL_SHADER_TIME(compiler, compile); }
+    { RL_SHADER_TIME(aborted, variants); }
     level.EndShaders();
     RL_SHADER_COUNT(requests);
     level.Report(2);
     assert(logText.find("shader_slots=2") != std::string::npos);
-    assert((logText.find("vs_ps_hits=1 vs_ps_misses=1 variants=2") != std::string::npos) == timing);
+    assert((logText.find("vs_ps_hits=1 vs_ps_misses=1 variants=3") != std::string::npos) == timing);
     assert((logText.find("cache_hits=1 cache_files=1") != std::string::npos) == timing);
+    assert((logText.find("vs_ps_lookup_ms=") != std::string::npos) == timing);
     assert((logText.find("compile_calls=1") != std::string::npos) == timing);
 }
 }

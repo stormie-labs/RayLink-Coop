@@ -1,4 +1,5 @@
 #include "Context.h"
+#include "../PipelineTimings.h"
 #include "../ComparisonSwitch.h"
 #include "Layout.h"
 #include <d3dcompiler.h>
@@ -132,6 +133,7 @@ int main(int argc, char** argv)
     D3D11_VIEWPORT viewport{0,0,8,8,0,1};
     scene.RSSetViewports(1,&viewport);
     scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+    dx12::pipeline_time::stats = {};
     for (UINT i=0;i<6;++i)
     {
         ShaderResourceView* noInput{};
@@ -153,6 +155,11 @@ int main(int argc, char** argv)
             scene.PSSetShader(pixel.Get(),nullptr,0);
         }
         scene.ClearRenderTargetView(rtv.Get(),zero);
+        if (!i)
+        {
+            scene.Draw(0,0);
+            CHECK(!dx12::pipeline_time::stats.firstDraw.calls);
+        }
         if (i%2) scene.DrawIndexed(3,0,0);
         else scene.Draw(3,0);
         OK(scene.Status());
@@ -164,6 +171,14 @@ int main(int argc, char** argv)
         for (unsigned p : pixels) CHECK(p == (i%2 ? 0xff00ff00u : 0xff0000ffu));
     }
     {
+        const auto& s = dx12::pipeline_time::stats;
+        const bool timing = dx12::pipeline_time::enabled;
+        CHECK(s.firstDraw.calls == (timing ? 2u : 0u));
+        CHECK(s.draws == (timing ? 6u : 0u));
+        CHECK(s.graphics.calls == (timing ? 2u : 0u));
+        CHECK(s.compute.calls == unsigned(timing));
+        CHECK(s.reflect.calls == (timing ? 5u : 0u));
+        CHECK(!timing || (s.firstDraw.ms > 0 && s.roots.calls >= 3 && s.reflect.ms > 0));
         ComPtr<ID3DBlob> instVS, instPS;
         ComPtr<VertexShader> instVertex;
         ComPtr<PixelShader> instPixel;
