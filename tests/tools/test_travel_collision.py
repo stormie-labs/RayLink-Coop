@@ -18,7 +18,9 @@ def test_collision_clock_belongs_to_the_published_level():
         unit.write_text(PROBE.replace("@CLASSES@", classes).replace("@METHODS@", methods), encoding="utf-8")
         reader = work / "read.cpp"
         reader.write_text('using u64=unsigned long long;\n#include "CollisionTravel.h"\n'
-                          'u64 sample(const CDB::MODEL& m,u64 after) { return CDB::TravelCollisionReady(m,after); }',
+                          'u64 sample(const CDB::MODEL& m,u64 after) { return CDB::TravelCollisionReady(m,after); }\n'
+                          'u64 capture(CDB::MODEL& m,u64 after) { CDB::RecordGeometryFiles(m); '
+                          'return CDB::TravelGeometryFiles(m,after); }',
                           encoding="utf-8")
         exe = build(work, "cl /nologo /std:c++17 /EHsc /DNOMINMAX", [unit, reader], work / "clock.exe", [src])
         for travel in ("0", "1"):
@@ -86,6 +88,7 @@ using namespace CDB;
 using namespace Opcode;
 @METHODS@
 u64 sample(const CDB::MODEL&,u64);
+u64 capture(CDB::MODEL&,u64);
 int main(int,char** argv) {
     MODEL good,failed;
     LevelLoader loader{{0,collision_load::Start()}};
@@ -94,11 +97,18 @@ int main(int,char** argv) {
     const auto before=collision_load::Tick();
     while (collision_load::Tick()==before) {}
     assert(!sample(good,before));
+    assert(!TravelGeometryFiles(good,before));
     loader.Copy(good,v,4,t,2,nullptr);
     const auto alreadyStarted=collision_load::Tick();
     loader.Queue(good);
     blocked.get_future().wait();
     assert(!sample(good,before));
+    // The renderer can finish both files while the collision worker is blocked.
+    assert(!TravelGeometryFiles(good,before));
+    const auto files=capture(good,before);
+    if (*argv[1]=='1') assert(files>=alreadyStarted && files<=collision_load::Tick());
+    else assert(!files);
+    assert(!TravelGeometryFiles(good,alreadyStarted) && !sample(good,before));
     release.set_value();
     good.async_cform_load.wait();
     const auto ready=sample(good,before);
@@ -110,7 +120,8 @@ int main(int,char** argv) {
     loader.Copy(failed,v,4,t,2,nullptr);
     loader.Queue(failed);
     failed.async_cform_load.wait();
-    assert(!sample(failed,before));
+    assert(!sample(failed,before) && !TravelGeometryFiles(failed,before));
+    assert(TravelGeometryFiles(good,before)==files);
     assert(sample(good,before)==ready);
 }
 """

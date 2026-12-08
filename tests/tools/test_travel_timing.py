@@ -84,9 +84,29 @@ def test_travel_timing():
             for index in (0, 4, 7):  # group client, host, same-epoch server move with early Enter
                 row = trips[index]
                 assert 0 <= row["prepared_to_collision_ready_ms"] <= row["prepared_to_local_ready_ms"]
+                assert 0 <= row["prepared_to_geometry_files_ms"] <= row["prepared_to_local_ready_ms"]
+            assert all(t["prepared_to_geometry_files_ms"] is None
+                       for i, t in enumerate(trips) if i not in (0, 4, 7))
             assert all(t["prepared_to_collision_ready_ms"] is None
                        for i, t in enumerate(trips) if i not in (0, 4, 7))
             assert trips[10]["prepared_to_local_ready_ms"] is None  # generic client_go_live without screen proof
+
+            # Missing optional samples cannot suppress an ordinary transition event.
+            for mode in ("missing", "collision_ready", "geometry_files"):
+                output = subprocess.check_output([exe, mode], cwd=work, env=env, text=True, timeout=15)
+                lines = output.splitlines()
+                rows = summarize(lines)
+                assert [[e["event"] for e in t["events"]] for t in rows] == list(paths.values())
+                raw = [dict(pair.split("=", 1) for pair in line.split()[1:]) for line in lines]
+                for field in ("collision_ready", "geometry_files"):
+                    expected = {1, 5, 8} if mode == field else set()
+                    assert {int(e["seq"]) for e in raw if int(e[field + "_qpc"]) > 0} == expected
+                    for row in rows:
+                        elapsed = row["prepared_to_" + field + "_ms"]
+                        if row["seq"] in expected:
+                            assert 0 < elapsed <= row["prepared_to_local_ready_ms"]
+                        else:
+                            assert elapsed is None
 
 
 PROBE = r"""
@@ -351,15 +371,29 @@ void exercise() {
     receive(Wait::Prepared);
 }
 }
+bool collision_sample, geometry_sample;
 u64 CDB::TravelCollisionReady(const MODEL& model,u64 after) {
     using namespace coop::join;
     assert(&model==test_level.ObjectSpace.GetStaticModel() && g_world_generation!=g_load.screen.world);
     assert(after && after==logged_prepared_qpc);
     ++test_level.ObjectSpace.reads;
+    if (!collision_sample) return 0;
     LARGE_INTEGER tick;
-    QueryPerformanceCounter(&tick);
-    assert(u64(tick.QuadPart)>=after);
+    do { QueryPerformanceCounter(&tick); } while (u64(tick.QuadPart)<=after);
     return tick.QuadPart;
 }
-int main() { coop::join::exercise(); }
+u64 CDB::TravelGeometryFiles(const MODEL& model,u64 after) {
+    using namespace coop::join;
+    assert(&model==test_level.ObjectSpace.GetStaticModel() && g_world_generation!=g_load.screen.world);
+    assert(after && after==logged_prepared_qpc);
+    if (!geometry_sample) return 0;
+    LARGE_INTEGER tick;
+    do { QueryPerformanceCounter(&tick); } while (u64(tick.QuadPart)<=after);
+    return tick.QuadPart;
+}
+int main(int argc,char** argv) {
+    collision_sample=argc==1 || !strcmp(argv[1],"collision_ready");
+    geometry_sample=argc==1 || !strcmp(argv[1],"geometry_files");
+    coop::join::exercise();
+}
 """
