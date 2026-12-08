@@ -33,6 +33,16 @@ int main(int argc, char** argv)
         float4 ps() : SV_Target { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
         float4 motion() : SV_Target2 { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
         struct Varying { float4 position : SV_Position; float3 color : COLOR; };
+        Varying instances(float2 p : POSITION, uint id : SV_InstanceID) {
+            Varying output;
+            output.position = float4(p,0.5,1);
+            output.color = id == 0 ? float3(1,0,0) : float3(0,1,0);
+            return output;
+        }
+        float4 halves(Varying input) : SV_Target {
+            if ((input.position.x < 4) != (input.color.r > 0.5)) discard;
+            return float4(input.color,1);
+        }
         Varying streams(uint i : SV_VertexID, float a : TEXCOORD0, float b : TEXCOORD1, float c : TEXCOORD2) {
             Varying output;
             output.position = float4(i == 2 ? 3 : -1, i == 1 ? 3 : -1, 0, 1);
@@ -139,6 +149,37 @@ int main(int argc, char** argv)
         unsigned pixels[64]{};
         OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
         for (unsigned p : pixels) CHECK(p == (i%2 ? 0xff00ff00u : 0xff0000ffu));
+    }
+    {
+        ComPtr<ID3DBlob> instVS, instPS;
+        ComPtr<VertexShader> instVertex;
+        ComPtr<PixelShader> instPixel;
+        ComPtr<InputLayout> instLayout;
+        OK(compile("instances","vs_5_0",&instVS));
+        OK(compile("halves","ps_5_0",&instPS));
+        OK(scene.CreateVertexShader(instVS->GetBufferPointer(),instVS->GetBufferSize(),nullptr,&instVertex));
+        OK(scene.CreatePixelShader(instPS->GetBufferPointer(),instPS->GetBufferSize(),nullptr,&instPixel));
+        OK(scene.CreateInputLayout(&element,1,instVS->GetBufferPointer(),instVS->GetBufferSize(),&instLayout));
+        scene.IASetInputLayout(instLayout.Get());
+        scene.VSSetShader(instVertex.Get(),nullptr,0);
+        scene.PSSetShader(instPixel.Get(),nullptr,0);
+        for (UINT count : {2u, 1u})
+        {
+            scene.ClearRenderTargetView(rtv.Get(),zero);
+            if (count == 2) scene.DrawIndexed(3,0,0,2);
+            else scene.DrawIndexed(3,0,0);
+            OK(scene.Status());
+            ComPtr<ID3D12Resource> read;
+            OK(target->Surface().Readback(recorder.Frames(),0,&read));
+            OK(recorder.Submit(true));
+            UINT pixels[64]{};
+            OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+            for (UINT i = 0; i < 64; ++i)
+                CHECK(pixels[i] == (i % 8 < 4 ? 0xff0000ffu : count == 2 ? 0xff00ff00u : 0u));
+        }
+        scene.IASetInputLayout(layout.Get());
+        scene.VSSetShader(vertex.Get(),nullptr,0);
+        scene.PSSetShader(pixel.Get(),nullptr,0);
     }
     // Bracket each draw with one descriptor. The distance between handles
     // counts actual resource descriptors copied to the visible heap.
