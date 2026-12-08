@@ -36,7 +36,7 @@ def test_shipped_canopy_rules_match_gamma() -> None:
     for name in sorted(expected):
         rule = rules / name
         source = (shaders / rule.stem).read_bytes().replace(b"\r\n", b"\n")
-        assert rule.read_text(encoding="ascii").split() == ["canopy1", hashlib.sha256(source).hexdigest()], name
+        assert rule.read_text(encoding="ascii").rstrip("\r\n") == "canopy1 " + hashlib.sha256(source).hexdigest(), name
 
 
 def test_canopy():

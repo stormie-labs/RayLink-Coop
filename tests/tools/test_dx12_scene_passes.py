@@ -76,7 +76,7 @@ int main() {
 
 def test_tree_pass_consumes_only_successful_batches():
     source = (LAYERS / "xrRender/r__dsgraph_render.cpp").read_text(encoding="utf-8-sig")
-    assert "TreePass trees(static_geometry && _clear, sunDepth)" in source
+    assert "TreePass trees(static_geometry, _clear, shadowMode)" in source
     assert source.index("bindings.Apply(") < source.index("trees.Draw(") < source.index("item.pVisual->Render(LOD)")
     with scratch("tree-pass") as work:
         unit = work / "trees.cpp"
@@ -94,13 +94,16 @@ struct CRender { enum { PHASE_NORMAL, PHASE_SMAP }; int phase = PHASE_NORMAL; } 
 struct State { bool depth = true; bool WritesOnlyDepth() const { return depth; } };
 struct Visual { int Type = MT_TREE_ST; };
 bool acceptBatch = true;
+#include "../xrRender/ShadowMode.h"
 unsigned color, shadow;
 struct FTreeVisual_ST : Visual {
     struct { void* _get() const { return nullptr; } } rm_geom;
     int vBase{}, vCount{}, iBase{}, dwPrimitives{};
     static int* ShadowRows() { static int rows; return &rows; }
     static bool RenderCanopy(FTreeVisual_ST**, unsigned n) { if (acceptBatch) color += n; return acceptBatch; }
-    static void RenderSunBatch(FTreeVisual_ST**, unsigned n, int*) { shadow += n; }
+    static void RenderShadowBatch(FTreeVisual_ST**, unsigned n, int*, R_dsgraph::ShadowMode mode) {
+        if (mode == R_dsgraph::ShadowMode::Sun) shadow += n;
+    }
 };
 namespace R_dsgraph {
     struct RenderPacket {
@@ -118,7 +121,7 @@ int main() {
     packets[3].pTextures = 1;
     auto run = [&](bool disposable, bool sun, int consumed) {
         auto* cursor = packets;
-        dx12::TreePass pass(disposable, sun);
+        dx12::TreePass pass(true, disposable, sun ? R_dsgraph::ShadowMode::Sun : R_dsgraph::ShadowMode::None);
         const bool drawn = pass.Draw(cursor, packets + 4);
         return drawn == (consumed != 0) && cursor == packets + (consumed ? consumed - 1 : 0);
     };
