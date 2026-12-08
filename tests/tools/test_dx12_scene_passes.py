@@ -1,0 +1,140 @@
+"""Scene spans enclose the original draws and capture stages in order."""
+import os
+import subprocess
+
+from native_slice import ROOT, build, definition, scratch
+
+LAYERS = ROOT / "engine/src/Layers"
+PASSES = LAYERS / "xrRenderDX12/ScenePasses.h"
+
+
+def test_scene_pass_boundaries():
+    render = definition(LAYERS / "xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render()")
+    previous = 0
+    for name, operation in (("Opaque", "dx12::QueueSort::Render(GMBase)"),
+                            ("Details", "GMBase.r_dsgraph_capture_hud()"),
+                            ("Contact", "Target->phase_ssfx_sss()"),
+                            ("LocalContact", "Target->phase_ssfx_sss_ext("),
+                            ("Sun", "render_sun_cascades()")):
+        start = render.index(f"RL_SCENE_PASS({name})", previous)
+        previous = render.index(operation, start)
+    lights = render.index("RL_SCENE_MARK(Lights, true)", previous)
+    assert lights < render.index("render_lights(LP_pending)", lights) < render.index("RL_SCENE_MARK(Lights, false)")
+    combine = render.index("RL_SCENE_MARK(Combine, true)")
+    end = render.index("RL_SCENE_MARK(Combine, false)")
+    assert combine < render.index("Target->phase_combine()") < end < render.index("RayLinkFsr::EndScene(true)")
+
+
+def test_scope_and_capture_order():
+    unit = PROBE.replace("// SCOPE", definition(PASSES, "class ScopedPass") + ";")
+    unit = unit.replace("// CAPTURE", definition(PASSES, "inline void Capture("))
+    with scratch("scene-pass") as work:
+        source = work / "passes.cpp"
+        source.write_text(unit, encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [source], work / "pass.exe")
+        subprocess.run([exe], cwd=work, check=True, timeout=15)
+
+
+PROBE = r"""
+#include <vector>
+std::vector<int> trace;
+namespace dx12 {
+    namespace native { enum class Pass { Opaque = 1 }; }
+    void MarkPass(native::Pass pass, bool begin) { trace.push_back(begin ? int(pass) : -int(pass)); }
+}
+enum { Portal=2, StaticView=3, DynamicView=4 };
+struct Span {
+    int id;
+    explicit Span(int n) : id(n) { trace.push_back(n); }
+    ~Span() { trace.push_back(-id); }
+};
+#define RL_FRAME_SPAN(name) Span span(name)
+struct CSector {};
+struct CFrustum {};
+struct { int vCameraPosition, mFullTransform; } Device;
+struct CDSGraphManager {
+    void traverse(CSector*, CFrustum&, int, int) { trace.push_back(20); }
+    void r_dsgraph_capture_static() { trace.push_back(30); }
+    void r_dsgraph_capture_dynamic() { trace.push_back(40); }
+};
+namespace scene_pass {
+// SCOPE
+// CAPTURE
+}
+int main() {
+    CDSGraphManager graph;
+    CFrustum view;
+    try {
+        scene_pass::ScopedPass span(dx12::native::Pass::Opaque);
+        scene_pass::Capture(graph, nullptr, view);
+        throw 1;
+    } catch (int) {}
+    return trace != std::vector<int>{1,2,20,-2,3,30,-3,4,40,-4,-1};
+}
+"""
+
+
+def test_tree_pass_consumes_only_successful_batches():
+    source = (LAYERS / "xrRender/r__dsgraph_render.cpp").read_text(encoding="utf-8-sig")
+    assert "TreePass trees(static_geometry && _clear, sunDepth)" in source
+    assert source.index("bindings.Apply(") < source.index("trees.Draw(") < source.index("item.pVisual->Render(LOD)")
+    with scratch("tree-pass") as work:
+        unit = work / "trees.cpp"
+        unit.write_text(TREES, encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "trees.exe",
+                    [LAYERS / "xrRenderDX12"])
+        subprocess.run([exe], cwd=work, check=True, timeout=15, env=dict(os.environ, RAYLINK_DX12_CANOPY="1"))
+
+
+TREES = r"""
+#define NOMINMAX
+#include <windows.h>
+enum { MT_TREE_ST = 1 };
+struct CRender { enum { PHASE_NORMAL, PHASE_SMAP }; int phase = PHASE_NORMAL; } RImplementation;
+struct State { bool depth = true; bool WritesOnlyDepth() const { return depth; } };
+struct Visual { int Type = MT_TREE_ST; };
+bool acceptBatch = true;
+unsigned color, shadow;
+struct FTreeVisual_ST : Visual {
+    struct { void* _get() const { return nullptr; } } rm_geom;
+    int vBase{}, vCount{}, iBase{}, dwPrimitives{};
+    static int* ShadowRows() { static int rows; return &rows; }
+    static bool RenderCanopy(FTreeVisual_ST**, unsigned n) { if (acceptBatch) color += n; return acceptBatch; }
+    static void RenderSunBatch(FTreeVisual_ST**, unsigned n, int*) { shadow += n; }
+};
+namespace R_dsgraph {
+    struct RenderPacket {
+        struct { Visual* pVisual; } item;
+        State* pState;
+        int pVS{}, pGS{}, pHS{}, pDS{}, pPS{}, pCS{}, pTextures{};
+    };
+}
+#include "CanopyPackets.inl"
+int main() {
+    FTreeVisual_ST tree;
+    State state;
+    R_dsgraph::RenderPacket packets[4]{};
+    for (auto& packet : packets) { packet.item.pVisual = &tree; packet.pState = &state; }
+    packets[3].pTextures = 1;
+    auto run = [&](bool disposable, bool sun, int consumed) {
+        auto* cursor = packets;
+        dx12::TreePass pass(disposable, sun);
+        const bool drawn = pass.Draw(cursor, packets + 4);
+        return drawn == (consumed != 0) && cursor == packets + (consumed ? consumed - 1 : 0);
+    };
+    if (!run(false,false,0) || !run(false,true,0)) return 1;
+    dx12::compare::disabled = dx12::compare::Canopy;
+    if (!run(true,false,0)) return 2;
+    dx12::compare::disabled = 0;
+    acceptBatch = false;
+    if (!run(true,false,0)) return 3;
+    acceptBatch = true;
+    if (!run(true,false,3) || color != 3 || shadow) return 4;
+    RImplementation.phase = CRender::PHASE_SMAP;
+    if (!run(true,false,0)) return 5;
+    state.depth = false;
+    if (!run(true,true,0)) return 6;
+    state.depth = true;
+    if (!run(true,true,3) || color != 3 || shadow != 3) return 7;
+}
+"""
