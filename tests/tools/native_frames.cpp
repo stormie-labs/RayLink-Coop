@@ -64,6 +64,11 @@ static void PassSamples(dx12::native::Frames& frames)
     OK(frames.Begin(0));
     frames.MarkPass(Pass::Sun, false); // split across lists
     frames.MarkPass(Pass::Combine, true);
+    for (auto part : {Pass::Ambient, Pass::Indirect, Pass::Water, Pass::Contact, Pass::LocalContact, Pass::Antialias, Pass::Post})
+    {
+        frames.MarkPass(part, true);
+        frames.MarkPass(part, false);
+    }
     frames.MarkPass(Pass::Blur, true);
     frames.MarkPass(Pass::Blur, false);
     frames.MarkPass(Pass::Combine, false);
@@ -76,6 +81,8 @@ static void PassSamples(dx12::native::Frames& frames)
     CHECK(sample.Us(Pass::Sun) < 0 && sample.Us(Pass::Lights) < 0);
     CHECK(sample.Us(Pass::Blur) >= 0 && sample.Us(Pass::Blur) <= sample.Us(Pass::Combine));
     CHECK(sample.Us(Pass::Final) < 0);
+    for (auto part : {Pass::Ambient, Pass::Indirect, Pass::Water, Pass::Contact, Pass::LocalContact, Pass::Antialias, Pass::Post})
+        CHECK(sample.Us(part) >= 0 && sample.Us(part) <= sample.Us(Pass::Combine));
 
     OK(frames.Begin(1));
     frames.MarkPass(Pass::Lights, true);
