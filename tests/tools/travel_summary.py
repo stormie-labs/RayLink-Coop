@@ -7,6 +7,9 @@ Prepared marks local acceptance of a load screen. The latest such screen
 in the attempt supplies the start for both intervals. They end at
 the screen's new-world readiness check and the local acceptance of host Enter,
 in either order. Neither measures remote clocks or catch-up completion.
+An optional collision timestamp is sampled by the worker after successful
+publication and reported later by the new world's screen. It covers only the
+level collision tree. Zero or an absent sample means unknown.
 """
 import argparse
 from dataclasses import dataclass
@@ -28,6 +31,7 @@ class Mark:
     epoch: int
     event: str
     reason: str
+    collision_ready_qpc: int = 0
 
 
 def parse(payload: str) -> Mark:
@@ -38,8 +42,9 @@ def parse(payload: str) -> Mark:
             raise ValueError(f"invalid travel field {name!r}")
         fields[name] = value
     mark = Mark(int(fields["pid"]), int(fields["seq"]), int(fields["qpc"]), int(fields["freq"]),
-                fields["mode"], fields["role"], int(fields["epoch"]), fields["event"], fields["reason"])
-    if mark.freq <= 0 or mark.qpc < 0 or mark.pid <= 0 or mark.seq < 0 or mark.epoch < 0:
+                fields["mode"], fields["role"], int(fields["epoch"]), fields["event"], fields["reason"],
+                int(fields.get("collision_ready_qpc", "0")))
+    if mark.freq <= 0 or mark.qpc < 0 or mark.pid <= 0 or mark.seq < 0 or mark.epoch < 0 or mark.collision_ready_qpc < 0:
         raise ValueError("invalid clock or identifier")
     return mark
 
@@ -54,7 +59,7 @@ def report(marks: list[Mark]) -> dict:
     missing_edge = False
     outcome = "incomplete"
     prepared = None
-    local_ready_ms = host_enter_ms = None
+    local_ready_ms = host_enter_ms = collision_ms = None
     events = []
     for m in marks:
         if m.event == "input_locked":
@@ -71,13 +76,15 @@ def report(marks: list[Mark]) -> dict:
         if ended is None:
             if m.event == "prepared":
                 prepared = m
-                local_ready_ms = host_enter_ms = None
+                local_ready_ms = host_enter_ms = collision_ms = None
             elif prepared is not None and m.epoch != prepared.epoch:
                 prepared = None
             elif prepared is not None:
                 # Generic join/arrival and the local timeout bypass have different predicates.
                 if m.event == "world_up" and m.reason in ("screen", "enter") and local_ready_ms is None:
                     local_ready_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
+                    if prepared.qpc < m.collision_ready_qpc <= m.qpc:
+                        collision_ms = (m.collision_ready_qpc - prepared.qpc) * 1000 / m.freq
                 if m.event == "enter" and m.reason == "host" and host_enter_ms is None:
                     host_enter_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
         if m.event in ("live", "host_arrived", "refused", "cancelled") and ended is None:
@@ -85,6 +92,8 @@ def report(marks: list[Mark]) -> dict:
             ended = m.qpc
         events.append(dict(event=m.event, reason=m.reason, epoch=m.epoch, qpc=m.qpc,
                            from_request_ms=None if request is None else (m.qpc - request) * 1000 / m.freq))
+        if m.collision_ready_qpc:
+            events[-1]["collision_ready_qpc"] = m.collision_ready_qpc
     complete_holds = paired and not missing_edge and locked is None
     elapsed = None
     if request is not None and ended is not None and ended >= request:
@@ -92,6 +101,7 @@ def report(marks: list[Mark]) -> dict:
     return dict(pid=first.pid, seq=first.seq, mode=first.mode, role=first.role, freq=first.freq,
                 outcome=outcome, request_to_outcome_ms=elapsed,
                 request_to_live_ms=elapsed if outcome == "live" else None,
+                prepared_to_collision_ready_ms=collision_ms,
                 prepared_to_local_ready_ms=local_ready_ms, prepared_to_host_enter_ms=host_enter_ms,
                 observed_locked_ms=held * 1000 / first.freq if complete_holds else None, events=events)
 

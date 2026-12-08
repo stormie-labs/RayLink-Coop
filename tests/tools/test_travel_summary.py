@@ -52,6 +52,30 @@ def test_cli_keeps_partial_intervals_on_the_same_screen(tmp_path, capsys):
     assert row["outcome"] == "cancelled" and len(row["events"]) == 5
 
 
+def test_collision_publication_is_separate_from_observation_and_bound_to_its_screen():
+    def up(tick, published, **fields):
+        return mark("world_up", tick, **fields) + f" collision_ready_qpc={2**55 + published}"
+
+    row, = summarize([mark("prepared", 1), up(100, 8, reason="screen")])
+    assert row["prepared_to_collision_ready_ms"] == pytest.approx(.0007)
+    assert row["events"][1]["collision_ready_qpc"] == 2**55 + 8
+    boundary, = summarize([mark("prepared", 1), up(100, 100, reason="screen")])
+    assert boundary["prepared_to_collision_ready_ms"] == pytest.approx(.0099)
+    for marks in (
+        [up(100, 8, reason="screen")],
+        [mark("prepared", 1), mark("world_up", 100, reason="screen")],
+        [mark("prepared", 1), up(100, 8, reason="join")],
+        [mark("prepared", 1), up(100, 8, reason="enter", epoch=2)],
+        [mark("prepared", 1), mark("world_up", 100, reason="screen") + " collision_ready_qpc=0"],
+        [mark("prepared", 1), up(100, 0, reason="screen")],
+        [mark("prepared", 1), up(100, 1, reason="screen")],
+        [mark("prepared", 1), up(100, 101, reason="screen")],
+        [mark("prepared", 1), mark("cancelled", 2), up(100, 8, reason="screen")],
+        [mark("prepared", 1), up(100, 8, reason="enter"), mark("prepared", 101)],
+    ):
+        assert summarize(marks)[0]["prepared_to_collision_ready_ms"] is None
+
+
 def test_interleaved_clocks_and_disjoint_input_holds():
     rows = summarize([
         "noise", mark("request", 0), mark("accepted", 0, pid=9, role="host"),

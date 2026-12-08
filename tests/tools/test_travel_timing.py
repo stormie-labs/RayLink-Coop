@@ -81,6 +81,11 @@ def test_travel_timing():
             for index in (0, 4):
                 assert 0 <= trips[index]["prepared_to_local_ready_ms"] <= trips[index]["prepared_to_host_enter_ms"]
             assert 0 <= trips[7]["prepared_to_host_enter_ms"] <= trips[7]["prepared_to_local_ready_ms"]
+            for index in (0, 4, 7):  # group client, host, same-epoch server move with early Enter
+                row = trips[index]
+                assert 0 <= row["prepared_to_collision_ready_ms"] <= row["prepared_to_local_ready_ms"]
+            assert all(t["prepared_to_collision_ready_ms"] is None
+                       for i, t in enumerate(trips) if i not in (0, 4, 7))
             assert trips[10]["prepared_to_local_ready_ms"] is None  # generic client_go_live without screen proof
 
 
@@ -96,11 +101,20 @@ PROBE = r"""
 using u32=unsigned;
 using u64=unsigned long long;
 using u16=unsigned short;
+u64 logged_prepared_qpc{};
 void Msg(const char* fmt,...) {
     if (strncmp(fmt,"[travel]",8)) return;
+    char line[512];
     va_list args;
-    va_start(args,fmt); vprintf(fmt,args); va_end(args);
-    puts("");
+    va_start(args,fmt);
+    const int size=vsnprintf(line,sizeof(line),fmt,args);
+    va_end(args);
+    assert(size>0 && size<int(sizeof(line)));
+    if (strstr(line," event=prepared ")) {
+        const auto* tick=strstr(line," qpc=");
+        assert(tick && sscanf_s(tick," qpc=%llu",&logged_prepared_qpc)==1);
+    }
+    puts(line);
 }
 namespace coop::join {
 struct Mode {
@@ -129,6 +143,7 @@ Manager& mgr() { return manager; }
 }
 bool g_bDisableAllInput{};
 #include "coop_travel_timing.h"
+namespace CDB { class MODEL {}; }
 namespace coop::join {
 u32 g_world_generation=1;
 struct Input { int calls{}; void DeactivateSoft() { ++calls; } } input,*pInput=&input;
@@ -144,6 +159,13 @@ struct {
 struct { bool guide_yes{},consent{}; u32 view_bad{},consent_goal{},view_at{}; transition::StateMsg view; } g_board;
 struct { u32 epoch=9; u16 my_proxy{}; bool swap_done=true,load_issued=true; u64 receive_started{}; } g_join;
 struct { unsigned dwPrecacheFrame{}; } Device;
+struct TestLevel {
+    struct {
+        unsigned reads{};
+        CDB::MODEL model;
+        auto* GetStaticModel() { return &model; }
+    } ObjectSpace;
+} test_level, *g_pGameLevel=&test_level;
 bool world_up() { return true; }
 void load_screen_line(bool) {}
 void send_load_ready() {}
@@ -225,6 +247,9 @@ void exercise() {
     assert(input.calls==1 && g_bDisableAllInput);
     ++g_world_generation;
     set_script_input_disabled(true);
+    // A stale screen must not consume this attempt's one world_up slot.
+    travel::screen_world_up("screen", packet.epoch-1, g_pGameLevel);
+    assert(!travel::current.up);
     player_load_step(103);
     receive(Wait::Enter);
     player_load_step(104);
@@ -319,11 +344,22 @@ void exercise() {
     going(0,transition::State::Idle); // old board cleared after the new world took over
     travel::prepared(10,true);
     client_go_live();
+    assert(test_level.ObjectSpace.reads == (travel::enabled() ? 3u : 0u));
     answers.player=false;
     travel::request(18,"exit");
     going(18);
     receive(Wait::Prepared);
 }
+}
+u64 CDB::TravelCollisionReady(const MODEL& model,u64 after) {
+    using namespace coop::join;
+    assert(&model==test_level.ObjectSpace.GetStaticModel() && g_world_generation!=g_load.screen.world);
+    assert(after && after==logged_prepared_qpc);
+    ++test_level.ObjectSpace.reads;
+    LARGE_INTEGER tick;
+    QueryPerformanceCounter(&tick);
+    assert(u64(tick.QuadPart)>=after);
+    return tick.QuadPart;
 }
 int main() { coop::join::exercise(); }
 """
