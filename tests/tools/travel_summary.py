@@ -4,12 +4,14 @@ One file is one clock namespace. Epoch can change within a trip and is only
 a correlation hint. Live and unlock are engine events. Neither proves visible
 input, presentation, or final image quality. Missing boundaries stay null.
 Prepared marks local acceptance of a load screen. The latest such screen
-in the attempt supplies the start for both intervals. They end at
+in the attempt supplies the start for the intervals. Two end at
 the screen's new-world readiness check and the local acceptance of host Enter,
 in either order. Neither measures remote clocks or catch-up completion.
 An optional collision timestamp is sampled by the worker after successful
 publication and reported later by the new world's screen. It covers only the
-level collision tree. Zero or an absent sample means unknown.
+level collision tree. The independent DX12 geometry timestamp follows the
+close of level.geom and level.geomx, before visual loading. It establishes
+neither GPU completion nor complete T4 readiness. Missing or zero is unknown.
 """
 import argparse
 from dataclasses import dataclass
@@ -32,6 +34,7 @@ class Mark:
     event: str
     reason: str
     collision_ready_qpc: int = 0
+    geometry_files_qpc: int = 0
 
 
 def parse(payload: str) -> Mark:
@@ -43,8 +46,10 @@ def parse(payload: str) -> Mark:
         fields[name] = value
     mark = Mark(int(fields["pid"]), int(fields["seq"]), int(fields["qpc"]), int(fields["freq"]),
                 fields["mode"], fields["role"], int(fields["epoch"]), fields["event"], fields["reason"],
-                int(fields.get("collision_ready_qpc", "0")))
-    if mark.freq <= 0 or mark.qpc < 0 or mark.pid <= 0 or mark.seq < 0 or mark.epoch < 0 or mark.collision_ready_qpc < 0:
+                int(fields.get("collision_ready_qpc", "0")), int(fields.get("geometry_files_qpc", "0")))
+    if mark.freq <= 0 or mark.pid <= 0 or min(
+        mark.qpc, mark.seq, mark.epoch, mark.collision_ready_qpc, mark.geometry_files_qpc
+    ) < 0:
         raise ValueError("invalid clock or identifier")
     return mark
 
@@ -59,7 +64,7 @@ def report(marks: list[Mark]) -> dict:
     missing_edge = False
     outcome = "incomplete"
     prepared = None
-    local_ready_ms = host_enter_ms = collision_ms = None
+    local_ready_ms = host_enter_ms = collision_ms = geometry_ms = None
     events = []
     for m in marks:
         if m.event == "input_locked":
@@ -76,7 +81,7 @@ def report(marks: list[Mark]) -> dict:
         if ended is None:
             if m.event == "prepared":
                 prepared = m
-                local_ready_ms = host_enter_ms = collision_ms = None
+                local_ready_ms = host_enter_ms = collision_ms = geometry_ms = None
             elif prepared is not None and m.epoch != prepared.epoch:
                 prepared = None
             elif prepared is not None:
@@ -85,6 +90,8 @@ def report(marks: list[Mark]) -> dict:
                     local_ready_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
                     if prepared.qpc < m.collision_ready_qpc <= m.qpc:
                         collision_ms = (m.collision_ready_qpc - prepared.qpc) * 1000 / m.freq
+                    if prepared.qpc < m.geometry_files_qpc <= m.qpc:
+                        geometry_ms = (m.geometry_files_qpc - prepared.qpc) * 1000 / m.freq
                 if m.event == "enter" and m.reason == "host" and host_enter_ms is None:
                     host_enter_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
         if m.event in ("live", "host_arrived", "refused", "cancelled") and ended is None:
@@ -94,6 +101,8 @@ def report(marks: list[Mark]) -> dict:
                            from_request_ms=None if request is None else (m.qpc - request) * 1000 / m.freq))
         if m.collision_ready_qpc:
             events[-1]["collision_ready_qpc"] = m.collision_ready_qpc
+        if m.geometry_files_qpc:
+            events[-1]["geometry_files_qpc"] = m.geometry_files_qpc
     complete_holds = paired and not missing_edge and locked is None
     elapsed = None
     if request is not None and ended is not None and ended >= request:
@@ -101,7 +110,7 @@ def report(marks: list[Mark]) -> dict:
     return dict(pid=first.pid, seq=first.seq, mode=first.mode, role=first.role, freq=first.freq,
                 outcome=outcome, request_to_outcome_ms=elapsed,
                 request_to_live_ms=elapsed if outcome == "live" else None,
-                prepared_to_collision_ready_ms=collision_ms,
+                prepared_to_collision_ready_ms=collision_ms, prepared_to_geometry_files_ms=geometry_ms,
                 prepared_to_local_ready_ms=local_ready_ms, prepared_to_host_enter_ms=host_enter_ms,
                 observed_locked_ms=held * 1000 / first.freq if complete_holds else None, events=events)
 
