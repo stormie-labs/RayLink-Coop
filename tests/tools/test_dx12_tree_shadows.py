@@ -1,7 +1,68 @@
 """Only identical static tree geometry within one depth material can share a draw."""
 import subprocess
 
-from native_slice import ROOT, build, scratch
+from native_slice import ROOT, build, definition, scratch
+
+
+def test_depth_only_material():
+    source = ROOT / "engine/src/Layers/xrRenderDX10/StateManager/dx10State.cpp"
+    method = definition(source, "bool dx10State::WritesOnlyDepth() const")
+    with scratch("tree-depth") as work:
+        unit = work / "depth.cpp"
+        unit.write_text(DEPTH.replace("@METHOD@", method), encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "depth.exe", [])
+        subprocess.run([exe], cwd=work, check=True, timeout=15)
+
+
+DEPTH = r"""
+#include <d3d11.h>
+#include <initializer_list>
+template<class T> struct State {
+    T desc{};
+    void GetDesc(T* dst) const { *dst = desc; }
+};
+struct dx10State {
+    State<D3D11_DEPTH_STENCIL_DESC>* m_pDepthStencilState;
+    State<D3D11_BLEND_DESC>* m_pBlendState;
+    bool WritesOnlyDepth() const;
+};
+@METHOD@
+int main() {
+    State<D3D11_DEPTH_STENCIL_DESC> depth;
+    State<D3D11_BLEND_DESC> blend;
+    dx10State material{&depth, &blend};
+    auto& d = depth.desc;
+    d.DepthEnable = TRUE;
+    d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    d.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+    d.StencilEnable = TRUE;
+    d.StencilWriteMask = 0xff;
+    d.FrontFace = d.BackFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP,
+                               D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS};
+    if (!material.WritesOnlyDepth()) return 1;
+    for (auto* face : {&d.FrontFace, &d.BackFace}) {
+        for (auto* op : {&face->StencilFailOp, &face->StencilDepthFailOp, &face->StencilPassOp}) {
+            *op = D3D11_STENCIL_OP_REPLACE;
+            if (material.WritesOnlyDepth()) return 2;
+            d.StencilWriteMask = 0;
+            if (!material.WritesOnlyDepth()) return 3;
+            d.StencilWriteMask = 0xff;
+            d.StencilEnable = FALSE;
+            if (!material.WritesOnlyDepth()) return 4;
+            d.StencilEnable = TRUE;
+            *op = D3D11_STENCIL_OP_KEEP;
+        }
+    }
+    blend.desc.RenderTarget[0].RenderTargetWriteMask = 1;
+    if (material.WritesOnlyDepth()) return 5;
+    blend.desc.RenderTarget[0].RenderTargetWriteMask = 0;
+    d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    if (material.WritesOnlyDepth()) return 6;
+    d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    d.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    if (material.WritesOnlyDepth()) return 7;
+}
+"""
 
 
 def test_shadow_groups():
