@@ -32,6 +32,7 @@ def test_frame_trace():
             assert row["sun_end"] - row["sun_start"] == 2
         selected = select(rows)
         assert len(selected) == 40
+        assert all(row["limit_us"] is not None and row["inactive_us"] is None for row in selected)
         assert all(row["game_tid"] == row["main_tid"] for row in selected)
         summary = work / "summary.csv"
         tool = ROOT / "tests/tools/dx12_trace_summary.py"
@@ -112,6 +113,7 @@ int main() {
         pending = row->ticket;
         Queue(Part::Game);
         { Span game(Part::Game); }
+        { Span limit(Part::Limit); }
         { Span join(Part::Join); }
         row->submitUs = 11;
         row->presentUs = 23;

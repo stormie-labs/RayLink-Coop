@@ -18,6 +18,20 @@ def sample(i):
     return row
 
 
+def test_waits_are_separate_and_old_probes_remain_readable():
+    rows = [sample(i) for i in range(40)]
+    assert select(rows)[-1]["limit_us"] is None
+    row = rows[-1]
+    row.update(limit_start=row["start"] + 20, limit_end=row["start"] + 70,
+               inactive_start=row["end"] - 150, inactive_end=row["end"])
+    result = select(rows)[-1]
+    assert (result["limit_us"], result["inactive_us"]) == (50, 150)
+    assert result["frame_us"] == 8039
+    row["limit_end"] = row["end"] + 1
+    with pytest.raises(ValueError, match="limit"):
+        select(rows)
+
+
 def test_disjoint_groups_and_exposed_worker_tail():
     rows = [sample(i) for i in range(60)]
     rows[-1]["game_end"] = rows[-1]["join_start"] + 240
