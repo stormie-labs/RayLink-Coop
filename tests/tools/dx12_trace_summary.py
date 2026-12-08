@@ -9,7 +9,9 @@ rendering. join_after_last_us includes uninstrumented work and wake-up time.
 """
 import argparse
 import csv
+import io
 import json
+from operator import itemgetter
 from pathlib import Path
 from statistics import median
 
@@ -27,10 +29,10 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         return round(ticks * 1_000_000 / hz, 3)
 
     total = row["fence_wait_total_us"]
-    result = dict(frame=row["frame"], main_tid=row["tid"], start_qpc=start, frame_us=us(end - start),
-                  fence=row["fence"], marked_gpu_us=row["marked_gpu_us"] if row["fence"] else None,
-                  fence_wait_delta_us=total - previous_wait if previous_wait is not None and
-                  total >= previous_wait >= 0 else None)
+    result: dict[str, str | float | None] = dict(
+        frame=row["frame"], main_tid=row["tid"], start_qpc=start, frame_us=us(end - start),
+        fence=row["fence"], marked_gpu_us=row["marked_gpu_us"] if row["fence"] else None,
+        fence_wait_delta_us=total - previous_wait if previous_wait is not None and total >= previous_wait >= 0 else None)
     last, owner = row["join_start"], "main"
     waits = ("limit", "inactive", "server_wait")
     extra = ("opaque",) if "opaque_start" in row or "opaque_end" in row else ()
@@ -143,6 +145,19 @@ def episodes(indices: list[int]) -> int:
     return sum(i == 0 or index != indices[i - 1] + 1 for i, index in enumerate(indices))
 
 
+def gc_tail_us(row: dict[str, int]) -> float:
+    """Observed GC time inside the join after every other tracked worker ended."""
+    start = max(row["join_start"], row["lua_gc_start"],
+                *(row[name + "_end"] for name in WORKERS if name != "lua_gc"))
+    return max(0, row["lua_gc_end"] - start) * 1_000_000 / row["hz"]
+
+
+def duration_order(rows: list[dict[str, int]]) -> tuple[list[int], int]:
+    # Keep trace order for ties. Both reports take the final ceil(N/100) entries.
+    order = sorted(range(len(rows)), key=lambda i: rows[i]["end"] - rows[i]["start"])
+    return order, (len(rows) + 99) // 100
+
+
 def rank_windows(rows: list[dict[str, int]]) -> dict:
     """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
@@ -151,15 +166,14 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
     costs = [partition_ticks(row) for row in rows]
     scale = 1_000_000 / rows[0]["hz"]
     durations = [row["end"] - row["start"] for row in rows]
-    order = sorted(range(len(rows)), key=durations.__getitem__)
-    count = (len(rows) + 99) // 100
+    order, count = duration_order(rows)
     tail = sorted(order[-count:])
     center = median(durations)
     typical = sorted(order[:-count], key=lambda i: abs(durations[i] - center))[:20]
     names = sorted(set().union(*(row.keys() for row in costs)))
     baseline = {name: median(costs[i].get(name, 0) for i in typical) for name in names}
     leaders: dict[str, list[int]] = {name: [] for name in names}
-    extras = {name: [] for name in names}
+    extras: dict[str, list[float]] = {name: [] for name in names}
     for i in tail:
         delta = {name: costs[i].get(name, 0) - baseline[name] for name in names}
         peak = max(delta.values())
@@ -173,8 +187,23 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
                    dominant_episodes=episodes(leaders[name]))
               for name, values in extras.items() if median(values) > 0]
     return dict(tail_frames=len(tail), tail_episodes=episodes(tail),
-                typical=sorted(normal, key=lambda x: -x["median_us"])[:3],
-                tail_excess=sorted(excess, key=lambda x: -x["median_delta_us"])[:3])
+                typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
+                tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3])
+
+
+def write_outputs(outputs: list[tuple[Path, bytes]]) -> None:
+    # Exclusive creation protects existing reports even if a path becomes
+    # occupied after validation. Leave both names reusable on an I/O failure.
+    created: list[Path] = []
+    try:
+        for path, data in outputs:
+            with path.open("xb") as stream:
+                created.append(path)
+                stream.write(data)
+    except OSError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
 
 
 def main() -> None:
@@ -188,26 +217,67 @@ def main() -> None:
                         "Partial frames lost calls or crossed a frame boundary.")
     parser.add_argument("--require-pair", action="store_true",
                         help="require --lua-log and the same 3600 consecutive frame IDs in both inputs")
+    parser.add_argument("--lua-report", type=Path, help="write a separate new JSON file for all trace frames "
+                        "and the longest 1%% by wall time. Requires --lua-log. Does not change the selected CSV.")
     args = parser.parse_args()
     if args.require_pair and not args.lua_log:
         parser.error("--require-pair requires --lua-log")
+    if args.lua_report and not args.lua_log:
+        parser.error("--lua-report requires --lua-log")
+    if args.lua_report and args.output.resolve() == args.lua_report.resolve():
+        parser.error("Use separate new paths for the selected CSV and Lua report")
+    for path in (args.output, args.lua_report):
+        if path and (path.exists() or not path.parent.is_dir()):
+            parser.error(f"Expected a new file in an existing directory: {path}")
     with args.trace.open(encoding="utf-8-sig", newline="") as stream:
         rows = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream)]
     selected = select(rows)
+    outputs: list[tuple[Path, bytes]] = []
     if args.lua_log:
-        from dx12_lua_frames import attach
+        from dx12_lua_frames import attach, window_report
 
         try:
-            attach(args.lua_log, args.trace, [row["frame"] for row in rows], selected, require_pair=args.require_pair)
+            numbers = [row["frame"] for row in rows]
+            frames = attach(args.lua_log, args.trace, numbers, selected, require_pair=args.require_pair)
+            if args.lua_report:
+                order, count = duration_order(rows)
+                tail = [numbers[i] for i in sorted(order[-count:])]
+                gc = {row["frame"]: gc_tail_us(row) for row in rows}
+                report = dict(
+                    notes=[
+                        "Longest 1% uses trace wall time, rounded up, with later frames winning ties.",
+                        "Observed self includes uninstrumented calls and probe cost. Do not add it to frame stages.",
+                        "Lua statistics include partial observations and exclude unknown frames. Percentiles use nearest rank.",
+                        "Keys rank by shown self only. Cut rows count toward coverage but have no reliable identity.",
+                        "Shown self sums printed rows. For coverage, a frame with no omissions contributes its full "
+                        "total. Otherwise the printed row sum is capped at that frame's total to allow for rounding.",
+                        "Bounds apply to sums of per-frame times rounded to 0.001 us under the exporter's unique-key "
+                        "top-five contract. A missing key cannot exceed the fifth time or the omitted total with rounding.",
+                        "Bounds are null for populations with missing frames, lost or crossing calls, or cut keys.",
+                        "GC tail covers all trace frames after join start and other tracked workers, while GC runs. "
+                        "It is not a predicted saving.",
+                    ],
+                    all=window_report(numbers, frames, gc),
+                    longest_1pct=window_report(tail, frames, gc),
+                )
+                text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+                outputs.append((args.lua_report, text.encode("utf-8")))
         except (OSError, ValueError) as error:
             parser.error(f"--lua-log: {error}")
-    if args.rank:
-        print(json.dumps(rank_windows(rows), indent=2))
-    with args.output.open("x", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(selected[0]))
+    try:
+        ranking = json.dumps(rank_windows(rows), indent=2) if args.rank else None
+        status = f"{len(rows)} CPU rows, {sum(bool(r['fence']) for r in rows)} matched GPU results"
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=list(selected[0]))
         writer.writeheader()
         writer.writerows(selected)
-    print(f"{len(rows)} CPU rows, {sum(bool(r['fence']) for r in rows)} matched GPU results")
+        outputs.append((args.output, buffer.getvalue().encode("utf-8")))
+        write_outputs(outputs)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if ranking:
+        print(ranking)
+    print(status)
 
 
 if __name__ == "__main__":

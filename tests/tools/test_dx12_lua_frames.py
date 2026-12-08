@@ -22,13 +22,13 @@ PARENT = TAG + "row frame=39 group=route key_hex=f2e5f1f2 key_cut=0 calls=1 incl
 END = TAG + "end"
 
 
-def run(work, *args):
+def run(work, *args, count=40, output=None, sample_row=sample):
     trace = work / "frame_probe_17_700.csv"
     with trace.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(sample(0)))
+        writer = csv.DictWriter(stream, fieldnames=list(sample_row(0)))
         writer.writeheader()
-        writer.writerows(sample(i) for i in range(40))
-    return subprocess.run([sys.executable, "-B", TOOL, trace, work / "out.csv", *args],
+        writer.writerows(sample_row(i) for i in range(count))
+    return subprocess.run([sys.executable, "-B", TOOL, trace, output or work / "out.csv", *args],
                           capture_output=True, text=True, timeout=15)
 
 
@@ -117,3 +117,175 @@ def test_bad_pair_does_not_create_summary(tmp_path, lines):
     result = export(tmp_path, lines)
     assert result.returncode and "--lua-log" in result.stderr
     assert not (tmp_path / "out.csv").exists()
+
+
+def ranked(work, lines, count=40):
+    log = work / "game.log"
+    log.write_text("\n".join([SAVED, *lines, END]), encoding="ascii")
+    target = work / "lua.json"
+    result = run(work, "--lua-log", log, "--lua-report", target, "--rank", count=count)
+    assert result.returncode == 0, result.stderr
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def top_five(number, first=1):
+    return [TAG + f"frame frame={number} calls=6 self_us=16.000 omitted=1 dropped=0 crossed=0",
+            *(TAG + f"row frame={number} group=route key_hex={first+i:02x} key_cut=0 "
+              f"calls=1 inclusive_us=50.000 self_us={5-i}.000" for i in range(5))]
+
+
+def test_report_uses_all_frames_and_bounds_only_absent_keys(tmp_path):
+    # Frame 0 is outside the 40 selected CSV rows. The last two are the longest by wall time.
+    lines = [TAG + "begin first=0 last=100", *top_five(0, 65)]
+    lines.extend(EMPTY.replace("37", str(i)) for i in range(1, 100))
+    report = ranked(tmp_path, [*lines, *top_five(100, 66)], count=101)
+    full, tail = report["all"], report["longest_1pct"]
+    assert full["frames"] == full["measured_frames"] == 101
+    assert full["observed_calls"] == 12 and full["observed_self_us"]["sum"] == 32
+    assert full["shown_self_us"] == 30 and full["omitted_keys"] == 2
+    assert full["unseen_key_upper_us"] == 2
+    by_key = {row["key"]: row for row in full["keys"]}
+    assert by_key["A"]["observed_self_us"] == 5 and by_key["A"]["upper_us"] == 6
+    assert by_key["B"]["observed_self_us"] == by_key["B"]["upper_us"] == 9
+    assert by_key["B"]["peak_frame"] == 100 and by_key["B"]["shown_calls"] == 2
+    assert tail["frames"] == 2 and tail["keys"][0]["key"] == "B"
+    assert tail["observed_self_us"]["p95"] == 16
+    assert len((tmp_path / "out.csv").read_text().splitlines()) == 41
+
+
+def test_report_unknown_partial_and_cut_names_never_become_zero_or_exact(tmp_path):
+    rows = top_five(39, 65)
+    rows[1] = rows[1].replace("key_cut=0", "key_cut=1")
+    rows[0] = rows[0].replace("dropped=0 crossed=0", "dropped=1 crossed=2")
+    report = ranked(tmp_path, [SINGLE, *rows])
+    full = report["all"]
+    assert full["unknown_frames"] == 39 and full["partial_frames"] == 1
+    assert full["dropped"] == 1 and full["crossed"] == 2
+    assert full["observed_self_us"]["median"] == 16
+    assert full["cut_rows"] == 1 and full["cut_self_us"] == 5
+    assert "A" not in {row["key"] for row in full["keys"]}
+    for group in (full, report["longest_1pct"]):
+        assert group["unseen_key_upper_us"] is None
+        assert all(row["upper_us"] is None for row in group["keys"])
+
+
+def test_lua_report_empty_tail_and_known_zero(tmp_path):
+    report = ranked(tmp_path, [BEGIN, EMPTY])
+    assert report["all"]["observed_self_us"]["median"] == 0
+    assert report["longest_1pct"]["observed_self_us"] is None
+    assert report["longest_1pct"]["unknown_frames"] == 1
+    assert report["longest_1pct"]["observed_calls"] is None
+
+
+@pytest.mark.parametrize("reason", ["cut", "crossed", "dropped", "rounded"])
+def test_bounds_require_complete_identity_and_calls_within_each_population(tmp_path, reason):
+    rows = top_five(39)
+    if reason == "cut":
+        rows[1] = rows[1].replace("key_cut=0", "key_cut=1")
+    elif reason == "rounded":
+        # Five rounded rows sum to 15.000. The rounded frame total alone
+        # cannot rule out a small sixth row, even when it is also 15.000.
+        rows[0] = rows[0].replace("16.000", "15.000")
+    else:
+        rows[0] = rows[0].replace(reason + "=0", reason + "=1")
+    report = ranked(tmp_path, [SINGLE, *rows])
+    assert report["all"]["unseen_key_upper_us"] is None
+    tail = report["longest_1pct"]
+    assert tail["unseen_key_upper_us"] == (0.003 if reason == "rounded" else None)
+    assert all((row["upper_us"] is None) == (reason != "rounded") for row in tail["keys"])
+
+
+def test_report_preserves_existing_destination(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, BEGIN, EMPTY, END]), encoding="ascii")
+    target = tmp_path / "lua.json"
+    target.write_text("existing", encoding="ascii")
+    result = run(tmp_path, "--lua-log", log, "--lua-report", target)
+    assert result.returncode and target.read_text(encoding="ascii") == "existing"
+    assert not (tmp_path / "out.csv").exists()
+
+
+@pytest.mark.parametrize("total", ["24.999", "25.001"])
+def test_complete_coverage_survives_independent_rounding(tmp_path, total):
+    frame = FRAME.replace("25.000", total).replace("dropped=1 crossed=2", "dropped=0 crossed=0")
+    group = ranked(tmp_path, [SINGLE, frame, CHILD, PARENT])["longest_1pct"]
+    assert group["shown_fraction"] == 1
+    assert group["shown_self_us"] == 25
+    assert group["observed_self_us"]["sum"] == float(total)
+
+
+def test_rounding_cannot_hide_omitted_time_in_another_frame(tmp_path):
+    first = top_five(38)
+    first[0] = first[0].replace("16.000", "14.999")
+    lines = [TAG + "begin first=38 last=39", *first, *top_five(39)]
+    report = ranked(tmp_path, lines)
+    assert report["all"]["shown_fraction"] == pytest.approx((14.999 + 15) / (14.999 + 16))
+
+
+def test_invalid_rank_leaves_both_output_paths_free(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, BEGIN, EMPTY, END]), encoding="ascii")
+    report = tmp_path / "lua.json"
+    args = ("--lua-log", log, "--lua-report", report, "--rank")
+
+    def broken(i):
+        return dict(sample(i), extra_gpu_us=2, extra_start=9, extra_end=8)
+
+    result = run(tmp_path, *args, sample_row=broken)
+    assert result.returncode and "Invalid extra interval" in result.stderr
+    assert not report.exists() and not (tmp_path / "out.csv").exists()
+    assert run(tmp_path, *args).returncode == 0
+
+
+def test_output_alias_and_bad_csv_destination_leave_no_report(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, BEGIN, EMPTY, END]), encoding="ascii")
+    report = tmp_path / "lua.json"
+    args = ("--lua-log", log, "--lua-report", report)
+    (tmp_path / "nested").mkdir()
+    for output in (tmp_path / "nested" / ".." / report.name, tmp_path / "missing" / "out.csv"):
+        result = run(tmp_path, *args, output=output)
+        assert result.returncode and not report.exists()
+
+
+def test_second_output_collision_rolls_back_only_the_new_file(tmp_path):
+    from dx12_trace_summary import write_outputs
+
+    report, selected = tmp_path / "lua.json", tmp_path / "out.csv"
+    selected.write_bytes(b"other writer")
+    with pytest.raises(FileExistsError):
+        write_outputs([(report, b"new"), (selected, b"ours")])
+    assert not report.exists()
+    assert selected.read_bytes() == b"other writer"
+
+
+def test_report_requires_log(tmp_path):
+    result = run(tmp_path, "--lua-report", tmp_path / "lua.json")
+    assert result.returncode and "--lua-report requires --lua-log" in result.stderr
+    assert not (tmp_path / "out.csv").exists()
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "unsorted", "impossible_total"])
+def test_report_rejects_unprovable_top_five(tmp_path, bad):
+    rows = top_five(39)
+    if bad == "duplicate":
+        rows[2] = rows[2].replace("key_hex=02", "key_hex=01")
+    elif bad == "unsorted":
+        rows[1], rows[2] = rows[2], rows[1]
+    else:
+        rows[0] = rows[0].replace("16.000", "19.000")
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, SINGLE, *rows, END]), encoding="ascii")
+    result = run(tmp_path, "--lua-log", log, "--lua-report", tmp_path / "lua.json")
+    assert result.returncode and "Invalid Lua top" in result.stderr
+    assert not (tmp_path / "out.csv").exists()
+
+
+def test_exclusive_gc_tail_starts_after_other_tracked_workers():
+    from dx12_trace_summary import gc_tail_us
+
+    row = sample(0)
+    row.update(lua_gc_end=row["join_start"] + 250, game_end=row["join_start"] + 210)
+    assert gc_tail_us(row) == 40
+    row.update(bones_end=row["lua_gc_end"])
+    assert gc_tail_us(row) == 0
