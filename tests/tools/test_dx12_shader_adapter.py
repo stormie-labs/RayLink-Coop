@@ -25,6 +25,9 @@ def test_linkage():
 
 
 def test_cache_and_rule():
+    assert RULE.with_name(RULE.name + ".variants").read_text().splitlines() == [
+        "799bbc9d7a23c5ea8dd9eb0d2fb49beb3f35d08d0620b6c4815555431ca46367",
+    ]
     assert RULE.read_text().splitlines() == [
         "7229ecb588bec989acbb3dc741b46d7e2f7006cf9cd7a1a11c4c852f944021f6",
         "float4\tposition_w\t: TEXCOORD2;",
@@ -100,6 +103,16 @@ int main() {
     };
     CHECK(dx12::AdaptPixelShader(crlf(source), crlf(rule)) == crlf(expected));
     CHECK(dx12::AdaptPixelShader(source + " ", rule).empty());
+    const std::string other(64, '0');
+    auto variants = other + "," + rule;
+    CHECK(dx12::AdaptPixelShader(source, variants) == expected);
+    CHECK(dx12::AdaptPixelShader(crlf(source), crlf(variants)) == crlf(expected));
+    CHECK(dx12::AdaptPixelShader(source, rule.substr(0,64) + "," + other + rule.substr(64)) == expected);
+    CHECK(dx12::AdaptPixelShader(source + " ", variants).empty());
+    CHECK(dx12::AdaptPixelShader(source, "," + rule).empty());
+    CHECK(dx12::AdaptPixelShader(source, rule.substr(0,64) + "," + rule.substr(64)).empty());
+    CHECK(dx12::AdaptPixelShader(source, std::string(64, 'z') + "," + rule).empty());
+    CHECK(dx12::AdaptPixelShader(source, rule.substr(0,64) + ",bad" + rule.substr(64)).empty());
     CHECK(dx12::AdaptPixelShader(fixed, rule).empty());
     auto used = source;
     used.replace(used.find("i.uv"), 4, "i.position_w.xy");
