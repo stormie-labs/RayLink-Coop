@@ -2,6 +2,7 @@
 #include "Layout.h"
 #include <d3dcompiler.h>
 #include <dxgi1_4.h>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 using namespace dx12::scene;
@@ -33,6 +34,7 @@ int main(int argc, char** argv)
         float4 vs(float2 p : POSITION) : SV_Position { return float4(p,0.5,1) + shift; }
         float4 ps() : SV_Target { return image.Sample(sampleColor, float2(0.5,0.5)) * tint + accent; }
         float4 motion() : SV_Target2 { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
+        float4 solid() : SV_Target { return float4(1,0,0,1); }
         struct Varying { float4 position : SV_Position; float3 color : COLOR; };
         Varying instances(float2 p : POSITION, uint id : SV_InstanceID) {
             Varying output;
@@ -241,9 +243,9 @@ int main(int argc, char** argv)
     }
     // Remove the output before drawing. A conflicting input must stay null
     // until explicitly rebound, whichever binding arrived first.
-    auto drawColor = [&](UINT expected) -> int
+    auto drawColor = [&](UINT expected, const float* clear = nullptr) -> int
     {
-        scene.ClearRenderTargetView(rtv.Get(), red);
+        scene.ClearRenderTargetView(rtv.Get(), clear ? clear : red);
         scene.Draw(3,0);
         OK(scene.Status());
         ComPtr<ID3D12Resource> read;
@@ -301,6 +303,54 @@ int main(int argc, char** argv)
             for (UINT j=0;j<64;++j)
                 CHECK(pixels[j] == ((j%8)/2 == i+1 ? 0xff00ff00u : 0xff0000ffu));
         }
+    }
+    // Consecutive draws can share fixed command arguments. Dynamic changes
+    // must reach the list even when the PSO and attachments stay unchanged.
+    {
+        char flag[2]{};
+        const bool disabled = GetEnvironmentVariableA("RAYLINK_DX12_NO_DRAW_REUSE",flag,2) == 1 && flag[0] == '1';
+        if (GetEnvironmentVariableA("RAYLINK_DX12_BENCH_DRAW", nullptr, 0))
+        {
+            // Time CPU recording only. Keep submission, fences and warmup outside the interval.
+            using Clock = std::chrono::steady_clock;
+            constexpr UINT draws = 4096, passes = 12;
+            double elapsed = 0;
+            for (UINT pass = 0; pass <= passes; ++pass)
+            {
+                scene.DrawIndexed(3,0,0);
+                const auto begin = Clock::now();
+                for (UINT i = 0; i < draws; ++i) scene.DrawIndexed(3,0,0);
+                const auto end = Clock::now();
+                if (pass) elapsed += std::chrono::duration<double, std::nano>(end - begin).count();
+                OK(scene.Status());
+                OK(recorder.Submit(true));
+            }
+            std::printf("Indexed recording reuse=%d ns/draw=%.2f\n", !disabled, elapsed / (passes * draws));
+        }
+        auto& bound = recorder.GraphicsForDraw();
+        scene.DrawIndexed(3,0,0);
+        OK(scene.Status());
+        const auto firstState = bound.fixedState;
+        scene.DrawIndexed(3,0,0);
+        OK(scene.Status());
+        CHECK(firstState && (firstState == bound.fixedState) == !disabled);
+        scene.OMSetDepthStencilState(nullptr, 17);
+        scene.OMSetBlendState(nullptr, red, UINT_MAX);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(firstState != bound.fixedState);
+        CHECK(bound.stencil.values[0] == 17 && !std::memcmp(bound.blend.values, red, sizeof(red)));
+        scene.OMSetDepthStencilState(nullptr, 0);
+        scene.OMSetBlendState(nullptr, nullptr, UINT_MAX);
+        // Change just the pixel shader while the previous material is cached.
+        ComPtr<ID3DBlob> code;
+        ComPtr<PixelShader> solid;
+        OK(compile("solid","ps_5_0",&code));
+        OK(scene.CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&solid));
+        scene.PSSetShader(solid.Get(),nullptr,0);
+        CHECK(!drawColor(0xff0000ffu, green));
+        scene.PSSetShader(pixel.Get(),nullptr,0);
+        CHECK(!drawColor(0xff00ff00u));
     }
     // Both contexts share one command list. The second changes the viewport
     // and owns a separate root signature. The first must restore a full draw.

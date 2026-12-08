@@ -56,6 +56,13 @@ static void PassSamples(dx12::native::Frames& frames)
 {
     using dx12::native::Pass;
     CHECK(!frames.LastPasses().submission);
+    static UINT64 tickets[2]{}, fences[2]{};
+    static unsigned received = 0;
+    auto collect = [](UINT64 ticket, const dx12::native::PassTimings& timing) noexcept {
+        CHECK(received < 2 && timing.submission && timing.markedUs >= 0);
+        tickets[received] = ticket;
+        fences[received++] = timing.submission;
+    };
     OK(frames.Begin(1));
     frames.MarkPass(Pass::Opaque, true);
     frames.MarkPass(Pass::Opaque, false);
@@ -72,11 +79,13 @@ static void PassSamples(dx12::native::Frames& frames)
     frames.MarkPass(Pass::Blur, true);
     frames.MarkPass(Pass::Blur, false);
     frames.MarkPass(Pass::Combine, false);
-    frames.FinishPasses();
+    frames.FinishPasses(101, collect);
     OK(frames.Submit());
     const auto first = frames.LastSubmission();
     OK(frames.WaitIdle());
     auto sample = frames.LastPasses();
+    CHECK(received == 1 && tickets[0] == 101 && fences[0] == first);
+    CHECK(sample.markedUs >= sample.Us(Pass::Opaque) + sample.Us(Pass::Combine) - 0.001);
     CHECK(sample.submission == first && sample.Us(Pass::Opaque) >= 0 && sample.Us(Pass::Combine) >= 0);
     CHECK(sample.Us(Pass::Sun) < 0 && sample.Us(Pass::Lights) < 0);
     CHECK(sample.Us(Pass::Blur) >= 0 && sample.Us(Pass::Blur) <= sample.Us(Pass::Combine));
@@ -89,7 +98,7 @@ static void PassSamples(dx12::native::Frames& frames)
     frames.MarkPass(Pass::Lights, false);
     OK(frames.Submit());
     OK(frames.Begin(0));
-    frames.FinishPasses();
+    frames.FinishPasses(102, collect);
     OK(frames.Discard());
     OK(frames.WaitIdle());
     CHECK(frames.LastPasses().submission == first);
@@ -101,7 +110,7 @@ static void PassSamples(dx12::native::Frames& frames)
     }
     frames.MarkPass(Pass::Details, true);
     frames.MarkPass(Pass::Details, false);
-    frames.FinishPasses();
+    frames.FinishPasses(103, collect);
     OK(frames.Submit());
     OK(frames.WaitIdle());
     sample = frames.LastPasses();
@@ -119,6 +128,7 @@ static void PassSamples(dx12::native::Frames& frames)
     OK(frames.WaitIdle());
     CHECK(frames.LastPasses().Us(Pass::Details) < 0);
     CHECK(frames.LastPasses().Us(Pass::Lights) < 0);
+    CHECK(received == 2 && tickets[1] == 103 && fences[1] == sample.submission);
 }
 
 static ComPtr<ID3D12Resource> Buffer(ID3D12Device* device, D3D12_HEAP_TYPE type)
