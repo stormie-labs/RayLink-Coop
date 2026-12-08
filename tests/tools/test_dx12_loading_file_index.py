@@ -282,7 +282,7 @@ int main(int, char** argv) {
     std::vector<std::string> names;
     for (u32 i=0;i<100000;++i) {
         char path[256];
-        sprintf_s(path,"d:\\profile\\gamedata\\textures\\group%04u\\material%03u.dds",i/100,i%100);
+        sprintf_s(path,"@drive@\\profile\\gamedata\\textures\\group%04u\\material%03u.dds",i/100,i%100);
         names.emplace_back(path);
         if (!(i%13)) names.emplace_back(path); // Last registration wins.
     }
