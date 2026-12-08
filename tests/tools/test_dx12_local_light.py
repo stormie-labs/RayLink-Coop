@@ -32,15 +32,19 @@ struct Visual { int Type=MT_TREE_ST; };
 bool rowsAvailable=true;
 std::vector<int> order;
 int draws=0;
+struct R_constant {};
+namespace dx12 { void RecordTreeShadowDraw(unsigned){std::abort();} }
 struct FTreeVisual_ST : Visual {
     struct { void* value=nullptr; void* _get() const { return value; } } rm_geom;
     int vBase{},vCount{},iBase{},dwPrimitives{},id{};
-    static int* ShadowRows(){static int rows;return rowsAvailable ? &rows : nullptr;}
+    static R_constant* ShadowRows(){static R_constant rows;return rowsAvailable ? &rows : nullptr;}
     static bool RenderCanopy(FTreeVisual_ST**,unsigned){std::abort();}
-    static void RenderShadowBatch(FTreeVisual_ST** trees,unsigned n,int*,ShadowMode mode){
-        assert(mode==ShadowMode::Local && n>=2 && n<=16);
+    void Render(float){std::abort();}
+    static bool RenderShadowBatch(FTreeVisual_ST** trees,unsigned n,R_constant*){
+        assert(n>=2 && n<=16);
         ++draws;
         for(unsigned i=0;i<n;++i) order.push_back(trees[i]->id);
+        return true;
     }
 };
 namespace R_dsgraph {
@@ -196,10 +200,13 @@ int main(){
 
 
 def test_local_upload_fallback_does_not_change_sun_counters():
-    draw = definition(LAYERS / "xrRender/FTreeVisual.cpp", "void FTreeVisual_ST::RenderShadowBatch(")
+    geometry = definition(DX12 / "CanopyDraw.inl", "static void drawTreeInstances(")
+    draw = definition(LAYERS / "xrRender/FTreeVisual.cpp", "bool FTreeVisual_ST::RenderShadowBatch(")
+    dispatch = definition(DX12 / "CanopyPackets.inl", "static void drawShadowBatch(")
     with scratch("local-upload") as work:
         source = work / "upload.cpp"
-        source.write_text(UPLOAD + draw + CHECK_UPLOAD, encoding="utf-8")
+        source.write_text("\n".join((UPLOAD, geometry, draw, "namespace dx12 {", dispatch, "}", CHECK_UPLOAD)),
+                          encoding="utf-8")
         exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [source], work / "upload.exe", [DX12])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
 
@@ -213,7 +220,7 @@ using u32=unsigned;
 constexpr int D3DPT_TRIANGLELIST=1;
 struct R_constant {};
 bool fail=false;
-unsigned sunDraws=0,sunInstances=0;
+unsigned sunDraws=0,sunInstances=0,singleDraws=0;
 int uploaded[45]{};
 std::vector<int> order;
 namespace dx12 {
@@ -227,13 +234,16 @@ void RecordTreeShadowDraw(unsigned n){++sunDraws;sunInstances+=n;}
 }
 struct FTreeVisual {
     int xform=0;
-    void Render(float){order.push_back(xform);}
+    virtual void Render(float){order.push_back(xform);}
 };
 struct FTreeVisual_ST : FTreeVisual {
     int rm_geom=0,vBase=0,iBase=0,dwPrimitives=1;
     unsigned vCount=3;
-    static void RenderShadowBatch(FTreeVisual_ST* const*,u32,R_constant*,R_dsgraph::ShadowMode);
+    void Render(float lod) override {assert(lod==0.f);FTreeVisual::Render(lod);++singleDraws;}
+    static bool RenderShadowBatch(FTreeVisual_ST* const*,u32,R_constant*);
 };
+using R_dsgraph::ShadowMode;
+struct RenderPacket { struct { FTreeVisual_ST* pVisual; } item; };
 struct {
     void set_Geometry(int){}
     void Render(int,int,int,unsigned,int,int,unsigned n){
@@ -246,17 +256,22 @@ CHECK_UPLOAD = r"""
 int main(){
     R_constant rows;
     FTreeVisual_ST trees[3];
-    FTreeVisual_ST* batch[]={&trees[0],&trees[1],&trees[2]};
+    RenderPacket batch[3]{};
+    for(unsigned i=0;i<3;++i) batch[i].item.pVisual=&trees[i];
     trees[0].xform=7;trees[1].xform=3;trees[2].xform=9;
     for(auto mode:{R_dsgraph::ShadowMode::Local,R_dsgraph::ShadowMode::Sun}){
         for(bool error:{false,true}){
-            fail=error;order.clear();
-            FTreeVisual_ST::RenderShadowBatch(batch,3,&rows,mode);
+            fail=error;order.clear();singleDraws=0;
+            dx12::drawShadowBatch(batch,3,&rows,mode);
             assert(order==std::vector<int>({7,3,9}));
+            assert(singleDraws==(error ? 3u : 0u));
         }
         if(mode==R_dsgraph::ShadowMode::Local) assert(!sunDraws && !sunInstances);
     }
-    assert(sunDraws==4 && sunInstances==6);
+    order.clear();singleDraws=0;
+    dx12::drawShadowBatch(batch,1,&rows,ShadowMode::Sun);
+    assert(order==std::vector<int>({7}) && singleDraws==1);
+    assert(sunDraws==5 && sunInstances==7);
 }
 """
 
