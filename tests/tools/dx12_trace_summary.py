@@ -31,7 +31,12 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
                   fence_wait_delta_us=total - previous_wait if previous_wait is not None and
                   total >= previous_wait >= 0 else None)
     last, owner = row["join_start"], "main"
-    for name in STAGES + WORKERS:
+    waits = ("limit", "inactive", "server_wait")
+    for name in STAGES + WORKERS + waits:
+        # Early probes did not distinguish pacing or sleep from frame work.
+        if name in waits and name + "_start" not in row and name + "_end" not in row:
+            result[name + "_us"] = None
+            continue
         a, b = row[name + "_start"], row[name + "_end"]
         if (a or b) and not start <= a <= b <= end:
             raise ValueError(f"Invalid {name} interval at {row['frame']}")
