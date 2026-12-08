@@ -1,10 +1,10 @@
-# ceiling: 93281
+# ceiling: 93262
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
 # same commit. Re-freeze from the repository root:
 # python -B -I tools/check_static.py --root . --write-allow
-S10|engine/src/xrCoop/coop_session.cpp|@lines|3436
+S10|engine/src/xrCoop/coop_session.cpp|@lines|3417
 S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
