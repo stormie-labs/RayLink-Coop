@@ -29,7 +29,7 @@ PROBE = r"""
 using u32 = unsigned;
 struct Reader {
     unsigned size{}, source{}, crc{}, pos{};
-    unsigned length() { return size; }
+    int length() { return static_cast<int>(size); }
     unsigned r_u32() { return ++pos == 1 && size == 12 ? source : crc; }
     DWORD* pointer() { return nullptr; }
     unsigned elapsed() { return 4; }
@@ -75,13 +75,17 @@ int main() {
     if (FS.closed != 9) return 17;
     assert(FAILED(read(true,1,0,0)));
     assert(FS.closed == 9);
+    assert(FAILED(read(true,~0u,0,7)));
+    assert(reader.pos == 0);
+    assert(FAILED(read(false,~0u,0,7)));
+    assert(reader.pos == 0 && FS.closed == 11);
 #ifdef RAYLINK_DX12
     session.End();
     const auto& s = session.stats;
     char flag[2]{};
     const unsigned on = GetEnvironmentVariableA("RAYLINK_DX12_SHADER_TIMINGS", flag, 2) == 1 && flag[0] == '1';
     assert(session.timing == bool(on));
-    assert(s.cache.calls == 10*on && s.absent == 2*on && s.truncated == 2*on);
+    assert(s.cache.calls == 12*on && s.absent == 2*on && s.truncated == 4*on);
     assert(s.sourceMismatch == on && s.bytecodeMismatch == 2*on);
     assert(s.rejected == 2*on && s.generatedHits == on && s.packageHits == on);
 #endif

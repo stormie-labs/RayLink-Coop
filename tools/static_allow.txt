@@ -1,4 +1,4 @@
-# ceiling: 93366
+# ceiling: 93293
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -1940,7 +1940,7 @@ S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_enable_scissor.cpp|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_PP.cpp|@added|7
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_accumulator.cpp|@added|1
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_bloom.cpp|@added|15
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp|@added|96
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp|@added|23
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdao.cpp|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdr10_bloom.cpp|@added|5
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdr10_lens_flare.cpp|@added|5
