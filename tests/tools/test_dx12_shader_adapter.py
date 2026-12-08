@@ -115,7 +115,7 @@ int main() {
     assert(native(data, size) == "shaders_cache\\r4_dx12\\example_2.ps\\options" && hashed == expected);
     pTarget = "vs_5_0";
     assert(native(data, size) == "shaders_cache\\r4\\example_2.vs\\options" && hashed == source);
-    assert(FS.opens == 5);
+    assert(FS.opens == 5 && FS.lists == 3); // Generated variants never consult package lists.
     name = "shadow_direct_tree";
     const std::string tree = R"(@TREE@)";
     const auto* vs = reinterpret_cast<const DWORD*>(tree.data());

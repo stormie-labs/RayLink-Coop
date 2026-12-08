@@ -146,13 +146,16 @@ def test_combine_timestamps_partition_the_existing_pass():
     layers = ROOT / "engine/src/Layers"
     body = definition(layers / "xrRenderPC_R4/r4_rendertarget_phase_combine.cpp",
                       "void CRenderTarget::phase_combine()")
-    start = 0
-    for name, operation in (("Lighting", "phase_ssfx_ao();"), ("Reflections", "render_forward();"),
-                            ("Atmosphere", "phase_sunshafts();"), ("Blur", "phase_blur();"),
-                            ("Final", "phase_ssfx_taa();")):
-        begin = body.index(f"MarkPass(Pass::{name}, true)", start)
-        end = body.index(f"MarkPass(Pass::{name}, false)", begin)
-        assert begin < body.index(operation) < end
-        if name == "Reflections":
-            assert begin < body.index("phase_ssfx_ssr();") < body.index("phase_ssfx_water_blur();") < end
-        start = end
+    stages = layers / "xrRenderPC_R4/CombineStages.h"
+    order = ("Pass::Lighting", "Pass::Ambient", "phase_ssfx_ao();", "Pass::Indirect",
+             "phase_ssfx_il();", "Pass::Reflections", "phase_ssfx_ssr();", "combine::water(*this)",
+             "render_forward();", "combine::resolveScene(*this)", "Pass::Atmosphere",
+             "phase_sunshafts();", "Pass::Blur", "phase_blur();", "Pass::Final",
+             "combine::antialias(*this)", "Pass::Post", "phase_pp();")
+    cursor = 0
+    for operation in order:
+        cursor = body.index(operation, cursor) + len(operation)
+    water = definition(stages, "inline void water(")
+    assert water.index("Pass::Water") < water.index("phase_ssfx_water_blur();")
+    aa = definition(stages, "inline void antialias(")
+    assert aa.index("Pass::Antialias") < aa.index("phase_ssfx_taa();")

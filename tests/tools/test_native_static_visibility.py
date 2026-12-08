@@ -12,8 +12,8 @@ def test_tree_bindings():
 
 
 def test_static_visibility():
-    source = ROOT / "engine/src/Layers/xrRender/r__dsgraph_build.cpp"
-    body = definition(source, "static EFC_Visible staticVisibility(")
+    source = ROOT / "engine/src/Layers/xrRender/PortalVisibility.h"
+    body = definition(source, "class PortalViews") + ";"
     with scratch("static-visibility") as work:
         unit = work / "visibility.cpp"
         unit.write_text(STUBS + body + CHECKS, encoding="utf-8")
@@ -28,6 +28,19 @@ STUBS = r"""
 #include <cassert>
 #include <vector>
 #include <random>
+#include <algorithm>
+#include <cstdlib>
+#include <new>
+#undef assert
+#define assert(expr) do { if (!(expr)) std::exit(__LINE__); } while (false)
+static unsigned allocations;
+void* operator new(size_t size) {
+    ++allocations;
+    if (void* p = std::malloc(size)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
 using u32 = unsigned;
 template<class T> using xr_vector = std::vector<T>;
 enum EFC_Visible { fcvNone, fcvPartial, fcvFully };
@@ -49,6 +62,25 @@ struct CFrustum {
 CHECKS = r"""
 int main() {
     vis_data vis{};
+    // Siblings reuse the same storage. A narrow or rejected sibling must
+    // never inherit earlier masks. Dense branches grow only once per level.
+    for (u32 n : {8u, 9u, 67u, 256u}) {
+        xr_vector<CFrustum> views(n);
+        PortalViews parent(xr_vector<u32>(n, 7)), child;
+        const auto before = allocations;
+        for (u32 surviving : {n, 2u, 0u, n}) {
+            for (u32 i=0; i<n; ++i)
+                views[i].result = i < surviving ? fcvPartial : fcvNone;
+            assert(parent.Classify(vis, views, &child) == (surviving ? fcvPartial : fcvNone));
+            assert(unsigned(child.end() - child.begin()) == surviving);
+            u32 index = 0;
+            for (auto entry : child) {
+                assert(entry.index == index && entry.planes == 1);
+                ++index;
+            }
+        }
+        assert(allocations - before == (n > 8 ? 1u : 0u));
+    }
     std::mt19937 rand(42);
     for (unsigned count : {0u, 1u, 2u, 9u, 67u}) {
         for (int trial=0; trial<500; ++trial) {
@@ -73,15 +105,24 @@ int main() {
                 expected[i] = mask;
             }
             const auto original = masks;
-            xr_vector<u32> children;
+            PortalViews active(masks), children;
             calls = 0;
-            const auto leaf = staticVisibility(vis, frustums, masks, nullptr);
+            const auto leaf = active.Classify(vis, frustums, nullptr);
             assert((leaf != fcvNone) == (result != fcvNone));
             assert(calls == (result == fcvNone ? tested : firstHit));
-            const auto branch = staticVisibility(vis, frustums, masks, &children);
+            const auto branch = active.Classify(vis, frustums, &children);
             assert(branch == result && masks == original);
-            if (branch == fcvPartial) assert(children == expected);
-            if (branch == fcvNone) assert(children.empty());
+            if (branch == fcvPartial) {
+                xr_vector<u32> actual(count);
+                u32 previous = 0;
+                for (auto entry : children) {
+                    assert(entry.index < count && entry.index + 1 > previous && entry.planes);
+                    previous = entry.index + 1;
+                    actual[entry.index] = entry.planes;
+                }
+                assert(actual == expected);
+            }
+            if (branch == fcvNone) assert(children.begin() == children.end());
         }
     }
 }
@@ -91,7 +132,6 @@ int main() {
 def test_static_traversal():
     source = ROOT / "engine/src/Layers/xrRender/r__dsgraph_build.cpp"
     signatures = (
-        "static EFC_Visible staticVisibility(",
         "void CDSGraphManager::add_Static_MultiFrustum(",
         "void CDSGraphManager::add_leaf_Static(",
         "void CDSGraphManager::add_leafs_Static(xr_vector<IRenderVisual*>&",
@@ -99,8 +139,8 @@ def test_static_traversal():
     bodies = "\n".join(definition(source, signature) for signature in signatures)
     with scratch("static-traversal") as work:
         unit = work / "traversal.cpp"
-        unit.write_text(GRAPH + bodies + TRAVERSAL, encoding="utf-8")
-        exe = build(work, "cl /nologo /EHsc /std:c++17", [unit], work / "traversal.exe")
+        unit.write_text(GRAPH + '\n#include "PortalVisibility.h"\n' + bodies + TRAVERSAL, encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17", [unit], work / "traversal.exe", [source.parent])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
 
 
@@ -217,6 +257,15 @@ int main() {
     assert(hom.empty());
     assert(tested == Trace({11,12,21,22,31,32,41,51,52,71}));
     assert(drawn == Trace({3,4,-7,8}));
+    // A repeated pointer has two visits. A fully accepted parent does not
+    // reapply the child shadow filter. A null link remains a no-op.
+    nested.children.push_back(nullptr);
+    nested.children.push_back(&second);
+    run();
+    assert(drawn == Trace({3,4,-7,8,3}));
+    run(true);
+    assert(drawn == Trace({3,4,5,6,-7,8,3}));
+    nested.children.resize(5);
     lod.lod_factor = 0.125f;
     run();
     assert(drawn == Trace({3,4}));
