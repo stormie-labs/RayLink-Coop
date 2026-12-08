@@ -1,4 +1,5 @@
 #include "Pipelines.h"
+#include "../OpaqueWork.h"
 #include "../PipelineTimings.h"
 
 #include <dxgi1_4.h>
@@ -107,6 +108,7 @@ int main()
     draw.NumRenderTargets = 1;
     draw.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
     draw.SampleDesc.Count = 1;
+    dx12::opaque::Begin();
     OK(cache.Graphics(draw, first.ReleaseAndGetAddressOf()));
 
     char semantic[] = "POSITION";
@@ -119,6 +121,11 @@ int main()
     std::memset(reinterpret_cast<BYTE*>(&target) + padding, 0xab, sizeof(target) - padding);
     OK(cache.Graphics(draw, other.ReleaseAndGetAddressOf()));
     CHECK(other.Get() == first.Get());
+
+    const auto work = dx12::opaque::End();
+    CHECK(work.creates == 1 && work.createNs == work.maxCreateNs);
+    dx12::opaque::Begin();
+    CHECK(dx12::opaque::End().creates == 0);
 
     const auto distinct = [&](const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
     {

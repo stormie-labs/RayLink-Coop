@@ -173,7 +173,11 @@ void Case(unsigned s0, unsigned s1, unsigned d0, unsigned d1, bool start, bool a
     dx12::compare::observed = false;
     expectJob = start;
     firstOverlapPass = s1 >= 4096 ? 1u : 0u;
+    dx12::opaque::Begin();
     dx12::QueueSort::Render(graph);
+    const auto measured = dx12::opaque::End();
+    CHECK(measured.statics.packets == s0 + s1 && measured.dynamics.packets == d0 + d1);
+    CHECK(measured.waits == unsigned(start));
     expectJob = false;
     CHECK(order == expected);
     CHECK(groups == unsigned(start) && jobs == groups && joins == jobs);
