@@ -15,6 +15,13 @@ from operator import itemgetter
 from pathlib import Path
 from statistics import median
 
+OPAQUE_DETAILS = (
+    "opaque_static_packets", "opaque_static_sort_us", "opaque_static_record_us",
+    "opaque_dynamic_packets", "opaque_dynamic_sort_us", "opaque_dynamic_record_us",
+    "opaque_sort_waits", "opaque_sort_wait_us", "opaque_pso_creates",
+    "opaque_pso_create_us", "opaque_pso_max_us",
+)
+
 # Cascade costs are nested CPU times. Multiple sun passes can contribute to
 # these totals, so they cannot be added to the single frame partition.
 SUN_DETAILS = ("sun_passes", "sun_rays_us", *(
@@ -24,6 +31,11 @@ SUN_DETAILS = ("sun_passes", "sun_rays_us", *(
 
 WORKERS = ("pre_render", "transforms", "bones", "game", "lua_gc")
 STAGES = ("move", "render", "output", "join", "sound", "portal", "static", "dynamic", "sun", "combine")
+
+
+def gpu_time(row: dict[str, int], key: str) -> int | None:
+    value = row.get(key, -1)
+    return value if row["fence"] > 0 and value >= 0 else None
 
 
 def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
@@ -38,7 +50,7 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
     total = row["fence_wait_total_us"]
     result: dict[str, str | float | None] = dict(
         frame=row["frame"], main_tid=row["tid"], start_qpc=start, frame_us=us(end - start),
-        fence=row["fence"], marked_gpu_us=row["marked_gpu_us"] if row["fence"] else None,
+        fence=row["fence"], marked_gpu_us=gpu_time(row, "marked_gpu_us"),
         fence_wait_delta_us=total - previous_wait if previous_wait is not None and total >= previous_wait >= 0 else None)
     last, owner = row["join_start"], "main"
     waits = ("limit", "inactive", "server_wait")
@@ -73,15 +85,14 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
                   join_after_last_us=us(row["join_end"] - last))
     # Pipeline creation is inside recording. These details must stay out of the
     # additive frame partition. Older captures have none of these columns.
-    for key in ("opaque_static_packets", "opaque_static_sort_us", "opaque_static_record_us",
-                "opaque_dynamic_packets", "opaque_dynamic_sort_us", "opaque_dynamic_record_us",
-                "opaque_sort_waits", "opaque_sort_wait_us", "opaque_pso_creates",
-                "opaque_pso_create_us", "opaque_pso_max_us", *SUN_DETAILS):
+    for key in (*OPAQUE_DETAILS, *SUN_DETAILS):
         if key in row:
             result[key] = row[key] if row[key] >= 0 else None
-    for key in ("submit_us", "present_us", "opaque_gpu_us", "sun_gpu_us", "combine_gpu_us"):
+    for key in ("submit_us", "present_us"):
         value = row.get(key, -1)
         result[key] = value if value >= 0 else None
+    for key in ("opaque_gpu_us", "sun_gpu_us", "combine_gpu_us"):
+        result[key] = gpu_time(row, key)
     return result
 
 
@@ -165,6 +176,34 @@ def duration_order(rows: list[dict[str, int]]) -> tuple[list[int], int]:
     return order, (len(rows) + 99) // 100
 
 
+def opaque_metric(samples: list[tuple[int, float]]) -> dict:
+    if not samples:
+        return dict(measured_frames=0, positive_frames=None, median=None, p95=None, maximum=None, peak_frame=None)
+    values = sorted(value for _, value in samples)
+    frame, peak = max(samples, key=itemgetter(1))
+    return dict(measured_frames=len(values), positive_frames=sum(value > 0 for value in values),
+                median=median(values), p95=values[(95 * len(values) - 1) // 100], maximum=peak, peak_frame=frame)
+
+
+def opaque_window(rows: list[dict[str, int]], indices: list[int]) -> dict:
+    samples: dict[str, list[tuple[int, float]]] = {
+        name: [] for name in ("opaque_us", "opaque_gpu_us", *OPAQUE_DETAILS)
+    }
+    for i in sorted(indices):
+        row = rows[i]
+        frame = row["frame"]
+        if row.get("opaque_start", 0):
+            ticks = row["opaque_end"] - row["opaque_start"]
+            samples["opaque_us"].append((frame, ticks * 1_000_000 / row["hz"]))
+        gpu = gpu_time(row, "opaque_gpu_us")
+        if gpu is not None:
+            samples["opaque_gpu_us"].append((frame, gpu))
+        for key in OPAQUE_DETAILS:
+            if row.get(key, -1) >= 0:
+                samples[key].append((frame, row[key]))
+    return dict(frames=len(indices), metrics={name: opaque_metric(values) for name, values in samples.items()})
+
+
 def rank_windows(rows: list[dict[str, int]]) -> dict:
     """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
@@ -193,9 +232,22 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
     excess = [dict(part=name, median_delta_us=median(values) * scale, dominant_frames=len(leaders[name]),
                    dominant_episodes=episodes(leaders[name]))
               for name, values in extras.items() if median(values) > 0]
+    opaque = dict(
+        notes=[
+            "Typical uses the same 20 iterations nearest the median outside the tail. The longest 1% "
+            "uses iteration time, rounded up in frame count, with later frames winning ties.",
+            "opaque_us spans the whole CPU pass. Recording can include PSO creation. Sort and wait measure "
+            "main-thread intervals. Sorting on a worker can overlap recording. Do not add these observations.",
+            "GPU time requires a matched submission. Differences between groups do not establish a cause.",
+            "Each metric uses its own measured frames, including zeros. Positive counts use reported values "
+            "after timer rounding. P95 uses nearest rank. The first peak in trace order supplies peak_frame.",
+        ],
+        typical=opaque_window(rows, typical),
+        longest_1pct=opaque_window(rows, tail),
+    )
     return dict(tail_frames=len(tail), tail_episodes=episodes(tail),
                 typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
-                tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3])
+                tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3], opaque=opaque)
 
 
 def write_outputs(outputs: list[tuple[Path, bytes]]) -> None:
@@ -217,7 +269,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest one percent excess")
+    parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest one percent excess, "
+                        "with separate opaque CPU, GPU and packet statistics for both groups")
     parser.add_argument("--lua-log", type=Path, help="single paired log with the matching saved CSV name, "
                         "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
                         "Every frame in the Lua window is required. Outside it, measurements are blank. "
@@ -287,7 +340,7 @@ def main() -> None:
             parser.error(f"--lua-log: {error}")
     try:
         ranking = json.dumps({**rank_windows(rows), **lua_metadata}, indent=2) if args.rank else None
-        status = f"{len(rows)} CPU rows, {sum(bool(r['fence']) for r in rows)} matched GPU results"
+        status = f"{len(rows)} CPU rows, {sum(r['fence'] > 0 for r in rows)} matched GPU results"
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(buffer, fieldnames=list(selected[0]))
         writer.writeheader()
