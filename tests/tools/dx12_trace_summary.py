@@ -172,11 +172,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest 1% excess")
+    parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest one percent excess")
+    parser.add_argument("--lua-log", type=Path, help="single paired log with the matching saved CSV name, "
+                        "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
+                        "Every frame in the Lua window is required. Outside it, measurements are blank. "
+                        "Partial frames lost calls or crossed a frame boundary.")
     args = parser.parse_args()
     with args.trace.open(encoding="utf-8-sig", newline="") as stream:
         rows = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream)]
     selected = select(rows)
+    if args.lua_log:
+        from dx12_lua_frames import attach
+
+        try:
+            attach(args.lua_log, args.trace, {row["frame"] for row in rows}, selected)
+        except (OSError, ValueError) as error:
+            parser.error(f"--lua-log: {error}")
     if args.rank:
         print(json.dumps(rank_windows(rows), indent=2))
     with args.output.open("x", encoding="utf-8", newline="") as stream:
