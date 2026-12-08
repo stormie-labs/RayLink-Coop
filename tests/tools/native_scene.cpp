@@ -659,8 +659,38 @@ int main(int argc, char** argv)
             OK(dx12::native::Texture::ReadPixels(read[i].Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
             for (UINT p : pixels) CHECK(p == (i ? 0xff00ff00u : 0xff0000ffu));
         }
-        scene.PSSetShaderResources(6,1,&detached);
-        scene.PSSetShader(pixel.Get(),nullptr,0);
+        // Both shaders pack their only SRV at scratch slot zero. Prime it
+        // with a null buffer, then request null texture, buffer and texture
+        // on one list. Real views leave scratch untouched. Removing the
+        // real buffer also exercises table refresh when patching is enabled.
+        struct Step { PixelShader* program; UINT slot; ShaderResourceView* resource; UINT color; };
+        const Step steps[] = {
+            {shader.Get(), 6, nullptr, 0},
+            {pixel.Get(), 7, nullptr, 0},
+            {shader.Get(), 6, view.Get(), 0xff00ff00u},
+            {shader.Get(), 6, nullptr, 0},
+            {pixel.Get(), 7, nullptr, 0},
+            {pixel.Get(), 7, srv.Get(), 0xff00ff00u},
+        };
+        scene.ClearRenderTargetView(rtv.Get(),red);
+        for (UINT i=0;i<ARRAYSIZE(steps);++i)
+        {
+            const auto& step = steps[i];
+            const D3D11_VIEWPORT strip{float(i),0,1,8,0,1};
+            scene.RSSetViewports(1,&strip);
+            scene.PSSetShader(step.program,nullptr,0);
+            scene.PSSetShaderResources(step.slot,1,&step.resource);
+            scene.Draw(3,0);
+            OK(scene.Status());
+        }
+        scene.RSSetViewports(1,&viewport);
+        ComPtr<ID3D12Resource> strips;
+        OK(target->Surface().Readback(recorder.Frames(),0,&strips));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(strips.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        for (UINT i=0;i<64;++i)
+            CHECK(pixels[i] == (i%8 < ARRAYSIZE(steps) ? steps[i%8].color : 0xff0000ffu));
     }
 
     // A raw writer can call into the scene, change state and call back again.
