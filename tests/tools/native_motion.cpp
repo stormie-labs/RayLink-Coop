@@ -1,4 +1,4 @@
-// Real D24S8 -> R32 depth and RG16 motion, including a partial thread group.
+// Check float depth from D24S8 and RG16 motion, including a partial thread group.
 #include "Motion.h"
 #include "Frames.h"
 #include "Texture.h"

@@ -128,7 +128,7 @@ int main()
     OK(api.GetData(interval.Get(), &frequency, sizeof frequency, poll));
     CHECK(ticks && frequency.Frequency && !frequency.Disjoint);
 
-    // Exercise R4's complete logical pool across physical heap boundaries.
+    // Exercise the renderer's complete logical query pool across physical heap boundaries.
     std::vector<ComPtr<Query>> lights(1536);
     for (auto& light : lights)
     {

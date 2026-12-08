@@ -210,7 +210,7 @@ int main(int argc, char** argv)
         D3D12_GPU_DESCRIPTOR_HANDLE before{};
         OK(recorder.Bindings().Table(heap, &marker, 1, &before));
         const auto generation = recorder.BindingGeneration();
-        // One VS constant, two packed PS constants (b3 and b12), one image.
+        // One VS constant, two packed PS constants (registers 3 and 12), one image.
         char directFlag[2]{};
         const bool direct = GetEnvironmentVariableA("RAYLINK_DX12_DIRECT_CBV", directFlag, 2) == 1 && directFlag[0]=='1';
         // In the direct layout the single VS buffer consumes no heap entry.
