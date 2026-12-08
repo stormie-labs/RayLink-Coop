@@ -44,21 +44,21 @@ def test_travel_timing():
                 paths.setdefault(int(e["seq"]), []).append(e["event"])
                 assert e["reason"]
             assert paths == {
-                1: ["request", "fade_signal", "accepted", "wait_begin", "input_locked", "world_up", "enter",
+                1: ["request", "fade_signal", "prepared", "accepted", "wait_begin", "input_locked", "world_up", "enter",
                     "hold_released", "live", "input_unlocked"],
                 2: ["request", "refused"],
                 3: ["request", "accepted", "wait_begin", "world_up", "live"],
-                4: ["fade_signal", "accepted", "wait_begin", "input_locked", "cancelled",
+                4: ["fade_signal", "prepared", "accepted", "wait_begin", "input_locked", "cancelled",
                     "hold_released", "input_unlocked"],
-                5: ["request", "accepted", "fade_signal", "wait_begin", "input_locked", "world_up", "enter",
+                5: ["request", "accepted", "fade_signal", "prepared", "wait_begin", "input_locked", "world_up", "enter",
                     "hold_released", "input_unlocked", "host_arrived"],
                 6: ["request", "cancelled"],
                 7: ["request", "refused"],
-                8: ["request", "accepted", "wait_begin", "enter", "hold_released", "input_unlocked",
+                8: ["request", "accepted", "wait_begin", "prepared", "enter", "hold_released", "input_unlocked",
                     "world_up", "live"],
                 9: ["request", "fade_signal", "cancelled"],
                 10: ["request", "fade_signal", "cancelled"],
-                11: ["request", "fade_signal", "wait_begin", "accepted", "world_up", "live"],
+                11: ["request", "fade_signal", "wait_begin", "prepared", "accepted", "world_up", "live"],
             }
             assert [(e["mode"], e["role"]) for e in events if e["event"] == "request"] == [
                 ("coop", "client"), ("server", "client"), ("server", "client"), ("coop", "host"), ("coop", "host"),
@@ -75,7 +75,13 @@ def test_travel_timing():
             assert trips[3]["request_to_outcome_ms"] is None
             assert trips[4]["request_to_live_ms"] is None and trips[4]["request_to_outcome_ms"] >= 0
             assert [[e["event"] for e in t["events"]] for t in trips] == list(paths.values())
-            assert [int(e["epoch"]) for e in events if e["seq"] == "1"] == [7, 7] + [8] * 8
+            assert [int(e["epoch"]) for e in events if e["seq"] == "1"] == [7, 7] + [8] * 9
+            assert [e["reason"] for e in events if e["event"] == "prepared"] == [
+                "group", "group", "group", "join", "group"]
+            for index in (0, 4):
+                assert 0 <= trips[index]["prepared_to_local_ready_ms"] <= trips[index]["prepared_to_host_enter_ms"]
+            assert 0 <= trips[7]["prepared_to_host_enter_ms"] <= trips[7]["prepared_to_local_ready_ms"]
+            assert trips[10]["prepared_to_local_ready_ms"] is None  # generic client_go_live without screen proof
 
 
 PROBE = r"""
