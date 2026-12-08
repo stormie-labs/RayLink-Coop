@@ -49,9 +49,10 @@ def test_contact_history():
 
 STUB = r"""
 #include <cstdlib>
+#include <cstring>
 using u32 = unsigned;
 constexpr int FALSE=0, CULL_NONE=0, D3DPT_TRIANGLELIST=0;
-constexpr int Matrix_current=0, Matrix_previous=0, ps_ssfx_sss=0;
+constexpr int ps_ssfx_sss=0;
 constexpr float EPS_S=0.001f;
 u32 color_rgba(int,int,int,int){return 0xffffffffu;}
 namespace RayLinkFsr { int SceneWidth(){return 1919;} int SceneHeight(){return 1079;} }
@@ -70,9 +71,9 @@ struct Resource {
     u32 vb_stride=sizeof(FVF::TL);
     int E[3]={0,1,2};
 } data[6], *rt_ssfx=data,*rt_ssfx_temp=data+1,*rt_ssfx_temp2=data+2,*rt_ssfx_sss=data+3,
-  *g_combine=data+4,*s_ssfx_sss=data+5,*target;
+  *g_combine=data+4,*s_ssfx_sss=data+5,*bound_target;
 int draws,copies,element;
-void u_setrt(Resource* t,void*,void*,void*){target=t;}
+void u_setrt(Resource* t,void*,void*,void*){bound_target=t;}
 struct Context {
     Context* pContext=this;
     void CopyResource(Resource* dst,Resource* src){++copies;dst->value=src->value;}
@@ -91,14 +92,28 @@ struct Backend {
     void set_CullMode(int){}
     void set_Stencil(int){}
     void set_Element(int e){element=e;}
-    template<class... T> void set_c(T...){}
+    unsigned constants=0;
+    void set_c(const char* name,int value){
+        const char* names[]={"m_current","m_previous","ssfx_sss"};
+        const int values[]={41,42,ps_ssfx_sss};
+        if(element || constants>=3 || std::strcmp(name,names[constants]) ||
+           value!=values[constants]) std::exit(16);
+        ++constants;
+    }
+    void set_c(const char* name,int x,int y,int z,int w){
+        if(!element || constants || std::strcmp(name,"blur_setup") ||
+           x!=(element==2) || y!=(element==1) || z!=(element==2?2:0) || w) std::exit(17);
+        ++constants;
+    }
     void set_Geometry(Resource*){}
     void Render(int,unsigned base,int,int,int,int){
+        if(constants!=(element?1u:3u)) std::exit(18);
+        constants=0;
         if(base!=Vertex.locks || element!=draws%3) std::exit(12);
         if(Vertex.v[2].x!=1919 || Vertex.v[2].y!=1079 || Vertex.v[2].u!=1 || Vertex.v[2].v!=1) std::exit(13);
         Resource* src=element==0 ? rt_ssfx_sss : element==1 ? rt_ssfx : rt_ssfx_temp;
-        if(src==target || src->value!=draws) std::exit(14);
-        target->value=++draws;
+        if(src==bound_target || src->value!=draws) std::exit(14);
+        bound_target->value=++draws;
     }
 } RCache;
 #include "ScreenQuad.h"
@@ -106,7 +121,16 @@ namespace RayLinkFsr {
     int bound=0;
     void BindContactHistory(int&,unsigned group){if(group || element) std::exit(15); ++bound;}
 }
-struct CRenderTarget {int contactHistory=0;void phase_ssfx_sss();};
+using ref_rt=Resource*;
+using ref_geom=Resource*;
+using ref_shader=Resource*;
+struct CRenderTarget {
+    int contactHistory=0,Matrix_current=41,Matrix_previous=42;
+    ref_rt rt_ssfx=::rt_ssfx,rt_ssfx_temp=::rt_ssfx_temp,rt_ssfx_temp2=::rt_ssfx_temp2,rt_ssfx_sss=::rt_ssfx_sss;
+    void u_setrt(Resource* t,void* a,void* b,void* c){::u_setrt(t,a,b,c);}
+    void phase_ssfx_sss();
+};
+#include "coop/contact_blur.h"
 """
 MAIN = r"""
 int main(){
