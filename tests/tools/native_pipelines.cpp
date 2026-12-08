@@ -159,7 +159,9 @@ int main()
     OK(cache.Graphics(draw, other.ReleaseAndGetAddressOf()));
     CHECK(other.Get() == first.Get());
     const auto& stats = dx12::pipeline_time::stats;
-    const bool timing = dx12::pipeline_time::enabled;
+    char timingFlag[2]{};
+    const bool timing = GetEnvironmentVariableA("RAYLINK_DX12_SHADER_TIMINGS", timingFlag, 2) == 1 && timingFlag[0] == '1';
+    CHECK(dx12::pipeline_time::enabled == timing);
     CHECK(stats.computeHits == unsigned(timing));
     CHECK(stats.compute.calls == (timing ? 3u : 0u));
     CHECK(stats.graphicsHits == (timing ? 2u : 0u));
