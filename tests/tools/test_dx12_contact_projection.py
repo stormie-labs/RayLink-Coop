@@ -263,7 +263,7 @@ int main(int,char** argv){
 @pytest.mark.external_input
 def test_contact_cache_selection():
     root = contact_root()
-    from test_dx12_shader_adapter import CACHE
+    from dx12_shader_fixture import CACHE
 
     compiler = definition(R4 / "r4.cpp", "HRESULT CRender::shader_compile(")
     start = compiler.index("string_path folder_name, folder;")
