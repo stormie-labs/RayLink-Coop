@@ -100,7 +100,8 @@ int main() {
     assert(capture.Request());
     UINT64 pending = 0;
     for (unsigned frame = 1; frame <= capacity; ++frame) {
-        auto* row = capture.Begin();
+        BeginFrame();
+        auto* row = capture.Current();
         assert(row);
         if (pending) {
             gpu.markedUs = 4100;
@@ -119,13 +120,13 @@ int main() {
         sun.start = row->start;
         sun.end = row->start + 2;
         while (Now() < sun.end) SwitchToThread();
-        assert(!capture.End(frame));
+        EndFrame(frame);
     }
     for (unsigned i = 1; i <= 8; ++i) {
-        assert(!capture.Begin());
-        assert(capture.End(capacity + i) == (i == 8));
+        BeginFrame();
+        assert(!capture.Current());
+        EndFrame(capacity + i);
+        assert(bool(capture.Rows()) == (i != 8));
     }
-    Save();
-    capture.Release();
 }
 """
