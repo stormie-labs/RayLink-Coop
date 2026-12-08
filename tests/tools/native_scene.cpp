@@ -200,7 +200,7 @@ int main(int argc, char** argv)
         D3D12_GPU_DESCRIPTOR_HANDLE before{};
         OK(recorder.Bindings().Table(heap, &marker, 1, &before));
         const auto generation = recorder.BindingGeneration();
-        // One VS constant, two packed PS constants (b3 and b12), one image.
+        // One VS constant, two packed PS constants (registers 3 and 12), one image.
         const UINT descriptors[] = {4, 2, 2, 2, 3, 3, 0, 0};
         const UINT expected[] = {0xff00ff00u, 0xff0000ffu, 0, 0xff00ff00u, 0xff0000ffu, 0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
         UINT64 measured[8]{};
@@ -266,9 +266,24 @@ int main(int argc, char** argv)
         OK(scene.CreateRenderTargetView(input.Get(),nullptr,&clearInput));
         OK(scene.CreateRenderTargetView(alternate.Get(),nullptr,&clearAlternate));
         scene.Draw(3,0);
+        OK(scene.Status());
+        const auto firstTables = recorder.GraphicsForDraw();
+        // A temporary unbind and an unused register leave the reflected inputs
+        // unchanged. A write still needs its barrier even on a table hit.
+        ShaderResourceView* empty{};
+        scene.PSSetShaderResources(7,1,&empty);
+        scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+        scene.PSSetShaderResources(6,1,srv.GetAddressOf());
         scene.ClearRenderTargetView(clearInput.Get(),red);
         scene.Draw(3,0);
         OK(scene.Status());
+        char flag[2]{};
+        const bool disabled = GetEnvironmentVariableA("RAYLINK_DX12_NO_SRV_PATCH",flag,2) == 1 && flag[0] == '1';
+        const auto& rebound = recorder.GraphicsForDraw();
+        CHECK(firstTables.validTables && firstTables.validTables == rebound.validTables);
+        const bool same = !std::memcmp(firstTables.tables,rebound.tables,sizeof(firstTables.tables));
+        CHECK(same == !disabled);
+        scene.PSSetShaderResources(6,1,&empty);
         constexpr auto readable = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
         CHECK(input->Surface().RecordedIn(recorder.Frames(),readable));
         scene.ClearRenderTargetView(clearAlternate.Get(),green);
@@ -635,6 +650,68 @@ int main(int argc, char** argv)
     in.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
     in.Texture2DArray = {0,1,0,1};
     OK(scene.CreateShaderResourceView(array.Get(),&in,&srv));
+    // Two views of one allocation must still select different mips. Keep t7
+    // fixed, leave t113 null on the first two draws and rotate heaps before
+    // the last draw. Release the second mip view before executing the list.
+    {
+        ComPtr<PixelShader> mixed;
+        OK(arrayShader("Texture2D<float4> fixedImage:register(t7), extra:register(t113);"
+            "Texture2DArray<float4> selected:register(t127);"
+            "float4 main():SV_Target{return float4(selected.Load(int4(0,0,0,0)).r,"
+            "fixedImage.Load(int3(0,0,0)).g,extra.Load(int3(0,0,0)).g,1);}", &mixed));
+        scene.PSSetShader(mixed.Get(),nullptr,0);
+        auto mipOutput = out;
+        mipOutput.Texture2DArray.MipSlice = 1;
+        ComPtr<RenderTargetView> clearMip;
+        OK(scene.CreateRenderTargetView(array.Get(),&mipOutput,&clearMip));
+        scene.ClearRenderTargetView(clearMip.Get(),red);
+        auto mipInput = in;
+        mipInput.Texture2DArray.MostDetailedMip = 1;
+        ComPtr<ShaderResourceView> mip, extra;
+        OK(scene.CreateShaderResourceView(array.Get(),&mipInput,&mip));
+        OK(scene.CreateShaderResourceView(input.Get(),nullptr,&extra));
+        scene.PSSetShaderResources(7,1,extra.GetAddressOf());
+        ShaderResourceView* empty{};
+        scene.PSSetShaderResources(113,1,&empty);
+        const auto generation = recorder.BindingGeneration();
+        for (UINT i=0;i<4;++i)
+        {
+            if (i==2) scene.PSSetShaderResources(113,1,extra.GetAddressOf());
+            if (i==3)
+            {
+                // Exhaust the heap so replacing just t127 has to retry on a new one.
+                CHECK(recorder.BindingGeneration() == generation);
+                D3D12_CPU_DESCRIPTOR_HANDLE sourceHandle{}, fill[256];
+                OK(extra->Handle(recorder,&sourceHandle));
+                for (auto& handle : fill) handle = sourceHandle;
+                for (UINT count : {UINT(ARRAYSIZE(fill)),1u})
+                {
+                    D3D12_GPU_DESCRIPTOR_HANDLE unused{};
+                    HRESULT hr;
+                    do hr = recorder.Bindings().Table(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,fill,count,&unused);
+                    while (SUCCEEDED(hr));
+                    CHECK(hr == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+                }
+            }
+            scene.PSSetShaderResources(127,1,(i==1 || i==2 ? mip : srv).GetAddressOf());
+            const D3D11_VIEWPORT strip{float(2*i),0,2,8,0,1};
+            scene.RSSetViewports(1,&strip);
+            scene.Draw(3,0);
+            OK(scene.Status());
+        }
+        CHECK(recorder.BindingGeneration() != generation);
+        mip.Reset();
+        scene.PSSetShaderResources(113,1,&empty);
+        scene.PSSetShader(slice.Get(),nullptr,0);
+        scene.RSSetViewports(1,&viewport);
+        ComPtr<ID3D12Resource> read;
+        OK(target->Surface().Readback(recorder.Frames(),0,&read));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        const UINT expected[] = {0xff00ff00u,0xff00ffffu,0xffffffffu,0xffffff00u};
+        for (UINT i=0;i<64;++i) CHECK(pixels[i] == expected[(i%8)/2]);
+    }
     for (UINT index : {1u,2u,0u})
     {
         out.Texture2DArray = {index%2,index/2,1};
