@@ -179,8 +179,10 @@ int main(int argc, char** argv)
         CHECK(s.draws == (timing ? 6u : 0u));
         CHECK(s.graphics.calls == (timing ? 2u : 0u));
         CHECK(s.compute.calls == unsigned(timing));
-        CHECK(s.reflect.calls == (timing ? 5u : 0u));
-        CHECK(!timing || (s.firstDraw.ms > 0 && s.roots.calls >= 3 && s.reflect.ms > 0));
+        // The shader objects already own their binding metadata. Neither
+        // compute nor either graphics material should reflect bytecode again.
+        CHECK(s.reflect.calls == 0);
+        CHECK(!timing || (s.firstDraw.ms > 0 && s.roots.calls >= 3 && s.roots.ms > 0 && s.reflect.ms == 0));
         ComPtr<ID3DBlob> instVS, instPS;
         ComPtr<VertexShader> instVertex;
         ComPtr<PixelShader> instPixel;

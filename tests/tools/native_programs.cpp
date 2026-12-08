@@ -11,6 +11,27 @@ using Microsoft::WRL::ComPtr;
 #define CHECK(x) do { if (!(x)) { std::printf("failed %d: %s\n", __LINE__, #x); return 1; } } while (false)
 #define OK(x) do { const HRESULT hr = (x); if (FAILED(hr)) { std::printf("%d: %s (%08lx)\n", __LINE__, #x, hr); return 1; } } while (false)
 
+static bool SameTables(const dx12::native::Layout& a, const dx12::native::Layout& b)
+{
+    if (a.IsCompute() != b.IsCompute() || a.Tables().size() != b.Tables().size()) return false;
+    for (size_t i = 0; i < a.Tables().size(); ++i)
+    {
+        const auto& x = a.Tables()[i];
+        const auto& y = b.Tables()[i];
+        if (x.stage != y.stage || x.heap != y.heap || x.directBytes != y.directBytes ||
+            x.slots.size() != y.slots.size()) return false;
+        for (size_t j = 0; j < x.slots.size(); ++j)
+        {
+            const auto& u = x.slots[j];
+            const auto& v = y.slots[j];
+            if (u.type != v.type || u.index != v.index || u.space != v.space || u.dimension != v.dimension ||
+                u.input != v.input || u.returnType != v.returnType || u.structureStride != v.structureStride)
+                return false;
+        }
+    }
+    return true;
+}
+
 int main()
 {
     ComPtr<IDXGIFactory4> factory;
@@ -174,8 +195,26 @@ int main()
         desc.GS = geometry->Bytes();
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH;
         const D3D12_SHADER_BYTECODE patch[] = {desc.VS, desc.HS, desc.DS, desc.GS, desc.PS};
-        OK(layout.Create(device.Get(), patch, 5));
-        desc.pRootSignature = layout.Root();
+        using namespace dx12::native;
+        const ShaderBindings* refs[] = {&vertex->Bindings(), &hull->Bindings(), &domain->Bindings(),
+            &geometry->Bindings(), &pixel->Bindings()};
+        Layout rawDirect, saved, savedDirect;
+        OK(layout.Create(device.Get(), patch, 5, Layout::Packing::SeparateConstants, &rawDirect));
+        OK(saved.CreateReflected(device.Get(), refs, 5, Layout::Packing::SeparateConstants, &savedDirect));
+        CHECK(SameTables(layout, saved) && SameTables(rawDirect, savedDirect));
+        CHECK(rawDirect.Root() && savedDirect.Root() && savedDirect.Tables().size() == 1);
+        CHECK(savedDirect.Tables()[0].stage == D3D12_SHADER_VISIBILITY_VERTEX);
+        CHECK(savedDirect.Tables()[0].directBytes == 16 && !saved.Tables()[0].directBytes);
+        auto* root = saved.Root();
+        const ShaderBindings invalid;
+        const ShaderBindings* bad[] = {refs[0], &invalid};
+        CHECK(FAILED(saved.CreateReflected(device.Get(), bad, 2, Layout::Packing::ByHeap)));
+        bad[1] = nullptr;
+        CHECK(FAILED(saved.CreateReflected(device.Get(), bad, 2, Layout::Packing::ByHeap)));
+        bad[1] = refs[0];
+        CHECK(FAILED(saved.CreateReflected(device.Get(), bad, 2, Layout::Packing::ByHeap)));
+        CHECK(saved.Root() == root);
+        desc.pRootSignature = saved.Root();
         OK(pipelines.Graphics(desc, &pso));
     }
     OK(compile("cs", "cs_5_0", &bytes));
@@ -185,8 +224,36 @@ int main()
     desc.CS = compute->Bytes();
     dx12::native::Layout layout;
     OK(layout.Create(device.Get(), &desc.CS, 1));
-    desc.pRootSignature = layout.Root();
+    bytes.Reset();
+    const dx12::native::ShaderBindings* refs[] = {&compute->Bindings()};
+    dx12::native::Layout saved;
+    OK(saved.CreateReflected(device.Get(), refs, 1, dx12::native::Layout::Packing::ByHeap));
+    CHECK(SameTables(layout, saved));
+    desc.pRootSignature = saved.Root();
     ComPtr<ID3D12PipelineState> pso;
     OK(pipelines.Compute(desc, &pso));
+    // The compact copy must keep reflection order, array indices and structured
+    // element size even after the compiler blob and reflection object expire.
+    const char buffers[] = R"(
+        StructuredBuffer<float4> inputs[2] : register(t7);
+        RWStructuredBuffer<float4> output : register(u2);
+        [numthreads(1,1,1)] void main() { output[0] = inputs[0][0] + inputs[1][0]; }
+    )";
+    OK(D3DCompile(buffers, sizeof(buffers)-1, nullptr, nullptr, nullptr, "main", "cs_5_0", 0, 0, &bytes, nullptr));
+    OK(programs.CreateComputeShader(bytes->GetBufferPointer(), bytes->GetBufferSize(), nullptr, &compute));
+    bytes.Reset();
+    desc.CS = compute->Bytes();
+    refs[0] = &compute->Bindings();
+    OK(layout.Create(device.Get(), &desc.CS, 1));
+    OK(saved.CreateReflected(device.Get(), refs, 1, dx12::native::Layout::Packing::ByHeap));
+    CHECK(SameTables(layout, saved) && saved.Tables().size() == 1 && saved.Tables()[0].slots.size() == 3);
+    unsigned inputs = 0;
+    for (const auto& slot : saved.Tables()[0].slots)
+    {
+        if (slot.type != D3D12_DESCRIPTOR_RANGE_TYPE_SRV) continue;
+        CHECK(slot.structureStride == 16 && slot.index == 7 + inputs);
+        ++inputs;
+    }
+    CHECK(inputs == 2);
     std::puts("WARP shader ownership, signatures, state translation and deferred pipelines passed");
 }
