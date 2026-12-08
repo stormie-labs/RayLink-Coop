@@ -45,15 +45,17 @@ def report(marks: list[Mark]) -> dict:
     locked = None
     held = 0
     paired = False
-    missing_lock = False
+    missing_edge = False
     outcome = "incomplete"
     events = []
     for m in marks:
-        if m.event == "input_locked" and locked is None:
+        if m.event == "input_locked":
+            if locked is not None:
+                missing_edge = True
             locked = m.qpc
         elif m.event == "input_unlocked":
             if locked is None:
-                missing_lock = True
+                missing_edge = True
             else:
                 held += m.qpc - locked
                 locked = None
@@ -63,7 +65,7 @@ def report(marks: list[Mark]) -> dict:
             ended = m.qpc
         events.append(dict(event=m.event, reason=m.reason, epoch=m.epoch, qpc=m.qpc,
                            from_request_ms=None if request is None else (m.qpc - request) * 1000 / m.freq))
-    complete_holds = paired and not missing_lock and locked is None
+    complete_holds = paired and not missing_edge and locked is None
     elapsed = None
     if request is not None and ended is not None and ended >= request:
         elapsed = (ended - request) * 1000 / first.freq
