@@ -12,6 +12,9 @@ def sample(i):
                  "game", "bones", "lua_gc", "pre_render", "transforms"):
         row[name + "_start"] = start + 100
         row[name + "_end"] = start + 7400
+    for name in ("game", "bones", "lua_gc", "pre_render", "transforms"):
+        row[name + "_queue"] = start + 50
+        row[name + "_tid"] = 2
     return row
 
 
@@ -31,6 +34,28 @@ def test_disjoint_groups_and_exposed_worker_tail():
     assert selected[-1]["marked_gpu_us"] is None
     assert selected[0]["last_at_join"] == "main"
     assert selected[0]["worker_tail_us"] == 0
+
+
+def test_queue_delay_and_overlap_exclude_work_on_the_window_thread():
+    rows = [sample(i) for i in range(40)]
+    row = rows[-1]
+    row["game_end"] = row["join_start"] + 200
+    row["bones_tid"] = row["tid"]
+    row["bones_queue"] = 0
+    row["lua_gc_queue"] = row["lua_gc_start"] = row["lua_gc_end"] = row["lua_gc_tid"] = 0
+    result = select(rows)[-1]
+    assert result["main_tid"] == 1
+    assert result["game_tid"] == 2
+    assert result["game_queue_delay_us"] == 50
+    assert result["game_render_overlap_us"] == 7300
+    assert result["game_join_overlap_us"] == 200
+    assert result["join_after_last_us"] == 100
+    assert result["bones_queue_delay_us"] is None
+    assert result["bones_render_overlap_us"] == 0
+    assert result["lua_gc_render_overlap_us"] is None
+    row["game_queue"] = row["game_start"] + 1
+    with pytest.raises(ValueError, match="game"):
+        select(rows)
 
 
 def test_wait_delta_spans_skipped_present():

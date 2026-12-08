@@ -3,6 +3,9 @@
 Intervals overlap. A worker ending during the join is an observed tail, not proof
 of a scheduler dependency. Fence wait deltas span successive successful Presents.
 marked_gpu_us covers entire command lists with markers, including unmarked work.
+Worker overlaps are wall-clock intervals and can overlap one another. A task
+can run on the window thread during the join. Only other threads can overlap
+rendering. join_after_last_us includes uninstrumented work and wake-up time.
 """
 import argparse
 import csv
@@ -23,7 +26,7 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         return round(ticks * 1_000_000 / hz, 3)
 
     total = row["fence_wait_total_us"]
-    result = dict(frame=row["frame"], start_qpc=start, frame_us=us(end - start),
+    result = dict(frame=row["frame"], main_tid=row["tid"], start_qpc=start, frame_us=us(end - start),
                   fence=row["fence"], marked_gpu_us=row["marked_gpu_us"] if row["fence"] else None,
                   fence_wait_delta_us=total - previous_wait if previous_wait is not None and
                   total >= previous_wait >= 0 else None)
@@ -36,9 +39,22 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         if name in WORKERS:
             if b > row["join_end"]:
                 raise ValueError(f"Worker outlived join at {row['frame']}")
+            queued, tid = row[name + "_queue"], row[name + "_tid"]
+            if bool(a) != bool(tid) or (queued and not start <= queued <= a):
+                raise ValueError(f"Invalid {name} dispatch at {row['frame']}")
+            result[name + "_tid"] = tid or None
+            result[name + "_queue_delay_us"] = us(a - queued) if queued else None
+            render_overlap = min(b, row["render_end"]) - max(a, row["render_start"])
+            result[name + "_render_overlap_us"] = (
+                us(max(0, render_overlap)) if tid != row["tid"] else 0
+            ) if a and row["render_start"] else None
+            result[name + "_join_overlap_us"] = us(max(0, b - max(a, row["join_start"]))) if a else None
             if b > last:
                 last, owner = b, name
-    result.update(last_at_join=owner, worker_tail_us=us(last - row["join_start"]))
+            elif b == last and b > row["join_start"]:
+                owner += "+" + name
+    result.update(last_at_join=owner, worker_tail_us=us(last - row["join_start"]),
+                  join_after_last_us=us(row["join_end"] - last))
     for key in ("submit_us", "present_us", "opaque_gpu_us", "sun_gpu_us", "combine_gpu_us"):
         value = row.get(key, -1)
         result[key] = value if value >= 0 else None
