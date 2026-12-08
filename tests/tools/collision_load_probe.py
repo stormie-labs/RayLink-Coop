@@ -1,0 +1,102 @@
+"""Exercise both level loader entry points with an in-memory reader and the actual worker."""
+from native_slice import definition
+
+
+def load_probe(src):
+    model = src / "xrCDB.cpp"
+    header = src / "xrCDB.h"
+    area = src / "xr_area.cpp"
+    classes = "\n".join(definition(header, "class XRCDB_API " + name) + ";"
+                         for name in ("TRI", "MODEL"))
+    methods = "\n".join(definition(model, sig) for sig in (
+        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::build_tree(",
+        "void MODEL::PublishTree()", "void MODEL::WaitForTree("))
+    loads = "\n".join(definition(area, sig) for sig in (
+        "void CObjectSpace::Load(LPCSTR path", "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback)",
+        "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback, u64 openStart)"))
+    return PROBE.replace("@CLASSES@", classes).replace("@METHODS@", methods).replace("@LOAD@", loads)
+
+
+PROBE = r"""
+#define XRCDB_API
+#define IC inline
+#define PROF_EVENT(...)
+#define PROF_THREAD(...)
+using xr_task_group=concurrency::task_group;
+using xr_atomic_u32=std::atomic<u32>;
+using Fvector=Point;
+namespace CDB {
+class TRI;
+using build_callback=void __stdcall(Fvector*,int,TRI*,int,void*);
+@CLASSES@
+}
+using namespace CDB;
+@METHODS@
+constexpr int CFORM_CURRENT_VERSION=1;
+struct hdrCFORM { u32 version=1,vertcount=4,facecount=2,aabb=77; };
+struct IReader {
+    struct Geometry {
+        Point v[4]={{0,0,0},{1,0,0},{0,1,0},{1,1,0}};
+        TRI t[2]{};
+    } data;
+    bool closed{};
+    IReader() {
+        data.t[0].verts[1]=1; data.t[0].verts[2]=2;
+        data.t[1].verts[0]=1; data.t[1].verts[1]=3; data.t[1].verts[2]=2;
+    }
+    void r(hdrCFORM* header,size_t size) { assert(size==sizeof(*header)); *header=hdrCFORM{}; }
+    void* pointer() { return &data; }
+};
+struct {
+    IReader* reader{};
+    IReader* r_open(LPCSTR,LPCSTR) { return reader; }
+    void r_close(IReader*& r) { assert(!r->closed); r->closed=true; memset(&r->data,0,sizeof(r->data)); r=nullptr; }
+} FS;
+struct Bounds { void set(u32 value) { assert(value==77); } };
+struct Space { void initialize(Bounds&) {} } space;
+Space *g_SpatialSpace=&space,*g_SpatialSpacePhysic=&space,*g_SpatialSpaceLights=&space;
+struct CObjectSpace {
+    CDB::MODEL Static;
+    Bounds m_BoundingVolume;
+    void Load(LPCSTR,LPCSTR,build_callback);
+    void Load(IReader*,build_callback);
+    void Load(IReader*,build_callback,u64);
+};
+@LOAD@
+unsigned remaps{};
+void __stdcall remap(Point* v,int nv,TRI* t,int nt,void*) {
+    assert(nv==4 && nt==2 && !FS.reader->closed);
+    v[3].z=9;
+    t[0].material=73;
+    ++remaps;
+}
+int loadProbe(bool stats) {
+    for (bool supplied:{false,true}) {
+        messages.clear();
+        IReader reader;
+        FS.reader=&reader;
+        {
+            CObjectSpace level;
+            if (supplied) level.Load(&reader,remap);
+            else level.Load("level","fixture",remap);
+            assert(reader.closed && level.Static.get_tris()[0].material==73 && level.Static.get_verts()[3].z==9);
+            level.Static.async_cform_load.wait();
+            if (!supplied) { level.Static.syncronize(); level.Static.syncronize(); }
+        }
+        if (!stats) { assert(messages.empty()); continue; }
+        assert(messages.size()==2);
+        const auto& build=messages[0];
+        const auto& first=messages[1];
+        assert(build.find("[CDB-load]")!=std::string::npos && build.find("ready=1")!=std::string::npos);
+        assert(build.find("centers=used bytes=24")!=std::string::npos);
+        assert((build.find("open_ms=-1.000")!=std::string::npos)==supplied);
+        for (auto field:{"copy_ms","callback_ms","indices_ms","check_ms","centers_ms","split_ms","pack_ms"})
+            assert(build.find(std::string(field)+"=")!=std::string::npos &&
+                   build.find(std::string(field)+"=-")==std::string::npos);
+        auto id=[](const std::string& line) { return std::stoull(line.substr(line.find("id=")+3)); };
+        assert(id(first)==id(build) && first.find(supplied ? "consumer=teardown" : "consumer=query")!=std::string::npos);
+    }
+    assert(remaps==2);
+    return 0;
+}
+"""

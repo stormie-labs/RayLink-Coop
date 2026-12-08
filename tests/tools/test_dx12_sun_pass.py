@@ -10,13 +10,15 @@ def test_sun_depth_capture_and_restore_contract():
     with scratch("sun-pass") as work:
         unit = work / "pass.cpp"
         unit.write_text(STUB + stage + ";\n" + MAIN, encoding="utf-8")
-        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "pass.exe")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "pass.exe",
+                    [ROOT / "engine/src/Layers/xrRender"])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
 
 
 STUB = r"""
 #include <cassert>
 #include <chrono>
+#include "ShadowMode.h"
 #include <vector>
 using u32=unsigned;
 constexpr bool FALSE=false;
@@ -49,8 +51,8 @@ struct CDSGraphManager {
         }
     } RGraph;
     int draws=0;
-    void r_dsgraph_render_graph(int& q,int priority,bool clear,bool stat,bool sun){
-        assert(&q==&RGraph.mapStaticPasses && !priority && clear && stat && sun);
+    void r_dsgraph_render_graph(int& q,int priority,bool clear,bool stat,R_dsgraph::ShadowMode mode){
+        assert(&q==&RGraph.mapStaticPasses && !priority && clear && stat && mode==R_dsgraph::ShadowMode::Sun);
         draws=1;
     }
     void r_dsgraph_render_dynamic(int priority){assert(!priority && draws==1);draws=2;}

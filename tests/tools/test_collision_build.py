@@ -1,0 +1,257 @@
+"""Build the real collision tree over generated geometry and compare every ordered node."""
+import os
+import shutil
+import subprocess
+
+from native_slice import ROOT, build, definition, scratch
+from collision_load_probe import load_probe
+
+
+def build_probe(work):
+    src = ROOT / "engine/src/xrCDB"
+    (work / "stdafx.h").write_text(SHIM, encoding="utf-8")
+    unit = work / "probe.cpp"
+    extra = [definition(src / "OPC_AABB.cpp", "AABB& AABB::Add("),
+             definition(src / "OPC_Triangle.cpp", "bool IndexedTriangle::IsDegenerate()")]
+    unit.write_text(PROBE + "\n".join(extra) + load_probe(src), encoding="utf-8")
+    sources = [unit]
+    for name in ("OPC_AABBTree", "OPC_TreeBuilders", "OPC_OptimizedTree", "OPC_Model"):
+        source = work / (name + ".cpp")
+        shutil.copyfile(src / source.name, source)
+        sources.append(source)
+    return build(work, "cl /nologo /std:c++17 /EHsc /O2 /arch:AVX /fp:fast /DWIN32 /DNOMINMAX",
+                sources, work / "probe.exe", [src])
+
+
+def test_collision_tree_identity():
+    with scratch("collision_build") as work:
+        exe = build_probe(work)
+        for enabled in ("0", "1", "denied", "budget", "outside"):
+            env = dict(os.environ, RAYLINK_CDB_CENTERS=str(int(enabled != "0")))
+            subprocess.run([exe, enabled], cwd=work, env=env, check=True, timeout=40)
+            assert (work / enabled).read_bytes() == (work / "0").read_bytes()
+        for stats in ("0", "1"):
+            env = dict(os.environ, RAYLINK_CDB_CENTERS="1", RAYLINK_CDB_LOAD_STATS=stats)
+            subprocess.run([exe, "load", stats], cwd=work, env=env, check=True, timeout=30)
+
+
+SHIM = r"""
+#pragma once
+#include <windows.h>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <vector>
+#include <ppl.h>
+#include <future>
+#include <mutex>
+#include <string>
+#include <cstdarg>
+using u32=unsigned;
+using u64=unsigned long long;
+template<class T> using xr_vector=std::vector<T>;
+template<class T> T* xr_alloc(size_t count) { return static_cast<T*>(malloc(sizeof(T)*count)); }
+template<class T> void xr_free(T*& p) { free(p); p=nullptr; }
+#define ICF inline
+#define flt_min (-FLT_MAX)
+#define flt_max FLT_MAX
+#define _min std::min
+#define _max std::max
+#define _abs std::abs
+#define _sqrt std::sqrt
+#define _sin std::sin
+#define _cos std::cos
+#define VERIFY assert
+#define R_ASSERT assert
+#define CNEW(type) new type
+#define CDELETE(p) do { delete p; p=nullptr; } while(false)
+#define CFREE xr_free
+#define CALLOC(type,n) xr_alloc<type>(n)
+#include "opcode.h"
+inline std::mutex logLock;
+inline std::vector<std::string> messages;
+inline void Msg(const char* fmt,...) {
+    char text[1024];
+    va_list args;
+    va_start(args,fmt);
+    vsnprintf(text,sizeof(text),fmt,args);
+    va_end(args);
+    std::lock_guard<std::mutex> lock(logLock);
+    messages.emplace_back(text);
+}
+inline bool deny{};
+inline void* TestAlloc(HANDLE heap,DWORD flags,SIZE_T size) {
+    return deny ? nullptr : HeapAlloc(heap,flags,size);
+}
+#define HeapAlloc TestAlloc
+"""
+
+PROBE = r"""
+#include "stdafx.h"
+namespace Opcode {
+#include "OPC_TreeBuilders.h"
+}
+#include "CollisionBuild.h"
+using namespace Opcode;
+int loadProbe(bool stats);
+int main(int,char** argv) {
+    if (!strcmp(argv[1],"load")) return loadProbe(*argv[2]=='1');
+    auto* out=fopen(argv[1],"wb");
+    assert(out);
+    const bool outside=!strcmp(argv[1],"outside"), budget=!strcmp(argv[1],"budget");
+    deny=!strcmp(argv[1],"denied");
+    if (budget) assert(collision_load::CenterBudget::Reserve(collision_load::CenterBudget::limit));
+    for (unsigned pass=0;pass<4;++pass) {
+        const unsigned side=pass<2 ? 2 : 224;
+        std::vector<Point> vertices;
+        std::vector<udword> indices;
+        for (u32 y=0;y<=side;++y) for (u32 x=0;x<=side;++x) {
+            vertices.emplace_back(float(x)-100.f,float((x*13+y*17)%47)*0.03125f,float(y)-100.f);
+            if (x==side || y==side) continue;
+            const u32 a=y*(side+1)+x, b=a+side+1;
+            indices.insert(indices.end(),{a,b,a+1,b,b+1,a+1});
+        }
+        if (!pass) for (auto& vertex:vertices) vertex=Point(0.f,-0.f,0.f);
+        if (pass==3) {
+            // Same counts, different geometry and order. No data may survive the preceding build.
+            std::reverse(indices.begin(),indices.end());
+            for (auto& vertex:vertices) vertex.y=vertex.x*0.00012345f+vertex.y*113.231f;
+        }
+        OPCODECREATE create;
+        create.NbTris=u32(indices.size()/3);
+        create.NbVerts=u32(vertices.size());
+        create.Tris=indices.data();
+        create.Verts=vertices.data();
+        create.Rules=SPLIT_COMPLETE|SPLIT_SPLATTERPOINTS|SPLIT_GEOMCENTER;
+        create.NoLeaf=true;
+        create.Quantized=false;
+        OPCODE_Model model;
+        const auto start=std::chrono::steady_clock::now();
+        if (outside) assert(model.Build(create));
+        else {
+            LevelBuild scope(collision_load::LoadTimes{});
+            assert(model.Build(create,&scope));
+            const char* expected=deny ? "allocation" : budget ? "budget" : *argv[1]=='1' ? "used" : "off";
+            assert(!strcmp(scope.centers,expected));
+        }
+        const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        fprintf(stderr,"%s triangles=%u ms=%.3f\n",argv[1],create.NbTris,ms);
+        auto* tree=static_cast<const AABBNoLeafTree*>(model.GetTree());
+        assert(tree->GetNbNodes()==create.NbTris-1);
+        auto* nodes=tree->GetNodes();
+        for (u32 i=0;i<tree->GetNbNodes();++i) {
+            const auto& node=nodes[i];
+            const u32 children[]={node.HasLeaf() ? 2*node.GetPrimitive()+1 : 2*u32(node.GetPos()-nodes),
+                node.HasLeaf2() ? 2*node.GetPrimitive2()+1 : 2*u32(node.GetNeg()-nodes)};
+            assert(fwrite(&node.mAABB,sizeof(node.mAABB),1,out)==1);
+            assert(fwrite(children,sizeof(children),1,out)==1);
+        }
+    }
+    if (budget) collision_load::CenterBudget::Release(collision_load::CenterBudget::limit);
+    assert(collision_load::CenterBudget::Reserve(collision_load::CenterBudget::limit));
+    auto competing=std::async(std::launch::async,[]{ return collision_load::CenterBudget::Reserve(1); });
+    assert(!competing.get());
+    collision_load::CenterBudget::Release(collision_load::CenterBudget::limit);
+    assert(!fclose(out));
+}
+"""
+
+
+def test_first_query_is_distinct_from_teardown_and_wait():
+    src = ROOT / "engine/src/xrCDB"
+    methods = "\n".join(definition(src / "xrCDB.cpp", "void MODEL::" + name + "(")
+                        for name in ("PublishTree", "WaitForTree"))
+    sync = definition(src / "xrCDB.h", "void syncronize(")
+    unit = WAIT.replace("@SYNC@", sync).replace("@METHODS@", methods)
+    with scratch("collision_wait") as work:
+        source = work / "wait.cpp"
+        source.write_text(unit, encoding="utf-8")
+        exe = build(work, "cl /nologo /std:c++17 /EHsc", [source], work / "wait.exe", [src])
+        subprocess.run([exe], cwd=work, check=True, timeout=15)
+
+
+WAIT = r"""
+#include <windows.h>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <cstdarg>
+#include <future>
+#include <string>
+using u64=unsigned long long;
+using u32=unsigned;
+std::string report;
+unsigned records{};
+void Msg(const char* fmt,...) {
+    char text[1024];
+    va_list args;
+    va_start(args,fmt);
+    vsnprintf(text,sizeof(text),fmt,args);
+    va_end(args);
+    report=text;
+    ++records;
+}
+#define Log(...) ((void)0)
+#include "CollisionLoadTimings.h"
+struct MODEL {
+    enum { S_READY,S_INIT,S_BUILD,S_TIMED_READY };
+    std::atomic<u32> status{S_BUILD};
+    std::atomic<u64> firstQuery{};
+    struct {
+        unsigned calls{};
+        std::promise<void> blocked,finish;
+        void wait() { ++calls; blocked.set_value(); finish.get_future().wait(); }
+    } async_cform_load;
+    void PublishTree();
+    void WaitForTree(bool,bool);
+    @SYNC@
+};
+@METHODS@
+int main() {
+    MODEL plain;
+    plain.PublishTree();
+    plain.syncronize();
+    assert(!records && !plain.async_cform_load.calls && plain.status==MODEL::S_READY);
+    for (bool teardown:{false,true}) {
+        MODEL ready;
+        ready.firstQuery=collision_load::Tick();
+        ready.PublishTree();
+        auto before=records;
+        ready.syncronize(teardown);
+        ready.syncronize();
+        assert(records==before+1 && !ready.async_cform_load.calls && ready.status==MODEL::S_READY);
+        assert(report.find(teardown ? "consumer=teardown" : "consumer=query")!=std::string::npos);
+        assert(report.find("wait_ms=0.000")!=std::string::npos);
+    }
+    MODEL pending;
+    pending.firstQuery=collision_load::Tick();
+    auto task=std::async(std::launch::async,[&]{ pending.syncronize(); });
+    pending.async_cform_load.blocked.get_future().wait();
+    Sleep(12);
+    pending.PublishTree();
+    pending.async_cform_load.finish.set_value();
+    task.get();
+    pending.syncronize();
+    assert(records==3 && pending.async_cform_load.calls==1 && pending.status==MODEL::S_READY);
+    assert(report.find("consumer=query")!=std::string::npos);
+    assert(std::stod(report.substr(report.find("wait_ms=")+8))>0);
+
+    MODEL concurrent;
+    concurrent.firstQuery=collision_load::Tick();
+    concurrent.PublishTree();
+    std::promise<void> release;
+    auto go=release.get_future().share();
+    auto observer=[&]{ go.wait(); concurrent.syncronize(); };
+    auto a=std::async(std::launch::async,observer), b=std::async(std::launch::async,observer);
+    release.set_value();
+    a.get(); b.get();
+    assert(records==4 && !concurrent.async_cform_load.calls && concurrent.status==MODEL::S_READY);
+}
+"""

@@ -1,5 +1,6 @@
 """Run native renderer checks in isolation, without starting the game."""
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -99,10 +100,16 @@ def run(names: list[str], hardware: bool) -> None:
             exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", sources, work / f"{name}.exe",
                         [NATIVE, SCENE, FSR, IMGUI], ["d3d12.lib", "dxgi.lib", "user32.lib", "d3dcompiler.lib",
                                                "shell32.lib", "imm32.lib", "windowscodecs.lib", "ole32.lib"])
-            subprocess.run([exe], cwd=work, check=True, timeout=120)
-            if hardware and name in ("display", "motion", "draw", "overlay", "scene"):
-                print(f"Hardware {name}", flush=True)
-                subprocess.run([exe, "--hardware"], cwd=work, check=True, timeout=120)
+            variants = ("0", "1") if name in ("scene", "rollover") else (None,)
+            for shared in variants:
+                env = None
+                if shared is not None:
+                    print(f"{name} shared tables={shared}", flush=True)
+                    env = {**os.environ, "RAYLINK_DX12_SHARED_TABLES": shared}
+                subprocess.run([exe], cwd=work, check=True, timeout=120, env=env)
+                if hardware and name in ("display", "motion", "draw", "overlay", "scene"):
+                    print(f"Hardware {name}", flush=True)
+                    subprocess.run([exe, "--hardware"], cwd=work, check=True, timeout=120, env=env)
             print(f"Passed {name}", flush=True)
 
 

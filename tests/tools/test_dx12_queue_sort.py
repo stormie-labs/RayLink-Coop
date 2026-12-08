@@ -26,7 +26,7 @@ def probe(work):
     packet = packet.replace(definition(packet, "RenderPacket(const DSGraphItem"), "")
     graph = definition(render, "void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray&")
     graph = graph[:graph.index("// 2. Render")] + """
-        CHECK(!sunDepth);
+        CHECK(shadowMode == R_dsgraph::ShadowMode::None);
         Draw(queue, static_geometry, iPass);
         if (_clear) queue.clear();
     }
@@ -107,6 +107,7 @@ template<class It> void xr_parallel_sort(It first, It end) {
     ++parallelCalls;
     concurrency::parallel_sort(first, end);
 }
+#include "../xrRender/ShadowMode.h"
 namespace dx12 { class QueueSort; void Device(); }
 struct CDSGraphManager {
     struct { RenderQueueArray mapStaticPasses, mapDynamicPasses; } RGraph;
