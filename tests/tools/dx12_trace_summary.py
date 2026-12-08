@@ -177,7 +177,11 @@ def main() -> None:
                         "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
                         "Every frame in the Lua window is required. Outside it, measurements are blank. "
                         "Partial frames lost calls or crossed a frame boundary.")
+    parser.add_argument("--require-pair", action="store_true",
+                        help="require --lua-log and the same 3600 consecutive frame IDs in both inputs")
     args = parser.parse_args()
+    if args.require_pair and not args.lua_log:
+        parser.error("--require-pair requires --lua-log")
     with args.trace.open(encoding="utf-8-sig", newline="") as stream:
         rows = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream)]
     selected = select(rows)
@@ -185,7 +189,7 @@ def main() -> None:
         from dx12_lua_frames import attach
 
         try:
-            attach(args.lua_log, args.trace, {row["frame"] for row in rows}, selected)
+            attach(args.lua_log, args.trace, [row["frame"] for row in rows], selected, require_pair=args.require_pair)
         except (OSError, ValueError) as error:
             parser.error(f"--lua-log: {error}")
     if args.rank:
