@@ -19,7 +19,29 @@ PROBE = r"""
 #include <cmath>
 #include <thread>
 using namespace dx12::compare;
+constexpr unsigned long long hz=10000000;
+Event ticks(unsigned long long now) { return run->Sample(now,hz); }
+Event sample(double now) { return ticks(std::llround(now*hz)); }
+void threshold(unsigned column, unsigned period, int offset) {
+    assert(Request(Noise) && Start());
+    unsigned long long now=10000000000ULL;
+    assert(ticks(now)==Event::Continue);
+    now+=2*hz;
+    assert(ticks(now)==Event::Continue);
+    Event e=Event::Continue;
+    while(e==Event::Continue) {
+        now+=period+offset;
+        e=ticks(now);
+    }
+    assert(e==Event::Switch);
+    const auto& row=run->results[0];
+    assert(row.over[column]==(offset>0 ? row.frames : 0));
+    Reset();
+}
 int main() {
+    const unsigned periods[]={167000,250000,333000,500000};
+    for(unsigned i=0;i<4;++i)
+        for(int offset=-1;offset<=1;++offset) threshold(i,periods[i],offset);
     assert(!Disabled(Draw));
     assert(Request(Draw));
     assert(!Request(Images));
@@ -37,11 +59,11 @@ int main() {
         const bool normal=(i%4==1 || i%4==2);
         assert(Disabled(Images)!=normal);
         const double step=normal ? 0.008 : 0.010;
-        auto event=run->Sample(time);
+        auto event=sample(time);
         assert(event==Event::Continue);
         do {
             time+=step;
-            event=run->Sample(time);
+            event=sample(time);
         } while(event==Event::Continue);
         assert(event==(i+1==Run::phases ? Event::Complete : Event::Switch));
         auto r=run->results[i];
@@ -68,12 +90,9 @@ int main() {
     Reset();
     assert(Request(Noise) && Start());
     assert(disabled.load()==0);
-    run->measuring=run->anchor=true;
-    run->last=9.9;
-    run->count=999;
-    for(unsigned i=0;i<999;++i) run->seconds[i]=(i+1)/10000.;
-    assert(run->Sample(10.1)==Event::Switch);
-    const auto& h=run->results[0];
+    double distribution[1000];
+    for(unsigned i=0;i<1000;++i) distribution[i]=(i+1)/10000.;
+    const auto h=Summarize(distribution,1000,50.05,true);
     assert(std::abs(h.ms[0]-50.)<1e-6 && std::abs(h.ms[1]-95.)<1e-6);
     assert(std::abs(h.ms[2]-99.)<1e-6 && std::abs(h.ms[3]-99.9)<1e-6);
     assert(h.over[0]==833 && h.over[1]==750 && h.over[2]==667 && h.over[3]==500);
@@ -81,24 +100,24 @@ int main() {
     Reset();
     assert(!Disabled(Images));
     assert(Request(Draw) && Start());
-    assert(run->Sample(1.)==Event::Continue);
-    assert(run->Sample(1.)==Event::Invalid);
+    assert(sample(1.)==Event::Continue);
+    assert(sample(1.)==Event::Invalid);
     Reset();
     assert(Request(Draw) && Start());
-    assert(run->Sample(1.)==Event::Continue);
-    assert(run->Sample(3.1)==Event::Invalid);
+    assert(sample(1.)==Event::Continue);
+    assert(sample(3.1)==Event::Invalid);
     Reset();
     assert(Request(Draw) && Start());
-    for(unsigned i=0;i<300;++i) assert(run->Sample(i*0.01)==Event::Continue);
-    auto e=run->Sample(3.2);
-    for(double t=3.21;e==Event::Continue;t+=0.01) e=run->Sample(t);
+    for(unsigned i=0;i<300;++i) assert(sample(i*0.01)==Event::Continue);
+    auto e=sample(3.2);
+    for(double t=3.21;e==Event::Continue;t+=0.01) e=sample(t);
     assert(e==Event::Switch && run->results[0].low<40 && run->results[0].fps>95);
     Reset();
     assert(Request(Noise) && Start());
-    assert(run->Sample(0.)==Event::Continue);
-    assert(run->Sample(1.)==Event::Continue);
-    assert(run->Sample(2.)==Event::Continue);
-    for(unsigned i=1;i<=1000;++i) run->Sample(2.+i/100.);
+    assert(sample(0.)==Event::Continue);
+    assert(sample(1.)==Event::Continue);
+    assert(sample(2.)==Event::Continue);
+    for(unsigned i=1;i<=1000;++i) sample(2.+i/100.);
     assert(run->phase==1);
     assert(run->results[0].frames==1000 && run->results[0].over[3]==0);
     assert(run->whole[0].frames==1002 && run->whole[0].over[3]==2);
