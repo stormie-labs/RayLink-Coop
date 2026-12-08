@@ -18,6 +18,13 @@ struct vertBoned4W { unsigned value; };
 struct CBoneInstance { unsigned offset; };
 using xrSkin4W = void __stdcall(vertRender*, vertBoned4W*, u32, CBoneInstance*);
 
+static int failEvent = -1;
+static HANDLE startEvent(LPSECURITY_ATTRIBUTES security, BOOL manual, BOOL initial, LPCSTR name)
+{
+    if (failEvent >= 0 && failEvent-- == 0) return nullptr;
+    return CreateEventA(security, manual, initial, name);
+}
+
 static int failThread = -1;
 static HANDLE startThread(LPSECURITY_ATTRIBUTES security, SIZE_T stack, LPTHREAD_START_ROUTINE proc,
                           LPVOID arg, DWORD flags, LPDWORD id)
@@ -26,9 +33,12 @@ static HANDLE startThread(LPSECURITY_ATTRIBUTES security, SIZE_T stack, LPTHREAD
     return CreateThread(security, stack, proc, arg, flags, id);
 }
 
+#undef CreateEvent
+#define CreateEvent startEvent
 #define CreateThread startThread
 #include "ttapi.cpp"
 #undef CreateThread
+#undef CreateEvent
 #include "xrSkin2W_thread.cpp"
 
 static void __stdcall transform(vertRender* dst, vertBoned4W* src, u32 count, CBoneInstance* bone)
@@ -127,6 +137,16 @@ static void lifetime(unsigned count)
     batch(count);
     ttapi_Done();
     const DWORD before = handles();
+    // Fail the join event and each individual wake event, including after
+    // helpers have begun waiting. No incomplete pool may become visible.
+    for (unsigned i = 0; i < count; ++i)
+    {
+        failEvent = int(i);
+        CHECK(ttapi_Init(nullptr) == 0 && ttapi_GetWorkersCount() == 0);
+        CHECK(ttapi_Init(nullptr) == count);
+        batch(count);
+        ttapi_Done();
+    }
     for (int i = 0; i < 25; ++i)
     {
         failThread = count > 2 ? 1 : 0;

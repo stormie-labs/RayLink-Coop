@@ -11,7 +11,7 @@ from native_slice import ROOT, build
 @pytest.fixture(scope="module")
 def workers(module_work):
     pipe = ROOT / "engine/src/xrCPU_Pipe"
-    for name in ("ttapi.cpp", "ttapi.h", "xrSkin2W_thread.cpp"):
+    for name in ("ttapi.cpp", "ttapi.h", "BatchWorkers.h", "xrSkin2W_thread.cpp"):
         shutil.copyfile(pipe / name, module_work / name)
     (module_work / "stdafx.h").write_text('#pragma once\n#include "ttapi.h"\n', encoding="ascii")
     return build(module_work, "cl /nologo /EHsc /std:c++17 /O2 /DRAYLINK_DX12",
