@@ -42,6 +42,20 @@ int main() {
     const unsigned periods[]={167000,250000,333000,500000};
     for(unsigned i=0;i<4;++i)
         for(int offset=-1;offset<=1;++offset) threshold(i,periods[i],offset);
+    assert(Request(Noise) && Start());
+    run->RecordPacing(true,0);
+    run->RecordPacing(true,0);
+    assert(!run->pacingChanged);
+    run->RecordPacing(false,0);
+    run->RecordPacing(true,0);
+    assert(run->pacingChanged);
+    Reset();
+    assert(Request(Noise) && Start());
+    run->RecordPacing(false,60);
+    assert(!run->pacingChanged && !run->focused && run->cap==60);
+    run->RecordPacing(false,30);
+    assert(run->pacingChanged);
+    Reset();
     assert(!Disabled(Draw));
     assert(Request(Draw));
     assert(!Request(Images));
