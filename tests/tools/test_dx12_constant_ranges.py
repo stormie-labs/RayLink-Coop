@@ -21,7 +21,20 @@ FLUSH = re.compile(r"(?:^|[;{}])\s*constants\s*\.\s*flush\s*\(\s*\)\s*;\s*\Z")
 
 class ConstantUploads(unittest.TestCase):
     def check_draws(self, source):
+        # A shared flush must immediately precede the draw in both builds.
+        # Only expand simple alternatives. A more complex directive between
+        # flush and draw stays visible to the strict adjacency check below.
+        alternatives = re.compile(
+            r"^[ \t]*#ifdef RAYLINK_DX12[ \t]*\n([^\n]*)\n"
+            r"[ \t]*#else[ \t]*\n([^\n]*)\n[ \t]*#endif[ \t]*$", re.M)
         code = code_only(source)
+        if alternatives.search(code):
+            for arm in (1, 2):
+                self.check_draw_code(alternatives.sub(lambda match: match[arm], code))
+        else:
+            self.check_draw_code(code)
+
+    def check_draw_code(self, code):
         calls = list(CALL.finditer(code))
         self.assertEqual({call[1] for call in calls}, {"Draw", "DrawIndexed", "Dispatch"})
         for call in calls:
@@ -56,6 +69,22 @@ class ConstantUploads(unittest.TestCase):
         self.assertNotIn("HW.pContext", native)
         self.assertIn("ImGui_ImplDX11_RenderDrawData(data)", legacy)
 
+
+    def test_conditional_draw_checks_both_arms(self):
+        source = """constants.flush();
+#ifdef RAYLINK_DX12
+HW.pContext->DrawIndexed(1, 0, 0, instances);
+#else
+HW.pContext->DrawIndexed(1, 0, 0);
+#endif
+constants.flush(); HW.pContext->Draw();
+constants.flush(); HW.pContext->Dispatch();"""
+        self.check_draws(source)
+        for args in ("1, 0, 0, instances", "1, 0, 0"):
+            call = f"HW.pContext->DrawIndexed({args});"
+            for replacement in ("", "change_state(); " + call):
+                with self.assertRaises(AssertionError):
+                    self.check_draws(source.replace(call, replacement))
 
     def test_rejects_missing_calls_and_stale_flushes(self):
         valid = " ".join(f"constants.flush(); /* marker */ HW.pContext->{op}();"
