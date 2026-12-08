@@ -105,6 +105,8 @@ int main()
     ComPtr<ID3D12Resource> read[4];
     ComPtr<Query> visibility[4];
     dx12::native::Bindings* seen[2][3]{};
+    char directFlag[2]{};
+    const bool direct = GetEnvironmentVariableA("RAYLINK_DX12_DIRECT_CBV", directFlag, 2) == 1 && directFlag[0]=='1';
     const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION, 0};
     for (UINT frame = 0; frame < 4; ++frame)
     {
@@ -132,13 +134,20 @@ int main()
             D3D12_GPU_DESCRIPTOR_HANDLE unused{};
             if (strip == 0)
             {
-                OK(rec.Bindings().Table(resources, fillResources.data(), 65534, &unused));
+                OK(rec.Bindings().Table(resources, fillResources.data(), direct ? 65535 : 65534, &unused));
                 CHECK(rec.Bindings().Table(resources, &nullBuffer, 1, &unused) == full);
-                // An unchanged draw still fits. The next tint must allocate
-                // a distinct immutable table and rotate without closing the query.
+                // An unchanged draw still fits. A root CBV needs no heap
+                // space even for a new tint, so change the image view too
+                // in that variant to force rotation inside the query.
                 scene.Draw(3, 0);
                 OK(scene.Status());
                 CHECK(previous == &rec.Bindings());
+                if (direct)
+                {
+                    ComPtr<ShaderResourceView> fresh;
+                    OK(scene.CreateShaderResourceView(source.Get(), nullptr, &fresh));
+                    scene.PSSetShaderResources(2, 1, fresh.GetAddressOf());
+                }
             }
             if (strip == 1)
             {
