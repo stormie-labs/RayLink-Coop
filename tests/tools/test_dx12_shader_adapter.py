@@ -1,6 +1,7 @@
 """Compile synthetic DX12 shader variants without distributing shader sources."""
 import hashlib
 import subprocess
+from pathlib import Path
 
 from native_slice import ROOT, build, scratch
 
@@ -18,7 +19,7 @@ def test_linkage():
         unit = work / "adapter.cpp"
         unit.write_text(source, encoding="utf-8", newline="\n")
         exe = build(work, "cl /nologo /std:c++17 /EHsc", [unit], work / "adapter.exe", [R4],
-                    ["d3d12.lib", "dxgi.lib", "d3dcompiler.lib"])
+                    [Path("d3d12.lib"), Path("dxgi.lib"), Path("d3dcompiler.lib")])
         subprocess.run([exe], cwd=work, check=True, timeout=25)
 
 
@@ -234,7 +235,7 @@ def test_tree_shader():
         unit.write_text(TREE_PROBE.replace("@TREE@", TREE).replace(
             "@DIGEST@", hashlib.sha256(TREE.encode()).hexdigest()), encoding="utf-8", newline="\n")
         exe = build(work, "cl /nologo /std:c++17 /EHsc", [unit], work / "tree.exe", [R4],
-                    ["d3dcompiler.lib", "d3d12.lib", "dxgi.lib"])
+                    [Path("d3dcompiler.lib"), Path("d3d12.lib"), Path("dxgi.lib")])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
     assert (RULE.parent / "shadow_direct_tree.vs.dx12").read_text().splitlines() == [
         "5dd214abc91a38b0ca59c2b8c7f9069bf1ff2803365ce422596bbbb1d0c04827"
