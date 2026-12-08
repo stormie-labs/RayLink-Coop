@@ -202,7 +202,8 @@ for _, set in ipairs(modes.names()) do
 	check(coop_route.print_timing_frames(write), set .. ": export after window")
 	local text = table.concat(lines, "\n")
 	local function has(s) return text:find("[coop-lua-frame] " .. s, 1, true) ~= nil end
-	check(has("begin first=101 last=103") and has("end"), set .. ": delimited window")
+	check(lines[1] == "[coop-lua-frame] begin first=101 last=103 profiler=cached_methods_v1" and has("end"),
+		set .. ": complete window identifies both timer implementations")
 	check(has("frame frame=101 calls=4 self_us=28.000 omitted=0 dropped=0 crossed=1"), set .. ": no double counting")
 	check(has("row frame=101 group=mode key_hex=6368696c64 key_cut=0 calls=2 inclusive_us=20.000 self_us=20.000"),
 		set .. ": recursion counts both calls and one inclusive interval")
@@ -226,10 +227,16 @@ for _, set in ipairs(modes.names()) do
 	check(not coop_route.print_timing_frames(write), set .. ": even a frozen window waits for the next frame")
 	dev.frame = 108
 	lines = {}
-	check(coop_route.print_timing_frames(write) and lines[1] == "[coop-lua-frame] begin first=106 last=106" and #lines == 4,
+	check(coop_route.print_timing_frames(write) and lines[1] == "[coop-lua-frame] begin first=106 last=106 profiler=cached_methods_v1" and #lines == 4,
 		set .. ": early stop excludes the unfinished last frame")
 	coop_route.timing_frames(false)
 	check(coop_route.timing() and not coop_route.print_timing_frames(write), set .. ": cancel preserves aggregate only")
+	-- A newer collector can be loaded beside an older route wrapper.
+	local mixed = coop_route_frames.new(1)
+	dev.frame = 110
+	lines = {}
+	check(mixed:export(write) and lines[1] == "[coop-lua-frame] begin first=109 last=109",
+		set .. ": an unversioned wrapper cannot claim the current profiler")
 	device = nil
 	check(not coop_route.timing_frames(2), set .. ": no substitute for missing engine frame")
 	coop_route.timing(false)

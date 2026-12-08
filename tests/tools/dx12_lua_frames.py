@@ -3,6 +3,7 @@
 Self time covers only the instrumented callbacks. Inclusive rows can nest and
 must never be added to each other or to the engine's wall-clock partition.
 """
+import csv
 from dataclasses import dataclass, field
 import json
 import math
@@ -10,7 +11,10 @@ from pathlib import Path, PureWindowsPath
 import re
 from statistics import median
 
-BEGIN = re.compile(r"begin first=(\d+) last=(\d+)")
+BEGIN = re.compile(r"begin first=(\d+) last=(\d+)(?: profiler=([a-z][a-z0-9_]{0,63}))?")
+# Both versions of the timer lookup shipped before the first tagged report.
+# An unmarked log cannot be assigned to either generation from its dates or times.
+KNOWN_PROFILERS = {"cached_methods_v1"}
 FRAME = re.compile(r"frame frame=(\d+) calls=(\d+) self_us=([\d.]+) omitted=(\d+) dropped=(\d+) crossed=(\d+)")
 ROW = re.compile(r"row frame=(\d+) group=(route|mods|mode) key_hex=((?:[0-9a-f]{2}){0,160}) "
                  r"key_cut=([01]) calls=([1-9]\d*) inclusive_us=([\d.]+) self_us=([\d.]+)")
@@ -50,8 +54,39 @@ class Frame:
             raise ValueError(f"Incomplete Lua rows for frame {number}")
 
 
-def read_frames(log: Path, trace: Path) -> dict[int, Frame]:
+@dataclass
+class Capture:
+    frames: dict[int, Frame]
+    profiler: str
+
+    def comparison_note(self) -> str:
+        if self.profiler not in KNOWN_PROFILERS:
+            return "Do not compare Lua times across runs. This capture has an unverified Lua profiler."
+        return ("Compare Lua times only with the same known profiler. Probe overhead is included. "
+                "Check workload and frame coverage separately.")
+
+    def match_profiler(self, selected: Path) -> None:
+        """Check only the measurement generation in a previous selected CSV."""
+        if self.profiler not in KNOWN_PROFILERS:
+            raise ValueError(f"unverified Lua profiler in this capture ({self.profiler})")
+        with selected.open(encoding="utf-8-sig", newline="") as stream:
+            rows = csv.reader(stream, strict=True)
+            header = next(rows, [])
+            if not {"frame", "lua_self_us", "lua_profiler"} <= set(header) or len(set(header)) != len(header):
+                raise ValueError("Expected a selected CSV with one lua_profiler column")
+            column = header.index("lua_profiler")
+            found = False
+            for row in rows:
+                if len(row) != len(header) or row[column] != self.profiler:
+                    raise ValueError(f"Expected a complete row with profiler {self.profiler} at line {rows.line_num}")
+                found = True
+            if not found:
+                raise ValueError("No previous rows to check for a matching profiler")
+
+
+def read_frames(log: Path, trace: Path) -> Capture:
     frames: dict[int, Frame] = {}
+    profiler = "unknown"
     requested = saved = ended = False
     first = last = current = -1
     with log.open("rb") as stream:
@@ -77,7 +112,8 @@ def read_frames(log: Path, trace: Path) -> dict[int, Frame]:
             if not saved or ended:
                 raise ValueError(f"Expected one Lua report after the saved probe at line {line_no}")
             if first < 0 and (match := BEGIN.fullmatch(text)):
-                first, last = map(int, match.groups())
+                first, last = int(match[1]), int(match[2])
+                profiler = match[3] or "unknown"
                 if not 1 <= last - first + 1 <= 3600:
                     raise ValueError(f"Invalid Lua window at line {line_no}")
             elif first >= 0 and (match := FRAME.fullmatch(text)):
@@ -105,12 +141,13 @@ def read_frames(log: Path, trace: Path) -> dict[int, Frame]:
         raise ValueError(f"Incomplete Lua window {first}..{last}, received {len(frames)} of {expected} frames")
     for number, frame in frames.items():
         frame.validate(number)
-    return frames
+    return Capture(frames, profiler)
 
 
 def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *,
-           require_pair: bool = False) -> dict[int, Frame]:
-    frames = read_frames(log, trace)
+           require_pair: bool = False) -> Capture:
+    capture = read_frames(log, trace)
+    frames = capture.frames
     # read_frames already proved that Lua exported every ID in ascending order.
     if require_pair and (len(numbers) != 3600 or numbers != list(frames)):
         raise ValueError("Require the same 3600 frame IDs in order in the CSV and Lua report")
@@ -118,11 +155,12 @@ def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *,
         raise ValueError("Lua report has no frame numbers in common with this probe")
     for row in selected:
         frame = frames.get(row["frame"])
+        row["lua_profiler"] = capture.profiler
         row["lua_status"] = "unknown" if frame is None else "partial" if frame.dropped or frame.crossed else "measured"
         for name in FIELDS:
             row["lua_" + name] = getattr(frame, name) if frame else None
         row["lua_top"] = json.dumps(frame.top, ensure_ascii=False, separators=(",", ":")) if frame else None
-    return frames
+    return capture
 
 
 def distribution(values: list[float]) -> dict[str, float] | None:

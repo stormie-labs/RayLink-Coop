@@ -20,6 +20,7 @@ FRAME = TAG + "frame frame=39 calls=3 self_us=25.000 omitted=0 dropped=1 crossed
 CHILD = TAG + "row frame=39 group=mode key_hex=6368696c64 key_cut=0 calls=2 inclusive_us=20.000 self_us=20.000"
 PARENT = TAG + "row frame=39 group=route key_hex=f2e5f1f2 key_cut=0 calls=1 inclusive_us=25.000 self_us=5.000"
 END = TAG + "end"
+CURRENT = "cached_methods_v1"
 
 
 def run(work, *args, count=40, output=None, sample_row=sample):
@@ -46,6 +47,68 @@ def test_rank_cli_without_lua_keeps_old_columns(tmp_path):
         assert "lua_status" not in next(csv.DictReader(stream))
     help_text = run(tmp_path, "--help")
     assert help_text.returncode == 0 and "longest one percent" in " ".join(help_text.stdout.split())
+
+
+@pytest.mark.parametrize("suffix, expected", [
+    ("", "unknown"), (" profiler=" + CURRENT, CURRENT), (" profiler=future_v2", "future_v2"),
+])
+def test_profiler_survives_selected_csv_rank_and_whole_report(tmp_path, suffix, expected):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, SINGLE + suffix, FRAME, CHILD, PARENT, END]), encoding="ascii")
+    target = tmp_path / "lua.json"
+    result = run(tmp_path, "--lua-log", log, "--lua-report", target, "--rank")
+    assert result.returncode == 0, result.stderr
+    with (tmp_path / "out.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert {row["lua_profiler"] for row in rows} == {expected}
+    times = {int(row["frame"]): row["lua_self_us"] for row in rows}
+    assert times[39] == "25.0" and times[0] == ""
+    report = json.loads(target.read_text(encoding="utf-8"))
+    assert report["lua_profiler"] == expected
+    assert f'"lua_profiler": "{expected}"' in result.stdout
+    warning = "Do not compare Lua times" if expected != CURRENT else "same known profiler"
+    assert warning in result.stdout and warning in report["lua_comparison"]
+
+
+def test_match_uses_generated_selected_csv_before_creating_either_output(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, BEGIN + " profiler=" + CURRENT, EMPTY, END]), encoding="ascii")
+    baseline = tmp_path / "previous.csv"
+    assert run(tmp_path, "--lua-log", log, output=baseline).returncode == 0
+    previous = baseline.read_text(encoding="utf-8")
+    target = tmp_path / "lua.json"
+    args = ("--lua-log", log, "--match-lua-profiler", baseline, "--lua-report", target)
+    header = previous.splitlines()[0]
+    for bad in ("", "lua_self_us\n0", header + "\n", previous.replace("lua_self_us", "lua_profiler", 1),
+                previous.replace(CURRENT, "unknown"), previous.replace(CURRENT, "future_v2"),
+                previous.replace(CURRENT, "future_v2", 1), previous.rstrip() + ",other\n",
+                previous[:previous.index(CURRENT) + len(CURRENT)] + "\n"):
+        baseline.write_text(bad, encoding="utf-8")
+        result = run(tmp_path, *args)
+        assert result.returncode and "profiler" in result.stderr
+        assert not target.exists() and not (tmp_path / "out.csv").exists()
+    baseline.write_text(previous, encoding="utf-8")
+    result = run(tmp_path, *args)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("suffix, label", [("", "unknown"), (" profiler=future_v2", "future_v2")])
+def test_even_equal_unverified_labels_cannot_pass_match(tmp_path, suffix, label):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, BEGIN + suffix, EMPTY, END]), encoding="ascii")
+    baseline = tmp_path / "previous.csv"
+    result = run(tmp_path, "--lua-log", log, output=baseline)
+    assert result.returncode == 0 and "Do not compare Lua times" in result.stdout
+    with baseline.open(encoding="utf-8", newline="") as stream:
+        assert {row["lua_profiler"] for row in csv.DictReader(stream)} == {label}
+    result = run(tmp_path, "--lua-log", log, "--match-lua-profiler", baseline)
+    assert result.returncode and "unverified Lua profiler" in result.stderr and not (tmp_path / "out.csv").exists()
+
+
+def test_match_requires_lua_log(tmp_path):
+    result = run(tmp_path, "--match-lua-profiler", tmp_path / "previous.csv")
+    assert result.returncode and "--match-lua-profiler requires --lua-log" in result.stderr
+    assert not (tmp_path / "out.csv").exists()
 
 
 def test_join_keeps_frame_selection_and_exclusive_total(tmp_path):
@@ -102,6 +165,9 @@ def test_unknown_on_both_sides_of_complete_window(tmp_path):
 
 
 @pytest.mark.parametrize("lines", [
+    [SAVED, BEGIN + " profiler=", EMPTY, END],
+    [SAVED, BEGIN + " profiler=x profiler=y", EMPTY, END],
+    [SAVED, BEGIN + " profiler=a/b", EMPTY, END],
     [BEGIN, EMPTY, END], [SAVED + ".bak", BEGIN, EMPTY, END],
     [SAVED, SAVED, BEGIN, EMPTY, END], [SAVED, BEGIN, EMPTY, END, BEGIN, EMPTY, END],
     [BEGIN, EMPTY, END, SAVED], [SAVED, "Starting engine...", BEGIN, EMPTY, END],

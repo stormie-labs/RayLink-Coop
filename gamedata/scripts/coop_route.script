@@ -885,7 +885,8 @@ function timing_frames(count)
 		if count == false then frame_window = nil end
 		return false
 	end
-	local window = coop_route_frames.new(count)
+	-- The collector also checks this tag. Bump both when timing overhead changes.
+	local window = coop_route_frames.new(count, "cached_methods_v1")
 	if not window or not timing(true) then return false end
 	if frame_window then frame_window:stop() end
 	frame_window = window
