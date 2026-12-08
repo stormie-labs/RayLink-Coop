@@ -70,7 +70,9 @@ int main() {
 #ifdef RAYLINK_DX12
     session.End();
     const auto& s = session.stats;
-    const unsigned on = session.timing;
+    char flag[2]{};
+    const unsigned on = GetEnvironmentVariableA("RAYLINK_DX12_SHADER_TIMINGS", flag, 2) == 1 && flag[0] == '1';
+    assert(session.timing == bool(on));
     assert(s.cache.calls == 9*on && s.absent == on && s.truncated == 2*on);
     assert(s.sourceMismatch == on && s.bytecodeMismatch == 2*on);
     assert(s.rejected == 2*on && s.generatedHits == on && s.packageHits == on);

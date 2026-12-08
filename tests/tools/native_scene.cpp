@@ -172,7 +172,9 @@ int main(int argc, char** argv)
     }
     {
         const auto& s = dx12::pipeline_time::stats;
-        const bool timing = dx12::pipeline_time::enabled;
+        char timingFlag[2]{};
+        const bool timing = GetEnvironmentVariableA("RAYLINK_DX12_SHADER_TIMINGS", timingFlag, 2) == 1 && timingFlag[0] == '1';
+        CHECK(dx12::pipeline_time::enabled == timing);
         CHECK(s.firstDraw.calls == (timing ? 2u : 0u));
         CHECK(s.draws == (timing ? 6u : 0u));
         CHECK(s.graphics.calls == (timing ? 2u : 0u));
