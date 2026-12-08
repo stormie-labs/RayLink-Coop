@@ -1,8 +1,10 @@
+import json
 from pathlib import Path
 
 import pytest
 
 from travel_observations import attach
+from travel_summary import main
 
 
 def trip(source="player.log", outcome="live"):
@@ -50,3 +52,112 @@ def test_mixed_clocks_invalid_order_and_missing_evidence_are_rejected(tmp_path, 
     path.write_text(path.read_text().replace(old, new))
     with pytest.raises(ValueError):
         attach([trip(str(tmp_path / "player.log"))], path)
+
+
+@pytest.mark.parametrize("ticks,covered", [(299_999_999, False), (300_000_000, True), (310_000_000, True)])
+def test_reviewed_movement_window_uses_local_ticks_without_delaying_usability(tmp_path, ticks, covered):
+    row = trip(str(tmp_path / "player.log"))
+    row["freq"] = 10_000_000
+    start = 2**55
+    path = observations(tmp_path, [
+        "scene,410", "input,420", f"movement_end,{start + ticks}", f"movement_start,{start}",
+        f"quality,{start + 2000}",
+    ])
+    path.write_text(path.read_text().replace(",1000,200,", ",10000000,200,"))
+    attach([row], path)
+    window = row["movement_window"]
+    assert window["duration_ms"] == pytest.approx(ticks / 10_000)
+    assert window["at_least_30s"] is covered
+    assert row["usable_ms"] == (start + 2000 - 200) * 1000 / row["freq"]
+    assert row["observations"]["movement_end"]["position"] == "frame-2"
+
+
+@pytest.mark.parametrize("point", ["movement_start", "movement_end"])
+def test_partial_movement_evidence_keeps_failed_attempt(tmp_path, point):
+    row = trip(str(tmp_path / "player.log"), "cancelled")
+    attach([row], observations(tmp_path, [f"{point},430"]))
+    assert row["outcome"] == "cancelled" and row["usable_ms"] is None
+    assert row["movement_window"] is None and point in row["observations"]
+
+
+@pytest.mark.parametrize("events,reason", [
+    (["movement_start,500", "movement_end,499"], "movement_end precedes movement_start"),
+    (["scene,410", "movement_start,409"], "movement_start precedes visible scene"),
+])
+def test_impossible_movement_order_is_rejected(tmp_path, events, reason):
+    with pytest.raises(ValueError, match=reason):
+        attach([trip(str(tmp_path / "player.log"))], observations(tmp_path, events))
+
+
+def test_cli_keeps_movement_evidence_with_its_own_attempt(tmp_path, capsys):
+    log = tmp_path / "player.log"
+    log.write_text("".join(
+        f"[travel] pid=9 seq={seq} qpc={tick} freq=1000 mode=server role=client epoch=1 event={event} reason=exit\n"
+        for seq, tick, event in [(2, 200, "request"), (2, 500, "cancelled"),
+                                 (3, 600, "request"), (3, 700, "live")]
+    ))
+    path = observations(tmp_path, ["movement_start,450"])
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write("player.log,9,3,1000,600,movement_end,30500,capture.bin,frame-3\n")
+    main([str(log), "--observations", str(path)])
+    rows = json.loads(capsys.readouterr().out)
+    assert [row["outcome"] for row in rows] == ["cancelled", "live"]
+    assert all(row["movement_window"] is None and row["usable_ms"] is None for row in rows)
+    assert [list(row["observations"]) for row in rows] == [["movement_start"], ["movement_end"]]
+
+
+@pytest.mark.parametrize("next_tick,crosses", [(200, True), (25_000, True), (30_500, True), (30_501, False)])
+def test_next_local_request_bounds_reviewed_window_even_when_unfinished(tmp_path, next_tick, crosses):
+    source = str(tmp_path / "player.log")
+    row = trip(source)
+
+    def request(seq, qpc, pid=9, log=source):
+        return dict(source=log, pid=pid, seq=seq, freq=1000, outcome="incomplete",
+                    events=[dict(event="request", qpc=qpc)])
+
+    rows = [request(4, 45_000), request(1, 100), row, request(3, next_tick),
+            request(3, 500, pid=10), request(3, 500, log=str(tmp_path / "other.log"))]
+    attach(rows, observations(tmp_path, ["movement_start,500", "movement_end,30500"]))
+    window = row["movement_window"]
+    assert window["duration_ms"] == 30_000
+    assert window["at_least_30s"] is (not crosses)
+    assert window["next_request_qpc"] == next_tick
+    assert window["crosses_next_request"] is crosses
+    assert row["observations"]["movement_end"]["qpc"] == 30_500
+
+
+@pytest.mark.parametrize("outcome,qualified", [
+    ("host_arrived", True), ("incomplete", False), ("cancelled", False), ("refused", False),
+])
+def test_recording_length_survives_without_credit_for_failed_or_incomplete_trip(tmp_path, outcome, qualified):
+    row = trip(str(tmp_path / "player.log"), outcome)
+    attach([row], observations(tmp_path, ["movement_start,500", "movement_end,31500"]))
+    window = row["movement_window"]
+    assert window["duration_ms"] == 31_000 and window["at_least_30s"] is qualified
+    assert window["next_request_qpc"] is None and not window["crosses_next_request"]
+
+
+@pytest.mark.parametrize("event,tick,later_request,crosses", [
+    ("accepted", 25_000, 40_000, True),
+    ("fade_signal", 30_500, None, True),
+    ("accepted", 30_501, None, False),
+])
+def test_cli_board_attempt_without_request_still_bounds_motion(
+        tmp_path, capsys, event, tick, later_request, crosses):
+    log = tmp_path / "player.log"
+    marks = [(9, 2, 200, "request"), (9, 2, 400, "live"), (10, 3, 900, "accepted"), (9, 3, tick, event)]
+    if later_request is not None:
+        marks.append((9, 4, later_request, "request"))
+    log.write_text("".join(
+        f"[travel] pid={pid} seq={seq} qpc={qpc} freq=1000 mode=coop role=client epoch=1 event={name} reason=board\n"
+        for pid, seq, qpc, name in marks
+    ))
+    path = observations(tmp_path, ["movement_start,500", "movement_end,30500"])
+    main([str(log), "--observations", str(path)])
+    rows = json.loads(capsys.readouterr().out)
+    window = rows[0]["movement_window"]
+    assert window["at_least_30s"] is (not crosses)
+    assert window["duration_ms"] == 30_000 and window["next_attempt_qpc"] == tick
+    assert window["crosses_next_attempt"] is crosses
+    assert window["next_request_qpc"] == later_request and not window["crosses_next_request"]
+    assert rows[2]["outcome"] == "incomplete" and rows[2]["events"][0]["from_request_ms"] is None

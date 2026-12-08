@@ -105,7 +105,11 @@ def summarize(lines: Iterable[str]) -> list[dict]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs="+", type=Path)
-    parser.add_argument("--observations", type=Path, help="reviewed scene, input, quality and optional network evidence CSV")
+    parser.add_argument("--observations", type=Path, help=(
+        "reviewed evidence CSV with scene, input, quality, ack and optional movement_start / movement_end "
+        "for one continuous movement and turn recording (30 s in a completed attempt before the next local "
+        "attempt, even if its request is missing, telemetry reviewed separately)"
+    ))
     args = parser.parse_args(argv)
     rows = []
     for path in args.logs:
