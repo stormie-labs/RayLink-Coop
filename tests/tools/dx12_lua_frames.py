@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path, PureWindowsPath
 import re
+from statistics import median
 
 BEGIN = re.compile(r"begin first=(\d+) last=(\d+)")
 FRAME = re.compile(r"frame frame=(\d+) calls=(\d+) self_us=([\d.]+) omitted=(\d+) dropped=(\d+) crossed=(\d+)")
@@ -107,7 +108,8 @@ def read_frames(log: Path, trace: Path) -> dict[int, Frame]:
     return frames
 
 
-def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *, require_pair: bool = False) -> None:
+def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *,
+           require_pair: bool = False) -> dict[int, Frame]:
     frames = read_frames(log, trace)
     # read_frames already proved that Lua exported every ID in ascending order.
     if require_pair and (len(numbers) != 3600 or numbers != list(frames)):
@@ -120,3 +122,116 @@ def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *, 
         for name in FIELDS:
             row["lua_" + name] = getattr(frame, name) if frame else None
         row["lua_top"] = json.dumps(frame.top, ensure_ascii=False, separators=(",", ":")) if frame else None
+    return frames
+
+
+def distribution(values: list[float]) -> dict[str, float] | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    total = math.fsum(ordered)
+    return dict(sum=round(total, 3), mean=round(total / len(ordered), 4),
+                median=median(ordered), p95=ordered[math.ceil(.95 * len(ordered)) - 1],
+                p99=ordered[math.ceil(.99 * len(ordered)) - 1], maximum=ordered[-1])
+
+
+def nanoseconds(value: float) -> int:
+    # The producer prints three decimals in microseconds. Bounds apply to
+    # sums at this precision, including the hypothetical printed hidden rows.
+    if math.ulp(value) >= .001 or round(value, 3) != value:
+        raise ValueError("Invalid Lua top duration for the frame report")
+    return round(value * 1000)
+
+
+def hidden_cap(number: int, frame: Frame) -> int:
+    """Maximum printed self time for one omitted key in this frame, in ns."""
+    times = [nanoseconds(float(row["self_us"])) for row in frame.top]
+    keys = [(row["group"], row["key_hex"]) for row in frame.top if not row["key_cut"]]
+    if times != sorted(times, reverse=True) or len(keys) != len(set(keys)):
+        raise ValueError(f"Invalid Lua top order or duplicate key at frame {number}")
+    # Reconcile the printed total with rounded components. Each printed
+    # value can differ from its source by half a nanosecond.
+    residual = nanoseconds(frame.self_us) - sum(times)
+    rounding = len(times) + 1
+    if 2 * residual < -rounding:
+        raise ValueError(f"Invalid Lua top total at frame {number}")
+    if not frame.omitted:
+        if 2 * residual > rounding:
+            raise ValueError(f"Invalid Lua top total at frame {number}")
+        return 0
+    if 2 * (residual - frame.omitted * times[-1]) > rounding + frame.omitted:
+        raise ValueError(f"Invalid Lua top omitted total at frame {number}")
+    # The actual hidden sum cannot exceed residual + rounding/2. Allow
+    # another half ns when expressing a single hidden value in the log.
+    return min(times[-1], max(0, residual + (rounding + 1) // 2))
+
+
+@dataclass
+class KeyTotals:
+    shown_frames: int = 0
+    shown_calls: int = 0
+    observed_ns: int = 0
+    peak_ns: int = -1
+    peak_frame: int = 0
+    visible_cap_ns: int = 0
+
+
+def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[int, float]) -> dict:
+    """Aggregate one trace population. Missing Lua frames never contribute zero samples."""
+    known = [(n, frames[n]) for n in numbers if n in frames]
+    partial = sum(bool(frame.dropped or frame.crossed) for _, frame in known)
+    totals: dict[tuple[str, str], KeyTotals] = {}
+    cap = shown = covered = cut = cut_rows = 0
+    for number, frame in known:
+        limit = hidden_cap(number, frame)
+        cap += limit
+        frame_shown = 0
+        for row in frame.top:
+            own = nanoseconds(float(row["self_us"]))
+            frame_shown += own
+            if row["key_cut"]:
+                cut += own
+                cut_rows += 1
+                continue
+            # Decode only for display. Different bytes can map to the same text.
+            identity = str(row["group"]), str(row["key_hex"])
+            item = totals.setdefault(identity, KeyTotals())
+            item.shown_frames += 1
+            item.shown_calls += int(row["calls"])
+            item.observed_ns += own
+            item.visible_cap_ns += limit
+            if own > item.peak_ns:
+                item.peak_ns, item.peak_frame = own, number
+        # The logger rounds the total and individual rows separately. Use
+        # the full total when nothing was omitted. A rounding surplus in one
+        # frame must never compensate for hidden work in another.
+        frame_total = nanoseconds(frame.self_us)
+        shown += frame_shown
+        covered += min(frame_shown, frame_total) if frame.omitted else frame_total
+
+    unknown = len(numbers) - len(known)
+    bounded = not (partial or unknown or cut_rows)
+    keys = []
+    for (group, raw), item in sorted(totals.items(), key=lambda pair: (-pair[1].observed_ns, pair[0])):
+        # Each (group, raw key) has one bucket per frame. Only frames where
+        # this key was absent from the top can add to its observed sum.
+        upper = item.observed_ns + cap - item.visible_cap_ns
+        keys.append(dict(group=group, key_hex=raw, key=decode(bytes.fromhex(raw)),
+                         shown_frames=item.shown_frames, shown_calls=item.shown_calls,
+                         observed_self_us=item.observed_ns / 1000,
+                         upper_us=upper / 1000 if bounded else None,
+                         peak_shown_us=item.peak_ns / 1000, peak_frame=item.peak_frame))
+
+    observed = [frame.self_us for _, frame in known]
+    total = sum(nanoseconds(value) for value in observed)
+    tails = [gc_tail[n] for n in numbers]
+    return dict(frames=len(numbers), measured_frames=len(known) - partial, partial_frames=partial,
+                unknown_frames=unknown, observed_calls=sum(frame.calls for _, frame in known) if known else None,
+                dropped=sum(frame.dropped for _, frame in known) if known else None,
+                crossed=sum(frame.crossed for _, frame in known) if known else None,
+                omitted_keys=sum(frame.omitted for _, frame in known) if known else None,
+                cut_rows=cut_rows if known else None, cut_self_us=cut / 1000 if known else None,
+                observed_self_us=distribution(observed), shown_self_us=shown / 1000 if known else None,
+                shown_fraction=covered / total if total else None,
+                gc_exclusive_tail_us=distribution(tails), gc_last_frames=sum(t > 0 for t in tails),
+                unseen_key_upper_us=cap / 1000 if bounded else None, keys=keys)
