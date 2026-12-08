@@ -6,9 +6,50 @@ import pytest
 from travel_summary import main, summarize
 
 
-def mark(event, tick, *, pid=7, epoch=1, seq=1, freq=10_000_000, mode="coop", role="client"):
+def mark(event, tick, *, pid=7, epoch=1, seq=1, freq=10_000_000, mode="coop", role="client", reason="exit"):
     return (f"* [travel] pid={pid} seq={seq} qpc={2**55 + tick} freq={freq} "
-            f"mode={mode} role={role} epoch={epoch} event={event} reason=exit")
+            f"mode={mode} role={role} epoch={epoch} event={event} reason={reason}")
+
+
+def test_prepared_screen_intervals_need_no_local_vote_and_can_finish_in_either_order():
+    first, second = summarize([
+        mark("prepared", 100, reason="group"), mark("prepared", 110, pid=9, reason="join"),
+        mark("world_up", 120, reason="screen"), mark("enter", 110, pid=9, reason="host"),
+        mark("enter", 145, reason="host"), mark("world_up", 159, pid=9, reason="enter"),
+    ])
+    assert first["prepared_to_local_ready_ms"] == pytest.approx(.002)
+    assert first["prepared_to_host_enter_ms"] == pytest.approx(.0045)
+    assert second["prepared_to_host_enter_ms"] == 0
+    assert second["prepared_to_local_ready_ms"] == pytest.approx(.0049)
+    assert first["request_to_outcome_ms"] is None
+
+
+@pytest.mark.parametrize("marks", [
+    [mark("wait_begin", 1, reason="prepared"), mark("world_up", 2, reason="screen"),
+     mark("enter", 3, reason="host")],  # old log, no explicit screen timestamp
+    [mark("prepared", 1), mark("world_up", 2, reason="join"), mark("enter", 3, reason="alone")],
+    [mark("prepared", 1), mark("world_up", 2, reason="arrival")],
+    [mark("prepared", 1), mark("world_up", 2, reason="screen", epoch=2), mark("enter", 3, reason="host", epoch=2)],
+    [mark("prepared", 1), mark("cancelled", 2), mark("enter", 3, reason="host")],
+])
+def test_screen_summary_does_not_infer_missing_or_unrelated_events(marks):
+    row, = summarize(marks)
+    assert row["prepared_to_local_ready_ms"] is None and row["prepared_to_host_enter_ms"] is None
+    assert len(row["events"]) == len(marks)
+
+
+def test_cli_keeps_partial_intervals_on_the_same_screen(tmp_path, capsys):
+    log = tmp_path / "load.log"
+    log.write_text("\n".join([
+        mark("prepared", 1, reason="group"), mark("world_up", 2, reason="screen"),
+        mark("prepared", 10, reason="join"), mark("enter", 20, reason="host"),
+        mark("cancelled", 21),
+    ]))
+    main([str(log)])
+    row, = json.loads(capsys.readouterr().out)
+    assert row["prepared_to_local_ready_ms"] is None
+    assert row["prepared_to_host_enter_ms"] == pytest.approx(.001)
+    assert row["outcome"] == "cancelled" and len(row["events"]) == 5
 
 
 def test_interleaved_clocks_and_disjoint_input_holds():

@@ -3,6 +3,10 @@
 One file is one clock namespace. Epoch can change within a trip and is only
 a correlation hint. Live and unlock are engine events. Neither proves visible
 input, presentation, or final image quality. Missing boundaries stay null.
+Prepared marks local acceptance of a load screen. The latest such screen
+in the attempt supplies the start for both intervals. They end at
+the screen's new-world readiness check and the local acceptance of host Enter,
+in either order. Neither measures remote clocks or catch-up completion.
 """
 import argparse
 from dataclasses import dataclass
@@ -49,6 +53,8 @@ def report(marks: list[Mark]) -> dict:
     paired = False
     missing_edge = False
     outcome = "incomplete"
+    prepared = None
+    local_ready_ms = host_enter_ms = None
     events = []
     for m in marks:
         if m.event == "input_locked":
@@ -62,6 +68,18 @@ def report(marks: list[Mark]) -> dict:
                 held += m.qpc - locked
                 locked = None
                 paired = True
+        if ended is None:
+            if m.event == "prepared":
+                prepared = m
+                local_ready_ms = host_enter_ms = None
+            elif prepared is not None and m.epoch != prepared.epoch:
+                prepared = None
+            elif prepared is not None:
+                # Generic join/arrival and the local timeout bypass have different predicates.
+                if m.event == "world_up" and m.reason in ("screen", "enter") and local_ready_ms is None:
+                    local_ready_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
+                if m.event == "enter" and m.reason == "host" and host_enter_ms is None:
+                    host_enter_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
         if m.event in ("live", "host_arrived", "refused", "cancelled") and ended is None:
             outcome = m.event
             ended = m.qpc
@@ -74,6 +92,7 @@ def report(marks: list[Mark]) -> dict:
     return dict(pid=first.pid, seq=first.seq, mode=first.mode, role=first.role, freq=first.freq,
                 outcome=outcome, request_to_outcome_ms=elapsed,
                 request_to_live_ms=elapsed if outcome == "live" else None,
+                prepared_to_local_ready_ms=local_ready_ms, prepared_to_host_enter_ms=host_enter_ms,
                 observed_locked_ms=held * 1000 / first.freq if complete_holds else None, events=events)
 
 
