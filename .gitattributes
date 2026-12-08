@@ -4,4 +4,3 @@ docs/MODS.md text eol=lf
 tools/builds/*.txt text eol=lf
 tools/sets*.txt text eol=lf
 tests/lua/fixtures/p34_wraps_before_*.txt text eol=lf
-gamedata/configs/coop/game_schema.json text eol=lf

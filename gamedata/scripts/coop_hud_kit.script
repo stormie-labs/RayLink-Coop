@@ -153,39 +153,6 @@ function live()
 	return ok and on == true
 end
 
--- The minimap of the game's HUD: the stock zone map of the main window, nil while it is off (the option
--- video/hud/show_minimap, or a mod's key that sets `disabled`) or there is no main window. Globals by rawget: an exe or a
--- menu without them has no minimap.
-function zone_map()
-	local am = rawget(_G, "ActorMenu")
-	local main = am and am.get_maingame and am.get_maingame()
-	local zm = main and main.UIZoneMap
-	if not zm or zm.disabled then return nil end
-	return zm
-end
-
--- Its rect on the screen (units of 1024x768): the round map and its frame (background, compass, clock) together, as the
--- XML of the running build of mods put them (CUIZoneMap::Init). Both are top-level windows of the zone map, so the
--- absolute rect is the window rect with its alignment. nil: nothing drawn.
-function minimap_rect(zm)
-	local rect = rawget(_G, "Frect")
-	if not (zm and rect) then return nil end
-	local out
-	for _, part in ipairs({ zm:Background(), zm:MapFrame() }) do
-		local r = rect():set(0, 0, 0, 0)
-		part:GetAbsoluteRect(r)
-		if r.x2 > r.x1 and r.y2 > r.y1 then
-			if not out then
-				out = { l = r.x1, t = r.y1, r = r.x2, b = r.y2 }
-			else
-				out.l, out.t = math.min(out.l, r.x1), math.min(out.t, r.y1)
-				out.r, out.b = math.max(out.r, r.x2), math.max(out.b, r.y2)
-			end
-		end
-	end
-	return out
-end
-
 function hud_visible()
 	local f = rawget(_G, "main_hud_shown")
 	if not f then return true end

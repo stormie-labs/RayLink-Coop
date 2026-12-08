@@ -12,9 +12,7 @@ param(
     [string]$Map = 'rookie_village',
     [int]$UpTimeoutS = 900,
     [int]$JoinTimeoutS = 600,
-    [int]$StepsTimeoutS = 600,
-    [ValidateSet('DX11', 'DX12')][string]$HostRenderer = 'DX11',
-    [ValidateSet('DX11', 'DX12')][string]$ClientRenderer = 'DX11'
+    [int]$StepsTimeoutS = 600
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')
@@ -23,8 +21,6 @@ $token = 'sq' + (Get-Date -Format 'HHmmss')
 $run = Invoke-GroupScenario @{
     Name = 'squads'
     Stand = $Stand
-    HostRenderer = $HostRenderer
-    ClientRenderer = $ClientRenderer
     Tag = $Tag
     Port = $Port
     Faction = $Faction

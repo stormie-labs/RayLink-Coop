@@ -130,19 +130,3 @@ coop_dbg surge on=1
 | `not in the world` | You have not entered the world yet. |
 
 In single player F7 opens the usual Anomaly debug menu, as before.
-
-## Diagnose a dedicated world that stalls during startup
-
-From the repository root, set `$Stand` to an idle DX11 test copy with `fsgame_server.ltx`.
-The probe removes the previous server log, starts a hidden host with debug enabled and requests a save on exit.
-Use a disposable world.
-
-To inspect what Lua sees when the engine reports a missing actor, run this in PowerShell.
-
-```powershell
-.\tools\ded_probe.ps1 -GameDir $Stand -World new -WaitFor 'g_actor is null' -Lua 'printf("PROBE actor=%s", type(db and db.actor))'
-```
-
-Check that `waited for 'g_actor is null'` reports `True`, then find the `PROBE actor=` result in the log.
-If the wait times out, the script still sends the command to a running host. In that case the result
-describes the state at timeout. Use `-World last` to reproduce a problem loading a test save.

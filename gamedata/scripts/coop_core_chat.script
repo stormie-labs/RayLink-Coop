@@ -101,11 +101,14 @@ local function save_history()
 	if not (api and api.stash_set) then return end
 	local cm = rawget(_G, "coop_main")
 	if not (cm and cm.encode) then return end
-	local t = { n = #lines }
-	for i, l in ipairs(lines) do
-		t["k" .. i] = l.kind
-		t["n" .. i] = l.nick or ""
-		t["t" .. i] = l.text
+	local t = { n = 0 }
+	for _, l in ipairs(lines) do
+		if not l.transient then
+			t.n = t.n + 1
+			t["k" .. t.n] = l.kind
+			t["n" .. t.n] = l.nick or ""
+			t["t" .. t.n] = l.text
+		end
 	end
 	pcall(api.stash_set, STASH_KEY, cm.encode(t))
 end
@@ -133,8 +136,8 @@ end
 
 local GUI -- forward: the chat window
 
-local function add(kind, nick, text)
-	lines[#lines + 1] = { kind = kind, nick = nick, text = clean(text), at = time_global() }
+local function add(kind, nick, text, voice)
+	lines[#lines + 1] = { kind = kind, nick = nick, text = clean(text), voice = voice and true or false, at = time_global() }
 	while #lines > MAX_LINES do table.remove(lines, 1) end
 	version = version + 1
 	save_history()
@@ -142,6 +145,7 @@ local function add(kind, nick, text)
 end
 
 local function line_text(l)
+	if l.voice and l.nick and l.nick ~= "" then return l.nick .. " " .. l.text end
 	if l.kind == "sys" or not l.nick or l.nick == "" then return l.text end
 	return l.nick .. ": " .. l.text
 end
@@ -166,12 +170,16 @@ local function line_rich(l, alpha)
 	local body = string_format("%%c[%d,%d,%d,%d]", alpha, c[1], c[2], c[3])
 	if l.kind == "sys" or not l.nick or l.nick == "" then return body .. l.text end
 	local n = nick_rgb(l.nick) or c
-	return string_format("%%c[%d,%d,%d,%d]", alpha, n[1], n[2], n[3]) .. l.nick .. ":" .. body .. " " .. l.text
+	return string_format("%%c[%d,%d,%d,%d]", alpha, n[1], n[2], n[3]) .. l.nick .. (l.voice and " " or ":") .. body .. " " .. l.text
 end
 
 local function argb(kind, alpha)
 	local c = COLORS[kind] or COLORS.other
 	return GetARGB(alpha or 255, c[1], c[2], c[3])
+end
+
+function voice_notice(nick, text)
+	add("self", nick, text, true)
 end
 
 -- A local line, not sent to anybody.
@@ -216,6 +224,10 @@ local function cmd_players()
 	system(string_format("%s %d", tr("st_coop_core_players", "Players:"), #list))
 	for _, p in ipairs(list) do
 		local parts = { tostring(p.nick) }
+		local coop_api = rawget(_G, "coop")
+		if not p.is_self and coop_api and coop_api.voice_peer_speaking and p.id and coop_api.voice_peer_speaking(p.id) then
+			parts[#parts + 1] = tr("st_coop_voice_speaking", "speaking")
+		end
 		if host_badge(p) then parts[#parts + 1] = tr("st_coop_core_tag_host", "(host)") end
 		if p.is_self then
 			parts[#parts + 1] = tr("st_coop_core_tag_you", "(you)")
@@ -446,7 +458,7 @@ function UICoopChatFeed:__init() super()
 	local xml = CScriptXmlInit()
 	xml:ParseFile(XML_FILE)
 	self.box = xml:InitStatic("chat_feed", self)
-	self.rows, self.plates = {}, {}
+	self.rows, self.plates, self.icons = {}, {}, {}
 	for i = 1, FEED_LINES do
 		local p = xml:InitStatic("chat_feed:plate", self.box) -- dark plate under the line, sized to the text
 		p:Show(false)
@@ -456,6 +468,9 @@ function UICoopChatFeed:__init() super()
 		local r = xml:InitTextWnd("chat_feed:line", self.box)
 		r:Show(false)
 		self.rows[i] = r
+		local icon = xml:InitStatic("chat_feed:voice_icon", self.box)
+		icon:Show(false)
+		self.icons[i] = icon
 	end
 	self.line_w = self.rows[1]:GetWidth()
 	self.next_at = 0
@@ -485,14 +500,15 @@ function UICoopChatFeed:Refresh(tg)
 			local age = l.at >= 0 and (tg - l.at) or FEED_MS
 			if age >= FEED_MS or used >= FEED_LINES then break end
 			used = used + 1
-			local r, p = rows[used], plates[used]
+			local r, p, icon = rows[used], plates[used], self.icons[used]
+			local icon_offset = l.voice and 17 or 0
 			local left = FEED_MS - age
 			local alpha = left < FADE_MS and math.floor(255 * left / FADE_MS) or 255
 			-- width of the plain text first (AdjustWidthToText counts colour codes too), then the coloured one
-			r:SetWndSize(vector2():set(max_w, r:GetHeight()))
+			r:SetWndSize(vector2():set(max_w - icon_offset, r:GetHeight()))
 			r:SetText(line_text(l))
 			r:AdjustWidthToText()
-			local w = math.min(r:GetWidth(), max_w)
+			local w = math.min(r:GetWidth(), max_w - icon_offset)
 			r:SetWndSize(vector2():set(w, r:GetHeight()))
 			r:SetText(line_rich(l, alpha))
 			r:AdjustHeightToText()
@@ -501,19 +517,25 @@ function UICoopChatFeed:Refresh(tg)
 				used = used - 1
 				break
 			end
-			r:SetWndPos(vector2():set(PLATE_PAD_X, y + PLATE_PAD_Y))
+			r:SetWndPos(vector2():set(PLATE_PAD_X + icon_offset, y + PLATE_PAD_Y))
 			r:SetTextColor(argb(l.kind, alpha))
 			r:Show(true)
 			p:SetWndPos(vector2():set(0, y))
-			p:SetWndSize(vector2():set(w + PLATE_PAD_X * 2, r:GetHeight() + PLATE_PAD_Y * 2))
+			p:SetWndSize(vector2():set(w + PLATE_PAD_X * 2 + icon_offset, r:GetHeight() + PLATE_PAD_Y * 2))
 			p:SetTextureColor(GetARGB(math.floor(PLATE_ALPHA * alpha / 255), 0, 0, 0))
 			p:Show(true)
+			icon:Show(l.voice and true or false)
+			if l.voice then
+				icon:SetWndPos(vector2():set(PLATE_PAD_X, y + PLATE_PAD_Y + 1))
+				icon:SetTextureColor(GetARGB(alpha, 125, 255, 207))
+			end
 			y = y - PLATE_GAP
 		end
 	end
 	for i = used + 1, FEED_LINES do
 		rows[i]:Show(false)
 		plates[i]:Show(false)
+		self.icons[i]:Show(false)
 	end
 end
 
@@ -600,8 +622,25 @@ local function unregister_stale()
 end
 
 local next_tick = 0
+local self_voice_line
 local function actor_on_update()
 	local tg = time_global()
+	local speaking = api and api.voice_self_speaking and call("voice_self_speaking") or false
+	if speaking then
+		if not self_voice_line then
+			self_voice_line = { kind = "self", nick = my_nick() or "", text = tr("st_coop_voice_speaking", "speaking"), voice = true, at = tg, transient = true }
+			lines[#lines + 1] = self_voice_line
+			version = version + 1
+		else
+			self_voice_line.at = tg -- keep the mic badge visible only while PTT/VAD is active
+		end
+	elseif self_voice_line then
+		for i = #lines, 1, -1 do
+			if lines[i] == self_voice_line then table.remove(lines, i); break end
+		end
+		self_voice_line = nil
+		version = version + 1
+	end
 	if tg < next_tick then return end
 	next_tick = tg + 500
 	unregister_stale()

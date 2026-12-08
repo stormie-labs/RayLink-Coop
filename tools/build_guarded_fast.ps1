@@ -5,8 +5,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Log,
     [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
-    [ValidateSet('DX11-AVX', 'DX12-AVX', 'DX12-NV-AVX', 'ProfiledDX11')][string]$Configuration = 'DX11-AVX',
-    [switch]$BackgroundBuild,
+    [ValidateSet('DX11-AVX', 'ProfiledDX11')][string]$Configuration = 'DX11-AVX',
     [string]$MSBuild = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -17,8 +16,6 @@ $ci = Join-Path $root 'engine-ci'
 $sln = Join-Path $ci 'src\engine-vs2022.sln'
 $outputs = @{
     'DX11-AVX' = '_game\bin_dbg\AnomalyDX11AVX.exe'
-    'DX12-AVX' = '_game\bin_dbg\AnomalyDX12AVX.exe'
-    'DX12-NV-AVX' = '_game\bin_dbg\AnomalyDX12NVAVX.exe'
     'ProfiledDX11' = '_game_profiled\bin_dbg\AnomalyDX11.exe'
 }
 $exe = Join-Path (Join-Path $ci '_build') $outputs[$Configuration]
@@ -50,34 +47,11 @@ if ($foreign.Count) {
 }
 
 $started = Get-Date
-$properties = "-p:Configuration=$Configuration -p:RayLinkDX12=false -p:RayLinkNvidia=false"
-if ($Configuration -eq 'DX12-AVX') {
-    $properties = '-p:Configuration=DX11-AVX -p:RayLinkDX12=true -p:RayLinkNvidia=false'
-} elseif ($Configuration -eq 'DX12-NV-AVX') {
-    $properties = '-p:Configuration=DX11-AVX -p:RayLinkDX12=true -p:RayLinkNvidia=true'
-}
-$arguments = "`"$sln`" $properties -p:Platform=x64 -m -nr:false -nologo -v:minimal"
-$oldCompilerFlags = $env:_CL_
-try {
-    if ($BackgroundBuild) {
-        $arguments = $arguments.Replace(' -m ', ' -m:3 -p:PreferredToolArchitecture=x64 ')
-        # MSBuild nodes and parallel C++ compilers are independent. _CL_ follows
-        # project flags, so an unqualified /MP cannot undo this per-node limit.
-        $env:_CL_ = "$oldCompilerFlags /MP2"
-    }
-    $process = Start-Process -FilePath $MSBuild -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $sln) `
-        -PassThru -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errPath
-} finally {
-    if ($BackgroundBuild) { $env:_CL_ = $oldCompilerFlags }
-}
+$arguments = "`"$sln`" -p:Configuration=$Configuration -p:Platform=x64 -m -nr:false -nologo -v:minimal"
+$process = Start-Process -FilePath $MSBuild -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $sln) `
+    -PassThru -WindowStyle Hidden -RedirectStandardOutput $logPath -RedirectStandardError $errPath
 $null = $process.Handle
 try {
-    if ($BackgroundBuild -and -not $process.HasExited) {
-        try { $process.PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal }
-        catch {
-            if (-not $process.HasExited) { Write-Warning "Could not lower build priority: $_" }
-        }
-    }
     while (-not $process.HasExited) {
         $foreign = @(Get-StandForeignGame -Games @(Get-Process -Name $gameNames -ErrorAction SilentlyContinue) -Stand $Stand)
         if ($foreign.Count) { break }

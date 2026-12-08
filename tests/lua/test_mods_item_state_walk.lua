@@ -25,6 +25,7 @@ local function weapon(w, id)
 	o.texture = "base"
 	o.get_shaders = function(self) return { [1] = { texture = self.texture, shader = "model" } } end
 	o.set_shader = function(self, _, _, texture) self.texture = texture end
+	o.is_valid = function(self) return self.valid ~= false end
 	return o
 end
 
@@ -130,6 +131,17 @@ for _, name in ipairs(modes.names()) do
 			if id ~= 905 and w.MDATA[JAM] and w.MDATA[JAM][id] ~= nil then none = false end
 		end
 		check(none and w.arti_jamming.jammed_guns[910] == nil, "an item without a rider gets none from the walk")
+
+		weapon(w, 940)
+		local invalid_item = w.OBJ[940]
+		invalid_item.valid = false
+		local invalid_id_reads = 0
+		invalid_item.id = function() invalid_id_reads = invalid_id_reads + 1 return 940 end
+		w.INV[#w.INV + 1] = 940
+		w.arti_jamming.jammed_guns[940] = 2
+		tick(w, 16)
+		check(invalid_id_reads == 0 and not (w.MDATA[JAM] and w.MDATA[JAM][940]),
+			"an invalid inventory object is skipped before its id or rider is read")
 		check(not w.HANDLER_ERRORS, "no handler errors")
 	end
 end

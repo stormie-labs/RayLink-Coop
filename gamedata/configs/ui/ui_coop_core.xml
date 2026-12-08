@@ -39,7 +39,20 @@
 		<line x="0" y="0" width="560" height="18" stretch="1">
 			<text complex_mode="1" r="225" g="225" b="225" align="l" vert_align="t" font="letterica16"/>
 		</line>
+		<voice_icon x="0" y="0" width="12" height="12" stretch="1">
+			<texture>coop_hud_mic</texture>
+		</voice_icon>
 	</chat_feed>
+
+	<!-- Voice status (coop_hud_voice.script), below the chat feed. -->
+	<voice_status x="10" y="524" width="360" height="22" stretch="1">
+		<icon x="1" y="4" width="14" height="14" stretch="1">
+			<texture>coop_hud_mic</texture>
+		</icon>
+		<label x="18" y="0" width="340" height="22">
+			<text complex_mode="0" r="190" g="190" b="190" align="l" vert_align="c" font="letterica16"/>
+		</label>
+	</voice_status>
 
 	<!-- Team panel (scripts\coop_core_hud.script UICoopParty): one row per other player, in the place and the look the build
 	     declares ([coop_hud_layout] team_corner, team_skin; the looks: scripts\coop_hud_layout.script SKINS). These nodes give
@@ -66,6 +79,9 @@
 		<icon x="0" y="0" width="12" height="12" stretch="1">
 			<texture>coop_hud_dot</texture>
 		</icon>
+		<voice x="0" y="0" width="12" height="12" stretch="1">
+			<texture>coop_hud_mic</texture>
+		</voice>
 		<arrow x="0" y="0" width="10" height="10" stretch="1" heading="1">
 			<texture>coop_hud_arrow</texture>
 		</arrow>

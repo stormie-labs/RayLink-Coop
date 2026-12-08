@@ -105,9 +105,7 @@ TEST(mode_stock_render_uses_the_flag_set_before_the_session)
 	check_order(winmain, {"coop_headless_read_key(lpCmdLine);", "#ifndef DEDICATED_SERVER", "if (!g_dedicated_server)",
 	                         "CreateMutex(", "#else // DEDICATED_SERVER", "g_dedicated_server = true;", "#endif",
 	                         "if (!g_dedicated_server)", "logoWindow = CreateDialog("});
-	const auto startup = block(boot, "void Startup()", "\n}");
-	CHECK(contains(startup, "use_reshade = !g_dedicated_server && EnableManualReShade();"));
-	CHECK(!contains(boot, "init_reshade()"));
+	CHECK(contains(boot, "use_reshade = !g_dedicated_server && init_reshade();"));
 	// one flag: a server's process sets g_dedicated_server at its key, and every reader asks that flag
 	for (const char* path : {"xrEngine/x_ray.cpp", "xrEngine/device.h", "xrEngine/IGame_Persistent.h", "xrEngine/Rain.cpp",
 	         "xrEngine/imgui_base.cpp", "xrEngine/xr_object_list.cpp", "Layers/xrRenderDX10/dx10BufferUtils.cpp",
@@ -124,29 +122,6 @@ TEST(mode_stock_render_uses_the_flag_set_before_the_session)
 	CHECK(contains(renderer, "if (g_dedicated_server)"));
 	const std::string level = stock_source("xrGame/Level.cpp");
 	CHECK(contains(level, "if (spawn_antifreeze && g_bootComplete && (!g_dedicated_server || g_actor))"));
-}
-
-TEST(mode_stock_manual_reshade_stays_off_for_servers_and_dx12)
-{
-	const std::string policy = stock_source("Layers/xrRenderDX12/ReShade.h");
-	const auto enable = block(policy, "inline bool EnableManualReShade()", "\n}");
-	const auto dx12 = block(enable, "#ifdef RAYLINK_DX12", "#else");
-	CHECK(contains(dx12, "return false;"));
-	CHECK(!contains(dx12, "init_reshade()"));
-	CHECK(contains(block(enable, "#else", "#endif"), "return init_reshade();"));
-
-	const std::string device = stock_source("xrEngine/Device_destroy.cpp");
-	CHECK(!contains(device, "init_reshade()"));
-	const auto reset = block(device, "void CRenderDevice::Reset(", "\n}");
-	check_order(reset, {"if (g_dedicated_server)", "return;", "use_reshade = EnableManualReShade();"});
-	const auto change = block(device, "bool CRenderDevice::ChangeOutputMonitor(", "\n}");
-	check_order(change, {"if (!b_is_Ready || g_dedicated_server)", "return false;", "if (!switched)",
-	                       "use_reshade = EnableManualReShade();", "return false;", "use_reshade = EnableManualReShade();"});
-
-	const std::string hw = stock_source("Layers/xrRenderDX10/dx10HW.cpp");
-	CHECK(!contains(hw, "init_reshade()"));
-	const auto activate = block(hw, "void CHW::OnAppActivate()", "\n}");
-	check_order(activate, {"if (m_pSwapChain && !is_windowed)", "if (use_reshade)", "EnableManualReShade();"});
 }
 
 // A server's process (world or map server) must start where Windows gives it no display output: a disconnected session, a

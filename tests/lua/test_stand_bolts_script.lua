@@ -67,13 +67,4 @@ case("two asks, then done", function()
 	check(f.count("done:") == 1 and #f.w.asks == 2, "done once, nothing after")
 end)
 
-case("shared player signals completion only after the last count", function()
-	local f = fixture("boltssidor")
-	f.w.live, f.w.debug = true, true
-	f.run(59000)
-	check(not f.env.completed(), "board still blocked")
-	f.run(2000)
-	check(f.env.completed() and f.has("[bolts-stand] boltsp done:"), "normal player evidence before handoff")
-end)
-
 probe.summary()

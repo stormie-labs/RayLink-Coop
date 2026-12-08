@@ -76,16 +76,15 @@ local function live(s)
 end
 
 -- Same precedence as coop_economy_mdata.item_instance, with the saved name available
--- while a clone target has metadata but no online game object yet. m: the storage, when the caller has it. name_of: the
--- caller's current server name when already read (the inventory's bulk read), else alife_object.
+-- while a clone target has metadata but no online game object yet. m: the storage, when the caller has it. entity: the
+-- caller's lookup of the server entity by id, when it holds one (the walk keeps one ALife simulator), else alife_object.
 -- The name is the entity's, never the game object's: the game object takes the section where the entity's name is empty,
 -- and an item outside ALife has a game object but no entity.
-local function instance(id, m, name_of)
+local function instance(id, m, entity)
 	m = m or data()
 	local se = m and m.se_object and m.se_object[id]
 	if se and se._coop_instance then return se._coop_instance end
-	if name_of then return name_of(id) or se and se.name end
-	local obj = alife_object(id)
+	local obj = (entity or alife_object)(id)
 	return obj and obj:name() or se and se.name
 end
 
@@ -359,26 +358,20 @@ local function restore(id)
 	end
 end
 
--- observe after fresh(id): name_of reads this walk's current server name (nil: alife_object).
-local function look(id, m, name_of)
-	local current = instance(id, m, name_of)
+-- observe after fresh(id): entity is instance's lookup of the server entity (nil: alife_object).
+local function look(id, m, entity)
+	local current = instance(id, m, entity)
 	if not current then return end
 	local changed = seen[id] and seen[id] ~= current
-	local foreign = false
 	for _, s in ipairs(specs) do
 		local record = m and m[s.key] and m[s.key][id]
 		if changed or (record and (type(record) ~= "table" or not same_item(id, record.instance, current))) then
-			foreign = true
 			local tbl = live(s)
 			if tbl then tbl[id] = nil end
 		end
 	end
-	if seen[id] ~= current then
-		foreign = true
-		restore(id)
-	end
+	if seen[id] ~= current then restore(id) end
 	seen[id] = current
-	return foreign
 end
 
 -- A weapon is looked at (before a change of a rider, at a take, in the inventory walk): a new instance under its id drops
@@ -1091,21 +1084,18 @@ end
 -- The walk of the actor's inventory: every item is observed (a first sight restores its saved riders), and captured
 -- only when the mod's table or the storage has a rider of it: without one, capture has nothing to write.
 -- What the walk need not ask the engine again, every answer the same:
---  - one native read of ids and current server names, in inventory order, without a Lua call per item;
+--  - one ALife simulator per walk, taken at its first lookup (alife_object takes a new one for every id);
 --  - proven[id] = t: coop.released_after(id, t) answered false in a walk that began with the release count at
 --    proven_serial. Its answer depends only on the releases the engine noted, so while the count stands still it is still
 --    false, and fresh(id) with since[id] = t would return at once: the walk skips that call. Any noted release moves the
 --    count and every item is asked again. From an engine without the count, every item is asked every walk.
-local walk_m, walk_live, walk_serial, walk_items = nil, {}, nil, 0
-local walk_ids, walk_names, walk_at = {}, {}, 0
-local walk_pristine = true
+local walk_m, walk_live, walk_sim, walk_serial, walk_items = nil, {}, nil, nil, 0
 local proven, proven_serial = {}, nil
 
--- A restore or capture can call a foreign reader/copy that changes a later item's entity in this same pass.
--- After that first call, read the remaining names live, in the old order; a quiet walk needs no such per-item calls.
-local function walk_name(id)
-	if walk_pristine then return walk_names[walk_at] or nil end
-	return coop.current_entity_name(id)
+local function walk_entity(id)
+	if walk_sim == nil then walk_sim = alife() or false end
+	if walk_sim then return walk_sim:object(id) end
+	return alife_object(id)
 end
 
 local function walk_fresh(id)
@@ -1115,22 +1105,20 @@ local function walk_fresh(id)
 		return
 	end
 	walk_stats.asked = walk_stats.asked + 1
-	local stale = fresh(id)
+	fresh(id)
 	-- Still the same tick: fresh found it not released (a release would have moved it to a later tick).
 	if t ~= nil and walk_serial ~= nil and since[id] == t then proven[id] = t end
-	return stale
 end
 
-local function walk_item(id)
+local function walk_item(_, obj)
+	if not obj or not obj:is_valid() then return end
+	local id = obj:id()
 	walk_items = walk_items + 1
-	if walk_fresh(id) then walk_pristine = false end
-	if look(id, walk_m or data(), walk_name) then walk_pristine = false end
+	walk_fresh(id)
+	look(id, walk_m or data(), walk_entity)
 	for i, s in ipairs(specs) do
 		local tbl, records = walk_live[i], walk_m and walk_m[s.key]
-		if (type(tbl) == "table" and tbl[id] ~= nil) or (records and records[id] ~= nil) then
-			walk_pristine = false
-			capture(s, id)
-		end
+		if (type(tbl) == "table" and tbl[id] ~= nil) or (records and records[id] ~= nil) then capture(s, id) end
 	end
 end
 
@@ -1140,15 +1128,10 @@ local function capture_inventory()
 	for i, s in ipairs(specs) do walk_live[i] = live(s) end
 	local serial = release_serial()
 	if serial ~= proven_serial then proven = {} end
-	proven_serial, walk_serial, walk_items = serial, serial, 0
-	walk_pristine = true
-	assert(coop.inventory_item_names(db.actor:id(), walk_ids, walk_names), "actor inventory bulk read failed")
-	for i, id in ipairs(walk_ids) do
-		walk_at = i
-		walk_item(id)
-	end
+	proven_serial, walk_serial, walk_sim, walk_items = serial, serial, nil, 0
+	db.actor:iterate_inventory(walk_item, db.actor)
 	walk_stats.items = walk_items
-	walk_m, walk_serial = nil, nil
+	walk_m, walk_sim, walk_serial = nil, nil, nil
 end
 
 -- coop_status line "item_walk": the items of the last walk, how the walks settled whether a walked item's instance was

@@ -74,6 +74,11 @@ function window(path)
 	function w:SetWndSize(v) self.w, self.h = v.x, v.y end
 	function w:GetWidth() return self.w end
 	function w:GetHeight() return self.h end
+	function w:SetStep(v) self.step = v end
+	function w:SetOptFBounds(lo, hi) self.min_value, self.max_value = lo, hi end
+	function w:SetFValue(v) self.value = math.max(self.min_value or 0, math.min(self.max_value or 100, v)) end
+	function w:GetFValue() return self.value or 0 end
+	function w:SetNativeVisuals(enabled) self.native_visuals = enabled end
 	function w:InitTexture(t) self.texture = t end
 	function w:SetTextureColor(c) self.tcolor = c end
 	function w:SetStretchTexture() end
@@ -106,8 +111,8 @@ function CScriptXmlInit()
 		if not self.paths[path] then MISSING_PATHS[#MISSING_PATHS + 1] = self.file .. ": " .. path end
 		return window(path)
 	end
-	x.InitFrame, x.InitStatic, x.InitTextWnd, x.Init3tButton, x.InitEditBox, x.InitScrollView, x.InitCheck =
-		init, init, init, init, init, init, init
+	x.InitFrame, x.InitStatic, x.InitTextWnd, x.Init3tButton, x.InitEditBox, x.InitScrollView, x.InitCheck, x.InitTrackBar =
+		init, init, init, init, init, init, init, init
 	return x
 end
 

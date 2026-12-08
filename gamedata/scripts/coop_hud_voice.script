@@ -1,165 +1,230 @@
 -- Ядро: без проверок режима (docs/MODES.md)
--- Voice is a player overlay. The transport owns activity, including the local sender on a playing host.
-local api = rawget(_G, "coop")
-local kit = coop_hud_kit
-local enabled, win = true, nil
-local WHITE, SELF, WARN, BLACK = { 240, 239, 224 }, { 178, 218, 157 }, { 255, 191, 108 }, { 13, 16, 14 }
-local errors = { input_error = true, output_error = true, transport_error = true, missing_key = true }
-local ROW_H, GAP, KEY_HINT_MS = 23, 8, 7000
+--[[
+	Anomaly Coop - voice status on the HUD (gamedata\scripts\coop_hud_voice.script).
+	A small line under the chat feed: microphone icon + the current mode and key, the nick of a speaking teammate,
+	or the local transmission state. It is the missing self-indicator: the party panel and the overhead
+	icon only show other players, and the chat feed's self line was invisible in VAD/monitor mode.
 
--- Anchor to the actual map frame. A left-hand map has room on its right. A hidden one leaves the lower right free.
-function place(map, width, height, gap)
-	local x, y = 1024 - width - 2 * gap, 700 - height
-	if map then
-		x, y = map.l - gap - width, map.b - height
-		if x < gap then
-			x = map.r + gap
-			if x + width > 1024 - gap then
-				x, y = map.r - width, map.t - height - GAP
-				if y < GAP then y = map.b + GAP end
-			end
+	Data: coop.voice_self_speaking() and coop.voice_peer_speaking(peer); the mode, key, threshold and test flag are read
+	from the console variables the options page applies (coop_voice_mode, coop_voice_key, coop_voice_threshold,
+	coop_voice_loopback, coop_voice). Nothing is created in a frame: the window is made once and only its text/colour
+	changes, 6-7 times a second.
+
+	Hidden: no session (or a client that has not finished loading the host's world), no actor, the main HUD is hidden
+	(inventory, PDA, a dialogue: main_hud_shown()), or the player turned "Voice status on the HUD" off in Options > Co-op.
+
+	For other scripts:
+		coop_hud_voice.set_enabled(bool) / is_enabled()
+		coop_hud_voice.get_window() -> the window while it is on the HUD
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local tostring, tonumber, type, ipairs, pcall = tostring, tonumber, type, ipairs, pcall
+local string_format = string.format
+
+local XML_FILE = "ui_coop_core.xml"
+local REFRESH_MS = 150
+
+local C_IDLE = { 190, 190, 190 }
+local C_SELF = { 125, 255, 207 }
+local C_REMOTE = { 120, 210, 255 }
+local C_OFF = { 150, 150, 150 }
+
+local enabled = true -- the player's option coop/coop_player/voice_hud (coop_menu_options applies it)
+local WIN
+
+local function log(fmt, ...)
+	local ok, line = pcall(string_format, fmt, ...)
+	printf("[coop-voice-hud] %s", ok and line or tostring(fmt))
+end
+
+local function tr(id, fallback)
+	local translate = game and game.translate_string
+	if type(translate) ~= "function" then return fallback end
+	local ok, text = pcall(translate, id)
+	if not ok or type(text) ~= "string" or text == "" or text == id then return fallback end
+	return text
+end
+
+local function live()
+	if not api then return false end
+	local ok, on = pcall(function()
+		return api.is_active() and (coop_mode.decides_world() or api.is_live())
+	end)
+	return ok and on == true
+end
+
+local function hud_visible()
+	local f = rawget(_G, "main_hud_shown")
+	if not f then return true end
+	local ok, v = pcall(f)
+	return not ok or v == true
+end
+
+-- Console variables hold strings for get_console_cmd(0, ...), whatever their C++ type.
+local function console_int(name, default)
+	local f = rawget(_G, "get_console_cmd")
+	if type(f) ~= "function" then return default end
+	local ok, v = pcall(f, 0, name)
+	if not ok or v == nil then return default end
+	return tonumber(v) or default
+end
+
+local function key_name(dik)
+	local f = rawget(_G, "dik_to_keyname")
+	if type(f) == "function" then
+		-- The Lua binding takes (dik, localize); one argument would raise and the HUD would show the raw DIK.
+		local ok, v = pcall(f, dik, true)
+		if ok and type(v) == "string" and v ~= "" then return v end
+	end
+	return tostring(dik)
+end
+
+-- Nicks of the teammates whose microphone is open right now (the host included; self is skipped).
+local function speaking_names()
+	local names = {}
+	if not (api and api.players and api.voice_peer_speaking) then return names end
+	local ok, list = pcall(api.players)
+	if not ok or type(list) ~= "table" then return names end
+	for _, p in ipairs(list) do
+		local id = p.id
+		if not p.is_self and type(id) == "number" and id >= 0 then
+			local ok2, speaking = pcall(api.voice_peer_speaking, id)
+			if ok2 and speaking then names[#names + 1] = tostring(p.nick or "?") end
 		end
 	end
-	return math.max(gap, math.min(x, 1024 - gap - width)), math.max(GAP, math.min(y, 768 - GAP - height))
+	return names
 end
 
--- Preserve party order. Zero in the active set is local and cannot prove successful transmission on its own.
-function lines(status, ids, peers)
-	local rows = {}
-	if status == "off" then return rows end
-	if status == "transmitting" then
-		rows[1] = { id = "st_coop_voice_self", color = SELF }
-	elseif errors[status] then
-		rows[1] = { id = "st_coop_voice_" .. status, color = WARN, warning = true }
-	end
-	local speaking = {}
-	for _, id in ipairs(ids) do
-		if id ~= 0 then speaking[id] = true end
-	end
-	for _, p in ipairs(peers) do
-		if speaking[p.avatar] then
-			rows[#rows + 1] = { nick = kit.clean_nick(p.nick), color = WHITE }
-		end
-	end
-	return rows
+local function color_argb(c)
+	return GetARGB(255, c[1], c[2], c[3])
 end
 
-class "UICoopVoice" (CUIScriptWnd)
+class "UICoopVoiceStatus" (CUIScriptWnd)
 
-function UICoopVoice:__init() super()
-	self.xml = CScriptXmlInit()
-	self.xml:ParseFile("ui_coop_voice.xml")
-	self.root = kit.el(self.xml:InitStatic("voice", self))
-	kit.show(self.root, false)
-	self.rows, self.next_at = {}, 0
+function UICoopVoiceStatus:__init() super()
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile(XML_FILE)
+	self.root = xml:InitStatic("voice_status", self)
+	self.icon = xml:InitStatic("voice_status:icon", self.root)
+	self.label = xml:InitTextWnd("voice_status:label", self.root)
+	self.vis = nil
+	self.next_at = 0
+	self._text = nil
 end
 
-function UICoopVoice:Row(i)
-	local row = self.rows[i]
-	if row then return row end
-	local xml = self.xml
-	local bg = kit.el(xml:InitStatic("voice:plate", self.root.e))
-	row = {
-		bg = bg, mic = kit.el(xml:InitStatic("voice:mic", bg.e)),
-		warn = kit.el(xml:InitStatic("voice:warn", bg.e)), label = kit.new_text(xml, bg.e, "voice:name"),
-	}
-	kit.tint(bg, 184, BLACK)
-	self.rows[i] = row
-	return row
+function UICoopVoiceStatus:__finalize()
 end
 
-function UICoopVoice:Draw(list)
-	local m = kit.metrics()
-	local k = m.kx
-	local width, height = 176 * k, #list * ROW_H
-	local x, y = place(coop_core_hud.visible_minimap(self), width, height, GAP * k)
-	kit.put(self.root, x, y, width, height)
-	for i, line in ipairs(list) do
-		local r = self:Row(i)
-		local text = line.nick or game.translate_string(line.id)
-		kit.text_set(r.label, text, 255, line.color)
-		if r.measured ~= text or r.metrics ~= m then
-			r.label.tx.e:AdjustWidthToText()
-			r.width = math.min(width, r.label.tx.e:GetWidth() + 37 * k)
-			r.label.tx.w, r.measured, r.metrics = nil, text, m
-		end
-		local w = r.width
-		kit.put(r.bg, width - w, (i - 1) * ROW_H, w, ROW_H - 2)
-		kit.show(r.bg, true)
-		kit.show(r.mic, not line.warning)
-		kit.show(r.warn, line.warning)
-		local icon = line.warning and r.warn or r.mic
-		kit.put(icon, w - 22 * k, 2, 17 * k, 17)
-		kit.tint(icon, 255, line.color)
-		kit.text_place(r.label, 5 * k, 0, w - 30 * k, ROW_H - 2, m)
+function UICoopVoiceStatus:SetLine(text, color)
+	if self._text ~= text then
+		self._text = text
+		self.label:SetText(text)
 	end
-	for i = #list + 1, #self.rows do kit.show(self.rows[i].bg, false) end
-	kit.show(self.root, #list > 0)
+	self.label:SetTextColor(color_argb(color))
 end
 
-function UICoopVoice:Refresh(now)
-	if not kit.hud_visible() then
-		kit.show(self.root, false)
-		self.revision = nil
-		return
+function UICoopVoiceStatus:Refresh()
+	local voice_on = console_int("coop_voice", 1) ~= 0
+	local mode = console_int("coop_voice_mode", 0)
+	local self_speaking = false
+	if api and api.voice_self_speaking then
+		local ok, v = pcall(api.voice_self_speaking)
+		self_speaking = ok and v == true
 	end
-	local rev = api.voice_revision()
-	if rev ~= self.revision then
-		self.revision = rev
-		local status = api.voice_status()
-		if status ~= self.status then
-			self.hint_until = status == "missing_key" and now + KEY_HINT_MS or nil
-			self.status = status
-		end
-		self.ids = api.voice_speakers()
-		self.peers, self.dirty = nil, true
+	local names = speaking_names()
+
+	local text, color, icon_color
+	if not voice_on then
+		text, color, icon_color = tr("st_coop_voice_hud_off", "VOICE OFF"), C_OFF, C_OFF
+	elseif self_speaking then
+		text = tr(mode == 1 and "st_coop_voice_hud_self_vad" or "st_coop_voice_hud_self_ptt",
+			mode == 1 and "VAD: YOU" or "PTT: YOU")
+		if #names > 0 then text = text .. " +" .. tostring(#names) end
+		color, icon_color = C_SELF, C_SELF
+	elseif #names > 0 then
+		text = names[1] .. " " .. tr("st_coop_voice_speaking", "speaking")
+			.. (names[2] and (" +" .. tostring(#names - 1)) or "")
+		color, icon_color = C_REMOTE, C_REMOTE
+	elseif mode == 1 then
+		text = string_format(tr("st_coop_voice_hud_vad", "VAD: %d"), console_int("coop_voice_threshold", 650))
+		color, icon_color = C_IDLE, C_IDLE
+	else
+		text = string_format(tr("st_coop_voice_hud_ptt", "PTT: %s"), key_name(console_int("coop_voice_key", 47)))
+		color, icon_color = C_IDLE, C_IDLE
 	end
-	if self.hint_until and now >= self.hint_until then
-		self.hint_until, self.dirty = nil, true
-	end
-	local peers
-	if #self.ids > 0 then peers = coop_core_hud.shared_views(now) end
-	if self.dirty or peers ~= self.peers then
-		local status = self.status
-		if status == "missing_key" and not self.hint_until then status = "idle" end
-		self.list = lines(status, self.ids, peers or {})
-		self.peers, self.dirty = peers, false
-		if #self.list == 0 then kit.show(self.root, false) end
-	end
-	if #self.list > 0 then
-		local m = kit.metrics()
-		if m ~= self.metrics then self.metrics, self.mm_gen = m, nil end
-		self:Draw(self.list)
-	end
+
+	self:SetLine(text, color)
+	self.icon:SetTextureColor(color_argb(icon_color))
 end
 
-function UICoopVoice:Update()
+function UICoopVoiceStatus:Frame(tg)
+	if tg < self.next_at then return end
+	self.next_at = tg + REFRESH_MS
+	local vis = enabled and hud_visible() and db.actor ~= nil
+	if vis ~= self.vis then
+		self.vis = vis
+		self.root:Show(vis)
+	end
+	if not vis then return end
+	self:Refresh()
+end
+
+function UICoopVoiceStatus:Update()
 	CUIScriptWnd.Update(self)
-	local now = time_global()
-	if now < self.next_at and now >= self.next_at - 100 then return end
-	self.next_at = now + 100
-	self:Refresh(now)
-end
-
-function close()
-	if win then
-		get_hud():RemoveDialogToRender(win)
-		win = nil
+	local tg = time_global()
+	local ok, err = pcall(self.Frame, self, tg)
+	if not ok then
+		self.next_at = tg + 5000
+		log("! voice status frame failed: %s", tostring(err))
 	end
 end
 
 function set_enabled(on)
-	enabled = on
-	if not on then close() end
+	enabled = on and true or false
 end
 
--- The existing player HUD owns the session lifecycle, including a playing host.
-function open()
-	if win or not enabled or not db.actor or not coop_mode.actor_is_player() then return end
-	win = UICoopVoice()
-	get_hud():AddDialogToRender(win)
+function is_enabled()
+	return enabled
 end
 
+function get_window()
+	return WIN
+end
+
+local function voice_on()
+	if WIN then return end
+	local ok, err = pcall(function()
+		WIN = UICoopVoiceStatus()
+		get_hud():AddDialogToRender(WIN)
+	end)
+	if not ok then
+		WIN = nil
+		log("! voice status failed: %s", tostring(err))
+	end
+end
+
+local function voice_off()
+	if not WIN then return end
+	local w = WIN
+	WIN = nil
+	pcall(function() get_hud():RemoveDialogToRender(w) end)
+end
+
+local function actor_on_update()
+	if enabled and live() and db.actor then voice_on() else voice_off() end
+end
+
+local function actor_on_net_destroy()
+	voice_off()
+end
+
+local registered = false
 function on_game_start()
-	if api then coop_core_hud.register_voice_overlay(coop_hud_voice) end
+	if not api or registered then return end
+	registered = true
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
 end

@@ -162,9 +162,7 @@ function steps.rest(t)
 	out("done")
 end
 
-local wait_bolts = false
 local function update()
-	if wait_bolts and not coop_zz_bolts.completed() then return end
 	if finished or not db.actor then return end
 	local t = now()
 	if t < next_poll then return end
@@ -196,8 +194,7 @@ end
 function on_game_start()
 	local ok, line = pcall(command_line)
 	line = ok and type(line) == "string" and line or ""
-	wait_bolts = line:match("%-coop_probe%s+boltssidor%f[%W]") ~= nil
-	asker = wait_bolts or line:match("%-coop_probe%s+sidorp%f[%W]") ~= nil
+	asker = line:match("%-coop_probe%s+sidorp%f[%W]") ~= nil
 	if asker then who = "player"
 	elseif line:find("%-coop_mapserver%s") then who = "map"
 	elseif line:find("%-coop_dedicated%s") then who = "world"
