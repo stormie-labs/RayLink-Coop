@@ -1,7 +1,7 @@
 import pytest
 
 from dx12_trace_summary import breakdown, rank_windows
-from test_dx12_trace_summary import sample
+from dx12_trace_fixture import sample
 
 
 def measured(i):
