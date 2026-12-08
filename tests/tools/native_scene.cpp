@@ -256,6 +256,28 @@ int main(int argc, char** argv)
         for (UINT p : pixels) CHECK(p == expected);
         return 0;
     };
+    // Keep the same SRV and list across a write and then a backing change.
+    // Both textures are readable before the swap, so state alone cannot
+    // identify the descriptor that belongs in the table.
+    {
+        ComPtr<Image> alternate;
+        ComPtr<RenderTargetView> clearInput, clearAlternate;
+        OK(scene.CreateTexture2D(&image,nullptr,&alternate));
+        OK(scene.CreateRenderTargetView(input.Get(),nullptr,&clearInput));
+        OK(scene.CreateRenderTargetView(alternate.Get(),nullptr,&clearAlternate));
+        scene.Draw(3,0);
+        scene.ClearRenderTargetView(clearInput.Get(),red);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        constexpr auto readable = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+        CHECK(input->Surface().RecordedIn(recorder.Frames(),readable));
+        scene.ClearRenderTargetView(clearAlternate.Get(),green);
+        OK(alternate->Surface().Transition(recorder.Frames(),readable));
+        std::swap(input->Surface(),alternate->Surface());
+        CHECK(!drawColor(0xff00ff00u));
+        std::swap(input->Surface(),alternate->Surface());
+        scene.ClearRenderTargetView(clearInput.Get(),green);
+    }
     // Reuse a material while changing only the sample mask, target identity
     // (same format), or dynamic index allocation. Read both targets after
     // dropping the temporary bindings, while their commands are still pending.
@@ -667,6 +689,9 @@ int main(int argc, char** argv)
                 if (!outputFirst) scene.PSSetShaderResources(127,1,srv.GetAddressOf());
                 scene.OMSetRenderTargets(1,rtv.GetAddressOf(),dsv.Get());
                 if (outputFirst) scene.PSSetShaderResources(127,1,srv.GetAddressOf());
+                // Hit the same table again after Graphics restores the DSV planes.
+                scene.Draw(3,0);
+                OK(scene.Status());
                 CHECK(!drawColor(flags & readFlag ? (useStencil ? 0xffffffffu : 0xff0000ffu) : 0));
                 if (flags & readFlag)
                 {
@@ -677,6 +702,31 @@ int main(int argc, char** argv)
                 }
             }
         }
+    }
+    if (argc == 2 && !std::strcmp(argv[1], "--hardware"))
+    {
+        // Replacing an already validated SRV with a view from a different
+        // device must take the ordinary validation path and fail before draw.
+        ComPtr<IDXGIAdapter> warp;
+        ComPtr<ID3D12Device> foreign;
+        ComPtr<ID3D12CommandQueue> direct;
+        OK(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
+        OK(D3D12CreateDevice(warp.Get(),D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&foreign)));
+        OK(foreign->CreateCommandQueue(&q,IID_PPV_ARGS(&direct)));
+        Recorder other;
+        OK(other.Initialize(foreign.Get(),direct.Get()));
+        Context context(other);
+        OK(context.Initialize());
+        ComPtr<Image> texture;
+        ComPtr<ShaderResourceView> foreignView;
+        OK(context.CreateTexture2D(&image,nullptr,&texture));
+        OK(context.CreateShaderResourceView(texture.Get(),&in,&foreignView));
+        scene.Draw(3,0);
+        OK(scene.Status());
+        scene.PSSetShaderResources(127,1,foreignView.GetAddressOf());
+        scene.Draw(3,0);
+        CHECK(scene.Status() == E_INVALIDARG);
+        OK(recorder.Discard());
     }
     CHECK(!GetModuleHandleW(L"d3d11on12.dll") && !GetModuleHandleW(L"d3d11.dll"));
     std::puts("Native scene compute, material sampling, indexed and linear draws passed");
