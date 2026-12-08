@@ -3,7 +3,7 @@ import os
 import subprocess
 
 from native_slice import ROOT, build, declaration, definition, scratch
-from test_dx12_static_visibility import compile_probe
+from visibility_probe import compile_probe
 
 
 def test_sun_capture_preserves_order_and_flags():

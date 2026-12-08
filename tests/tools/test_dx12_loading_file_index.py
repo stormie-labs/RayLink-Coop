@@ -29,6 +29,9 @@ def test_registration_keeps_overlay_order_and_rescans():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
         unit = work / "registration.cpp"
+        # These keys live only in the simulated index. Exercise both cases of the checkout drive.
+        drive = work.drive.replace("\\", "\\\\")
+        code = code.replace("@drive@", drive.lower()).replace("@DRIVE@", drive.upper())
         unit.write_text(code, encoding="utf-8")
         exe = build(work, "cl /nologo /std:c++17 /EHsc /O2 /D_CRT_SECURE_NO_WARNINGS", [unit],
                     work / "registration.exe", [core])
@@ -142,7 +145,7 @@ struct CLocatorAPI {
     void check_pathes() {
         assert(depth);
         ++checks;
-        if (checks==removeAt) file_delete(nullptr,"c:\\nested\\child\\");
+        if (checks==removeAt) file_delete(nullptr,"@drive@\\nested\\child\\");
         if (interruptLookup) { interruptLookup=false; throw 1; }
         if (m_Flags.test(flNeedRescan)) { ++rescans; m_Flags.bits &= ~flNeedRescan; }
     }
@@ -215,46 +218,46 @@ void overlays() {
     auto put=[&](const char* path,u32 vfs) { fs.Register(path,vfs,vfs+1,vfs+2,71,31,17,&batch); };
     // A failed walk cannot certify its parent for the next sibling.
     fs.interruptLookup=true;
-    try { put("c:\\interrupted\\one",2); assert(false); }
+    try { put("@drive@\\interrupted\\one",2); assert(false); }
     catch (int error) { assert(error==1); }
     put("x",2); // A one-character key performs no parent walk.
-    put("c:\\interrupted\\two",2);
-    assert(fs.exist("c:\\interrupted\\"));
+    put("@drive@\\interrupted\\two",2);
+    assert(fs.exist("@drive@\\interrupted\\"));
     // A reentrant delete after creating the first parent invalidates the walk in progress.
     fs.removeAt=fs.checks+2;
-    put("c:\\nested\\child\\one",3);
-    assert(!fs.exist("c:\\nested\\child\\"));
-    put("c:\\nested\\child\\two",4);
-    assert(fs.exist("c:\\nested\\child\\"));
-    put("c:\\a\\b\\one",3);
-    put("C:\\A\\B\\TWO",4);
-    const auto* direct=fs.exist("c:\\a\\b\\");
-    const auto* ancestor=fs.exist("c:\\a\\");
+    put("@drive@\\nested\\child\\one",3);
+    assert(!fs.exist("@drive@\\nested\\child\\"));
+    put("@drive@\\nested\\child\\two",4);
+    assert(fs.exist("@drive@\\nested\\child\\"));
+    put("@drive@\\a\\b\\one",3);
+    put("@DRIVE@\\A\\B\\TWO",4);
+    const auto* direct=fs.exist("@drive@\\a\\b\\");
+    const auto* ancestor=fs.exist("@drive@\\a\\");
     assert(direct && direct->vfs==3 && direct->crc==4 && direct->modif==~0u &&
            !direct->ptr && !direct->size_real && !direct->size_compressed);
     assert(ancestor && ancestor->vfs==~0u && ancestor->crc==4);
-    fs.remove("c:\\a\\");
+    fs.remove("@drive@\\a\\");
     fs.m_Flags.bits=FS::flNeedRescan;
-    put("c:\\a\\b\\three",5);
-    assert(fs.rescans==1 && fs.exist("c:\\a\\"));
-    fs.remove("c:\\a\\b\\two");
-    put("C:\\a\\b\\TWO",7);
-    const auto* original=fs.exist("c:\\a\\b\\two");
+    put("@drive@\\a\\b\\three",5);
+    assert(fs.rescans==1 && fs.exist("@drive@\\a\\"));
+    fs.remove("@drive@\\a\\b\\two");
+    put("@DRIVE@\\a\\b\\TWO",7);
+    const auto* original=fs.exist("@drive@\\a\\b\\two");
     const auto* key=original->name;
-    put("c:\\a\\b\\two",1);
-    const auto* replaced=fs.exist("c:\\a\\b\\two");
+    put("@drive@\\a\\b\\two",1);
+    const auto* replaced=fs.exist("@drive@\\a\\b\\two");
     assert(replaced==original && replaced->name==key && replaced->vfs==1 && replaced->modif==16);
-    put("c:\\a\\other\\",9);
-    put("c:\\a\\other\\x",2);
-    put("c:/a/b/forward",2);
-    put("c:\\a\\b\\four",6);
-    fs.file_delete(nullptr,"c:\\a\\");
-    put("c:\\a\\b\\after_delete",7);
-    assert(fs.exist("c:\\a\\"));
+    put("@drive@\\a\\other\\",9);
+    put("@drive@\\a\\other\\x",2);
+    put("@drive@/a/b/forward",2);
+    put("@drive@\\a\\b\\four",6);
+    fs.file_delete(nullptr,"@drive@\\a\\");
+    put("@drive@\\a\\b\\after_delete",7);
+    assert(fs.exist("@drive@\\a\\"));
     fs.m_Flags.bits=FS::flReady;
-    fs.remove("c:\\a\\");
-    put("c:\\a\\b\\five",8);
-    assert(fs.exist("c:\\a\\"));
+    fs.remove("@drive@\\a\\");
+    put("@drive@\\a\\b\\five",8);
+    assert(fs.exist("@drive@\\a\\"));
     print(fs);
 }
 struct Run {
