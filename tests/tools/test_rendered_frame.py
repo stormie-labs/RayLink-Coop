@@ -8,8 +8,10 @@ def test_rendered_frame_counts_only_completed_main_passes():
     src = Path(__file__).resolve().parents[2] / "engine/src"
     device = (src / "xrEngine/device.cpp").read_bytes().decode("latin1")
     lua = (src / "xrGame/script_render_device_script.cpp").read_bytes().decode("latin1")
-    active = device.split("if (b_is_Active && Begin())", 1)[1].split("Statistic->RenderTOTAL_Real.End()", 1)[0]
-    assert re.search(r"End\(\);\s*g_rendered_frames\.completed\(\);\s*}", active)
+    active = definition(device, "if (b_is_Active && Begin())")
+    # The output timer ends before the counter advances, both inside the successful pass.
+    assert re.search(r"\{\s*RL_FRAME_SPAN\(Output\);\s*End\(\);\s*}\s*"
+                     r"g_rendered_frames\.completed\(\);\s*}\Z", active)
     assert device.count("g_rendered_frames.completed()") == 1
     tick = definition(device, "void CRenderDevice::FrameMove()")
     dispatch = tick.index("Device.seqFrame.Process(rp_Frame);")
