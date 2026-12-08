@@ -76,19 +76,22 @@ def test_collision_publication_is_separate_from_observation_and_bound_to_its_scr
         assert summarize(marks)[0]["prepared_to_collision_ready_ms"] is None
 
 
-def test_geometry_files_are_independent_of_collision_and_full_readiness():
+@pytest.mark.parametrize("stage", ["geometry_files", "visuals_chunk"])
+def test_render_samples_are_independent_of_collision_and_full_readiness(stage):
     def up(tick, published, **fields):
-        return mark("world_up", tick, **fields) + f" geometry_files_qpc={published}"
+        return mark("world_up", tick, **fields) + f" {stage}_qpc={published}"
 
     base = 2**55
     row, = summarize([mark("prepared", 1), up(100, base + 100, reason="enter")])
-    assert row["prepared_to_geometry_files_ms"] == pytest.approx(.0099)
-    assert row["events"][1]["geometry_files_qpc"] == base + 100
+    assert row[f"prepared_to_{stage}_ms"] == pytest.approx(.0099)
+    assert row["events"][1][f"{stage}_qpc"] == base + 100
+    other = "geometry_files" if stage == "visuals_chunk" else "visuals_chunk"
+    assert row[f"prepared_to_{other}_ms"] is None
     assert row["prepared_to_collision_ready_ms"] is None
     assert row["outcome"] == "incomplete"
     legacy, = summarize([mark("prepared", 1), mark("world_up", 100, reason="screen")
                          + f" collision_ready_qpc={base + 8}"])
-    assert legacy["prepared_to_geometry_files_ms"] is None
+    assert legacy[f"prepared_to_{stage}_ms"] is None
     assert legacy["prepared_to_collision_ready_ms"] == pytest.approx(.0007)
     for marks in (
         [up(100, base + 8, reason="screen")],
@@ -100,7 +103,7 @@ def test_geometry_files_are_independent_of_collision_and_full_readiness():
         [mark("prepared", 1), mark("cancelled", 2), up(100, base + 8, reason="screen")],
         [mark("prepared", 1), up(100, base + 8, reason="screen"), mark("prepared", 101)],
     ):
-        assert summarize(marks)[0]["prepared_to_geometry_files_ms"] is None
+        assert summarize(marks)[0][f"prepared_to_{stage}_ms"] is None
 
 
 def test_interleaved_clocks_and_disjoint_input_holds():
@@ -147,7 +150,8 @@ def test_refused_incomplete_and_missing_edges_stay_visible():
 
 
 @pytest.mark.parametrize("line", [mark("live", -1), mark("live", 1, freq=5), mark("live", 1, freq=0),
-                                 mark("request", 3), "[travel] pid=7", mark("live", 4) + " pid=8", mark("world_up", 4) + " geometry_files_qpc=-1"])
+                                 mark("request", 3), "[travel] pid=7", mark("live", 4) + " pid=8", mark("world_up", 4) + " geometry_files_qpc=-1",
+                                 mark("world_up", 4) + " visuals_chunk_qpc=-1"])
 def test_invalid_or_ambiguous_clock_is_reported_with_line_number(line):
     with pytest.raises(ValueError, match="line 2"):
         summarize([mark("request", 0), line])

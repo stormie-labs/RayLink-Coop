@@ -85,6 +85,7 @@ def test_travel_timing():
                 row = trips[index]
                 assert 0 <= row["prepared_to_collision_ready_ms"] <= row["prepared_to_local_ready_ms"]
                 assert 0 <= row["prepared_to_geometry_files_ms"] <= row["prepared_to_local_ready_ms"]
+                assert 0 <= row["prepared_to_visuals_chunk_ms"] <= row["prepared_to_local_ready_ms"]
             assert all(t["prepared_to_geometry_files_ms"] is None
                        for i, t in enumerate(trips) if i not in (0, 4, 7))
             assert all(t["prepared_to_collision_ready_ms"] is None
@@ -92,13 +93,14 @@ def test_travel_timing():
             assert trips[10]["prepared_to_local_ready_ms"] is None  # generic client_go_live without screen proof
 
             # Missing optional samples cannot suppress an ordinary transition event.
-            for mode in ("missing", "collision_ready", "geometry_files"):
+            fields = ("collision_ready", "geometry_files", "visuals_chunk")
+            for mode in ("missing", *fields):
                 output = subprocess.check_output([exe, mode], cwd=work, env=env, text=True, timeout=15)
                 lines = output.splitlines()
                 rows = summarize(lines)
                 assert [[e["event"] for e in t["events"]] for t in rows] == list(paths.values())
                 raw = [dict(pair.split("=", 1) for pair in line.split()[1:]) for line in lines]
-                for field in ("collision_ready", "geometry_files"):
+                for field in fields:
                     expected = {1, 5, 8} if mode == field else set()
                     assert {int(e["seq"]) for e in raw if int(e[field + "_qpc"]) > 0} == expected
                     for row in rows:
@@ -371,7 +373,7 @@ void exercise() {
     receive(Wait::Prepared);
 }
 }
-bool collision_sample, geometry_sample;
+bool collision_sample, geometry_sample, visuals_sample;
 u64 CDB::TravelCollisionReady(const MODEL& model,u64 after) {
     using namespace coop::join;
     assert(&model==test_level.ObjectSpace.GetStaticModel() && g_world_generation!=g_load.screen.world);
@@ -391,9 +393,19 @@ u64 CDB::TravelGeometryFiles(const MODEL& model,u64 after) {
     do { QueryPerformanceCounter(&tick); } while (u64(tick.QuadPart)<=after);
     return tick.QuadPart;
 }
+u64 CDB::TravelVisualsChunk(const MODEL& model,u64 after) {
+    using namespace coop::join;
+    assert(&model==test_level.ObjectSpace.GetStaticModel() && g_world_generation!=g_load.screen.world);
+    assert(after && after==logged_prepared_qpc);
+    if (!visuals_sample) return 0;
+    LARGE_INTEGER tick;
+    do { QueryPerformanceCounter(&tick); } while (u64(tick.QuadPart)<=after);
+    return tick.QuadPart;
+}
 int main(int argc,char** argv) {
     collision_sample=argc==1 || !strcmp(argv[1],"collision_ready");
     geometry_sample=argc==1 || !strcmp(argv[1],"geometry_files");
+    visuals_sample=argc==1 || !strcmp(argv[1],"visuals_chunk");
     coop::join::exercise();
 }
 """

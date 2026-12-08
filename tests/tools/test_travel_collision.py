@@ -20,7 +20,9 @@ def test_collision_clock_belongs_to_the_published_level():
         reader.write_text('using u64=unsigned long long;\n#include "CollisionTravel.h"\n'
                           'u64 sample(const CDB::MODEL& m,u64 after) { return CDB::TravelCollisionReady(m,after); }\n'
                           'u64 capture(CDB::MODEL& m,u64 after) { CDB::RecordGeometryFiles(m); '
-                          'return CDB::TravelGeometryFiles(m,after); }',
+                          'return CDB::TravelGeometryFiles(m,after); }\n'
+                          'u64 visuals(CDB::MODEL& m,u64 after) { CDB::RecordVisualsChunk(m); '
+                          'return CDB::TravelVisualsChunk(m,after); }',
                           encoding="utf-8")
         exe = build(work, "cl /nologo /std:c++17 /EHsc /DNOMINMAX", [unit, reader], work / "clock.exe", [src])
         for travel in ("0", "1"):
@@ -89,6 +91,7 @@ using namespace Opcode;
 @METHODS@
 u64 sample(const CDB::MODEL&,u64);
 u64 capture(CDB::MODEL&,u64);
+u64 visuals(CDB::MODEL&,u64);
 int main(int,char** argv) {
     MODEL good,failed;
     LevelLoader loader{{0,collision_load::Start()}};
@@ -109,6 +112,12 @@ int main(int,char** argv) {
     if (*argv[1]=='1') assert(files>=alreadyStarted && files<=collision_load::Tick());
     else assert(!files);
     assert(!TravelGeometryFiles(good,alreadyStarted) && !sample(good,before));
+    assert(!TravelVisualsChunk(good,before));
+    while (collision_load::Tick()==files) {}
+    const auto loaded=visuals(good,before);
+    if (*argv[1]=='1') assert(loaded>files && loaded<=collision_load::Tick());
+    else assert(!loaded);
+    assert(!TravelVisualsChunk(good,alreadyStarted) && !sample(good,before));
     release.set_value();
     good.async_cform_load.wait();
     const auto ready=sample(good,before);
@@ -122,6 +131,7 @@ int main(int,char** argv) {
     failed.async_cform_load.wait();
     assert(!sample(failed,before) && !TravelGeometryFiles(failed,before));
     assert(TravelGeometryFiles(good,before)==files);
+    assert(!TravelVisualsChunk(failed,before) && TravelVisualsChunk(good,before)==loaded);
     assert(sample(good,before)==ready);
 }
 """
