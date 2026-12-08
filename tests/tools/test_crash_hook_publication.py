@@ -14,6 +14,8 @@ def test_hook_snapshot_survives_detach():
     source = manager.read_text(encoding="utf-8-sig")
     start = source.rindex("\n", 0, source.index("g_next_crash_handler")) + 1
     hooks = source[start:source.index("// \"-key value\"", start)]
+    # Observe the retire loop while the loader is deliberately holding a reader.
+    hooks = hooks.replace("std::this_thread::yield()", "observe_wait()")
     session = ROOT / "engine/src/xrCoop/coop_session.cpp"
     methods = "\n".join(definition(session, "void Session::" + name + "(")
                         for name in ("hold_connection", "seal_connection_hold", "hold_transport", "seal_transport_hold"))
@@ -92,6 +94,15 @@ struct Manager {
     static Manager& get() { static Manager m; return m; }
     @WORLD@
 };
+std::promise<bool> retirement;
+bool observed = false; // Only the retiring thread accesses this flag.
+void observe_wait() {
+    if (!observed) {
+        observed = true;
+        retirement.set_value(true);
+    }
+    std::this_thread::yield();
+}
 @HOOKS@
 @BLOCK@
 static_assert(std::is_same_v<decltype(g_next_crash_handler), AtomicHook>);
@@ -122,12 +133,16 @@ int main(int,char** argv) {
         entered.get_future().wait();
         set_crash_hook(false);
         saved(); // The delayed arm must lose to this seal.
-        auto exit=std::async(std::launch::async,[]{g_world_hold.retire();});
-        while (g_world_hold.last.load()) std::this_thread::yield();
-        assert(exit.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready);
+        auto waiting=retirement.get_future();
+        auto exit=std::async(std::launch::async,[]{
+            g_world_hold.retire();
+            if (!observed) retirement.set_value(false);
+        });
+        const bool waited=waiting.get() && !g_world_hold.last.load();
         releaseArm.set_value();
         loader.join();
         exit.get();
+        if (!waited) return 2;
         assert(selected.word.sealed() && g_world_hold.readers==0);
         const auto count=sealed.load();
         saved();
