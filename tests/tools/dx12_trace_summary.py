@@ -9,6 +9,7 @@ rendering. join_after_last_us includes uninstrumented work and wake-up time.
 """
 import argparse
 import csv
+import json
 from pathlib import Path
 from statistics import median
 
@@ -84,14 +85,91 @@ def select(rows: list[dict[str, int]]) -> list[dict]:
             for row in group]
 
 
+def breakdown(row: dict[str, int]) -> dict[str, float]:
+    """Partition one iteration in QPC ticks. Parallel work only labels overlap at join."""
+    summarize(row, None)  # Validate the same interval and worker contracts as the CSV.
+    spans = {}
+    parallel = []
+    cuts = {row["start"], row["end"]}
+    for name in STAGES + ("limit", "inactive", "server_wait") + WORKERS:
+        a, b = row.get(name + "_start", 0), row.get(name + "_end", 0)
+        if name == "join" or a == b:
+            continue
+        cuts.update((a, b))
+        if row.get(name + "_tid", row["tid"]) != row["tid"]:
+            if name in WORKERS:
+                parallel.append((a, b))
+        else:
+            spans[name] = (a, b)
+    join = row["join_start"], row["join_end"]
+    cuts.update(join)
+    ticks: dict[str, int] = {}
+    edges = sorted(cuts)
+    for left, right in zip(edges, edges[1:]):
+        active = {name: span for name, span in spans.items() if span[0] <= left and right <= span[1]}
+        if active:
+            # Charge a nested interval only to its innermost scope. Equal or
+            # crossing scopes have no unique owner.
+            inner = [name for name, (a, b) in active.items()
+                     if all(x <= a and b <= y for x, y in active.values())]
+            owner = inner[0] if len(inner) == 1 else "overlap"
+        elif join[0] <= left and right <= join[1]:
+            busy = any(a <= left and right <= b for a, b in parallel)
+            owner = "join_with_worker" if busy else "join_other"
+        else:
+            owner = "unmarked"
+        ticks[owner] = ticks.get(owner, 0) + right - left
+    return {name: value * 1_000_000 / row["hz"] for name, value in ticks.items()}
+
+
+def episodes(indices: list[int]) -> int:
+    return sum(i == 0 or index != indices[i - 1] + 1 for i, index in enumerate(indices))
+
+
+def rank_windows(rows: list[dict[str, int]]) -> dict:
+    """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
+    if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
+                             for a, b in zip(rows, rows[1:])):
+        raise ValueError("Need at least 40 ordered iterations on one clock")
+    costs = [breakdown(row) for row in rows]
+    durations = [row["end"] - row["start"] for row in rows]
+    order = sorted(range(len(rows)), key=durations.__getitem__)
+    count = (len(rows) + 99) // 100
+    tail = sorted(order[-count:])
+    center = median(durations)
+    typical = sorted(order[:-count], key=lambda i: abs(durations[i] - center))[:20]
+    names = sorted(set().union(*(row.keys() for row in costs)))
+    baseline = {name: median(costs[i].get(name, 0) for i in typical) for name in names}
+    leaders: dict[str, list[int]] = {name: [] for name in names}
+    extras = {name: [] for name in names}
+    for i in tail:
+        delta = {name: costs[i].get(name, 0) - baseline[name] for name in names}
+        peak = max(delta.values())
+        unique = list(delta.values()).count(peak) == 1
+        for name, value in delta.items():
+            extras[name].append(value)
+            if value == peak and peak > 0 and unique:
+                leaders[name].append(i)
+    normal = [dict(part=name, median_us=value) for name, value in baseline.items() if value > 0]
+    excess = [dict(part=name, median_delta_us=median(values), dominant_frames=len(leaders[name]),
+                   dominant_episodes=episodes(leaders[name]))
+              for name, values in extras.items() if median(values) > 0]
+    return dict(tail_frames=len(tail), tail_episodes=episodes(tail),
+                typical=sorted(normal, key=lambda x: -x["median_us"])[:3],
+                tail_excess=sorted(excess, key=lambda x: -x["median_delta_us"])[:3])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest 1% excess")
     args = parser.parse_args()
     with args.trace.open(encoding="utf-8-sig", newline="") as stream:
         rows = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream)]
     selected = select(rows)
+    if args.rank:
+        print(json.dumps(rank_windows(rows), indent=2))
     with args.output.open("x", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(selected[0]))
         writer.writeheader()
