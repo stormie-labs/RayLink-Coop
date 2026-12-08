@@ -102,7 +102,11 @@ struct Backend {
     }
 } RCache;
 #include "ScreenQuad.h"
-struct CRenderTarget {void phase_ssfx_sss();};
+namespace RayLinkFsr {
+    int bound=0;
+    void BindContactHistory(int&,unsigned group){if(group || element) std::exit(15); ++bound;}
+}
+struct CRenderTarget {int contactHistory=0;void phase_ssfx_sss();};
 """
 MAIN = r"""
 int main(){
@@ -111,9 +115,9 @@ int main(){
     renderer.phase_ssfx_sss();
     if(draws!=6 || rt_ssfx_sss->value!=6) return 1;
 #ifdef RAYLINK_DX12
-    if(copies!=0 || RCache.Vertex.locks!=2 || rt_ssfx_temp2->value!=0) return 2;
+    if(RayLinkFsr::bound!=2 || copies!=0 || RCache.Vertex.locks!=2 || rt_ssfx_temp2->value!=0) return 2;
 #else
-    if(copies!=2 || RCache.Vertex.locks!=6) return 3;
+    if(RayLinkFsr::bound!=0 || copies!=2 || RCache.Vertex.locks!=6) return 3;
 #endif
 }
 """
