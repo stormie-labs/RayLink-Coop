@@ -11,7 +11,7 @@ def test_graphics_table_calls():
     root_start = material.index("if (bound.root !=")
     access_start = material.rindex("auto& bound =", 0, root_start)
     root = material[access_start:material.index("if (bound.pipeline !=", access_start)]
-    root += material[root_start:material.index("if (bound.targets.", root_start)]
+    root += definition(scene / "Material.cpp", "if (bound.root !=")
     emit = bindings[bindings.rindex("auto& bound =", 0, bindings.index("if (bound.boundHeaps !=")):]
     emit = emit[:emit.index("return S_OK;")]
     recorder = scene / "Recorder.h"
