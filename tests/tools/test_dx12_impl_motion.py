@@ -41,7 +41,9 @@ def test_winter_impl_motion() -> None:
         winter = Path(os.environ["GAMMA_SCRIPTS"]).parent / "shaders/r3"
     else:
         pytest.skip("Set RAYLINK_TEST_WINTER_R3 or GAMMA_SCRIPTS for the seasonal compiler check")
-    stock = Path(os.getenv("RAYLINK_TEST_STOCK_R3", ROOT / "temp/stock25/shaders/r3"))
+    if "RAYLINK_TEST_STOCK_R3" not in os.environ:
+        pytest.skip("Set RAYLINK_TEST_STOCK_R3 to the extracted stock shader directory")
+    stock = Path(os.environ["RAYLINK_TEST_STOCK_R3"])
     if not (winter / "inverno_snow_core.h").is_file() or not stock.is_dir():
         pytest.skip("Seasonal shaders and an extracted stock shader tree are required")
     for names in (FLAT, DETAIL):
