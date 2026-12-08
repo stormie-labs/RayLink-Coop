@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Iterable
 
+from travel_observations import attach
+
 
 @dataclass(frozen=True)
 class Mark:
@@ -103,6 +105,7 @@ def summarize(lines: Iterable[str]) -> list[dict]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs="+", type=Path)
+    parser.add_argument("--observations", type=Path, help="reviewed scene, input, quality and optional network evidence CSV")
     args = parser.parse_args(argv)
     rows = []
     for path in args.logs:
@@ -114,6 +117,11 @@ def main(argv: list[str] | None = None) -> None:
             rows.extend(dict(source=str(path), **trip) for trip in trips)
         except (OSError, ValueError) as error:
             parser.error(f"{path}: {error}")
+    if args.observations:
+        try:
+            attach(rows, args.observations)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     print(json.dumps(rows, indent=2))
 
 
