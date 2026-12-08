@@ -55,7 +55,7 @@ def test_mixed_clocks_invalid_order_and_missing_evidence_are_rejected(tmp_path, 
 
 
 @pytest.mark.parametrize("ticks,covered", [(299_999_999, False), (300_000_000, True), (310_000_000, True)])
-def test_reviewed_movement_window_uses_local_ticks_without_delaying_usability(tmp_path, ticks, covered):
+def test_movement_window_uses_local_ticks_without_delaying_usability(tmp_path, ticks, covered):
     row = trip(str(tmp_path / "player.log"))
     row["freq"] = 10_000_000
     start = 2**55
@@ -107,7 +107,7 @@ def test_cli_keeps_movement_evidence_with_its_own_attempt(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("next_tick,crosses", [(200, True), (25_000, True), (30_500, True), (30_501, False)])
-def test_next_local_request_bounds_reviewed_window_even_when_unfinished(tmp_path, next_tick, crosses):
+def test_next_local_request_bounds_movement_window_even_when_unfinished(tmp_path, next_tick, crosses):
     source = str(tmp_path / "player.log")
     row = trip(source)
 
