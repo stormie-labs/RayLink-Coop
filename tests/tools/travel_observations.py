@@ -3,7 +3,7 @@
 Optional movement_start and movement_end mark one continuous reviewed movement
 and turn recording. duration_ms preserves the raw span. at_least_30s credits
 only a successful attempt whose recording ends before the next observed attempt.
-Frame stalls, traffic, RAM and VRAM still need separate capture review.
+Check frame stalls, traffic, RAM and VRAM separately in the capture.
 """
 import csv
 from collections import defaultdict
