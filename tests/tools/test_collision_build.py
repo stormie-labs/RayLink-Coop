@@ -3,7 +3,7 @@ import os
 import shutil
 import subprocess
 
-from native_slice import ROOT, build, definition, scratch
+from native_slice import ROOT, build, declaration, definition, scratch
 from collision_load_probe import load_probe
 
 
@@ -74,6 +74,7 @@ template<class T> void xr_free(T*& p) { free(p); p=nullptr; }
 #define CFREE xr_free
 #define CALLOC(type,n) xr_alloc<type>(n)
 #include "opcode.h"
+#include "CollisionModel.h"
 inline std::mutex logLock;
 inline std::vector<std::string> messages;
 inline void Msg(const char* fmt,...) {
@@ -136,7 +137,7 @@ int main(int,char** argv) {
         if (outside) assert(model.Build(create));
         else {
             LevelBuild scope(collision_load::LoadTimes{});
-            assert(model.Build(create,&scope));
+            assert(model.BuildWithContext(create,&scope));
             const char* expected=deny ? "allocation" : budget ? "budget" : *argv[1]=='1' ? "used" : "off";
             assert(!strcmp(scope.centers,expected));
         }
@@ -165,10 +166,16 @@ int main(int,char** argv) {
 
 def test_first_query_is_distinct_from_teardown_and_wait():
     src = ROOT / "engine/src/xrCDB"
-    methods = "\n".join(definition(src / "xrCDB.cpp", "void MODEL::" + name + "(")
-                        for name in ("PublishTree", "WaitForTree"))
-    sync = definition(src / "xrCDB.h", "void syncronize(")
-    unit = WAIT.replace("@SYNC@", sync).replace("@METHODS@", methods)
+    # Isolate scheduling with a controllable wait. The full BuildTree path
+    # (including the placement of this final store) runs in the loader probe.
+    tree = definition(src / "xrCDB.cpp", "void MODEL::BuildTree(")
+    publication = declaration(tree, "status = tree->firstQuery.load()")
+    methods = definition(src / "xrCDB.cpp", "void MODEL::WaitForTree(")
+    sync = "\n".join(definition(src / "xrCDB.h", "void " + name + "(")
+                     for name in ("Synchronize", "syncronize"))
+    destroy = definition(src / "xrCDB.cpp", "MODEL::~MODEL()")
+    unit = WAIT.replace("@PUBLISH@", publication)
+    unit = unit.replace("@SYNC@", sync).replace("@METHODS@", methods).replace("@DESTROY@", destroy)
     with scratch("collision_wait") as work:
         source = work / "wait.cpp"
         source.write_text(unit, encoding="utf-8")
@@ -203,35 +210,53 @@ void Msg(const char* fmt,...) {
 struct MODEL {
     enum { S_READY,S_INIT,S_BUILD,S_TIMED_READY };
     std::atomic<u32> status{S_BUILD};
-    std::atomic<u64> firstQuery{};
+    struct Tree { std::atomic<u64> firstQuery{}; bool submitted{}; } owned;
+    int tris_count{},verts_count{};
+    int *tris{},*verts{};
+    ~MODEL();
+    Tree* tree = &owned;
     struct {
         unsigned calls{};
         std::promise<void> blocked,finish;
-        void wait() { ++calls; blocked.set_value(); finish.get_future().wait(); }
+        void wait() { ++calls; if (!tail) { blocked.set_value(); finish.get_future().wait(); } }
+        bool tail{};
     } async_cform_load;
-    void PublishTree();
-    void WaitForTree(bool,bool);
+    void PublishTree() { @PUBLISH@ }
+    void WaitForTree(u32,bool);
     @SYNC@
 };
 @METHODS@
+// Publication can precede the worker returning to its task group. Check the
+// owner is held through that tail even if nobody ever waited for the build.
+#define CDELETE(p) do { if ((p)->submitted && !async_cform_load.calls) ExitProcess(92); } while(false)
+#define CFREE(p) ((void)0)
+@DESTROY@
 int main() {
+    {
+        MODEL published;
+        published.tree->submitted=true;
+        published.async_cform_load.tail=true;
+        published.PublishTree();
+        published.syncronize();
+        assert(!published.async_cform_load.calls);
+    }
     MODEL plain;
     plain.PublishTree();
     plain.syncronize();
     assert(!records && !plain.async_cform_load.calls && plain.status==MODEL::S_READY);
     for (bool teardown:{false,true}) {
         MODEL ready;
-        ready.firstQuery=collision_load::Tick();
+        ready.tree->firstQuery=collision_load::Tick();
         ready.PublishTree();
         auto before=records;
-        ready.syncronize(teardown);
+        ready.Synchronize(teardown);
         ready.syncronize();
         assert(records==before+1 && !ready.async_cform_load.calls && ready.status==MODEL::S_READY);
         assert(report.find(teardown ? "consumer=teardown" : "consumer=query")!=std::string::npos);
         assert(report.find("wait_ms=0.000")!=std::string::npos);
     }
     MODEL pending;
-    pending.firstQuery=collision_load::Tick();
+    pending.tree->firstQuery=collision_load::Tick();
     auto task=std::async(std::launch::async,[&]{ pending.syncronize(); });
     pending.async_cform_load.blocked.get_future().wait();
     Sleep(12);
@@ -244,7 +269,7 @@ int main() {
     assert(std::stod(report.substr(report.find("wait_ms=")+8))>0);
 
     MODEL concurrent;
-    concurrent.firstQuery=collision_load::Tick();
+    concurrent.tree->firstQuery=collision_load::Tick();
     concurrent.PublishTree();
     std::promise<void> release;
     auto go=release.get_future().share();
