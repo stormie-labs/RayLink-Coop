@@ -26,11 +26,13 @@ def test_only_the_parallel_gc_task_marks_the_steps():
     assert game_thread.index("secondary_tasks.run(LuaGC)") < game_thread.index("seqFrameMT.Process")
 
 
-def check_joined_drain(body: str) -> None:
-    # Only the two timing scopes may separate the join and the drain.
-    match = re.search(r"secondary_tasks\.wait\(\);\s*"
-                      r"(?:}\s*\{\s*RL_FRAME_SPAN\(Sound\);\s*)?"
-                      r"(script_sound_deferred::drain\(\);)", body)
+def check_joined_drain(body: str, *, timed: bool) -> None:
+    join = r"secondary_tasks\.wait\(\);\s*"
+    drain = r"script_sound_deferred::drain\(\);"
+    if timed:
+        join = r"\{\s*RL_FRAME_SPAN\(Join\);\s*" + join + r"}\s*"
+        drain = r"\{\s*RL_FRAME_SPAN\(Sound\);\s*" + drain
+    match = re.search(join + drain, body)
     assert match, "deferred sounds must drain immediately after the task join"
     assert body.count("script_sound_deferred::drain();") == 1
 
@@ -38,7 +40,7 @@ def check_joined_drain(body: str) -> None:
 @pytest.mark.parametrize("function", ["on_idle", "Run"])
 def test_drain_follows_frame_and_shutdown_joins(function):
     body = definition(ENGINE / "device.cpp", f"void CRenderDevice::{function}()")
-    check_joined_drain(body)
+    check_joined_drain(body, timed=function == "on_idle")
 
 
 @pytest.mark.parametrize("debug", [False, True], ids=["release", "debug"])
@@ -46,7 +48,7 @@ def test_sound_finalization_on_gc_and_ordinary_threads(tmp_path, debug):
     fixture = (Path(__file__).parent / "fixtures/script_sound_gc.cpp").read_text(encoding="utf-8")
     destructor = definition(GAME / "script_sound.cpp", "CScriptSound::~CScriptSound()")
     idle = definition(ENGINE / "device.cpp", "void CRenderDevice::on_idle()")
-    check_joined_drain(idle)
+    check_joined_drain(idle, timed=True)
     # The fixture joins its own worker. Preserve everything up to the next frame step,
     # including both timing scopes, and remove only the join already performed.
     start = idle.index("RL_FRAME_SPAN(Join);")
