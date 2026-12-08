@@ -17,7 +17,8 @@ const char* getShaderPath() { return "r3\\"; }
 struct IReader {
     std::string text;
     void* pointer() { return text.data(); }
-    int length() { return int(text.size()); }
+    bool invalid{};
+    int length() { return invalid ? -1 : int(text.size()); }
 } reader;
 struct {
     int opens{}, lists{};
@@ -28,7 +29,8 @@ struct {
         ++opens;
         return reader.text.empty() ? nullptr : &reader;
     }
-    void r_close(IReader*&) {}
+    unsigned closes{};
+    void r_close(IReader*&) { ++closes; }
     void update_path(string_path& out, const char*, const char* path) { strcpy_s(out, path); }
     void file_list(std::string&, const char*, int, const char*) { ++lists; }
 } FS;
@@ -62,6 +64,13 @@ int main() {
     const char* package = "r3\\objects\\r4\\example_2.ps\\package";
     assert(native(data, size) == package);
     reader.text = "@HASH@\nfloat4\tposition_w\t: TEXCOORD2;\n";
+    reader.invalid = true;
+    try {
+        if (native(data, size) != package || FS.closes != 1) return 16;
+    } catch (const std::exception&) { return 17; }
+    reader.invalid = false;
+    --FS.opens;
+    --FS.lists;
     assert(native(data, size-1) == package);
     assert(legacy(data, size) == package);
     assert(FS.opens == 2 && FS.lists == 3 && hashed.empty());
