@@ -27,10 +27,11 @@ int main(int argc, char** argv)
     static constexpr char source[] = R"(
         cbuffer Transform : register(b0) { float4 shift; };
         cbuffer Tint : register(b3) { float4 tint; };
+        cbuffer Accent : register(b12) { float4 accent; };
         Texture2D<float4> image : register(t7);
         SamplerState sampleColor : register(s2);
         float4 vs(float2 p : POSITION) : SV_Position { return float4(p,0.5,1) + shift; }
-        float4 ps() : SV_Target { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
+        float4 ps() : SV_Target { return image.Sample(sampleColor, float2(0.5,0.5)) * tint + accent; }
         float4 motion() : SV_Target2 { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
         struct Varying { float4 position : SV_Position; float3 color : COLOR; };
         Varying instances(float2 p : POSITION, uint id : SV_InstanceID) {
@@ -182,7 +183,7 @@ int main(int argc, char** argv)
         scene.PSSetShader(pixel.Get(),nullptr,0);
     }
     // Bracket each draw with one descriptor. The distance between handles
-    // counts actual resource descriptors copied to the visible heap.
+    // counts actual resource descriptors written to the visible heap.
     {
         constexpr auto heap = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         const UINT step = device->GetDescriptorHandleIncrementSize(heap);
@@ -197,8 +198,9 @@ int main(int argc, char** argv)
         D3D12_GPU_DESCRIPTOR_HANDLE before{};
         OK(recorder.Bindings().Table(heap, &marker, 1, &before));
         const auto generation = recorder.BindingGeneration();
-        const UINT copies[] = {3, 1, 1, 1, 1, 1, 0, 0};
-        const UINT expected[] = {0xff00ff00u, 0xff0000ffu, 0, 0xff00ff00u, 0, 0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
+        // One VS constant, two packed PS constants (b3 and b12), one image.
+        const UINT descriptors[] = {4, 2, 2, 2, 3, 3, 0, 0};
+        const UINT expected[] = {0xff00ff00u, 0xff0000ffu, 0, 0xff00ff00u, 0xff0000ffu, 0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
         UINT64 measured[8]{};
         for (UINT i = 0; i < 8; ++i)
         {
@@ -213,6 +215,8 @@ int main(int argc, char** argv)
             }
             Buffer* cb = i == 2 ? nullptr : shadow.Get();
             ShaderResourceView* imageView = i == 4 ? nullptr : srv.Get();
+            Buffer* accent = i == 4 ? first.Get() : nullptr;
+            scene.PSSetConstantBuffers(12, 1, &accent);
             scene.PSSetConstantBuffers(3, 1, &cb);
             scene.PSSetShaderResources(7, 1, &imageView);
             scene.Draw(3, 0);
@@ -229,9 +233,9 @@ int main(int argc, char** argv)
         UINT pixels[64]{};
         OK(dx12::native::Texture::ReadPixels(read.Get(), target->Native()->GetDesc(), 0, pixels, sizeof(pixels), 32, 0));
         for (UINT i = 0; i < 64; ++i) CHECK(pixels[i] == expected[i % 8]);
-        std::printf("Mixed stage descriptor copies: CBV change %llu, SRV change %llu, unchanged %llu\n",
+        std::printf("Mixed stage descriptors: CBV change %llu, CBV and SRV change %llu, unchanged %llu\n",
             measured[1], measured[4], measured[6]);
-        for (UINT i = 0; i < 8; ++i) CHECK(measured[i] == copies[i]);
+        for (UINT i = 0; i < 8; ++i) CHECK(measured[i] == descriptors[i]);
         scene.PSSetConstantBuffers(3, 1, tint.GetAddressOf());
         scene.RSSetViewports(1, &viewport);
     }

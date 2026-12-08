@@ -73,6 +73,23 @@ int main()
     CHECK(frame.Table(type, &sampler, 1, &reused) == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
     CHECK(FAILED(frame.Table(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, pair, 1, &reused)));
     OK(frame.Table(desc.Type, pair, 1, &reused));
+    const UINT stride = device->GetDescriptorHandleIncrementSize(desc.Type);
+    const D3D12_CONSTANT_BUFFER_VIEW_DESC constants[] = {view, {}, {fallback, 256}};
+    D3D12_GPU_DESCRIPTOR_HANDLE direct{};
+    CHECK(frame.ConstantTable(constants, 3, nullptr) == E_POINTER);
+    CHECK(frame.ConstantTable(nullptr, 3, &direct) == E_INVALIDARG);
+    CHECK(frame.ConstantTable(constants, 0, &direct) == E_INVALIDARG);
+    OK(frame.ConstantTable(constants, 3, &direct));
+    CHECK(direct.ptr == reused.ptr + stride);
+    OK(frame.Table(desc.Type, pair, 1, &reused));
+    CHECK(reused.ptr == direct.ptr + 3ull * stride);
+    std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rest(65536 - 9, resource);
+    OK(frame.Table(desc.Type, rest.data(), static_cast<UINT>(rest.size()), &reused));
+    CHECK(frame.ConstantTable(constants, 2, &direct) == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+    CHECK(!direct.ptr && frame.HasResourceSlot());
+    OK(frame.ConstantTable(constants, 1, &direct));
+    CHECK(!frame.HasResourceSlot());
+    CHECK(frame.Table(desc.Type, pair, 1, &reused) == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
     OK(list->Close());
     // No commands were submitted. Both heaps and the upload pages can be reused immediately.
     frame.Reset();
@@ -84,6 +101,8 @@ int main()
     CHECK(s.ptr && reused.ptr == s.ptr);
     OK(frame.Table(desc.Type, pair, 1, &reused));
     CHECK(reused.ptr == a.ptr);
+    OK(frame.ConstantTable(constants, 3, &direct));
+    CHECK(direct.ptr == a.ptr + stride);
     OK(device->GetDeviceRemovedReason());
     std::puts("WARP upload pages, descriptor tables, exhaustion and reuse passed");
 }
