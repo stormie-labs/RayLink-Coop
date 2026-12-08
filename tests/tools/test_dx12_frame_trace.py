@@ -5,15 +5,37 @@ import sys
 
 from dx12_trace_summary import select, summarize
 
-from native_slice import ROOT, build, scratch
+from native_slice import ROOT, build, definition, scratch
+
+DX12 = ROOT / "engine/src/Layers/xrRenderDX12"
+
+
+def test_sun_call_boundaries():
+    sun = DX12.parent / "xrRender/R_sun.cpp"
+    render = definition(DX12.parent / "xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render()")
+    start = render.index("render_sun_cascades();")
+    blend = "Target->accum_direct_blend();"
+    code = SUN.replace("// SUN_PASS", render[start:render.index(blend, start) + len(blend)])
+    code += definition(sun, "void CRender::render_sun_cascades()") + "\n"
+    code += definition(sun, "void CRender::render_sun_cascade(") + "\n"
+    with scratch("sun-boundaries") as work:
+        unit = work / "sun.cpp"
+        unit.write_text(code, encoding="utf-8")
+        for mode in ("native", "legacy"):
+            flags = "cl /nologo /EHsc /std:c++17 /W4 /WX"
+            if mode == "native":
+                flags += " /DRAYLINK_DX12"
+            exe = build(work, flags, [unit], work / (mode + ".exe"), [DX12])
+            subprocess.run([exe], cwd=work, check=True, timeout=15)
 
 
 def test_frame_trace():
     with scratch("frame-trace") as work:
         unit = work / "trace.cpp"
-        unit.write_text(PROBE, encoding="utf-8")
-        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "trace.exe",
-                    [ROOT / "engine/src/Layers/xrRenderDX12"])
+        mark = definition(DX12 / "Device.cpp", "void MarkPass(")
+        unit.write_text(PROBE.replace("// MARK_PASS", mark), encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX /DRAYLINK_DX12", [unit],
+                    work / "trace.exe", [DX12])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
         files = list(work.glob("frame_probe_*.csv"))
         assert len(files) == 1
@@ -27,6 +49,21 @@ def test_frame_trace():
         assert rows[0]["opaque_dynamic_sort_us"] == 420 and rows[0]["opaque_sort_wait_us"] == 13
         assert rows[1]["opaque_pso_creates"] == 0
         assert rows[2]["opaque_pso_creates"] == -1
+        assert [row["sun_passes"] for row in rows[:3]] == [2, 1, 0]
+        assert [row["sun_far_restores"] for row in rows[:3]] == [1, 0, -1]
+        assert rows[0]["sun_blend_calls"] == 2 and rows[0]["sun_blend_us"] == 3
+        assert rows[0]["sun_rays_us"] == 1
+        for cascade in ("near", "middle", "far"):
+            assert rows[0][f"sun_{cascade}_calls"] == 2
+            for stage in ("prepare", "traverse", "capture", "map", "accum"):
+                field = f"sun_{cascade}_{stage}_us"
+                assert rows[0][field] >= 0 and rows[2][field] == -1
+        for index, cascade in enumerate(("near", "middle", "far")):
+            for offset, stage in enumerate(("prepare", "traverse", "capture", "map", "accum"), 1):
+                assert rows[3][f"sun_{cascade}_{stage}_us"] == 10 * index + offset
+        assert rows[1]["sun_far_map_us"] == 0 and rows[1]["sun_far_capture_us"] == -1
+        assert rows[1]["sun_blend_calls"] == 0 and rows[1]["sun_blend_us"] == -1
+        assert rows[2]["sun_near_calls"] == -1 and rows[2]["sun_blend_calls"] == -1
         assert rows[-1]["fence"] == 0 and rows[-1]["sun_gpu_us"] == -1
         for row in rows[:-1]:
             assert row["fence"] == row["frame"] + 100
@@ -62,6 +99,70 @@ def test_frame_trace():
                 assert record["fence_wait_delta_us"] == "7"
 
 
+SUN = r"""
+#include "SunWork.h"
+#include <array>
+#include <cassert>
+#define PROF_EVENT(x)
+using u32=unsigned;
+struct light { light* _get(){return this;} };
+struct { light sun_adapted; } Lights;
+struct { int mView{},mProject{}; } Device;
+struct { void set_xform_world(int){} void set_xform_view(int){} void set_xform_project(int){} } RCache;
+enum { PHASE_SMAP, SE_SUN_NEAR, SE_SUN_MIDDLE, SE_SUN_FAR };
+int corners,facetable,Fidentity,step;
+struct CRender;
+namespace sun {
+struct Graph {
+    void traverse(int,int,int,int){assert(step++%5==1);}
+    void r_dsgraph_capture(bool a,bool b){assert(!a && b && step++%5==2);}
+};
+struct cascade { bool reset_chain{}; int rays{},cull_frustum{},cull_COP{},cull_xform{},xform{},bias{}; Graph GMCascade; };
+void prepare_sun_rays(int,int,int){step=0;}
+void draw_shadow_map(CRender&,unsigned i,light&){
+    RL_SUN_SCOPE(cascades[i].map);
+    assert(i==unsigned(step/5) && step++%5==3);
+}
+void report_history(int){}
+}
+struct TargetStub {
+    int farSun{};
+    bool need_to_render_sunshafts(){return false;}
+    void phase_accumulator(){}
+    void accum_direct_cascade(int,int,int,int){assert(step++%5==4);}
+    void increment_light_marker(){assert(step==15);}
+    void accum_direct_blend(){++step;}
+};
+struct CRender {
+    int phase{},pOutdoorSector{};
+    std::array<sun::cascade,3> m_sun_cascades{};
+    TargetStub storage,*Target=&storage;
+    void render_sun_cascades();
+    void render_sun_cascade(unsigned);
+    void run(){ // SUN_PASS
+    }
+};
+static void prepare_sun_cascade(CRender&,unsigned i){assert(i==unsigned(step/5) && step++%5==0);}
+int main(){
+    CRender render;
+    render.run();
+    assert(step==16);
+    dx12::sun_work::Work w;
+    dx12::sun_work::Mark(&w,true);
+    render.run();
+    dx12::sun_work::Mark(&w,false);
+    assert(step==16);
+#ifdef RAYLINK_DX12
+    assert(w.rays.calls==1 && w.blend.calls==1);
+    for(auto& c:w.cascades)
+        assert(c.prepare.calls==1 && c.traverse.calls==1 && c.capture.calls==1 &&
+               c.map.calls==1 && c.accum.calls==1);
+#else
+    assert(!w.rays.calls && !w.blend.calls);
+#endif
+}
+"""
+
 PROBE = r"""
 #include "FrameTrace.h"
 #include <cassert>
@@ -76,7 +177,63 @@ struct {
 } FS;
 #include "../../xrEngine/frame_trace_output.h"
 using namespace dx12::trace;
+namespace dx12 {
+struct FakeGpu {
+    bool samplePasses = false;
+    struct Recorder {
+        Recorder& Frames() { return *this; }
+        void MarkPass(native::Pass, bool) {}
+    } recorder;
+} *gpu = nullptr;
+// MARK_PASS
+}
+
+void measureSun(unsigned frame) {
+    using namespace dx12::sun_work;
+    constexpr auto pass = dx12::native::Pass::Sun;
+    assert(!current);
+    if (frame == 1) {
+        for (unsigned view=0; view<2; ++view) {
+            dx12::MarkPass(pass, true);
+            assert(current);
+            current->rays.Add(400);
+            current->blend.Add(1250);
+            for (unsigned i=0; i<3; ++i) {
+                RL_SUN_MEASURE(cascades[i].prepare, (void)0);
+                RL_SUN_MEASURE(cascades[i].traverse, (void)0);
+                RL_SUN_MEASURE(cascades[i].capture, (void)0);
+                RL_SUN_MEASURE(cascades[i].map, (void)0);
+                RL_SUN_SCOPE(cascades[i].accum);
+            }
+            if (view) Restored(2);
+            std::thread worker([] {
+                assert(!current);
+                RL_SUN_SCOPE(blend);
+                Restored(2);
+            });
+            worker.join();
+            dx12::MarkPass(pass, false);
+            assert(!current);
+        }
+    } else if (frame == 2) {
+        dx12::MarkPass(pass, true);
+        current->cascades[2].map.Add(0);
+        dx12::MarkPass(pass, false);
+    } else if (frame == 4) {
+        dx12::MarkPass(pass, true);
+        for (unsigned i=0; i<3; ++i) {
+            auto& c = current->cascades[i];
+            unsigned us = 10*i;
+            for (auto* sample : {&c.prepare, &c.traverse, &c.capture, &c.map, &c.accum})
+                sample->Add(++us * 1000);
+        }
+        dx12::MarkPass(pass, false);
+    }
+}
 int main() {
+    dx12::MarkPass(dx12::native::Pass::Sun, true);
+    assert(!dx12::sun_work::current);
+    dx12::MarkPass(dx12::native::Pass::Sun, false);
     Capture<2, 1> c;
     assert(!c.Begin() && !c.Current());
     assert(c.Request() && !c.Request());
@@ -115,6 +272,7 @@ int main() {
         BeginFrame();
         auto* row = capture.Current();
         assert(row);
+        measureSun(frame);
         if (pending) {
             gpu.markedUs = 4100;
             gpu.submission = frame - 1 + 100;

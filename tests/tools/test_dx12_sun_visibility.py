@@ -20,6 +20,7 @@ def test_camera_rays_are_rebuilt_once_per_view_before_serial_cascades():
     render = ROOT / "engine/src/Layers/xrRender"
     source = render / "R_sun.cpp"
     code = r"""
+#include "SunWork.h"
 #include <cassert>
 #include <cmath>
 #include <vector>
@@ -102,5 +103,6 @@ int main() {
     with scratch("sun-view") as work:
         unit = work / "rays.cpp"
         unit.write_text(code, encoding="utf-8")
-        exe = build(work, "cl /nologo /EHsc /std:c++17 /O2 /W4 /WX", [unit], work / "rays.exe")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /O2 /W4 /WX", [unit], work / "rays.exe",
+                    [render.parent / "xrRenderDX12"])
         subprocess.run([exe], cwd=work, check=True, timeout=15)

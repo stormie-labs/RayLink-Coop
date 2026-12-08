@@ -156,11 +156,13 @@ def test_shadow_map_submission_order_on_both_paths():
             flags = "cl /nologo /EHsc /std:c++17 /W4 /WX"
             if native:
                 flags += " /DRAYLINK_DX12"
-            exe = build(work, flags, [unit], work / ("native.exe" if native else "legacy.exe"))
+            exe = build(work, flags, [unit], work / ("native.exe" if native else "legacy.exe"),
+                        [source.parents[1] / "xrRenderDX12"])
             subprocess.run([exe], cwd=work, check=True, timeout=15)
 
 
 SUBMISSION = r"""
+#include "SunWork.h"
 #include <cassert>
 #include <vector>
 using u32=unsigned;
@@ -209,6 +211,10 @@ struct ShadowPass {
 """
 SUBMISSION_CHECKS = r"""
 int main() {
+#ifdef RAYLINK_DX12
+    dx12::sun_work::Work trace;
+    dx12::sun_work::Mark(&trace,true);
+#endif
     CRender r;
     light source;
     auto& q=r.m_sun_cascades[1].GMCascade.RGraph;
@@ -239,6 +245,11 @@ int main() {
     assert(source.X.D.transluent);
 #ifdef RAYLINK_DX12
     assert(events==std::vector<int>({12,1,2,3,4,6,7,8,9}));
+    assert(trace.cascades[2].map.calls==1 && trace.farRestores==0);
+    hit=true;
+    draw_shadow_map(r,2,source);
+    assert(trace.cascades[2].map.calls==2 && trace.farRestores==1);
+    dx12::sun_work::Mark(&trace,false);
 #else
     assert(events==std::vector<int>({1,2,3,4,6,7,8}));
 #endif
