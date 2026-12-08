@@ -22,7 +22,10 @@ struct IReader {
 } reader;
 struct {
     int opens{}, lists{};
+    IReader variants;
     IReader* r_open(const char*, const char* path) {
+        if (std::string(path) == "r3\\example.ps.dx12.variants")
+            return variants.text.empty() ? nullptr : &variants;
         const std::string expected = opens < 4 ? "r3\\example.ps.dx12" :
             opens == 4 ? "r3\\example_2.vs.dx12" : "r3\\shadow_direct_tree.vs.dx12";
         assert(std::string(path) == expected);
@@ -78,6 +81,14 @@ int main() {
     auto expected = source;
     expected[expected.find("float4\t")+5] = '3';
     assert(hashed == expected && FS.lists == 3);
+    const auto primary = reader.text;
+    reader.text.replace(0, 64, 64, '0');
+    FS.variants.text = "@HASH@\r\n";
+    assert(native(data, size) == "shaders_cache\\r4_dx12\\example_2.ps\\options");
+    assert(hashed == expected);
+    --FS.opens;
+    reader.text = primary;
+    FS.variants.text = "invalid";
     psDeviceFlags2.generated = true;
     assert(legacy(data, size) == "shaders_cache\\r4\\example_2.ps\\options" && hashed == source);
     assert(native(data, size) == "shaders_cache\\r4_dx12\\example_2.ps\\options" && hashed == expected);
