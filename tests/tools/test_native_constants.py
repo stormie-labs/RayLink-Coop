@@ -145,7 +145,7 @@ class ConstantWrites(unittest.TestCase):
                               "\n#endif\n", encoding="utf-8")
             for mode in ("", "/DRAYLINK_DX12"):
                 with self.subTest(mode=mode):
-                    exe = work / "writes.exe"
+                    exe = work / ("writes_dx12.exe" if mode else "writes.exe")
                     build(work, "cl /nologo /EHsc /std:c++17 /O2 " + mode,
                           [source], exe, [dx, layers / "xrRenderDX12"])
                     subprocess.run([exe], check=True, timeout=30)
