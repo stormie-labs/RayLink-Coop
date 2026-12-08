@@ -165,6 +165,146 @@ for _, mode in ipairs({ "client", "host" }) do
 	end
 end
 
+for _, set in ipairs(modes.names()) do
+	boot("host", set)
+	load_script_file("coop_route_frames")
+	local dev = { frame = 100 }
+	device = function() return dev end
+	local site = {}
+	function site.child(n)
+		TICK = TICK + 10
+		if n > 0 then return site.child(n - 1) end
+		return nil, 7, nil
+	end
+	function site.outer()
+		TICK = TICK + 5
+		return site.child(1)
+	end
+	function site.broken() TICK = TICK + 3; error("same error", 0) end
+	function site.cross() TICK = TICK + 8; dev.frame = dev.frame + 1 end
+	coop_mode.timing_sites[site] = { child = "child", outer = "outer", broken = "broken", cross = "cross" }
+	local lines = {}
+	local function write(line) lines[#lines + 1] = line end
+	check(not coop_route.timing_frames(3601), set .. ": bounded frame count")
+	check(coop_route.timing_frames(3), set .. ": arm next three device frames")
+	site.child(0) -- arming frame, excluded
+	dev.frame = 101
+	local function inspect(...) return select("#", ...), select(2, ...) end
+	local n, middle = inspect(site.outer())
+	check(n == 3 and middle == 7, set .. ": nested return values including nil")
+	local ok, err = pcall(site.broken)
+	check(not ok and err == "same error", set .. ": failed call unwinds and preserves error")
+	site.cross()
+	dev.frame = 103
+	site.child(0)
+	check(not coop_route.print_timing_frames(write) and #lines == 0, set .. ": no dump during last frame")
+	dev.frame = 104
+	check(coop_route.print_timing_frames(write), set .. ": export after window")
+	local text = table.concat(lines, "\n")
+	local function has(s) return text:find("[coop-lua-frame] " .. s, 1, true) ~= nil end
+	check(has("begin first=101 last=103") and has("end"), set .. ": delimited window")
+	check(has("frame frame=101 calls=4 self_us=28.000 omitted=0 dropped=0 crossed=1"), set .. ": no double counting")
+	check(has("row frame=101 group=mode key_hex=6368696c64 key_cut=0 calls=2 inclusive_us=20.000 self_us=20.000"),
+		set .. ": recursion counts both calls and one inclusive interval")
+	check(has("row frame=101 group=mode key_hex=6f75746572 key_cut=0 calls=1 inclusive_us=25.000 self_us=5.000"),
+		set .. ": parent excludes measured children")
+	check(has("frame frame=102 calls=0 self_us=0.000 omitted=0 dropped=0 crossed=1"),
+		set .. ": the return frame is partial too")
+	check(has("frame frame=103 calls=1 self_us=10.000"), set .. ": last frame included")
+	coop_route.timing_reset()
+	check(not coop_route.print_timing_frames(write), set .. ": reset discards previous window")
+	check(coop_route.timing_frames(2), set .. ": another window")
+	coop_route.timing_frames(0)
+	dev.frame = 105
+	check(not coop_route.print_timing_frames(write), set .. ": stopping before the first frame has no invalid range")
+	check(coop_route.timing_frames(10), set .. ": arm a partial window")
+	dev.frame = 106
+	site.child(0)
+	dev.frame = 107
+	site.child(0)
+	coop_route.timing_frames(0)
+	check(not coop_route.print_timing_frames(write), set .. ": even a frozen window waits for the next frame")
+	dev.frame = 108
+	lines = {}
+	check(coop_route.print_timing_frames(write) and lines[1] == "[coop-lua-frame] begin first=106 last=106" and #lines == 4,
+		set .. ": early stop excludes the unfinished last frame")
+	coop_route.timing_frames(false)
+	check(coop_route.timing() and not coop_route.print_timing_frames(write), set .. ": cancel preserves aggregate only")
+	device = nil
+	check(not coop_route.timing_frames(2), set .. ": no substitute for missing engine frame")
+	coop_route.timing(false)
+end
+
+boot("client", modes.names()[1])
+load_script_file("coop_route_frames")
+local dev = { frame = 500 }
+device = function() return dev end
+local sites, names = {}, {}
+for i = 1, 1025 do
+	sites[i] = function() TICK = TICK + i end
+	names[i] = i == 1024 and string.rep("a", 900) .. "\n%" or tostring(i)
+end
+coop_mode.timing_sites[sites] = names
+check(coop_route.timing_frames(1), "client arms a bounded report")
+dev.frame = 501
+for i = 1, 1025 do sites[i]() end
+dev.frame = 502
+local lines = {}
+coop_route.print_timing_frames(function(line) lines[#lines + 1] = line end)
+check(#lines == 8 and lines[2]:find("calls=1024 self_us=524800.000 omitted=1019 dropped=1 crossed=0", 1, true),
+	"top five, omitted buckets and hard cap losses are distinct")
+check(#lines[3] < 900 and lines[3]:find("key_cut=1 calls=1 inclusive_us=1024.000", 1, true),
+	"largest self time first and long source labels explicitly truncated")
+coop_route.timing(false)
+
+-- A coroutine suspended under pcall can return after another stack has run.
+-- Its elapsed interval overlaps that stack and must be excluded.
+local yielding = {
+	wait = function() coroutine.yield(); TICK = TICK + 1 end,
+	work = function() TICK = TICK + 4 end,
+}
+coop_mode.timing_sites = { [yielding] = { wait = "wait", work = "work" } }
+check(coop_route.timing_frames(1), "arm coroutine case")
+dev.frame = 503
+local co = coroutine.create(yielding.wait)
+check(coroutine.resume(co), "suspend measured coroutine")
+yielding.work()
+check(coroutine.resume(co), "resume measured coroutine")
+dev.frame = 504
+lines = {}
+coop_route.print_timing_frames(function(line) lines[#lines + 1] = line end)
+check(lines[2]:find("calls=1 self_us=4.000 omitted=0 dropped=1 crossed=0", 1, true),
+	"overlapping coroutine interval is marked dropped")
+check(coop_route.timing_frames(5), "arm a multi-frame gap")
+dev.frame = 505
+co = coroutine.create(yielding.wait)
+check(coroutine.resume(co), "long call starts")
+dev.frame = 507
+yielding.work() -- detaches the suspended stack before its eventual return
+dev.frame = 508
+check(coroutine.resume(co), "long call ends")
+dev.frame = 510
+lines = {}
+check(coop_route.print_timing_frames(function(line) lines[#lines + 1] = line end), "multi-frame export")
+local marked = {}
+for _, line in ipairs(lines) do
+	local frame, crossed = line:match("frame frame=(%d+).* crossed=(%d+)")
+	if frame then marked[tonumber(frame)] = tonumber(crossed) end
+end
+check(marked[505] == 1 and marked[506] == 1 and marked[507] == 1 and marked[508] == 1 and marked[509] == 0,
+	"all and only touched frames are partial, including gaps and detached returns")
+check(coop_route.timing_frames(3), "arm unfinished call case")
+dev.frame = 511
+co = coroutine.create(yielding.wait)
+check(coroutine.resume(co), "call still outstanding at the end of the window")
+dev.frame = 515
+lines = {}
+coop_route.print_timing_frames(function(line) lines[#lines + 1] = line end)
+check(#lines == 5 and lines[2]:find("crossed=1") and lines[3]:find("crossed=1") and lines[4]:find("crossed=1"),
+	"an outstanding call marks the remainder through the last sampled frame")
+check(coroutine.resume(co), "late return after export is harmless")
+coop_route.timing(false)
+
 print("== route_timing_without_profile_timer")
 boot("client", modes.names()[1])
 profile_timer = nil

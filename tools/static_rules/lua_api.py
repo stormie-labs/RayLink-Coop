@@ -300,6 +300,8 @@ PUBLIC_LUA_API = frozenset({
     ("coop_mods_core", "on"),
     ("coop_mods_core", "publish"),
     ("coop_quests_core", "part"),
+    ("coop_route", "print_timing_frames"),  # docs/COOP_API.md, per-frame diagnostics for add-ons
+    ("coop_route", "timing_frames"),
     ("coop_quests_core", "set_part"),
     ("coop_srv_levels", "elsewhere_text"),
     ("coop_srv_levels_brain", "caches_now"),
