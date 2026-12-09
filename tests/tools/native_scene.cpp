@@ -415,12 +415,48 @@ int main(int argc, char** argv)
         scene.DrawIndexed(3,0,0);
         OK(scene.Status());
         CHECK(firstState && (firstState == bound.fixedState) == !disabled);
+        scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(bound.topology.values[0] == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        D3D11_RASTERIZER_DESC desc{};
+        desc.FillMode = D3D11_FILL_SOLID;
+        desc.CullMode = D3D11_CULL_NONE;
+        desc.DepthClipEnable = desc.ScissorEnable = TRUE;
+        ComPtr<RasterizerState> raster;
+        OK(scene.CreateRasterizerState(&desc,&raster));
+        const RECT clip{1,1,4,4};
+        scene.RSSetScissorRects(1,&clip);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(bound.scissors.values[0].right == LONG_MAX);
+        scene.RSSetState(raster.Get());
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(!std::memcmp(bound.scissors.values,&clip,sizeof(clip)));
+        scene.RSSetState(nullptr);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(bound.scissors.values[0].right == LONG_MAX);
+        scene.RSSetScissorRects(0,nullptr);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        const auto beforeStencil = bound.fixedState;
         scene.OMSetDepthStencilState(nullptr, 17);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(beforeStencil != bound.fixedState && bound.stencil.values[0] == 17);
+        const auto beforeBlend = bound.fixedState;
         scene.OMSetBlendState(nullptr, red, UINT_MAX);
         scene.Draw(3,0);
         OK(scene.Status());
-        CHECK(firstState != bound.fixedState);
-        CHECK(bound.stencil.values[0] == 17 && !std::memcmp(bound.blend.values, red, sizeof(red)));
+        CHECK(beforeBlend != bound.fixedState && !std::memcmp(bound.blend.values, red, sizeof(red)));
+        const auto unchanged = bound.fixedState;
+        scene.OMSetBlendState(nullptr, red, UINT_MAX);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK((unchanged == bound.fixedState) == !disabled);
         scene.OMSetDepthStencilState(nullptr, 0);
         scene.OMSetBlendState(nullptr, nullptr, UINT_MAX);
         // Change just the pixel shader while the previous material is cached.
@@ -432,6 +468,31 @@ int main(int argc, char** argv)
         CHECK(!drawColor(0xff0000ffu, green));
         scene.PSSetShader(pixel.Get(),nullptr,0);
         CHECK(!drawColor(0xff00ff00u));
+    }
+    // A view can outlive a change of its backing image within one recording.
+    {
+        ComPtr<Image> alternate;
+        ComPtr<RenderTargetView> clearAlternate;
+        OK(scene.CreateTexture2D(&image,nullptr,&alternate));
+        OK(scene.CreateRenderTargetView(alternate.Get(),nullptr,&clearAlternate));
+        scene.ClearRenderTargetView(rtv.Get(),red);
+        scene.ClearRenderTargetView(clearAlternate.Get(),red);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        std::swap(target->Surface(),alternate->Surface());
+        scene.Draw(3,0);
+        OK(scene.Status());
+        ComPtr<ID3D12Resource> reads[2];
+        OK(target->Surface().Readback(recorder.Frames(),0,&reads[0]));
+        OK(alternate->Surface().Readback(recorder.Frames(),0,&reads[1]));
+        OK(recorder.Submit(true));
+        std::swap(target->Surface(),alternate->Surface());
+        for (auto& read : reads)
+        {
+            UINT pixels[64]{};
+            OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+            for (auto p : pixels) CHECK(p == 0xff00ff00u);
+        }
     }
     // Distinct shaders can consume exactly the same packed tables. Changing
     // the root signature still requires binding those handles at the new root.
@@ -446,6 +507,7 @@ int main(int argc, char** argv)
         scene.Draw(3,0);
         OK(scene.Status());
         const auto oldRoot = recorder.GraphicsForDraw().root;
+        const auto oldFixed = recorder.GraphicsForDraw().fixedState;
         constexpr auto heap = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         D3D12_CPU_DESCRIPTOR_HANDLE marker{};
         D3D12_GPU_DESCRIPTOR_HANDLE before{}, after{};
@@ -460,6 +522,7 @@ int main(int argc, char** argv)
         OK(recorder.Bindings().Table(heap,&marker,1,&after));
         char flag[2]{};
         const bool disabled = GetEnvironmentVariableA("RAYLINK_DX12_NO_DRAW_REUSE",flag,2) == 1 && flag[0] == '1';
+        CHECK(oldFixed && (recorder.GraphicsForDraw().fixedState == oldFixed) == !disabled);
         const bool shared = GetEnvironmentVariableA("RAYLINK_DX12_SHARED_TABLES",flag,2) == 1 && flag[0] == '1';
         const auto step = device->GetDescriptorHandleIncrementSize(heap);
         CHECK((after.ptr == before.ptr + step) == (shared && !disabled));
