@@ -57,6 +57,9 @@ def test_frame_trace():
             assert [row["opaque_" + field] for row in rows[:3]] == [value, 0, -1]
         assert [row["sun_passes"] for row in rows[:3]] == [2, 1, 0]
         assert [row["sun_far_restores"] for row in rows[:3]] == [1, 0, -1]
+        for i, name in enumerate(("near", "middle", "far")):
+            assert [r[f"sun_{name}_static_packets"] for r in rows[:3]] == [2*i, -1, -1]
+            assert [r[f"sun_{name}_dynamic_packets"] for r in rows[:3]] == [2*i+1, -1, -1]
         assert rows[0]["sun_blend_calls"] == 2 and rows[0]["sun_blend_us"] == 3
         assert rows[0]["sun_rays_us"] == 1
         for cascade in ("near", "middle", "far"):
@@ -209,6 +212,12 @@ void measureSun(unsigned frame) {
                 RL_SUN_MEASURE(cascades[i].prepare, (void)0);
                 RL_SUN_MEASURE(cascades[i].traverse, (void)0);
                 RL_SUN_MEASURE(cascades[i].capture, (void)0);
+                struct Queue { unsigned n{}; unsigned size() const { return n; } };
+                struct { Queue mapStaticPasses[2][2], mapDynamicPasses[2][2]; } queues{};
+                queues.mapStaticPasses[1][1].n = i;
+                queues.mapDynamicPasses[0][0].n = i;
+                queues.mapDynamicPasses[1][0].n = view;
+                Queued(i, queues);
                 RL_SUN_MEASURE(cascades[i].map, (void)0);
                 RL_SUN_SCOPE(cascades[i].accum);
             }

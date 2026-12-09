@@ -31,6 +31,9 @@ SUN_DETAILS = ("sun_passes", "sun_rays_us", *(
     for metric in ("calls", "prepare_us", "traverse_us", "capture_us", "map_us", "accum_us")
 ), "sun_far_restores", "sun_blend_calls", "sun_blend_us")
 
+SUN_PACKETS = tuple(f"sun_{cascade}_{kind}_packets" for cascade in ("near", "middle", "far")
+                    for kind in ("static", "dynamic"))
+
 GC_DETAILS = ("lua_gc_steps", "lua_gc_steps_us", "lua_gc_step_max_us")
 
 WORKERS = ("pre_render", "transforms", "bones", "game", "lua_gc")
@@ -94,7 +97,7 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         if (count < 0 or not 0 <= peak_us <= total_us or (count == 0 and total_us)
                 or (count == 1 and total_us != peak_us)):
             raise ValueError(f"Invalid GC steps at {row['frame']}")
-    for key in (*OPAQUE_DETAILS, *SUN_DETAILS, *GC_DETAILS):
+    for key in (*OPAQUE_DETAILS, *SUN_DETAILS, *SUN_PACKETS, *GC_DETAILS):
         if key in row:
             result[key] = row[key] if row[key] >= 0 else None
     for key in ("submit_us", "present_us"):
@@ -299,24 +302,34 @@ def detail_window(rows: list[dict[str, int]], indices: list[int], keys: tuple[st
     return dict(frames=len(indices), metrics=metrics)
 
 
-def far_history(rows: list[dict[str, int]]) -> dict:
+def far_history(rows: list[dict[str, int]], packets: tuple[str, ...]) -> dict:
     groups: dict[int, list[int]] = {0: [], 1: []}
     for i, row in enumerate(rows):
         restored = row.get("sun_far_restores", -1)
         if row.get("sun_passes") == row.get("sun_far_calls") == 1 and restored in groups:
             groups[restored].append(i)
 
+    keys = ("sun_far_capture_us", "sun_far_map_us", *(key for key in packets if key.startswith("sun_far_")))
+
     def window(indices: list[int]) -> dict:
-        result = detail_window(rows, indices, ("sun_far_capture_us", "sun_far_map_us"))
+        result = detail_window(rows, indices, keys)
+        paired: list[tuple[int, float]] = []
         gpu: list[tuple[int, float]] = []
         for i in indices:
+            capture = rows[i].get("sun_far_capture_us", -1)
+            draw = rows[i].get("sun_far_map_us", -1)
+            if capture >= 0 and draw >= 0:
+                paired.append((rows[i]["frame"], capture + draw))
             value = gpu_time(rows[i], "sun_gpu_us")
             if value is not None:
                 gpu.append((rows[i]["frame"], value))
+        result["metrics"]["sun_far_capture_plus_map_us"] = sample_metric(paired)
         result["metrics"]["sun_gpu_us"] = sample_metric(gpu)
         return result
 
     return dict(notes=["All frames with one sun pass, one far cascade and a known restore count of zero or one.",
+                       "Capture and map run sequentially. Their sum uses only frames with both CPU measurements "
+                       "and excludes traversal, preparation and accumulation.",
                        "GPU time covers the whole sun pass. Scene differences can affect both groups."],
                 excluded_frames=len(rows) - len(groups[0]) - len(groups[1]),
                 without_restore=window(groups[0]), restored=window(groups[1]))
@@ -453,15 +466,21 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
                   opaque=opaque, join=join)
     # Counts and nested wall times are diagnostics only. A capture predating
     # a group has no such section, while a measured zero remains a sample.
+    packets = tuple(key for key in SUN_PACKETS if any(key in row for row in rows))
     for name, keys, note in (
         ("gc_steps", GC_DETAILS, "Parallel Lua GC calls inside the worker. Step times include profiling overhead."),
-        ("sun", SUN_DETAILS, "Nested CPU work across sun passes and cascades. These times overlap."),
+        ("sun", (*SUN_DETAILS, *packets), "Nested CPU work across sun passes and cascades. These times overlap."),
     ):
         if any(key in row for row in rows for key in keys):
-            section: dict[str, object] = dict(notes=[note], typical=detail_window(rows, sorted(typical), keys),
+            notes = [note]
+            section: dict[str, object] = dict(notes=notes, typical=detail_window(rows, sorted(typical), keys),
                                                longest_1pct=detail_window(rows, tail, keys))
             if name == "sun":
-                section["far_history"] = far_history(rows)
+                if packets:
+                    notes.append("Packets count queued static and dynamic entries across views, priorities and "
+                                 "shader passes before depth reuse. They exclude separate sorted lists and grass. "
+                                 "Actual draw counts can differ.")
+                section["far_history"] = far_history(rows, packets)
             report[name] = section
     return report
 
