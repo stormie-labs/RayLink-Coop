@@ -15,6 +15,55 @@ ZERO = ("[DX12-load] render_ms=0.000 shader_slots=0 shaders_ms=0.000 crc_fast=0 
         "details_ms=0.000 sectors_to_lights_ms=0.000")
 
 
+MATERIAL = ("[DX12-shader-load] early_bump=0 early_reads=0 bump_waits=0 bump_wait_ms=0.000 "
+            "texture_requests=1 texture_ms=0.100 vs_ps_hits=3 vs_ps_misses=2 variants=2 variants_ms=4.000 "
+            "vs_ps_lookup_ms=4.500 material_calls=2 material_ms=5.900 slowest_slot=6 slowest_ms=4.000")
+STAGES = ("[DX12-shader-stages] inclusive=1 cache_hits=3 cache_files=4 cache_read_ms=0.300 "
+          "compile_calls=1 compile_ms=2.500 create_calls=4 create_ms=1.000 reflect_calls=4 reflect_ms=0.500")
+CACHE = ("[DX12-shader-cache] generated_hits=2 package_hits=1 absent=1 truncated=0 source_crc_miss=0 "
+         "bytecode_crc_miss=0 cached_create_failed=0 compile_failed=0 compiled_create_failed=0 "
+         "validate_calls=4 validate_ms=0.200")
+
+
+def test_interleaved_profiles_are_joined_only_by_local_id_and_never_added_to_wall_time():
+    a, b = " load_id=18446744073709551615", " load_id=2"
+    first, old, second = render_loads([LOAD + a, LOAD, LOAD + b, MATERIAL + b, STAGES + a,
+                                      CACHE, CACHE + a, MATERIAL + a, STAGES + b])
+    assert "shader_profile" not in old
+    assert first["phases"] == second["phases"] == old["phases"]
+    assert first["outside_phases_ms"] == old["outside_phases_ms"]
+    profile = first["shader_profile"]
+    assert profile["load_id"] == 2**64 - 1 and profile["missing"] == []
+    assert profile["stages"]["line"] == 5 and profile["stages"]["compile_ms"] == 2.5
+    assert profile["load"]["slowest_slot"] == 6 and profile["load"]["line"] == 8
+    assert profile["cache"]["package_hits"] == 1
+    assert second["shader_profile"]["missing"] == ["cache"]
+    assert "cache" not in second["shader_profile"]
+
+
+def test_profile_ids_are_local_to_each_input_log(tmp_path, capsys):
+    logs = [tmp_path / name for name in ("a.log", "b.log")]
+    for log in logs:
+        log.write_text(LOAD + " load_id=1")
+    main(["--render-loads", *map(str, logs)])
+    rows = json.loads(capsys.readouterr().out)
+    assert [row["shader_profile"]["missing"] for row in rows] == [["load", "stages", "cache"]] * 2
+
+
+@pytest.mark.parametrize("bad", [
+    LOAD + " load_id=1", LOAD + " load_id=0", LOAD + " load_id=18446744073709551616",
+    STAGES + " load_id=2", STAGES + " load_id=1", CACHE.replace("package_hits=1", "package_hits=0") + " load_id=1",
+    MATERIAL.replace("slowest_slot=6", "slowest_slot=7") + " load_id=1",
+    MATERIAL.replace("material_calls=2", "material_calls=0") + " load_id=1",
+    MATERIAL.replace("4.000", "nan") + " load_id=1",
+    CACHE.replace("validate_calls=4", "validate_calls=-1") + " load_id=1",
+    CACHE.split(" validate_ms")[0] + " load_id=1",
+])
+def test_invalid_or_ambiguous_shader_records_report_the_source_line(bad):
+    with pytest.raises(ValueError, match="line 3"):
+        render_loads([LOAD + " load_id=1", STAGES + " load_id=1", bad])
+
+
 def test_loads_stay_separate_and_crc_stays_inside_shaders(tmp_path, capsys):
     a, b = tmp_path / "a.log", tmp_path / "b.log"
     travel = "[travel] pid=4 seq=7 qpc=100 freq=1000 mode=server role=client epoch=1 event=request reason=test"

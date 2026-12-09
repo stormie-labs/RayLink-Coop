@@ -24,13 +24,25 @@ def percent(part: int, total: int) -> float | None:
     return 100 * part / total if total else None
 
 
-def render_row(payload: str) -> dict:
+def parse_fields(payload: str) -> dict[str, str]:
     fields: dict[str, str] = {}
     for pair in payload.split():
         name, sep, value = pair.partition("=")
         if not name or not sep or not value or name in fields:
             raise ValueError(f"invalid DX12 load field {name!r}")
         fields[name] = value
+    return fields
+
+
+def report_id(fields: dict[str, str]) -> int:
+    value = counter(fields["load_id"], 64)
+    if not value:
+        raise ValueError("load_id must be positive")
+    return value
+
+
+def render_row(payload: str) -> dict:
+    fields = parse_fields(payload)
     total = micros(fields["render_ms"])
     stages = {name: micros(fields[name + "_ms"]) for name in PHASES}
     # The first interval ends at the shader phase start. The second runs
@@ -57,7 +69,7 @@ def render_row(payload: str) -> dict:
     crc = micros(fields["shader_thread_crc_ms"])
     if crc > shaders or (crc and not calls):
         raise ValueError("inconsistent shader-thread CRC duration")
-    return dict(
+    row: dict = dict(
         render_ms=total / 1000, shader_slots=counter(fields["shader_slots"], 32),
         phases=[dict(phase=name, ms=value / 1000, render_pct=percent(value, total))
                 for name, value in sorted(stages.items(), key=lambda item: -item[1])],
@@ -71,15 +83,85 @@ def render_row(payload: str) -> dict:
               "and truncates each call to microseconds. The rest of shader time can include waits and cache hits.",
     )
 
+    if "load_id" in fields:
+        row["shader_profile"] = dict(
+            load_id=report_id(fields), missing=list(DETAILS),
+            scope="Inclusive shader-thread measurements within this renderer load. "
+                  "Times overlap and must not be added to each other or to the load phases. "
+                  "Missing groups are unknown. IDs apply only within a single process log.")
+    return row
+
+
+# Only the producer's process-local ID links the four lines. Older detail
+# records have no reliable owner, even when printed next to a load.
+DETAILS = {
+    "load": ("early_bump early_reads bump_waits bump_wait_ms texture_requests texture_ms vs_ps_hits "
+             "vs_ps_misses variants variants_ms vs_ps_lookup_ms material_calls material_ms slowest_slot slowest_ms"),
+    "stages": ("inclusive cache_hits cache_files cache_read_ms compile_calls compile_ms create_calls "
+               "create_ms reflect_calls reflect_ms"),
+    "cache": ("generated_hits package_hits absent truncated source_crc_miss bytecode_crc_miss "
+              "cached_create_failed compile_failed compiled_create_failed validate_calls validate_ms"),
+}
+MARKER = re.compile(r"\[DX12-(load|shader-(load|stages|cache))\]")
+
+
+def attach_detail(row: dict, group: str, fields: dict[str, str], number: int) -> None:
+    profile = row["shader_profile"]
+    if group in profile:
+        raise ValueError(f"duplicate shader {group} for load_id={profile['load_id']}")
+    detail: dict[str, int | float | None] = {"line": number}
+    for key in DETAILS[group].split():
+        value = fields[key]
+        if key.endswith("_ms"):
+            detail[key] = micros(value) / 1000
+        elif key == "slowest_slot" and value == "-1":
+            detail[key] = None
+        else:
+            detail[key] = counter(value, 1 if key in ("early_bump", "inclusive") else 32)
+    if group == "load":
+        calls = counter(fields["material_calls"], 32)
+        slot = detail["slowest_slot"]
+        if (calls > row["shader_slots"] or bool(calls) != (slot is not None)
+                or (slot is not None and slot >= row["shader_slots"])
+                or micros(fields["slowest_ms"]) > micros(fields["material_ms"])
+                or (not calls and micros(fields["material_ms"]))):
+            raise ValueError("inconsistent material slots or durations")
+    if group == "stages" and detail["inclusive"] != 1:
+        raise ValueError("expected inclusive shader timings")
+    profile[group] = detail
+    profile["missing"].remove(group)
+    if "cache" in profile and "stages" in profile:
+        cache = profile["cache"]
+        if cache["generated_hits"] + cache["package_hits"] != profile["stages"]["cache_hits"]:
+            raise ValueError("inconsistent shader cache hits")
+
 
 def render_loads(lines: Iterable[str]) -> list[dict]:
     rows = []
+    by_id: dict[int, dict] = {}
     for number, line in enumerate(lines, 1):
-        _, marker, payload = line.partition("[DX12-load]")
+        marker = MARKER.search(line)
         if not marker:
             continue
+        group = marker.group(2)
+        payload = line[marker.end():]
+        if group and "load_id=" not in payload:
+            continue
         try:
-            rows.append(dict(line=number, **render_row(payload)))
+            if group:
+                fields = parse_fields(payload)
+                load_id = report_id(fields)
+                if load_id not in by_id:
+                    raise ValueError(f"no preceding renderer load for load_id={load_id}")
+                attach_detail(by_id[load_id], group, fields, number)
+                continue
+            row = dict(line=number, **render_row(payload))
+            rows.append(row)
+            if "shader_profile" in row:
+                load_id = row["shader_profile"]["load_id"]
+                if load_id in by_id:
+                    raise ValueError(f"duplicate load_id={load_id}, use one log per process")
+                by_id[load_id] = row
         except (KeyError, ValueError) as error:
             raise ValueError(f"line {number}: {error}") from error
     if not rows:

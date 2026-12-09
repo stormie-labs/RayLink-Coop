@@ -184,7 +184,8 @@ def main(argv: list[str] | None = None) -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--render-loads", action="store_true", help=(
         "report each [DX12-load] line independently, even without travel timing. "
-        "These records lack a process and attempt ID, so no transition is inferred."
+        "Use one log per process. Matching load IDs attach inclusive shader diagnostics. "
+        "Legacy unkeyed details are ignored. No travel attempt is inferred."
     ))
     mode.add_argument("--observations", type=Path, help=(
         "reviewed evidence CSV with scene, input, quality, ack and optional movement_start / movement_end "
@@ -192,7 +193,7 @@ def main(argv: list[str] | None = None) -> None:
         "attempt, even if its request is missing, telemetry reviewed separately)"
     ))
     args = parser.parse_args(argv)
-    rows = []
+    rows: list[dict] = []
     for path in args.logs:
         try:
             with path.open(encoding="utf-8-sig", errors="replace") as stream:

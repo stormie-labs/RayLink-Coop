@@ -2,9 +2,13 @@
 import os
 import subprocess
 
+import pytest
+
 from native_slice import ROOT, build, definition, scratch
+from travel_render_loads import render_loads
 
 
+@pytest.mark.native
 def test_material_metadata_and_image_publication():
     layers = ROOT / "engine/src/Layers"
     texture = layers / "xrRenderDX10/dx10SH_Texture.cpp"
@@ -28,13 +32,23 @@ def test_material_metadata_and_image_publication():
                     [layers / "xrRenderDX12"])
         for early, timings in (("0", "1"), ("1", "1"), ("1", "0")):
             env = dict(os.environ, RAYLINK_DX12_EARLY_BUMP=early, RAYLINK_DX12_SHADER_TIMINGS=timings)
-            subprocess.run([exe, early, timings], env=env, cwd=work, check=True, timeout=20)
+            result = subprocess.run([exe, early, timings], env=env, cwd=work, check=True, timeout=20,
+                                    stdout=subprocess.PIPE, text=True)
+            full, skipped = render_loads(result.stdout.splitlines())
+            if timings == "1":
+                assert full["shader_profile"]["missing"] == skipped["shader_profile"]["missing"] == []
+                assert full["shader_profile"]["stages"]["compile_calls"] == 1
+                assert full["shader_profile"]["cache"]["generated_hits"] == 1
+                assert skipped["shader_profile"]["load"]["slowest_slot"] is None
+            else:
+                assert "shader_profile" not in full and "shader_profile" not in skipped
 
 
 PROBE = r"""
 #define RAYLINK_DX12
 #include "Scene/TextureLoads.h"
 #include "ShaderLoadTimings.h"
+#include <atomic>
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
@@ -44,13 +58,14 @@ PROBE = r"""
 #include <string>
 #include <future>
 #include <thread>
+#include <vector>
 using namespace std::chrono_literals;
 using namespace dx12::shader_load;
 using shared_str = int;
 namespace dx12 {
 struct ShaderSourceCrcStats { bool fast{}; unsigned long long calls{}, us{}; };
 ShaderSourceCrcStats shaderSourceCrcStats() { return {}; }
-std::string logText;
+thread_local std::string logText;
 void Msg(const char* fmt, ...) {
     char text[1024];
     va_list args;
@@ -59,6 +74,7 @@ void Msg(const char* fmt, ...) {
     va_end(args);
     assert(n > 0 && size_t(n) < sizeof(text));
     logText += text;
+    logText += "\n";
 }
 struct LevelLoadMarks {
     void BeginShaders() {}
@@ -67,6 +83,26 @@ struct LevelLoadMarks {
     void Visuals() {}
 };
 @REPORT@;
+unsigned long long reportId(const std::string& report, bool timing) {
+    if (!timing) {
+        assert(report.find("load_id=") == std::string::npos);
+        assert(report.find("[DX12-shader-") == std::string::npos);
+        return 0;
+    }
+    unsigned long long id = 0;
+    for (const char* marker : {"[DX12-load]", "[DX12-shader-load]", "[DX12-shader-stages]", "[DX12-shader-cache]"}) {
+        const auto start = report.find(marker);
+        assert(start != std::string::npos);
+        const auto line = report.substr(start, report.find("* [", start) - start);
+        const auto pos = line.find(" load_id=");
+        assert(pos != std::string::npos && pos == line.rfind(" load_id="));
+        const auto digits = line.substr(pos + 9, line.find_first_of(" \n", pos + 9) - (pos + 9));
+        const auto value = std::stoull(digits);
+        assert(value && digits == std::to_string(value) && (!id || id == value));
+        id = value;
+    }
+    return id;
+}
 void checkReport(bool timing) {
     LevelLoadTimings level;
     std::this_thread::sleep_for(12ms);
@@ -93,7 +129,23 @@ void checkReport(bool timing) {
     LevelLoadTimings skipped;
     skipped.BeginShaders();
     skipped.EndShaders();
+    const auto first = reportId(logText, timing);
+    const auto offset = logText.size();
     skipped.Report(0);
+    const auto second = reportId(logText.substr(offset), timing);
+    std::fputs(logText.c_str(), stdout);
+    if (timing) {
+        assert(second > first);
+        std::vector<std::future<unsigned long long>> workers;
+        for (int i = 0; i < 8; ++i)
+            workers.push_back(std::async(std::launch::async, [&level] {
+                logText.clear();
+                level.Report(2);
+                return reportId(logText, true);
+            }));
+        std::set<unsigned long long> ids{first, second};
+        for (auto& worker : workers) assert(ids.insert(worker.get()).second);
+    }
     assert((logText.find("shaders_to_geometry_ms=-1.000") != std::string::npos) == timing);
     assert(logText.find("shader_slots=2") != std::string::npos);
     assert((logText.find("vs_ps_hits=1 vs_ps_misses=1 variants=3") != std::string::npos) == timing);
