@@ -253,8 +253,7 @@ function _rotate_turn(script) return turn[script] end
 -- own, and the host-side scripts fail on it (a squad's daily pass calls squad:update() on objects the mirror never set up).
 -- What runs only on the host, or nowhere, in a session stays off in a client's state until that state is gone.
 local ORPHAN_OFF = { host = true, level = true, none = true }
-local function orphaned(d)
-	if not (client and ORPHAN_OFF[d]) then return false end
+local function orphaned()
 	local ok, on = pcall(api.is_active)
 	return not (ok and on == true)
 end
@@ -292,9 +291,12 @@ end
 local function guard(f, d, script, what, skip_ret, err_ret)
 	local timed_f -- f through its clock, made when it first runs with timing on
 	local everywhere = EVERYWHERE[d] == true
+	-- install fixes the Lua state's role before wrapping. Only the need for
+	-- a session check is fixed here. Authority and session liveness can change.
+	local check_session = client and ORPHAN_OFF[d] and orphaned
 	local rotate = (d == "host" or d == "level") and what == "actor_on_update" and ROTATE[script]
 	local w = function(...)
-		if not everywhere and (not runs(d) or orphaned(d)) then
+		if not everywhere and (not runs(d) or (check_session and check_session())) then
 			note(d, "skipped", script, what) -- per (callback, script)
 			return skip_ret
 		end

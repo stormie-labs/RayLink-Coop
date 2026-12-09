@@ -63,6 +63,60 @@ for _, mode in ipairs({ "client", "host" }) do
 	end
 end
 
+print("== route_shim_level_session_checks")
+do
+	-- A host's ordinary level handler needs only the live routing decision.
+	-- Observe the next call without depending on private helper names.
+	boot("host", nil, true)
+	local watch, next_call, decisions = false, nil, 0
+	local host_allowed = true
+	coop.route.runs = function(domain)
+		assert(domain == "level")
+		decisions = decisions + 1
+		watch = true
+		return host_allowed
+	end
+	assert(coop_route.install())
+	local handler = from_script("drx_da_main", "return function() RAN.level = (RAN.level or 0) + 1; return 7 end")
+	RegisterScriptCallback("actor_on_update", handler)
+	local wrapped = assert(coop_route.wrapper_of("actor_on_update", handler))
+	local hook, mask, count = debug.gethook()
+	debug.sethook(function()
+		if watch then
+			next_call = debug.getinfo(2, "f").func
+			watch = false
+		end
+	end, "c")
+	local result = wrapped()
+	debug.sethook(hook, mask, count)
+	check(result == 7 and decisions == 1 and next_call == handler,
+		"host: dispatch goes directly from the live level decision to the handler")
+	host_allowed = false
+	check(wrapped() == nil and decisions == 2 and RAN.level == 1, "host: revocation skips the same handler")
+	host_allowed = true
+	check(wrapped() == 7 and decisions == 3 and RAN.level == 2, "host: restored authority runs the same handler")
+
+	-- A client can lose and regain permission between two calls of the
+	-- very same wrapper. Only an allowed route needs a live session check.
+	boot("client", nil, true)
+	local allowed, checks = true, 0
+	coop.route.runs = function(domain) assert(domain == "level"); return allowed end
+	assert(coop_route.install())
+	RegisterScriptCallback("actor_on_update", handler)
+	wrapped = assert(coop_route.wrapper_of("actor_on_update", handler))
+	coop.is_active = function() checks = checks + 1; return true end
+	check(wrapped() == 7, "client: a live level route runs")
+	allowed = false
+	check(wrapped() == nil and checks == 1, "client: revoked authority skips even the session query")
+	allowed = true
+	coop.is_active = function() return false end
+	check(wrapped() == nil, "client: losing the session blocks the same level handler")
+	coop.is_active = function() error("session unavailable") end
+	check(wrapped() == nil, "client: a failed live query also blocks the handler")
+	coop.is_active = function() return true end
+	check(wrapped() == 7, "client: the next call sees the restored session")
+end
+
 print("== route_shim_client_after_the_session")
 -- Owner, live 2026-11-16 (build 51): the host's game died; on his client the engine then had no session and let every domain
 -- run (coop_router.cpp runs_now: !active), so the host-side scripts ran on the host's MIRROR world, which has no simulation of
