@@ -6,13 +6,31 @@
 #define R_ASSERT(test) do { if (!(test)) { std::fprintf(stderr, "failed: %s\n", #test); std::exit(1); } } while (false)
 #define R_ASSERT2(test, message) R_ASSERT(test)
 
-struct Ivector2 { int x, y; };
+using u32 = unsigned;
+struct Ivector2
+{
+    int x, y;
+    Ivector2& set(int a, int b) { x = a; y = b; return *this; }
+    Ivector2& add(Ivector2 p) { x += p.x; y += p.y; return *this; }
+};
+struct Irect
+{
+    int x1, y1, x2, y2;
+    int width() const { return x2 - x1; }
+    int height() const { return y2 - y1; }
+};
 struct CUICell
 {
     void* m_item = nullptr;
     bool main = false;
     inline static unsigned checks = 0;
     bool Empty() { ++checks; return !m_item; }
+    bool operator==(const CUICell& other) const { return m_item == other.m_item; }
+};
+
+struct UI_CELLS_VEC : std::vector<CUICell>
+{
+    void clear_not_free() { clear(); }
 };
 
 struct CUICellContainer
@@ -26,6 +44,20 @@ struct CUICellContainer
     bool IsAutoGrow() { return grow; }
     void Grow() { ++grows; m_cells.resize(++m_cellsCapacity.y * m_cellsCapacity.x); }
     void Compact() { ++compacts; m_cells[4] = {}; }
+    UI_CELLS_VEC m_cells_to_draw;
+    int scroll_reads = 0;
+    Ivector2 TopVisibleCell() { ++scroll_reads; return {0, 1}; }
+    u32 GetCellsInRange(const Irect&, UI_CELLS_VEC&);
+    void check_tiles(Irect tgt_cells)
+    {
+        GetCellsInRange(tgt_cells, m_cells_to_draw);
+        for (int x = 0; x <= tgt_cells.width(); ++x)
+            for (int y = 0; y <= tgt_cells.height(); ++y)
+            {
+#include "tile.inl"
+                R_ASSERT(ui_cell.m_item == GetCellAt({x + tgt_cells.x1, y + tgt_cells.y1}).m_item);
+            }
+    }
     bool ValidCell(const Ivector2&) const;
     CUICell& GetCellAt(const Ivector2&);
     bool IsRoomFree(const Ivector2&, const Ivector2&);
@@ -125,8 +157,23 @@ static void grow_in_display_orientation()
     R_ASSERT(CUICell::checks == 10);
 }
 
+static void scrolled_tiles()
+{
+    CUICellContainer g;
+    // Repeated cells and holes must keep their positions in the visible rectangle.
+    g.m_cells[3].m_item = g.m_cells[6].m_item = &g;
+    g.m_cells[7].m_item = &g.m_cells[7];
+    g.m_cells[5].m_item = &g.m_cells[5];
+    g.check_tiles({0,1,2,2});
+    R_ASSERT(g.scroll_reads == 0);
+    g.m_cells[2].m_item = &g.m_cells[2];
+    g.check_tiles({1,0,2,0});
+    R_ASSERT(g.scroll_reads == 0);
+}
+
 int main()
 {
+    scrolled_tiles();
     grow_in_display_orientation();
     rectangular_grid();
     overlapping_candidates();
