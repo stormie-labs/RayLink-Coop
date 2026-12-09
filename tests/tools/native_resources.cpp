@@ -28,7 +28,12 @@ static int BufferBarriers()
     CHECK(access.Change(vertex));
     CHECK(access.Change(index)); // Explicit read states cannot accumulate by promotion.
     CHECK(!access.Change(index));
-    access = {}; // New execution or discarded list.
+    access.Begin(true);
+    CHECK(access.current == D3D12_RESOURCE_STATE_GENERIC_READ && !access.promotable);
+    CHECK(!access.Change(vertex) && !access.Change(index));
+    CHECK(access.current == D3D12_RESOURCE_STATE_GENERIC_READ);
+    access.Begin(false); // New execution or discarded list for a default heap.
+    CHECK(access.current == D3D12_RESOURCE_STATE_COMMON && access.promotable);
     CHECK(!access.Change(D3D12_RESOURCE_STATE_COPY_SOURCE));
     CHECK(access.Change(D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
     CHECK(access.Change(D3D12_RESOURCE_STATE_COMMON));
@@ -215,6 +220,7 @@ int main()
         OK(r.CreateBuffer(&bd, nullptr, &stream));
         const auto reusable = stream->Address();
         OK(stream->Transition(rec, D3D12_RESOURCE_STATE_COPY_SOURCE));
+        CHECK(stream->Transition(rec, D3D12_RESOURCE_STATE_COPY_DEST) == E_INVALIDARG);
         OK(r.Map(stream.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
         OK(r.Unmap(stream.Get(), 0));
         OK(rec.Submit(true));
