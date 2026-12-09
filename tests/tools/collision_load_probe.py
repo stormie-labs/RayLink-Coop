@@ -9,8 +9,7 @@ def load_probe(src):
     classes = "\n".join(definition(header, "class XRCDB_API " + name) + ";"
                          for name in ("TRI", "MODEL"))
     methods = "\n".join(definition(model, sig) for sig in (
-        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::build_tree(",
-        "void MODEL::BuildTree(", "void MODEL::WaitForTree("))
+        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::BuildTree("))
     loads = "\n".join(definition(area, sig) for sig in (
         "void CObjectSpace::Load(LPCSTR path", "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback)",
         "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback, u64 openStart)"))
@@ -32,6 +31,7 @@ using build_callback=void __stdcall(Fvector*,int,TRI*,int,void*);
 }
 using namespace CDB;
 #include "CollisionLevelLoader.h"
+#include "CollisionModelBuild.inl"
 // Taking the address without a cast also catches ambiguous overloads.
 static_assert(std::is_same_v<decltype(&MODEL::build_arrays),
     void (MODEL::*)(Fvector*,int,TRI*,int,build_callback*,void*)>);

@@ -11,8 +11,7 @@ def test_collision_clock_belongs_to_the_published_level():
     source = src / "xrCDB.cpp"
     classes = "\n".join(definition(header, "class XRCDB_API " + name) + ";" for name in ("TRI", "MODEL"))
     methods = "\n".join(definition(source, sig) for sig in (
-        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::BuildTree(",
-        "void MODEL::WaitForTree(",))
+        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::BuildTree("))
     with scratch("travel_collision") as work:
         unit = work / "travel_collision.cpp"
         unit.write_text(PROBE.replace("@CLASSES@", classes).replace("@METHODS@", methods), encoding="utf-8")
@@ -86,6 +85,7 @@ using build_callback=void __stdcall(Fvector*,int,TRI*,int,void*);
 @CLASSES@
 }
 #include "CollisionLevelLoader.h"
+#include "CollisionModelBuild.inl"
 using namespace CDB;
 using namespace Opcode;
 @METHODS@
