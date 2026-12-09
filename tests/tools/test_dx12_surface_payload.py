@@ -256,6 +256,35 @@ int main() {
     auto select = [&](const char* n, const std::string& s) {
         return dx12::SelectShader(FS, "r3\\", n, "vs", -1, s).source;
     };
+    // A shared hull shader is also used by the shadow pass. Both stages must
+    // agree on the material payload, including when either source is stale.
+    {
+        const std::string hs = "\touput.tcdh\t= ip[i].tcdh;\r\n";
+        const std::string ds = "\toutput.tcdh\t    = bp[0].tcdh*w + bp[1].tcdh*v + bp[2].tcdh*u;\n";
+        files["dx11\\tess.hs"].text = hs;
+        files["dx11\\tess.ds"].text = ds;
+        files["tess.dx12"].text = "tess_surface1 " + ShaderDigest(hs) + " " + ShaderDigest(ds) +
+            " " + ShaderDigest(io) + " " + ShaderDigest(ps) + "\r\n";
+        auto hull = [&] { return dx12::SelectShader(FS, "r3\\", "DX11\\tess(TESS_PN,)", "hs", -1, hs); };
+        auto domain = [&] { return dx12::SelectShader(FS, "r3\\", "dx11\\tess(TESS_HM,USE_TDETAIL,)", "ds", 2, ds); };
+        if (hull().source.empty() || domain().source.empty()) {
+            fprintf(stderr, "missing tessellation payload\n");
+            return 9;
+        }
+        assert(hull().rule == "tess.dx12" && domain().rule == hull().rule);
+        assert(hull().source.find("ouput.RDrops = ip[i].RDrops;") != std::string::npos);
+        assert(domain().source.find("bp[0].RDrops*w + bp[1].RDrops*v + bp[2].RDrops*u") != std::string::npos);
+        assert(dx12::SelectShader(FS,"r3\\","DX11\\tess_shadow(TESS_PN,)","ds",-1,ds).source.empty());
+        assert(dx12::SelectShader(FS,"r3\\","DX11\\tess","ds",-1,ds+"!").source.empty());
+        for (const char* path : {"dx11\\tess.hs","dx11\\tess.ds","common_iostructs.h",
+                                 "deffer_base_bump.ps","deffer_base_bump.vs","deffer_base_bump.vs.dx12","tess.dx12"}) {
+            files[path].text += "!";
+            assert(hull().source.empty() && domain().source.empty());
+            files[path].text.pop_back();
+        }
+        files.erase("tess.dx12");
+        assert(hull().rule.empty() && domain().rule.empty());
+    }
     const auto fixed = select("deffer_base_bump", body);
     auto expected = body;
     expected.insert(expected.find("\treturn\tO;"), "\tO.RDrops = 0;\n");
