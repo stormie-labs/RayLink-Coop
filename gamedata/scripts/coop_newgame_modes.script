@@ -99,11 +99,11 @@ end
 -------------------------------------------------------------------------------
 -- Which new game is a co-op host's
 -------------------------------------------------------------------------------
-local function command_line_hosts()
+local function launch_line()
 	local f = rawget(_G, "command_line")
-	if type(f) ~= "function" then return false end
+	if type(f) ~= "function" then return "" end
 	local ok, line = pcall(f)
-	return ok and type(line) == "string" and (line:find("%-coop_host") ~= nil or line:find("%-coop_dedicated") ~= nil)
+	return ok and type(line) == "string" and line or ""
 end
 
 function is_coop_new_game()
@@ -115,7 +115,8 @@ function is_coop_new_game()
 		if tonumber(info.pending_host) ~= nil then return true end
 		if info.host == true then return true end
 	end
-	return command_line_hosts()
+	local line = launch_line()
+	return line:find("%-coop_host") ~= nil or line:find("%-coop_dedicated") ~= nil
 end
 
 -------------------------------------------------------------------------------
@@ -295,6 +296,15 @@ local function mod_settings_menu()
 	return ini_sys ~= nil and ini_sys:section_exist(section) and ini_sys:r_bool_ex(section, "mod_settings_menu", false) == true
 end
 
+local function build_balance_button(dlg, xml, path, parent)
+	if launch_line():find("%-coop_dedicated") then return end
+	local btn = xml:Init3tButton(path .. "btn_balance", parent)
+	dlg:Register(btn, "btn_coop_balance")
+	dlg:AddCallback("btn_coop_balance", ui_events.BUTTON_CLICKED, function()
+		coop_game_balance_window.open(dlg)
+	end, dlg)
+end
+
 local function build_block(dlg)
 	local xml = CScriptXmlInit()
 	xml:ParseFile("ui_coop_newgame.xml") -- ui_coop_newgame_16.xml on wide screens
@@ -322,6 +332,7 @@ local function build_block(dlg)
 	})
 	dlg.coop_hint = xml:InitTextWnd(path .. "text_gs_hint", parent)
 	dlg.coop_hint:SetText(tr("st_coop_newgame_hint"))
+	build_balance_button(dlg, xml, path, parent)
 end
 
 -- "st_diff_2" -> 2 (the stock keeps the preset as the id of its string)
@@ -369,7 +380,9 @@ local function stage(dlg, values)
 		log("! coop_game_record is missing: the new game is not staged")
 		return false
 	end
-	local record = rec.new(values, record_meta(dlg))
+	local meta = record_meta(dlg)
+	meta.balance = dlg.coop_balance
+	local record = rec.new(values, meta)
 	record.machine_snapshot_at = dlg.coop_snapshot_at
 	local ok, res, why = pcall(gs.stage_new, record) -- true, or false and the reason
 	if not ok then

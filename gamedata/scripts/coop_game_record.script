@@ -154,6 +154,7 @@ local function clean(t)
 		migrated = t.migrated == true and true or nil, values = copy_values(t.values),
 		last_save = string_or(t.last_save, nil), last_played = string_or(t.last_played, nil),
 		machine_snapshot_at = string_or(t.machine_snapshot_at, nil), at = clean_at(t.at), creator = clean_creator(t.creator),
+		balance = t.balance and coop_game_balance.normalize(t.balance) or nil,
 	}
 	return out
 end
@@ -173,6 +174,8 @@ function clone(record)
 			out[k] = clean_at(v)
 		elseif k == "creator" then
 			out[k] = clean_creator(v)
+		elseif k == "balance" then
+			out[k] = coop_game_balance.normalize(v)
 		else
 			out[k] = v
 		end
@@ -214,6 +217,7 @@ function new(values, meta, env)
 		},
 		rev = 0,
 		values = copy_values(values),
+		balance = meta.balance and coop_game_balance.normalize(meta.balance) or nil,
 	}
 end
 
