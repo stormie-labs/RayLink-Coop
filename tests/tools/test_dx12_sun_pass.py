@@ -208,7 +208,8 @@ struct CRender {
 bool hit=false;
 struct ShadowPass {
     explicit ShadowPass(CRenderTarget&) {}
-    bool restore(CRender&,unsigned,light&,bool opaque,bool forward) {
+    bool restore(CRender& r,unsigned i,light&,bool opaque,bool forward) {
+        if(hit) r.m_sun_cascades[i].GMCascade.RGraph.mapStaticPasses[0][0].clear();
         events.push_back(10+int(opaque)+2*int(forward));return hit;
     }
     void save(const cascade&){events.push_back(9);}
@@ -253,9 +254,14 @@ int main() {
 #ifdef RAYLINK_DX12
     assert(events==std::vector<int>({12,1,2,3,4,6,7,8,9}));
     assert(trace.cascades[2].map.calls==1 && trace.farRestores==0);
+    assert(trace.cascades[1].dynamicPackets==2);
+    auto& far=r.m_sun_cascades[2].GMCascade.RGraph;
+    far.mapDynamicSorted.Sorted.clear();
+    far.mapStaticPasses[0][0].resize(3);
     hit=true;
     draw_shadow_map(r,2,source);
     assert(trace.cascades[2].map.calls==2 && trace.farRestores==1);
+    assert(trace.cascades[2].staticPackets==3 && trace.cascades[2].dynamicPackets==0);
     dx12::sun_work::Mark(&trace,false);
 #else
     assert(events==std::vector<int>({1,2,3,4,6,7,8}));

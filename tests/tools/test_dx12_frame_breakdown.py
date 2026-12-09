@@ -75,6 +75,54 @@ def test_far_shadow_groups_exclude_mixed_passes_and_keep_gpu_coverage_independen
     assert restored["sun_far_capture_us"]["measured_frames"] == 0
 
 
+def test_sun_queues_keep_zero_missing_and_repeated_views_out_of_far_history_comparisons():
+    rows = [measured(i) for i in range(40)]
+    legacy = dict(sun_passes=1, sun_far_calls=1, sun_far_restores=1)
+    for row in rows:
+        row.update(legacy)
+    assert "sun_far_static_packets" not in rank_windows(rows)["sun"]["typical"]["metrics"]
+    assert "sun_far_static_packets" not in select(rows)[0]
+    for row in rows:
+        for cascade in ("near", "middle", "far"):
+            row[f"sun_{cascade}_static_packets"] = -1
+            row[f"sun_{cascade}_dynamic_packets"] = -1
+    rows[0].update(sun_near_static_packets=8, sun_far_static_packets=0, sun_far_dynamic_packets=4)
+    rows[1].update(sun_passes=2, sun_far_calls=2, sun_far_static_packets=999)
+    rows[-1].update(sun_far_restores=0, sun_middle_dynamic_packets=7, sun_far_static_packets=15)
+    selected = select(rows)
+    assert selected[0]["sun_far_static_packets"] == 0
+    assert selected[0]["sun_middle_dynamic_packets"] is None
+    assert selected[-1]["sun_middle_dynamic_packets"] == 7
+    report = rank_windows(rows)
+    assert report["tail_excess"] == []
+    sun = report["sun"]
+    assert sun["typical"]["metrics"]["sun_near_static_packets"]["maximum"] == 8
+    assert sun["longest_1pct"]["metrics"]["sun_middle_dynamic_packets"]["median"] == 7
+    far = sun["far_history"]
+    assert far["excluded_frames"] == 1
+    hit = far["restored"]["metrics"]
+    assert hit["sun_far_static_packets"]["measured_frames"] == 1
+    assert hit["sun_far_static_packets"]["maximum"] == 0
+    assert hit["sun_far_dynamic_packets"]["median"] == 4
+    assert far["without_restore"]["metrics"]["sun_far_static_packets"]["median"] == 15
+
+
+def test_far_capture_and_map_cost_is_paired_before_ranking():
+    rows = [measured(i) for i in range(40)]
+    for row in rows:
+        row.update(sun_passes=1, sun_far_calls=1, sun_far_restores=1,
+                   sun_far_capture_us=-1, sun_far_map_us=-1)
+    rows[0].update(sun_far_capture_us=1, sun_far_map_us=90)
+    rows[1].update(sun_far_capture_us=80, sun_far_map_us=0)
+    rows[2].update(sun_far_capture_us=500)
+    rows[3].update(sun_far_map_us=600)
+    far = rank_windows(rows)["sun"]["far_history"]
+    metric = "sun_far_capture_plus_map_us"
+    assert far["restored"]["metrics"][metric] == dict(
+        measured_frames=2, positive_frames=2, median=85.5, p95=91, maximum=91, peak_frame=0)
+    assert far["without_restore"]["metrics"][metric]["measured_frames"] == 0
+
+
 def test_engine_cadence_includes_between_frame_time_and_omits_the_unfinished_last_interval():
     # 101 intervals. The slowest two are adjacent, and one long gap is outside the recorded iteration.
     intervals = [10_000] * 96 + [16_700, 25_000, 33_300, 50_000, 100_001]
