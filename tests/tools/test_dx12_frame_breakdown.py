@@ -142,6 +142,17 @@ def test_move_detail_matches_slow_period_without_charging_level_work_twice():
     assert report["tail_excess"] == legacy["tail_excess"]
     assert report["typical"] == legacy["typical"]
     typical = report["move"]["typical"]["metrics"]
+    assert "move_spawn_sort_us" not in typical
+    rows[0]["move_spawn_sort_wait_us"] = -1
+    partial = rank_windows(rows)["move"]["typical"]["metrics"]
+    assert partial["move_spawn_sort_wait_us"]["median"] is None
+    assert "move_spawn_sort_us" not in partial
+    rows[0].update(move_spawn_sort_wait_us=0, move_spawn_sort_us=11)
+    expanded = rank_windows(rows)
+    metrics = expanded["move"]["typical"]["metrics"]
+    assert metrics["move_spawn_sort_wait_us"]["median"] == 0
+    assert metrics["move_spawn_sort_us"]["median"] == 11
+    assert expanded["tail_excess"] == report["tail_excess"]
     assert typical["move_game_events_us"]["measured_frames"] == 1
     assert typical["move_client_receive_us"]["median"] == 0
     assert typical["move_spawn_events_us"]["median"] is None

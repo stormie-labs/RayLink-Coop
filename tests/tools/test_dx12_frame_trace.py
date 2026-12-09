@@ -57,7 +57,9 @@ def test_frame_trace():
         assert rows[0]["move_game_events_us"] >= 0
         assert rows[0]["move_spawn_events_us"] == 0
         assert rows[0]["move_level_inherited_us"] >= 0
-        for field in ("client_receive", "game_events", "spawn_events", "level_inherited"):
+        assert rows[0]["move_spawn_sort_wait_us"] >= 0
+        assert rows[0]["move_spawn_sort_us"] == 0
+        for field in ("client_receive", "game_events", "spawn_events", "level_inherited", "spawn_sort_wait", "spawn_sort"):
             assert rows[1][f"move_{field}_us"] == -1
         assert rows[0]["opaque_pso_creates"] == 2 and rows[0]["opaque_pso_create_us"] == 1300
         assert rows[0]["opaque_pso_max_us"] == 900 and rows[0]["opaque_static_packets"] == 17
@@ -375,6 +377,21 @@ int main() {
             received.ticks -= seed;
             RL_MOVE_CALL(GameEvents, (void)0);
             row->move[unsigned(MovePart::SpawnEvents)].Add(0);
+            auto& wait = row->move[unsigned(MovePart::SpawnSortWait)];
+            RL_MOVE_CALL(SpawnSortWait, (void)0);
+            assert(wait.measured);
+            wait.Add(seed);
+            UINT64 stopped;
+            {
+                MoveCall timer(MovePart::SpawnSortWait);
+                timer.Stop();
+                stopped = wait.ticks;
+                Sleep(1);
+                timer.Stop();
+            }
+            assert(wait.ticks == stopped && stopped >= seed);
+            wait.ticks -= seed;
+            row->move[unsigned(MovePart::SpawnSort)].Add(0);
             RL_MOVE_CALL(LevelInherited, (void)0);
             for (int i = 0; i < 2; ++i) {
                 const int result = RL_LUA_STEP((Sleep(1), i));
@@ -382,6 +399,7 @@ int main() {
             }
         }
         assert(!activeMove && receive() == 1);
+        MoveCall(MovePart::SpawnSort).Stop();
         measureSun(frame);
         if (pending) {
             gpu.markedUs = 4100;

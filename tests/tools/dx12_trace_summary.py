@@ -36,7 +36,9 @@ SUN_ACCUM = ("sun_far_accum_direct_us", "sun_far_accum_pso_creates", "sun_far_ac
 SUN_PACKETS = tuple(f"sun_{cascade}_{kind}_packets" for cascade in ("near", "middle", "far")
                     for kind in ("static", "dynamic"))
 
-MOVE_DETAILS = ("move_client_receive_us", "move_game_events_us", "move_spawn_events_us", "move_level_inherited_us")
+MOVE_BASE = ("move_client_receive_us", "move_game_events_us", "move_spawn_events_us", "move_level_inherited_us")
+MOVE_SORT = ("move_spawn_sort_wait_us", "move_spawn_sort_us")
+MOVE_DETAILS = MOVE_BASE + MOVE_SORT
 
 GC_DETAILS = ("lua_gc_steps", "lua_gc_steps_us", "lua_gc_step_max_us")
 
@@ -512,10 +514,11 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
                   opaque=opaque, join=join)
     # Counts and nested wall times are diagnostics only. A capture predating
     # a group has no such section, while a measured zero remains a sample.
+    move = MOVE_BASE + tuple(key for key in MOVE_SORT if any(key in row for row in rows))
     packets = tuple(key for key in SUN_PACKETS if any(key in row for row in rows))
     accum = tuple(key for key in SUN_ACCUM if any(key in row for row in rows))
     for name, keys, note in (
-        ("move", MOVE_DETAILS, "Inclusive level calls inside FrameMove. Repeated calls accumulate within a frame. "
+        ("move", move, "Inclusive level calls inside FrameMove. Repeated calls accumulate within a frame. "
          "A missing measurement can mean the call was skipped. These durations are already inside the frame partition."),
         ("gc_steps", GC_DETAILS, "Parallel Lua GC calls inside the worker. Step times include profiling overhead."),
         ("sun", (*SUN_DETAILS, *packets, *accum), "Nested CPU work across sun passes and cascades. These times overlap."),
@@ -524,6 +527,9 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
             notes = [note]
             section: dict[str, object] = dict(notes=notes, typical=detail_window(rows, sorted(typical), keys),
                                                longest_1pct=detail_window(rows, tail, keys))
+            if name == "move" and move != MOVE_BASE:
+                notes.append("Spawn sort wait measures lock acquisition after the empty check. "
+                             "Spawn sort measures work under that lock. Both are included in Move.")
             if name == "sun":
                 if packets:
                     notes.append("Packets count queued static and dynamic entries across views, priorities and "
