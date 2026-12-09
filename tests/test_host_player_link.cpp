@@ -85,7 +85,8 @@ TEST(t7_link_carries_the_moved_types)
 	// Moved by F3a T7, both ways (the gate is one table for both directions).
 	const Msg moved[] = {Msg::RestRequest, Msg::RestState, Msg::RestSleep, Msg::CheckpointClaim, Msg::CheckpointState,
 		Msg::PlayerWounded, Msg::PlayerRevive, Msg::PlayerRules, Msg::NewCharacter, Msg::DeathMarker, Msg::ReqMoney,
-		Msg::MoneyBalance, Msg::SyncRequest, Msg::SyncResult, Msg::ScriptEvent, Msg::VoiceFrame, Msg::VoiceRadioState};
+		Msg::MoneyBalance, Msg::SyncRequest, Msg::SyncResult, Msg::ScriptEvent, Msg::VoiceFrame, Msg::VoiceRadioState,
+		Msg::VoiceRadioSync};
 	for (Msg m : moved)
 	{
 		if (!link_enabled(m))

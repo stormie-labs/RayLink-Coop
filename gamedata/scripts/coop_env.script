@@ -91,6 +91,12 @@ local function env_phase(m)
 	return true, (ok and gs) or 0
 end
 
+local function sync_radio_event_state(emission, psi_storm)
+	if api and api.voice_radio_set_events then
+		api.voice_radio_set_events(emission == true, psi_storm == true)
+	end
+end
+
 -------------------------------------------------------------------------------
 -- The judge: shelters and the kill moment
 -------------------------------------------------------------------------------
@@ -196,6 +202,7 @@ end
 local function world_env_tick()
 	local s_on, s_gs = env_phase(surge_mgr())
 	local p_on, p_gs = env_phase(psi_mgr())
+	sync_radio_event_state(s_on, p_on)
 	local sig = (s_on and "s" or "-") .. (p_on and "p" or "-")
 	local tg = time_global()
 	if sig ~= env_judge.sig then
@@ -605,6 +612,8 @@ local function on_phase(payload)
 	env_cl.tf = t.tf
 	env_cl.cover = t.c ~= false
 	env_cl.own = t.own == true -- phase carries no decision for this player; his level can send one separately
+	local event_here = reaches_here()
+	sync_radio_event_state(s and event_here, p and event_here)
 	if not (s or p) and coop_env_cover then coop_env_cover.clear_client_verdict() end
 	env_cl.at = time_global()
 	env_cl.have = true

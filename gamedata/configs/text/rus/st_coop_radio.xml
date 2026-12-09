@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="windows-1251"?>
 <string_table>
     <string id="kb_coop_radio_talk"><text>Кооп: передача по радио (по умолчанию Insert)</text></string>
-    <string id="kb_coop_radio_panel"><text>Кооп: управление рацией (по умолчанию Home)</text></string>
     <string id="st_coop_radio_title"><text>Рация</text></string>
     <string id="st_coop_radio_item"><text>Рабочая рация</text></string>
     <string id="st_coop_radio_item_desc"><text>Исправная портативная рация для связи по всей Зоне. Экипируйте её в слот детектора и настройте частоту в панели рации.</text></string>

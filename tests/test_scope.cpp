@@ -171,6 +171,7 @@ constexpr Row kExpected[] = {
 	{Msg::VehicleState, kMap},
 	{Msg::VoiceFrame, kMap},
 	{Msg::VoiceRadioState, kMap},
+	{Msg::VoiceRadioSync, kMap},
 	{Msg::VoiceRadioTrunk, kTrunk},
 	{Msg::VoiceRadioDelivery, kWorld},
 };

@@ -52,10 +52,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/package_kenzu.ps1
 
 Python 3.12+ is required (`.venv`, a managed uv Python, or `-Python <path>`). The wrapper invokes the existing
 `tools/package.ps1` with its checks and FOMOD/parts layout intact. It writes the local candidate
-`releases/anomaly-coop-0.73.27-dev-kenzu-radio-wheel.zip` and the matching engine asset to
+`releases/anomaly-coop-0.73.29-dev-kenzu-radio-interference.zip` and the matching engine asset to
 `../RayLink-Engine-kenzu/_build/release/AnomalyCoopDX11AVX.exe`. The template executable name is retained for the
 official launcher; its contents are the DX12 build. Hashes are recorded beside the co-op archive. The two components
-use protocol 41 and must be tested and installed together before publishing a release.
+use protocol 42 and must be tested and installed together before publishing a release.
 
 ## Guides
 

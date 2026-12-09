@@ -98,7 +98,7 @@ TEST(protocol_game_protocol_version)
 	// 31 (split levels native, stage 1): Welcome.flags (HostSeatPlays), PeerList rows end with u8 flags (Operator), core
 	// OperatorCommand.
 	// 33 (two modes, step S3; the only bump of build 57): Welcome ends with u8 mode (SessionMode), test below.
-	CHECK_EQ(kProtocolVersion, 41u);
+	CHECK_EQ(kProtocolVersion, 42u);
 	CHECK_EQ(static_cast<uint16_t>(Msg::VoiceFrame), uint16_t(0x0200));
 	CHECK_EQ(std::string(msg_name(Msg::VoiceFrame)), std::string("VoiceFrame"));
 	CHECK(scope_of(Msg::VoiceFrame) == Scope::Map);
@@ -110,6 +110,8 @@ TEST(protocol_game_protocol_version)
 	CHECK(msg_sender(Msg::VoiceRadioTrunk) == MsgSender::TrunkOnly);
 	CHECK(scope_of(Msg::VoiceRadioDelivery) == Scope::World);
 	CHECK(msg_sender(Msg::VoiceRadioDelivery) == MsgSender::HostOnly);
+	CHECK(scope_of(Msg::VoiceRadioSync) == Scope::Map);
+	CHECK(msg_sender(Msg::VoiceRadioSync) == MsgSender::HostOnly);
 
 	const limits::RateRule* voice_rate = nullptr;
 	for (const limits::RateRule& rule : limits::kClientRateRules)

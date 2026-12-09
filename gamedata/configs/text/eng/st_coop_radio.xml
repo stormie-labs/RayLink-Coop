@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="windows-1251"?>
 <string_table>
     <string id="kb_coop_radio_talk"><text>Co-op: radio transmission (Insert by default)</text></string>
-    <string id="kb_coop_radio_panel"><text>Co-op: radio controls (Home by default)</text></string>
     <string id="st_coop_radio_title"><text>Radio</text></string>
     <string id="st_coop_radio_item"><text>Working walkie-talkie</text></string>
     <string id="st_coop_radio_item_desc"><text>A working handheld radio for communication across the Zone. Equip it in the detector slot and tune it in the radio panel.</text></string>

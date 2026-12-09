@@ -18,3 +18,14 @@ def test_walkie_tuning_is_independent_of_radio_transmission():
     assert "shift ? 10 : 1" in wheel
     take_steps = definition(voice, "int take_radio_steps(")
     assert "device->ID() == item" in take_steps
+
+
+def test_radio_panel_uses_fixed_home_key_not_a_rebindable_action():
+    voice = (ROOT / "engine/src/xrGame/coop/coop_voice.cpp").read_text(encoding="utf-8")
+    bindings = (ROOT / "engine/src/xrGame/xr_level_controller.cpp").read_text(encoding="utf-8")
+    menu = (ROOT / "gamedata/scripts/modxml_coop_menu.script").read_text(encoding="utf-8")
+
+    assert "iGetAsyncKeyState(DIK_HOME)" in voice
+    assert "get_action_dik(kCOOP_RADIO_PANEL" not in voice
+    assert '"coop_radio_panel", kCOOP_RADIO_PANEL' not in bindings
+    assert "kb_coop_radio_panel" not in menu

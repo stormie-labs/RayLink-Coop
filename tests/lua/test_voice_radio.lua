@@ -11,17 +11,19 @@ end
 
 local callbacks, saved, commands = {}, {}, {}
 local stale_saved
+local text_wnd_inits, static_text_misuse = 0, false
 local now, detector_frequency = 1000, 126
 local alive, online, radio_panel, calibrating = true, true, false, false
-local mic_level, tuned_id, tuned_frequency = -65, nil, nil
+local mic_level, tuned_id, tuned_frequency, effective_frequency = -65, nil, nil, 0
 local detector = {
 	id = function() return 4 end,
 	is_valid = function() return true end,
 	section = function() return "detector_radio" end,
 }
+local walkie_valid = true
 local walkie = {
 	id = function() return 9 end,
-	is_valid = function() return true end,
+	is_valid = function() return walkie_valid end,
 	section = function() return "coop_voice_walkie" end,
 }
 local equipped
@@ -50,7 +52,13 @@ env.CScriptXmlInit = function()
 	return {
 		ParseFile = function(_, name) assert(name == "ui_detector_rf.xml") end,
 		InitWindow = function() end,
-		InitStatic = function() return widget() end,
+		InitStatic = function(_, path)
+			if path == "radio:frequency" or path == "radio:signal" or path == "radio:mic" then
+				static_text_misuse = true
+			end
+			return widget()
+		end,
+		InitTextWnd = function() text_wnd_inits = text_wnd_inits + 1; return widget() end,
 	}
 end
 env.class = function(name)
@@ -108,7 +116,9 @@ env.coop = {
 		wheel_steps = 0
 		return steps
 	end,
-	voice_radio_status = function() return { level = mic_level, range = 3 + mic_level + 65 } end,
+	voice_radio_status = function()
+		return { level = mic_level, range = 3 + mic_level + 65, effective_frequency = effective_frequency }
+	end,
 	voice_calibration_capture = function(value) calibrating = value end,
 }
 
@@ -121,11 +131,21 @@ callbacks.actor_on_update()
 check(env.GUI and tuned_id == 65535, "opens the panel without tuning a walkie in the backpack")
 check(env.GUI.frequency.text == "st_coop_radio_no_device" and not env.GUI.plus.enabled,
 	"shows an empty detector slot and disables frequency controls")
+check(text_wnd_inits == 3 and not static_text_misuse,
+	"initializes radio text labels with text-window controls")
 equipped, now = walkie, now + 150
 callbacks.actor_on_update()
 check(tuned_id == 9 and tuned_frequency == 106, "equipping the walkie in the detector slot enables tuning")
 check(env.GUI.frequency.text:find("106 MHz", 1, true) and env.GUI.plus.enabled,
 	"displays the equipped walkie's frequency and enables its controls")
+effective_frequency = 321
+now = now + 150
+callbacks.actor_on_update()
+check(env.GUI.frequency.text:find("106/321 MHz", 1, true),
+	"shows the event's effective frequency without overwriting the saved dial")
+effective_frequency = 0
+now = now + 150
+callbacks.actor_on_update()
 env.GUI:Step(1)
 check(tuned_frequency == 107 and saved[9].frequency == 107, "retunes and persists the radio's frequency")
 stale_saved = { frequency = 106, power = true }
@@ -189,8 +209,23 @@ callbacks.actor_on_update()
 check(tuned_id == 65535, "an empty inventory cannot claim a radio")
 alive, equipped, radio_panel, now = true, walkie, true, now + 150
 callbacks.actor_on_update()
+walkie_valid = false
+local replacement_walkie = {
+	id = function() return 9 end,
+	is_valid = function() return true end,
+	section = function() return "coop_voice_walkie" end,
+}
+saved[9] = { frequency = 145, power = true }
+equipped, now = replacement_walkie, now + 150
+callbacks.actor_on_update()
+check(tuned_frequency == 145, "a replacement object with a reused runtime id loads its own tuning")
 callbacks.actor_on_net_destroy()
 check(env.GUI == nil and tuned_id == 65535 and not calibrating, "map exit clears tuning and closes the panel")
+saved[9] = { frequency = 1000, power = true }
+equipped, now = replacement_walkie, now + 150
+callbacks.actor_on_update()
+check(tuned_frequency == 106 and saved[9].frequency == 1000,
+	"invalid legacy tuning falls back without writing the default over saved data")
 
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then os.exit(1) end

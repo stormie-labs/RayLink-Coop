@@ -375,7 +375,7 @@ TEST(handler_tables_split_by_sender)
 	// the scan sees the modules (25 files, 74 types on 2026-10-24): a broken scan is no pass
 	CHECK(files >= 25);
 	CHECK(types.size() >= 74);
-	for (const Msg type : {Msg::StateDump, Msg::OnlineSetComplete})
+	for (const Msg type : {Msg::StateDump, Msg::OnlineSetComplete, Msg::VoiceRadioSync})
 	{
 		CHECK_EQ(msg_sender(type), MsgSender::HostOnly);
 		bool entity_client_handler = false;
