@@ -37,6 +37,7 @@ PROBE = r"""
 #include "ShaderLoadTimings.h"
 #include <cassert>
 #include <cstdarg>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <set>
@@ -68,6 +69,7 @@ struct LevelLoadMarks {
 @REPORT@;
 void checkReport(bool timing) {
     LevelLoadTimings level;
+    std::this_thread::sleep_for(12ms);
     level.BeginShaders();
     { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
     { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
@@ -77,7 +79,22 @@ void checkReport(bool timing) {
     { RL_SHADER_TIME(aborted, variants); }
     level.EndShaders();
     RL_SHADER_COUNT(requests);
+    std::this_thread::sleep_for(12ms);
+    level.BeginPhase();
+    level.EndGeometry();
     level.Report(2);
+    const auto next = logText.find("* [", logText.find("[DX12-load]"));
+    assert((logText.substr(0, next).find("before_shaders_ms=") != std::string::npos) == timing);
+    for (const std::string key : {"before_shaders_ms=", "shaders_to_geometry_ms="}) {
+        const auto pos = logText.find(key);
+        assert((pos != std::string::npos) == timing);
+        if (timing) assert(std::stod(logText.substr(pos + key.size())) >= 10.0);
+    }
+    LevelLoadTimings skipped;
+    skipped.BeginShaders();
+    skipped.EndShaders();
+    skipped.Report(0);
+    assert((logText.find("shaders_to_geometry_ms=-1.000") != std::string::npos) == timing);
     assert(logText.find("shader_slots=2") != std::string::npos);
     assert((logText.find("vs_ps_hits=1 vs_ps_misses=1 variants=3") != std::string::npos) == timing);
     assert((logText.find("cache_hits=1 cache_files=1") != std::string::npos) == timing);
