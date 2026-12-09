@@ -106,6 +106,33 @@ def test_engine_cadence_includes_between_frame_time_and_omits_the_unfinished_las
     assert report["tail_excess"] == []
 
 
+def test_cadence_splits_contiguous_spans_and_times_each_until_the_next_start():
+    rows = [measured(i) for i in range(40)]
+    for i, row in enumerate(rows):
+        limit = row["end"] if i in (2, 3, 39) else 0
+        opaque = row["start"] if i != 3 else 0
+        row.update(limit_start=limit, limit_end=limit, opaque_start=opaque, opaque_end=opaque)
+    # A long gap belongs to frame 3, even though frame 4 starts a different segment.
+    for row in rows[4:]:
+        for key, value in row.items():
+            if value and (key in ("start", "end") or key.endswith(("_start", "_end", "_queue"))):
+                row[key] += 30_000
+    rate = rank_windows(rows)["engine_cadence"]
+    runs = rate["segments"]
+    assert [(s["first_frame"], s["next_start_frame"], s["limit_span"], s["opaque_span"])
+            for s in runs] == [(0, 2, False, True), (2, 3, True, True),
+                                (3, 4, True, False), (4, 39, False, True)]
+    assert [s["intervals"] for s in runs] == [2, 1, 1, 35]
+    assert sum(s["seconds"] for s in runs) == pytest.approx(rate["seconds"])
+    assert runs[2]["mean_ms"] == 40 and runs[2]["avg_fps"] == 25
+
+
+def test_cadence_keeps_missing_opaque_columns_unknown_when_pacing_is_recorded():
+    rows = [dict(measured(i), limit_start=0, limit_end=0) for i in range(40)]
+    segment, = rank_windows(rows)["engine_cadence"]["segments"]
+    assert segment["limit_span"] is False and segment["opaque_span"] is None
+
+
 def test_engine_cadence_accepts_counter_wrap_and_withholds_rates_across_missing_frames():
     rows = [measured(i) for i in range(40)]
     for i, row in enumerate(rows):
@@ -113,11 +140,14 @@ def test_engine_cadence_accepts_counter_wrap_and_withholds_rates_across_missing_
     measured_rate = rank_windows(rows)["engine_cadence"]
     assert measured_rate["avg_fps"] == 200 and measured_rate["mean_ms"] == 5
     assert measured_rate["worst"]["frame"] == rows[0]["frame"]
+    assert measured_rate["segments"] == [dict(first_frame=2**32 - 10, next_start_frame=29,
+                                               intervals=39, seconds=0.195, mean_ms=5, avg_fps=200,
+                                               limit_span=None, opaque_span=None)]
     rows[-1]["frame"] += 1
     incomplete = rank_windows(rows)["engine_cadence"]
     assert incomplete["discontinuities"] == 1
     assert incomplete["avg_fps"] is None and incomplete["low_1pct_fps"] is None
-    assert "percentiles_ms" not in incomplete
+    assert "percentiles_ms" not in incomplete and "segments" not in incomplete
     for i, row in enumerate(rows):
         row["frame"] = i - 1
     with pytest.raises(ValueError, match="32-bit"):
