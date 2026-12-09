@@ -11,6 +11,7 @@ import argparse
 import csv
 import io
 import json
+from itertools import groupby
 from operator import itemgetter
 from pathlib import Path
 from statistics import median
@@ -321,6 +322,27 @@ def far_history(rows: list[dict[str, int]]) -> dict:
                 without_restore=window(groups[0]), restored=window(groups[1]))
 
 
+def cadence_segments(rows: list[dict[str, int]]) -> list[dict]:
+    """Group validated periods by markers in their starting iteration."""
+    def markers(i: int) -> tuple[bool | None, bool | None]:
+        row = rows[i]
+        return (bool(row["limit_start"]) if "limit_start" in row else None,
+                bool(row["opaque_start"]) if "opaque_start" in row else None)
+
+    hz = rows[0]["hz"]
+    segments = []
+    first = 0
+    for (limit, opaque), indices in groupby(range(len(rows) - 1), markers):
+        count = sum(1 for _ in indices)
+        stop = first + count
+        ticks = rows[stop]["start"] - rows[first]["start"]
+        segments.append(dict(first_frame=rows[first]["frame"], next_start_frame=rows[stop]["frame"],
+                             intervals=count, seconds=ticks / hz, mean_ms=ticks * 1000 / (hz * count),
+                             avg_fps=count * hz / ticks, limit_span=limit, opaque_span=opaque))
+        first = stop
+    return segments
+
+
 def engine_cadence(rows: list[dict[str, int]]) -> dict:
     """Use complete start-to-start periods on the already validated common QPC clock."""
     modulus = 1 << 32
@@ -346,10 +368,13 @@ def engine_cadence(rows: list[dict[str, int]]) -> dict:
 
     return dict(
         notes=["Engine iteration starts include gaps between recorded spans. The last start has no following period.",
+               "Segments end at the exclusive next_start_frame. Flags describe recorded spans on each starting "
+               "iteration, including zero duration. False means no span and null means unavailable columns. "
+               "These markers cannot establish a frame cap, focus, menu state or identical scene.",
                "Percentiles use nearest rank. Low 1% FPS is the reciprocal of the mean duration of the slowest "
                "ceil(intervals / 100) periods in seconds. Peak ties use the first frame.",
                "The other rankings use recorded spans. These timestamps cannot measure generated or displayed FPS."],
-        discontinuities=0, intervals=n, seconds=total / hz, mean_ms=ms(total) / n, avg_fps=n * hz / total,
+        segments=cadence_segments(rows), discontinuities=0, intervals=n, seconds=total / hz, mean_ms=ms(total) / n, avg_fps=n * hz / total,
         slowest_intervals=slow, low_1pct_fps=slow * hz / sum(ordered[-slow:]),
         percentiles_ms={name: ms(ordered[(n * rank - 1) // 1000])
                         for name, rank in (("p50", 500), ("p95", 950), ("p99", 990), ("p999", 999))},
@@ -460,7 +485,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--rank", action="store_true", help="report start-to-start engine cadence, observed CPU intervals and longest one percent excess, "
+    parser.add_argument("--rank", action="store_true", help="report start-to-start engine cadence by contiguous limiter and opaque spans, observed CPU intervals and longest one percent excess, "
                         "with join, opaque, sun and parallel Lua GC details when recorded")
     parser.add_argument("--lua-log", type=Path, help="single paired log with the matching saved CSV name, "
                         "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
