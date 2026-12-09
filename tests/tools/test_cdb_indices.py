@@ -10,7 +10,7 @@ from native_slice import ROOT, build, definition, scratch
 def test_cdb_index_lifetime():
     src = ROOT / "engine/src/xrCDB"
     helper = definition(src / "CollisionModelBuild.inl", "static bool BuildIndexed(")
-    publish = definition(src / "xrCDB.cpp", "void MODEL::BuildTree(")
+    publish = definition(src / "CollisionModelBuild.inl", "void MODEL::BuildTree(")
     with scratch("cdb_indices") as work:
         unit = work / "indices.cpp"
         unit.write_text(PROBE.replace("@BUILD@", helper + "\n" + publish), encoding="utf-8")
@@ -70,18 +70,17 @@ struct ModelTree {
         assert(why==(deny ? collision_failure::Code::Indices : collision_failure::Code::Tree));
         ++rejected;
     }
-    struct Builder {
-        bool BuildWithContext(const OPCODECREATE& in,LevelBuild* level) {
-            const u32 expected[]={4,2,0,3,1,2};
-            assert(in.Tris==live && std::equal(expected,expected+6,in.Tris));
-            assert(in.NbTris==2 && in.NbVerts==5 && in.Verts);
-            assert(in.Rules==7 && in.NoLeaf && !in.Quantized);
-            assert(!level || level->indexed);
-            ++calls;
-            return !fail;
-        }
-    } model;
+    bool BuildWithContext(const OPCODECREATE& in,LevelBuild* level) {
+        const u32 expected[]={4,2,0,3,1,2};
+        assert(in.Tris==live && std::equal(expected,expected+6,in.Tris));
+        assert(in.NbTris==2 && in.NbVerts==5 && in.Verts);
+        assert(in.Rules==7 && in.NoLeaf && !in.Quantized);
+        assert(!level || level->indexed);
+        ++calls;
+        return !fail;
+    }
 };
+ModelTree* LoadOwner(ModelTree* tree) { return tree; }
 bool timed;
 struct MODEL {
     ModelTree owner;

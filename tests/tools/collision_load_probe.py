@@ -9,7 +9,7 @@ def load_probe(src):
     classes = "\n".join(definition(header, "class XRCDB_API " + name) + ";"
                          for name in ("TRI", "MODEL"))
     methods = "\n".join(definition(model, sig) for sig in (
-        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::BuildTree("))
+        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays("))
     loads = "\n".join(definition(area, sig) for sig in (
         "void CObjectSpace::Load(LPCSTR path", "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback)"))
     return PROBE.replace("@CLASSES@", classes).replace("@METHODS@", methods).replace("@LOAD@", loads)
