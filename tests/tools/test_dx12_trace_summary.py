@@ -1,21 +1,41 @@
 import pytest
 
-from dx12_trace_summary import select
+from dx12_trace_fixture import sample
+from dx12_trace_summary import partition_ticks, select
 
 
-def sample(i):
-    start = i * 10000 + 1
-    row = dict(frame=i, hz=1000000, start=start, end=start + 8000 + i,
-               join_start=start + 7500, join_end=start + 7800, tid=1, fence=i + 1,
-               marked_gpu_us=6500, fence_wait_total_us=10 * i)
-    for name in ("move", "render", "output", "sound", "static", "dynamic", "portal", "sun", "combine",
-                 "game", "bones", "lua_gc", "pre_render", "transforms"):
-        row[name + "_start"] = start + 100
-        row[name + "_end"] = start + 7400
-    for name in ("game", "bones", "lua_gc", "pre_render", "transforms"):
-        row[name + "_queue"] = start + 50
-        row[name + "_tid"] = 2
-    return row
+def test_sun_details_preserve_absence_zero_and_repeat_without_double_counting():
+    rows = [sample(i) for i in range(40)]
+    assert "sun_passes" not in select(rows)[-1]
+    partition = partition_ticks(rows[-1])
+    fields = ["sun_passes", "sun_rays_us", "sun_far_restores", "sun_blend_calls", "sun_blend_us"]
+    fields.extend(f"sun_{cascade}_{metric}" for cascade in ("near", "middle", "far")
+                  for metric in ("calls", "prepare_us", "traverse_us", "capture_us", "map_us", "accum_us"))
+    for row in rows:
+        row.update(dict.fromkeys(fields, -1))
+        row["sun_passes"] = 0
+    values = {key: i for i, key in enumerate(fields)}
+    values.update(sun_passes=2, sun_far_restores=1, sun_middle_capture_us=0)
+    rows[-1].update(values)
+    result = select(rows)
+    assert result[0]["sun_passes"] == 0
+    assert result[0]["sun_far_restores"] is None
+    assert {key: result[-1][key] for key in fields} == values
+    assert partition_ticks(rows[-1]) == partition
+
+
+def test_waits_are_separate_and_old_probes_remain_readable():
+    rows = [sample(i) for i in range(40)]
+    assert select(rows)[-1]["limit_us"] is None
+    row = rows[-1]
+    row.update(limit_start=row["start"] + 20, limit_end=row["start"] + 70,
+               inactive_start=row["end"] - 150, inactive_end=row["end"])
+    result = select(rows)[-1]
+    assert (result["limit_us"], result["inactive_us"]) == (50, 150)
+    assert result["frame_us"] == 8039
+    row["limit_end"] = row["end"] + 1
+    with pytest.raises(ValueError, match="limit"):
+        select(rows)
 
 
 def test_disjoint_groups_and_exposed_worker_tail():

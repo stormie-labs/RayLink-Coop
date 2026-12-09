@@ -1,5 +1,8 @@
 """Run native renderer checks in isolation, without starting the game."""
 import argparse
+from itertools import product
+from typing import Iterator
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -86,6 +89,15 @@ def temporal_integration(hardware: bool) -> None:
             subprocess.run([exe, *options], cwd=work, check=True, timeout=300)
 
 
+def variants(name: str) -> Iterator[dict[str, str]]:
+    bits = ("0", "1")
+    tables = bits if name in ("scene", "rollover") else ("0",)
+    timings = bits if name in ("scene", "pipelines") else ("0",)
+    for shared, direct, timing in product(tables, tables, timings):
+        yield dict(os.environ, RAYLINK_DX12_SHARED_TABLES=shared, RAYLINK_DX12_DIRECT_CBV=direct,
+                   RAYLINK_DX12_SHADER_TIMINGS=timing)
+
+
 def run(names: list[str], hardware: bool) -> None:
     with scratch("native-renderer") as work:
         for name in names:
@@ -99,10 +111,13 @@ def run(names: list[str], hardware: bool) -> None:
             exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", sources, work / f"{name}.exe",
                         [NATIVE, SCENE, FSR, IMGUI], ["d3d12.lib", "dxgi.lib", "user32.lib", "d3dcompiler.lib",
                                                "shell32.lib", "imm32.lib", "windowscodecs.lib", "ole32.lib"])
-            subprocess.run([exe], cwd=work, check=True, timeout=120)
-            if hardware and name in ("display", "motion", "draw", "overlay", "scene"):
-                print(f"Hardware {name}", flush=True)
-                subprocess.run([exe, "--hardware"], cwd=work, check=True, timeout=120)
+            for env in variants(name):
+                print(f"{name} shared={env['RAYLINK_DX12_SHARED_TABLES']} direct={env['RAYLINK_DX12_DIRECT_CBV']} "
+                      f"timing={env['RAYLINK_DX12_SHADER_TIMINGS']}", flush=True)
+                subprocess.run([exe], cwd=work, check=True, timeout=120, env=env)
+                if hardware and name in ("display", "motion", "draw", "overlay", "scene"):
+                    print(f"Hardware {name}", flush=True)
+                    subprocess.run([exe, "--hardware"], cwd=work, check=True, timeout=120, env=env)
             print(f"Passed {name}", flush=True)
 
 

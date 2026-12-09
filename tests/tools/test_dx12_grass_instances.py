@@ -29,6 +29,12 @@ struct Graph {
     bool is_sector_visible(int sector) { ++calls; return sector==5 && visible; }
 };
 struct Light { Graph GMLight; };
+struct Array {
+    Vec* data;
+    unsigned* maps;
+    unsigned BatchSize(unsigned limit, const Array&) const { return limit; }
+    Vec* Map(unsigned n) const { ++*maps; return n<=8 ? data : nullptr; }
+};
 int main() {
     Graph graph;
     Light light;
@@ -60,5 +66,16 @@ int main() {
         dx12::PackGrass(item,k,a.v,n%2 ? a.v+4 : nullptr);
         if(std::memcmp(a.v,b.v,sizeof(a.v))) return 6;
     }
+    Vec rows[8]{},extra[2]{};
+    unsigned maps=0;
+    dx12::GrassBatch<Array,Vec> batch({rows,&maps},{extra,&maps},2);
+    if(maps || batch.limit!=2) return 7;
+    if(!batch.Write(0,item,1.f) || !batch.Write(1,item,1.f) || maps!=2) return 8;
+    if(extra[1].w!=item.alpha || rows[7].w!=item.c_hemi) return 9;
+    if(!batch.Write(0,item,1.f) || maps!=4) return 10;
+    dx12::GrassBatch<Array,Vec> optional({rows,&maps},{nullptr,&maps},2);
+    if(!optional.Write(0,item,1.f) || !optional.Write(1,item,1.f)) return 11;
+    dx12::GrassBatch<Array,Vec> missing({nullptr,&maps},{extra,&maps},2);
+    if(missing.Write(0,item,1.f)) return 12;
 }
 """

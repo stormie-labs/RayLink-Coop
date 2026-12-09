@@ -64,6 +64,10 @@ int main()
     const D3D12_CPU_DESCRIPTOR_HANDLE pair[] = {resource, resource};
     D3D12_GPU_DESCRIPTOR_HANDLE a{}, b{}, s{}, reused{};
     OK(frame.Table(desc.Type, pair, 2, &a));
+    // Reject a missing single source without reserving the next slot.
+    const D3D12_CPU_DESCRIPTOR_HANDLE missing{};
+    b = a;
+    CHECK(frame.Table(desc.Type, &missing, 1, &b) == E_INVALIDARG && !b.ptr);
     OK(frame.Table(desc.Type, pair, 1, &b));
     CHECK(a.ptr && b.ptr == a.ptr + 2ull * device->GetDescriptorHandleIncrementSize(desc.Type));
     constexpr auto type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;

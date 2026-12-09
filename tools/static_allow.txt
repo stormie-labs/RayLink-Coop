@@ -1,10 +1,10 @@
-# ceiling: 94056
+# ceiling: 93178
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
 # same commit. Re-freeze from the repository root:
 # python -B -I tools/check_static.py --root . --write-allow
-S10|engine/src/xrCoop/coop_session.cpp|@lines|3436
+S10|engine/src/xrCoop/coop_session.cpp|@lines|3407
 S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
@@ -1850,7 +1850,7 @@ S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; re
 S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; return true|1
 S25|gamedata/scripts/coop_mods_core.script|if cams[id] then level.remove_cam_effector(id); cams[id] = nil end|1
 S26|engine/src/Layers/xrRender/Blender_Recorder_StandartBinding.cpp|@added|10
-S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|64
+S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|31
 S26|engine/src/Layers/xrRender/FTreeVisual.h|@added|5
 S26|engine/src/Layers/xrRender/HW.cpp|@added|1
 S26|engine/src/Layers/xrRender/HW.h|@added|7
@@ -1863,15 +1863,15 @@ S26|engine/src/Layers/xrRender/R_Backend_Runtime.cpp|@added|6
 S26|engine/src/Layers/xrRender/R_Backend_Runtime.h|@added|11
 S26|engine/src/Layers/xrRender/R_Backend_tree.cpp|@added|3
 S26|engine/src/Layers/xrRender/R_Backend_tree.h|@added|26
-S26|engine/src/Layers/xrRender/R_sun.cpp|@added|125
+S26|engine/src/Layers/xrRender/R_sun.cpp|@added|41
 S26|engine/src/Layers/xrRender/R_sun_support.h|@added|10
-S26|engine/src/Layers/xrRender/ResourceManager.cpp|@added|79
-S26|engine/src/Layers/xrRender/ResourceManager.h|@added|18
+S26|engine/src/Layers/xrRender/ResourceManager.cpp|@added|43
+S26|engine/src/Layers/xrRender/ResourceManager.h|@added|15
 S26|engine/src/Layers/xrRender/ResourceManager_Loader.cpp|@added|3
 S26|engine/src/Layers/xrRender/ResourceManager_Reset.cpp|@added|3
 S26|engine/src/Layers/xrRender/SH_Atomic.h|@added|3
 S26|engine/src/Layers/xrRender/SH_RT.h|@added|1
-S26|engine/src/Layers/xrRender/SH_Texture.h|@added|44
+S26|engine/src/Layers/xrRender/SH_Texture.h|@added|41
 S26|engine/src/Layers/xrRender/ShaderResourceTraits.h|@added|3
 S26|engine/src/Layers/xrRender/SkeletonAnimated.cpp|@added|7
 S26|engine/src/Layers/xrRender/SkeletonX.cpp|@added|8
@@ -1882,14 +1882,14 @@ S26|engine/src/Layers/xrRender/dxImGuiRender.cpp|@added|32
 S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|55
 S26|engine/src/Layers/xrRender/gifPlayer.cpp|@added|7
 S26|engine/src/Layers/xrRender/lights_render.cpp|@added|3
-S26|engine/src/Layers/xrRender/r__dsgraph_build.cpp|@added|44
-S26|engine/src/Layers/xrRender/r__dsgraph_manager.h|@added|2
-S26|engine/src/Layers/xrRender/r__dsgraph_render.cpp|@added|68
+S26|engine/src/Layers/xrRender/r__dsgraph_build.cpp|@added|24
+S26|engine/src/Layers/xrRender/r__dsgraph_manager.h|@added|1
+S26|engine/src/Layers/xrRender/r__dsgraph_render.cpp|@added|13
 S26|engine/src/Layers/xrRender/r__dsgraph_types.h|@added|2
-S26|engine/src/Layers/xrRender/r__screenshot.cpp|@added|116
+S26|engine/src/Layers/xrRender/r__screenshot.cpp|@added|23
 S26|engine/src/Layers/xrRender/r_constants.cpp|@added|4
-S26|engine/src/Layers/xrRender/r_sun_cascades.h|@added|34
-S26|engine/src/Layers/xrRender/rendertarget_phase_blur.cpp|@added|51
+S26|engine/src/Layers/xrRender/r_sun_cascades.h|@added|7
+S26|engine/src/Layers/xrRender/rendertarget_phase_blur.cpp|@added|42
 S26|engine/src/Layers/xrRender/rendertarget_phase_dof.cpp|@added|5
 S26|engine/src/Layers/xrRender/rendertarget_phase_gasmask_drops.cpp|@added|4
 S26|engine/src/Layers/xrRender/rendertarget_phase_gasmask_dudv.cpp|@added|4
@@ -1913,14 +1913,13 @@ S26|engine/src/Layers/xrRenderDX10/dx10BufferUtils.cpp|@added|3
 S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.cpp|@added|44
 S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.h|@added|14
 S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer_impl.h|@added|64
-S26|engine/src/Layers/xrRenderDX10/dx10DetailManager_VS.cpp|@added|44
+S26|engine/src/Layers/xrRenderDX10/dx10DetailManager_VS.cpp|@added|35
 S26|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@added|189
 S26|engine/src/Layers/xrRenderDX10/dx10R_Backend_Runtime.h|@added|44
-S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Resources.cpp|@added|96
+S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Resources.cpp|@added|25
 S26|engine/src/Layers/xrRenderDX10/dx10ResourceManager_Scripting.cpp|@added|4
-S26|engine/src/Layers/xrRenderDX10/dx10SH_Texture.cpp|@added|179
-S26|engine/src/Layers/xrRenderDX10/dx10Texture.cpp|@added|48
-S26|engine/src/Layers/xrRenderDX10/dx10TextureUtils.h|@added|5
+S26|engine/src/Layers/xrRenderDX10/dx10SH_Texture.cpp|@added|109
+S26|engine/src/Layers/xrRenderDX10/dx10Texture.cpp|@added|26
 S26|engine/src/Layers/xrRenderDX10/dx10r_constants.cpp|@added|17
 S26|engine/src/Layers/xrRenderDX10/dx10r_constants_cache.cpp|@added|20
 S26|engine/src/Layers/xrRenderPC_R2/r2.cpp|@added|2
@@ -1929,11 +1928,11 @@ S26|engine/src/Layers/xrRenderPC_R4/CSCompiler.h|@added|4
 S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|31
 S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
-S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|100
-S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|93
-S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|27
+S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|81
+S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|48
+S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|26
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|8
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_direct.cpp|@added|19
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_reflected.cpp|@added|3
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_draw_rain.cpp|@added|4
@@ -1941,7 +1940,7 @@ S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_enable_scissor.cpp|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_PP.cpp|@added|7
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_accumulator.cpp|@added|1
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_bloom.cpp|@added|15
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp|@added|96
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp|@added|23
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdao.cpp|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdr10_bloom.cpp|@added|5
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_hdr10_lens_flare.cpp|@added|5
@@ -1949,11 +1948,11 @@ S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_occq.cpp|@added|3
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_rain.cpp|@added|3
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_scene.cpp|@added|5
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_ssao.cpp|@added|33
-S26|engine/src/xrCPU_Pipe/ttapi.cpp|@added|120
+S26|engine/src/xrCPU_Pipe/ttapi.cpp|@added|11
 S26|engine/src/xrCore/FS_internal.h|@added|2
 S26|engine/src/xrCore/LocatorAPI.cpp|@added|42
 S26|engine/src/xrCore/ShaderSourceCRC.cpp|@added|9
-S26|engine/src/xrCore/Xr_ini.cpp|@added|116
+S26|engine/src/xrCore/Xr_ini.cpp|@added|59
 S26|engine/src/xrCore/log.cpp|@added|187
 S26|engine/src/xrCore/log.h|@added|11
 S26|engine/src/xrCore/memory_usage.cpp|@added|6
@@ -1982,7 +1981,7 @@ S26|engine/src/xrEngine/Rain.cpp|@added|11
 S26|engine/src/xrEngine/SkeletonMotions.cpp|@added|33
 S26|engine/src/xrEngine/SkeletonMotions.h|@added|10
 S26|engine/src/xrEngine/ai_script_lua_extension.cpp|@added|6
-S26|engine/src/xrEngine/device.cpp|@added|196
+S26|engine/src/xrEngine/device.cpp|@added|194
 S26|engine/src/xrEngine/device.h|@added|34
 S26|engine/src/xrEngine/imgui_base.cpp|@added|1
 S26|engine/src/xrEngine/thunderbolt.cpp|@added|34

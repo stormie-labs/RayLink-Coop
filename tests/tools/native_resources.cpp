@@ -28,7 +28,12 @@ static int BufferBarriers()
     CHECK(access.Change(vertex));
     CHECK(access.Change(index)); // Explicit read states cannot accumulate by promotion.
     CHECK(!access.Change(index));
-    access = {}; // New execution or discarded list.
+    access.Begin(true);
+    CHECK(access.current == D3D12_RESOURCE_STATE_GENERIC_READ && !access.promotable);
+    CHECK(!access.Change(vertex) && !access.Change(index));
+    CHECK(access.current == D3D12_RESOURCE_STATE_GENERIC_READ);
+    access.Begin(false); // New execution or discarded list for a default heap.
+    CHECK(access.current == D3D12_RESOURCE_STATE_COMMON && access.promotable);
     CHECK(!access.Change(D3D12_RESOURCE_STATE_COPY_SOURCE));
     CHECK(access.Change(D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
     CHECK(access.Change(D3D12_RESOURCE_STATE_COMMON));
@@ -177,6 +182,11 @@ int main()
         ComPtr<Buffer> stream, a, b;
         OK(r.CreateBuffer(&bd, nullptr, &stream));
         if (bind == D3D11_BIND_CONSTANT_BUFFER) CHECK(stream->Native()->GetDesc().Width == 256);
+        const auto validStream = [](const Buffer* value) {
+            return value->Address() == value->Native()->GetGPUVirtualAddress() &&
+                value->AllocationSize() == value->Native()->GetDesc().Width;
+        };
+        CHECK(validStream(stream.Get()));
         bd = {16, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
         OK(r.CreateBuffer(&bd, nullptr, &a));
         OK(r.CreateBuffer(&bd, nullptr, &b));
@@ -192,6 +202,7 @@ int main()
         OK(r.CopyResource(a.Get(), stream.Get()));
         OK(r.Map(stream.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
         CHECK(stream->Generation() != first);
+        CHECK(validStream(stream.Get()));
         *static_cast<UINT*>(m.pData) = 33;
         OK(r.Unmap(stream.Get(), 0));
         OK(r.CopyResource(b.Get(), stream.Get()));
@@ -203,6 +214,24 @@ int main()
         OK(r.Map(b.Get(), 0, D3D11_MAP_READ, 0, &m));
         CHECK(*static_cast<UINT*>(m.pData) == 33);
         OK(r.Unmap(b.Get(), 0));
+
+        // Once the first allocation retires it can be reused after a capture.
+        bd = {16, D3D11_USAGE_DYNAMIC, bind, D3D11_CPU_ACCESS_WRITE, 0, 0};
+        OK(r.CreateBuffer(&bd, nullptr, &stream));
+        const auto reusable = stream->Address();
+        OK(stream->Transition(rec, D3D12_RESOURCE_STATE_COPY_SOURCE));
+        CHECK(stream->Transition(rec, D3D12_RESOURCE_STATE_COPY_DEST) == E_INVALIDARG);
+        OK(r.Map(stream.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
+        OK(r.Unmap(stream.Get(), 0));
+        OK(rec.Submit(true));
+        ComPtr<Buffer> frozen;
+        OK(stream->Capture(&frozen));
+        const auto saved = stream->Address();
+        CHECK(validStream(frozen.Get()) && frozen->Address() == saved && saved != reusable);
+        OK(r.Map(stream.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m));
+        OK(r.Unmap(stream.Get(), 0));
+        CHECK(validStream(stream.Get()) && stream->Address() == reusable);
+        CHECK(validStream(frozen.Get()) && frozen->Address() == saved);
     }
 
     D3D11_TEXTURE2D_DESC td{4, 4, 2, 2, DXGI_FORMAT_R8G8B8A8_UNORM, {1,0},

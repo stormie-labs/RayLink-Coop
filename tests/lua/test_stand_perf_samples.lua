@@ -47,6 +47,7 @@ local function fixture(line, timer_us)
 		end
 	end
 	env._G = env
+	f.env = env
 	local chunk, err = loadfile(path)
 	assert(chunk, "probe missing or invalid: " .. tostring(err))
 	setfenv(chunk, env)()
@@ -106,6 +107,61 @@ run("sample_lines_are_numbered_with_a_one_argument_printf", function()
 	check(samples[3] == "[coop-perf] sample 3", "third_sample_is_numbered")
 	for _, line in ipairs(f.log) do
 		check(not line:find("%", 1, true), "no_unformatted_placeholder: " .. line)
+	end
+end)
+
+run("paired_frame_capture_exports_only_after_drain", function()
+	check(not fixture("game.exe -coop_perf_frames").update, "paired mode also requires the stand key")
+	local ordinary = fixture("game.exe -coop_perf -coop_perf_frames_extra")
+	run_frames(ordinary, 21000)
+	check(not index_of(ordinary.executed, "r4_frame_probe"), "paired mode requires the exact token")
+	local f = fixture("game.exe -coop_perf -coop_perf_frames")
+	local dev = { frame = 90 }
+	f.env.device = function() return dev end
+	local dumps, active = 0, false
+	f.env.coop_route = {
+		timing = function(on) if on ~= nil then active = on end; return active end,
+		timing_frames = function(n) active = n > 0; return n == 3600 end,
+		print_timing_frames = function() dumps = dumps + 1; return true end,
+	}
+	run_frames(f, 21000)
+	check(index_of(f.executed, "r4_frame_probe") ~= nil and active, "paired capture requested")
+	dev.frame = 90 + 3600 + 8
+	run_frames(f, 31000)
+	check(dumps == 0 and not index_of(f.executed, "coop_status"), "no dump in capture or drain")
+	dev.frame = dev.frame + 1
+	run_frames(f, 1000)
+	check(dumps == 1 and not active, "one export, aggregate timing restored")
+end)
+
+run("guest_loss_invalidates_the_paired_window", function()
+	for _, prior in ipairs({ false, true }) do
+		local f = fixture("game.exe -coop_perf -coop_perf_frames -coop_perf_wait_peer")
+		local dev = { frame = 10 }
+		local serial, active, available, dumps = 1, prior, false, 0
+		f.env.device = function() return dev end
+		f.env.coop = {
+			players = function() return { { id = 1, nick = "perf_guest" } } end,
+			join_generation = function() return serial end,
+		}
+		f.env.coop_route = {
+			timing = function(on) if on ~= nil then active = on end; return active end,
+			timing_frames = function(n)
+				if n == false then available = false; return false end
+				active, available = true, true
+				return true
+			end,
+			print_timing_frames = function() dumps = dumps + 1; return true end,
+		}
+		run_frames(f, 21000)
+		check(available and active, "guest was present when armed")
+		serial = prior and 2 or 0
+		dev.frame = prior and 3614 or 120
+		f.update()
+		check(active == prior and not available, "disconnect or changed generation discards report and restores timing")
+		serial, dev.frame = 1, 4000
+		run_frames(f, 22000)
+		check(dumps == 0 and count_matching(f.executed, "r4_frame_probe") == 1, "no export or restart after return")
 	end
 end)
 

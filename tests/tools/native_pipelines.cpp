@@ -1,10 +1,13 @@
 #include "Pipelines.h"
+#include "../OpaqueWork.h"
+#include "../PipelineTimings.h"
 
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <cstddef>
 #include <cstdio>
+#include <cstdarg>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -30,6 +33,16 @@ static ComPtr<ID3D12RootSignature> Root(ID3D12Device* device, D3D12_ROOT_SIGNATU
     ComPtr<ID3D12RootSignature> root;
     OK(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root)));
     return root;
+}
+
+static char report[1024];
+static void Log(const char* fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    const int size = std::vsnprintf(report, sizeof(report), fmt, args);
+    va_end(args);
+    CHECK(size > 0 && size_t(size) < sizeof(report));
 }
 
 int main()
@@ -95,6 +108,7 @@ int main()
     draw.NumRenderTargets = 1;
     draw.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
     draw.SampleDesc.Count = 1;
+    dx12::opaque::Begin();
     OK(cache.Graphics(draw, first.ReleaseAndGetAddressOf()));
 
     char semantic[] = "POSITION";
@@ -107,6 +121,11 @@ int main()
     std::memset(reinterpret_cast<BYTE*>(&target) + padding, 0xab, sizeof(target) - padding);
     OK(cache.Graphics(draw, other.ReleaseAndGetAddressOf()));
     CHECK(other.Get() == first.Get());
+
+    const auto work = dx12::opaque::End();
+    CHECK(work.creates == 1 && work.createNs == work.maxCreateNs);
+    dx12::opaque::Begin();
+    CHECK(dx12::opaque::End().creates == 0);
 
     const auto distinct = [&](const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
     {
@@ -146,8 +165,33 @@ int main()
     CHECK(FAILED(cache.Graphics(changed, &invalid)) && !invalid);
     OK(cache.Graphics(draw, other.ReleaseAndGetAddressOf()));
     CHECK(other.Get() == first.Get());
+    const auto& stats = dx12::pipeline_time::stats;
+    char timingFlag[2]{};
+    const bool timing = GetEnvironmentVariableA("RAYLINK_DX12_SHADER_TIMINGS", timingFlag, 2) == 1 && timingFlag[0] == '1';
+    CHECK(dx12::pipeline_time::enabled == timing);
+    CHECK(stats.computeHits == unsigned(timing));
+    CHECK(stats.compute.calls == (timing ? 3u : 0u));
+    CHECK(stats.graphicsHits == (timing ? 2u : 0u));
+    CHECK(stats.invalid == unsigned(timing));
+    CHECK(stats.lookup.calls == (timing ? 16u : 0u));
+    CHECK(stats.driverFailures == (timing ? 2u : 0u));
+    CHECK(!timing || (stats.graphics.ms > 0 && FAILED(stats.lastFailure)));
+    dx12::pipeline_time::Report(Log);
+    if (timing)
+    {
+        CHECK(std::strstr(report, "graphics_hits=2"));
+        CHECK(std::strstr(report, "compute_hits=1 compute_create=3"));
+        CHECK(std::strstr(report, "invalid_key=1 driver_failed=2"));
+        CHECK(!stats.driverFailures && !stats.compute.calls);
+    }
+    else CHECK(!*report);
+    *report = 0;
+    dx12::pipeline_time::Report(Log);
+    CHECK(!*report);
     OK(cache.Initialize(device.Get()));
     distinct(draw);
+    dx12::pipeline_time::Report(Log);
+    CHECK(bool(std::strstr(report, "frame=3 span=2")) == timing);
     ComPtr<ID3D12Device> owner;
     OK(first->GetDevice(IID_PPV_ARGS(&owner)));
     CHECK(owner.Get() == device.Get());

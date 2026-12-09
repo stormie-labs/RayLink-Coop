@@ -74,5 +74,20 @@ int main()
     CHECK(layout.Tables()[0].slots.size() == 1);
     CHECK(layout.Tables()[0].slots.front().type == D3D12_DESCRIPTOR_RANGE_TYPE_CBV);
     CHECK(layout.Tables()[1].slots.size() == 2);
+    Layout direct;
+    CHECK(SUCCEEDED(layout.Create(device.Get(), graphics, 2, Layout::Packing::SeparateConstants, &direct)));
+    CHECK(direct.Root() && direct.Root() != layout.Root() && direct.Tables().size()==layout.Tables().size());
+    unsigned roots = 0;
+    for (unsigned i=0; i<direct.Tables().size(); ++i)
+    {
+        const auto& t=direct.Tables()[i];
+        CHECK(!layout.Tables()[i].directBytes);
+        if (!t.directBytes) continue;
+        CHECK(t.directBytes==16 && t.slots.size()==1 && t.slots[0].index==3);
+        ++roots;
+    }
+    CHECK(roots==2);
+    CHECK(SUCCEEDED(layout.Create(device.Get(), mixed, 1, Layout::Packing::SeparateConstants, &direct)));
+    CHECK(!direct.Root() && direct.Tables().empty());
     std::puts("Native reflected stage bindings, arrays and compute passed");
 }

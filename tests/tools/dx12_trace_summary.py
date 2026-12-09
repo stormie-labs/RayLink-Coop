@@ -9,11 +9,34 @@ rendering. join_after_last_us includes uninstrumented work and wake-up time.
 """
 import argparse
 import csv
+import io
+import json
+from operator import itemgetter
 from pathlib import Path
 from statistics import median
 
+OPAQUE_DETAILS = (
+    "opaque_static_packets", "opaque_static_sort_us", "opaque_static_record_us",
+    "opaque_dynamic_packets", "opaque_dynamic_sort_us", "opaque_dynamic_record_us",
+    "opaque_sort_waits", "opaque_sort_wait_us", "opaque_pso_creates",
+    "opaque_pso_create_us", "opaque_pso_max_us",
+    "opaque_draw_commands", "opaque_target_prepares", "opaque_target_binds", "opaque_pso_selects", "opaque_pso_binds",
+)
+
+# Cascade costs are nested CPU times. Multiple sun passes can contribute to
+# these totals, so they cannot be added to the single frame partition.
+SUN_DETAILS = ("sun_passes", "sun_rays_us", *(
+    f"sun_{cascade}_{metric}" for cascade in ("near", "middle", "far")
+    for metric in ("calls", "prepare_us", "traverse_us", "capture_us", "map_us", "accum_us")
+), "sun_far_restores", "sun_blend_calls", "sun_blend_us")
+
 WORKERS = ("pre_render", "transforms", "bones", "game", "lua_gc")
 STAGES = ("move", "render", "output", "join", "sound", "portal", "static", "dynamic", "sun", "combine")
+
+
+def gpu_time(row: dict[str, int], key: str) -> int | None:
+    value = row.get(key, -1)
+    return value if row["fence"] > 0 and value >= 0 else None
 
 
 def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
@@ -26,12 +49,18 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         return round(ticks * 1_000_000 / hz, 3)
 
     total = row["fence_wait_total_us"]
-    result = dict(frame=row["frame"], main_tid=row["tid"], start_qpc=start, frame_us=us(end - start),
-                  fence=row["fence"], marked_gpu_us=row["marked_gpu_us"] if row["fence"] else None,
-                  fence_wait_delta_us=total - previous_wait if previous_wait is not None and
-                  total >= previous_wait >= 0 else None)
+    result: dict[str, str | float | None] = dict(
+        frame=row["frame"], main_tid=row["tid"], start_qpc=start, frame_us=us(end - start),
+        fence=row["fence"], marked_gpu_us=gpu_time(row, "marked_gpu_us"),
+        fence_wait_delta_us=total - previous_wait if previous_wait is not None and total >= previous_wait >= 0 else None)
     last, owner = row["join_start"], "main"
-    for name in STAGES + WORKERS:
+    waits = ("limit", "inactive", "server_wait")
+    extra = ("opaque",) if "opaque_start" in row or "opaque_end" in row else ()
+    for name in STAGES + WORKERS + waits + extra:
+        # Early probes did not distinguish pacing or sleep from frame work.
+        if name in waits and name + "_start" not in row and name + "_end" not in row:
+            result[name + "_us"] = None
+            continue
         a, b = row[name + "_start"], row[name + "_end"]
         if (a or b) and not start <= a <= b <= end:
             raise ValueError(f"Invalid {name} interval at {row['frame']}")
@@ -55,9 +84,16 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
                 owner += "+" + name
     result.update(last_at_join=owner, worker_tail_us=us(last - row["join_start"]),
                   join_after_last_us=us(row["join_end"] - last))
-    for key in ("submit_us", "present_us", "opaque_gpu_us", "sun_gpu_us", "combine_gpu_us"):
+    # Pipeline creation is inside recording. These details must stay out of the
+    # additive frame partition. Older captures have none of these columns.
+    for key in (*OPAQUE_DETAILS, *SUN_DETAILS):
+        if key in row:
+            result[key] = row[key] if row[key] >= 0 else None
+    for key in ("submit_us", "present_us"):
         value = row.get(key, -1)
         result[key] = value if value >= 0 else None
+    for key in ("opaque_gpu_us", "sun_gpu_us", "combine_gpu_us"):
+        result[key] = gpu_time(row, key)
     return result
 
 
@@ -79,19 +115,249 @@ def select(rows: list[dict[str, int]]) -> list[dict]:
             for row in group]
 
 
+def partition_ticks(row: dict[str, int]) -> dict[str, int]:
+    """Partition one iteration in QPC ticks. Parallel work only labels overlap at join."""
+    summarize(row, None)  # Validate the same interval and worker contracts as the CSV.
+    spans = {}
+    parallel = []
+    cuts = {row["start"], row["end"]}
+    # Each renderer pass has CPU boundaries even when the GPU result is absent.
+    passes = {key[:-7] for key in row if key.endswith("_gpu_us") and key != "marked_gpu_us"}
+    for name in set(STAGES + ("limit", "inactive", "server_wait") + WORKERS) | passes:
+        a, b = row.get(name + "_start", 0), row.get(name + "_end", 0)
+        if (a or b) and not row["start"] <= a <= b <= row["end"]:
+            raise ValueError(f"Invalid {name} interval at {row['frame']}")
+        if name == "join" or a == b:
+            continue
+        cuts.update((a, b))
+        if row.get(name + "_tid", row["tid"]) != row["tid"]:
+            if name in WORKERS:
+                parallel.append((a, b))
+        else:
+            spans[name] = (a, b)
+    join = row["join_start"], row["join_end"]
+    cuts.update(join)
+    ticks: dict[str, int] = {}
+    edges = sorted(cuts)
+    for left, right in zip(edges, edges[1:]):
+        active = {name: span for name, span in spans.items() if span[0] <= left and right <= span[1]}
+        if active:
+            # Charge a nested interval only to its innermost scope. Equal or
+            # crossing scopes have no unique owner.
+            inner = [name for name, (a, b) in active.items()
+                     if all(x <= a and b <= y for x, y in active.values())]
+            owner = inner[0] if len(inner) == 1 else "overlap"
+        elif join[0] <= left and right <= join[1]:
+            busy = any(a <= left and right <= b for a, b in parallel)
+            owner = "join_with_worker" if busy else "join_other"
+        else:
+            owner = "unmarked"
+        ticks[owner] = ticks.get(owner, 0) + right - left
+    return ticks
+
+
+def breakdown(row: dict[str, int]) -> dict[str, float]:
+    return {name: value * 1_000_000 / row["hz"] for name, value in partition_ticks(row).items()}
+
+
+def episodes(indices: list[int]) -> int:
+    return sum(i == 0 or index != indices[i - 1] + 1 for i, index in enumerate(indices))
+
+
+def gc_tail_us(row: dict[str, int]) -> float:
+    """Observed GC time inside the join after every other tracked worker ended."""
+    start = max(row["join_start"], row["lua_gc_start"],
+                *(row[name + "_end"] for name in WORKERS if name != "lua_gc"))
+    return max(0, row["lua_gc_end"] - start) * 1_000_000 / row["hz"]
+
+
+def duration_order(rows: list[dict[str, int]]) -> tuple[list[int], int]:
+    # Keep trace order for ties. Both reports take the final ceil(N/100) entries.
+    order = sorted(range(len(rows)), key=lambda i: rows[i]["end"] - rows[i]["start"])
+    return order, (len(rows) + 99) // 100
+
+
+def opaque_metric(samples: list[tuple[int, float]]) -> dict:
+    if not samples:
+        return dict(measured_frames=0, positive_frames=None, median=None, p95=None, maximum=None, peak_frame=None)
+    values = sorted(value for _, value in samples)
+    frame, peak = max(samples, key=itemgetter(1))
+    return dict(measured_frames=len(values), positive_frames=sum(value > 0 for value in values),
+                median=median(values), p95=values[(95 * len(values) - 1) // 100], maximum=peak, peak_frame=frame)
+
+
+def opaque_window(rows: list[dict[str, int]], indices: list[int]) -> dict:
+    samples: dict[str, list[tuple[int, float]]] = {
+        name: [] for name in ("opaque_us", "opaque_gpu_us", *OPAQUE_DETAILS)
+    }
+    for i in sorted(indices):
+        row = rows[i]
+        frame = row["frame"]
+        if row.get("opaque_start", 0):
+            ticks = row["opaque_end"] - row["opaque_start"]
+            samples["opaque_us"].append((frame, ticks * 1_000_000 / row["hz"]))
+        gpu = gpu_time(row, "opaque_gpu_us")
+        if gpu is not None:
+            samples["opaque_gpu_us"].append((frame, gpu))
+        for key in OPAQUE_DETAILS:
+            if row.get(key, -1) >= 0:
+                samples[key].append((frame, row[key]))
+    return dict(frames=len(indices), metrics={name: opaque_metric(values) for name, values in samples.items()})
+
+
+def rank_windows(rows: list[dict[str, int]]) -> dict:
+    """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
+    if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
+                             for a, b in zip(rows, rows[1:])):
+        raise ValueError("Need at least 40 ordered iterations on one clock")
+    costs = [partition_ticks(row) for row in rows]
+    scale = 1_000_000 / rows[0]["hz"]
+    durations = [row["end"] - row["start"] for row in rows]
+    order, count = duration_order(rows)
+    tail = sorted(order[-count:])
+    center = median(durations)
+    typical = sorted(order[:-count], key=lambda i: abs(durations[i] - center))[:20]
+    names = sorted(set().union(*(row.keys() for row in costs)))
+    baseline = {name: median(costs[i].get(name, 0) for i in typical) for name in names}
+    leaders: dict[str, list[int]] = {name: [] for name in names}
+    extras: dict[str, list[float]] = {name: [] for name in names}
+    for i in tail:
+        delta = {name: costs[i].get(name, 0) - baseline[name] for name in names}
+        peak = max(delta.values())
+        unique = list(delta.values()).count(peak) == 1
+        for name, value in delta.items():
+            extras[name].append(value)
+            if value == peak and peak > 0 and unique:
+                leaders[name].append(i)
+    normal = [dict(part=name, median_us=value * scale) for name, value in baseline.items() if value > 0]
+    excess = [dict(part=name, median_delta_us=median(values) * scale, dominant_frames=len(leaders[name]),
+                   dominant_episodes=episodes(leaders[name]))
+              for name, values in extras.items() if median(values) > 0]
+    opaque = dict(
+        notes=[
+            "Typical uses the same 20 iterations nearest the median outside the tail. The longest 1% "
+            "uses iteration time, rounded up in frame count, with later frames winning ties.",
+            "opaque_us spans the whole CPU pass. Recording can include PSO creation. Sort and wait measure "
+            "main-thread intervals. Sorting on a worker can overlap recording. Do not add these observations.",
+            "Scene counts include recorded draw commands, even empty draws. Target preparation and PSO "
+            "selection can reuse bound state. Binds count actual graphics commands, including initial binds.",
+            "GPU time requires a matched submission. Differences between groups do not establish a cause.",
+            "Each metric uses its own measured frames, including zeros. Positive counts use reported values "
+            "after timer rounding. P95 uses nearest rank. The first peak in trace order supplies peak_frame.",
+        ],
+        typical=opaque_window(rows, typical),
+        longest_1pct=opaque_window(rows, tail),
+    )
+    return dict(tail_frames=len(tail), tail_episodes=episodes(tail),
+                typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
+                tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3], opaque=opaque)
+
+
+def write_outputs(outputs: list[tuple[Path, bytes]]) -> None:
+    # Exclusive creation protects existing reports even if a path becomes
+    # occupied after validation. Leave both names reusable on an I/O failure.
+    created: list[Path] = []
+    try:
+        for path, data in outputs:
+            with path.open("xb") as stream:
+                created.append(path)
+                stream.write(data)
+    except OSError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest one percent excess, "
+                        "with separate opaque CPU, GPU and packet statistics for both groups")
+    parser.add_argument("--lua-log", type=Path, help="single paired log with the matching saved CSV name, "
+                        "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
+                        "Every frame in the Lua window is required. Outside it, measurements are blank. "
+                        "Partial frames lost calls or crossed a frame boundary.")
+    parser.add_argument("--require-pair", action="store_true",
+                        help="require --lua-log and the same 3600 consecutive frame IDs in both inputs")
+    parser.add_argument("--match-lua-profiler", type=Path, metavar="PREVIOUS_CSV",
+                        help="require the same known Lua profiler as every row of a previous selected CSV. "
+                        "Checks measurement generation only. Untagged captures remain readable without this option.")
+    parser.add_argument("--lua-report", type=Path, help="write a separate new JSON file for all trace frames "
+                        "and the longest 1%% by wall time. Requires --lua-log. Does not change the selected CSV.")
     args = parser.parse_args()
+    if args.require_pair and not args.lua_log:
+        parser.error("--require-pair requires --lua-log")
+    if args.match_lua_profiler and not args.lua_log:
+        parser.error("--match-lua-profiler requires --lua-log")
+    if args.lua_report and not args.lua_log:
+        parser.error("--lua-report requires --lua-log")
+    if args.lua_report and args.output.resolve() == args.lua_report.resolve():
+        parser.error("Use separate new paths for the selected CSV and Lua report")
+    for path in (args.output, args.lua_report):
+        if path and (path.exists() or not path.parent.is_dir()):
+            parser.error(f"Expected a new file in an existing directory: {path}")
     with args.trace.open(encoding="utf-8-sig", newline="") as stream:
         rows = [{key: int(value) for key, value in row.items()} for row in csv.DictReader(stream)]
     selected = select(rows)
-    with args.output.open("x", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(selected[0]))
+    outputs: list[tuple[Path, bytes]] = []
+    lua_metadata: dict[str, str] = {}
+    if args.lua_log:
+        from dx12_lua_frames import attach, window_report
+
+        try:
+            numbers = [row["frame"] for row in rows]
+            capture = attach(args.lua_log, args.trace, numbers, selected, require_pair=args.require_pair)
+            if args.match_lua_profiler:
+                try:
+                    capture.match_profiler(args.match_lua_profiler)
+                except (OSError, ValueError, csv.Error) as error:
+                    parser.error(f"--match-lua-profiler: {error}")
+            lua_metadata = dict(lua_profiler=capture.profiler, lua_comparison=capture.comparison_note())
+            if args.lua_report:
+                frames = capture.frames
+                order, count = duration_order(rows)
+                tail = [numbers[i] for i in sorted(order[-count:])]
+                gc = {row["frame"]: gc_tail_us(row) for row in rows}
+                report = dict(
+                    **lua_metadata,
+                    notes=[
+                        "Longest 1% uses trace wall time, rounded up, with later frames winning ties.",
+                        "Observed self includes uninstrumented calls and probe cost. Do not add it to frame stages.",
+                        "Lua statistics include partial observations and exclude unknown frames. Percentiles use nearest rank.",
+                        "Keys are displayed by shown self time. confirmed_rank requires strict separation of bounds. "
+                        "Cut rows count toward coverage but have no reliable identity.",
+                        "Shown self sums printed rows. For coverage, a frame with no omissions contributes its full "
+                        "total. Otherwise the printed row sum is capped at that frame's total to allow for rounding.",
+                        "Bounds apply to sums of per-frame times rounded to 0.001 us under the exporter's unique-key "
+                        "top-five contract. A missing key cannot exceed the fifth time or the omitted total with rounding.",
+                        "Bounds are null for populations with missing frames, lost or crossing calls, or cut keys.",
+                        "GC tail covers all trace frames after join start and other tracked workers, while GC runs. "
+                        "It is not a predicted saving.",
+                    ],
+                    all=window_report(numbers, frames, gc),
+                    longest_1pct=window_report(tail, frames, gc),
+                )
+                text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+                outputs.append((args.lua_report, text.encode("utf-8")))
+        except (OSError, ValueError) as error:
+            parser.error(f"--lua-log: {error}")
+    try:
+        ranking = json.dumps({**rank_windows(rows), **lua_metadata}, indent=2) if args.rank else None
+        status = f"{len(rows)} CPU rows, {sum(r['fence'] > 0 for r in rows)} matched GPU results"
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=list(selected[0]))
         writer.writeheader()
         writer.writerows(selected)
-    print(f"{len(rows)} CPU rows, {sum(bool(r['fence']) for r in rows)} matched GPU results")
+        outputs.append((args.output, buffer.getvalue().encode("utf-8")))
+        write_outputs(outputs)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    if ranking:
+        print(ranking)
+    elif lua_metadata:
+        print(f"Lua profiler {lua_metadata['lua_profiler']}. {lua_metadata['lua_comparison']}")
+    print(status)
 
 
 if __name__ == "__main__":

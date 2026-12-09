@@ -9,9 +9,15 @@ def test_material_metadata_and_image_publication():
     layers = ROOT / "engine/src/Layers"
     texture = layers / "xrRenderDX10/dx10SH_Texture.cpp"
     code = PROBE.replace("@PRELOAD@", definition(texture, "void CTexture::Preload()"))
-    code = code.replace("@BUMP@", definition(texture, "shared_str CTexture::BumpName()"))
+    code = code.replace("@BUMP@", definition(layers / "xrRenderDX12/TextureImages.cpp", "shared_str CTexture::BumpName()"))
     resources = layers / "xrRenderDX10/dx10ResourceManager_Resources.cpp"
-    code = code.replace("@QUEUE@", definition(resources, "void CResourceManager::QueueTexture("))
+    registry = layers / "xrRenderDX12/TextureRegistry.cpp"
+    code = code.replace("@REQUEUE@", definition(registry, "void dx12::TextureRegistry::Queue("))
+    code = code.replace("@ACQUIRE@", definition(registry, "ref_texture dx12::TextureRegistry::AcquireLocked("))
+    code = code.replace("@COLLECT@", definition(registry, "void dx12::TextureRegistry::Collect("))
+    code = code.replace("@QUEUE@", definition(registry, "void dx12::TextureRegistry::QueueLocked("))
+    code = code.replace("@PREFETCH@", definition(registry, "void dx12::TextureRegistry::Prefetch("))
+    code = code.replace("@DRAIN@", definition(registry, "void dx12::TextureRegistry::Drain("))
     code = code.replace("@CREATE@", definition(resources, "ref_texture CResourceManager::_CreateTexture("))
     report = definition(layers / "xrRenderDX12/LevelLoadTimings.h", "class LevelLoadTimings")
     code = code.replace("@REPORT@", report)
@@ -57,17 +63,19 @@ void Msg(const char* fmt, ...) {
 void checkReport(bool timing) {
     LevelLoadTimings level;
     level.BeginShaders();
-    RL_SHADER_COUNT(requests);
-    RL_SHADER_COUNT(requests);
+    { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
+    { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
     RL_SHADER_COUNT(misses);
-    { RL_SHADER_TIME(hit, variants); RL_SHADER_TIME(file, cache); RL_SHADER_STOP(file); }
+    { RL_SHADER_TIME(hit, variants); RL_SHADER_TIME(file, cache); RL_SHADER_STOP(file); RL_SHADER_COUNT(generatedHits); }
     { RL_SHADER_TIME(miss, variants); RL_SHADER_TIME(compiler, compile); }
+    { RL_SHADER_TIME(aborted, variants); }
     level.EndShaders();
     RL_SHADER_COUNT(requests);
     level.Report(2);
     assert(logText.find("shader_slots=2") != std::string::npos);
-    assert((logText.find("vs_ps_hits=1 vs_ps_misses=1 variants=2") != std::string::npos) == timing);
+    assert((logText.find("vs_ps_hits=1 vs_ps_misses=1 variants=3") != std::string::npos) == timing);
     assert((logText.find("cache_hits=1 cache_files=1") != std::string::npos) == timing);
+    assert((logText.find("vs_ps_lookup_ms=") != std::string::npos) == timing);
     assert((logText.find("compile_calls=1") != std::string::npos) == timing);
 }
 }
@@ -95,6 +103,7 @@ struct CTexture {
 struct Tasks {
     std::function<void()> job;
     template<class F> void run(F f) { job = f; }
+    void wait() { if (job) job(); job = {}; }
 };
 // Only the registry owns these test objects. TextureLoads still exercises its
 // real reservations, queued callables, cancellation and completion.
@@ -117,18 +126,26 @@ using string_path = char[512];
 #define stricmp _stricmp
 #define mk_pair std::make_pair
 void fix_texture_name(char*) {}
-struct CResourceManager {
+template<class T> using xr_vector=std::vector<T>;
+#include "TextureRegistry.h"
+Tasks textures_load_tasks;
+class CResourceManager {
+public:
     std::map<std::string,CTexture*> m_textures;
-    using map_TextureIt = decltype(m_textures)::iterator;
-    std::set<CTexture*> prefetched;
     int creationGuard{};
-    Tasks textures_load_tasks;
-    dx12::scene::TextureLoads<ref_texture> textureLoads;
-    void QueueTexture(CTexture*, bool = false);
+    dx12::TextureRegistry textureRegistry{*this};
     ref_texture _CreateTexture(LPCSTR);
+    void QueueFresh(CTexture* t) { textureRegistry.QueueLocked(t,true); }
+    void CollectCompleted() { textureRegistry.Collect(); }
+    size_t Prefetched() { return textureRegistry.prefetched.size(); }
     ~CResourceManager() { for (auto entry : m_textures) delete entry.second; }
 };
+@ACQUIRE@
+@REQUEUE@
+@COLLECT@
 @QUEUE@
+@PREFETCH@
+@DRAIN@
 #ifdef RAYLINK_DX12
 @CREATE@
 struct HeldCopy {
@@ -165,7 +182,7 @@ int main(int, char** argv) {
     assert(std::async(std::launch::async, [] { return !EarlyBump(); }).get());
     auto& desc = Device.m_textures_description;
     CResourceManager registry;
-    auto& tasks = registry.textures_load_tasks;
+    auto& tasks = textures_load_tasks;
     auto owner = registry._CreateTexture("base");
     assert(registry._CreateTexture("base")._get() == owner._get());
     assert(owner->load.Pending() && owner->load.Preloaded() == early);
@@ -190,17 +207,27 @@ int main(int, char** argv) {
 
     owner->load.Reset();
     owner->Preload();
-    registry.QueueTexture(owner._get(), true);
+    registry.QueueFresh(owner._get());
     tasks.job = {}; // Canceled without running, retry must refresh from the changed description.
     assert(!owner->load.Pending() && !owner->load.Preloaded());
     desc.bump = 81;
-    registry.QueueTexture(owner._get());
+    registry.textureRegistry.Queue(owner._get());
     std::promise<void> retrying;
     auto retry = std::async(std::launch::async, [&]{ retrying.set_value(); return owner->BumpName(); });
     retrying.get_future().wait();
     assert(retry.wait_for(20ms) == std::future_status::timeout);
     tasks.job();
     assert(retry.get() == 81);
+    tasks.job = {};
+    registry.textureRegistry.Prefetch("next");
+    assert(registry.Prefetched() == 1);
+    auto next = registry._CreateTexture("next");
+    assert(registry.Prefetched() == 0 && next->load.Pending());
+    registry.textureRegistry.Prefetch("next");
+    registry.CollectCompleted();
+    assert(next->load.Pending() && registry.Prefetched() == 1);
+    registry.textureRegistry.Drain();
+    assert(next->load.Ready() && registry.Prefetched() == 0);
     cancelDuringCopy();
     dx12::checkReport(timing);
 }
