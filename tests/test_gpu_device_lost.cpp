@@ -1,11 +1,13 @@
 // RayLink unit tests: the note on a lost D3D device (engine/src/xrCore/gpu_device_lost.h). Report RL-5TE8-EFGE
 // (2026-11-25): a FATAL in texture_load said only "The GPU device instance has been suspended. Use GetDeviceRemovedReason...";
 // xrDebug::error2string now appends the renderer's note to that text, and only to the three lost-device codes.
-// The expected HRESULT values are winerror.h's of Windows SDK 10.0.26100.0 (this file includes no Windows header).
+// The expected HRESULT values are winerror.h's of Windows SDK 10.0.26100.0.
 #include "test_util.h"
 
 #include "../engine/src/xrCore/gpu_device_lost.h"
+#include "../engine/src/xrCore/gpu_device_note.h"
 
+#include <Windows.h>
 #include <string>
 
 namespace
@@ -102,9 +104,9 @@ TEST(gpu_lost_note_without_video_memory)
 	xr_gpu::format_note(out, sizeof(out), static_cast<long>(0x887A002BUL), false, 0, 0);
 	CHECK_EQ(std::string(out), std::string(" [GetDeviceRemovedReason: 0x887A002B]"));
 
-	char small[12];
-	xr_gpu::format_note(small, sizeof(small), xr_gpu::code_ok, false, 0, 0);
-	CHECK_EQ(std::string(small), std::string(" [GetDevice")); // cut, terminated
+	char short_note[12];
+	xr_gpu::format_note(short_note, sizeof(short_note), xr_gpu::code_ok, false, 0, 0);
+	CHECK_EQ(std::string(short_note), std::string(" [GetDevice")); // cut, terminated
 }
 
 TEST(gpu_lost_note_goes_before_the_system_line_break)
@@ -129,4 +131,63 @@ TEST(gpu_lost_note_is_cut_never_the_break)
 	CHECK_EQ(appended("abcdefghij", note, 10), std::string("abcdefghi"));
 	// size 1: only the terminator
 	CHECK_EQ(appended("abc", note, 1), std::string());
+}
+
+TEST(gpu_lost_callback_filters_codes_and_bounds_output)
+{
+	xr_gpu::DeviceNote source;
+	char out[2] = {'x', 'x'};
+	CHECK(!source.read(xr_gpu::code_device_removed, out, sizeof(out)));
+	CHECK(out[0] == 0);
+	source.set([](long, char* dst, unsigned int) { dst[0] = 'a'; dst[1] = 'b'; return true; });
+	CHECK(!source.read(xr_gpu::code_invalid_call, out, sizeof(out)));
+	CHECK(source.read(xr_gpu::code_device_removed, out, sizeof(out)));
+	CHECK(out[0] == 'a' && out[1] == 0);
+	source.set([](long, char* dst, unsigned int) { dst[0] = 'x'; return false; });
+	CHECK(!source.read(xr_gpu::code_device_reset, out, sizeof(out)));
+	CHECK(out[0] == 0);
+	source.set(nullptr);
+	CHECK(!source.read(xr_gpu::code_device_removed, out, sizeof(out)));
+}
+
+TEST(gpu_lost_driver_fault_preserves_description)
+{
+	xr_gpu::DeviceNote source;
+	source.set([](long, char*, unsigned int) { RaiseException(0xe0000001, 0, 0, nullptr); return true; });
+	char text[64] = "original";
+	source.describe(xr_gpu::code_device_removed, false, text, sizeof(text));
+	CHECK_EQ(std::string(text), std::string("original"));
+	source.set([](long, char* dst, unsigned int) { dst[0] = '!'; dst[1] = 0; return true; });
+	source.describe(xr_gpu::code_device_removed, false, text, sizeof(text));
+	CHECK_EQ(std::string(text), text_of(xr_gpu::code_device_removed) + "!");
+}
+
+TEST(gpu_lost_callback_is_ready_before_dynamic_initialization)
+{
+	static_assert(!std::is_copy_constructible_v<xr_gpu::DeviceNote>, "The shared callback slot must never be copied.");
+	static constexpr xr_gpu::DeviceNote empty{};
+	char out[2] = {'x', 'x'};
+	CHECK(!empty.read(xr_gpu::code_device_removed, out, sizeof(out)));
+	CHECK(out[0] == 0);
+}
+
+TEST(gpu_lost_callback_can_change_during_crash_reads)
+{
+	xr_gpu::DeviceNote source;
+	std::thread renderer([&source] {
+		for (int i = 0; i < 10000; ++i)
+		{
+			source.set([](long, char* dst, unsigned int) { dst[0] = 'a'; return true; });
+			source.set(nullptr);
+		}
+	});
+	bool valid = true;
+	for (int i = 0; i < 10000; ++i)
+	{
+		char out[2] = {'x', 'x'};
+		const bool written = source.read(xr_gpu::code_device_removed, out, sizeof(out));
+		valid &= written ? (out[0] == 'a' && out[1] == 0) : out[0] == 0;
+	}
+	renderer.join();
+	CHECK(valid);
 }
