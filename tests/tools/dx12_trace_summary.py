@@ -30,6 +30,8 @@ SUN_DETAILS = ("sun_passes", "sun_rays_us", *(
     for metric in ("calls", "prepare_us", "traverse_us", "capture_us", "map_us", "accum_us")
 ), "sun_far_restores", "sun_blend_calls", "sun_blend_us")
 
+GC_DETAILS = ("lua_gc_steps", "lua_gc_steps_us", "lua_gc_step_max_us")
+
 WORKERS = ("pre_render", "transforms", "bones", "game", "lua_gc")
 STAGES = ("move", "render", "output", "join", "sound", "portal", "static", "dynamic", "sun", "combine")
 
@@ -86,7 +88,12 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
                   join_after_last_us=us(row["join_end"] - last))
     # Pipeline creation is inside recording. These details must stay out of the
     # additive frame partition. Older captures have none of these columns.
-    for key in (*OPAQUE_DETAILS, *SUN_DETAILS):
+    if any(key in row for key in GC_DETAILS):
+        count, total_us, peak_us = (row.get(key, -1) for key in GC_DETAILS)
+        if (count < 0 or not 0 <= peak_us <= total_us or (count == 0 and total_us)
+                or (count == 1 and total_us != peak_us)):
+            raise ValueError(f"Invalid GC steps at {row['frame']}")
+    for key in (*OPAQUE_DETAILS, *SUN_DETAILS, *GC_DETAILS):
         if key in row:
             result[key] = row[key] if row[key] >= 0 else None
     for key in ("submit_us", "present_us"):
@@ -281,6 +288,16 @@ def join_window(rows: list[dict[str, int]], indices: list[int]) -> dict:
                 metrics={name: join_metric(values, rows[0]["hz"]) for name, values in samples.items()})
 
 
+def detail_window(rows: list[dict[str, int]], indices: list[int], keys: tuple[str, ...]) -> dict:
+    metrics = {}
+    for key in keys:
+        samples: list[tuple[int, float]] = [
+            (rows[i]["frame"], rows[i][key]) for i in indices if rows[i].get(key, -1) >= 0
+        ]
+        metrics[key] = sample_metric(samples)
+    return dict(frames=len(indices), metrics=metrics)
+
+
 def rank_windows(rows: list[dict[str, int]]) -> dict:
     """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
@@ -342,9 +359,20 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
         typical=join_window(rows, typical),
         longest_1pct=join_window(rows, tail),
     )
-    return dict(tail_frames=len(tail), tail_episodes=episodes(tail),
-                typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
-                tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3], opaque=opaque, join=join)
+    report = dict(tail_frames=len(tail), tail_episodes=episodes(tail),
+                  typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
+                  tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3],
+                  opaque=opaque, join=join)
+    # Counts and nested wall times are diagnostics only. A capture predating
+    # a group has no such section, while a measured zero remains a sample.
+    for name, keys, note in (
+        ("gc_steps", GC_DETAILS, "Parallel Lua GC calls inside the worker. Step times include profiling overhead."),
+        ("sun", SUN_DETAILS, "Nested CPU work across sun passes and cascades. These times overlap."),
+    ):
+        if any(key in row for row in rows for key in keys):
+            report[name] = dict(notes=[note], typical=detail_window(rows, sorted(typical), keys),
+                                longest_1pct=detail_window(rows, tail, keys))
+    return report
 
 
 def write_outputs(outputs: list[tuple[Path, bytes]]) -> None:
@@ -367,7 +395,7 @@ def main() -> None:
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest one percent excess, "
-                        "with separate join overlap and opaque CPU, GPU and packet statistics for both groups")
+                        "with join, opaque, sun and parallel Lua GC details when recorded")
     parser.add_argument("--lua-log", type=Path, help="single paired log with the matching saved CSV name, "
                         "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
                         "Every frame in the Lua window is required. Outside it, measurements are blank. "

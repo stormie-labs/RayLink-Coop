@@ -9,22 +9,25 @@ def test_registration_keeps_overlay_order_and_rescans():
     core = ROOT / "engine/src/xrCore"
     header, source = core / "LocatorAPI.h", core / "LocatorAPI.cpp"
     functions = ("void CLocatorAPI::file_delete(", "void CLocatorAPI::Register(", "const CLocatorAPI::file* CLocatorAPI::exist(const char* fn)",
-                 "CLocatorAPI::files_it CLocatorAPI::file_find_it(", "void CLocatorAPI::ProcessOne(",
+                 "CLocatorAPI::files_it CLocatorAPI::file_find_it(", "int CLocatorAPI::file_length(",
+                 "u32 CLocatorAPI::get_file_age(",
                  "IC bool pred_str_ff(", "bool ignore_name(", "bool ignore_path(", "bool CLocatorAPI::Recurse(")
     code = PROBE.replace("@FUNCTIONS@", "\n".join(definition(source, sig) for sig in functions))
     code = code.replace("@FILE@", definition(header, "struct file\n"))
     code = code.replace("@PRED@", definition(header, "struct file_pred"))
     code = code.replace("@REGISTER@", declaration(header, "void Register("))
-    code = code.replace("@PROCESS@", declaration(header, "void ProcessOne("))
     code = code.replace("@SET@", definition(core / "_stl_extensions.h",
                                              "template <typename K, class P = std::less<K>, typename allocator = xalloc<K>>\nclass xr_set "))
     archive = definition(source, "void CLocatorAPI::LoadArchive(")
     code = code.replace("@ARCHIVE@", archive.split("RStringVec fv;", 1)[1].split("hdr->close();", 1)[0])
+    check = definition(source, "void CLocatorAPI::check_pathes()")
+    code = code.replace("@CHECK@", check.replace("::check_pathes()", "::check_pending()"))
     crc = (core / "crc32.cpp").read_text(encoding="utf-8-sig").replace('#include "stdafx.h"', "")
     code = code.replace("@CRC@", crc)
     with scratch("file_registration") as work:
         for name in ("Root/a.txt", "Root/b.DB", "Root/c.txt", "Root/Deep/leaf", "Root/Deep/other",
-                     "Root/skip/.xrignore", "Root/skip/hidden", "Root/.svn/ignored", "Root/Thumbs.db"):
+                     "Root/skip/.xrignore", "Root/skip/hidden", "Root/.svn/ignored", "Root/Thumbs.db",
+                     "Checked/Sub/ordinary.txt"):
             path = work / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
@@ -57,6 +60,7 @@ PROBE = r"""
 #include <mutex>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <vector>
 using u32 = unsigned;
 using u64 = unsigned long long;
@@ -76,13 +80,19 @@ using string1024 = char[1024];
 #define strext(s) strrchr(s,'.')
 using xrCriticalSection=std::recursive_mutex;
 thread_local unsigned depth{};
+thread_local unsigned acquisitions{};
 struct xrCriticalSectionGuard {
     xrCriticalSection& lock;
-    explicit xrCriticalSectionGuard(xrCriticalSection& cs):lock(cs) { lock.lock(); ++depth; }
+    explicit xrCriticalSectionGuard(xrCriticalSection& cs):lock(cs) { lock.lock(); ++depth; ++acquisitions; }
     ~xrCriticalSectionGuard() { --depth; lock.unlock(); }
 };
 static size_t comparisons{};
-int xr_strcmp(const char* a, const char* b) { ++comparisons; return strcmp(a,b); }
+bool requireLockedCompare{};
+int xr_strcmp(const char* a, const char* b) {
+    if (requireLockedCompare) assert(depth);
+    ++comparisons;
+    return strcmp(a,b);
+}
 template<class T> using xalloc = std::allocator<T>;
 @SET@;
 using u8 = unsigned char;
@@ -138,7 +148,16 @@ struct CLocatorAPI {
     std::vector<_finddata_t> rec_files;
     bool bNoRecurse{};
     enum { flNeedRescan=1, flReady=4, flNeedCheck=256 };
-    struct { unsigned bits{}; bool test(unsigned f) const { return (bits & f)!=0; } } m_Flags;
+    struct {
+        unsigned bits{};
+        bool test(unsigned f) const { return (bits & f)!=0; }
+        bool is(unsigned f) const { assert(depth); return test(f); }
+    } m_Flags;
+    int m_iLockRescan{};
+    void lock_rescan() { ++m_iLockRescan; }
+    void unlock_rescan() { --m_iLockRescan; }
+    void rescan_pathes() { assert(depth && m_iLockRescan); ++rescans; m_Flags.bits &= ~flNeedRescan; }
+    void check_pending();
     unsigned checks{}, rescans{};
     bool interruptLookup{};
     unsigned removeAt{};
@@ -147,13 +166,14 @@ struct CLocatorAPI {
         ++checks;
         if (checks==removeAt) file_delete(nullptr,"@drive@\\nested\\child\\");
         if (interruptLookup) { interruptLookup=false; throw 1; }
-        if (m_Flags.test(flNeedRescan)) { ++rescans; m_Flags.bits &= ~flNeedRescan; }
+        check_pending();
     }
     @REGISTER@
-    @PROCESS@
     bool Recurse(LPCSTR);
     files_it file_find_it(LPCSTR);
     const file* exist(const char*);
+    int file_length(LPCSTR);
+    u32 get_file_age(LPCSTR);
     void file_delete(LPCSTR,LPCSTR);
     void update_path(string_path&, LPCSTR, LPCSTR) { assert(false); }
     void remove(const char* path) {
@@ -163,7 +183,8 @@ struct CLocatorAPI {
         m_files.erase(it);
         free((void*)key);
     }
-    void ProcessArchive(LPCSTR) {
+    void ProcessArchive(LPCSTR path) {
+        if (!strcmp(path,"root\\failed.db")) throw 2;
         Header data;
         data.add("a.TXT",2048,987,0xAA,41);
         data.add("deep\\leaf",128,99,0xAB,51);
@@ -177,7 +198,93 @@ struct CLocatorAPI {
     ~CLocatorAPI() { for (auto& f:m_files) free((void*)f.name); }
 };
 @FUNCTIONS@
+@CHECK@
 using FS = CLocatorAPI;
+// Directory batching belongs to enumeration, not the locator's single-file ABI.
+using RegisterOne = void (FS::*)(LPCSTR,u32,u32,u32,u32,u32,u32);
+static_assert(std::is_same_v<decltype(&FS::Register),RegisterOne>);
+void checkedLookup() {
+    FS fs;
+    fs.m_Flags.bits=FS::flNeedCheck;
+    assert(ignore_path("Checked\\Sub"));
+    assert(ignore_path("Checked\\Sub\\absent.txt"));
+    assert(!ignore_path("Checked\\Sub\\ordinary.txt"));
+    assert(fs.Recurse("Checked\\"));
+    acquisitions=0;
+    requireLockedCompare=true;
+    const char* name="checked\\sub\\ordinary.txt";
+    assert(fs.exist(name));
+    // The caller must hold the index through iterator use. Neither private
+    // lookup nor the no-rescan path needs to acquire that same lock again.
+    assert(!depth && acquisitions==1);
+    assert(fs.file_length(name)==7 && fs.file_length("missing")==-1);
+    assert(fs.get_file_age(name)!=~0u && fs.get_file_age("missing")==~0u);
+    assert(!depth && acquisitions==5);
+    fs.interruptLookup=true;
+    try { fs.exist(name); assert(false); } catch (int error) { assert(error==1); }
+    assert(!depth && fs.exist(name));
+    requireLockedCompare=false;
+}
+void nestedTraversal() {
+    FS fs;
+    FileIndexGuard lock;
+    FileRegistrationBatch batch;
+    auto add=[&](const char* path) { FileRegistrationBatch::Register(fs,fs.m_files,{path,7,9,0,1,1,0},&batch); };
+    add("root\\seed");
+    _finddata_t entry{};
+    auto process=[&] {
+        batch.ScanEntry(fs,fs.m_files,"root\\",entry,fs.bNoRecurse,
+            [&](LPCSTR name) { fs.ProcessArchive(name); }, [&](LPCSTR name) { fs.Recurse(name); });
+    };
+    strcpy_s(entry.name,"b.DB");
+    process();
+    assert(!fs.exist("root\\"));
+    add("root\\sibling");
+    assert(fs.exist("root\\"));
+    strcpy_s(entry.name,"failed.DB");
+    try { process(); assert(false); } catch (int error) { assert(error==2); }
+    const unsigned afterFailure=fs.checks;
+    add("root\\after_failed_archive");
+    assert(fs.checks>afterFailure);
+    entry.attrib=_A_SUBDIR;
+    strcpy_s(entry.name,"absent");
+    process();
+    const unsigned before=fs.checks;
+    add("root\\after_missing_directory");
+    assert(fs.checks>before);
+}
+void entryKinds() {
+    FS fs;
+    FileIndexGuard lock;
+    FileRegistrationBatch batch;
+    std::vector<std::string> archives,children;
+    auto visit=[&](const char* name,unsigned attributes,bool shallow=false) {
+        _finddata_t entry{};
+        strcpy_s(entry.name,name);
+        entry.attrib=attributes;
+        entry.time_write=35;
+        entry.size=37;
+        batch.ScanEntry(fs,fs.m_files,"Mixed\\",entry,shallow,
+            [&](LPCSTR path) { archives.emplace_back(path); },
+            [&](LPCSTR path) {
+                assert(fs.exist(path)); // directory is visible before descending
+                children.emplace_back(path);
+            });
+    };
+    visit(".",_A_SUBDIR);
+    visit("..",_A_SUBDIR);
+    visit("Skip",_A_SUBDIR,true);
+    visit("Hidden.DB",_A_HIDDEN);
+    assert(fs.m_files.empty() && archives.empty() && children.empty());
+    visit("Pack.DB12",0);
+    visit("Other.XdBz",0);
+    visit("Folder.DB",_A_SUBDIR);
+    visit("Backup.db.Txt",0,true);
+    assert(archives.size()==2 && archives[0]=="mixed\\pack.db12" && archives[1]=="mixed\\other.xdbz");
+    assert(children.size()==1 && children[0]=="mixed\\folder.db\\");
+    const auto* file=fs.exist("mixed\\backup.db.txt");
+    assert(file && file->vfs==~0u && file->modif==32 && file->size_real==37 && file->size_compressed==37);
+}
 void print(const FS& fs) {
     for (auto& f:fs.m_files)
         printf("%s %u %u %u %u %u %u\n",f.name,f.vfs,f.crc,f.ptr,f.size_real,f.size_compressed,f.modif);
@@ -215,7 +322,9 @@ void overlays() {
     print(fs);
     fingerprints(fs);
     FileRegistrationBatch batch;
-    auto put=[&](const char* path,u32 vfs) { fs.Register(path,vfs,vfs+1,vfs+2,71,31,17,&batch); };
+    auto put=[&](const char* path,u32 vfs) {
+        FileRegistrationBatch::Register(fs,fs.m_files,{path,vfs,vfs+1,vfs+2,71,31,17},&batch);
+    };
     // A failed walk cannot certify its parent for the next sibling.
     fs.interruptLookup=true;
     try { put("@drive@\\interrupted\\one",2); assert(false); }
@@ -269,12 +378,16 @@ struct Run {
         comparisons=0;
         auto start=std::chrono::steady_clock::now();
         for (u32 i=0;i<names.size();++i)
-            fs.Register(names[i].c_str(),i%73,31*i,17*i,1024+i,333+i,i,batchEnabled ? &batch : nullptr);
+            FileRegistrationBatch::Register(fs,fs.m_files,
+                {names[i].c_str(),i%73,31*i,17*i,1024+i,333+i,i},batchEnabled ? &batch : nullptr);
         ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         probes=comparisons;
     }
 };
 int main(int, char** argv) {
+    entryKinds();
+    nestedTraversal();
+    checkedLookup();
     FileRegistrationBatch::BeginIndex();
     overlays();
     assert((report.find(" reused=0 ") == std::string::npos) == (*argv[1]=='1'));

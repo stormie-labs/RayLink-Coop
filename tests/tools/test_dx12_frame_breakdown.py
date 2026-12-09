@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from dx12_trace_summary import breakdown, main, rank_windows
+from dx12_trace_summary import breakdown, main, rank_windows, select
 from dx12_trace_fixture import sample
 
 
@@ -15,6 +15,43 @@ def measured(i):
     start = row["start"]
     row.update(static_start=start + 200, static_end=start + 1200, end=start + 8000)
     return row
+
+
+def test_gc_steps_and_sun_use_the_same_windows_without_charging_nested_work_twice():
+    rows = [measured(i) for i in range(101)]
+    original = rank_windows(rows)
+    assert "gc_steps" not in original and "sun" not in original
+    assert "lua_gc_steps" not in select(rows)[0]
+    for i, row in enumerate(rows):
+        row.update(lua_gc_steps=0, lua_gc_steps_us=0, lua_gc_step_max_us=0,
+                   sun_far_map_us=-1, sun_far_restores=0)
+        if i >= 20:
+            row.update(lua_gc_steps=2, lua_gc_steps_us=900, lua_gc_step_max_us=700, sun_far_map_us=300)
+    rows[-1].update(lua_gc_steps=1, lua_gc_steps_us=100, lua_gc_step_max_us=100,
+                    sun_far_map_us=-1, sun_far_restores=1)
+    selected = select(rows)
+    assert selected[-1]["lua_gc_steps"] == 1
+    assert selected[-1]["lua_gc_step_max_us"] == selected[-1]["lua_gc_steps_us"] == 100
+    report = rank_windows(rows)
+    gc = report.pop("gc_steps")
+    sun = report.pop("sun")
+    assert report == original
+    assert gc["typical"]["metrics"]["lua_gc_steps"]["measured_frames"] == 20
+    assert gc["typical"]["metrics"]["lua_gc_steps"]["positive_frames"] == 0
+    tail = gc["longest_1pct"]["metrics"]
+    assert tail["lua_gc_steps_us"]["median"] == 500
+    assert tail["lua_gc_step_max_us"]["peak_frame"] == 99
+    assert sun["typical"]["metrics"]["sun_far_map_us"]["median"] is None
+    assert sun["longest_1pct"]["metrics"]["sun_far_map_us"]["measured_frames"] == 1
+    assert sun["longest_1pct"]["metrics"]["sun_far_restores"]["peak_frame"] == 100
+
+
+@pytest.mark.parametrize("values", [(1,), (0, 1, 0), (1, 2, 1), (2, 10, 11), (-1, 0, 0)])
+def test_bad_gc_step_columns_are_rejected_even_outside_selected_frames(values):
+    rows = [measured(i) for i in range(101)]
+    rows[50].update(zip(("lua_gc_steps", "lua_gc_steps_us", "lua_gc_step_max_us"), values))
+    with pytest.raises(ValueError, match="GC steps"):
+        select(rows)
 
 
 def test_partition_never_charges_nested_draws_or_parallel_jobs_twice():
