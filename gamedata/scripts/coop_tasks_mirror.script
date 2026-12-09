@@ -675,14 +675,23 @@ end
 function client_give(tm, id, giver)
 	local gid = tonumber(giver)
 	local extra = { g = gid and to_host_id(gid) or nil }
-	local v = pack(task_vars(id), true)
-	if #v > 9000 then
-		log("! task vars of '%s' too long (%d characters), the host keeps its own", id, #v)
-		v = ""
+	-- Task 2 (RL-020): send the target displayed on the selected bounty card.
+	local qo = coop_util.module("coop_quests_offer")
+	local board = qo and qo.board_bounty_for_take and qo.board_bounty_for_take(id, gid)
+	if board then
+		local var = board.vars and board.vars[id]
+		extra.bt, extra.board_bounty = board.host_bounty, true
+		if type(var) == "table" then extra.board_level, extra.board_faction = var.lvl_target, var.target_comm end
+	else
+		local v = pack(task_vars(id), true)
+		if #v > 9000 then
+			log("! task vars of '%s' too long (%d characters), the host keeps its own", id, #v)
+			v = ""
+		end
+		if v ~= "" then extra.v = v end
+		local b = bounties()
+		if b and type(b[id]) == "number" then extra.bt = to_host_id(b[id]) end
 	end
-	if v ~= "" then extra.v = v end
-	local b = bounties()
-	if b and type(b[id]) == "number" then extra.bt = to_host_id(b[id]) end
 	if db.actor and db.actor:is_talking() and type(rawget(_G, "get_speaker")) == "function" then
 		local ok, npc = pcall(get_speaker) -- whom this player talks to: the host's on_init of the task may ask for him
 		local sid = ok and npc and npc.id and npc:id() or nil
