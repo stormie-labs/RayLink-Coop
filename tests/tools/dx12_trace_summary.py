@@ -298,6 +298,29 @@ def detail_window(rows: list[dict[str, int]], indices: list[int], keys: tuple[st
     return dict(frames=len(indices), metrics=metrics)
 
 
+def far_history(rows: list[dict[str, int]]) -> dict:
+    groups: dict[int, list[int]] = {0: [], 1: []}
+    for i, row in enumerate(rows):
+        restored = row.get("sun_far_restores", -1)
+        if row.get("sun_passes") == row.get("sun_far_calls") == 1 and restored in groups:
+            groups[restored].append(i)
+
+    def window(indices: list[int]) -> dict:
+        result = detail_window(rows, indices, ("sun_far_capture_us", "sun_far_map_us"))
+        gpu: list[tuple[int, float]] = []
+        for i in indices:
+            value = gpu_time(rows[i], "sun_gpu_us")
+            if value is not None:
+                gpu.append((rows[i]["frame"], value))
+        result["metrics"]["sun_gpu_us"] = sample_metric(gpu)
+        return result
+
+    return dict(notes=["All frames with one sun pass, one far cascade and a known restore count of zero or one.",
+                       "GPU time covers the whole sun pass. Scene differences can affect both groups."],
+                excluded_frames=len(rows) - len(groups[0]) - len(groups[1]),
+                without_restore=window(groups[0]), restored=window(groups[1]))
+
+
 def rank_windows(rows: list[dict[str, int]]) -> dict:
     """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
@@ -370,8 +393,11 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
         ("sun", SUN_DETAILS, "Nested CPU work across sun passes and cascades. These times overlap."),
     ):
         if any(key in row for row in rows for key in keys):
-            report[name] = dict(notes=[note], typical=detail_window(rows, sorted(typical), keys),
-                                longest_1pct=detail_window(rows, tail, keys))
+            section: dict[str, object] = dict(notes=[note], typical=detail_window(rows, sorted(typical), keys),
+                                               longest_1pct=detail_window(rows, tail, keys))
+            if name == "sun":
+                section["far_history"] = far_history(rows)
+            report[name] = section
     return report
 
 
