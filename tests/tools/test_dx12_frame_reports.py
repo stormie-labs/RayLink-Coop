@@ -1,9 +1,12 @@
 """Exercise concurrent level loading, frame publication and console reads."""
 import subprocess
 
+import pytest
+
 from native_slice import ROOT, build, definition, scratch
 
 
+@pytest.mark.native
 def test_frame_reports():
     layers = ROOT / "engine/src/Layers"
     dx = layers / "xrRenderDX12"
