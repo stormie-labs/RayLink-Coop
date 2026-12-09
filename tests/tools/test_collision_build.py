@@ -340,13 +340,14 @@ def test_first_query_is_distinct_from_teardown_and_wait():
     src = ROOT / "engine/src/xrCDB"
     # Isolate scheduling with a controllable wait. The full BuildTree path
     # (including the placement of this final store) runs in the loader probe.
-    tree = definition(src / "xrCDB.cpp", "void MODEL::BuildTree(")
-    publication = declaration(tree, "status = tree->firstQuery.load()")
+    tree = definition(src / "CollisionModelBuild.inl", "void MODEL::BuildTree(")
+    publication = declaration(tree, "status = owner.firstQuery.load()")
     methods = definition(src / "CollisionModelBuild.inl", "void MODEL::WaitForTree(")
+    release = definition(src / "CollisionModelBuild.inl", "void MODEL::ReleaseTree(")
     sync = definition(src / "xrCDB.h", "void syncronize(")
     destroy = definition(src / "xrCDB.cpp", "MODEL::~MODEL()")
     unit = WAIT.replace("@PUBLISH@", publication)
-    unit = unit.replace("@SYNC@", sync).replace("@METHODS@", methods).replace("@DESTROY@", destroy)
+    unit = unit.replace("@SYNC@", sync).replace("@METHODS@", methods).replace("@DESTROY@", release + "\n" + destroy)
     with scratch("collision_wait") as work:
         source = work / "wait.cpp"
         source.write_text(unit, encoding="utf-8")
@@ -398,6 +399,7 @@ struct MODEL {
     int *tris{},*verts{};
     ~MODEL();
     Tree* tree = &owned;
+    static Tree* LoadOwner(Tree* value) { return value; }
     struct {
         Tree& owner;
         unsigned calls{};
@@ -409,7 +411,8 @@ struct MODEL {
         }
         bool tail{};
     } async_cform_load{owned};
-    void PublishTree() { @PUBLISH@ }
+    void PublishTree() { auto& owner = *tree; @PUBLISH@ }
+    void ReleaseTree();
     void WaitForTree(u32,bool);
     @SYNC@
 };
@@ -488,3 +491,9 @@ int main() {
     assert(records==4 && !concurrent.async_cform_load.calls && concurrent.status==MODEL::S_READY);
 }
 """
+
+
+def test_query_units_need_only_the_opcode_model():
+    src = ROOT / "engine/src/xrCDB"
+    assert "CollisionModel.h" not in (src / "StdAfx.h").read_text()
+    assert "Opcode::OPCODE_Model* tree;" in (src / "xrCDB.h").read_text()

@@ -11,7 +11,7 @@ def test_collision_clock_belongs_to_the_published_level():
     source = src / "xrCDB.cpp"
     classes = "\n".join(definition(header, "class XRCDB_API " + name) + ";" for name in ("TRI", "MODEL"))
     methods = "\n".join(definition(source, sig) for sig in (
-        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::BuildTree("))
+        "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays("))
     with scratch("travel_collision") as work:
         unit = work / "travel_collision.cpp"
         unit.write_text(PROBE.replace("@CLASSES@", classes).replace("@METHODS@", methods), encoding="utf-8")
