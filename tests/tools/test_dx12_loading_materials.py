@@ -59,6 +59,12 @@ void Msg(const char* fmt, ...) {
     assert(n > 0 && size_t(n) < sizeof(text));
     logText += text;
 }
+struct LevelLoadMarks {
+    void BeginShaders() {}
+    void EndShaders() {}
+    void Geometry() {}
+    void Visuals() {}
+};
 @REPORT@;
 void checkReport(bool timing) {
     LevelLoadTimings level;

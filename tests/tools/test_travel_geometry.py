@@ -1,4 +1,5 @@
 """Exercise the level shader, geometry and indexed visual loaders through chunk closure."""
+import os
 import subprocess
 
 from native_slice import ROOT, build, definition, scratch
@@ -7,29 +8,45 @@ from native_slice import ROOT, build, definition, scratch
 def test_level_marks_require_closed_inputs_and_the_same_level():
     layers = ROOT / "engine/src/Layers"
     load = definition(layers / "xrRenderPC_R4/r4_loader.cpp", "void CRender::level_Load(")
-    init = load[load.index("#ifdef RAYLINK_DX12"):load.index("// Begin")]
+    init = load.split("R_ASSERT(!b_loaded);", 1)[1].split("// Begin", 1)[0]
     shaders = load[load.index("// Shaders"):load.index("// Components")]
     branch = load[load.index("if (!g_dedicated_server)"):load.index("// Details")] + "}"
     visuals = definition(layers / "xrRenderPC_R4/r4_loader.cpp", "void CRender::LoadVisuals(")
     header = (layers / "xrRenderDX12/LevelLoadTimings.h").read_text(encoding="utf-8-sig")
-    # Keep the real dispatch and its no-op variant. Only the unrelated timing
-    # counters and the file system are stand-ins.
-    suffix = header.split(definition(header, "class LevelLoadTimings") + ";", 1)[1]
-    code = PROBE.replace("@END@", suffix).replace("@LOAD@", init + shaders + branch)
+    # Advance only inside Create so nested costs cannot inflate the slot total.
+    dispatch = header[header.index("namespace dx12"):].replace("std::chrono::steady_clock", "TestClock")
+    code = PROBE.replace("@DISPATCH@", dispatch).replace("@LOAD@", init + shaders + branch)
+    code = code.replace("@REPORT@", load[load.index("RL_LEVEL_LOAD(timings.Report"):].splitlines()[0])
     code = code.replace("@VISUALS@", visuals.replace("CRender::LoadVisuals", "LoadVisuals"))
     with scratch("travel_geometry") as work:
         unit = work / "load.cpp"
         unit.write_text(code, encoding="utf-8")
         for dx12 in (False, True):
             flags = " /DRAYLINK_DX12" if dx12 else ""
-            exe = build(work, "cl /nologo /std:c++17 /EHsc" + flags, [unit], work / "load.exe")
-            subprocess.run([exe], cwd=work, check=True, timeout=15)
+            exe = build(work, "cl /nologo /std:c++17 /EHsc" + flags, [unit], work / "load.exe",
+                        [layers / "xrRenderDX12"])
+            for timing in ("0", "1") if dx12 else ("0",):
+                env = dict(os.environ, RAYLINK_DX12_SHADER_TIMINGS=timing)
+                subprocess.run([exe], cwd=work, env=env, check=True, timeout=15)
 
 
 PROBE = r"""
 #include <cassert>
 #include <cstring>
 #include <vector>
+#include <chrono>
+#include <cstdarg>
+#include <string>
+#include "ShaderLoadTimings.h"
+using namespace std::chrono_literals;
+struct TestClock : std::chrono::steady_clock {
+    static inline time_point tick{};
+    static inline unsigned reads{};
+    static time_point now() { ++reads; return tick; }
+};
+std::string logText;
+unsigned readsAtOpen{};
+bool acceptShader=true,emptyTable=false,instant=false,replaceBeforeShaders=false;
 #define R_ASSERT2(value,reason) assert(value)
 #define TRUE true
 #define FALSE false
@@ -54,7 +71,7 @@ struct IGame_Level {
 bool CDB::BeginShaderTable(MODEL& model) {
     assert(!shaderOpen && &model==g_pGameLevel->ObjectSpace.GetStaticModel());
     ++shaderStarts;
-    return true;
+    return acceptShader;
 }
 void CDB::EndShaderTable(MODEL& model) {
     assert(!shaderOpen && shaderStarts && &model==g_pGameLevel->ObjectSpace.GetStaticModel());
@@ -69,8 +86,9 @@ struct Materials {
     int Create(LPCSTR shader,LPCSTR textures) {
         assert(shaderOpen && !strcmp(shader,"base") && !strcmp(textures,"material"));
 #ifdef RAYLINK_DX12
-        assert(shaderStarts==1 && !shaderEnds);
+        assert(shaderStarts==unsigned(!replaceBeforeShaders) && !shaderEnds);
 #endif
+        if (!instant) TestClock::tick += Shaders[1] ? 7ms : 3ms;
         if (replaceDuringShaders) g_pGameLevel=&other;
         return 42;
     }
@@ -89,17 +107,22 @@ void CDB::RecordVisualsChunk(MODEL& model) {
     ++visualMarks;
 }
 #ifdef RAYLINK_DX12
-namespace dx12 {
-struct LevelLoadTimings {
-    void BeginShaders() {}
-    void EndShaders() {}
-    void BeginPhase() {}
-    void EndGeometry() { assert(closed==2); }
-    void EndVisuals() { assert(visualsClosed); }
-};
-@END@
+struct ShaderSourceCrcStats { bool fast{}; unsigned long long calls{},us{}; };
+ShaderSourceCrcStats shaderSourceCrcStats() { return {}; }
+void Msg(const char* fmt,...) {
+    char text[1024];
+    va_list args;
+    va_start(args,fmt);
+    int n=vsnprintf(text,sizeof(text),fmt,args);
+    va_end(args);
+    assert(n>0 && size_t(n)<sizeof(text));
+    logText+=text;
+}
+@DISPATCH@
 struct { struct { void RequestSunReset() {} } lighting; } target,*Target=&target;
-struct { void LoadTitle() {} } persistent,*g_pGamePersistent=&persistent;
+struct {
+    void LoadTitle() { if (replaceBeforeShaders) g_pGameLevel=&other; }
+} persistent,*g_pGamePersistent=&persistent;
 struct CStreamReader { bool alternate; };
 struct {
     CStreamReader files[2]{{false},{true}};
@@ -120,11 +143,15 @@ constexpr u32 fsL_VISUALS=7,OGF_HEADER=1,fsL_SHADERS=9;
 struct ogf_header { u32 type; };
 struct IReader {
     unsigned depth,id;
-    u32 r_u32() { assert(shaderOpen); return 2; }
-    LPCSTR pointer() { return id ? "base/material" : ""; }
+    u32 r_u32() { assert(shaderOpen); return 4; }
+    LPCSTR pointer() { return !emptyTable && (id==1 || id==3) ? "base/material" : ""; }
     void skip_stringZ() { ++id; }
     IReader* open_chunk(u32 index) {
-        if (!depth && index==fsL_SHADERS) { shaderOpen=true; return this; }
+        if (!depth && index==fsL_SHADERS) {
+            readsAtOpen=TestClock::reads;
+            shaderOpen=true;
+            return this;
+        }
         static IReader list{1,0}, child[2]{{2,0},{2,1}};
         if (!depth) { assert(index==fsL_VISUALS && closed==2); return &list; }
         return index<2 ? &child[index] : nullptr;
@@ -134,7 +161,15 @@ struct IReader {
         h->type=id;
     }
     void close() {
-        if (!depth) { shaderOpen=false; if (failShaderClose) throw 4; return; }
+        if (!depth) {
+#ifdef RAYLINK_DX12
+            const bool measure=dx12::shader_load::Enabled("RAYLINK_DX12_SHADER_TIMINGS");
+            assert(TestClock::reads-readsAtOpen==(measure && !emptyTable ? 4u : 0u));
+#endif
+            shaderOpen=false;
+            if (failShaderClose) throw 4;
+            return;
+        }
         if (depth==2) { ++childrenClosed; return; }
         if (failClose) throw 3;
         if (replaceDuringVisuals) g_pGameLevel=&other;
@@ -162,7 +197,24 @@ void load() {
     shaderStarts=shaderEnds=0;
     visualsClosed=false;
     Visuals.clear();
+    Shaders.clear();
+    logText.clear();
 @LOAD@
+@REPORT@
+#ifdef RAYLINK_DX12
+    assert(!dx12::shader_load::active);
+    assert(logText.find("shader_slots=4")!=std::string::npos);
+    if (dx12::shader_load::Enabled("RAYLINK_DX12_SHADER_TIMINGS")) {
+        if (emptyTable)
+            assert(logText.find("material_calls=0 material_ms=0.000 slowest_slot=-1 slowest_ms=0.000")!=std::string::npos);
+        else if (instant)
+            assert(logText.find("material_calls=2 material_ms=0.000 slowest_slot=1 slowest_ms=0.000")!=std::string::npos);
+        else
+            assert(logText.find("material_calls=2 material_ms=10.000 slowest_slot=3 slowest_ms=7.000")!=std::string::npos);
+    } else assert(logText.find("material_calls=")==std::string::npos);
+#else
+    assert(logText.empty());
+#endif
 }
 int main() {
     g_dedicated_server=true;
@@ -172,7 +224,7 @@ int main() {
     failShaderClose=false;
     replaceDuringShaders=true;
     load();
-    assert(Shaders.size()==2 && !Shaders[0] && Shaders[1]==42);
+    assert(Shaders.size()==4 && !Shaders[0] && Shaders[1]==42 && !Shaders[2] && Shaders[3]==42);
     assert(!shaderEnds);
     replaceDuringShaders=false;
     g_pGameLevel=&owner;
@@ -183,6 +235,21 @@ int main() {
     assert(!shaderStarts && !shaderEnds);
 #endif
     assert(!marks && !closed && !visualMarks && Visuals.empty());
+    replaceBeforeShaders=true;
+    load();
+    assert(!shaderStarts && !shaderEnds);
+    replaceBeforeShaders=false;
+    g_pGameLevel=&owner;
+    acceptShader=false;
+    load();
+    assert(!shaderEnds);
+    acceptShader=true;
+    emptyTable=true;
+    load();
+    emptyTable=false;
+    instant=true;
+    load();
+    instant=false;
     g_dedicated_server=false;
     fail=true;
     try { load(); assert(false); } catch (int) {}
