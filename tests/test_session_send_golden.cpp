@@ -13,7 +13,7 @@ using namespace coop;
 
 namespace
 {
-// A joined player that speaks the protocol by hand and keeps every game message it gets as it came.
+// A joined player that keeps chat and game messages as they came.
 struct WireClient
 {
 	struct Packet
@@ -51,7 +51,7 @@ struct WireClient
 					ev.packet->dataLength >= 2 ? uint16_t(ev.packet->data[0] | (ev.packet->data[1] << 8)) : 0;
 				if (type == uint16_t(Msg::Welcome))
 					welcomed = true;
-				if (type >= uint16_t(Msg::GameBase))
+				if (type == uint16_t(Msg::Chat) || type >= uint16_t(Msg::GameBase))
 				{
 					Packet p;
 					p.channel = ev.channelID;
@@ -164,7 +164,44 @@ struct Joined
 		return 0;
 	}
 };
+
+void check_session_text(SessionMode mode, uint16_t port)
+{
+	t::Node host("Host", port), sender("A\"\tlice", port);
+	host.cfg.mode = mode;
+	host.cfg.host_plays = mode == SessionMode::Coop;
+	REQUIRE(host.host());
+	WireClient receiver;
+	const std::string nick(47, 'n');
+	REQUIRE(receiver.join(host, port, (nick + "\xD0\xBF").c_str()));
+	REQUIRE(t::join(host, sender, port));
+	REQUIRE(host.joined.size() == 2);
+	CHECK(host.joined[0].nick == nick);
+	CHECK(host.joined[1].nick == "Alice");
+
+	// Sending caps bytes before the wire. The host cleans control characters only on relay.
+	const std::string body(1022, 'x');
+	const std::string line = "\n" + body + "\xD0\xBF";
+	host.s.send_chat(line);
+	sender.s.send_chat(line);
+	REQUIRE(t::pump_until({&host.s, &sender.s}, 3000, [&] {
+		receiver.service();
+		return receiver.got.size() >= 2;
+	}));
+	REQUIRE(receiver.got.size() == 2);
+	// Chat, little-endian sender, varint length 1023. The final two-byte character did not fit.
+	std::vector<uint8_t> expected = {9, 0, 0, 0, 0, 0, 0xff, 7, '\n'};
+	expected.insert(expected.end(), body.begin(), body.end());
+	CHECK(receiver.got[0].channel == 0 && receiver.got[0].bytes == expected);
+	REQUIRE(host.joined[1].id == 2);
+	expected[2] = 2;
+	expected[8] = ' ';
+	CHECK(receiver.got[1].channel == 0 && receiver.got[1].bytes == expected);
+}
 } // namespace
+
+TEST(session_send_golden_text_coop) { check_session_text(SessionMode::Coop, t::port(37973)); }
+TEST(session_send_golden_text_server) { check_session_text(SessionMode::Server, t::port(37974)); }
 
 TEST(session_send_golden_broadcast_and_send_bytes_per_peer)
 {
