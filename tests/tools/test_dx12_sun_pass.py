@@ -1,15 +1,20 @@
 """Only a valid far-depth hit may drain opaque queues or replace the light transform."""
 import subprocess
 
+import pytest
+
 from native_slice import ROOT, build, definition, scratch
+
+pytestmark = pytest.mark.native
 
 
 def test_sun_depth_capture_and_restore_contract():
     source = ROOT / "engine/src/Layers/xrRenderDX12/SunShadowPass.h"
     stage = definition(source, "class ShadowPass")
+    restore = definition(ROOT / "engine/src/Layers/xrRender/FarSun.h", "bool restore(Context&")
     with scratch("sun-pass") as work:
         unit = work / "pass.cpp"
-        unit.write_text(STUB + stage + ";\n" + MAIN, encoding="utf-8")
+        unit.write_text(STUB + restore + TARGET + stage + ";\n" + MAIN, encoding="utf-8")
         exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "pass.exe",
                     [ROOT / "engine/src/Layers/xrRender"])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
@@ -24,7 +29,21 @@ namespace R_dsgraph { using RenderQueueArray=int; }
 #include "QueueDraw.h"
 constexpr bool FALSE=false;
 constexpr int Fidentity=1, rsGrassShadow=1, ps_r_sun_quality=4;
-namespace dx12::scene { struct Image {}; }
+namespace dx12::scene { struct Image { Image* Native(){return this;} }; }
+using Image=dx12::scene::Image;
+using Fmatrix=int;
+bool validFarTransform(int v){return v!=0;}
+bool FAILED(int v){return v<0;}
+constexpr unsigned D3D11_ASYNC_GETDATA_DONOTFLUSH=1;
+struct Context {
+    bool refuse=false;
+    int copies=0;
+    int Status(){return 0;}
+    int GetData(Image*,void*,int,unsigned){return 1;}
+    int CopyResource(Image* dst,Image* src){
+        assert(dst && src && dst!=src); ++copies; return refuse ? -1 : 0;
+    }
+};
 namespace RayLinkFsr { int SceneWidth(){return 1919;} int SceneHeight(){return 1079;} }
 struct { bool grass=false; bool test(int){return grass;} } psDeviceFlags2;
 struct { float x=2; } ps_ssfx_grass_shadows;
@@ -34,7 +53,7 @@ struct {
         bool IsSVPActive(){return active;} bool IsSVPFrame(){return second;}
     } m_SecondViewport;
 } Device;
-struct { int context=0,*pContext=&context,m_pAdapter=0; } HW;
+struct { Context context,*pContext=&context; int m_pAdapter=0; } HW;
 struct {
     struct { unsigned polys=1; } stat;
     int projection=0;
@@ -51,7 +70,7 @@ struct CDSGraphManager {
             assert(!Free && !priority); queue=0;
         }
     } RGraph;
-    int draws=0;
+    std::vector<int> draws;
     void r_dsgraph_render_dynamic(int priority);
 };
 int* submitted=nullptr;
@@ -62,7 +81,9 @@ void R_dsgraph::DrawQueues(int& q,u32 priority,bool clear,bool stat,ShadowMode m
 void CDSGraphManager::r_dsgraph_render_dynamic(int priority){
     assert(!priority && submitted==&RGraph.mapStaticPasses);
     submitted=nullptr;
-    draws=2;
+    draws.push_back(RGraph.mapStaticPasses);
+    draws.push_back(RGraph.mapDynamicPasses);
+    RGraph.mapStaticPasses=RGraph.mapDynamicPasses=0;
 }
 struct cascade {
     int size=0,xform=8,cull_xform=8;
@@ -76,16 +97,21 @@ struct FarSunView {
     long long ms;
 };
 struct FarSun {
-    int observations=0,saves=0;
-    bool hit=false;
-    FarSunView last{};
-    bool restore(int&,dx12::scene::Image* map,const FarSunView& v,int& transform){
-        assert(map); ++observations; last=v;
-        if(!hit || !v.enabled)return false;
-        transform=42; return true;
-    }
-    void save(int&,dx12::scene::Image* map,int,const FarSunView& v,int transform){
-        assert(map && v.enabled && transform==8); ++saves;
+    struct Handle { Image* p=nullptr; Image* Get(){return p;} };
+    Image cached;
+    Handle source,depth{&cached},event{&cached};
+    struct {
+        FarSunView last{};
+        bool observe(const FarSunView& v){last=v;return v.enabled;}
+    } cadence;
+    int frames=0,saves=0,failures=0,reused=0,lastUse=0,transform=0;
+    bool ready=false,canSave=false;
+"""
+
+TARGET = r"""
+    void save(Context&,Image* map,int,const FarSunView& v,int current){
+        assert(map && v.enabled && canSave);
+        source.p=map; transform=current; ready=true; ++saves;
     }
 };
 struct CRenderTarget {
@@ -117,15 +143,15 @@ int main() {
         return false;
     };
     assert(!run(0,true,false,true) && !run(1,true,false,true));
-    assert(!history.observations && !history.saves);
+    assert(!history.frames && !history.saves);
     assert(!run(2,true,false,false) && !history.saves);
     assert(!run(2,true,false,true) && history.saves==1);
-    const auto& v=history.last;
+    const auto& v=history.cadence.last;
     assert(v.enabled && v.frame==123 && v.width==1919 && v.height==1079 && v.sun==6);
     assert(v.nearSize==20 && v.middleSize==40 && v.farSize==160 && v.shafts && v.minmax);
     assert(v.position==1 && v.direction==2 && v.up==3 && v.projection==4 && v.fov==5);
     assert(v.resolution==4096 && v.quality==4);
-    history.hit=true;
+
     assert(!run(2,false,false,true) && !run(2,true,true,true));
     Device.m_SecondViewport.active=true;
     assert(!run(2,true,false,true));
@@ -139,15 +165,44 @@ int main() {
     far.cull_planes.clear();
     assert(!run(2,true,false,true));
     far.cull_planes.push_back(1);
-    assert(history.observations==8 && history.saves==1);
+    assert(history.frames==8 && history.saves==1);
     auto& graph=far.GMCascade;
     assert(graph.RGraph.mapStaticPasses==1 && graph.RGraph.mapDynamicPasses==2);
     ShadowPass::submit(graph);
-    assert(graph.draws==2 && far.xform==8 && source.X.D.transluent);
+    assert(graph.draws==std::vector<int>({1,2}) && far.xform==8 && source.X.D.transluent);
+    far.xform=42;
+    assert(!run(2,true,false,true));
+    far.xform=far.cull_xform=9;
+    graph.RGraph.mapStaticPasses=4;
+    graph.RGraph.mapDynamicPasses=8;
     assert(run(2,true,false,false));
     assert(!graph.RGraph.mapStaticPasses && !graph.RGraph.mapDynamicPasses);
     assert(far.xform==42 && far.cull_xform==42 && source.X.D.combine==42);
-    assert(!source.X.D.transluent && RCache.projection==42 && history.saves==1);
+    assert(!source.X.D.transluent && RCache.projection==42 && history.saves==2);
+    assert(history.reused==1 && HW.context.copies==1);
+
+    // Refit after the hit. The consumed snapshot cannot serve another frame.
+    far.xform=far.cull_xform=17;
+    assert(!run(2,true,false,true) && history.saves==3);
+    far.xform=far.cull_xform=source.X.D.combine=RCache.projection=23;
+    graph.RGraph.mapStaticPasses=16;
+    graph.RGraph.mapDynamicPasses=32;
+    HW.context.refuse=true;
+    ShadowPass rejected(*render.Target);
+    assert(!rejected.restore(render,2,source,true,false));
+    assert(HW.context.copies==2 && history.failures==1 && history.reused==1);
+    assert(far.xform==23 && far.cull_xform==23 && source.X.D.combine==23 && RCache.projection==23);
+    assert(graph.RGraph.mapStaticPasses==16 && graph.RGraph.mapDynamicPasses==32);
+    ShadowPass::submit(graph);
+    assert(graph.draws==std::vector<int>({1,2,16,32}));
+    assert(!history.ready && history.canSave);
+    // Model a successful redraw and save in the rejected pass itself.
+    ++RCache.stat.polys;
+    HW.context.refuse=false;
+    rejected.save(far);
+    assert(history.ready && history.transform==23 && history.saves==4);
+    far.xform=far.cull_xform=31;
+    assert(run(2,true,false,false) && far.xform==23 && history.reused==2);
 }
 """
 
