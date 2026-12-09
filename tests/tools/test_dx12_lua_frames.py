@@ -275,6 +275,99 @@ def test_lua_report_empty_tail_and_known_zero(tmp_path):
     assert report["longest_1pct"]["observed_self_us"] is None
     assert report["longest_1pct"]["unknown_frames"] == 1
     assert report["longest_1pct"]["observed_calls"] is None
+    assert report["longest_1pct"]["spikes"]["shown_frames"] is None
+    assert report["longest_1pct"]["spikes"]["frame_numbers"] is None
+    assert report["all"]["spikes"]["frame_numbers"] == []
+    assert report["longest_1pct"]["spikes"]["hidden_peak_upper_us"] is None
+
+
+def spike_rows(number):
+    return [TAG + f"frame frame={number} calls=7 self_us=16000.002 omitted=1 dropped=0 crossed=0",
+            *(TAG + f"row frame={number} group=route key_hex={65+i:02x} key_cut=0 "
+              f"calls={2 if i == 0 else 1} inclusive_us=6000 self_us={own}"
+              for i, own in enumerate((5000, 4000, 3000, 2000, 1000.001)))]
+
+
+def test_spikes_count_frame_once_and_bound_only_missing_keys(tmp_path):
+    lines = [TAG + "begin first=0 last=39", *spike_rows(0)]
+    lines.extend(EMPTY.replace("37", str(i)) for i in range(1, 39))
+    lines.extend([TAG + "frame frame=39 calls=2 self_us=2500 omitted=0 dropped=0 crossed=0",
+                  TAG + "row frame=39 group=route key_hex=5a key_cut=0 calls=1 inclusive_us=2500 self_us=1500",
+                  TAG + "row frame=39 group=route key_hex=41 key_cut=0 calls=1 inclusive_us=2000 self_us=1000"])
+    report = ranked(tmp_path, lines)
+    window = report["all"]["spikes"]
+    assert window["threshold_us_exclusive"] == 1000
+    assert window["shown_frames"] == window["frame_count_upper"] == 2
+    assert window["shown_rows"] == 6 and window["shown_self_us"] == 16500.001
+    assert window["hidden_peak_upper_us"] == 1000.001 and window["possible_hidden_frames"] == 1
+    assert window["unseen_key_self_upper_us"] == 1000.001
+    by_key = {row["key"]: row["spikes"] for row in report["all"]["keys"]}
+    a, z = by_key["A"], by_key["Z"]
+    assert a["rows"] == [dict(frame=0, calls=2, self_us=5000, inclusive_us=6000, partial=False)]
+    assert a["shown_frames"] == a["frame_count_upper"] == 1
+    assert a["shown_calls"] == 2
+    assert a["shown_self_us"] == a["self_upper_us"] == 5000
+    assert z["shown_frames"] == 1 and z["frame_count_upper"] == 2
+    assert z["shown_self_us"] == 1500 and z["self_upper_us"] == 2500.001
+    tail = report["longest_1pct"]
+    assert tail["spikes"]["hidden_peak_upper_us"] == 0
+    assert tail["spikes"]["shown_self_us"] == 1500
+    exact = {row["key"]: row["spikes"] for row in tail["keys"]}
+    assert exact["A"]["rows"] == [] and exact["A"]["frame_count_upper"] == 0
+    assert exact["Z"]["frame_count_upper"] == 1
+
+
+def test_window_lists_cut_only_spike_frames_once_without_guessing_identity(tmp_path):
+    prefix = "41" * 160
+    # Two distinct long keys can export the same prefix. A complete key
+    # matching that prefix in another frame must keep only its own sample.
+    cut = TAG + f"row frame=39 group=route key_hex={prefix} key_cut=1 calls=1 inclusive_us=1500 self_us=1500"
+    report = ranked(tmp_path, [
+        WINDOW,
+        TAG + "frame frame=37 calls=1 self_us=1500 omitted=0 dropped=0 crossed=0",
+        cut.replace("frame=39", "frame=37").replace("key_cut=1", "key_cut=0"),
+        EMPTY.replace("37", "38"),
+        TAG + "frame frame=39 calls=2 self_us=3000 omitted=0 dropped=0 crossed=0", cut, cut,
+    ])
+    full, tail = report["all"], report["longest_1pct"]
+    assert full["spikes"]["frame_numbers"] == [37, 39]
+    assert tail["spikes"]["frame_numbers"] == [39]
+    assert tail["spikes"]["cut_rows"] == 2 and tail["keys"] == []
+    key, = full["keys"]
+    assert key["key_hex"] == prefix and key["shown_calls"] == 1
+    assert [row["frame"] for row in key["spikes"]["rows"]] == [37]
+
+
+def test_hidden_cap_at_threshold_excludes_spikes_even_with_omissions(tmp_path):
+    rows = spike_rows(39)
+    rows[0] = rows[0].replace("16000.002", "16000.000")
+    rows[-1] = rows[-1].replace("1000.001", "1000.000")
+    tail = ranked(tmp_path, [SINGLE, *rows])["longest_1pct"]
+    assert tail["spikes"]["hidden_peak_upper_us"] == 1000
+    assert tail["spikes"]["possible_hidden_frames"] == tail["spikes"]["unseen_key_self_upper_us"] == 0
+    assert tail["spikes"]["shown_rows"] == 4
+    assert tail["keys"][-1]["spikes"]["shown_calls"] == 0
+
+
+@pytest.mark.parametrize("reason", ["cut", "crossed", "dropped", "missing"])
+def test_spikes_preserve_observations_without_claiming_completeness(tmp_path, reason):
+    lines = spike_rows(39)
+    if reason == "cut":
+        lines[1] = lines[1].replace("key_cut=0", "key_cut=1")
+    elif reason != "missing":
+        lines[0] = lines[0].replace(reason + "=0", reason + "=1")
+    report = ranked(tmp_path, [SINGLE, *lines])
+    window = report["all" if reason == "missing" else "longest_1pct"]
+    spikes = window["spikes"]
+    assert spikes["shown_frames"] == 1 and spikes["shown_rows"] == 5
+    assert spikes["cut_rows"] == int(reason == "cut")
+    assert spikes["unseen_key_self_upper_us"] is None
+    assert spikes["frame_count_upper"] is spikes["hidden_peak_upper_us"] is spikes["possible_hidden_frames"] is None
+    assert len(window["keys"]) == 5 - spikes["cut_rows"]
+    for row in window["keys"]:
+        evidence = row["spikes"]
+        assert evidence["rows"][0]["partial"] == (reason in ("crossed", "dropped"))
+        assert evidence["frame_count_upper"] is evidence["self_upper_us"] is None
 
 
 @pytest.mark.parametrize("reason", ["cut", "crossed", "dropped", "rounded"])
