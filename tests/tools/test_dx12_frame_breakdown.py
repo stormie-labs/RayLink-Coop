@@ -54,6 +54,27 @@ def test_bad_gc_step_columns_are_rejected_even_outside_selected_frames(values):
         select(rows)
 
 
+def test_far_shadow_groups_exclude_mixed_passes_and_keep_gpu_coverage_independent():
+    rows = [measured(i) for i in range(40)]
+    for row in rows:
+        row.update(sun_passes=1, sun_far_calls=1, sun_far_restores=-1, sun_far_map_us=9999)
+    rows[0].update(sun_far_restores=0, sun_far_map_us=520, sun_gpu_us=2000)
+    rows[1].update(sun_far_restores=1, sun_far_map_us=12, sun_gpu_us=1500)
+    rows[2].update(sun_far_restores=1, sun_far_map_us=14, sun_gpu_us=8000, fence=0)
+    rows[3].update(sun_far_restores=1, sun_passes=2)
+    rows[4].update(sun_far_restores=0, sun_far_calls=2)
+    split = rank_windows(rows)["sun"]["far_history"]
+    assert split["excluded_frames"] == 37
+    assert split["without_restore"]["frames"] == 1
+    assert split["without_restore"]["metrics"]["sun_far_map_us"]["median"] == 520
+    assert split["restored"]["frames"] == 2
+    restored = split["restored"]["metrics"]
+    assert restored["sun_far_map_us"]["median"] == 13
+    assert restored["sun_gpu_us"]["measured_frames"] == 1
+    assert restored["sun_gpu_us"]["median"] == 1500
+    assert restored["sun_far_capture_us"]["measured_frames"] == 0
+
+
 def test_partition_never_charges_nested_draws_or_parallel_jobs_twice():
     row = measured(1)
     start = row["start"]
