@@ -49,13 +49,15 @@ struct CFrustum {
     }
     bool visible=true;
 } ViewBase;
-namespace R_dsgraph { enum class ShadowMode { Local }; }
+#ifdef RAYLINK_DX12
+#define PROF_EVENT(name)
+namespace R_dsgraph { using RenderQueueArray=int; }
+#include "QueueDraw.h"
+#endif
 struct light {
     struct {
 #ifdef RAYLINK_DX12
-        void r_dsgraph_render_static(int i,bool clear,R_dsgraph::ShadowMode m){
-            assert(!i && !clear && m==R_dsgraph::ShadowMode::Local); calls+='s';
-        }
+        struct { int mapStaticPasses=0; } RGraph;
 #else
         void r_dsgraph_render_static(int i,bool clear){assert(!i && !clear);calls+='s';}
 #endif
@@ -66,6 +68,12 @@ struct light {
     struct {float distance=20;} vis;
     struct {bool bShadow=true,bVolumetric=true;} flags;
 } lamp;
+#ifdef RAYLINK_DX12
+void R_dsgraph::DrawQueues(int& q,u32 i,bool clear,bool stat,ShadowMode mode,dx12::QueueSort* pending){
+    assert(&q==&lamp.GMLight.RGraph.mapStaticPasses && !i && !clear && stat && mode==ShadowMode::Local && !pending);
+    calls+='s';
+}
+#endif
 struct CDetailManager {
     bool dtFS=true;
     float fade_distance=0;

@@ -25,19 +25,18 @@ def probe(work):
     # Keep the actual storage and comparison. Seed deliberately colliding keys directly.
     packet = packet.replace(definition(packet, "RenderPacket(const DSGraphItem"), "")
     graph = definition(render, "void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray&")
-    graph = graph[:graph.index("// 2. Render")] + """
-        CHECK(shadowMode == R_dsgraph::ShadowMode::None);
-        Draw(queue, static_geometry, iPass);
-        if (_clear) queue.clear();
-    }
-}"""
+    queues = definition(render, "void R_dsgraph::DrawQueues(")
+    # Keep sorting, binding, iteration, recording lifetime and clear. Replace only the visual draw.
+    visual = definition(queues, "[static_geometry](RenderPacket& packet)")
+    queues = queues.replace(visual, "[&](RenderPacket& packet) { Draw(packet, static_geometry, iPass); }")
+    draw_pass = definition(GRAPH / "QueuePass.h", "template<class Draw>")
     wrappers = "\n".join(definition(manager, name) for name in (
         "IC void r_dsgraph_render_graph(u32", "IC void r_dsgraph_render_static(", "IC void\tr_dsgraph_render_dynamic("))
     unit = (PROBE.replace("// DECLARE_GRAPH", declaration(manager, "void r_dsgraph_render_graph(R_dsgraph::RenderQueueArray&"))
             .replace("// KEY", block(types, "struct alignas(16) RenderPacketSortKey", "\t"))
             .replace("// PACKET", packet)
             .replace("// WRAPPERS", wrappers)
-            .replace("// GRAPH", graph))
+            .replace("// GRAPH", "namespace R_dsgraph {\n" + draw_pass + "\n}\n" + graph + "\n" + queues))
     cpp = work / "queue.cpp"
     cpp.write_text(unit, encoding="utf-8")
     return build(work, "cl /nologo /EHsc /std:c++17 /O2 /W4 /WX", [cpp], work / "queue.exe", [DX12])
@@ -107,37 +106,61 @@ template<class It> void xr_parallel_sort(It first, It end) {
     ++parallelCalls;
     concurrency::parallel_sort(first, end);
 }
-#include "../xrRender/ShadowMode.h"
-namespace dx12 { class QueueSort; void Device(); }
+namespace dx12 { void Device(); }
 struct CDSGraphManager {
     struct { RenderQueueArray mapStaticPasses, mapDynamicPasses; } RGraph;
     // DECLARE_GRAPH
     // WRAPPERS
 };
+// The common graph API must work without renderer-specific arguments.
+using GraphDraw = void (CDSGraphManager::*)(RenderQueueArray&, u32, bool, bool);
+constexpr GraphDraw commonDraw = &CDSGraphManager::r_dsgraph_render_graph;
+static_assert(std::is_same_v<decltype(&CDSGraphManager::r_dsgraph_render_static), void (CDSGraphManager::*)(u32, bool)>);
 struct { struct { bool active{}; bool IsSVPFrame() const { return active; } } m_SecondViewport; } Device;
-struct { void set_xform_world(int) {} } RCache;
+struct {
+    void set_xform_world(int) {}
+    void set_States(int*) {}
+    void set_GS(int*) {}
+    void set_HS(int*) {}
+    void set_DS(int*) {}
+    void set_VS(int*) {}
+    void set_PS(int*) {}
+    void set_Constants(int*) {}
+    void set_Textures(int*) {}
+} RCache;
+struct { void apply_lmaterial() {} } RImplementation;
 int Fidentity;
 #include "QueueSort.h"
+namespace dx12 {
+struct ExpectedPass { bool stat, clear; ShadowMode mode; };
+const ExpectedPass* expectedPass;
+struct TreePass {
+    TreePass(bool stat, bool clear, ShadowMode mode) {
+        if (!expectedPass) {
+            CHECK(mode == ShadowMode::None);
+            return;
+        }
+        CHECK(stat == expectedPass->stat && clear == expectedPass->clear && mode == expectedPass->mode);
+        expectedPass = nullptr;
+    }
+    bool Draw(RenderPacket*, RenderPacket*) const { return false; }
+};
+}
 std::vector<unsigned> order;
-volatile unsigned drawSink;
-void Draw(RenderQueue& queue, bool isStatic, unsigned pass) {
+unsigned drawSink;
+void Draw(const RenderPacket& packet, bool isStatic, unsigned pass) {
+    if (measuring) {
+        // Fixed CPU work per static packet stands in for recording commands.
+        drawSink = (drawSink ^ packet.item.id) * 16777619u;
+        if (isStatic)
+            for (int i = 0; i < 128; ++i) drawSink = drawSink * 1664525u + 1013904223u;
+        return;
+    }
     CHECK(GetCurrentThreadId() == owner);
     if (!isStatic) CHECK(jobs == joins);
     if (expectJob && isStatic && pass >= firstOverlapPass) CHECK(jobs == 1 && joins == 0);
     if (throwDraw && isStatic) throw 1;
-    if (measuring) {
-        // Fixed CPU work per static packet stands in for recording commands.
-        unsigned value = drawSink;
-        for (const auto& packet : queue) {
-            value = (value ^ packet.item.id) * 16777619u;
-            if (isStatic)
-                for (int i = 0; i < 128; ++i) value = value * 1664525u + 1013904223u;
-        }
-        drawSink = value;
-        return;
-    }
-    for (const auto& packet : queue)
-        order.push_back(packet.item.id + 100000 * pass + (isStatic ? 0 : 1000000));
+    order.push_back(packet.item.id + 100000 * pass + (isStatic ? 0 : 1000000));
 }
 // GRAPH
 void Fill(RenderQueue& queue, unsigned count) {
@@ -148,6 +171,17 @@ void Fill(RenderQueue& queue, unsigned count) {
         packet.sortKey = {mix % 5, count >= 4096 ? count-i : mix};
         queue.push_back(packet);
     }
+}
+void CheckPass(dx12::ExpectedPass expected) {
+    CDSGraphManager graph;
+    auto& queues = expected.stat ? graph.RGraph.mapStaticPasses : graph.RGraph.mapDynamicPasses;
+    Fill(queues[0][0], 1);
+    dx12::expectedPass = &expected;
+    if (expected.stat)
+        DrawQueues(queues, 0, expected.clear, true, expected.mode);
+    else
+        graph.r_dsgraph_render_dynamic(0);
+    CHECK(!dx12::expectedPass && queues[0][0].empty() == expected.clear);
 }
 void Case(unsigned s0, unsigned s1, unsigned d0, unsigned d1, bool start, bool apply) {
     CDSGraphManager graph;
@@ -164,7 +198,7 @@ void Case(unsigned s0, unsigned s1, unsigned d0, unsigned d1, bool start, bool a
         auto& passes = isStatic ? reference.RGraph.mapStaticPasses[0] : reference.RGraph.mapDynamicPasses[0];
         for (unsigned i = 0; i < passes.size(); ++i) {
             std::sort(passes[i].begin(), passes[i].end());
-            Draw(passes[i], isStatic, i);
+            for (const auto& packet : passes[i]) Draw(packet, isStatic, i);
         }
     }
     const auto expected = order;
@@ -227,6 +261,9 @@ int main(int argc, char** argv) {
         return 0;
     }
     const bool active = !std::strcmp(argv[1], "on");
+    CheckPass({true, true, ShadowMode::Sun});
+    CheckPass({true, false, ShadowMode::Local});
+    CheckPass({false, true, ShadowMode::None});
     Case(0,0,1024,0,false,false);
     Case(1024,0,32,8,false,false);
     Case(63,0,2048,0,false,false);
