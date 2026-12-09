@@ -250,6 +250,7 @@ def test_progress_stand_expects_only_its_own_budget_failure(name, progress_repla
 NOT_A_GATED_SCENARIO = {
     "soak_hour_server": "one hour: weekly batch, run alone through tools\\stand\\run_guarded.ps1",
     "perf": "a measurement (docs/MEASURE.md), run by hand before and after an optimization: it measures, it judges nothing",
+    "perf_frame_pair": "helpers loaded by perf_single to collect paired frame timings from the same process",
     "perf_single": "the one-process frame measurement (docs/MEASURE.md), solo or a host with no client, run by hand like "
                    "perf: it measures, it stands in for no gated scenario",
     "run_guarded": "the guard every scenario runs under (tools/stand_common.ps1 Invoke-Scenario)",

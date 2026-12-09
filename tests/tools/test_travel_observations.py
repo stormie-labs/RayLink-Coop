@@ -32,6 +32,44 @@ def test_latest_required_image_sets_time_in_one_clock(tmp_path, response, qualit
     assert rows[1]["usable_ms"] is None
 
 
+@pytest.mark.parametrize("event", ["accepted", "fade_signal", "request"])
+@pytest.mark.parametrize("response,quality,expected", [
+    (420, 501, None), (420, 500, None), (501, 420, None), (500, 420, None), (499, 499, 299),
+])
+def test_cli_usability_ends_before_next_attempt_even_without_motion(
+        tmp_path, capsys, event, response, quality, expected):
+    log = tmp_path / "player.log"
+    marks = [(9, 2, 200, "request"), (9, 2, 400, "live"), (10, 3, 410, "accepted"),
+             (9, 3, 500, event), (9, 4, 600, "request")]
+    log.write_text("".join(
+        f"[travel] pid={pid} seq={seq} qpc={tick} freq=1000 mode=coop role=client epoch=1 event={name} reason=board\n"
+        for pid, seq, tick, name in marks
+    ))
+    path = observations(tmp_path, ["scene,410", f"input,{response}", f"quality,{quality}", "ack,550"])
+    main([str(log), "--observations", str(path)])
+    row = json.loads(capsys.readouterr().out)[0]
+    assert row["usable_ms"] == expected and row["movement_window"] is None
+    assert row["observations"]["quality"]["qpc"] == quality
+    assert row["observations"]["input"]["from_request_ms"] == response - 200
+    assert row["observations"]["ack"]["position"] == "frame-3"
+
+
+def test_host_usability_uses_exact_ticks_on_its_own_clock(tmp_path):
+    source = str(tmp_path / "player.log")
+    row = trip(source, "host_arrived")
+    tick = 2**55
+    later = dict(source=source, pid=9, seq=3, freq=1000, outcome="incomplete",
+                 events=[dict(event="accepted", qpc=tick + 1)])
+    earlier = dict(later, events=[dict(event="accepted", qpc=410)])
+    other = [dict(earlier, freq=2000), dict(earlier, source=str(tmp_path / "other.log"))]
+    path = observations(tmp_path, ["scene,410", "quality,420", f"input,{tick}"])
+    attach([later, *other, row], path)
+    assert row["usable_ms"] is not None
+    later["events"][0]["qpc"] = tick
+    attach([later, *other, row], path)
+    assert row["usable_ms"] is None and row["observations"]["input"]["qpc"] == tick
+
+
 @pytest.mark.parametrize("outcome,events", [
     ("live", ["scene,410", "input,420"]), ("cancelled", ["scene,410", "input,420", "quality,430"]),
     ("incomplete", []), ("refused", []),
