@@ -11,7 +11,8 @@ struct CUICell
 {
     void* m_item = nullptr;
     bool main = false;
-    bool Empty() { return !m_item; }
+    inline static unsigned checks = 0;
+    bool Empty() { ++checks; return !m_item; }
 };
 
 struct CUICellContainer
@@ -39,8 +40,61 @@ static void expect(Ivector2 actual, int x, int y)
     R_ASSERT(actual.x == x && actual.y == y);
 }
 
+// Compare with a direct rectangle test independent of the production scan.
+static void rectangular_grid()
+{
+    CUICellContainer g;
+    g.m_cellsCapacity = {4,3};
+    g.m_cells.resize(12);
+    for (int mask = 0; mask < 4096; ++mask)
+    {
+        for (int i = 0; i < 12; ++i)
+            g.m_cells[i].m_item = mask & (1 << i) ? &g : nullptr;
+        for (bool vertical : {false,true})
+        {
+            g.vertical = vertical;
+            for (int w = 0; w <= 5; ++w)
+                for (int h = 0; h <= 4; ++h)
+                {
+                    const Ivector2 size = vertical ? Ivector2{h,w} : Ivector2{w,h};
+                    bool found = false;
+                    for (int y = 0; !found && y + h <= 3; ++y)
+                        for (int x = 0; !found && x + w <= 4; ++x)
+                        {
+                            bool clear = true;
+                            for (int dy = 0; dy < h; ++dy)
+                                for (int dx = 0; dx < w; ++dx)
+                                    if (mask & (1 << ((y+dy)*4+x+dx))) clear = false;
+                            if (!clear) continue;
+                            expect(g.FindFreeCell(size), x, y);
+                            found = true;
+                        }
+                    R_ASSERT(g.HasFreeSpace(size) == found);
+                }
+        }
+    }
+    R_ASSERT(!g.grows && !g.compacts);
+    g.m_cellsCapacity = {0,0};
+    g.m_cells.clear();
+    R_ASSERT(!g.HasFreeSpace({1,1}));
+}
+
+static void overlapping_candidates()
+{
+    CUICellContainer g;
+    g.m_cellsCapacity = {64,2};
+    g.m_cells.resize(128);
+    // One occupied cell rules out every start in columns 0 through 31.
+    g.m_cells[64+31].m_item = &g;
+    CUICell::checks = 0;
+    expect(g.FindFreeCell({32,2}), 32, 0);
+    R_ASSERT(CUICell::checks <= 128);
+}
+
 int main()
 {
+    rectangular_grid();
+    overlapping_candidates();
     CUICellContainer g;
     R_ASSERT(!g.IsRoomFree({-1,0}, {1,1}));
     R_ASSERT(!g.IsRoomFree({0,3}, {1,1}));
