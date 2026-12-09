@@ -35,6 +35,84 @@ def test_partition_never_charges_nested_draws_or_parallel_jobs_twice():
     assert costs["join_other"] == 100
 
 
+def test_join_counts_intersections_once_and_distinguishes_main_thread_work():
+    rows = [measured(i) for i in range(100)]
+    row = rows[-1]
+    start = row["join_start"]
+    # GC overlaps 200 ticks but the shorter game task finishes last.
+    # The main thread executes bones inside their overlap.
+    row.update(lua_gc_end=start + 200, game_start=start + 120, game_end=start + 250,
+               bones_start=start + 150, bones_end=start + 180, bones_tid=row["tid"])
+    report = rank_windows(rows)["join"]
+    assert report["typical"]["frames"] == 20
+    window = report["longest_1pct"]
+    assert window["frames"] == window["all_workers_measured_frames"] == 1
+    assert window["longest_before_last"] == [
+        dict(frame=99, longest="lua_gc", overlap_us=200, last=["game"]),
+    ]
+    metrics = window["metrics"]
+    for name, value in {
+        "join_us": 300, "tracked_union_us": 250, "uncovered_us": 50,
+        "main_task_us": 30, "shared_background_us": 50,
+        "lua_gc_overlap_us": 200, "lua_gc_background_us": 200, "lua_gc_solo_background_us": 120,
+        "game_overlap_us": 130, "game_solo_background_us": 50,
+        "bones_overlap_us": 30, "bones_background_us": 0, "bones_solo_background_us": 0,
+    }.items():
+        assert metrics[name]["sum"] == metrics[name]["maximum"] == value
+        assert metrics[name]["peak_frame"] == 99
+
+    # Tied finishers are reported together. Tied longest overlaps have no
+    # unique winner, even if they both finish before another task.
+    row.update(transforms_start=start + 220, transforms_end=start + 250)
+    tied = rank_windows(rows)["join"]["longest_1pct"]
+    assert tied["longest_before_last"][0]["last"] == ["transforms", "game"]
+    row.update(pre_render_end=start + 200)
+    assert rank_windows(rows)["join"]["longest_1pct"]["longest_before_last"] == []
+
+
+def test_join_missing_spans_are_unknown_and_end_at_join_start_is_measured_zero():
+    rows = [measured(i) for i in range(101)]
+    for name in ("game", "bones", "lua_gc", "transforms", "pre_render"):
+        for field in ("queue", "start", "end", "tid"):
+            rows[-1][f"{name}_{field}"] = 0
+    rows[-2]["game_end"] = rows[-2]["join_start"]
+    for field in ("queue", "start", "end", "tid"):
+        rows[-2]["lua_gc_" + field] = 0
+    window = rank_windows(rows)["join"]["longest_1pct"]
+    assert window["frames"] == 2 and window["all_workers_measured_frames"] == 0
+    metrics = window["metrics"]
+    assert metrics["join_us"]["measured_frames"] == 2
+    for name in ("game_overlap_us", "tracked_union_us", "game_solo_background_us"):
+        assert metrics[name]["measured_frames"] == 1
+        assert metrics[name]["sum"] == metrics[name]["positive_frames"] == 0
+        assert metrics[name]["over_5ms_frames"] == []
+    missing = metrics["lua_gc_overlap_us"]
+    assert missing["measured_frames"] == 0
+    assert missing["sum"] is missing["maximum"] is missing["peak_frame"] is missing["over_5ms_frames"] is None
+    assert rank_windows(rows[-100:])["join"]["longest_1pct"]["longest_before_last"] is None
+
+
+def test_join_uses_entire_tail_and_integer_ticks_for_strict_threshold():
+    rows = [measured(i) for i in range(2001)]
+    for i, row in enumerate(rows):
+        # Shift the clock above exact float precision and leave room for a
+        # 5 ms join. Equal frame lengths put the final 21 in the tail.
+        shift = 2**55 + i * 100000
+        for key in row:
+            if row[key] and (key in ("start", "end") or key.endswith(("_start", "_end", "_queue"))):
+                row[key] += shift
+        row["hz"] = 10_000_000
+        row["join_end"] = row["end"] = row["join_start"] + 60000
+    for i, ticks in ((1979, 60000), (1980, 50001), (1981, 50000), (2000, 50001)):
+        rows[i]["lua_gc_end"] = rows[i]["join_start"] + ticks
+    tail = rank_windows(rows)["join"]["longest_1pct"]
+    gc = tail["metrics"]["lua_gc_overlap_us"]
+    assert tail["frames"] == gc["measured_frames"] == 21
+    assert gc["over_5ms_frames"] == [1980, 2000]
+    assert gc["peak_frame"] == 1980 and gc["maximum"] == pytest.approx(5000.1)
+    assert gc["positive_frames"] == 3 and gc["sum"] == pytest.approx(15000.2)
+
+
 def test_nested_contact_uses_the_recorded_pass_and_preserves_partial_coverage():
     row = measured(0)
     row.update(contact_start=501, contact_end=801, contact_gpu_us=-1)
@@ -160,6 +238,7 @@ def test_selected_csv_and_rank_require_a_matched_gpu_submission(tmp_path, monkey
     monkeypatch.setattr(sys, "argv", ["summary", str(trace), str(output), "--rank"])
     main()
     report, _ = json.JSONDecoder().raw_decode(capsys.readouterr().out)
+    assert report["join"]["longest_1pct"]["frames"] == 2
     with output.open(encoding="utf-8", newline="") as stream:
         selected = {int(row["frame"]): row for row in csv.DictReader(stream)}
     for key in gpu:

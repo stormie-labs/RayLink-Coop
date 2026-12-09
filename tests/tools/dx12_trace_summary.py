@@ -177,7 +177,7 @@ def duration_order(rows: list[dict[str, int]]) -> tuple[list[int], int]:
     return order, (len(rows) + 99) // 100
 
 
-def opaque_metric(samples: list[tuple[int, float]]) -> dict:
+def sample_metric(samples: list[tuple[int, float]]) -> dict:
     if not samples:
         return dict(measured_frames=0, positive_frames=None, median=None, p95=None, maximum=None, peak_frame=None)
     values = sorted(value for _, value in samples)
@@ -202,7 +202,83 @@ def opaque_window(rows: list[dict[str, int]], indices: list[int]) -> dict:
         for key in OPAQUE_DETAILS:
             if row.get(key, -1) >= 0:
                 samples[key].append((frame, row[key]))
-    return dict(frames=len(indices), metrics={name: opaque_metric(values) for name, values in samples.items()})
+    return dict(frames=len(indices), metrics={name: sample_metric(values) for name, values in samples.items()})
+
+
+def join_ticks(row: dict[str, int]) -> dict[str, int]:
+    """Intersect validated task spans with the join. Keep overlaps separate from the disjoint split."""
+    start, end = row["join_start"], row["join_end"]
+    ticks = {"join": end - start}
+    measured = [name for name in WORKERS if row[name + "_start"]]
+    if not measured:
+        return ticks
+    spans = {}
+    cuts = {start, end}
+    for name in measured:
+        left = max(start, row[name + "_start"])
+        right = min(end, row[name + "_end"])
+        overlap = max(0, right - left)
+        main = row[name + "_tid"] == row["tid"]
+        ticks[name + "_overlap"] = overlap
+        ticks[name + "_background"] = 0 if main else overlap
+        ticks[name + "_solo_background"] = 0
+        if overlap:
+            spans[name] = (left, right, main)
+            cuts.update((left, right))
+    ticks.update(main_task=0, shared_background=0, uncovered=0)
+    edges = sorted(cuts)
+    for left, right in zip(edges, edges[1:]):
+        active = {name: main for name, (a, b, main) in spans.items() if a <= left and right <= b}
+        if not active:
+            owner = "uncovered"
+        elif any(active.values()):
+            owner = "main_task"
+        elif len(active) > 1:
+            owner = "shared_background"
+        else:
+            owner = next(iter(active)) + "_solo_background"
+        ticks[owner] += right - left
+    ticks["tracked_union"] = end - start - ticks["uncovered"]
+    return ticks
+
+
+def join_metric(samples: list[tuple[int, int]], hz: int) -> dict:
+    metric = sample_metric([(frame, ticks * 1_000_000 / hz) for frame, ticks in samples])
+    metric["sum"] = sum(ticks for _, ticks in samples) * 1_000_000 / hz if samples else None
+    metric["over_5ms_frames"] = [frame for frame, ticks in samples if ticks * 1000 > 5 * hz] if samples else None
+    return metric
+
+
+def longest_before_last(row: dict[str, int], ticks: dict[str, int]) -> dict | None:
+    overlaps = {name: ticks.get(name + "_overlap", 0) for name in WORKERS}
+    peak = max(overlaps.values())
+    if not peak or list(overlaps.values()).count(peak) != 1:
+        return None
+    longest = next(name for name, duration in overlaps.items() if duration == peak)
+    latest = max(row[name + "_end"] for name in WORKERS if overlaps[name])
+    if row[longest + "_end"] == latest:
+        return None
+    return dict(frame=row["frame"], longest=longest, overlap_us=peak * 1_000_000 / row["hz"],
+                last=[name for name in WORKERS if overlaps[name] and row[name + "_end"] == latest])
+
+
+def join_window(rows: list[dict[str, int]], indices: list[int]) -> dict:
+    names = ["join_us", "tracked_union_us", "main_task_us", "shared_background_us", "uncovered_us"]
+    names.extend(f"{worker}_{kind}_us" for worker in WORKERS for kind in ("overlap", "background", "solo_background"))
+    samples: dict[str, list[tuple[int, int]]] = {name: [] for name in names}
+    complete = 0
+    mismatches = []
+    for i in sorted(indices):
+        row = rows[i]
+        complete += all(row[name + "_start"] for name in WORKERS)
+        ticks = join_ticks(row)
+        if mismatch := longest_before_last(row, ticks):
+            mismatches.append(mismatch)
+        for name, value in ticks.items():
+            samples[name + "_us"].append((row["frame"], value))
+    return dict(frames=len(indices), all_workers_measured_frames=complete,
+                longest_before_last=mismatches if samples["tracked_union_us"] else None,
+                metrics={name: join_metric(values, rows[0]["hz"]) for name, values in samples.items()})
 
 
 def rank_windows(rows: list[dict[str, int]]) -> dict:
@@ -248,9 +324,27 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
         typical=opaque_window(rows, typical),
         longest_1pct=opaque_window(rows, tail),
     )
+    join = dict(
+        notes=[
+            "The same typical 20 and full longest 1% are used here. Times are wall-clock intersections with join. "
+            "They do not prove blocking, CPU use or potential savings.",
+            "Each task's overlap includes execution on the main thread. Background counts only other threads. "
+            "Tasks may overlap. Never sum their raw overlaps or add them to the frame partition.",
+            "For frames with any task measured, the tracked union splits into main_task (takes precedence), "
+            "shared_background and each solo_background. Uncovered is the rest of join. Only recorded tasks "
+            "participate, so solo and uncovered can include untracked work.",
+            "longest_before_last lists frames where a unique longest observed overlap ended before another "
+            "overlapping task. Tied longest durations have no unique winner.",
+            "Missing task spans are excluded. A measured span outside join contributes zero. If all spans are "
+            "missing only join_us is known. Each sum uses its measured frames. P95 uses nearest rank. "
+            "Peak ties use the first frame in trace order. over_5ms_frames uses strictly more than 5 ms.",
+        ],
+        typical=join_window(rows, typical),
+        longest_1pct=join_window(rows, tail),
+    )
     return dict(tail_frames=len(tail), tail_episodes=episodes(tail),
                 typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
-                tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3], opaque=opaque)
+                tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3], opaque=opaque, join=join)
 
 
 def write_outputs(outputs: list[tuple[Path, bytes]]) -> None:
@@ -273,7 +367,7 @@ def main() -> None:
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest one percent excess, "
-                        "with separate opaque CPU, GPU and packet statistics for both groups")
+                        "with separate join overlap and opaque CPU, GPU and packet statistics for both groups")
     parser.add_argument("--lua-log", type=Path, help="single paired log with the matching saved CSV name, "
                         "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
                         "Every frame in the Lua window is required. Outside it, measurements are blank. "
