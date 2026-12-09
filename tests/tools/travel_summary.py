@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Iterable
 
 from travel_observations import attach
+from travel_render_loads import render_loads
 
 
 @dataclass(frozen=True)
@@ -180,7 +181,12 @@ def summarize(lines: Iterable[str]) -> list[dict]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", nargs="+", type=Path)
-    parser.add_argument("--observations", type=Path, help=(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--render-loads", action="store_true", help=(
+        "report each [DX12-load] line independently, even without travel timing. "
+        "These records lack a process and attempt ID, so no transition is inferred."
+    ))
+    mode.add_argument("--observations", type=Path, help=(
         "reviewed evidence CSV with scene, input, quality, ack and optional movement_start / movement_end "
         "for one continuous movement and turn recording (30 s in a completed attempt before the next local "
         "attempt, even if its request is missing, telemetry reviewed separately)"
@@ -190,10 +196,10 @@ def main(argv: list[str] | None = None) -> None:
     for path in args.logs:
         try:
             with path.open(encoding="utf-8-sig", errors="replace") as stream:
-                trips = summarize(stream)
-            if not trips:
+                records = render_loads(stream) if args.render_loads else summarize(stream)
+            if not records:
                 raise ValueError("no travel events")
-            rows.extend(dict(source=str(path), **trip) for trip in trips)
+            rows.extend(dict(source=str(path), **record) for record in records)
         except (OSError, ValueError) as error:
             parser.error(f"{path}: {error}")
     if args.observations:
