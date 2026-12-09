@@ -1,9 +1,13 @@
 // Run the production GC task, script destructor and frame drain with an observable sound core.
+#include <cassert>
 #include <cstdio>
 #include <future>
 #include <memory>
 #include <thread>
+#include <type_traits>
 #include <vector>
+
+// DEVICE_INCLUDES
 
 struct Event
 {
@@ -56,11 +60,12 @@ struct CScriptSound
 // SCRIPT_DESTRUCTOR
 
 std::promise<void> collected, resume_gc;
-struct
+struct TestDevice
 {
+    // DEVICE_FIELDS
     int LuaGCCount = 0;
     bool LuaGCDone = false;
-    bool isRendering = true;
+    int finishAt = 0;
 
     int LuaGC()
     {
@@ -70,50 +75,84 @@ struct
             collected.set_value();
             resume_gc.get_future().wait();
         }
-        return LuaGCCount == 2;
+        return LuaGCCount == finishAt ? 1 : 0;
     }
 } Device;
-int psLua_ParallelGC_CallAmount = 25;
+using StopFlag = decltype(Device.isRendering);
+static_assert(std::is_same_v<StopFlag, std::atomic<bool>>, "the render and GC threads share this flag");
+static_assert(sizeof(StopFlag) == sizeof(bool) && alignof(StopFlag) == alignof(bool));
+static_assert(std::atomic<bool>::is_always_lock_free);
+// GC_LIMIT
+
+void begin_frame()
+{
+    // BEGIN_FRAME
+}
+
+void end_frame()
+{
+    // END_FRAME
+}
 
 void after_join()
 {
     // AFTER_JOIN
 }
 
-int main()
+enum class Stop { BeforeTask, DuringFirstStep, AfterTask };
+
+int exercise(Stop stop, int limit, int finishAt, int steps, bool done)
 {
     // GC_TASK
-    std::thread worker([] {
+    destroys.clear();
+    releases.clear();
+    feedback_reads.clear();
+    collected = {};
+    resume_gc = {};
+    psLua_ParallelGC_CallAmount = limit;
+    Device.finishAt = finishAt;
+    begin_frame();
+    assert(Device.isRendering && !Device.LuaGCDone && Device.LuaGCCount == 0);
+    if (stop == Stop::BeforeTask) end_frame();
+    std::promise<void> finished;
+    std::thread worker([&finished] {
         LuaGC();
-        CScriptSound ordinary(4); // The pool thread has finished its collector task.
+        finished.set_value();
+        CScriptSound ordinary(-4); // The pool thread has finished its collector task.
     });
     const auto worker_id = worker.get_id();
     const auto main_id = std::this_thread::get_id();
     collected.get_future().wait();
     // The GC worker is parked, so reading the event logs needs no lock.
     bool worker_left_core_alone = destroys.empty() && releases.empty() && feedback_reads.empty();
-    { CScriptSound ordinary(3); }
-    bool main_was_immediate = destroys == std::vector<Event>{{3, main_id}};
+    { CScriptSound ordinary(-3); }
+    bool main_was_immediate = destroys == std::vector<Event>{{-3, main_id}};
+    if (stop == Stop::DuringFirstStep) end_frame();
     resume_gc.set_value();
+    if (stop == Stop::AfterTask)
+    {
+        finished.get_future().wait();
+        end_frame();
+    }
     worker.join();
+    assert(!Device.isRendering && Device.LuaGCCount == steps && Device.LuaGCDone == done);
 
     if (!worker_left_core_alone)
     {
         std::puts("parallel GC touched the sound core or released sound data before the join");
         return 1;
     }
-    std::vector<Event> expected{{3, main_id}, {4, worker_id}};
+    std::vector<Event> expected{{-3, main_id}, {-4, worker_id}};
     if (!main_was_immediate || destroys != expected || releases != expected)
     {
         std::puts("ordinary finalization must be immediate, including on the reused worker");
         return 1;
     }
     after_join();
-    expected.push_back({1, main_id});
-    expected.push_back({2, main_id});
+    for (int step = 1; step <= steps; ++step) expected.push_back({step, main_id});
     if (destroys != expected || releases != expected)
     {
-        std::puts("the frame drain must destroy and release both GC sounds on main in collection order");
+        std::puts("the frame drain must destroy and release all GC sounds on main in collection order");
         return 1;
     }
     after_join();
@@ -125,4 +164,27 @@ int main()
     }
 #endif
     return destroys == expected && releases == expected ? 0 : 1;
+}
+
+int main()
+{
+    // Default initialization must also work outside zero-filled static storage.
+    constexpr TestDevice initial;
+    assert(!initial.isRendering && !Device.isRendering);
+    TestDevice fresh;
+    fresh.frame_work.add(7);
+    fresh.frame_work.add(3);
+    const TestDevice::FrameWork saved = fresh.frame_work;
+    fresh.frame_work = TestDevice::FrameWork();
+    assert(saved.frames == 2 && saved.total_ms == 10 && saved.worst_ms == 7);
+    assert(!fresh.frame_work.frames && !fresh.frame_work.total_ms && !fresh.frame_work.worst_ms);
+    assert(psLua_ParallelGC_CallAmount == 25);
+    if (exercise(Stop::BeforeTask, 25, 0, 1, false)) return 1;
+    if (exercise(Stop::DuringFirstStep, 25, 0, 1, false)) return 2;
+    if (exercise(Stop::DuringFirstStep, 25, 1, 1, true)) return 3;
+    if (exercise(Stop::AfterTask, 25, 2, 2, true)) return 4;
+    if (exercise(Stop::AfterTask, 25, 0, 25, false)) return 5;
+    if (exercise(Stop::AfterTask, 3, 0, 3, false)) return 6;
+    if (exercise(Stop::AfterTask, 3, 3, 3, true)) return 7;
+    return exercise(Stop::AfterTask, 0, 0, 1, false);
 }
