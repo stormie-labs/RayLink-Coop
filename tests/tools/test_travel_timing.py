@@ -86,6 +86,8 @@ def test_travel_timing():
                 assert 0 <= row["prepared_to_collision_ready_ms"] <= row["prepared_to_local_ready_ms"]
                 assert 0 <= row["prepared_to_geometry_files_ms"] <= row["prepared_to_local_ready_ms"]
                 assert 0 <= row["prepared_to_visuals_chunk_ms"] <= row["prepared_to_local_ready_ms"]
+                assert 0 < row["prepared_to_shader_table_begin_ms"] <= row["prepared_to_geometry_files_ms"]
+                assert row["shader_table_ms"] > 0 and row["shader_table_end_to_geometry_files_ms"] >= 0
             assert all(t["prepared_to_geometry_files_ms"] is None
                        for i, t in enumerate(trips) if i not in (0, 4, 7))
             assert all(t["prepared_to_collision_ready_ms"] is None
@@ -94,12 +96,15 @@ def test_travel_timing():
 
             # Missing optional samples cannot suppress an ordinary transition event.
             fields = ("collision_ready", "geometry_files", "visuals_chunk")
-            for mode in ("missing", *fields):
+            for mode in ("missing", "shader_table", *fields):
                 output = subprocess.check_output([exe, mode], cwd=work, env=env, text=True, timeout=15)
                 lines = output.splitlines()
                 rows = summarize(lines)
                 assert [[e["event"] for e in t["events"]] for t in rows] == list(paths.values())
                 raw = [dict(pair.split("=", 1) for pair in line.split()[1:]) for line in lines]
+                assert {r["seq"] for r in rows if r["shader_table_ms"] is not None} == (
+                    {1, 5, 8} if mode == "shader_table" else set())
+                assert all(r["shader_table_end_to_geometry_files_ms"] is None for r in rows)
                 for field in fields:
                     expected = {1, 5, 8} if mode == field else set()
                     assert {int(e["seq"]) for e in raw if int(e[field + "_qpc"]) > 0} == expected
@@ -373,7 +378,16 @@ void exercise() {
     receive(Wait::Prepared);
 }
 }
-bool collision_sample, geometry_sample, visuals_sample;
+bool collision_sample, geometry_sample, visuals_sample, shader_sample;
+CDB::ShaderTableTimes CDB::TravelShaderTable(const MODEL& model,u64 after) {
+    using namespace coop::join;
+    assert(&model==test_level.ObjectSpace.GetStaticModel() && g_world_generation!=g_load.screen.world);
+    assert(after && after==logged_prepared_qpc);
+    if (!shader_sample) return {};
+    LARGE_INTEGER tick;
+    do { QueryPerformanceCounter(&tick); } while (u64(tick.QuadPart)<=after+1);
+    return {after+1,u64(tick.QuadPart)};
+}
 u64 CDB::TravelCollisionReady(const MODEL& model,u64 after) {
     using namespace coop::join;
     assert(&model==test_level.ObjectSpace.GetStaticModel() && g_world_generation!=g_load.screen.world);
@@ -403,6 +417,7 @@ u64 CDB::TravelVisualsChunk(const MODEL& model,u64 after) {
     return tick.QuadPart;
 }
 int main(int argc,char** argv) {
+    shader_sample=argc==1 || !strcmp(argv[1],"shader_table");
     collision_sample=argc==1 || !strcmp(argv[1],"collision_ready");
     geometry_sample=argc==1 || !strcmp(argv[1],"geometry_files");
     visuals_sample=argc==1 || !strcmp(argv[1],"visuals_chunk");

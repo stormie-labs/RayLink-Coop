@@ -76,6 +76,39 @@ def test_collision_publication_is_separate_from_observation_and_bound_to_its_scr
         assert summarize(marks)[0]["prepared_to_collision_ready_ms"] is None
 
 
+def test_shader_table_is_a_paired_span_inside_one_screen():
+    base = 2**55
+
+    def up(start, end, **fields):
+        return (mark("world_up", 100, **fields) + f" shader_table_begin_qpc={start} shader_table_end_qpc={end}"
+                + f" geometry_files_qpc={base + 90}")
+
+    prepared = mark("prepared", 1)
+    row, = summarize([prepared, up(base + 3, base + 83, reason="screen")])
+    assert row["prepared_to_shader_table_begin_ms"] == pytest.approx(.0002)
+    assert row["shader_table_ms"] == pytest.approx(.008)
+    assert row["shader_table_end_to_geometry_files_ms"] == pytest.approx(.0007)
+    assert row["events"][1]["shader_table_begin_qpc"] == base + 3
+    assert row["events"][1]["shader_table_end_qpc"] == base + 83
+    zero, = summarize([prepared, mark("world_up", 100, reason="enter")
+                       + f" shader_table_begin_qpc={base + 100} shader_table_end_qpc={base + 100}"])
+    assert zero["shader_table_ms"] == 0 and zero["shader_table_end_to_geometry_files_ms"] is None
+    for marks in (
+        [prepared, mark("world_up", 100, reason="screen")],
+        [prepared, up(0, base + 10, reason="screen")],
+        [prepared, up(base + 2, 0, reason="screen")],
+        [prepared, up(base + 1, base + 10, reason="screen")],
+        [prepared, up(base + 4, base + 3, reason="screen")],
+        [prepared, up(base + 2, base + 101, reason="screen")],
+        [prepared, up(base + 2, base + 10, reason="join")],
+        [prepared, up(base + 2, base + 10, reason="enter", epoch=2)],
+        [prepared, up(base + 2, base + 10, reason="screen"), mark("prepared", 101)],
+    ):
+        row, = summarize(marks)
+        assert row["shader_table_ms"] is None and row["prepared_to_shader_table_begin_ms"] is None
+        assert row["shader_table_end_to_geometry_files_ms"] is None
+
+
 @pytest.mark.parametrize("stage", ["geometry_files", "visuals_chunk"])
 def test_render_samples_are_independent_of_collision_and_full_readiness(stage):
     def up(tick, published, **fields):
@@ -151,7 +184,9 @@ def test_refused_incomplete_and_missing_edges_stay_visible():
 
 @pytest.mark.parametrize("line", [mark("live", -1), mark("live", 1, freq=5), mark("live", 1, freq=0),
                                  mark("request", 3), "[travel] pid=7", mark("live", 4) + " pid=8", mark("world_up", 4) + " geometry_files_qpc=-1",
-                                 mark("world_up", 4) + " visuals_chunk_qpc=-1"])
+                                mark("world_up", 4) + " visuals_chunk_qpc=-1",
+                                mark("world_up", 4) + " shader_table_begin_qpc=-1",
+                                mark("world_up", 4) + " shader_table_end_qpc=-1"])
 def test_invalid_or_ambiguous_clock_is_reported_with_line_number(line):
     with pytest.raises(ValueError, match="line 2"):
         summarize([mark("request", 0), line])

@@ -1,4 +1,4 @@
-"""Run the geometry and indexed visual loaders through the outer visual chunk close."""
+"""Exercise the level shader, geometry and indexed visual loaders through chunk closure."""
 import subprocess
 
 from native_slice import ROOT, build, definition, scratch
@@ -8,13 +8,14 @@ def test_level_marks_require_closed_inputs_and_the_same_level():
     layers = ROOT / "engine/src/Layers"
     load = definition(layers / "xrRenderPC_R4/r4_loader.cpp", "void CRender::level_Load(")
     init = load[load.index("#ifdef RAYLINK_DX12"):load.index("// Begin")]
+    shaders = load[load.index("// Shaders"):load.index("// Components")]
     branch = load[load.index("if (!g_dedicated_server)"):load.index("// Details")] + "}"
     visuals = definition(layers / "xrRenderPC_R4/r4_loader.cpp", "void CRender::LoadVisuals(")
     header = (layers / "xrRenderDX12/LevelLoadTimings.h").read_text(encoding="utf-8-sig")
     # Keep the real dispatch and its no-op variant. Only the unrelated timing
     # counters and the file system are stand-ins.
     suffix = header.split(definition(header, "class LevelLoadTimings") + ";", 1)[1]
-    code = PROBE.replace("@END@", suffix).replace("@LOAD@", init + branch)
+    code = PROBE.replace("@END@", suffix).replace("@LOAD@", init + shaders + branch)
     code = code.replace("@VISUALS@", visuals.replace("CRender::LoadVisuals", "LoadVisuals"))
     with scratch("travel_geometry") as work:
         unit = work / "load.cpp"
@@ -35,10 +36,14 @@ PROBE = r"""
 bool g_dedicated_server,fail,replaceLevel;
 unsigned closed,marks,visualMarks,childrenClosed;
 bool failVisual,failClose,replaceDuringVisuals,visualsClosed;
+bool failShaderClose,replaceDuringShaders,shaderOpen;
+unsigned shaderStarts,shaderEnds;
 namespace CDB {
 struct MODEL {};
 void RecordGeometryFiles(MODEL&);
 void RecordVisualsChunk(MODEL&);
+bool BeginShaderTable(MODEL&);
+void EndShaderTable(MODEL&);
 }
 struct IGame_Level {
     struct {
@@ -46,6 +51,34 @@ struct IGame_Level {
         auto* GetStaticModel() { return &model; }
     } ObjectSpace;
 } owner,other,*g_pGameLevel=&owner;
+bool CDB::BeginShaderTable(MODEL& model) {
+    assert(!shaderOpen && &model==g_pGameLevel->ObjectSpace.GetStaticModel());
+    ++shaderStarts;
+    return true;
+}
+void CDB::EndShaderTable(MODEL& model) {
+    assert(!shaderOpen && shaderStarts && &model==g_pGameLevel->ObjectSpace.GetStaticModel());
+    ++shaderEnds;
+}
+using string512=char[512];
+using LPCSTR=const char*;
+using LPSTR=char*;
+void xr_strcpy(string512& out,LPCSTR s) { assert(strlen(s)<sizeof(out)); strcpy(out,s); }
+std::vector<int> Shaders;
+struct Materials {
+    int Create(LPCSTR shader,LPCSTR textures) {
+        assert(shaderOpen && !strcmp(shader,"base") && !strcmp(textures,"material"));
+#ifdef RAYLINK_DX12
+        assert(shaderStarts==1 && !shaderEnds);
+#endif
+        if (replaceDuringShaders) g_pGameLevel=&other;
+        return 42;
+    }
+};
+struct dxRenderDeviceRender {
+    Materials materials,*Resources=&materials;
+    static dxRenderDeviceRender& Instance() { static dxRenderDeviceRender device; return device; }
+};
 void CDB::RecordGeometryFiles(MODEL& model) {
     assert(closed==2 && &model==owner.ObjectSpace.GetStaticModel() && g_pGameLevel==&owner);
     ++marks;
@@ -58,6 +91,8 @@ void CDB::RecordVisualsChunk(MODEL& model) {
 #ifdef RAYLINK_DX12
 namespace dx12 {
 struct LevelLoadTimings {
+    void BeginShaders() {}
+    void EndShaders() {}
     void BeginPhase() {}
     void EndGeometry() { assert(closed==2); }
     void EndVisuals() { assert(visualsClosed); }
@@ -81,11 +116,15 @@ struct {
 void LoadBuffers(CStreamReader* stream,bool alternate) { assert(stream->alternate==alternate); }
 void LoadSWIs(CStreamReader* stream) { assert(!stream->alternate); }
 using u32=unsigned;
-constexpr u32 fsL_VISUALS=7,OGF_HEADER=1;
+constexpr u32 fsL_VISUALS=7,OGF_HEADER=1,fsL_SHADERS=9;
 struct ogf_header { u32 type; };
 struct IReader {
     unsigned depth,id;
+    u32 r_u32() { assert(shaderOpen); return 2; }
+    LPCSTR pointer() { return id ? "base/material" : ""; }
+    void skip_stringZ() { ++id; }
     IReader* open_chunk(u32 index) {
+        if (!depth && index==fsL_SHADERS) { shaderOpen=true; return this; }
         static IReader list{1,0}, child[2]{{2,0},{2,1}};
         if (!depth) { assert(index==fsL_VISUALS && closed==2); return &list; }
         return index<2 ? &child[index] : nullptr;
@@ -95,6 +134,7 @@ struct IReader {
         h->type=id;
     }
     void close() {
+        if (!depth) { shaderOpen=false; if (failShaderClose) throw 4; return; }
         if (depth==2) { ++childrenClosed; return; }
         if (failClose) throw 3;
         if (replaceDuringVisuals) g_pGameLevel=&other;
@@ -119,13 +159,29 @@ std::vector<dxRender_Visual*> Visuals;
 void load() {
     IReader file{}, *fs=&file, *chunk=nullptr;
     closed=marks=visualMarks=childrenClosed=0;
+    shaderStarts=shaderEnds=0;
     visualsClosed=false;
     Visuals.clear();
 @LOAD@
 }
 int main() {
     g_dedicated_server=true;
+    failShaderClose=true;
+    try { load(); assert(false); } catch (int error) { assert(error==4); }
+    assert(!shaderEnds);
+    failShaderClose=false;
+    replaceDuringShaders=true;
     load();
+    assert(Shaders.size()==2 && !Shaders[0] && Shaders[1]==42);
+    assert(!shaderEnds);
+    replaceDuringShaders=false;
+    g_pGameLevel=&owner;
+    load();
+#ifdef RAYLINK_DX12
+    assert(shaderStarts==1 && shaderEnds==1);
+#else
+    assert(!shaderStarts && !shaderEnds);
+#endif
     assert(!marks && !closed && !visualMarks && Visuals.empty());
     g_dedicated_server=false;
     fail=true;

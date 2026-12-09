@@ -13,7 +13,10 @@ level collision tree. The independent DX12 geometry timestamp follows the
 close of level.geom and level.geomx. The visuals timestamp follows the CPU
 loader's return and close of fsL_VISUALS. It covers the objects read up to
 the first missing index. Details, sectors and deferred textures can follow.
-Neither timestamp establishes GPU or full T4 readiness. Missing or zero is unknown.
+The shader table span covers the synchronous DX12 chunk load and material
+requests. Its gap to geometry file closure includes intervening work such as
+title updates. No sample establishes GPU or full T4 readiness. Missing or zero
+timestamps are unknown.
 """
 import argparse
 from dataclasses import dataclass
@@ -38,6 +41,8 @@ class Mark:
     collision_ready_qpc: int = 0
     geometry_files_qpc: int = 0
     visuals_chunk_qpc: int = 0
+    shader_table_begin_qpc: int = 0
+    shader_table_end_qpc: int = 0
 
 
 def parse(payload: str) -> Mark:
@@ -50,9 +55,11 @@ def parse(payload: str) -> Mark:
     mark = Mark(int(fields["pid"]), int(fields["seq"]), int(fields["qpc"]), int(fields["freq"]),
                 fields["mode"], fields["role"], int(fields["epoch"]), fields["event"], fields["reason"],
                 int(fields.get("collision_ready_qpc", "0")), int(fields.get("geometry_files_qpc", "0")),
-                int(fields.get("visuals_chunk_qpc", "0")))
+                int(fields.get("visuals_chunk_qpc", "0")), int(fields.get("shader_table_begin_qpc", "0")),
+                int(fields.get("shader_table_end_qpc", "0")))
     if mark.freq <= 0 or mark.pid <= 0 or min(
-        mark.qpc, mark.seq, mark.epoch, mark.collision_ready_qpc, mark.geometry_files_qpc, mark.visuals_chunk_qpc
+        mark.qpc, mark.seq, mark.epoch, mark.collision_ready_qpc, mark.geometry_files_qpc, mark.visuals_chunk_qpc,
+        mark.shader_table_begin_qpc, mark.shader_table_end_qpc
     ) < 0:
         raise ValueError("invalid clock or identifier")
     return mark
@@ -62,6 +69,15 @@ def sample_ms(prepared: Mark, observed: Mark, tick: int) -> float | None:
     if prepared.qpc < tick <= observed.qpc:
         return (tick - prepared.qpc) * 1000 / observed.freq
     return None
+
+
+def shader_span(prepared: Mark, observed: Mark) -> tuple[float | None, float | None, float | None]:
+    begin, end = observed.shader_table_begin_qpc, observed.shader_table_end_qpc
+    if not prepared.qpc < begin <= end <= observed.qpc:
+        return None, None, None
+    files = observed.geometry_files_qpc
+    gap = (files - end) * 1000 / observed.freq if end <= files <= observed.qpc else None
+    return sample_ms(prepared, observed, begin), (end - begin) * 1000 / observed.freq, gap
 
 
 def report(marks: list[Mark]) -> dict:
@@ -75,6 +91,7 @@ def report(marks: list[Mark]) -> dict:
     outcome = "incomplete"
     prepared = None
     local_ready_ms = host_enter_ms = collision_ms = geometry_ms = visuals_ms = None
+    shader_start_ms = shader_ms = shader_gap_ms = None
     events = []
     for m in marks:
         if m.event == "input_locked":
@@ -92,6 +109,7 @@ def report(marks: list[Mark]) -> dict:
             if m.event == "prepared":
                 prepared = m
                 local_ready_ms = host_enter_ms = collision_ms = geometry_ms = visuals_ms = None
+                shader_start_ms = shader_ms = shader_gap_ms = None
             elif prepared is not None and m.epoch != prepared.epoch:
                 prepared = None
             elif prepared is not None:
@@ -101,6 +119,7 @@ def report(marks: list[Mark]) -> dict:
                     collision_ms = sample_ms(prepared, m, m.collision_ready_qpc)
                     geometry_ms = sample_ms(prepared, m, m.geometry_files_qpc)
                     visuals_ms = sample_ms(prepared, m, m.visuals_chunk_qpc)
+                    shader_start_ms, shader_ms, shader_gap_ms = shader_span(prepared, m)
                 if m.event == "enter" and m.reason == "host" and host_enter_ms is None:
                     host_enter_ms = (m.qpc - prepared.qpc) * 1000 / m.freq
         if m.event in ("live", "host_arrived", "refused", "cancelled") and ended is None:
@@ -114,6 +133,10 @@ def report(marks: list[Mark]) -> dict:
             events[-1]["geometry_files_qpc"] = m.geometry_files_qpc
         if m.visuals_chunk_qpc:
             events[-1]["visuals_chunk_qpc"] = m.visuals_chunk_qpc
+        if m.shader_table_begin_qpc:
+            events[-1]["shader_table_begin_qpc"] = m.shader_table_begin_qpc
+        if m.shader_table_end_qpc:
+            events[-1]["shader_table_end_qpc"] = m.shader_table_end_qpc
     complete_holds = paired and not missing_edge and locked is None
     elapsed = None
     if request is not None and ended is not None and ended >= request:
@@ -123,6 +146,8 @@ def report(marks: list[Mark]) -> dict:
                 request_to_live_ms=elapsed if outcome == "live" else None,
                 prepared_to_collision_ready_ms=collision_ms, prepared_to_geometry_files_ms=geometry_ms,
                 prepared_to_visuals_chunk_ms=visuals_ms,
+                prepared_to_shader_table_begin_ms=shader_start_ms, shader_table_ms=shader_ms,
+                shader_table_end_to_geometry_files_ms=shader_gap_ms,
                 prepared_to_local_ready_ms=local_ready_ms, prepared_to_host_enter_ms=host_enter_ms,
                 observed_locked_ms=held * 1000 / first.freq if complete_holds else None, events=events)
 

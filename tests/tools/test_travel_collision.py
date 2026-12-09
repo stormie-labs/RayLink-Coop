@@ -106,6 +106,14 @@ int main(int,char** argv) {
     loader.Queue(good);
     blocked.get_future().wait();
     assert(!sample(good,before));
+    const bool travel=*argv[1]=='1';
+    assert(BeginShaderTable(good)==travel);
+    assert(!TravelShaderTable(good,before).begin);
+    EndShaderTable(good);
+    const auto shaders=TravelShaderTable(good,before);
+    if (travel) assert(shaders.begin>=alreadyStarted && shaders.end>=shaders.begin);
+    else assert(!shaders.begin && !shaders.end);
+    assert(!TravelShaderTable(good,alreadyStarted).end);
     // The renderer can finish both files while the collision worker is blocked.
     assert(!TravelGeometryFiles(good,before));
     const auto files=capture(good,before);
@@ -132,6 +140,14 @@ int main(int,char** argv) {
     assert(!sample(failed,before) && !TravelGeometryFiles(failed,before));
     assert(TravelGeometryFiles(good,before)==files);
     assert(!TravelVisualsChunk(failed,before) && TravelVisualsChunk(good,before)==loaded);
+    assert(!TravelShaderTable(failed,before).end && TravelShaderTable(good,before).end==shaders.end);
+    assert(BeginShaderTable(failed)==travel);
+    EndShaderTable(failed);
+    EndShaderTable(failed);
+    assert(!TravelShaderTable(failed,before).end);
+    assert(!BeginShaderTable(good)); // Never combine two loads on one model.
+    // The renderer skips End when Begin refuses the second load.
+    assert(!TravelShaderTable(good,before).begin && !TravelShaderTable(good,before).end);
     assert(sample(good,before)==ready);
 }
 """
