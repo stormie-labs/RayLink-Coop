@@ -41,7 +41,9 @@ def test_frame_trace():
         mark = definition(DX12 / "Device.cpp", "void MarkPass(")
         graphics = definition(DX12 / "Native/Pipelines.cpp", "HRESULT Pipelines::Graphics(")
         unit.write_text(PROBE.replace("// MARK_PASS", mark).replace("// GRAPHICS", graphics), encoding="utf-8")
-        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX /DRAYLINK_DX12", [unit],
+        level = work / "level.cpp"
+        level.write_text(LEVEL, encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX /DRAYLINK_DX12", [unit, level],
                     work / "trace.exe", [DX12])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
         files = list(work.glob("frame_probe_*.csv"))
@@ -51,6 +53,12 @@ def test_frame_trace():
             assert reader.fieldnames and len(set(reader.fieldnames)) == len(reader.fieldnames)
             rows = [{key: int(value) for key, value in row.items()} for row in reader]
         assert len(rows) == 3600
+        assert rows[0]["move_client_receive_us"] >= 0
+        assert rows[0]["move_game_events_us"] >= 0
+        assert rows[0]["move_spawn_events_us"] == 0
+        assert rows[0]["move_level_inherited_us"] >= 0
+        for field in ("client_receive", "game_events", "spawn_events", "level_inherited"):
+            assert rows[1][f"move_{field}_us"] == -1
         assert rows[0]["opaque_pso_creates"] == 2 and rows[0]["opaque_pso_create_us"] == 1300
         assert rows[0]["opaque_pso_max_us"] == 900 and rows[0]["opaque_static_packets"] == 17
         assert rows[0]["opaque_dynamic_sort_us"] == 420 and rows[0]["opaque_sort_wait_us"] == 13
@@ -102,6 +110,9 @@ def test_frame_trace():
         # Pin the exported distinction between measured zero and absent data,
         # independent of which frames happen to land near the median.
         details = [summarize(row, None) for row in rows[:3]]
+        assert details[0]["move_client_receive_us"] == rows[0]["move_client_receive_us"]
+        assert details[0]["move_spawn_events_us"] == 0
+        assert details[1]["move_game_events_us"] is None
         assert [row["opaque_pso_creates"] for row in details] == [2, 0, None]
         assert details[0]["opaque_pso_create_us"] == 1300
         assert [row["opaque_pso_binds"] for row in details] == [6, 0, None]
@@ -188,7 +199,20 @@ int main(){
 }
 """
 
+# xrGame is compiled separately without the renderer define. Its calls must
+# share the active Move destination with xrEngine and still run outside Move.
+LEVEL = r"""
+#undef RAYLINK_DX12
+#include "../../xrEngine/frame_move_trace.h"
+int receive() {
+    int calls = 0;
+    RL_MOVE_CALL(ClientReceive, ++calls);
+    return calls;
+}
+"""
+
 PROBE = r"""
+int receive();
 #include "../../xrEngine/frame_trace_scope.h"
 #include <cassert>
 #include <thread>
@@ -341,11 +365,23 @@ int main() {
         auto* row = capture.Current();
         assert(row);
         if (frame == 1) {
+            Span move(Part::Move);
+            auto& received = row->move[unsigned(MovePart::ClientReceive)];
+            assert(!received.measured && receive() == 1 && received.measured);
+            // Seed a known tick count so overwriting the first call fails even on a coarse clock.
+            const UINT64 seed = UINT64{1} << 50;
+            received.Add(seed);
+            assert(receive() == 1 && received.ticks >= seed);
+            received.ticks -= seed;
+            RL_MOVE_CALL(GameEvents, (void)0);
+            row->move[unsigned(MovePart::SpawnEvents)].Add(0);
+            RL_MOVE_CALL(LevelInherited, (void)0);
             for (int i = 0; i < 2; ++i) {
                 const int result = RL_LUA_STEP((Sleep(1), i));
                 assert(result == i);
             }
         }
+        assert(!activeMove && receive() == 1);
         measureSun(frame);
         if (pending) {
             gpu.markedUs = 4100;

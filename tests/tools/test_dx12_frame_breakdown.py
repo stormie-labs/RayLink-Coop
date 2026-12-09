@@ -123,6 +123,43 @@ def test_far_capture_and_map_cost_is_paired_before_ranking():
     assert far["without_restore"]["metrics"][metric]["measured_frames"] == 0
 
 
+def test_move_detail_matches_slow_period_without_charging_level_work_twice():
+    rows = [measured(i) for i in range(40)]
+    for row in rows:
+        row.update(move_start=row["start"], move_end=row["start"] + 75)
+    legacy = rank_windows(rows)
+    assert "move" not in legacy and "move_game_events_us" not in select(rows)[0]
+    for row in rows:
+        row.update(move_client_receive_us=-1, move_game_events_us=-1,
+                   move_spawn_events_us=-1, move_level_inherited_us=-1)
+    rows[0].update(move_client_receive_us=0, move_game_events_us=44, move_level_inherited_us=15)
+    rows[-1].update(move_spawn_events_us=33)
+    selected = select(rows)
+    assert selected[0]["move_client_receive_us"] == 0
+    assert selected[0]["move_spawn_events_us"] is None
+    assert selected[-1]["move_spawn_events_us"] == 33
+    report = rank_windows(rows)
+    assert report["tail_excess"] == legacy["tail_excess"]
+    assert report["typical"] == legacy["typical"]
+    typical = report["move"]["typical"]["metrics"]
+    assert typical["move_game_events_us"]["measured_frames"] == 1
+    assert typical["move_client_receive_us"]["median"] == 0
+    assert typical["move_spawn_events_us"]["median"] is None
+    assert report["move"]["longest_1pct"]["metrics"]["move_spawn_events_us"]["median"] == 33
+    spike = report["engine_cadence"]["period_tails"][0]["slowest"][0]
+    assert spike["frame"] == 0 and spike["move_us"] == 75
+    assert spike["move_game_events_us"] == 44 and spike["move_level_inherited_us"] == 15
+    assert spike["move_spawn_events_us"] is None and spike["move_client_receive_us"] == 0
+    assert spike["partition_us"] == legacy["engine_cadence"]["period_tails"][0]["slowest"][0]["partition_us"]
+
+
+def test_move_details_reject_invalid_negative_values_even_outside_selected_frames():
+    rows = [measured(i) for i in range(101)]
+    rows[50]["move_game_events_us"] = -2
+    with pytest.raises(ValueError, match="move_game_events_us"):
+        select(rows)
+
+
 def test_period_tails_split_markers_and_keep_gpu_and_nested_sun_out_of_the_partition():
     rows = [measured(i) for i in range(104)]
     for i, row in enumerate(rows):

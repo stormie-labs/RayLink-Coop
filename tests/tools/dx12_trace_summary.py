@@ -36,6 +36,8 @@ SUN_ACCUM = ("sun_far_accum_direct_us", "sun_far_accum_pso_creates", "sun_far_ac
 SUN_PACKETS = tuple(f"sun_{cascade}_{kind}_packets" for cascade in ("near", "middle", "far")
                     for kind in ("static", "dynamic"))
 
+MOVE_DETAILS = ("move_client_receive_us", "move_game_events_us", "move_spawn_events_us", "move_level_inherited_us")
+
 GC_DETAILS = ("lua_gc_steps", "lua_gc_steps_us", "lua_gc_step_max_us")
 
 WORKERS = ("pre_render", "transforms", "bones", "game", "lua_gc")
@@ -99,7 +101,10 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         if (count < 0 or not 0 <= peak_us <= total_us or (count == 0 and total_us)
                 or (count == 1 and total_us != peak_us)):
             raise ValueError(f"Invalid GC steps at {row['frame']}")
-    for key in (*OPAQUE_DETAILS, *SUN_DETAILS, *SUN_PACKETS, *SUN_ACCUM, *GC_DETAILS):
+    for key in MOVE_DETAILS:
+        if row.get(key, -1) < -1:
+            raise ValueError(f"Invalid {key} at {row['frame']}")
+    for key in (*OPAQUE_DETAILS, *SUN_DETAILS, *SUN_PACKETS, *SUN_ACCUM, *GC_DETAILS, *MOVE_DETAILS):
         if key in row:
             result[key] = row[key] if row[key] >= 0 else None
     for key in ("submit_us", "present_us"):
@@ -357,7 +362,9 @@ def period_tails(rows: list[dict[str, int]], costs: list[dict[str, int]]) -> lis
             frame=row["frame"], interval_us=periods[i] * scale, between_us=between * scale,
             partition_us={key: ticks * scale for key, ticks in costs[i].items()},
             marked_gpu_us=gpu_time(row, "marked_gpu_us"), sun_gpu_us=gpu_time(row, "sun_gpu_us"))
-        for key in ("sun_far_accum_us", *SUN_ACCUM):
+        if any(key in row for key in MOVE_DETAILS):
+            result["move_us"] = (row["move_end"] - row["move_start"]) * scale if row["move_start"] else None
+        for key in ("sun_far_accum_us", *SUN_ACCUM, *MOVE_DETAILS):
             if key in row:
                 result[key] = row[key] if row[key] >= 0 else None
         return result
@@ -508,6 +515,8 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
     packets = tuple(key for key in SUN_PACKETS if any(key in row for row in rows))
     accum = tuple(key for key in SUN_ACCUM if any(key in row for row in rows))
     for name, keys, note in (
+        ("move", MOVE_DETAILS, "Inclusive level calls inside FrameMove. Repeated calls accumulate within a frame. "
+         "A missing measurement can mean the call was skipped. These durations are already inside the frame partition."),
         ("gc_steps", GC_DETAILS, "Parallel Lua GC calls inside the worker. Step times include profiling overhead."),
         ("sun", (*SUN_DETAILS, *packets, *accum), "Nested CPU work across sun passes and cascades. These times overlap."),
     ):
