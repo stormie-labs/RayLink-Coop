@@ -214,9 +214,43 @@ def test_report_uses_all_frames_and_bounds_only_absent_keys(tmp_path):
     assert by_key["A"]["observed_self_us"] == 5 and by_key["A"]["upper_us"] == 6
     assert by_key["B"]["observed_self_us"] == by_key["B"]["upper_us"] == 9
     assert by_key["B"]["peak_frame"] == 100 and by_key["B"]["shown_calls"] == 2
+    # A and D overlap, but both must beat E. A wholly unseen key can tie
+    # or beat F. The order of display must not settle either ambiguity.
+    assert {name: row["confirmed_rank"] for name, row in by_key.items()} == {
+        "B": 1, "C": 2, "A": None, "D": None, "E": 5, "F": None,
+    }
     assert tail["frames"] == 2 and tail["keys"][0]["key"] == "B"
     assert tail["observed_self_us"]["p95"] == 16
     assert len((tmp_path / "out.csv").read_text().splitlines()) == 41
+
+
+def test_rank_requires_strict_separation_even_from_an_unseen_tie(tmp_path):
+    report = ranked(tmp_path, [SINGLE, *top_five(39, 65)])
+    # The hidden sixth key could tie the fifth, even though no other shown key can.
+    assert [r["confirmed_rank"] for r in report["longest_1pct"]["keys"]] == [1, 2, 3, 4, None]
+    assert all(r["confirmed_rank"] is None for r in report["all"]["keys"])
+
+
+def test_visible_challenger_can_reach_the_leader_in_an_omitted_frame(tmp_path):
+    # A leads B by one. B could be the omitted unit in the second frame.
+    # The unseen-key cap alone (two) cannot explain this ambiguity.
+    second = top_five(39, 70)
+    second[0] = second[0].replace("16.000", "6.000")
+    second[1:] = [row.split(" self_us=")[0] + " self_us=1.000" for row in second[1:]]
+    lines = [TAG + "begin first=0 last=39", *top_five(0, 65)]
+    lines.extend(EMPTY.replace("37", str(i)) for i in range(1, 39))
+    full = ranked(tmp_path, [*lines, *second])["all"]
+    a, b = full["keys"][:2]
+    assert full["unseen_key_upper_us"] == 2 < a["observed_self_us"] == b["upper_us"]
+    assert a["confirmed_rank"] is None and b["confirmed_rank"] is None
+
+
+def test_exact_ties_and_a_real_zero_without_omissions(tmp_path):
+    frame = TAG + "frame frame=39 calls=3 self_us=2.000 omitted=0 dropped=0 crossed=0"
+    rows = [TAG + f"row frame=39 group=route key_hex={key} key_cut=0 calls=1 inclusive_us=1 self_us={own}"
+            for key, own in (("41", 1), ("42", 1), ("43", 0))]
+    report = ranked(tmp_path, [SINGLE, frame, *rows])
+    assert [r["confirmed_rank"] for r in report["longest_1pct"]["keys"]] == [None, None, 3]
 
 
 def test_report_unknown_partial_and_cut_names_never_become_zero_or_exact(tmp_path):
@@ -259,6 +293,7 @@ def test_bounds_require_complete_identity_and_calls_within_each_population(tmp_p
     tail = report["longest_1pct"]
     assert tail["unseen_key_upper_us"] == (0.003 if reason == "rounded" else None)
     assert all((row["upper_us"] is None) == (reason != "rounded") for row in tail["keys"])
+    assert all((row["confirmed_rank"] is None) == (reason != "rounded") for row in tail["keys"])
 
 
 def test_report_preserves_existing_destination(tmp_path):

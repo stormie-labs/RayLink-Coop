@@ -3,6 +3,7 @@
 Self time covers only the instrumented callbacks. Inclusive rows can nest and
 must never be added to each other or to the engine's wall-clock partition.
 """
+from bisect import bisect_left
 import csv
 from dataclasses import dataclass, field
 import json
@@ -213,6 +214,11 @@ class KeyTotals:
     peak_frame: int = 0
     visible_cap_ns: int = 0
 
+    def upper_ns(self, cap: int) -> int:
+        # A key appears at most once per frame. Only frames where it was
+        # absent from the top can add to its observed sum.
+        return self.observed_ns + cap - self.visible_cap_ns
+
 
 def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[int, float]) -> dict:
     """Aggregate one trace population. Missing Lua frames never contribute zero samples."""
@@ -249,15 +255,27 @@ def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[in
 
     unknown = len(numbers) - len(known)
     bounded = not (partial or unknown or cut_rows)
+    omitted = sum(frame.omitted for _, frame in known)
+    uppers = sorted(item.upper_ns(cap) for item in totals.values()) if bounded else []
+    previous_low = None
     keys = []
-    for (group, raw), item in sorted(totals.items(), key=lambda pair: (-pair[1].observed_ns, pair[0])):
-        # Each (group, raw key) has one bucket per frame. Only frames where
-        # this key was absent from the top can add to its observed sum.
-        upper = item.observed_ns + cap - item.visible_cap_ns
+    ordered = sorted(totals.items(), key=lambda pair: (-pair[1].observed_ns, pair[0]))
+    for position, ((group, raw), item) in enumerate(ordered, 1):
+        low, upper = item.observed_ns, item.upper_ns(cap)
+        rank = None
+        if bounded and (not omitted or cap < low):
+            # Every previous lower bound must beat this upper bound. Only
+            # previous keys and this key may reach this lower bound. Count
+            # those intervals by binary search to avoid comparing all pairs.
+            reaching = len(uppers) - bisect_left(uppers, low)
+            if (previous_low is None or previous_low > upper) and reaching == position:
+                rank = position
+        previous_low = low
         keys.append(dict(group=group, key_hex=raw, key=decode(bytes.fromhex(raw)),
                          shown_frames=item.shown_frames, shown_calls=item.shown_calls,
                          observed_self_us=item.observed_ns / 1000,
                          upper_us=upper / 1000 if bounded else None,
+                         confirmed_rank=rank,
                          peak_shown_us=item.peak_ns / 1000, peak_frame=item.peak_frame))
 
     observed = [frame.self_us for _, frame in known]
@@ -267,9 +285,13 @@ def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[in
                 unknown_frames=unknown, observed_calls=sum(frame.calls for _, frame in known) if known else None,
                 dropped=sum(frame.dropped for _, frame in known) if known else None,
                 crossed=sum(frame.crossed for _, frame in known) if known else None,
-                omitted_keys=sum(frame.omitted for _, frame in known) if known else None,
+                omitted_keys=omitted if known else None,
                 cut_rows=cut_rows if known else None, cut_self_us=cut / 1000 if known else None,
                 observed_self_us=distribution(observed), shown_self_us=shown / 1000 if known else None,
                 shown_fraction=covered / total if total else None,
                 gc_exclusive_tail_us=distribution(tails), gc_last_frames=sum(t > 0 for t in tails),
-                unseen_key_upper_us=cap / 1000 if bounded else None, keys=keys)
+                unseen_key_upper_us=cap / 1000 if bounded else None,
+                rank_rule="confirmed_rank is a one-based place by summed printed self time within this window. "
+                          "It is null unless the bounds strictly separate this key from every other key, "
+                          "including any never shown. Display order uses observed time.",
+                keys=keys)
