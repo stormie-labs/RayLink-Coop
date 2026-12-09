@@ -7,7 +7,7 @@ from native_slice import ROOT, build, declaration, definition, scratch
 from collision_load_probe import load_probe
 
 
-def build_probe(work):
+def build_probe(work, *, count_bounds=False):
     src = ROOT / "engine/src/xrCDB"
     (work / "stdafx.h").write_text(SHIM, encoding="utf-8")
     unit = work / "probe.cpp"
@@ -17,15 +17,22 @@ def build_probe(work):
     sources = [unit]
     for name in ("OPC_AABBTree", "OPC_TreeBuilders", "OPC_OptimizedTree", "OPC_Model"):
         source = work / (name + ".cpp")
-        shutil.copyfile(src / source.name, source)
+        if count_bounds and name == "OPC_TreeBuilders":
+            original = src / source.name
+            body = definition(original, "bool AABBTreeOfTrianglesBuilder::ComputeGlobalBox(")
+            counted = body.replace("{", "{\n\tif (nb_prims == 1) ++leaf_bounds;", 1)
+            source.write_text(original.read_text(encoding="utf-8-sig").replace(body, counted), encoding="utf-8")
+        else:
+            shutil.copyfile(src / source.name, source)
         sources.append(source)
-    return build(work, "cl /nologo /std:c++17 /EHsc /O2 /arch:AVX /fp:fast /DWIN32 /DNOMINMAX",
+    flags = " /DCOUNT_BOUNDS" if count_bounds else ""
+    return build(work, "cl /nologo /std:c++17 /EHsc /O2 /arch:AVX /fp:fast /DWIN32 /DNOMINMAX" + flags,
                 sources, work / "probe.exe", [src])
 
 
 def test_collision_tree_identity():
     with scratch("collision_build") as work:
-        exe = build_probe(work)
+        exe = build_probe(work, count_bounds=True)
         for enabled in ("0", "1", "denied", "budget", "outside"):
             env = dict(os.environ, RAYLINK_CDB_CENTERS=str(int(enabled != "0")))
             subprocess.run([exe, enabled], cwd=work, env=env, check=True, timeout=40)
@@ -95,6 +102,7 @@ void Msg(const char*,...);
 #include "CollisionModel.h"
 // Faults affect mandatory geometry only. Optional center allocation keeps
 // its independent failure probe below.
+inline thread_local unsigned leaf_bounds{};
 inline const char* failStage{};
 template<class T> T* allocateGeometry(size_t count) {
     if (!failStage) return xr_alloc<T>(count);
@@ -190,6 +198,23 @@ int main(int,char** argv) {
         create.Rules=SPLIT_COMPLETE|SPLIT_SPLATTERPOINTS|SPLIT_GEOMCENTER;
         create.NoLeaf=true;
         create.Quantized=false;
+#ifdef COUNT_BOUNDS
+        // A retained source, a tree with explicit leaves and non-level builds
+        // still need the original box calculation, even with cached centers.
+        for (int kind=0;kind<3;++kind) {
+            OPCODECREATE other=create;
+            other.KeepOriginal=kind==0;
+            other.NoLeaf=kind!=1;
+            LevelBuild level(collision_load::LoadTimes{});
+            collision_load::TriangleBuilder builder(kind==2 ? nullptr : &level);
+            auto& selected=builder.Select(other);
+            udword primitive=0;
+            AABB box;
+            leaf_bounds=0;
+            assert(selected.ComputeGlobalBox(&primitive,1,box) && leaf_bounds==1);
+        }
+        leaf_bounds=0;
+#endif
         OPCODE_Model model;
         const auto start=std::chrono::steady_clock::now();
         if (outside) assert(model.Build(create));
@@ -201,6 +226,9 @@ int main(int,char** argv) {
         }
         const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         fprintf(stderr,"%s triangles=%u ms=%.3f\n",argv[1],create.NbTris,ms);
+#ifdef COUNT_BOUNDS
+        assert(leaf_bounds==(outside ? create.NbTris : 0));
+#endif
         auto* tree=static_cast<const AABBNoLeafTree*>(model.GetTree());
         assert(tree->GetNbNodes()==create.NbTris-1);
         auto* nodes=tree->GetNodes();
@@ -229,8 +257,7 @@ def test_first_query_is_distinct_from_teardown_and_wait():
     tree = definition(src / "xrCDB.cpp", "void MODEL::BuildTree(")
     publication = declaration(tree, "status = tree->firstQuery.load()")
     methods = definition(src / "xrCDB.cpp", "void MODEL::WaitForTree(")
-    sync = "\n".join(definition(src / "xrCDB.h", "void " + name + "(")
-                     for name in ("Synchronize", "syncronize"))
+    sync = definition(src / "xrCDB.h", "void syncronize(")
     destroy = definition(src / "xrCDB.cpp", "MODEL::~MODEL()")
     unit = WAIT.replace("@PUBLISH@", publication)
     unit = unit.replace("@SYNC@", sync).replace("@METHODS@", methods).replace("@DESTROY@", destroy)
@@ -268,17 +295,34 @@ void Msg(const char* fmt,...) {
 struct MODEL {
     enum { S_READY,S_INIT,S_BUILD,S_TIMED_READY };
     std::atomic<u32> status{S_BUILD};
-    struct Tree { std::atomic<u64> firstQuery{}; bool submitted{}; void CheckFailure(bool) {} } owned;
+    struct Tree {
+        std::atomic<u64> firstQuery{};
+        bool submitted{},plain{};
+        std::atomic<bool> checked{};
+        enum { Any, QueryAfterJoin, TeardownAfterJoin } expected=Any;
+        bool joined{};
+        void CheckFailure(bool teardown) {
+            if (expected!=Any) {
+                assert(joined && teardown==(expected==TeardownAfterJoin));
+            }
+            checked=true;
+        }
+    } owned;
     int tris_count{},verts_count{};
     int *tris{},*verts{};
     ~MODEL();
     Tree* tree = &owned;
     struct {
+        Tree& owner;
         unsigned calls{};
         std::promise<void> blocked,finish;
-        void wait() { ++calls; if (!tail) { blocked.set_value(); finish.get_future().wait(); } }
+        void wait() {
+            ++calls;
+            if (!tail) { blocked.set_value(); finish.get_future().wait(); }
+            owner.joined=true;
+        }
         bool tail{};
-    } async_cform_load;
+    } async_cform_load{owned};
     void PublishTree() { @PUBLISH@ }
     void WaitForTree(u32,bool);
     @SYNC@
@@ -286,7 +330,11 @@ struct MODEL {
 @METHODS@
 // Publication can precede the worker returning to its task group. Check the
 // owner is held through that tail even if nobody ever waited for the build.
-#define CDELETE(p) do { if ((p)->submitted && !async_cform_load.calls) ExitProcess(92); } while(false)
+#define CDELETE(p) do { \
+    if ((p)->submitted && async_cform_load.calls!=1) ExitProcess(92); \
+    if ((p)->plain && ((p)->checked || async_cform_load.calls)) ExitProcess(93); \
+    if ((p)->expected!=Tree::Any && !(p)->checked) ExitProcess(94); \
+} while(false)
 #define CFREE(p) ((void)0)
 @DESTROY@
 int main() {
@@ -298,7 +346,20 @@ int main() {
         published.syncronize();
         assert(!published.async_cform_load.calls);
     }
+    // If teardown enters during the build its first wait already joins the
+    // worker. A published tree still needs one wait for the worker tail.
+    for (bool published:{false,true}) {
+        MODEL retiring;
+        retiring.tree->submitted=true;
+        retiring.async_cform_load.tail=true;
+        retiring.tree->firstQuery=collision_load::Tick();
+        if (published) retiring.PublishTree();
+        else retiring.tree->expected=MODEL::Tree::TeardownAfterJoin;
+    }
+    assert(records==2 && report.find("consumer=teardown")!=std::string::npos);
+    records=0;
     MODEL plain;
+    plain.tree->plain=true;
     plain.PublishTree();
     plain.syncronize();
     assert(!records && !plain.async_cform_load.calls && plain.status==MODEL::S_READY);
@@ -307,13 +368,15 @@ int main() {
         ready.tree->firstQuery=collision_load::Tick();
         ready.PublishTree();
         auto before=records;
-        ready.Synchronize(teardown);
+        if (teardown) ready.WaitForTree(ready.status.load(),true);
+        else ready.syncronize();
         ready.syncronize();
         assert(records==before+1 && !ready.async_cform_load.calls && ready.status==MODEL::S_READY);
         assert(report.find(teardown ? "consumer=teardown" : "consumer=query")!=std::string::npos);
         assert(report.find("wait_ms=0.000")!=std::string::npos);
     }
     MODEL pending;
+    pending.tree->expected=MODEL::Tree::QueryAfterJoin;
     pending.tree->firstQuery=collision_load::Tick();
     auto task=std::async(std::launch::async,[&]{ pending.syncronize(); });
     pending.async_cform_load.blocked.get_future().wait();
@@ -321,6 +384,7 @@ int main() {
     pending.PublishTree();
     pending.async_cform_load.finish.set_value();
     task.get();
+    assert(pending.tree->checked);
     pending.syncronize();
     assert(records==3 && pending.async_cform_load.calls==1 && pending.status==MODEL::S_READY);
     assert(report.find("consumer=query")!=std::string::npos);
