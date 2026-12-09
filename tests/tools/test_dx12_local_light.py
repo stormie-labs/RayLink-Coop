@@ -201,7 +201,7 @@ int main(){
 
 def test_local_upload_fallback_does_not_change_sun_counters():
     geometry = definition(DX12 / "CanopyDraw.inl", "static void drawTreeInstances(")
-    draw = definition(LAYERS / "xrRender/FTreeVisual.cpp", "bool FTreeVisual_ST::RenderShadowBatch(")
+    draw = definition(DX12 / "TreeShadowDraw.inl", "bool FTreeVisual_ST::RenderShadowBatch(")
     dispatch = definition(DX12 / "CanopyPackets.inl", "static void drawShadowBatch(")
     with scratch("local-upload") as work:
         source = work / "upload.cpp"
@@ -277,7 +277,7 @@ int main(){
 
 
 def test_shadow_rows_follow_target_lifetime_and_reject_incompatible_shaders():
-    rows = definition(LAYERS / "xrRender/FTreeVisual.cpp", "R_constant* FTreeVisual_ST::ShadowRows()")
+    rows = definition(DX12 / "TreeShadowDraw.inl", "R_constant* FTreeVisual_ST::ShadowRows()")
     header = (LAYERS / "xrRenderPC_R4/r4_rendertarget.h").read_text(encoding="utf-8-sig")
     member, = [line for line in header.splitlines() if "dx12::LightingState lighting;" in line]
     with scratch("local-rows") as work:
