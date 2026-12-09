@@ -11,8 +11,7 @@ def load_probe(src):
     methods = "\n".join(definition(model, sig) for sig in (
         "MODEL::MODEL()", "MODEL::~MODEL()", "void MODEL::build_arrays(", "void MODEL::BuildTree("))
     loads = "\n".join(definition(area, sig) for sig in (
-        "void CObjectSpace::Load(LPCSTR path", "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback)",
-        "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback, u64 openStart)"))
+        "void CObjectSpace::Load(LPCSTR path", "void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback)"))
     return PROBE.replace("@CLASSES@", classes).replace("@METHODS@", methods).replace("@LOAD@", loads)
 
 
@@ -77,8 +76,9 @@ struct CObjectSpace {
     Bounds m_BoundingVolume;
     void Load(LPCSTR,LPCSTR,build_callback);
     void Load(IReader*,build_callback);
-    void Load(IReader*,build_callback,u64);
 };
+using Fbox=Bounds;
+#include "coop/CollisionReader.h"
 @LOAD@
 // No crash or report in this probe. Only the consumer may enter the terminal path.
 static std::atomic<DWORD> expectedConsumer{};
