@@ -1,4 +1,4 @@
-# ceiling: 93189
+# ceiling: 93179
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -1982,7 +1982,7 @@ S26|engine/src/xrEngine/SkeletonMotions.cpp|@added|33
 S26|engine/src/xrEngine/SkeletonMotions.h|@added|10
 S26|engine/src/xrEngine/ai_script_lua_extension.cpp|@added|6
 S26|engine/src/xrEngine/device.cpp|@added|194
-S26|engine/src/xrEngine/device.h|@added|34
+S26|engine/src/xrEngine/device.h|@added|24
 S26|engine/src/xrEngine/imgui_base.cpp|@added|1
 S26|engine/src/xrEngine/thunderbolt.cpp|@added|34
 S26|engine/src/xrEngine/thunderbolt.h|@added|6

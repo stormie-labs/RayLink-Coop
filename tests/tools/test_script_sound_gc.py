@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from native_slice import ROOT, build, definition
+from native_slice import ROOT, build, declaration, definition
 
 ENGINE = ROOT / "engine/src/xrEngine"
 GAME = ROOT / "engine/src/xrGame"
@@ -49,6 +49,17 @@ def test_sound_finalization_on_gc_and_ordinary_threads(tmp_path, debug):
     destructor = definition(GAME / "script_sound.cpp", "CScriptSound::~CScriptSound()")
     idle = definition(ENGINE / "device.cpp", "void CRenderDevice::on_idle()")
     check_joined_drain(idle, timed=True)
+    header = (ENGINE / "device.h").read_text(encoding="utf-8-sig")
+    fields = header.split("xr_delegate<void()> ModelDefferClear;", 1)[1].split("// LuaGC", 1)[0]
+    includes = "\n".join(line for line in header.splitlines()
+                         if line.startswith(('#include "frame_work.h"', "#include <atomic>")))
+    limit = declaration(ENGINE / "EngineThreading.cpp", "int psLua_ParallelGC_CallAmount =")
+    begin = idle.index("Device.isRendering = true;")
+    dispatch = idle.index("secondary_tasks.run(&XRay::Engine::GameThread)")
+    end = idle.index("Device.isRendering = false;")
+    assert begin < dispatch < idle.index("seqRender.Process") < end < idle.index("secondary_tasks.wait();")
+    begin_frame = idle[begin:idle.index("Device.LuaGCCount = 0;") + len("Device.LuaGCCount = 0;")]
+    end_frame = declaration(idle, "Device.isRendering = false")
     # The fixture joins its own worker. Preserve everything up to the next frame step,
     # including both timing scopes, and remove only the join already performed.
     start = idle.index("RL_FRAME_SPAN(Join);")
@@ -61,8 +72,11 @@ def test_sound_finalization_on_gc_and_ordinary_threads(tmp_path, debug):
     (tmp_path / "stdafx.h").write_text("", encoding="ascii")
     path = tmp_path / "script_sound_gc.cpp"
     path.write_text(fixture.replace("// SCRIPT_DESTRUCTOR", destructor)
+                    .replace("// DEVICE_INCLUDES", includes).replace("// DEVICE_FIELDS", fields)
+                    .replace("// BEGIN_FRAME", begin_frame).replace("// END_FRAME", end_frame)
+                    .replace("// GC_LIMIT", limit)
                     .replace("// GC_TASK", gc_task() + ";").replace("// AFTER_JOIN", after_join), encoding="utf-8")
-    flags = "cl /nologo /EHsc /std:c++17 /W4 /Od /utf-8" + (" /DDEBUG" if debug else "")
-    exe = build(tmp_path, flags, [path], tmp_path / "script_sound_gc.exe")
+    flags = "cl /nologo /EHsc /std:c++17 /W4 /utf-8" + (" /Od /DDEBUG" if debug else " /O2")
+    exe = build(tmp_path, flags, [path], tmp_path / "script_sound_gc.exe", [ENGINE])
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
