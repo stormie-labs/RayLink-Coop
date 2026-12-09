@@ -174,7 +174,7 @@ struct { struct { bool IsSVPFrame() const {return RCache.generation%2!=0;} } m_S
 int main(){
     for(int reset=0;reset<2;++reset){
 #ifdef RAYLINK_DX12
-        dx12::LocalLightConstants localLightConstants;
+        struct { dx12::LocalLightConstants localConstants; } lighting;
 #endif
         Fvector L_pos{1,2,3},L_clr{5,6,7};
         float att_factor=4,L_spec=8;
@@ -279,8 +279,11 @@ int main(){
 def test_shadow_rows_follow_target_lifetime_and_reject_incompatible_shaders():
     rows = definition(LAYERS / "xrRender/FTreeVisual.cpp", "R_constant* FTreeVisual_ST::ShadowRows()")
     header = (LAYERS / "xrRenderPC_R4/r4_rendertarget.h").read_text(encoding="utf-8-sig")
-    member, = [line for line in header.splitlines() if '"rl_tree_rows"' in line]
+    member, = [line for line in header.splitlines() if "dx12::LightingState lighting;" in line]
     with scratch("local-rows") as work:
+        # Substitute the GPU depth copy. Keep the actual reset, history and name owners.
+        state = (DX12 / "LightingState.h").read_text(encoding="utf-8-sig")
+        (work / "LightingState.h").write_text(state.replace('#include "../xrRender/FarSun.h"', ''), encoding="utf-8")
         source = work / "rows.cpp"
         source.write_text(ROWS.replace("// MEMBER", member) + rows + CHECK_ROWS, encoding="utf-8")
         exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [source], work / "rows.exe", [DX12])
@@ -291,11 +294,40 @@ ROWS = r"""
 #include <cassert>
 #include <cstring>
 #include <initializer_list>
+#define NOMINMAX
+#include <windows.h>
+#include <thread>
 int live=0;
 struct shared_str {
-    explicit shared_str(const char* name){assert(!std::strcmp(name,"rl_tree_rows"));++live;}
+    const char* text;
+    explicit shared_str(const char* name):text(name){++live;}
     ~shared_str(){--live;}
 };
+struct Fvector {float x,y,z;};
+struct Fmatrix {float _11,_21,_31,_41,_12,_22,_32,_42;};
+unsigned reports=0;
+const auto owner=std::this_thread::get_id();
+namespace sun {
+struct FarSun {
+    unsigned frames=0,last=0;
+    void expire(unsigned frame){assert(std::this_thread::get_id()==owner);last=frame;}
+};
+}
+struct { bool b_is_Ready=true; } Device;
+#include "LightingState.h"
+namespace dx12 {
+// The texture registry sees the engine device through the shared render headers.
+bool RegistryReady(){return Device.b_is_Ready;}
+LightingState* requestDuringReset{};
+void SetFarSunTimings(unsigned a,unsigned b,unsigned c,unsigned d){
+    assert(std::this_thread::get_id()==owner && !a && !b && !c && !d);
+    ++reports;
+    if (requestDuringReset) {
+        requestDuringReset->RequestSunReset();
+        requestDuringReset=nullptr;
+    }
+}
+}
 struct TargetState {
 // MEMBER
 };
@@ -309,7 +341,7 @@ R_constant transform,binding;
 struct {
     struct {R_constant *c_m_xform=&transform,*c_m_xform_v{},*c_c_scale{},*c_c_bias{},*c_c_sun{};} tree;
     struct {R_constant* c_LOD{};} LOD;
-    R_constant* get_c(shared_str&){assert(live==1);return &binding;}
+    R_constant* get_c(shared_str& name){assert(!std::strcmp(name.text,"rl_tree_rows"));return &binding;}
 } RCache;
 namespace dx12 {
 constexpr int TreeShadowLimit=16;
@@ -320,12 +352,37 @@ struct FTreeVisual_ST {static R_constant* ShadowRows();};
 """
 CHECK_ROWS = r"""
 int main(){
+    assert(dx12::RegistryReady());
     auto resolve=FTreeVisual_ST::ShadowRows;
     for(int reset=0;reset<2;++reset){
         assert(!live);
         TargetState target;
         RImplementation.Target=&target;
-        assert(live==1 && resolve()==&binding);
+        assert(live==8 && resolve()==&binding);
+        auto& state=target.lighting;
+        reports=0;
+        state.farSun.frames=4;
+        state.BeginFrame(7);
+        assert(!reports && state.farSun.frames==4 && state.farSun.last==7);
+        assert(state.contactHistory.Advance(0,7,true,false,1,2).reset);
+        std::thread worker([&]{state.RequestSunReset();state.RequestSunReset();});
+        worker.join();
+        assert(!reports && state.farSun.frames==4 && state.farSun.last==7);
+        {
+            TargetState other;
+            other.lighting.BeginFrame(8);
+            assert(live==16 && !reports && !other.lighting.contactHistory.NeedsDepth(7));
+        }
+        dx12::requestDuringReset=&state;
+        state.BeginFrame(8);
+        assert(live==8 && reports==1 && !state.farSun.frames && state.farSun.last==8);
+        assert(state.contactHistory.NeedsDepth(7));
+        state.farSun.frames=1;
+        state.BeginFrame(9);
+        assert(reports==2 && !state.farSun.frames && state.farSun.last==9);
+        state.farSun.frames=1;
+        state.BeginFrame(10);
+        assert(reports==2 && state.farSun.frames==1 && state.farSun.last==10);
         for(auto** other:{&RCache.LOD.c_LOD,&RCache.tree.c_m_xform_v,&RCache.tree.c_c_scale,
                           &RCache.tree.c_c_bias,&RCache.tree.c_c_sun}){
             *other=&binding;assert(!resolve());*other=nullptr;

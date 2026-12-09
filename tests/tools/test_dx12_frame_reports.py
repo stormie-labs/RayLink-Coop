@@ -135,11 +135,10 @@ def test_level_workers_only_request_shadow_reset():
     r4 = ROOT / "engine/src/Layers/xrRenderPC_R4"
     for callback in ("level_Load", "level_Unload"):
         body = definition(r4 / "r4_loader.cpp", f"void CRender::{callback}(")
-        assert "resetFarSun.store(true)" in body
-        assert "Target->farSun" not in body
+        assert "Target->lighting.RequestSunReset()" in body
+        assert "lighting.farSun" not in body
     render = definition(r4 / "r4_R_render.cpp", "void CRender::Render()")
-    assert render.index("resetFarSun.exchange(false)") < render.index("Target->farSun = {}")
-    assert render.index("Target->farSun = {}") < render.index("Target->farSun.expire(")
+    assert "Target->lighting.BeginFrame(Device.dwFrame)" in render
 
 
 def test_combine_timestamps_partition_the_existing_pass():

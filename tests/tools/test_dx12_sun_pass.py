@@ -89,7 +89,7 @@ struct FarSun {
     }
 };
 struct CRenderTarget {
-    FarSun farSun;
+    struct { FarSun farSun; } lighting;
     dx12::scene::Image image;
     struct Depth { dx12::scene::Image* pSurface; } depth{&image},*rt_smap_depth=&depth;
     bool use_minmax_sm_this_frame(){return true;}
@@ -107,7 +107,7 @@ int main() {
     auto& cascades=render.m_sun_cascades;
     cascades[0].size=20; cascades[1].size=40; cascades[2].size=160;
     auto& far=cascades[2];
-    auto& history=render.Target->farSun;
+    auto& history=render.Target->lighting.farSun;
     light source;
     auto run=[&](unsigned i,bool opaque,bool forward,bool draws) {
         ShadowPass pass(*render.Target);

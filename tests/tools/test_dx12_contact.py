@@ -125,7 +125,8 @@ using ref_rt=Resource*;
 using ref_geom=Resource*;
 using ref_shader=Resource*;
 struct CRenderTarget {
-    int contactHistory=0,Matrix_current=41,Matrix_previous=42;
+    struct { int contactHistory=0; } lighting;
+    int Matrix_current=41,Matrix_previous=42;
     ref_rt rt_ssfx=::rt_ssfx,rt_ssfx_temp=::rt_ssfx_temp,rt_ssfx_temp2=::rt_ssfx_temp2,rt_ssfx_sss=::rt_ssfx_sss;
     void u_setrt(Resource* t,void* a,void* b,void* c){::u_setrt(t,a,b,c);}
     void phase_ssfx_sss();

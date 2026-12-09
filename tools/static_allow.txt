@@ -1,4 +1,4 @@
-# ceiling: 93216
+# ceiling: 93208
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -1929,10 +1929,10 @@ S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|31
 S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
 S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|81
-S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|54
+S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|48
 S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|27
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|8
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_direct.cpp|@added|19
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_reflected.cpp|@added|3
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_draw_rain.cpp|@added|4

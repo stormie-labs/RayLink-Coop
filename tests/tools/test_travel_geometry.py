@@ -63,7 +63,7 @@ struct LevelLoadTimings {
     void EndVisuals() { assert(visualsClosed); }
 };
 @END@
-struct { struct { void store(bool) {} } resetFarSun; } target,*Target=&target;
+struct { struct { void RequestSunReset() {} } lighting; } target,*Target=&target;
 struct { void LoadTitle() {} } persistent,*g_pGamePersistent=&persistent;
 struct CStreamReader { bool alternate; };
 struct {
