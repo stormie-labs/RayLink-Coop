@@ -45,7 +45,9 @@ def test_collision_tree_identity():
 def test_mandatory_collision_failure():
     with scratch("collision_failure") as work:
         exe = build_probe(work)
-        subprocess.run([exe, "fail", "success", "teardown"], cwd=work, check=True, timeout=30)
+        done = subprocess.run([exe, "fail", "success", "teardown"], cwd=work, check=True, timeout=30,
+                              env=dict(os.environ, RAYLINK_CDB_LOAD_STATS="1"), capture_output=True, text=True)
+        assert done.stderr.count("ready=1") == 1
         for stage, reason in (("indices", "triangle indices"), ("tree", "collision tree")):
             for mode in ("plain", "query", "worker", "teardown"):
                 for stats in ("0", "1"):
@@ -79,8 +81,18 @@ SHIM = r"""
 using u32=unsigned;
 using u64=unsigned long long;
 template<class T> using xr_vector=std::vector<T>;
-template<class T> T* xr_alloc(size_t count) { return static_cast<T*>(malloc(sizeof(T)*count)); }
-template<class T> void xr_free(T*& p) { free(p); p=nullptr; }
+namespace Opcode { class AABBTreeNode; class AABBNoLeafNode; }
+inline std::atomic<int> pools{},packedArrays{};
+template<class T> void allocation(int delta) {
+    if constexpr (std::is_same_v<T,Opcode::AABBTreeNode>) pools+=delta;
+    if constexpr (std::is_same_v<T,Opcode::AABBNoLeafNode>) packedArrays+=delta;
+}
+template<class T> T* xr_alloc(size_t count) {
+    auto* p=static_cast<T*>(malloc(sizeof(T)*count));
+    if (p) allocation<T>(1);
+    return p;
+}
+template<class T> void xr_free(T*& p) { if (p) allocation<T>(-1); free(p); p=nullptr; }
 #define ICF inline
 #define flt_min (-FLT_MAX)
 #define flt_max FLT_MAX
@@ -107,6 +119,7 @@ inline const char* failStage{};
 template<class T> T* allocateGeometry(size_t count) {
     if (!failStage) return xr_alloc<T>(count);
     if constexpr (std::is_same_v<T,u32>) {
+        if (!strcmp(failStage,"split")) return nullptr;
         if (count==6) ExitProcess(95); // Mandatory indices must bypass the CRT new-handler.
     }
     if constexpr (std::is_same_v<T,Opcode::AABBNoLeafNode>)
@@ -117,7 +130,9 @@ template<class T> T* allocateGeometry(size_t count) {
 #define CALLOC(type,n) allocateGeometry<type>(n)
 inline std::mutex logLock;
 inline std::vector<std::string> messages;
+inline void* temporaryIndices{};
 inline void Msg(const char* fmt,...) {
+    if (failStage && strstr(fmt,"[CDB-load]")) assert(!temporaryIndices);
     char text[1024];
     va_list args;
     va_start(args,fmt);
@@ -127,7 +142,6 @@ inline void Msg(const char* fmt,...) {
     messages.emplace_back(text);
 }
 inline bool deny{};
-inline void* temporaryIndices{};
 inline bool attemptedIndices{};
 inline void* TestAlloc(HANDLE heap,DWORD flags,SIZE_T size) {
     // The test mesh needs 24 bytes for both indices and optional centers.
@@ -161,6 +175,67 @@ namespace Opcode {
 using namespace Opcode;
 int failureProbe(const char*,const char*);
 int loadProbe(bool stats);
+void visit(const AABBTreeNode& node,std::vector<bool>& seen) {
+    if (node.IsLeaf()) {
+        assert(node.GetNbPrimitives()==1);
+        const auto id=*node.GetPrimitives();
+        assert(id<seen.size() && !seen[id]);
+        seen[id]=true;
+        return;
+    }
+    assert(node.GetPos() && node.GetNeg());
+    visit(*node.GetPos(),seen);
+    visit(*node.GetNeg(),seen);
+}
+void checkSource(const OPCODE_Model& model,unsigned triangles) {
+    // Fail before following any child pointer if Build already freed the pool.
+    assert(pools>0 && model.GetSourceTree());
+    std::vector<bool> seen(triangles);
+    visit(*model.GetSourceTree(),seen);
+    assert(std::find(seen.begin(),seen.end(),false)==seen.end());
+}
+void rebuild(OPCODECREATE create,bool keep,const char* fault) {
+    OPCODE_Model model;
+    create.KeepOriginal=true;
+    assert(model.Build(create));
+    checkSource(model,create.NbTris);
+    assert(!model.Build(OPCODECREATE{})); // Rejected before replacing a valid tree.
+    checkSource(model,create.NbTris);
+    create.KeepOriginal=keep;
+    LevelBuild failed(collision_load::LoadTimes{0,collision_load::Tick()});
+    failStage=fault;
+    attemptedIndices=true; // Direct Opcode builds already have their indices.
+    assert(!model.BuildWithContext(create,&failed));
+    failStage=nullptr;
+    assert(failed.split && !failed.packed);
+    assert(!model.GetSourceTree() && !model.GetTree() && !pools && !packedArrays);
+    assert(model.Build(create) && packedArrays==1);
+    if (keep) checkSource(model,create.NbTris);
+    create.KeepOriginal=false;
+    assert(model.Build(create) && packedArrays==1 && !pools && !model.GetSourceTree());
+}
+void independentSources(OPCODECREATE create) {
+    OPCODE_Model first;
+    create.KeepOriginal=true;
+    {
+        OPCODE_Model second;
+        auto copy=create;
+        {
+            std::vector<udword> ids(create.Tris,create.Tris+3*create.NbTris);
+            std::vector<Point> verts(create.Verts,create.Verts+create.NbVerts);
+            copy.Tris=ids.data();
+            copy.Verts=verts.data();
+            LevelBuild level(collision_load::LoadTimes{});
+            assert(first.BuildWithContext(copy,&level));
+        }
+        checkSource(first,create.NbTris);
+        const int blocks=pools;
+        assert(second.Build(create) && pools==2*blocks && packedArrays==2);
+        checkSource(second,create.NbTris);
+    }
+    assert(packedArrays==1);
+    checkSource(first,create.NbTris);
+}
 int main(int,char** argv) {
     constexpr size_t stride=3*sizeof(u32), limit=SIZE_MAX/stride;
     static_assert(CDB::IndexBytes(0)==0 && CDB::IndexBytes(2)==2*stride);
@@ -205,13 +280,24 @@ int main(int,char** argv) {
             OPCODECREATE other=create;
             other.KeepOriginal=kind==0;
             other.NoLeaf=kind!=1;
-            LevelBuild level(collision_load::LoadTimes{});
-            collision_load::TriangleBuilder builder(kind==2 ? nullptr : &level);
-            auto& selected=builder.Select(other);
-            udword primitive=0;
-            AABB box;
+            LevelBuild level(collision_load::LoadTimes{0,collision_load::Tick()});
+            OPCODE_Model variant;
             leaf_bounds=0;
-            assert(selected.ComputeGlobalBox(&primitive,1,box) && leaf_bounds==1);
+            assert(kind==2 ? variant.Build(other) : variant.BuildWithContext(other,&level));
+            assert(leaf_bounds==other.NbTris);
+            assert((variant.GetSourceTree()!=nullptr)==other.KeepOriginal);
+            if (other.KeepOriginal) checkSource(variant,other.NbTris);
+            assert(variant.HasLeafNodes()==!other.NoLeaf);
+            if (kind!=2) {
+                assert(level.checked && level.checked<=level.prepared && level.prepared<=level.split);
+                assert(level.split<=level.packed);
+            }
+        }
+        if (pass==1) independentSources(create);
+        assert(!pools && !packedArrays);
+        if (!pass) for (bool keep:{false,true}) for (auto fault:{"split","tree"}) {
+            rebuild(create,keep,fault);
+            assert(!pools && !packedArrays);
         }
         leaf_bounds=0;
 #endif
@@ -256,7 +342,7 @@ def test_first_query_is_distinct_from_teardown_and_wait():
     # (including the placement of this final store) runs in the loader probe.
     tree = definition(src / "xrCDB.cpp", "void MODEL::BuildTree(")
     publication = declaration(tree, "status = tree->firstQuery.load()")
-    methods = definition(src / "xrCDB.cpp", "void MODEL::WaitForTree(")
+    methods = definition(src / "CollisionModelBuild.inl", "void MODEL::WaitForTree(")
     sync = definition(src / "xrCDB.h", "void syncronize(")
     destroy = definition(src / "xrCDB.cpp", "MODEL::~MODEL()")
     unit = WAIT.replace("@PUBLISH@", publication)
