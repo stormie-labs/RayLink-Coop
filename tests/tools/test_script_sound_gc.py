@@ -23,7 +23,9 @@ def test_only_the_parallel_gc_task_marks_the_steps():
     assert task.index(scope) < task.index("do\n") < task.index("Device.LuaGC()")
     game_thread = definition(ENGINE / "EngineThreading.cpp", "void XRay::Engine::GameThread()")
     assert game_thread.count(scope) == 1
-    assert game_thread.index("secondary_tasks.run(LuaGC)") < game_thread.index("seqFrameMT.Process")
+    scheduling = (ENGINE / "frame_trace_scope.h").read_text(encoding="utf-8")
+    assert scheduling.index("RL_FRAME_QUEUE(LuaGC)") < scheduling.index("tasks.run(task)")
+    assert game_thread.index("RunLuaGC(Device.secondary_tasks, LuaGC)") < game_thread.index("seqFrameMT.Process")
 
 
 def check_joined_drain(body: str, *, timed: bool) -> None:

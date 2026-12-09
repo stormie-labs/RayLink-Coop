@@ -47,6 +47,9 @@ def test_frame_trace():
         assert rows[0]["opaque_pso_creates"] == 2 and rows[0]["opaque_pso_create_us"] == 1300
         assert rows[0]["opaque_pso_max_us"] == 900 and rows[0]["opaque_static_packets"] == 17
         assert rows[0]["opaque_dynamic_sort_us"] == 420 and rows[0]["opaque_sort_wait_us"] == 13
+        assert [r["lua_gc_steps"] for r in rows[:2]] == [2, 0]
+        assert rows[0]["lua_gc_steps_us"] > rows[0]["lua_gc_step_max_us"] > 0
+        assert rows[1]["lua_gc_steps_us"] == rows[1]["lua_gc_step_max_us"] == 0
         assert rows[1]["opaque_pso_creates"] == 0
         assert rows[2]["opaque_pso_creates"] == -1
         for field, value in (("draw_commands", 11), ("target_prepares", 3), ("target_binds", 2),
@@ -168,7 +171,7 @@ int main(){
 """
 
 PROBE = r"""
-#include "FrameTrace.h"
+#include "../../xrEngine/frame_trace_scope.h"
 #include <cassert>
 #include <thread>
 #include <cstdio>
@@ -276,6 +279,12 @@ int main() {
         BeginFrame();
         auto* row = capture.Current();
         assert(row);
+        if (frame == 1) {
+            for (int i = 0; i < 2; ++i) {
+                const int result = RL_LUA_STEP((Sleep(1), i));
+                assert(result == i);
+            }
+        }
         measureSun(frame);
         if (pending) {
             gpu.markedUs = 4100;

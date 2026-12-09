@@ -44,6 +44,7 @@ struct ref_sound
 
 #define THROW3(expr, msg, file) do { if (!(expr)) (void)(file); } while (false)
 #define PROF_EVENT(name)
+#define RL_LUA_STEP(call) (call)
 #define RL_FRAME_SPAN(part)
 
 #if __has_include("script_sound_deferred.cpp")

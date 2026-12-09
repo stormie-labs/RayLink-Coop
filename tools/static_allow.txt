@@ -1,4 +1,4 @@
-# ceiling: 93131
+# ceiling: 93126
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -1952,7 +1952,7 @@ S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_scene.cpp|@added|5
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_ssao.cpp|@added|33
 S26|engine/src/xrCPU_Pipe/ttapi.cpp|@added|11
 S26|engine/src/xrCore/FS_internal.h|@added|2
-S26|engine/src/xrCore/LocatorAPI.cpp|@added|42
+S26|engine/src/xrCore/LocatorAPI.cpp|@added|38
 S26|engine/src/xrCore/ShaderSourceCRC.cpp|@added|9
 S26|engine/src/xrCore/Xr_ini.cpp|@added|59
 S26|engine/src/xrCore/log.cpp|@added|187
@@ -1970,7 +1970,7 @@ S26|engine/src/xrEngine/Device_Initialize.cpp|@added|4
 S26|engine/src/xrEngine/Device_create.cpp|@added|13
 S26|engine/src/xrEngine/Device_destroy.cpp|@added|27
 S26|engine/src/xrEngine/EngineAPI.cpp|@added|26
-S26|engine/src/xrEngine/EngineThreading.cpp|@added|11
+S26|engine/src/xrEngine/EngineThreading.cpp|@added|10
 S26|engine/src/xrEngine/FDemoRecord.cpp|@added|3
 S26|engine/src/xrEngine/GameFont.cpp|@added|157
 S26|engine/src/xrEngine/GameFont.h|@added|12
