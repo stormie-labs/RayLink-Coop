@@ -91,8 +91,43 @@ static void overlapping_candidates()
     R_ASSERT(CUICell::checks <= 128);
 }
 
+static void grow_in_display_orientation()
+{
+    CUICellContainer g;
+    g.vertical = g.grow = true;
+    for (auto& cell : g.m_cells) cell.m_item = &g;
+    CUICell::checks = 0;
+    const auto pos = g.FindFreeCell({2,1});
+    expect(pos, 0, 3);
+    R_ASSERT(g.grows == 2 && !g.compacts);
+    R_ASSERT(g.rotations == 1);
+    R_ASSERT(CUICell::checks <= 12);
+    R_ASSERT(g.IsRoomFree(pos, {2,1}));
+
+    // A free cell on the previous last row can begin the first new fit.
+    CUICellContainer edge;
+    edge.grow = true;
+    for (auto& cell : edge.m_cells) cell.m_item = &edge;
+    edge.m_cells[8].m_item = nullptr;
+    expect(edge.FindFreeCell({1,2}), 2, 2);
+    R_ASSERT(edge.grows == 1 && !edge.compacts);
+
+    CUICellContainer tall;
+    tall.grow = true;
+    expect(tall.FindFreeCell({2,5}), 0, 0);
+    R_ASSERT(tall.grows == 2 && !tall.compacts);
+
+    CUICellContainer single;
+    single.grow = true;
+    for (auto& cell : single.m_cells) cell.m_item = &single;
+    CUICell::checks = 0;
+    expect(single.FindFreeCell({1,1}), 0, 3);
+    R_ASSERT(CUICell::checks == 10);
+}
+
 int main()
 {
+    grow_in_display_orientation();
     rectangular_grid();
     overlapping_candidates();
     CUICellContainer g;
