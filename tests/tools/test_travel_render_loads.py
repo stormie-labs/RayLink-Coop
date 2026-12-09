@@ -4,6 +4,7 @@ import json
 import pytest
 
 from travel_summary import main
+from travel_render_loads import render_loads
 
 
 LOAD = ("* [12:34:56.789]  [DX12-load] render_ms=10.000 shader_slots=7 shaders_ms=6.000 crc_fast=1 "
@@ -96,3 +97,31 @@ def test_renderer_mode_requires_records_and_rejects_attempt_observations(tmp_pat
     with pytest.raises(SystemExit):
         main(["--render-loads", "--observations", "unused.csv", str(path)])
     assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_optional_intervals_belong_only_to_their_load():
+    extra = " before_shaders_ms=0.500 shaders_to_geometry_ms=0.625"
+    skipped = " before_shaders_ms=0.000 shaders_to_geometry_ms=-1.000"
+    full, old, partial = render_loads([LOAD + extra, LOAD, ZERO + skipped])
+    assert full["outside_phases_ms"] == 0
+    assert old["outside_phases_ms"] == 1.125
+    assert {p["phase"] for p in full["phases"]} - {p["phase"] for p in old["phases"]} == {
+        "before_shaders", "shaders_to_geometry"}
+    assert [p["phase"] for p in partial["phases"]][-1] == "before_shaders"
+
+
+@pytest.mark.parametrize("extra", [
+    "before_shaders_ms=0.000", "shaders_to_geometry_ms=0.000",
+    "before_shaders_ms=-1.000 shaders_to_geometry_ms=0.000",
+    "before_shaders_ms=0.000 shaders_to_geometry_ms=-1.000",
+    "before_shaders_ms=0.000 shaders_to_geometry_ms=-0.001",
+    "before_shaders_ms=0.000 shaders_to_geometry_ms=1.130",
+])
+def test_invalid_intervals(extra):
+    with pytest.raises(ValueError, match="line 1"):
+        render_loads([LOAD + " " + extra])
+
+
+def test_seven_positive_intervals_allow_four_microseconds_rounding():
+    row, = render_loads([LOAD + " before_shaders_ms=0.500 shaders_to_geometry_ms=0.629"])
+    assert row["rounding_overlap_ms"] == 0.004

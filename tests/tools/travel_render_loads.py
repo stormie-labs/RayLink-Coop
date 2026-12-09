@@ -33,9 +33,19 @@ def render_row(payload: str) -> dict:
         fields[name] = value
     total = micros(fields["render_ms"])
     stages = {name: micros(fields[name + "_ms"]) for name in PHASES}
+    # The first interval ends at the shader phase start. The second runs
+    # from after EndShaders bookkeeping to the geometry phase start.
+    if "before_shaders_ms" in fields or "shaders_to_geometry_ms" in fields:
+        stages["before_shaders"] = micros(fields["before_shaders_ms"])
+        gap = fields["shaders_to_geometry_ms"]
+        if gap == "-1.000":
+            if any(stages[name] for name in ("geometry", "visuals", "details")):
+                raise ValueError("skipped geometry conflicts with client phases")
+        else:
+            stages["shaders_to_geometry"] = micros(gap)
     # Rounding to the same precision preserves the order of nested durations.
-    for name, value in stages.items():
-        if value > total:
+    for name, duration_us in stages.items():
+        if duration_us > total:
             raise ValueError(f"{name}_ms exceeds render_ms")
     outside = total - sum(stages.values())
     # Each positive phase can round up by half a microsecond and the total
