@@ -1,0 +1,5 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- GAMMA may call a cached base trader update from its deferred restock.
+function on_game_start()
+	RegisterScriptCallback("trader_on_restock", coop_trade_balance.on_restock)
+end

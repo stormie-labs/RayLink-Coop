@@ -3,6 +3,11 @@
 <w>
 	<main_dialog>
 		<options>
+			<btn_balance x="174" y="21" width="84" height="52" stretch="1">
+				<text complex_mode="1" font="letterica16" align="c" vert_align="c">st_coop_balance_open</text>
+				<texture>ui_inGame2_button</texture>
+			</btn_balance>
+
 			<cap_gs_header x="264" y="0" width="284" height="20" stretch="1">
 				<text r="250" g="250" b="250" font="letterica18" align="l" vert_align="c">st_coop_newgame_header</text>
 			</cap_gs_header>

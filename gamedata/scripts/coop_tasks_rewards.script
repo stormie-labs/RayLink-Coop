@@ -224,6 +224,7 @@ end
 -- server's seat 0 and a player off the level do not share, and the parts must add up to n. give(peer, amount) pays one share,
 -- peer 0 = the host.
 local function split_money(n, give)
+	if host.ctx.money_factor then n = math_floor(n * host.ctx.money_factor + 0.5) end
 	if host.ctx.group then
 		local rg = coop_reward_group
 		for _, e in ipairs(rg.money_plan(n, host.ctx.group, host.ctx.rcpt, host.ctx.full)) do
@@ -263,7 +264,8 @@ local news_money = nil -- news_manager.relocate_money as it was before patch_rew
 
 local function redirect_payout(orig)
 	return function(...)
-		if not (host.ctx and (host.ctx.rcpt ~= 0 or host.ctx.share) and world_active() and db.actor) then return orig(...) end
+		if not (host.ctx and (host.ctx.rcpt ~= 0 or host.ctx.share or host.ctx.money_factor)
+			and world_active() and db.actor) then return orig(...) end
 		local before = db.actor:money()
 		local prev = payout_scope
 		payout_scope = true
@@ -395,6 +397,11 @@ function host_task_callback(orig, tsk, state)
 	-- (coop_quests_story) took its on_complete rewards for a story condlist and paid every client too
 	local prev = host.ctx
 	host.ctx = { task = id, rcpt = rcpt, share = share, by = by, cancelled = cancelled, owner = owner }
+	if state == task.completed and not cancelled then
+		local balance = coop_game_balance
+		local factor = balance and balance.multiplier("money") or 1
+		if factor > 1 then host.ctx.money_factor = factor end
+	end
 	host.ctx.aud = host.aud_rec(id)
 	host.ctx.character = (swapped or by == nil) and host.taker_char[id] or character_of(rcpt)
 	if not cancelled then

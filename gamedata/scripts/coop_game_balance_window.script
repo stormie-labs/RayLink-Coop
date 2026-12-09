@@ -1,0 +1,124 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Modal economics settings on the co-op new game screen.
+local P = "balance:"
+local modes = { "off", "fixed", "auto" }
+
+local function tr(key)
+	return game.translate_string("st_coop_balance_" .. key)
+end
+
+class "UICoopGameBalance" (CUIScriptWnd)
+
+function UICoopGameBalance:__init(owner) super()
+	self.owner = owner
+	self.settings = coop_game_balance.normalize(owner.coop_balance or { mode = "off" })
+	self.rows = {}
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	self:Enable(true)
+
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_coop_game_balance.xml")
+	local panel = xml:InitStatic("balance", self)
+	xml:InitFrame(P .. "frame", panel)
+	xml:InitTextWnd(P .. "title", panel):SetText(tr("title"))
+	xml:InitTextWnd(P .. "mode_label", panel):SetText(tr("mode"))
+	self.help = xml:InitTextWnd(P .. "help", panel)
+	self.mode = xml:InitComboBox(P .. "mode", panel)
+	for i, mode in ipairs(modes) do self.mode:AddItem(tr(mode), i) end
+	self:Register(self.mode, "balance_mode")
+	self:AddCallback("balance_mode", ui_events.LIST_ITEM_SELECT, self.PickMode, self)
+
+	for i, category in ipairs(coop_game_balance.categories) do
+		local row = xml:InitStatic(P .. "row", panel)
+		row:SetWndPos(vector2():set(18, 118 + (i - 1) * 30))
+		xml:InitTextWnd(P .. "category", row):SetText(tr(category))
+		local track = xml:InitTrackBar(P .. "track", row)
+		local label = xml:InitTextWnd(P .. "value", row)
+		self.rows[i] = { category = category, track = track, label = label }
+	end
+
+	local cancel = xml:Init3tButton(P .. "cancel", panel)
+	local apply = xml:Init3tButton(P .. "apply", panel)
+	self:Register(cancel, "balance_cancel")
+	self:Register(apply, "balance_apply")
+	self:AddCallback("balance_cancel", ui_events.BUTTON_CLICKED, self.Close, self)
+	self:AddCallback("balance_apply", ui_events.BUTTON_CLICKED, self.Apply, self)
+	self:Refresh()
+end
+
+function UICoopGameBalance:Refresh()
+	local mode = self.settings.mode
+	self.mode:SetText(tr(mode))
+	self.help:SetText(tr(mode .. "_help"))
+	self.kind = mode == "auto" and "step" or "fixed"
+	local low, high = coop_game_balance.bounds(self.kind)
+	for _, row in ipairs(self.rows) do
+		local value = self.settings[row.category .. "_" .. self.kind]
+		row.track:SetStep(0.1)
+		row.track:SetOptFBounds(low, high)
+		row.track:SetFValue(value)
+		row.track:Enable(mode ~= "off")
+		row.label:SetText(mode == "off" and "-" or self:ValueText(value))
+	end
+end
+
+function UICoopGameBalance:ValueText(value)
+	return string.format(self.kind == "step" and "+%.1f" or "x%.1f", value)
+end
+
+function UICoopGameBalance:ReadTracks()
+	if self.settings.mode == "off" then return end
+	for _, row in ipairs(self.rows) do
+		local key = row.category .. "_" .. self.kind
+		local value = coop_game_balance.number(self.kind, row.track:GetFValue())
+		if value ~= self.settings[key] then
+			self.settings[key] = value
+			row.label:SetText(self:ValueText(value))
+		end
+	end
+end
+
+function UICoopGameBalance:PickMode()
+	local selected = modes[self.mode:CurrentID()]
+	if selected and selected ~= self.settings.mode then
+		self:ReadTracks()
+		self.settings.mode = selected
+		self:Refresh()
+	end
+end
+
+function UICoopGameBalance:Update()
+	CUIScriptWnd.Update(self)
+	self:ReadTracks()
+end
+
+function UICoopGameBalance:Close()
+	if self:IsShown() then self:HideDialog() end
+	self:Show(false)
+	self.owner:Show(true)
+	self.owner.coop_balance_dlg = nil
+end
+
+function UICoopGameBalance:Apply()
+	self:ReadTracks()
+	self.owner.coop_balance = self.settings
+	self:Close()
+end
+
+function UICoopGameBalance:OnKeyboard(dik, action)
+	local handled = CUIScriptWnd.OnKeyboard(self, dik, action)
+	if not handled and action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		self:Close()
+		return true
+	end
+	return handled
+end
+
+function open(owner)
+	if owner.coop_balance_dlg then return end
+	local win = UICoopGameBalance(owner)
+	owner.coop_balance_dlg = win
+	win:ShowDialog(true)
+	win:Show(true)
+	owner:Show(false)
+end

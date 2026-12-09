@@ -1,0 +1,72 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Co-op world balance as recorded when the host creates the game.
+categories = { "money", "ammo", "medicine", "repair", "provisions", "silencers", "belt", "craft", "kits" }
+
+local ranges = { fixed = { 1, 5, 1 }, step = { 0, 2, 0.5 } }
+
+function bounds(value_type)
+	local range = ranges[value_type]
+	return range[1], range[2], range[3]
+end
+
+function number(value_type, raw)
+	local low, high, default = bounds(value_type)
+	local n = tonumber(raw)
+	if not n or n ~= n or n == math.huge or n == -math.huge then return default end
+	return math.floor(math.max(low, math.min(high, n)) * 10 + 0.5) / 10
+end
+
+function normalize(settings)
+	if type(settings) ~= "table" then return nil end
+	local mode = settings.mode
+	if mode ~= "off" and mode ~= "fixed" and mode ~= "auto" then return nil end
+	local result = { mode = mode }
+	for _, category in ipairs(categories) do
+		for kind in pairs(ranges) do
+			local key = category .. "_" .. kind
+			result[key] = number(kind, settings[key])
+		end
+	end
+	return result
+end
+
+local function active_settings()
+	if not (coop_mode.decides_world() and coop_mode.group_travels()) then return nil end
+	local record = coop_game_settings.active()
+	local settings = record and record.balance
+	if settings and settings.mode ~= "off" then return settings end
+end
+
+local function extra_players()
+	local api = rawget(_G, "coop")
+	local host_plays = coop_mode.seat_plays(0) and not (api.out_of_run and api.out_of_run(0))
+	local count, seen = host_plays and 1 or 0, {}
+	for _, member in ipairs(api.members() or {}) do
+		local peer = member.peer
+		if member.in_world and type(peer) == "number" and peer > 0 and not seen[peer] then
+			seen[peer] = true
+			count = count + 1
+		end
+	end
+	return math.max(0, count - 1)
+end
+
+function multiplier(category)
+	local settings = active_settings()
+	if not settings then return 1 end
+	if settings.mode == "fixed" then return settings[category .. "_fixed"] or 1 end
+	return 1 + extra_players() * (settings[category .. "_step"] or 0)
+end
+
+function stock_bonuses()
+	local settings = active_settings()
+	if not settings then return nil end
+	local extra = settings.mode == "auto" and extra_players()
+	local bonuses = {}
+	for i = 2, #categories do
+		local category = categories[i]
+		local bonus = extra and extra * settings[category .. "_step"] or settings[category .. "_fixed"] - 1
+		if bonus > 0 then bonuses[category] = bonus end
+	end
+	return next(bonuses) and bonuses or nil
+end
