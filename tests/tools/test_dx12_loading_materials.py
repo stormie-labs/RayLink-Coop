@@ -232,6 +232,26 @@ struct HeldCopy {
         return *this;
     }
 };
+void lostReservationReleasesPin() {
+    struct RacingRef {
+        std::shared_ptr<CTexture> texture = std::make_shared<CTexture>();
+        RacingRef() = default;
+        RacingRef(const RacingRef& other) : texture(other.texture) {
+            // A synchronous loader wins between Queue's initial check and Reserve.
+            assert(texture->load.Reserve());
+        }
+        CTexture* operator->() const { return texture.get(); }
+    };
+    RacingRef owner;
+    Tasks tasks;
+    dx12::scene::TextureLoads<RacingRef> loads;
+    char why[256]{};
+    assert(loads.Queue(tasks, owner, why, sizeof(why), true));
+    assert(!tasks.job && owner->load.Pending() && !owner->load.Preloaded());
+    assert(owner.texture.use_count() == 1);
+    assert(loads.Collect().empty());
+    owner->load.Cancel();
+}
 void cancelDuringCopy() {
     dx12::scene::TextureLoadState state;
     assert(state.Reserve(true));
@@ -304,6 +324,7 @@ int main(int, char** argv) {
     registry.textureRegistry.Drain();
     assert(next->load.Ready() && registry.Prefetched() == 0);
     cancelDuringCopy();
+    lostReservationReleasesPin();
     dx12::checkReport(timing);
 }
 """
