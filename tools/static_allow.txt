@@ -1,4 +1,4 @@
-# ceiling: 93208
+# ceiling: 93189
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -1850,7 +1850,7 @@ S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; re
 S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; return true|1
 S25|gamedata/scripts/coop_mods_core.script|if cams[id] then level.remove_cam_effector(id); cams[id] = nil end|1
 S26|engine/src/Layers/xrRender/Blender_Recorder_StandartBinding.cpp|@added|10
-S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|50
+S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|31
 S26|engine/src/Layers/xrRender/FTreeVisual.h|@added|5
 S26|engine/src/Layers/xrRender/HW.cpp|@added|1
 S26|engine/src/Layers/xrRender/HW.h|@added|7
