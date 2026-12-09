@@ -205,6 +205,54 @@ def hidden_cap(number: int, frame: Frame) -> int:
     return min(times[-1], max(0, residual + (rounding + 1) // 2))
 
 
+SPIKE_NS = 1_000_000
+
+
+@dataclass
+class WindowSpikes:
+    frames: set[int] = field(default_factory=set)
+    rows: int = 0
+    cut: int = 0
+    shown_ns: int = 0
+    hidden_peak_ns: int = 0
+    possible_frames: int = 0
+    possible_ns: int = 0
+
+    def add_limit(self, limit: int) -> None:
+        self.hidden_peak_ns = max(self.hidden_peak_ns, limit)
+        if limit > SPIKE_NS:
+            self.possible_frames += 1
+            self.possible_ns += limit
+
+    def add_row(self, number: int, own: int, cut: bool) -> None:
+        if own > SPIKE_NS:
+            self.frames.add(number)
+            self.rows += 1
+            self.shown_ns += own
+            self.cut += cut
+
+    def report(self, known: bool, bounded: bool) -> dict:
+        # A hidden spike implies all five shown keys also exceeded the threshold.
+        # It can change a key's frame count, never the union of spike frames.
+        return dict(
+            threshold_us_exclusive=SPIKE_NS / 1000,
+            shown_frames=len(self.frames) if known else None,
+            frame_numbers=sorted(self.frames) if known else None,
+            shown_rows=self.rows if known else None,
+            cut_rows=self.cut if known else None,
+            shown_self_us=self.shown_ns / 1000 if known else None,
+            frame_count_upper=len(self.frames) if bounded else None,
+            hidden_peak_upper_us=self.hidden_peak_ns / 1000 if bounded else None,
+            possible_hidden_frames=self.possible_frames if bounded else None,
+            unseen_key_self_upper_us=self.possible_ns / 1000 if bounded else None,
+            rule="A spike uses the printed self time summed for one key in one frame, strictly above the threshold. "
+                 "Calls can share that time. Inclusive time can nest and is shown only for context. "
+                 "Window counts include cut rows and count each frame once. Key lists exclude cut rows. "
+                 "The hidden peak bounds any omitted row. The unseen key bound sums only possible spikes "
+                 "of one never-shown key. Never add key upper bounds or overlapping windows.",
+        )
+
+
 @dataclass
 class KeyTotals:
     shown_frames: int = 0
@@ -213,6 +261,35 @@ class KeyTotals:
     peak_ns: int = -1
     peak_frame: int = 0
     visible_cap_ns: int = 0
+    spikes: list[dict[str, int | float]] = field(default_factory=list)
+    spike_ns: int = 0
+    visible_spike_limits: int = 0
+    visible_spike_cap_ns: int = 0
+
+    def add(self, number: int, row: dict[str, str | int | float], own: int, limit: int, partial: bool) -> None:
+        self.shown_frames += 1
+        self.shown_calls += int(row["calls"])
+        self.observed_ns += own
+        self.visible_cap_ns += limit
+        if own > self.peak_ns:
+            self.peak_ns, self.peak_frame = own, number
+        if limit > SPIKE_NS:
+            self.visible_spike_limits += 1
+            self.visible_spike_cap_ns += limit
+        if own > SPIKE_NS:
+            self.spike_ns += own
+            self.spikes.append(dict(frame=number, calls=int(row["calls"]), self_us=own / 1000,
+                                    inclusive_us=float(row["inclusive_us"]), partial=partial))
+
+    def spike_report(self, window: WindowSpikes, bounded: bool) -> dict:
+        count = len(self.spikes)
+        extra_frames = window.possible_frames - self.visible_spike_limits
+        extra_ns = window.possible_ns - self.visible_spike_cap_ns
+        return dict(shown_frames=count, shown_calls=sum(int(row["calls"]) for row in self.spikes),
+                    shown_self_us=self.spike_ns / 1000,
+                    frame_count_upper=count + extra_frames if bounded else None,
+                    self_upper_us=(self.spike_ns + extra_ns) / 1000 if bounded else None,
+                    rows=sorted(self.spikes, key=lambda row: row["frame"]))
 
     def upper_ns(self, cap: int) -> int:
         # A key appears at most once per frame. Only frames where it was
@@ -225,14 +302,17 @@ def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[in
     known = [(n, frames[n]) for n in numbers if n in frames]
     partial = sum(bool(frame.dropped or frame.crossed) for _, frame in known)
     totals: dict[tuple[str, str], KeyTotals] = {}
+    spikes = WindowSpikes()
     cap = shown = covered = cut = cut_rows = 0
     for number, frame in known:
         limit = hidden_cap(number, frame)
+        spikes.add_limit(limit)
         cap += limit
         frame_shown = 0
         for row in frame.top:
             own = nanoseconds(float(row["self_us"]))
             frame_shown += own
+            spikes.add_row(number, own, bool(row["key_cut"]))
             if row["key_cut"]:
                 cut += own
                 cut_rows += 1
@@ -240,12 +320,7 @@ def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[in
             # Decode only for display. Different bytes can map to the same text.
             identity = str(row["group"]), str(row["key_hex"])
             item = totals.setdefault(identity, KeyTotals())
-            item.shown_frames += 1
-            item.shown_calls += int(row["calls"])
-            item.observed_ns += own
-            item.visible_cap_ns += limit
-            if own > item.peak_ns:
-                item.peak_ns, item.peak_frame = own, number
+            item.add(number, row, own, limit, bool(frame.dropped or frame.crossed))
         # The logger rounds the total and individual rows separately. Use
         # the full total when nothing was omitted. A rounding surplus in one
         # frame must never compensate for hidden work in another.
@@ -276,6 +351,7 @@ def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[in
                          observed_self_us=item.observed_ns / 1000,
                          upper_us=upper / 1000 if bounded else None,
                          confirmed_rank=rank,
+                         spikes=item.spike_report(spikes, bounded),
                          peak_shown_us=item.peak_ns / 1000, peak_frame=item.peak_frame))
 
     observed = [frame.self_us for _, frame in known]
@@ -291,6 +367,7 @@ def window_report(numbers: list[int], frames: dict[int, Frame], gc_tail: dict[in
                 shown_fraction=covered / total if total else None,
                 gc_exclusive_tail_us=distribution(tails), gc_last_frames=sum(t > 0 for t in tails),
                 unseen_key_upper_us=cap / 1000 if bounded else None,
+                spikes=spikes.report(bool(known), bounded),
                 rank_rule="confirmed_rank is a one-based place by summed printed self time within this window. "
                           "It is null unless the bounds strictly separate this key from every other key, "
                           "including any never shown. Display order uses observed time.",
