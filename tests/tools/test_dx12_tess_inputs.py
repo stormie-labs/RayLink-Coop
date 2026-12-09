@@ -1,11 +1,22 @@
-"""Reflect the actual winter tessellation chain with archived includes as fallback."""
+"""Check packaged tessellation rules and reflect the winter shader chain."""
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
 
 from native_slice import ROOT, build
+
+
+def test_tessellation_and_static_surface_share_layout_and_consumer() -> None:
+    rules = ROOT / "gamedata_gamma/shaders/r3"
+    tess = (rules / "tess.dx12").read_text(encoding="ascii").rstrip("\r\n")
+    vertex = (rules / "deffer_base_bump.vs.dx12").read_text(encoding="ascii").rstrip("\r\n")
+    assert re.fullmatch(r"tess_surface1(?: [0-9a-f]{64}){4}", tess)
+    assert re.fullmatch(r"surface1(?: [0-9a-f]{64}){3}", vertex)
+    # AdaptTessSurface rejects the pair if either shared digest differs.
+    assert tess.split(" ")[3:] == vertex.split(" ")[2:]
 
 
 @pytest.mark.external_input
