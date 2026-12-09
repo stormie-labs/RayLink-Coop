@@ -1,5 +1,7 @@
 """Join manually reviewed, locally timestamped capture evidence to travel attempts.
 
+Keep all observations, but credit usability only when both the input response
+and required image quality precede the next observed attempt on this clock.
 Optional movement_start and movement_end mark one continuous reviewed movement
 and turn recording. duration_ms preserves the raw span. at_least_30s credits
 only a successful attempt whose recording ends before the next observed attempt.
@@ -68,6 +70,8 @@ def attach(rows: list[dict], path: Path) -> None:
 
     for key, row in attempts.items():
         points = row["observations"]
+        next_attempt, next_request = boundaries[key]
+        completed = row["outcome"] in ("live", "host_arrived")
         if "scene" in points:
             for event in ("input", "quality", "movement_start", "movement_end"):
                 if event in points and points[event]["qpc"] < points["scene"]["qpc"]:
@@ -77,14 +81,14 @@ def attach(rows: list[dict], path: Path) -> None:
             ticks = end - points["movement_start"]["qpc"]
             if ticks < 0:
                 raise ValueError(f"{row['source']} attempt {row['seq']}: movement_end precedes movement_start")
-            next_attempt, next_request = boundaries[key]
             crosses = next_attempt is not None and end >= next_attempt
-            completed = row["outcome"] in ("live", "host_arrived")
             row["movement_window"] = dict(
                 duration_ms=ticks * 1000 / row["freq"],
                 next_request_qpc=next_request, crosses_next_request=next_request is not None and end >= next_request,
                 next_attempt_qpc=next_attempt, crosses_next_attempt=crosses,
                 at_least_30s=completed and not crosses and ticks >= 30 * row["freq"],
             )
-        if row["outcome"] in ("live", "host_arrived") and {"scene", "input", "quality"} <= points.keys():
-            row["usable_ms"] = max(points[name]["from_request_ms"] for name in ("input", "quality"))
+        if completed and {"scene", "input", "quality"} <= points.keys():
+            latest = max(points["input"], points["quality"], key=lambda point: point["qpc"])
+            if next_attempt is None or latest["qpc"] < next_attempt:
+                row["usable_ms"] = latest["from_request_ms"]

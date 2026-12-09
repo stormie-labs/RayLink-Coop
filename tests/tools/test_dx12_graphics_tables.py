@@ -29,8 +29,10 @@ def test_graphics_table_calls():
 
 PROBE = r"""
 #include "GraphicsState.h"
+#include "../ComparisonSwitch.h"
 #include <array>
 using dx12::scene::GraphicsState;
+namespace compare = dx12::compare;
 struct Recorder {
     GraphicsState graphics;
     unsigned externalWriters{};
@@ -71,11 +73,18 @@ int main() {
     struct { Layout& layout; } material{layout};
     std::array<D3D12_GPU_DESCRIPTOR_HANDLE,64> tables{};
     UINT64 generation = 1;
-    auto draw = [&] {
+    // The earlier binding pass supplies these two independent inputs to emission.
+    auto draw = [&](bool observeReuse = false, bool reused = false) {
         if (!layout.compute) { @ROOT@ }
         @EMIT@
     };
-    draw(); draw();
+    compare::watching = compare::Draw;
+    draw(false, false);
+    draw(true, false);
+    draw(false, true);
+    if (compare::observed.load()) return 13;
+    draw(true, true);
+    if (!compare::observed.load()) return 14;
     if (rec.roots != 1 || rec.heaps != 1) return 9;
     for (auto count : rec.graphics) if (count != 1) return 1;
     tables[63].ptr = 12;
