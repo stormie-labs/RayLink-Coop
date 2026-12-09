@@ -208,6 +208,26 @@ TEST(task_target_unknown_target_is_asked_for)
 	CHECK(body.find("client_ask_missing", ask + std::string("entities::client_ask_missing").size()) == std::string::npos);
 }
 
+// Task 1 (RL-015): cover the position sent by the target's map and kept by the world server.
+TEST(srv_task_target_uses_the_position_reported_by_its_map)
+{
+	const std::string story = engine_source("coop_story_targets.cpp");
+	const std::string position = slice(story, "Fvector target_position(", "\n}\n");
+	const std::string packet = slice(story, "bool target_place(", "\n}\n");
+	CHECK(std::regex_search(position, std::regex(R"(mode\(\)\.online_elsewhere\(e\.ID\)\s*\?\s*e\.o_Position\s*:\s*e\.draw_level_position\(\))")));
+	CHECK(std::regex_search(packet, std::regex(R"(const Fvector p = target_position\(\*e\);)")));
+}
+
+TEST(srv_task_target_state_keeps_the_live_position_over_the_update_packet)
+{
+	const std::string alife = engine_source("srv/coop_levels_alife.cpp");
+	const std::string write = slice(alife, "void write_one(", "\n}\n");
+	const std::string apply = slice(alife, "void set_fields(", "\n}\n");
+	CHECK(std::regex_search(write, std::regex(R"(e->m_bOnline && mode\(\)\.level\(\) && smart_cast<const CSE_ALifeHumanStalker\*>\(e\)[\s\S]+Level\(\)\.Objects\.net_Find\(e->ID\))")));
+	CHECK(std::regex_search(write, std::regex(R"(body && !body->getDestroy\(\)\s*\?\s*body->Position\(\)\s*:\s*e->o_Position[\s\S]+w\.vec3\(pos\))")));
+	CHECK(std::regex_search(apply, std::regex(R"(read_update\(e, update\);[\s\S]+if \(e->m_bOnline && smart_cast<const CSE_ALifeHumanStalker\*>\(e\)\)\s+e->o_Position = at\.pos;)")));
+}
+
 // The ask is the roster's own missing-entity repair: paced per id (reconcile::Watch), merged in the queue, sent at the rate of
 // StateDumpRequest by client_reconcile. Only a live copy of a world asks; the id goes out in the host's numbering.
 TEST(task_target_ask_is_the_rosters_missing_entity_repair)

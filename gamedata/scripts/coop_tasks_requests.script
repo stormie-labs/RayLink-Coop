@@ -178,25 +178,48 @@ function ops.give(tm, id, t, from)
 		return false
 	end
 	local got_vars = {}
-	local vars = {}
-	if type(t.v) == "string" then
-		for k, v in pairs(unpack_payload(t.v)) do
-			if is_task_key(k, id) and var_value_ok(v) then vars[k] = v end
+	local own, put, gbt, drop, board_offer, qo
+	local giver, bt = t.g, t.bt -- validated host IDs from host_on_request
+	-- Task 2 (RL-020): validate the board selection against the server's stored offer.
+	if t.board_bounty == true then
+		qo = coop_util.module("coop_quests_offer")
+		local offered
+		if qo and qo.board_bounty_offer then
+			offered, board_offer = qo.board_bounty_offer(from, giver, id, bt, t.board_level, t.board_faction)
 		end
+		if not offered or not var_value_ok(offered[id]) then
+			log("#%s: give '%s' refused: board bounty target %s is unavailable or the offer is stale",
+				tostring(from), id, tostring(bt))
+			return false
+		end
+		own, put, drop = {}, {}, {}
+		for k, v in pairs(offered) do
+			if is_task_key(k, id) and var_value_ok(v) then own[k], put[k] = true, v end
+		end
+	else
+		local vars = {}
+		if type(t.v) == "string" then
+			for k, v in pairs(unpack_payload(t.v)) do
+				if is_task_key(k, id) and var_value_ok(v) then vars[k] = v end
+			end
+		end
+		host.his_vars(id, vars)
+		own, put, gbt, drop = host.give_offer(id, from, vars, t, bt)
 	end
-	host.his_vars(id, vars)
-	-- the bounty target his dialog chose: an object id (a number of no id is no target)
-	local bt = tonumber(t.bt)
-	if bt and not (bt > 0 and bt < 65535 and bt == math_floor(bt)) then bt = nil end
-	-- the vars of the give the host runs are its facts (coop_quests_trust.note_own),
-	-- as far as they are what the host offered him (host.give_offer, check task_give_offer); the bounty target
-	-- too, only the offers of his giver, and with no offer, a pick the task's own generator can make (host.give_own)
-	local own, put, gbt, drop = host.give_offer(id, from, vars, t, bt)
-	local giver = tonumber(t.g) -- host numbering == local numbering on the host
 	local stock = coop_util.module("coop_quests_stock")
 	if stock and not stock.prepare_issue(id, giver) then
 		log("#%s: give '%s' refused: no eligible task target", tostring(from), id)
 		return false
+	end
+	local spawned
+	if board_offer then
+		-- Task 2 (RL-020): resolve the original target or its replacement before issuing the quest.
+		gbt, spawned = qo.resolve_board_bounty(id, board_offer)
+		if not gbt then
+			log("#%s: give '%s' refused: no %s bounty target on %s", tostring(from), id, board_offer.faction, board_offer.level)
+			return false
+		end
+		put[id].target_id = gbt
 	end
 	for k, v in pairs(put) do
 		host.give_vars, host.var_foreign = own[k] == true, own[k] ~= true
@@ -227,6 +250,7 @@ function ops.give(tm, id, t, from)
 	host.take_asked = nil
 	if npc then _G.get_speaker = stock_speaker end
 	host.giver = nil
+	if spawned and (not gave or tm.task_info[id] == nil) then spawned:remove_squad() end
 	if not gave then
 		-- The stock puts the task object into task_info BEFORE its give_task runs on_init and gives the task to the actor
 		-- (CRandomTask:give_task). An on_init that died leaves the object behind: a task of the journal that is no task of the
@@ -236,6 +260,10 @@ function ops.give(tm, id, t, from)
 	end
 	local given = tm.task_info[id] ~= nil
 	if given then
+		if board_offer then
+			log("#%s: board bounty '%s': offered %d, issued %d (%s, %s)",
+				tostring(from), id, bt, gbt, board_offer.faction, board_offer.level)
+		end
 		local qo = rawget(_G, "coop_quests_offer")
 		stamp_wait(id, tm.task_info[id])
 		-- host-side parts of the offer the client's dialog prepared (pinned target squads, ...)
