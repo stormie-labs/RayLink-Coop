@@ -727,7 +727,7 @@ TEST(limits_client_rate_rules)
 		// protocol 31: the operator's console lines (a core message, Session takes the token itself)
 		{Msg::OperatorCommand, 4, 1000}, {Msg::ContentFp, 2, 1000},
 		// F5 (F5-VEH-4): a player's seat requests and his car's input, twice their honest top rate (tests/test_vehicle_state.cpp)
-		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}, {Msg::VoiceFrame, 16, 20}};
+		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}, {Msg::VoiceFrame, 64, 20}};
 	for (const Expected& e : expected)
 	{
 		const limits::RateRule* rule = nullptr;
@@ -1673,6 +1673,7 @@ BURST_TEST(PlayerDied, t::port(37343))
 // F3a: the two requests a player sends (test_protocol_f3a.cpp protocol_f3a_client_rate_rows)
 BURST_TEST(LevelMove, t::port(37352))
 BURST_TEST(LoadReady, t::port(37353))
+BURST_TEST(VoiceFrame, t::port(37354))
 
 // ---- honest streams: one per sender
 
@@ -1938,6 +1939,15 @@ TEST(limits_honest_player_died)
 	Sends s;
 	s.burst(0, 2).steady(1000, 31000, 1);
 	check_honest(Msg::PlayerDied, t::port(37347), over_the_network(s, 12000, 15000));
+}
+
+TEST(limits_honest_voice_frame_survives_one_second_stall)
+{
+	// Voice is 50 frames/s. A one-second delivery stall bunches 50 valid frames; the host must accept that burst,
+	// then continue enforcing the steady 20 ms refill.
+	Sends s;
+	s.steady(0, 10000, 50);
+	check_honest(Msg::VoiceFrame, t::port(37355), over_the_network(s, 3000, 4000));
 }
 
 namespace
