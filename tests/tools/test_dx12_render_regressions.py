@@ -59,6 +59,12 @@ def test_pda_ui_draws_in_its_screen_texture_and_restores_scene_target():
     assert offsets == sorted(offsets)
 
 
+def test_pda_capture_uses_main_target():
+    source = (LAYERS / "xrRenderPC_R4/r4_R_render.cpp").read_text(encoding="utf-8")
+    capture = source.split("void CRender::RenderToTarget", 1)[1]
+    assert "RT = &TargetMain->rt_ui_pda;" in capture
+
+
 def test_tree_draw_checks_exact_geometry_within_hash_run():
     source = (LAYERS / "xrRender/r__dsgraph_render.cpp").read_text(encoding="utf-8")
     draw = source.split("The packet's pass", 1)[1]

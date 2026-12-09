@@ -55,7 +55,7 @@ Python 3.12+ is required (`.venv`, a managed uv Python, or `-Python <path>`). Th
 `releases/anomaly-coop-0.73.27-dev-kenzu-radio-wheel.zip` and the matching engine asset to
 `../RayLink-Engine-kenzu/_build/release/AnomalyCoopDX11AVX.exe`. The template executable name is retained for the
 official launcher; its contents are the DX12 build. Hashes are recorded beside the co-op archive. The two components
-use protocol 40 and must be tested and installed together before publishing a release.
+use protocol 41 and must be tested and installed together before publishing a release.
 
 ## Guides
 
