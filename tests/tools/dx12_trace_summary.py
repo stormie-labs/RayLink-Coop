@@ -31,6 +31,8 @@ SUN_DETAILS = ("sun_passes", "sun_rays_us", *(
     for metric in ("calls", "prepare_us", "traverse_us", "capture_us", "map_us", "accum_us")
 ), "sun_far_restores", "sun_blend_calls", "sun_blend_us")
 
+SUN_ACCUM = ("sun_far_accum_direct_us", "sun_far_accum_pso_creates", "sun_far_accum_pso_create_us")
+
 SUN_PACKETS = tuple(f"sun_{cascade}_{kind}_packets" for cascade in ("near", "middle", "far")
                     for kind in ("static", "dynamic"))
 
@@ -97,7 +99,7 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         if (count < 0 or not 0 <= peak_us <= total_us or (count == 0 and total_us)
                 or (count == 1 and total_us != peak_us)):
             raise ValueError(f"Invalid GC steps at {row['frame']}")
-    for key in (*OPAQUE_DETAILS, *SUN_DETAILS, *SUN_PACKETS, *GC_DETAILS):
+    for key in (*OPAQUE_DETAILS, *SUN_DETAILS, *SUN_PACKETS, *SUN_ACCUM, *GC_DETAILS):
         if key in row:
             result[key] = row[key] if row[key] >= 0 else None
     for key in ("submit_us", "present_us"):
@@ -335,17 +337,47 @@ def far_history(rows: list[dict[str, int]], packets: tuple[str, ...]) -> dict:
                 without_restore=window(groups[0]), restored=window(groups[1]))
 
 
+def markers(row: dict[str, int]) -> tuple[bool | None, bool | None]:
+    return (bool(row["limit_start"]) if "limit_start" in row else None,
+            bool(row["opaque_start"]) if "opaque_start" in row else None)
+
+
+def period_tails(rows: list[dict[str, int]], costs: list[dict[str, int]]) -> list[dict]:
+    """Pool complete periods with matching markers, even when they occur in separate segments."""
+    scale = 1_000_000 / rows[0]["hz"]
+    periods = [b["start"] - a["start"] for a, b in zip(rows, rows[1:])]
+    groups: dict[tuple[bool | None, bool | None], list[int]] = {}
+    for i in range(len(periods)):
+        groups.setdefault(markers(rows[i]), []).append(i)
+
+    def event(i: int) -> dict:
+        row = rows[i]
+        between = rows[i + 1]["start"] - row["end"]
+        result: dict = dict(
+            frame=row["frame"], interval_us=periods[i] * scale, between_us=between * scale,
+            partition_us={key: ticks * scale for key, ticks in costs[i].items()},
+            marked_gpu_us=gpu_time(row, "marked_gpu_us"), sun_gpu_us=gpu_time(row, "sun_gpu_us"))
+        for key in ("sun_far_accum_us", *SUN_ACCUM):
+            if key in row:
+                result[key] = row[key] if row[key] >= 0 else None
+        return result
+
+    result = []
+    for (limit, opaque), indices in groups.items():
+        count = (len(indices) + 99) // 100
+        slow = sorted(indices, key=periods.__getitem__, reverse=True)[:count]
+        result.append(dict(limit_span=limit, opaque_span=opaque, intervals=len(indices),
+                           slowest=[event(i) for i in slow]))
+    return result
+
+
 def cadence_segments(rows: list[dict[str, int]]) -> list[dict]:
     """Group validated periods by markers in their starting iteration."""
-    def markers(i: int) -> tuple[bool | None, bool | None]:
-        row = rows[i]
-        return (bool(row["limit_start"]) if "limit_start" in row else None,
-                bool(row["opaque_start"]) if "opaque_start" in row else None)
 
     hz = rows[0]["hz"]
     segments = []
     first = 0
-    for (limit, opaque), indices in groupby(range(len(rows) - 1), markers):
+    for (limit, opaque), indices in groupby(range(len(rows) - 1), lambda i: markers(rows[i])):
         count = sum(1 for _ in indices)
         stop = first + count
         ticks = rows[stop]["start"] - rows[first]["start"]
@@ -460,16 +492,24 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
         typical=join_window(rows, typical),
         longest_1pct=join_window(rows, tail),
     )
-    report = dict(engine_cadence=engine_cadence(rows), tail_frames=len(tail), tail_episodes=episodes(tail),
+    cadence = engine_cadence(rows)
+    if not cadence["discontinuities"]:
+        cadence["period_tails"] = period_tails(rows, costs)
+        cadence["notes"].append(
+            "Period tails pool matching markers across segments. Each group lists its slowest ceil(1%) "
+            "start-to-start intervals, breaking ties in trace order. Only partition_us plus between_us "
+            "sum to interval_us. GPU and nested sun measurements are separate.")
+    report = dict(engine_cadence=cadence, tail_frames=len(tail), tail_episodes=episodes(tail),
                   typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
                   tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3],
                   opaque=opaque, join=join)
     # Counts and nested wall times are diagnostics only. A capture predating
     # a group has no such section, while a measured zero remains a sample.
     packets = tuple(key for key in SUN_PACKETS if any(key in row for row in rows))
+    accum = tuple(key for key in SUN_ACCUM if any(key in row for row in rows))
     for name, keys, note in (
         ("gc_steps", GC_DETAILS, "Parallel Lua GC calls inside the worker. Step times include profiling overhead."),
-        ("sun", (*SUN_DETAILS, *packets), "Nested CPU work across sun passes and cascades. These times overlap."),
+        ("sun", (*SUN_DETAILS, *packets, *accum), "Nested CPU work across sun passes and cascades. These times overlap."),
     ):
         if any(key in row for row in rows for key in keys):
             notes = [note]
@@ -480,6 +520,9 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
                     notes.append("Packets count queued static and dynamic entries across views, priorities and "
                                  "shader passes before depth reuse. They exclude separate sorted lists and grass. "
                                  "Actual draw counts can differ.")
+                if accum:
+                    notes.append("Far accumulation includes direct lighting and graphics pipeline creation on "
+                                 "the recording thread. These times can overlap. Creation counts include attempts.")
                 section["far_history"] = far_history(rows, packets)
             report[name] = section
     return report
@@ -534,6 +577,7 @@ def main() -> None:
     selected = select(rows)
     outputs: list[tuple[Path, bytes]] = []
     lua_metadata: dict[str, str] = {}
+    capture = None
     if args.lua_log:
         from dx12_lua_frames import attach, window_report
 
@@ -575,7 +619,18 @@ def main() -> None:
         except (OSError, ValueError) as error:
             parser.error(f"--lua-log: {error}")
     try:
-        ranking = json.dumps({**rank_windows(rows), **lua_metadata}, indent=2) if args.rank else None
+        ranking = None
+        if args.rank:
+            ranked = rank_windows(rows)
+            cadence = ranked["engine_cadence"]
+            if capture is not None and "period_tails" in cadence:
+                for group in cadence["period_tails"]:
+                    capture.annotate(group["slowest"], encode_top=False)
+                cadence["notes"].append(
+                    "Lua observations belong to the starting frame. They can span several stages and include "
+                    "uninstrumented work inside callbacks. Do not add them to the partition or attribute them "
+                    "to a specific stage. Partial observations lost calls or crossed a frame boundary.")
+            ranking = json.dumps({**ranked, **lua_metadata}, indent=2)
         status = f"{len(rows)} CPU rows, {sum(r['fence'] > 0 for r in rows)} matched GPU results"
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(buffer, fieldnames=list(selected[0]))

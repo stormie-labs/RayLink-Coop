@@ -70,6 +70,28 @@ def test_profiler_survives_selected_csv_rank_and_whole_report(tmp_path, suffix, 
     assert warning in result.stdout and warning in report["lua_comparison"]
 
 
+def test_rank_matches_lua_to_period_start_and_retains_partial_coverage(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("\n".join([SAVED, SINGLE, FRAME, CHILD, PARENT, END]), encoding="ascii")
+
+    def with_limit(i):
+        row = sample(i)
+        marker = row["end"] if i == 39 else 0
+        return dict(row, limit_start=marker, limit_end=marker)
+
+    result = run(tmp_path, "--lua-log", log, "--rank", count=41, sample_row=with_limit)
+    assert result.returncode == 0, result.stderr
+    report, _ = json.JSONDecoder().raw_decode(result.stdout)
+    other, limited = report["engine_cadence"]["period_tails"]
+    missing = other["slowest"][0]
+    assert missing["lua_status"] == "unknown" and missing["lua_top"] is None
+    event, = limited["slowest"]
+    assert event["frame"] == 39 and event["lua_status"] == "partial"
+    assert event["lua_self_us"] == 25 and event["lua_dropped"] == 1 and event["lua_crossed"] == 2
+    assert event["lua_top"][0]["self_us"] == 20
+    assert "lua_self_us" not in event["partition_us"]
+
+
 def test_match_uses_generated_selected_csv_before_creating_either_output(tmp_path):
     log = tmp_path / "game.log"
     log.write_text("\n".join([SAVED, BEGIN + " profiler=" + CURRENT, EMPTY, END]), encoding="ascii")

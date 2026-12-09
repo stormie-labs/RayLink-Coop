@@ -3,9 +3,13 @@ import csv
 import subprocess
 import sys
 
+import pytest
+
 from dx12_trace_summary import select, summarize
 
 from native_slice import ROOT, build, definition, scratch
+
+pytestmark = pytest.mark.native
 
 DX12 = ROOT / "engine/src/Layers/xrRenderDX12"
 
@@ -16,6 +20,8 @@ def test_sun_call_boundaries():
     start = render.index("render_sun_cascades();")
     blend = "Target->accum_direct_blend();"
     code = SUN.replace("// SUN_PASS", render[start:render.index(blend, start) + len(blend)])
+    accum = definition(sun.with_name("SunShadowMap.h"), "inline void accumulate_cascade(")
+    code += "namespace sun {\n" + accum + "\n}\n"
     code += definition(sun, "void CRender::render_sun_cascades()") + "\n"
     code += definition(sun, "void CRender::render_sun_cascade(") + "\n"
     with scratch("sun-boundaries") as work:
@@ -33,7 +39,8 @@ def test_frame_trace():
     with scratch("frame-trace") as work:
         unit = work / "trace.cpp"
         mark = definition(DX12 / "Device.cpp", "void MarkPass(")
-        unit.write_text(PROBE.replace("// MARK_PASS", mark), encoding="utf-8")
+        graphics = definition(DX12 / "Native/Pipelines.cpp", "HRESULT Pipelines::Graphics(")
+        unit.write_text(PROBE.replace("// MARK_PASS", mark).replace("// GRAPHICS", graphics), encoding="utf-8")
         exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX /DRAYLINK_DX12", [unit],
                     work / "trace.exe", [DX12])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
@@ -61,6 +68,13 @@ def test_frame_trace():
             assert [r[f"sun_{name}_static_packets"] for r in rows[:3]] == [2*i, -1, -1]
             assert [r[f"sun_{name}_dynamic_packets"] for r in rows[:3]] == [2*i+1, -1, -1]
         assert rows[0]["sun_blend_calls"] == 2 and rows[0]["sun_blend_us"] == 3
+        for field in ("pso_creates", "pso_create_us"):
+            values = [r["sun_far_accum_" + field] for r in rows[:4]]
+            assert values[1:] == [-1, -1, 0]
+        assert rows[0]["sun_far_accum_pso_creates"] == 2
+        assert rows[0]["sun_far_accum_pso_create_us"] >= 1000
+        assert rows[0]["sun_far_accum_direct_us"] == 3
+        assert rows[2]["sun_far_accum_direct_us"] == -1
         assert rows[0]["sun_rays_us"] == 1
         for cascade in ("near", "middle", "far"):
             assert rows[0][f"sun_{cascade}_calls"] == 2
@@ -138,7 +152,7 @@ void report_history(int){}
 struct TargetStub {
     struct { int farSun{}; } lighting;
     bool need_to_render_sunshafts(){return false;}
-    void phase_accumulator(){}
+    void phase_accumulator(){dx12::sun_work::Span create(dx12::sun_work::farGraphics);}
     void accum_direct_cascade(int,int,int,int){assert(step++%5==4);}
     void increment_light_marker(){assert(step==15);}
     void accum_direct_blend(){++step;}
@@ -163,6 +177,7 @@ int main(){
     dx12::sun_work::Mark(&w,false);
     assert(step==16);
 #ifdef RAYLINK_DX12
+    assert(w.farGraphics.calls==1 && w.farDirect.calls==1 && !dx12::sun_work::farGraphics);
     assert(w.rays.calls==1 && w.blend.calls==1);
     for(auto& c:w.cascades)
         assert(c.prepare.calls==1 && c.traverse.calls==1 && c.capture.calls==1 &&
@@ -198,6 +213,37 @@ struct FakeGpu {
 // MARK_PASS
 }
 
+// Exercise the real cache-miss callback without a GPU. Failed driver calls
+// still cost recording time, while a cache hit must contribute nothing.
+#include <d3d12.h>
+namespace dx12::native {
+struct Driver {
+    int CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, REFIID, void**) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return -1;
+    }
+};
+struct Cache { bool graphics; Driver* device; };
+struct Pipelines {
+    Cache* cache;
+    HRESULT Graphics(const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState**);
+};
+template<class Create>
+int Lookup(bool hit, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState** out, bool, Create make) {
+    return hit ? 0 : make(out);
+}
+// GRAPHICS
+void exerciseGraphics() {
+    Driver device;
+    Cache cache{true, &device};
+    Pipelines p{&cache};
+    ID3D12PipelineState* state;
+    assert(p.Graphics({}, &state)==0);
+    cache.graphics=false;
+    assert(p.Graphics({}, &state)==-1);
+}
+}
+
 void measureSun(unsigned frame) {
     using namespace dx12::sun_work;
     constexpr auto pass = dx12::native::Pass::Sun;
@@ -219,7 +265,13 @@ void measureSun(unsigned frame) {
                 queues.mapDynamicPasses[1][0].n = view;
                 Queued(i, queues);
                 RL_SUN_MEASURE(cascades[i].map, (void)0);
-                RL_SUN_SCOPE(cascades[i].accum);
+                RL_SUN_ACCUM(i);
+                dx12::native::exerciseGraphics();
+                if (i == 2) {
+                    current->farDirect.Add(1500);
+                    std::thread other([] { assert(!farGraphics); });
+                    other.join();
+                }
             }
             if (view) Restored(2);
             std::thread worker([] {

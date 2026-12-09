@@ -123,6 +123,52 @@ def test_far_capture_and_map_cost_is_paired_before_ranking():
     assert far["without_restore"]["metrics"][metric]["measured_frames"] == 0
 
 
+def test_period_tails_split_markers_and_keep_gpu_and_nested_sun_out_of_the_partition():
+    rows = [measured(i) for i in range(104)]
+    for i, row in enumerate(rows):
+        limit = row["end"] if i in (0, 3) else 0
+        row.update(limit_start=limit, limit_end=limit, opaque_start=row["start"], opaque_end=row["start"],
+                   sun_far_accum_us=-1, sun_far_accum_direct_us=-1, sun_far_accum_pso_creates=-1,
+                   sun_far_accum_pso_create_us=-1, sun_gpu_us=1800)
+    # The unrecorded gap belongs to frame 2, before the next limiter marker.
+    for row in rows[3:]:
+        for key, value in row.items():
+            if value and (key in ("start", "end") or key.endswith(("_start", "_end", "_queue"))):
+                row[key] += 50_000
+    rows[2].update(sun_far_accum_us=5000, sun_far_accum_direct_us=4900, sun_far_accum_pso_creates=2,
+                   sun_far_accum_pso_create_us=4800, fence=0)
+    rows[1].update(sun_far_accum_us=100, sun_far_accum_direct_us=0, sun_far_accum_pso_creates=0,
+                   sun_far_accum_pso_create_us=0)
+    rows[-1].update(sun_far_accum_us=7000)
+    report = rank_windows(rows)
+    limited, scene = report["engine_cadence"]["period_tails"]
+    assert limited["limit_span"] is True and limited["intervals"] == 2
+    assert limited["slowest"][0]["frame"] == 0
+    assert scene["limit_span"] is False and scene["opaque_span"] is True
+    assert scene["intervals"] == 101 and [s["frame"] for s in scene["slowest"]] == [2, 1]
+    spike, tied = scene["slowest"]
+    assert spike["interval_us"] == 60_000 and spike["between_us"] == 52_000
+    assert sum(spike["partition_us"].values()) + spike["between_us"] == pytest.approx(spike["interval_us"])
+    assert spike["sun_gpu_us"] is None and spike["marked_gpu_us"] is None
+    assert spike["sun_far_accum_direct_us"] == 4900 and spike["sun_far_accum_pso_create_us"] == 4800
+    assert tied["sun_gpu_us"] == 1800 and tied["sun_far_accum_pso_creates"] == 0
+    assert limited["slowest"][0]["sun_far_accum_pso_creates"] is None
+    assert report["sun"]["typical"]["metrics"]["sun_far_accum_pso_create_us"]["maximum"] == 4800
+    exported = {row["frame"]: row for row in select(rows)}
+    assert exported[0]["sun_far_accum_direct_us"] is None
+    assert exported[1]["sun_far_accum_pso_creates"] == 0
+    assert exported[2]["sun_far_accum_pso_create_us"] == 4800
+
+
+def test_period_tails_keep_legacy_markers_unknown_and_skip_discontinuous_traces():
+    rows = [measured(i) for i in range(40)]
+    group, = rank_windows(rows)["engine_cadence"]["period_tails"]
+    assert group["limit_span"] is None and group["opaque_span"] is None
+    assert "sun_far_accum_direct_us" not in group["slowest"][0]
+    rows[-1]["frame"] += 1
+    assert "period_tails" not in rank_windows(rows)["engine_cadence"]
+
+
 def test_engine_cadence_includes_between_frame_time_and_omits_the_unfinished_last_interval():
     # 101 intervals. The slowest two are adjacent, and one long gap is outside the recorded iteration.
     intervals = [10_000] * 96 + [16_700, 25_000, 33_300, 50_000, 100_001]

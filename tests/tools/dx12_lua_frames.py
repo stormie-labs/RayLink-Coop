@@ -60,6 +60,17 @@ class Capture:
     frames: dict[int, Frame]
     profiler: str
 
+    def annotate(self, rows: list[dict], *, encode_top: bool) -> None:
+        for row in rows:
+            frame = self.frames.get(row["frame"])
+            row["lua_profiler"] = self.profiler
+            row["lua_status"] = "unknown" if frame is None else "partial" if frame.dropped or frame.crossed else "measured"
+            for name in FIELDS:
+                row["lua_" + name] = getattr(frame, name) if frame else None
+            row["lua_top"] = frame.top if frame else None
+            if encode_top and frame:
+                row["lua_top"] = json.dumps(frame.top, ensure_ascii=False, separators=(",", ":"))
+
     def comparison_note(self) -> str:
         if self.profiler not in KNOWN_PROFILERS:
             return "Do not compare Lua times across runs. This capture has an unverified Lua profiler."
@@ -154,13 +165,7 @@ def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *,
         raise ValueError("Require the same 3600 frame IDs in order in the CSV and Lua report")
     if frames.keys().isdisjoint(numbers):
         raise ValueError("Lua report has no frame numbers in common with this probe")
-    for row in selected:
-        frame = frames.get(row["frame"])
-        row["lua_profiler"] = capture.profiler
-        row["lua_status"] = "unknown" if frame is None else "partial" if frame.dropped or frame.crossed else "measured"
-        for name in FIELDS:
-            row["lua_" + name] = getattr(frame, name) if frame else None
-        row["lua_top"] = json.dumps(frame.top, ensure_ascii=False, separators=(",", ":")) if frame else None
+    capture.annotate(selected, encode_top=True)
     return capture
 
 
