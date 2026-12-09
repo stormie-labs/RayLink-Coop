@@ -772,4 +772,6 @@
 	<string id="st_coop_dbg_help_window">
 		<text>The window: drag it by the title bar, resize it by the edges or the corner; View (top right) sets opacity, blur, density and the questions before destructive actions. It is kept on this computer only. While it is open the keys are the window's: the game and its key binds get them back when it closes.</text>
 	</string>
+	<string id="st_coop_dbg_a_no_needs"><text>No hunger, thirst or sleep</text></string>
+	<string id="st_coop_dbg_a_no_part_wear"><text>No weapon-part wear</text></string>
 </string_table>

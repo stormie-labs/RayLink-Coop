@@ -159,6 +159,11 @@ local function run(name)
 	same = #calls == #want
 	for i = 1, #want do same = same and calls[i] == want[i] end
 	check(same, "show by the flag, tint rounds and clamps, put only on a change: one engine call per change")
+	local packed = GetARGB(255, 1, 2, 3)
+	local packed_ok, unsigned = pcall(K.argb, 64, packed)
+	local signed_ok, signed = pcall(K.argb, 64, packed - 4294967296)
+	check(packed_ok and unsigned == GetARGB(64, 1, 2, 3) and signed_ok and signed == unsigned,
+		"argb accepts signed or unsigned packed ARGB and replaces alpha")
 
 	print("== " .. name .. ": hold")
 	math.randomseed(7)

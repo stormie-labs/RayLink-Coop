@@ -225,7 +225,7 @@ local function cmd_players()
 	for _, p in ipairs(list) do
 		local parts = { tostring(p.nick) }
 		local coop_api = rawget(_G, "coop")
-		if not p.is_self and coop_api and coop_api.voice_speaking and p.avatar_id and coop_api.voice_speaking(p.avatar_id) then
+		if not p.is_self and coop_api and coop_api.voice_peer_speaking and p.id and coop_api.voice_peer_speaking(p.id) then
 			parts[#parts + 1] = tr("st_coop_voice_speaking", "speaking")
 		end
 		if host_badge(p) then parts[#parts + 1] = tr("st_coop_core_tag_host", "(host)") end

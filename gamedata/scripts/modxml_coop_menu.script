@@ -66,6 +66,12 @@ function inject_keybinding(xml_file_name, xml_obj)
 		if #xml_obj:query("command[id=kb_coop_voice]") == 0 then
 			xml_obj:insertFromXMLString([[<command id="kb_coop_voice" exe="custom25"/>]], g, #g.kids)
 		end
+		if #xml_obj:query("command[id=kb_coop_radio_talk]") == 0 then
+			xml_obj:insertFromXMLString([[<command id="kb_coop_radio_talk" exe="coop_radio_talk"/>]], g, #g.kids)
+		end
+		if #xml_obj:query("command[id=kb_coop_radio_panel]") == 0 then
+			xml_obj:insertFromXMLString([[<command id="kb_coop_radio_panel" exe="coop_radio_panel"/>]], g, #g.kids)
+		end
 	end)
 	if not ok then printf("! [coop-menu] chat key binding entry not added: %s", tostring(err)) end
 end

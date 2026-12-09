@@ -1,0 +1,15 @@
+![detector_radio]
+coop_voice_radio = 1
+coop_voice_rf_min = 30
+coop_voice_rf_max = 300
+
+; Use the resolved RF device so its icon and screen alignment follow the installed model.
+[coop_voice_walkie]:detector_radio
+custom_ui_func = coop_voice_radio.get_device_ui
+slot = 8
+default_to_ruck = true
+inv_name = st_coop_radio_item
+inv_name_short = st_coop_radio_item
+description = st_coop_radio_item_desc
+cost = 8800
+coop_voice_radio = 2

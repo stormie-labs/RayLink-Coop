@@ -1,0 +1,275 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Core: local controls and display for the player's voice devices.
+local api = rawget(_G, "coop")
+local walkie_section = "coop_voice_walkie"
+local tuning_key = "coop_voice_tuning"
+local detector_slot = 9
+local no_item, normal_frequency = 65535, 106
+local active, next_scan = nil, 0
+local state = {}
+local device_ui
+UI_NAME = "UICoopVoiceRadio"
+GUI = nil
+
+local function tr(key)
+	return game.translate_string("st_coop_radio_" .. key)
+end
+
+function frequency(value)
+	local n = tonumber(value)
+	if not n or n ~= n then return normal_frequency end
+	return math.max(1, math.min(999, math.floor(n)))
+end
+
+local function tune(id, freq)
+	if not api.voice_tune_radio(id, freq) then api.voice_tune_radio(no_item, 0) end
+end
+
+local function sync_tuning()
+	if active and active.power then tune(active.id, active.frequency)
+	else tune(no_item, 0) end
+end
+
+local function refresh_device(actor)
+	local previous = active
+	active = nil
+	if actor and actor:alive() then
+		local item = actor:item_in_slot(detector_slot)
+		if item and item:is_valid() and item:section() == walkie_section then
+			local id = item:id()
+			if previous and previous.is_walkie and previous.id == id then
+				previous.item = item
+				active = previous
+			else
+				local saved = load_var(item, tuning_key)
+				active = {
+					item = item, id = id, is_walkie = true,
+					frequency = frequency(type(saved) == "table" and saved.frequency),
+					power = type(saved) ~= "table" or saved.power ~= false,
+				}
+			end
+		else
+			local detector, freq = coop_mods_radio.voice_receiver(actor)
+			if detector then
+				active = { id = detector:id(), frequency = freq, power = true }
+			end
+		end
+	end
+	sync_tuning()
+end
+
+local function persist()
+	if not active or not active.is_walkie or not active.item:is_valid() then return end
+	save_var(active.item, tuning_key, { frequency = active.frequency, power = active.power })
+	sync_tuning()
+end
+
+local function adjust_frequency(delta)
+	active.frequency = frequency(active.frequency + delta)
+	persist()
+end
+
+local function command(name, value)
+	get_console():execute(name .. " " .. tostring(value))
+end
+
+class "UICoopVoiceRadioDisplay" (CUIScriptWnd)
+
+function UICoopVoiceRadioDisplay:__init() super()
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_detector_rf.xml")
+	xml:InitWindow("detector_rfproxy", 0, self)
+	xml:InitStatic("detector_rfproxy:area_r", self)
+	self.digits = {}
+	for i = 1, 3 do
+		self.digits[i] = xml:InitStatic("detector_rfproxy:seg" .. i, self)
+	end
+	self.led = xml:InitStatic("detector_rfproxy:led", self)
+	self:Show(true)
+	self:Enable(true)
+end
+
+function UICoopVoiceRadioDisplay:Update()
+	CUIScriptWnd.Update(self)
+	local channel = active and active.is_walkie and active.power and active.frequency or 0
+	if channel ~= self.channel then
+		self.channel = channel
+		local digits = string.format("%03d", channel)
+		for i, digit in ipairs(self.digits) do
+			digit:InitTextureEx("green_" .. digits:sub(i, i), [[hud\p3d]])
+			digit:Show(channel ~= 0)
+		end
+	end
+	self.led:Show(channel ~= 0 and (state.tx or (state.signal or -1) >= 0))
+end
+
+function get_device_ui()
+	if not device_ui then device_ui = UICoopVoiceRadioDisplay() end
+	return device_ui
+end
+
+class "UICoopVoiceRadio" (CUIScriptWnd)
+
+function UICoopVoiceRadio:__init() super()
+	local xml = CScriptXmlInit()
+	xml:ParseFile("ui_coop_voice_radio.xml")
+	local panel = xml:InitStatic("radio", self)
+	for _, key in ipairs({ "plate", "header", "screen" }) do xml:InitStatic("radio:" .. key, panel) end
+	for _, key in ipairs({ "frequency", "signal", "mic" }) do self[key] = xml:InitStatic("radio:" .. key, panel) end
+	local function button(key, callback)
+		local control = xml:Init3tButton("radio:" .. key, panel)
+		self:Register(control, key)
+		self:AddCallback(key, ui_events.BUTTON_CLICKED, callback, self)
+		self[key] = control
+	end
+	button("close", self.Close)
+	button("minus", function() self:Step(-1) end)
+	button("plus", function() self:Step(1) end)
+	button("power", self.Power)
+	button("calibrate", self.Calibrate)
+	self:Paint()
+end
+
+function UICoopVoiceRadio:Step(delta)
+	if active and active.is_walkie then
+		adjust_frequency(delta)
+		self:Paint()
+	end
+end
+
+function UICoopVoiceRadio:Power()
+	if active and active.is_walkie then
+		active.power = not active.power
+		persist()
+		self:Paint()
+	end
+end
+
+function UICoopVoiceRadio:Calibrate()
+	if self.calibration then
+		self.calibration = nil
+		api.voice_calibration_capture(false)
+		return
+	end
+	self.calibration = { started = time_global(), stage = 1, count = 0, total = 0, next_sample = 0 }
+	api.voice_calibration_capture(true)
+end
+
+function UICoopVoiceRadio:Measure(now)
+	local run = self.calibration
+	if not run or now < run.next_sample then return end
+	run.next_sample = now + 100
+	local age = now - run.started
+	if age >= 350 and state.level then
+		run.count = run.count + 1
+		run.total = run.total + state.level
+	end
+	if age < (run.stage == 1 and 1600 or 2500) or run.count == 0 then return end
+	local average = math.floor(run.total / run.count + 0.5)
+	if run.stage == 1 then
+		run.floor = math.max(-90, math.min(-30, average + 6))
+		run.stage, run.started, run.count, run.total = 2, now, 0, 0
+		return
+	end
+	if average > run.floor + 3 then
+		command("coop_voice_noise_floor_db", run.floor)
+		command("coop_voice_normal_db", math.max(-55, math.min(-5, average)))
+		self.calibration_result = tr("saved")
+	else
+		self.calibration_result = tr("mic_unavailable")
+	end
+	self.calibration = nil
+	api.voice_calibration_capture(false)
+end
+
+function UICoopVoiceRadio:Paint()
+	local can_tune = active and active.is_walkie or false
+	local signal = state.signal or -1
+	local text = tr("no_device")
+	if active then
+		text = string.format("%s  %d MHz", tr(can_tune and "walkie" or "rf"), active.frequency)
+	end
+	local quality = state.tx and "TX" or (signal >= 0 and string.format("RX  %d%%", signal) or tr("no_signal"))
+	if active and not active.power then quality = tr("off") end
+	self.frequency:SetText(text)
+	self.signal:SetText(quality)
+	self.minus:Enable(can_tune)
+	self.plus:Enable(can_tune)
+	self.power:Enable(can_tune)
+	local run = self.calibration
+	if run then
+		self.mic:SetText(tr(run.stage == 1 and "calibration_noise" or "calibration_speech"))
+	else
+		local meter = string.format("%d dBFS  /  %d m", state.level or -96, state.range or 3)
+		self.mic:SetText(self.calibration_result or meter)
+	end
+end
+
+function UICoopVoiceRadio:OnKeyboard(dik, action)
+	if action == ui_events.WINDOW_KEY_PRESSED and dik == DIK_keys.DIK_ESCAPE then
+		self:Close()
+		return true
+	end
+	return CUIScriptWnd.OnKeyboard(self, dik, action)
+end
+
+function UICoopVoiceRadio:Close()
+	api.voice_calibration_capture(false)
+	self.calibration = nil
+	if self:IsShown() then self:HideDialog() end
+	GUI = nil
+	if type(Unregister_UI) == "function" then Unregister_UI(UI_NAME) end
+end
+
+local function reset()
+	if GUI then GUI:Close() end
+	active, next_scan, state = nil, 0, {}
+	api.voice_tune_radio(no_item, 0)
+end
+
+local function update()
+	if not api.is_active() then
+		if active or GUI then reset() end
+		return
+	end
+	local actor = db and db.actor
+	local now = time_global()
+	local toggle = api.voice_radio_panel_requested()
+	local steps = api.voice_radio_steps and api.voice_radio_steps() or 0
+	if now >= next_scan or toggle or steps ~= 0 then
+		next_scan = now + 150
+		refresh_device(actor)
+		state = api.voice_radio_status()
+	end
+	if not actor or not actor:alive() then
+		if GUI then GUI:Close() end
+		return
+	end
+	if steps ~= 0 and active and active.is_walkie then
+		local held = actor:active_detector()
+		if held and held:id() == active.id then
+			adjust_frequency(steps)
+		end
+	end
+	if toggle then
+		if GUI then GUI:Close()
+		else
+			GUI = UICoopVoiceRadio()
+			GUI:ShowDialog(true)
+			if type(Register_UI) == "function" then Register_UI(UI_NAME, "coop_voice_radio") end
+		end
+	end
+	if GUI and GUI:IsShown() then
+		GUI:Measure(now)
+		GUI:Paint()
+	end
+end
+
+function status() return state end
+
+function on_game_start()
+	if not api or not api.voice_radio_status then return end
+	RegisterScriptCallback("actor_on_first_update", reset)
+	RegisterScriptCallback("actor_on_net_destroy", reset)
+	RegisterScriptCallback("actor_on_update", update)
+end

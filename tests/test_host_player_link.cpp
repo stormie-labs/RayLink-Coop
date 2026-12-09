@@ -1,8 +1,7 @@
 // Anomaly Coop unit tests: the host player through the internal channel (F3a T7, docs/plans/2026-10-24-f3a-split-levels.md
 // §1.2). The world server lives in the host's process; the host player is its client over the LocalLink (peer 0), with the
-// same messages and handlers as a remote client. F3a T7 moves the F3 modules onto the link: the host player's rest,
-// checkpoint claims, life reports and revives, new character, money transfers, coop.sync requests and Lua events go to
-// the world server as messages, and its answers come back as messages, at the next pump.
+// same messages and handlers as a remote client. F3a T7 moves the F3 modules onto the link; voice frames use the same
+// channel so the host player's transmission and playback also go through messages.
 //
 // The game's handlers live in xrGame (no unit tests there): these tests drive the real gate of the link (link_enabled),
 // the real hosting Session (its sender check and world gate for peer 0) and the real wire layouts of each module, with
@@ -62,6 +61,21 @@ bool contains(const std::vector<std::string>& v, const std::string& s)
 			return true;
 	return false;
 }
+
+Writer voice_frame_payload(uint32_t sequence)
+{
+	Writer w;
+	w.u32(sequence);
+	return w;
+}
+
+uint32_t read_voice_frame_payload(Reader& r)
+{
+	const uint32_t sequence = r.u32();
+	CHECK(r.ok());
+	CHECK_EQ(r.remaining(), size_t(0));
+	return sequence;
+}
 } // namespace
 
 // ============================================================================ the gate
@@ -71,7 +85,7 @@ TEST(t7_link_carries_the_moved_types)
 	// Moved by F3a T7, both ways (the gate is one table for both directions).
 	const Msg moved[] = {Msg::RestRequest, Msg::RestState, Msg::RestSleep, Msg::CheckpointClaim, Msg::CheckpointState,
 		Msg::PlayerWounded, Msg::PlayerRevive, Msg::PlayerRules, Msg::NewCharacter, Msg::DeathMarker, Msg::ReqMoney,
-		Msg::MoneyBalance, Msg::SyncRequest, Msg::SyncResult, Msg::ScriptEvent};
+		Msg::MoneyBalance, Msg::SyncRequest, Msg::SyncResult, Msg::ScriptEvent, Msg::VoiceFrame, Msg::VoiceRadioState};
 	for (Msg m : moved)
 	{
 		if (!link_enabled(m))
@@ -86,6 +100,28 @@ TEST(t7_link_carries_the_moved_types)
 		if (link_enabled(m))
 			t::report_failure(__FILE__, __LINE__, std::string("on the link, but kept off on purpose: ") + msg_name(m));
 	}
+}
+
+TEST(voice_frame_crosses_host_local_link)
+{
+	HostWithLink h(t::port(37658));
+	REQUIRE(h.start());
+	std::vector<uint32_t> at_server, at_player;
+	h.host.s.on(Msg::VoiceFrame, [&](PeerId from, Reader& r) {
+		CHECK_EQ(from, kHostPeer);
+		at_server.push_back(read_voice_frame_payload(r));
+	});
+	h.link.on(Msg::VoiceFrame, [&](PeerId from, Reader& r) {
+		CHECK_EQ(from, kHostPeer);
+		at_player.push_back(read_voice_frame_payload(r));
+	});
+
+	REQUIRE(h.player_sends(Msg::VoiceFrame, voice_frame_payload(1), Lane::Unreliable));
+	h.server_sends(Msg::VoiceFrame, voice_frame_payload(2), Lane::Unreliable);
+	h.update();
+
+	CHECK(at_server == (std::vector<uint32_t>{1}));
+	CHECK(at_player == (std::vector<uint32_t>{2}));
 }
 
 // ============================================================================ rest

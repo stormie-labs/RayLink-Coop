@@ -95,7 +95,7 @@ function self_peer()
 	return ok and id or nil
 end
 
-local FLAG_BITS = { god = 1, ammo = 2, invis = 4 }
+local FLAG_BITS = { god = 1, ammo = 2, invis = 4, no_needs = 8, no_part_wear = 16 }
 -- the flags that live on this machine's own actor (AF_GODMODE, AF_UNLIMITEDAMMO); invisibility is the AI's, on the server
 local ACTOR_BITS = { god = 1, ammo = 2 }
 
@@ -366,6 +366,8 @@ ACTIONS = {
 	{ id = "god", cls = "self", cmd = "god", page = "me", group = "flags", build = toggle_flag("god") },
 	{ id = "ammo", cls = "self", cmd = "ammo", page = "me", group = "flags", build = toggle_flag("ammo") },
 	{ id = "invis", cls = "self", cmd = "invis", page = "me", group = "flags", build = toggle_flag("invis") },
+	{ id = "no_needs", cls = "self", cmd = "no_needs", page = "me", group = "flags", build = toggle_flag("no_needs") },
+	{ id = "no_part_wear", cls = "self", cmd = "no_part_wear", page = "me", group = "flags", build = toggle_flag("no_part_wear") },
 	{ id = "money_10k", cls = "self", cmd = "money", page = "me", group = "money", build = fixed({ a = 10000 }) },
 	{ id = "money_100k", cls = "self", cmd = "money", page = "me", group = "money", build = fixed({ a = 100000 }) },
 	{ id = "money_1m", cls = "self", cmd = "money", page = "me", group = "money", build = fixed({ a = 1000000 }) },
