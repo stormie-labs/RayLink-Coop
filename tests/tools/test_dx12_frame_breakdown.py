@@ -75,6 +75,55 @@ def test_far_shadow_groups_exclude_mixed_passes_and_keep_gpu_coverage_independen
     assert restored["sun_far_capture_us"]["measured_frames"] == 0
 
 
+def test_engine_cadence_includes_between_frame_time_and_omits_the_unfinished_last_interval():
+    # 101 intervals. The slowest two are adjacent, and one long gap is outside the recorded iteration.
+    intervals = [10_000] * 96 + [16_700, 25_000, 33_300, 50_000, 100_001]
+    rows = []
+    time = 2**55
+    for i, duration in enumerate([*intervals, 0]):
+        row = measured(i)
+        shift = time - row["start"]
+        for key, value in row.items():
+            if value and (key in ("start", "end") or key.endswith(("_start", "_end", "_queue"))):
+                row[key] += shift
+        rows.append(row)
+        time += duration
+    report = rank_windows(rows)
+    cadence = report["engine_cadence"]
+    assert cadence["intervals"] == 101
+    assert cadence["seconds"] == pytest.approx(sum(intervals) / 1e6)
+    assert cadence["avg_fps"] == pytest.approx(101e6 / sum(intervals))
+    assert cadence["mean_ms"] == pytest.approx(sum(intervals) / 101_000)
+    assert cadence["slowest_intervals"] == 2
+    assert cadence["low_1pct_fps"] == pytest.approx(2e6 / 150_001)
+    assert cadence["percentiles_ms"] == pytest.approx(dict(p50=10, p95=10, p99=50, p999=100.001))
+    assert cadence["above_ms"] == {"16.7": 4, "25": 3, "33.3": 2, "50": 1, "100": 1}
+    assert cadence["worst"]["frame"] == 100
+    assert cadence["worst"]["interval_ms"] == pytest.approx(100.001)
+    assert cadence["worst"]["between_ms"] == pytest.approx(92.001)
+    assert cadence["worst"]["recorded_ms"] == 8
+    assert cadence["displayed_fps"] is None and cadence["generated_fps"] is None
+    assert report["tail_excess"] == []
+
+
+def test_engine_cadence_accepts_counter_wrap_and_withholds_rates_across_missing_frames():
+    rows = [measured(i) for i in range(40)]
+    for i, row in enumerate(rows):
+        row.update(frame=(2**32 - 10 + i) % 2**32, hz=2_000_000)
+    measured_rate = rank_windows(rows)["engine_cadence"]
+    assert measured_rate["avg_fps"] == 200 and measured_rate["mean_ms"] == 5
+    assert measured_rate["worst"]["frame"] == rows[0]["frame"]
+    rows[-1]["frame"] += 1
+    incomplete = rank_windows(rows)["engine_cadence"]
+    assert incomplete["discontinuities"] == 1
+    assert incomplete["avg_fps"] is None and incomplete["low_1pct_fps"] is None
+    assert "percentiles_ms" not in incomplete
+    for i, row in enumerate(rows):
+        row["frame"] = i - 1
+    with pytest.raises(ValueError, match="32-bit"):
+        rank_windows(rows)
+
+
 def test_partition_never_charges_nested_draws_or_parallel_jobs_twice():
     row = measured(1)
     start = row["start"]
@@ -296,6 +345,7 @@ def test_selected_csv_and_rank_require_a_matched_gpu_submission(tmp_path, monkey
     monkeypatch.setattr(sys, "argv", ["summary", str(trace), str(output), "--rank"])
     main()
     report, _ = json.JSONDecoder().raw_decode(capsys.readouterr().out)
+    assert report["engine_cadence"]["intervals"] == 100
     assert report["join"]["longest_1pct"]["frames"] == 2
     with output.open(encoding="utf-8", newline="") as stream:
         selected = {int(row["frame"]): row for row in csv.DictReader(stream)}

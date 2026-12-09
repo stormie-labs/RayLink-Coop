@@ -321,6 +321,46 @@ def far_history(rows: list[dict[str, int]]) -> dict:
                 without_restore=window(groups[0]), restored=window(groups[1]))
 
 
+def engine_cadence(rows: list[dict[str, int]]) -> dict:
+    """Use complete start-to-start periods on the already validated common QPC clock."""
+    modulus = 1 << 32
+    if any(not 0 <= row["frame"] < modulus for row in rows):
+        raise ValueError("Expected unsigned 32-bit engine frame IDs")
+    breaks = sum(b["frame"] != (a["frame"] + 1) % modulus for a, b in zip(rows, rows[1:]))
+    if breaks:
+        return dict(discontinuities=breaks, avg_fps=None, low_1pct_fps=None,
+                    notes=["Frame IDs are discontinuous. No continuous engine rate can be inferred."])
+
+    hz = rows[0]["hz"]
+    periods = [b["start"] - a["start"] for a, b in zip(rows, rows[1:])]
+    ordered = sorted(periods)
+    n = len(ordered)
+    slow = (n + 99) // 100
+    total = sum(ordered)
+    peak = periods.index(ordered[-1])
+    row = rows[peak]
+    recorded = row["end"] - row["start"]
+
+    def ms(ticks: int) -> float:
+        return ticks * 1000 / hz
+
+    return dict(
+        notes=["Engine iteration starts include gaps between recorded spans. The last start has no following period.",
+               "Percentiles use nearest rank. Low 1% FPS is the reciprocal of the mean duration of the slowest "
+               "ceil(intervals / 100) periods in seconds. Peak ties use the first frame.",
+               "The other rankings use recorded spans. These timestamps cannot measure generated or displayed FPS."],
+        discontinuities=0, intervals=n, seconds=total / hz, mean_ms=ms(total) / n, avg_fps=n * hz / total,
+        slowest_intervals=slow, low_1pct_fps=slow * hz / sum(ordered[-slow:]),
+        percentiles_ms={name: ms(ordered[(n * rank - 1) // 1000])
+                        for name, rank in (("p50", 500), ("p95", 950), ("p99", 990), ("p999", 999))},
+        above_ms={label: sum(ticks * 10_000 > tenths * hz for ticks in periods)
+                  for label, tenths in (("16.7", 167), ("25", 250), ("33.3", 333), ("50", 500), ("100", 1000))},
+        worst=dict(frame=row["frame"], interval_ms=ms(periods[peak]), recorded_ms=ms(recorded),
+                   between_ms=ms(periods[peak] - recorded)),
+        displayed_fps=None, generated_fps=None,
+    )
+
+
 def rank_windows(rows: list[dict[str, int]]) -> dict:
     """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
@@ -382,7 +422,7 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
         typical=join_window(rows, typical),
         longest_1pct=join_window(rows, tail),
     )
-    report = dict(tail_frames=len(tail), tail_episodes=episodes(tail),
+    report = dict(engine_cadence=engine_cadence(rows), tail_frames=len(tail), tail_episodes=episodes(tail),
                   typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
                   tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3],
                   opaque=opaque, join=join)
@@ -420,7 +460,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--rank", action="store_true", help="rank observed CPU intervals and longest one percent excess, "
+    parser.add_argument("--rank", action="store_true", help="report start-to-start engine cadence, observed CPU intervals and longest one percent excess, "
                         "with join, opaque, sun and parallel Lua GC details when recorded")
     parser.add_argument("--lua-log", type=Path, help="single paired log with the matching saved CSV name, "
                         "then one Lua report. Adds observed self time and up to five nested rows as JSON. "
