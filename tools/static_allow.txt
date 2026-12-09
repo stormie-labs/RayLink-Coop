@@ -1,10 +1,10 @@
-# ceiling: 93179
+# ceiling: 93131
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
 # same commit. Re-freeze from the repository root:
 # python -B -I tools/check_static.py --root . --write-allow
-S10|engine/src/xrCoop/coop_session.cpp|@lines|3417
+S10|engine/src/xrCoop/coop_session.cpp|@lines|3370
 S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
@@ -411,8 +411,8 @@ S1|engine/src/xrCoop/coop_roles.h|@history:transitional|1
 S1|engine/src/xrCoop/coop_routes.h|@history:transitional|1
 S1|engine/src/xrCoop/coop_rules.h|@history:owner|2
 S1|engine/src/xrCoop/coop_session.cpp|@history:owner|20
-S1|engine/src/xrCoop/coop_session.cpp|@history:review|6
-S1|engine/src/xrCoop/coop_session.cpp|@history:work|9
+S1|engine/src/xrCoop/coop_session.cpp|@history:review|5
+S1|engine/src/xrCoop/coop_session.cpp|@history:work|8
 S1|engine/src/xrCoop/coop_session.h|@history:owner|8
 S1|engine/src/xrCoop/coop_session.h|@history:review|1
 S1|engine/src/xrCoop/coop_session.h|@history:work|7
@@ -1850,7 +1850,9 @@ S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; re
 S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; return true|1
 S25|gamedata/scripts/coop_mods_core.script|if cams[id] then level.remove_cam_effector(id); cams[id] = nil end|1
 S26|engine/src/Layers/xrRender/Blender_Recorder_StandartBinding.cpp|@added|10
+S26|engine/src/Layers/xrRender/FProgressive.cpp|@added|2
 S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|31
+S26|engine/src/Layers/xrRender/FVisual.cpp|@added|2
 S26|engine/src/Layers/xrRender/FTreeVisual.h|@added|5
 S26|engine/src/Layers/xrRender/HW.cpp|@added|1
 S26|engine/src/Layers/xrRender/HW.h|@added|7
@@ -1930,7 +1932,7 @@ S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
 S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|81
 S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|48
-S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|27
+S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|24
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_direct.cpp|@added|19
