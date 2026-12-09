@@ -641,6 +641,17 @@ modes.each(coop_mode, function(mode)
 		check(client.flag_on("invis"), tag .. ": invisible as the server's row says")
 		FLAGS, ACTOR = 0, 7
 		check(not client.flag_on("invis"), tag .. ": the actor's bits never say invisible")
+		REQUESTS = {}
+		click(wm, "btn_act_no_needs")
+		click(wm, "btn_act_no_part_wear")
+		check(#REQUESTS == 2 and REQUESTS[1].args.cmd == "no_needs" and REQUESTS[1].args.on == true
+			and REQUESTS[2].args.cmd == "no_part_wear" and REQUESTS[2].args.on == true,
+			tag .. ": the two new personal flags are requested from the server")
+		FLAGS = 24
+		fire("coop_debug_changed", true, 2)
+		check(dui.window() == wm and flag_row(wm, "no_needs").state.text == EN.st_coop_dbg_flag_on
+			and flag_row(wm, "no_part_wear").state.text == EN.st_coop_dbg_flag_on,
+			tag .. ": a personal flag update refreshes the same window and keeps its cursor capture")
 		-- the debug off: the window has no "Me" page, but the own god still goes off on this machine, and nothing asks the server
 		REQUESTS, PARK_CALLS = {}, 0
 		DEBUG.on = false

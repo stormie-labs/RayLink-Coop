@@ -307,6 +307,9 @@ local SE_WORLD_VARS = {
 
 local se_out = {} -- "id\0var" -> { id (host numbering), var, packed }
 local se_sig = {} -- "id\0var" -> packed value last sent / received
+function se_signature(host_id, key)
+	return se_sig[tostring(host_id) .. "\0" .. key]
+end
 local se_recent = {} -- client, "id\0var" -> { id (host numbering), var, packed, instance, at = sent }: a load may come before it reached
 local se_wait = {} -- changes for entities not here yet: { id (local), var, value, packed, until_ms }
 local se_parts_wait = {} -- latest parts for an instance whose item has not arrived

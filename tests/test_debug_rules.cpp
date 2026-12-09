@@ -126,7 +126,7 @@ TEST(debug_state_refuses_malformed)
 	CHECK(!reads(raw(1, 0, 1, 0, {}), out)); // on, but its source is "off"
 	CHECK(!reads(raw(0, 2, 1, 0, {}), out)); // off, but a source
 	CHECK(!reads(raw(0, 0, 1, 1, {{1, 1}}), out)); // off clears every flag: no rows
-	CHECK(!reads(raw(1, 1, 1, 1, {{1, 8}}), out)); // flags & ~7
+	CHECK(!reads(raw(1, 1, 1, 1, {{1, 32}}), out)); // bit outside kFlagsAll
 	CHECK(!reads(raw(1, 1, 1, 1, {{1, 0xFF}}), out));
 	CHECK(!reads(raw(1, 1, 1, 1, {{kMaxPeerSlots, 1}}), out)); // no player slot
 	CHECK(reads(raw(1, 1, 1, 1, {{8, 1}}), out)); // slot 8: a world server's 8th client
@@ -146,7 +146,7 @@ TEST(debug_state_refuses_malformed)
 	keep.serial = 99;
 	keep.rows = {{1, 1}};
 	StateMsg into = keep;
-	CHECK(!reads(raw(1, 1, 3, 1, {{1, 8}}), into));
+	CHECK(!reads(raw(1, 1, 3, 1, {{1, 32}}), into));
 	CHECK(into.on && into.serial == 99u && into.rows.size() == 1);
 }
 
@@ -160,11 +160,7 @@ TEST(debug_state_is_a_message_of_the_world_server_to_everybody)
 	CHECK(level_passes(Msg::DebugState, true, false)); // and every player, whatever level he is on
 	CHECK(link_enabled(Msg::DebugState)); // the host player gets it over the internal channel, as every client
 	CHECK(wgate::need_of(Msg::DebugState) == wgate::Need::Free); // kept, applied without a world
-<<<<<<< Updated upstream
-	CHECK_EQ(kProtocolVersion, 37u);
-=======
-	CHECK(kProtocolVersion >= 34u); // 33: session mode in Welcome (S3); 34: R32 level journal and per-object heads
->>>>>>> Stashed changes
+	CHECK(kProtocolVersion >= 37u);
 }
 
 // ============================================================================ the receiver
@@ -219,7 +215,7 @@ TEST(debug_server_state_flags)
 	CHECK_EQ(s.serial(), at_on + 1);
 	CHECK(s.set_flags(1, kFlagGod) == ServerState::FlagsResult::Same);
 	CHECK_EQ(s.serial(), at_on + 1);
-	CHECK(s.set_flags(1, 8) == ServerState::FlagsResult::BadFlags);
+	CHECK(s.set_flags(1, 32) == ServerState::FlagsResult::BadFlags);
 	CHECK(s.set_flags(kMaxPeerSlots, kFlagGod) == ServerState::FlagsResult::BadPeer);
 	CHECK(s.set_flags(kInvalidPeer, kFlagGod) == ServerState::FlagsResult::BadPeer);
 	// slot 8, a world server's 8th client, is a player slot

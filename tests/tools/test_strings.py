@@ -74,3 +74,44 @@ def test_hud_option_strings_translated(lang):
     for opt in ("compass_hud", "compass_fov"):
         need |= {MENU_OPTION_PREFIX + opt, MENU_OPTION_PREFIX + opt + "_desc"}
     assert sorted(need - table_ids(lang)) == []
+
+
+@pytest.mark.parametrize("path", [
+    TEXT / "rus" / "st_coop_hud.xml",
+    TEXT / "rus" / "st_coop_radio.xml",
+    pytest.param(ENGINE_SRC.parent / "gamedata/configs/text/rus/ui_mm_modded_exes.xml",
+                 marks=pytest.mark.skipif(not ENGINE_SRC.is_dir(), reason="engine sources are not checked out")),
+])
+def test_russian_ui_labels_use_legacy_bytes(path):
+    raw = path.read_bytes()
+    decoded = raw.decode("cp1251")
+    assert re.search(r"[А-Яа-я]", decoded), path.name
+    with pytest.raises(UnicodeDecodeError):
+        raw.decode("utf-8")
+
+    # TinyXML keeps only the low byte of numeric references in legacy mode.
+    for reference in re.findall(rb"&#(x[0-9a-fA-F]+|[0-9]+);", raw):
+        value = int(reference[1:], 16) if reference.startswith(b"x") else int(reference)
+        assert value < 128, (path.name, reference)
+
+
+def test_radio_panel_buttons_are_initializable():
+    panel = ET.parse(TEXT.parent / "ui" / "ui_coop_voice_radio.xml").getroot().find("radio")
+    for name in ("close", "minus", "plus", "power", "calibrate"):
+        text = panel.find(f"{name}/text")
+        assert text is not None and text.attrib.get("font") == "letterica16", name
+        if text.text.startswith("st_"):
+            for locale in ("eng", "rus"):
+                assert text.text in table_ids(locale), (name, locale)
+
+
+def test_walkie_uses_the_rf_receivers_icon_and_screen_transform():
+    config = (TEXT.parent / "mod_system_coop_voice_radio.ltx").read_text(encoding="ascii")
+    section = re.search(r"(?m)^\[coop_voice_walkie\]:detector_radio\s*$\n([^[]*)", config)
+    assert section is not None
+    keys = dict(re.findall(r"(?m)^([a-z_]+)\s*=\s*(.*?)\s*$", section[1]))
+    assert keys["custom_ui_func"] == "coop_voice_radio.get_device_ui"
+    assert keys["coop_voice_radio"] == "2"
+    assert {"hud", "visual", "icons_texture", "inv_grid_x", "inv_grid_y",
+            "inv_grid_width", "inv_grid_height", "custom_ui_bone",
+            "custom_ui_pos", "custom_ui_rot"}.isdisjoint(keys)

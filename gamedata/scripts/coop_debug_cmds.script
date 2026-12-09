@@ -544,6 +544,8 @@ end
 cmds.god = flag_cmd("god", "S/ui_debug_launcher.script 71 g_god", "on=1|0: immortal (G1)")
 cmds.ammo = flag_cmd("ammo", "S/ui_debug_launcher.script 72 g_unlimitedammo", "on=1|0: unlimited ammo (G2)")
 cmds.invis = flag_cmd("invis", "S/debug_cmd_list.script 1314-1329 invisible", "on=1|0: AI does not see you (A1, K31)")
+cmds.no_needs = flag_cmd("no_needs", "Co-op", "on=1|0: suspend hunger, thirst and sleep requirements")
+cmds.no_part_wear = flag_cmd("no_part_wear", "Co-op", "on=1|0: disable wear of weapon parts from shots")
 
 cmds.money = {
 	class = "self", where = "ws", player = true, args = { a = { kind = "int", min = -MAX_MONEY, max = MAX_MONEY, req = true } },

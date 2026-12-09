@@ -101,15 +101,12 @@ local function notice(text, icon, voice_nick)
 	log("%s", text)
 end
 
-<<<<<<< Updated upstream
-=======
 function voice_notice(nick)
 	nick = tostring(nick or "")
 	if nick == "" then return end
 	notice(string_format("%s %s", nick, tr("st_coop_voice_speaking", "speaking")), "coop_hud_mic", nick)
 end
 
->>>>>>> Stashed changes
 local stats = { boosters_applied = 0 }
 
 -------------------------------------------------------------------------------

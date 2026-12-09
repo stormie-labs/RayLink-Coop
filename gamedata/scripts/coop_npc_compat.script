@@ -1043,10 +1043,57 @@ end
 -------------------------------------------------------------------------------
 local next_tick = 0
 
+local client_location_types_attempted = false
+
+local function fix_client_squad_location_types()
+	if client_location_types_attempted or not P.active() then return end
+	if not coop_mode.is_player_mirror() then
+		if coop_mode.decides_world() or coop_mode.leads_here() then client_location_types_attempted = true end
+		return
+	end
+	client_location_types_attempted = true
+
+	local sim_squad_scripted = coop_util.module("sim_squad_scripted")
+	if not sim_squad_scripted then return end
+	local location_types = sim_squad_scripted.location_types
+	if type(location_types) ~= "table" then
+		report("client squad location types", "sim_squad_scripted.location_types is unavailable")
+		return
+	end
+
+	local locations_ini = ini_file("misc\\smart_terrain_masks.ltx")
+	local masks = {}
+	locations_ini:section_for_each(function(section)
+		local _, mask = locations_ini:r_line_ex(section, 0, "", "")
+		if type(section) == "string" and type(mask) == "string" and mask ~= "" then
+			masks[section] = mask
+		end
+		return false
+	end)
+	if not masks.stalker_terrain or not masks.squad_terrain then
+		report("client squad location types", "smart_terrain_masks.ltx is missing required terrain sections")
+		return
+	end
+
+	for section in pairs(location_types) do location_types[section] = nil end
+	for section, mask in pairs(masks) do location_types[section] = mask end
+	applied[#applied + 1] = "client_squad_location_types"
+end
+
+local function try_fix_client_squad_location_types()
+	local ok, err = pcall(fix_client_squad_location_types)
+	if not ok then
+		client_location_types_attempted = true
+		report("client squad location types", err)
+	end
+end
+
 local function actor_on_update()
 	local now = time_global()
 	if now < next_tick then return end
 	next_tick = now + 250
+	-- The mode layer can initialize after this callback; retry on the existing throttled update.
+	try_fix_client_squad_location_types()
 	-- whether the wrappers run where the actor is a ghost: once per game, no line per frame
 	if not host_on_told and P.host_on() and not coop_mode.actor_is_player() then
 		host_on_told = true
@@ -1063,6 +1110,7 @@ function on_game_start()
 	coop_util.add_status("coop_npc_compat", 190)
 	P = coop_npc_players
 	if not rawget(_G, "coop") then return end
+	try_fix_client_squad_location_types()
 	if not installed then
 		installed = true
 		-- for rewritten mod code: this machine is a client (its monster puppets have no AI, so no enemy)

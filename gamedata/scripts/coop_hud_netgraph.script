@@ -174,8 +174,6 @@ local function server_link()
 	return ok and type(link) == "table" and link or nil
 end
 
-<<<<<<< Updated upstream
-=======
 local function engine_frame()
 	local ok, frame = pcall(function() return tonumber(device().frame) end)
 	if not ok or not frame or frame < 0 or frame >= 4294967296 then return nil end
@@ -193,7 +191,6 @@ local function argb(a, c)
 	return GetARGB(math_max(0, math_min(255, math_floor(a + 0.5))), c[1], c[2], c[3])
 end
 
->>>>>>> Stashed changes
 -------------------------------------------------------------------------------
 -- The window
 -------------------------------------------------------------------------------

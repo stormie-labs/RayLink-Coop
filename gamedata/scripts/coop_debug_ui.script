@@ -1473,7 +1473,8 @@ function UICoopDebug:Page_me(p)
 		r.btn = self:Btn(p, "btn_act_" .. a.id, "", "ghost", function() self:OnAction(a.id) end)
 		self.actions[a.id] = r.btn
 		self.flag_rows[#self.flag_rows + 1] = r
-		flags[#flags + 1] = { w = 260, place = function(x, y, w, h, vis)
+		local row_width = (a.id == "no_needs" or a.id == "no_part_wear") and 330 or 260
+		flags[#flags + 1] = { w = row_width, place = function(x, y, w, h, vis)
 			ui:place(r.name, x, y, w - 150, h)
 			ui:place(r.dot, x + w - 146, y + floor(h / 2) - 3, 6, 6)
 			ui:place(r.state, x + w - 134, y, 54, h)
@@ -2350,10 +2351,19 @@ function toggle()
 	open()
 end
 
--- coop_debug_changed: the open window is built again for the new state, on the same page
+-- Personal flags only change the contents of the window. Reopening takes the cursor again.
 function on_state_changed()
 	if not win then return end
+	local st = client().state()
+	local operator = client().is_operator() or remote_operator()
+	if st.on == win.st.on and st.known == win.st.known and operator == win.operator then
+		win.st = st
+		win:Refresh()
+		return
+	end
+	local cursor = safe(function() return GetCursorPosition() end)
 	reopen(win.page)
+	if win and cursor then pcall(SetCursorPosition, cursor) end
 end
 
 -- a new line of the answers

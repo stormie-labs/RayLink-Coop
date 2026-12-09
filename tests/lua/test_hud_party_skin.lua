@@ -246,7 +246,7 @@ local function machine(opts)
 	end
 	local away = {}
 	for _, o in ipairs(opts.others or {}) do away[o.peer] = o.away end
-	modes.install(env.coop_mode, "hostplay", {
+	modes.install(env.coop_mode, opts.mode or "hostplay", {
 		where = function(peer) return away[peer] and "away" or "here" end,
 		hook = function(name)
 			if name == "levels.elsewhere_text" then
@@ -372,6 +372,24 @@ if HEAD then
 	end)
 	print(("== %d passed, %d failed"):format(PASSES, FAILS))
 	os.exit(FAILS == 0 and 0 or 1)
+end
+
+for _, mode in ipairs(modes.names()) do
+	if mode ~= "none" then
+		section("voice icon in the Visor party HUD (" .. mode .. ")", function()
+			local M = machine({ ini = ltx({ COMMON, GAMMA }), mode = mode, self = 1,
+				others = { { peer = 0, nick = "host", dist = 12 } } })
+			local talking = true
+			M.env.coop.voice_peer_speaking = function(peer) return talking and peer == 0 end
+			local P, rows = panel(M)
+			local voice = rows[1].voice.e
+			check(voice.visible and voice.texture == "coop_hud_mic", "the speaking peer has a microphone icon")
+			check(voice.tcolor == M.env.GetARGB(255, 125, 255, 207), "the microphone icon uses the voice color")
+			talking = false
+			P:Refresh(NOW)
+			check(not voice.visible, "the icon disappears when the peer stops speaking")
+		end)
+	end
 end
 
 local U = 768 / 1080

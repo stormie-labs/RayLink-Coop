@@ -605,6 +605,13 @@ end
 function on_game_start()
 	core.install("item_state", "mods", install_rider)
 	if not api then return end
+	core.install("item_state", "debug suppressor parts wear", function()
+		local state = core.mod("coop_mods_item_state")
+		if not state then return end
+		local mod = core.mod("z_3dss_silencer_parts_wear_patch")
+		state.guard_debug_part_wear(mod, "damage_random_part", false)
+		state.guard_debug_part_wear(mod, "wear_barrel", false)
+	end)
 	core.install("xchg_3dss", "item keys", declare_item_keys)
 	core.install("xchg_3dss", "scope prefs", install_scope_prefs)
 	install("z_3dss_gamma_camo_system", camo)

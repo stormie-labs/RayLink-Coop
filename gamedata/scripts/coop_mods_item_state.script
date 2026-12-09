@@ -1111,6 +1111,7 @@ local function walk_fresh(id)
 end
 
 local function walk_item(_, obj)
+	if not obj or not obj:is_valid() then return end
 	local id = obj:id()
 	walk_items = walk_items + 1
 	walk_fresh(id)
@@ -1244,10 +1245,7 @@ local function install_riders()
 	coop_mods_core.wrap(em, "se_flush", "item_state.riders", nil, "coop_economy_mdata",
 		{ required = true, present = not not se_flush, logged = true })
 	flush_se = assert(se_flush, "economy SE flush se_flush missing")
-	local se_sig = coop_mods_core.upvalue(em.apply_se, "se_sig")
-	coop_mods_core.wrap(em, "se_sig", "item_state.riders", nil, "coop_economy_mdata",
-		{ required = true, present = not not se_sig, logged = true })
-	local se_signatures = assert(se_sig, "economy SE signatures se_sig missing")
+	local se_signature = assert(em.se_signature, "economy SE signature reader missing")
 	em.admit(admit_riders)
 	riders_em = em
 	for _, s in ipairs(specs) do declare(s) end
@@ -1260,7 +1258,7 @@ local function install_riders()
 		local ec = coop_mods_core.mod("coop_economy_core")
 		-- SE retries write their queued value without updating the signature.
 		-- Keep the last admitted value of this instance in both save tables.
-		local packed = se_signatures[tostring(coop_mods_core.hid(id)) .. "\0" .. key]
+		local packed = se_signature(coop_mods_core.hid(id), key)
 		if packed and type(value) == "table" and packed ~= ec.pack(value) then
 			local latest = ec.unpack(packed)
 			if type(latest) == "table" and same_item(id, latest.instance, value.instance) and apply(s, id, latest) then
@@ -1445,6 +1443,20 @@ end
 local function step(name, f)
 	local ok, err = pcall(f)
 	if not ok then coop_mods_core.report("item_state", name, err) end
+end
+
+function guard_debug_part_wear(mod, name, skipped)
+	if not mod then return end
+	local core = coop_mods_core
+	local original, holder, index = core.upvalue(mod.on_game_start, name, 3)
+	if type(original) ~= "function" then return end
+	core.wrap_upvalue(original, holder, index, "debug.parts_wear." .. name, function(next_call)
+		return function(...)
+			local client = coop_debug_client
+			if client and client.active() and client.flag_on("no_part_wear") then return skipped end
+			return next_call(...)
+		end
+	end)
 end
 
 function on_game_start()

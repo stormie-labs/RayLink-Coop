@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<w>
+	<radio x="341" y="242" width="342" height="272">
+		<plate x="0" y="0" width="342" height="272" stretch="1">
+			<texture a="245" r="28" g="32" b="31">coop_hud_white</texture>
+		</plate>
+		<header x="20" y="12" width="260" height="28">
+			<text font="letterica18" r="225" g="224" b="198" vert_align="c">st_coop_radio_title</text>
+		</header>
+		<screen x="20" y="54" width="302" height="80" stretch="1">
+			<texture r="11" g="19" b="17">coop_hud_white</texture>
+		</screen>
+		<frequency x="20" y="62" width="302" height="28">
+			<text font="letterica18" r="176" g="218" b="147" align="c" vert_align="c"/>
+		</frequency>
+		<signal x="20" y="98" width="302" height="27">
+			<text font="letterica16" r="186" g="208" b="179" align="c" vert_align="c"/>
+		</signal>
+		<mic x="20" y="185" width="302" height="28">
+			<text font="letterica16" r="225" g="224" b="198" align="c" vert_align="c"/>
+		</mic>
+		<close x="290" y="10" width="34" height="31">
+			<texture>ui_button_ordinary</texture>
+			<text font="letterica16" align="c" vert_align="c">X</text>
+		</close>
+		<minus x="20" y="146" width="44" height="29">
+			<texture>ui_button_ordinary</texture>
+			<text font="letterica16" align="c" vert_align="c">-</text>
+		</minus>
+		<plus x="278" y="146" width="44" height="29">
+			<texture>ui_button_ordinary</texture>
+			<text font="letterica16" align="c" vert_align="c">+</text>
+		</plus>
+		<power x="74" y="146" width="194" height="29">
+			<texture>ui_button_ordinary</texture>
+			<text font="letterica16" align="c" vert_align="c">st_coop_radio_power</text>
+		</power>
+		<calibrate x="88" y="226" width="166" height="30">
+			<texture>ui_button_ordinary</texture>
+			<text font="letterica16" align="c" vert_align="c">st_coop_radio_calibrate</text>
+		</calibrate>
+	</radio>
+</w>

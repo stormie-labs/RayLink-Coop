@@ -3,7 +3,8 @@
 	Anomaly Coop - the co-op window of the main menu, gamedata\scripts\coop_menu.script
 	"Chronicle + map": the games on the left, the art of a level over the
 	whole screen, the title, Play and a tile with the map; the tile opens into the whole map with the route of the saves, and a
-	timeline of the saves comes in from the right, to go back to any of them. At the bottom the status and the way to a friend.
+	timeline of the saves comes in from the right, to go back to any of them. In a session, the player rail also controls each
+	teammate's local voice playback volume.
 
 	This file is the logic: what is on the screen and when, the session, the animation. It holds no look: every colour, font,
 	art rule, duration and layout number comes from the theme (coop_menu_theme.script in the pack's layer, coop_menu_theme_base
@@ -19,6 +20,7 @@
 	Engine API used (coop_script.cpp), all plain C functions that answer nil/false on bad input:
 		coop.session_info()  coop.host(port)  coop.host_when_ready(port | nil)  coop.connect(addr)
 		coop.disconnect()    coop.prepare_session() (at every open: a session may start from here)
+		coop.voice_player_volume(peer) / coop.voice_set_player_volume(peer, 0..200) (local playback only)
 	Generic UI of the engine that an old exe may lack; the window checks, and shows less:
 		RegisterFont(name, texture_base[, shader])  GetFontByName(name)   stock fonts instead
 		CUIWindow:SetClipChildren(bool)                                   no opening animation: the map just appears
@@ -73,6 +75,7 @@ function tr(id, ...)
 			return tostring(args[i] == nil and "" or args[i])
 		end)
 	end
+
 	return s
 end
 
@@ -211,9 +214,24 @@ function player_rows(info)
 		if p.is_host then tags[#tags + 1] = tr("st_coop_menu_host") end
 		if p.joined == false then tags[#tags + 1] = tr("st_coop_menu_joining") end
 		if not p.is_self then tags[#tags + 1] = tr("st_coop_menu_ms", math.floor(tonumber(p.rtt) or 0)) end
-		out[#out + 1] = { nick = plain(p.nick or "?"), sub = table.concat(tags, ", ") }
+		local peer = tonumber(p.id)
+		local volume = nil
+		if peer and api and type(api.voice_player_volume) == "function" then
+			local current = api.voice_player_volume(peer)
+			if type(current) == "number" then volume = max(0, min(200, floor(current + 0.5))) end
+		end
+
+		out[#out + 1] = { nick = plain(p.nick or "?"), sub = table.concat(tags, ", "), peer = peer, voice_volume = volume }
 	end
 	return out
+end
+
+local function voice_slider_visual(self, row, value)
+	if not row.volume_fill then return end
+	local fraction = max(0, min(200, tonumber(value) or 100)) / 200
+	local knob_size = 8
+	self.ui:place(row.volume_fill, row.volume_x, row.volume_y, row.volume_w * fraction, 2)
+	self.ui:place(row.volume_knob, row.volume_x + (row.volume_w - knob_size) * fraction, row.volume_y - 3, knob_size, knob_size)
 end
 
 -- Real time for the window: time_global() stands still in the paused in-game main menu.
@@ -616,6 +634,25 @@ function UICoopMenu:BuildRail()
 		set_shown(row.hist_line, false)
 		row.btn = self.ui:hit(root, 0, 0, R.pick_w, R.row_h, "btn_row_" .. i)
 		row.btn_hist = self.ui:hit(root, R.hist_x, hy, R.hist_w, R.hist_h, "btn_hist_" .. i)
+		row.volume_track = self.ui.xml:InitTrackBar("tpl_voice_track", root)
+		self.ui:place(row.volume_track, R.text_x, R.row_h - 13, R.pick_w - R.text_x - R.pad, 12)
+		row.volume_track:SetStep(1)
+		row.volume_track:SetOptFBounds(0, 200)
+		row.volume_track:SetFValue(100)
+		if type(row.volume_track.SetNativeVisuals) == "function" then
+			row.volume_track:SetNativeVisuals(false)
+		end
+		row.volume_x, row.volume_y, row.volume_w = R.text_x, R.row_h - 8, R.pick_w - R.text_x - R.pad
+		row.volume_rail = self.ui:box(root, row.volume_x, row.volume_y, row.volume_w, 2, "line")
+		row.volume_fill = self.ui:box(root, row.volume_x, row.volume_y, row.volume_w / 2, 2, "accent")
+		row.volume_knob = self.ui:box(root, row.volume_x + row.volume_w / 2, row.volume_y - 3, 8, 8, "accent_hi")
+		voice_slider_visual(self, row, 100)
+		row.volume_rail:Show(false)
+		row.volume_fill:Show(false)
+		row.volume_knob:Show(false)
+		row.volume_track:Show(false)
+		row.volume_track:Enable(false)
+		self:Register(row.volume_track, "voice_volume_" .. i)
 		local slot = i
 		self.ui:on_hover(row.btn_hist, function(on) self:PaintHist(self.rows[slot], on) end)
 		root:Show(false)
@@ -1216,13 +1253,42 @@ function UICoopMenu:BindRail(info)
 		if item then
 			if players then
 				row.title:SetText(item.nick)
-				row.sub:SetText(item.sub)
+				row.base_sub = item.sub
+				local show_volume = item.peer ~= nil and item.voice_volume ~= nil
+					and api and type(api.voice_set_player_volume) == "function"
+				if show_volume then
+					if row.volume_peer ~= item.peer or row.volume_value ~= item.voice_volume then
+						row.volume_track:SetFValue(item.voice_volume)
+					end
+					voice_slider_visual(self, row, item.voice_volume)
+					row.volume_peer, row.volume_value = item.peer, item.voice_volume
+					row.sub:SetText(item.sub .. "  |  " .. tr("st_coop_menu_voice_volume", tostring(item.voice_volume)))
+					row.volume_rail:Show(true)
+					row.volume_fill:Show(true)
+					row.volume_knob:Show(true)
+					row.volume_track:Show(true)
+					row.volume_track:Enable(true)
+				else
+					row.volume_peer, row.volume_value = nil, nil
+					row.sub:SetText(item.sub)
+					row.volume_rail:Show(false)
+					row.volume_fill:Show(false)
+					row.volume_knob:Show(false)
+					row.volume_track:Show(false)
+					row.volume_track:Enable(false)
+				end
 				set_shown({ row.patch, row.hist_ico, row.hist_n }, false)
 				row.btn:Enable(false)
 				row.btn_hist:Enable(false)
 			else
 				row.selected = item.id == self.sel_id
 				row.has_hist = true
+				row.volume_peer, row.volume_value = nil, nil
+				row.volume_rail:Show(false)
+				row.volume_fill:Show(false)
+				row.volume_knob:Show(false)
+				row.volume_track:Show(false)
+				row.volume_track:Enable(false)
 				row.title:SetText(item.title)
 				local sub = item.level_text and (item.level_text .. ", ") or ""
 				row.sub:SetText(sub .. G.day_time_text(item.stamp or item.last_played or item.created))
@@ -1240,6 +1306,13 @@ function UICoopMenu:BindRail(info)
 			end
 			row.player = players
 			self:PaintRow(row)
+		else
+			row.volume_peer, row.volume_value = nil, nil
+			row.volume_rail:Show(false)
+			row.volume_fill:Show(false)
+			row.volume_knob:Show(false)
+			row.volume_track:Show(false)
+			row.volume_track:Enable(false)
 		end
 	end
 	set_shown(self.rail_corners, shown_sel ~= nil)
@@ -1730,6 +1803,7 @@ end
 function UICoopMenu:Tick(now)
 	if now == self.last_tick then return end -- the engine updates a dialog of the main menu twice per frame
 	self.last_tick = now
+	self:UpdateVoiceVolumes()
 	self:StepData(now)
 	self:AnimHero(now)
 	self:AnimMap(now)
@@ -1745,6 +1819,26 @@ function UICoopMenu:Tick(now)
 		end
 	else
 		self.ui:hover()
+	end
+end
+
+function UICoopMenu:UpdateVoiceVolumes()
+	if not self.rail_players or not api or type(api.voice_set_player_volume) ~= "function" then return end
+	for _, row in ipairs(self.rows) do
+		if row.volume_peer ~= nil and row.volume_track:IsShown() then
+			local value = max(0, min(200, floor(row.volume_track:GetFValue() + 0.5)))
+			voice_slider_visual(self, row, value)
+			if value ~= row.volume_value then
+				if api.voice_set_player_volume(row.volume_peer, value) then
+					row.volume_value = value
+					row.sub:SetText(row.base_sub .. "  |  " .. tr("st_coop_menu_voice_volume", tostring(value)))
+				else
+					row.volume_track:SetFValue(row.volume_value)
+					voice_slider_visual(self, row, row.volume_value)
+					log("! could not set voice volume for peer %s", tostring(row.volume_peer))
+				end
+			end
+		end
 	end
 end
 
@@ -1853,7 +1947,9 @@ end
 
 function UICoopMenu:players_key(info)
 	local t = {}
-	for i, r in ipairs(player_rows(info)) do t[i] = r.nick .. "|" .. r.sub end
+	for i, r in ipairs(player_rows(info)) do
+		t[i] = tostring(r.peer or "") .. "|" .. r.nick .. "|" .. r.sub .. "|" .. tostring(r.voice_volume or "")
+	end
 	return table.concat(t, "\n")
 end
 

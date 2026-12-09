@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+    <string id="kb_coop_radio_talk"><text>Кооп: передача по радио (по умолчанию Insert)</text></string>
+    <string id="kb_coop_radio_panel"><text>Кооп: управление рацией (по умолчанию Home)</text></string>
+    <string id="st_coop_radio_title"><text>Рация</text></string>
+    <string id="st_coop_radio_item"><text>Рабочая рация</text></string>
+    <string id="st_coop_radio_item_desc"><text>Исправная портативная рация для связи по всей Зоне. Экипируйте её в слот детектора и настройте частоту в панели рации.</text></string>
+    <string id="st_coop_radio_walkie"><text>Рация</text></string>
+    <string id="st_coop_radio_rf"><text>RF-приёмник</text></string>
+    <string id="st_coop_radio_power"><text>Питание</text></string>
+    <string id="st_coop_radio_calibrate"><text>Калибровка микрофона</text></string>
+    <string id="st_coop_radio_no_device"><text>Нет радиоустройства</text></string>
+    <string id="st_coop_radio_no_signal"><text>Нет сигнала</text></string>
+    <string id="st_coop_radio_off"><text>Рация выключена</text></string>
+    <string id="st_coop_radio_saved"><text>Микрофон откалиброван</text></string>
+    <string id="st_coop_radio_calibration_noise"><text>Сохраняйте тишину</text></string>
+    <string id="st_coop_radio_calibration_speech"><text>Говорите обычным голосом</text></string>
+    <string id="st_coop_radio_mic_unavailable"><text>Речь не распознана. Проверьте микрофон.</text></string>
+    <string id="st_coop_radio_hud_tx"><text>РАДИО TX</text></string>
+    <string id="st_coop_radio_hud_rx"><text>РАДИО RX</text></string>
+    <string id="ui_mm_coop_coop_player_voice_radio_volume"><text>Громкость радио</text></string>
+    <string id="ui_mm_coop_coop_player_voice_radio_volume_desc"><text>Громкость речи и помех из динамика радиоустройства.</text></string>
+    <string id="ui_mm_coop_coop_player_voice_radio_noise"><text>Громкость радиопомех</text></string>
+    <string id="ui_mm_coop_coop_player_voice_radio_noise_desc"><text>Громкость шипения и треска. Качество сигнала по-прежнему влияет на приём.</text></string>
+</string_table>

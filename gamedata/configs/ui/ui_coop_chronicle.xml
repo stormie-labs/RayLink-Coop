@@ -9,7 +9,8 @@
        tpl_text_*  text: left / centred / right on one line, m = several lines from the top
        tpl_none    a button that is never seen: the look and the hover are statics of the script (a 3-state button keeps the size of
                    its template for its own textures, SetWndRect does not reach them)
-       tpl_edit_*  an edit box without a frame (no <texture>: no frame line); the field under it is the script's -->
+       tpl_edit_*  an edit box without a frame (no <texture>: no frame line); the field under it is the script's
+       tpl_voice_track  the local playback-volume slider on each in-session player row -->
 <w>
 	<tpl_box x="0" y="0" width="8" height="8" stretch="1"><texture>coop_menu_white</texture></tpl_box>
 	<tpl_image x="0" y="0" width="8" height="8" stretch="1"/>
@@ -21,6 +22,7 @@
 	<tpl_text_m x="0" y="0" width="8" height="8"><text complex_mode="1" align="l" vert_align="t" font="letterica16"></text></tpl_text_m>
 
 	<tpl_none x="0" y="0" width="8" height="8" stretch="1"><texture>coop_menu_none</texture></tpl_none>
+	<tpl_voice_track x="0" y="0" width="100" height="12" step="1.0"/>
 
 	<tpl_edit_address x="0" y="0" width="8" height="8" max_symb_count="64"><text x="0" vert_align="c" font="letterica18"></text></tpl_edit_address>
 	<tpl_edit_title x="0" y="0" width="8" height="8" max_symb_count="48"><text x="0" vert_align="c" font="letterica18"></text></tpl_edit_title>

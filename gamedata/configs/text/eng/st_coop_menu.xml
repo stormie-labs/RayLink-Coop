@@ -64,6 +64,9 @@
 	<string id="st_coop_menu_ms">
 		<text>%s ms</text>
 	</string>
+	<string id="st_coop_menu_voice_volume">
+		<text>Volume %s%</text>
+	</string>
 	<string id="st_coop_menu_nobody">
 		<text>Nobody else yet.</text>
 	</string>

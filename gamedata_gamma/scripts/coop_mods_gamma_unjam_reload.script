@@ -274,6 +274,10 @@ end
 function on_game_start()
 	core.install("item_state", "mods", install_rider)
 	if not api then return end
+	core.install("item_state", "debug parts wear", function()
+		local state = core.mod("coop_mods_item_state")
+		if state then state.guard_debug_part_wear(core.mod(JAM), "calculate_damage") end
+	end)
 	local ok, later = core.install("mags", "install_wpo", install_swap)
 	pending = ok and later == true
 	if #installed == 0 and not pending and not core.mod(JAM) then return end

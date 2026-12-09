@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$')]
-    [string]$Version = '0.73.0-dev-kenzu',
+    [string]$Version = '0.73.27-dev-kenzu-radio-wheel',
     [string]$EngineRoot = '',
     [string]$Python = ''
 )

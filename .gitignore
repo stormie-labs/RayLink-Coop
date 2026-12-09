@@ -22,6 +22,7 @@ __pycache__/
 /*.odt
 !/README.md
 !/README.ru.md
+!/TZ.md
 /docs/*
 !/docs/COOP_API.md
 !/docs/debug.md

@@ -216,7 +216,7 @@ L17|gamedata/scripts/coop_mods_item_state.script|if routes[p.id] ~= nil and rout
 L17|gamedata/scripts/coop_mods_item_state.script|if t.n > 0 and coop_mods_core.to_host("wpo_eval", t) then|1
 L17|gamedata/scripts/coop_mods_item_state.script|local on_imd = coop_mods_core.find_local(em, "on_imd")|1
 L17|gamedata/scripts/coop_mods_item_state.script|local se_flush = coop_mods_core.find_local(em, "se_flush")|1
-L17|gamedata/scripts/coop_mods_item_state.script|local se_sig = coop_mods_core.upvalue(em.apply_se, "se_sig")|1
+L17|gamedata/scripts/coop_mods_item_state.script|local original, holder, index = core.upvalue(mod.on_game_start, name, 3)|1
 L17|gamedata/scripts/coop_mods_items.script|core.on("corpse_dropped", function(t, from)|1
 L17|gamedata/scripts/coop_mods_items.script|core.on("corpse_loot", function(t, from)|1
 L17|gamedata/scripts/coop_mods_items.script|core.on("stash_book", function(t, from)|1

@@ -725,6 +725,36 @@ end
 -------------------------------------------------------------------------------
 -- Start
 -------------------------------------------------------------------------------
+local function install_debug_needs()
+	local difficulty = core.mod("game_difficulties")
+	if not difficulty or type(difficulty.get_game_factor) ~= "function" then return end
+	local mods = { sleep = core.mod("actor_status_sleep"), thirst = core.mod("actor_status_thirst") }
+	local applied, next_check = false, 0
+	local function apply(disabled)
+		if not disabled and not applied then return end
+		applied = disabled
+		for name, mod in pairs(mods) do
+			if type(mod.toggle_feature) == "function" then
+				mod.toggle_feature(not disabled and difficulty.get_game_factor(name))
+			end
+		end
+	end
+	local function refresh()
+		local client = coop_debug_client
+		apply(client and client.active() and client.flag_on("no_needs") or false)
+	end
+	RegisterScriptCallback("coop_debug_changed", refresh)
+	RegisterScriptCallback("actor_on_first_update", refresh)
+	RegisterScriptCallback("actor_on_update", function()
+		if not applied then return end
+		local now = time_global()
+		if now < next_check then return end
+		next_check = now + 500
+		refresh()
+	end)
+	RegisterScriptCallback("actor_on_net_destroy", function() apply(false) end)
+end
+
 -- on_game_start must not throw (axr_main runs them in one unprotected loop).
 function on_game_start()
 	if not rawget(_G, "coop") then return end
@@ -734,6 +764,7 @@ function on_game_start()
 	core.install("fixes", "game_relations", guard_relations)
 	core.install("fixes", "level_environment", install_level_environment)
 	core.install("fixes", "install_sleep", install_sleep)
+	core.install("fixes", "debug_needs", install_debug_needs)
 	core.install("fixes", "dialogs", attach_true_isg, { stock = "dialogs", required = false })
 	core.install("fixes", "dialogs_lostzone", attach_squad_enemy, { stock = "dialogs_lostzone", required = false })
 	core.install("fixes", "dialogs_lostzone ISG", attach_isg_check, { stock = "dialogs_lostzone", required = false })

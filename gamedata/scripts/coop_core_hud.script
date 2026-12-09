@@ -595,10 +595,7 @@ function UICoopParty:AddRows(want)
 		r.measure_s:Show(false)
 		for _, p in ipairs(r.pulses or EMPTY) do p.e:Show(false) end
 		if r.head then r.head.e:Show(false) end
-<<<<<<< Updated upstream
-=======
 		r.voice.e:Show(false)
->>>>>>> Stashed changes
 		r.beats = {}
 		pcall(function() r.arrow.e:EnableHeading(true) end)
 		pcall(function() r.name.e:SetEllipsis(true) end)
@@ -666,10 +663,7 @@ function UICoopParty:LayoutRow(r)
 	-- turned (heading): the box stays square in units, the engine squeezes it across
 	put(r.arrow, 0, 0, uy(S.arrow), uy(S.arrow))
 	put(r.host, 0, uy(S.star_y), ux(m, S.star), uy(S.star))
-<<<<<<< Updated upstream
-=======
 	put(r.voice, 0, 0, ux(m, 12), uy(12))
->>>>>>> Stashed changes
 	local star, needle = self:Tex("host_star"), self:Tex("needle")
 	if star then set_tex(r.host, star) end
 	if needle then set_tex(r.arrow, needle) end
@@ -934,19 +928,16 @@ function UICoopParty:Fill(r, v, tg)
 	if v.host then
 		put(r.host, x + ux(m, S.star_gap), uy(S.star_y))
 		x = x + ux(m, S.star_gap + S.star)
-<<<<<<< Updated upstream
-=======
 	end
 	local api = rawget(_G, "coop")
-	local talking = api and api.voice_speaking and v.avatar and api.voice_speaking(v.avatar) or false
+	local talking = api and api.voice_peer_speaking and v.peer and api.voice_peer_speaking(v.peer) or false
 	show(r.voice, talking)
 	if talking then
 		local mic = "coop_hud_mic"
 		set_tex(r.voice, mic)
-		tint(r.voice, argb(255, 0x7dffcf))
+		color(r.voice, GetARGB(255, 125, 255, 207))
 		put(r.voice, x + ux(m, 3), uy(S.nick_y + 1), ux(m, 12), uy(12))
 		x = x + ux(m, 17)
->>>>>>> Stashed changes
 	end
 	-- the metres end at 222 px (tabular digits), never over the nick; a long text (a map, "loading") pushes the arrow on
 	local dist = place_text(v) or ""

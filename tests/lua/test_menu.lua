@@ -28,7 +28,7 @@ do
 	local plain_xml = CScriptXmlInit
 	function CScriptXmlInit()
 		local x = plain_xml()
-		for _, fn in ipairs({ "InitFrame", "InitStatic", "InitTextWnd", "Init3tButton", "InitEditBox", "InitScrollView" }) do
+		for _, fn in ipairs({ "InitFrame", "InitStatic", "InitTextWnd", "Init3tButton", "InitEditBox", "InitScrollView", "InitTrackBar" }) do
 			local f = x[fn]
 			x[fn] = function(self, path, parent)
 				USED_PATHS[path] = true
@@ -225,6 +225,11 @@ local pl = m.player_rows({ players = {
 	{ id = 0, nick = "boss", is_host = true, rtt = 44.6 },
 	{ id = 2, nick = "new", joined = false, rtt = 80 } } })
 check(pl[1].nick == "me" and pl[1].sub == "you" and pl[2].sub == "host, 44 ms" and pl[3].sub == "joining, 80 ms", "player rows: who and the ping")
+check(pl[1].peer == 1 and pl[1].voice_volume == nil, "player rows keep the peer id and hide volume until the engine exposes it")
+coop.voice_player_volume = function(peer) return peer == 1 and 37.5 or 100 end
+local with_volume = m.player_rows({ players = { { id = 1, nick = "me" } } })
+check(with_volume[1].voice_volume == 38, "player rows round and clamp the local voice volume")
+coop.voice_player_volume = nil
 check(m.player_rows({ players = { { nick = "a%c[red]", is_self = true } } })[1].nick:find("%", 1, true) == nil, "a nick cannot inject text formatting")
 
 print("== coop_menu: status line (kind, texts)")
