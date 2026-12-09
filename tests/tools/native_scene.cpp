@@ -12,6 +12,7 @@ using namespace dx12::scene;
 using Microsoft::WRL::ComPtr;
 #define CHECK(x) do { if (!(x)) { std::printf("failed %d: %s\n", __LINE__, #x); return 1; } } while (false)
 #define OK(x) do { const HRESULT result = (x); if (FAILED(result)) { std::printf("0x%08lx ", static_cast<unsigned long>(result)); CHECK(false); } } while (false)
+#include "native_scene_position.inl"
 int main(int argc, char** argv)
 {
     ComPtr<IDXGIFactory4> factory;
@@ -1184,5 +1185,6 @@ int main(int argc, char** argv)
         OK(recorder.Discard());
     }
     CHECK(!GetModuleHandleW(L"d3d11on12.dll") && !GetModuleHandleW(L"d3d11.dll"));
+    CHECK(PositionOnlyMesh(device.Get(),queue.Get()) == 0);
     std::puts("Native scene compute, material sampling, indexed and linear draws passed");
 }
