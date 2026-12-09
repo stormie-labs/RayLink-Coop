@@ -61,6 +61,11 @@ psi_storm_manager = { CPsiStormManager = CPsi, get_psi_storm_manager = function(
 
 dofile("tests/lua/support/modes.lua").live(load_script_file("coop_mode"))
 load_coop_main()
+local RADIO_EVENTS = {}
+coop.voice_radio_set_events = function(emission, psi_storm)
+	RADIO_EVENTS[#RADIO_EVENTS + 1] = { emission = emission, psi_storm = psi_storm }
+	return true
+end
 coop_main.on_game_start()
 coop_env.on_game_start()
 coop_route.on_game_start() -- the tick service runs the emission tick
@@ -80,6 +85,8 @@ end
 
 print("== joining at second 130 of the emission")
 host_state({ s = true, sg = 1300, p = false, pg = 0, tf = 10, c = false })
+check(RADIO_EVENTS[#RADIO_EVENTS].emission and not RADIO_EVENTS[#RADIO_EVENTS].psi_storm,
+	"publishes the host's active emission to the radio authority")
 tick(1)
 check(sm.started == true, "the mirror runs")
 for _, name in ipairs({ "beginning", "siren", "impact", "1stwavesnd", "1stwave" }) do
@@ -89,14 +96,20 @@ check(not played("quake20") and not played("quake100"), "the quake is coop_env's
 check(played("rumble"), "the rumble that is on now is started")
 check(not played("2ndwavesnd"), "what is still to come stays to come")
 host_state({ s = true, sg = 1570, p = false, pg = 0, tf = 10, c = false })
+check(RADIO_EVENTS[#RADIO_EVENTS].emission and not RADIO_EVENTS[#RADIO_EVENTS].psi_storm,
+	"keeps the active emission state while phase snapshots refresh")
 tick(1)
 check(played("2ndwavesnd"), "and plays at its moment")
 
 print("== from the start")
 host_state({ s = false, sg = 0, p = false, pg = 0, tf = 6, c = true })
+check(not RADIO_EVENTS[#RADIO_EVENTS].emission and not RADIO_EVENTS[#RADIO_EVENTS].psi_storm,
+	"publishes the end of the last world event")
 tick(1)
 PLAYED = {}
 host_state({ s = true, sg = 10, p = false, pg = 0, tf = 10, c = false })
+check(RADIO_EVENTS[#RADIO_EVENTS].emission and not RADIO_EVENTS[#RADIO_EVENTS].psi_storm,
+	"publishes event restarts without a local tick")
 tick(1)
 check(played("beginning"), "a client there from the start gets the beginning")
 host_state({ s = false, sg = 0, p = false, pg = 0, tf = 6, c = true })
@@ -105,7 +118,14 @@ tick(1)
 print("== psi storm")
 PLAYED = {}
 host_state({ s = false, sg = 0, p = true, pg = 600, tf = 10, c = false })
+check(not RADIO_EVENTS[#RADIO_EVENTS].emission and RADIO_EVENTS[#RADIO_EVENTS].psi_storm,
+	"publishes psi-storm state independently from the emission")
 tick(1)
 check(pm.started == true and not played("psi_beginning") and not played("psi_siren"), "joining a minute in: no beginning, no siren")
+coop_env.set_policy({ reaches_here = function() return false end })
+host_state({ s = true, sg = 700, p = true, pg = 700, tf = 10, c = false })
+check(not RADIO_EVENTS[#RADIO_EVENTS].emission and not RADIO_EVENTS[#RADIO_EVENTS].psi_storm,
+	"does not route event hopping to a map outside the event area")
+coop_env.set_policy({})
 
 print(string.format("%d passed, %d failed", PASSES, FAILS))
