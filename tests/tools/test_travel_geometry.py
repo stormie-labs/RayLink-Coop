@@ -23,7 +23,8 @@ def test_level_marks_require_closed_inputs_and_the_same_level():
         unit.write_text(code, encoding="utf-8")
         for dx12 in (False, True):
             flags = " /DRAYLINK_DX12" if dx12 else ""
-            exe = build(work, "cl /nologo /std:c++17 /EHsc" + flags, [unit], work / "load.exe",
+            target = work / ("load_dx12.exe" if dx12 else "load_legacy.exe")
+            exe = build(work, "cl /nologo /std:c++17 /EHsc" + flags, [unit], target,
                         [layers / "xrRenderDX12"])
             for timing in ("0", "1") if dx12 else ("0",):
                 env = dict(os.environ, RAYLINK_DX12_SHADER_TIMINGS=timing)
