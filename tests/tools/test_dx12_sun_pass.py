@@ -18,9 +18,10 @@ def test_sun_depth_capture_and_restore_contract():
 STUB = r"""
 #include <cassert>
 #include <chrono>
-#include "ShadowMode.h"
 #include <vector>
 using u32=unsigned;
+namespace R_dsgraph { using RenderQueueArray=int; }
+#include "QueueDraw.h"
 constexpr bool FALSE=false;
 constexpr int Fidentity=1, rsGrassShadow=1, ps_r_sun_quality=4;
 namespace dx12::scene { struct Image {}; }
@@ -51,12 +52,18 @@ struct CDSGraphManager {
         }
     } RGraph;
     int draws=0;
-    void r_dsgraph_render_graph(int& q,int priority,bool clear,bool stat,R_dsgraph::ShadowMode mode){
-        assert(&q==&RGraph.mapStaticPasses && !priority && clear && stat && mode==R_dsgraph::ShadowMode::Sun);
-        draws=1;
-    }
-    void r_dsgraph_render_dynamic(int priority){assert(!priority && draws==1);draws=2;}
+    void r_dsgraph_render_dynamic(int priority);
 };
+int* submitted=nullptr;
+void R_dsgraph::DrawQueues(int& q,u32 priority,bool clear,bool stat,ShadowMode mode,dx12::QueueSort* pending){
+    assert(!submitted && !priority && clear && stat && mode==ShadowMode::Sun && !pending);
+    submitted=&q;
+}
+void CDSGraphManager::r_dsgraph_render_dynamic(int priority){
+    assert(!priority && submitted==&RGraph.mapStaticPasses);
+    submitted=nullptr;
+    draws=2;
+}
 struct cascade {
     int size=0,xform=8,cull_xform=8;
     bool reset_chain=true;

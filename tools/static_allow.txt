@@ -1,4 +1,4 @@
-# ceiling: 93253
+# ceiling: 93216
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -1883,8 +1883,8 @@ S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|55
 S26|engine/src/Layers/xrRender/gifPlayer.cpp|@added|7
 S26|engine/src/Layers/xrRender/lights_render.cpp|@added|3
 S26|engine/src/Layers/xrRender/r__dsgraph_build.cpp|@added|24
-S26|engine/src/Layers/xrRender/r__dsgraph_manager.h|@added|2
-S26|engine/src/Layers/xrRender/r__dsgraph_render.cpp|@added|27
+S26|engine/src/Layers/xrRender/r__dsgraph_manager.h|@added|1
+S26|engine/src/Layers/xrRender/r__dsgraph_render.cpp|@added|13
 S26|engine/src/Layers/xrRender/r__dsgraph_types.h|@added|2
 S26|engine/src/Layers/xrRender/r__screenshot.cpp|@added|23
 S26|engine/src/Layers/xrRender/r_constants.cpp|@added|4
