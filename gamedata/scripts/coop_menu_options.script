@@ -91,6 +91,7 @@ local function seed_defaults()
 	seed_option(cfg, "voice_input", "-1")
 	seed_option(cfg, "voice_output", "-1")
 	seed_option(cfg, "voice_mic_volume", 100)
+	seed_option(cfg, "voice_rnnoise", false)
 	seed_option(cfg, "voice_key", 47)
 	seed_option(cfg, "compass_fov", "160")
 	seed_option(cfg, "hud_parallax_strength", 100)
@@ -138,6 +139,8 @@ function build_page()
 				{ id = "voice_threshold", type = "track", val = 2, min = 100, max = 5000, step = 100, def = 650 },
 				{ id = "voice_input", type = "list", val = 0, def = "-1", no_str = true, content = device_choices("input") },
 				{ id = "voice_mic_volume", type = "track", val = 2, min = 0, max = 200, step = 5, def = 100 },
+				{ id = "voice_global_boost_note", type = "desc", text = "st_coop_voice_global_boost", clr = { 255, 200, 200, 200 } },
+				check("voice_rnnoise", "coop_voice_rnnoise"),
 				{ id = "voice_output", type = "list", val = 0, def = "-1", no_str = true, content = device_choices("output") },
 				check("voice_test", "coop_voice_loopback"),
 				flag("voice_hud", true),
@@ -255,12 +258,14 @@ local function apply_voice_settings()
 	local input = tonumber(player_value("voice_input", "-1")) or -1
 	local output = tonumber(player_value("voice_output", "-1")) or -1
 	local mic_volume = tonumber(player_value("voice_mic_volume", 100, 2)) or 100
+	local rnnoise = player_flag("voice_rnnoise", false) and 1 or 0
 	voice_command("coop_voice_mode", math.min(1, math.max(0, mode)))
 	voice_command("coop_voice_key", math.min(255, math.max(1, key)))
 	voice_command("coop_voice_threshold", math.min(10000, math.max(0, threshold)))
 	voice_command("coop_voice_input", math.min(255, math.max(-1, input)))
 	voice_command("coop_voice_output", math.min(255, math.max(-1, output)))
 	voice_command("coop_voice_mic_volume", math.min(200, math.max(0, mic_volume)))
+	voice_command("coop_voice_rnnoise", rnnoise)
 end
 
 local function on_option_change() apply_player_flags(); apply_voice_settings() end

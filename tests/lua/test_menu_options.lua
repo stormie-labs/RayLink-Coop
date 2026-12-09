@@ -132,6 +132,13 @@ check(ids.voice_mic_volume and ids.voice_mic_volume.type == "track" and ids.voic
 	and ids.voice_mic_volume.max == 200 and ids.voice_mic_volume.def == 100,
 	"microphone gain is adjustable from 0 to 200% in the co-op options")
 check(types.coop_voice_mic_volume == "Integer", "engine registers microphone gain as an integer console variable")
+check(ids.voice_rnnoise and ids.voice_rnnoise.type == "check" and ids.voice_rnnoise.cmd == "coop_voice_rnnoise"
+	and ids.voice_rnnoise.bool_to_num == true,
+	"RNNoise has a boolean option bound to its integer console variable")
+check(types.coop_voice_rnnoise == "Integer", "engine registers RNNoise as an integer console variable")
+check(ids.voice_global_boost_note and ids.voice_global_boost_note.type == "desc"
+	and ids.voice_global_boost_note.text == "st_coop_voice_global_boost",
+	"the options page explains the global voice boost")
 for _, lang in ipairs({ "eng", "rus" }) do
 	local fh = assert(io.open("gamedata/configs/text/" .. lang .. "/st_coop_hud.xml", "rb"))
 	local src = fh:read("*a")
@@ -139,6 +146,11 @@ for _, lang in ipairs({ "eng", "rus" }) do
 	check(src:find('id="ui_mm_coop_coop_player_voice_mic_volume"', 1, true) ~= nil
 		and src:find('id="ui_mm_coop_coop_player_voice_mic_volume_desc"', 1, true) ~= nil,
 		lang .. ": microphone-gain control has translated label and description")
+	check(src:find('id="ui_mm_coop_coop_player_voice_rnnoise"', 1, true) ~= nil
+		and src:find('id="ui_mm_coop_coop_player_voice_rnnoise_desc"', 1, true) ~= nil,
+		lang .. ": RNNoise control has translated label and description")
+	check(src:find('id="st_coop_voice_global_boost"', 1, true) ~= nil,
+		lang .. ": the global voice boost has a translated note")
 end
 -- The co-op name is the launcher profile's: the launcher sets coop_nick at every start (-coop_nick, user.ltx), so a field here
 -- could not keep what was typed. The page says where the name comes from instead.

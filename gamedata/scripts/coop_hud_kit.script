@@ -5,7 +5,7 @@
 	engine only when the value changes.
 
 	Widgets:
-		argb(a, rgb) -> color     alpha 0..255 rounded and clamped, rgb = { r, g, b }
+		argb(a, rgb) -> color     alpha 0..255 rounded and clamped, rgb = { r, g, b } or packed ARGB
 		el(e[, x, y, w, h]) -> widget   { e = e }; x, y, w, h: where the window stands already (put skips that place)
 		put(t, x, y[, w, h])      position, and size when w is given
 		show(t, on)               shown or hidden by the widget's own flag (any value of `on` counts as a boolean)
@@ -45,7 +45,12 @@ local C_SHADOW = { 0, 0, 0 }
 -- Widgets
 -------------------------------------------------------------------------------
 function argb(a, rgb)
-	return GetARGB(math_max(0, math_min(255, math_floor(a + 0.5))), rgb[1], rgb[2], rgb[3])
+	local alpha = math_max(0, math_min(255, math_floor(a + 0.5)))
+	if type(rgb) == "number" then
+		local packed = math_floor(rgb % 4294967296)
+		return GetARGB(alpha, math_floor(packed / 65536) % 256, math_floor(packed / 256) % 256, packed % 256)
+	end
+	return GetARGB(alpha, rgb[1], rgb[2], rgb[3])
 end
 
 function el(e, x, y, w, h)
