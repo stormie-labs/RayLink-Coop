@@ -1,4 +1,7 @@
 #include "Context.h"
+#include "../PipelineTimings.h"
+#include "../OpaqueWork.h"
+#include "../ComparisonSwitch.h"
 #include "Layout.h"
 #include <d3dcompiler.h>
 #include <dxgi1_4.h>
@@ -33,6 +36,14 @@ int main(int argc, char** argv)
         SamplerState sampleColor : register(s2);
         float4 vs(float2 p : POSITION) : SV_Position { return float4(p,0.5,1) + shift; }
         float4 ps() : SV_Target { return image.Sample(sampleColor, float2(0.5,0.5)) * tint + accent; }
+        float4 fixedVS(float2 p : POSITION) : SV_Position { return float4(p,0.5,1); }
+        float4 loadOnly() : SV_Target { return image.Load(int3(0,0,0)); }
+        float4 loadSwapped() : SV_Target { return image.Load(int3(0,0,0)).grba; }
+        float4 tintOnly() : SV_Target { return tint; }
+        float4 swappedTint() : SV_Target { return tint.grba; }
+        float4 swapped() : SV_Target { return (image.Sample(sampleColor, float2(0.5,0.5)) * tint + accent).grba; }
+        Texture2D<float4> otherImage : register(t8);
+        float4 otherSlot() : SV_Target { return otherImage.Sample(sampleColor, float2(0.5,0.5)) * tint + accent; }
         float4 motion() : SV_Target2 { return image.Sample(sampleColor, float2(0.5,0.5)) * tint; }
         float4 solid() : SV_Target { return float4(1,0,0,1); }
         struct Varying { float4 position : SV_Position; float3 color : COLOR; };
@@ -66,7 +77,10 @@ int main(int argc, char** argv)
     OK(compile("ps","ps_5_0",&ps));
     OK(compile("cs","cs_5_0",&cs));
     ComPtr<VertexShader> vertex;
-    ComPtr<PixelShader> pixel;
+    ComPtr<PixelShader> pixel, swapped;
+    ComPtr<ID3DBlob> swappedCode;
+    OK(compile("swapped","ps_5_0",&swappedCode));
+    OK(scene.CreatePixelShader(swappedCode->GetBufferPointer(),swappedCode->GetBufferSize(),nullptr,&swapped));
     ComPtr<ID3DBlob> sparse;
     ComPtr<PixelShader> motion;
     OK(compile("motion","ps_5_0",&sparse));
@@ -122,6 +136,7 @@ int main(int argc, char** argv)
     D3D11_VIEWPORT viewport{0,0,8,8,0,1};
     scene.RSSetViewports(1,&viewport);
     scene.OMSetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+    dx12::pipeline_time::stats = {};
     for (UINT i=0;i<6;++i)
     {
         ShaderResourceView* noInput{};
@@ -143,6 +158,13 @@ int main(int argc, char** argv)
             scene.PSSetShader(pixel.Get(),nullptr,0);
         }
         scene.ClearRenderTargetView(rtv.Get(),zero);
+        if (!i)
+        {
+            dx12::opaque::Begin();
+            scene.Draw(0,0);
+            CHECK(dx12::opaque::End().drawCommands == 1);
+            CHECK(!dx12::pipeline_time::stats.firstDraw.calls);
+        }
         if (i%2) scene.DrawIndexed(3,0,0);
         else scene.Draw(3,0);
         OK(scene.Status());
@@ -154,6 +176,18 @@ int main(int argc, char** argv)
         for (unsigned p : pixels) CHECK(p == (i%2 ? 0xff00ff00u : 0xff0000ffu));
     }
     {
+        const auto& s = dx12::pipeline_time::stats;
+        char timingFlag[2]{};
+        const bool timing = GetEnvironmentVariableA("RAYLINK_DX12_SHADER_TIMINGS", timingFlag, 2) == 1 && timingFlag[0] == '1';
+        CHECK(dx12::pipeline_time::enabled == timing);
+        CHECK(s.firstDraw.calls == (timing ? 2u : 0u));
+        CHECK(s.draws == (timing ? 6u : 0u));
+        CHECK(s.graphics.calls == (timing ? 2u : 0u));
+        CHECK(s.compute.calls == unsigned(timing));
+        // The shader objects already own their binding metadata. Neither
+        // compute nor either graphics material should reflect bytecode again.
+        CHECK(s.reflect.calls == 0);
+        CHECK(!timing || (s.firstDraw.ms > 0 && s.roots.calls >= 3 && s.roots.ms > 0 && s.reflect.ms == 0));
         ComPtr<ID3DBlob> instVS, instPS;
         ComPtr<VertexShader> instVertex;
         ComPtr<PixelShader> instPixel;
@@ -201,7 +235,10 @@ int main(int argc, char** argv)
         OK(recorder.Bindings().Table(heap, &marker, 1, &before));
         const auto generation = recorder.BindingGeneration();
         // One VS constant, two packed PS constants (registers 3 and 12), one image.
-        const UINT descriptors[] = {4, 2, 2, 2, 3, 3, 0, 0};
+        char directFlag[2]{};
+        const bool direct = GetEnvironmentVariableA("RAYLINK_DX12_DIRECT_CBV", directFlag, 2) == 1 && directFlag[0]=='1';
+        // In the direct layout the single VS buffer consumes no heap entry.
+        const UINT descriptors[] = {direct ? 3u : 4u, 2, 2, 2, 3, 3, 0, 0};
         const UINT expected[] = {0xff00ff00u, 0xff0000ffu, 0, 0xff00ff00u, 0xff0000ffu, 0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
         UINT64 measured[8]{};
         for (UINT i = 0; i < 8; ++i)
@@ -268,6 +305,8 @@ int main(int argc, char** argv)
         scene.Draw(3,0);
         OK(scene.Status());
         const auto firstTables = recorder.GraphicsForDraw();
+        dx12::compare::observed = false;
+        dx12::compare::watching = dx12::compare::Images;
         // A temporary unbind and an unused register leave the reflected inputs
         // unchanged. A write still needs its barrier even on a table hit.
         ShaderResourceView* empty{};
@@ -283,6 +322,8 @@ int main(int argc, char** argv)
         CHECK(firstTables.validTables && firstTables.validTables == rebound.validTables);
         const bool same = !std::memcmp(firstTables.tables,rebound.tables,sizeof(firstTables.tables));
         CHECK(same == !disabled);
+        CHECK(dx12::compare::observed.load() == !disabled);
+        dx12::compare::watching = 0;
         scene.PSSetShaderResources(6,1,&empty);
         constexpr auto readable = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
         CHECK(input->Surface().RecordedIn(recorder.Frames(),readable));
@@ -290,8 +331,46 @@ int main(int argc, char** argv)
         OK(alternate->Surface().Transition(recorder.Frames(),readable));
         std::swap(input->Surface(),alternate->Surface());
         CHECK(!drawColor(0xff00ff00u));
+
+        // Swap back on a new list while switching to a compatible pixel shader.
+        scene.Draw(3,0);
+        OK(scene.Status());
+        OK(alternate->Surface().Transition(recorder.Frames(),readable));
         std::swap(input->Surface(),alternate->Surface());
+        scene.PSSetShader(swapped.Get(),nullptr,0);
+        CHECK(!drawColor(0xff00ff00u));
+        scene.PSSetShader(pixel.Get(),nullptr,0);
         scene.ClearRenderTargetView(clearInput.Get(),green);
+    }
+    // A copy in the same list ends the previous read state. Keep every
+    // binding unchanged so the second draw has to notice the writes.
+    {
+        const float collapsed[6]{};
+        const unsigned short degenerate[3]{};
+        ComPtr<Buffer> positions, order, color;
+        OK(buffer(collapsed,sizeof(collapsed),D3D11_BIND_VERTEX_BUFFER,&positions));
+        OK(buffer(degenerate,sizeof(degenerate),D3D11_BIND_INDEX_BUFFER,&order));
+        OK(buffer(red,sizeof(red),D3D11_BIND_CONSTANT_BUFFER,&color));
+        scene.IASetVertexBuffers(0,1,positions.GetAddressOf(),&stride,&start);
+        scene.IASetIndexBuffer(order.Get(),DXGI_FORMAT_R16_UINT,0);
+        scene.PSSetConstantBuffers(3,1,color.GetAddressOf());
+        scene.ClearRenderTargetView(rtv.Get(),red);
+        scene.DrawIndexed(3,0,0);
+        OK(scene.Status());
+        OK(scene.CopyResource(positions.Get(),vb.Get()));
+        OK(scene.CopyResource(order.Get(),ib.Get()));
+        OK(scene.CopyResource(color.Get(),tint.Get()));
+        scene.DrawIndexed(3,0,0);
+        OK(scene.Status());
+        ComPtr<ID3D12Resource> read;
+        OK(target->Surface().Readback(recorder.Frames(),0,&read));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        for (auto p : pixels) CHECK(p == 0xff00ff00u);
+        scene.IASetVertexBuffers(0,1,vb.GetAddressOf(),&stride,&start);
+        scene.IASetIndexBuffer(ib.Get(),DXGI_FORMAT_R16_UINT,0);
+        scene.PSSetConstantBuffers(3,1,tint.GetAddressOf());
     }
     // Reuse a material while changing only the sample mask, target identity
     // (same format), or dynamic index allocation. Read both targets after
@@ -368,15 +447,66 @@ int main(int argc, char** argv)
         scene.DrawIndexed(3,0,0);
         OK(scene.Status());
         const auto firstState = bound.fixedState;
+        dx12::opaque::Begin();
         scene.DrawIndexed(3,0,0);
         OK(scene.Status());
+        const auto repeat = dx12::opaque::End();
+        CHECK(repeat.drawCommands == 1 && !repeat.targetPrepares && !repeat.targetBinds);
+        CHECK(!repeat.psoSelects && !repeat.psoBinds);
         CHECK(firstState && (firstState == bound.fixedState) == !disabled);
+        dx12::opaque::Begin();
+        scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        const auto strip = dx12::opaque::End();
+        CHECK(bound.topology.values[0] == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        CHECK(strip.drawCommands == 1 && !strip.psoSelects && !strip.psoBinds);
+        dx12::opaque::Begin();
+        scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+        scene.Draw(2,0);
+        OK(scene.Status());
+        const auto line = dx12::opaque::End();
+        CHECK(bound.topology.values[0] == D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+        CHECK(line.drawCommands == 1 && line.psoSelects == 1 && line.psoBinds == 1);
+        CHECK(!line.targetPrepares && !line.targetBinds);
+        scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        D3D11_RASTERIZER_DESC desc{};
+        desc.FillMode = D3D11_FILL_SOLID;
+        desc.CullMode = D3D11_CULL_NONE;
+        desc.DepthClipEnable = desc.ScissorEnable = TRUE;
+        ComPtr<RasterizerState> raster;
+        OK(scene.CreateRasterizerState(&desc,&raster));
+        const RECT clip{1,1,4,4};
+        scene.RSSetScissorRects(1,&clip);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(bound.scissors.values[0].right == LONG_MAX);
+        scene.RSSetState(raster.Get());
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(!std::memcmp(bound.scissors.values,&clip,sizeof(clip)));
+        scene.RSSetState(nullptr);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(bound.scissors.values[0].right == LONG_MAX);
+        scene.RSSetScissorRects(0,nullptr);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        const auto beforeStencil = bound.fixedState;
         scene.OMSetDepthStencilState(nullptr, 17);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(beforeStencil != bound.fixedState && bound.stencil.values[0] == 17);
+        const auto beforeBlend = bound.fixedState;
         scene.OMSetBlendState(nullptr, red, UINT_MAX);
         scene.Draw(3,0);
         OK(scene.Status());
-        CHECK(firstState != bound.fixedState);
-        CHECK(bound.stencil.values[0] == 17 && !std::memcmp(bound.blend.values, red, sizeof(red)));
+        CHECK(beforeBlend != bound.fixedState && !std::memcmp(bound.blend.values, red, sizeof(red)));
+        const auto unchanged = bound.fixedState;
+        scene.OMSetBlendState(nullptr, red, UINT_MAX);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK((unchanged == bound.fixedState) == !disabled);
         scene.OMSetDepthStencilState(nullptr, 0);
         scene.OMSetBlendState(nullptr, nullptr, UINT_MAX);
         // Change just the pixel shader while the previous material is cached.
@@ -388,6 +518,224 @@ int main(int argc, char** argv)
         CHECK(!drawColor(0xff0000ffu, green));
         scene.PSSetShader(pixel.Get(),nullptr,0);
         CHECK(!drawColor(0xff00ff00u));
+    }
+    // A view can outlive a change of its backing image within one recording.
+    {
+        ComPtr<Image> alternate;
+        ComPtr<RenderTargetView> clearAlternate;
+        OK(scene.CreateTexture2D(&image,nullptr,&alternate));
+        OK(scene.CreateRenderTargetView(alternate.Get(),nullptr,&clearAlternate));
+        scene.ClearRenderTargetView(rtv.Get(),red);
+        scene.ClearRenderTargetView(clearAlternate.Get(),red);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        dx12::opaque::Begin();
+        std::swap(target->Surface(),alternate->Surface());
+        scene.Draw(3,0);
+        OK(scene.Status());
+        const auto changed = dx12::opaque::End();
+        CHECK(changed.drawCommands == 1 && changed.targetPrepares == 1 && changed.targetBinds == 1);
+        CHECK(changed.psoSelects == 1 && changed.psoBinds == 0);
+        ComPtr<ID3D12Resource> reads[2];
+        OK(target->Surface().Readback(recorder.Frames(),0,&reads[0]));
+        OK(alternate->Surface().Readback(recorder.Frames(),0,&reads[1]));
+        OK(recorder.Submit(true));
+        std::swap(target->Surface(),alternate->Surface());
+        for (auto& read : reads)
+        {
+            UINT pixels[64]{};
+            OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+            for (auto p : pixels) CHECK(p == 0xff00ff00u);
+        }
+    }
+    // Distinct shaders can consume exactly the same packed tables. Changing
+    // the root signature still requires binding those handles at the new root.
+    {
+        ComPtr<ID3DBlob> fixedCode, otherCode;
+        ComPtr<VertexShader> fixedVertex;
+        OK(compile("fixedVS","vs_5_0",&fixedCode));
+        OK(scene.CreateVertexShader(fixedCode->GetBufferPointer(),fixedCode->GetBufferSize(),nullptr,&fixedVertex));
+        ComPtr<PixelShader> other;
+        OK(compile("otherSlot","ps_5_0",&otherCode));
+        OK(scene.CreatePixelShader(otherCode->GetBufferPointer(),otherCode->GetBufferSize(),nullptr,&other));
+        scene.Draw(3,0);
+        OK(scene.Status());
+        const auto oldRoot = recorder.GraphicsForDraw().root;
+        const auto oldFixed = recorder.GraphicsForDraw().fixedState;
+        constexpr auto heap = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        D3D12_CPU_DESCRIPTOR_HANDLE marker{};
+        D3D12_GPU_DESCRIPTOR_HANDLE before{}, after{};
+        OK(srv->Handle(recorder,&marker));
+        OK(recorder.Bindings().Table(heap,&marker,1,&before));
+        // Removing the vertex constant moves the pixel tables to new root indices.
+        dx12::opaque::Begin();
+        scene.VSSetShader(fixedVertex.Get(),nullptr,0);
+        scene.PSSetShader(swapped.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        const auto switched = dx12::opaque::End();
+        CHECK(switched.drawCommands == 1 && !switched.targetPrepares && !switched.targetBinds);
+        CHECK(switched.psoSelects == 1 && switched.psoBinds == 1);
+        CHECK(recorder.GraphicsForDraw().root != oldRoot);
+        OK(recorder.Bindings().Table(heap,&marker,1,&after));
+        char flag[2]{};
+        const bool disabled = GetEnvironmentVariableA("RAYLINK_DX12_NO_DRAW_REUSE",flag,2) == 1 && flag[0] == '1';
+        CHECK(oldFixed && (recorder.GraphicsForDraw().fixedState == oldFixed) == !disabled);
+        const bool shared = GetEnvironmentVariableA("RAYLINK_DX12_SHARED_TABLES",flag,2) == 1 && flag[0] == '1';
+        const auto step = device->GetDescriptorHandleIncrementSize(heap);
+        CHECK((after.ptr == before.ptr + step) == (shared && !disabled));
+        CHECK(!drawColor(0xff0000ffu,green));
+
+        // Removing the only SRV requires a fresh table even if its layout matches.
+        ComPtr<ID3DBlob> loadCode, swapCode;
+        ComPtr<PixelShader> load, swap;
+        OK(compile("loadOnly","ps_5_0",&loadCode));
+        OK(compile("loadSwapped","ps_5_0",&swapCode));
+        OK(scene.CreatePixelShader(loadCode->GetBufferPointer(),loadCode->GetBufferSize(),nullptr,&load));
+        OK(scene.CreatePixelShader(swapCode->GetBufferPointer(),swapCode->GetBufferSize(),nullptr,&swap));
+        scene.PSSetShader(load.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        dx12::compare::observed = false;
+        dx12::compare::watching = dx12::compare::Draw;
+        ShaderResourceView* missing{};
+        scene.PSSetShaderResources(7,1,&missing);
+        scene.PSSetShader(swap.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(!dx12::compare::observed.load());
+        dx12::compare::disabled = dx12::compare::Draw;
+        OK(recorder.Bindings().Table(heap,&marker,1,&before));
+        scene.PSSetShader(load.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        OK(recorder.Bindings().Table(heap,&marker,1,&after));
+        CHECK(after.ptr == before.ptr + 2 * step && !dx12::compare::observed.load());
+        dx12::compare::disabled = 0;
+        scene.PSSetShader(swap.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(dx12::compare::observed.load() == (shared && !disabled));
+        dx12::compare::watching = 0;
+        if (shared && !disabled)
+        {
+            // Reinitialization can turn sharing off while both materials still
+            // own their layouts. Neither may inherit a prior shared handle.
+            CHECK(SetEnvironmentVariableA("RAYLINK_DX12_SHARED_TABLES","0"));
+            OK(scene.Initialize());
+            scene.PSSetShader(load.Get(),nullptr,0);
+            scene.Draw(3,0);
+            OK(scene.Status());
+            OK(recorder.Bindings().Table(heap,&marker,1,&before));
+            scene.PSSetShader(swap.Get(),nullptr,0);
+            scene.Draw(3,0);
+            OK(scene.Status());
+            OK(recorder.Bindings().Table(heap,&marker,1,&after));
+            CHECK(after.ptr == before.ptr + 2 * step);
+            CHECK(SetEnvironmentVariableA("RAYLINK_DX12_SHARED_TABLES","1"));
+            OK(scene.Initialize());
+        }
+        scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+
+        // Matching a register is insufficient evidence for the comparison.
+        // Only a reused descriptor table counts, and only on the enabled path.
+        ComPtr<ID3DBlob> tintCode, reverseCode;
+        ComPtr<PixelShader> plain, reverse;
+        OK(compile("tintOnly","ps_5_0",&tintCode));
+        OK(compile("swappedTint","ps_5_0",&reverseCode));
+        OK(scene.CreatePixelShader(tintCode->GetBufferPointer(),tintCode->GetBufferSize(),nullptr,&plain));
+        OK(scene.CreatePixelShader(reverseCode->GetBufferPointer(),reverseCode->GetBufferSize(),nullptr,&reverse));
+        scene.PSSetShader(plain.Get(),nullptr,0);
+        scene.Draw(3,0);
+        dx12::compare::observed = false;
+        dx12::compare::watching = dx12::compare::Draw;
+        scene.PSSetConstantBuffers(3,1,first.GetAddressOf());
+        scene.PSSetShader(reverse.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(!dx12::compare::observed.load());
+        dx12::compare::disabled = dx12::compare::Draw;
+        scene.PSSetShader(plain.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        CHECK(!dx12::compare::observed.load());
+        dx12::compare::disabled = 0;
+        scene.PSSetShader(reverse.Get(),nullptr,0);
+        scene.Draw(3,0);
+        OK(scene.Status());
+        const bool direct = GetEnvironmentVariableA("RAYLINK_DX12_DIRECT_CBV",flag,2) == 1 && flag[0] == '1';
+        CHECK(dx12::compare::observed.load() == (shared && !disabled && !direct));
+        dx12::compare::watching = 0;
+        scene.PSSetConstantBuffers(3,1,tint.GetAddressOf());
+        scene.PSSetShader(swapped.Get(),nullptr,0);
+        scene.VSSetShader(vertex.Get(),nullptr,0);
+
+        // Identical register descriptions still need fresh addresses and
+        // descriptors when the caller changes the buffer or the image.
+        scene.Draw(3,0);
+        scene.PSSetShader(pixel.Get(),nullptr,0);
+        scene.PSSetConstantBuffers(3,1,first.GetAddressOf());
+        CHECK(!drawColor(0xff000000u));
+        scene.PSSetConstantBuffers(3,1,tint.GetAddressOf());
+        scene.Draw(3,0);
+        scene.PSSetShader(swapped.Get(),nullptr,0);
+        ShaderResourceView* empty{};
+        scene.PSSetShaderResources(7,1,&empty);
+        CHECK(!drawColor(0u));
+        scene.PSSetShaderResources(7,1,srv.GetAddressOf());
+
+        // A new heap and a discarded list each invalidate the stored handles.
+        scene.Draw(3,0);
+        OK(scene.Status());
+        OK(recorder.RotateBindings());
+        scene.PSSetShader(pixel.Get(),nullptr,0);
+        CHECK(!drawColor(0xff00ff00u));
+        scene.Draw(3,0);
+        OK(scene.Status());
+        OK(recorder.Discard());
+        scene.PSSetShader(swapped.Get(),nullptr,0);
+        CHECK(!drawColor(0xff0000ffu,green));
+
+        // A table with the same width but a different register reads a null texture.
+        scene.Draw(3,0);
+        scene.PSSetShader(other.Get(),nullptr,0);
+        CHECK(!drawColor(0u));
+        scene.PSSetShader(pixel.Get(),nullptr,0);
+    }
+    // A short or missing constant must switch the entire material back to
+    // bounded tables. Restoring a complete buffer must restore its colours.
+    {
+        constexpr char shader[] = "cbuffer Data:register(b3){float4 first;float4 second;};"
+                                  "float4 main():SV_Target{return first+second;}";
+        ComPtr<ID3DBlob> code;
+        OK(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,&code,nullptr));
+        ComPtr<PixelShader> pair;
+        OK(scene.CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&pair));
+        scene.PSSetShader(pair.Get(),nullptr,0);
+        ComPtr<Buffer> complete, shortBuffer;
+        OK(scene.CreateConstantShadow(32,&complete));
+        OK(scene.CreateConstantShadow(16,&shortBuffer));
+        std::memcpy(complete->ConstantData()+16,green,16);
+        std::memcpy(shortBuffer->ConstantData(),red,16);
+        Buffer* values[] = {complete.Get(), shortBuffer.Get(), nullptr, complete.Get()};
+        const UINT expected[] = {0xff00ff00u,0xff0000ffu,0u,0xff00ff00u};
+        for (UINT i=0;i<ARRAYSIZE(values);++i)
+        {
+            const D3D11_VIEWPORT strip{float(2*i),0,2,8,0,1};
+            scene.RSSetViewports(1,&strip);
+            scene.PSSetConstantBuffers(3,1,&values[i]);
+            scene.Draw(3,0);
+            OK(scene.Status());
+        }
+        scene.RSSetViewports(1,&viewport);
+        ComPtr<ID3D12Resource> read;
+        OK(target->Surface().Readback(recorder.Frames(),0,&read));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(read.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        for (UINT i=0;i<64;++i) CHECK(pixels[i] == expected[(i%8)/2]);
+        scene.PSSetConstantBuffers(3,1,tint.GetAddressOf());
+        scene.PSSetShader(pixel.Get(),nullptr,0);
     }
     // Both contexts share one command list. The second changes the viewport
     // and owns a separate root signature. The first must restore a full draw.
@@ -485,8 +833,38 @@ int main(int argc, char** argv)
             OK(dx12::native::Texture::ReadPixels(read[i].Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
             for (UINT p : pixels) CHECK(p == (i ? 0xff00ff00u : 0xff0000ffu));
         }
-        scene.PSSetShaderResources(6,1,&detached);
-        scene.PSSetShader(pixel.Get(),nullptr,0);
+        // Both shaders pack their only SRV at scratch slot zero. Prime it
+        // with a null buffer, then request null texture, buffer and texture
+        // on one list. Real views leave scratch untouched. Removing the
+        // real buffer also exercises table refresh when patching is enabled.
+        struct Step { PixelShader* program; UINT slot; ShaderResourceView* resource; UINT color; };
+        const Step steps[] = {
+            {shader.Get(), 6, nullptr, 0},
+            {pixel.Get(), 7, nullptr, 0},
+            {shader.Get(), 6, view.Get(), 0xff00ff00u},
+            {shader.Get(), 6, nullptr, 0},
+            {pixel.Get(), 7, nullptr, 0},
+            {pixel.Get(), 7, srv.Get(), 0xff00ff00u},
+        };
+        scene.ClearRenderTargetView(rtv.Get(),red);
+        for (UINT i=0;i<ARRAYSIZE(steps);++i)
+        {
+            const auto& step = steps[i];
+            const D3D11_VIEWPORT strip{float(i),0,1,8,0,1};
+            scene.RSSetViewports(1,&strip);
+            scene.PSSetShader(step.program,nullptr,0);
+            scene.PSSetShaderResources(step.slot,1,&step.resource);
+            scene.Draw(3,0);
+            OK(scene.Status());
+        }
+        scene.RSSetViewports(1,&viewport);
+        ComPtr<ID3D12Resource> strips;
+        OK(target->Surface().Readback(recorder.Frames(),0,&strips));
+        OK(recorder.Submit(true));
+        UINT pixels[64]{};
+        OK(dx12::native::Texture::ReadPixels(strips.Get(),target->Native()->GetDesc(),0,pixels,sizeof(pixels),32,0));
+        for (UINT i=0;i<64;++i)
+            CHECK(pixels[i] == (i%8 < ARRAYSIZE(steps) ? steps[i%8].color : 0xff0000ffu));
     }
 
     // A raw writer can call into the scene, change state and call back again.

@@ -7,17 +7,16 @@ from native_slice import ROOT, build, definition, scratch
 def test_texture_registry_lifetime():
     src = ROOT / "engine/src"
     render = src / "Layers/xrRender"
-    manager = (render / "ResourceManager.cpp").read_text(encoding="utf-8-sig")
-    registry = (src / "Layers/xrRenderDX10/dx10ResourceManager_Resources.cpp").read_text(encoding="utf-8-sig")
+    registry = src / "Layers/xrRenderDX12/TextureRegistry.cpp"
     texture = (render / "SH_Texture.h").read_text(encoding="utf-8-sig")
     refs = (src / "xrCore/xr_resource.h").read_text(encoding="utf-8-sig")
     refs = refs[refs.index("template <class T>\nclass resptr_base"):refs.index("// res_ptr == res_ptr")]
     declaration = texture[texture.rindex("};", 0, texture.index("struct resptrcode_texture"))+2:
                           texture.index("struct resptrcode_texture")]
     release = definition(registry, "template<>\nvoid resptr_base<CTexture>::_dec()")
-    snapshot = definition(manager, "xr_vector<ref_texture> CResourceManager::TextureSnapshot()")
-    upload = definition(manager, "void CResourceManager::DeferredUpload()")
-    unload = definition(manager, "void CResourceManager::DeferredUnload()")
+    snapshot = definition(registry, "xr_vector<ref_texture> dx12::TextureRegistry::Snapshot()")
+    upload = definition(registry, "void CResourceManager::DeferredUpload()")
+    unload = definition(registry, "void CResourceManager::DeferredUnload()")
     with scratch("texture_registry") as work:
         unit = work / "registry.cpp"
         unit.write_text(r'''
@@ -63,10 +62,12 @@ struct CTexture : xr_resource_flagged {
 ''' + declaration + r'''
 struct resptrcode_texture : resptr_base<CTexture> {};
 using ref_texture = resptr_core<CTexture, resptrcode_texture>;
-struct CResourceManager {
+#include "TextureRegistry.h"
+class CResourceManager {
+public:
     std::recursive_mutex creationGuard;
     std::map<std::string, CTexture*> m_textures;
-    xr_vector<ref_texture> TextureSnapshot();
+    dx12::TextureRegistry textureRegistry{*this};
     void DeferredUpload();
     void DeferredUnload();
 } manager;
@@ -131,7 +132,8 @@ int main() {
     assert(unloaded == 1 && destroyed == 2 && detached && manager.m_textures.empty());
 }
 ''', encoding="utf-8")
-        exe = build(work, "cl /nologo /std:c++17 /EHsc", [unit], work / "registry.exe")
+        exe = build(work, "cl /nologo /std:c++17 /EHsc", [unit], work / "registry.exe",
+                    [src / "Layers/xrRenderDX12"])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
 
 

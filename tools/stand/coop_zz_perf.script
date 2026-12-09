@@ -16,6 +16,10 @@
 -- with a session key refuses it, since closing a real session would break that run's measurement and its peers.
 
 local FIRST_MS = 20000 -- the level's own start-up is not what is measured
+-- A separate -coop_perf -coop_perf_frames run pairs Lua with r4_frame_probe.
+-- Keep periodic dumps and scenario switches out of the measured frames.
+local paired, export_after, restore_timing, frame_device
+local FRAME_COUNT, DRAIN = 3600, 8
 local EVERY_MS = 10000
 local BENCH_PORT = 27995 -- the stand's own port; no peer ever joins it
 local BENCH_SWITCH = { -- after the statistics of this sample
@@ -95,7 +99,7 @@ end
 local function guest_ready(now)
 	if peer then
 		if coop.join_generation(peer) == generation then return true end
-		if next_at then
+		if next_at or export_after then
 			if not lost then printf("[coop-perf] guest lost after sample " .. n) end
 			lost = true
 			return false
@@ -133,7 +137,39 @@ local function choose_route()
 	printf("[coop-perf] ! no move vertex near 150 m")
 end
 
+local function paired_update(now)
+	local route = rawget(_G, "coop_route")
+	if not export_after then
+		if now - started < FIRST_MS then return end
+		export_after = false
+		if not (route and route.timing_frames) then
+			printf("[coop-perf] ! frame timing unavailable")
+			return
+		end
+		restore_timing = not route.timing()
+		if not route.timing_frames(FRAME_COUNT) then
+			printf("[coop-perf] ! frame timing could not start")
+			return
+		end
+		frame_device = device()
+		export_after = frame_device.frame + FRAME_COUNT + DRAIN
+		run("r4_frame_probe")
+		printf("[coop-perf] paired capture armed; verify the frame-probe saved line in this process")
+	elseif frame_device.frame > export_after then
+		export_after = false
+		frame_device = nil
+		if not route then
+			printf("[coop-perf] ! Lua frame collector lost before export")
+			return
+		end
+		if restore_timing then route.timing(false) end
+		if not route.print_timing_frames() then printf("[coop-perf] ! no completed Lua frame report") end
+		run("flush")
+	end
+end
+
 local function actor_on_update()
+	if export_after == false then return end
 	local now = time_global()
 	if wait_peer then
 		if not world_ready then
@@ -141,12 +177,25 @@ local function actor_on_update()
 			printf("[coop-perf] host world ready")
 			run("flush")
 		end
-		if not guest_ready(now) and not next_at then return end
+		if not guest_ready(now) and not next_at then
+			if export_after then
+				-- Losing this join invalidates the pair even if the same slot returns.
+				export_after, frame_device = false, nil
+				local route = rawget(_G, "coop_route")
+				if route then
+					route.timing_frames(false)
+					if restore_timing then route.timing(false) end
+				end
+				printf("[coop-perf] ! paired capture invalid: guest left or changed generation, Lua report discarded")
+			end
+			return
+		end
 	end
 	if not started then
 		if move then move_a, move_b = choose_route() end
 		started = time_global()
 	end
+	if paired then return paired_update(now) end
 	if not next_at then
 		if now - started < FIRST_MS then return end
 		run("rs_stats on")
@@ -185,7 +234,13 @@ end
 
 function on_game_start()
 	if not has_key("-coop_perf") then return end
+	paired = has_token("-coop_perf_frames")
+	if paired and not has_token("-coop_perf") then return end
 	wait_peer = has_token("-coop_perf_wait_peer")
+	if paired then
+		RegisterScriptCallback("actor_on_update", actor_on_update)
+		return
+	end
 	move = has_token("-coop_perf_move")
 	if (wait_peer or move) and has_token("-coop_perf_items") then items = coop_zz_perf_items end
 	bench = bench_allowed()

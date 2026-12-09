@@ -5,8 +5,8 @@ from native_slice import ROOT, build, definition, scratch
 
 
 def test_water_history():
-    source = ROOT / "engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp"
-    phase = definition(source, "if (RImplementation.o.ssfx_water && !Device.m_SecondViewport.IsSVPFrame())")
+    source = ROOT / "engine/src/Layers/xrRenderPC_R4/CombineStages.h"
+    phase = definition(source, "inline void water(")
     with scratch("water") as work:
         unit = work / "water.cpp"
         unit.write_text(STUB + phase + MAIN, encoding="utf-8")
@@ -23,16 +23,16 @@ STUB = r"""
 #include <vector>
 using FLOAT=float;
 enum class Pass { Water };
-namespace dx12 { void MarkPass(Pass,bool){} }
+struct Timing { explicit Timing(Pass) {} };
 namespace RayLinkFsr { int SceneWidth(){return 1919;} int SceneHeight(){return 1079;} }
 struct { struct { bool second; bool IsSVPFrame(){return second;} } m_SecondViewport; } Device;
 struct Surface {
     Surface *pTexture=this, *pRT=this;
     int value=77;
     Surface* surface_borrow(){return this;}
-} a,b,c,*rt_ssfx_temp=&a,*rt_ssfx_temp2=&b,*rt_ssfx_water=&c;
-Surface* target;
-float width,height;
+} a,b,c;
+Surface* boundTarget;
+float viewportWidth,viewportHeight;
 int copies,blur,waves;
 struct Context {
     Context* pContext=this;
@@ -47,26 +47,28 @@ struct {
     struct {
         struct { std::vector<int> mapWater; } RGraph;
         void r_dsgraph_render_water_ssr(){
-            if(target!=&a || width!=959.5f || height!=539.5f) std::abort();
-            if(!RGraph.mapWater.empty()) target->value=c.value+1;
+            if(boundTarget!=&a || viewportWidth!=959.5f || viewportHeight!=539.5f) std::abort();
+            if(!RGraph.mapWater.empty()) boundTarget->value=c.value+1;
         }
     } GMBase;
 } RImplementation;
 int Fidentity;
 struct { void set_xform_world(int){} } RCache;
 struct { float x=2; } ps_ssfx_water;
-void u_setrt(Surface* dst,int,int,int){target=dst;}
-void set_viewport_size(Context*,float w,float h){width=w;height=h;}
-void phase_ssfx_water_blur(){
-    if(width!=1919 || height!=1079 || c.value!=a.value || b.value) std::abort();
-    ++blur;
-}
-void phase_ssfx_water_waves(){++waves;}
-void run(){
+struct CRenderTarget {
+    Surface *rt_ssfx_temp=&a,*rt_ssfx_temp2=&b,*rt_ssfx_water=&c;
+    void u_setrt(Surface* dst,int,int,int){boundTarget=dst;}
+    void set_viewport_size(Context*,float w,float h){viewportWidth=w;viewportHeight=h;}
+    void phase_ssfx_water_blur(){
+        if(viewportWidth!=1919 || viewportHeight!=1079 || c.value!=a.value || b.value) std::abort();
+        ++blur;
+    }
+    void phase_ssfx_water_waves(){++waves;}
+} renderer;
 """
 
 MAIN = r"""
-}
+void run(){water(renderer);}
 int main(){
     auto& water=RImplementation.GMBase.RGraph.mapWater;
     water.push_back(1);

@@ -1,7 +1,10 @@
 """Compile and reflect an instanced tree variant without a game installation."""
 import hashlib
+import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from native_slice import ROOT, build, scratch
 
@@ -19,6 +22,21 @@ float4 main (v_tree I) : SV_Position
     return float4(wind(I.P)+mul(m_xform_v,I.P),c_sun.x)+c_scale+c_bias;
 }
 """
+
+
+@pytest.mark.external_input
+def test_shipped_canopy_rules_match_gamma() -> None:
+    """Use the same unpacked GAMMA tree as the external minimap comparison."""
+    assert os.environ.get("GAMMA_SCRIPTS"), "set GAMMA_SCRIPTS to the unpacked GAMMA scripts directory"
+    shaders = Path(os.environ["GAMMA_SCRIPTS"]).parent / "shaders/r3"
+    rules = ROOT / "gamedata_gamma/shaders/r3"
+    variants = {"branch_bump-hq", "branch_flat", "bump-hq", "bump", "flat", "s_bump", "s_flat"}
+    expected = {f"deffer_tree_{variant}.vs.dx12" for variant in variants}
+    assert {path.name for path in rules.glob("deffer_tree_*.vs.dx12")} == expected
+    for name in sorted(expected):
+        rule = rules / name
+        source = (shaders / rule.stem).read_bytes().replace(b"\r\n", b"\n")
+        assert rule.read_text(encoding="ascii").rstrip("\r\n") == "canopy1 " + hashlib.sha256(source).hexdigest(), name
 
 
 def test_canopy():

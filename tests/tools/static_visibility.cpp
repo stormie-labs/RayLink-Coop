@@ -44,7 +44,7 @@ struct CFrustum
 };
 // CLASSIFY
 
-struct Flags16 { bool test(int) const { return false; } };
+struct Flags16 { bool noShadow = false; bool test(int) const { return noShadow; } };
 enum IRenderVisualFlags { eNoShadow };
 struct IRenderVisual { Flags16 flags; };
 struct vis_data
@@ -96,6 +96,7 @@ struct Renderer
     enum { PHASE_NORMAL, PHASE_SMAP };
     u32 phase = PHASE_NORMAL;
     CDSGraphManager GMBase;
+    struct Cascade { CDSGraphManager GMCascade; } m_sun_cascades[3];
     struct Occlusion
     {
         bool visible(vis_data& v) { record(v.id); return !v.hidden; }
@@ -103,7 +104,7 @@ struct Renderer
 } RImplementation;
 struct View
 {
-    struct Second { bool active = false; bool IsSVPFrame() const { return active; } } m_SecondViewport;
+    struct Second { bool active = false, scope = false; bool IsSVPActive() const { return scope; } bool IsSVPFrame() const { return active; } } m_SecondViewport;
 } Device;
 template<class F> void xr_parallel_for(unsigned first, unsigned end, F fn)
 {
@@ -205,9 +206,102 @@ void benchmark(int count, bool occluded)
         count, int(occluded), batches, samples[50], samples[94], (after-before)/repetitions, checksum);
 }
 
+void shadowChecks(bool active, bool verify)
+{
+    RImplementation.phase = Renderer::PHASE_SMAP;
+    Scene scene(16384, true);
+    scene.branches[2].flags.noShadow = true;
+    scene.lod.flags.noShadow = true;
+    scene.leaves[5].flags.noShadow = true;
+    // Fully accepted hierarchies delegate their whole subtree, including
+    // flagged children. Partial ones must check flags before descending.
+    bounds(scene.groups[1], 21, 0, 2);
+    scene.groups[1].children.push_back(&scene.lod);
+    for (auto& cascade : RImplementation.m_sun_cascades)
+    {
+        auto& graph = cascade.GMCascade;
+        graph.i_mask[CDSGraphManager::fl_normal] = false;
+        // All fixture LOD values exceed r_ssaLOD_B. With fl_normal off,
+        // clearing fl_shmap gives the same leaf policy via the unmodified loop.
+        graph.i_mask[CDSGraphManager::fl_shmap] = false;
+        CFrustum reference;
+        events.clear();
+        graph.add_Static(&scene.root, reference, 15);
+        const auto first = events;
+        graph.i_mask[CDSGraphManager::fl_shmap] = true;
+        compare(graph, scene.root, 15, active);
+        assert(events == first);
+        assert(std::find(first.begin(), first.end(), 1000090) != first.end());
+        scene.branches[3].flags.noShadow = !scene.branches[3].flags.noShadow;
+        compare(graph, scene.root, 15, active);
+        assert(events != first);
+        compare(graph, scene.root, 1, active);
+        compare(graph, scene.root, 0, false);
+        CFrustum view;
+        events.clear();
+        assert(dx12::static_view::TryChildren(graph, scene.root.children, view, 15) == (active && !verify));
+        assert(events.empty() == (!active || verify));
+        skipLast = true;
+        compare(graph, scene.root, 15, active);
+        skipLast = false;
+        Device.m_SecondViewport.scope = true;
+        compare(graph, scene.root, 15, false);
+        Device.m_SecondViewport.scope = false;
+        Device.m_SecondViewport.active = true;
+        compare(graph, scene.root, 15, false);
+        Device.m_SecondViewport.active = false;
+    }
+    CDSGraphManager local;
+    local.i_mask[CDSGraphManager::fl_normal] = false;
+    local.i_mask[CDSGraphManager::fl_shmap] = true;
+    compare(local, scene.root, 15, false);
+    // Fully accepted descendants bypass eNoShadow. Keep nulls, repeated
+    // pointers and the order on both sides of the prefetch threshold.
+    for (unsigned width = 1; width <= 160; ++width)
+    {
+        xr_vector<IRenderVisual*> children;
+        std::vector<int> expected;
+        for (unsigned i = 0; i < width; ++i)
+        {
+            auto* child = i % 7 ? &scene.leaves[i % 12] : nullptr;
+            children.push_back(child);
+            if (child) expected.push_back(-child->vis.id);
+        }
+        events.clear();
+        const bool handled = dx12::VisitShadowLeaves(local, children);
+        if (width == 1) assert(!handled);
+        if (width == 160) assert(handled);
+        assert(events == (handled ? expected : std::vector<int>{}));
+        events.clear();
+        local.add_leafs_Static(children);
+        assert(events == expected);
+
+        CFrustum view;
+        events.clear();
+        local.i_mask[CDSGraphManager::fl_shmap] = false;
+        for (auto* child : children)
+            local.add_StaticNode(child, view, 15, false);
+        const auto partial = events;
+        local.i_mask[CDSGraphManager::fl_shmap] = true;
+        events.clear();
+        const bool tested = dx12::VisitShadowChildren(local, children, view, 15);
+        if (width == 1) assert(!tested);
+        if (width == 160) assert(tested);
+        assert(events == (tested ? partial : std::vector<int>{}));
+    }
+    scene.lod.flags.noShadow = false;
+    scene.root.children.assign(150000, &scene.lod);
+    compare(RImplementation.m_sun_cascades[0].GMCascade, scene.root, 15, active);
+}
+
 int main(int argc, char** argv)
 {
     assert(argc == 2);
+    if (!std::strncmp(argv[1], "sun-", 4))
+    {
+        shadowChecks(std::strcmp(argv[1], "sun-off") != 0, !std::strcmp(argv[1], "sun-verify"));
+        return 0;
+    }
     if (!std::strcmp(argv[1], "bench"))
     {
         for (int count : {512, 4096, 8192, 16384, 32768})

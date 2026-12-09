@@ -1,6 +1,8 @@
 """Compile synthetic DX12 shader variants without distributing shader sources."""
 import hashlib
 import subprocess
+from dx12_shader_fixture import CACHE
+from pathlib import Path
 
 from native_slice import ROOT, build, scratch
 
@@ -18,17 +20,20 @@ def test_linkage():
         unit = work / "adapter.cpp"
         unit.write_text(source, encoding="utf-8", newline="\n")
         exe = build(work, "cl /nologo /std:c++17 /EHsc", [unit], work / "adapter.exe", [R4],
-                    ["d3d12.lib", "dxgi.lib", "d3dcompiler.lib"])
+                    [Path("d3d12.lib"), Path("dxgi.lib"), Path("d3dcompiler.lib")])
         subprocess.run([exe], cwd=work, check=True, timeout=25)
 
 
 def test_cache_and_rule():
+    assert RULE.with_name(RULE.name + ".variants").read_text().splitlines() == [
+        "799bbc9d7a23c5ea8dd9eb0d2fb49beb3f35d08d0620b6c4815555431ca46367",
+    ]
     assert RULE.read_text().splitlines() == [
         "7229ecb588bec989acbb3dc741b46d7e2f7006cf9cd7a1a11c4c852f944021f6",
         "float4\tposition_w\t: TEXCOORD2;",
     ]
     code = (R4 / "r4.cpp").read_text(encoding="utf-8-sig").split("HRESULT CRender::shader_compile(", 1)[1]
-    selection = code[code.index("string_path folder_name, folder;"):code.index("if (FS.exist(file_name))")]
+    selection = code[code.index("string_path folder_name, folder;"):code.index("_result = shader_cache::Read(")]
     assert "pSrcData," in code.split("D3DCompile(", 1)[1].split(");", 1)[0]
     with scratch("shader_cache") as work:
         unit = work / "cache.cpp"
@@ -37,100 +42,6 @@ def test_cache_and_rule():
                         .replace("@HASH@", hashlib.sha256(PS.encode()).hexdigest()), encoding="utf-8", newline="\n")
         exe = build(work, "cl /nologo /std:c++17 /EHsc", [unit], work / "cache.exe", [R4])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
-
-
-CACHE = r'''
-#include <windows.h>
-#ifdef NDEBUG
-#undef NDEBUG
-#endif
-#include <cassert>
-#include <cstring>
-#include <string>
-#include "ShaderAdapter.h"
-using string_path = char[512];
-using u32 = unsigned;
-#define Msg(...) ((void)0)
-#define xr_strcpy strcpy_s
-#define xr_strcat strcat_s
-constexpr int FS_ListFiles=1, FS_RootOnly=2, rsPrecompiledShaders=1, m_MSAASample=2;
-const char* getShaderPath() { return "r3\\"; }
-struct IReader {
-    std::string text;
-    void* pointer() { return text.data(); }
-    int length() { return int(text.size()); }
-} reader;
-struct {
-    int opens{}, lists{};
-    IReader* r_open(const char*, const char* path) {
-        const std::string expected = opens < 4 ? "r3\\example.ps.dx12" :
-            opens == 4 ? "r3\\example_2.vs.dx12" : "r3\\shadow_direct_tree.vs.dx12";
-        assert(std::string(path) == expected);
-        ++opens;
-        return reader.text.empty() ? nullptr : &reader;
-    }
-    void r_close(IReader*&) {}
-    void update_path(string_path& out, const char*, const char* path) { strcpy_s(out, path); }
-    void file_list(std::string&, const char*, int, const char*) { ++lists; }
-} FS;
-struct { bool generated{}; bool test(int) { return generated; } } psDeviceFlags2;
-bool match_shader_id(const char*, const char*, std::string&, string_path& file) {
-    strcpy_s(file, "package");
-    return true;
-}
-struct Renderer { const char* getShaderPath() { return ""; } } renderer, *Render = &renderer;
-std::string hashed;
-u32 getShaderSourceCrc32(const void* text, u32 size, const char*) {
-    hashed.assign(static_cast<const char*>(text), size);
-    return 1;
-}
-const char *name = "example_2", *sh_name = "options", *pTarget = "ps_5_0";
-std::string m_file_set;
-#define RAYLINK_DX12
-std::string native(const DWORD* pSrcData, UINT SrcDataLen) {
-    @SELECTION@
-    return file_name;
-}
-#undef RAYLINK_DX12
-std::string legacy(const DWORD* pSrcData, UINT SrcDataLen) {
-    @SELECTION@
-    return file_name;
-}
-int main() {
-    const std::string source = R"(@SOURCE@)";
-    const auto* data = reinterpret_cast<const DWORD*>(source.data());
-    const UINT size = UINT(source.size());
-    const char* package = "r3\\objects\\r4\\example_2.ps\\package";
-    assert(native(data, size) == package);
-    reader.text = "@HASH@\nfloat4\tposition_w\t: TEXCOORD2;\n";
-    assert(native(data, size-1) == package);
-    assert(legacy(data, size) == package);
-    assert(FS.opens == 2 && FS.lists == 3 && hashed.empty());
-    assert(native(data, size) == "shaders_cache\\r4_dx12\\example_2.ps\\options");
-    auto expected = source;
-    expected[expected.find("float4\t")+5] = '3';
-    assert(hashed == expected && FS.lists == 3);
-    psDeviceFlags2.generated = true;
-    assert(legacy(data, size) == "shaders_cache\\r4\\example_2.ps\\options" && hashed == source);
-    assert(native(data, size) == "shaders_cache\\r4_dx12\\example_2.ps\\options" && hashed == expected);
-    pTarget = "vs_5_0";
-    assert(native(data, size) == "shaders_cache\\r4\\example_2.vs\\options" && hashed == source);
-    assert(FS.opens == 5 && FS.lists == 3); // Generated variants never consult package lists.
-    name = "shadow_direct_tree";
-    const std::string tree = R"(@TREE@)";
-    const auto* vs = reinterpret_cast<const DWORD*>(tree.data());
-    const UINT length = UINT(tree.size());
-    reader.text = "@TREE_HASH@\n";
-    psDeviceFlags2.generated = false;
-    const auto original = "r3\\objects\\r4\\shadow_direct_tree.vs\\package";
-    assert(legacy(vs, length) == original);
-    assert(native(vs, length-1) == original);
-    assert(native(vs, length) == "shaders_cache\\r4_dx12\\shadow_direct_tree.vs\\options");
-    assert(hashed == dx12::AdaptTreeShader(tree, reader.text) && !hashed.empty());
-    reader.text.clear();
-    assert(native(vs, length) == original);
-}
-'''
 
 
 PROBE = r'''
@@ -192,6 +103,16 @@ int main() {
     };
     CHECK(dx12::AdaptPixelShader(crlf(source), crlf(rule)) == crlf(expected));
     CHECK(dx12::AdaptPixelShader(source + " ", rule).empty());
+    const std::string other(64, '0');
+    auto variants = other + "," + rule;
+    CHECK(dx12::AdaptPixelShader(source, variants) == expected);
+    CHECK(dx12::AdaptPixelShader(crlf(source), crlf(variants)) == crlf(expected));
+    CHECK(dx12::AdaptPixelShader(source, rule.substr(0,64) + "," + other + rule.substr(64)) == expected);
+    CHECK(dx12::AdaptPixelShader(source + " ", variants).empty());
+    CHECK(dx12::AdaptPixelShader(source, "," + rule).empty());
+    CHECK(dx12::AdaptPixelShader(source, rule.substr(0,64) + "," + rule.substr(64)).empty());
+    CHECK(dx12::AdaptPixelShader(source, std::string(64, 'z') + "," + rule).empty());
+    CHECK(dx12::AdaptPixelShader(source, rule.substr(0,64) + ",bad" + rule.substr(64)).empty());
     CHECK(dx12::AdaptPixelShader(fixed, rule).empty());
     auto used = source;
     used.replace(used.find("i.uv"), 4, "i.position_w.xy");
@@ -234,7 +155,7 @@ def test_tree_shader():
         unit.write_text(TREE_PROBE.replace("@TREE@", TREE).replace(
             "@DIGEST@", hashlib.sha256(TREE.encode()).hexdigest()), encoding="utf-8", newline="\n")
         exe = build(work, "cl /nologo /std:c++17 /EHsc", [unit], work / "tree.exe", [R4],
-                    ["d3dcompiler.lib", "d3d12.lib", "dxgi.lib"])
+                    [Path("d3dcompiler.lib"), Path("d3d12.lib"), Path("dxgi.lib")])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
     assert (RULE.parent / "shadow_direct_tree.vs.dx12").read_text().splitlines() == [
         "5dd214abc91a38b0ca59c2b8c7f9069bf1ff2803365ce422596bbbb1d0c04827"

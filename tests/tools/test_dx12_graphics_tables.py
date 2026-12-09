@@ -42,6 +42,13 @@ struct List : Recorder {
     unsigned graphics[64]{}, compute{}, roots{}, heaps{};
     void SetGraphicsRootSignature(ID3D12RootSignature*) { ++roots; }
     void SetGraphicsRootDescriptorTable(UINT i, D3D12_GPU_DESCRIPTOR_HANDLE) { ++graphics[i]; }
+    unsigned direct{}, lastIndex{};
+    UINT64 lastAddress{};
+    void SetGraphicsRootConstantBufferView(UINT i, UINT64 address) {
+        ++direct;
+        lastIndex = i;
+        lastAddress = address;
+    }
     void SetComputeRootDescriptorTable(UINT, D3D12_GPU_DESCRIPTOR_HANDLE) { ++compute; }
     List& Bindings() { return *this; }
     void Bind(List*) { ++heaps; }
@@ -49,6 +56,9 @@ struct List : Recorder {
 struct Layout {
     ID3D12RootSignature* root;
     bool compute{};
+    struct Table { UINT directBytes{}; };
+    std::array<Table,64> descriptions{};
+    const auto& Tables() const { return descriptions; }
     bool IsCompute() const { return compute; }
     auto Root() const { return root; }
 };
@@ -94,6 +104,18 @@ int main() {
         if (rec.graphics[0] != 6) return 7;
     }
     draw(); draw();
-    return rec.graphics[0] == 7 ? 0 : 8;
+    if (rec.graphics[0] != 7 || rec.direct) return 8;
+    layout.root = reinterpret_cast<ID3D12RootSignature*>(&identities[0]);
+    layout.descriptions[63].directBytes = 256;
+    tables[63].ptr = 256;
+    const unsigned prior = rec.graphics[63];
+    draw(); draw();
+    if (rec.direct != 1 || rec.lastIndex != 63 || rec.lastAddress != 256) return 10;
+    tables[63].ptr = 512;
+    draw();
+    if (rec.direct != 2 || rec.lastAddress != 512 || rec.graphics[63] != prior) return 11;
+    rec.begin();
+    draw();
+    return rec.direct == 3 && rec.lastAddress == 512 ? 0 : 12;
 }
 """

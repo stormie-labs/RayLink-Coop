@@ -32,15 +32,15 @@ class SunShadows(unittest.TestCase):
             definition(support, "template <bool _debug>\nclass FixedConvexVolume") + ";",
             declaration(sun, "static Fvector3 corners"),
             declaration(sun, "static int facetable"),
-            definition(sun, "static void snap_sun_cascade("),
+            definition(LAYERS / "xrRenderDX12/SunGrid.h", "inline void snap_sun_cascade("),
         ))
         fixture = Path(__file__).with_name("test_native_shadow_chain.cpp").read_text(encoding="utf-8")
         run_slice(fixture.replace("// PLANE_METHODS", "\n".join(definition(plane, m) for m in methods))
                          .replace("// CASCADE_MODEL", model))
 
     def test_slow_pan_keeps_world_grid_and_caster_volume_together(self):
-        snap = definition(LAYERS / "xrRender", "static void snap_sun_cascade(")
-        axis = definition(LAYERS / "xrRender/r_sun_cascades.h", "struct CascadeAxisPhase")
+        snap = definition(LAYERS / "xrRenderDX12/SunGrid.h", "inline void snap_sun_cascade(")
+        axis = definition(LAYERS / "xrRenderDX12/SunGrid.h", "struct CascadeAxisPhase")
         run_slice(r"""
 #include <cmath>
 struct Fvector {
