@@ -95,7 +95,9 @@ def test_opaque_details_use_rank_groups_and_keep_nested_costs_out_of_the_partiti
     original = rank_windows(rows)
     for i, row in enumerate(rows):
         value = i if i < 20 or i >= 99 else 9000
-        row.update(opaque_static_packets=value, opaque_dynamic_packets=10,
+        row.update(opaque_draw_commands=80, opaque_target_prepares=6, opaque_target_binds=3,
+                   opaque_pso_selects=30, opaque_pso_binds=25,
+                   opaque_static_packets=value, opaque_dynamic_packets=10,
                    opaque_static_sort_us=11, opaque_dynamic_sort_us=12,
                    opaque_static_record_us=70, opaque_dynamic_record_us=80,
                    opaque_sort_waits=1, opaque_sort_wait_us=4,
@@ -109,7 +111,9 @@ def test_opaque_details_use_rank_groups_and_keep_nested_costs_out_of_the_partiti
     assert normal["metrics"]["opaque_static_packets"] == dict(
         measured_frames=20, positive_frames=19, median=9.5, p95=18, maximum=19, peak_frame=19)
     assert tail["metrics"]["opaque_static_packets"]["median"] == 99.5
-    expected = dict(opaque_us=200.5, opaque_gpu_us=99.5, opaque_dynamic_packets=10,
+    expected = dict(opaque_draw_commands=80, opaque_target_prepares=6, opaque_target_binds=3,
+                    opaque_pso_selects=30, opaque_pso_binds=25,
+                    opaque_us=200.5, opaque_gpu_us=99.5, opaque_dynamic_packets=10,
                     opaque_static_sort_us=11, opaque_dynamic_sort_us=12,
                     opaque_static_record_us=70, opaque_dynamic_record_us=80,
                     opaque_sort_waits=1, opaque_sort_wait_us=4,
@@ -124,6 +128,7 @@ def test_opaque_coverage_distinguishes_legacy_missing_unmatched_and_measured_zer
     unknown = dict(measured_frames=0, positive_frames=None, median=None, p95=None, maximum=None, peak_frame=None)
     old = rank_windows(rows)["opaque"]
     assert old["typical"]["metrics"]["opaque_us"] == unknown
+    assert old["typical"]["metrics"]["opaque_target_binds"] == unknown
     assert old["longest_1pct"]["metrics"]["opaque_pso_creates"] == unknown
     for row in rows:
         row.update(opaque_start=0, opaque_end=0, opaque_gpu_us=-1, opaque_pso_creates=-1)

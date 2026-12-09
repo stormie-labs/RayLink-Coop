@@ -49,6 +49,9 @@ def test_frame_trace():
         assert rows[0]["opaque_dynamic_sort_us"] == 420 and rows[0]["opaque_sort_wait_us"] == 13
         assert rows[1]["opaque_pso_creates"] == 0
         assert rows[2]["opaque_pso_creates"] == -1
+        for field, value in (("draw_commands", 11), ("target_prepares", 3), ("target_binds", 2),
+                             ("pso_selects", 7), ("pso_binds", 6)):
+            assert [row["opaque_" + field] for row in rows[:3]] == [value, 0, -1]
         assert [row["sun_passes"] for row in rows[:3]] == [2, 1, 0]
         assert [row["sun_far_restores"] for row in rows[:3]] == [1, 0, -1]
         assert rows[0]["sun_blend_calls"] == 2 and rows[0]["sun_blend_us"] == 3
@@ -81,6 +84,7 @@ def test_frame_trace():
         details = [summarize(row, None) for row in rows[:3]]
         assert [row["opaque_pso_creates"] for row in details] == [2, 0, None]
         assert details[0]["opaque_pso_create_us"] == 1300
+        assert [row["opaque_pso_binds"] for row in details] == [6, 0, None]
         assert details[0]["opaque_us"] > 0
         summary = work / "summary.csv"
         tool = ROOT / "tests/tools/dx12_trace_summary.py"
@@ -126,7 +130,7 @@ void draw_shadow_map(CRender&,unsigned i,light&){
 void report_history(int){}
 }
 struct TargetStub {
-    int farSun{};
+    struct { int farSun{}; } lighting;
     bool need_to_render_sunshafts(){return false;}
     void phase_accumulator(){}
     void accum_direct_cascade(int,int,int,int){assert(step++%5==4);}
@@ -288,6 +292,7 @@ int main() {
             dx12::opaque::Begin();
             if (frame == 1) {
                 auto& w = dx12::opaque::current;
+                w.drawCommands=11; w.targetPrepares=3; w.targetBinds=2; w.psoSelects=7; w.psoBinds=6;
                 w.creates=2; w.createNs=1300000; w.maxCreateNs=900000;
                 w.statics.packets=17; w.dynamics.sortNs=420000; w.waitNs=13000;
             }

@@ -20,6 +20,7 @@ OPAQUE_DETAILS = (
     "opaque_dynamic_packets", "opaque_dynamic_sort_us", "opaque_dynamic_record_us",
     "opaque_sort_waits", "opaque_sort_wait_us", "opaque_pso_creates",
     "opaque_pso_create_us", "opaque_pso_max_us",
+    "opaque_draw_commands", "opaque_target_prepares", "opaque_target_binds", "opaque_pso_selects", "opaque_pso_binds",
 )
 
 # Cascade costs are nested CPU times. Multiple sun passes can contribute to
@@ -238,6 +239,8 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
             "uses iteration time, rounded up in frame count, with later frames winning ties.",
             "opaque_us spans the whole CPU pass. Recording can include PSO creation. Sort and wait measure "
             "main-thread intervals. Sorting on a worker can overlap recording. Do not add these observations.",
+            "Scene counts include recorded draw commands, even empty draws. Target preparation and PSO "
+            "selection can reuse bound state. Binds count actual graphics commands, including initial binds.",
             "GPU time requires a matched submission. Differences between groups do not establish a cause.",
             "Each metric uses its own measured frames, including zeros. Positive counts use reported values "
             "after timer rounding. P95 uses nearest rank. The first peak in trace order supplies peak_frame.",
@@ -322,7 +325,8 @@ def main() -> None:
                         "Longest 1% uses trace wall time, rounded up, with later frames winning ties.",
                         "Observed self includes uninstrumented calls and probe cost. Do not add it to frame stages.",
                         "Lua statistics include partial observations and exclude unknown frames. Percentiles use nearest rank.",
-                        "Keys rank by shown self only. Cut rows count toward coverage but have no reliable identity.",
+                        "Keys are displayed by shown self time. confirmed_rank requires strict separation of bounds. "
+                        "Cut rows count toward coverage but have no reliable identity.",
                         "Shown self sums printed rows. For coverage, a frame with no omissions contributes its full "
                         "total. Otherwise the printed row sum is capped at that frame's total to allow for rounding.",
                         "Bounds apply to sums of per-frame times rounded to 0.001 us under the exporter's unique-key "

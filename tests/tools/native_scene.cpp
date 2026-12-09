@@ -1,5 +1,6 @@
 #include "Context.h"
 #include "../PipelineTimings.h"
+#include "../OpaqueWork.h"
 #include "../ComparisonSwitch.h"
 #include "Layout.h"
 #include <d3dcompiler.h>
@@ -157,7 +158,9 @@ int main(int argc, char** argv)
         scene.ClearRenderTargetView(rtv.Get(),zero);
         if (!i)
         {
+            dx12::opaque::Begin();
             scene.Draw(0,0);
+            CHECK(dx12::opaque::End().drawCommands == 1);
             CHECK(!dx12::pipeline_time::stats.firstDraw.calls);
         }
         if (i%2) scene.DrawIndexed(3,0,0);
@@ -412,13 +415,28 @@ int main(int argc, char** argv)
         scene.DrawIndexed(3,0,0);
         OK(scene.Status());
         const auto firstState = bound.fixedState;
+        dx12::opaque::Begin();
         scene.DrawIndexed(3,0,0);
         OK(scene.Status());
+        const auto repeat = dx12::opaque::End();
+        CHECK(repeat.drawCommands == 1 && !repeat.targetPrepares && !repeat.targetBinds);
+        CHECK(!repeat.psoSelects && !repeat.psoBinds);
         CHECK(firstState && (firstState == bound.fixedState) == !disabled);
+        dx12::opaque::Begin();
         scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         scene.Draw(3,0);
         OK(scene.Status());
+        const auto strip = dx12::opaque::End();
         CHECK(bound.topology.values[0] == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        CHECK(strip.drawCommands == 1 && !strip.psoSelects && !strip.psoBinds);
+        dx12::opaque::Begin();
+        scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+        scene.Draw(2,0);
+        OK(scene.Status());
+        const auto line = dx12::opaque::End();
+        CHECK(bound.topology.values[0] == D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+        CHECK(line.drawCommands == 1 && line.psoSelects == 1 && line.psoBinds == 1);
+        CHECK(!line.targetPrepares && !line.targetBinds);
         scene.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         D3D11_RASTERIZER_DESC desc{};
         desc.FillMode = D3D11_FILL_SOLID;
@@ -479,9 +497,13 @@ int main(int argc, char** argv)
         scene.ClearRenderTargetView(clearAlternate.Get(),red);
         scene.Draw(3,0);
         OK(scene.Status());
+        dx12::opaque::Begin();
         std::swap(target->Surface(),alternate->Surface());
         scene.Draw(3,0);
         OK(scene.Status());
+        const auto changed = dx12::opaque::End();
+        CHECK(changed.drawCommands == 1 && changed.targetPrepares == 1 && changed.targetBinds == 1);
+        CHECK(changed.psoSelects == 1 && changed.psoBinds == 0);
         ComPtr<ID3D12Resource> reads[2];
         OK(target->Surface().Readback(recorder.Frames(),0,&reads[0]));
         OK(alternate->Surface().Readback(recorder.Frames(),0,&reads[1]));
@@ -514,10 +536,14 @@ int main(int argc, char** argv)
         OK(srv->Handle(recorder,&marker));
         OK(recorder.Bindings().Table(heap,&marker,1,&before));
         // Removing the vertex constant moves the pixel tables to new root indices.
+        dx12::opaque::Begin();
         scene.VSSetShader(fixedVertex.Get(),nullptr,0);
         scene.PSSetShader(swapped.Get(),nullptr,0);
         scene.Draw(3,0);
         OK(scene.Status());
+        const auto switched = dx12::opaque::End();
+        CHECK(switched.drawCommands == 1 && !switched.targetPrepares && !switched.targetBinds);
+        CHECK(switched.psoSelects == 1 && switched.psoBinds == 1);
         CHECK(recorder.GraphicsForDraw().root != oldRoot);
         OK(recorder.Bindings().Table(heap,&marker,1,&after));
         char flag[2]{};
