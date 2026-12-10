@@ -568,3 +568,23 @@ def test_gc_rank_counts_all_frames_and_reports_only_observed_completions():
     assert report["peak_join_total_us"] == 100
     assert report["observed_cycle_completions"] == [
         dict(frame=50, completing_step=1, start_qpc=a, end_qpc=a+100, heap_bytes=0)]
+
+
+def test_main_thread_move_details_are_optional_and_do_not_change_frame_costs():
+    rows = [measured(i) for i in range(40)]
+    for row in rows:
+        row.update(move_start=row["start"], move_end=row["start"] + 75)
+    original = breakdown(rows[0])
+    rows[0].update(move_objects_us=0, move_scheduler_us=42)
+    rows[1].update(move_objects_us=-1, move_scheduler_us=-1)
+    report = rank_windows(rows)
+    metrics = report["move"]["typical"]["metrics"]
+    assert metrics["move_objects_us"]["median"] == 0
+    assert metrics["move_scheduler_us"]["median"] == 42
+    assert select(rows)[1]["move_objects_us"] is None
+    spike = report["engine_cadence"]["period_tails"][0]["slowest"][0]
+    assert spike["move_objects_us"] == 0 and spike["move_scheduler_us"] == 42
+    assert breakdown(rows[0]) == original
+    rows[-1]["move_scheduler_us"] = -2
+    with pytest.raises(ValueError, match="move_scheduler_us"):
+        rank_windows(rows)
