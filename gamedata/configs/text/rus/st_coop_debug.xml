@@ -469,6 +469,12 @@
 	<string id="st_coop_dbg_a_invis">
 		<text>Невидимость для ИИ</text>
 	</string>
+	<string id="st_coop_dbg_a_no_needs">
+		<text>Без голода, жажды и сна</text>
+	</string>
+	<string id="st_coop_dbg_a_no_part_wear">
+		<text>Без износа деталей оружия</text>
+	</string>
 	<string id="st_coop_dbg_a_money_10k">
 		<text>+10 000 RU</text>
 	</string>
