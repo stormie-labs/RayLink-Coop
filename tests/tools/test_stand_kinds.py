@@ -595,7 +595,8 @@ def gamma_commands(mode: str, stand: str, tag: str) -> dict[str, list[str]]:
                "-Script", script, "-Out", f"{tag}_stand_{name}.out", "-Stand", stand, "-OutDir",
                str(ROOT / "temp" / "stand")]
         if args.strip():
-            run += ["-ScriptArgs", args.strip()]
+            # the quote is escaped for the native command line (Windows PowerShell passes it on unescaped)
+            run += ["-ScriptArgs", args.strip().replace('"', '\\"')]
         out[f"scenario {name} profile"] = ["-I", head, "profile", "--stand", stand, "--root", str(ROOT), "--backup",
                                            backup]
         out[f"scenario {name} run"] = run

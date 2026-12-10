@@ -1127,7 +1127,9 @@ function Get-ScenarioRun {
     $guard = Join-Path $script:ScenarioDir 'run_guarded.ps1'
     $guardArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $guard, '-Script', $Scenario.Script, '-Out', $out,
         '-Stand', $Stand, '-OutDir', $script:StandDir)
-    if ($scArgs.Trim()) { $guardArgs += @('-ScriptArgs', $scArgs.Trim()) }  # an empty argument would vanish on the way
+    # Windows PowerShell hands a quote inside a native argument on unescaped, so the quoted stand path (it has spaces under
+    # RayLink Stands) would reach run_guarded.ps1 in pieces: the quote is escaped for the command line here.
+    if ($scArgs.Trim()) { $guardArgs += @('-ScriptArgs', $scArgs.Trim().Replace('"', '\"')) }  # an empty argument would vanish on the way
     return [pscustomobject]@{ Out = $out; OutPath = (Join-Path $script:StandDir $out); ScriptArgs = $scArgs; GuardArgs = $guardArgs }
 }
 
