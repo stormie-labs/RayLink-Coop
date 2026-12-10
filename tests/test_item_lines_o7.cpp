@@ -137,7 +137,8 @@ TEST(o7_script_moves_of_this_process)
 		t::report_failure(__FILE__, __LINE__, "host_transfer_item: its one line is log_script_move_refused's");
 	const std::string line = o7_function(o7_requests(), "void log_script_move_refused(");
 	REQUIRE(!line.empty());
-	o7_at("log_script_move_refused", line, "! [coop] script transfer item %u [%s] from %u to %u refused: %s%s%s; it is in %u [%s]");
+	o7_at("log_script_move_refused", line, "%s[coop] script transfer item %u [%s] from %u to %u refused: %s%s%s; it is in %u [%s]");
+	o7_at("log_script_move_refused", line, "moves::script_refusal_is_fault(why == Reason::Moved, !refused.empty()) ? \"! \" : \"\", item");
 	o7_at("print_status", o7_function(o7_requests_core(), "void print_status("), "g_script_moves.in_place");
 }
 

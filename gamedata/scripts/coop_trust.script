@@ -86,7 +86,7 @@ end
 -- to "refuse"). Returns `ok`. Counted under `name` (status, coop_status: "[guard]"); "off" counts nothing.
 -- Without `fmt` a failure is only counted, with no line: a guard that fails in honest play (an object id the engine gave to
 -- another object) would write one line a second.
-function guard(name, ok, fmt, ...)
+local function drop(mark, name, ok, fmt, ...)
 	name = tostring(name)
 	ok = ok == true
 	if mode_of(name) == "off" then return ok end
@@ -97,9 +97,19 @@ function guard(name, ok, fmt, ...)
 	c.failed = c.failed + 1
 	if fmt ~= nil and (c.failed <= LOG_FIRST or c.failed % 64 == 0) then
 		local good, text = pcall(string.format, tostring(fmt), ...)
-		log("! %s: %s (dropped, %d of %d failed)", name, good and text or tostring(fmt), c.failed, c.checked)
+		log("%s%s: %s (dropped, %d of %d failed)", mark, name, good and text or tostring(fmt), c.failed, c.checked)
 	end
 	return false
+end
+
+function guard(name, ok, fmt, ...)
+	return drop("! ", name, ok, fmt, ...)
+end
+
+-- The guard for a drop that honest play makes by design (a debug request while debug is off, a late answer): counted and
+-- logged like guard, without the error mark - a "!" line reaches the bug reports of the launcher as a fault.
+function decline(name, ok, fmt, ...)
+	return drop("", name, ok, fmt, ...)
 end
 
 function status()
