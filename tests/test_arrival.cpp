@@ -155,12 +155,65 @@ TEST(arrival_marker_is_set_read_and_cleared)
 {
 	std::string text = "[coop]\nkey = k\nvitals = 0.5,1,0,1,1,0\n";
 	CHECK(!placed_by_host(text));
-	mark_placed(text);
+	mark_placed(text, Point{7.f, 1.f, 225.f});
 	CHECK(placed_by_host(text));
+	Point at;
+	CHECK(placed_at(text, at) && near(at.x, 7.f) && near(at.y, 1.f) && near(at.z, 225.f));
 	CHECK(text.find("vitals = 0.5") != std::string::npos);
 	clear_placed(text);
 	CHECK(!placed_by_host(text));
+	CHECK(!placed_at(text, at));
 	CHECK(text.find("key = k") != std::string::npos);
+}
+
+// B1001 ("the guest lands inside a closed van" after the Bar - Garbage shortcut of lc_custom): the mod's trip takes its
+// vertex with level.vertex_id on Bar, the level it leaves; the host gives that number to the guest's character with a point
+// 1.5 m beside the group's point. Where that point has no ground (a van), the ring went around the centre of that vertex on
+// Garbage's AI map (another place of the map), or around his own point when the number is no vertex there, and with no
+// ground anywhere around it he stayed in the van. The ring goes around the group's point of arrival the host marked.
+TEST(arrival_ring_goes_around_the_marked_point_of_arrival_not_a_vertex_of_another_map)
+{
+	FakeGround g;
+	g.set(7.f, 225.f, 1.f); // the group's point: the host stands there
+	g.set(7.f, 226.5f, 1.1f); // a free place of the ring around it
+	// the guest's own point (8.5, 225) is inside the van: no ground; the vertex he was given is the centre of another place
+	const Point own{8.5f, 1.f, 225.f};
+	const Point vertex_far{-120.f, 3.f, -40.f};
+	g.set(-120.f, -40.f, 3.f);
+	std::string ini = "[coop]\nkey = k\n";
+	mark_placed(ini, Point{7.f, 1.f, 225.f});
+	const Point anchor = anchor_of(ini, own, &vertex_far);
+	CHECK(near(anchor.x, 7.f) && near(anchor.z, 225.f));
+	const Placed p = place(own, anchor, g.fn());
+	CHECK(p.how == How::Moved);
+	CHECK(near(p.at.x, 7.f) && near(p.at.z, 226.5f));
+	// the same with a number that is no vertex on this map: not his own point in the van
+	const Placed q = place(own, anchor_of(ini, own, nullptr), g.fn());
+	CHECK(q.how == How::Moved && !(near(q.at.x, 8.5f) && near(q.at.z, 225.f)));
+}
+
+TEST(arrival_a_mark_without_its_point_keeps_the_vertex_then_his_own_point)
+{
+	const Point own{8.5f, 1.f, 225.f};
+	const Point vertex_at{7.f, 1.f, 225.f};
+	std::string ini = "[coop]\nplaced = 1\n";
+	Point a = anchor_of(ini, own, &vertex_at);
+	CHECK(near(a.x, 7.f) && near(a.z, 225.f));
+	a = anchor_of(ini, own, nullptr);
+	CHECK(near(a.x, 8.5f) && near(a.z, 225.f));
+	ini = "[coop]\nplaced = 1\nplaced_at = nan,1,2\n";
+	a = anchor_of(ini, own, &vertex_at);
+	CHECK(near(a.x, 7.f)); // a point that does not read is no point
+}
+
+// B2044 ("after a transition the player looks at the way back"): a teleport moves only the place, and the guest's actor took
+// his view from the character's o_torso, the way he faced on the old level. He gets the exit's angles as the stock actor does.
+TEST(arrival_a_moved_character_faces_as_the_stock_actor_does)
+{
+	const Facing f = facing(Point{0.1f, 2.5f, 0.f});
+	CHECK(near(f.angles.x, 0.1f) && near(f.angles.y, 2.5f) && near(f.angles.z, 0.f));
+	CHECK(near(f.torso_yaw, 2.5f) && near(f.torso_pitch, 0.1f) && near(f.torso_roll, 0.f));
+	CHECK(near(f.model, 2.5f));
 }
 
 TEST(arrival_journal_tells_where_the_health_went)
