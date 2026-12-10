@@ -202,6 +202,84 @@ TEST(voice_radio_wire_golden_bytes_and_refusals)
 	CHECK(!back.read(br));
 }
 
+TEST(voice_radio_an_older_word_is_told_on_the_circle_of_revisions)
+{
+	CHECK(vr::older_revision(4, 5));
+	CHECK(!vr::older_revision(5, 5)); // the same word again: a heartbeat
+	CHECK(!vr::older_revision(6, 5));
+	uint32_t r = 0xFFFFFFFFu;
+	vr::bump_revision(r); // skips 0
+	CHECK_EQ(r, 1u);
+	CHECK(vr::older_revision(0xFFFFFFFFu, r));
+	CHECK(!vr::older_revision(r, 0xFFFFFFFFu));
+}
+
+// The relay writes a frame once and rewrites only the route of each next group of listeners: the bytes are those the Audio of that
+// route writes itself, the layout is pinned by its first bytes.
+TEST(voice_audio_route_rewritten_in_place_is_the_bytes_of_its_own_write)
+{
+	voice::Audio a;
+	a.speaker = 0x0A0B;
+	a.pos[0] = 1.f;
+	a.pos[1] = -2.f;
+	a.pos[2] = 0.5f;
+	a.reach = 25;
+	a.frame.map = 0x01020304;
+	a.frame.sequence = 9;
+	for (size_t i = 0; i < voice::kSamples; ++i)
+	{
+		a.frame.audio[i] = uint8_t(i * 7);
+	}
+	a.set_route({vr::Acoustic | vr::RadioPath, vr::Kind::Rf, 200, 77, 0x11223344});
+	Writer w;
+	a.write(w);
+	const std::vector<uint8_t> head = {0x0B, 0x0A, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x3F,
+	                                   0x03, 0x19, 0x01, 0xC8, 0x4D, 0x00, 0x44, 0x33, 0x22, 0x11, 0x04, 0x03, 0x02, 0x01};
+	CHECK(std::vector<uint8_t>(w.data().begin(), w.data().begin() + head.size()) == head);
+	const voice::Route routes[] = {{vr::Acoustic, vr::Kind::None, 0, 0, 0},
+	                               {vr::Acoustic | vr::Legacy, vr::Kind::None, 0, 0, 0},
+	                               {vr::RadioPath, vr::Kind::Walkie, 255, 999, 1},
+	                               {vr::Acoustic | vr::RadioPath, vr::Kind::Rf, 1, 1, 0xFFFFFFFFu}};
+	for (const voice::Route& route : routes)
+	{
+		a.set_route(route);
+		CHECK(a.route() == route);
+		a.rewrite_route(w, 0);
+		Writer own;
+		a.write(own);
+		CHECK(w.data() == own.data());
+	}
+}
+
+TEST(voice_fanout_groups_the_listeners_of_a_frame_by_route_in_fixed_room)
+{
+	voice::Fanout f;
+	const voice::Route air{vr::Acoustic, vr::Kind::None, 0, 0, 0};
+	const voice::Route radio{vr::RadioPath, vr::Kind::Walkie, 255, 77, 3};
+	CHECK(f.add(air, 2));
+	CHECK(f.add(radio, 3));
+	CHECK(f.add(air, 4));
+	CHECK_EQ(f.size(), size_t(2));
+	CHECK(f.route(0) == air); // in the order of their first listener
+	CHECK(f.route(1) == radio);
+	CHECK(f.has(0, 2) && f.has(0, 4) && !f.has(0, 3));
+	CHECK(f.has(1, 3) && !f.has(1, 2));
+	f.clear();
+	CHECK_EQ(f.size(), size_t(0));
+	for (PeerId p = 0; p < kMaxPeerSlots; ++p)
+	{
+		CHECK(f.add(air, p));
+	}
+	CHECK(!f.add(air, kMaxPeerSlots)); // a seat more than there are: refused, the caller counts it
+	f.clear();
+	for (uint32_t i = 0; i < kMaxPeerSlots; ++i)
+	{
+		CHECK(f.add({vr::RadioPath, vr::Kind::Walkie, 255, uint16_t(1 + i), 1}, PeerId(i)));
+	}
+	CHECK(!f.add({vr::RadioPath, vr::Kind::Walkie, 255, 500, 1}, 0));
+	CHECK_EQ(f.size(), size_t(kMaxPeerSlots));
+}
+
 TEST(voice_audio_paths_carry_a_radio_only_when_they_say_so)
 {
 	voice::Audio a;

@@ -7,6 +7,9 @@
 --   server  the world server decides: the same through its coop.sync; a map server reads the decider's values from the
 --           scope too; it cannot read the players' scopes, the world tells it their choices (coop_mode.share_down), and a
 --           player's choice on his map is applied by the map server; the captions say "the world server"
+-- In both modes the decider (and a map server) takes a player's choice only as the option's MCM entry allows it (finite,
+-- within min/max, true/false, one of its list); an option whose path no field key of coop.sync holds (over 128 bytes) is
+-- left out on its own, by the player's machine and by the decider, and the rest still goes.
 -- No settings message of its own: no coop_set / coop_set_req is ever sent. coop_settings, coop_option_class,
 -- coop_option_choice over tests\lua\support\fake_sync.lua (the engine's coop.sync rules). Not shipped.
 MODE = "host"
@@ -35,7 +38,21 @@ local DECIDER = "SMR/smr_amain/stalker_pop_factor" -- declared [options_decider]
 local PERSONAL = "dotmarks/dmarkmain/show_item_charge" -- declared [options_player] (DotMarks, B2031)
 local CHOICE = "unusable_parts_handler/sell_parts" -- declared [options_player_choice]
 local UNMARKED = "unlisted_addon/some_rule" -- no declaration, no word: the decider's by the default
-local TYPES = { [DECIDER] = 2, [PERSONAL] = 1, [CHOICE] = 1, [UNMARKED] = 2 } -- ini_file_ex: 1 boolean, 2 number
+-- choices with an MCM entry that bounds them (unusable_parts_handler/* and auto_looter/* are declared choices)
+local TRACK = "unusable_parts_handler/weapon_part_condition_threshold" -- a slider 0..100
+local LIST = "auto_looter/disassemble_ammo" -- a list of its values
+local UNDESCRIBED = "auto_looter/remote_looting_distance" -- no MCM entry on the machine that reads it
+-- paths longer than a field key of coop.sync (128 bytes): a choice, and an option nobody declared (the decider's)
+local LONG_CHOICE = "auto_looter/long_" .. string.rep("x", 120)
+local LONG_DECIDER = "unlisted_addon/long_" .. string.rep("x", 120)
+local TYPES = { [DECIDER] = 2, [PERSONAL] = 1, [CHOICE] = 1, [UNMARKED] = 2, [TRACK] = 2, [LIST] = 0, [UNDESCRIBED] = 2,
+	[LONG_CHOICE] = 1, [LONG_DECIDER] = 2 } -- ini_file_ex: 1 boolean, 2 number
+-- the MCM entries of the options (ui_mcm.get_opt_table), the same on every machine
+local MCM_TREE = {
+	[CHOICE] = { id = "sell_parts", type = "check", val = 1 },
+	[TRACK] = { id = "weapon_part_condition_threshold", type = "track", val = 2, min = 0, max = 100, step = 1 },
+	[LIST] = { id = "disassemble_ammo", type = "list", val = 0, content = { { "never", "n" }, { "always", "a" } } },
+}
 
 local function copy(t)
 	if type(t) ~= "table" then return t end
@@ -102,6 +119,8 @@ local function make_world(mode, role, m, mcm, extra)
 	w.ui_mcm = {
 		get = function(id) return w.axr_main.config:r_value("mcm", id, TYPES[id] or 0) end,
 		set = function(id, v) w.axr_main.config:w_value("mcm", id, v) end,
+		check_opt_table = function(id) return MCM_TREE[id] ~= nil end,
+		get_opt_table = function(id) return MCM_TREE[id] or {} end,
 	}
 	-- the MCM window: every option's caption in _Cap, keyed by its id with "_" for "/"
 	local UI = {}
@@ -282,6 +301,69 @@ local function run(mode)
 	check(H.coop_option_choice.choice_of(1, DECIDER) == nil and H.as_player(1, function() return H.ui_mcm.get(DECIDER) end) == 0.5,
 		tag .. "a decider option told as a choice is dropped (coop_trust settings_choice)")
 
+	-- the decider takes a choice only as the option allows it (its MCM entry): no number that is not finite, none out of
+	-- the bounds of a slider, nothing but true/false for a flag, nothing out of a list; the mod reads the decider's own
+	-- value then (coop_trust settings_choice_value)
+	for _, p in ipairs({ TRACK, LIST, UNDESCRIBED }) do
+		check(H.cs.class_of("mcm", p) == "player_choice", tag .. p .. " is a choice")
+	end
+	H.axr_main.config.data.mcm[TRACK] = "60"
+	local bad = {
+		{ TRACK, "1e308" }, { TRACK, "inf" }, { TRACK, "-inf" }, { TRACK, "nan" }, { TRACK, "-1" }, { TRACK, "101" },
+		{ CHOICE, "1" }, { LIST, "sometimes" }, { UNDESCRIBED, "1e7" }, { UNDESCRIBED, "inf" },
+	}
+	for _, case in ipairs(bad) do
+		F.as(cm, function() cm.sync.set("player", "settings.choice", { [case[1]] = case[2] }) end)
+		F.pump()
+		check(H.coop_option_choice.choice_of(1, case[1]) == nil,
+			tag .. case[1] .. " = " .. case[2] .. ": the decider does not take it")
+	end
+	F.as(cm, function() cm.sync.set("player", "settings.choice", { [TRACK] = "1e308" }) end)
+	F.pump()
+	check(H.as_player(1, function() return H.ui_mcm.get(TRACK) end) == 60
+		and H.as_player(1, function() return H.axr_main.config:r_value("mcm", TRACK, 2) end) == 60,
+		tag .. "a slider value out of its bounds: the mod acting for the player reads the decider's own value")
+	local good = { [TRACK] = "100", [CHOICE] = "false", [LIST] = "always", [UNDESCRIBED] = "7.5" }
+	F.as(cm, function() cm.sync.set("player", "settings.choice", good) end)
+	F.pump()
+	for p, raw in pairs(good) do
+		check(H.coop_option_choice.choice_of(1, p) == raw, tag .. p .. " = " .. raw .. ": the option allows it, the decider takes it")
+	end
+	check(H.as_player(1, function() return H.ui_mcm.get(TRACK) end) == 100, tag .. "a slider value within bounds is the player's")
+	F.as(cm, function() cm.sync.set("player", "settings.choice", { [CHOICE] = "true" }) end)
+	F.pump()
+
+	-- a choice with a path no field key of coop.sync holds is left out on its own: his other choices still reach the decider
+	C.axr_main.config.data.mcm[LONG_CHOICE] = "true"
+	C.axr_main.config.data.mcm[CHOICE] = "false"
+	C.SendScriptCallback("on_option_change")
+	tick(C)
+	F.pump()
+	mine = hm.sync.get("player:1", "settings.choice")
+	check(mine and mine[CHOICE] == "false" and mine[LONG_CHOICE] == nil,
+		tag .. "a choice with a path over 128 bytes is left out, the others reach the decider")
+	local cs_state = C.coop_option_choice._test.state()
+	check(cs_state.left_out == 1 and cs_state.refused == 0 and not cs_state.dirty,
+		tag .. "the long one is counted, nothing is refused or sent again")
+	C.axr_main.config.data.mcm[LONG_CHOICE] = nil
+	C.axr_main.config.data.mcm[CHOICE] = "true"
+	C.SendScriptCallback("on_option_change")
+	tick(C)
+	F.pump()
+
+	-- an option of the decider with a path no field key of coop.sync holds is left out on its own: the rest of its part
+	-- (the same root) still reaches the players
+	H.axr_main.config.data.mcm[LONG_DECIDER] = "3"
+	H.axr_main.config.data.mcm[UNMARKED] = "8"
+	H.SendScriptCallback("on_option_change")
+	round(H, C)
+	check(C.ui_mcm.get(UNMARKED) == 8, tag .. "an option with a path over 128 bytes does not hold back the others of its part")
+	local long_shared = false
+	for _, t in pairs(hm.sync.keys("session", "settings.")) do
+		if t[LONG_DECIDER] ~= nil then long_shared = true end
+	end
+	check(not long_shared and C.ui_mcm.get(LONG_DECIDER) == nil, tag .. "the long one is not shared: the player keeps his own")
+
 	-- the captions of the player's MCM window say whose each option is
 	check(caption(C, DECIDER) == "cap:stalker_pop_factor  [set by " .. who .. "]", tag .. "caption: set by " .. who)
 	check(caption(C, PERSONAL) == "cap:show_item_charge  [personal]", tag .. "caption: personal")
@@ -346,6 +428,11 @@ do
 	M.downs.settings_choice.set({ [1] = { [DECIDER] = "9", [CHOICE] = "true" }, bad = { [CHOICE] = "true" } })
 	check(M.as_player(1, function() return M.ui_mcm.get(DECIDER) end) == 0.5 and M.coop_option_choice.choice_of(1, CHOICE) == "true",
 		"[server] a told decider option and a bad peer are dropped on the map server")
+	-- a value the option does not allow is not taken on the map server either
+	M.downs.settings_choice.set({ [1] = { [TRACK] = "inf", [LIST] = "sometimes", [CHOICE] = "true" } })
+	check(M.coop_option_choice.choice_of(1, TRACK) == nil and M.coop_option_choice.choice_of(1, LIST) == nil
+		and M.coop_option_choice.choice_of(1, CHOICE) == "true",
+		"[server] a told value out of the option's bounds or list is dropped on the map server, the others are taken")
 end
 
 check(SENT_NAMES.coop_set == nil and SENT_NAMES.coop_set_req == nil, "no settings message of its own is sent (coop.sync carries them)")

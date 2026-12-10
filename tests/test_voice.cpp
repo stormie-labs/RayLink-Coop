@@ -286,6 +286,7 @@ TEST(voice_coop_remote_and_local_clients_receive_identical_synthetic_audio)
 				  voice::Audio audio;
 				  REQUIRE(audio.frame.read(r));
 				  audio.speaker = from == kHostPeer ? 0 : 7;
+				  audio.reach = 28; // a frame through the air carries its reach, or the listener refuses it
 				  Writer payload;
 				  audio.write(payload);
 				  host.s.send(kHostPeer, Lane::Unreliable, Msg::VoiceAudio, payload);

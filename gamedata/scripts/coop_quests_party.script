@@ -116,9 +116,11 @@ end
 
 -- A player of the session with no character in the world (his load, a choice of character): nothing he carries is counted or
 -- online on this machine, and a status functor takes a task item he holds for lost (the fate task fails when its PDA is not
--- online). The checks wait for him, AWAY_WAIT_MS at most from when this machine first saw him out: one who stays out (a
--- spectator) does not hold the group's tasks for good. One answer per frame; only the players out now are kept.
+-- online). The check of a task whose item such a character holds waits for him (away_holds), AWAY_WAIT_MS at most from when
+-- this machine first saw him out: one who stays out (a spectator) does not hold the group's tasks for good. The other
+-- tasks are checked as usual. One answer per frame; only the players out now are kept.
 local AWAY_WAIT_MS = 180000
+local AVATAR_SECTION = "coop_player_avatar" -- a player's character, also one whose player is not in the world now
 local away = { since = {}, seen = {}, at = nil, answer = false }
 
 local function group_away()
@@ -142,6 +144,29 @@ local function group_away()
 	end
 	away.answer = waiting
 	return waiting
+end
+
+-- The id is an item a player's character holds while no player of the world plays that character.
+local function held_out_of_world(id)
+	if type(id) ~= "number" or id <= 0 or id >= 65535 or id ~= math.floor(id) then return false end
+	local se = alife_object(id)
+	local holder = se and se.parent_id ~= 65535 and alife_object(se.parent_id)
+	if not holder or qc.is_character_id(holder.id) then return false end
+	local ok, sec = pcall(holder.section_name, holder)
+	return ok and sec == AVATAR_SECTION
+end
+
+-- The task's check waits: a player is out of the world (group_away) and a character of nobody in the world holds what the
+-- task is about - its target, or an object its var names by id (item_1_id, item_2_id, target_id ...: the stock task data).
+local function away_holds(tsk)
+	if not group_away() then return false end
+	if held_out_of_world(tsk.current_target) then return true end
+	local var = load_var(db.actor, tsk.id)
+	if type(var) ~= "table" then return false end
+	for _, v in pairs(var) do
+		if held_out_of_world(v) then return true end
+	end
+	return false
 end
 
 local function patch_check_task()
@@ -168,7 +193,7 @@ local function patch_check_task()
 		if not (self.t or db.actor:get_task(self.id, true)) then return orig(self, tm, ...) end
 		-- His things and his place cannot be read while he loads: a status functor takes that for lost (tasks_measure: "if item 1 vanished, fail").
 		-- The same holds for any player of the group: the item may be with one who did not take the task.
-		if (ct().taker_away and ct().taker_away(self.id)) or group_away() then return end
+		if (ct().taker_away and ct().taker_away(self.id)) or away_holds(self) then return end
 		stats.checks = stats.checks + 1
 		local a = db.actor
 		local real_object = a.object
