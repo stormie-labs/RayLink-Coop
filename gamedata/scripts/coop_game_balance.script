@@ -148,7 +148,7 @@ end
 function step_aside(who)
 	if aside then return end
 	aside = tostring(who)
-	log("! the built-in party balance is off on this process: %s gives it, and both together would pay twice", aside)
+	log("the built-in party balance is off on this process: %s gives it, and both together would pay twice", aside)
 end
 
 function print_status()

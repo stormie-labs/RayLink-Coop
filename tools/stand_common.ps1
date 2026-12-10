@@ -912,6 +912,10 @@ function Save-SharedGameOptions($State, $Base) {
             $before[$key] = $after[$key]
         }
     }
+    # the exe stamps its build date into the options it writes: a newly built exe changes it on its first run
+    if ($before.ContainsKey('modded_exes/version') -and $after['modded_exes/version'] -match '^\d{8}$') {
+        $before['modded_exes/version'] = $after['modded_exes/version']
+    }
     foreach ($key in 'mcm/safespawn/debug','mcm/safespawn/show_messages') {
         if ($after[$key] -match '^(true|false)$') { $before[$key] = $after[$key] }
     }
