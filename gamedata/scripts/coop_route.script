@@ -67,7 +67,8 @@
 		coop_route.handlers_from(callback, script) -> { fn, ... }   the handlers written in that script file, in priority order
 		coop_route.domain_handlers(callback, domain) -> { fn, ... } what runs for a callback in that domain, as plain functions
 		coop_route.print_status()                      hands over the counted runs; with the timing lines when any clock has calls
-		coop_route.timing(on) -> bool                  opt-in timing of handlers and of the timing_sites of coop_mods_core, coop_mode;
+		coop_route.timing(on, script) -> bool          opt-in timing of handlers and of the timing_sites of coop_mods_core, coop_mode;
+		                                               optional script name at start splits its route rows by wrapper
 		                                               on starts a new window
 		coop_route.timing_reset()                      every clock back to zero, a new window
 		coop_route.timing_frames(n)                    start the next 1..3600 device frames, 0 keeps complete frames, false discards
@@ -147,6 +148,9 @@ local timing_on = false
 local frame_window
 local timing_since, timing_until -- time_global() of the window: switched on or reset, switched off
 local clocks = {} -- group -> key -> { n = calls, t = profile_timer }
+local registration_script
+local registrations, registration_clocks, registration_overflow
+local REGISTRATION_LIMIT = 256
 local swapped = {} -- { tbl, key, fn = the function it had, timed = its timed copy } while timing is on
 
 -- Resolve native methods once per timer instead of going through luabind's
@@ -178,13 +182,15 @@ local function stopped(c, slot, ok, ...)
 	return ...
 end
 
+local function measure(c, f, ...)
+	c.n = c.n + 1
+	local slot = frame_window and frame_window.active and frame_window:enter(c)
+	c.start(c.t)
+	return stopped(c, slot, pcall(f, ...))
+end
+
 local function timed(c, f)
-	return function(...)
-		c.n = c.n + 1
-		local slot = frame_window and frame_window.active and frame_window:enter(c)
-		c.start(c.t)
-		return stopped(c, slot, pcall(f, ...))
-	end
+	return function(...) return measure(c, f, ...) end
 end
 
 -------------------------------------------------------------------------------
@@ -288,14 +294,41 @@ end
 
 -- f runs where domain d runs. skip_ret: returned when it does not run here; err_ret: returned when its protected call
 -- failed on a client.
-local function guard(f, d, script, what, skip_ret, err_ret)
+local source = setmetatable({}, { __mode = "k" })
+local function get(tbl, key) return tbl[key] end
+
+local function registration_clock(wrapper, f, what, script, object)
+	local c = registrations[wrapper]
+	if c then return c end
+	local index = #registration_clocks + 1
+	if index > REGISTRATION_LIMIT then
+		if not registration_overflow then
+			registration_overflow = { group = "route", key = "registrations_overflow@" .. script }
+			reset_clock(registration_overflow)
+		end
+		return registration_overflow
+	end
+	if object then
+		local ok, method = pcall(get, object, what)
+		if ok and type(method) == "function" then f = method end
+	end
+	local info = debug.getinfo(source[f] or f, "S")
+	local key = string_format("#%d %s@%s:%d", index, what, script, info and info.linedefined or -1)
+	c = { group = "route", key = key }
+	reset_clock(c)
+	registrations[wrapper] = c
+	registration_clocks[index] = c
+	return c
+end
+
+local function guard(f, d, script, what, skip_ret, err_ret, object)
 	local timed_f -- f through its clock, made when it first runs with timing on
 	local everywhere = EVERYWHERE[d] == true
 	-- install fixes the Lua state's role before wrapping. Only the need for
 	-- a session check is fixed here. Authority and session liveness can change.
 	local check_session = client and ORPHAN_OFF[d] and orphaned
 	local rotate = (d == "host" or d == "level") and what == "actor_on_update" and ROTATE[script]
-	local w = function(...)
+	local function w(...)
 		if not everywhere and (not runs(d) or (check_session and check_session())) then
 			note(d, "skipped", script, what) -- per (callback, script)
 			return skip_ret
@@ -303,8 +336,17 @@ local function guard(f, d, script, what, skip_ret, err_ret)
 		ran[d] = ran[d] + 1
 		local h = f
 		if timing_on then
-			timed_f = timed_f or timed(clock("route", what .. "@" .. script), f)
-			h = timed_f
+			if script == registration_script then
+				local c = registration_clock(w, f, what, script, object)
+				if not rotate then
+					if client then return finish(d, script, what, err_ret, pcall(measure, c, f, ...)) end
+					return pass(measure(c, f, ...))
+				end
+				h = timed(c, f)
+			else
+				timed_f = timed_f or timed(clock("route", what .. "@" .. script), f)
+				h = timed_f
+			end
 		end
 		if client then
 			if rotate then return finish(d, script, what, err_ret, pcall(as_player_in_turn, script, h, ...)) end
@@ -318,8 +360,6 @@ local function guard(f, d, script, what, skip_ret, err_ret)
 	mark(w, d)
 	return w
 end
-
-local source = setmetatable({}, { __mode = "k" })
 
 function inherit_source(wrapper, original)
 	source[wrapper] = source[original] or original
@@ -363,7 +403,7 @@ local function wrap_entry(name, fu)
 		local g = guard(function(...)
 			local mm = fu[name]
 			if mm then return mm(fu, ...) end
-		end, d, script, name, nil, nil)
+		end, d, script, name, nil, nil, fu)
 		w = {}
 		w[name] = function(_, ...) return g(...) end
 		wrappers[w] = true
@@ -794,7 +834,6 @@ end
 -------------------------------------------------------------------------------
 -- Timing: switch, report
 -------------------------------------------------------------------------------
-local function get(tbl, key) return tbl[key] end
 local function set(tbl, key, v) tbl[key] = v end
 
 local function swap_in(tbl, key, group, label)
@@ -841,8 +880,9 @@ local function has_profile_timer()
 end
 
 -- timing(true | false) -> whether timing is on now; timing() only asks. On starts a new window (timing_reset). Off without the
--- engine's profile_timer.
-function timing(on)
+-- engine's profile_timer. Pass a script name when enabling a fresh window to split
+-- that script's route clocks by wrapper, with excess registrations in one bucket.
+function timing(on, script)
 	if on == nil then return timing_on end
 	on = on == true
 	if on == timing_on then return timing_on end
@@ -851,6 +891,7 @@ function timing(on)
 			log("! timing: no profile_timer in this exe")
 			return false
 		end
+		registration_script = type(script) == "string" and script ~= "" and script or nil
 		timing_on = true
 		timing_reset()
 		swap_all()
@@ -875,6 +916,9 @@ function timing_reset()
 			reset_clock(c)
 		end
 	end
+	registrations = registration_script and setmetatable({}, { __mode = "k" }) or nil
+	registration_clocks = registration_script and {} or nil
+	registration_overflow = nil
 	timing_since = now_ms()
 	timing_until = nil
 end
@@ -907,6 +951,15 @@ function timing_top(n, by)
 		for key, c in pairs(g) do
 			if c.n > 0 then list[#list + 1] = { group = group, key = key, calls = c.n, ms = c.t:time() / 1000 } end
 		end
+	end
+	local function add_registration(c)
+		if c.n > 0 then
+			list[#list + 1] = { group = c.group, key = c.key, calls = c.n, ms = c.t:time() / 1000 }
+		end
+	end
+	if registration_clocks then
+		for _, c in ipairs(registration_clocks) do add_registration(c) end
+		if registration_overflow then add_registration(registration_overflow) end
 	end
 	local field = by == "calls" and "calls" or "ms"
 	table.sort(list, function(a, b)
