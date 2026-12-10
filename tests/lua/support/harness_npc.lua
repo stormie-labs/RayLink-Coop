@@ -128,6 +128,7 @@ MACHINES = {}
 CORE_HELPERS = { coop_codec = true, coop_util = true, coop_hud_kit = true, coop_hud_hold = true }
 CORE_HELPERS.coop_arena_returns = true
 CORE_HELPERS.coop_srv_roles = true -- the server's role helper: the server's scripts name it at load
+CORE_HELPERS.coop_quests_core = true -- keeps the shares an adapter declares (coop_mode.share_up)
 -- coop_tasks and its parts: the shared kit and the parts are loaded on the first use of their names too
 for _, n in ipairs({ "coop_tasks_base", "coop_tasks_items", "coop_tasks_mirror", "coop_tasks_news", "coop_tasks_requests",
 	"coop_tasks_rewards" }) do CORE_HELPERS[n] = true end
