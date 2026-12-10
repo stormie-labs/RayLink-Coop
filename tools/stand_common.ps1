@@ -560,6 +560,14 @@ function Set-StandFile {
     catch { Remove-StandFile -Path $tmp; throw }
 }
 
+function New-StandClaimFile {
+    # Claim a run once, without following a junction or replacing an existing marker.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $full = Get-StandFullPath $Path
+    Assert-NoJunction -Dir ([System.IO.Path]::GetDirectoryName($full))
+    [IO.File]::Open($full, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None).Dispose()
+}
+
 function Write-StandBytes {
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][byte[]]$Bytes)
     Set-StandFile -Path $Path -Write { param($t) [System.IO.File]::WriteAllBytes($t, $Bytes) }.GetNewClosure()

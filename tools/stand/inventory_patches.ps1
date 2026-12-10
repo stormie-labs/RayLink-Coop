@@ -49,6 +49,14 @@ function Assert-InventoryGameIdle([int]$ProbeId = 0) {
     }
 }
 
+function Assert-InventoryResult([string]$Path, [string]$Fixture, [Text.Encoding]$Encoding) {
+    $log = (Read-StandLogLines $Path $Encoding) -join [Environment]::NewLine
+    if ($log -notmatch "\[inventory-patches\] done fixture=$Fixture items=" -or
+        $log -match '\[inventory-patches\] error=|SCRIPT(?: RUNTIME)? ERROR|FATAL ERROR') {
+        throw "Inventory probe failed for $Fixture, see $Path"
+    }
+}
+
 if ($PlanOnly) {
     $plan | ForEach-Object { Write-Output $_.Arguments }
     return
@@ -77,8 +85,7 @@ $kit = Get-StandStartKit (Join-Path $standRoot 'gamedata\configs\items\settings\
 if (-not $kit.Loadout) { throw 'No GAMMA stalker start kit in the stand.' }
 
 # Atomically claim this fresh path before writing settings; even failed attempts cannot overwrite a run.
-[IO.File]::Open((Join-Path $standRoot 'inventory_patches.started'), [IO.FileMode]::CreateNew,
-    [IO.FileAccess]::Write, [IO.FileShare]::None).Dispose()
+New-StandClaimFile -Path (Join-Path $standRoot 'inventory_patches.started')
 
 $encoding = [Text.Encoding]::GetEncoding(1251)
 $settings = if (Test-Path -LiteralPath $options -PathType Leaf) { [IO.File]::ReadAllText($options, $encoding) } else { '' }
@@ -89,6 +96,7 @@ $settings += [Environment]::NewLine + (@(
     "new_game_loadout = $($kit.Loadout)", 'new_game_map = rookie_village'
 ) -join [Environment]::NewLine)
 Copy-StandFile -From (Join-Path $PSScriptRoot 'coop_zz_inventory_patches.script') -To $probe
+$summaryArgs = @()
 try {
     foreach ($case in $plan) {
         Write-StandText -Path $options -Text $settings -Encoding $encoding
@@ -107,16 +115,15 @@ try {
                     Assert-InventoryGameIdle $game.Id
                 }
             if (-not $terminal) { throw "No result for $($case.Fixture), see $($profile.LogPath)" }
-            $log = [IO.File]::ReadAllText($profile.LogPath, $encoding)
-            if ($log -notmatch "\[inventory-patches\] done fixture=$($case.Fixture) items=" -or
-                $log -match '\[inventory-patches\] error=|SCRIPT ERROR') {
-                throw "Inventory probe failed for $($case.Fixture), see $($profile.LogPath)"
-            }
-            Show-StandLogLines $profile.LogPath '\[inventory-patches\]' 20
+            Assert-InventoryResult $profile.LogPath $case.Fixture $encoding
         } finally {
             Stop-StandClients -Processes @($game)
         }
+        Show-StandLogLines $profile.LogPath '\[inventory-patches\]' 20
+        $summaryArgs += @("--$($case.Fixture)", $profile.LogPath)
     }
+    python -B (Join-Path $PSScriptRoot '..\..\tests\tools\inventory_patches_summary.py') @summaryArgs
+    if ($LASTEXITCODE) { throw 'Inventory measurements are incomplete or inconsistent.' }
 } finally {
     Remove-StandFile -Path $probe
 }

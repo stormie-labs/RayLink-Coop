@@ -1,0 +1,45 @@
+-- PowerShell advances the shared command only after both local logs acknowledge it.
+-- The session stash survives Lua reloads and prevents replay in the old world.
+local role
+local next_poll, next_action = 0, 0
+local key = "travel_roundtrip"
+
+local function mark(id, edge)
+    assert(coop.stash_set(key, id .. " " .. edge))
+    printf("%s", "[travel-step] " .. id .. " edge=" .. edge)
+    get_console():execute("flush")
+end
+
+local function update()
+    local now = time_global()
+    if now < next_poll or not db.actor then return end
+    next_poll = now + 250
+    local file = io.open(getFS():update_path("$fs_root$", "zz_travel_roundtrip.txt"), "r")
+    if not file then return end
+    local command = file:read("*l") or ""
+    file:close()
+    local id, origin, goal, phase = command:match(
+        "^(run=[a-zA-Z0-9_%-]+ step=[1-9]%d* from=([%w_]+) to=([%w_]+)) (%a+)%s*$")
+    if not id then return end
+    local state, map = coop.stash_get(key), level.name()
+    if phase == "prepare" and map == origin and coop.is_live() and state ~= id .. " begin" then
+        mark(id, "begin")
+    elseif phase == "go" and (state == id .. " begin" or state == id .. " sent") then
+        if map == origin and role == "h" and state == id .. " begin" then
+            assert(coop.stash_set(key, id .. " sent"))
+            JumpToLevel(goal)
+        elseif now >= next_action then
+            next_action = now + 1000
+            if map == origin and role == "ag" then get_console():execute("coop_transition_confirm") end
+            if map == goal then get_console():execute("flush") end
+        end
+    elseif phase == "finish" and map == goal and coop.is_live()
+        and (state == id .. " begin" or state == id .. " sent") then
+        mark(id, "arrived")
+    end
+end
+
+function on_game_start()
+    role = (command_line() or ""):match("%-coop_probe%s+(%w+)")
+    if role == "h" or role == "ag" then RegisterScriptCallback("actor_on_update", update) end
+end

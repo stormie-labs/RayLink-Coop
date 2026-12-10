@@ -248,7 +248,10 @@ def test_progress_stand_expects_only_its_own_budget_failure(name, progress_repla
 # A scenario of tools/stand that no runner runs is one the gate never demands. Only these are run by no gate runner, each
 # with the reason; any other scenario belongs to tools/stand_<mode>.ps1.
 NOT_A_GATED_SCENARIO = {
+    "travel_group": "a separate timed round trip with multiple visits, outside the ordinary co-op release run",
     "soak_hour_server": "one hour: weekly batch, run alone through tools\\stand\\run_guarded.ps1",
+    "inventory_patches": "an opt-in inventory diagnostic for a disposable GAMMA copy and separate fixtures, "
+                         "with its own verdict and no release gate mark",
     "perf": "a measurement (docs/MEASURE.md), run by hand before and after an optimization: it measures, it judges nothing",
     "perf_frame_pair": "helpers loaded by perf_single to collect paired frame timings from the same process",
     "perf_single": "the one-process frame measurement (docs/MEASURE.md), solo or a host with no client, run by hand like "
