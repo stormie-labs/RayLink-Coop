@@ -530,7 +530,8 @@ Restore-SharedFiles $state
 
 
 @pytest.mark.powershell
-@pytest.mark.parametrize("change", ["game", "plain", "start_only", "stale", "foreign", "duplicate", "not_started"])
+@pytest.mark.parametrize("change", ["game", "exe_stamp", "plain", "start_only", "stale", "foreign", "duplicate",
+                                    "not_started"])
 def test_shared_game_options(work, change):
     options = work / "gamedata/configs/axr_options.ltx"
     options.parent.mkdir(parents=True)
@@ -543,6 +544,10 @@ def test_shared_game_options(work, change):
     saved = staged.replace("village", "").replace("stalker", "")
     if change not in ("plain", "start_only"):
         saved = saved.replace("=7", "=8").replace("=123", "=456") + "safespawn/debug=false\n"
+    if change == "exe_stamp":
+        # a newly built exe stamps its build date into the options it writes back
+        staged += "[modded_exes]\nversion=20261209\n"
+        saved += "[modded_exes]\nversion=20261211\n"
     if change == "stale":
         saved = saved.replace("=456", "=123")
     if change == "foreign":
@@ -562,7 +567,7 @@ if ($change -ne 'not_started') { [IO.File]::WriteAllText("$($state.Dir)\host.pid
 [IO.File]::Copy("$fixtureStand\written", $state.Paths[-1], $true)
 Restore-SharedFiles $state
 """)
-    if change in ("game", "plain"):
+    if change in ("game", "exe_stamp", "plain"):
         assert result.returncode == 0, result.stderr
         assert options.read_bytes() == original
         archived, = work.glob("shared_options_*.ltx")

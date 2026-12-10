@@ -260,7 +260,7 @@ do
 end
 
 -------------------------------------------------------------------------------
-print("== RayLink Balance installed by hand: the built-in balance steps aside, loudly")
+print("== RayLink Balance installed by hand: the built-in balance steps aside and says so once, not as an error")
 do
 	store = {}
 	local host = { decides = true, seat_plays = true, members = {}, record = { balance = { mode = "fixed", money_fixed = 2, ammo_fixed = 2 } } }
@@ -277,6 +277,7 @@ do
 	adapter.on_game_start()
 	check(b.multiplier("money") == 1 and b.stock_bonuses() == nil, "with it this process applies no built-in factor: no second bonus")
 	check(#env.LOG == 1 and env.LOG[1]:find("RayLink Balance", 1, true) ~= nil, "the log names the mod that gives the balance, once")
+	check(env.LOG[1] and env.LOG[1]:sub(1, 1) ~= "!", "a player who installed the mod is not reported as an error: the line has no '!'")
 	adapter.on_game_start()
 	check(#env.LOG == 1, "a second start says nothing new")
 	store = {}
