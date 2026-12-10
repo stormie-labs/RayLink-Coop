@@ -1384,6 +1384,42 @@ def test_scenario_verdict_is_bound_to_this_run(work, script, body, lock, ok, why
     assert why in line, line
 
 
+SPACED_STAND_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+. '{tools}\stand_common.ps1'
+function Invoke-HeadProfile {{ param([string]$Stand) }}  # no stand here: a no-op
+$s = @{{ Name = 'fake_group'; Script = 'fake_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand';
+    Pass = @('fake_group: PASS'); Bad = @('fake_group: FAIL') }}
+New-Item -ItemType Directory -Force -Path $script:StandDir | Out-Null
+$r = Invoke-Scenario -Scenario $s -Tag 'b57' -Stand '{stand}'
+"verdict Ok=$($r.Ok); problems: $($r.Problems -join ' | ')"
+"""
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(shutil.which("powershell") is None, reason="Windows PowerShell is not here")
+def test_a_stand_path_with_spaces_reaches_the_scenario_whole(work):
+    # Stands live under "RayLink Developing\RayLink Stands": the path the runner hands a scenario has spaces, and
+    # Windows PowerShell passes a quote inside a native argument unescaped, so the scenario got the path in pieces.
+    tools = work / "tools"
+    (tools / "stand").mkdir(parents=True)
+    shutil.copy2(ROOT / "tools" / "stand_common.ps1", tools / "stand_common.ps1")
+    shutil.copy2(ROOT / "tools" / "stand" / "run_guarded.ps1", tools / "stand" / "run_guarded.ps1")
+    write(tools, "stand/fake_group.ps1",
+          "param([string]$Tag, [string]$Stand)\nWrite-Output \"stand=[$Stand] tag=[$Tag]\"\nWrite-Output 'fake_group: PASS'\n")
+    stand = work / "RayLink Stands" / "GAMMA" / "dev b78"
+    stand.mkdir(parents=True)
+    code = SPACED_STAND_SCRIPT.format(tools=tools, stand=stand)
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
+                          capture_output=True, text=True)
+    assert "verdict Ok=True" in done.stdout, done.stdout + done.stderr
+    out = (tools / ".." / "temp" / "stand" / "b57_stand_fake_group.out")
+    outs = list(work.rglob("b57_stand_fake_group.out"))
+    assert outs, done.stdout + done.stderr
+    text = outs[0].read_text(encoding="utf-8", errors="replace")
+    assert f"stand=[{stand}] tag=[b57]" in text, text
+
+
 @pytest.mark.powershell
 @pytest.mark.skipif(shutil.which("powershell") is None, reason="Windows PowerShell is not here")
 @pytest.mark.parametrize("profile", [False, True], ids=["stock", "profile"])
