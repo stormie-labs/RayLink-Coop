@@ -1,0 +1,32 @@
+; Anomaly Coop - proximity voice, read by the engine (coop_voice.cpp) once per game start.
+;
+; A player's microphone frames go to the process that leads his level: the co-op host, or on a server the map server of his
+; map. That process sends each frame to the players of the level who hear it, by the positions the players report: through the air
+; within the reach of the voice (immersive 1: by its loudness, the reach_* lines; immersive 0: `radius`), and through a radio
+; (coop_voice_relay.cpp): an Rf set hears another Rf set or a walkie on its frequency on the same map within rf_range, a walkie
+; hears every walkie of the world on its frequency (another map's through the world server). Each listener plays a voice louder
+; the nearer the speaker is, from his side, muffled by the walls and echoed by the room. Lines that are missing or out of their
+; bounds keep the defaults below (the engine logs each one it ignores).
+;
+; Console: coop_voice_trace 1 logs once per trace_interval_ms what the microphone sent, what the relay passed and refused, and
+; what this player heard and refused, each refusal by its reason. coop_status prints the totals.
+
+[coop_voice]
+radius              = 28    ; m, 1 .. 200: who hears a speaker; the voice fades to silence at this distance
+position_fresh_ms   = 500   ; 1 .. 5000: the relay takes a player's reported position this old at most
+prebuffer_frames    = 2     ; 1 .. 8: a speaker's stream starts to play with this many 20 ms frames queued...
+prebuffer_wait_ms   = 40    ; 0 .. 500: ...or this long after its first frame came, whichever is first
+trace_interval_ms   = 1000  ; 250 .. 60000: one block of coop_voice_trace lines this often
+capture_gain        = 200   ; percent, 25 .. 800: the microphone before the player's coop_voice_mic_volume (0 .. 200)
+immersive           = 1     ; 0 / 1: the reach of a voice by its loudness (1), or `radius` for every voice (0)
+speech_normal_db    = -30   ; dBFS, -55 .. -5: a player's normal speech after his calibration (console coop_voice_normal_db)
+speech_floor_db     = -58   ; dBFS, -90 .. -30: below this a frame is a whisper
+reach_whisper       = 3     ; m, 1 .. 255: the reach of a whisper ...
+reach_quiet         = 8     ; ... of a quiet voice
+reach_normal        = 25    ; ... of the normal speech
+reach_raised        = 60    ; ... of a raised voice
+reach_shout         = 100   ; ... of a shout
+mouth_height        = 1.55  ; m, 0 .. 3: where a voice comes from, above the speaker's feet
+rf_range            = 300   ; m, 10 .. 2000: an Rf set hears another of its map this far at most; its signal fades on the way
+electro_range       = 50    ; m, 1 .. 200: an electric anomaly disturbs a radio this far at most
+interference_sample_ms = 250 ; 50 .. 5000: the relay looks for electric anomalies around a radio this often

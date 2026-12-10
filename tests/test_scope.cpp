@@ -172,6 +172,10 @@ constexpr Row kExpected[] = {
 	{Msg::VehicleState, kMap},
 	{Msg::VoiceFrame, kMap},
 	{Msg::VoiceAudio, kMap},
+	{Msg::VoiceRadioState, kMap},
+	{Msg::VoiceRadioSync, kMap},
+	{Msg::VoiceRadioUp, kTrunk},
+	{Msg::VoiceRadioDown, kTrunk},
 };
 
 std::string verdict(const std::string& what, bool ok)
@@ -229,7 +233,7 @@ TEST(scope_trunk_matches_the_senders)
 	// Level* are the trunk's, except the three a player sees and sends; Tunnel and MapServer* too (§2.2)
 	for (Msg m : {Msg::LevelFlush, Msg::LevelSnapshot, Msg::LevelEntity, Msg::LevelXferUp, Msg::LevelXferDown, Msg::LevelBrain,
 	         Msg::LevelHash, Msg::LevelResync, Msg::Tunnel, Msg::MapServerState, Msg::MapServerOrder, Msg::LevelJournal,
-	         Msg::LevelJournalAck})
+	         Msg::LevelJournalAck, Msg::VoiceRadioUp, Msg::VoiceRadioDown})
 		CHECK(scope_of(m) == Scope::Trunk);
 	for (Msg m : {Msg::LevelMap, Msg::LevelMove, Msg::LevelMoveResult, Msg::LoadWait, Msg::LoadReady})
 		CHECK(scope_of(m) == Scope::World);
