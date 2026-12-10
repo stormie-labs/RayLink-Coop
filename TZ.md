@@ -29,6 +29,7 @@
 | 23 | «подними под 27 и собери. и скинь сборку в пререлиз https://github.com/stormie-labs/RayLink-Coop/tree/dev-kenzu под тегом preview-kenzu-73.27» | Собрать архив 0.73.27-dev-kenzu с текущим DX12-движком. Опубликовать его в GitHub prerelease с тегом preview-kenzu-73.27 только через разрешённый релизный процесс и после прохождения обязательных ворот. |
 | 24 | «подними в 29 и собери» | Поднять версию локальной DX12-сборки до 0.73.29-dev-kenzu и собрать её; публикация не запрошена. |
 | 25 | «RayLink_Performance_Roadmap_v1.2.md изучай и приступай к внесению правок» | Начать с PERF-002: добавить воспроизводимую сводку PresentMon frametime CSV и зафиксировать capture SHA и сценарные метаданные. До замеров «до» не менять производительность или настройки графики. |
+| 26 | «делай все пункты от qk-001 до qk-020 полностью а не частично»; «делай» | Реализовать все двадцать пакетов QK с тестами и обновлением статусов. Не отмечать пакет завершённым без выполнения его критериев; экспериментальные изменения сохранять выключенными по умолчанию до прохождения игровых, сетевых и hardware gates. |
 
 ## 6. Требования
 
@@ -213,7 +214,7 @@
 
 - Debug telemetry reports current Lua heap, collector debt in KiB, the 90% due state and GC callback count without advancing or changing the collector.
 - Collector debt is read through an additive LuaJIT `lua_gc` option and saturates at `INT_MAX` KiB; the telemetry remains behind the existing GC debug switch.
-- `stat_luabind_objects 1` followed by `stat_luabind_objects 0` reports per-class made/collected counts and net uncollected wrappers within that capture window; it does not claim a total live-object count.
+- `stat_luabind_objects 1` followed by `stat_luabind_objects 0` reports per-class made/collected rates and net uncollected wrapper count/rate within that capture window, plus the absolute live `object_rep` count and estimated payload for this library instance. It does not represent every Lua userdata or allocator metadata.
 
 ## 6.28. PERF-040 - audit Release compiler flags
 
@@ -243,3 +244,29 @@
 - `summarize_presentmon.py --warmup-seconds 20` discards selected-process frame intervals from the start before calculating metrics and records requested/actual warmup plus raw and analyzed duration.
 - `compare_presentmon.py` now requires the 20-second warmup and at least 150 seconds of analyzed frames for every independent run; malformed non-finite durations are rejected.
 - Summary/comparison regressions cover warmup exclusion, duration gates, and invalid reports. This makes the benchmark protocol executable; no game FPS result is implied.
+
+## 6.33. QK-001 - scheduler prediction accuracy diagnostic
+
+- With `scheduler_log 1`, scheduler shadow reports include mean absolute percentage error (MAPE) over updates that already have a prediction; the initial unpredicted batch reports `MAPE n/a`.
+- Prediction and measured work, update order, scheduling budgets and deadlines are unchanged. The source regression checks both the MAPE calculation and the no-baseline output.
+- Game captures are still required to assess prediction quality and any relationship to p99 frame spikes.
+
+## 6.34. QK-004 - opt-in adaptive Lua GC worker budget
+
+- Add `lua_gc_adaptive_budget 1` to choose timed worker slices using the previous slice duration, collector debt, heap size and live userdata pressure. The experimental controller is clamped to 100–1200 microseconds and resets when enabled after being off.
+- The setting defaults to `0`; the existing paced GC and `lua_gc_worker_slice_us` paths remain unchanged when it is off. A timed slice can still exceed its budget when one collector phase is indivisible.
+- Native rules tests cover debt/userdata pressure increase, overrun decrease, bounds, idle decay and reset; LuaJIT regression checks per-VM userdata accounting and reclamation. `xrGame` Release x64 `ClCompile` passes. In-game memory, p99, finalizer, weak-table and multiplayer checks remain required before considering enabling it by default.
+
+## 6.35. QK-001–020 - complete implementation
+
+- Implement every package in the QK-001–020 roadmap table, preserving a per-package status and its automated regression tests.
+- Do not substitute telemetry for a requested behavior change or mark a package complete solely because its code path exists. Required gameplay, host/client/dedicated, desync and hardware gates must be recorded separately.
+- Risky scheduler policies remain opt-in until those gates pass. `scheduler_heavy_backoff 1` is an experiment: it reacts only after repeated measured slow callbacks and keeps each next interval within the scheduler's existing computed range; it never drops a callback.
+- For QK-003, compare the toggle off/on on equivalent saves and scenes, collecting frame pacing, scheduler backlog and server tick data. Revert to `scheduler_heavy_backoff 0` after capture.
+- Для QK-005 `LUA_GCXRUDATABYTES` показывает live userdata bytes отдельно для каждой VM, включая GC header и payload, но без allocator metadata; значение проверяется LuaJIT regression и используется контроллером QK-004. `stat_luabind_objects` остаётся отдельным показателем wrapper-объектов и не заменяет общий счётчик. Игровые pressure/A-B проверки остаются обязательными.
+
+## 6.36. QK-006 - incremental GC weak-table compatibility
+
+- The GC worker must stop before running finalizer callbacks; the VM owner runs bounded finalizer work through the protected `lua_cpcall` path.
+- Incremental atomic handling clears weak-value references to userdata awaiting finalization while retaining weak keys, matching the legacy collector.
+- LuaJIT regression compares weak keys, weak values and `__gc` counts between legacy and incremental modes, including an observation during `GCSxrseparate`. Game-thread/frame-tail timing, ownership under load, p99 and server tick remain acceptance gates.
