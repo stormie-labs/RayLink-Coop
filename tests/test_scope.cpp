@@ -114,6 +114,7 @@ constexpr Row kExpected[] = {
 	{Msg::StoryResync, kWorld},
 	{Msg::IdLease, kMap},
 	{Msg::IdLeaseAck, kMap},
+	{Msg::IdLeaseKeep, kMap},
 	// dialogs and trade: the authority of the level the NPC stands on
 	{Msg::DialogLock, kMap},
 	{Msg::DialogLockResult, kMap},
