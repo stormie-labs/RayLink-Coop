@@ -34,6 +34,13 @@ def test_official_runtime_is_pinned_and_not_linked():
     assert "LOAD_LIBRARY_SEARCH_SYSTEM32" in read(FSR / "Fsr.cpp")
 
 
+@pytest.mark.external_input
+def test_queued_generation_finishes_before_context_release(work):
+    from run_native_renderer import run_temporal_lifetime
+
+    run_temporal_lifetime(work)
+
+
 def test_scene_resolves_before_native_hud():
     render = read(LAYERS / "xrRenderPC_R4/r4_R_render.cpp")
     assert render.index("RayLinkFsr::BeginScene(true)") < render.index("Target->phase_scene_prepare")
