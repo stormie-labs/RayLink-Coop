@@ -162,6 +162,42 @@ for _, mode in ipairs({ "client", "host" }) do
 		play(s)
 		check(coop_route.timing(true) == true and #coop_route.timing_top() == 0, tag .. ": switching on again starts a new window")
 		coop_route.timing(false)
+
+		print("== route_timing_registrations " .. tag)
+		boot(mode, set)
+		local order = ""
+		TIMING_HANDLER = function(n) order = order .. n; TICK = TICK + n * 100 end
+		local a = from_script("some_unknown_mod", "return function() TIMING_HANDLER(1) end")
+		local b = from_script("some_unknown_mod", "return function() TIMING_HANDLER(2) end")
+		RegisterScriptCallback("actor_on_item_use", a)
+		RegisterScriptCallback("actor_on_item_use", b)
+		check(coop_route.timing(true, "some_unknown_mod"), tag .. ": enable registration timing")
+		SendScriptCallback("actor_on_item_use")
+		check(order == "12", tag .. ": registration order is preserved")
+		local rows = coop_route.timing_top()
+		check(#rows == 2 and rows[1].key ~= rows[2].key and rows[1].ms == 0.2 and rows[2].ms == 0.1,
+			tag .. ": closures on the same line have separate clocks")
+		UnregisterScriptCallback("actor_on_item_use", a)
+		local weak = setmetatable({ a }, { __mode = "v" })
+		a = nil
+		-- The existing weak-key origin table can mark its value for one collection.
+		collectgarbage("collect")
+		collectgarbage("collect")
+		check(weak[1] == nil, tag .. ": the running profiler does not retain unregistered handlers")
+		coop_route.timing_reset()
+		SendScriptCallback("actor_on_item_use")
+		rows = coop_route.timing_top()
+		check(#rows == 1 and rows[1].ms == 0.2 and order == "122", tag .. ": reset tracks live registrations")
+		for _ = 1, 260 do
+			local handler = from_script("some_unknown_mod", "return function() TIMING_HANDLER(1) end")
+			RegisterScriptCallback("actor_on_item_use", handler)
+			SendScriptCallback("actor_on_item_use")
+			UnregisterScriptCallback("actor_on_item_use", handler)
+		end
+		rows = coop_route.timing_top()
+		local overflow = find(rows, "route", "registrations_overflow@some_unknown_mod")
+		check(#rows == 257 and overflow and overflow.calls == 5, tag .. ": churn stays bounded and overflow is counted")
+		coop_route.timing(false)
 	end
 end
 
