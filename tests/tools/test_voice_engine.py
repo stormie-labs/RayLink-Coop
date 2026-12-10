@@ -97,12 +97,13 @@ struct FakeObjects {std::map<u16,CObject> all;CObject* net_Find(u16 id){auto i=a
 struct FakeLevel {CActor actor;SharedName title;FakeSpace ObjectSpace;FakeObjects Objects;CActor* CurrentEntity(){return &actor;}SharedName name(){return title;}} level;
 struct CSE_Abstract {u16 ID_Parent=0xffff;SharedName s_name;virtual ~CSE_Abstract(){}};
 struct CSE_ALifeInventoryItem:CSE_Abstract {float m_fCondition=1.f;};
-struct SoundEnvironmentSample {uint32_t environment=0;float room=1,room_hf=1,decay_time=1,decay_hf_ratio=1,reflections=0,reflections_delay=0,
- reverb=1,reverb_delay=0,diffusion=1,density=1;};
-struct SoundStub {float occlusion=1.f;bool has_env=false;SoundEnvironmentSample env;bool is_ready(){return true;}
- float get_occlusion_to(const Fvector&,const Fvector&){return occlusion;}
- bool environment_at(const Fvector&,SoundEnvironmentSample& out){if(!has_env)return false;out=env;return true;}} sound_render;
+namespace coop {struct SoundEnvironmentSample {uint32_t environment=0;float room=1,room_hf=1,decay_time=1,decay_hf_ratio=1,reflections=0,
+ reflections_delay=0,reverb=1,reverb_delay=0,diffusion=1,density=1;};}
+struct SoundStub {float occlusion=1.f;bool has_env=false;coop::SoundEnvironmentSample env;bool is_ready(){return true;}
+ float get_occlusion_to(const Fvector&,const Fvector&){return occlusion;}} sound_render;
 SoundStub* Sound=&sound_render;
+namespace coop {bool sound_environment_at(const Fvector&,SoundEnvironmentSample& out){if(!sound_render.has_env)return false;
+ out=sound_render.env;return true;}}
 FakeLevel& Level(){return level;}void* g_pGameLevel=&level;
 struct Input {std::map<int,bool> keys;bool iGetAsyncKeyState(int k){return keys[k];}} input;
 Input* pInput=&input;
