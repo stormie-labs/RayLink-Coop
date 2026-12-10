@@ -544,6 +544,11 @@ end
 cmds.god = flag_cmd("god", "S/ui_debug_launcher.script 71 g_god", "on=1|0: immortal (G1)")
 cmds.ammo = flag_cmd("ammo", "S/ui_debug_launcher.script 72 g_unlimitedammo", "on=1|0: unlimited ammo (G2)")
 cmds.invis = flag_cmd("invis", "S/debug_cmd_list.script 1314-1329 invisible", "on=1|0: AI does not see you (A1, K31)")
+-- applied by the player's own machine: coop_mods_fixes meets his needs, the adapters of the mods with weapon parts skip the wear
+cmds.no_needs = flag_cmd("no_needs", "S/actor_status_thirst.script, actor_status_sleep.script, the actor's satiety",
+	"on=1|0: you stay fed, not thirsty and rested")
+cmds.no_part_wear = flag_cmd("no_part_wear", "the per-shot wear of weapon parts (mod adapters)",
+	"on=1|0: your shots do not wear the parts of your weapon")
 
 cmds.money = {
 	class = "self", where = "ws", player = true, args = { a = { kind = "int", min = -MAX_MONEY, max = MAX_MONEY, req = true } },

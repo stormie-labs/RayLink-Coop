@@ -42,6 +42,11 @@
 	    a fresh stage and no psy effects. Its death scene (input taken, the actor marked for NPCs) is made to end in a game
 	    over; for a player the session keeps alive it ends at the refused kill, at a revive ("actor_revived") and at a
 	    respawn, and a lethal psy health of a player kept alive is lifted to a floor.
+	Needs (the actor's satiety, actor_status_thirst, actor_status_sleep): while a player's own debug flag no_needs is on
+	    (coop_debug_client.flag_applies), his machine keeps him fed, not thirsty and rested: satiety full, thirst and
+	    sleepiness at none. Only where this machine's actor is a player (his machine runs his actor and these scripts), in a
+	    tick of the coop_route service that runs while the flag is on. The scripts stay enabled with their indicators: their
+	    own state is written back (save_state / load_state). With the flag off the needs grow again from there.
 --]]
 
 local tostring, tonumber, type, pairs, ipairs, pcall, rawget = tostring, tonumber, type, pairs, ipairs, pcall, rawget
@@ -520,6 +525,60 @@ local function install_psy()
 end
 
 -------------------------------------------------------------------------------
+-- Needs met while the player's own debug flag no_needs is on
+-------------------------------------------------------------------------------
+local NEEDS_HOLD_MS = 1000
+-- the stock scripts of thirst and sleepiness: the key of their saved state and its value (0: no need)
+local NEED_SCRIPTS = {
+	{ script = "actor_status_thirst", key = "drink", field = "last_drink" },
+	{ script = "actor_status_sleep", key = "sleep", field = "last_sleep" },
+}
+
+local function needs_held_here()
+	local dbg = rawget(_G, "coop_debug_client")
+	return dbg ~= nil and coop_mode.actor_is_player() and dbg.flag_applies("no_needs") == true
+end
+
+-- one stock script's need back to none; a script whose feature is off (the difficulty) saves nothing and is left alone.
+-- The script writes its record into the one table the tick keeps.
+local need_state = {}
+local function sate_script_need(n)
+	local m = core.mod(n.script)
+	if not (m and type(m.save_state) == "function" and type(m.load_state) == "function") then return end
+	need_state[n.key] = nil
+	m.save_state(need_state)
+	local rec = need_state[n.key]
+	if type(rec) == "table" and type(rec[n.field]) == "number" and rec[n.field] > 0 then
+		rec[n.field] = 0
+		m.load_state(need_state)
+	end
+	need_state[n.key] = nil
+end
+
+-- A tick of the coop_route service while the flag is on; it leaves the service when the flag goes off.
+local function hold_needs()
+	if not needs_held_here() then return true end
+	local actor = db.actor
+	local body = actor and actor.cast_Actor and actor:cast_Actor()
+	if not body then return end
+	-- the actor's own condition (game_object.satiety reads the base condition's constant 1)
+	local cond = body:conditions()
+	local satiety = cond:GetSatiety()
+	if satiety < 1 then cond:ChangeSatiety(1 - satiety) end
+	for _, n in ipairs(NEED_SCRIPTS) do sate_script_need(n) end
+end
+
+local function needs_flag_changed()
+	if needs_held_here() then coop_route.every(NEEDS_HOLD_MS, hold_needs) end
+end
+
+-- The flags may be known before this script loads (a level loaded in the session): the first tick asks, and leaves when off.
+local function install_needs_hold()
+	RegisterScriptCallback("coop_debug_changed", needs_flag_changed)
+	coop_route.every(NEEDS_HOLD_MS, hold_needs)
+end
+
+-------------------------------------------------------------------------------
 -- Sleep: the group's most tired player decides
 -------------------------------------------------------------------------------
 local QUANT = 100
@@ -739,6 +798,7 @@ function on_game_start()
 	core.install("fixes", "dialogs_lostzone ISG", attach_isg_check, { stock = "dialogs_lostzone", required = false })
 	core.install("fixes", "item_device", attach_device_restore, { stock = "item_device", required = false })
 	core.install("fixes", "arszi_psy", install_psy)
+	core.install("fixes", "needs_hold", install_needs_hold)
 	-- coop_status: "spairs" counts the loops over a missing table on a client (a WPO tooltip of an item whose parts are not
 	-- here: zzzz_arti_jamming_repairs.script:614/792)
 	core.status_line("fixes", status_text)
