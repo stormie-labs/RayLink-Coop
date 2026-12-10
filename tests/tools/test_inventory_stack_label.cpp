@@ -24,14 +24,45 @@ struct Label
     void Show(bool value) { shown = value; }
 };
 
+struct Icon
+{
+    u32 color{}, writes{};
+    void SetTextureColor(u32 value) { color = value; ++writes; }
+    u32 GetTextureColor() const { return color; }
+};
+
+struct SIconLayer
+{
+    Icon* m_icon{};
+    int m_name{}, offset{}, m_scale{};
+};
+template<class T> using xr_vector = std::vector<T>;
+
 struct CUICellItem
 {
     bool helper{};
     bool IsHelper() { ++visits; return helper; }
+    Icon tint;
+    void Update() {}
+    void UpdateConditionProgressBar() {}
+    bool Heading() const { return false; }
+    void SetTextureColor(u32 value) { tint.SetTextureColor(value); }
+    u32 GetTextureColor() const { return tint.color; }
 };
 
 struct CUIInventoryCellItem : CUICellItem
 {
+    using inherited = CUICellItem;
+    xr_vector<SIconLayer*> m_layers;
+    Icon created;
+    Icon* InitLayer(Icon* icon, int, int, bool, int)
+    {
+        if (icon) return icon;
+        created.SetTextureColor(GetTextureColor());
+        return &created;
+    }
+    void Update();
+    void SetTextureColor(u32 color);
     Label* m_text{};
     std::vector<CUICellItem*> m_childs;
     u32 ChildsCount() const { return static_cast<u32>(m_childs.size()); }
@@ -67,4 +98,21 @@ int main()
     stack.m_childs.push_back(&ordinary);
     stack.UpdateItemText();
     CHECK(label.shown && label.text == "x2");
+
+    Icon existing;
+    SIconLayer oldLayer{&existing}, newLayer;
+    stack.m_layers = {&oldLayer, &newLayer};
+    stack.tint.color = 0xff123456;
+    stack.Update();
+    CHECK(newLayer.m_icon == &stack.created);
+    CHECK(existing.color == stack.tint.color && stack.created.color == stack.tint.color);
+    CHECK(existing.writes == 1 && stack.created.writes == 1);
+    stack.m_childs = {&helper};
+    stack.Update();
+    CHECK(existing.color == 0xffffffff && stack.created.color == 0xffffffff);
+    stack.m_childs.clear();
+    stack.helper = true;
+    stack.Update();
+    CHECK(existing.color == 0xbbbbbbbb && stack.created.color == 0xbbbbbbbb);
+    CHECK(existing.writes == 3 && stack.created.writes == 3);
 }

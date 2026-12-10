@@ -15,6 +15,8 @@ def test_stack_label(work: Path) -> None:
     body = "\n".join(definition(source, method) for method in (
         "bool CUIInventoryCellItem::IsHelperOrHasHelperChild",
         "void CUIInventoryCellItem::UpdateItemText",
+        "void CUIInventoryCellItem::SetTextureColor",
+        "void CUIInventoryCellItem::Update()",
     ))
     (work / "label.inl").write_text(predicate + body, encoding="utf-8")
     exe = build(work, "cl /nologo /EHsc /std:c++17 /O2", [Path(__file__).with_suffix(".cpp")],
