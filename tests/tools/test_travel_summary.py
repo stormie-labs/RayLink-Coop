@@ -201,3 +201,36 @@ def test_files_are_separate_even_with_identical_process_ids(tmp_path, capsys):
     assert [row["mode"] for row in result] == ["coop", "server"]
     assert [row["source"] for row in result] == list(map(str, paths))
     assert all(row["request_to_live_ms"] is None for row in result)
+
+
+@pytest.mark.parametrize("mode", ["coop", "server"])
+@pytest.mark.parametrize("delayed", [True, False])
+def test_screen_release_and_global_input_flag_are_distinct(mode, delayed):
+    events = [("request", 0, "exit"), ("hold_released", 10, "script_locked" if delayed else "screen")]
+    if delayed:
+        events.append(("live", 15, "phase"))
+    events.append(("input_unlocked", 30, "script" if delayed else "screen"))
+    row, = summarize(mark(event, tick, mode=mode, reason=reason) for event, tick, reason in events)
+    assert row["request_to_screen_input_clear_ms"] == pytest.approx(.003 if delayed else .001)
+    assert row["screen_script_tail_ms"] == pytest.approx(.002 if delayed else 0)
+    assert row["observed_locked_ms"] is None
+
+
+def test_script_tail_requires_matching_release_but_no_request():
+    release = mark("hold_released", 10, reason="script_locked")
+    unlock = mark("input_unlocked", 30, reason="script")
+    row, = summarize([release, unlock])
+    assert row["screen_script_tail_ms"] == pytest.approx(.002)
+    assert row["request_to_screen_input_clear_ms"] is None
+    for marks in ([release], [unlock], [release, mark("input_unlocked", 30, reason="screen")],
+                  [release, mark("input_unlocked", 30, reason="script", epoch=2)],
+                  [release, mark("input_locked", 20), unlock]):
+        row, = summarize(marks)
+        assert row["screen_script_tail_ms"] is None
+
+
+def test_last_screen_release_supersedes_an_earlier_clear_flag():
+    row, = summarize([mark("request", 0), mark("hold_released", 10, reason="screen"),
+                      mark("hold_released", 20, reason="script_locked")])
+    assert row["request_to_screen_input_clear_ms"] is None
+    assert row["screen_script_tail_ms"] is None
