@@ -6,7 +6,8 @@ constexpr int TRUE = 1;
 struct Settings
 {
     bool blocked = false;
-    bool line_exist(int, const char*) { return blocked; }
+    unsigned lookups = 0;
+    bool line_exist(int, const char*) { ++lookups; return blocked; }
     int r_bool(int, const char*) { return TRUE; }
 } settings;
 auto* pSettings = &settings;
@@ -65,11 +66,18 @@ int main()
     List list;
     CUICellContainer grid{&list};
     std::vector<CUICellItem> entries(512);
-    for (auto& entry : entries) grid.m_ChildWndList.push_back(&entry);
+    Inventory inventory;
+    Item item{&inventory};
+    for (auto& entry : entries)
+    {
+        entry.m_pData = &item;
+        grid.m_ChildWndList.push_back(&entry);
+    }
     CUICellItem incoming;
     incoming.children = 1;
     // Count the same comparisons the previous unconditional lookup performed.
     assert(!grid.FindSimilar(&incoming));
+    assert(settings.lookups == 0);
     const auto baseline = CUICellItem::comparisons;
     CUICellItem::comparisons = 0;
     assert(!grid.AddSimilar(&incoming));
@@ -81,10 +89,8 @@ int main()
     // Re-evaluate the incoming stack and the destination after every change.
     entries.back().matches = true;
     assert(grid.FindSimilar(&incoming) == &entries.back());
+    assert(settings.lookups == 1);
     incoming.children = 0;
-    Inventory inventory;
-    Item item{&inventory};
-    entries.back().m_pData = &item;
     inventory.equipped = &item;
     assert(!grid.AddSimilar(&incoming));
     inventory.equipped = nullptr;

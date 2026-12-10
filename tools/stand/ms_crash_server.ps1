@@ -582,6 +582,63 @@ function Clear-S7Logs($Context) {
     $Context.CheckAt = [DateTime]::MinValue
 }
 
+function Assert-S7TravelLocalEntries([string]$Dir) {
+    foreach ($entry in Get-ChildItem -LiteralPath $Dir -Force -ErrorAction Stop) {
+        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.LinkType) {
+            throw "linked entry in disposable Server profile: $($entry.FullName)"
+        }
+        if ($entry.PSIsContainer) { Assert-S7TravelLocalEntries $entry.FullName }
+    }
+}
+
+function Assert-S7TravelStand([string]$Stand) {
+    $standPath = (Get-StandFullPath $Stand).TrimEnd('\', '/')
+    $tempRoot = Split-Path -Parent (Get-StandFullPath $script:StandDir)
+    if ((Split-Path -Parent $standPath) -ne $tempRoot -or $standPath -eq $script:StandDir -or
+        (Split-Path -Leaf $standPath) -cnotmatch '\Aserver-s05-[A-Za-z0-9_-](?:[A-Za-z0-9_ -]*[A-Za-z0-9_-])?\z') {
+        throw 'Use a fresh server-s05-* copy directly under repository temp.'
+    }
+    foreach ($relative in @('bin', 'gamedata\scripts', 'gamedata\configs', 'appdata', 'appdata_server', 'appdata_t')) {
+        $path = Join-Path $standPath $relative
+        Assert-NoJunction -Dir $path
+        Assert-S7TravelLocalEntries $path
+    }
+    foreach ($entry in Get-ChildItem -LiteralPath $standPath -File -Force -ErrorAction Stop) {
+        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entry.LinkType) {
+            throw "linked file in disposable Server root: $($entry.FullName)"
+        }
+    }
+    if ((Get-ChildItem -LiteralPath (Join-Path $standPath 'gamedata\scripts') -Force -Filter 'coop_zz_*.script') -or
+        (Test-Path -LiteralPath (Join-Path $standPath 'zz_s7_step.txt')) -or
+        (Test-Path -LiteralPath (Join-Path $standPath 'travel_server.started'))) {
+        throw 'Server travel requires an unused disposable copy.'
+    }
+    $validateAliases = "import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); from inventory_patches_prepare import fs_template, check_server_lua; root=Path(sys.argv[2]); fs_template(root/'fsgame.ltx'); fs_template(root/'fsgame_server.ltx','appdata_server',explicit_fs_root=True); fs_template(root/'fsgame_t.ltx','appdata_t',explicit_fs_root=True); check_server_lua(root,Path(sys.argv[1])/'coop_zz_s7.script')"
+    python -B -c $validateAliases $script:ScenarioDir $standPath
+    if ($LASTEXITCODE -ne 0) { throw 'Server travel filesystem aliases or Lua inputs did not pass isolation checks.' }
+    $manifestPath = Join-Path $standPath 'server_travel.inputs.json'
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    foreach ($relative in @('bin/AnomalyCoopDX12AVX.exe', 'bin/amd_fidelityfx_dx12.dll', 'fsgame.ltx', 'fsgame_server.ltx', 'fsgame_t.ltx',
+        'appdata/user.ltx', 'appdata_server/user.ltx', 'appdata_t/user.ltx', 'gamedata/configs/axr_options.ltx')) {
+        $file = Join-Path $standPath $relative
+        $expected = $manifest.$relative
+        if ($expected -cnotmatch '\A[a-f0-9]{64}\z' -or (Get-StandSha256 $file) -ne $expected) {
+            throw "Server travel input changed or is missing: $relative"
+        }
+    }
+    foreach ($profile in @('appdata', 'appdata_server', 'appdata_t')) {
+        $relative = "$profile/axr_options.ltx"
+        $expected = $manifest.PSObject.Properties[$relative]
+        $file = Join-Path $standPath $relative
+        if ($null -eq $expected -or
+            ($expected.Value -and (Get-StandSha256 $file) -ne $expected.Value) -or
+            (-not $expected.Value -and (Test-Path -LiteralPath $file))) {
+            throw "Server travel seed options changed: $relative"
+        }
+    }
+    return $standPath
+}
+
 function Remove-S7OldRuns([string]$StandPath) {
     # Never sweep measured runs. A different worktree may not know where their archives live.
     foreach ($earlier in @(Get-ChildItem -LiteralPath $StandPath -Directory -Force | Where-Object { $_.Name -cmatch '^zz_s7_[a-f0-9]{12}$' })) {
@@ -593,21 +650,29 @@ function Remove-S7OldRuns([string]$StandPath) {
 
 function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
     $standPath = (Get-StandFullPath $Stand).TrimEnd('\')
-    if ($standPath -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
+    $travelTiming = $Name -eq 'travel_server'
+    if ($travelTiming) {
+        $standPath = Assert-S7TravelStand $standPath
+        if ($standPath -cne $env:RAYLINK_S7_TRAVEL_ROOT -or -not $env:RAYLINK_S7_GUARD_CLAIM) {
+            throw 'Server travel stand does not match the guard.'
+        }
+    } else {
+        if ($standPath -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
+    }
     Assert-NoJunction -Dir $standPath
     Assert-NoJunction -Dir (Join-Path $standPath 'bin')
     if (Get-Process -Name 'AnomalyCoop*','AnomalyDX*','RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
     if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }
-    $travelTiming = $Name -eq 'travel_server'
     if ($travelTiming) {
         $prefix = "${Tag}_${Name}_"
         $tagClaim = Join-Path $script:StandDir "${prefix}tag.claim"
         Assert-NoJunction -Dir $script:StandDir
         if (-not (Test-Path -LiteralPath $script:StandDir)) { New-Item -ItemType Directory -Path $script:StandDir | Out-Null }
-        if (@(Get-ChildItem -LiteralPath $script:StandDir -Filter "$prefix*" -ErrorAction Stop).Count) {
+        if (@(Get-ChildItem -LiteralPath $script:StandDir -Force -Filter "$prefix*" -ErrorAction Stop).Count) {
             throw "Server travel tag already used: $Tag"
         }
         New-StandClaimFile -Path $tagClaim
+        New-StandClaimFile -Path (Join-Path $standPath 'travel_server.started')
     }
     # What an earlier run left (a file its process still held at its cleanup) goes now: no game of the stand runs, and the
     # S7 mutex keeps any other S7 run out.
@@ -632,9 +697,10 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
         }
         Write-StandText -Path $env:RAYLINK_S7_GUARD_CLAIM -Text $owner -Encoding ([Text.Encoding]::ASCII)
     }
+    $serverExe = if ($travelTiming) { 'AnomalyCoopDX12AVX.exe' } else { 'AnomalyCoopDX11AVX.exe' }
     $ctx = @{
         Name = $Name; Stand = $standPath; Run = $run; Leaf = $leaf; Port = $Port; Tag = $Tag
-        Exe = Join-Path $standPath 'bin\AnomalyCoopDX11AVX.exe'
+        Exe = Join-Path $standPath "bin\$serverExe"
         World = $null; Clients = @{}; Logs = @{}; Fs = @{}
         StepFile = $stepFile; StageName = 'creator.ltx'; Token = [Guid]::NewGuid().ToString('N')
         Step = 0; Query = 0; CheckAt = [DateTime]::MinValue
@@ -649,6 +715,10 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
     try {
         $ctx.Fs.world = New-S7Fs $ctx 'world' 'fsgame_server.ltx'
         Copy-StandFile -From (Join-Path $PSScriptRoot 'coop_zz_s7.script') -To $probe
+        if ($travelTiming) {
+            $inputs = Get-Content -LiteralPath (Join-Path $standPath 'server_travel.inputs.json') -Raw | ConvertFrom-Json
+            if ((Get-StandSha256 $probe) -ne $inputs.probe_sha256) { throw 'Server travel copied probe hash mismatch.' }
+        }
         $stageFile = Join-Path $run "world\$($ctx.StageName)"
         $stage = "[world]`nfaction = stalker`ntitle = $Name`nstory = 0`nroutes = 0`n[creator]`nname = s7move`nmap = rookie_village`nloadout = medkit`nmoney = 3000`n"
         Write-StandText -Path $stageFile -Text $stage -Encoding ([Text.Encoding]::ASCII)

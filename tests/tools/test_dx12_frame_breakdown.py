@@ -588,3 +588,57 @@ def test_main_thread_move_details_are_optional_and_do_not_change_frame_costs():
     rows[-1]["move_scheduler_us"] = -2
     with pytest.raises(ValueError, match="move_scheduler_us"):
         rank_windows(rows)
+
+
+def test_scheduler_partition_preserves_total_and_legacy_columns():
+    rows = [measured(i) for i in range(40)]
+    for row in rows:
+        row.update(move_start=row["start"], move_end=row["start"] + 75, move_scheduler_us=60)
+    old = rank_windows(rows)
+    assert "move_scheduler_actor_rest_us" not in old["move"]["typical"]["metrics"]
+    for row in rows:
+        row.update(move_scheduler_actor_rest_us=10, move_scheduler_actor_binder_dispatch_us=0, move_scheduler_other_us=50)
+    rows[1].update(move_scheduler_actor_binder_dispatch_us=-1)
+    report = rank_windows(rows)
+    metrics = report["move"]["typical"]["metrics"]
+    assert metrics["move_scheduler_us"] == old["move"]["typical"]["metrics"]["move_scheduler_us"]
+    assert metrics["move_scheduler_actor_rest_us"]["median"] == 10
+    assert metrics["move_scheduler_actor_binder_dispatch_us"]["median"] == 0
+    assert metrics["move_scheduler_other_us"]["median"] == 50
+    assert select(rows)[1]["move_scheduler_actor_binder_dispatch_us"] is None
+    spike = report["engine_cadence"]["period_tails"][0]["slowest"][0]
+    assert spike["move_scheduler_actor_rest_us"] == 10
+    assert spike["partition_us"] == old["engine_cadence"]["period_tails"][0]["slowest"][0]["partition_us"]
+    rows[-1]["move_scheduler_other_us"] = -2
+    with pytest.raises(ValueError, match="move_scheduler_other_us"):
+        rank_windows(rows)
+
+
+def test_wall_time_rank_keeps_waits_and_unknown_out_of_top_three():
+    rows = [measured(i) for i in range(1, 101)]
+    for row in rows:
+        row["hz"] = 2_000_000
+    # One typical frame has a rare 4000-tick stage nested inside render.
+    rare = rows[0]
+    rare.update(output_start=rare["start"] + 1200, output_end=rare["start"] + 5200)
+    tail = rows[-1]
+    tail["end"] += 500
+    report = rank_windows(rows)["wall_time_rank"]
+    groups = {"typical": rows[:20], "longest_1pct": [tail]}
+    for name, frames in groups.items():
+        group = report[name]
+        assert group["top"][0]["part"] == "render"
+        assert group["top"][1]["part"] == "static"
+        assert all(row["part"] not in {"join_other", "join_with_worker", "unmarked", "overlap"}
+                   for row in group["top"])
+        elapsed = sum((row["end"] - row["start"]) * 1_000_000 / row["hz"] for row in frames) / len(frames)
+        assert group["mean_frame_us"] == pytest.approx(elapsed)
+        assert elapsed == pytest.approx(
+            sum(row["mean_us"] for row in group["top"]) + group["remaining_marked_us"]
+            + sum(group["waiting_us"].values()) + sum(group["unknown_us"].values())
+        )
+    assert report["typical"]["top"][2] == {"part": "output", "mean_us": 100}
+    assert len(report["longest_1pct"]["top"]) == 2
+    assert report["typical"]["frames"] == 20
+    assert report["longest_1pct"]["frames"] == 1
+    assert report["longest_1pct"]["unknown_us"]["unmarked"] > report["typical"]["unknown_us"]["unmarked"]

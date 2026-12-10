@@ -1,6 +1,8 @@
 """Prepare the local GAMMA reference for the inventory stand without copying shared assets."""
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -79,10 +81,12 @@ def valid_windows_component(name: str) -> bool:
     )
 
 
-def fs_template(path: Path) -> None:
+def fs_template(path: Path, profile: str = "appdata", *, explicit_fs_root: bool = False) -> None:
+    if profile not in {"appdata", "appdata_server", "appdata_t"}:
+        raise ValueError("unexpected disposable appdata profile")
     aliases: dict[str, tuple[str, ...]] = {"$fs_root$": ()}
     profile_aliases = {
-        "$app_data_root$": ("$fs_root$", "appdata\\"),
+        "$app_data_root$": ("$fs_root$", profile + "\\"),
         "$logs$": ("$app_data_root$", "logs\\"),
         "$game_saves$": ("$app_data_root$", "savedgames\\"),
         "$screenshots$": ("$app_data_root$", "screenshots\\"),
@@ -95,7 +99,11 @@ def fs_template(path: Path) -> None:
             continue
         name, _, raw = content.partition("=")
         name = name.strip().casefold()
+        if explicit_fs_root and name in {"$logs$", "$game_saves$"} and line[:1].isspace():
+            raise ValueError(f"{name} must start in the first column on line {number}")
         fields = [field.strip() for field in raw.split("|")]
+        if explicit_fs_root and name == "$app_data_root$" and len(fields) != 4:
+            raise ValueError(f"{name} must have exactly four fields on line {number}")
         if not re.fullmatch(r"\$[a-z0-9_]+\$", name) or name in aliases or not 3 <= len(fields) <= 6:
             raise ValueError(f"invalid or duplicate filesystem alias on line {number}")
         recurse, notify, root, add, extensions, caption = fields + [""] * (6 - len(fields))
@@ -118,13 +126,61 @@ def fs_template(path: Path) -> None:
         aliases[name] = aliases[root] + tuple(part.casefold() for part in parts)
 
     required = {
-        "$app_data_root$": ("appdata",), "$logs$": ("appdata", "logs"),
-        "$game_saves$": ("appdata", "savedgames"), "$game_data$": ("gamedata",),
+        "$app_data_root$": (profile,), "$logs$": (profile, "logs"),
+        "$game_saves$": (profile, "savedgames"), "$game_data$": ("gamedata",),
         "$game_config$": ("gamedata", "configs"), "$game_scripts$": ("gamedata", "scripts"),
     }
     for alias, location in required.items():
         if aliases.get(alias) != location:
             raise ValueError(f"unexpected local path for {alias}")
+
+
+def sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def check_server_lua(root: Path, probe: Path) -> None:
+    inputs = json.loads((root / "server_travel.inputs.json").read_bytes())
+    report_path = root / "server_travel.lua.json"
+    if sha256(report_path) != inputs.get(report_path.name):
+        raise ValueError("Server travel Lua report hash mismatch")
+    report = json.loads(report_path.read_bytes())
+    probe_hash = inputs.get("probe_sha256")
+    if (not plain(probe) or sha256(probe) != probe_hash
+            or report["runtime_probe"]["source_sha256"] != probe_hash):
+        raise ValueError("Server travel probe hash mismatch")
+    targets = inputs.get("resource_junctions")
+    if not isinstance(targets, dict) or targets.keys() != {path.as_posix() for path in LINKS}:
+        raise ValueError("Server travel resource junction set differs from preparation")
+    for relative in LINKS:
+        link = root / relative
+        target = Path(targets[relative.as_posix()])
+        if (not target.is_absolute() or not target.is_dir() or target.resolve(strict=True) != target
+                or not link.is_junction() or link.resolve(strict=True) != target):
+            raise ValueError(f"Server travel resource junction target mismatch: {relative}")
+    files = report["files"]
+    mode = "gamedata/scripts/coop_mode.script"
+    if mode not in {name.casefold() for name in files}:
+        raise ValueError(f"Server travel Lua file set lacks {mode}")
+    actual = {}
+    for folder, dirs, names in os.walk(root / "gamedata", onerror=fail_walk):
+        parent = Path(folder)
+        for name in dirs[:]:
+            child = parent / name
+            if child.relative_to(root) in LINKS or name.casefold() in SKIP_DIRS:
+                dirs.remove(name)
+            elif not plain(child):
+                raise ValueError(f"redirected Server Lua folder: {child}")
+        for name in names:
+            path = parent / name
+            if path.suffix.casefold() in {".lua", ".script"}:
+                actual[path.relative_to(root).as_posix()] = path
+    if actual.keys() != files.keys():
+        raise ValueError("Server travel Lua file set differs from preparation")
+    for name, path in actual.items():
+        if not plain(path) or sha256(path) != files[name]["sha256"]:
+            raise ValueError(f"Server travel Lua file hash mismatch: {name}")
 
 
 def template_name(name: str) -> Path:

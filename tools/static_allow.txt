@@ -1,4 +1,4 @@
-# ceiling: 93115
+# ceiling: 93113
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -2003,7 +2003,7 @@ S26|engine/src/xrEngine/xr_object.cpp|@added|9
 S26|engine/src/xrEngine/xr_object.h|@added|2
 S26|engine/src/xrEngine/xr_object_list.cpp|@added|9
 S26|engine/src/xrEngine/xr_object_list.h|@added|2
-S26|engine/src/xrGame/Actor.cpp|@added|47
+S26|engine/src/xrGame/Actor.cpp|@added|46
 S26|engine/src/xrGame/Actor.h|@added|8
 S26|engine/src/xrGame/ActorAnimation.cpp|@added|23
 S26|engine/src/xrGame/ActorCondition.cpp|@added|34
@@ -2033,7 +2033,7 @@ S26|engine/src/xrGame/EliteDetector.cpp|@added|2
 S26|engine/src/xrGame/Entity.cpp|@added|3
 S26|engine/src/xrGame/EntityCondition.cpp|@added|10
 S26|engine/src/xrGame/Explosive.cpp|@added|6
-S26|engine/src/xrGame/GameObject.cpp|@added|24
+S26|engine/src/xrGame/GameObject.cpp|@added|23
 S26|engine/src/xrGame/GamePersistent.cpp|@added|35
 S26|engine/src/xrGame/GamePersistent.h|@added|4
 S26|engine/src/xrGame/GameTask.cpp|@added|7
