@@ -20,6 +20,109 @@
 #include <thread>
 #include <vector>
 
+#include <unordered_set>
+#include <Windows.h>
+
+#include "../engine/src/3rd party/robin_hood/robin_hood.h"
+
+namespace
+{
+using u16 = uint16_t;
+using u32 = uint32_t;
+using xr_string = std::string;
+template <class T> using xr_vector = std::vector<T>;
+template <class T> using xr_unordered_set = std::unordered_set<T>;
+template <class K, class V> using xr_unordered_flat_map = robin_hood::unordered_flat_map<K, V>;
+
+// Track the copies requested by the production delivery loop.
+struct NET_Packet
+{
+	static inline int copies = 0;
+	int contents;
+
+	explicit NET_Packet(int value) : contents(value) {}
+	NET_Packet(const NET_Packet& other) : contents(other.contents) { ++copies; }
+	NET_Packet(NET_Packet&&) = default;
+	NET_Packet& operator=(NET_Packet&&) = default;
+};
+
+struct NET_Queue_Event
+{
+	std::vector<int> queue;
+	void insert(NET_Packet& packet) { queue.push_back(packet.contents); }
+};
+
+struct xrSRWLock
+{
+	void AcquireExclusive() { lock.lock(); }
+	void ReleaseExclusive() { lock.unlock(); }
+	void AcquireShared() { lock.lock_shared(); }
+	void ReleaseShared() { lock.unlock_shared(); }
+	std::shared_mutex lock;
+};
+
+void Msg(const char*, ...) {}
+struct PrefetchTestRender
+{
+	void models_PrefetchOne(const char*, bool) {}
+};
+PrefetchTestRender* Render = nullptr;
+
+#define SPAWN_ANTIFREEZE
+#define PROF_EVENT(name)
+#include "../engine/src/xrGame/coop/coop_level_prefetch.h"
+#undef PROF_EVENT
+#undef SPAWN_ANTIFREEZE
+
+BOOL spawn_antifreeze_debug = FALSE;
+
+void check_delivery(bool firstFlag, bool secondFlag)
+{
+	LevelPrefetchLife life;
+	NET_Queue_Event events;
+	spawn_events_data_map metadata;
+	models_set known;
+	prefetch_event_queue batch;
+	batch.push_back({NET_Packet(101), {"first"}, 42, firstFlag});
+	batch.push_back({NET_Packet(102), {"second"}, 42, !firstFlag});
+	batch.push_back({NET_Packet(103), {"third"}, 43, secondFlag});
+	PrefetchWork work{&events, &metadata, &batch, &known, &life};
+
+	NET_Packet::copies = 0;
+	spawn_events_data_map deliveredMetadata;
+	{
+		std::unique_lock lock(life.lock);
+		work.deliver_locked(batch);
+		deliveredMetadata.swap(metadata);
+	}
+
+	CHECK_EQ(NET_Packet::copies, 0);
+	size_t mappedSize = sizeof(spawn_events_data_map::mapped_type);
+	CHECK_EQ(mappedSize, sizeof(bool));
+	batch[0].p.contents = 999;
+	batch.clear();
+
+	REQUIRE(events.queue.size() == 3);
+	CHECK_EQ(events.queue[0], 101);
+	CHECK_EQ(events.queue[1], 102);
+	CHECK_EQ(events.queue[2], 103);
+	CHECK(metadata.empty());
+	REQUIRE(deliveredMetadata.size() == 2);
+	CHECK_EQ(deliveredMetadata.at(42).hasAlifeObject, firstFlag);
+	CHECK_EQ(deliveredMetadata.at(43).hasAlifeObject, secondFlag);
+}
+}
+
+TEST(prefetch_delivery_first_false_is_preserved)
+{
+	check_delivery(false, true);
+}
+
+TEST(prefetch_delivery_first_true_is_preserved)
+{
+	check_delivery(true, false);
+}
+
 namespace
 {
 using coop::prefetch::kForever;
