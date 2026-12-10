@@ -98,14 +98,20 @@ function Save-FramePair([string]$StandRoot, [string]$OutRoot, [string]$Run) {
     }
 }
 
-function Wait-FramePair([string]$Log, [Diagnostics.Process]$Game, [int]$Timeout) {
+function Wait-FramePair([string]$Log, [Diagnostics.Process]$Game, [int]$Timeout, [switch]$Series) {
+    if ($Series) {
+        $Timeout += 120
+        $FrameEnd = '\[frame-series\] complete\s*$'
+        $FrameError = $script:FrameError + '|\[frame-series\] incomplete'
+    }
     $hit = Wait-StandLogLine $Log "$FrameEnd|$FrameError" ([datetime]::UtcNow.AddSeconds($Timeout)) -PollMs 1000 -Processes $Game
+    if (!$hit -and $Series) { throw 'incomplete engine series: timeout or process exit' }
     if (!$hit) { throw 'paired frame report did not finish before timeout or process exit' }
     if ($hit.Line -notmatch $FrameEnd) { throw $hit.Line }
     if ($Game.HasExited -and $Game.ExitCode -ne 0) { throw "capture process failed: $($Game.ExitCode)" }
 }
 
-function Complete-FramePair([string]$Archive, [string]$OriginalLog, [int]$ProcessId, [string]$Arguments) {
+function Complete-FramePair([string]$Archive, [string]$OriginalLog, [int]$ProcessId, [string]$Arguments, [switch]$Series) {
     Assert-NoJunction -Dir $Archive
     $log = Join-Path $Archive 'game.log'
     Assert-PerfPlainFile $log
@@ -113,11 +119,22 @@ function Complete-FramePair([string]$Archive, [string]$OriginalLog, [int]$Proces
     if (@($lines -match '^\s*command line\s+').Count -ne 1 -or (Get-PerfCommandKeys $lines) -ne " $Arguments ") {
         throw 'unexpected command line in paired log'
     }
-    if (($lines -match $FrameError) -or @($lines -match '\[coop-perf\] paired capture armed\b').Count -ne 1) {
+    $armed = '\[coop-perf\] paired capture armed\b'
+    $suffix = '\d+'
+    if ($Series) {
+        $armed = '\[coop-perf\] series armed\s*$'
+        $suffix = 'series_[1-9][0-9]*'
+        if (($lines -match '\[frame-series\] incomplete') -or
+            @($lines -match '\[frame-series\] complete\s*$').Count -ne 1 -or
+            @($lines -match '\[frame-series\] requested 120 seconds\s*$').Count -ne 1) {
+            throw 'incomplete or ambiguous engine series'
+        }
+    }
+    if (($lines -match $FrameError) -or @($lines -match $armed).Count -ne 1) {
         throw 'failed or ambiguous paired capture'
     }
     $traces = @(Get-ChildItem -LiteralPath $Archive -Force -File -Filter 'frame_probe_*.csv')
-    if ($traces.Count -ne 1 -or !$traces[0].Length -or $traces[0].Name -notmatch "^frame_probe_$($ProcessId)_\d+\.csv$") {
+    if ($traces.Count -ne 1 -or !$traces[0].Length -or $traces[0].Name -notmatch "^frame_probe_$($ProcessId)_${suffix}\.csv$") {
         throw 'expected one nonempty frame CSV from the launched process'
     }
     $trace = $traces[0]
@@ -127,6 +144,15 @@ function Complete-FramePair([string]$Archive, [string]$OriginalLog, [int]$Proces
     if ($saved.Count -ne 1 -or $saved[0] -notmatch '\[frame-probe\] saved (.+?)\s*$' -or
         !(Test-PerfSamePath ($Matches[1].Trim('"').Replace('/', '\')) $expected)) {
         throw 'saved path does not match the profile CSV'
+    }
+    if ($Series) {
+        $report = Join-Path $Archive 'series.json'
+        if (Test-Path -LiteralPath $report) { throw 'analysis output already exists' }
+        $result = @(& python -B -E -s $FrameAnalyzer $trace.FullName)
+        if ($LASTEXITCODE -ne 0 -or !$result) { throw 'incomplete or invalid engine series' }
+        Write-StandLines -Path $report -Lines $result -Encoding $utf8
+        $result | ForEach-Object { Write-Host $_ }
+        return
     }
     $selected = Join-Path $Archive 'selected.csv'
     $rank = Join-Path $Archive 'rank.txt'
