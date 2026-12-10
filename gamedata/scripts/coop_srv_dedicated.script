@@ -101,7 +101,8 @@ end
 
 -- Called by the engine (coop_dedicated.cpp first_frame) before the new world starts. `stage` is the file as the engine parsed and checked
 -- it (coop_world_stage.h): { world = { id, name, title, faction, story, routes, difficulty, economy }, values = { [key] = text },
--- creator = { name, icon, loadout = { sec, ... }, money, map, bare } | nil }; an absent flag or preset is nil. The record is built as the
+-- creator = { name, icon, loadout = { sec, ... }, money, map, bare } | nil, balance = { mode, [factor] = number } | nil }; an absent flag
+-- or preset is nil. The balance goes to the record as the new world screen's does (coop_game_record.new normalizes it). The record is built as the
 -- game's new world screen builds it and handed to the engine (coop_game_settings.stage_new), which keeps it over the restart of Lua and
 -- gives it to before_world_start("new"). true, or false and why: then nothing is staged and the engine starts no world.
 function stage_new_world(path, stage)
@@ -132,7 +133,8 @@ function stage_new_world(path, stage)
 	local c = type(stage.creator) == "table" and stage.creator or nil
 	local name = type(w.name) == "string" and w.name ~= "" and w.name or (c and type(c.name) == "string" and c.name) or ""
 	local rec = r.new(values, { name = name, title = w.title, faction = w.faction,
-		world = { story = w.story, routes = w.routes, difficulty = w.difficulty, economy = w.economy } })
+		world = { story = w.story, routes = w.routes, difficulty = w.difficulty, economy = w.economy },
+		balance = type(stage.balance) == "table" and stage.balance or nil })
 	if type(w.id) == "string" and w.id:find("^[%w_%-]+$") and #w.id <= 64 then rec.id = w.id end
 	if c then
 		rec.creator = { name = c.name, icon = c.icon, map = c.map, loadout = c.loadout, money = c.money, bare = c.bare == true, used = false }
@@ -144,7 +146,8 @@ function stage_new_world(path, stage)
 	end
 	local n = 0
 	for _ in pairs(values) do n = n + 1 end
-	log("staged from %s: world %s, faction %s, %d value(s) (%d dropped), creator: %s", tostring(path), tostring(rec.id), w.faction, n, dropped,
+	log("staged from %s: world %s, faction %s, %d value(s) (%d dropped), balance %s, creator: %s", tostring(path), tostring(rec.id), w.faction,
+		n, dropped, rec.balance and rec.balance.mode or "none",
 		c and string.format("%d item(s), %d RU, map '%s'%s", type(c.loadout) == "table" and #c.loadout or 0, tonumber(c.money) or 0,
 			tostring(c.map or ""), c.bare and ", bare" or "") or "none (the window at his first join)")
 	return true
