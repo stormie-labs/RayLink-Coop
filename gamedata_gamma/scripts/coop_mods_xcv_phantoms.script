@@ -12,6 +12,11 @@
 	    to "actor", which sim_squad_scripted resolves to id 0, and a player's character has none of a squad target's
 	    methods, so the target stays and only the place changes: the engine asks get_current_task, and near another
 	    player that is his place. It attaches at NPC compatibility startup so the companion rule is the inner wrap.
+	  - Squads in the save (coop_mode.share_up "xcv_phantoms"): xcv saves its squad table and releases every squad of it at
+	    the next first update, so a phantom never outlives a load. In a Server game a map server spawns the phantoms of its
+	    level and the world server saves: the squads reached the world's save, xcv's table did not, and after a load they
+	    were real monsters. A map server tells its table to the world, where each squad joins the world's xcv table until
+	    the level that told it last no longer lists it. A Co-op game has no reader of the share: the host spawns and saves.
 	coop_route runs xcv's actor_on_update as each player in turn. Where this process decides nothing, or near this
 	process's own player, every wrapped function is the mod's.
 	Status: the attached points under tag xcv_phantoms; a changed mod is said in the log and in coop_status.
@@ -111,6 +116,57 @@ local function squad_place(m)
 	end
 end
 
+-- The squads a map server's table lists, told up at most every SHARE_MS: a squad spawned after the last telling and
+-- before the world saves is missed by that save.
+local SHARE = "xcv_phantoms"
+local SHARE_MS = 1000
+-- World server: squad id -> the level whose map server listed it last, for the table `told_in` (xcv puts a new table in
+-- at every load_state: what was told before belongs to the old one and is dropped). At most one row per squad of that table.
+local told_by, told_in = {}, nil
+
+-- A map server: the squad ids of its xcv table, in order (an empty list too: its squads went).
+local function squads_here(phantom_squads)
+	local ids = {}
+	local spawned = phantom_squads()
+	if type(spawned) == "table" then
+		for id in pairs(spawned) do
+			if type(id) == "number" then ids[#ids + 1] = id end
+		end
+	end
+	table.sort(ids)
+	return ids
+end
+
+-- The world server: the list the map server of level `lid` told joins xcv's table; a squad that level told before and
+-- lists no more leaves it, unless another level told it since.
+local function squads_heard(phantom_squads, ids, lid)
+	local spawned = phantom_squads()
+	if type(spawned) ~= "table" or type(ids) ~= "table" or lid == nil then return end
+	if spawned ~= told_in then told_by, told_in = {}, spawned end
+	local now = {}
+	for _, id in ipairs(ids) do
+		id = tonumber(id)
+		if id then
+			now[id] = true
+			spawned[id] = true
+			told_by[id] = lid
+		end
+	end
+	for id, by in pairs(told_by) do
+		if by == lid and not now[id] then
+			spawned[id] = nil
+			told_by[id] = nil
+		end
+	end
+end
+
+local function share_squads(m)
+	local phantom_squads = xcv_squads(m)
+	if not phantom_squads then return end
+	coop_mode.share_up(SHARE, function() return squads_here(phantom_squads) end,
+		function(ids, lid) squads_heard(phantom_squads, ids, lid) end, SHARE_MS)
+end
+
 local function status()
 	return "active: " .. (#applied > 0 and table.concat(applied, ", ") or "nothing (mod absent)")
 end
@@ -128,6 +184,7 @@ function on_game_start()
 	elseif result then
 		applied[#applied + 1] = "native:phantom_contact"
 	end
+	share_squads(m)
 	coop_npc_compat.on_phantom_install(function() squad_place(m) end)
 end
 
