@@ -35,7 +35,7 @@ struct { LPCSTR UserName = "user"; } Core;
 struct Level { std::string name() { return "level"; } } level, *g_pGameLevel = nullptr;
 LPCSTR timestamp(char*) { return "stamp"; }
 u32 ps_r_screenshot_token;
-int ps_r4_hdr10_on;
+
 float ps_r4_hdr10_whitepoint_nits = 400;
 struct IWriter
 {
@@ -138,7 +138,9 @@ struct Context
     }
 } context;
 struct Base { void GetResource(ID3DResource** p) { ++front.refs; *p = &front; } } base;
-struct { Context* pContext = &context; Base* pBaseRT = &base; } HW;
+struct { Context* pContext = &context; Base* pBaseRT = &base;
+    struct { DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UNORM; } m_ChainDesc;
+} HW;
 struct CRenderTarget { ID3DTexture2D* t_ss_async = &savedImage; } renderTarget;
 struct CRender : IRender_interface
 {
@@ -149,6 +151,7 @@ struct CRender : IRender_interface
     void ScreenshotAsyncEnd(CMemoryWriter&);
     void TakeScreenshot(LPCSTR, Fvector2, DxEncoding);
 };
+#include "../xrRender/coop/device_output_mode.h"
 #include "Screenshot.h"
 // PUBLIC
 
@@ -185,7 +188,7 @@ int main()
         {
             savedImage.desc.Format = format;
             context.rec.active = active;
-            ps_r4_hdr10_on = format == DXGI_FORMAT_R10G10B10A2_UNORM;
+            HW.m_ChainDesc.Format = format;
             CMemoryWriter actual, expected;
             actual.bytes = expected.bytes = {99};
             const auto pixels = reference(savedImage, false);
@@ -198,7 +201,7 @@ int main()
     r.ScreenshotImpl(R::SM_NORMAL, nullptr, nullptr);
     r.TakeScreenshot("blocked", {}, R::eDXE_DXT1);
     CHECK(!FS.opens);
-    ps_r4_hdr10_on = 0;
+    HW.m_ChainDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     for (UINT token : {0u, 1u, 99u})
     {
         ps_r_screenshot_token = token;
