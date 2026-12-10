@@ -527,3 +527,44 @@ def test_selected_csv_and_rank_require_a_matched_gpu_submission(tmp_path, monkey
     assert (selected[100]["submit_us"], selected[100]["present_us"]) == ("7", "8")
     times = report["opaque"]["longest_1pct"]["metrics"]["opaque_gpu_us"]
     assert times["measured_frames"] == 1 and times["median"] == 0 and times["peak_frame"] == 99
+
+def test_gc_peak_overlap_and_observed_cycle_end():
+    from dx12_trace_summary import summarize
+
+    row = sample(1)
+    assert "lua_gc_peak_join_us" not in summarize(row, None)
+    a = row["join_start"]
+    row.update(lua_gc_end=a+200, lua_gc_steps=3, lua_gc_steps_us=350, lua_gc_step_max_us=300,
+               lua_gc_peak_start=a-200, lua_gc_peak_end=a+100, lua_gc_peak_step=2,
+               lua_gc_cycle_start=a+110, lua_gc_cycle_end=a+150, lua_gc_cycle_bytes=123456)
+    result = summarize(row, None)
+    assert result["lua_gc_peak_join_us"] == 100
+    assert result["lua_gc_peak_step"] == 2
+    assert result["lua_gc_cycle_bytes"] == 123456
+    for key, value in (("lua_gc_peak_step", 4), ("lua_gc_peak_end", a+101),
+                       ("lua_gc_cycle_start", a), ("lua_gc_cycle_bytes", -1)):
+        with pytest.raises(ValueError, match="GC"):
+            summarize(dict(row, **{key: value}), None)
+    row.update(lua_gc_cycle_start=0, lua_gc_cycle_end=0, lua_gc_cycle_bytes=-1)
+    assert summarize(row, None)["lua_gc_cycle_bytes"] is None
+    del row["lua_gc_peak_step"]
+    with pytest.raises(ValueError, match="GC"):
+        summarize(row, None)
+
+
+def test_gc_rank_counts_all_frames_and_reports_only_observed_completions():
+    rows = [measured(i) for i in range(101)]
+    for row in rows:
+        row.update(lua_gc_steps=0, lua_gc_steps_us=0, lua_gc_step_max_us=0,
+                   lua_gc_peak_start=0, lua_gc_peak_end=0, lua_gc_peak_step=0,
+                   lua_gc_cycle_start=0, lua_gc_cycle_end=0, lua_gc_cycle_bytes=-1)
+    row = rows[50]
+    a = row["join_start"]
+    row.update(lua_gc_end=a+100, lua_gc_steps=1, lua_gc_steps_us=100, lua_gc_step_max_us=100,
+               lua_gc_peak_start=a, lua_gc_peak_end=a+100, lua_gc_peak_step=1,
+               lua_gc_cycle_start=a, lua_gc_cycle_end=a+100, lua_gc_cycle_bytes=0)
+    report = rank_windows(rows)["gc_timing"]
+    assert report["measured_frames"] == report["overlapping_frames"] == 1
+    assert report["peak_join_total_us"] == 100
+    assert report["observed_cycle_completions"] == [
+        dict(frame=50, completing_step=1, start_qpc=a, end_qpc=a+100, heap_bytes=0)]

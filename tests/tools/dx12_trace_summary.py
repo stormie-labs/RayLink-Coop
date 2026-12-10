@@ -51,6 +51,46 @@ def gpu_time(row: dict[str, int], key: str) -> int | None:
     return value if row["fence"] > 0 and value >= 0 else None
 
 
+GC_TIMING = ("lua_gc_peak_start", "lua_gc_peak_end", "lua_gc_peak_step",
+             "lua_gc_cycle_start", "lua_gc_cycle_end", "lua_gc_cycle_bytes")
+
+
+def peak_join_ticks(row: dict[str, int]) -> int:
+    return max(0, min(row["lua_gc_peak_end"], row["join_end"])
+               - max(row["lua_gc_peak_start"], row["join_start"]))
+
+
+def gc_timing(row: dict[str, int]) -> dict:
+    if not any(key in row for key in GC_TIMING):
+        return {}
+    error = f"Invalid GC timing at {row['frame']}"
+    if not all(key in row for key in (*GC_TIMING, *GC_DETAILS)):
+        raise ValueError(error)
+    a, b, step, c, d, memory = (row[key] for key in GC_TIMING)
+    count = row["lua_gc_steps"]
+    result: dict[str, int | float | None] = dict.fromkeys((*GC_TIMING, "lua_gc_peak_join_us"))
+    if not count:
+        if (a, b, step, c, d, memory) != (0, 0, 0, 0, 0, -1):
+            raise ValueError(error)
+        return result
+    if not (1 <= step <= count and 0 < row["lua_gc_start"] <= a <= b <= row["lua_gc_end"]):
+        raise ValueError(error)
+    # The exporter rounds the duration to whole microseconds.
+    if abs((b-a)*1_000_000 - row["lua_gc_step_max_us"]*row["hz"]) * 2 > row["hz"]:
+        raise ValueError(error)
+    overlap = peak_join_ticks(row)
+    result.update(lua_gc_peak_start=a, lua_gc_peak_end=b, lua_gc_peak_step=step,
+                  lua_gc_peak_join_us=round(overlap * 1_000_000 / row["hz"], 3))
+    if (c, d, memory) != (0, 0, -1):
+        # A completed cycle ends the worker loop. Its last call either holds
+        # the peak or follows it and cannot be longer.
+        ordered = (c, d) == (a, b) if step == count else b <= c <= d and d-c <= b-a
+        if not ordered or d > row["lua_gc_end"] or memory < 0:
+            raise ValueError(error)
+        result.update(lua_gc_cycle_start=c, lua_gc_cycle_end=d, lua_gc_cycle_bytes=memory)
+    return result
+
+
 def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
     hz = row["hz"]
     start, end = row["start"], row["end"]
@@ -103,6 +143,7 @@ def summarize(row: dict[str, int], previous_wait: int | None) -> dict:
         if (count < 0 or not 0 <= peak_us <= total_us or (count == 0 and total_us)
                 or (count == 1 and total_us != peak_us)):
             raise ValueError(f"Invalid GC steps at {row['frame']}")
+    result.update(gc_timing(row))
     for key in MOVE_DETAILS:
         if row.get(key, -1) < -1:
             raise ValueError(f"Invalid {key} at {row['frame']}")
@@ -138,6 +179,10 @@ def select(rows: list[dict[str, int]]) -> list[dict]:
 def partition_ticks(row: dict[str, int]) -> dict[str, int]:
     """Partition one iteration in QPC ticks. Parallel work only labels overlap at join."""
     summarize(row, None)  # Validate the same interval and worker contracts as the CSV.
+    return _partition_ticks(row)
+
+
+def _partition_ticks(row: dict[str, int]) -> dict[str, int]:
     spans = {}
     parallel = []
     cuts = {row["start"], row["end"]}
@@ -445,7 +490,26 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
                              for a, b in zip(rows, rows[1:])):
         raise ValueError("Need at least 40 ordered iterations on one clock")
-    costs = [partition_ticks(row) for row in rows]
+    costs = []
+    cycles = []
+    gc_frames = overlapping = overlap_ticks = 0
+    has_gc_timing = False
+    for row in rows:
+        timing = summarize(row, None)
+        costs.append(_partition_ticks(row))
+        if "lua_gc_peak_join_us" not in timing:
+            continue
+        has_gc_timing = True
+        if timing["lua_gc_peak_step"] is None:
+            continue
+        gc_frames += 1
+        overlap = peak_join_ticks(row)
+        overlapping += int(overlap > 0)
+        overlap_ticks += overlap
+        if timing["lua_gc_cycle_end"] is not None:
+            cycles.append(dict(frame=row["frame"], completing_step=row["lua_gc_steps"],
+                               start_qpc=timing["lua_gc_cycle_start"], end_qpc=timing["lua_gc_cycle_end"],
+                               heap_bytes=timing["lua_gc_cycle_bytes"]))
     scale = 1_000_000 / rows[0]["hz"]
     durations = [row["end"] - row["start"] for row in rows]
     order, count = duration_order(rows)
@@ -540,6 +604,14 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
                                  "the recording thread. These times can overlap. Creation counts include attempts.")
                 section["far_history"] = far_history(rows, packets)
             report[name] = section
+    if has_gc_timing:
+        report["gc_timing"] = dict(
+            notes=["Peak is the first longest parallel call in each frame, numbered from one.",
+                   "Overlap with Join includes concurrent work and is not additive.",
+                   "Only parallel calls reporting completion appear here. Bounds cover that call. "
+                   "Heap bytes are Lua-reported usage immediately afterwards."],
+            measured_frames=gc_frames, overlapping_frames=overlapping,
+            peak_join_total_us=round(overlap_ticks * scale, 3), observed_cycle_completions=cycles)
     return report
 
 
