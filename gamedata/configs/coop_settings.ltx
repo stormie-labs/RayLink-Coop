@@ -1,39 +1,39 @@
-; Anomaly Coop - who owns which option in a co-op session (R-11.3), read by scripts\coop_settings.script.
+; Anomaly Coop - whose an option is in a session, read by scripts\coop_option_class.script (docs\COOP_API.md 3.2).
 ;
-;   host   - gameplay: difficulty, economy, A-Life, rules. The host's value is used on every client; a client
-;            cannot change it while connected (its own axr_options.ltx is not touched and is used again later).
-;   player - cosmetic: graphics, sound, HUD, controls, language. Every player keeps their own.
+;   decider  - gameplay: difficulty, economy, A-Life, rules. The value of the process that decides the world (the co-op
+;              host, the world server) is used on every player's machine; a player cannot change it while connected (his
+;              own axr_options.ltx is not touched and is used again later).
+;   player   - cosmetic: graphics, sound, HUD, controls, language. Every player keeps his own.
 ;
-; Two option stores are covered, both in appdata\axr_options.ltx:
-;   options - Anomaly's own options menu (ui_options), paths like "gameplay/economy_diff/buy".
-;   mcm     - Mod Configuration Menu of addons (ui_mcm), paths like "<addon>/<page>/<option>".
-; Difficulty and economy factors (game_difficulties, stored in the save) are always host-owned.
+; Two option stores, both in appdata\axr_options.ltx:
+;   options - Anomaly's own options menu (ui_options), paths like "gameplay/economy_diff/buy": the lists below.
+;   mcm     - Mod Configuration Menu (ui_mcm), paths like "<addon>/<page>/<option>": declared by the sets of the builds in
+;             configs\coop_content_<mod>.ltx ([options_decider], [options_player], [options_player_choice]); this
+;             common file names no mod.
+; Difficulty and economy factors (game_difficulties, stored in the save) are always the decider's.
 ;
 ; How a path is decided (first match wins):
-;   1. exact path in [<store>_host] / [<store>_player]
-;   2. longest prefix ("gameplay/*") in the same sections; for equal prefixes host wins
-;   3. words of the path (split at "/", "_", digits and other separators):
+;   1. exact path, then the longest prefix ("gameplay/*"): [options_host] / [options_player] below for the stock options,
+;      the declarations for MCM; for equal patterns the decider wins
+;   2. words of the path (split at "/", "_", digits and other separators):
 ;        a word from [words_always_player] -> player   (key bindings, mouse, language, debug)
-;        a word from [words_host]          -> host     (damage, loot, price, spawn, ...)
+;        a word from [words_host]          -> decider  (damage, loot, price, spawn, ...)
 ;        a word from [words_player]        -> player   (hud, sound, color, ...)
 ;      Words of 3 letters or less must match a whole word; longer ones match the start of a word
 ;      ("anomal" matches "anomaly", "anomalies").
-;   4. [settings] <store>_default
-; Unknown MCM options are host-owned: an addon nobody classified cannot give players different rules.
-; To let players set an addon themselves, add "<addon>/*" to [mcm_player].
+;   3. [settings] <store>_default
+; An MCM option no declaration names is the decider's unless a word of its path makes it the player's: an addon nobody
+; classified cannot give players different rules. The MCM window names such an option "not classified".
 ;
-; The host's game (docs\GAME_SETTINGS.md, Ruling GS-1): what a path is decided by steps 1 and 2 above - named by an exact path
-; or a prefix in [options_host] / [mcm_host] - the game owns: its value is kept in the record of the game, and the options
-; window and the MCM window lock it for the host in a level. What only steps 3 and 4 make the host's (a word of the path, the
-; default) stays the machine's on the host, so that the cosmetic options of the mods are not lost; a client gets them all.
-; To make an addon part of a game, list it in [mcm_host]; to keep it out of both, list it in [mcm_player].
+; The host's game (docs\GAME_SETTINGS.md, Ruling GS-1): what step 1 makes the decider's the game owns: its value is kept
+; in the record of the game, and the options window and the MCM window lock it for the host in a level. What only steps
+; 2 and 3 make the decider's (a word of the path, the default) stays the machine's on the host, so that the cosmetic
+; options of unclassified mods are not lost; a client gets them all.
 
 [settings]
-options_default     = host
-mcm_default         = host
-poll_ms             = 3000    ; host: how often host-owned values are compared and changes sent
-request_ms          = 10000   ; client: asks again for the host's settings until they arrive
-chunk_bytes         = 12000   ; payload size of one settings message (the engine limit is 16 KiB)
+options_default     = decider
+mcm_default         = decider
+poll_ms             = 3000    ; the decider: how often its values are compared and the changed ones shared (coop.sync)
 
 [options_host]
 gameplay/*
@@ -54,98 +54,6 @@ coop/coop_player/*            ; co-op page: nickname, hosting port, name tags
 modded_exes/visual/3d_scopes/sds_speed_enable
 modded_exes/visual/graphics/r__ssa_discard_exp
 modded_exes/optimizations/lua_gcstep
-
-[mcm_host]
-; <addon>/* or exact paths that must follow the host even if their words look cosmetic
-; Known addons whose options shape the shared world (seed list from xrRazom's MCM authority):
-drx_da/*                      ; Dynamic Anomalies Overhaul: density, cleanup, spawn chance
-body_health_system/*          ; limb injury thresholds and penalties
-craft_from_stashes/*
-customsquadsize/*             ; companion cap, squads are the host's
-dit/*                         ; tool wear on disassembly
-dph_loot_cond/*               ; corpse loot condition
-outfitdrop/*                  ; corpse outfit drop chances
-fftd/*                        ; fast travel cost and gating
-extra_level_transitions/*
-milpda/progressive/*          ; PDA access progression
-new_tasks_addon/*
-pda_taskboard/*
-perk_based_artefacts/*
-item_artefact/*
-exo/*                         ; exoskeleton drain, battery drops
-meat_spoiling/*
-smooth_prog/*                 ; upgrade and repair prices
-skill_system/*
-yasc/*                        ; where saving is allowed
-auto_looter/delete_body       ; releasing corpses and items is world state
-auto_looter/delete_armor
-auto_looter/delete_weapon
-auto_looter/delete_misc
-SMR/*                         ; Zone Customization Project: spawns, mutants, stalkers, zombies, loot, anomalies (the world's)
-
-[mcm_player]
-pawsys/*                     ; Personal Adjustable Waypoint: enable, themes, keys and modifiers
-npe_module/*                 ; New Player Experience: each player's completed lessons (including apply_state)
-npe/*                        ; New Player Experience: each player's own tutorial options (on/off, pause, sounds, logs); its
-                             ; on_option_change then has nothing to take from the host's settings (coop_settings, TZ P43)
-; <addon>/* or exact paths every player sets for themselves, e.g.:
-; my_hud_addon/*
-; Per-machine keys of the addons above (logging, UI, commands that wear a checkbox, key modifiers):
-drx_da/debug_mode
-drx_da/save_after_cleanup
-drx_da/delete_dynamic_anomalies
-body_health_system/text_based_patch
-body_health_system/new_voice_sounds
-dit/consume_warning
-outfitdrop/debug
-fftd/gen/squad_tp_mod
-fftd/gen/show_zone_status_icon
-fftd/gen/nice_round_numbers
-fftd/gen/show_distdur
-fftd/gen/debuglogs_enabled
-fftd/gen/verbose_enabled
-extra_level_transitions/delete_level_transitions
-perk_based_artefacts/debug_mode
-item_artefact/enable_condition_bar
-exo/debug
-skill_system/modifier
-skill_system/debug
-yasc/enablenotifications
-dotmarks/dmarkmain/last_version ; DotMarks notes at every start which version it has shown its news for: bookkeeping of the
-dotmarks/dmarkmain/last_release ; machine. As the host's it was refused on a client at every start (reports 341, 410)
-auto_looter/*                 ; what a looter picks up or strips stays each player's own
-SMR/smr_loot/send_message     ; Zone Customization Project: the bonus-loot message is each player's (W4 mods, W5)
-SMR/smr_amain/smr_debug_log   ; ... the rest of SMR/* is the host's (the longer path wins over the prefix)
-SMR/smr_amain/glitched_pda    ; ... a PDA effect, the player's own
-; Cosmetic addons (Game settings T4, Ruling GS-1; the roots found by reading the 148 *_mcm.script of the GAMMA build): shaders,
-; scopes and night vision, animations, sounds and voices, icons, HUD, UI. Without these lines they are the host's by default
-; (an unknown MCM option is the host's): a client would get the host's shaders and animations. Only what is only seen or
-; heard is here; the rest of the unclassified addons is for the owner to decide (report of T4).
-ssfx_module/*                 ; Screen Space Shaders: all modules
-3d_scopes/*
-scop/*                        ; scope field of view
-free_zoom/*
-beef_nvg/*                    ; night vision devices
-laser_settings/*
-fddar/*                       ; first-person animations (FDDA redone)
-liz_inex/*                    ; inertia
-lower_weapon_sprint/*
-weapon_cover_tilt/*
-EFT_ADS/*
-ver_pistol_swap/*             ; animations
-crpmcm/*                      ; camera reanimation
-demonized_dialog_fov/*
-fmode_sound/*
-oleh_sounds/*
-varefined/*                   ; sounds and voices
-item_icon_info/*
-sidhud/*
-targetID/*
-rad_status_icon_msv/*
-rax_mmt/*
-hideout_cat_settings/*
-uicellcontainer_optimize/*
-sorting/*                     ; icons, HUD, UI
 
 [words_always_player]
 key, keys, keybind, keybinds, bind, binding, bindings, hotkey, kb, mouse, sens, sensitivity, invert
