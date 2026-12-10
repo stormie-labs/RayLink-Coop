@@ -210,7 +210,8 @@ function Start-S7Client($Context, [ValidateSet('s7move','s7stay')][string]$Role)
             Copy-StandFile -From $_.FullName -To (Join-Path $bin $_.Name)
         }
     }
-    $exe = Join-Path $Context.Run "bin_$Role\AnomalyCoopDX11AVX.exe"
+    $clientExe = if ($Context.TravelTiming) { 'AnomalyCoopDX12AVX.exe' } else { 'AnomalyCoopDX11AVX.exe' }
+    $exe = Join-Path $Context.Run "bin_$Role\$clientExe"
     $operator = if ($Role -eq 's7move') { " -coop_operator $($Context.Token)" } else { '' }
     $argsLine = "-fsltx $($Context.Fs[$Role]) -coop_nick $Role -coop_probe $Role -coop_autochoose stalker -coop_connect 127.0.0.1:$($Context.Port)$operator -silent_error_mode"
     $proc = Start-Process -FilePath $exe -WorkingDirectory $Context.Stand -ArgumentList $argsLine -WindowStyle Hidden -PassThru
@@ -241,7 +242,7 @@ function Set-S7Step($Context, [string]$Role, [string]$Command) {
     return $Context.Step
 }
 
-function Start-S7Trip($Context, $Player, [string]$Goal, [int[]]$SaveFixtures) {
+function Start-S7Trip($Context, $Player, [string]$Goal, [int[]]$SaveFixtures, [int]$TravelIndex) {
     if ($Player.Map -eq $Goal) { throw "$($Player.Role) is already on $Goal" }
     $status = Get-S7Status $Context
     $source = Get-S7PlayerLevel $status $Player $Player.Map
@@ -255,11 +256,15 @@ function Start-S7Trip($Context, $Player, [string]$Goal, [int[]]$SaveFixtures) {
         Send-S7World $Context "run_string coop_zz_s7.arm_save($armed, $source, $target, $($Player.Peer), $($Player.Character), '$ids')"
         $null = Wait-S7Line $Context $Context.Logs.world "\[s7\] save armed seq=$armed\s*$" 45 $worldAfter
     }
-    $seq = Set-S7Step $Context $Player.Role "travel $Goal"
+    $command = if ($Context.TravelTiming) {
+        if ($Player.Role -ne 's7move' -or $TravelIndex -lt 1) { throw 'invalid measured travel step' }
+        "timedtravel $Goal $($Context.Tag) $TravelIndex $($Player.Map)"
+    } else { "travel $Goal" }
+    $seq = Set-S7Step $Context $Player.Role $command
     $null = Wait-S7Line $Context $Context.Logs[$Player.Role] "\[s7\] trip seq=$seq role=$($Player.Role) from=$($Player.Map) to=$Goal\s*$" 60 $after
     $accepted = Wait-S7Line $Context $Context.Logs.world "\[coop\] '$($Player.Role)' leaves for level '$Goal' \(a trip\), the world stays\s*$" 90 $worldAfter
     return @{ Sequence = $seq; Goal = $Goal; SourceLevel = $source; GoalLevel = $target
-        Peer = $Player.Peer; ClientLine = $after; WorldLine = $accepted.LineNumber }
+        Peer = $Player.Peer; ClientLine = $after; WorldLine = $accepted.LineNumber; TravelIndex = $TravelIndex }
 }
 
 function Complete-S7Trip($Context, $Player, $Trip) {
@@ -269,9 +274,21 @@ function Complete-S7Trip($Context, $Player, $Trip) {
     $lost = Find-S7Line $Context.Logs[$Player.Role] $s7GodLost $Trip.ClientLine
     $new = Read-S7Player $arrival
     if ($lost -or $new.God -ne 1) { throw "$($Player.Role) is not immortal after trip $($Trip.Sequence): $(if ($lost) { $lost.Line } else { 'god=0' })" }
-    $worldLevel = Get-S7PlayerLevel (Get-S7Status $Context) $new $Trip.Goal
+    $status = Get-S7Status $Context
+    $worldLevel = Get-S7PlayerLevel $status $new $Trip.Goal
     if ($worldLevel -ne $Trip.GoalLevel) { throw 'the world changed the trip destination level ID' }
     Assert-S7Player $new $Player $Trip.Goal -ExpectedLevel $worldLevel -RequireAlive
+    if ($Context.TravelTiming) {
+        $slot = [int]$status.Bridges[$worldLevel] - 256
+        if ($slot -lt 1 -or $slot -gt 7) { throw "no active map server for $($new.Map)" }
+        $mapServer = Get-S7MapProcess $Context $new -ActiveSlot $slot -StatusLine $status.LogEnd
+        try {
+            $line = "[travel-map] run=$($Context.Tag) step=$($Trip.TravelIndex) map=$($new.Map) pid=$($mapServer.Process.Id)"
+            $Context.TravelMapLines.Add($line)
+            Write-StandLines -Path $Context.TravelMapLog -Lines $Context.TravelMapLines.ToArray() -Encoding ([Text.Encoding]::ASCII)
+            Write-Host $line
+        } finally { $mapServer.Process.Dispose() }
+    }
     return $new
 }
 
@@ -483,12 +500,21 @@ function Assert-S7Audit($Context, [int[]]$Levels, [switch]$SelectFixtures, [swit
     throw 'ownership audit did not confirm every expected bridge on a settled, nonempty ledger'
 }
 
-function Get-S7MapProcess($Context, $Player, [int]$After = 0) {
-    $start = Wait-S7Line $Context $Context.Logs.world ("\[coop\] map server [1-7] starts for level $($Player.Level) \(.+, process \d+\)\s*$") $StepTimeoutS $After
+function Get-S7MapProcess($Context, $Player, [int]$After = 0, [int]$ActiveSlot, [int]$StatusLine) {
+    if ($ActiveSlot) {
+        # The world's status identifies the active slot. Its newest start supplies that process's PID.
+        $start = Select-String -LiteralPath $Context.Logs.world -Pattern $s7Start |
+            Where-Object { $_.LineNumber -lt $StatusLine -and [int]$_.Matches[0].Groups['slot'].Value -eq $ActiveSlot } | Select-Object -Last 1
+        if (-not $start) { throw "no process start for active map server slot $ActiveSlot" }
+    } else {
+        $start = Wait-S7Line $Context $Context.Logs.world ("\[coop\] map server [1-7] starts for level $($Player.Level) \(.+, process \d+\)\s*$") $StepTimeoutS $After
+    }
     $m = [regex]::Match($start.Line, $s7Start)
     $slot = [int]$m.Groups['slot'].Value
     $processId = [int]$m.Groups['process'].Value
-    $null = Wait-S7Line $Context $Context.Logs.world "\[coop\] map server $slot leads level $($Player.Level)\s*$" $StepTimeoutS $start.LineNumber
+    if (-not $ActiveSlot) {
+        $null = Wait-S7Line $Context $Context.Logs.world "\[coop\] map server $slot leads level $($Player.Level)\s*$" $StepTimeoutS $start.LineNumber
+    }
     $proc = Get-Process -Id $processId
     try {
         $handle = $proc.Handle
@@ -518,12 +544,22 @@ public static extern bool TerminateProcess(System.IntPtr process, uint exitCode)
     if (-not $Victim.Process.WaitForExit(15000)) { throw 'fault injection did not exit the map process' }
 }
 
-function Save-S7Logs($Context, [string]$Suffix = '') {
+function Get-S7RunLogs([string]$Run) {
+    $logName = "logs\xray_$($env:USERNAME).log"
+    $logs = @{}
+    foreach ($key in @('world', 's7move', 's7stay')) { $logs[$key] = Join-Path $Run "$key\$logName" }
+    foreach ($slot in 1..7) { $logs["ms$slot"] = Join-Path $Run "appdata_ms$slot\$logName" }
+    return $logs
+}
+
+function Save-S7Logs($Context, [string]$Suffix = '', [switch]$MissingOnly) {
     foreach ($key in $Context.Logs.Keys) {
         $file = $Context.Logs[$key]
         if (Test-Path -LiteralPath $file -PathType Leaf) {
             $out = Join-Path $script:StandDir "$($Context.Tag)_$($Context.Name)_$key$Suffix.log"
-            Copy-StandFile -From $file -To $out
+            if (-not $MissingOnly -or -not (Test-Path -LiteralPath $out -PathType Leaf)) {
+                Copy-StandFile -From $file -To $out
+            }
         }
         # A process started again in the same profile (a map server after a loss) keeps the log of the one before it in
         # logs\old: that log is the only account of how the first one ended, and the run's folder goes after the run.
@@ -532,7 +568,10 @@ function Save-S7Logs($Context, [string]$Suffix = '') {
             $n = 0
             foreach ($kept in @(Get-ChildItem -LiteralPath $old -File -Filter '*.log' | Sort-Object Name)) {
                 $n++
-                Copy-StandFile -From $kept.FullName -To (Join-Path $script:StandDir "$($Context.Tag)_$($Context.Name)_${key}_old$n$Suffix.log")
+                $out = Join-Path $script:StandDir "$($Context.Tag)_$($Context.Name)_${key}_old$n$Suffix.log"
+                if (-not $MissingOnly -or -not (Test-Path -LiteralPath $out -PathType Leaf)) {
+                    Copy-StandFile -From $kept.FullName -To $out
+                }
             }
         }
     }
@@ -543,6 +582,15 @@ function Clear-S7Logs($Context) {
     $Context.CheckAt = [DateTime]::MinValue
 }
 
+function Remove-S7OldRuns([string]$StandPath) {
+    # Never sweep measured runs. A different worktree may not know where their archives live.
+    foreach ($earlier in @(Get-ChildItem -LiteralPath $StandPath -Directory -Force | Where-Object { $_.Name -cmatch '^zz_s7_[a-f0-9]{12}$' })) {
+        if (-not (Test-Path -LiteralPath (Join-Path $script:StandDir "$($earlier.Name).travel-preserve"))) {
+            Remove-StandTree -Dir $earlier.FullName
+        }
+    }
+}
+
 function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
     $standPath = (Get-StandFullPath $Stand).TrimEnd('\')
     if ($standPath -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
@@ -550,13 +598,23 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
     Assert-NoJunction -Dir (Join-Path $standPath 'bin')
     if (Get-Process -Name 'AnomalyCoop*','AnomalyDX*','RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
     if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }
+    $travelTiming = $Name -eq 'travel_server'
+    if ($travelTiming) {
+        $prefix = "${Tag}_${Name}_"
+        $tagClaim = Join-Path $script:StandDir "${prefix}tag.claim"
+        Assert-NoJunction -Dir $script:StandDir
+        if (-not (Test-Path -LiteralPath $script:StandDir)) { New-Item -ItemType Directory -Path $script:StandDir | Out-Null }
+        if (@(Get-ChildItem -LiteralPath $script:StandDir -Filter "$prefix*" -ErrorAction Stop).Count) {
+            throw "Server travel tag already used: $Tag"
+        }
+        New-StandClaimFile -Path $tagClaim
+    }
     # What an earlier run left (a file its process still held at its cleanup) goes now: no game of the stand runs, and the
     # S7 mutex keeps any other S7 run out.
-    foreach ($earlier in @(Get-ChildItem -LiteralPath $standPath -Directory -Force | Where-Object { $_.Name -cmatch '^zz_s7_[a-f0-9]{12}$' })) {
-        Remove-StandTree -Dir $earlier.FullName
-    }
+    Remove-S7OldRuns $standPath
 
-    $leaf = 'zz_s7_' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+    $leafPrefix = if ($travelTiming) { 'zz_s7travel_' } else { 'zz_s7_' }
+    $leaf = $leafPrefix + [Guid]::NewGuid().ToString('N').Substring(0, 12)
     $run = Join-Path $standPath $leaf
     $probe = Join-Path $standPath 'gamedata\scripts\coop_zz_s7.script'
     $stepFile = Join-Path $standPath 'zz_s7_step.txt'
@@ -565,7 +623,14 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
     }
     if ($env:RAYLINK_S7_GUARD_CLAIM) {
         # The guard owns the mutex until the job is empty and this claim is cleared.
-        Write-StandText -Path $env:RAYLINK_S7_GUARD_CLAIM -Text "$leaf $PID" -Encoding ([Text.Encoding]::ASCII)
+        $owner = "$leaf $PID"
+        if ($travelTiming) {
+            $preserve = Join-Path $script:StandDir "$leaf.travel-preserve"
+            $childArchive = Join-Path $script:StandDir "$leaf.travel-child-archive"
+            New-StandClaimFile -Path $preserve
+            $owner += " $Tag"
+        }
+        Write-StandText -Path $env:RAYLINK_S7_GUARD_CLAIM -Text $owner -Encoding ([Text.Encoding]::ASCII)
     }
     $ctx = @{
         Name = $Name; Stand = $standPath; Run = $run; Leaf = $leaf; Port = $Port; Tag = $Tag
@@ -574,9 +639,12 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
         StepFile = $stepFile; StageName = 'creator.ltx'; Token = [Guid]::NewGuid().ToString('N')
         Step = 0; Query = 0; CheckAt = [DateTime]::MinValue
     }
-    $logName = "logs\xray_$($env:USERNAME).log"
-    foreach ($key in @('world', 's7move', 's7stay')) { $ctx.Logs[$key] = Join-Path $run "$key\$logName" }
-    foreach ($slot in 1..7) { $ctx.Logs["ms$slot"] = Join-Path $run "appdata_ms$slot\$logName" }
+    if ($travelTiming) {
+        $ctx.TravelTiming = $true
+        $ctx.TravelMapLines = [System.Collections.Generic.List[string]]::new()
+        $ctx.TravelMapLog = Join-Path $script:StandDir "${prefix}map.log"
+    }
+    $ctx.Logs = Get-S7RunLogs $run
     $finished = $false
     try {
         $ctx.Fs.world = New-S7Fs $ctx 'world' 'fsgame_server.ltx'
@@ -602,7 +670,15 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
         $stopProblems = @(Stop-S7Run $ctx)
         foreach ($p in $stopProblems) { Write-Host ('cleanup: ' + (Hide-Hex $p)) }
         try {
-            try { Save-S7Logs $ctx }
+            $archived = $false
+            try {
+                if ($travelTiming) {
+                    if ($stopProblems.Count) { throw "run processes may still hold logs: $run" }
+                    New-StandClaimFile -Path $childArchive
+                }
+                Save-S7Logs $ctx
+                $archived = $true
+            }
             catch {
                 Write-Host ('cleanup: ' + (Hide-Hex $_.Exception.Message))
                 if ($finished) { throw }
@@ -612,13 +688,29 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
             foreach ($path in @($probe, $stepFile)) {
                 try { Remove-StandFile -Path $path } catch { Write-Host "left for the next run's cleanup: $path ($($_.Exception.Message))" }
             }
-            try { Remove-StandTree -Dir $run }
+            try {
+                if (-not $travelTiming -or $archived) {
+                    Remove-StandTree -Dir $run
+                    if ($travelTiming) {
+                        Remove-StandFile -Path $childArchive
+                        Remove-StandFile -Path $preserve
+                    }
+                } else {
+                    Write-Host "original Server travel logs retained at $run"
+                }
+            }
             catch {
                 Write-Host ('cleanup: ' + (Hide-Hex $_.Exception.Message))
                 if ($finished) { throw }
             }
         }
         if ($finished -and $stopProblems.Count) { throw "cleanup: $($stopProblems[0])" }
+    }
+    if ($travelTiming) {
+        $analyzer = Join-Path $script:Root 'tests/tools/travel_roundtrip.py'
+        $playerLog = Join-Path $script:StandDir "${prefix}s7move.log"
+        python -B $analyzer --rounds $ctx.TravelRounds --map-log $ctx.TravelMapLog $playerLog
+        if ($LASTEXITCODE -ne 0) { throw "Server travel analysis failed (exit $LASTEXITCODE)" }
     }
     Write-Host "$Name`: PASS"
 }

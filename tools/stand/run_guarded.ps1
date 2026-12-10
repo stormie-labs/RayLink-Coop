@@ -152,17 +152,44 @@ function Test-GuardForeign([string]$Path, [string]$Stand) {
     return (-not $Path -or -not [IO.Path]::GetFullPath($Path).StartsWith($root, [StringComparison]::OrdinalIgnoreCase))
 }
 
-function Clear-S7GuardClaim([string]$Stand, [string]$Claim) {
+function Clear-S7GuardClaim([string]$Stand, [string]$Claim, [switch]$JobStopFailed) {
     if (-not $Claim -or -not (Test-Path -LiteralPath $Claim -PathType Leaf)) { return }
     $owner = (Get-Content -LiteralPath $Claim -Raw).Trim()
-    if ($owner -cnotmatch '^(zz_s7_[a-f0-9]{12}) ([1-9]\d{0,9})$') { throw 'invalid S7 cleanup claim' }
-    $leaf, $ownerPid = $Matches[1], $Matches[2]
+    if ($owner -cnotmatch '^(zz_s7(?:travel)?_[a-f0-9]{12}) ([1-9]\d{0,9})(?: ([A-Za-z0-9_-]+))?\z') {
+        throw 'invalid S7 cleanup claim'
+    }
+    $leaf, $ownerPid, $travelTag = $Matches[1], $Matches[2], $Matches[3]
+    if ($leaf.StartsWith('zz_s7travel_') -ne [bool]$travelTag) { throw 'invalid S7 cleanup claim' }
     $runDir = Join-Path $Stand $leaf
+    if ($travelTag -and $JobStopFailed) { throw "original Server travel logs retained at $runDir" }
     foreach ($file in @('gamedata\scripts\coop_zz_s7.script', 'zz_s7_step.txt',
         "gamedata\scripts\.coop_zz_s7.script.$ownerPid.new", ".zz_s7_step.txt.$ownerPid.new")) {
         Remove-StandFile -Path (Join-Path $Stand $file)
     }
-    Remove-StandTree -Dir $runDir
+    if ($travelTag) {
+        $preserve = Join-Path $script:StandDir "$leaf.travel-preserve"
+        $childArchive = Join-Path $script:StandDir "$leaf.travel-child-archive"
+        if (Test-Path -LiteralPath $runDir) {
+            Assert-NoJunction -Dir $runDir
+            . (Join-Path $script:ScenarioDir 'ms_crash_server.ps1') -DefinitionsOnly -Stand $Stand -Tag $travelTag
+            try {
+                Save-S7Logs @{ Name = 'travel_server'; Tag = $travelTag; Logs = (Get-S7RunLogs $runDir) } -MissingOnly
+            } catch {
+                throw "original Server travel logs retained at ${runDir}: $_"
+            }
+            if (Test-Path -LiteralPath $childArchive) {
+                # Child cleanup did not finish. Preserve its originals even if this archive retry succeeded.
+                Write-Host "original Server travel logs retained at $runDir"
+                Remove-StandFile -Path $Claim
+                return
+            }
+        }
+        Remove-StandTree -Dir $runDir
+        Remove-StandFile -Path $childArchive
+        Remove-StandFile -Path $preserve
+    } else {
+        Remove-StandTree -Dir $runDir
+    }
     Remove-StandFile -Path $Claim
 }
 
@@ -226,7 +253,7 @@ try {
             catch { $cleanup += " shared scenario cleanup failed: $_" }
         }
         if ($claim) {
-            try { Clear-S7GuardClaim $Stand $claim }
+            try { Clear-S7GuardClaim $Stand $claim -JobStopFailed:([bool]$cleanup) }
             catch { if (-not $cleanup) { $cleanup = "the S7 claim was not cleared: $($_.Exception.Message)" } }
         }
     } finally {

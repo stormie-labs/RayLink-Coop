@@ -62,6 +62,38 @@ def test_game_guard_allows_only_the_current_probe() -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_result_reads_live_writer_and_rejects_script_errors(work: Path) -> None:
+    shell = shutil.which("powershell.exe")
+    if shell is None:
+        pytest.skip("Windows PowerShell required")
+    script = r"""
+        . ./tools/stand/inventory_patches.ps1 -Stand ./temp/guard-plan -PlanOnly
+        $path = $env:INVENTORY_TEST_LOG
+        $writer = [IO.File]::Open($path, 'CreateNew', 'Write', [IO.FileShare]::Read)
+        try {
+            $encoding = [Text.Encoding]::ASCII
+            $done = $encoding.GetBytes("[inventory-patches] done fixture=empty items=0 sections=0`n")
+            $writer.Write($done, 0, $done.Length)
+            $writer.Flush()
+            Assert-InventoryResult $path empty $encoding
+            $errorLine = $encoding.GetBytes("SCRIPT RUNTIME ERROR`n")
+            $writer.Write($errorLine, 0, $errorLine.Length)
+            $writer.Flush()
+            try { Assert-InventoryResult $path empty $encoding }
+            catch { if ($_.Exception.Message -like 'Inventory probe failed*') { exit 0 }; throw }
+            throw 'Accepted an invalid run'
+        } finally { $writer.Dispose() }
+    """
+    import os
+
+    result = subprocess.run(
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        cwd=ROOT, capture_output=True, text=True, timeout=30, check=False,
+        env=os.environ | {"INVENTORY_TEST_LOG": str(work / "live.log")},
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_prepared_plan_rejects_unvalidated_layout(work: Path) -> None:
     stand = work / "stand"
     stand.mkdir()

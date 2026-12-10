@@ -4,7 +4,10 @@ local function run(fixture, fail)
 	local wall_us, toggle_next_frame = 0, false
 	local items, lines = { [1] = "bread" }, {}
 	local id, toggles = 1, 0
-	local actor = {}
+	local actor = { id = function() return 71 end }
+	local lookups, released = 0, {}
+	if fail == "cascade" then items[2] = "water" end
+	if fail == "level_bolt" or fail == "foreign_bolt" then items[1] = "bolt" end
 	function actor:iterate_inventory(callback, context)
 		assert(context == self, "iterate_inventory requires the callback context")
 		for key, section in pairs(items) do
@@ -20,8 +23,17 @@ local function run(fixture, fail)
 		},
 		device = function() return { frame = frame, time_continual = function() return time end } end,
 		system_ini = function() return { section_exist = function() return fail ~= "section" end } end,
-		alife = function() return { object = function(_, key) return key end } end,
-		alife_release = function(key)
+		alife = function() return { object = function(_, key)
+			lookups = lookups + 1
+			if not items[key] or items[key] == "bolt" or fail == "missing" or
+				(fail == "late_object" and lookups < 4) then return nil end
+			return { id = key, parent_id = fail == "foreign" and 72 or 71 }
+		end } end,
+		alife_release = function(object)
+			local key = object.id
+			assert(not released[key] and object.parent_id == actor:id(), "invalid release")
+			released[key] = true
+			if fail == "cascade" then items = {} end
 			if fail == "release" then return false end
 			if fail ~= "clear_timeout" then items[key] = nil end
 			return true
@@ -40,6 +52,17 @@ local function run(fixture, fail)
 			items[id] = section
 		end,
 		level = {
+			object_by_id = function(key)
+				assert(items[key] == "bolt")
+				return {
+					section = function() return items[key] end,
+					parent = function() return fail == "foreign_bolt" and { id = function() return 72 end } or actor end,
+					destroy_object = function()
+						assert(fail == "level_bolt")
+						items[key] = nil
+					end,
+				}
+			end,
 			press_action = function()
 				toggles = toggles + 1
 				wall_us = wall_us + 125000
@@ -89,15 +112,19 @@ end
 for failure, reason in pairs({
 	section = "missing section", spawn = "population timeout", menu = "inventory did not respond",
 	release = "inventory item could not be released", clear_timeout = "inventory failed to clear",
+	missing = "section=bread", foreign = "section=bread", foreign_bolt = "section=bolt",
 }) do
 	local log = run("mixed", failure)
 	contains(log, "error=")
 	contains(log, reason)
 	assert(not log:find("done fixture=", 1, true))
 end
+for _, scenario in ipairs({"cascade", "late_object", "level_bolt"}) do
+	contains(run("empty", scenario), "done fixture=empty items=0 sections=0")
+end
 local deferred = run("empty", "late")
 contains(deferred, "transition=first_open input_ms=125.000 detection_ms=145.000")
 local sparse = run("empty", "gaps")
 contains(sparse, "coverage=partial")
 contains(sparse, "done fixture=empty items=0 sections=0")
-print("10 passed, 0 failed")
+print("16 passed, 0 failed")
