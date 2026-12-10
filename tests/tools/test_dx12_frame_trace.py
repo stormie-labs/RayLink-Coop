@@ -59,6 +59,8 @@ def test_frame_trace():
         assert rows[0]["move_level_inherited_us"] >= 0
         assert rows[0]["move_spawn_sort_wait_us"] >= 0
         assert rows[0]["move_spawn_sort_us"] == 0
+        assert rows[0]["move_objects_us"] > 0 and rows[0]["move_scheduler_us"] > 0
+        assert rows[1]["move_objects_us"] == rows[1]["move_scheduler_us"] == -1
         for field in ("client_receive", "game_events", "spawn_events", "level_inherited", "spawn_sort_wait", "spawn_sort"):
             assert rows[1][f"move_{field}_us"] == -1
         assert rows[0]["opaque_pso_creates"] == 2 and rows[0]["opaque_pso_create_us"] == 1300
@@ -415,6 +417,20 @@ int main() {
             wait.ticks -= seed;
             row->move[unsigned(MovePart::SpawnSort)].Add(0);
             RL_MOVE_CALL(LevelInherited, (void)0);
+            LARGE_INTEGER before, after;
+            QueryPerformanceCounter(&before);
+            {
+                MoveWork objects(MovePart::Objects);
+                MoveWork scheduler(MovePart::Scheduler);
+                Sleep(2);
+                MoveWork nested(MovePart::Objects);
+                MoveWork recursive(MovePart::Objects);
+                Sleep(2);
+            }
+            QueryPerformanceCounter(&after);
+            const auto objectsTicks = row->move[unsigned(MovePart::Objects)].ticks;
+            const auto schedulerTicks = row->move[unsigned(MovePart::Scheduler)].ticks;
+            assert(objectsTicks + schedulerTicks <= UINT64(after.QuadPart - before.QuadPart));
             Span gc(Part::LuaGC);
             for (int i = 0; i < 2; ++i) {
                 const int result = RL_LUA_STEP((Sleep(1), i));
