@@ -265,13 +265,26 @@ end
 -- states the engine knows of a character that is in the world (his body lies or stands here, or he watches)
 local LIFE_KNOWN = { down = true, dead = true, spec = true, respawn = true }
 
+-- nil leaves the regular co-op roster intact. An empty set is a solo dedicated player.
+function party_peers()
+	if not (api and api.levels and api.levels.split and api.levels.split()) then return nil end
+	local members = {}
+	local party = api.party_state and api.party_state()
+	if not party then return members end
+	for _, peer in ipairs(party.members) do
+		members[peer] = true
+	end
+	return members
+end
+
 function views(tg)
 	tg = tg or time_global()
 	local A = allies()
 	local list, by_avatar = {}, {}
 	local actor = db.actor
+	local members = party_peers()
 	for _, p in ipairs(players()) do
-		if not p.is_self and type(p.id) == "number" then
+		if not p.is_self and type(p.id) == "number" and (not members or members[p.id]) then
 			local st = status[p.id]
 			local state, bleed = A.state_of(p, st, tg)
 			local fresh = st and (tg - st.at) <= A.STATUS_STALE_MS
@@ -1431,6 +1444,9 @@ end
 local function actor_on_update()
 	if not api then return end
 	local tg = time_global()
+	if api.party_state and api.levels and api.levels.split() and coop_mode.is_player_mirror() then
+		coop_player_interaction.update_party(tg)
+	end
 	if live() then
 		if not modules_ok() then return end
 		party_on()

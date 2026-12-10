@@ -256,6 +256,7 @@ local function cmd_go()
 end
 
 local COMMANDS = { help = cmd_help, players = cmd_players, go = cmd_go }
+local SERVER_PLUGIN_COMMANDS = { where = true, api_test = true }
 
 local function command(text)
 	stats.commands = stats.commands + 1
@@ -264,6 +265,10 @@ local function command(text)
 	if f then
 		local ok, err = pcall(f)
 		if not ok then log("! command /%s failed: %s", tostring(name), tostring(err)) end
+	elseif name and SERVER_PLUGIN_COMMANDS[name] and live() and api.send_chat then
+		if not api.send_chat(text) then
+			system(tr("st_coop_core_chat_not_sent", "Not sent: no co-op session."))
+		end
 	else
 		system(tr("st_coop_core_chat_unknown", "Unknown command. /help lists them."))
 	end

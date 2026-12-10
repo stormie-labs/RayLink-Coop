@@ -1,0 +1,17 @@
+function on_xml_read()
+	RegisterScriptCallback("on_xml_read", function(file_name, xml)
+		if not key_bindings or not key_bindings.kCOOP_HEAL_TEAMMATE then return end
+		if file_name == [[ui\ui_keybinding.xml]] then
+			local group = xml:query("group[name=kb_grp_common]")[1]
+			if not group then return end
+			xml:insertFromXMLString([[<command id="kb_coop_heal_teammate" exe="coop_heal_teammate"/>]], group, #group.kids)
+			xml:insertFromXMLString([[<command id="kb_coop_carry_teammate" exe="coop_carry_teammate"/>]], group, #group.kids)
+		elseif file_name == [[text\eng\ui_st_keybinding.xml]] then
+			xml:insertFromXMLString([[<string id="kb_coop_heal_teammate"><text>Co-op: Heal wounded teammate (hold)</text></string>]])
+			xml:insertFromXMLString([[<string id="kb_coop_carry_teammate"><text>Co-op: Carry / put down teammate</text></string>]])
+		elseif file_name == [[text\rus\ui_st_keybinding.xml]] then
+			xml:insertFromXMLString([[<string id="kb_coop_heal_teammate"><text>Кооп: Лечить раненого (удерживать)</text></string>]])
+			xml:insertFromXMLString([[<string id="kb_coop_carry_teammate"><text>Кооп: Взять / поставить раненого</text></string>]])
+		end
+	end)
+end

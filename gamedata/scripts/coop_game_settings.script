@@ -748,6 +748,10 @@ end
 local function save_state_impl(m_data)
 	if client_now() or type(m_data) ~= "table" or not S.rec then return end
 	if S.first_done then mirror_factors() end
+	if api and api.is_dedicated and api.is_dedicated() and coop_mode.decides_world() then
+		S.rec.values["c|coop_world_server"] = "1"
+		S.rec.values["c|coop_split_levels"] = "1"
+	end
 	local block = block_of(S.rec)
 	if not block then
 		stats.errors = stats.errors + 1

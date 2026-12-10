@@ -182,11 +182,28 @@ local function add_ping(peer, n, x, y, z, tg, target)
 	return true
 end
 
+local function party_peers()
+	local hud = rawget(_G, "coop_core_hud") or coop_core_hud
+	return hud and hud.party_peers and hud.party_peers()
+end
+
 function active(tg)
 	tg = tg or time_global()
 	prune(tg)
-	for _, p in ipairs(pings) do follow_target(p, tg) end
-	return pings
+	local members = party_peers()
+	if not members then
+		for _, p in ipairs(pings) do follow_target(p, tg) end
+		return pings
+	end
+	local list = {}
+	local self = api.self_id()
+	for _, p in ipairs(pings) do
+		if p.peer == self or members[p.peer] then
+			follow_target(p, tg)
+			list[#list + 1] = p
+		end
+	end
+	return list
 end
 
 function clear()
@@ -322,6 +339,8 @@ function on_ping(payload, from)
 		stats.bad = stats.bad + 1
 		return
 	end
+	local members = party_peers()
+	if members and peer ~= api.self_id() and not members[peer] then return end
 	local target = here and packet_target(t)
 	if add_ping(peer, n, x, y, z, time_global(), target) then stats.received = stats.received + 1 end
 end

@@ -47,6 +47,11 @@ end
 function host.item_short(tm, id)
 	local tsk = tm.task_info[id]
 	if not is_task(tsk) then return nil end
+	local kind = coop_alpha_quests.template_of(id) and coop_alpha_quests.objective_kind(id)
+	if (kind == "bounty" or kind == "assault") and not coop_alpha_quests.combat_complete(id) then
+		return "the reserved target is still alive"
+	end
+	if kind == "stash" and not coop_alpha_quests.stash_ready(id) then return "the reserved documents are missing" end
 	local sf = tsk.status_functor
 	if sf == "delivery_task" then
 		-- the stock delivery functor saves the table again with item_1_id: the host's own write (host.fact_of)
@@ -56,6 +61,7 @@ function host.item_short(tm, id)
 	elseif sf == "actor_has_fetch_item" then
 		local n, need, foreign = host.fetch_units(id)
 		if foreign then return "its fetch item is a client's word, not the host's" end
+		if not n and coop_alpha_quests.enabled() then return "the server has no fetch objective" end
 		if n and n < need then return string_format("the group holds %d of %d", n, need) end
 	end
 	return nil
@@ -69,6 +75,61 @@ local function stamp_wait(id, tsk)
 	if not is_task(tsk) or tsk.status_functor ~= WAIT_FUNCTOR then return end
 	local save_time = rawget(_G, "save_ctime")
 	if type(save_time) == "function" then save_time(db.actor, id, game.get_game_time()) end
+end
+
+local function target_available(tm, key)
+	for id, tsk in pairs(tm.task_info) do
+		if tsk.status ~= "completed" and tsk.status ~= "fail" and engine_task_running(id) then
+			local other = coop_alpha_quests.combat_objective(id)
+			if other and other.key == key then return false end
+		end
+	end
+	return true
+end
+
+function objective_offer_available(template, vars, bounty)
+	local kind = coop_alpha_quests.objective_kind(template)
+	if kind == "stash" then
+		local tm = tmgr()
+		return tm and coop_alpha_quests.prepare_stash(tm, template, vars and vars[template]) ~= nil
+	end
+	if kind ~= "bounty" and kind ~= "assault" then return true end
+	local tm = tmgr()
+	if not tm then return false end
+	local var = vars and vars[template]
+	local target = host.obj_id(kind == "bounty" and bounty or (type(var) == "table" and var.squad_id))
+	local object = target and alife_object(target)
+	if not object then return false end
+	local key = kind == "bounty" and (host.obj_id(object.group_id) or target) or target
+	return target_available(tm, key)
+end
+
+-- A combat offer must come from the server. Stock assault offers select a concrete squad.
+local function combat_offer(tm, template, kind, from, giver)
+	local offers = coop_quests_offer
+	if not offers or not giver then return nil end
+	local choices, metadata = offers.offers_of(from, template)
+	for i, vars in ipairs(choices or {}) do
+		local meta = metadata[i]
+		if host.is_giver(giver, meta.npc) then
+			local var = vars[template]
+			local target = host.obj_id(kind == "bounty" and meta.bt
+				or (type(var) == "table" and var.squad_id))
+			local object = target and alife_object(target)
+			if object then
+				local key
+				if kind == "bounty" and offers.own_pick(template, vars, target) == true then
+					key = host.obj_id(object.group_id) or target
+				elseif kind == "assault" and object:clsid() == clsid.online_offline_group_s
+					and object:npc_count() > 0 and object.current_target_id == var.smart_id then
+					key = target
+				end
+				if key and target_available(tm, key) then
+					return { kind = kind, target = target, key = key }, var
+				end
+			end
+		end
+	end
 end
 
 -- Client request handlers (host). Return true when accepted; the state is then broadcast by the scan.
@@ -169,7 +230,26 @@ function talk_vague(from)
 end
 
 function ops.give(tm, id, t, from)
-	if tm.task_info[id] ~= nil and engine_task_running(id) then return false end
+	if not coop_alpha_quests.allows(id) then return false end
+	local alpha = coop_alpha_quests.enabled()
+	local template = id
+	if alpha then
+		if coop_alpha_quests.template_of(id) or not coop_mode.seat_plays(from)
+			or type(api.party_quest_characters) ~= "function" then return false end
+		local participants = api.party_quest_characters(from)
+		if not participants or #participants == 0 then return false end
+		for active, tsk in pairs(tm.task_info) do
+			if (active == id or coop_alpha_quests.template_of(active) == id)
+				and tsk.status ~= "completed" and tsk.status ~= "fail" and engine_task_running(active) then
+				local rec = host.aud_rec(active)
+				for _, character in ipairs(participants) do
+					if not rec or rec.inn[character] then return false end
+				end
+			end
+		end
+	elseif tm.task_info[id] ~= nil and engine_task_running(id) then
+		return false
+	end
 	-- split levels: a main story belongs to the faction that started it, and a player holds one change-faction task at a time
 	-- (coop_conditions_stock.may_take, a server's storyline over it, is the world's side of the dialog gates of modxml_coop_storyline)
 	local sl = rawget(_G, "coop_conditions_stock")
@@ -191,19 +271,66 @@ function ops.give(tm, id, t, from)
 	-- the vars of the give the host runs are its facts (coop_quests_trust.note_own),
 	-- as far as they are what the host offered him (host.give_offer, check task_give_offer); the bounty target
 	-- too, only the offers of his giver, and with no offer, a pick the task's own generator can make (host.give_own)
-	local own, put, gbt, drop = host.give_offer(id, from, vars, t, bt)
-	local giver = tonumber(t.g) -- host numbering == local numbering on the host
+	local giver = tonumber(t.g)
+	local kind = alpha and coop_alpha_quests.objective_kind(template)
+	local objective, combat_var, stash
+	local own, put, gbt, drop
+	if kind == "bounty" or kind == "assault" then
+		objective, combat_var = combat_offer(tm, template, kind, from, giver)
+		if not objective then return false end
+		put = { [template .. "_dq_objective"] = objective, [template] = combat_var }
+		own = { [template .. "_dq_objective"] = true, [template] = true }
+		gbt = kind == "bounty" and objective.target or nil
+	elseif kind == "stash" then
+		if type(api.quest_stash_drop) ~= "function" or type(api.quest_stash_bind) ~= "function" then return false end
+		local choices, metadata = coop_quests_offer.offers_of(from, template)
+		for index, offer in ipairs(choices or {}) do
+			if host.is_giver(giver, metadata[index].npc) then
+				stash = coop_alpha_quests.prepare_stash(tm, template, offer[template])
+				if stash then break end
+			end
+		end
+		if not stash then return false end
+		put = { [template .. "_dq_stash"] = stash }
+		own = { [template .. "_dq_stash"] = true }
+	else
+		own, put, gbt, drop = host.give_offer(id, from, vars, t, bt)
+	end
 	local stock = coop_util.module("coop_quests_stock")
 	if stock and not stock.prepare_issue(id, giver) then
 		log("#%s: give '%s' refused: no eligible task target", tostring(from), id)
 		return false
 	end
-	for k, v in pairs(put) do
-		host.give_vars, host.var_foreign = own[k] == true, own[k] ~= true
-		save_var(db.actor, k, v)
-		got_vars[k] = true
+	if alpha then
+		if not objective and not stash then
+			local fetch_key = template .. "_fetch"
+			local fetch, count = put[fetch_key], tonumber(put[fetch_key .. "_count"]) or 1
+			local offers = coop_quests_offer
+			local valid, reason
+			if offers then valid, reason = offers.own_pick(template, put, nil) end
+			if type(fetch) ~= "string" or not ini_sys:section_exist(fetch) or not own[fetch_key]
+				or count < 1 or count % 1 ~= 0 or valid ~= true then
+				log("#%s: fetch '%s' refused: %s", tostring(from), template, tostring(reason or "missing objective"))
+				return false
+			end
+			put = { [fetch_key] = fetch, [fetch_key .. "_count"] = count }
+			own = { [fetch_key] = true, [fetch_key .. "_count"] = true }
+			gbt = nil
+		end
+		coop_alpha_quests.install_task_ini()
+		repeat
+			host.quest_seq = (host.quest_seq or 0) + 1
+			id = template .. "dq" .. string_format("%.0f", host.quest_seq)
+		until not tm.task_info[id] and not engine_task_running(id)
+		if stash and not coop_alpha_quests.spawn_stash(id, stash) then return false end
 	end
-	for k in pairs(drop) do
+	for k, v in pairs(put) do
+		local key = alpha and id .. k:sub(#template + 1) or k
+		host.give_vars, host.var_foreign = own[k] == true, own[k] ~= true
+		save_var(db.actor, key, v)
+		got_vars[key] = true
+	end
+	for k in pairs(alpha and {} or drop) do
 		host.give_vars, host.var_foreign = false, true
 		save_var(db.actor, k, nil) -- no value of his there: none of this task's facts
 	end
@@ -232,19 +359,29 @@ function ops.give(tm, id, t, from)
 		-- (CRandomTask:give_task). An on_init that died leaves the object behind: a task of the journal that is no task of the
 		-- engine. It was sent to every player as given and never judged ("the KMB does not update").
 		if tm.task_info[id] ~= nil and not engine_task_running(id) then tm.task_info[id] = nil end
-		error(gerr, 0)
+		if not alpha then error(gerr, 0) end
+		report("give " .. id, gerr)
 	end
-	local given = tm.task_info[id] ~= nil
+	local given = tm.task_info[id] ~= nil and (not alpha or engine_task_running(id))
+	if alpha and not given then
+		if stash then coop_alpha_quests.clear_stash(id) end
+		tm.task_info[id] = nil
+		local audience = coop_tasks.task_audience()
+		if audience then audience.drop(id) end
+		for key in pairs(got_vars) do save_var(db.actor, key, nil) end
+		host.taker[id], host.taker_char[id], host.given_by[id], host.given_at[id] = nil, nil, nil, nil
+	end
 	if given then
 		local qo = rawget(_G, "coop_quests_offer")
 		stamp_wait(id, tm.task_info[id])
 		-- host-side parts of the offer the client's dialog prepared (pinned target squads, ...)
-		if type(qo) == "table" and type(qo.host_after_give) == "function" then
+		if not objective and not stash and type(qo) == "table" and type(qo.host_after_give) == "function" then
 			local ok, err = pcall(qo.host_after_give, id, from, giver, got_vars)
 			if not ok then report("after give " .. id, err) end
 		end
 		-- his offers of this task are spent by the give, after host_after_give read the one he took (A-REV-E-2 F4)
-		if type(qo) == "table" and type(qo.offer_given) == "function" then pcall(qo.offer_given, from, id) end
+		if type(qo) == "table" and type(qo.offer_given) == "function" then pcall(qo.offer_given, from, template) end
+		if alpha then send(EV_STATE, pack({ i = template, d = true, a = id }), from) end
 	end
 	return given
 end
@@ -268,6 +405,13 @@ local function finish(method)
 		if method == "set_task_completed" and not host.complete_state(tm, id, from, t) then return false end
 		-- and the talk it is turned in (check task_complete_talk)
 		if method == "set_task_completed" and not host.complete_talk(tm, id, t, from) then return false end
+		if method == "set_task_completed" and coop_alpha_quests.template_of(id)
+			and coop_alpha_quests.objective_kind(id) == "fetch" then
+			if not coop_tasks_items.consume_alpha_fetch(id) then return false end
+			host.finisher[id] = from
+			db.actor:set_task_state(task.completed, id)
+			return true
+		end
 		if host.finisher[id] == nil then host.finisher[id] = from end
 		tm[method](tm, id)
 		return "pending" -- the task callback follows when the host checks its tasks
@@ -1326,6 +1470,13 @@ function host_on_request(payload, from)
 	-- every object id his request names (the giver, the NPC of his talk, a bounty target) is a
 	-- whole number 1..65534 or none, before any use (level.object_by_id, alife_object, give_task, host_make)
 	t.g, t.sp, t.bt = host.obj_id(t.g), host.obj_id(t.sp), host.obj_id(t.bt)
+	if t.op == "faction_join" then
+		local facts, far = host.talk_facts(from)
+		local talking = t.sp and (far and facts and facts.partner == t.sp
+			or not far and api.talk_lock_of and api.talk_lock_of(from) == t.sp)
+		if player and talking then coop_srv_faction.buy_membership(from, t.sp) end
+		return
+	end
 	local id, op = t.i, t.op
 	local fn = type(op) == "string" and ops[op]
 	if type(id) ~= "string" or id == "" or not fn or not task_known(id) then

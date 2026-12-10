@@ -22,13 +22,22 @@ local FETCH_MIN_COND = { -- stock actor_has_fetch_item asks for a minimal condit
 -- Group inventories
 -------------------------------------------------------------------------------
 -- Characters of the group on this machine: own actor first, then the other connected players, those on another level as far_body.
-local function party()
+local function quest_record(id)
+	if not coop_alpha_quests.enabled() then return nil end
+	local checks = rawget(_G, "coop_quests_party")
+	id = id or (host.ctx and host.ctx.task) or (checks and checks.checking_task())
+	local rec = id and host.aud_rec(id)
+	return rec and rec.k == "alpha_party" and rec or nil
+end
+
+local function party(id)
+	local rec = quest_record(id)
 	local out = {}
 	-- the actor of a dedicated host or of a map server is nobody's character
-	if db and db.actor and coop_mode.actor_is_player() then out[1] = { obj = db.actor, peer = self_peer(), self = true } end
+	if db and db.actor and coop_mode.actor_is_player() and (not rec or rec.inn[db.actor:id()]) then out[1] = { obj = db.actor, peer = self_peer(), self = true } end
 	if not active() then return out end
 	for _, p in ipairs(players()) do
-		if not p.is_self and p.avatar_id then
+		if not p.is_self and p.avatar_id and (not rec or rec.inn[p.avatar_id]) then
 			local o = level.object_by_id(p.avatar_id) or far_of(p.id, p.avatar_id)
 			if o then out[#out + 1] = { obj = o, peer = p.id } end
 		end
@@ -41,13 +50,18 @@ local function uses_of(sec)
 end
 
 -- Units of `sec` in one inventory (multi-use items count their uses, like utils_item.get_amount mode 1).
-local function count_in(obj, sec, min_cond)
+local function count_in(obj, sec, min_cond, require_live)
 	local n = 0
 	local multi = uses_of(sec)
 	local ok, err = pcall(function()
 		obj:iterate_inventory(function(_, item)
 			if item:section() == sec and (not min_cond or (item:condition() or 1) >= min_cond) then
-				n = n + (multi and item:get_remaining_uses() or 1)
+				local counted = item
+				if multi and require_live then
+					counted = level.object_by_id(item:id())
+					if type(counted) ~= "userdata" then return end
+				end
+				n = n + (multi and counted:get_remaining_uses() or 1)
 			end
 		end, nil)
 	end)
@@ -55,10 +69,12 @@ local function count_in(obj, sec, min_cond)
 	return n
 end
 
-function party_count(section, min_cond)
+function party_count(section, min_cond, task_id)
 	if type(section) ~= "string" or section == "" then return 0 end
 	local n = 0
-	for _, h in ipairs(party()) do n = n + count_in(h.obj, section, min_cond) end
+	local require_live = task_id and coop_alpha_quests.template_of(task_id)
+		and coop_alpha_quests.objective_kind(task_id) == "fetch"
+	for _, h in ipairs(party(task_id)) do n = n + count_in(h.obj, section, min_cond, require_live) end
 	return n
 end
 
@@ -109,9 +125,13 @@ function host.fetch_units(task_id)
 	if type(sec) ~= "string" then return nil end
 	local need = tonumber((host.fact_of(task_id .. "_fetch_count"))) or 1
 	local min_cond = FETCH_MIN_COND[task_id]
-	local n = party_count(sec, min_cond)
+	local n = party_count(sec, min_cond, task_id)
+	if coop_alpha_quests.template_of(task_id) and coop_alpha_quests.objective_kind(task_id) == "fetch" then
+		local credit = load_var(db.actor, task_id .. "_dq_fetch_credit")
+		return n + (credit and credit.units or 0), need
+	end
 	if not min_cond and sec:find("af_", 1, true) then
-		for _, cont in ipairs(CONTAINERS) do n = n + party_count(sec .. "_" .. cont) end
+		for _, cont in ipairs(CONTAINERS) do n = n + party_count(sec .. "_" .. cont, nil, task_id) end
 	end
 	return n, need
 end
@@ -119,6 +139,59 @@ end
 -------------------------------------------------------------------------------
 -- Host: quest items of any group member
 -------------------------------------------------------------------------------
+-- Dedicated turn-ins take the actual items before the engine completes the task.
+function consume_alpha_fetch(id)
+	if not world_active() or not quest_record(id) then return false end
+	local sec, foreign = host.fact_of(id .. "_fetch")
+	local need = tonumber((host.fact_of(id .. "_fetch_count"))) or 1
+	if foreign or type(sec) ~= "string" then return false end
+	local key = id .. "_dq_fetch_credit"
+	local credit = load_var(db.actor, key) or { units = 0, value = 0 }
+	local left = need - credit.units
+	if left <= 0 then return true end
+	local multi = uses_of(sec)
+	local max_uses = multi and (tonumber(ini_sys:r_float_ex(sec, "max_uses")) or 1) or 1
+	local cost = ini_sys:r_float_ex(sec, "cost")
+	if type(cost) ~= "number" then return false end
+	local condition_matters = max_uses == 1 and not IsItem("device", sec) and not IsItem("battery", sec)
+	local plan, seen = {}, {}
+	for _, holder in ipairs(party(id)) do
+		holder.obj:iterate_inventory(function(_, item)
+			if left <= 0 or item:section() ~= sec then return end
+			local item_id = item:id()
+			local entity = alife_object(item_id)
+			if seen[item_id] or not entity or entity.parent_id ~= holder.obj:id() then return end
+			local live = level.object_by_id(item_id)
+			if multi and type(live) ~= "userdata" then return end
+			local uses = multi and live:get_remaining_uses() or 1
+			if uses <= 0 then return end
+			local take = math.min(left, uses)
+			local condition = condition_matters and (item:condition() or 1) or 1
+			plan[#plan + 1] = {
+				id = item_id, owner = holder.obj:id(), live = live, uses = uses, take = take,
+				value = cost * take * condition * condition / max_uses,
+			}
+			seen[item_id], left = true, left - take
+		end, nil)
+	end
+	if left > 0 then return false end
+	for _, entry in ipairs(plan) do
+		local entity = alife_object(entry.id)
+		if not entity or entity.parent_id ~= entry.owner then return false end
+		if entry.take == entry.uses then
+			alife_release_id(entry.id)
+			if alife_object(entry.id) then return false end
+		else
+			entry.live:set_remaining_uses(entry.uses - entry.take)
+			if entry.live:get_remaining_uses() ~= entry.uses - entry.take then return false end
+		end
+		credit.units = credit.units + entry.take
+		credit.value = credit.value + entry.value
+		save_var(db.actor, key, credit)
+	end
+	return true
+end
+
 -- Holders to take items from: the player who turned the task in first, then the host, then the rest.
 local function holders()
 	local list, rest = {}, {}
@@ -614,6 +687,19 @@ function patch_party_items()
 	local fetch_reward = xe.fetch_reward_and_remove
 	if type(fetch_reward) == "function" then
 		xe.fetch_reward_and_remove = function(actor, npc, p)
+			local id = host.ctx and host.ctx.task
+			if id and coop_alpha_quests.template_of(id) and coop_alpha_quests.objective_kind(id) == "fetch" then
+				local key = id .. "_dq_fetch_credit"
+				local credit = load_var(db.actor, key)
+				local need = tonumber((host.fact_of(id .. "_fetch_count"))) or 1
+				if credit and credit.units >= need then
+					local value = math.max(50, credit.value * (tonumber(p[2]) or 1))
+					local spread = math_floor(value * 0.1)
+					save_var(db.actor, key, nil)
+					return xr_effects.reward_random_money(actor, npc, { value - spread, value + spread })
+				end
+				return
+			end
 			if world_active() and has_clients() and type(p) == "table" and p[1] then
 				local ok, err = pcall(gather_fetch, p[1])
 				if not ok then report("fetch gather " .. tostring(p[1]), err) end

@@ -42,6 +42,7 @@
 		coop_economy_give.pending_count()          -> the giver's requests waiting for an answer
 --]]
 
+local api = rawget(_G, "coop")
 local core = coop_economy_core
 
 local tostring, type, ipairs, pairs, pcall, next = tostring, type, ipairs, pairs, pcall, next
@@ -399,6 +400,11 @@ end
 -------------------------------------------------------------------------------
 -- The player of slot s, still here and within give_radius: his character (local id) or nil, why text.
 local function receiver_here(s)
+	if api and api.levels and api.levels.split and api.levels.split() then
+		local hud = rawget(_G, "coop_core_hud") or coop_core_hud
+		local members = hud and hud.party_peers and hud.party_peers()
+		if not (members and members[s.peer]) then return nil end
+	end
 	local p = core.player(s.peer)
 	if not (p and not p.is_self and p.obj and p.pos) then
 		return nil, coop_util.tr("st_coop_eco_money_no_target", "That player is not here.")

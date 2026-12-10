@@ -290,8 +290,12 @@ end
 local MAX_BUYS, MAX_CHOICE_WORD = 64, 64 -- CharChoiceMsg::kMaxBuy, kMaxCharName
 local MAX_PLAYER_SLOT = 16 -- coop_protocol.h kMaxPlayers
 
-function plan_kit(buy)
-	local faction = world_faction()
+local function dedicated_faction_choice()
+	return api and api.levels and api.levels.split and api.levels.split()
+end
+
+function plan_kit(buy, faction)
+	faction = faction or world_faction()
 	local eco = host_eco()
 	local kit = read_kit(faction, eco)
 	if not kit then return nil, "faction" end
@@ -404,13 +408,13 @@ end
 -- base = 1 and <faction> = 1: squads of the faction live there), or nil.
 function faction_camp(faction, level, from)
 	local board = rawget(_G, "SIMBOARD")
-	if not (board and type(board.smarts) == "table" and level ~= nil) then return nil end
+	if not (board and type(board.smarts) == "table") then return nil end
 	local best, best_d
 	for _, s in pairs(board.smarts) do
 		local smart = type(s) == "table" and s.smrt
 		local props = smart and smart.props
 		if props and (tonumber(props.base) or 0) > 0 and (tonumber(props[faction]) or 0) > 0
-			and coop_util.level_of_gvid(smart.m_game_vertex_id) == level then
+			and (level == nil or coop_util.level_of_gvid(smart.m_game_vertex_id) == level) then
 			local p = smart.position
 			local d = 0
 			if from then d = (p.x - from.x) ^ 2 + (p.y - from.y) ^ 2 + (p.z - from.z) ^ 2 end
@@ -434,13 +438,20 @@ function host_start(faction)
 	local level = actor and coop_util.level_of_gvid(actor:game_vertex_id())
 	if level == nil and not own_levels then return nil end
 	local from = actor and actor:position()
-	return start_for(faction, {
+	local opts = {
 		level = (not own_levels) and level or nil,
 		level_of = coop_util.level_of_gvid,
 		story = story_mode(),
-		camp = function(f) return faction_camp(f, level, from) end,
 		pick = function(n) return math.random(n) end,
-	})
+	}
+	if dedicated_faction_choice() then
+		local start = start_for(faction, opts)
+		if start then return start end
+		-- Some factions have starts only in the other story setting.
+		opts.story = not opts.story
+	end
+	opts.camp = function(f) return faction_camp(f, level, from) end
+	return start_for(faction, opts)
 end
 
 -------------------------------------------------------------------------------
@@ -705,7 +716,9 @@ end
 function host_plan_character(peer, faction, buy, exact)
 	if not world_in_session() then return { ok = false, reason = "busy" } end
 	local plan, why
-	if exact == true then plan, why = exact_plan(peer) else plan, why = plan_kit(buy) end
+	local choose = exact ~= true and dedicated_faction_choice()
+	if choose and not known_faction(faction) then return { ok = false, reason = "faction" } end
+	if exact == true then plan, why = exact_plan(peer) else plan, why = plan_kit(buy, choose and faction or nil) end
 	if not plan then
 		log("player #%s: choice refused (%s)", tostring(peer), tostring(why))
 		return { ok = false, reason = why }
@@ -715,9 +728,10 @@ function host_plan_character(peer, faction, buy, exact)
 	local own = exact == true and creator_start(peer, plan.faction, plan.map)
 	if own then
 		t.where, t.x, t.y, t.z, t.lvid, t.gvid = own.where, own.x, own.y, own.z, own.lvid, own.gvid
-	elseif join_spawn() == "faction_start" then
+	elseif choose or join_spawn() == "faction_start" then
 		local ok, s = pcall(host_start, plan.faction)
 		if not ok then log("! start of %s: %s", plan.faction, tostring(s)) end
+		if choose and not (ok and s) then return { ok = false, reason = "faction" } end
 		if ok and s then
 			t.where, t.x, t.y, t.z, t.lvid, t.gvid = s.where, s.x, s.y, s.z, s.lvid, s.gvid
 		end
@@ -737,10 +751,13 @@ function host_make_character(peer, proxy, faction, buy, kit, exact)
 	if not world_in_session() then return false, "busy" end
 	local bare = kit == false
 	local plan, why
-	if exact == true and not bare then plan, why = exact_plan(peer) else plan, why = plan_kit(bare and "" or buy) end
+	local choose = exact ~= true and dedicated_faction_choice()
+	if choose and not known_faction(faction) then return false, "faction" end
+	if exact == true and not bare then plan, why = exact_plan(peer)
+	else plan, why = plan_kit(bare and "" or buy, choose and faction or nil) end
 	if not plan then return false, why end
 	note_other_faction(string.format("player #%s", tostring(peer)), faction, plan.faction)
-	faction = plan.faction -- protocol 9: the world's, whatever the engine passed
+	faction = plan.faction
 	local se = alife_object(proxy)
 	if not se then return false, "no_character" end
 	-- The money first: a refusal leaves nothing made and nothing written, and the engine releases the character.
@@ -757,6 +774,7 @@ function host_make_character(peer, proxy, faction, buy, kit, exact)
 		log("! player #%s: the bolts record of character %d cannot be written: the character is not made", tostring(peer), proxy)
 		return false, "busy"
 	end
+	if choose and not coop_srv_faction.remember_start(proxy, faction) then return false, "faction" end
 	if bare then
 		se_save_var(proxy, nil, NEW_VAR, nil)
 		log("player #%s: new character %d, faction %s, with nothing (hardcore, no kit), before the world", tostring(peer),
@@ -944,11 +962,13 @@ end
 -- New offer (or the same again): texts, points of the host's tier, lists.
 function UICoopNewChar:Fill(o)
 	self.offer = o
-	-- protocol 9: the faction is the world's, named by the host's offer; there is nothing to pick. An offer with none
+	-- The ordinary co-op offer locks the faction. A dedicated join enables the pilot selector. An offer with none
 	-- (an old host) or one that has no kit shows stalker, never an empty faction.
-	self.faction = known_faction(o.faction) or "stalker"
-	self.btn_faction:Enable(false)
-	self.world:SetText(coop_menu.tr("st_coop_char_world_faction", game.translate_string("st_faction_" .. self.faction)))
+	self.choose_faction = o.join and dedicated_faction_choice()
+	self.faction = self.choose_faction and (known_faction(o.faction) or FACTIONS[1]) or
+		(known_faction(o.faction) or "stalker")
+	self.btn_faction:Enable(self.choose_faction == true)
+	self:UpdateFactionCaption()
 	local nick = tostring(o.nick or "")
 	self.name:SetText(nick)
 	if o.bare then -- Ruling F3-10
@@ -1129,12 +1149,35 @@ function UICoopNewChar:On_CC_Mouse1(cont, idx)
 	self.CC[cont]:TransferItem(self.CC[to_inv and "inventory" or "loadout"], nil, ci.section)
 end
 
--- The faction is the world's (protocol 9, docs/GAME_SETTINGS.md section 8): the stock button is off and the stock popup
--- list of factions is not built. A click or a select that still arrives changes nothing.
+-- The dedicated pilot uses the existing faction button to cycle all playable factions.
+function UICoopNewChar:UpdateFactionCaption()
+	local name = game.translate_string("st_faction_" .. self.faction)
+	if self.choose_faction then
+		for index, faction in ipairs(FACTIONS) do
+			if faction == self.faction then
+				self.world:SetText(string.format("%s (%d/%d)", name, index, #FACTIONS))
+				return
+			end
+		end
+	end
+	self.world:SetText(coop_menu.tr("st_coop_char_world_faction", name))
+end
+
 function UICoopNewChar:OnFactionClicked()
+	if not self.choose_faction or not self.access or state.waiting then return end
+	for index, faction in ipairs(FACTIONS) do
+		if faction == self.faction then
+			self:OnFactionSelect(FACTIONS[index % #FACTIONS + 1])
+			return
+		end
+	end
 end
 
 function UICoopNewChar:OnFactionSelect(f)
+	if not self.choose_faction or not self.access or state.waiting or not known_faction(f) then return end
+	self.faction = f
+	self:UpdateFactionCaption()
+	self:UpdateAll()
 end
 
 function UICoopNewChar:OnReset()
@@ -1264,7 +1307,7 @@ function UICoopNewChar:Update()
 		end
 	end
 	-- the faction button is off: say why while the cursor is on it
-	self.hint_wnd:Update(cursor_on(self.btn_faction) and coop_menu.tr("st_coop_char_world_locked") or nil)
+	self.hint_wnd:Update(not self.choose_faction and cursor_on(self.btn_faction) and coop_menu.tr("st_coop_char_world_locked") or nil)
 end
 
 function UICoopNewChar:OnKeyboard(dik, keyboard_action)

@@ -86,7 +86,8 @@ end
 function on()
 	if not world_server() then return false end
 	local cf = mod("coop_faction")
-	if not (cf and call(cf.split_mode) == true) then return false end
+	local alpha = api and api.is_dedicated and api.is_dedicated() and coop_alpha_quests.enabled()
+	if not alpha and not (cf and call(cf.split_mode) == true) then return false end
 	if not engine_ok() then
 		if not said_off then
 			said_off = true
@@ -178,6 +179,7 @@ local function hostile(gf, c)
 end
 
 local function sees(rec, c)
+	if rec.k == "alpha_party" then return rec.inn[c] == true end
 	if c == rec.t then return true end
 	if rec.k == "cf" then return false end
 	if rec.k == "story" then return true_faction(c) == rec.sf end
@@ -261,11 +263,26 @@ local function push(id)
 end
 
 -- Host, inside the give (before the stock give runs): the record of task `id` is made anew.
+local function peer_of_char_for_quest(character)
+	if type(character) ~= "number" then return nil end
+	local tasks = mod("coop_tasks")
+	return tasks and call(tasks.peer_for_character, character)
+end
+
 function on_give(id, giver, taker)
 	if type(id) ~= "string" then return end
 	local had = aud[id] ~= nil
 	aud[id] = nil
 	if not on() then return end
+	if coop_alpha_quests.enabled() and coop_alpha_quests.allows(id) then
+		local peer = peer_of_char_for_quest(taker)
+		local ids = peer and api.party_quest_characters(peer)
+		local rec = { k = "alpha_party", t = taker, inn = {}, out = {}, party = ids and #ids > 1 or false }
+		if type(taker) == "number" then rec.inn[taker] = true end
+		for _, character in ipairs(ids or {}) do rec.inn[character] = true end
+		aud[id] = rec
+		return push(id)
+	end
 	local kind = classify(id)
 	local rec = { k = kind, t = type(taker) == "number" and taker or nil, inn = {}, out = {} }
 	if kind == "side" then
@@ -397,6 +414,32 @@ function sync_join(peer)
 	return advance_join(peer, rec)
 end
 
+local function on_character_detached(character, disconnected)
+	if not on() then return end
+	local ct = mod("coop_tasks")
+	local peer = peer_of_char_for_quest(character)
+	local changed = false
+	for id, rec in pairs(aud) do
+		if rec.k == "alpha_party" and not rec.fin and rec.inn[character]
+			and (disconnected or rec.party) then
+			rec.inn[character], rec.out[character] = nil, true
+			changed = true
+			local replacement
+			for c in pairs(rec.inn) do
+				if not replacement or c < replacement then replacement = c end
+			end
+			if replacement then coop_alpha_quests.drop_stash_from(id, character) end
+			local was_taker = rec.t == character
+			if was_taker then rec.t = replacement end
+			rec.pending = not push(id)
+			need_push = need_push or rec.pending
+			if peer and joins[peer] then joins[peer].refresh = true end
+			if not replacement or was_taker then ct.detach_alpha_quest_member(id, replacement) end
+		end
+	end
+	if changed then coop_tasks_mirror.host_scan(false) end
+end
+
 local function on_player_ready(peer, character, generation)
 	if not on() or not coop_mode.seat_plays(peer) or generation == 0 or api.join_generation(peer) ~= generation then return end
 	if api.avatar_of(peer) ~= character then return end
@@ -430,6 +473,7 @@ function drop(id)
 	if rec == nil or rec.fin then return end
 	seq = seq + 1
 	rec.fin, rec.n = true, seq
+	coop_alpha_quests.clear_stash(id)
 	stats.finished = stats.finished + 1
 	trim()
 end
@@ -484,7 +528,7 @@ local function save_state(m_data)
 	local kept = {}
 	for id, rec in pairs(aud) do
 		kept[id] = { k = rec.k, gf = rec.gf, sf = rec.sf, t = rec.t, i = keys(rec.inn), o = keys(rec.out),
-			f = rec.fin or nil, n = rec.fin and rec.n or nil }
+			f = rec.fin or nil, n = rec.fin and rec.n or nil, party = rec.party or nil }
 	end
 	m_data[STORE] = next(kept) and kept or nil
 end
@@ -498,8 +542,8 @@ local function load_state(m_data)
 	local s = m_data[STORE]
 	if type(s) ~= "table" then return end
 	for id, e in pairs(s) do
-		if type(id) == "string" and type(e) == "table" and (e.k == "side" or e.k == "story" or e.k == "cf") then
-			local rec = { k = e.k, gf = e.gf, sf = e.sf, t = tonumber(e.t), inn = {}, out = {} }
+		if type(id) == "string" and type(e) == "table" and (e.k == "side" or e.k == "story" or e.k == "cf" or e.k == "alpha_party") then
+			local rec = { k = e.k, gf = e.gf, sf = e.sf, t = tonumber(e.t), inn = {}, out = {}, party = e.party == true }
 			if e.f == true then
 				rec.fin, rec.n = true, tonumber(e.n) or 0
 				if rec.n > seq then seq = rec.n end
@@ -509,6 +553,11 @@ local function load_state(m_data)
 				for _, c in ipairs(e.i) do if type(c) == "number" then rec.inn[c] = true end end
 			end
 			for _, c in ipairs(type(e.o) == "table" and e.o or {}) do if type(c) == "number" then rec.out[c] = true end end
+			if rec.k == "alpha_party" and not rec.fin then
+				for character in pairs(rec.inn) do rec.out[character] = true end
+				rec.inn = {}
+				rec.cancel_on_load = true
+			end
 			rec.pending = true
 			aud[id] = rec
 		end
@@ -526,6 +575,14 @@ local function tick()
 	end
 	check_session()
 	was_on = true
+
+	for id, rec in pairs(aud) do
+		if rec.cancel_on_load then
+			if coop_tasks.detach_alpha_quest_member(id) then rec.cancel_on_load = nil end
+		elseif rec.k == "alpha_party" and not rec.fin then
+			coop_alpha_quests.retry_stash_drop(id)
+		end
+	end
 	if need_push then
 		local pending = false
 		for id, rec in pairs(aud) do
@@ -577,6 +634,8 @@ function on_game_start()
 				if type(add) == "function" then pcall(add, CHANGED) end
 			end
 			RegisterScriptCallback(CHANGED, on_faction_changed)
+			coop_route.declare("coop_quest_character_detached")
+			RegisterScriptCallback("coop_quest_character_detached", on_character_detached)
 		end
 
 		RegisterScriptCallback("save_state", save_state)
