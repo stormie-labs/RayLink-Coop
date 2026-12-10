@@ -107,6 +107,17 @@ do
 	check(ok == true and #runs == 1 and runs[1].target == MK and runs[1].t._c == "wound", "wound there: coop.dbg.run to its bridge")
 end
 
+print("== personal flags: the world server keeps them for the asking player (his machine applies them)")
+do
+	local H = world({ dedicated = true, levels = { [3] = LEVEL_MK } })
+	for i, flag in ipairs({ "no_needs", "no_part_wear" }) do
+		local ok = ask(H, "coop.dbg.self", 3, { v = 1, cmd = flag, on = true })
+		local s = H.dbg.set and H.dbg.set[i]
+		check(ok == true and s and s.peer == 3 and s.t[flag] == true, flag .. ": coop.debug.set_flags(3, {" .. flag .. " = true})")
+	end
+	check(#sent(H, "coop.dbg.run") == 0, "no map server runs a personal flag")
+end
+
 print("== the dedicated world has no player seat")
 do
 	local D = world({ dedicated = true })

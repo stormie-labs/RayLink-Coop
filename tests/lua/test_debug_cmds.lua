@@ -28,7 +28,7 @@ local V1 = {
 	view = { "obj_info", "can_see" },
 	world = { "time_add", "time_to", "time_factor", "weather", "surge", "psi", "unlock_routes", "unlock_ency",
 		"release_common_squads", "respawns", "info" },
-	self = { "money", "god", "ammo", "invis", "basic_kit", "tp", "tp_to_player", "level" },
+	self = { "money", "god", "ammo", "invis", "no_needs", "no_part_wear", "basic_kit", "tp", "tp_to_player", "level" },
 	spawn = { "spawn_item", "spawn_object", "test_squad" },
 	target = { "kill", "release", "trade_refresh", "companion", "relation", "goodwill", "squad_goodwill", "wound",
 		"inv_clear", "faction" },
@@ -132,6 +132,8 @@ do
 	check(ok_args("money", { a = -500 }), "money can take")
 	check(ok_args("god", { on = 1 }), "god on = 1")
 	check(ok_args("god", { on = "off" }), "god off")
+	check(ok_args("no_needs", { on = 1 }) and ok_args("no_part_wear", { on = "off" }), "no_needs on, no_part_wear off")
+	check(refused("no_needs", {}), "no_needs: on missing")
 	check(ok_args("tp", { x = 1, y = 2, z = 3 }), "tp to a point")
 	check(refused("tp", { x = 1, y = 2 }), "tp: z missing")
 	check(ok_args("tp_to_player", { p = 2 }), "tp_to_player p = 2")

@@ -1473,7 +1473,7 @@ function UICoopDebug:Page_me(p)
 		r.btn = self:Btn(p, "btn_act_" .. a.id, "", "ghost", function() self:OnAction(a.id) end)
 		self.actions[a.id] = r.btn
 		self.flag_rows[#self.flag_rows + 1] = r
-		flags[#flags + 1] = { w = 260, place = function(x, y, w, h, vis)
+		flags[#flags + 1] = { w = button_w(client().label_of(a), "small", 260, 150), place = function(x, y, w, h, vis)
 			ui:place(r.name, x, y, w - 150, h)
 			ui:place(r.dot, x + w - 146, y + floor(h / 2) - 3, 6, 6)
 			ui:place(r.state, x + w - 134, y, 54, h)
@@ -2106,11 +2106,8 @@ end
 -- the cursor in design pixels of the stage: the engine's cursor, else the x, y of the event (the dialog is the whole screen)
 function UICoopDebug:CursorDesign(x, y)
 	local cx, cy = x, y
-	local f = rawget(_G, "GetCursorPosition")
-	if type(f) == "function" then
-		local ok, v = pcall(f)
-		if ok and v and type(v.x) == "number" then cx, cy = v.x, v.y end
-	end
+	local v = safe(rawget(_G, "GetCursorPosition"))
+	if v and type(v.x) == "number" then cx, cy = v.x, v.y end
 	if type(cx) ~= "number" or type(cy) ~= "number" then return nil end
 	local L = self.ui.L
 	return (cx / L.kx - L.ox) / L.s, (cy / L.ky - L.oy) / L.s
@@ -2333,27 +2330,28 @@ function on_game_start()
 	pcall(RegisterScriptCallback, "actor_on_update", actor_on_update)
 end
 
--- the window built again (a new density), on the same page
+-- the window built again (a new density, a new state), on the same page, the cursor put back where it was
 function reopen(page)
+	local cursor = safe(rawget(_G, "GetCursorPosition"))
 	close()
 	open(page)
+	if win and cursor then safe(rawget(_G, "SetCursorPosition"), cursor) end
 end
 
 -- F7 in the level: the target is the object under the crosshair now (the stock's o1)
 function toggle()
-	if win then
-		close()
-		return
-	end
+	if win then return close() end
 	if now() - key_closed_at < KEY_GUARD_MS then return end -- the release that closed it from the window
 	client().capture_target()
 	open()
 end
 
--- coop_debug_changed: the open window is built again for the new state, on the same page
+-- coop_debug_changed: the open window binds the new state in place, or is built again when its pages would differ
 function on_state_changed()
 	if not win then return end
-	reopen(win.page)
+	local st, operator = client().state(), client().is_operator() or remote_operator()
+	if (st.on == true) ~= win.on or st.known ~= win.st.known or operator ~= win.operator then return reopen(win.page) end
+	win:Refresh()
 end
 
 -- a new line of the answers

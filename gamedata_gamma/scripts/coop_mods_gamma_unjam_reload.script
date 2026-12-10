@@ -11,6 +11,8 @@
 	mod makes of it (set_jam_status, unset, timed_unjam, unjam, unjam_replace, the jam callbacks) is captured on the
 	weapon. The unjam and the mod's update read the parts of the gun in hand: on a player's machine they wait for the
 	authority's table (coop_mods_item_state.with_parts), bound at the first update where the parts module runs.
+	A player's own debug flag no_part_wear (coop_debug_client.flag_applies): the part and barrel wear of his shots is not
+	written (the mod's persist_current_weapon, on the shooter's machine); the jam roll stays.
 --]]
 
 local api = rawget(_G, "coop")
@@ -183,6 +185,24 @@ local function install_rider()
 end
 
 -------------------------------------------------------------------------------
+-- The player's own debug flag no_part_wear
+-------------------------------------------------------------------------------
+local PART_WEAR = JAM .. ".persist_current_weapon"
+
+-- The mod writes the wear of a shot (its parts and barrel) only through persist_current_weapon; its cache of the gun in hand
+-- is read again from the saved parts every second, so a write left out is wear that never happened. The jam roll stays.
+local function guard_part_wear()
+	local jam = core.mod(JAM)
+	if not core.wrap(jam, "<script>", PART_WEAR, nil, JAM, OPTIONAL) then return end
+	core.wrap(jam, "persist_current_weapon", PART_WEAR, function(orig)
+		return function(...)
+			if coop_debug_client.flag_applies("no_part_wear") then return end
+			return orig(...)
+		end
+	end, JAM, { required = true })
+end
+
+-------------------------------------------------------------------------------
 -- The jam's readers of the parts
 -------------------------------------------------------------------------------
 -- The unjam and the mod's update read the parts of the gun in hand at once. On a player's machine whose gun has no parts
@@ -274,6 +294,7 @@ end
 function on_game_start()
 	core.install("item_state", "mods", install_rider)
 	if not api then return end
+	core.install("debug", "part wear", guard_part_wear)
 	local ok, later = core.install("mags", "install_wpo", install_swap)
 	pending = ok and later == true
 	if #installed == 0 and not pending and not core.mod(JAM) then return end
@@ -284,4 +305,4 @@ function on_game_start()
 	end)
 end
 
-_test = { install_rider = install_rider }
+_test = { install_rider = install_rider, guard_part_wear = guard_part_wear }
