@@ -24,11 +24,11 @@ def archive(root: Path, label: str, index: int, period: int = 20) -> str:
     (path / "inputs.json").write_text(json.dumps(files))
     (path / "label.txt").write_text(label)
     (path / "arguments.txt").write_text(ARGS)
-    (root / (name + ".log")).write_text(f"C:\\stand\\{name}\\{EXE} {ARGS}\n")
+    (root / (name + ".log")).write_text(f"{path}\\{EXE} {ARGS}\n")
     (path / "pid.txt").write_text(str(pid))
     (path / "xray_probe.log").write_text(
         "Loading HOM: levels\\k00_marsh\\level.hom\n"
-        f"marsh181 is successfully loaded from C:\\stand\\{name}\\appdata\\savedgames\\marsh181.scop\n"
+        f"marsh181 is successfully loaded from {path}\\appdata\\savedgames\\marsh181.scop\n"
         "device 1920x1080\n"
         "r4_framegen_active off\n"
         "r4_upscaler_active off\n"
@@ -38,7 +38,7 @@ def archive(root: Path, label: str, index: int, period: int = 20) -> str:
         "r__graphics_api_active dx12\n"
         "[coop-perf] series armed\n"
         "[frame-series] complete\n"
-        f"[frame-probe] saved C:\\stand\\{name}\\appdata\\logs\\{trace}\n"
+        f"[frame-probe] saved {path}\\appdata\\logs\\{trace}\n"
     )
     count = (120_000 + period - 1) // period + 1
     with (path / trace).open("w", newline="") as output:
@@ -87,7 +87,7 @@ def test_refuses_incomparable_evidence(tmp_path: Path, kind: str) -> None:
         manifest.write_text(json.dumps(files))
     elif kind == "arguments":
         (path / "arguments.txt").write_text(ARGS + " -secret DO_NOT_PRINT")
-        (tmp_path / (b + ".log")).write_text(f"C:\\stand\\{b}\\{EXE} {ARGS}\n")
+        (tmp_path / (b + ".log")).write_text(f"{path}\\{EXE} {ARGS}\n")
     else:
         log = path / "xray_probe.log"
         old = log.read_text()
