@@ -110,7 +110,7 @@ TEST(world_gate_requests_wait_on_the_host_and_are_dropped_on_a_client)
 	for (Msg m : {Msg::ReqSpawn, Msg::ReqDestroy, Msg::ReqTake, Msg::ReqDrop, Msg::ReqTransfer, Msg::ReqUse, Msg::ReqHit,
 	         Msg::ReqMoney, Msg::ReqContainer, Msg::ReqItemEvent, Msg::ReqLaunch, Msg::TradeOp, Msg::DialogLock,
 	         Msg::ItemState, Msg::EntityEvent, Msg::PlayerWounded, Msg::PlayerRevive, Msg::NewCharacter,
-	         Msg::CheckpointClaim, Msg::RestRequest, Msg::StateDumpRequest, Msg::IdLease, Msg::IdLeaseAck,
+	         Msg::CheckpointClaim, Msg::RestRequest, Msg::StateDumpRequest, Msg::IdLease, Msg::IdLeaseAck, Msg::IdLeaseKeep,
 	         Msg::EntitySpawn, Msg::EntityDestroy, Msg::EntitySwitch, Msg::EntityParent, Msg::EntityDied,
 	         Msg::EntityLocal, Msg::EntityVisual})
 	{

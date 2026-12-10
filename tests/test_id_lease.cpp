@@ -5,7 +5,9 @@
 #include "test_util.h"
 
 #include "coop_id_lease.h"
+#include "coop_local_zones.h"
 #include "coop_spawn.h"
+#include "srv/coop_scope.h"
 #include "support/fake_mode.h"
 
 #include <algorithm>
@@ -129,21 +131,24 @@ TEST(lease_host_give_back)
 	CHECK(!book.give_back(4, ids[0])); // once
 	CHECK_EQ(book.want(4), size_t(2));
 	CHECK_EQ(book.stats().given_back, uint64_t(2));
-	// A client that gives back again and again stops getting new ids in this world (it churns the host's generator).
-	size_t rounds = 0;
-	while (book.want(4) > 0 && rounds < 10 * lease::kMaxGivenBack)
+	// A client whose creates are refused again and again keeps getting ids: each one given back is freed in the generator, and the
+	// session's IdLeaseAck row bounds how fast he can do it. A long session never leaves him without ids (report #2510).
+	std::vector<uint16_t> last = book.grant(4, book.want(4), pick, bad);
+	REQUIRE(last.size() == 2);
+	for (size_t round = 0; round < 900; ++round)
 	{
-		const std::vector<uint16_t> one = book.grant(4, 1, pick, bad);
-		REQUIRE(one.size() == 1);
-		book.give_back(4, one[0]);
-		++rounds;
+		CHECK(book.give_back(4, last[0]));
+		last = book.grant(4, book.want(4), pick, bad);
+		REQUIRE(last.size() == 1);
 	}
-	CHECK_EQ(rounds, lease::kMaxGivenBack - 2);
+	CHECK_EQ(book.given_back(4), size_t(902)); // counted for the status
+	CHECK_EQ(book.count(4), lease::kLeaseSize);
 	CHECK_EQ(book.want(4), size_t(0));
 	CHECK(book.grant(4, 5, pick, bad).empty()); // grant never gives more than want()
 	// a new world starts it again
 	CHECK(book.set_epoch(2));
 	CHECK_EQ(book.want(4), lease::kLeaseSize);
+	CHECK_EQ(book.given_back(4), size_t(0));
 }
 
 TEST(lease_host_bad_picks)
@@ -1142,4 +1147,177 @@ TEST(lease_addon_variant)
 	CHECK(!lease::addon_variant("wpn_toz34", "", "obrez", "wpn_toz34_obrez")); // no parent_section: stock fits nothing
 	CHECK(!lease::addon_variant("wpn_ak74", "wpn_ak74", "pso, m1", "wpn_svd_pso")); // another weapon
 	CHECK(!lease::addon_variant("wpn_ak", "wpn_ak", "74", "wpn_ak74")); // a longer name, not an addon of it
+}
+
+// ============================================================================ ids kept for personal map zones (report #2510)
+
+TEST(lease_host_keep_moves_an_id_of_his_lease_to_his_kept_ids)
+{
+	lease::HostLeases book;
+	book.set_epoch(1);
+	Counter pick;
+	std::vector<uint16_t> bad;
+	const std::vector<uint16_t> a = book.grant(1, lease::kLeaseSize, pick, bad);
+	const std::vector<uint16_t> b = book.grant(2, 2, pick, bad);
+	REQUIRE(a.size() == lease::kLeaseSize && b.size() == 2);
+	CHECK_EQ(book.want(1), size_t(0));
+	CHECK(book.keep(1, a[0]) == lease::HostLeases::Keep::Kept);
+	CHECK(book.keep(1, a[0]) == lease::HostLeases::Keep::Repeat); // the same message twice is one action
+	CHECK_EQ(book.kept(1), size_t(1));
+	CHECK_EQ(book.count(1), lease::kLeaseSize - 1);
+	CHECK_EQ(book.want(1), size_t(1)); // the lease is topped up again
+	CHECK(!book.owns(1, a[0])); // a kept id is no create's
+	CHECK(!book.spend(1, a[0]));
+	CHECK(!book.give_back(1, a[0]));
+	CHECK(book.leased(a[0])); // the generator must not hand it out
+	// the client's word is checked: only an id of his own lease
+	CHECK(book.keep(1, b[0]) == lease::HostLeases::Keep::NotHis); // another player's
+	CHECK(book.owns(2, b[0]));
+	CHECK(book.keep(1, 5000) == lease::HostLeases::Keep::NotHis); // never leased
+	CHECK(book.spend(1, a[1]));
+	CHECK(book.keep(1, a[1]) == lease::HostLeases::Keep::NotHis); // spent: an entity of the world has it
+	CHECK(book.give_back(1, a[2]));
+	CHECK(book.keep(1, a[2]) == lease::HostLeases::Keep::NotHis); // given back: free in the generator
+	CHECK_EQ(book.stats().kept, uint64_t(1));
+	CHECK_EQ(book.stats().keep_not_his, uint64_t(4));
+	// he leaves: his lease and his kept ids are freed together
+	const std::vector<uint16_t> freed = book.drop(1);
+	CHECK(std::find(freed.begin(), freed.end(), a[0]) != freed.end());
+	CHECK_EQ(freed.size(), size_t(lease::kLeaseSize - 2)); // a[1] spent, a[2] given back
+	CHECK(!book.leased(a[0]));
+	CHECK_EQ(book.kept(1), size_t(0));
+}
+
+TEST(lease_host_keeps_at_most_kMaxKeptIds_a_player)
+{
+	lease::HostLeases book;
+	book.set_epoch(1);
+	Counter pick;
+	std::vector<uint16_t> bad;
+	size_t kept = 0;
+	for (size_t round = 0; kept < lease::kMaxKeptIds; ++round)
+	{
+		REQUIRE(round < 10 * lease::kMaxKeptIds);
+		for (uint16_t id : book.grant(3, book.want(3), pick, bad))
+			if (kept < lease::kMaxKeptIds && book.keep(3, id) == lease::HostLeases::Keep::Kept)
+				++kept;
+	}
+	CHECK_EQ(book.kept(3), lease::kMaxKeptIds);
+	const std::vector<uint16_t> more = book.grant(3, book.want(3), pick, bad);
+	CHECK_EQ(book.count(3), lease::kLeaseSize);
+	REQUIRE(!more.empty());
+	CHECK(book.keep(3, more[0]) == lease::HostLeases::Keep::Full);
+	CHECK(book.owns(3, more[0])); // it stays in his lease, counted against it as before
+	CHECK_EQ(book.stats().keep_full, uint64_t(1));
+	CHECK_EQ(book.total(), lease::kLeaseSize + lease::kMaxKeptIds);
+	// a new world forgets them with the leases, the session's end frees them in one place (drop_all)
+	CHECK_EQ(book.drop_all().size(), lease::kLeaseSize + lease::kMaxKeptIds);
+	CHECK_EQ(book.kept(3), size_t(0));
+}
+
+namespace
+{
+// One player's map script makes personal map zones and keeps them all (PAW's pins): his client and the process that leases his
+// ids, step by step as client_pump_leases (IdLeaseKeep) and host_pump_leases (IdLease) / host_on_lease_keep run. `leaser`: the
+// process kind that would lease; it runs the host's side only where the engine does (decides_here, the player not Away).
+struct ZoneRun
+{
+	static constexpr PeerId kPlayer = 7;
+	explicit ZoneRun(const char* leaser) : mode(t::mode_case(leaser))
+	{
+		mode.place(kPlayer, t::Spot::Here);
+		host.set_epoch(1);
+		pump();
+	}
+	bool leases_here() const { return mode.decides_here() && mode.where(kPlayer) != Where::Away; }
+	void pump()
+	{
+		if (!leases_here())
+			return;
+		for (uint16_t id : book.take_unsent(lease::kMaxIdsPerMsg))
+			host.keep(kPlayer, id);
+		std::vector<uint16_t> bad, rejected;
+		pool.add(1, host.grant(kPlayer, host.want(kPlayer), pick, bad), [](uint16_t) { return true; }, rejected);
+	}
+	// Returns the zones made.
+	size_t make(size_t zones)
+	{
+		size_t made = 0;
+		for (size_t i = 0; i < zones; ++i)
+		{
+			const uint16_t id = book.issue(pool);
+			if (id != kNoId)
+			{
+				++made;
+				alive.push_back(id);
+			}
+			pump();
+		}
+		return made;
+	}
+	t::FakeMode mode;
+	lease::HostLeases host;
+	lease::ClientPool pool;
+	zones::Book book;
+	Counter pick;
+	std::vector<uint16_t> alive;
+};
+} // namespace
+
+// Co-op: the host leases the ids of every player in the world and keeps his zones' ids for him.
+TEST(lease_keep_coop_host_tops_up_a_lease_his_zones_hold)
+{
+	ZoneRun run("coop_host");
+	CHECK_EQ(run.make(45), size_t(45)); // before: 40, then nil for every next pin
+	CHECK_EQ(run.pool.size(), lease::kLeaseSize); // his items keep a whole lease
+	CHECK_EQ(run.host.kept(ZoneRun::kPlayer), size_t(45));
+	CHECK_EQ(run.host.count(ZoneRun::kPlayer), lease::kLeaseSize);
+	CHECK_EQ(run.book.kept(), size_t(45));
+	// a released zone's id waits for the next zone: the host is told nothing more, the lease does not move
+	const uint16_t released = run.alive.front();
+	CHECK(run.book.retire(released, [](uint16_t) { return true; }) == zones::Fate::Spare);
+	CHECK(run.book.issue(run.pool) == released);
+	CHECK(run.book.take_unsent(lease::kMaxIdsPerMsg).empty());
+	CHECK_EQ(run.pool.size(), lease::kLeaseSize);
+	// up to the limit, then nil, and the items keep their whole lease
+	CHECK_EQ(run.make(lease::kMaxKeptIds), lease::kMaxKeptIds - 45);
+	CHECK_EQ(run.book.kept(), lease::kMaxKeptIds);
+	CHECK_EQ(run.host.kept(ZoneRun::kPlayer), lease::kMaxKeptIds);
+	CHECK_EQ(run.pool.size(), lease::kLeaseSize);
+	CHECK_EQ(run.host.stats().keep_full, uint64_t(0));
+	CHECK_EQ(run.host.stats().keep_not_his, uint64_t(0));
+}
+
+// Server: the map server of the player's map leases his ids (the world server drops the lease of a player who is Away, and the
+// message is a Map message: tunnelled to that map server, never handled by the world server).
+TEST(lease_keep_map_server_tops_up_a_lease_his_zones_hold)
+{
+	CHECK(scope_of(Msg::IdLeaseKeep) == Scope::Map);
+	CHECK(route(scope_of(Msg::IdLeaseKeep), false) == Route::TunnelToServer);
+	CHECK(!kept_from_every_level(Msg::IdLeaseKeep));
+	CHECK(msg_sender(Msg::IdLeaseKeep) == MsgSender::ClientOnly);
+	ZoneRun map("map_server");
+	CHECK_EQ(map.make(45), size_t(45));
+	CHECK_EQ(map.pool.size(), lease::kLeaseSize);
+	CHECK_EQ(map.host.kept(ZoneRun::kPlayer), size_t(45));
+	CHECK_EQ(map.make(lease::kMaxKeptIds), lease::kMaxKeptIds - 45);
+	CHECK_EQ(map.pool.size(), lease::kLeaseSize);
+	// the world server leases nothing to a player on a map server's map: no ids, no zones there
+	ZoneRun world("world_server");
+	CHECK_EQ(world.make(5), size_t(0));
+	CHECK_EQ(world.host.total(), size_t(0));
+}
+
+TEST(lease_keep_wire_is_the_ids_message)
+{
+	// IdLeaseKeep carries IdsMsg (u32 epoch, varu n, n x u16 id), the layout of IdLease and IdLeaseAck: golden bytes
+	lease::IdsMsg m;
+	m.epoch = 0x01020304u;
+	m.ids = {0x0130, 0x0131};
+	Writer w;
+	m.write(w);
+	const std::vector<uint8_t> golden = {0x04, 0x03, 0x02, 0x01, 0x02, 0x30, 0x01, 0x31, 0x01};
+	CHECK((std::vector<uint8_t>(w.ptr(), w.ptr() + w.size()) == golden));
+	CHECK_EQ(uint16_t(Msg::IdLeaseKeep), uint16_t(0x017A));
+	CHECK_EQ(std::string(msg_name(Msg::IdLeaseKeep)), std::string("IdLeaseKeep"));
 }
