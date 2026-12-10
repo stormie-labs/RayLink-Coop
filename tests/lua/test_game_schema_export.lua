@@ -156,6 +156,7 @@ end
 load_mod("coop_game_schema")
 load_mod("coop_game_record")
 load_mod("coop_util")
+load_mod("coop_game_balance")
 load_mod("coop_srv_roles")
 local ded = load_mod("coop_srv_dedicated")
 local bad_keys = {}
@@ -182,6 +183,15 @@ STAGED = nil
 ded.stage_new_world("test", { world = { faction = "dolg", story = false, routes = true, difficulty = 3, economy = 2 } })
 check(STAGED and STAGED.faction == "dolg" and STAGED.world.difficulty == 3 and STAGED.world.economy == 2 and STAGED.world.routes == true
 	and STAGED.world.story == false, "[world]: faction, presets and flags reach the record")
+-- Server: the balance of a world made in the launcher ([balance] of the staging file) is the record's, as the new world screen makes it
+STAGED = nil
+ded.stage_new_world("test", { world = { faction = "dolg" }, balance = { mode = "auto", money_step = 0.5, ammo_step = 7, unknown = 3 } })
+local b = STAGED and STAGED.balance
+check(b and b.mode == "auto" and b.money_step == 0.5 and b.ammo_step == 2 and b.unknown == nil and b.medicine_fixed == 1,
+	"[balance]: the record keeps it normalized (bounded, unknown names dropped)")
+STAGED = nil
+ded.stage_new_world("test", { world = { faction = "dolg" } })
+check(STAGED and STAGED.balance == nil, "no [balance]: the record has none")
 local ids = {}
 for id in (file:match('"factions": %[(.-)%]') or ""):gmatch('{"id":"([^"]+)"') do ids[#ids + 1] = id end
 eq(table.concat(ids, ","), "stalker,bandit,csky,dolg,freedom,killer,army,ecolog,monolith", "factions: the stock screen's nine, in its grid order")

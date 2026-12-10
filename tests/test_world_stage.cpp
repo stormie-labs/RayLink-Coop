@@ -219,3 +219,36 @@ TEST(world_stage_text_of_names_keeps_its_bytes_but_no_control_characters)
 	CHECK_EQ(s.world.name, std::string("\xD0\x9C\xD0\xB5\xD1\x87"));
 	CHECK(refused("[world]\nfaction = stalker\ntitle = a\x01" "b\n", "title"));
 }
+
+// Server: the party balance a world is made with in the launcher comes in [balance] (coop_game_balance.script reads it from the record).
+TEST(world_stage_the_balance_of_a_world)
+{
+	Stage s;
+	std::string why;
+	CHECK(parsed("[world]\nfaction = stalker\n[balance]\nmode = auto\nmoney_step = 0.5\nammo_step = 2\nkits_fixed = 1.5\n", s, why));
+	CHECK_EQ(s.balance.mode, std::string("auto"));
+	CHECK_EQ(s.balance.factors.size(), size_t(3));
+	CHECK(s.balance.factors[0].first == "money_step" && s.balance.factors[0].second == 0.5);
+	CHECK(s.balance.factors[1].first == "ammo_step" && s.balance.factors[1].second == 2.0);
+	const std::string text = write(s);
+	Stage back;
+	CHECK(parsed(text, back, why));
+	CHECK(back == s);
+	CHECK(text.find("[balance]\nmode = auto\nmoney_step = 0.5\nammo_step = 2\nkits_fixed = 1.5\n") != std::string::npos);
+
+	CHECK(parsed("[world]\nfaction = stalker\n", s, why));
+	CHECK(s.balance.mode.empty() && write(s).find("[balance]") == std::string::npos);
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmoney_step = 1\n", "no mode"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmoney_step = 1\n[creator]\nmoney = 1\n", "line 5"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmode = custom\n", "mode"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmode = auto\nmoney_step = -1\n", "money_step"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmode = auto\nmoney_step = 1.25\n", "money_step"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmode = auto\nmoney_step = 100.1\n", "money_step"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmode = auto\nMoney = 1\n", "Money"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmode = auto\nmode = off\n", "twice"));
+	CHECK(refused("[world]\nfaction = stalker\n[balance]\nmode = off\n[balance]\nmode = off\n", "twice"));
+	std::string many = "[world]\nfaction = stalker\n[balance]\nmode = fixed\n";
+	for (size_t i = 0; i <= kMaxBalanceKeys; ++i)
+		many += "f" + std::to_string(i) + " = 1\n";
+	CHECK(refused(many, "factors"));
+}

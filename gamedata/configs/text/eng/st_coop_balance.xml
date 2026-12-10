@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="st_coop_balance_open"><text>Co-op economy\nbalance</text></string>
+	<string id="st_coop_balance_title"><text>Co-op balance</text></string>
+	<string id="st_coop_balance_mode"><text>Scaling mode</text></string>
+	<string id="st_coop_balance_off"><text>Standard</text></string>
+	<string id="st_coop_balance_fixed"><text>Fixed multipliers</text></string>
+	<string id="st_coop_balance_auto"><text>Per additional player</text></string>
+	<string id="st_coop_balance_off_help"><text>Use the standard quest rewards and trader stock.</text></string>
+	<string id="st_coop_balance_fixed_help"><text>Multiply rewards and quantities by the selected value.</text></string>
+	<string id="st_coop_balance_auto_help"><text>Add the selected amount to x1 for each additional player in the world.</text></string>
+	<string id="st_coop_balance_money"><text>Quest money</text></string>
+	<string id="st_coop_balance_ammo"><text>Ammunition</text></string>
+	<string id="st_coop_balance_medicine"><text>Medicine</text></string>
+	<string id="st_coop_balance_repair"><text>Repair supplies</text></string>
+	<string id="st_coop_balance_provisions"><text>Food and drinks</text></string>
+	<string id="st_coop_balance_silencers"><text>Suppressors</text></string>
+	<string id="st_coop_balance_belt"><text>Belt attachments</text></string>
+	<string id="st_coop_balance_craft"><text>Crafting materials</text></string>
+	<string id="st_coop_balance_kits"><text>Toolkits and upgrade kits</text></string>
+	<string id="st_coop_balance_cancel"><text>Cancel</text></string>
+	<string id="st_coop_balance_apply"><text>Apply</text></string>
+</string_table>
