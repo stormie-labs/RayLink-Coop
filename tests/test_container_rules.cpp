@@ -221,3 +221,263 @@ TEST(container_wiring_item_destroy_takes_out_its_leftover)
 	expect_not(code, what, "DropItem(");
 	expect_not(code, what, "Msg(\"[coop] item !");
 }
+
+TEST(inventory_drop_tasks_skip_idle_inventory_scans)
+{
+	const std::string source = engine_source("xrGame/Inventory.cpp");
+	const std::string body = function_of(source, "void CInventory::UpdateDropTasks()");
+	REQUIRE(!body.empty());
+	const size_t idle = body.find("if (m_pending_drop_items.empty())");
+	const size_t slots = body.find("for (u16 i = FirstSlot();");
+	CHECK(idle != std::string::npos);
+	CHECK(slots == std::string::npos);
+	CHECK(body.find("return;", idle) != std::string::npos);
+	const size_t lists = body.find("TIItemContainer* lists[] = {&m_belt, &m_ruck}");
+	CHECK(lists == std::string::npos);
+	expect_has(body, "CInventory::UpdateDropTasks", "m_pending_drop_items.begin()");
+	expect_has(body, "CInventory::UpdateDropTasks", "m_pending_drop_items.find(request.order)");
+	expect_has(body, "CInventory::UpdateDropTasks", "request.generation");
+	expect_has(body, "CInventory::UpdateDropTasks", "Objects.net_Find(request.object_id)");
+	expect_has(body, "CInventory::UpdateDropTasks", "current_item != request.item");
+	const std::string header = engine_source("xrGame/Inventory.h");
+	expect_has(header, "CInventory pending request order", "placement < other.placement : sequence < other.sequence");
+}
+
+TEST(inventory_drop_task_requests_follow_item_lifetime)
+{
+	const std::string item_source = engine_source("xrGame/inventory_item.cpp");
+	const std::string set_drop = function_of(item_source, "void CInventoryItem::SetDropManual(BOOL val)");
+	REQUIRE(!set_drop.empty());
+	expect_has(set_drop, "CInventoryItem::SetDropManual", "m_pInventory->SetDropTaskPending(this, val != FALSE)");
+
+	const std::string inventory_source = engine_source("xrGame/Inventory.cpp");
+	const std::string clear = function_of(inventory_source, "void CInventory::Clear()");
+	const std::string drop = function_of(inventory_source, "bool CInventory::DropItem(");
+	const std::string set_pending = function_of(inventory_source, "void CInventory::SetDropTaskPending(");
+	const std::string forget = function_of(inventory_source, "void CInventory::ForgetDropTaskItem(");
+	REQUIRE(!clear.empty());
+	REQUIRE(!drop.empty());
+	REQUIRE(!set_pending.empty());
+	REQUIRE(!forget.empty());
+	expect_has(clear, "CInventory::Clear", "m_pending_drop_items.clear()");
+	expect_has(clear, "CInventory::Clear", "m_pending_drop_index.clear()");
+	expect_has(clear, "CInventory::Clear", "item->m_pInventory = NULL");
+	expect_has(clear, "CInventory::Clear", "item->m_inventory_list_order = 0");
+	expect_has(drop, "CInventory::DropItem", "ForgetDropTaskItem(pIItem)");
+	expect_has(set_pending, "CInventory::SetDropTaskPending", "order.placement = 0");
+	expect_has(set_pending, "CInventory::SetDropTaskPending", "order.placement = 1");
+	expect_has(set_pending, "CInventory::SetDropTaskPending", "order.placement = 2");
+	expect_has(forget, "CInventory::ForgetDropTaskItem", "item->m_inventory_list_order = 0");
+
+	const std::string slot = function_of(inventory_source, "bool CInventory::Slot(");
+	const std::string belt = function_of(inventory_source, "bool CInventory::Belt(");
+	const std::string ruck = function_of(inventory_source, "bool CInventory::Ruck(");
+	expect_has(slot, "CInventory::Slot", "SetDropTaskPending(pIItem, pIItem->GetDropManual())");
+	expect_has(slot, "CInventory::Slot", "pIItem->m_inventory_list_order = 0");
+	expect_has(belt, "CInventory::Belt", "SetDropTaskPending(pIItem, pIItem->GetDropManual())");
+	expect_has(belt, "CInventory::Belt", "pIItem->m_inventory_list_order = m_next_drop_order++");
+	expect_has(ruck, "CInventory::Ruck", "SetDropTaskPending(pIItem, pIItem->GetDropManual())");
+	expect_has(ruck, "CInventory::Ruck", "pIItem->m_inventory_list_order = m_next_drop_order++");
+
+	const std::string destroy = function_of(item_source, "void CInventoryItem::net_Destroy()");
+	REQUIRE(!destroy.empty());
+	expect_has(destroy, "CInventoryItem::net_Destroy", "inv->ForgetDropTaskItem(this)");
+	const std::string reinit = function_of(item_source, "void CInventoryItem::reinit()");
+	const std::string destructor = function_of(item_source, "CInventoryItem::~CInventoryItem()");
+	expect_has(reinit, "CInventoryItem::reinit", "m_pInventory->ForgetDropTaskItem(this)");
+	expect_has(destructor, "CInventoryItem::~CInventoryItem", "m_pInventory->ForgetDropTaskItem(this)");
+}
+
+TEST(inventory_grid_autogrow_preserves_orientation_and_stops_for_wide_items)
+{
+	const std::string source = engine_source("xrGame/ui/UIDragDropListEx.cpp");
+	const std::string body = function_of(source, "Ivector2 CUICellContainer::FindFreeCell(");
+	REQUIRE(!body.empty());
+	expect_has(body, "CUICellContainer::FindFreeCell", "IsAutoGrow() && size.x <= m_cellsCapacity.x");
+	expect_has(body, "CUICellContainer::FindFreeCell", "return FindFreeCell(_size)");
+	expect_not(body, "CUICellContainer::FindFreeCell", "return FindFreeCell(size)");
+	expect_has(source, "inventory occupancy cache", "void CUICellContainer::RebuildOccupancyRows()");
+	expect_has(source, "inventory occupancy cache", "m_occupancy_rows[word_row + x / 64] |= u64(1) << (x % 64)");
+	expect_has(source, "inventory occupancy search", "IsRoomFreeFromOccupancy(tmp, size)");
+	expect_has(source, "inventory occupancy mutation", "UpdateOccupancyRegion(cell_pos, cs, true);");
+	expect_has(source, "inventory occupancy mutation", "UpdateOccupancyRegion(pos, cs, false);");
+	expect_has(source, "inventory mutable cell fallback", "m_occupancy_legacy_access = true;");
+	expect_has(source, "inventory cell draw de-duplication", "res.erase(unique_end, res.end());");
+}
+
+TEST(inventory_grid_first_fit_cursor_tracks_1x1_mutations)
+{
+	const std::string source = engine_source("xrGame/ui/UIDragDropListEx.cpp");
+	const std::string find_free = function_of(source, "Ivector2 CUICellContainer::FindFreeCell(");
+	const std::string has_space = function_of(source, "bool CUICellContainer::HasFreeSpace(");
+	const std::string rebuild = function_of(source, "void CUICellContainer::RebuildOccupancyRows()");
+	const std::string update = function_of(source, "void CUICellContainer::UpdateOccupancyRegion(");
+
+	REQUIRE(!find_free.empty());
+	REQUIRE(!has_space.empty());
+	REQUIRE(!rebuild.empty());
+	REQUIRE(!update.empty());
+	expect_has(find_free, "1x1 first-fit fast path", "size.x == 1 && size.y == 1");
+	expect_has(find_free, "1x1 first-fit cursor", "m_first_free_cell_index < m_cells.size()");
+	expect_has(has_space, "1x1 free-space fast path", "return m_first_free_cell_index < m_cells.size()");
+	expect_has(rebuild, "first-fit cursor rebuild", "m_first_free_cell_index = FindFirstFreeCellIndex()");
+	expect_has(update, "first-fit cursor insertion", "IsCellOccupiedFromOccupancy(m_first_free_cell_index)");
+	expect_has(update, "first-fit cursor removal", "m_first_free_cell_index = first_cell_index");
+	expect_has(source, "first-fit row-major scan", "return static_cast<size_t>(y) * columns + word * 64 + first_set_bit(free_bits)");
+}
+
+TEST(inventory_icon_layers_only_rebuild_when_layout_changes)
+{
+	const std::string source = engine_source("xrGame/ui/UICellCustomItems.cpp");
+	const size_t start = source.find("void CUIInventoryCellItem::Update()");
+	const size_t end = source.find("\nvoid CUIInventoryCellItem::UpdateItemText()", start);
+	REQUIRE(start != std::string::npos);
+	REQUIRE(end != std::string::npos);
+	const std::string update = source.substr(start, end - start);
+	const size_t layout_gate = update.find("if (!m_layer_layout_valid ||");
+	const size_t layer_setup = update.find("InitLayer(");
+	REQUIRE(layout_gate != std::string::npos);
+	REQUIRE(layer_setup != std::string::npos);
+	CHECK(layout_gate < layer_setup);
+	CHECK(count_of(update, "InitLayer(") == 1);
+	expect_has(source, "inventory icon layer creation", "layer->m_icon = NULL;");
+	expect_has(source, "inventory icon layer attachment", "m_layer_last_heading = Heading();");
+	expect_has(source, "inventory icon layer layout cache", "m_layer_last_kx != kx");
+	expect_has(update, "inventory icon layer color update", "SetTextureColor(color);");
+	expect_not(update, "inventory icon layer color update", "(*it)->m_icon->SetTextureColor(color)");
+}
+
+TEST(inventory_condition_progress_skips_unchanged_ui_writes)
+{
+	const std::string source = engine_source("xrGame/ui/UICellItem.cpp");
+	const std::string update = function_of(source, "void CUICellItem::UpdateConditionProgressBar()");
+	REQUIRE(!update.empty());
+	expect_has(update, "condition progress layout cache", "current_pos.x != x || current_pos.y != y");
+	expect_has(update, "condition progress value cache", "m_pConditionState->GetProgressPos() != progress");
+	expect_has(update, "condition progress clamp", "clamp(progress, m_pConditionState->GetRange_min()");
+	expect_has(update, "condition progress visible state", "if (!m_pConditionState->IsShown())");
+	expect_has(update, "condition progress hidden state", "if (m_pConditionState->IsShown())");
+	expect_has(update, "condition background state", "m_pConditionState->IsShownBackground()");
+	expect_has(update, "condition gradient state", "if (m_pConditionState->m_bUseGradient)");
+}
+
+TEST(inventory_item_text_skips_unchanged_formatting)
+{
+	const std::string source = engine_source("xrGame/ui/UICellCustomItems.cpp");
+	const std::string inventory_text = function_of(source, "void CUIInventoryCellItem::UpdateItemText()");
+	const std::string ammo_text = function_of(source, "void CUIAmmoCellItem::UpdateItemText()");
+	REQUIRE(!inventory_text.empty());
+	REQUIRE(!ammo_text.empty());
+	expect_has(inventory_text, "inventory text cache", "m_text_last_count == count");
+	expect_has(inventory_text, "inventory text helper cache", "m_text_last_helper_count == helper_count");
+	expect_has(inventory_text, "inventory text unchanged fast path", "return;");
+	expect_has(inventory_text, "inventory text visibility cache", "m_text->IsShown()");
+	expect_has(inventory_text, "inventory helper count correction", "(IsHelper() ? 1 : 0)");
+	expect_has(ammo_text, "ammo text cache", "m_ammo_last_total != total");
+	expect_has(ammo_text, "ammo text formatting cache", "xr_sprintf(str, \"%d\", total)");
+	expect_has(ammo_text, "ammo text visibility cache", "m_text->IsShown()");
+}
+
+TEST(inventory_native_item_indexes_cover_id_section_class_and_placement)
+{
+	const std::string header = engine_source("xrGame/Inventory.h");
+	const std::string source = engine_source("xrGame/Inventory.cpp");
+	REQUIRE(!header.empty());
+	REQUIRE(!source.empty());
+	expect_has(header, "inventory native id index", "xr_map<u16, PIItem> m_items_by_id");
+	expect_has(header, "inventory native section index", "xr_map<shared_str, TIItemContainer> m_items_by_section");
+	expect_has(header, "inventory native class index", "xr_map<CLASS_ID, TIItemContainer> m_items_by_class");
+	expect_has(header, "inventory native slot index", "xr_map<u16, PIItem> m_items_by_slot");
+	expect_has(header, "inventory native belt index", "TIItemContainer m_items_by_belt");
+	expect_has(header, "inventory native ruck index", "TIItemContainer m_items_by_ruck");
+
+	expect_has(source, "inventory native index rebuild", "void CInventory::RebuildNativeItemIndexes()");
+	expect_has(source, "inventory native index id", "m_items_by_id[item->object().ID()] = item");
+	expect_has(source, "inventory native index section", "m_items_by_section[item->object().cNameSect()].push_back(item)");
+	expect_has(source, "inventory native index class", "m_items_by_class[item->object().CLS_ID].push_back(item)");
+	expect_has(source, "inventory native index placement", "void CInventory::UpdatePlacementIndex(PIItem item)");
+	expect_has(source, "inventory indexed object lookup", "m_items_by_id.find(static_cast<u16>(tObjectID))");
+	expect_has(source, "inventory indexed section count", "section->second.size()");
+	expect_has(source, "inventory indexed class lookup", "m_items_by_class.find(cls_id)");
+}
+
+TEST(qk_worker_wait_fast_path_tracks_active_tasks)
+{
+	const std::string header = engine_source("xrCore/_thread_types.h");
+	const std::string device = engine_source("xrEngine/device.cpp");
+	REQUIRE(!header.empty());
+	REQUIRE(!device.empty());
+	expect_has(header, "QK-011 active task counter", "xr_atomic_u32 m_active_tasks");
+	expect_has(header, "QK-011 task run accounting", "m_active_tasks.fetch_add(1, std::memory_order_relaxed)");
+	expect_has(header, "QK-011 task completion accounting", "m_active_tasks.fetch_sub(1, std::memory_order_release)");
+	expect_has(header, "QK-011 empty wait fast path", "if (m_active_tasks.load(std::memory_order_acquire) == 0)");
+	expect_has(header, "QK-011 real task wait", "m_group.wait()");
+	expect_has(device, "QK-011 wait diagnostics before", "active_before_wait");
+	expect_has(device, "QK-011 wait diagnostics after", "active_after_wait");
+}
+
+TEST(qk_priority_fairness_orders_oldest_due_tasks)
+{
+	const std::string source = engine_source("xrEngine/xrSheduler.cpp");
+	const std::string console = engine_source("xrGame/console_commands.cpp");
+	REQUIRE(!source.empty());
+	REQUIRE(!console.empty());
+	expect_has(source, "QK-010 fairness opt-in", "BOOL SchedulerFairness = FALSE;");
+	expect_has(source, "QK-010 oldest due order", "left.dwTimeOfLastExecute < right.dwTimeOfLastExecute");
+	expect_has(source, "QK-010 no RT queue merge", "ItemsBatch");
+	expect_has(console, "QK-010 console gate", "scheduler_priority_fairness");
+}
+
+TEST(inventory_incremental_weight_tracks_mutations_and_fallback)
+{
+	const std::string header = engine_source("xrGame/Inventory.h");
+	const std::string source = engine_source("xrGame/Inventory.cpp");
+	const std::string item_header = engine_source("xrGame/inventory_item.h");
+	const std::string item_source = engine_source("xrGame/inventory_item.cpp");
+	const std::string ammo_header = engine_source("xrGame/WeaponAmmo.h");
+	const std::string ammo_source = engine_source("xrGame/WeaponAmmo.cpp");
+	const std::string eatable_header = engine_source("xrGame/eatable_item.h");
+	const std::string eatable_source = engine_source("xrGame/eatable_item.cpp");
+	REQUIRE(!header.empty());
+	REQUIRE(!source.empty());
+	expect_has(header, "incremental item weight cache", "xr_map<PIItem, float> m_item_weights");
+	expect_has(header, "incremental dirty item weights", "xr_set<PIItem> m_dirty_weight_items");
+	expect_has(header, "inventory weight notification", "NotifyWeightChanged(PIItem item)");
+	expect_has(source, "inventory weight rebuild", "void CInventory::RebuildWeightCache()");
+	expect_has(source, "inventory incremental weight update", "m_fTotalWeight += new_weight - old_weight");
+	expect_has(source, "inventory dirty weight update", "m_dirty_weight_items.clear()");
+	expect_has(source, "inventory weight take delta", "m_fTotalWeight += pIItem->Weight()");
+	expect_has(source, "inventory weight drop delta", "m_fTotalWeight -= weight->second");
+	expect_has(item_header, "item weight setter", "void SetWeight(float w);");
+	expect_has(item_source, "item weight notification", "m_pInventory->NotifyWeightChanged(this)");
+	expect_has(ammo_header, "ammo count setter", "void SetAmmoCount(u16 count);");
+	expect_has(ammo_source, "ammo weight notification", "m_pInventory->NotifyWeightChanged(this)");
+	expect_has(eatable_header, "eatable remaining uses setter", "void SetRemainingUses(u8 value);");
+	expect_has(eatable_source, "eatable weight notification", "m_pInventory->NotifyWeightChanged(this)");
+	expect_has(source, "inventory full weight fallback", "RebuildWeightCache()");
+}
+
+TEST(inventory_stacking_indexes_sections_and_keeps_legacy_fallbacks)
+{
+	const std::string source = engine_source("xrGame/ui/UIDragDropListEx.cpp");
+	const std::string find = function_of(source, "CUICellItem* CUICellContainer::FindSimilar(");
+	const std::string index = function_of(source, "void CUICellContainer::IndexRoot(");
+	const std::string unindex = function_of(source, "void CUICellContainer::UnindexRoot(");
+	const std::string place = function_of(source, "void CUICellContainer::PlaceItemAtPos(");
+	const std::string remove = function_of(source, "CUICellItem* CUICellContainer::RemoveItem(");
+	const std::string clear = function_of(source, "void CUICellContainer::ClearAll(");
+	REQUIRE(!find.empty());
+	REQUIRE(!index.empty());
+	REQUIRE(!unindex.empty());
+	expect_has(source, "inventory section index type gate", "typeid(*item) != typeid(CUIWeaponCellItem)");
+	expect_has(find, "CUICellContainer::FindSimilar", "m_cells_by_section.find(target_cell->object()->m_section_id)");
+	expect_has(find, "CUICellContainer::FindSimilar", "m_unindexed_roots.empty()");
+	expect_has(find, "CUICellContainer::FindSimilar", "for (CUICellItem* i : section->second)");
+	expect_has(find, "CUICellContainer::FindSimilar", "i->EqualTo(itm)");
+	expect_has(index, "CUICellContainer::IndexRoot", "m_cells_by_section[inventory_cell->object()->m_section_id].push_back(itm)");
+	expect_has(unindex, "CUICellContainer::UnindexRoot", "m_cells_by_section.erase(section)");
+	expect_has(place, "CUICellContainer::PlaceItemAtPos", "IndexRoot(itm)");
+	expect_has(remove, "CUICellContainer::RemoveItem", "UnindexRoot(itm)");
+	expect_has(clear, "CUICellContainer::ClearAll", "m_cells_by_section.clear()");
+	expect_has(clear, "CUICellContainer::ClearAll", "m_unindexed_roots.clear()");
+}
