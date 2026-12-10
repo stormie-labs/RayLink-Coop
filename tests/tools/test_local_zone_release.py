@@ -15,7 +15,8 @@ from native_slice import ROOT, build, definition
 def zone_runner(module_work):
     requests = ROOT / "engine/src/xrGame/coop/coop_local_zones.cpp"
     (module_work / "local_zone_release.inc").write_text(
-        definition(requests, "bool local_zone_release("), encoding="utf-8")
+        definition(requests, "bool reserve_zone_id(") + "\n" + definition(requests, "bool local_zone_release("),
+        encoding="utf-8")
     fixture = Path(__file__).parent / "fixtures/local_zone_release.cpp"
     return build(module_work, "cl /nologo /EHsc /std:c++17 /Od /utf-8", [fixture],
                  module_work / "local_zone_release.exe", includes=[module_work, ROOT / "engine/src/xrCoop"])
