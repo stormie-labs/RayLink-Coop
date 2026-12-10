@@ -114,3 +114,25 @@ TEST(spawn_commit_failure_names_its_cause)
 	CHECK_EQ(std::string(sc::why_text(sc::Why::Lost)), std::string("body gone"));
 	CHECK_EQ(std::string(sc::why_text(sc::Why::None)), std::string("unknown"));
 }
+
+// B1100: R_ASSERT(m_bOnline) in CSE_ALifeOnlineOfflineGroup::switch_offline. The rollback of a squad switches it offline by
+// the stock path only while it is online; one switched offline meanwhile is left as it is (and the line says so). The online
+// squad of the normal path is undone exactly as before. Co-op: the host decides its squads; Server: the map server of their level.
+TEST(spawn_commit_rollback_of_a_squad_switched_offline_meanwhile_does_not_switch_it_again)
+{
+	for (const char* kind : {"coop_host", "map_server"})
+	{
+		t::FakeMode mode(t::mode_case(kind));
+		REQUIRE(sc::tracks(true, mode.decides_here(), false)); // this process decides the squad's commit
+		CHECK(sc::undo_of(sc::Action::Rollback, true) == sc::Undo::Offline);
+		CHECK(sc::undo_of(sc::Action::RollbackAndPublishOffline, true) == sc::Undo::OfflineAndPublish);
+		CHECK(sc::undo_of(sc::Action::Rollback, false) == sc::Undo::AlreadyOffline);
+		CHECK(sc::undo_of(sc::Action::RollbackAndPublishOffline, false) == sc::Undo::AlreadyOffline);
+		for (bool online : {true, false})
+		{
+			CHECK(sc::undo_of(sc::Action::PublishOnline, online) == sc::Undo::None);
+			CHECK(sc::undo_of(sc::Action::Ignore, online) == sc::Undo::None);
+			CHECK(sc::undo_of(sc::Action::Wait, online) == sc::Undo::None);
+		}
+	}
+}

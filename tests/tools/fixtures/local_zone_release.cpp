@@ -130,7 +130,8 @@ int main(int argc, char** argv)
 		server.reserved.erase(id); // the release frees it in the generator
 		const bool handled = local_zone_release(&zone);
 		require(handled && released == 1, "a zone of ours in a ready world is released here");
-		require(!g_zones.has(id) && g_pool.has(id), "its id goes back to the pool");
+		require(!g_zones.has(id) && g_zones.spare_has(id), "its id waits for the next zone (the host keeps it for us)");
+		require(!g_pool.has(id) && !server.IsFreeID(id), "not the items' pool, and reserved again in the generator");
 		require(!red_line(), "nothing to report");
 	}
 	else if (mode == "ready-online")
