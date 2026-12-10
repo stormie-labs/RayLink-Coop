@@ -1,11 +1,16 @@
 # Use a complete disposable GAMMA copy under the repository temp folder, with fsgame.ltx,
-# appdata/user.ltx, gamedata and the test exe. A fresh copy is made beside it for each run.
+# appdata/user.ltx, gamedata and the test exe. -Prepared uses the isolated copy created by
+# inventory_patches_prepare.py, retaining its seven validated resource junctions.
 # Example: tools\stand\inventory_patches.ps1 -Stand $standCopy -NoSound
 param(
     [Parameter(Mandatory = $true)][string]$Stand,
     [ValidatePattern('^[a-zA-Z0-9._-]+\.exe$')][string]$Exe = 'AnomalyCoopDX12AVX.exe',
     [ValidateRange(60, 1800)][int]$TimeoutS = 600,
     [switch]$NoSound,
+    [switch]$Prepared,
+    [string]$Reference,
+    [string]$Resources,
+    [string]$FsTemplate,
     [switch]$PlanOnly
 )
 
@@ -17,6 +22,14 @@ if ($sourceRoot -eq $tempRoot -or (Test-StandForeignPath $sourceRoot $tempRoot))
     throw 'The disposable GAMMA copy must be under the repository temp folder.'
 }
 Assert-NoJunction -Dir $sourceRoot
+if ($Prepared) {
+    if (-not ($Reference -and $Resources -and $FsTemplate)) {
+        throw '-Prepared requires -Reference, -Resources and -FsTemplate.'
+    }
+    python -B (Join-Path $PSScriptRoot 'inventory_patches_prepare.py') $sourceRoot --check `
+        --reference $Reference --resources $Resources --fs-template $FsTemplate
+    if ($LASTEXITCODE) { throw 'Prepared stand validation failed.' }
+}
 
 $plan = foreach ($fixture in @('empty', 'same', 'mixed')) {
     $fs = "fsgame_inventory_$fixture.ltx"
@@ -30,18 +43,27 @@ $plan = foreach ($fixture in @('empty', 'same', 'mixed')) {
     }
 }
 
+function Assert-InventoryGameIdle([int]$ProbeId = 0) {
+    foreach ($running in Get-Process -Name 'Anomaly*', 'RayLinkServer*' -ErrorAction SilentlyContinue) {
+        if ($running.Id -ne $ProbeId) { throw 'Another game or server is running.' }
+    }
+}
+
 if ($PlanOnly) {
     $plan | ForEach-Object { Write-Output $_.Arguments }
     return
 }
 
-if (Get-Process -Name 'Anomaly*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'A game or server is running.' }
+Assert-InventoryGameIdle
 $sourceExe = Join-Path $sourceRoot "bin\$Exe"
 if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) { throw "No stand executable: $sourceExe" }
-$standRoot = Join-Path $tempRoot ('gamma-inventory-' + [Guid]::NewGuid().ToString('N'))
-Copy-StandTree -From $sourceRoot -To $standRoot -ExcludeDirs @(
-    'savedgames', 'logs', 'raylink', 'screenshots', 'appdata_*'
-) -ExcludeFiles @('coop_player.key', 'coop_zz_*.script', 'fsgame_inventory_*.ltx')
+$standRoot = $sourceRoot
+if (-not $Prepared) {
+    $standRoot = Join-Path $tempRoot ('gamma-inventory-' + [Guid]::NewGuid().ToString('N'))
+    Copy-StandTree -From $sourceRoot -To $standRoot -ExcludeDirs @(
+        'savedgames', 'logs', 'raylink', 'screenshots', 'appdata_*'
+    ) -ExcludeFiles @('coop_player.key', 'coop_zz_*.script', 'fsgame_inventory_*.ltx')
+}
 Write-Host "Disposable run and logs: $standRoot"
 $exePath = Join-Path $standRoot "bin\$Exe"
 $scripts = Join-Path $standRoot 'gamedata\scripts'
@@ -54,6 +76,10 @@ if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { throw "No stand exe
 $kit = Get-StandStartKit (Join-Path $standRoot 'gamedata\configs\items\settings\new_game_loadouts.ltx') 'stalker'
 if (-not $kit.Loadout) { throw 'No GAMMA stalker start kit in the stand.' }
 
+# Atomically claim this fresh path before writing settings; even failed attempts cannot overwrite a run.
+[IO.File]::Open((Join-Path $standRoot 'inventory_patches.started'), [IO.FileMode]::CreateNew,
+    [IO.FileAccess]::Write, [IO.FileShare]::None).Dispose()
+
 $encoding = [Text.Encoding]::GetEncoding(1251)
 $settings = if (Test-Path -LiteralPath $options -PathType Leaf) { [IO.File]::ReadAllText($options, $encoding) } else { '' }
 $settings = $settings -replace '(?im)^\s*\[character_creation\][^\r\n]*(?:\r?\n(?!\s*\[)[^\r\n]*)*', ''
@@ -62,10 +88,10 @@ $settings += [Environment]::NewLine + (@(
     'new_game_story_mode = true', 'new_game_character_name = InventoryTester', 'new_game_faction = stalker',
     "new_game_loadout = $($kit.Loadout)", 'new_game_map = rookie_village'
 ) -join [Environment]::NewLine)
-Write-StandText -Path $options -Text $settings -Encoding $encoding
 Copy-StandFile -From (Join-Path $PSScriptRoot 'coop_zz_inventory_patches.script') -To $probe
 try {
     foreach ($case in $plan) {
+        Write-StandText -Path $options -Text $settings -Encoding $encoding
         $profile = New-StandTestProfile $standRoot 'fsgame.ltx' 'appdata' $case.Fs $case.Appdata -ExplicitFsRoot -SeedConfigOnly -EditUser {
             param([string[]]$lines)
             @($lines | Where-Object { $_ -notmatch '^\s*(g_always_active|keypress_on_start|bind\s+inventory)\b' }) +
@@ -73,10 +99,13 @@ try {
         }
         $oldOptions = Join-Path $profile.Appdata 'axr_options.ltx'
         Remove-StandFile -Path $oldOptions
+        Assert-InventoryGameIdle
         $game = Start-StandServer -Stand $standRoot -Exe $exePath -Arguments $case.Arguments
         try {
             $terminal = Wait-StandLogLine $profile.LogPath '\[inventory-patches\] (?:done fixture=|error=)' `
-                ([datetime]::UtcNow.AddSeconds($TimeoutS)) -PollMs 1000 -Processes $game
+                ([datetime]::UtcNow.AddSeconds($TimeoutS)) -PollMs 1000 -Processes $game -Check {
+                    Assert-InventoryGameIdle $game.Id
+                }
             if (-not $terminal) { throw "No result for $($case.Fixture), see $($profile.LogPath)" }
             $log = [IO.File]::ReadAllText($profile.LogPath, $encoding)
             if ($log -notmatch "\[inventory-patches\] done fixture=$($case.Fixture) items=" -or
