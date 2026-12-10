@@ -43,6 +43,13 @@ def test_frame_plan_is_explicit_and_read_only(work, role):
     assert not out.exists() and before == snapshot(work)
 
 
+@pytest.mark.parametrize("role", ["solo", "host"])
+def test_frame_plan_selects_one_registration_script(work, role):
+    stand, exe, out = prepare(work)
+    p = plan(stand, out, "-FramePair", "-Role", role, "-Exe", str(exe), "-LuaRegistrationScript", "drx_da_main")
+    assert " -coop_perf_frames -coop_perf_registrations=drx_da_main " in p["args"]
+
+
 @pytest.mark.parametrize("bad", ["exe", "stand", "outdir", "bin", "outside", "dx11", "occupied", "pending",
                                   "junction", "output_link", "inside", "redirect", "cmdline", "guest", "lua", "items",
                                   "move", "window", "summarize", "recover"])
@@ -124,9 +131,13 @@ function Test-Capture($Stand, $Exe, $Arguments) {
     $first = if ($bad -eq 'shift') { 2 } else { 1 }
     $last = if ($bad -eq 'window') { 3599 } elseif ($bad -eq 'tiny') { 40 } else { $first + 3599 }
     $lines = [Collections.Generic.List[string]]::new()
+    $profiler = if ($Arguments -match ' -coop_perf_registrations=([a-z0-9_]+) ' -and $bad -ne 'reg_mismatch') {
+        $count = if ($bad -eq 'reg_empty') { 0 } else { 1 }
+        " profiler=registrations_v2:$($Matches[1]):256:0:$count"
+    } else { '' }
     $lines.AddRange([string[]]@("command line ""$Exe"" $Arguments", "* [frame-probe] requested 3600 frames",
         '[coop-perf] paired capture armed; verify the frame-probe saved line in this process',
-        "* [frame-probe] saved $csv", "[coop-lua-frame] begin first=$first last=$last"))
+        "* [frame-probe] saved $csv", "[coop-lua-frame] begin first=$first last=$last$profiler"))
     foreach ($n in $first..$last) { $lines.Add("[coop-lua-frame] frame frame=$n calls=0 self_us=0 omitted=0 dropped=0 crossed=0") }
     if ($bad -eq 'invalid') { $lines.Add('[coop-perf] ! paired capture invalid') }
     if ($bad -eq 'parser') { $lines.Add('[coop-lua-frame] malformed') }
@@ -139,9 +150,9 @@ function Get-NetUDPEndpoint($LocalPort, $OwningProcess) { if ($OwningProcess) { 
 """
 
 
-@pytest.mark.parametrize(("role", "bad"), [("HOST", ""), ("solo", ""), *[("solo", case) for case in
+@pytest.mark.parametrize(("role", "bad"), [("HOST", ""), ("solo", ""), ("host", "registrations"), *[("solo", case) for case in
                           ("short", "missing", "two", "pid", "path", "keys", "invalid", "parser",
-                           "truncated", "window", "shift", "tiny", "duplicate")]])
+                           "truncated", "window", "shift", "tiny", "duplicate", "reg_mismatch", "reg_empty")]])
 def test_single_launch_archive_restore_and_real_analyzer(work, idle_machine, role, bad):
     stand, exe, out = prepare(work)
     fixture = work / "fixture.csv"
@@ -157,9 +168,10 @@ def test_single_launch_archive_restore_and_real_analyzer(work, idle_machine, rol
             writer.writerow(row)
     original = snapshot(stand / "gamedata", stand / "appdata")
     calls = work / "calls"
+    detail = " -LuaRegistrationScript drx_da_main" if bad in ("registrations", "reg_mismatch", "reg_empty") else ""
     command = (f"$calls={ps_quote(calls)}; $fixture={ps_quote(fixture)}; $bad={ps_quote(bad)};\n" + LAUNCH +
                f"& {ps_quote(SCRIPT)} -FramePair -Stand {ps_quote(stand)} -Exe {ps_quote(exe)} "
-               f"-Role {role} -OutDir {ps_quote(out)}; exit $LASTEXITCODE")
+               f"-Role {role} -OutDir {ps_quote(out)}{detail}; exit $LASTEXITCODE")
     done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
                           capture_output=True, text=True, timeout=60, check=False)
     assert calls.exists() and calls.read_text().splitlines() == ["started"], done
@@ -167,12 +179,14 @@ def test_single_launch_archive_restore_and_real_analyzer(work, idle_machine, rol
     assert not (out / "perf_single.pending").exists(), done
     archive = out / f"frames_perf_{role.lower()}"
     assert (archive / "game.log").is_file(), done
-    if bad:
+    if bad and bad != "registrations":
         assert done.returncode and "perf_single: FAIL" in done.stdout and "perf_single: PASS" not in done.stdout
         expected = {
             "short": "paired frame report did not finish", "path": "saved path does not match",
             "keys": "unexpected command line", "invalid": "paired capture invalid",
             "parser": "Malformed Lua record", "duplicate": "Need at least 40 distinct frames",
+            "reg_mismatch": "paired log did not profile the selected Lua registration script",
+            "reg_empty": "no calls from the selected Lua registration script in the capture window",
         }
         if bad in ("missing", "two", "pid"):
             reason = "expected one nonempty frame CSV"
@@ -187,6 +201,8 @@ def test_single_launch_archive_restore_and_real_analyzer(work, idle_machine, rol
         assert next(archive.glob("frame_probe_*.csv")).read_bytes() == fixture.read_bytes()
         assert "tail_frames" in (archive / "rank.txt").read_text()
         assert "lua_status" in (archive / "selected.csv").read_text()
+        if detail:
+            assert "registrations_v2:drx_da_main:256:0:1" in (archive / "selected.csv").read_text()
 
 
 @pytest.mark.parametrize("bad", ["", "escape", "collision", "link", "ambiguous", "early", "resume"])
