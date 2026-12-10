@@ -5,6 +5,8 @@
 
 #define R_ASSERT(test) do { if (!(test)) { std::fprintf(stderr, "failed: %s\n", #test); std::exit(1); } } while (false)
 #define R_ASSERT2(test, message) R_ASSERT(test)
+#define Msg(...) (++logged)
+static int logged = 0;
 
 using u32 = unsigned;
 struct Ivector2
@@ -39,7 +41,8 @@ struct CUICellContainer
     std::vector<CUICell> m_cells = std::vector<CUICell>(9);
     CUICellContainer* m_pParentDragDropList = this;
     bool vertical = false, grow = false;
-    int rotations = 0, grows = 0, compacts = 0;
+    int rotations = 0, grows = 0, compacts = 0, reinits = 0;
+    void ReinitSize() { ++reinits; }
     bool GetVerticalPlacement() { ++rotations; return vertical; }
     bool IsAutoGrow() { return grow; }
     void Grow() { ++grows; m_cells.resize(++m_cellsCapacity.y * m_cellsCapacity.x); }
@@ -171,8 +174,54 @@ static void scrolled_tiles()
     R_ASSERT(g.scroll_reads == 0);
 }
 
+// A list with no room left keeps the item past its frame: a fixed list after compacting, an item taller or wider
+// than the list. Cells already placed stay where they were.
+static void overflow_past_the_frame()
+{
+    CUICellContainer full;
+    for (auto& cell : full.m_cells) cell.m_item = &full;
+    expect(full.FindFreeCell({2,2}), 0, 3);
+    R_ASSERT(full.compacts == 1 && full.grows == 2);
+    R_ASSERT(full.m_cellsCapacity.x == 3 && full.m_cellsCapacity.y == 5);
+
+    CUICellContainer slot; // a weapon slot: 2 columns, 6 rows, icons turned upright
+    slot.vertical = true;
+    slot.m_cellsCapacity = {2,6};
+    slot.m_cells.assign(12, CUICell{});
+    const auto upright = slot.FindFreeCell({7,2});
+    expect(upright, 0, 0);
+    R_ASSERT(slot.compacts == 1 && slot.grows == 1);
+    R_ASSERT(slot.IsRoomFree(upright, {7,2}));
+
+    for (bool grow : {false, true})
+    {
+        CUICellContainer narrow;
+        narrow.grow = grow;
+        int marks[9];
+        for (int i = 0; i < 9; ++i) narrow.m_cells[i].m_item = &marks[i];
+        logged = 0;
+        const auto wide = narrow.FindFreeCell({5,1});
+        expect(wide, 0, 3);
+        R_ASSERT(narrow.m_cellsCapacity.x == 5 && narrow.reinits == 1);
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 5; ++x)
+            {
+                const bool compacted = !grow && x == 1 && y == 1; // the stub's Compact frees cell 4
+                R_ASSERT(narrow.GetCellAt({x,y}).m_item == (x < 3 && !compacted ? &marks[y * 3 + x] : nullptr));
+            }
+        R_ASSERT(narrow.IsRoomFree(wide, {5,1}));
+        R_ASSERT(logged == 1);
+    }
+
+    // An empty fixed list wider than the item is widened without rows.
+    CUICellContainer empty;
+    expect(empty.FindFreeCell({4,1}), 0, 0);
+    R_ASSERT(empty.m_cellsCapacity.x == 4 && empty.grows == 0);
+}
+
 int main()
 {
+    overflow_past_the_frame();
     scrolled_tiles();
     grow_in_display_orientation();
     rectangular_grid();
