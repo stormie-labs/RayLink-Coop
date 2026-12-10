@@ -165,10 +165,31 @@ TEST(task_target_unknown_log_requires_a_local_task_but_always_counts)
 	CHECK(std::regex_search(body, std::regex(R"(\{\s*\+\+g_target_unknown;)")));
 	CHECK(std::regex_search(body, std::regex(R"(m_map_object_id == local\)[\s\S]+if \(!by\)\s*return;)")));
 	const size_t guard = body.find("if (!by)");
-	const size_t stamp = body.find("g_target_unknown_logged[host_id] = now;");
-	const size_t log = body.find("is unknown here:");
-	CHECK(guard < stamp && stamp < log && log != std::string::npos);
+	const size_t stamp = body.find("task_target::unknown_line(seen, now)");
+	const size_t asked = body.find("is unknown here: asked the host for it");
+	const size_t still = body.find("! [coop] story: task target %u of the host (task '%s') is still unknown here");
+	CHECK(guard < stamp && stamp < asked && asked < still && still != std::string::npos);
+	// the first sighting is asked for at once: only a target still unknown after the ask is a "!" line
+	CHECK(body.find("! [coop] story: task target %u of the host (task '%s') is unknown here") == std::string::npos);
 }
+
+// #437: the first sighting of an unknown target is the ask, not a failure; the "!" comes when a later place of the host finds
+// it still unknown kAskAnswerMs after the ask, then once a minute.
+TEST(task_target_unknown_is_a_failure_only_after_the_ask)
+{
+	using namespace coop::task_target;
+	UnknownSeen seen;
+	CHECK(unknown_line(seen, 1000) == UnknownLine::Asked);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs - 1) == UnknownLine::None);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs) == UnknownLine::StillUnknown);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs + kUnknownLogMs - 1) == UnknownLine::None);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs + kUnknownLogMs) == UnknownLine::StillUnknown);
+	UnknownSeen at_zero;
+	CHECK(unknown_line(at_zero, 0) == UnknownLine::Asked);
+	CHECK(unknown_line(at_zero, 0) == UnknownLine::None); // a clock at 0 still counts as asked
+	CHECK(unknown_line(at_zero, kAskAnswerMs + 1) == UnknownLine::StillUnknown);
+}
+
 
 namespace
 {
@@ -227,4 +248,14 @@ TEST(task_target_ask_is_the_rosters_missing_entity_repair)
 	const size_t open = roster.rfind("\nnamespace\n{", def);
 	const size_t close = roster.rfind("} // namespace\n", def);
 	CHECK(open == std::string::npos || (close != std::string::npos && close > open));
+}
+
+// A target that became known drops its record: a later unknown spell is asked for anew, without "!".
+TEST(task_target_known_target_forgets_its_unknown_spell)
+{
+	const std::string body = slice(engine_source("coop_story_targets.cpp"), "void client_on_task_targets(", "\n}\n");
+	REQUIRE(!body.empty());
+	const size_t skip = body.find("continue;", body.find("if (take == task_target::Take::Unknown)"));
+	const size_t erase = body.find("g_target_unknown_logged.erase(id);");
+	CHECK(skip != std::string::npos && erase != std::string::npos && skip < erase);
 }
