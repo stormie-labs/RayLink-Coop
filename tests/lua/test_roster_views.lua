@@ -78,6 +78,21 @@ section("an ordinary host: row 0 is the host, nothing changes", function()
 	check(last_line().nick == "client", "a chat line keeps its nick")
 end)
 
+-- The voice knows its speakers by the local id of their characters: the one who speaks now is marked, never oneself.
+section("/players marks who speaks now", function()
+	set_roster("host", nil, false)
+	local speaking = nil
+	coop.voice_speaking = function(id) return id == speaking end
+	check(has(command("/players"), "speaking") == nil, "/players: nobody speaks")
+	speaking = 500
+	local out = command("/players")
+	check(has(out, "client"):find("speaking", 1, true) ~= nil and has(out, "host"):find("speaking", 1, true) == nil,
+		"/players: the client speaks, the host's own row says nothing")
+	speaking = 0
+	check(has(command("/players"), "speaking") == nil, "/players: one's own voice is not listed")
+	coop.voice_speaking = nil
+end)
+
 section("an ordinary client: the host's line keeps the host's nick; /go is the host's", function()
 	set_roster("client", nil, false)
 	chat.on_line("host", "hello")

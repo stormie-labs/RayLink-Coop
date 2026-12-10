@@ -556,7 +556,7 @@ TEST(voice_server_real_tunnel_authenticates_player_and_keeps_audio_on_unreliable
     int at_level=0,heard=0;
     k.map.on(Msg::VoiceFrame,[&](PeerId from,Reader& r){
         voice::Audio audio;REQUIRE(audio.frame.read(r));CHECK_EQ(from,speaker.s.self());
-        CHECK_EQ(audio.frame.map,42u);audio.speaker=55;++at_level;
+        CHECK_EQ(audio.frame.map,42u);audio.speaker=55;audio.reach=28;++at_level;
         Writer w;audio.write(w);k.map.send(listener.s.self(),Lane::Unreliable,Msg::VoiceAudio,w);
     });
     listener.s.on(Msg::VoiceAudio,[&](PeerId from,Reader& r){

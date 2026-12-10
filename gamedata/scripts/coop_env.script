@@ -193,9 +193,15 @@ local function install_judge_hooks()
 	end
 end
 
+-- An emission or a psi storm makes the voice's radios hop (coop_voice_relay.cpp); the engine takes it where a level is led.
+local function radio_events(emission, psi_storm)
+	if api.voice_radio_set_events then api.voice_radio_set_events(emission, psi_storm) end
+end
+
 local function world_env_tick()
 	local s_on, s_gs = env_phase(surge_mgr())
 	local p_on, p_gs = env_phase(psi_mgr())
+	radio_events(s_on == true, p_on == true) -- the radios of the level this process leads hop
 	local sig = (s_on and "s" or "-") .. (p_on and "p" or "-")
 	local tg = time_global()
 	if sig ~= env_judge.sig then
@@ -597,6 +603,7 @@ local function on_phase(payload)
 		and ((t.pg == nil and t.p ~= true) or in_range(t.pg, 0, 86400))
 		and in_range(t.tf, 0.01, 1000), "invalid environment phase fields") then return end
 	local s, p = t.s == true, t.p == true
+	radio_events(s, p) -- a map server's radios hop with the world's phase; a player's process leads no level
 	if s ~= env_cl.s or p ~= env_cl.p or not env_cl.have then
 		env_cl.next_tick = 0 -- a phase change is applied on the next frame, not after the 1 s step
 	end

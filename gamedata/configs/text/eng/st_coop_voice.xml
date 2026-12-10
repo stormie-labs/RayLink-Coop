@@ -84,4 +84,31 @@
 	<string id="ui_mm_coop_coop_player_voice_test_desc">
 		<text>Play back the transmitted voice. Nearby players can still hear you. Use headphones.</text>
 	</string>
+	<string id="st_coop_voice_speaking">
+		<text>speaking</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_volume">
+		<text>Radio volume</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_volume_desc">
+		<text>Adjust speech and interference from the radio speaker.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_noise">
+		<text>Radio interference volume</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_noise_desc">
+		<text>Adjust the audible static. Signal quality still affects reception.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_occlusion">
+		<text>Walls muffle voices</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_occlusion_desc">
+		<text>A voice behind a wall or around a corner sounds muffled.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_reverb">
+		<text>Room echo of voices</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_reverb_desc">
+		<text>A voice indoors echoes as the room does.</text>
+	</string>
 </string_table>

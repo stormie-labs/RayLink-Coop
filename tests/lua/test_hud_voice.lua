@@ -11,6 +11,7 @@ local player_commands = {
 	coop_nick = true, coop_nametags = true, coop_nametags_dist = true,
 	coop_voice = true, coop_voice_mute = true, coop_voice_loopback = true, coop_voice_mode = true,
 	coop_voice_input = true, coop_voice_output = true, coop_voice_volume = true, coop_voice_threshold = true,
+	coop_voice_occlusion = true, coop_voice_reverb = true, coop_voice_radio_volume = true, coop_voice_radio_noise = true,
 }
 local cmds = {}
 for _, g in ipairs(page.gr) do
@@ -51,7 +52,9 @@ for _, role in ipairs({ "host", "guest", "map client" }) do
 	check(#v.lines("idle", { 0, 99 }, peers) == 0, "no stale name or false self transmission")
 	check(v.lines("transport_error", {}, peers)[1].id == "st_coop_voice_transport_error", "failure is distinct from speech")
 	check(v.lines("muted", { 8 }, peers)[1].nick == "Sasha", "outgoing mute allows listening")
+	check(v.lines("transmitting", {}, peers, true)[1].id == "st_coop_radio_hud_tx", role .. " sees that he speaks into the radio")
 end
+check(opts.voice_radio_volume.max == 200 and opts.voice_reverb.cmd == "coop_voice_reverb", "the radio and the room are the player's")
 -- A second XML read must not add either key twice. The mod can already provide the ping entry.
 local xml = load_module("modxml_coop_hud")
 for _, existing in ipairs({ false, true }) do
@@ -70,7 +73,8 @@ for _, existing in ipairs({ false, true }) do
 		end,
 	}
 	for i = 1, 2 do xml.inject_keybinding([[ui\ui_keybinding.xml]], x) end
-	check(bindings.kb_coop_ping == "chat_team" and bindings.kb_coop_voice == "coop_voice_ptt", "independent bindings")
+	check(bindings.kb_coop_ping == "chat_team" and bindings.kb_coop_voice == "coop_voice_ptt"
+		and bindings.kb_coop_radio_talk == "coop_radio_talk" and bindings.kb_coop_radio_panel == "coop_radio_panel", "independent bindings")
 end
 
 check(opts.voice_test and opts.voice_test.cmd == "coop_voice_loopback", "hear the return stream on request")

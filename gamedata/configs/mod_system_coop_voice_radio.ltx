@@ -1,0 +1,23 @@
+; Anomaly Coop - the radios of the voice (coop_voice_relay.cpp, gamedata\scripts\coop_voice_radio.script).
+; The voice names its radios by item section in its own sections, so no item section is patched:
+;   [coop_voice_radios]  section = kind (1: an RF receiver, heard on its own map within rf_range; 2: a walkie, heard everywhere)
+;   [coop_voice_rf_min], [coop_voice_rf_max]  section = the lowest / highest frequency it takes (1..999 when not named)
+[coop_voice_radios]
+detector_radio = 1
+coop_voice_walkie = 2
+
+[coop_voice_rf_min]
+detector_radio = 30
+
+[coop_voice_rf_max]
+detector_radio = 300
+
+; The walkie is the stock RF device's model, so its icon and screen follow the installed one.
+[coop_voice_walkie]:detector_radio
+custom_ui_func = coop_voice_radio.get_device_ui
+slot = 8
+default_to_ruck = true
+inv_name = st_coop_radio_item
+inv_name_short = st_coop_radio_item
+description = st_coop_radio_item_desc
+cost = 8800
