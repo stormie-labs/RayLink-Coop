@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+	<string id="st_coop_balance_open"><text>Баланс\nCooP экономики</text></string>
+	<string id="st_coop_balance_title"><text>Баланс кооператива</text></string>
+	<string id="st_coop_balance_mode"><text>Режим масштабирования</text></string>
+	<string id="st_coop_balance_off"><text>Обычный</text></string>
+	<string id="st_coop_balance_fixed"><text>Фиксированные множители</text></string>
+	<string id="st_coop_balance_auto"><text>За каждого нового игрока</text></string>
+	<string id="st_coop_balance_off_help"><text>Стандартные награды за задания и запасы торговцев.</text></string>
+	<string id="st_coop_balance_fixed_help"><text>Умножает награды и количество товаров на выбранное значение.</text></string>
+	<string id="st_coop_balance_auto_help"><text>Прибавляет выбранное значение к x1 за каждого игрока в мире сверх первого.</text></string>
+	<string id="st_coop_balance_money"><text>Деньги за задания</text></string>
+	<string id="st_coop_balance_ammo"><text>Боеприпасы</text></string>
+	<string id="st_coop_balance_medicine"><text>Медикаменты</text></string>
+	<string id="st_coop_balance_repair"><text>Ремонтные материалы</text></string>
+	<string id="st_coop_balance_provisions"><text>Еда и напитки</text></string>
+	<string id="st_coop_balance_silencers"><text>Глушители</text></string>
+	<string id="st_coop_balance_belt"><text>Снаряжение на пояс</text></string>
+	<string id="st_coop_balance_craft"><text>Материалы для крафта</text></string>
+	<string id="st_coop_balance_kits"><text>Инструменты и наборы улучшений</text></string>
+	<string id="st_coop_balance_cancel"><text>Отмена</text></string>
+	<string id="st_coop_balance_apply"><text>Применить</text></string>
+</string_table>

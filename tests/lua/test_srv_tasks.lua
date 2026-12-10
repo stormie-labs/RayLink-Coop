@@ -686,6 +686,31 @@ do
 end
 
 -------------------------------------------------------------------------------
+print("== a bounty card the map server's board drew before a refresh is the world server's offer still")
+do
+	-- the map server makes the offers of the board, the world server gives the task: the bounty a card showed must be known to it
+	-- after the NPC's next offer named another target
+	local wo, mo = Hm.env.coop_quests_offer, Ms.env.coop_quests_offer
+	local function bounty(target) return { as_t = { target_id = target, lvl_target = "l07_military", target_comm = "bandit" } } end
+	NOW = NOW + 1000
+	mo.note_offer(1, 777, "as_t", bounty(55), 55)
+	pump()
+	NOW = NOW + 1000
+	mo.note_offer(1, 777, "as_t", bounty(66), 66)
+	pump()
+	local first = wo.board_bounty_offer(1, 777, "as_t", 55, "l07_military", "bandit")
+	local second = wo.board_bounty_offer(1, 777, "as_t", 66, "l07_military", "bandit")
+	check(first and first.as_t.target_id == 55 and second and second.as_t.target_id == 66,
+		"the world server keeps both bounty offers of the NPC, the one a card drew before the refresh too")
+	check(wo.board_bounty_offer(1, 777, "as_t", 55, "l04_darkvalley", "bandit") == nil
+		and wo.board_bounty_offer(1, 778, "as_t", 55, "l07_military", "bandit") == nil
+		and wo.board_bounty_offer(2, 777, "as_t", 55, "l07_military", "bandit") == nil,
+		"another map, another NPC, another player: no such offer")
+	mo.forget_offers(1, 777)
+	pump()
+end
+
+-------------------------------------------------------------------------------
 print("== the world server's record of the map servers' effects it ran stays bounded (map_seen, in the save)")
 do
 	local T = Hm.env.coop_srv_tasks._test or {}
