@@ -1,0 +1,194 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - a player's choices for the decider (gamedata\scripts\coop_option_choice.script), docs\COOP_API.md 3.2.
+
+	An MCM option of class player_choice (coop_option_class) is the player's own choice about his own things (what his
+	looter takes, what is done with the parts in his bag, how his companions stand): every player sets it on his machine,
+	and the decider (the co-op host, the world server) uses his value when it acts for him.
+
+	A player's machine keeps the values of such options its axr_options.ltx holds in its scope of coop.sync: scope
+	"player", key settings.choice, value { path = raw }. It writes them when they change (on_option_change, a session
+	start); the engine keeps them for the decider and gives them back after a rejoin.
+	The decider reads them: while it runs code as that player (coop_npc_players.with_identity) a read of such an option
+	(the ini_file_ex overlay and ui_mcm.get of coop_settings) answers that player's value. A value that is no string, too
+	long, or of an option that is no player's choice on the decider is dropped (coop_trust.guard "settings_choice").
+	A process that leads a map for a world another process decides cannot read the players' scopes: the world tells it
+	the choices of every player (coop_mode.share_down "settings_choice", only options of this class), and its reads as a
+	player answer from that table the same way.
+
+	For other scripts:
+		served(path) -> raw | nil        the decider: the choice of the player whose identity it runs under, nil when it
+		                                 acts for itself or he has told none
+		choice_of(peer, path) -> raw | nil   the decider, or a map server: that player's choice
+		tick(t), changed(), forget()     coop_settings: a player's machine sends its choices; something changed; a session
+		                                 ended (the next one sends them again)
+		print_status(client)             coop_status lines
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local tostring, type, pairs, ipairs, pcall, math_floor = tostring, type, pairs, ipairs, pcall, math.floor
+
+local log = coop_util.logger("[coop-settings]")
+
+local KEY = "settings.choice" -- "coop.*" keys of a player scope are the host's: this one is the player's
+local MAX_RAW = 256
+local MAX_PATH = 200
+local MAX_EACH = 256 -- choices of one player, players of one table the world tells
+local RETRY_MS = 10000
+local SHARE, SHARE_MS = "settings_choice", 2000
+
+-- told: peer -> { path = raw }, what the world told this process (a map server); nil elsewhere
+local S = { dirty = true, sent = nil, next_try = 0, sends = 0, served = 0, told = nil, tellings = 0 }
+
+local function is_choice(path)
+	return coop_option_class.class_of("m", path) == "player_choice"
+end
+
+-- This machine's values of every player_choice MCM option its file holds: { path = raw }, nil when there are none.
+local function own_choices()
+	local am = rawget(_G, "axr_main")
+	local config = type(am) == "table" and am.config
+	if not config then return nil end
+	local ok, all = pcall(config.collect_section, config, "mcm")
+	if not (ok and type(all) == "table") then return nil end
+	local t
+	for k, v in pairs(all) do
+		if type(k) == "string" and is_choice(k) then
+			t = t or {}
+			t[k] = tostring(v or "")
+		end
+	end
+	return t
+end
+
+-- A player's machine in the world: its choices go to its scope when they changed.
+function tick(t)
+	if not S.dirty or t < S.next_try then return end
+	local sync = api and api.sync
+	if not (sync and coop_mode.actor_is_player()) then return end
+	local values = own_choices()
+	local payload = values and coop_main.encode(values) or ""
+	if payload == S.sent then
+		S.dirty = false
+		return
+	end
+	local ok, why = sync.set("player", KEY, values)
+	if ok then
+		S.sent, S.dirty = payload, false
+		S.sends = S.sends + 1
+	else
+		S.next_try = t + RETRY_MS
+		log("! own choices not told to the decider: %s", tostring(why))
+	end
+end
+
+function changed()
+	S.dirty = true
+end
+
+function forget()
+	S.sent, S.dirty, S.next_try, S.told = nil, true, 0, nil
+end
+
+-- { path = raw } of the choices of an option of this class in t, nil when there are none
+local function clean(t)
+	if type(t) ~= "table" then return nil end
+	local out, n
+	for path, raw in pairs(t) do
+		if type(path) == "string" and #path <= MAX_PATH and type(raw) == "string" and #raw <= MAX_RAW and is_choice(path) then
+			n = (n or 0) + 1
+			if n > MAX_EACH then break end
+			out = out or {}
+			out[path] = raw
+		end
+	end
+	return out
+end
+
+local function whole_peer(p)
+	return type(p) == "number" and p >= 0 and p < 4294967296 and p == math_floor(p)
+end
+
+-- The world's process: the choices of every player in the session, for the map servers.
+local function down_get()
+	local t = {}
+	local n = 0
+	for _, row in ipairs(coop_util.players()) do
+		local peer = type(row) == "table" and row.id
+		if whole_peer(peer) and n < MAX_EACH then
+			local c = clean(api.sync.get("player:" .. peer, KEY))
+			if c then
+				t[peer] = c
+				n = n + 1
+			end
+		end
+	end
+	return t
+end
+
+-- A map server: what the world told (it comes only from the world's process: coop_srv_levels_share checks the sender).
+local function down_set(v)
+	if type(v) ~= "table" then return end
+	local told, n = {}, 0
+	for peer, c in pairs(v) do
+		if whole_peer(peer) and n < MAX_EACH then
+			told[peer] = clean(c)
+			n = n + 1
+		end
+	end
+	S.told = told
+	S.tellings = S.tellings + 1
+end
+
+function choice_of(peer, path)
+	local sync = api and api.sync
+	if not (sync and type(peer) == "number" and type(path) == "string") then return nil end
+	local t = sync.get("player:" .. peer, KEY)
+	if type(t) ~= "table" and S.told then t = S.told[peer] end
+	local raw = type(t) == "table" and t[path] or nil
+	if raw == nil then return nil end
+	local good = type(raw) == "string" and #raw <= MAX_RAW and is_choice(path)
+	if not coop_trust.guard("settings_choice", good, "peer %s: %s is not a player's choice here", tostring(peer), path) then
+		return nil
+	end
+	return raw
+end
+
+-- The player whose identity the decider runs under (coop_npc_players.with_identity), nil when it acts for itself.
+local function served_peer()
+	local np = rawget(_G, "coop_npc_players")
+	if not (type(np) == "table" and np.in_identity()) then return nil end
+	local peer = np.peer_of(db.actor)
+	if peer == nil or peer == np.self_peer() then return nil end
+	return peer
+end
+
+function served(path)
+	local peer = served_peer()
+	if peer == nil then return nil end
+	local raw = choice_of(peer, path)
+	if raw ~= nil then S.served = S.served + 1 end
+	return raw
+end
+
+function print_status(client)
+	if client and coop_mode.actor_is_player() then
+		log("client: own choices told to the decider %d time(s)%s", S.sends, S.dirty and " (a change waits)" or "")
+	else
+		local players = 0
+		for _ in pairs(S.told or {}) do players = players + 1 end
+		log("choices of players used while acting for them: %d%s", S.served,
+			S.told and string.format(" | told by the world %d time(s), %d player(s)", S.tellings, players) or "")
+	end
+end
+
+function on_game_start()
+	if not api then return end
+	coop_mode.share_down(SHARE, down_get, down_set, SHARE_MS)
+end
+
+_test = {
+	state = function() return S end,
+	reset = function() S = { dirty = true, sent = nil, next_try = 0, sends = 0, served = 0, told = nil, tellings = 0 } end,
+}

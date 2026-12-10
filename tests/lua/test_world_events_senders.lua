@@ -20,7 +20,6 @@
 --   mods.rf_freq_r        coop_mods_radio rf_frequency_request (side "world"), rf_unregister (decides_world)
 --   coop_rep_map_ack      coop_srv_tasks on_map_effect (its handler is the world's)
 --   npc.comp_adopt, npc.comp_drop, npc.comp_recall   coop_srv_companions: the world server's transfer of a squad
---   coop_set              coop_settings host_send: host_tick and on_settings_request (active and decides_world)
 --   quests.far_do         coop_srv_quests_far send_order (order: world_server)
 --   coop_brain, coop_orders   coop_srv_levels_brain on_update (world_server and split)
 --   coop_dao              coop_srv_levels_tables tell_map_servers (world_server and split)
@@ -36,7 +35,7 @@ local facade = load_script("coop_mode")
 
 local WORLD_ONLY = {
 	"coop_env", "srv.news_sample", "mods.bounty_t", "coop.op.answer", "coop.dbg.run", "coop.dbg.note", "coop.dbg.say",
-	"coop.dbg.order", "coop_scorch", "mods.rf_freq_r", "coop_rep_map_ack", "npc.comp_recall", "coop_set", "quests.far_do",
+	"coop.dbg.order", "coop_scorch", "mods.rf_freq_r", "coop_rep_map_ack", "npc.comp_recall", "quests.far_do",
 	"npc.comp_adopt", "npc.comp_drop", "coop_brain", "coop_orders", "coop_dao", "coop_sl_news", "coop_fac", "core.news",
 	"core.actor_voice",
 }
@@ -49,7 +48,6 @@ local FROM_OTHERS = {
 	"mods.rf_freq", -- a player asks for a frequency
 	"coop_rep_map", -- a map server's personal effect, answered by coop_rep_map_ack
 	"npc.comp_follow", -- a map server lets a squad go
-	"coop_set_req", -- a player or a map server asks for the settings
 	"quests.far_ack", -- a map server's answer to quests.far_do
 	"coop_caches", -- both ways between the world and a map server
 	"coop_sl_req", -- a player advances his faction's chain

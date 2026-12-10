@@ -1,0 +1,17 @@
+; RayLink option declaration (docs\COOP_API.md, 3.2): whose the MCM options of a G.A.M.M.A. mod are in a session.
+;   [options_decider]        the world's rules: the decider's value (the co-op host, the world server) for every player
+;   [options_player]         only seen or heard here (graphics, sound, interface, keys): each player's own
+;   [options_player_choice]  a player's own choice about his own things: he sets it, the decider applies it for him
+; One MCM path a line, or a prefix ending in "*"; the longest pattern wins.
+; Zone Customization Project: spawns, population, mutants, stalkers, zombies, loot, anomalies.
+
+[content]
+name = G.A.M.M.A. ZCP 1.4 Balanced Spawns
+
+[options_decider]
+SMR/*                          ; the world's spawns and loot
+
+[options_player]
+SMR/smr_loot/send_message      ; the bonus-loot message
+SMR/smr_amain/smr_debug_log    ; its log
+SMR/smr_amain/glitched_pda     ; a PDA screen effect

@@ -244,14 +244,21 @@ end
 -------------------------------------------------------------------------------
 local function host_settings_while_counting(set)
 	local W = new_machine(set)
+	if not fake_sync then dofile("tests/lua/support/fake_sync.lua") end
+	local hm, cm = fake_sync.machines(2) -- the decider's coop.sync and this player's
+	W.E.coop.sync = cm.sync
+	dofile("tests/lua/support/option_decls.lua").use(load_script(W.M, "coop_option_class")) -- the build's declarations (npe/*)
+	load_script(W.M, "coop_option_choice")
 	local cs = load_script(W.M, "coop_settings")
-	local deliver = W.M.handlers.coop_set and W.M.handlers.coop_set[1]
 	W.run(4000)
 	W.equip_detector()
 	local counting = W.until_(W.counting, 5000)
 	local before = W.restarts()
-	local payload = W.E.coop_main.encode({ _t = "full", _s = 1, _i = 1, _n = 1, ["o|gameplay/general/max_tasks"] = "4" })
-	if deliver then deliver(payload, 0) end
+	-- the decider's settings come: its scope of coop.sync changes, the client reads it at its next update
+	fake_sync.as(hm, function() hm.sync.set("session", "settings.o.gameplay.1", { ["gameplay/general/max_tasks"] = "4" }) end)
+	fake_sync.pump()
+	W.run(500)
+	local deliver = cs and cs.host_value("options", "gameplay/general/max_tasks") == "4"
 	local heard = W.restarts() - before
 	W.run(60000)
 	local list = W.artefact_offers()
@@ -280,7 +287,7 @@ for _, set in ipairs(modes.names()) do
 
 	if set ~= "none" then
 		local c = host_settings_while_counting(set)
-		check(c.cs and c.delivered, p .. "coop_settings loaded on the client, its settings handler registered")
+		check(c.cs and c.delivered, p .. "coop_settings loaded on the client, the decider's settings taken from coop.sync")
 		check(c.counting, p .. "the lesson counts down when the host's settings come")
 		check(c.heard == 0, p .. "the host's settings do not restart NPE")
 		check(c.count == 1 and c.stuck == 0, p .. "the lesson is offered once and the offer closes")

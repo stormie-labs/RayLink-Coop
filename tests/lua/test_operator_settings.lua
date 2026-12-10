@@ -287,6 +287,9 @@ local sc = load_script_file("coop_game_schema")
 local rc = load_script_file("coop_game_record")
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_script_file("coop_mode"), load_script_file)
+load_script_file("coop_option_class")
+load_script_file("coop_option_choice")
+install_sync_stubs(coop, { session = true }) -- coop.sync of the world server: the settings' scope "session"
 local cs = load_script_file("coop_settings")
 local gs = load_script_file("coop_game_settings")
 load_script_file("coop_economy_core")
@@ -382,11 +385,8 @@ check(card_of(REC.id) and card_of(REC.id).values["o|alife/event/emission_frequen
 check(OPTION_CHANGES >= 1, "the server's scripts hear on_option_change, as after a change of the host's")
 NOW = NOW + 300
 SendScriptCallback("actor_on_update")
-local told = false
-for _, s in ipairs(SENT) do
-	if s.name == "coop_set" and s.payload:find("emission_frequency", 1, true) and s.payload:find("48", 1, true) then told = true end
-end
-check(told, "the players are told (coop_set delta)")
+local shared = coop.sync.get("session", "settings.o.alife.1")
+check(shared and shared["alife/event/emission_frequency"] == "48", "the players are told (the settings' scope of coop.sync)")
 
 ok = gs.operator_set("c|coop_revive_health", "0.50", 1)
 check(ok == true and gs.active().values["c|coop_revive_health"] == "0.5" and GAME.cvars and GAME.cvars.coop_revive_health == "0.5",
