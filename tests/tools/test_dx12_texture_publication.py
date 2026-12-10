@@ -98,7 +98,16 @@ struct Device {
         return S_OK;
     }
     struct {
-        unsigned calls{};
+        unsigned calls{}, immediateCalls{};
+        HRESULT LoadImmediate(Device&, void* p, u32 length, int lod, UINT64& bytes, Image** dest) {
+            assert(length==sizeof(int) && lod==2 && *static_cast<int*>(p)==37);
+            ++immediateCalls;
+            if (badDecode || badUpload) return E_FAIL;
+            bytes=byteCount;
+            *dest=&testImage;
+            ++testImage.refs;
+            return S_OK;
+        }
         HRESULT Load(Device&,dx12::scene::StagedImage& src,Image** dest) {
             assert(src.data==37);
             ++calls;
@@ -174,6 +183,7 @@ int main() {
     RImplementation.o.no_ram_textures=true;
     CTexture immediate;
     assert(immediate.LoadMaterial() && !immediate.staged && FS.closes==5);
+    assert(device.images.immediateCalls==3 && device.images.calls==2);
     assert(!immediate.flags.bLoadedAsStaging && immediate.flags.MemoryUsage==(1u<<27)-1);
     assert(immediate.surface_borrow()==&testImage && testImage.refs==1);
     immediate.surface_set(nullptr);
