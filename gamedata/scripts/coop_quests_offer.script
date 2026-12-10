@@ -180,6 +180,18 @@ end
 -- Host, inside with_talk: the offer of one task (vars it made, lines it drew).
 local function capture(tid)
 	local d = { msgs = {} }
+	if coop_alpha_quests.objective_kind(tid) == "stash" then
+		local offer = coop_alpha_quests.offer_stash()
+		d.vars = offer and { [tid] = offer } or {}
+		if offer then
+			cap.msgs, cap.on = d.msgs, true
+			local caption = game.translate_string(r_str(tid, "title"))
+			local text = game.translate_string("st_location") .. " " .. game.translate_string(offer.lvl_target)
+			cap_msg(caption, text, r_str(tid, "icon"), "iconed_answer_item")
+			cap.msgs, cap.on = nil, false
+		end
+		return d
+	end
 	cap.msgs = d.msgs
 	local on_jd = r_str(tid, "on_job_descr")
 	if on_jd then
@@ -461,6 +473,16 @@ local function offer_here(t, from, relayed)
 		return refuse("error")
 	end
 	if not list then return refuse("error") end
+	if coop_alpha_quests.enabled() then
+		local accepted = {}
+		for _, id in ipairs(list) do
+			local offer = data[id] or {}
+			if coop_tasks_requests.objective_offer_available(id, offer.vars, offer.bounty) then
+				accepted[#accepted + 1] = id
+			end
+		end
+		list = accepted
+	end
 	local far = over_far_view()
 	-- an empty list made over the far view is no answer to his machine, which makes this
 	-- NPC's offers itself (client_on_offer): as after a refusal, an older offer of the NPC kept for him is no longer what his dialog
@@ -755,7 +777,7 @@ local function patch_client()
 				empty_table(list)
 			end
 			for _, tid in ipairs(o.list) do
-				if ti[tid] == nil then list[#list + 1] = tid end
+				if ti[tid] == nil and coop_alpha_quests.allows(tid) then list[#list + 1] = tid end
 			end
 			if o.board_npc then o.board_list = list end
 			stats.used = stats.used + 1
@@ -986,8 +1008,7 @@ local function categories()
 	if fetch_cats ~= nil then return fetch_cats or nil end
 	fetch_cats = false
 	local ok, cats = pcall(function()
-		local f = rawget(_G, "ini_file")
-		local ini = type(f) == "function" and f("items\\settings\\fetch_list.ltx") or nil
+		local ini = ini_file("items\\settings\\fetch_list.ltx")
 		if not ini then return nil end
 		local out = {}
 		for i = 0, ini:line_count("fetch_list") - 1 do

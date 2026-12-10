@@ -72,6 +72,15 @@ local function task_record(id, tsk, vars)
 	if not ok then report("task state " .. id, err) end
 	local b = bounties()
 	if b and type(b[id]) == "number" then rec.bt = b[id] end
+	local stash = coop_alpha_quests.stash_objective(id)
+	local audience = stash and host.aud_rec(id)
+	if audience and not audience.fin then
+		local characters = {}
+		for character in pairs(audience.inn) do characters[#characters + 1] = character end
+		table_sort(characters)
+		rec.acl = table_concat(characters, ",")
+		rec.ai, rec.ab = stash.item, stash.box
+	end
 	local v = pack(vars or task_vars(id), true)
 	if v ~= "" then rec.v = v end
 	local s = pack(rec)
@@ -449,6 +458,8 @@ end
 
 local function forget_task(tm, id)
 	tm.task_info[id] = nil
+	coop_alpha_quests.map_stash_state(id)
+	coop_alpha_quests.dialog_entry(id, false)
 	cl.recv[id] = nil
 	clear_vars(id)
 	local ok, err = pcall(mirror_multifetch, id, false)
@@ -532,12 +543,20 @@ function client_apply_state(s)
 		local asked = stub_data(tm.task_info[id])
 		local not_given = rec.r ~= nil and asked ~= nil and asked.pending_at ~= nil
 		forget_task(tm, id)
+		if coop_alpha_quests.enabled() and rec.a and coop_alpha_quests.template_of(rec.a) == id then
+			if cl.want_active and cl.want_active.id == id then cl.want_active.id = rec.a end
+		end
 		if not_given then
 			local ok, err = pcall(client_not_given, id, asked)
 			if not ok then report("not given " .. id, err) end
 		end
 		return
 	end
+	if coop_alpha_quests.enabled() and coop_alpha_quests.template_of(id) then
+		coop_alpha_quests.install_task_ini()
+		coop_alpha_quests.dialog_entry(id, true)
+	end
+	coop_alpha_quests.map_stash_state(id, rec.ai, rec.ab, rec.acl)
 	cl.recv[id] = s
 	local stub = tm.task_info[id]
 	local data = stub_data(stub)

@@ -86,7 +86,18 @@ end
 -------------------------------------------------------------------------------
 -- Giver (any machine): the engine's host ledger does the rest
 -------------------------------------------------------------------------------
+local function may_give(peer)
+	if not (api and api.levels and api.levels.split and api.levels.split()) then return true end
+	local hud = rawget(_G, "coop_core_hud") or coop_core_hud
+	local members = hud and hud.party_peers and hud.party_peers()
+	if not (members and members[peer]) then return false end
+	local me = core.position_of_id(0)
+	local target = core.player(peer)
+	return me and target and target.obj and target.pos and core.dist(me, target.pos) <= (core.rule("give_radius") or 5)
+end
+
 function give_money(peer, amount)
+	if not may_give(peer) then return false end
 	if not (core.live() and db.actor) then return false end
 	if not core.rule("money_transfer") then
 		core.tip(coop_util.tr("st_coop_eco_money_off", "Money transfers are off in this session."))
@@ -488,7 +499,7 @@ local function refresh_slots()
 	local list = core.players()
 	local most = slots_max() or #list
 	for _, p in ipairs(list) do
-		if not p.is_self then
+		if not p.is_self and may_give(p.id) then
 			if #money_slots < most then money_slots[#money_slots + 1] = { peer = p.id, nick = p.nick } end
 			if #slots < most and p.obj and p.pos and me and core.dist(me, p.pos) <= radius then
 				slots[#slots + 1] = { peer = p.id, nick = p.nick, avatar_id = p.avatar_id }

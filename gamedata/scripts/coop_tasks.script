@@ -265,6 +265,18 @@ function recipient(id)
 	return r or 0
 end
 
+function detach_alpha_quest_member(id, replacement)
+	if replacement then
+		host.taker_char[id] = replacement
+		host.taker[id] = peer_for_character(replacement)
+		return
+	end
+	local tm = tmgr()
+	if not (tm and tm.task_info and tm.task_info[id]) then return false end
+	tm:set_task_cancelled(id)
+	return true
+end
+
 function taker(id)
 	return host.taker[id] or 0
 end
@@ -333,6 +345,8 @@ end
 -- turn-in is its level's logic, whose facts the world server has not: not judged by the world server's own check.
 function host_state_verdict(id, st, from, bridge, timed_out, explicit)
 	if not world_active() or type(id) ~= "string" or type(from) ~= "number" then return true end
+	-- Instanced fetch tasks are turned in through the Lua dialog request with server-side checks.
+	if st == 2 and coop_alpha_quests.enabled() and coop_alpha_quests.template_of(id) then return false end
 	local tm = tmgr()
 	if not (tm and tm.task_info and tm.task_info[id] ~= nil) then return true end -- no Lua task: nothing of ops.complete to ask
 	if st == 2 then
@@ -514,6 +528,10 @@ local function patch_task_manager()
 
 	patch_method("give_task", function(orig)
 		return function(self, id, giver, ...)
+			if not coop_alpha_quests.allows(id) then
+				if id ~= nil then host.taker_note[id] = nil end
+				return
+			end
 			if is_local(id) then return orig(self, id, giver, ...) end
 			if coop_mode.follows_world() then
 				if not client_live() then return end -- loading the host's world: the host has it already
@@ -523,6 +541,7 @@ local function patch_task_manager()
 				return
 			end
 			if world_active() and type(id) == "string" then
+				if coop_alpha_quests.enabled() and not coop_alpha_quests.template_of(id) then return end
 				-- split levels: may this player take it (coop_conditions_stock.may_take)? A give for a player - his Lua request (ops.give
 				-- asked already) or the engine's TaskReqGive (coop_story_tasks.cpp host_on_task_give: lua_note "taker", then this) - is
 				-- asked before anything of it is made; a script's give for nobody is not the storyline's to refuse.
@@ -555,10 +574,13 @@ local function patch_task_manager()
 				host.rep_party[id] = participant_ids()
 				-- split levels: who sees the task, decided now, before the stock give, so its first message already goes by it
 				local aud = task_audience()
+				local audience_ready = false
 				if aud and aud.on_give then
-					local ok, err = pcall(aud.on_give, id, giver, host.taker_char[id])
-					if not ok then report("task audience " .. id, err) end
+					local ok, result = pcall(aud.on_give, id, giver, host.taker_char[id])
+					if not ok then report("task audience " .. id, result) end
+					audience_ready = ok and result == true
 				end
+				if coop_alpha_quests.enabled() and not audience_ready then return end
 				-- the engine makes every new task the active one: a task another player took leaves the host's alone
 				local keep = nil
 				if host.taker[id] ~= 0 then keep = select(2, coop_tasks_mirror.active_task(self)) end
@@ -835,7 +857,7 @@ function save_effects(m_data)
 			wait[key] = list
 		end
 	end
-	m_data.coop_task_fx = { seq = host.fx_seq, wait = wait, characters = host.char_of,
+	m_data.coop_task_fx = { quest_seq = host.quest_seq, seq = host.fx_seq, wait = wait, characters = host.char_of,
 		takers = host.taker, taker_char = host.taker_char, participants = host.participants, rep_party = host.rep_party,
 		failure_participants = host.failure_participants, map_seen = host.map_seen, fines = host.fines }
 end
@@ -846,6 +868,7 @@ function load_effects(m_data)
 		return
 	end
 	local saved = m_data.coop_task_fx
+	host.quest_seq = saved and saved.quest_seq or 0
 	host.fx_seq = saved and saved.seq or 0
 	host.fx_wait = saved and saved.wait or {}
 	host.char_of = saved and saved.characters or {}
@@ -900,6 +923,16 @@ function on_game_start()
 	if not host.patched then
 		host.patched = true
 		local steps = {
+			{ "alpha quest config", function()
+				if coop_alpha_quests.enabled() then coop_alpha_quests.install_task_ini() end
+			end },
+			{ "alpha combat objectives", function()
+				if coop_alpha_quests.enabled() and coop_mode.decides_world() then
+					coop_alpha_quests.patch_combat()
+					coop_alpha_quests.patch_stash()
+				end
+			end },
+			{ "alpha quest prerequisites", coop_alpha_quests.patch_prerequisites },
 			{ "task_manager", patch_task_manager },
 			{ "task news", coop_tasks_news.patch_task_news },
 			{ "rewards", coop_tasks_rewards.patch_rewards },

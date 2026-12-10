@@ -1,0 +1,94 @@
+local RADIUS = 20
+local KEY = DIK_keys.DIK_F10
+local SOUND = "proximity_test\\beep"
+local REQUEST = "proximity_test.beep_request"
+local EFFECT = "proximity_test.beep"
+
+local beep
+
+local function on_beep_request(peer)
+    if not coop.is_host() or not coop.is_live() then
+        return false, "host session is not ready"
+    end
+
+    local speaker = db.actor
+    if peer ~= coop.self_id() then
+        local avatar_id = coop.avatar_of(peer)
+        speaker = avatar_id and avatar_id > 0 and level.object_by_id(avatar_id)
+    end
+    if not speaker then
+        return false, "speaker is not on the host's map"
+    end
+
+    local pos = speaker:position()
+    return coop.sync.broadcast(EFFECT, {
+        speaker = peer,
+        x = pos.x,
+        y = pos.y,
+        z = pos.z
+    }, { pos = pos, radius = RADIUS })
+end
+
+local function on_beep(args)
+    if not db.actor or not coop.is_live() or args.speaker == coop.self_id() then
+        return
+    end
+
+    local pos = vector():set(args.x, args.y, args.z)
+    local distance = db.actor:position():distance_to(pos)
+    if distance > RADIUS then return end
+
+    if not beep then
+        if not getFS():exist("$game_sounds$", SOUND .. ".ogg") then
+            printf("[proximity-sound] missing %s.ogg", SOUND)
+            return
+        end
+        beep = sound_object(SOUND)
+    end
+
+    -- Play locally without triggering RayLink's automatic script sound relay.
+    beep:play_no_feedback(nil, sound_object.s3d, 0, pos, 1, 1)
+    printf("[proximity-sound] playing peer %d at %.1f m", args.speaker, distance)
+end
+
+local function on_answer(ok, result)
+    if ok then
+        printf("[proximity-sound] host accepted F10")
+    else
+        printf("[proximity-sound] host refused: %s", tostring(result))
+    end
+end
+
+local function on_key_press(dik)
+    if dik ~= KEY or not db.actor or not coop.is_live() then return end
+    if Check_UI and Check_UI() then return end
+
+    local ok, why = coop.sync.request(REQUEST, {}, on_answer)
+    if not ok then
+        printf("[proximity-sound] request failed: %s", tostring(why))
+    end
+end
+
+function on_game_start()
+    if not coop or not coop.sync then
+        printf("[proximity-sound] coop.sync is unavailable")
+        return
+    end
+
+    if not coop.is_client() then
+        local ok, why = coop.sync.handler(REQUEST, on_beep_request)
+        if not ok then
+            printf("[proximity-sound] host handler failed: %s", tostring(why))
+        end
+        coop.sync.limit(REQUEST, 2, 1)
+    end
+
+    local ok, why = coop.sync.on(EFFECT, on_beep)
+    if not ok then
+        printf("[proximity-sound] sound handler failed: %s", tostring(why))
+        return
+    end
+
+    RegisterScriptCallback("on_key_press", on_key_press)
+    printf("[proximity-sound] loaded, press F10 in game")
+end

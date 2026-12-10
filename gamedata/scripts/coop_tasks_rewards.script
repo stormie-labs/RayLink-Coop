@@ -234,8 +234,17 @@ local function split_money(n, give)
 	local list = { host.ctx.rcpt }
 	if host.ctx.share then
 		list = {}
-		for _, peer in ipairs(online_peers()) do -- a task with an audience: only those who see it
-			if host.aud_sees(host.ctx.task, peer) then list[#list + 1] = peer end
+		local rec = host.ctx.aud
+		if rec and rec.k == "alpha_party" then
+			for c in pairs(rec.inn) do
+				local peer = peer_for_character(c)
+				if peer ~= nil then list[#list + 1] = peer end
+			end
+			table.sort(list)
+		else
+			for _, peer in ipairs(online_peers()) do
+				if host.aud_sees(host.ctx.task, peer) then list[#list + 1] = peer end
+			end
 		end
 		if #list == 0 then list[1] = host.ctx.rcpt end
 	end
@@ -389,13 +398,23 @@ function host_task_callback(orig, tsk, state)
 	local cancelled = is_task(rtask) and rtask.cancelled_by_actor == true
 	host.finisher[id] = nil
 	local mode = state == task.completed and reward_mode() or 0
-	local share = mode ~= 0
-	local everyone = mode == EVERYONE_SHARED or mode == EVERYONE_FULL
+	local audience = host.aud_rec(id)
+	local alpha = audience and audience.k == "alpha_party"
+	local share = mode ~= 0 or (alpha and state == task.completed)
+	local everyone = not alpha and (mode == EVERYONE_SHARED or mode == EVERYONE_FULL)
 	-- Also for the host's own task (rcpt 0): without the reward scope the story wrapper
 	-- (coop_quests_story) took its on_complete rewards for a story condlist and paid every client too
 	local prev = host.ctx
 	host.ctx = { task = id, rcpt = rcpt, share = share, by = by, cancelled = cancelled, owner = owner }
-	host.ctx.aud = host.aud_rec(id)
+	host.ctx.aud = audience
+	if alpha and state == task.completed and not coop_alpha_quests.reward_to_submitter() then
+		local candidates = {}
+		for c in pairs(audience.inn) do
+			local peer = peer_for_character(c)
+			if peer ~= nil and recipient_body(peer) then candidates[#candidates + 1] = peer end
+		end
+		if #candidates > 0 then host.ctx.item_recipient = candidates[math.random(#candidates)] end
+	end
 	host.ctx.character = (swapped or by == nil) and host.taker_char[id] or character_of(rcpt)
 	if not cancelled then
 		if state == task.fail then
@@ -444,6 +463,7 @@ function host_task_callback(orig, tsk, state)
 		ok, err = pcall(qc.with_target, about, 0, id, stock_end, tsk, state)
 	end
 	host.ctx = prev
+	coop_alpha_quests.clear_stash(id)
 	group_lines(this)
 	host.given_by[id] = nil
 	if not ok then
@@ -607,7 +627,7 @@ function patch_rewards()
 			if host.ctx and host.ctx.group and not host.ctx.returns and is_my_actor(obj) and coop_reward_group.shareable(section) then
 				return give_to_group(create, section, t)
 			end
-			local peer = reward_peer()
+			local peer = (host.ctx and not host.ctx.returns and host.ctx.item_recipient) or reward_peer()
 			if peer and is_my_actor(obj) then
 				local o = recipient_body(peer)
 				if o then return create(section, o, t) end
@@ -786,6 +806,9 @@ function patch_rewards()
 		_G.CreateTimeEvent = function(ev_id, act_id, timer, f, ...)
 			if host.ctx and type(f) == "function" then
 				local c, f0, returns = host.ctx, f, host.ctx.returns
+				if c.aud and c.aud.k == "alpha_party" and act_id == "delay_reward" then
+					act_id = act_id .. ":" .. c.task
+				end
 				f = function(...)
 					local prev = host.ctx
 					host.ctx = c
