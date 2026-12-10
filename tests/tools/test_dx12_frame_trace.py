@@ -67,6 +67,12 @@ def test_frame_trace():
         assert [r["lua_gc_steps"] for r in rows[:2]] == [2, 0]
         assert rows[0]["lua_gc_steps_us"] > rows[0]["lua_gc_step_max_us"] > 0
         assert rows[1]["lua_gc_steps_us"] == rows[1]["lua_gc_step_max_us"] == 0
+        assert 1 <= rows[0]["lua_gc_peak_step"] <= 2
+        assert rows[0]["lua_gc_peak_end"] > rows[0]["lua_gc_peak_start"]
+        assert rows[0]["lua_gc_cycle_end"] >= rows[0]["lua_gc_peak_end"]
+        assert rows[0]["lua_gc_cycle_bytes"] == 123456
+        assert rows[1]["lua_gc_cycle_bytes"] == -1
+        assert rows[1]["lua_gc_peak_step"] == rows[1]["lua_gc_cycle_end"] == 0
         assert rows[1]["opaque_pso_creates"] == 0
         assert rows[2]["opaque_pso_creates"] == -1
         for field, value in (("draw_commands", 11), ("target_prepares", 3), ("target_binds", 2),
@@ -206,6 +212,18 @@ int main(){
 LEVEL = r"""
 #undef RAYLINK_DX12
 #include "../../xrEngine/frame_move_trace.h"
+int heapReads = 0;
+enum { LUA_GCCOUNT, LUA_GCCOUNTB };
+struct State {
+    State& script_engine() { return *this; }
+    State* lua() { return this; }
+};
+State& ai() { static State state; return state; }
+int lua_gc(State*, int query, int) {
+    ++heapReads;
+    return query == LUA_GCCOUNT ? 120 : 576;
+}
+#include "../../xrGame/coop/coop_lua_heap_trace.inl"
 int receive() {
     int calls = 0;
     RL_MOVE_CALL(ClientReceive, ++calls);
@@ -227,6 +245,7 @@ struct {
     void update_path(string_path& path, const char*, const char* name) { strcpy_s(path, name); }
 } FS;
 #include "../../xrEngine/frame_trace_output.h"
+extern int heapReads;
 using namespace dx12::trace;
 namespace dx12 {
 struct FakeGpu {
@@ -358,6 +377,9 @@ int main() {
     c.Receive(old, gpu);
     assert(next->ticket != old && !next->gpu.submission);
 
+    int disabledCalls = 0;
+    assert(RL_LUA_STEP(++disabledCalls) == 1 && disabledCalls == 1 && heapReads == 0);
+
     // Drive the real exporter to capacity with a one-frame delay and an
     // unmatched last submission. Feed its CSV straight to the Python reader.
     assert(capture.Request());
@@ -393,9 +415,10 @@ int main() {
             wait.ticks -= seed;
             row->move[unsigned(MovePart::SpawnSort)].Add(0);
             RL_MOVE_CALL(LevelInherited, (void)0);
+            Span gc(Part::LuaGC);
             for (int i = 0; i < 2; ++i) {
                 const int result = RL_LUA_STEP((Sleep(1), i));
-                assert(result == i);
+                assert(result == i && heapReads == 2*i);
             }
         }
         assert(!activeMove && receive() == 1);
