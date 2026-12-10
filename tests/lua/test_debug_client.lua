@@ -151,6 +151,8 @@ axr_main = { config = config_stub() }
 -- the cursor in the 1024 x 768 UI space, and the mouse events of a window
 CURSOR = { x = 0, y = 0 }
 function GetCursorPosition() return { x = CURSOR.x, y = CURSOR.y } end
+CURSOR_PUT = {} -- every SetCursorPosition: a window built again puts the cursor back where it was
+function SetCursorPosition(p) CURSOR_PUT[#CURSOR_PUT + 1] = { x = p.x, y = p.y } end
 ui_events.WINDOW_LBUTTON_DOWN, ui_events.WINDOW_LBUTTON_UP, ui_events.WINDOW_MOUSE_MOVE = 61, 62, 63
 ui_events.WINDOW_LBUTTON_DB_CLICK = 64
 RENDERER = "renderer_r4"
@@ -405,9 +407,13 @@ click(w, "btn_server_toggle")
 check(CONSOLE[1] == "coop_debug on", "operator: the button runs the console command coop_debug on (" .. tostring(CONSOLE[1]) .. ")")
 check(w.state_word == EN.st_coop_dbg_state_pending, "operator: waiting for the server after the click")
 DEBUG.on, DEBUG.source = true, 2
+local before_on = w
+CURSOR.x, CURSOR.y, CURSOR_PUT = 412, 300, {}
 fire("coop_debug_changed", true, 2)
 w = dui.window()
-check(w ~= nil and w.state_word == EN.st_coop_dbg_state_on, "the new state rebuilds the open window: on")
+check(w ~= nil and w ~= before_on and w.state_word == EN.st_coop_dbg_state_on, "the new state rebuilds the open window: on")
+check(#CURSOR_PUT == 1 and CURSOR_PUT[1].x == 412 and CURSOR_PUT[1].y == 300,
+	"the window built again puts the cursor back where it was")
 check(table.concat(w:page_ids(), ",") == "overview,spawn,npc,levels,favs,target,me,world,help",
 	"on: overview, items, npc, levels, favourites, target, me, world, help (" .. table.concat(w:page_ids(), ",") .. ")")
 click(w, "btn_server_toggle")
@@ -641,6 +647,30 @@ modes.each(coop_mode, function(mode)
 		check(client.flag_on("invis"), tag .. ": invisible as the server's row says")
 		FLAGS, ACTOR = 0, 7
 		check(not client.flag_on("invis"), tag .. ": the actor's bits never say invisible")
+		-- no needs and no part wear: personal flags of the server's row, asked of the server like invisibility
+		REQUESTS = {}
+		FLAGS, ACTOR = 0, 0
+		click(wm, "btn_act_no_needs")
+		click(wm, "btn_act_no_part_wear")
+		check(#REQUESTS == 2 and REQUESTS[1].name == "coop.dbg.self" and REQUESTS[1].args.cmd == "no_needs"
+			and REQUESTS[1].args.on == true and REQUESTS[2].args.cmd == "no_part_wear" and REQUESTS[2].args.on == true,
+			tag .. ": no needs and no part wear are asked of the server, for him")
+		check(not client.flag_applies("no_needs") and not client.flag_applies("no_part_wear"), tag .. ": not on before the row says so")
+		local long, short = flag_row(wm, "no_needs").name, flag_row(wm, "god").name
+		check(type(long.w) == "number" and type(short.w) == "number" and long.w > short.w,
+			tag .. ": a longer flag name widens its row (" .. tostring(long.w) .. " > " .. tostring(short.w) .. ")")
+		-- the row says both: the open window is bound again in place (same window, no cursor put), the page says on
+		FLAGS, CURSOR_PUT = 24, {}
+		fire("coop_debug_changed", true, 2)
+		check(dui.window() == wm and #CURSOR_PUT == 0, tag .. ": a change of his flags keeps the same window and the cursor")
+		check(flag_row(wm, "no_needs").state.text == EN.st_coop_dbg_flag_on and flag_row(wm, "no_part_wear").state.text
+			== EN.st_coop_dbg_flag_on, tag .. ": and the page says both are on")
+		check(client.flag_applies("no_needs") and client.flag_applies("no_part_wear") and not client.flag_applies("invis"),
+			tag .. ": the effects are due on his machine")
+		SESSION = false
+		check(not client.flag_applies("no_needs"), tag .. ": outside a session no effect is due")
+		SESSION = true
+		FLAGS = 0
 		-- the debug off: the window has no "Me" page, but the own god still goes off on this machine, and nothing asks the server
 		REQUESTS, PARK_CALLS = {}, 0
 		DEBUG.on = false

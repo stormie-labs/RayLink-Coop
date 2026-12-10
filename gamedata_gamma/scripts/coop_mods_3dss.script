@@ -11,6 +11,8 @@
 -- the reticle profiles (z_3dss_reticle_profiles) are each player's own records of coop_mods_pdata.
 -- The camo a weapon wears (z_3dss_gamma_camo_system select_camo, assign_drop_camo for an NPC's gun) is an item rider of
 -- coop_mods_item_state (coop_weapon_camo): it travels with the weapon, its save and its clones.
+-- A player's own debug flag no_part_wear (coop_debug_client.flag_applies): his shots skip the extra part wear of a
+-- suppressor (z_3dss_silencer_parts_wear_patch on the shooter's machine reads its multiplier as 1).
 
 local api = rawget(_G, "coop")
 local THERMAL, SILENCER = "z_3dss_thermal_battery", "z_3dss_silencer_condition"
@@ -602,9 +604,24 @@ local function reticles(module)
 	pdata.register("z_3dss_reticle_profiles", { prime = { "z_3dss_reticle_profiles" } })
 end
 
+-- The extra wear of a suppressor is its multiplier above 1 (z_3dss_silencer_parts_wear_patch asks the silencer's module on
+-- every shot, and nothing else asks it): his own flag no_part_wear makes it 1, the patch then wears nothing.
+local function guard_part_wear()
+	local mod = core.mod(SILENCER)
+	local label = SILENCER .. ".get_parts_wear_multiplier"
+	if not core.wrap(mod, "<script>", label, nil, SILENCER, OPTIONAL) then return end
+	core.wrap(mod, "get_parts_wear_multiplier", label, function(orig)
+		return function(...)
+			if coop_debug_client.flag_applies("no_part_wear") then return 1 end
+			return orig(...)
+		end
+	end, SILENCER, REQUIRED)
+end
+
 function on_game_start()
 	core.install("item_state", "mods", install_rider)
 	if not api then return end
+	core.install("debug", "part wear", guard_part_wear)
 	core.install("xchg_3dss", "item keys", declare_item_keys)
 	core.install("xchg_3dss", "scope prefs", install_scope_prefs)
 	install("z_3dss_gamma_camo_system", camo)
@@ -614,4 +631,4 @@ function on_game_start()
 	core.install("xchg_3dss", "actor update", function() RegisterScriptCallback("actor_on_update", update) end)
 end
 
-_test = { install_rider = install_rider }
+_test = { install_rider = install_rider, guard_part_wear = guard_part_wear }

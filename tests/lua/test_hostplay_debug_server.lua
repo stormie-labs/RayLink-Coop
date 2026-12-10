@@ -139,6 +139,11 @@ do
 	local ok = ask(H, "coop.dbg.self", 3, { v = 1, cmd = "god", on = true })
 	local s = H.dbg.set and H.dbg.set[1]
 	check(ok == true and s and s.peer == 3 and s.t.god == true, "god: coop.debug.set_flags(3, {god = true})")
+	for i, flag in ipairs({ "no_needs", "no_part_wear" }) do
+		ok = ask(H, "coop.dbg.self", 3, { v = 1, cmd = flag, on = true })
+		s = H.dbg.set[1 + i]
+		check(ok == true and s and s.peer == 3 and s.t[flag] == true, flag .. ": coop.debug.set_flags(3, {" .. flag .. " = true}), his own row")
+	end
 	ok = ask(H, "coop.dbg.self", 3, { v = 1, cmd = "money", a = 50000 })
 	local g = H.grants[1]
 	check(ok == true and g and g[1] == 3 and g[2] == 50000, "money: coop.money_grant(3, 50000)")

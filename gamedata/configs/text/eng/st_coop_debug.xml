@@ -469,6 +469,12 @@
 	<string id="st_coop_dbg_a_invis">
 		<text>Invisible to AI</text>
 	</string>
+	<string id="st_coop_dbg_a_no_needs">
+		<text>No hunger, thirst or sleep</text>
+	</string>
+	<string id="st_coop_dbg_a_no_part_wear">
+		<text>No weapon-part wear</text>
+	</string>
 	<string id="st_coop_dbg_a_money_10k">
 		<text>+10 000 RU</text>
 	</string>

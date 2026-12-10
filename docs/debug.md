@@ -44,7 +44,7 @@ the crosshair and the target stay in sight, the mouse cursor is free, and you ca
 | Levels | Every level by its name; "Go to the level" (the server's rules of moving decide, story levels together). |
 | Favourites | What you starred in Items, NPC and Levels ("Favourite" in the details pane). |
 | Target | For the object under the crosshair: kill, wound, refresh a trader's goods, delete, clear the inventory; attitude to you; goodwill to you or to its squad; its squad's faction (picked from the list); make its squad your companions. |
-| Me | God mode, unlimited ammo, invisible to AI; money +10k / +100k / +1M; teleport to the crosshair point or to any player; basic kit, test squad. |
+| Me | God mode, unlimited ammo, invisible to AI, no hunger, thirst or sleep, no weapon-part wear; money +10k / +100k / +1M; teleport to the crosshair point or to any player; basic kit, test squad. |
 | World | +1 / 3 / 6 / 12 hours, set the hour, time speed x1-x50, 6 weather presets, emission and psi-storm, respawns on/off, delete common squads, open routes, articles and notes, give or take an info portion. |
 | Help | What every page offers, the window and the console syntax. |
 
@@ -59,6 +59,7 @@ shown in full with the server's reason. Dangerous actions (delete, clear invento
 | Time, weather, emission, psi-storm, respawns, routes, articles, info portions, deleting squads | the server | the whole world, every player |
 | Money, items to the inventory, basic kit, teleport, level change | the server | only the player who asked |
 | God mode, unlimited ammo, invisible to AI | the server | only the player who turned it on |
+| No hunger, thirst or sleep; no weapon-part wear | the server keeps the switch, the player's own game applies it | only the player who turned it on |
 | Spawning items, NPCs, monsters, anomalies, a test squad | the server, at the point the player chose | everyone sees them |
 | Target actions (kill, delete, relations, …) | the server or the target's map server | everyone |
 
@@ -103,6 +104,7 @@ coop_dbg surge on=1
 | `release_common_squads` | — | delete the common squads |
 | `info` | `k=give/take i=` | give or take a world info portion |
 | `god`, `ammo`, `invis` | `on=1/0` | god mode, unlimited ammo, invisible to AI |
+| `no_needs`, `no_part_wear` | `on=1/0` | no hunger, thirst or sleep; your shots do not wear the parts of your weapon |
 | `money` | `a=` | money (up to ±1,000,000 at once) |
 | `basic_kit` | — | the 15 basic items |
 | `tp` | `x= y= z=` | teleport on your level |
