@@ -35,6 +35,8 @@
 	  section again and waits up to 3 s (from the hand-over) for those answers: only an answer to its own ask counts there. A
 	  report that answers no open ask of its sender is dropped (coop_trust check fetch_belt_fresh). A player whose
 	  belt is not known has no loose item that counts, and none is taken from him.
+	  A wait ends by the clock and by its event's frames together (WAIT_POLLS frames past its time): a process that stood still
+	  past the time has not had the answers and the moves of the frames it held yet.
 
 	Layer: the Core, no question of the mode. It runs where the mod's effects run (the process that ends tasks); the ask is
 	answered on a player's own machine (coop_mods_core side "player"), the report taken by the owner of the world data (side
@@ -47,7 +49,8 @@ local string_format, math_max = string.format, math.max
 
 local TAG = "fetch"
 local KEY = "delay_reward" -- the mod's timer (tasks_fetch.script fetch_reward_and_remove)
-local WAIT_MS = 3000 -- a hand-over waits this long (from the hand-over) for the belt reports it asked for, then for its items
+local WAIT_MS = 3000 -- a hand-over waits this long (from the hand-over) for the belt reports it asked for
+local WAIT_POLLS = 10 -- a wait ends only after this many frames of its event past its time
 local SCAN_MS = 250 -- a hand-over waiting for a record's new item walks this actor's inventory at most this often
 local ASK_MS = 2000 -- the readiness check asks a player about a section again after this long
 local READY_MS = 10000 -- a belt report counts for the readiness and hand-over checks this long
@@ -456,21 +459,32 @@ local function reserve(ho, id, how)
 	ho.take[id] = how
 end
 
--- Drops ho's reservations, and any of a hand-over whose event is gone (older than its wait can last); ho nil: only those.
+-- A hand-over waits this long (from the move) for the items it moved: a move that has not landed by then is taken for one that
+-- never does, and the item stays with its owner (see late).
+local LATE_MS = 60000
+
+-- Drops ho's reservations, and any of a hand-over whose event is gone (older than its waits can last); ho nil: only those.
 local function unreserve(ho)
 	for id, owner in pairs(reserved) do
-		if owner == ho or time_global() - (owner.gathered_at or 0) > 4 * WAIT_MS then reserved[id] = nil end
+		if owner == ho or time_global() - (owner.gathered_at or 0) > LATE_MS + 2 * WAIT_MS then reserved[id] = nil end
 	end
 end
 
 -- Items a hand-over moved that had not reached this actor when the mod's timer ran: id -> { owner = the character it came from,
 -- at, task }. The timer neither took nor paid for them, so they are still the owner's: one that lands here goes back to him
--- (return_late). No other hand-over chooses them meanwhile. Kept LATE_MS at most (a move that never lands leaves the item with
--- its owner anyway), MAX_LATE at most: past that an item is not followed, counted and logged.
-local LATE_MS = 60000
+-- (return_late). No other hand-over chooses them meanwhile. Kept LATE_MS at most, MAX_LATE at most: past that an item is not
+-- followed, counted and logged.
 local MAX_LATE = 256
 local late = {}
 local late_n = 0
+
+-- True when the wait of hand-over ho that started at `since` and lasts `ms` is over: its time is past and its event ran
+-- WAIT_POLLS frames since then (ho[key] counts them).
+local function over(ho, key, since, ms)
+	if time_global() - since < ms then return false end
+	ho[key] = (ho[key] or 0) + 1
+	return ho[key] >= WAIT_POLLS
+end
 
 local function free(item)
 	local ok, id = pcall(item.id, item)
@@ -506,7 +520,7 @@ local function move_from(h, ho, left)
 		if has_loose(h.obj, sec) then
 			stats.unknown = stats.unknown + 1
 			coop_mods_core.log(TAG, "hand-over %d of task %s: no fresh belt report from #%s in %d ms: his items of %s stay with him", ho.id,
-				ho.task, tostring(h.peer), WAIT_MS, sec)
+				ho.task, tostring(h.peer), time_global() - ho.at, sec)
 		end
 		return 0
 	end
@@ -768,9 +782,11 @@ function late_count() return late_n end
 -- The delayed reward of hand-over `ho`, when its reports are in: the take's check, the items brought, the mod's timer.
 -- The engine moves an item between inventories and makes a new one with events of a later frame (CScriptGameObject::TransferItem;
 -- a record's move is a release and a spawn), so the items brought are not in this actor in the frame of the move. The mod's timer
--- walks this actor: it runs once the items brought are here (false keeps the event for the next frame), at the latest WAIT_MS after
+-- walks this actor: it runs once the items brought are here (false keeps the event for the next frame), at the latest LATE_MS after
 -- the move, then with what came: it never takes another item in place of one that did not come. Run in the frame of the move, it
--- found none of them: no pay, or this process's own player's items taken in their place, and the items brought stayed here.
+-- found none of them: no pay, or this process's own player's items taken in their place, and the items brought stayed here. The
+-- task's other effects (its stash, the goodwill) ran at the hand-over: a payment that does not wait for the items on their way
+-- leaves the task without its money, and the items go back to their owner.
 local function finish(ho, f, ...)
 	ho.done = true
 	if not ho.sec then return f(...) end
@@ -793,12 +809,12 @@ local function finish(ho, f, ...)
 		gather(ho, need)
 	end
 	if a and not arrived(ho, a) then
-		if time_global() - ho.gathered_at < WAIT_MS then return false end
+		if not over(ho, "move_polls", ho.gathered_at, LATE_MS) then return false end
 		local missing = ho.respawn
 		for _ in pairs(ho.expect) do missing = missing + 1 end
 		stats.unarrived = stats.unarrived + missing
 		coop_mods_core.log(TAG, "hand-over %d of task %s: the items of %s brought did not all reach this actor in %d ms (%d missing): "
-			.. "only what came is handed over", ho.id, ho.task, ho.sec, WAIT_MS, missing)
+			.. "only what came is handed over", ho.id, ho.task, ho.sec, time_global() - ho.gathered_at, missing)
 	end
 	local before = a and units_all(a, ho.sec, multi) or 0
 	local res = { pcall(with_order, ho, f, ...) }
@@ -820,7 +836,7 @@ end
 -- then runs in its context.
 local function delayed(ho, f)
 	return function(...)
-		if not ho.gathered and ho.waiting > 0 and time_global() - ho.at < WAIT_MS then return false end
+		if not ho.gathered and ho.waiting > 0 and not over(ho, "ask_polls", ho.at, WAIT_MS) then return false end
 		return run_for(ho, finish, ho, f, ...)
 	end
 end
