@@ -1,4 +1,4 @@
-# ceiling: 93117
+# ceiling: 93116
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -2214,7 +2214,7 @@ S26|engine/src/xrGame/ui/UIActorMenuDeadBodySearch.cpp|@added|2
 S26|engine/src/xrGame/ui/UIActorMenuTrade.cpp|@added|13
 S26|engine/src/xrGame/ui/UIActorMenu_script.cpp|@added|2
 S26|engine/src/xrGame/ui/UICellCustomItems.cpp|@added|10
-S26|engine/src/xrGame/ui/UIDragDropListEx.cpp|@added|8
+S26|engine/src/xrGame/ui/UIDragDropListEx.cpp|@added|7
 S26|engine/src/xrGame/ui/UIGameTutorial.cpp|@added|37
 S26|engine/src/xrGame/ui/UIGameTutorial.h|@added|3
 S26|engine/src/xrGame/ui/UIInventoryUpgradeWnd.cpp|@added|11
