@@ -2,7 +2,7 @@ local expected = {
 	"coop_env", "srv.news_sample", "mods.bounty_t",
 	"coop.op.answer", "coop.dbg.run", "coop.dbg.note", "coop.dbg.say", "coop.dbg.order",
 	"coop_scorch", "mods.rf_freq_r", "coop_rep_map_ack", "npc.comp_recall",
-	"coop_set", "quests.far_do", "npc.comp_adopt", "npc.comp_drop",
+	"quests.far_do", "npc.comp_adopt", "npc.comp_drop",
 	"coop_brain", "coop_orders", "coop_dao", "coop_sl_news", "coop_fac",
 	-- S6 integration (A-S6-L-worldb): the player-facing news; a map server reports its news as core.news_up and only the
 	-- world turns it into core.news, so a bridge's core.news is refused before the relay rewrites its sender to 0 - on

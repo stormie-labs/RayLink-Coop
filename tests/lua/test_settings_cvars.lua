@@ -1,13 +1,14 @@
 -- G2-2: exercise the real settings snapshot, delta and overlay with distinct consoles.
 MODE = "host"
 dofile("tests/lua/support/stubs.lua")
+dofile("tests/lua/support/fake_sync.lua")
 load_coop_main()
 local encode, decode = coop_main.encode, coop_main.decode
 local modes = dofile("tests/lua/support/modes.lua")
 
 local CVAR = "g_progressive_stamina_cost"
 local PATH = "modded_exes/gameplay/gameplay_general/" .. CVAR
-local WIRE_KEY = "o|" .. PATH
+local SCOPE_KEY = "settings.o.modded_exes.1" -- coop_settings: the decider's stock options of the root modded_exes
 local SAVE_KEY = "coop_progressive_stamina_cost"
 
 local function load_script(w, name, optional)
@@ -25,12 +26,13 @@ local function load_script(w, name, optional)
 	return module
 end
 
-local function make_world(set, peer, cvar, saved, level_name, stash)
+-- machine: the fake_sync machine of this process (coop.sync)
+local function make_world(set, machine, cvar, saved, level_name)
+	local peer = machine.peer
 	local w = setmetatable({}, { __index = _G })
 	w._G = w
-	w.peer, w.level_name, w.cvar, w.state = peer, level_name, cvar, saved or {}
+	w.machine, w.peer, w.level_name, w.cvar, w.state = machine, machine.peer, level_name, cvar, saved or {}
 	w.active, w.now, w.sent, w.callbacks, w.handlers = set ~= "none", 100000, {}, {}, {}
-	w.stash = stash or {}
 	w.commands, w.config_saves, w.players = {}, {}, {}
 	w.db = { actor = {} }
 	w.printf = function() end
@@ -64,8 +66,7 @@ local function make_world(set, peer, cvar, saved, level_name, stash)
 			w.sent[#w.sent + 1] = { name = name, payload = payload, target = target }
 			return true
 		end,
-		stash_get = function(k) return w.active and w.stash[k] or nil end,
-		stash_set = function(k, v) w.stash[k] = v; return true end,
+		sync = machine.sync,
 		game = { set_cvars = function() error("the Lua adapter must not use the engine whitelist") end },
 	}
 	w.coop_main = {
@@ -107,6 +108,8 @@ local function make_world(set, peer, cvar, saved, level_name, stash)
 	end
 	modes.install(facade, set, answers)
 	load_script(w, "coop_mods_core")
+	load_script(w, "coop_option_class")
+	load_script(w, "coop_option_choice")
 	load_script(w, "coop_settings").on_game_start()
 	local adapter = load_script(w, "coop_settings_cvars", true)
 	if adapter then adapter.on_game_start() end
@@ -119,45 +122,27 @@ local function tick(w)
 	w.SendScriptCallback("actor_on_update")
 end
 
-local function receive(w, name, payload, peer)
-	for _, fn in ipairs(w.handlers[name] or {}) do fn(payload, peer) end
+-- the decider's value of the option in the scope it shares (coop.sync "session")
+local function shared_value(world)
+	local t = world.machine.sync.get("session", SCOPE_KEY)
+	return t and t[PATH]
 end
 
-local function deliver(from, ...)
-	local sent = from.sent
-	from.sent = {}
-	for _, to in ipairs({ ... }) do
-		for _, event in ipairs(sent) do
-			if event.target == -1 or event.target == to.peer then
-				receive(to, event.name, event.payload, from.peer)
-			end
-		end
-	end
-	return sent
-end
-
-local function wire_value(events, kind)
-	for _, event in ipairs(events) do
-		if event.name == "coop_set" then
-			local t = decode(event.payload)
-			if t._t == kind and t[WIRE_KEY] ~= nil then return t[WIRE_KEY] end
-		end
-	end
-end
-
-local function join(world, player)
-	tick(player)
-	deliver(player, world)
-	return deliver(world, player)
+-- the decider ticks, coop.sync delivers, the players tick: -> the decider's value in the scope
+local function share(world, ...)
+	tick(world)
+	fake_sync.pump()
+	for _, p in ipairs({ ... }) do tick(p) end
+	return shared_value(world)
 end
 
 local function hostplay()
-	local host = make_world("hostplay", 0, 1)
-	local client = make_world("hostplay", 1, 0)
+	local hm, cm = fake_sync.machines(2)
+	local host = make_world("hostplay", hm, 1)
+	local client = make_world("hostplay", cm, 0)
 	host.players = { { id = host.peer }, { id = client.peer } }
 	host.axr_main.config.data.options[PATH] = "0" -- stale AXR data must not be the source
-	local first = join(host, client)
-	check(wire_value(first, "full") == "1" and client.cvar == 1,
+	check(share(host, client) == "1" and client.cvar == 1,
 		"co-op join uses effective host 1 rather than stale AXR 0 or client 0")
 	check(host.axr_main.config.data.options[PATH] == "0" and client.axr_main.config.data.options[PATH] == nil,
 		"the existing settings channel does not write AXR on either player")
@@ -166,19 +151,21 @@ local function hostplay()
 	check(client.config_saves[1] == 0 and client.cvar == 1,
 		"the options menu saves the personal value while gameplay keeps the host rule")
 
-	receive(client, "coop_set", encode({ _t = "delta", [WIRE_KEY] = "0" }), 2)
-	check(client.cvar == 1, "a different player cannot send a world CVar")
-	receive(client, "coop_set", encode({ _t = "delta", [WIRE_KEY] = "0;cfg_save" }), 0)
-	check(client.cvar == 1, "a malformed world value cannot become a console command")
+	local refused = fake_sync.as(cm, function() return cm.sync.set("session", SCOPE_KEY, { [PATH] = "0" }) end)
+	fake_sync.pump()
+	tick(client)
+	check(refused == false and client.cvar == 1, "a player cannot set a world CVar (the scope is the decider's)")
+	local commands = #client.commands
+	fake_sync.as(hm, function() hm.sync.set("session", SCOPE_KEY, { [PATH] = "0;cfg_save" }) end)
+	fake_sync.pump()
+	tick(client)
+	check(client.cvar == 1 and #client.commands == commands, "a malformed world value cannot become a console command")
 
 	host.cvar = 0
-	tick(host)
-	check(wire_value(deliver(host, client), "delta") == "0" and client.cvar == 0,
-		"the next settings delta carries a live host change to 0")
+	check(share(host, client) == "0" and client.cvar == 0, "the next share carries a live host change to 0")
 	host.cvar = 1
-	tick(host)
-	check(wire_value(deliver(host, client), "delta") == "1" and client.cvar == 1,
-		"another host delta applies 1 without recapturing the personal value")
+	check(share(host, client) == "1" and client.cvar == 1,
+		"another share applies 1 without recapturing the personal value")
 
 	client.active = false
 	tick(client)
@@ -186,35 +173,35 @@ local function hostplay()
 end
 
 local function srv_world()
-	local world = make_world("srv_world", 0, 0, { [SAVE_KEY] = 1 })
-	local first = make_world("srv_world", 1, 0, nil, "escape")
-	local second = make_world("srv_world", 2, 1, nil, "escape")
+	local wm, m1, m2 = fake_sync.machines(3)
+	local world = make_world("srv_world", wm, 0, { [SAVE_KEY] = 1 })
+	local first = make_world("srv_world", m1, 0, nil, "escape")
+	local second = make_world("srv_world", m2, 1, nil, "escape")
 	world.players = { { id = first.peer, level = first.level_name }, { id = second.peer, level = second.level_name } }
-	local snap = join(world, first)
-	join(world, second)
-	check(wire_value(snap, "full") == "1" and first.cvar == 1 and second.cvar == 1,
+	check(share(world, first, second) == "1" and first.cvar == 1 and second.cvar == 1,
 		"server uses the stored world rule over its machine default for players on one map")
 	check(world.state[SAVE_KEY] == 1 and world.cvar == 1, "startup loads the stored rule into the world console")
 
 	second.level_name = "garbage"
 	world.players[2].level = second.level_name
 	world.cvar = 0 -- a local administration change on the world server
-	tick(world)
-	check(wire_value(deliver(world, first, second), "delta") == "0" and first.cvar == 0 and second.cvar == 0,
+	check(share(world, first, second) == "0" and first.cvar == 0 and second.cvar == 0,
 		"server distributes the changed rule to players on two distinct maps")
 	local saved = {}
 	world.SendScriptCallback("save_state", saved)
 	check(saved[SAVE_KEY] == 0, "the changed world rule is saved as 0")
-	local restarted = make_world("srv_world", 0, 1, saved)
-	check(wire_value(join(restarted, make_world("srv_world", 3, 1, nil, "garbage")), "full") == "0",
+	local rm, r1 = fake_sync.machines(2)
+	local restarted = make_world("srv_world", rm, 1, saved)
+	local joined = make_world("srv_world", r1, 1, nil, "garbage")
+	check(share(restarted, joined) == "0" and joined.cvar == 0,
 		"server restart uses the persisted 0 over a different machine default")
 
 	-- The actor is destroyed before the old Lua state is discarded on a map load.
 	second.SendScriptCallback("actor_on_net_destroy")
 	check(second.cvar == 1, "actor teardown restores the player's local console before a map load")
-	local reloaded = make_world("srv_world", 2, second.cvar, nil, "garbage", second.stash)
+	local reloaded = make_world("srv_world", m2, second.cvar, nil, "garbage")
 	tick(reloaded)
-	check(reloaded.cvar == 0, "the real settings stash reapplies the rule before a new full snapshot")
+	check(reloaded.cvar == 0, "after a map load the scope the engine keeps reapplies the rule at the first update")
 	reloaded.active = false
 	reloaded.SendScriptCallback("actor_on_net_destroy")
 	check(reloaded.cvar == 1, "disconnect teardown restores personal 1 without another update")
@@ -224,9 +211,11 @@ local function srv_world()
 end
 
 local function srv_map()
-	local map = make_world("srv_map", 257, 0)
+	local wm, mm = fake_sync.machines(2)
+	fake_sync.as(wm, function() wm.sync.set("session", SCOPE_KEY, { [PATH] = "1" }) end)
+	fake_sync.pump()
+	local map = make_world("srv_map", mm, 0)
 	map.axr_main.config.data.options[PATH] = "0"
-	receive(map, "coop_set", encode({ _t = "full", _s = 1, _i = 1, _n = 1, [WIRE_KEY] = "1" }), 0)
 	tick(map)
 	local saved = {}
 	map.SendScriptCallback("save_state", saved)
@@ -235,7 +224,7 @@ local function srv_map()
 end
 
 local function solo()
-	local player = make_world("none", 0, 1)
+	local player = make_world("none", fake_sync.single(), 1)
 	player.exec_console_cmd(CVAR .. " 0")
 	player.exec_console_cmd("cfg_save")
 	player.SendScriptCallback("on_option_change")

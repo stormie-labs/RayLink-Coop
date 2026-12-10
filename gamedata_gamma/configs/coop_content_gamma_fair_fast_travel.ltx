@@ -1,0 +1,20 @@
+; RayLink option declaration (docs\COOP_API.md, 3.2): whose the MCM options of a G.A.M.M.A. mod are in a session.
+;   [options_decider]        the world's rules: the decider's value (the co-op host, the world server) for every player
+;   [options_player]         only seen or heard here (graphics, sound, interface, keys): each player's own
+;   [options_player_choice]  a player's own choice about his own things: he sets it, the decider applies it for him
+; One MCM path a line, or a prefix ending in "*"; the longest pattern wins.
+; Fair Fast Travel: cost and conditions of a travel.
+
+[content]
+name = 329- Fair Fast Travel 2.7+ - Catspaw
+
+[options_decider]
+fftd/*
+
+[options_player]
+fftd/gen/squad_tp_mod          ; the key modifier
+fftd/gen/show_zone_status_icon ; a HUD icon
+fftd/gen/nice_round_numbers    ; how the costs are shown
+fftd/gen/show_distdur          ; how the trip is shown
+fftd/gen/debuglogs_enabled     ; its log
+fftd/gen/verbose_enabled       ; its log

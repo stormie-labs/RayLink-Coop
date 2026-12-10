@@ -67,7 +67,8 @@ TEST(content_shipped_declarations_parse_without_refusals)
 		const auto d = parse_declaration(text);
 		CHECK_EQ(path + (d.refused.empty() ? "" : ": refused " + d.refused[0]), path);
 		CHECK(!d.name.empty());
-		CHECK(!d.rules.local.empty());
+		// a declaration names files the players may have differently, or only whose its MCM options are (COOP_API 3.2)
+		CHECK(!d.rules.local.empty() || text.find("[options_") != std::string::npos);
 	}
 }
 
