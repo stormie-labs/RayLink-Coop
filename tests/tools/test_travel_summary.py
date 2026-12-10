@@ -234,3 +234,17 @@ def test_last_screen_release_supersedes_an_earlier_clear_flag():
                       mark("hold_released", 20, reason="script_locked")])
     assert row["request_to_screen_input_clear_ms"] is None
     assert row["screen_script_tail_ms"] is None
+
+
+@pytest.mark.parametrize("mode,outcome", [("coop", "host_arrived"), ("server", "live")])
+def test_motion_requires_success_in_the_same_world(mode, outcome):
+    request = mark("request", 0, mode=mode)
+    done = mark(outcome, 10, mode=mode)
+    motion = mark("movement_edge", 30, reason="actor_state", mode=mode)
+    row, = summarize([request, done, motion])
+    assert row["request_to_movement_edge_ms"] == pytest.approx(.003)
+    assert row["outcome_to_movement_edge_ms"] == pytest.approx(.002)
+    for end in (mark("cancelled", 10, mode=mode), mark(outcome, 10, mode=mode, epoch=2)):
+        row, = summarize([request, end, motion])
+        assert row["request_to_movement_edge_ms"] is None
+        assert row["outcome_to_movement_edge_ms"] is None
