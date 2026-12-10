@@ -45,6 +45,14 @@ local function matches(inventory)
 end
 
 local function shown()
+	-- GAMMA can consume the open request before the native menu is shown.
+	-- Observe the existing window without creating it during the closed baseline.
+	local inventory = rawget(_G, "ui_inventory")
+	local gui = inventory and rawget(inventory, "GUI")
+	if gui and gui:IsShown() then
+		assert(gui.mode == "inventory", "unexpected actor menu mode")
+		return true
+	end
 	local visible = ActorMenu.get_actor_menu():IsShown()
 	assert(not visible or ActorMenu.get_menu_mode() == 1, "unexpected actor menu mode")
 	return visible

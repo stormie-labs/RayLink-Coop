@@ -87,7 +87,11 @@ foreach ($fs in @('fsgame.ltx', 'fsgame_t.ltx')) {
     foreach ($key in $roots.Keys) {
         $base, $folder = $roots[$key]
         $rows = @($lines -match "^\s*\x24$key\x24\s*=")
-        if ($rows.Count -ne 1 -or $rows[0] -notmatch "\|\s*\x24$base\x24\s*\|\s*$folder\\\s*(;.*)?$") {
+        $flag = '(?:true|false|0|1)'
+        $tail = '(?:;[^|]*)?'
+        if ($key -eq 'game_saves') { $tail = '(?:;[^|]*|\|\s*\*\.scop;\*\.scoc)?' }
+        $alias = "^\s*\x24$key\x24\s*=\s*$flag\s*\|\s*$flag\s*\|\s*\x24$base\x24\s*\|\s*$folder\\\s*$tail\s*$"
+        if ($rows.Count -ne 1 -or $rows[0] -notmatch $alias) {
             throw "unexpected $key path in $fs"
         }
     }

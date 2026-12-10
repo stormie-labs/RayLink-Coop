@@ -174,3 +174,57 @@ def test_invalid_intervals(extra):
 def test_seven_positive_intervals_allow_four_microseconds_rounding():
     row, = render_loads([LOAD + " before_shaders_ms=0.500 shaders_to_geometry_ms=0.629"])
     assert row["rounding_overlap_ms"] == 0.004
+
+PAIRS = "[DX12-material-pairs] unique_pairs=1 repeated_pairs=1 repeated_ms=4.125"
+UNAVAILABLE = "[DX12-material-pairs] pairs_unavailable=allocation"
+ID = " load_id=1"
+
+
+def test_material_pairs_attach_by_id_on_both_sides_of_shader_load():
+    b = " load_id=2"
+    first, second, old = render_loads([LOAD + ID, LOAD + b, MATERIAL + b, PAIRS + ID, LOAD,
+                                       UNAVAILABLE + b, MATERIAL + ID])
+    profile = first["shader_profile"]
+    assert profile["material_pairs"] == dict(line=4, unique_pairs=1, repeated_pairs=1, repeated_ms=4.125)
+    assert second["shader_profile"]["material_pairs"] == dict(line=6, pairs_unavailable="allocation")
+    assert "shader_profile" not in old
+    assert profile["missing"] == ["stages", "cache"]
+    assert "material_pairs" not in render_loads([LOAD + ID])[0]["shader_profile"]
+
+
+@pytest.mark.parametrize("record", [
+    PAIRS, PAIRS + " load_id=2", PAIRS + " load_id=0",
+    PAIRS.replace("unique_pairs=1", "unique_pairs=4294967296") + ID,
+    PAIRS.replace("repeated_pairs=1", "repeated_pairs=-1") + ID,
+    PAIRS.replace("unique_pairs=1", "unique_pairs=0") + ID,
+    PAIRS.replace("unique_pairs=1", "unique_pairs=7") + ID,
+    PAIRS.replace("repeated_pairs=1", "repeated_pairs=0") + ID,
+    PAIRS.replace("4.125", "NaN") + ID,
+    PAIRS.replace("4.125", "18446744073709551.616") + ID,
+    PAIRS.replace("4.125", "6.001") + ID,
+    UNAVAILABLE.replace("allocation", "unknown") + ID,
+    UNAVAILABLE + " unique_pairs=1" + ID,
+    PAIRS + " pairs_unavailable=allocation" + ID,
+])
+def test_material_pairs_invalid_without_shader_details(record):
+    with pytest.raises(ValueError, match="line 2"):
+        render_loads([LOAD + ID, record])
+
+
+@pytest.mark.parametrize("bad", [
+    PAIRS.replace("unique_pairs=1", "unique_pairs=2"),
+    PAIRS.replace("4.125", "5.901"),
+])
+def test_material_pairs_must_fit_shader_details_in_either_order(bad):
+    for first, last in ((bad, MATERIAL), (MATERIAL, bad)):
+        with pytest.raises(ValueError, match="line 3"):
+            render_loads([LOAD + ID, first + ID, last + ID])
+
+
+def test_material_pairs_reject_duplicate_and_missing_parent():
+    with pytest.raises(ValueError, match="line 3"):
+        render_loads([LOAD + ID, PAIRS + ID, UNAVAILABLE + ID])
+    with pytest.raises(ValueError, match="line 1"):
+        render_loads([PAIRS + ID, LOAD + ID])
+    row, = render_loads([ZERO + ID, "[DX12-material-pairs] unique_pairs=0 repeated_pairs=0 repeated_ms=0.000" + ID])
+    assert row["shader_profile"]["material_pairs"] == dict(line=2, unique_pairs=0, repeated_pairs=0, repeated_ms=0)

@@ -39,7 +39,8 @@ SUN_PACKETS = tuple(f"sun_{cascade}_{kind}_packets" for cascade in ("near", "mid
 MOVE_BASE = ("move_client_receive_us", "move_game_events_us", "move_spawn_events_us", "move_level_inherited_us")
 MOVE_SORT = ("move_spawn_sort_wait_us", "move_spawn_sort_us")
 MOVE_WORK = ("move_objects_us", "move_scheduler_us")
-MOVE_DETAILS = MOVE_BASE + MOVE_SORT + MOVE_WORK
+MOVE_SCHEDULER = ("move_scheduler_actor_rest_us", "move_scheduler_actor_binder_dispatch_us", "move_scheduler_other_us")
+MOVE_DETAILS = MOVE_BASE + MOVE_SORT + MOVE_WORK + MOVE_SCHEDULER
 
 GC_DETAILS = ("lua_gc_steps", "lua_gc_steps_us", "lua_gc_step_max_us")
 
@@ -486,6 +487,27 @@ def engine_cadence(rows: list[dict[str, int]]) -> dict:
     )
 
 
+def wall_time_rank(costs: list[dict[str, int]], indices: list[int], hz: int) -> dict:
+    """Rank the mean partition of measured iteration wall time."""
+    waiting = ("inactive", "limit", "server_wait", "join_with_worker", "join_other")
+    unknown = ("unmarked", "overlap")
+    totals: dict[str, int] = {}
+    for index in indices:
+        for name, ticks in costs[index].items():
+            totals[name] = totals.get(name, 0) + ticks
+    scale = 1_000_000 / (len(indices) * hz)
+    marked = sorted(((name, ticks) for name, ticks in totals.items() if name not in waiting + unknown),
+                    key=lambda part: (-part[1], part[0]))
+    return dict(
+        frames=len(indices),
+        mean_frame_us=sum(totals.values()) * scale,
+        top=[dict(part=name, mean_us=ticks * scale) for name, ticks in marked[:3]],
+        remaining_marked_us=sum(ticks for _, ticks in marked[3:]) * scale,
+        waiting_us={name: totals.get(name, 0) * scale for name in waiting},
+        unknown_us={name: totals.get(name, 0) * scale for name in unknown},
+    )
+
+
 def rank_windows(rows: list[dict[str, int]]) -> dict:
     """Rank observed wall time and extra time in the longest 1% of recorded iterations."""
     if len(rows) < 40 or any(a["end"] > b["start"] or a["hz"] != b["hz"]
@@ -577,9 +599,19 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
                   typical=sorted(normal, key=itemgetter("median_us"), reverse=True)[:3],
                   tail_excess=sorted(excess, key=itemgetter("median_delta_us"), reverse=True)[:3],
                   opaque=opaque, join=join)
+    report["wall_time_rank"] = dict(
+        notes=[
+            "Uses the same typical 20 and longest ceil(1%) iterations as the existing rankings.",
+            "Means are absolute wall time per iteration. Top three, remaining marked, waiting and unknown add up.",
+            "Only exclusive recorded main-thread scopes rank. A scope may still contain unmarked waits.",
+            "GPU, concurrent worker work and between-iteration gaps do not count toward this partition.",
+        ],
+        typical=wall_time_rank(costs, typical, rows[0]["hz"]),
+        longest_1pct=wall_time_rank(costs, tail, rows[0]["hz"]),
+    )
     # Counts and nested wall times are diagnostics only. A capture predating
     # a group has no such section, while a measured zero remains a sample.
-    move = MOVE_BASE + tuple(key for key in MOVE_SORT + MOVE_WORK if any(key in row for row in rows))
+    move = MOVE_BASE + tuple(key for key in MOVE_SORT + MOVE_WORK + MOVE_SCHEDULER if any(key in row for row in rows))
     packets = tuple(key for key in SUN_PACKETS if any(key in row for row in rows))
     accum = tuple(key for key in SUN_ACCUM if any(key in row for row in rows))
     for name, keys, note in (
@@ -596,6 +628,11 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
                 notes.append("Objects.Update and scheduler times charge nested calls to the innermost of the two. "
                              "Only work on the FrameMove thread is measured. Worker scheduler phases are excluded. "
                              "Level calls may include these times. Do not add them to the frame partition.")
+            if name == "move" and any(key in move for key in MOVE_SCHEDULER):
+                notes.append("Scheduler time splits into CActor updates outside their own binder dispatch, "
+                             "that dispatch (including route checks), and other scheduler work. "
+                             "These are parts of move_scheduler_us. A skipped scope has no sample. "
+                             "CSV durations round independently to microseconds.")
             if name == "move" and any(key in move for key in MOVE_SORT):
                 notes.append("Spawn sort wait measures lock acquisition after the empty check. "
                              "Spawn sort measures work under that lock. Both are included in Move.")

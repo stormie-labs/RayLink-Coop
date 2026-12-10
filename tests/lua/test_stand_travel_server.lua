@@ -50,10 +50,11 @@ for _, case in ipairs(cases) do
 end
 env.coop_mode.leads_here = function() return true end
 env.coop_mode.actor_is_player = function() return false end
-for _, profile in ipairs({"zz_s7_0123456789ab", "zz_s7travel_0123456789ab", "zz_other_0123456789ab"}) do
+local profiles = {"zz_s7_0123456789ab", "zz_s7travel_0123456789ab", "zz_other_0123456789ab"}
+for _, profile in ipairs(profiles) do
     callback = nil
     env.command_line = function() return "-fsltx " .. profile .. "/fsgame_ms1.ltx -silent_error_mode" end
     env.on_game_start()
     assert((callback ~= nil) == (profile:sub(1, 5) == "zz_s7"), "map-server probe profile mismatch: " .. profile)
 end
-print("Server travel instruction passed")
+print(string.format("%d passed, 0 failed", #cases + #profiles))

@@ -41,8 +41,7 @@ def report_id(fields: dict[str, str]) -> int:
     return value
 
 
-def render_row(payload: str) -> dict:
-    fields = parse_fields(payload)
+def render_row(fields: dict[str, str]) -> dict:
     total = micros(fields["render_ms"])
     stages = {name: micros(fields[name + "_ms"]) for name in PHASES}
     # The first interval ends at the shader phase start. The second runs
@@ -92,7 +91,7 @@ def render_row(payload: str) -> dict:
     return row
 
 
-# Only the producer's process-local ID links the four lines. Older detail
+# Only the producer's process-local ID links the renderer and its detail lines. Older detail
 # records have no reliable owner, even when printed next to a load.
 DETAILS = {
     "load": ("early_bump early_reads bump_waits bump_wait_ms texture_requests texture_ms vs_ps_hits "
@@ -102,7 +101,7 @@ DETAILS = {
     "cache": ("generated_hits package_hits absent truncated source_crc_miss bytecode_crc_miss "
               "cached_create_failed compile_failed compiled_create_failed validate_calls validate_ms"),
 }
-MARKER = re.compile(r"\[DX12-(load|shader-(load|stages|cache))\]")
+MARKER = re.compile(r"\[DX12-(load|shader-(load|stages|cache)|(material-pairs))\]")
 
 
 def attach_detail(row: dict, group: str, fields: dict[str, str], number: int) -> None:
@@ -136,9 +135,33 @@ def attach_detail(row: dict, group: str, fields: dict[str, str], number: int) ->
             raise ValueError("inconsistent shader cache hits")
 
 
+def attach_material_pairs(row: dict, fields: dict[str, str], number: int,
+                          shader_us: int) -> tuple[int, int] | None:
+    profile = row["shader_profile"]
+    if "material_pairs" in profile:
+        raise ValueError(f"duplicate material pairs for load_id={profile['load_id']}")
+    if fields.keys() == {"load_id", "pairs_unavailable"}:
+        if fields["pairs_unavailable"] != "allocation":
+            raise ValueError("unknown reason material pairs are unavailable")
+        profile["material_pairs"] = dict(line=number, pairs_unavailable="allocation")
+        return None
+    if fields.keys() != {"load_id", "unique_pairs", "repeated_pairs", "repeated_ms"}:
+        raise ValueError("invalid material pair fields")
+    unique = counter(fields["unique_pairs"], 32)
+    repeated = counter(fields["repeated_pairs"], 32)
+    elapsed = micros(fields["repeated_ms"])
+    if (unique + repeated > row["shader_slots"] or (repeated and not unique)
+            or (elapsed and not repeated) or elapsed > shader_us):
+        raise ValueError("inconsistent material pair counts or duration")
+    profile["material_pairs"] = dict(line=number, unique_pairs=unique, repeated_pairs=repeated,
+                                     repeated_ms=elapsed / 1000)
+    return unique + repeated, elapsed
+
+
 def render_loads(lines: Iterable[str]) -> list[dict]:
     rows = []
-    by_id: dict[int, dict] = {}
+    by_id: dict[int, tuple[dict, int]] = {}
+    material_checks: dict[int, dict[str, tuple[int, int]]] = {}
     for number, line in enumerate(lines, 1):
         marker = MARKER.search(line)
         if not marker:
@@ -147,21 +170,37 @@ def render_loads(lines: Iterable[str]) -> list[dict]:
         payload = line[marker.end():]
         if group and "load_id=" not in payload:
             continue
+        pairs = marker.group(3)
         try:
-            if group:
-                fields = parse_fields(payload)
+            fields = parse_fields(payload)
+            if group or pairs:
                 load_id = report_id(fields)
                 if load_id not in by_id:
                     raise ValueError(f"no preceding renderer load for load_id={load_id}")
-                attach_detail(by_id[load_id], group, fields, number)
+                row, shader_us = by_id[load_id]
+                measured = None
+                if pairs:
+                    measured = attach_material_pairs(row, fields, number, shader_us)
+                elif group:
+                    attach_detail(row, group, fields, number)
+                    if group == "load":
+                        measured = counter(fields["material_calls"], 32), micros(fields["material_ms"])
+                if measured is not None:
+                    checks = material_checks.setdefault(load_id, {})
+                    checks["pairs" if pairs else "load"] = measured
+                    if "pairs" in checks and "load" in checks:
+                        (pair_count, repeated_us), (material_count, material_us) = checks["pairs"], checks["load"]
+                        if pair_count != material_count or repeated_us > material_us:
+                            raise ValueError("material pairs conflict with material calls or duration")
+                        del material_checks[load_id]
                 continue
-            row = dict(line=number, **render_row(payload))
+            row = dict(line=number, **render_row(fields))
             rows.append(row)
             if "shader_profile" in row:
                 load_id = row["shader_profile"]["load_id"]
                 if load_id in by_id:
                     raise ValueError(f"duplicate load_id={load_id}, use one log per process")
-                by_id[load_id] = row
+                by_id[load_id] = row, micros(fields["shaders_ms"])
         except (KeyError, ValueError) as error:
             raise ValueError(f"line {number}: {error}") from error
     if not rows:

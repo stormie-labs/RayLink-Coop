@@ -5,6 +5,8 @@ local function run(fixture, fail)
 	local items, lines = { [1] = "bread" }, {}
 	local id, toggles = 1, 0
 	local actor = { id = function() return 71 end }
+	local custom = fail == "lua_menu" or fail == "lua_loot"
+	local inventory = (custom or fail == "closed_lua") and {} or nil
 	local lookups, released = 0, {}
 	if fail == "cascade" then items[2] = "water" end
 	if fail == "level_bolt" or fail == "foreign_bolt" then items[1] = "bolt" end
@@ -18,7 +20,7 @@ local function run(fixture, fail)
 		command_line = function() return "-zz_inventory_patches " .. fixture end,
 		db = { actor = actor },
 		ActorMenu = {
-			get_actor_menu = function() return { IsShown = function() return visible end } end,
+			get_actor_menu = function() return { IsShown = function() return not custom and visible end } end,
 			get_menu_mode = function() return visible and 1 or 0 end,
 		},
 		device = function() return { frame = frame, time_continual = function() return time end } end,
@@ -64,6 +66,12 @@ local function run(fixture, fail)
 				}
 			end,
 			press_action = function()
+				if inventory then
+					inventory.GUI = {
+						mode = fail == "lua_loot" and "loot" or "inventory",
+						IsShown = function() return fail ~= "closed_lua" and visible end,
+					}
+				end
 				toggles = toggles + 1
 				wall_us = wall_us + 125000
 				if fail == "late" then toggle_next_frame = true
@@ -79,6 +87,8 @@ local function run(fixture, fail)
 		RegisterScriptCallback = function(_, fn) updates = fn end,
 		UnregisterScriptCallback = function() updates = nil end,
 	}, { __index = _G })
+	env._G = env
+	env.ui_inventory = inventory
 	local script = assert(loadfile("tools/stand/coop_zz_inventory_patches.script"))
 	setfenv(script, env)()
 	env.on_game_start()
@@ -113,13 +123,14 @@ for failure, reason in pairs({
 	section = "missing section", spawn = "population timeout", menu = "inventory did not respond",
 	release = "inventory item could not be released", clear_timeout = "inventory failed to clear",
 	missing = "section=bread", foreign = "section=bread", foreign_bolt = "section=bolt",
+	lua_loot = "unexpected actor menu mode",
 }) do
 	local log = run("mixed", failure)
 	contains(log, "error=")
 	contains(log, reason)
 	assert(not log:find("done fixture=", 1, true))
 end
-for _, scenario in ipairs({"cascade", "late_object", "level_bolt"}) do
+for _, scenario in ipairs({"cascade", "late_object", "level_bolt", "lua_menu", "closed_lua"}) do
 	contains(run("empty", scenario), "done fixture=empty items=0 sections=0")
 end
 local deferred = run("empty", "late")
@@ -127,4 +138,4 @@ contains(deferred, "transition=first_open input_ms=125.000 detection_ms=145.000"
 local sparse = run("empty", "gaps")
 contains(sparse, "coverage=partial")
 contains(sparse, "done fixture=empty items=0 sections=0")
-print("16 passed, 0 failed")
+print("19 passed, 0 failed")

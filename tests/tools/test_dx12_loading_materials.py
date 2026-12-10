@@ -24,7 +24,10 @@ def test_material_metadata_and_image_publication():
     code = code.replace("@DRAIN@", definition(registry, "void dx12::TextureRegistry::Drain("))
     code = code.replace("@CREATE@", definition(resources, "ref_texture CResourceManager::_CreateTexture("))
     report = definition(layers / "xrRenderDX12/LevelLoadTimings.h", "class LevelLoadTimings")
-    code = code.replace("@REPORT@", report)
+    # Inject a throwing allocation into this slice only, after one successful slot.
+    insert = "emplace(shader, textures)"
+    assert report.count(insert) == 1
+    code = code.replace("@REPORT@", report.replace(insert, "emplace(probeShader(shader), textures)"))
     with scratch("material_metadata") as work:
         unit = work / "metadata.cpp"
         unit.write_text(code, encoding="utf-8")
@@ -39,7 +42,11 @@ def test_material_metadata_and_image_publication():
                 assert full["shader_profile"]["missing"] == skipped["shader_profile"]["missing"] == []
                 assert full["shader_profile"]["stages"]["compile_calls"] == 1
                 assert full["shader_profile"]["cache"]["generated_hits"] == 1
-                assert skipped["shader_profile"]["load"]["slowest_slot"] is None
+                assert skipped["shader_profile"]["load"]["slowest_slot"] == 1
+                pairs = full["shader_profile"]["material_pairs"]
+                assert (pairs["unique_pairs"], pairs["repeated_pairs"]) == (3, 1)
+                fresh = skipped["shader_profile"]["material_pairs"]
+                assert (fresh["unique_pairs"], fresh["repeated_pairs"], fresh["repeated_ms"]) == (1, 0, 0)
             else:
                 assert "shader_profile" not in full and "shader_profile" not in skipped
 
@@ -54,6 +61,8 @@ PROBE = r"""
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <memory>
+#include <utility>
 #include <set>
 #include <string>
 #include <future>
@@ -82,6 +91,10 @@ struct LevelLoadMarks {
     void Geometry() {}
     void Visuals() {}
 };
+const char* probeShader(const char* shader) {
+    if (std::string(shader) == "throw-on-insert") throw std::bad_alloc{};
+    return shader;
+}
 @REPORT@;
 unsigned long long reportId(const std::string& report, bool timing) {
     if (!timing) {
@@ -90,7 +103,7 @@ unsigned long long reportId(const std::string& report, bool timing) {
         return 0;
     }
     unsigned long long id = 0;
-    for (const char* marker : {"[DX12-load]", "[DX12-shader-load]", "[DX12-shader-stages]", "[DX12-shader-cache]"}) {
+    for (const char* marker : {"[DX12-load]", "[DX12-material-pairs]", "[DX12-shader-load]", "[DX12-shader-stages]", "[DX12-shader-cache]"}) {
         const auto start = report.find(marker);
         assert(start != std::string::npos);
         const auto line = report.substr(start, report.find("* [", start) - start);
@@ -107,6 +120,10 @@ void checkReport(bool timing) {
     LevelLoadTimings level;
     std::this_thread::sleep_for(12ms);
     level.BeginShaders();
+    { LevelLoadTimings::MaterialSlot slot(level, 1, "shader", "texture"); }
+    { LevelLoadTimings::MaterialSlot slot(level, 2, "shader", "texture,second"); }
+    { LevelLoadTimings::MaterialSlot slot(level, 4, "shader", "texture"); }
+    { LevelLoadTimings::MaterialSlot slot(level, 5, "Shader", "texture"); }
     { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
     { RL_SHADER_TIME(find, sourceLookup); RL_SHADER_COUNT(requests); }
     RL_SHADER_COUNT(misses);
@@ -118,7 +135,7 @@ void checkReport(bool timing) {
     std::this_thread::sleep_for(12ms);
     level.BeginPhase();
     level.EndGeometry();
-    level.Report(2);
+    level.Report(6);
     const auto next = logText.find("* [", logText.find("[DX12-load]"));
     assert((logText.substr(0, next).find("before_shaders_ms=") != std::string::npos) == timing);
     for (const std::string key : {"before_shaders_ms=", "shaders_to_geometry_ms="}) {
@@ -128,26 +145,49 @@ void checkReport(bool timing) {
     }
     LevelLoadTimings skipped;
     skipped.BeginShaders();
+    { LevelLoadTimings::MaterialSlot slot(skipped, 1, "shader", "texture"); }
     skipped.EndShaders();
     const auto first = reportId(logText, timing);
     const auto offset = logText.size();
-    skipped.Report(0);
+    skipped.Report(2);
     const auto second = reportId(logText.substr(offset), timing);
+    const auto fullReport = logText.substr(0, offset);
+    const auto freshReport = logText.substr(offset);
+    assert((fullReport.find("unique_pairs=3 repeated_pairs=1") != std::string::npos) == timing);
+    assert((freshReport.find("unique_pairs=1 repeated_pairs=0 repeated_ms=0.000") != std::string::npos) == timing);
+    const auto pairLine = fullReport.find("[DX12-material-pairs]");
+    assert((pairLine != std::string::npos) == timing);
+
     std::fputs(logText.c_str(), stdout);
+    if (timing) {
+        const auto start = logText.size();
+        LevelLoadTimings partial;
+        partial.BeginShaders();
+        { LevelLoadTimings::MaterialSlot slot(partial, 1, "shader", "texture"); }
+        { LevelLoadTimings::MaterialSlot slot(partial, 2, "throw-on-insert", "texture"); }
+        { LevelLoadTimings::MaterialSlot slot(partial, 3, "shader", "texture"); }
+        partial.EndShaders();
+        partial.Report(4);
+        const auto failed = logText.substr(start);
+        assert(reportId(failed, true) > second);
+        assert(failed.find("pairs_unavailable=allocation") != std::string::npos);
+        assert(failed.find("unique_pairs=") == std::string::npos);
+        assert(failed.find("material_calls=3 ") != std::string::npos);
+    }
     if (timing) {
         assert(second > first);
         std::vector<std::future<unsigned long long>> workers;
         for (int i = 0; i < 8; ++i)
             workers.push_back(std::async(std::launch::async, [&level] {
                 logText.clear();
-                level.Report(2);
+                level.Report(6);
                 return reportId(logText, true);
             }));
         std::set<unsigned long long> ids{first, second};
         for (auto& worker : workers) assert(ids.insert(worker.get()).second);
     }
     assert((logText.find("shaders_to_geometry_ms=-1.000") != std::string::npos) == timing);
-    assert(logText.find("shader_slots=2") != std::string::npos);
+    assert(logText.find("shader_slots=6") != std::string::npos);
     assert((logText.find("vs_ps_hits=1 vs_ps_misses=1 variants=3") != std::string::npos) == timing);
     assert((logText.find("cache_hits=1 cache_files=1") != std::string::npos) == timing);
     assert((logText.find("vs_ps_lookup_ms=") != std::string::npos) == timing);

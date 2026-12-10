@@ -55,7 +55,7 @@ function Wait-StandLogLine($Paths, $Pattern, $Deadline, $Processes, $After = 0) 
 
 
 @pytest.mark.skipif(not SHELL, reason="PowerShell required")
-@pytest.mark.parametrize("fault", ["", "missing", "duplicate", "outside", "redirect", "probe", "claimed", "tag", "log", "analysis"])
+@pytest.mark.parametrize("fault", ["", "missing", "duplicate", "outside", "redirect", "bad_filter", "extra_field", "bad_path", "logs_filter", "probe", "claimed", "tag", "log", "analysis"])
 def test_two_rounds_require_both_local_logs(work, monkeypatch, fault):
     stand = work / "stand"
     stand.mkdir()
@@ -65,10 +65,21 @@ def test_two_rounds_require_both_local_logs(work, monkeypatch, fault):
     scripts = game / "gamedata/scripts"
     scripts.mkdir(parents=True)
     for name, profile in (("fsgame.ltx", "appdata"), ("fsgame_t.ltx", "appdata_t")):
+        # Exercise the unfiltered alias and the shipped GAMMA filter in every successful run.
+        saves = "savedgames\\" + ("\t| *.scop;*.scoc" if name == "fsgame_t.ltx" else "")
+        logs = "logs\\"
+        if fault == "bad_filter":
+            saves = "savedgames\\ | *.scop;*.scoc;*.other"
+        elif fault == "extra_field":
+            saves = "elsewhere\\ | $app_data_root$ | savedgames\\"
+        elif fault == "bad_path":
+            saves = "savedgames\\..\\elsewhere\\ | *.scop;*.scoc"
+        elif fault == "logs_filter":
+            logs += " | *.scop;*.scoc"
         (game / name).write_text(
             f"$app_data_root$ = true|false|$fs_root$|{profile}\\\n"
-            "$logs$ = true|false|$app_data_root$|logs\\\n"
-            "$game_saves$ = true|false|$app_data_root$|savedgames\\\n"
+            f"$logs$ = true|false|$app_data_root$|{logs}\n"
+            f"$game_saves$ = true|false|$app_data_root$|{saves}\n"
         )
     if fault == "redirect":
         (game / "fsgame_t.ltx").write_text("$app_data_root$ = true|false|$fs_root$|../personal")
@@ -98,7 +109,7 @@ def test_two_rounds_require_both_local_logs(work, monkeypatch, fault):
     )
     if fault:
         assert result.returncode != 0
-        if fault in protected or fault in ("outside", "redirect"):
+        if fault in protected or fault in ("outside", "redirect", "bad_filter", "extra_field", "bad_path", "logs_filter"):
             assert not (work / "started").exists()
         if fault in protected:
             assert protected[fault].read_text() == "keep"

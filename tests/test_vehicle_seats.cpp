@@ -609,11 +609,12 @@ TEST(vehicle_seats_actor_hooks)
 	CHECK(update.find(";", cam) > stock_cam); // the stock call is the hook's own statement
 	// shedule_Update: as `if (m_holder ...)`, before it: no controls, no physics, no walking sway of his own
 	const std::string shed = seats_body(actor, "void CActor::shedule_Update(u32 DT)");
-	const size_t riding = shed.find("if (coop::vehicles::riding())");
-	const size_t stock_holder = shed.find("if (m_holder || !getEnabled() || !Ready())");
+	const size_t riding = shed.find("const bool riding = coop::vehicles::riding();");
+	const size_t stock_holder = shed.find("if (riding || m_holder || !getEnabled() || !Ready())");
 	const size_t controls = shed.find("g_cl_CheckControls(");
 	REQUIRE(riding != std::string::npos && stock_holder != std::string::npos && riding < stock_holder && stock_holder < controls);
-	const std::string block = shed.substr(riding, stock_holder - riding);
+	const std::string block = shed.substr(riding, controls - riding);
+	CHECK(block.find("if (riding && pCamBobbing)") < stock_holder - riding);
 	CHECK(block.find("Cameras().RemoveCamEffector(eCEBobbing);") != std::string::npos);
 	CHECK(block.find("pCamBobbing = NULL;") != std::string::npos);
 	CHECK(block.find("inherited::shedule_Update(DT);") != std::string::npos);

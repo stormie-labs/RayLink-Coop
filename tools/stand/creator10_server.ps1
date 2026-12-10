@@ -1,5 +1,5 @@
 # Dev 57 A-S7, Server. The staged creator makes ten personal map transitions; the other player stays live.
-# Measurement: run_guarded.ps1 -Script creator10_server.ps1 -Out <unique-run>.out -ScriptArgs '-Rounds 2 -Tag <fresh-tag>'
+# Measurement: run_guarded.ps1 -Script creator10_server.ps1 -Out <unique-run>.out -Stand <prepared-copy> -ServerTravelRounds 2 -ServerTravelTag <fresh-tag>
 # The guard owns the S7 mutex and job, and removes only the run's claimed files after it stops.
 param(
     [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
@@ -11,11 +11,18 @@ param(
     [ValidateRange(2, 1000)][int]$Rounds
 )
 $measured = $PSBoundParameters.ContainsKey('Rounds')
+if ($measured -and -not $PSBoundParameters.ContainsKey('Stand') -and $env:RAYLINK_S7_TRAVEL_ROOT) {
+    $Stand = $env:RAYLINK_S7_TRAVEL_ROOT
+}
 . (Join-Path $PSScriptRoot 'ms_crash_server.ps1') -DefinitionsOnly -Stand $Stand -Port $Port -Tag $Tag `
     -UpTimeoutS $UpTimeoutS -JoinTimeoutS $JoinTimeoutS -StepTimeoutS $StepTimeoutS
 
-if ($measured -and -not $env:RAYLINK_S7_GUARD_CLAIM) {
-    throw 'Measured Server travel must run through tools/stand/run_guarded.ps1.'
+if ($measured) {
+    if (-not $env:RAYLINK_S7_GUARD_CLAIM -or (Get-StandFullPath $Stand) -cne $env:RAYLINK_S7_TRAVEL_ROOT) {
+        throw 'Measured Server travel requires the same prepared stand admitted by run_guarded.ps1.'
+    }
+} elseif ($env:RAYLINK_S7_TRAVEL_ROOT) {
+    throw 'Guarded Server travel requires -Rounds.'
 }
 $tripCount = if ($measured) { 2 * $Rounds } else { 10 }
 $scenario = if ($measured) { 'travel_server' } else { 'creator10_server' }
