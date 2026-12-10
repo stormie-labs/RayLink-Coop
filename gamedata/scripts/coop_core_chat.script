@@ -216,6 +216,10 @@ local function cmd_players()
 	system(string_format("%s %d", tr("st_coop_core_players", "Players:"), #list))
 	for _, p in ipairs(list) do
 		local parts = { tostring(p.nick) }
+		-- the voice knows its speakers by the local id of their characters
+		if not p.is_self and p.avatar_id and api and api.voice_speaking and api.voice_speaking(p.avatar_id) then
+			parts[#parts + 1] = tr("st_coop_voice_speaking", "speaking")
+		end
 		if host_badge(p) then parts[#parts + 1] = tr("st_coop_core_tag_host", "(host)") end
 		if p.is_self then
 			parts[#parts + 1] = tr("st_coop_core_tag_you", "(you)")
