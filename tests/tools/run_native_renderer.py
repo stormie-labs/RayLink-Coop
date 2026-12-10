@@ -61,24 +61,31 @@ def imgui_objects(work: Path) -> list[Path]:
     return [work / unit.with_suffix(".obj").name for unit in units]
 
 
+def compile_temporal(work: Path, name: str) -> Path:
+    sources = [HERE / f"test_independent_fsr_{name}.cpp", FSR / "SkinMotion.cpp", FSR / "Motion.cpp",
+               *(NATIVE / f"{unit}.cpp" for unit in CASES["scene"]),
+               *(SCENE / f"{unit}.cpp" for unit in SCENE_UNITS["scene"])]
+    if name == "native":
+        sources.append(FSR / "Fsr.cpp")
+    libs = ["d3d12.lib", "windowscodecs.lib", "ole32.lib", "d3dcompiler.lib", "dxgi.lib", "user32.lib"]
+    return build(work, "cl /nologo /EHsc /std:c++17", sources, work / f"{name}.exe", [NATIVE, SCENE, FSR], libs=libs)
+
+
+def run_temporal_lifetime(work: Path) -> None:
+    if not (FSR / "sdk/ffx-api/include/ffx_api/ffx_framegeneration.h").is_file():
+        raise FileNotFoundError(f"Provision the pinned FidelityFX headers with {FSR / 'Acquire.ps1'}")
+    subprocess.run([compile_temporal(work, "lifetime")], cwd=work, check=True, timeout=120)
+
+
 def temporal_integration(hardware: bool) -> None:
     """Exercise temporal inputs and presentation on the production scene recorder."""
     subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                     FSR / "Acquire.ps1"], check=True, timeout=120)
     with scratch("temporal-integration") as work:
-        common = [FSR / "SkinMotion.cpp", FSR / "Motion.cpp", *(NATIVE / f"{unit}.cpp" for unit in CASES["scene"]),
-                  *(SCENE / f"{unit}.cpp" for unit in SCENE_UNITS["scene"])]
-        libs = ["d3d12.lib", "windowscodecs.lib", "ole32.lib", "d3dcompiler.lib", "dxgi.lib", "user32.lib"]
-
-        def compile_case(name: str, sources: list[Path]) -> Path:
-            return build(work, "cl /nologo /EHsc /std:c++17", [HERE / f"test_independent_fsr_{name}.cpp",
-                         *sources], work / f"{name}.exe", [NATIVE, SCENE, FSR], libs=libs)
-
-        lifetime = compile_case("lifetime", common)
-        subprocess.run([lifetime], cwd=work, check=True, timeout=120)
-        skin = compile_case("skin", common)
+        run_temporal_lifetime(work)
+        skin = compile_temporal(work, "skin")
         subprocess.run([skin], cwd=work, check=True, timeout=120)
-        exe = compile_case("native", [FSR / "Fsr.cpp", *common])
+        exe = compile_temporal(work, "native")
         subprocess.run([exe, "missing"], cwd=work, check=True, timeout=120)
         shutil.copy2(FSR / "sdk/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll", work)
         subprocess.run([exe, "warp"], cwd=work, check=True, timeout=120)
