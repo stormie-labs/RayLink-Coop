@@ -47,6 +47,7 @@
 		coop_settings.rule("economy/<id>") -> the session rule (defaults: coop_game_schema o|coop/coop_session/<id>)
 		coop_settings.read_factors(with_type) -> { g = {id = v}, e = {...}, s = {...} }   the difficulty factors in force
 		coop_settings.apply_factor_table(t, why) -> n   sets such factors through the original setters (coop_game_settings)
+		coop_settings.mcm_entry(path) -> the MCM entry of an option (val, min, max, content), nil when the menu has none
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -56,6 +57,7 @@ local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber,
 
 local SCOPE, PREFIX = "session", "settings." -- coop.sync: the decider's values
 local PART_BYTES = 12000 -- the fields of one key (the engine's limit is 16 KiB encoded)
+local FIELD_KEY_MAX = 128 -- the engine refuses a whole table with a longer field key (coop_syncstore.h kMaxKey)
 local client_mode = false -- this machine is a co-op client (refreshed every tick)
 local SRC_OF = { options = "o", mcm = "m" }
 local SECTION_OF = { o = "options", m = "mcm" }
@@ -78,6 +80,7 @@ local log = coop_util.logger("[coop-settings]")
 local stats = {
 	sync_reads = 0, sync_changes = 0, -- a machine that follows the world
 	publishes = 0, key_sets = 0, set_refused = 0, oversize = 0, -- the decider
+	long_paths = 0, long_logged = false, -- the decider: options whose path no coop.sync field key holds (the last snapshot)
 	reads = 0, blocked_writes = 0, skipped_saves = 0, refused = 0, factor_sets = 0, errors = 0,
 	game_reads = 0, game_writes = 0, game_joined = 0, -- the host's game (coop_game_settings)
 	legacy = 0, -- old wire names, transitional (on_legacy_event)
@@ -295,12 +298,18 @@ end
 
 local function field_bytes(path, v) return #path + #tostring(v) + 8 end
 
--- The snapshot's entries as the keys of the scope: { ["settings.<src>.<root>.<n>"] = { [path] = value } }.
+-- The snapshot's entries as the keys of the scope: { ["settings.<src>.<root>.<n>"] = { [path] = value } }. A path longer
+-- than a field key of coop.sync holds is left out on its own (the engine would refuse its whole part): the players keep
+-- their own value of that option, counted (stats.long_paths) and said once.
 local function sync_tables(entries)
 	local groups = {}
+	local long, first = 0, nil
 	for k, v in pairs(entries) do
 		local src, path = k:match("^(%a)|(.+)$")
-		if src then
+		if src and #path > FIELD_KEY_MAX then
+			long = long + 1
+			first = first or k
+		elseif src then
 			local root = (src == "o" or src == "m") and (path:match("^([^/]+)/") or path) or "all"
 			local g = groups[src .. "." .. root]
 			if not g then
@@ -309,6 +318,12 @@ local function sync_tables(entries)
 			end
 			g[#g + 1] = path
 		end
+	end
+	stats.long_paths = long
+	if long > 0 and not stats.long_logged then
+		stats.long_logged = true
+		log("! %d option(s) not shared: a path longer than %d bytes (%s); the others keep their own value of it", long,
+			FIELD_KEY_MAX, first)
 	end
 	local out = {}
 	for name, paths in pairs(groups) do
@@ -1132,6 +1147,23 @@ local function patch_option_lock(cls, src, what)
 	return true
 end
 
+-- The Mod Configuration Menu (ui_mcm) once install_client_hooks has looked for it, nil without it.
+local mcm_menu = nil
+
+-- The MCM entry of an option (its type val, bounds min/max, list content) as the menu holds it, nil when the menu has
+-- none (not there, its tree not built yet or half built, no such option). coop_option_choice checks a player's choice by it.
+function mcm_entry(path)
+	local m = mcm_menu
+	if not (m and type(path) == "string" and type(m.check_opt_table) == "function" and type(m.get_opt_table) == "function") then
+		return nil
+	end
+	if type(m.is_gathering) == "function" and m.is_gathering() then return nil end
+	local known, has = pcall(m.check_opt_table, path)
+	if not (known and has) then return nil end
+	local ok, v = pcall(m.get_opt_table, path)
+	return ok and type(v) == "table" and v or nil
+end
+
 local menus_patched = false
 local function install_client_hooks()
 	if menus_patched then return end
@@ -1146,6 +1178,7 @@ local function install_client_hooks()
 	end
 
 	local mcm = mod("ui_mcm")
+	mcm_menu = mcm
 	if mcm then
 		if type(mcm.get) == "function" then
 			local orig_get = mcm.get
@@ -1293,6 +1326,7 @@ local function actor_on_update()
 		host_tick(t)
 	elseif host.pub then
 		host.pub = nil -- the session that held the scope is over
+		stats.long_logged = false
 	end
 end
 
@@ -1332,8 +1366,8 @@ function print_status()
 			keys = keys + 1
 			values = values + (type(t) == "table" and count(t) or 0)
 		end
-		log("host: baseline %d value(s) in %d coop.sync key(s) | shared %d time(s), keys set %d, refused %d, too long %d",
-			values, keys, stats.publishes, stats.key_sets, stats.set_refused, stats.oversize)
+		log("host: baseline %d value(s) in %d coop.sync key(s) | shared %d time(s), keys set %d, refused %d, too long %d, path too long %d",
+			values, keys, stats.publishes, stats.key_sets, stats.set_refused, stats.oversize, stats.long_paths)
 	elseif client_mode then
 		local o = ov or new_overlay()
 		log("client: decider's values %s: %d option(s), %d MCM, %d factor(s) | scope read %d, changed %d",

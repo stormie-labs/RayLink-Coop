@@ -230,6 +230,7 @@ void world_leaving(u32) {}
 void transition_world_replaced() {}
 struct CharState { enum class CharStep { None }; CharStep char_step{}; } g_char;
 namespace debug { void keep_own_flags_through_next_reset() {} }
+namespace voice { void keep_choices_through_next_reset() {} }
 void arrival_begin(const char*,u16) {}
 std::string level_name_by_id(u16) { return ""; }
 namespace arrival { struct Vitals4 { float health{}; }; }

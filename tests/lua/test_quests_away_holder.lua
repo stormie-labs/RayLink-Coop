@@ -9,6 +9,8 @@
 --   srv_map    a map server's check answers as the host's (host_party): the same wait
 --   none       no session: the stock rule (a PDA in another character is lost), stage 3 and then fail
 -- The wait ends when he is in the world (his character counts again) and, for one who stays out, after the longest wait.
+-- Only the check of a task whose item (its target, an id of its var) a character out of the world holds waits: the other
+-- tasks of the group are checked as usual while he loads.
 local modes = dofile("tests/lua/support/modes.lua")
 local name = modes.names()[1]
 MODE = name == "none" and "sp" or "host"
@@ -154,5 +156,41 @@ NOW = NOW + 1000
 stage, verdict = run_check()
 check(stage == 3 and verdict == "fail", name .. ": out longer than the longest wait: the stock check runs again (stage "
 	.. tostring(stage) .. ", " .. tostring(verdict) .. ")")
+
+print("== while he loads, a task that has nothing of his is checked as usual")
+local probes = 0
+task_status_functor.probe_status = function() probes = probes + 1 end
+local own_item = spawn("radio", vec3(0, 0, 0), 0, { offline = true }) -- the actor's own
+local lying = spawn("broken_pda", vec3(9, 0, 0), nil, { offline = true }) -- in the world, nobody's
+local held = spawn("broken_pda", vec3(5, 0, 0), character.id, { offline = true }) -- in his character
+local probe = { t = true, stage = 1, id = "probe_task", status_functor = "probe_status", task_giver_id = 1234 }
+carrier = character.id
+NOW = NOW + 1000
+run_check() -- he is in the world: the clock of the last wait is gone
+carrier = nil
+for _, case in ipairs({ { "nothing", {} }, { "the actor's own item", { item_1_id = own_item.id } },
+	{ "an item lying in the world", { item_1_id = lying.id, target_id = lying.id } } }) do
+	VARS["probe_task"] = case[2]
+	probes = 0
+	NOW = NOW + 1000
+	task_objects.CGeneralTask.check_task(probe)
+	check(probes == 1, name .. ": a player loads, a task about " .. case[1] .. " is checked (" .. probes .. " check(s))")
+end
+VARS["probe_task"] = { item_1_id = own_item.id, item_2_id = held.id }
+probes = 0
+NOW = NOW + 1000
+task_objects.CGeneralTask.check_task(probe)
+check(probes == 0, name .. ": a task about an item his character holds waits for him")
+probe.current_target = held.id
+VARS["probe_task"] = {}
+NOW = NOW + 1000
+task_objects.CGeneralTask.check_task(probe)
+check(probes == 0, name .. ": ... also when the item is the task's target")
+probe.current_target = nil
+carrier = character.id
+NOW = NOW + 1000
+VARS["probe_task"] = { item_2_id = held.id }
+task_objects.CGeneralTask.check_task(probe)
+check(probes == 1, name .. ": he is in the world: that task is checked again")
 
 done("quests_away_holder@" .. name)

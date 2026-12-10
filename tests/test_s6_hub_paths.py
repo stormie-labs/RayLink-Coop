@@ -39,11 +39,11 @@ def fixture(read, head):
         "SCRIPT_TYPES": definitions(script, "struct Outgoing\n", "struct Incoming\n", "struct Stats\n"),
         "SCRIPT": definitions(
             script, "bool valid_name(", "bool decides_world()", "bool lua_ready()",
-            "void write_event(", "void deliver_later(", "void host_relay(", "bool read_event(", "bool recently_left(",
-            "void server_on_script_event(", "void client_on_script_event(", "void flush_outbox(",
+            "void write_event(", "void deliver_later(", "void host_relay(", "bool read_event(", "s64 left_ms(",
+            "bool recently_left(", "void server_on_script_event(", "void client_on_script_event(", "void flush_outbox(",
             "bool host_seat_plays(", "PeerInfo self_row(", "int fail2(lua_State* L, const char* why)\n",
             "int l_operator_command(", "int send_fail(", "int l_send_event(",
-            optional=("bool decides_world()", "bool valid_name(", "bool recently_left("),
+            optional=("bool decides_world()", "bool valid_name(", "s64 left_ms(", "bool recently_left("),
         ),
     }
     code = FIXTURE.read_text(encoding="utf-8")
