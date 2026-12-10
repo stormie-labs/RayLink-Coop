@@ -1,0 +1,171 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - the party balance of a world (gamedata\scripts\coop_game_balance.script)
+
+	The creator of a world picks it with the world (the new game screen, coop_game_balance_window): quest money and the
+	extra units of a trader's restock, per category, either fixed or growing with the players in the world past the first.
+	It is a field of the world's record (coop_game_record), so it lives with the world and is never edited later.
+
+	The world's decider has the record; the money of a task is paid there (coop_tasks_rewards), but a trader restocks where the
+	trader is written (coop_trade_balance), and that may be another process. So the decider publishes the settings and its count of
+	the players in the world (coop.sync session: a process that comes later has them before its world) when they change; every
+	process reads the balance from there, the decider too.
+
+	A mod that gives the same balance by itself (its adapter knows it) would pay twice with this one: its adapter says so with
+	step_aside(who), and this process neither publishes nor applies the built-in balance, with a line in the log and in coop_status.
+
+	For other scripts:
+		categories                         the names; money first, the trader's categories after it
+		step_aside(who)                    a mod gives the balance here: the built-in one is off on this process
+		bounds(kind) -> low, high, default    number(kind, raw) -> value    normalize(t) -> settings | nil
+		multiplier(category) -> factor     1 without a balance
+		stock_bonuses() -> { category = extra units per unit } | nil
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local type, tonumber, ipairs, pairs, next = type, tonumber, ipairs, pairs, next
+local math_floor, math_max, math_min = math.floor, math.max, math.min
+
+local SCOPE, KEY = "session", "balance" -- the settings and extra = players in the world past the first: a flat table, as sync keeps
+local PUBLISH_MS = 2000
+
+local log = coop_util.logger("[coop-balance]")
+
+local aside = nil -- the mod that gives the balance on this process, as its adapter names it
+
+categories = { "money", "ammo", "medicine", "repair", "provisions", "silencers", "belt", "craft", "kits" }
+
+local ranges = { fixed = { 1, 5, 1 }, step = { 0, 2, 0.5 } }
+
+function bounds(kind)
+	local range = ranges[kind]
+	return range[1], range[2], range[3]
+end
+
+-- A value of its kind: within the bounds, in tenths; anything else is the default.
+function number(kind, raw)
+	local low, high, default = bounds(kind)
+	local n = tonumber(raw)
+	if not n or n ~= n or n == math.huge or n == -math.huge then return default end
+	return math_floor(math_max(low, math_min(high, n)) * 10 + 0.5) / 10
+end
+
+function normalize(settings)
+	if type(settings) ~= "table" then return nil end
+	local mode = settings.mode
+	if mode ~= "off" and mode ~= "fixed" and mode ~= "auto" then return nil end
+	local result = { mode = mode }
+	for _, category in ipairs(categories) do
+		for kind in pairs(ranges) do
+			local key = category .. "_" .. kind
+			result[key] = number(kind, settings[key])
+		end
+	end
+	return result
+end
+
+-------------------------------------------------------------------------------
+-- The decider: what it publishes
+-------------------------------------------------------------------------------
+-- Players with a character in the world, past the first. The decider's own seat counts while it plays a character in the run;
+-- a player with two entries counts once.
+local function extra_players()
+	local count = coop_mode.seat_plays(0) and not (api.out_of_run and api.out_of_run(0)) and 1 or 0
+	local members = api.members()
+	for i = 1, #members do
+		local peer = members[i].peer
+		local first = members[i].in_world and type(peer) == "number" and peer > 0
+		for j = 1, i - 1 do
+			if first and members[j].in_world and members[j].peer == peer then first = false end
+		end
+		if first then count = count + 1 end
+	end
+	return math_max(0, count - 1)
+end
+
+-- The decider, per world: the settings of its record (false: none; nil: not read yet) and the signature of the last value
+-- written. The record is the world's from before its first update (coop_game_settings: before_world_start, load_state).
+local own, published = nil, nil
+local value = {} -- the value written, refilled
+
+-- Once per world: the settings of the record, or false.
+local function record_settings()
+	local record = coop_game_settings.active()
+	local settings = record and normalize(record.balance)
+	return settings ~= nil and settings.mode ~= "off" and settings
+end
+
+local function publish_tick()
+	if own == false or aside then return end
+	if own == nil then
+		own = record_settings()
+		if not own then return end
+	end
+	-- Mk: only the world's decider writes the session scope; a map server has no record and reads the world server's value
+	if not coop_mode.decides_world() then return end
+	local n = own.mode == "auto" and extra_players() or 0
+	local sig = own.mode .. "/" .. n
+	if sig == published then return end
+	for k, v in pairs(own) do value[k] = v end
+	value.extra = n
+	if api.sync.set(SCOPE, KEY, value) == true then published = sig end
+end
+
+-------------------------------------------------------------------------------
+-- Every process: what it reads
+-------------------------------------------------------------------------------
+local function current()
+	if aside then return nil end
+	local sync = api and api.sync
+	local v = sync and sync.get(SCOPE, KEY)
+	if type(v) ~= "table" then return nil end
+	local settings = normalize(v)
+	if not settings or settings.mode == "off" then return nil end
+	local n = tonumber(v.extra)
+	return settings, n and n >= 0 and math_floor(n) or 0
+end
+
+function multiplier(category)
+	local settings, extra = current()
+	if not settings then return 1 end
+	if settings.mode == "fixed" then return settings[category .. "_fixed"] end
+	return 1 + extra * settings[category .. "_step"]
+end
+
+function stock_bonuses()
+	local settings, extra = current()
+	if not settings then return nil end
+	local bonuses = {}
+	for i = 2, #categories do
+		local category = categories[i]
+		local bonus = settings.mode == "auto" and extra * settings[category .. "_step"] or settings[category .. "_fixed"] - 1
+		if bonus > 0 then bonuses[category] = bonus end
+	end
+	return next(bonuses) and bonuses or nil
+end
+
+function step_aside(who)
+	if aside then return end
+	aside = tostring(who)
+	log("! the built-in party balance is off on this process: %s gives it, and both together would pay twice", aside)
+end
+
+function print_status()
+	local settings, extra = current()
+	log("built-in: %s | published: %s%s", settings and (settings.mode .. ", " .. extra .. " player(s) past the first") or "off",
+		tostring(published), aside and (" | off here: " .. aside .. " gives the balance") or "")
+end
+
+local function on_world_leaving()
+	own, published = nil, nil
+end
+
+function on_game_start()
+	coop_util.add_status("coop_game_balance")
+	if not api then return end
+	coop_route.every(PUBLISH_MS, publish_tick)
+	RegisterScriptCallback("coop_on_world_leaving", on_world_leaving)
+end
+
+_test = { publish_tick = publish_tick, on_world_leaving = on_world_leaving }
