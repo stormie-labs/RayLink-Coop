@@ -24,11 +24,12 @@ function place(map, width, height, gap)
 end
 
 -- Preserve party order. Zero in the active set is local and cannot prove successful transmission on its own.
-function lines(status, ids, peers)
+-- radio_tx: he speaks into the radio in his hands (coop_voice_radio.script).
+function lines(status, ids, peers, radio_tx)
 	local rows = {}
 	if status == "off" then return rows end
 	if status == "transmitting" then
-		rows[1] = { id = "st_coop_voice_self", color = SELF }
+		rows[1] = { id = radio_tx and "st_coop_radio_hud_tx" or "st_coop_voice_self", color = SELF }
 	elseif errors[status] then
 		rows[1] = { id = "st_coop_voice_" .. status, color = WARN, warning = true }
 	end
@@ -122,7 +123,7 @@ function UICoopVoice:Refresh(now)
 	if self.dirty or peers ~= self.peers then
 		local status = self.status
 		if status == "missing_key" and not self.hint_until then status = "idle" end
-		self.list = lines(status, self.ids, peers or {})
+		self.list = lines(status, self.ids, peers or {}, api.voice_radio_status and api.voice_radio_status().tx)
 		self.peers, self.dirty = peers, false
 		if #self.list == 0 then kit.show(self.root, false) end
 	end
