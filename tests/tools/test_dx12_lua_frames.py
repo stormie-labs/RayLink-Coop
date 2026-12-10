@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import dx12_lua_frames
 from dx12_trace_fixture import sample
 
 TOOL = Path(__file__).with_name("dx12_trace_summary.py")
@@ -47,6 +48,34 @@ def test_rank_cli_without_lua_keeps_old_columns(tmp_path):
         assert "lua_status" not in next(csv.DictReader(stream))
     help_text = run(tmp_path, "--help")
     assert help_text.returncode == 0 and "longest one percent" in " ".join(help_text.stdout.split())
+
+
+@pytest.mark.parametrize(("version", "suffix", "note"), [
+    ("v1", "", "in-window call count unavailable"),
+    ("v2", ":2", "2 calls started in the window"),
+    ("v2", ":0", "0 calls started in the window"),
+])
+def test_registration_profiler_reports_script_limit_and_overflow(work, version, suffix, note):
+    profiler = f"registrations_{version}:drx_da_main:256:1{suffix}"
+    result = export(work, [SAVED, SINGLE + " profiler=" + profiler, FRAME, CHILD, PARENT, END])
+    assert result.returncode == 0, result.stderr
+    with (work / "out.csv").open(encoding="utf-8") as stream:
+        columns = list(csv.DictReader(stream))
+    assert columns[0]["lua_profiler"] == profiler
+    assert "overflow bucket used" in result.stdout
+    assert note in result.stdout
+
+
+@pytest.mark.parametrize(("profiler", "message"), [
+    ("registrations_v1:drx_da_main:256:0", "no in-window call count"),
+    ("registrations_v2:drx_da_main:256:0:0", "No calls from the selected Lua registration script"),
+])
+def test_required_pair_rejects_missing_registration_activity(monkeypatch, work, profiler, message):
+    numbers = list(range(1, 3601))
+    capture = dx12_lua_frames.Capture(dict.fromkeys(numbers), profiler)
+    monkeypatch.setattr(dx12_lua_frames, "read_frames", lambda *args: capture)
+    with pytest.raises(ValueError, match=message):
+        dx12_lua_frames.attach(work / "game.log", work / "trace.csv", numbers, [], require_pair=True)
 
 
 @pytest.mark.parametrize("suffix, expected", [

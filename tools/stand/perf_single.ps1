@@ -13,6 +13,7 @@
 #   ... -FrameSeries uses the same isolated arguments for 120 s of engine start periods.
 #   ... -FramePair -Stand <isolated stand> -Exe <DX12 exe in a separate stand folder> -Role solo|host -OutDir <outside stand>
 #       One process, one Lua report and one frame CSV. Use a fresh -Label for each attempt.
+#       Add -LuaRegistrationScript drx_da_main to split that script's routed callbacks and timers.
 #       -StartTimeoutS covers startup and capture. Recover with the same -Stand and -OutDir and -RecoverOnly.
 #       frames_<Label>_<Role> keeps game.log, the original CSV, selected.csv and rank.txt.
 #   -DryRun prints the plan and writes nothing; -RecoverOnly puts back what a broken run left in the stand (no game running).
@@ -41,7 +42,8 @@ param(
     [string]$Summarize = '',               # with -Role also the check of a run: its role, keys and the whole window
     [ValidatePattern('^[A-Za-z0-9_.*-]+$')][string[]]$AlsoGuard = @(), # more process names that count as a game (tests)
     [switch]$FrameSeries,
-    [switch]$FramePair
+    [switch]$FramePair,
+    [ValidatePattern('\A(?-i:[a-z_][a-z0-9_]{0,63})\z')][string]$LuaRegistrationScript
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')  # Write-Stand*, Copy-Stand*, Remove-Stand*: never write through a hard link
@@ -429,6 +431,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }  # dot-sourced by its tests
 
 try {
     if ($FrameSeries -and $FramePair) { throw 'choose one frame capture mode' }
+    if ($LuaRegistrationScript -and !$FramePair) { throw '-LuaRegistrationScript requires -FramePair' }
     $captureFrames = $FramePair -or $FrameSeries
     if ($FrameSeries) { $FrameAnalyzer = Join-Path $script:Root 'tests\tools\dx12_series.py' }
     if ($captureFrames) {
@@ -506,6 +509,7 @@ try {
     $keys = ' -coop_perf' + $(if ($Lua) { ' -coop_perf_lua' } else { '' }) + $(if ($Items) { ' -coop_perf_items' } else { '' })
     if ($FrameSeries) { $keys += ' -coop_perf_series' }
     elseif ($FramePair) { $keys += ' -coop_perf_frames' }
+    if ($LuaRegistrationScript) { $keys += " -coop_perf_registrations=$LuaRegistrationScript" }
     if ($Move) { $keys += ' -coop_perf_move' }
     if ($Guest) { $keys += ' -coop_perf_wait_peer' }
     $arguments = "-fsltx $FsName$hostKeys -silent_error_mode$(if ($NoSound) { ' -nosound' } else { '' })$keys -start server(all/single/alife/new) client(localhost)"
@@ -659,7 +663,7 @@ try {
         if ($failures) { $why = (@($why) + $failures | Where-Object { $_ }) -join '; ' }
     }
     if ($why) { throw $why }
-    if ($captureFrames) { Complete-FramePair $archive $log $game.Id $arguments -Series:$FrameSeries }
+    if ($captureFrames) { Complete-FramePair $archive $log $game.Id $arguments -Series:$FrameSeries -RegistrationScript $LuaRegistrationScript }
     Write-Host 'perf_single: PASS'
 }
 catch {

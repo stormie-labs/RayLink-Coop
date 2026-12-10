@@ -303,7 +303,8 @@ local function registration_clock(wrapper, f, what, script, object)
 	local index = #registration_clocks + 1
 	if index > REGISTRATION_LIMIT then
 		if not registration_overflow then
-			registration_overflow = { group = "route", key = "registrations_overflow@" .. script }
+			registration_overflow = { group = "route", key = "registrations_overflow@" .. script,
+				registration = true, registration_overflow = true }
 			reset_clock(registration_overflow)
 		end
 		return registration_overflow
@@ -314,7 +315,7 @@ local function registration_clock(wrapper, f, what, script, object)
 	end
 	local info = debug.getinfo(source[f] or f, "S")
 	local key = string_format("#%d %s@%s:%d", index, what, script, info and info.linedefined or -1)
-	c = { group = "route", key = key }
+	c = { group = "route", key = key, registration = true }
 	reset_clock(c)
 	registrations[wrapper] = c
 	registration_clocks[index] = c
@@ -925,15 +926,19 @@ end
 
 -- Frame collection uses the existing wrappers. Freezing it leaves aggregate
 -- timing alone. timing(false) freezes both and timing_reset discards the report.
-function timing_frames(count)
+function timing_frames(count, script)
 	if count == 0 or count == false then
 		if frame_window then frame_window:stop() end
 		if count == false then frame_window = nil end
 		return false
 	end
 	-- The collector also checks this tag. Bump both when timing overhead changes.
-	local window = coop_route_frames.new(count, "cached_methods_v1")
-	if not window or not timing(true) then return false end
+	if script ~= nil and (timing_on or type(script) ~= "string" or #script > 64
+		or not script:match("^[A-Za-z_][A-Za-z0-9_]*$")) then return false end
+	local selected = script or (timing_on and registration_script)
+	if selected and (#selected > 64 or not selected:match("^[A-Za-z_][A-Za-z0-9_]*$")) then return false end
+	local window = coop_route_frames.new(count, "cached_methods_v1", selected or nil, REGISTRATION_LIMIT)
+	if not window or not timing(true, script) then return false end
 	if frame_window then frame_window:stop() end
 	frame_window = window
 	return true

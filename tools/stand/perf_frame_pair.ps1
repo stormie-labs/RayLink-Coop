@@ -111,7 +111,8 @@ function Wait-FramePair([string]$Log, [Diagnostics.Process]$Game, [int]$Timeout,
     if ($Game.HasExited -and $Game.ExitCode -ne 0) { throw "capture process failed: $($Game.ExitCode)" }
 }
 
-function Complete-FramePair([string]$Archive, [string]$OriginalLog, [int]$ProcessId, [string]$Arguments, [switch]$Series) {
+function Complete-FramePair([string]$Archive, [string]$OriginalLog, [int]$ProcessId, [string]$Arguments,
+                            [switch]$Series, [string]$RegistrationScript) {
     Assert-NoJunction -Dir $Archive
     $log = Join-Path $Archive 'game.log'
     Assert-PerfPlainFile $log
@@ -153,6 +154,15 @@ function Complete-FramePair([string]$Archive, [string]$OriginalLog, [int]$Proces
         Write-StandLines -Path $report -Lines $result -Encoding $utf8
         $result | ForEach-Object { Write-Host $_ }
         return
+    }
+    if ($RegistrationScript) {
+        $profile = [regex]::Escape("registrations_v2:${RegistrationScript}:256:")
+        if (@($lines -cmatch "\[coop-lua-frame\] begin .* profiler=$($profile)[01]:(0|[1-9][0-9]{0,15})\s*$").Count -ne 1) {
+            throw 'paired log did not profile the selected Lua registration script'
+        }
+        if ($lines -cmatch "\[coop-lua-frame\] begin .* profiler=$($profile)[01]:0\s*$") {
+            throw 'no calls from the selected Lua registration script in the capture window'
+        }
     }
     $selected = Join-Path $Archive 'selected.csv'
     $rank = Join-Path $Archive 'rank.txt'

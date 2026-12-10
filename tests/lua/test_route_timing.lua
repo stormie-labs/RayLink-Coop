@@ -197,6 +197,27 @@ for _, mode in ipairs({ "client", "host" }) do
 		rows = coop_route.timing_top()
 		local overflow = find(rows, "route", "registrations_overflow@some_unknown_mod")
 		check(#rows == 257 and overflow and overflow.calls == 5, tag .. ": churn stays bounded and overflow is counted")
+		load_script_file("coop_route_frames")
+		local dev = { frame = 100 }
+		device = function() return dev end
+		check(coop_route.timing_frames(1), tag .. ": capture detailed registrations in a frame")
+		dev.frame = 101
+		local handler = from_script("some_unknown_mod", "return function() TIMING_HANDLER(1) end")
+		RegisterScriptCallback("actor_on_item_use", handler)
+		SendScriptCallback("actor_on_item_use")
+		dev.frame = 102
+		local lines = {}
+		check(coop_route.print_timing_frames(function(line) lines[#lines + 1] = line end)
+			and lines[1] == "[coop-lua-frame] begin first=101 last=101 profiler=registrations_v2:some_unknown_mod:256:1:2",
+			tag .. ": frame report identifies the script, limit and overflow")
+		check(coop_route.timing_frames(1), tag .. ": arm a new frame")
+		SendScriptCallback("actor_on_item_use") -- arming frame, excluded
+		dev.frame = 104
+		SendScriptCallback("actor_on_item_use") -- after the window, excluded
+		lines = {}
+		check(coop_route.print_timing_frames(function(line) lines[#lines + 1] = line end)
+			and lines[1] == "[coop-lua-frame] begin first=103 last=103 profiler=registrations_v2:some_unknown_mod:256:0:0",
+			tag .. ": calls outside the window do not establish attribution")
 		coop_route.timing(false)
 	end
 end
