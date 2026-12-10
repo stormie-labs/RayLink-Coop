@@ -107,6 +107,15 @@ function Test-Capture($Stand, $Exe, $Arguments) {
     $null = New-Item -ItemType Directory -Path $dir
     $id = if ($bad -eq 'pid') { 0 } else { $p.Id }
     $csv = Join-Path $dir "frame_probe_$($id)_123.csv"
+    if ($Arguments -match '-coop_perf_series') {
+        $csv = Join-Path $dir "frame_probe_$($id)_series_1.csv"
+        Copy-Item -LiteralPath $fixture -Destination $csv
+        $lines = @("command line ""$Exe"" $Arguments", '[coop-perf] series armed',
+                   '* [frame-series] requested 120 seconds', "* [frame-probe] saved $csv",
+                   '* [frame-series] complete')
+        [IO.File]::WriteAllLines((Join-Path $dir "xray_$env:USERNAME.log"), $lines)
+        return $p
+    }
     if ($bad -ne 'missing') { Copy-Item -LiteralPath $fixture -Destination $csv }
     if ($bad -eq 'two') { Copy-Item -LiteralPath $fixture -Destination (Join-Path $dir 'frame_probe_1_2.csv') }
     if ($bad -eq 'path') { $csv = Join-Path $Stand ([IO.Path]::GetFileName($csv)) }
@@ -244,3 +253,33 @@ def test_interrupted_before_profile_marker_never_claims_the_directory(work, idle
     else:
         why = "junction or symlink" if state == "junction" else "no raylink_perf_single.owner"
         assert done.returncode and why in done.stdout and snapshot(work) == before, done
+
+@pytest.mark.parametrize("role", ["solo", "host"])
+def test_series_plan(work, role):
+    stand, exe, out = prepare(work)
+    p = plan(stand, out, "-FrameSeries", "-Role", role, "-Exe", str(exe))
+    assert " -coop_perf_series " in p["args"]
+    assert "-coop_perf_frames" not in p["args"]
+    assert "dx12_series.py" in p["analysis"]
+
+
+@pytest.mark.parametrize("role,seconds,start", [("host", 120, 1), ("solo", 119, 1), ("solo", 120, 2)])
+def test_series_archive(work, idle_machine, role, seconds, start):
+    import json
+    stand, exe, out = prepare(work)
+    fixture = work / "series.csv"
+    fixture.write_text(f"qpc_hz,1,2\nframe,start_qpc\n1,{start}\n2,{seconds + start}\n")
+    command = (f"$calls={ps_quote(work / 'calls')}; $fixture={ps_quote(fixture)}; $bad='';\n" + LAUNCH +
+               f"& {ps_quote(SCRIPT)} -FrameSeries -Stand {ps_quote(stand)} -Exe {ps_quote(exe)} "
+               f"-Role {role} -OutDir {ps_quote(out)}; exit $LASTEXITCODE")
+    done = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+                          capture_output=True, text=True, timeout=60, check=False)
+    archive = out / f"frames_perf_{role}"
+    assert (archive / "game.log").exists(), done
+    report = archive / "series.json"
+    if seconds < 120 or start != 1:
+        assert done.returncode and not report.exists(), done
+        assert "incomplete" in done.stdout + done.stderr, done
+    else:
+        assert done.returncode == 0, done.stdout
+        assert json.loads(report.read_text(encoding="utf-8-sig"))["elapsed_s"] == seconds
