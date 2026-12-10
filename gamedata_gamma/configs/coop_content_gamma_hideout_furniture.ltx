@@ -1,0 +1,17 @@
+; RayLink option declaration (docs\COOP_API.md, 3.2): whose the MCM options of a G.A.M.M.A. mod are in a session.
+;   [options_decider]        the world's rules: the decider's value (the co-op host, the world server) for every player
+;   [options_player]         only seen or heard here (graphics, sound, interface, keys): each player's own
+;   [options_player_choice]  a player's own choice about his own things: he sets it, the decider applies it for him
+; One MCM path a line, or a prefix ending in "*"; the longest pattern wins.
+; Hideout Furniture: trade profiles and time are the world's; keys and the placement tools are this player's.
+
+[content]
+name = 245- Hideout Furniture - Aoldri
+
+[options_decider]
+aol_hf/gameplay/*
+
+[options_player]
+aol_hf/controls/*
+aol_hf/world_obj/*             ; recording tools
+aol_hf/debug/*

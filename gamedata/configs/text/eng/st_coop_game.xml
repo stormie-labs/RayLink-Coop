@@ -733,6 +733,36 @@
 	<string id="st_coop_opt_personal_note">
 		<text>Personal settings: they apply only to you. The host and the game do not change them.</text>
 	</string>
+	<string id="st_coop_opt_tag_host">
+		<text>[set by the host]</text>
+	</string>
+	<string id="st_coop_opt_tag_world">
+		<text>[set by the world server]</text>
+	</string>
+	<string id="st_coop_opt_tag_unmarked_host">
+		<text>[not classified: set by the host]</text>
+	</string>
+	<string id="st_coop_opt_tag_unmarked_world">
+		<text>[not classified: set by the world server]</text>
+	</string>
+	<string id="st_coop_opt_tag_choice_host">
+		<text>[your choice, the host applies it]</text>
+	</string>
+	<string id="st_coop_opt_tag_choice_world">
+		<text>[your choice, the world server applies it]</text>
+	</string>
+	<string id="st_coop_opt_tag_personal">
+		<text>[personal]</text>
+	</string>
+	<string id="st_coop_opt_tag_game">
+		<text>[game settings]</text>
+	</string>
+	<string id="st_coop_opt_tag_unmarked_game">
+		<text>[not classified: your value goes to the players]</text>
+	</string>
+	<string id="st_coop_opt_tag_choice_each">
+		<text>[each player's own choice]</text>
+	</string>
 	<string id="st_coop_game_wipe_tasks">
 		<text>Tasks when the whole group dies</text>
 	</string>

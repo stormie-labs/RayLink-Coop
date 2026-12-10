@@ -16,7 +16,9 @@ coop = {
 	players = function() return {} end,
 }
 coop_main = { encode = function() return "" end, decode = function() return {} end, add_event_handler = function() end }
-function ini_file(name) return ini_over(ROOT .. "configs/" .. name) end
+if not fake_sync then dofile("tests/lua/support/fake_sync.lua") end
+coop.sync = select(2, fake_sync.machines(2)).sync -- a player's coop.sync: nothing shared yet
+function ini_file(name) return ini_over(our_file("configs", name) or (ROOT .. "configs/" .. name)) end -- the sets' configs too
 -- luabind-like ini_file_ex class (methods looked up at call time)
 ini_file_ex = {}
 local ini_mt = { __index = function(_, k) return ini_file_ex[k] end }
@@ -55,6 +57,8 @@ local function new_dlg() return setmetatable({}, { __index = function(_, k) retu
 
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
+dofile("tests/lua/support/option_decls.lua").use(load_module("coop_option_class")) -- the build's declarations
+load_module("coop_option_choice")
 local s = load_module("coop_settings")
 s.on_game_start()
 
@@ -67,7 +71,8 @@ check(s.owner_of("mcm", "drx_da/debug_mode") == "player", "MCM seed: drx_da debu
 check(s.owner_of("mcm", "fftd/gen/show_distdur") == "player", "MCM seed: fftd UI key is the player's")
 check(s.owner_of("mcm", "dotmarks/dmarkmain/last_version") == "player" and s.owner_of("mcm", "dotmarks/dmarkmain/last_release") == "player",
 	"DotMarks: the version it has shown its news for is bookkeeping of the machine (it was refused on a client at every start)")
-check(s.owner_of("mcm", "dotmarks/dmarkmain/some_rule") == "host", "the rest of an unclassified addon stays the host's")
+check(s.owner_of("mcm", "dotmarks/dmarkmain/some_rule") == "player", "DotMarks is declared the player's as a whole (its marks, keys, icons)")
+check(s.owner_of("mcm", "unlisted_addon/page/some_rule") == "host", "an option nobody declared stays the decider's")
 check(s.owner_of("mcm", "fftd/gen/cost_mult") == "host", "MCM seed: fftd rules are the host's")
 check(s.owner_of("mcm", "auto_looter/delete_body") == "host", "auto_looter delete is the host's")
 check(s.owner_of("mcm", "auto_looter/pickup_ammo") == "player", "auto_looter pickup is the player's")
@@ -99,8 +104,10 @@ check(s.owner_of("mcm", "SMR/smr_mutants/anything") == "host" and s.is_game_owne
 	"SMR/* is the game's by the list")
 check(s.owner_of("mcm", "SMR/smr_loot/send_message") == "player" and s.owner_of("mcm", "SMR/smr_amain/smr_debug_log") == "player"
 	and s.owner_of("mcm", "SMR/smr_amain/glitched_pda") == "player", "SMR: the options that are only seen stay the player's (exact beats the prefix)")
-check(s.is_game_owned("mcm", "stealth/memory") == false and s.owner_of("mcm", "stealth/memory") == "host",
-	"an addon nobody listed (stealth) is not touched: the host's by a word, not the game's")
+check(s.is_game_owned("mcm", "unlisted_stealth/memory") == false and s.owner_of("mcm", "unlisted_stealth/memory") == "host",
+	"an addon nobody declared is not touched: the decider's by the default, not the game's")
+check(s.is_game_owned("mcm", "stealth/memory") == true and s.owner_of("mcm", "stealth/icon") == "player",
+	"Stealth Overhaul is declared: its rules the game's, its icon the player's")
 
 print("== lock on a client")
 local tree = { presets = { "p1" }, gr = {
