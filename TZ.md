@@ -28,6 +28,7 @@
 | 22 | «можешь переработать эхо голоса типо оно дерганное и на улице тоже эхо почему-то и нужно сделать не эхо а ревеберацию и чуть обьемности в помещениях. так же для рации нужно добавить влияние от электроаномалии но только чуть чуть меньше чам от RF» | Заменить slapback на тихую диффузную локальную комнатную реверберацию с лёгкой стерео-шириной; EAX outdoor presets оставлять сухими. Учитывать электрические аномалии в радиосигнале: рация получает 80% ослабления RF-приёмника. |
 | 23 | «подними под 27 и собери. и скинь сборку в пререлиз https://github.com/stormie-labs/RayLink-Coop/tree/dev-kenzu под тегом preview-kenzu-73.27» | Собрать архив 0.73.27-dev-kenzu с текущим DX12-движком. Опубликовать его в GitHub prerelease с тегом preview-kenzu-73.27 только через разрешённый релизный процесс и после прохождения обязательных ворот. |
 | 24 | «подними в 29 и собери» | Поднять версию локальной DX12-сборки до 0.73.29-dev-kenzu и собрать её; публикация не запрошена. |
+| 25 | «RayLink_Performance_Roadmap_v1.2.md изучай и приступай к внесению правок» | Начать с PERF-002: добавить воспроизводимую сводку PresentMon frametime CSV и зафиксировать capture SHA и сценарные метаданные. До замеров «до» не менять производительность или настройки графики. |
 
 ## 6. Требования
 
@@ -169,3 +170,76 @@
 
 - Локальный пакет и его manifest используют версию `0.73.29-dev-kenzu-radio-interference`; README указывает соответствующий архив и протокол 42.
 - Собрать текущий DX12 executable штатным `RayLink-Engine/src/build_kenzu.ps1`. Это локальная сборка; создание/публикация релиза не входит в запрос.
+
+## 6.22. Переход голосового чата и акустика v1.4
+
+- Lifecycle-логирование различает `WAIT_READY`, `REBIND` и `LIVE`. Инвалидация очередей и world-bound playback выполняется один раз на переход, без сброса sequence или изменения протокола; это исправляет наблюдаемость, но само по себе не доказывает восстановление сетевого голоса.
+- Для proximity-голоса возраст позиции по mapped sender clock и возраст фактического принятия последнего валидного `PlayerState` диагностируются отдельно. Сохраняются существующий mapped-age freshness gate и его порог; дополнительно исключаются снимки прошлого session epoch/world generation. Интерполяция и существующие callers `reported_position` не меняются.
+- `coop_voice_trace 1` раз в секунду показывает входные host/client ворота, sender/receiver join-state, локальный host relay, sequence/route, mapped и receive ages, WinMM writes/completions, акустический provider/sample/environment, source/listener send и dry/wet RMS. Не писать содержимое микрофона и не трактовать `get_environment()` pointer как доказательство indoor geometry.
+- Акустическая среда выбирается независимо от очереди речи и обновляется во время тишины, пока активен игровой voice frame. Это не меняет провайдер параметров реверберации и не подключает OpenAL EFX к WinMM.
+- Причину пропажи пакетов нельзя считать найденной по одному lifecycle-логу. Не менять sequence reset/wrap, сетевую маршрутизацию, freshness threshold или world gates без парных логов и воспроизводимого подтверждения блокирующего этапа.
+- Приёмка: отдельно Hostplay и Dedicated/MapServer, обе стороны логирования, не менее 10 переходов без переподключения; сопоставить capture/TX, host RX до и после ворот, sequence, route, client RX, queue и WinMM completion. Повторить indoor/outdoor акустику в тишине и с короткими фразами. До живого теста звук и восстановление после перехода остаются непроверенными.
+
+## 6.23. Начало PERF-002 — сбор baseline
+
+- Добавить read-only сводку PresentMon CSV по `MsBetweenPresents`: average FPS, p50/p95/p99 frametime, 1% low и пики выше 33/50 мс. Сохранять SHA-256 исходного capture, полные Engine/Coop SHA, config/modlist hashes и условия прогона.
+- Если CSV содержит несколько process ID, явно выбирать PID или отказывать в смешивании кадров разных процессов; исходный CSV и существующий отчёт не перезаписывать молча.
+- Capture снимать только с нужного игрового процесса; отсутствующий или смешанный PID не считать валидным baseline.
+- Сводка не заменяет `r__svp_stats 2`, per-pass CPU/GPU capture, Coop tick или VRAM-метрики; эти источники сохраняются отдельно. Не приписывать выигрыш одной настройке по пользовательским цифрам из roadmap.
+- До начала оптимизаций ведущая снимает baseline по HOT-1: каждый режим отдельно, 20 секунд прогрева, 150 секунд измерения, три прогона на роль. Исполнитель не запускает игру или стенды и не начинает оптимизацию без цифр «до».
+- Профиль PiP Performance показывается только при наличии всех входящих cvar, выключен по умолчанию, сохраняет исходные значения в конфиге и восстанавливает их при отключении. `r__pp_lean` и `r__cp_scale_region` в профиль не входят. Если cvar не принимает значение, профиль откатывает применение и явно пишет ошибку.
+- Приёмка профиля: автоматические тесты на capability gating, точное сохранение/восстановление и отказ неподдерживаемой команды; в игре отдельно проверить картинку/артефакты каждого scope, hip/ADS, Main view и профиль Legacy/Custom. До визуальной проверки профиль остаётся opt-in.
+
+## 6.24. QK-008 - NPC distance early rejection
+
+- В `CAI_Stalker::shedule_Update` далёкие NPC отсекаются по квадрату дистанции до получения Lua-объекта и поиска callback. Вблизи исходная точная дистанция, порог, аргумент callback и порядок его вызова сохранены.
+- `CAI_Stalker::LookAtActor` также пропускает вычисление корня для явно далёких NPC; в пограничной зоне остаётся исходная точная проверка дистанции.
+- Не меняются условия Coop remote puppet и поведение callback. Требуется подтвердить сборку и сравнить CPU-профиль на сцене с большим числом NPC.
+
+## 6.25. PERF-002 - SVP per-frame CSV
+
+- `r__svp_stats_record 1` записывает завершённые SVP query frames в `$logs$\svp_stats_*.csv`; перед включением записи нужно включить `r__svp_stats` в диапазоне 1-3.
+- Каждая строка содержит frame ID, PID, QPC и его частоту, game time, Main/SVP CPU и GPU timings по основным проходам, SVP lens/misc CPU, join/present и флаги активности/overflow.
+- Запись отключается командой `r__svp_stats_record 0`; выключение `r__svp_stats` закрывает файл автоматически. При ошибке создания файла выводится явная ошибка, существующий capture не перезаписывается.
+- Frame ID/QPC/game time сохраняются для исходного кадра до отложенного readback; если любой GPU timestamp ещё не готов, вся строка кадра пропускается, без частичных timings.
+- Capture содержит только renderer timings и не заменяет PresentMon, Coop tick, VRAM или metadata hashes.
+
+## 6.26. QK-012 - безопасный fallback frame limiter
+
+- При ошибке установки или ожидания waitable timer JIT frame pacing сообщает код ошибки, закрывает нерабочий handle и использует `Sleep` вместо повторной быстрой попытки с тем же handle.
+- Обычный путь ожидания не меняется. Нужна игровая проверка на реальной цели кадра; сам `r4_frame_jit` остаётся выключенным по умолчанию.
+
+## 6.27. QK-018 - Lua GC debt telemetry
+
+- Debug telemetry reports current Lua heap, collector debt in KiB, the 90% due state and GC callback count without advancing or changing the collector.
+- Collector debt is read through an additive LuaJIT `lua_gc` option and saturates at `INT_MAX` KiB; the telemetry remains behind the existing GC debug switch.
+- `stat_luabind_objects 1` followed by `stat_luabind_objects 0` reports per-class made/collected counts and net uncollected wrappers within that capture window; it does not claim a total live-object count.
+
+## 6.28. PERF-040 - audit Release compiler flags
+
+- The DX12 AVX executable configuration uses max-speed optimization, AVX, whole-program optimization and LTCG; the LuaJIT Release-AVX library also enables LTCG.
+- No `/GENPROFILE` or `/USEPROFILE` settings were found in project/build files. `ProfiledDX11` is the existing Optick configuration, not evidence of a PGO training/use pair.
+- No flags were changed: select a representative GAMMA training workload and compare binaries before enabling PGO or changing the minimum ISA.
+
+## 6.29. PERF-002 - SVP CSV summary
+
+- `tools/summarize_svp_stats.py` reads an SVP CSV without modifying it and emits a JSON report with the input SHA-256, frame range, QPC frequency, and per-pass average/p50/p95/p99/max timings.
+- Active and inactive SVP frames are summarized separately. Overflow rows are counted but excluded; mixed process IDs require explicit `--process-id`; malformed timing data fails instead of producing a success-shaped report.
+- Validation: `tests/tools/test_svp_stats_summary.py` and `tests/tools/test_presentmon_summary.py` pass together. The report analyzes captures but does not replace capturing gameplay or recording run metadata.
+
+## 6.30. PERF-002 - enforce benchmark duration
+
+- `tools/compare_presentmon.py` rejects any run shorter than the 150-second measurement window required by `CODE_RULES.md`; matched run IDs and independent captures remain required.
+- Comparison fixtures use 150-second runs, and the short-capture regression verifies rejection. This tightens benchmark validation but does not itself demonstrate an FPS gain.
+
+## 6.31. QK-018 - avoid disabled A-Life timing overhead
+
+- Scheduled A-Life updates now call QPC and compute per-object elapsed time only when `rs_stats` has enabled `g_bEnableStatGather`.
+- Per-object Lua sampling remains active through its existing gate, and the >10 ms diagnostic message remains unchanged when statistics are enabled.
+- The source regression test checks both conditions. No claim of measurable FPS improvement is made until a gameplay A/B capture is available.
+
+## 6.32. PERF-002 - include warmup in PresentMon capture
+
+- `summarize_presentmon.py --warmup-seconds 20` discards selected-process frame intervals from the start before calculating metrics and records requested/actual warmup plus raw and analyzed duration.
+- `compare_presentmon.py` now requires the 20-second warmup and at least 150 seconds of analyzed frames for every independent run; malformed non-finite durations are rejected.
+- Summary/comparison regressions cover warmup exclusion, duration gates, and invalid reports. This makes the benchmark protocol executable; no game FPS result is implied.

@@ -43,17 +43,17 @@ The DX12 engine in this fork is based on Ozicom23's [neXt-Ray Engine](https://gi
 
 ## Building the kenzu fork
 
-The companion engine checkout is `../RayLink-Engine-kenzu`; this local workspace links it as `engine/` for the
+The companion engine checkout is `../RayLink-Engine`; this local workspace links it as `engine/` for the
 existing tools. Build its DX12 executable with `src/build_kenzu.ps1`, then run this from the co-op repository:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/package_kenzu.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/package_kenzu.ps1 -Version 0.73.34-dev-kenzu -EngineRoot ..\RayLink-Engine
 ```
 
 Python 3.12+ is required (`.venv`, a managed uv Python, or `-Python <path>`). The wrapper invokes the existing
 `tools/package.ps1` with its checks and FOMOD/parts layout intact. It writes the local candidate
-`releases/anomaly-coop-0.73.29-dev-kenzu-radio-interference.zip` and the matching engine asset to
-`../RayLink-Engine-kenzu/_build/release/AnomalyCoopDX11AVX.exe`. The template executable name is retained for the
+`releases/anomaly-coop-0.73.34-dev-kenzu.zip` and the matching engine asset to
+`../RayLink-Engine/_build/release/AnomalyCoopDX11AVX.exe`. The template executable name is retained for the
 official launcher; its contents are the DX12 build. Hashes are recorded beside the co-op archive. The two components
 use protocol 42 and must be tested and installed together before publishing a release.
 

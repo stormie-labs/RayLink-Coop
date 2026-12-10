@@ -34,6 +34,8 @@
 // luabind's own registry references beside them, as the engine makes them for every luabind::object and functor (a model of
 // 3rd party/luabind/luabind/src/ref.cpp ref / unref: free list in registry[1], count in sizes[registry] at registry[2]):
 //   coop_native.lb_ref(v) -> reference, coop_native.lb_unref(ref), coop_native.lb_get(ref) -> what the registry slot holds
+// GC telemetry test helper:
+//   coop_native.gc_debt_kb() -> the LuaJIT collector's current debt in KiB
 #include "lua.hpp"
 
 #include "coop_routes.h"
@@ -539,6 +541,12 @@ int l_lb_get(lua_State* L)
 	lua_rawgeti(L, LUA_REGISTRYINDEX, static_cast<int>(luaL_checkinteger(L, 1)));
 	return 1;
 }
+
+int l_gc_debt_kb(lua_State* L)
+{
+	lua_pushinteger(L, lua_gc(L, LUA_GCXRDEBTKB, 0));
+	return 1;
+}
 } // namespace
 
 extern "C" int luaopen_coop_native(lua_State* L)
@@ -568,6 +576,7 @@ extern "C" int luaopen_coop_native(lua_State* L)
 		{"lb_ref", l_lb_ref},
 		{"lb_unref", l_lb_unref},
 		{"lb_get", l_lb_get},
+		{"gc_debt_kb", l_gc_debt_kb},
 	};
 
 	lua_newtable(L); // the module table

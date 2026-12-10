@@ -13,6 +13,35 @@ LAYERS = ROOT / "engine/src/Layers"
 DDS = LAYERS / "xrRenderDX12"
 
 
+def test_level_read_ahead_checks_budget_before_opening_archive_members():
+    source = ROOT / "engine/src/xrCore/level_preload.cpp"
+    worker = definition(source, "void run(std::string level, u64 budget)")
+    start = definition(source, "void start(LPCSTR level)")
+
+    assert "budget_mb <= 0" in start
+    assert "std::thread(run, std::string(level), budget)" in start
+    budget_check = definition(worker, "if (u64(file.size) > budget - total)")
+    assert "continue;" in budget_check
+    assert worker.index(budget_check) < worker.index("FS.r_open(full)")
+    assert worker.index("u64(length) <= budget - total") < worker.index("xr_malloc(size)")
+
+
+def test_r4_background_compile_writes_the_cache_format_used_by_the_game():
+    renderer = LAYERS / "xrRenderPC_R4/r4.cpp"
+    writer = definition(renderer, "static bool write_r4_shader_cache(")
+    compiler = definition(renderer, "HRESULT CRender::shader_compile(")
+    warmup = definition(renderer, "static void run(xr_string root, xr_string variant)")
+    ahead = definition(compiler, "if (shader_precompile::t_ahead)")
+
+    assert writer.index("file->w_u32(*source_crc)") < writer.index("file->w_u32(crc32(") < writer.index("file->w(")
+    assert "!useGeneratedShaderCache" in ahead
+    assert "write_r4_shader_cache(file_name, code, &source_crc)" in ahead
+    assert "write_r4_shader_cache(file_name, pShaderBuf, useGeneratedShaderCache ? &source_crc : nullptr)" in compiler
+    assert "header_size = 2 * sizeof(u32)" in warmup
+    assert "memcpy(&bytecode_crc, buf.data() + sizeof(u32)" in warmup
+    assert "bytecode_crc != crc32(code, len)" in warmup
+
+
 @pytest.fixture(scope="module")
 def dx12_upload_runner(module_work):
     source = (DDS / "dx12DDS.cpp").read_text(encoding="utf-8")
