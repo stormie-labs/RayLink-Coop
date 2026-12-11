@@ -119,6 +119,10 @@ local function fixture(line, opts)
 	local f = probe.load("tools/stand/coop_zz_hits.script", line, {
 		db = { actor = actor },
 		key_bindings = { kWPN_FIRE = 5, kWPN_RELOAD = 6 },
+		SYS_GetParam = function(kind, sec, key, default)
+			assert(kind == 2 and sec == AMMO and key == "box_size")
+			return opts.box_size or 15
+		end,
 		bind_to_dik = function(a, index) return index == -1 and 1000 + a or 0 end,
 		coop_util = { module = function(name) return name == "grok_bo" and opts.grok_bo or nil end },
 		se_load_var = opts.se_load_var,
@@ -261,8 +265,11 @@ case("single player: the whole count", function()
 	check(#f.w.created == 0 and #f.w.tps == 0, "nothing before 20 s")
 	check(f.has("[hits-stand] authority holds the dog 399 at 25.0 m"), "a dog near the shooter is held where hits apply")
 	f.run(2000)
-	check(f.w.created[1] == RIFLE and f.w.created[2] == AMMO and f.w.created[3] == AMMO and #f.w.runs == 0,
-		"the rifle and two boxes of its ammo by the stock calls, not the session's debug")
+	local boxes = 0
+	for i = 2, #f.w.created do if f.w.created[i] == AMMO then boxes = boxes + 1 end end
+	-- G.A.M.M.A.'s box of 5.45 FMJ holds 15: 200 rounds are 14 boxes, enough for ten dogs at the most shots a run has needed
+	check(f.w.created[1] == RIFLE and boxes == 14 and boxes == #f.w.created - 1 and #f.w.runs == 0,
+		"the rifle and 200 rounds of its ammo by the stock calls, not the session's debug (" .. boxes .. " box(es))")
 	check(f.w.slotted and f.w.slotted.slot == 3 and f.w.active == f.w.inv[RIFLE], "the rifle into its slot and in hand")
 	check(#f.w.tps == 1 and f.w.tps[1].how == "stock" and f.w.alife == nil, "then he moves by the stock teleport, before any dog")
 	local spot = vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z)
@@ -375,7 +382,7 @@ case("a session's shooter", function()
 	check(f.callbacks.monster_on_hit_callback == nil and f.has("[hits-stand] armed: shooter "), "the shooter's machine counts nothing")
 	f.run(21000)
 	check(#f.w.runs == 2 and f.w.runs[1].id == "spawn_item" and f.w.runs[1].ctx.sec == RIFLE and f.w.runs[1].ctx.at == "inv"
-		and f.w.runs[2].ctx.sec == AMMO and f.w.runs[2].ctx.n == 2, "the rifle and two ammo boxes from the debug")
+		and f.w.runs[2].ctx.sec == AMMO and f.w.runs[2].ctx.n == 14, "the rifle and 14 ammo boxes (200 rounds) from the debug")
 	local tp = f.w.requests[1]
 	check(tp and tp.name == "coop.dbg.self" and tp.args.cmd == "tp" and tp.args.v == 1 and #f.w.tps == 1 and f.w.tps[1].how == "debug",
 		"he moves by the debug's tp")
@@ -638,7 +645,7 @@ end)
 case("another ammo in the magazine", function()
 	local f = fixture("-zz_hits sp", { ammo_type = 2 })
 	f.run(22500)
-	check(f.has("[hits-stand] FAIL ready: the magazine holds ammo type 2, not ammo_5.45x39_fmj") and #f.w.created == 3,
+	check(f.has("[hits-stand] FAIL ready: the magazine holds ammo type 2, not ammo_5.45x39_fmj") and #f.w.created == 15,
 		"a rifle loaded with another ammo fails before the dog")
 end)
 

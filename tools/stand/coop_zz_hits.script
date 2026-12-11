@@ -12,7 +12,8 @@
 local DOG = "pseudodog_normal"
 local RIFLE = "wpn_ak74"
 local AMMO = "ammo_5.45x39_fmj" -- the rifle's first ammo type: the one its magazine holds
-local AMMO_BOXES = 2
+-- Rounds for a run: ten dogs took up to 11 shots each, and two boxes (30 rounds in G.A.M.M.A.) ran dry at the ninth.
+local AMMO_ROUNDS = 200
 local NICK = "hits_tester" -- the shooter's nick in a session (the scenarios start him with it)
 local RIFLE_SLOT = 3 -- inventory_space.h INV_SLOT_3
 local DIST_M = 15
@@ -471,7 +472,7 @@ function steps.arm()
 	if not asked then
 		asked = true
 		give(RIFLE, 1)
-		give(AMMO, AMMO_BOXES)
+		give(AMMO, math.ceil(AMMO_ROUNDS / SYS_GetParam(2, AMMO, "box_size", 30)))
 		return
 	end
 	local rifle = db.actor:object(RIFLE)
