@@ -1893,12 +1893,12 @@ S26|engine/src/Layers/xrRender/rendertarget_phase_nightvision.cpp|@added|12
 S26|engine/src/Layers/xrRender/rendertarget_phase_pp_bloom.cpp|@added|3
 S26|engine/src/Layers/xrRender/rendertarget_phase_smaa.cpp|@added|8
 S26|engine/src/Layers/xrRender/rendertarget_phase_sunshafts.cpp|@added|4
-S26|engine/src/Layers/xrRender/xrRender_console.cpp|@added|7
+S26|engine/src/Layers/xrRender/xrRender_console.cpp|@added|3
 S26|engine/src/Layers/xrRender/xr_effgamma.cpp|@added|1
 S26|engine/src/Layers/xrRenderDX10/3DFluid/dx103DFluidRenderer.cpp|@added|4
 S26|engine/src/Layers/xrRenderDX10/DXCommonTypes.h|@added|23
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.cpp|@added|37
-S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.h|@added|7
+S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.cpp|@added|32
+S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.h|@added|3
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10State.cpp|@added|26
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10State.h|@added|3
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCache.cpp|@added|24
@@ -1906,8 +1906,8 @@ S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCache.h|@added|11
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10StateCacheImpl.h|@added|11
 S26|engine/src/Layers/xrRenderDX10/dx10BufferUtils.cpp|@added|3
 S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.cpp|@added|44
-S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.h|@added|14
-S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer_impl.h|@added|64
+S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer.h|@added|13
+S26|engine/src/Layers/xrRenderDX10/dx10ConstantBuffer_impl.h|@added|51
 S26|engine/src/Layers/xrRenderDX10/dx10DetailManager_VS.cpp|@added|35
 S26|engine/src/Layers/xrRenderDX10/dx10HW.cpp|@added|189
 S26|engine/src/Layers/xrRenderDX10/dx10R_Backend_Runtime.h|@added|44
