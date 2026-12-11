@@ -224,3 +224,75 @@ TEST(pip_optic_follows_the_weapon_not_a_reused_id)
 	CHECK(!optic_belongs(12, "wpn_ak74_scope", 13, "wpn_ak74_scope"));
 	CHECK(!optic_belongs(12, "wpn_ak74_scope", 12, nullptr));
 }
+
+TEST(pip_stock_zoom_angle_is_the_angle_the_stock_zoom_gave_the_main_camera)
+{
+	using coop::pip::stock_zoom_fov;
+	// a scope: its zoom factor times 0.75
+	CHECK(near(stock_zoom_fov(55.f, 20.f, 1.25f), 15.f));
+	CHECK(near(stock_zoom_fov(75.f, 20.f, 1.25f), 15.f)); // the base angle does not change a scope's zoom
+	// iron sights (factor 0): the half-angle tangent shrinks by the ironsights factor
+	const double half = 55.0 * 0.5 * 3.14159265358979 / 180.0;
+	const float irons = float(std::atan(std::tan(half) / 1.25) / (0.5 * 3.14159265358979 / 180.0));
+	CHECK(near(stock_zoom_fov(55.f, 0.f, 1.25f), irons, 1e-3f));
+	CHECK(stock_zoom_fov(55.f, 0.f, 1.25f) < 55.f);
+}
+
+TEST(pip_stock_lens_angle_keeps_the_second_view_angle_of_a_second_view_lens)
+{
+	using coop::pip::stock_lens_fov;
+	CHECK(near(stock_lens_fov(false, 7.f, 15.f), 15.f)); // a lens material: the stock zoomed angle
+	CHECK(near(stock_lens_fov(true, 7.f, 15.f), 7.f)); // the stock second view: the angle its lens samples
+}
+
+TEST(pip_stock_look_keeps_the_stock_zoomed_ratio)
+{
+	using coop::pip::stock_look_scale;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	// stock: the look scaled by camera / g_fov with the camera at the zoomed angle; now the camera keeps 75 degrees and the
+	// lens factor gives back 15 / 75
+	CHECK(near((75.f / 75.f) * stock_look_scale(75.f, 15.f), 15.f / 75.f));
+	// while the camera still eases toward its angle the product stays the stock ratio
+	CHECK(near((60.f / 75.f) * stock_look_scale(60.f, 15.f), 15.f / 75.f));
+	CHECK(near(stock_look_scale(nan, 15.f), 1.f));
+	CHECK(near(stock_look_scale(75.f, nan), 1.f));
+	CHECK(near(stock_look_scale(75.f, 0.f), 1.f));
+	CHECK(near(stock_look_scale(0.f, 15.f), 1.f));
+}
+
+TEST(pip_stock_lens_leads_only_for_a_lens_the_weapon_draws)
+{
+	using coop::lens_view::stock_lens;
+	CHECK(stock_lens(true, false, false)); // the stock second view
+	CHECK(stock_lens(false, true, false)); // a lens material of the scope was drawn
+	CHECK(!stock_lens(false, true, true)); // a 2D scope overlay hides the model: no lens to draw through
+	CHECK(!stock_lens(false, false, false));
+}
+
+TEST(pip_stock_lens_is_drawn_when_the_stock_path_showed_it)
+{
+	using coop::lens_view::stock_lens_up;
+	// the stock second view: up once the weapon turns into its aim, also while it turns out of it
+	CHECK(stock_lens_up(true, true, false));
+	CHECK(!stock_lens_up(true, false, true));
+	// a lens material: while the player zooms, when the stock zoom narrowed the camera
+	CHECK(stock_lens_up(false, false, true));
+	CHECK(!stock_lens_up(false, true, false));
+}
+
+TEST(pip_scope_lens_materials_see_the_lens_view_only_after_it_was_drawn)
+{
+	using coop::lens_view::redirect_scene;
+	CHECK(redirect_scene(false, 41, 41, true));
+	CHECK(!redirect_scene(true, 41, 41, true)); // inside the lens pass its own scene colour is generic_temp already
+	CHECK(!redirect_scene(false, 40, 41, true)); // the capture of an earlier frame
+	CHECK(!redirect_scene(false, 41, 41, false)); // no scope lens to draw
+	CHECK(!redirect_scene(false, coop::lens_view::kNoFrame, 0, true));
+}
+
+TEST(pip_scope_lens_materials_read_the_lens_angle_only_inside_the_redirect)
+{
+	using coop::lens_view::material_fov;
+	CHECK(near(material_fov(true, 75.f, 15.f), 15.f));
+	CHECK(near(material_fov(false, 75.f, 15.f), 75.f));
+}
