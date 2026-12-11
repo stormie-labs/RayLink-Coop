@@ -73,7 +73,10 @@ struct ID3D12PipelineState {};
 struct D3D12_CPU_DESCRIPTOR_HANDLE { unsigned ptr; };
 struct D3D11_RENDER_TARGET_VIEW_DESC { int Format; unsigned Flags; };
 using D3D11_DEPTH_STENCIL_VIEW_DESC = D3D11_RENDER_TARGET_VIEW_DESC;
-namespace native { struct Layout {}; }
+namespace native {
+struct Layout {};
+struct Frames { struct Batch { template <class Owner> explicit Batch(Owner&) {} ~Batch() {} }; };
+}
 #define FAILED(x) ((x)<0)
 namespace pipeline_time { bool enabled=false; int Start() { return 0; } }
 namespace opaque { bool active=true; struct { unsigned targetPrepares,drawCommands; } current; }
