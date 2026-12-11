@@ -1,4 +1,6 @@
--- A GAMMA recipe is selected before the host confirms the client-side merge of its ingredients.
+-- A GAMMA recipe is selected before the host confirms the client-side merge of its ingredients. A workshop that counts
+-- full boxes only keeps Create off meanwhile; one that pools the rounds of partial boxes offers it, and a craft then waits
+-- for the merge (coop_mods_guard): it would take or merge the same packs while their release is in flight.
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/script_sets.lua")
@@ -127,9 +129,19 @@ local function run(role, total, view)
 	local tag = role .. " " .. total .. "/15 " .. view .. ": "
 	local selected = p.recounts
 	tick(500)
-	check(#pending == (total == 15 and 6 or 3) and not p.btn_craft:IsEnabled()
-		and p.itm_num[1].text == total .. "/15" and p.recounts == selected,
-		tag .. "partial stacks await authority with Create disabled")
+	local releases = total == 15 and 6 or 3
+	local offered = p.btn_craft:IsEnabled()
+	check(#pending == releases and p.itm_num[1].text == total .. "/15" and p.recounts == selected,
+		tag .. "partial stacks await authority")
+	local waits = coop_mods_guard.stats.ammo_waits
+	if offered then p:Craft() end
+	check(#pending == releases and produced == 0 and coop_mods_guard.stats.ammo_waits == waits + (offered and 1 or 0),
+		tag .. "Create waits while the merge of its ingredients is in flight: nothing spent, nothing made, counted")
+	if offered then
+		p:Craft()
+		check(#pending == releases and produced == 0 and coop_mods_guard.stats.ammo_waits == waits + 2,
+			tag .. "and a second click waits too")
+	end
 
 	if view == "closed" then
 		SendScriptCallback("GUI_on_hide", "UIWorkshop")
@@ -162,10 +174,50 @@ local function run(role, total, view)
 			check(rounds(sec) == total - 15, tag .. "exactly 15 " .. sec .. " spent")
 		end
 	else
-		check(p.recounts == selected and not p.btn_craft:IsEnabled(), tag .. "merge preserves the current UI state")
+		local kept = view == "craft settling" and not p.btn_craft:IsEnabled() or p.btn_craft:IsEnabled() == offered
+		check(p.recounts == selected and kept, tag .. "merge preserves the current UI state")
 	end
 	SendScriptCallback("GUI_on_hide", "UIWorkshop")
 	p.owner:Show(false)
+	tick(2000)
+	tick(2000)
+	for id, se in pairs(SE) do if se.parent_id == actor:id() then release_id(id) end end
+end
+
+-- A release the host never answers is dropped after KEEP_MS: the packs keep their rounds, the wait ends and a craft goes on.
+local function abandoned(role)
+	ROLE_INSTALL[role](coop_mode)
+	for _, sec in ipairs(ingredients) do
+		for _, count in ipairs({ 5, 5, 5 }) do pack(sec, count) end
+	end
+	produced = 0
+	SendScriptCallback("GUI_on_show", "UIWorkshop")
+	local p = page()
+	local tag = role .. " abandoned release: "
+	tick(500)
+	local offered = p.btn_craft:IsEnabled()
+	local waits = coop_mods_guard.stats.ammo_waits
+	if offered then p:Craft() end
+	check(produced == 0 and #pending > 0, tag .. "a craft waits while the release is in flight")
+	local dropped = coop_mods_ammo.stats.dropped
+	for _ = 1, 31 do tick(2000) end
+	check(coop_mods_ammo.stats.dropped > dropped and not coop_mods_ammo.merging(ingredients[1]),
+		tag .. "the unanswered release is dropped, the section no longer merging")
+	waits = coop_mods_guard.stats.ammo_waits
+	pending = {}
+	if offered then
+		-- a workshop that pools partial boxes
+		p:Craft()
+		check(produced == 1 and coop_mods_guard.stats.ammo_waits == waits and #pending == 9,
+			tag .. "a craft then goes on: one box made from the nine packs, no wait counted")
+	else
+		-- a workshop that counts full boxes offers no Create on partial packs, so there is no craft to wait
+		check(not p.btn_craft:IsEnabled() and produced == 0 and coop_mods_guard.stats.ammo_waits == waits,
+			tag .. "partial packs offer no Create, nothing waits")
+	end
+	SendScriptCallback("GUI_on_hide", "UIWorkshop")
+	p.owner:Show(false)
+	acknowledge()
 	tick(2000)
 	tick(2000)
 	for id, se in pairs(SE) do if se.parent_id == actor:id() then release_id(id) end end
@@ -176,4 +228,5 @@ for _, role in ipairs({ "coopc", "srvc" }) do
 	run(role, 16, "selected")
 end
 for _, view in ipairs({ "closed", "hidden tab", "cleared selection", "reused cell", "craft settling" }) do run("coopc", 16, view) end
+for _, role in ipairs({ "coopc", "srvc" }) do abandoned(role) end
 done("AMMO WORKBENCH")

@@ -4,7 +4,8 @@ local open_maps = { l01_escape = true, l02_garbage = true }
 local warning_verb = "mods.preblowout_warning"
 
 -- prepare(sm): the surge manager and its script as this case has them, before the co-op scripts start
-local function start(role, map, mirror, install_news, prepare)
+-- supply(sm): the emission timeline's supplier, taken before the adapters start (theirs is then refused)
+local function start(role, map, mirror, install_news, prepare, supply)
 	local passed, failed = PASSES or 0, FAILS or 0
 	MODE = (mirror or role == "srv_map") and "client" or "host"
 	dofile("tests/lua/support/stubs.lua")
@@ -108,7 +109,9 @@ local function start(role, map, mirror, install_news, prepare)
 	coop_main.on_game_start()
 	coop_env.on_game_start()
 	coop_route.on_game_start() -- the tick service runs the emission tick
+	if supply then coop_env.set_surge_schedule(supply) end
 	load_script_file("coop_mods_preblowout").on_game_start()
+	load_script_file("coop_mods_npc_die_emissions").on_game_start()
 	load_script_file("coop_srv_world").on_game_start()
 	load_script_file("coop_trust")
 	load_script_file("coop_core_world_news").on_game_start()
@@ -376,7 +379,13 @@ end
 
 local function phase_boundaries(role)
 	local opening = real_surge(role, 6, 2)
-	check(#opening.sounds == 1, "m25:1 the first phase snapshot still plays the opening cue")
+	-- a manager with a stage timeline (265's) plays its far crow pair as its emission begins: the mod's own opening
+	local cues, crows = 0, 0
+	for _, name in ipairs(opening.sounds) do
+		if name:find("\\cut\\", 1, true) then crows = crows + 1 else cues = cues + 1 end
+	end
+	local own_pair = type(opening.sm.first_wave_sec) == "number" and 2 or 0
+	check(cues == 1 and crows == own_pair, "m25:1 the first phase snapshot still plays the opening cue")
 	for _, elapsed in ipairs({ 107.1, 112, 119.1, 130, 155.1, 167.1 }) do
 		local r = real_surge(role, 6, elapsed)
 		check(#r.sounds == 0 and #r.waves == 0, "m25:1 elapsed one-shots stay skipped at +" .. elapsed)
@@ -562,6 +571,135 @@ local function take_up_emission(sm)
 	tick()
 end
 
+-- The emission's timeline in a mirror (coop_env.set_surge_schedule). A manager that keeps its stages in fields (265's,
+-- with its faster emissions here) runs them at its own seconds; the adapter of that mod gives coop_env the schedule from
+-- the fields. Without one the mirror keeps the stock's seconds. The mod's far crow pair is a one-shot of the emission's
+-- beginning: a mirror that takes up a running emission does not play it again.
+local FAST = { siren_sec = 15, blowout_warning_sec = 18, blowout_impact_sec = 65, rumble_sec = 69,
+	first_earthquake_sec = 73, second_message_sec = 75, earthquakes1_sec = 77, earthquakes2_sec = 79, earthquakes3_sec = 81,
+	earthquakes4_sec = 83, first_wave_sound_sec = 85, first_wave_sec = 90, second_wave_sound_sec = 114,
+	second_wave_sec = 119, earthquakes1_fade_sec = 144, earthquakes2_fade_sec = 146, earthquakes3_fade_sec = 150,
+	earthquakes4_fade_sec = 153, earthquakes5_fade_sec = 158, end_message_sec = 163, after_sound_sec = 161,
+	surge_time = 160 }
+
+local function schedule_cases(role, tag)
+	local quakes, stopped
+	local function fast_manager(m)
+		surge_manager.SurgeManager = m
+		for k, v in pairs(FAST) do m[k] = v end
+		local played = false -- the mod keeps this one-shot in a file local
+		local update = m.update
+		m.update = function(self)
+			if self.started then
+				self.stages.beginning = true
+				if not played then
+					played = true
+					surge_manager.play_sound_radius(self.blowout_sounds.crow5, 1000, 140, 220)
+					surge_manager.play_sound_radius(self.blowout_sounds.crow4, 1000, 140, 220)
+				end
+			end
+			return update(self)
+		end
+	end
+	local function boot(prepare, supply, own_role)
+		quakes, stopped = {}, 0
+		local sm, fx = start(own_role or role, "l01_escape", own_role == nil, nil, prepare, supply)
+		level.add_cam_effector = function(path) quakes[#quakes + 1] = path:match("([%w_]+)%.anm$") end
+		level.remove_cam_effector = function() stopped = stopped + 1 end
+		return sm, fx
+	end
+
+	local sm, fx = boot(fast_manager)
+	phase(true, 95)
+	tick()
+	check(sm.stages["1stwave"] == true and sm.stages["2ndwavesnd"] ~= true,
+		tag .. ": a join at its second 95 skips its first wave (90), not its second wave's sound (114)")
+	check(quakes[#quakes] == "earthquake", tag .. ": the quake is the full one of its second 83 on, not the stock's first step")
+	check(#fx.crow == 0, tag .. ": a late join does not play the beginning's far crow pair again")
+	check(fx.rumble_volume == 1, tag .. ": a join after its fade-in (69 + 25) has the rumble at full volume")
+	phase(true, 150)
+	tick()
+	check(quakes[#quakes] == "earthquake_40", tag .. ": the quake fades on its seconds (144, 146, 150)")
+	local before = stopped
+	phase(true, 158)
+	tick()
+	check(stopped > before, tag .. ": the quake stops at its second 158")
+
+	sm, fx = boot(fast_manager)
+	phase(true, 2)
+	tick()
+	check(#fx.crow == 2 and fx.crow[1].sound == "crow5", tag .. ": a player there from the beginning hears the far crow pair once")
+	tick()
+	check(#fx.crow == 2, tag .. ": and not again")
+
+	sm, fx = boot(fast_manager)
+	phase(true, 170)
+	tick()
+	check(sm.stages.rumble == false and fx.rumble == 0, tag .. ": a join after its quake's end (158) starts no rumble")
+
+	sm = boot(function(m) surge_manager.SurgeManager = m end)
+	phase(true, 95)
+	tick()
+	check(sm.stages["1stwave"] ~= true and quakes[#quakes] == "earthquake_20",
+		tag .. ": a manager without a stage timeline keeps the stock's seconds")
+	check(coop_env.set_surge_schedule(function() end) == false, tag .. ": the timeline has one supplier")
+
+	-- a supplier that fails: the stock's seconds, a log line and a mirror error
+	local function errors()
+		LOG = {}
+		coop_env.print_status()
+		local n
+		for _, line in ipairs(LOG) do n = n or tonumber(line:match("errors (%d+)")) end
+		return n
+	end
+	local FAULTS = {
+		{ "throws", function() error("no timeline") end, "lua error in coop_env (emission timeline)" },
+		{ "returns no table", function() return 95 end, "not usable (not a timeline)" },
+		{ "gives a negative second", function()
+			return { stages = { siren = 25, ["1stwave"] = -1 }, quakes = { { 80, "earthquake_20" } }, quake_end = 214 }
+		end, "not usable (stage 1stwave)" },
+	}
+	for _, fault in ipairs(FAULTS) do
+		sm = boot(fast_manager, fault[2])
+		LOG = {}
+		phase(true, 95)
+		tick()
+		local logged = said(fault[3])
+		check(sm.stages["1stwave"] ~= true and quakes[#quakes] == "earthquake_20" and logged == 1,
+			tag .. ": a supplier that " .. fault[1] .. " leaves the stock's seconds, with a line")
+		check(errors() == 1, tag .. ": a supplier that " .. fault[1] .. " counts a mirror error")
+	end
+end
+
+-- The map server's own process mirrors the world's emission without a player (the ghost): no hooks run there, but the
+-- manager's timeline sets its stages, and a late take-up keeps the mod's beginning far crow pair quiet.
+local function ghost_schedule_cases()
+	local quakes = {}
+	local function fast_ghost(m)
+		surge_manager.SurgeManager = m
+		for k, v in pairs(FAST) do m[k] = v end
+		local played = false
+		local update = m.update
+		m.update = function(self)
+			if self.started and not played then
+				played = true
+				surge_manager.play_sound_radius(self.blowout_sounds.crow5, 1000, 140, 220)
+			end
+			return update(self)
+		end
+	end
+	local sm, fx = start("srv_map", "l01_escape", false, nil, fast_ghost)
+	level.add_cam_effector = function(path) quakes[#quakes + 1] = path end
+	check(coop_mode.actor_is_player() == false, "map server: its own actor is no player")
+	phase(true, 95)
+	tick()
+	check(sm.stages["1stwave"] == true and sm.stages["2ndwavesnd"] ~= true,
+		"map server: the manager's own timeline sets the stages of a late take-up")
+	check(#fx.crow == 0, "map server: a late take-up does not play the beginning's far crow pair")
+	check(#quakes == 0 and coop_env.taking_up_late() == false,
+		"map server: no quake without a player, and the late take-up ends with its first update")
+end
+
 local function attachment_cases(mode, mirror_role)
 	local map = mode == "hostplay" and "l01_escape" or "fake_start"
 
@@ -600,6 +738,31 @@ local function attachment_cases(mode, mirror_role)
 	tick()
 	check(#capture(warning_verb) == 0 and said(MISS) == 0, "the stock script: the world publishes nothing and says nothing")
 
+	-- Another mod's manager: the crow sounds and play_sound_radius, but its emission on a stage timeline of its own
+	-- (first_wave_sec and the rest) and no pre-emission crow schedule. Preblowout's warning and held values are not its.
+	local function staged(m)
+		surge_manager.SurgeManager = m
+		m.rumble_sec, m.first_wave_sec, m.earthquakes1_fade_sec = 69, 90, 144
+		m.earthquakes4_fade_sec, m.earthquakes5_fade_sec = 153, 158
+	end
+	sm, fx = start(mirror_role, "l01_escape", true, nil, staged)
+	take_up_emission(sm)
+	check(fx.shock_factor == 0 and fx.rumble_volume == 0.25, "a staged manager: the mirror is left as its own update plays it")
+	receive({ name = warning_verb, payload = coop_main.encode({ stage = 1, cycle = "2012-7-3T0:0:0.0/1000" }) })
+	phase(false, 0)
+	tick()
+	tick()
+	check(#fx.crow == 0 and said("lua error") == 0, "a staged manager: a player plays no Preblowout warning")
+	LOG = {}
+	coop_mods_core.print_status()
+	check(said("own stage timeline, adapter inactive (preblowout.play_sound_radius") == 1 and said(MISS) == 0,
+		"a staged manager: coop_status says the adapter is inactive and why")
+	sm, fx = start(mode, map, false, nil, staged)
+	sm.last_surge_time, sm._delta = game.get_game_time(), 1000
+	GAME_MS = (2000 - 355) * 1000
+	tick()
+	check(#capture(warning_verb) == 0, "a staged manager: the world publishes no warning")
+
 	sm, fx = start(mirror_role, "l01_escape", true, nil, function(m) surge_manager.SurgeManager = m end)
 	take_up_emission(sm)
 	LOG = {}
@@ -611,6 +774,8 @@ end
 for _, mode in ipairs(modes.names()) do
 	if mode == "hostplay" or mode == "srv_world" then
 		attachment_cases(mode, mode == "hostplay" and "hostplay" or "srv_map")
+		if mode == "hostplay" then schedule_cases("hostplay", "co-op client") end
+		if mode == "srv_world" then schedule_cases("srv_map", "server player") end
 		local warnings, news = authority_cases(mode)
 		local mirror_role = mode == "hostplay" and "hostplay" or "srv_map"
 		mirror_cases(mirror_role, "l01_escape", warnings, news)
@@ -628,6 +793,7 @@ for _, mode in ipairs(modes.names()) do
 			check(#sheltered.crow == 0, "m25:2 an unreached map stays quiet")
 		end
 	elseif mode == "srv_map" then
+		ghost_schedule_cases()
 		local restored = real_surge("srv_map", 6, 130, true)
 		check(#restored.weather == 1 and restored.weather[1] == "fx_blowout_day" and #restored.sounds == 0,
 			"m25:1 a saved-active map authority restores weather without elapsed opening audio")
@@ -640,7 +806,10 @@ for _, mode in ipairs(modes.names()) do
 	else
 		news_queue_cases(mode)
 		local offline = real_surge("none", 6, 0)
-		check(#offline.sounds == 2 and #capture(warning_verb) == 0, "single player plays the real mod pair locally")
+		-- Preblowout's manager plays a crow pair in the minutes before; a manager with a stage timeline has no such pair
+		local pairs_before = type(offline.sm.first_wave_sec) == "number" and 0 or 2
+		check(#offline.sounds == pairs_before and #capture(warning_verb) == 0,
+			"single player plays the real mod's pre-emission sounds locally")
 		local sm, fx, news, pda = start(mode, "l01_escape")
 		sm.last_surge_time, sm._delta = game.get_game_time(), 355
 		tick()

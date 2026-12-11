@@ -30,7 +30,9 @@
 	     Nothing else of the section is touched while one of its releases waits.
 	  3. A release the host never answers (KEEP_MS) is dropped: the pack still holds its rounds, nothing was added.
 	The workbench (GUI_on_show "UIWorkshop") runs a catch-up once per open: packs taken before this fix or loaded from a
-	save are merged too.
+	save are merged too. A craft that would take packs of a section while one of its releases is in flight waits
+	(merging(sec), asked by coop_mods_guard): a workshop that pools the rounds of partial packs would take or merge the
+	pack being released, and its rounds would come back twice.
 	The host, single player, a map server and the world server do nothing here (game_setup merges on the host and in
 	single player; a server has no player's bag).
 --]]
@@ -191,7 +193,8 @@ local function create(sec, n)
 	return made
 end
 
-local function busy(sec)
+-- one of the section's releases waits for the host: its rounds are not known yet
+function merging(sec)
 	for _, l in pairs(leaving) do
 		if l.s == sec or l.from == sec then return true end
 	end
@@ -233,7 +236,7 @@ local function fill(sec, packs, total, box, now)
 end
 
 local function settle(sec, now)
-	if busy(sec) then return end -- one of its releases waits for the host: its rounds are not known yet
+	if merging(sec) then return end
 	local a = db.actor
 	local new = replacement(sec)
 	local packs, box = {}, owed[sec] and owed[sec].box or nil

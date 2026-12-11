@@ -86,9 +86,11 @@ local TXT_INSPECT = { "st_coop_guard_inspect_timeout",
 local TXT_FAILED = { "st_coop_guard_failed", "Co-op: this action could not be done on a client." }
 local TXT_SETTLING = { "st_coop_guard_settling",
 	"Co-op: wait a moment, the host is still taking the ingredients of the last action." }
+local TXT_AMMO_MERGE = { "st_coop_guard_ammo_merge",
+	"Co-op: wait a moment, the host is still taking the ammo packs being merged in your backpack." }
 
 stats = { refused = 0, swaps = 0, cond = 0, deferred = 0, failed = 0, closed = 0, kept = 0, settling_refused = 0,
-	inspect_timeouts = 0, late_released = 0 }
+	inspect_timeouts = 0, late_released = 0, ammo_waits = 0 }
 
 local next_tell = {}
 local function tell(txt)
@@ -527,13 +529,41 @@ local function watched(f, self, ...)
 	return res, rec
 end
 
-local function settle_after(window_of)
+-- A craft that takes ammo packs of a section coop_mods_ammo is merging (one of its releases waits for the host): the
+-- workshop takes the packs it listed and merges the partial ones of the same section, the pack in flight among them.
+local function ammo_merging(self)
+	local ammo = core.mod("coop_mods_ammo")
+	if not (ammo and type(ammo.merging) == "function" and type(self.craft_item) == "table") then return false end
+	local function in_merge(id)
+		local obj = type(id) == "number" and level.object_by_id(id)
+		local sec = obj and section_of(obj)
+		return sec ~= nil and ammo.merging(sec) == true
+	end
+	for i, ids in pairs(self.craft_item) do
+		if type(ids) == "table" then
+			for _, id in ipairs(ids) do
+				if in_merge(id) then return true end
+			end
+		end
+		local remain = type(self.craft_item_remain) == "table" and self.craft_item_remain[i]
+		if type(remain) == "table" and in_merge(remain.id) then return true end
+	end
+	return false
+end
+
+-- merging_ammo(self): the action would take ammo packs coop_mods_ammo is merging; it waits (counted, told, nothing done)
+local function settle_after(window_of, merging_ammo)
 	return function(orig)
 		return function(self, ...)
 			if not coop_mode.is_player_mirror() then return orig(self, ...) end
 			if settling then
 				stats.settling_refused = stats.settling_refused + 1
 				tell(TXT_SETTLING)
+				return
+			end
+			if merging_ammo and merging_ammo(self) then
+				stats.ammo_waits = stats.ammo_waits + 1
+				tell(TXT_AMMO_MERGE)
 				return
 			end
 			local res, rec = watched(orig, self, ...)
@@ -751,7 +781,7 @@ local GUARDS = {
 	{ label = "item_cooking.UICook.OnCook", tbl = class_of("item_cooking", "UICook"), key = "OnCook",
 		point = "UICook.OnCook", script = "item_cooking", make = settle_after(the_window) },
 	{ label = "ui_workshop.UIWorkshopCraft.Craft", tbl = class_of("ui_workshop", "UIWorkshopCraft"), key = "Craft",
-		point = "UIWorkshopCraft.Craft", script = "ui_workshop", make = settle_after(its_owner) },
+		point = "UIWorkshopCraft.Craft", script = "ui_workshop", make = settle_after(its_owner, ammo_merging) },
 	{ label = "ui_workshop.UIWorkshopRepair.Repair", tbl = class_of("ui_workshop", "UIWorkshopRepair"), key = "Repair",
 		point = "UIWorkshopRepair.Repair", script = "ui_workshop", make = settle_after(its_owner) },
 	{ label = "ui_workshop.UIWorkshopUpgrade.Upgrade", tbl = class_of("ui_workshop", "UIWorkshopUpgrade"),
@@ -991,10 +1021,10 @@ local function status()
 	return string.format("scope swaps refused %d, done with leased ids %d (%d ids now), addons used up after the host's "
 		.. "answer %d (used up %d, kept on a refusal %d, refits refused %d), conditions carried %d, "
 		.. "container creates deferred %d (failed %d), crafting windows kept open %d (closed %d, actions refused while "
-		.. "the host was taking the ingredients %d), af_inspect timeouts %d (late items "
+		.. "the host was taking the ingredients %d, crafts waiting for an ammo merge %d), af_inspect timeouts %d (late items "
 		.. "released %d) | guarding: %s",
 		stats.refused, stats.swaps, lease_ids(), stats.fits, stats.fits_done, stats.fits_refused, stats.fit_waits, stats.cond,
-		stats.deferred, stats.failed, stats.kept, stats.closed, stats.settling_refused, stats.inspect_timeouts,
+		stats.deferred, stats.failed, stats.kept, stats.closed, stats.settling_refused, stats.ammo_waits, stats.inspect_timeouts,
 		stats.late_released, #on > 0 and table.concat(on, ", ") or "nothing yet (a client installs at its first update)")
 end
 

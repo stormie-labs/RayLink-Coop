@@ -98,7 +98,7 @@ end
 local function apply(row, before, after, restart)
 	local dialog, shown
 	local win = setmetatable({
-		_Cap = {}, UpdatePending = noop, HideDialog = noop,
+		_Cap = {}, _Input = {}, UpdatePending = noop, HideDialog = noop,
 		owner = { ShowDialog = noop, Show = noop, SetMsg = noop },
 		message_box = {
 			InitMessageBox = function(_, name) dialog = name end,

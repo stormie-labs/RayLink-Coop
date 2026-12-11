@@ -744,6 +744,7 @@ STATUS cooph wrapped pda.unlock_all_notes
 STATUS cooph ! mod bind_anomaly_field changed: no function pulse_anomaly_hit, the adapter did not attach (coop_npc_world.pulse_hit:mod)
 STATUS cooph ! mod grok_actor_damage_balancer changed: point unavailable for actor_on_before_hit.gbo_adb, the adapter did not attach (momo_multihit_fix.actor_on_before_hit:bullet_id)
 STATUS cooph ! mod drx_da_main changed: no table for anomalies_spawn_functions, the adapter did not attach (dao_fx)
+STATUS cooph ! mod tb_coordinate_based_safe_zones changed: no safe zone table for level_safe_zones, the adapter did not attach (tb_safe_zones.level_safe_zones)
 STATUS cooph ! mod drx_da_main changed: no table for anomalies_destroy_functions, the adapter did not attach (dao_fx)
 STATUS cooph ! mod ui_options changed: no function cont_vid_mode, the adapter did not attach (ui_options.cont_vid_mode)
 STATUS cooph ! mod _g_patches changed: point unavailable for hspairs, the adapter did not attach (hspairs)

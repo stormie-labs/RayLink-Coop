@@ -5,21 +5,171 @@ local installed = false
 local born, born_frame = {}, nil
 local relocated_copies
 
+-- ItemProcessor keeps a condition entry for an item with no game object here until one comes: an item whose spawn makes
+-- none here would keep it for good, and a reused id would take it. Such an entry waits WAIT_MS, then goes to the engine's
+-- setter as a birth does (the entity holds it) and leaves ItemProcessor. A process that does not write the item is refused:
+-- there the entry stays, as in stock, for the game object to take. An entry leaves at once with its item, every watched
+-- entry leaves at the end of the session (reset), and the list holds WAIT_MAX: the oldest live entry is handed over early,
+-- or, where the setter refuses it, dropped as lost.
+local WAIT_MS = 10000
+local WAIT_MAX = 256
+local SWEEP_MS = 1000
+local waiting, waiting_n, waiting_seq = {}, 0, 0 -- id -> { since = ms, seq = n }
+local stats = { stale = 0, over = 0, left = 0, lost = 0 }
+local said = {} -- kind -> true: the first of each kind this session is written
+local counted = false -- a counter of this session is not zero: the sweep stays to reset it when the session ends
+local handed = {} -- the state hand_over gives the setter, which reads it during the call
+local watched_manager
+
 local function frame_births()
 	local frame = device().frame
 	if frame ~= born_frame then born, born_frame = {}, frame end
 	return born
 end
 
-local function stage(manager, id)
+local function entity_of(id)
+	local sim = alife and alife()
+	return sim and sim:object(id, true)
+end
+
+local function object_here(id)
 	local obj = level.object_by_id(id)
-	if obj and not (type(obj) == "table" and obj.far) then return end
+	return obj ~= nil and not (type(obj) == "table" and obj.far)
+end
+
+local function say_first(kind, fmt, ...)
+	if said[kind] then return end
+	said[kind] = true
+	printf("[coop-item-state] " .. fmt, ...)
+end
+
+local function unwatch(id)
+	if waiting[id] then
+		waiting[id] = nil
+		waiting_n = waiting_n - 1
+	end
+end
+
+-- The entry leaves ItemProcessor; the shared retry count goes only with the last of the item's entries.
+local function drop_entry(processor, id)
+	processor.Cond[id] = nil
+	if processor.Uses[id] == nil and processor.Ammo[id] == nil then processor.Remove[id] = nil end
+	unwatch(id)
+end
+
+-- The setter takes the entry: it leaves ItemProcessor, counted under kind. False: refused, the entry stays.
+local function hand_over(processor, id, kind)
+	local cond = processor.Cond[id]
+	handed.condition = cond
+	local ok, why = api.items.set_initial(id, handed)
+	if not ok then return false, why end
+	drop_entry(processor, id)
+	stats[kind] = stats[kind] + 1
+	counted = true
+	say_first(kind, "condition %s of item %s waited for a game object here (%s): set on its entity", tostring(cond),
+		tostring(id), kind == "over" and "over the limit of " .. WAIT_MAX or WAIT_MS .. " ms")
+	return true
+end
+
+local function drop_lost(processor, id, why)
+	local cond = processor.Cond[id]
+	drop_entry(processor, id)
+	stats.lost = stats.lost + 1
+	counted = true
+	say_first("lost", "condition %s of item %s waited for a game object here, over the limit of %d, and could not be set: %s",
+		tostring(cond), tostring(id), WAIT_MAX, tostring(why))
+end
+
+-- The watch ends without a hand-over: the entry is done, the game object is here (ItemProcessor sets it now), or the
+-- item is gone (its entry goes with it). False: the entry still waits for a game object.
+local function settled(processor, id)
+	if processor.Cond[id] == nil or object_here(id) then
+		unwatch(id)
+		return true
+	end
+	if not entity_of(id) then
+		drop_entry(processor, id)
+		stats.left = stats.left + 1
+		counted = true
+		return true
+	end
+	return false
+end
+
+-- The single reset of the watch: the end of the session and a world left.
+local function reset()
+	local processor = watched_manager and watched_manager.get_item_processor()
+	for id in pairs(waiting) do
+		if processor then drop_entry(processor, id) end
+	end
+	for id in pairs(waiting) do waiting[id] = nil end
+	waiting_n, waiting_seq = 0, 0
+	for k in pairs(stats) do stats[k] = 0 end
+	for k in pairs(said) do said[k] = nil end
+	counted = false
+end
+
+local function sweep()
+	if waiting_n == 0 and not counted then return true end
+	if not api.is_active() then
+		reset()
+		return true
+	end
+	local processor = watched_manager.get_item_processor()
+	local now = time_global()
+	for id, w in pairs(waiting) do
+		if not settled(processor, id) and not w.refused and now - w.since >= WAIT_MS then
+			local ok, why = hand_over(processor, id, "stale")
+			if not ok then
+				w.refused = true -- not written here: the game object takes it, or the limit drops it
+				say_first("kept", "condition of item %s stays for its game object here: %s", tostring(id), tostring(why))
+			end
+		end
+	end
+	return waiting_n == 0 and not counted
+end
+
+local function oldest()
+	local id, seq
+	for k, w in pairs(waiting) do
+		if not seq or w.seq < seq then id, seq = k, w.seq end
+	end
+	return id
+end
+
+-- Room for one more: the oldest entries that are settled leave uncounted, the oldest live one is handed over or lost.
+local function make_room(processor)
+	while waiting_n >= WAIT_MAX do
+		local id = oldest()
+		if not settled(processor, id) then
+			if waiting[id].refused then
+				drop_lost(processor, id, "not written here")
+			else
+				local ok, why = hand_over(processor, id, "over")
+				if not ok then drop_lost(processor, id, why) end
+			end
+		end
+	end
+end
+
+local function watch(manager, id)
+	local processor = manager.get_item_processor()
+	if processor.Cond[id] == nil or waiting[id] or object_here(id) then return end
+	make_room(processor)
+	watched_manager = manager
+	waiting_seq = waiting_seq + 1
+	waiting[id] = { since = time_global(), seq = waiting_seq }
+	waiting_n = waiting_n + 1
+	if waiting_n == 1 and not counted then coop_route.every(SWEEP_MS, sweep) end
+end
+
+local function stage(manager, id)
+	if object_here(id) then return end
 	local processor = manager.get_item_processor()
 	local uses, cond, ammo = processor.Uses[id], processor.Cond[id], processor.Ammo[id]
 	if uses == nil and cond == nil and ammo == nil then return end
 	-- Online items already have a queued M_SPAWN. Let ItemProcessor update the game object it creates.
-	local sim = alife and alife()
-	local entity = sim and sim:object(id, true)
+	local entity = entity_of(id)
 	if entity and entity.online then return end
 	local ok, why = api.items.set_initial(id, { uses = uses, condition = cond, ammo = ammo })
 	if ok then
@@ -74,8 +224,15 @@ function roll_group(section, copies, primary, properties, requested_section)
 	end
 end
 
+function print_status()
+	printf("[coop-item-state] condition entries waiting for a game object: %d of %d, handed over stale %d, over the limit %d,"
+		.. " lost %d, left with their item %d", waiting_n, WAIT_MAX, stats.stale, stats.over, stats.lost, stats.left)
+end
+
 function on_game_start()
+	coop_util.add_status("coop_item_entity_state")
 	if installed or not (api and api.items and api.items.set_initial) then return end
+	RegisterScriptCallback("coop_on_world_leaving", reset)
 	local manager = itms_manager
 	if not (manager and manager.get_item_processor and manager.create_item and manager.process_item) then return end
 	local create, process = manager.create_item, manager.process_item
@@ -86,12 +243,15 @@ function on_game_start()
 		if type(id) == "number" and api.is_active() then
 			frame_births()[id] = true
 			stage(manager, id)
+			watch(manager, id)
 		end
 		return entity
 	end
 	local function process_one(section, id, state)
 		process(section, id, state)
-		if api.is_active() and frame_births()[id] then stage(manager, id) end
+		if not api.is_active() then return end
+		if frame_births()[id] then stage(manager, id) end
+		watch(manager, id)
 	end
 	manager.process_item = function(section, id, state)
 		process_one(section, id, state)
@@ -114,3 +274,11 @@ function on_game_start()
 		end
 	end
 end
+
+_test = {
+	WAIT_MS = WAIT_MS,
+	WAIT_MAX = WAIT_MAX,
+	stats = stats,
+	waiting = function() return waiting_n end,
+	on_world_leaving = reset,
+}

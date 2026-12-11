@@ -74,6 +74,8 @@ AddScriptCallback("actor_on_item_use")
 AddScriptCallback("physic_object_on_use_callback")
 local meat = load_addon("meat_spoiling")
 local pba = load_addon("zz_treasure_manager_pba_less_artys")
+-- The version that averages carried stacks keeps carried meat: its clock runs on, it rots once put away.
+local keeps = type(meat.on_inventory_update) == "function"
 local function box_at(id)
 	local se, obj = spawn("box", nil, nil, { id = id, kind = "box" })
 	se._kind = "box" -- meat_spoiling checks the server parent; PBA checks the online box.
@@ -154,92 +156,125 @@ elseif name == "srv_world" then
 	coop.is_dedicated = function() return true end
 end
 
-if name == "hostplay" or name == "srv_map" then
-	-- m32:1: both clocks can fire before the replacement is online. A stock remote holder isn't AC_ID.
+-- The version that keeps carried meat: a player's character is not AC_ID or db.actor, every player's meat keeps alike
+local function carried_keeps(tag)
+	local box = box_at(80)
 	raw_meat(11, 500)
-	raw_meat(12, 500)
-	local original_create = alife_create_item
-	local delayed = {}
-	alife_create_item = function(sec, parent)
-		local item = original_create(sec, parent)
-		delayed[item.id], OBJ[item.id] = OBJ[item.id], nil
-		return item
-	end
+	raw_meat(14, 501)
+	if name == "hostplay" then raw_meat(15, 0) end
+	clock = clock + 30
 	meat.tick_expiration()
 	request(11, 1, 1)
-	request(11, 2, 1)
-	check(SE[11] ~= nil and SE[12] ~= nil and meat.expiration_table[11] ~= nil,
-		"m32:1 keeps original meat and its clock until the replacement is in the inventory")
-	for id, obj in pairs(delayed) do OBJ[id] = obj end
 	tick(100)
 	tick(100)
-	check(SE[11] == nil and SE[12] == nil and replacements(500) == 2 and #CREATED == 2,
-		"m32:1 authority timer and duplicate client requests replace each item exactly once")
-	check(meat.expiration_table[11] == nil and sent_count(DONE) == 2,
-		"m32:1 the decider acknowledges each swap after both world changes")
-	alife_create_item = original_create
-
-	local send_event = coop.send_event
-	local rejected = 0
-	coop.send_event = function(verb, ...)
-		if verb == DONE and rejected == 0 then rejected = rejected + 1; return false end
-		return send_event(verb, ...)
-	end
-	raw_meat(17, 500, 10)
-	meat.tick_expiration()
-	check(SE[17] ~= nil and #CREATED == 2, "fresh meat cannot be replaced before the clock expires")
-	clock = clock + 10
-	meat.tick_expiration()
-	tick(100)
-	tick(100)
-	tick(1000)
-	local receipt, delivery = sent(DONE)
-	check(rejected == 1 and receipt and receipt.i == 17 and delivery.target == 1,
-		"a full outgoing queue delays and retries the confirmed swap notification")
-	coop.send_event = send_event
-
-	raw_meat(13, 500)
-	raw_meat(14, 501)
-	request(14, 3, 1)
-	request(65535, 4, 1)
-	local trust = coop_trust.status().xchg_meat
-	check(trust and trust.failed >= 2 and SE[14] ~= nil and replacements(501) == 0,
-		"out-of-range and foreign-item requests reach trust and cannot act")
-
-	local original_release = alife_release
-	alife_release = function(item)
-		if item.id ~= 13 then return original_release(item) end
-	end
-	meat.tick_expiration()
-	tick(100)
-	tick(10100)
-	tick(100)
-	check(SE[13] ~= nil and meat.expiration_table[13] ~= nil and replacements(500) == 3,
-		"a failed removal rolls the replacement back and retains the original clock")
-	alife_release = original_release
-
+	check(SE[11] ~= nil and SE[14] ~= nil and replacements(500) == 0 and replacements(501) == 0 and #CREATED == 0,
+		tag .. ": a player's carried meat with its time up keeps, asked or not")
+	check(meat.expiration_table[11].duration == -30 and meat.expiration_table[14].duration == -30,
+		tag .. ": and its clock runs on below zero, as the single player's")
 	if name == "hostplay" then
-		raw_meat(15, 0)
-		meat.tick_expiration()
-		tick(100)
-		tick(100)
-		check(SE[15] == nil and replacements(0) == 1, "the co-op host's player uses the same replacement")
+		check(SE[15] ~= nil and replacements(0) == 0 and meat.expiration_table[15].duration == -30,
+			tag .. ": the co-op host's player carries alike")
+	end
+	SE[11].parent_id = box:id()
+	tick(10001)
+	check(SE[11] == nil and replacements(box:id()) == 1 and meat.expiration_table[11] == nil,
+		tag .. ": put away, it rots in the box")
+	meat.expiration_table[14].is_frozen = true
+	SE[14].parent_id = box:id()
+	tick(10001)
+	check(SE[14] ~= nil and meat.expiration_table[14].duration == -30, tag .. ": a clock the mod marked frozen stands still")
+end
+
+if name == "hostplay" or name == "srv_map" then
+	if keeps then
+		carried_keeps("the decider")
 	else
-		local other_map = true
-		modes.install(coop_mode, name, {
-			decider = function(peer) return peer == 2 and other_map and "other" or mode_set.decider(peer) end,
-			writes = mode_set.writes,
-		})
-		raw_meat(16, 501)
+		-- m32:1: both clocks can fire before the replacement is online. A stock remote holder isn't AC_ID.
+		raw_meat(11, 500)
+		raw_meat(12, 500)
+		local original_create = alife_create_item
+		local delayed = {}
+		alife_create_item = function(sec, parent)
+			local item = original_create(sec, parent)
+			delayed[item.id], OBJ[item.id] = OBJ[item.id], nil
+			return item
+		end
+		meat.tick_expiration()
+		request(11, 1, 1)
+		request(11, 2, 1)
+		check(SE[11] ~= nil and SE[12] ~= nil and meat.expiration_table[11] ~= nil,
+			"m32:1 keeps original meat and its clock until the replacement is in the inventory")
+		for id, obj in pairs(delayed) do OBJ[id] = obj end
+		tick(100)
+		tick(100)
+		check(SE[11] == nil and SE[12] == nil and replacements(500) == 2 and #CREATED == 2,
+			"m32:1 authority timer and duplicate client requests replace each item exactly once")
+		check(meat.expiration_table[11] == nil and sent_count(DONE) == 2,
+			"m32:1 the decider acknowledges each swap after both world changes")
+		alife_create_item = original_create
+
+		local send_event = coop.send_event
+		local rejected = 0
+		coop.send_event = function(verb, ...)
+			if verb == DONE and rejected == 0 then rejected = rejected + 1; return false end
+			return send_event(verb, ...)
+		end
+		raw_meat(17, 500, 10)
+		meat.tick_expiration()
+		check(SE[17] ~= nil and #CREATED == 2, "fresh meat cannot be replaced before the clock expires")
+		clock = clock + 10
 		meat.tick_expiration()
 		tick(100)
 		tick(100)
-		check(SE[16] ~= nil and meat.expiration_table[16] ~= nil, "spoil waits while the holder belongs to a different map")
-		other_map = false
+		tick(1000)
+		local receipt, delivery = sent(DONE)
+		check(rejected == 1 and receipt and receipt.i == 17 and delivery.target == 1,
+			"a full outgoing queue delays and retries the confirmed swap notification")
+		coop.send_event = send_event
+
+		raw_meat(13, 500)
+		raw_meat(14, 501)
+		request(14, 3, 1)
+		request(65535, 4, 1)
+		local trust = coop_trust.status().xchg_meat
+		check(trust and trust.failed >= 2 and SE[14] ~= nil and replacements(501) == 0,
+			"out-of-range and foreign-item requests reach trust and cannot act")
+
+		local original_release = alife_release
+		alife_release = function(item)
+			if item.id ~= 13 then return original_release(item) end
+		end
 		meat.tick_expiration()
 		tick(100)
+		tick(10100)
 		tick(100)
-		check(SE[16] == nil and replacements(501) >= 1, "spoil resumes on the holder's own map")
+		check(SE[13] ~= nil and meat.expiration_table[13] ~= nil and replacements(500) == 3,
+			"a failed removal rolls the replacement back and retains the original clock")
+		alife_release = original_release
+
+		if name == "hostplay" then
+			raw_meat(15, 0)
+			meat.tick_expiration()
+			tick(100)
+			tick(100)
+			check(SE[15] == nil and replacements(0) == 1, "the co-op host's player uses the same replacement")
+		else
+			local other_map = true
+			modes.install(coop_mode, name, {
+				decider = function(peer) return peer == 2 and other_map and "other" or mode_set.decider(peer) end,
+				writes = mode_set.writes,
+			})
+			raw_meat(16, 501)
+			meat.tick_expiration()
+			tick(100)
+			tick(100)
+			check(SE[16] ~= nil and meat.expiration_table[16] ~= nil, "spoil waits while the holder belongs to a different map")
+			other_map = false
+			meat.tick_expiration()
+			tick(100)
+			tick(100)
+			check(SE[16] == nil and replacements(501) >= 1, "spoil resumes on the holder's own map")
+		end
 	end
 
 	local one, two = box_at(40), box_at(41)
@@ -318,6 +353,12 @@ if name == "hostplay" or name == "srv_map" then
 		"m32:3 first update while loading preserves the timer and issues no request")
 	live = true
 	tick(10001)
+	if keeps then
+		check(SE[20] ~= nil and sent_count("mods.xchg") == old_requests and #CREATED == old_create
+			and meat.expiration_table[20].duration <= 0, "a player's own carried meat keeps: no request, the clock runs on")
+		done("mods_meat_spoiling@" .. name)
+		return
+	end
 	local ask = sent("mods.xchg")
 	check(ask and ask.k == "meat" and ask.i == 20 and sent_count("mods.xchg") > old_requests
 		and #CREATED == old_create and #RELEASED == old_release and meat.expiration_table[20] ~= nil,
@@ -344,8 +385,13 @@ elseif name == "srv_world" then
 else
 	raw_meat(10, 0)
 	meat.tick_expiration()
-	check(SE[10] == nil and replacements(0) == 1 and meat.expiration_table[10] == nil,
-		"single-player expiry still calls the original addon")
+	if keeps then
+		check(SE[10] ~= nil and replacements(0) == 0 and meat.expiration_table[10] ~= nil,
+			"single player: the original addon keeps the actor's carried meat")
+	else
+		check(SE[10] == nil and replacements(0) == 1 and meat.expiration_table[10] == nil,
+			"single-player expiry still calls the original addon")
+	end
 	local one = box_at(40)
 	spawn("af_junk", nil, 40, { id = 42 })
 	box_open(one)
