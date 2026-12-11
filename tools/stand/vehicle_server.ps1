@@ -26,6 +26,7 @@ $world = $client = $null
 $installed = [Collections.Generic.List[string]]::new()
 $started = $false
 $scenario = 'vehicle_server'
+$runStamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ') + "_$PID"
 $step = 'setup'
 $mark = '\[vehicle-stand\] '
 $badLine = "$($mark)FAIL\b"
@@ -55,8 +56,8 @@ function Wait-VehicleLine([string[]]$Files, [string]$Pattern, [int]$Seconds, [in
     throw "timed out waiting for '$Pattern' in $($Files -join ', ')"
 }
 
-function Wait-VehicleSeatTable([string]$Label, [string]$Rows, [string]$Tail = '') {
-    $marker = Wait-VehicleLine $authorityLog "$mark$Label status\s*$" 20
+function Wait-VehicleSeatTable([string]$Label, [string]$Rows, [string]$Tail = '', [int]$MarkerSeconds = 20) {
+    $marker = Wait-VehicleLine $authorityLog "$mark$Label status\s*$" $MarkerSeconds
     $null = Wait-VehicleLine $authorityLog "$seatTable$Rows[^\]]*\]$Tail" 5 $marker.LineNumber
 }
 
@@ -68,7 +69,9 @@ function Wait-VehicleGrant([int]$Seat, [string]$Label) {
 
 function Keep-VehicleLog([string]$File, [string]$Label) {
     if (Test-Path -LiteralPath $File -PathType Leaf) {
-        Copy-StandFile -From $File -To (Join-Path $script:StandDir "$($Tag)_$($scenario)_$Label.log")
+        $saved = Join-Path $script:StandDir "$($Tag)_$($scenario)_$($Label)_$runStamp.log"
+        Copy-StandFile -From $File -To $saved
+        Write-Host "vehicle log: $saved"
         Select-StandLogLine $File "$mark|\[coop\]\s+vehicles?:|$badLine" |
             ForEach-Object {
                 $line = $_.Line
@@ -132,12 +135,13 @@ try {
         Set-VehicleStep 'driver'
         $driverSeat = Wait-VehicleGrant 0 'seated'
         Set-VehicleStep 'prepare'
-        Wait-VehicleSeatTable 'driver' $driverRow
+        # Rest (up to 10 s) and a temporary creature in the lane (up to 15 s).
+        Wait-VehicleSeatTable 'driver' $driverRow -MarkerSeconds 35
         # The authority takes the drive's origin once the car is at rest on its wheels (coop_zz_vehicle.script REST_*).
         $null = Wait-VehicleLine $authorityLog "$($mark)drive origin=" 15
 
         Set-VehicleStep 'drive'
-        $null = Wait-VehicleLine $clientLog '\[coop\] vehicle: drive 0x0001 for 3000 ms\s*$' 10 $driverSeat.LineNumber
+        $null = Wait-VehicleLine $clientLog '\[coop\] vehicle: drive 0x0001 for 3000 ms\s*$' 25 $driverSeat.LineNumber
         Start-Sleep -Milliseconds 3000
         Set-VehicleStep 'drive_sample'
         $null = Wait-VehicleLine $authorityLog "$($mark)drive moved=[\d.]+ pos=" 10
