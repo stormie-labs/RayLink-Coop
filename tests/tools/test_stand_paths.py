@@ -134,6 +134,35 @@ def test_hit_damage_disagrees_on_the_same_bone_even_when_death_counts_match(mode
     assert judge(mode, lines, single=single) == [f"{mode}: bone 12 damage differs by up to 0.000501 HP (tolerance 0.000500 HP)"]
 
 
+def aimed_after_strays(hp="0.210000", strays=(21, 0)):
+    """Each target's sample is its first impact on the aimed bone, after impacts on other bones that are no samples."""
+    lines = []
+    for i, sample in enumerate(hit_samples(hp), start=1):
+        for n, bone in enumerate(strays, start=1):
+            lines.append(f"[hits-stand] hit {n} by the shooter: 0.150000 off, bone {bone}, health 0.850000, dist 15.125 m, "
+                         "ammo ammo_5.45x39_fmj")
+        lines.append(sample.replace("hit 1 by", f"hit {len(strays) + 1} by"))
+    return [*lines, "[hits-stand] stray impacts: 10 on bone(s) 0, 21; 0 of 5 target(s) without an impact on the aimed bone"]
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+def test_hit_coverage_counts_only_the_aimed_bone_samples_and_not_the_stray_impacts(mode, judge):
+    single = [HIT_PLACEMENT, *aimed_after_strays(strays=(0,)), *hit_deaths(7)]
+    lines = [HIT_PLACEMENT, *aimed_after_strays(), *hit_deaths()]
+    assert judge(mode, lines, single=single) == []
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
+@pytest.mark.parametrize("mode", ["Co-op", "Server"])
+def test_hit_damage_on_the_aimed_bone_still_fails_behind_stray_impacts(mode, judge):
+    single = [HIT_PLACEMENT, *aimed_after_strays(), *hit_deaths()]
+    lines = [HIT_PLACEMENT, *aimed_after_strays("0.211000"), *hit_deaths()]
+    assert judge(mode, lines, single=single) == [f"{mode}: bone 12 damage differs by up to 0.001000 HP (tolerance 0.000500 HP)"]
+
+
 @pytest.mark.powershell
 @pytest.mark.skipif(POWERSHELL is None, reason="Windows PowerShell is not here")
 @pytest.mark.parametrize("mode", ["Co-op", "Server"])

@@ -6,8 +6,8 @@
 --   -coop_probe hitsh   the playing Co-op host: the hits of the client apply here
 --   -coop_mapserver     a map server: the hits of the Server player on its level apply here
 --   -zz_hits sp         single player (no -coop_ key): the shooter, and the hits apply here
--- The firing line uses map coordinates shared across runs. The authority holds each dog with a fixed facing and measures the
--- first impact on each fresh target. Later hits and death totals diagnose each trial; the shooter writes progress and failures.
+-- The firing line uses map coordinates shared across runs. The authority holds each dog with a fixed facing; a dog's sample is
+-- its first impact on the aimed bone. Other hits and death totals diagnose each trial; the shooter writes progress and failures.
 
 local DOG = "pseudodog_normal"
 local RIFLE = "wpn_ak74"
@@ -24,7 +24,16 @@ local ANOMALY_M = 25 -- and no anomaly this close to him or to the dog's point
 local RANGE_X, RANGE_Y, RANGE_Z = -82.6, -22, -225.4
 local TARGET_X, TARGET_Z = 14, -5.6
 local TARGET_HEADING_M = math.sqrt(TARGET_X ^ 2 + TARGET_Z ^ 2)
-local TRIALS = 5
+-- The shooter aims every shot at this bone, and only an impact on it is a sample: with the rifle's spread and the dog's idle
+-- animation a shot lands on a neighbouring bone too, and the judge compares damage bone by bone.
+local AIM_BONE = "bip01_spine1"
+-- A dog's sample is its first impact on the aimed bone among the shooter's first AIM_HITS hits on it; a dog without one is a
+-- failed trial. The shooter fires at each dog until it dies, at TARGETS dogs in every run: in a session his machine does not
+-- see the bone a shot lands on, so he cannot stop once there are samples enough. The judge needs 5 samples in each run
+-- (player_paths.ps1 PathHitSamplesPerBone); a run with fewer fails its coverage.
+local AIM_HITS = 8
+local TARGETS = 10
+local NO_BONE = 65535
 local SPOT_RINGS_M = { 50, 100, 150 }
 local SPOT_HEADINGS = 16
 local SPOT_TRIES = 6
@@ -68,8 +77,12 @@ end
 -------------------------------------------------------------------------------
 -- Where hits apply: the dog held still, the hits counted
 -------------------------------------------------------------------------------
-local held -- { id, dist, difficulty, hits, others, barrel, barrel_bone }
+-- sample: nil while the dog's sample is sought, the hit number of its sample, false once its trial failed
+local held -- { id, dist, difficulty, hits, others, barrel, barrel_bone, aimed, sample, bones }
 local grok_ballistics
+-- The trials where hits apply: the impacts on other bones while a sample was sought, their bones, the trials that ended with
+-- the shooter's hits and those of them without a sample. The summary line comes once the TARGETS-th trial ends.
+local strays, stray_bones, ended, missed = 0, {}, 0, 0
 
 -- the shooter's character here: the actor in single player, else the player with the shooter's nick on this level
 local function shooter_body()
@@ -101,7 +114,8 @@ end
 
 local function take(dog, body)
 	local ok, difficulty = pcall(level.get_game_difficulty)
-	held = { id = dog:id(), dist = dog:position():distance_to(body:position()), difficulty = ok and difficulty or -1, hits = 0, others = 0 }
+	held = { id = dog:id(), dist = dog:position():distance_to(body:position()), difficulty = ok and difficulty or -1, hits = 0, others = 0,
+		bones = {} }
 	hold_still(dog, true)
 	out("authority holds the dog %d at %.1f m from the shooter, difficulty %s", held.id, held.dist, tostring(held.difficulty))
 end
@@ -184,14 +198,56 @@ local function effective_barrel(weapon_id)
 	return math.min(1, (130 - scaled) * scaled / 100)
 end
 
--- The before-hit event carries the actual weapon ID, even when the replicated shooter has another item in hand.
+-- The before-hit event carries the actual weapon ID, even when the replicated shooter has another item in hand. Each hit
+-- is read while the dog's sample is sought: the sample may be any of them.
 local function on_before_hit(obj, hit, bone)
-	if not (held and held.hits == 0 and held.others == 0 and obj:id() == held.id) then return end
+	if not (held and held.sample == nil and held.others == 0 and obj:id() == held.id) then return end
 	held.barrel, held.barrel_bone = nil, nil
 	local body = shooter_body()
 	if not (body and hit.draftsman and hit.draftsman:id() == body:id()) then return end
 	local ok, barrel = pcall(effective_barrel, hit.weapon_id)
 	if ok and barrel and barrel >= 0 and barrel <= 1 then held.barrel, held.barrel_bone = barrel, bone end
+end
+
+-- The id of the aimed bone on the dog's own model, by the engine's bone lookup: the same numbering as the bone of a hit. It
+-- names the bone whatever pose the dog is in, where a bone's position would follow the animation.
+local function aimed_bone(dog)
+	local ok, id = pcall(function() return dog:bone_id(AIM_BONE) end)
+	if ok and type(id) == "number" and id >= 0 and id < NO_BONE then return id end
+end
+
+local function list_bones(set)
+	local ids = {}
+	for id in pairs(set) do ids[#ids + 1] = id end
+	table.sort(ids)
+	return #ids > 0 and table.concat(ids, ", ") or "none"
+end
+
+-- the dog's trial ends without a sample: named with the bones it was hit on
+local function no_sample()
+	held.sample, missed = false, missed + 1
+	out("target %d: no impact on the aimed bone %s (bone %s) in %d hit(s), bones hit: %s", held.id, AIM_BONE,
+		tostring(held.aimed), held.hits, list_bones(held.bones))
+end
+
+-- Whether the shooter's impact on bone is the dog's sample; an impact on another bone while it is sought is a stray.
+local function take_sample(obj, bone, amount)
+	if held.sample ~= nil or held.others > 0 or amount < 0 then return false end
+	if held.aimed == nil then
+		held.aimed = aimed_bone(obj)
+		if not held.aimed then
+			held.sample = false
+			out("FAIL aim: the target %d has no bone %s", held.id, AIM_BONE)
+			return false
+		end
+		out("target %d: the aimed bone %s is bone %d", held.id, AIM_BONE, held.aimed)
+	end
+	if bone == held.aimed then
+		held.sample = held.hits
+		return true
+	end
+	strays, stray_bones[bone], held.bones[bone] = strays + 1, true, true
+	return false
 end
 
 local function on_hit(obj, amount, _, who, bone)
@@ -202,20 +258,21 @@ local function on_hit(obj, amount, _, who, bone)
 		held.hits = held.hits + 1
 		-- Keep enough precision that rounding cannot move an impact across the firing range boundary.
 		local dist = obj:position():distance_to(body:position())
-		if type(bone) ~= "number" or bone < 0 or bone >= 65535 or type(amount) ~= "number" then
+		if type(bone) ~= "number" or bone < 0 or bone >= NO_BONE or type(amount) ~= "number" then
 			out("hit %d by the shooter: unusable damage reading, bone %s, dist %.6f m, ammo %s", held.hits, tostring(bone), dist, AMMO)
-			return
-		end
-		local sample = ""
-		if held.hits == 1 and held.others == 0 and amount >= 0 then
-			sample = string.format(", sample target %d", held.id)
-			if grok_ballistics then
-				local barrel = held.barrel_bone == bone and held.barrel
-				sample = sample .. (barrel and string.format(", barrel %.6f", barrel) or ", barrel unavailable")
+		else
+			local sample = ""
+			if take_sample(obj, bone, amount) then
+				sample = string.format(", sample target %d", held.id)
+				if grok_ballistics then
+					local barrel = held.barrel_bone == bone and held.barrel
+					sample = sample .. (barrel and string.format(", barrel %.6f", barrel) or ", barrel unavailable")
+				end
 			end
+			out("hit %d by the shooter: %.6f off, bone %d, health %.6f, dist %.6f m, ammo %s%s",
+				held.hits, amount, bone, obj.health, dist, AMMO, sample)
 		end
-		out("hit %d by the shooter: %.6f off, bone %d, health %.6f, dist %.6f m, ammo %s%s",
-			held.hits, amount, bone, obj.health, dist, AMMO, sample)
+		if held.sample == nil and held.hits >= AIM_HITS then no_sample() end
 	else
 		held.others = held.others + 1
 		out("hit by another: %s, %.4f off", who and (who:name() .. " " .. who:id()) or "nobody", amount or -1)
@@ -230,8 +287,16 @@ local function on_death(victim, who)
 		held.others = 1
 		out("killed by another: %s", who and (who:name() .. " " .. who:id()) or "nobody")
 	end
+	if held.hits > 0 and held.sample == nil then no_sample() end
 	out("dead after %d hit(s) by the shooter, %d by others, at %.1f m, difficulty %s, target %d", held.hits, held.others, held.dist,
 		tostring(held.difficulty), held.id)
+	if held.hits > 0 then
+		ended = ended + 1
+		if ended == TARGETS then
+			out("stray impacts: %d on bone(s) %s; %d of %d target(s) without an impact on the aimed bone", strays,
+				list_bones(stray_bones), missed, ended)
+		end
+	end
 	held = nil
 end
 
@@ -558,7 +623,7 @@ function steps.settle(t)
 	end
 	if t - still_at < STILL_MS then return end
 	out("the dog %d stands at %.1f m", dog_id, dog:position():distance_to(db.actor:position()))
-	db.actor:actor_look_at_point(dog:bone_position("bip01_spine1"))
+	db.actor:actor_look_at_point(dog:bone_position(AIM_BONE))
 	shots, shot_at = 0, t
 	return go("fire")
 end
@@ -576,7 +641,7 @@ function steps.fire(t)
 	if not dog:alive() then
 		out("the dog is dead on the shooter's machine after %d shot(s)", shots)
 		trials = trials + 1
-		return go(trials < TRIALS and "place" or "rest")
+		return go(trials < TARGETS and "place" or "rest")
 	end
 	if not rifle then return fail("the rifle " .. rifle_id .. " is gone") end
 	local active = db.actor:active_item()
@@ -591,7 +656,7 @@ function steps.fire(t)
 	end
 	local kind = rifle:get_ammo_type()
 	if kind ~= 0 then return fail(string.format("the magazine holds ammo type %s, not %s", tostring(kind), AMMO)) end
-	db.actor:actor_look_at_point(dog:bone_position("bip01_spine1"))
+	db.actor:actor_look_at_point(dog:bone_position(AIM_BONE))
 	shots, total_shots, shot_at, pressed = shots + 1, total_shots + 1, t, t
 	level.press_action(key(key_bindings.kWPN_FIRE))
 end
