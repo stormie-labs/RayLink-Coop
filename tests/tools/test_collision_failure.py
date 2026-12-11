@@ -17,6 +17,7 @@ def test_collision_diagnostics():
     source = PROBE.replace("// DISPATCH", "\n".join((
         declaration(CONSOLE, "static thread_local bool s_console_owner"),
         definition(CONSOLE, "static void DumpConsoleVariablesOnCrash()"),
+        definition(CORE / "dbghelp_walk_lock.cpp", "std::recursive_timed_mutex& dbghelp_walk_lock()"),
         definition(DEBUG, "static void LogStackTraceImpl("),
         definition(DEBUG, "static void log_crash_header("),
         definition(DEBUG, "static LONG ReportFailure("),

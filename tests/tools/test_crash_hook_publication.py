@@ -47,6 +47,7 @@ PROBE = r"""
 #include <thread>
 #include <future>
 #include <cstring>
+#include <cstdlib>
 #include "coop_link_hold.h"
 #include <type_traits>
 using crashhandler = void();
@@ -103,6 +104,7 @@ void observe_wait() {
     }
     std::this_thread::yield();
 }
+namespace coop_hang_watchdog { void blocking_work() {} } // the watchdog's excuse: lock-free, outside the hold
 @HOOKS@
 @BLOCK@
 static_assert(std::is_same_v<decltype(g_next_crash_handler), AtomicHook>);
@@ -111,6 +113,13 @@ void previous() {
     on_blocking_work(); // A downstream crash handler can re-enter a load hook.
 }
 void replacement() {}
+// A handler installed after ours that keeps ours as its next, as every chaining hook does: it holds our link in the middle.
+crashhandler* later_next = nullptr;
+std::atomic<unsigned> later_calls{};
+void later() {
+    if (++later_calls > 1) std::exit(3); // reached again within one crash: the chain loops
+    if (later_next) later_next();
+}
 int main(int,char** argv) {
     auto& m=Manager::get();
     const bool bridge=!strcmp(argv[1],"bridge");
@@ -181,6 +190,22 @@ int main(int,char** argv) {
     }
     consumer.join();
     assert(routeReads==0);
+    // The session's end cannot unlink our link from under a later handler; the next session must not link it a second time
+    // (on_crash -> later -> on_crash ...), and one crash still runs every handler once.
+    set_crash_hook(true);
+    later_next = Debug.get_crashhandler();
+    Debug.set_crashhandler(later);
+    set_crash_hook(false);
+    assert(Debug.get_crashhandler() == later);
+    set_crash_hook(true);
+    const auto chained_before = chained.load();
+    Debug.get_crashhandler()();
+    if (later_calls != 1 || chained != chained_before + 1) return 4;
+    set_crash_hook(false);
+    set_crash_hook(true);
+    later_calls = 0;
+    Debug.get_crashhandler()();
+    if (later_calls != 1 || chained != chained_before + 2) return 4;
     set_crash_hook(true);
     Debug.set_crashhandler(replacement);
     set_crash_hook(false);
