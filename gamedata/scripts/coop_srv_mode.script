@@ -16,12 +16,14 @@
 	  player         a player's machine in a split session: it knows from its first level map; until then the co-op layer
 	                 answers for it
 	A player's request to the logic of his map: the world server passes it to the map server of his map with his peer
-	in it (`_peer`), the map server takes it only from the world server and runs it as his. World data a map server
-	changed goes to the world server; the world server's to everybody (the engine adds the bridges).
+	in it (`_peer`), the map server takes it only from the world server and runs it as his. A request whose player is not
+	on that map when it is taken (the level map puts him on another one since, or his join after a level change is under
+	way) runs nowhere. World data a map server changed goes to the world server; the world server's to everybody (the
+	engine adds the bridges).
 
-	Reads the engine's predicates (coop.is_active / is_map_server / is_dedicated / self_id / players and coop.levels.split /
-	bridge_of_player). A srv script calls nothing at load but coop_mode.when_srv (check_layers L9): this layer goes to the
-	facade that way.
+	Reads the engine's predicates (coop.is_active / is_map_server / is_dedicated / self_id / players / join_generation and
+	coop.levels.split / bridge_of_player / level_of_player / my_level). A srv script calls nothing at load but
+	coop_mode.when_srv (check_layers L9): this layer goes to the facade that way.
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -190,6 +192,16 @@ end
 -- F-FAR: the far view of the server (coop_srv_quests_far); nil: its script is not there, the facade's stub answers
 local function far() return mod("coop_srv_quests_far") end
 
+-- A request is about the map its player stood on when he sent it. One that waited for the scripts while he left that map
+-- (they take it a frame or more after it came, after the level change the engine took meanwhile) runs on no map: coop_trust
+-- declines it (counted, logged without the error mark: honest play makes it). His new map is asked anew: the level load
+-- starts a new Lua state on his machine, and its scripts ask from there.
+local function decline(check, fmt, ...)
+	local trust = mod("coop_trust")
+	if trust then trust.decline(check, false, fmt, ...) end
+	return "drop"
+end
+
 local function level_request(name, payload, from)
 	if map_server() then
 		-- only the world server relays a request here, and only with the player it is for: anything else is dropped in
@@ -207,10 +219,22 @@ local function level_request(name, payload, from)
 			if trust then trust.guard("level_request_peer", false, "%s from the world server: no player", tostring(name)) end
 			return "drop"
 		end
+		-- the world server passed it while he stood here; its level map puts him on another map now
+		local l = levels()
+		local his, mine = l and tonumber(call(l.level_of_player, peer)), l and tonumber(call(l.my_level))
+		if his and mine and his ~= mine then
+			return decline("level_request_left", "%s of player #%s: he is on level %s now, this map is level %s", tostring(name),
+				tostring(peer), tostring(his), tostring(mine))
+		end
 		t._peer = nil
 		return "here", m.encode(t), peer, true
 	end
 	if world_server() and type(from) == "number" and from ~= 0 then
+		-- the engine takes no event from a player in a join: one his join meets here came before his level change
+		if row(from) and tonumber(call(api.join_generation, from)) == 0 then
+			return decline("level_request_joining", "%s of player #%s: his join is under way (a level change), it was made on the "
+				.. "map he left", tostring(name), tostring(from))
+		end
 		local l = levels()
 		local bridge = l and tonumber(call(l.bridge_of_player, from))
 		local m = main()
