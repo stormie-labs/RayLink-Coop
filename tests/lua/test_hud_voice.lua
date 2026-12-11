@@ -11,6 +11,7 @@ local player_commands = {
 	coop_nick = true, coop_nametags = true, coop_nametags_dist = true,
 	coop_voice = true, coop_voice_mute = true, coop_voice_loopback = true, coop_voice_mode = true,
 	coop_voice_input = true, coop_voice_output = true, coop_voice_volume = true, coop_voice_threshold = true,
+	coop_voice_radio_volume = true, coop_voice_radio_noise = true,
 }
 local cmds = {}
 for _, g in ipairs(page.gr) do
@@ -26,6 +27,11 @@ check(opts.voice_input.cmd == "coop_voice_input" and inputs[2][1] == "3"
 	and inputs[2][2] == "Mic" and outputs[2][2] == "Headset", "device ids survive gaps")
 check(opts.voice_mode and opts.voice_mode.cmd == "coop_voice_mode" and opts.voice_mode.content[1][1] == "0", "push to talk first")
 check(opts.voice_enabled and opts.voice_enabled.bool_to_num and opts.voice_mute.bool_to_num, "numeric switches")
+for _, id in ipairs({ "voice_radio_volume", "voice_radio_noise" }) do
+	local opt = opts[id]
+	check(opt and opt.cmd == "coop_" .. id and opt.type == "track" and opt.min == 0 and opt.max == 100,
+		id .. " is a personal 0–100 volume control")
+end
 coop_hud_kit = { clean_nick = function(s) return s end }
 class = function(name)
 	local env = getfenv(2)
