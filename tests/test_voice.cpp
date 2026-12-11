@@ -71,7 +71,7 @@ TEST(voice_wire_exact_size_identity_and_finite_coordinates)
 	}
 	Writer w;
 	frame.write(w);
-	CHECK_EQ(w.size(), 328u);
+	CHECK_EQ(w.size(), 334u);
 	for (size_t n = 0; n < w.size(); ++n)
 	{
 		Reader r(w.data().data(), n);
@@ -93,7 +93,7 @@ TEST(voice_wire_exact_size_identity_and_finite_coordinates)
 	a.pos[0] = 4;
 	Writer audio;
 	a.write(audio);
-	CHECK_EQ(audio.size(), 342u);
+	CHECK_EQ(audio.size(), 353u);
 	Reader ar(audio.data().data(), audio.size());
 	voice::Audio back;
 	CHECK(back.read(ar));
@@ -123,6 +123,38 @@ TEST(voice_codec_g711_vectors_and_synthetic_signal)
 		const int error = int(voice::decode_mulaw(voice::encode_mulaw(int16_t(sample)))) - sample;
 		CHECK(std::abs(error) < 1100);
 	}
+}
+
+TEST(voice_radio_levels_range_and_delivery)
+{
+	namespace rf = voice_radio;
+	const rf::Radio walkie{rf::Kind::Walkie, 106, 1};
+	const rf::Radio stock{rf::Kind::Rf, 106, 2};
+	const rf::Radio antenna{rf::Kind::Rf, 106, 3, 0, 0, rf::RfTier::Antenna};
+	CHECK_EQ(rf::paths(120.f, 25.f, true, walkie, stock), 0);
+	CHECK_EQ(rf::paths(120.f, 25.f, true, walkie, antenna), rf::RadioPath);
+	CHECK_EQ(rf::paths(120.f, 25.f, true, antenna, walkie), 0);
+	CHECK_EQ(rf::paths(0.f, 25.f, false, walkie, walkie), rf::RadioPath);
+	CHECK_EQ(rf::range(rf::quantize(rf::speech_level(-53, -66, -53, -33, -17))), 8.f);
+	CHECK_EQ(rf::range(rf::quantize(rf::speech_level(-17, -66, -53, -33, -17))), 100.f);
+	CHECK(rf::occluded_range(25.f, 0.15f) < rf::occluded_range(25.f, 1.f));
+
+	voice::Audio audio;
+	audio.speaker = 7;
+	audio.frame.paths = rf::RadioPath;
+	audio.frame.radio_revision = 3;
+	audio.kind = rf::Kind::Walkie;
+	audio.quality = 150;
+	audio.radiation = 200;
+	audio.frequency = 106;
+	Writer packet;
+	audio.write(packet);
+	Reader reader(packet.data().data(), packet.size());
+	voice::Audio delivered;
+	REQUIRE(delivered.read(reader));
+	CHECK_EQ(delivered.radiation, 200u);
+	CHECK_EQ(delivered.frame.radio_revision, 3u);
+	CHECK_EQ(delivered.frequency, 106u);
 }
 TEST(voice_capture_privacy_gate_all_process_kinds)
 {
