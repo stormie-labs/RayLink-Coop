@@ -91,7 +91,7 @@ TEST(seat_hold_coop_prepared_detaches_before_the_world_goes)
 	const auto prepared = section(src, "void client_prepared(const levels::wire::LoadWaitMsg& m, u64 now)", "\n}");
 	const size_t steps = at(prepared, "client_seat_steps_now()");
 	const size_t leaving = at(prepared, "world_leaving(m.epoch)");
-	const size_t reset = at(prepared, "sync::reset()");
+	const size_t reset = at(prepared, "sync::reset_world()");
 	CHECK(steps < leaving);
 	CHECK(leaving < reset);
 	const auto steps_fn = section(src, "void client_seat_steps_now()", "\n}");

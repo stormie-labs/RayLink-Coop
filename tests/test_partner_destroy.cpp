@@ -467,7 +467,7 @@ TEST(partner_session_reset_hides_the_dialogs_before_the_state_goes)
 	const std::string reset = pd_body(join, R"(void\s+client_on_session_reset)");
 	const std::string hide = "if (CUIGameCustom* ui = CurrentGameUI()) ui->HideShownDialogs();";
 	CHECK(pd_before(reset, "if (from != kHostPeer || mode().decides_world()) return;", hide));
-	CHECK(pd_before(reset, hide, "sync::reset();"));
+	CHECK(pd_before(reset, hide, "sync::reset_world();"));
 	CHECK(pd_before(reset, hide, "world_leaving(epoch);"));
 }
 
