@@ -1,4 +1,4 @@
-"""Check how the stock setters invalidate native snapshots and preserve the legacy dirty flag."""
+"""Check how the stock setters invalidate native snapshots and keep a buffer clean on equal writes in both builds."""
 import subprocess
 import unittest
 
@@ -9,6 +9,11 @@ from native_slice import ROOT, build, definition, scratch
 BODY = r"""
 };
 #include "dx10ConstantBuffer_impl.h"
+#ifdef RAYLINK_DX12
+#define UPDATES(n) (buffer.updates == (n))
+#else
+#define UPDATES(n) true // the DX11 Flush maps the device buffer, which this slice does not have
+#endif
 int main() {
     float data[64]{};
     Buffer buffer{};
@@ -36,20 +41,25 @@ int main() {
     CHECK(flush());
     b.set(&f, vec, Fvector4{{1,2,3,9}});
     b.set(&i, scalar, 0);
-#ifdef RAYLINK_DX12
-    CHECK(!b.m_bChanged && flush());
-#else
-    CHECK(b.m_bChanged);
-    return 0;
-#endif
-    CHECK(buffer.updates == 1);
+    CHECK(!b.m_bChanged && flush()); // the bytes written equal the uploaded copy
+    CHECK(UPDATES(1));
     b.set(&f, scalar, -0.0f);
     b.set(&f, scalar, -0.0f);
-    CHECK(b.m_bChanged && flush() && buffer.updates == 2);
+    CHECK(b.m_bChanged && flush() && UPDATES(2));
     CHECK(std::signbit(data[0]));
     m._43 = 12;
     b.seta(&f, matrix, 1, m);
     CHECK(b.m_bChanged && data[39] == 12 && flush());
+    b.seta(&f, matrix, 1, m);
+    CHECK(!b.m_bChanged); // an equal matrix element keeps the buffer clean
+    state_reuse::constants = 0;
+    b.seta(&f, matrix, 1, m);
+    CHECK(b.m_bChanged && flush()); // r__reuse_constants 0: every write marks the buffer, as the stock did
+    state_reuse::constants = 1;
+    b.set(&f, matrix, m);
+    CHECK(b.m_bChanged && data[27] == 12 && data[19] == 7 && flush()); // the clean buffer takes the packed rows
+    b.set(&f, matrix, m);
+    CHECK(!b.m_bChanged); // an equal matrix keeps the buffer clean
     b.seta(&f, vec, 1, Fvector4{{1,2,3,4}});
     CHECK(b.m_bChanged && data[11] == 4 && flush());
     b.seta(&f, vec, 1, Fvector4{{1,2,3,4}});
