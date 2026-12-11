@@ -38,7 +38,8 @@ local function system_parts(folders)
 end
 
 function set_ini(variant)
-	local sections = {}
+	-- The radio DLTX files extend these sections from the stock system.ltx includes.
+	local sections = { detector_radio = {}, upgrades_properties = {} }
 	for _, file in ipairs(system_parts(set_folders(variant))) do
 		local fh = assert(io.open(file.path, "rb"), "cannot read " .. file.path)
 		local current

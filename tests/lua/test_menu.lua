@@ -6,12 +6,11 @@ dofile("tests/lua/support/menu_stubs.lua")
 XML_FILES["ui_coop_chronicle.xml"] = xml_paths(ROOT .. "configs/ui/ui_coop_chronicle.xml")
 
 -- strings: real ids from the eng table, "%s" kept
+local MENU_STRING_FILES = { "st_coop_menu.xml", "st_coop_death.xml", "st_coop_hud.xml", "st_coop_saves.xml",
+	"st_coop_netgraph.xml", "st_coop_voice.xml", "st_coop_radio.xml" }
 STRINGS = {}
 do
-	-- the option captions of the host's death rules (F3 task 15) are in st_coop_death.xml, next to the texts of coop_death;
-	-- those of HUD v2 (compass, its field of view, the ping line) in st_coop_hud.xml; the failures of a restore
-	-- (F3 task 17) in st_coop_saves.xml; the net graph's in st_coop_netgraph.xml
-	for _, file in ipairs({ "st_coop_menu.xml", "st_coop_death.xml", "st_coop_hud.xml", "st_coop_saves.xml", "st_coop_netgraph.xml", "st_coop_voice.xml" }) do
+	for _, file in ipairs(MENU_STRING_FILES) do
 		local fh = assert(io.open(ROOT .. "configs/text/eng/" .. file, "r"))
 		local src = fh:read("*a")
 		fh:close()
@@ -1193,14 +1192,17 @@ coop_menu_options = { install = function() OPT_INSTALLED = OPT_INSTALLED + 1 end
 local mx = load_module("modxml_coop_menu")
 mx.on_xml_read()
 check(XML_CB == mx.inject_button and MM_CB == mx.main_menu_init and OPT_INSTALLED == 1, "seams registered")
--- W5: the chat key binding entry is added here (cold-start main menu too), once
+-- The chat and radio bindings are added here on cold start, once each.
 check(XML_CBS[2] == mx.inject_keybinding, "key binding seam registered")
 do
 	local inserted = {}
 	local xobj = {
 		query = function(_, q)
 			if q == "group[name=kb_grp_common]" then return { { kids = { 1, 2 } } } end
-			if q == "command[id=kb_coop_chat]" then return inserted end
+			local id = q:match("^command%[id=([%w_]+)%]$")
+			for _, entry in ipairs(inserted) do
+				if id and entry:find('id="' .. id .. '"', 1, true) then return { entry } end
+			end
 			return {}
 		end,
 		insertFromXMLString = function(_, s) inserted[#inserted + 1] = s end,
@@ -1208,7 +1210,11 @@ do
 	mx.inject_keybinding([[ui\ui_keybinding.xml]], xobj)
 	mx.inject_keybinding([[ui\ui_keybinding.xml]], xobj)
 	mx.inject_keybinding([[ui\something.xml]], xobj)
-	check(#inserted == 1 and inserted[1]:find('exe="chat"', 1, true) ~= nil, "chat key binding entry added once")
+	check(#inserted == 2, "chat and radio key bindings added once each")
+	for id, action in pairs({ kb_coop_chat = "chat", kb_coop_radio_talk = "coop_radio_talk" }) do
+		local bindings = xobj:query("command[id=" .. id .. "]")
+		check(#bindings == 1 and bindings[1]:find('exe="' .. action .. '"', 1, true) ~= nil, id .. " binds " .. action)
+	end
 end
 local dom = parse_dom(REF .. "configs/ui/ui_mm_main_16.xml")
 local xo = xml_obj_over(dom)
@@ -1333,7 +1339,7 @@ end
 check(#no_tex == 0 and atlas.coop_menu_white, "every coop_menu_* texture is in the atlas (" .. table.concat(no_tex, ",") .. ")")
 -- rus has the same ids
 local rus = {}
-for _, file in ipairs({ "st_coop_menu.xml", "st_coop_death.xml", "st_coop_hud.xml", "st_coop_saves.xml", "st_coop_netgraph.xml", "st_coop_voice.xml" }) do
+for _, file in ipairs(MENU_STRING_FILES) do
 	local fr = assert(io.open(ROOT .. "configs/text/rus/" .. file, "rb"))
 	local rsrc = fr:read("*a")
 	fr:close()
