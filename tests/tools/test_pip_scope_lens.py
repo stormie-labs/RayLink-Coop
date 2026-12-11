@@ -68,7 +68,7 @@ def test_the_lens_angle_is_the_stock_zoomed_angle():
         "the lens angle is not the angle the stock zoom gave the main camera"
     assert "const bool up = lens_view::stock_lens_up(second_view, aimed, zoomed);" in body
     assert "approach(" in body and "kStockFovRate" in body, "the lens angle does not ease toward the zoom"
-    assert "lens_view::ask({up, up ? g_stock.fov : target})" in body, \
+    assert "lens_view::ask({up, up ? g_stock.fov : target, up && screen_lens})" in body, \
         "the lens view is not asked at the stock lens angle, or not when the stock path showed the lens"
     assert "GetSecondVPFov()" in body, "a weapon with the stock second view loses the angle its second-view lens samples"
 
@@ -97,7 +97,7 @@ def test_the_look_speed_stays_the_stock_zoomed_ratio():
 
 def test_the_capture_copies_the_scene_colour_not_the_back_buffer():
     body = code(SCENE, "void capture(")
-    assert "t.rt_Generic_temp" in body and "t.coop_lens.rt" in body, "the capture does not copy the frame's scene colour"
+    assert "t.rt_Generic_temp" in body and "t.coop_lens.view" in body, "the capture does not copy the frame's scene colour"
     assert "captured = Device.dwFrame" in body, "the capture does not say which frame's lens view it holds"
     for late in ("pBaseRT", "m_pSwapChain", "rt_secondVP"):
         assert late not in body, f"the capture reads {late}: a tonemapped image would be tonemapped again"
@@ -117,17 +117,70 @@ def test_the_capture_follows_the_fill_of_generic_temp_before_the_tonemap():
         "the scope's scene colour is no longer taken before the tonemapping combine (combine_2)"
 
 
-def test_the_lens_target_matches_generic_temp():
+def test_the_lens_view_target_matches_generic_temp():
     created = text(SRC / "Layers/xrRenderPC_R4/r4_rendertarget.cpp")
     temp = created.find('rt_Generic_temp.create("$user$generic_temp"')
     lens = created.find("coop_render::lens_scene::create(coop_lens, rt_Generic_temp")
     assert 0 <= temp < lens, "the lens target is not created after generic_temp, like it"
     body = code(SCENE, "inline void create(")
-    assert "source->dwWidth" in body and "source->dwHeight" in body and "source->fmt" in body, \
-        "the lens target does not take generic_temp's size and format: the copy between them would fail"
+    view = body.find("lens.view.create(")
+    assert view >= 0 and "source->dwWidth" in body[view:] and "source->fmt" in body[view:], \
+        "the lens view's copy does not take generic_temp's size and format: the copy between them would fail"
     member = text(SRC / "Layers/xrRenderPC_R4/r4_rendertarget.h")
     assert "coop_render::lens_scene::Scene coop_lens;" in member, \
         "the render target does not own the lens target (released and created again with it)"
+
+
+def test_the_target_the_scope_lenses_sample_has_the_display_size():
+    body = code(SCENE, "inline void create(")
+    assert "Device.dwWidth" in body and "Device.dwHeight" in body, \
+        "the target the scope lenses sample has the scene's size: an upscaled scene leaves the lens coarse"
+    assert "lens.rt = lens.view" in body, "a scene at the display's size gets a second copy it does not need"
+    assert "samples" in body.split("Device.dwWidth")[0], "a multisampled generic_temp would get a single-sample twin"
+
+
+def test_the_lens_view_is_stretched_into_the_display_target_in_the_main_view():
+    compose = code(SCENE, "bool compose(")
+    assert "lens.rt == lens.view" in compose, "a scene at the display's size is stretched instead of bound as it is"
+    outer = compose.find("t.rt_Generic_temp")
+    inner = compose.find("lens.view->pTexture")
+    assert 0 <= outer < inner, "the main view's scene does not fill the target first and the lens view on top of it"
+    assert compose.count("RayLinkFsr::StretchCentred(") == 2, "the target is not filled by the two centred stretches"
+    assert "lens.cover" in compose and "projection_scale(" in compose, \
+        "the lens view is not stretched over its cover, or the main view not to the lens angle"
+    scope = code(SCENE, "Scope(Renderer& r, RenderTarget& t)")
+    rule = scope.find("redirect_scene(")
+    assert 0 <= rule < scope.find("compose(t)") < scope.find("redirect(t)"), \
+        "the scope lenses sample the target before it holds this frame's lens view"
+
+
+def test_the_stretch_draws_the_source_over_a_centred_viewport():
+    body = code(SRC / "Layers/RayLinkFsr/Fsr.cpp", "bool StretchCentred(")
+    assert "(float(width) - w) * 0.5f" in body and "(float(height) - h) * 0.5f" in body, \
+        "the stretch is not centred on the target"
+    assert "s.linear" in body and "PSSetShaderResources(1, 1, &source)" in body, "the stretch does not filter the source"
+    assert "kViewportBound" in body, "a viewport past the bounds of D3D12 could be set"
+    assert "bool StretchCentred(" in text(SRC / "Layers/RayLinkFsr/Scene.h"), "the renderer cannot call the stretch"
+
+
+def test_the_lens_pass_narrows_to_the_part_of_the_lens_angle_it_covers():
+    body = code(SRC / "Layers/xrRender/coop/lens_pass.h", "void draw(")
+    cover = body.find("coop::pip::lens_cover(asked.screen_lens, r.Target->rt_Generic_temp->dwHeight, r.Target->coop_lens.rt->dwHeight)")
+    keep = body.find("r.Target->coop_lens.cover = cover")
+    camera = body.find("lens_camera(main, coop::pip::cover_fov(asked.fov_deg, cover))")
+    render = body.find("r.Render()")
+    assert 0 <= cover < keep < camera < render, \
+        "the lens pass does not draw the covered part of the lens angle, or the capture does not know the cover"
+    wanted = body.find("!asked.wanted")
+    assert 0 <= wanted < cover, "the cover is worked out on a frame nobody aims"
+
+
+def test_only_a_settled_screen_lens_is_narrowed():
+    body = code(PIP, "void stock_frame(")
+    assert "!second_view" in body and "GetZRotatingFactor() >= kSettledAim" in body and "screen_lens" in body, \
+        "the game lets the renderer narrow a lens that has another reader or is still turning into its aim"
+    view = text(SRC / "xrEngine/coop/coop_lens_view.h")
+    assert "bool screen_lens = false;" in view, "the request does not say whether only screen-space lenses read it"
 
 
 # ---------------------------------------------------------------- the redirect lives only while the lens view was drawn
@@ -184,3 +237,27 @@ def test_the_screen_angle_is_the_lens_angle_only_inside_the_redirect():
     assert "g_lens_materials" in view and "g_asked.fov_deg" in view, "the reported angle is not the lens view's"
     rule = code(SRC / "xrCoop/coop_lens_rules.h", "inline float material_fov(")
     assert "lens_materials ? lens_fov : device_fov" in rule, "outside the redirect the angle is not the main camera's"
+
+
+# ---------------------------------------------------------------- the lens view draws the world, never the HUD
+
+
+def test_the_lens_pass_captures_no_hud():
+    render = code(SRC / "Layers/xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render(")
+    capture = render.find("GMBase.r_dsgraph_capture_hud()")
+    assert capture >= 0, "the main view no longer captures the HUD"
+    line = render[render.rfind("\n", 0, capture):capture]
+    assert "if (!coop::lens_view::drawing())" in line, \
+        "the lens pass captures the HUD: its hands land in the lens scene the scope lenses sample, scaled by the lens"
+    assert render.count("r_dsgraph_capture_hud()") == 1, "the HUD is captured on another path the lens pass also takes"
+
+
+def test_the_lens_pass_draws_no_hud_ui():
+    render = code(SRC / "Layers/xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render(")
+    ui = render.find("r_dsgraph_render_hud_ui()")
+    head = render.rfind("if (g_hud ", 0, ui)
+    if head < 0:
+        head = render.rfind("if (g_hud)", 0, ui)
+    assert 0 <= head < ui, "the HUD UI is no longer drawn under the HUD's own check"
+    assert "!coop::lens_view::drawing()" in render[head:render.find("\n", head)], \
+        "the lens pass draws the item UI into the display it copies into viewport2"
