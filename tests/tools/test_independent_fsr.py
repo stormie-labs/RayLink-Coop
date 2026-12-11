@@ -73,7 +73,8 @@ def test_temporal_and_frame_generation_inputs():
 
 
 def test_persisted_controls_and_nonpersistent_status():
-    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "coop_render::register_console();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/coop/render_console.h")
     console = read(FSR / "Console.h")
     settings = read(FSR / "Settings.h")
     for key in ("r4_upscaler", "r4_upscaler_quality", "r4_upscaler_sharpness", "r4_framegen",
@@ -109,7 +110,8 @@ def test_offline_sdk_rejects_unpinned_and_modified_files(work):
 
 
 def test_shared_vendor_selection_and_camera_handoff():
-    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "coop_render::register_console();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/coop/render_console.h")
     console = read(FSR / "Console.h")
     for key in ("r4_reflex", "r4_dlss_multiplier", "r4_reflex_active", "r4_dlss_available",
                 "r4_dlss_fg_max", "r4_reflex_available", "r4_nvidia_build"):
