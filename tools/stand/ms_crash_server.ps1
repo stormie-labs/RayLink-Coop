@@ -657,7 +657,7 @@ function Invoke-S7Run([string]$Name, [scriptblock]$Body) {
             throw 'Server travel stand does not match the guard.'
         }
     } else {
-        if ($standPath -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
+        $standPath = Assert-GammaDevStand $standPath
     }
     Assert-NoJunction -Dir $standPath
     Assert-NoJunction -Dir (Join-Path $standPath 'bin')

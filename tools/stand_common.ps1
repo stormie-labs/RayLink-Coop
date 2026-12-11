@@ -463,6 +463,14 @@ function Get-StandFullPath([string]$Path) {
     return [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
 }
 
+function Assert-GammaDevStand([string]$Path, [string]$Message = 'use the game-dev stand') {
+    # scenarios that rewrite the stand's shared files run only on a G.A.M.M.A. Dev stand: the launcher's stand or
+    # a RayLink Stands\GAMMA\dev-<build> folder
+    $full = (Get-StandFullPath $Path).TrimEnd('\')
+    if ($full -eq 'C:\RayLinkGames\stands\gamma-dev' -or $full -match '\\RayLink Stands\\GAMMA\\dev-[^\\]+$') { return $full }
+    throw $Message
+}
+
 function Remove-StandFile {
     # deletes one name of a stand file; another hard link keeps its data and its read-only attribute. Refused (even
     # for a missing file) when any folder on the way is a junction: the name inside it is the mod's own file
