@@ -66,7 +66,9 @@ def test_the_lens_angle_is_the_stock_zoomed_angle():
     body = code(PIP, "void stock_frame(")
     assert "stock_zoom_fov(g_fov, weapon.GetZoomFactor(), g_ironsights_factor)" in body, \
         "the lens angle is not the angle the stock zoom gave the main camera"
-    assert "lens_view::ask({lens_view::stock_lens_up(second_view, aimed, zoomed), g_stock.fov})" in body, \
+    assert "const bool up = lens_view::stock_lens_up(second_view, aimed, zoomed);" in body
+    assert "approach(" in body and "kStockFovRate" in body, "the lens angle does not ease toward the zoom"
+    assert "lens_view::ask({up, up ? g_stock.fov : target})" in body, \
         "the lens view is not asked at the stock lens angle, or not when the stock path showed the lens"
     assert "GetSecondVPFov()" in body, "a weapon with the stock second view loses the angle its second-view lens samples"
 
