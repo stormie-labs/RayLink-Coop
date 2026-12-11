@@ -466,6 +466,23 @@ local function move_to(v)
 	out("tp asked to %.1f %.1f %.1f: %s %s %s", x, y, z, tostring(ok), tostring(sent), tostring(err))
 end
 
+-- While he fires, a stalker or monster that roams within CLEAR_M of him (but the target) is taken out the same way: a cat of
+-- the map walked up to the Server shooter mid-run, downed him and the rifle left his hands.
+local GUARD_EVERY_MS, guarded_at = 1000, nil
+
+local function guard_range(t)
+	if guarded_at and t - guarded_at < GUARD_EVERY_MS then return end
+	guarded_at = t
+	local me, players = db.actor:id(), other_players()
+	level.iterate_nearest(db.actor:position(), CLEAR_M, function(o)
+		local id = o:id()
+		if id ~= me and id ~= dog_id and not players[id] and not IsAnomaly(o) and (IsStalker(o) or IsMonster(o)) and o:alive() then
+			send_away(id, string.format("%s %d by the shooter", o:section(), id))
+		end
+		return false
+	end)
+end
+
 local steps = {}
 
 function steps.arm()
@@ -639,6 +656,7 @@ function steps.fire(t)
 		return
 	end
 	if not dog then return fail("the dog " .. dog_id .. " is gone during fire") end
+	guard_range(t)
 	if not dog:alive() then
 		out("the dog is dead on the shooter's machine after %d shot(s)", shots)
 		trials = trials + 1
