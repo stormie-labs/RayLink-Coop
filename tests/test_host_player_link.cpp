@@ -20,6 +20,7 @@
 #include "coop_ledger.h"
 #include "coop_syncnet.h"
 #include "coop_revive_hold.h"
+#include "coop_voice_radio.h"
 
 #include <cstdint>
 #include <cstring>
@@ -123,6 +124,59 @@ TEST(voice_frame_crosses_host_local_link)
 
 	CHECK(at_server == (std::vector<uint32_t>{1}));
 	CHECK(at_player == (std::vector<uint32_t>{2}));
+}
+
+TEST(voice_frames_reach_the_host_from_the_same_client_across_worlds)
+{
+	const uint16_t port = t::port(37659);
+	HostWithLink h(port);
+	t::Node client("Speaker", port);
+	REQUIRE(h.start());
+	REQUIRE(t::join(h.host, client, port));
+	const PeerId speaker = client.s.self();
+	std::vector<uint16_t> at_player;
+	h.link.on(Msg::VoiceFrame, [&](PeerId from, Reader& r) {
+		CHECK_EQ(from, kHostPeer);
+		voice_radio::Output frame;
+		REQUIRE(frame.read(r));
+		CHECK_EQ(frame.speaker, speaker);
+		at_player.push_back(frame.sequence);
+	});
+	const auto relay = [&](uint16_t sequence) {
+		voice_radio::Output frame;
+		frame.speaker = speaker;
+		frame.paths = voice_radio::Acoustic;
+		frame.sequence = sequence;
+		Writer payload;
+		frame.write(payload);
+		h.server_sends(Msg::VoiceFrame, payload, Lane::Unreliable);
+	};
+	h.host.s.on(Msg::VoiceFrame, [&](PeerId from, Reader& r) {
+		CHECK_EQ(from, speaker);
+		voice_radio::Input frame;
+		REQUIRE(frame.read(r));
+		relay(frame.sequence);
+	});
+	const auto speak = [&](uint16_t sequence) {
+		voice_radio::Input frame;
+		frame.sequence = sequence;
+		Writer payload;
+		frame.write(payload);
+		client.s.send(kHostPeer, Lane::Unreliable, Msg::VoiceFrame, payload);
+	};
+
+	speak(1000);
+	REQUIRE(t::pump_until({&h.host.s, &client.s}, 3000, [&] { return at_player.size() == 1; }));
+	const auto stale = h.link.stats().stale;
+	relay(1000);
+	h.host.s.set_world_epoch(1);
+	client.s.set_world_epoch(1);
+	REQUIRE(t::pump_until({&h.host.s, &client.s}, 3000, [&] { return h.host.logged("is in world epoch 1 now"); }));
+	speak(1001);
+	REQUIRE(t::pump_until({&h.host.s, &client.s}, 3000, [&] { return at_player.size() == 2; }));
+	CHECK_EQ(client.s.self(), speaker);
+	CHECK_EQ(h.link.stats().stale, stale + 1);
+	CHECK(at_player == (std::vector<uint16_t>{1000, 1001}));
 }
 
 // ============================================================================ rest
