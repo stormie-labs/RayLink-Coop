@@ -238,7 +238,7 @@ try {
     }
     if ([IO.Path]::GetFileName($Script) -in @('ms_crash_server.ps1','save_handover_server.ps1','soak_hour_server.ps1','creator10_server.ps1')) {
         if (-not $travelRoot) {
-            if ((Get-StandFullPath $Stand).TrimEnd('\') -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand for S7' }
+            $null = Assert-GammaDevStand $Stand 'use the game-dev stand for S7'
         }
         $mutex = [Threading.Mutex]::new($false, 'RayLink_A_S7_game_dev')
         try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }

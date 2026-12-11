@@ -86,7 +86,7 @@ function Keep-VehicleLog([string]$File, [string]$Label) {
 
 try {
     try {
-        if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
+        $Stand = Assert-GammaDevStand $Stand
         Assert-NoJunction -Dir $Stand
         if (Get-Process -Name 'AnomalyCoop*', 'RayLinkServer*' -ErrorAction SilentlyContinue) { throw 'a game is running' }
         if (Get-NetUDPEndpoint -LocalPort $Port -ErrorAction SilentlyContinue) { throw "UDP port $Port is taken" }

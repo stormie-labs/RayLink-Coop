@@ -1413,7 +1413,6 @@ def test_a_stand_path_with_spaces_reaches_the_scenario_whole(work):
     done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
                           capture_output=True, text=True)
     assert "verdict Ok=True" in done.stdout, done.stdout + done.stderr
-    out = (tools / ".." / "temp" / "stand" / "b57_stand_fake_group.out")
     outs = list(work.rglob("b57_stand_fake_group.out"))
     assert outs, done.stdout + done.stderr
     text = outs[0].read_text(encoding="utf-8", errors="replace")
@@ -1442,3 +1441,30 @@ def test_deploy_ps1_never_builds_over_the_launchers_stand(work, profile):
     done = subprocess.run(args, capture_output=True, text=True, timeout=120)
     assert done.returncode != 0 and "launcher's stand" in done.stdout + done.stderr, done.stdout + done.stderr
     assert untouched(items, b"a GAMMA mod's file") and (stand / "gamedata/scripts/e.script").is_file()
+
+
+def test_scenarios_name_the_world_stage_file_without_its_folder():
+    # The engine takes -coop_stage as one token and reads it from the server's app data: a full stand path breaks
+    # on the spaces of a stand under RayLink Stands, so a scenario passes only the file name.
+    bad = []
+    for script in sorted((ROOT / "tools" / "stand").glob("*.ps1")):
+        for number, line in enumerate(script.read_text(encoding="utf-8-sig").splitlines(), 1):
+            for value in re.findall(r"-coop_stage\s+([^\s'\"]+)", line):
+                if not re.fullmatch(r"\$\w*[Nn]ame|\$\(\$\w+\.StageName\)|[\w.-]+\.ltx", value):
+                    bad.append(f"{script.name}:{number}: {value}")
+    assert bad == []
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(shutil.which("powershell") is None, reason="Windows PowerShell is not here")
+def test_shared_file_scenarios_take_a_dev_stand_under_raylink_stands(work):
+    # Stands moved under RayLink Stands\GAMMA\dev-<build>; scenarios that rewrite shared stand files took only the
+    # launcher's old stand and refused every stand there.
+    dev = work / "RayLink Stands" / "GAMMA" / "dev-b78"
+    other = work / "RayLink Stands" / "GAMMA" / "stable-b77"
+    code = (f". '{ROOT / 'tools' / 'stand_common.ps1'}'\n"
+            f"Assert-GammaDevStand '{dev}'\n"
+            f"try {{ Assert-GammaDevStand '{other}' }} catch {{ \"refused: $($_.Exception.Message)\" }}\n")
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
+                          capture_output=True, text=True)
+    assert done.stdout.splitlines() == [str(dev), "refused: use the game-dev stand"], done.stdout + done.stderr

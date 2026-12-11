@@ -10,7 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\..\tools\stand_common.ps1')
 $Stand = (Get-StandFullPath $Stand).TrimEnd('\')
-if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }
+$Stand = Assert-GammaDevStand $Stand
 Assert-NoJunction -Dir $Stand
 
 $ascii = [Text.Encoding]::ASCII

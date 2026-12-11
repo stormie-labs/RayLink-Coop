@@ -170,24 +170,18 @@ S15|tools/stand/companions_group.ps1|[string]$Stand = 'C:\RayLinkGames\stands\ga
 S15|tools/stand/companions_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/companions_server.ps1|foreach ($path in @('C:\RayLinkGames\GAMMA', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {|1
 S15|tools/stand/cover_group.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/cover_group.ps1|if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }|1
 S15|tools/stand/cover_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/cover_server.ps1|if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }|1
 S15|tools/stand/creator10_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/feed_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/feed_server.ps1|foreach ($dir in @('C:\RayLinkGames\GAMMA', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {|1
 S15|tools/stand/hybrid_save.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/ms_crash_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/ms_crash_server.ps1|if ($standPath -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }|1
 S15|tools/stand/perf.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/perf_single.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/phantoms_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/progress_group.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/progress_group.ps1|if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }|1
 S15|tools/stand/progress_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/progress_server.ps1|if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }|1
 S15|tools/stand/run_guarded.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/run_guarded.ps1|if ((Get-StandFullPath $Stand).TrimEnd('\') -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand for S7' }|1
 S15|tools/stand/save_handover_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/sil_group.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/soak_hour_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
@@ -196,11 +190,10 @@ S15|tools/stand/squads_group.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-
 S15|tools/stand/stand_head.py|ap.add_argument("--stand", required=True, help="the stand's game root (C:\\RayLinkGames\\stands\\gamma-dev)")|1
 S15|tools/stand/taskboard_ws.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/vehicle_group.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/vehicle_group.ps1|if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }|1
 S15|tools/stand/vehicle_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
-S15|tools/stand/vehicle_server.ps1|if ($Stand -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand' }|1
 S15|tools/stand/weather_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/weather_server.ps1|foreach ($path in @('C:\RayLinkGames\GAMMA', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {|1
+S15|tools/stand_common.ps1|    if ($full -eq 'C:\RayLinkGames\stands\gamma-dev' -or $full -match '\\RayLink Stands\\GAMMA\\dev-[^\\]+$') { return $full }|1
 S15|tools/stand_hostplay.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand_srv.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S16|tests/lua/support/pelican_repair_native.py|import test_client_ammo_reload as extraction|1
