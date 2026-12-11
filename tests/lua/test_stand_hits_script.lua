@@ -545,6 +545,23 @@ case("single player: somebody by the first spot is taken out of the world, and t
 	check(f.has(FIRST_LINE) and not f.has("is passed over") and not f.has("FAIL"), "single player's firing line")
 end)
 
+case("single player: a monster that roams up to him while he fires is taken out and the run goes on", function()
+	local f = fixture("-zz_hits sp")
+	village(f)
+	local out, cat = {}, nil
+	f.env.alife_release_id = function(id) out[#out + 1] = id f.w.byid[id].alive_now = false end
+	f.w.on_frame = function()
+		if not cat and f.has("[hits-stand] the dog 300 stands at") then
+			local p = f.w.actor.pos
+			cat = f.w.add(object(787, "flesh", vec(p.x + 20, p.y, p.z)))
+		end
+	end
+	check(f.until_(function() return f.has("shooter done:") end, 140000), "the shooter finishes")
+	check(cat ~= nil and #out == 1 and out[1] == 787 and f.has("[hits-stand] flesh 787 by the shooter is taken out (single player): true nil"),
+		"the flesh by him is taken out once, named (" .. tostring(f.last("taken out")) .. ")")
+	check(f.has("[hits-stand] shooter done: 50 shot(s) on 10 target(s)") and not f.has("FAIL"), "every dog of the run is shot")
+end)
+
 case("a session's shooter asks the debug to take somebody out by the first spot", function()
 	local f = fixture("-fsltx fsgame_t.ltx -coop_nick hits_tester -coop_probe hitsp", { decider_makes_dog = true, release_works = true })
 	village(f)

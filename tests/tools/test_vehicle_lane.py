@@ -161,3 +161,14 @@ foreach ($run in 1, 2) {{
         stamp = authority.stem.removeprefix(prefix + "authority_")
         assert client.stem == f"{prefix}client_{stamp}"
         assert re.fullmatch(r"\d{8}T\d{13}Z_\d+", stamp)
+
+
+def test_lane_creature_is_taken_out_where_the_world_runs_once_each():
+    _, lane = function_body("lane_creature")
+    assert "return blocked, blocked_id" in lane
+    _, wait = function_body("wait_for_lane")
+    assert "if id and not sent_away[id] and alife and alife() then" in wait
+    assert "sent_away[id] = true" in wait and "pcall(alife_release_id, id)" in wait
+    # Every authority wait at rest passes the blocker's id; the spawn and placement waits have no creature object.
+    text = (STAND / "coop_zz_vehicle.script").read_text(encoding="utf-8")
+    assert text.count("wait_for_lane(blocker, now, blocker_id)") == 3

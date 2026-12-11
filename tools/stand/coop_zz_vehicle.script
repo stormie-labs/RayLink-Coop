@@ -164,18 +164,26 @@ local function lane_creature(p, forward, ignore, reach)
 	-- Enclose the whole rectangle, with extra radius for uneven ground and creature height.
 	local radius = math.sqrt(half * half + CREATURE_HALF_WIDTH * CREATURE_HALF_WIDTH) + CREATURE_MARGIN
 	local ignore_id = ignore:id()
-	local blocked
+	local blocked, blocked_id
 	level.iterate_nearest(mid, radius, function(obj)
 		if is_lane_creature(obj, ignore_id) and creature_in_lane(p, forward, obj:position(), reach) then
-			blocked = creature_description(obj, "in the lane")
+			blocked, blocked_id = creature_description(obj, "in the lane"), obj:id()
 			return true
 		end
 		return false
 	end)
-	return blocked
+	return blocked, blocked_id
 end
 
-local function wait_for_lane(blocker, now)
+-- A creature in the lane is taken out of the stand's world where the world runs (the stock alife_release_id), once each:
+-- a village dog walked into the seated car's only lane and stayed there past the wait (Coop, l01_escape: ah_sarik).
+local sent_away = {}
+
+local function wait_for_lane(blocker, now, id)
+	if id and not sent_away[id] and alife and alife() then
+		sent_away[id] = true
+		out("taking out %s: %s", blocker, tostring(pcall(alife_release_id, id)))
+	end
 	if not state.lane_until then
 		state.lane_until = now + CREATURE_WAIT_MS
 		out("waiting for clear lane: %s", blocker)
@@ -416,9 +424,9 @@ function authority_steps.prepare(_, now)
 	assert(len > 0.5, string.format("the car at rest is not on its wheels: direction %.2f %.2f %.2f", dir.x, dir.y, dir.z))
 	local forward = vector():set(dir.x / len, 0, dir.z / len)
 	-- The seated car cannot choose a new spawn lane. Wait for the actual course at rest to clear before the runner drives.
-	local blocker = lane_creature(p, forward, car, DRIVE_REACH)
+	local blocker, blocker_id = lane_creature(p, forward, car, DRIVE_REACH)
 	if blocker then
-		wait_for_lane(blocker, now)
+		wait_for_lane(blocker, now, blocker_id)
 		return
 	end
 	state.origin, state.forward = copy(p), forward
@@ -503,9 +511,9 @@ local function host_drive(_, now)
 		local clear, reason = runway(p, back, car, HOST_REACH, HOST_MARKS)
 		assert(clear, string.format("no clear lane %d m behind the car at %.3f %.3f %.3f back=%.3f %.3f %s",
 			HOST_REACH - 2, p.x, p.y, p.z, back.x, back.z, reason or ""))
-		local blocker = lane_creature(p, back, car, HOST_REACH - 2)
+		local blocker, blocker_id = lane_creature(p, back, car, HOST_REACH - 2)
 		if blocker then
-			wait_for_lane(blocker, now)
+			wait_for_lane(blocker, now, blocker_id)
 			return
 		end
 		start_engine(physics)
@@ -626,9 +634,9 @@ function client_steps.drive(_, now)
 	local len = math.sqrt(dir.x * dir.x + dir.z * dir.z)
 	assert(len > 0.5, "the car is not on its wheels")
 	local forward = vector():set(dir.x / len, 0, dir.z / len)
-	local blocker = lane_creature(car:position(), forward, car, DRIVE_REACH)
+	local blocker, blocker_id = lane_creature(car:position(), forward, car, DRIVE_REACH)
 	if blocker then
-		wait_for_lane(blocker, now)
+		wait_for_lane(blocker, now, blocker_id)
 		return
 	end
 	console("coop_vehicle_drive 0x1 3000")
