@@ -1,4 +1,4 @@
-# ceiling: 93113
+# ceiling: 93044
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -15,7 +15,7 @@ S10|engine/src/xrGame/coop/coop_sync_api.cpp|@lines|2193
 S10|engine/src/xrGame/coop/srv/coop_levels_xfer.cpp|@lines|2594
 S10|gamedata/scripts/coop_arena.script|@lines|2111
 S10|gamedata/scripts/coop_core_hud.script|@lines|1506
-S10|gamedata/scripts/coop_debug_ui.script|@lines|2362
+S10|gamedata/scripts/coop_debug_ui.script|@lines|2360
 S10|gamedata/scripts/coop_economy_mdata.script|@lines|1951
 S10|gamedata/scripts/coop_menu.script|@lines|2443
 S10|gamedata/scripts/coop_menu_char.script|@lines|1672
@@ -91,11 +91,7 @@ S11|gamedata/scripts/coop_util.script|function nick_of_character(id)|1
 S11|gamedata/scripts/coop_wipe.script|function action_for(id, functor)|1
 S11|gamedata/scripts/coop_wipe.script|function pending_count()|1
 S11|tools/check_cpp_syntax.py|@unnamed|1
-S11|tools/ci_gap.py|@unnamed|1
-S11|tools/cleanroom_check.py|@unnamed|1
 S11|tools/gen_scorcher_overlays.py|@unnamed|1
-S11|tools/list_exports.py|@unnamed|1
-S11|tools/make_news_strings.py|@unnamed|1
 S11|tools/make_schedule.py|@unnamed|1
 S11|tools/split_test.ps1|@unnamed|1
 S11|tools/vcxproj_add.py|@unnamed|1
@@ -193,7 +189,7 @@ S15|tools/stand/vehicle_group.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma
 S15|tools/stand/vehicle_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/weather_server.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand/weather_server.ps1|foreach ($path in @('C:\RayLinkGames\GAMMA', 'E:\Programs\RayLink', (Join-Path $env:APPDATA 'RayLink'))) {|1
-S15|tools/stand_common.ps1|    if ($full -eq 'C:\RayLinkGames\stands\gamma-dev' -or $full -match '\\RayLink Stands\\GAMMA\\dev-[^\\]+$') { return $full }|1
+S15|tools/stand_common.ps1|if ($full -eq 'C:\RayLinkGames\stands\gamma-dev' -or $full -match '\\RayLink Stands\\GAMMA\\dev-[^\\]+$') { return $full }|1
 S15|tools/stand_hostplay.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S15|tools/stand_srv.ps1|[string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',|1
 S16|tests/lua/support/pelican_repair_native.py|import test_client_ammo_reload as extraction|1
@@ -620,7 +616,6 @@ S1|gamedata/configs/coop_route_stock.ltx|@history:owner|1
 S1|gamedata/configs/coop_route_stock.ltx|@history:review|1
 S1|gamedata/configs/coop_route_stock.ltx|@history:temp|1
 S1|gamedata/configs/coop_route_stock.ltx|@history:work|2
-S1|gamedata/configs/coop_settings.ltx|@history:task|1
 S1|gamedata/configs/coop_spawn.ltx|@history:work|1
 S1|gamedata/configs/coop_vehicles.ltx|@history:build|1
 S1|gamedata/configs/misc/task/tm_coop_scorcher.ltx|@history:date|1
@@ -673,10 +668,10 @@ S1|gamedata/scripts/coop_reputation.script|@history:build|3
 S1|gamedata/scripts/coop_reputation.script|@history:date|1
 S1|gamedata/scripts/coop_reputation.script|@history:work|1
 S1|gamedata/scripts/coop_saves_journal.script|@history:date|2
-S1|gamedata/scripts/coop_settings.script|@history:date|3
+S1|gamedata/scripts/coop_settings.script|@history:date|2
 S1|gamedata/scripts/coop_settings.script|@history:owner|2
 S1|gamedata/scripts/coop_settings.script|@history:task|2
-S1|gamedata/scripts/coop_settings.script|@history:work|2
+S1|gamedata/scripts/coop_settings.script|@history:work|1
 S1|gamedata/scripts/coop_settings_mods.script|@history:build|1
 S1|gamedata/scripts/coop_settings_mods.script|@history:work|1
 S1|gamedata/scripts/coop_srv_scorcher.script|@history:date|1
@@ -1098,7 +1093,7 @@ S1|tests/lua/test_routes_native.lua|@history:round|1
 S1|tests/lua/test_seats_ui.lua|@history:owner|1
 S1|tests/lua/test_seats_ui.lua|@history:task|1
 S1|tests/lua/test_send_before_live.lua|@history:build|3
-S1|tests/lua/test_settings.lua|@history:date|2
+S1|tests/lua/test_settings.lua|@history:date|1
 S1|tests/lua/test_settings_cvars.lua|@history:work|1
 S1|tests/lua/test_settings_mods.lua|@history:build|1
 S1|tests/lua/test_settings_mods.lua|@history:work|1
@@ -1851,9 +1846,9 @@ S26|engine/src/Layers/xrRender/HW.cpp|@added|1
 S26|engine/src/Layers/xrRender/HW.h|@added|7
 S26|engine/src/Layers/xrRender/HWCaps.cpp|@added|3
 S26|engine/src/Layers/xrRender/LightTrack.cpp|@added|1
-S26|engine/src/Layers/xrRender/ParticleEffect.cpp|@added|1
 S26|engine/src/Layers/xrRender/ModelPool.cpp|@added|243
 S26|engine/src/Layers/xrRender/ModelPool.h|@added|21
+S26|engine/src/Layers/xrRender/ParticleEffect.cpp|@added|1
 S26|engine/src/Layers/xrRender/QueryHelper.h|@added|8
 S26|engine/src/Layers/xrRender/R_Backend.h|@added|22
 S26|engine/src/Layers/xrRender/R_Backend_Runtime.cpp|@added|6
@@ -1928,10 +1923,10 @@ S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|31
 S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
 S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|79
-S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|49
+S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|48
 S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|24
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|7
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|6
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_direct.cpp|@added|21
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_reflected.cpp|@added|3
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_spot.cpp|@added|5
@@ -2583,13 +2578,12 @@ S27|gamedata_gamma/scripts/coop_mods_model_dropper.script|events.CreateTimeEvent
 S27|gamedata_gamma/scripts/coop_mods_night_mutants.script|m.se_obj_outside_spawn_radius = function(se_obj, ...)|1
 S27|gamedata_gamma/scripts/coop_mods_nimble_upgrades.script|rawset(d, name, function(_, _, arg) calls[#calls + 1] = { i, arg } end)|1
 S27|gamedata_gamma/scripts/coop_mods_peace_zone.script|m.npcs_friendly_to_community = function(a, b, com, ...)|1
-S27|gamedata_gamma/scripts/coop_mods_tb_safe_zones.script|tb[name] = function(...)|1
 S27|gamedata_gamma/scripts/coop_mods_useful_idiots.script|_G.coop_idiots_player_id = function(id)|1
 S27|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|b.bhs_concussion = function(...)|1
 S27|gamedata_gamma/scripts/coop_mods_voiced_actor_refined.script|v.actor_speak_base = function(...)|1
 S28|gamedata/scripts/coop_route.script|rawset(_G, "", wrappers)|1
 S28|gamedata/scripts/coop_util.script|players = frame_rows|1
-S29|*|@send_event_files|28
+S29|*|@send_event_files|27
 S2|engine/src/xrCoop/coop_checkpoint_base_rules.h|uint16_t gv = 0xffff;|1
 S2|engine/src/xrCoop/coop_checkpoint_base_rules.h|uint16_t gvid = 0xffff;|1
 S2|engine/src/xrCoop/coop_checkpoint_rules.h|!detail::parse_uint(f[7], uint64_t(Kind::Mod), kind) || !detail::parse_uint(f[8], 0xffffull, source) |||1
@@ -2674,7 +2668,6 @@ S2|gamedata/scripts/coop_parity.script|local ok, list = pcall(api.players)|1
 S2|gamedata/scripts/coop_quests_core.script|function log(tag, fmt, ...)|1
 S2|gamedata/scripts/coop_quests_stock.script|local function start_step(what, fn, ...)|1
 S2|gamedata/scripts/coop_rollback.script|local function log(fmt, ...)|1
-S2|gamedata/scripts/coop_settings.script|local ok, list = pcall(api.players)|1
 S2|gamedata/scripts/coop_settings_cvars.script|local function start_step(name, fn)|1
 S2|gamedata/scripts/coop_srv_tasks.script|local ok, list = pcall(api.players)|1
 S2|gamedata/scripts/coop_srv_world_presence.script|local function start_step(name, install)|1
@@ -2695,7 +2688,6 @@ S30|gamedata/scripts/coop_mods_xchg.script|local good, res = pcall(coop_trust.pa
 S30|gamedata/scripts/coop_npc_presence.script|coop_trust.pass("", false, "", tostring(peer))|1
 S30|gamedata/scripts/coop_npc_presence.script|coop_trust.pass("", false, "",|1
 S30|gamedata/scripts/coop_quests_fetch.script|tr.pass("", fresh, "",|1
-S30|gamedata/scripts/coop_settings.script|if coop_trust then coop_trust.pass("", false, "", tostring(from), why) end|1
 S30|gamedata/scripts/coop_srv_quests_story.script|coop_trust.pass("", false, "", tostring(from))|1
 S30|gamedata/scripts/coop_tasks_requests.script|local good, res = pcall(coop_trust.pass, name, ok, fmt, ...)|1
 S30|gamedata_gamma/scripts/coop_mods_hf.script|coop_trust.pass("", false, "", tostring(from))|1
@@ -3008,8 +3000,6 @@ S3|gamedata/scripts/coop_rest.script|function UICoopDoze:__finalize()|1
 S3|gamedata/scripts/coop_rest.script|function UICoopInvite:__finalize()|1
 S3|gamedata/scripts/coop_route.script|local function pass(...) return ... end|1
 S3|gamedata/scripts/coop_settings.script|function is_operator() return operator_mode() end|1
-S3|gamedata/scripts/coop_settings.script|local function decode(s) return coop_main.decode(s) end|1
-S3|gamedata/scripts/coop_settings.script|local function encode(t) return coop_main.encode(t) end|1
 S3|gamedata/scripts/coop_srv_levels_tables.script|local function mod(name) return coop_util.module(name) end|1
 S3|gamedata/scripts/coop_srv_scorcher.script|function c_split_mode() return split() end|1
 S3|gamedata/scripts/coop_srv_scorcher.script|xc.coop_actor_monolith = function() return c_actor_monolith() end|1
