@@ -1,0 +1,20 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Add the RF's three upgrade cells to the resolved mechanic UI.
+function inject_scheme(filename, xml)
+	if filename ~= [[ui\inventory_upgrade.xml]] and filename ~= [[ui\inventory_upgrade_16.xml]] then return end
+	local templates = xml:query("templates")[1]
+	if not templates or #xml:query("template[name=upgrade_scheme_coop_rf]") > 0 then return end
+	xml:insertFromXMLString([[
+		<template name="upgrade_scheme_coop_rf">
+			<column><cell x="20" y="58" point_x="35" point_y="103"/></column>
+			<column><cell x="102" y="58" point_x="117" point_y="103"/></column>
+			<column><cell x="184" y="58" point_x="199" point_y="103"/></column>
+		</template>
+	]], templates, #templates.kids)
+end
+
+function on_xml_read()
+	if rawget(_G, "coop") then
+		RegisterScriptCallback("on_xml_read", inject_scheme)
+	end
+end

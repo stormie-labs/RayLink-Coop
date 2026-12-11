@@ -1,0 +1,83 @@
+![detector_radio]
+coop_voice_radio = 1
+coop_voice_rf_min = 30
+coop_voice_rf_max = 300
+upgrades = up_gr_coop_rf_antenna
+upgrade_scheme = upgrade_scheme_coop_rf
+
+![upgrades_properties]
+prop_coop_rf_range =
+
+[prop_coop_rf_range]
+name = st_coop_radio_rf_range
+icon = ui_inGame2_upgrade_Cheyser_13_6
+functor = coop_voice_radio.upgrade_range_property
+params = coop_rf_range
+
+[up_sect_firsta_coop_rf]
+cost = 3500
+value = +70
+coop_rf_range = 160
+
+[up_sect_firstc_coop_rf]
+cost = 8500
+value = +70
+coop_rf_range = 230
+
+[up_sect_firste_coop_rf]
+cost = 16000
+value = +70
+coop_rf_range = 300
+
+[up_firsta_coop_rf]
+scheme_index = 0, 0
+known = 1
+effects = up_gr_coop_rf_amplifier
+section = up_sect_firsta_coop_rf
+property = prop_coop_rf_range
+precondition_functor = inventory_upgrades.precondition_functor_a
+precondition_parameter = a & b
+effect_functor = inventory_upgrades.effect_functor_a
+effect_parameter = on_weapon_upgrade_something_here
+prereq_functor = inventory_upgrades.prereq_functor_a
+prereq_tooltip_functor = inventory_upgrades.prereq_tooltip_functor_a
+prereq_params =
+name = st_coop_radio_rf_antenna
+description = st_coop_radio_rf_antenna_desc
+icon = ui_inGame2_upgrade_Cheyser_13_6
+
+[up_firstc_coop_rf]:up_firsta_coop_rf
+scheme_index = 1, 0
+effects = up_gr_coop_rf_calibrated
+section = up_sect_firstc_coop_rf
+name = st_coop_radio_rf_amplifier
+description = st_coop_radio_rf_amplifier_desc
+
+[up_firste_coop_rf]:up_firsta_coop_rf
+scheme_index = 2, 0
+effects =
+section = up_sect_firste_coop_rf
+name = st_coop_radio_rf_calibrated
+description = st_coop_radio_rf_calibrated_desc
+
+[up_gr_coop_rf_antenna]
+elements = up_firsta_coop_rf
+
+[up_gr_coop_rf_amplifier]
+elements = up_firstc_coop_rf
+
+[up_gr_coop_rf_calibrated]
+elements = up_firste_coop_rf
+
+; Use the resolved RF device so its icon and screen alignment follow the installed model.
+[coop_voice_walkie]:detector_radio
+custom_ui_func = coop_voice_radio.get_device_ui
+slot = 8
+default_to_ruck = true
+inv_name = st_coop_radio_item
+inv_name_short = st_coop_radio_item
+description = st_coop_radio_item_desc
+cost = 8800
+coop_voice_radio = 2
+upgrades =
+upgrade_scheme =
