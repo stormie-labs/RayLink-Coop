@@ -1,15 +1,10 @@
 """The pipeline store stays bounded and consistent over many runs.
 
-A review of the store found: once the file reached its size limit, appends stopped for good and every run warmed up
-all old records, shaders of earlier mod versions included; the writer kept a copy of every blob of the file for the
-device's lifetime; pipelines created ahead that no frame claimed were kept forever; an entry entered the inbox before
-its counter, so a frame could miss it, create a duplicate and leave it unclaimed; a device lost during a warm-up after
-a refused cached blob rewrote the file with only the records reached; and the linkage scan read the token after a
-one-token index range declaration.
-
-Now a full store is written again from the pipelines the run used, the writer keeps digests, unclaimed pipelines are
-released some time after the last claim, the counter changes with the inbox under its lock and a frame that created a
-pipeline itself drops the copy created ahead, an unfinished warm-up never rewrites, and a short instruction is refused.
+A full store is written again from the pipelines the run used, so old records (shaders of earlier mod versions) leave
+it. The writer keeps digests, not copies of the blobs. Pipelines created ahead that no frame claims are released some
+time after the last claim. The counter changes with the inbox under its lock, and a frame that created a pipeline
+itself drops the copy created ahead. An unfinished warm-up never rewrites the file. The linkage scan refuses an index
+range declaration shorter than its operand.
 These tests run the real Pipelines on WARP with a small limit and a short lifetime, and read the code for the order."""
 import os
 import subprocess

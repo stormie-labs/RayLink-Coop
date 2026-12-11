@@ -77,13 +77,18 @@ def test_the_wait_is_bounded_and_counts_only_presents_that_entered_the_queue():
 
 
 def test_the_engine_waits_at_the_frame_start_and_dx11_does_nothing():
-    device = (SRC / "xrEngine/device.cpp").read_text(encoding="utf-8")
-    hook = "\tframe_latency::Wait(); // coop: the display queue has room before input and game logic (DX12)\n"
-    assert device.count("frame_latency::Wait()") == 1 and hook in device
-    on_idle = device[device.index("void CRenderDevice::on_idle()"):]
-    assert on_idle.index("frame_latency::Wait()") < on_idle.index("const u32 FrameStartTime")
-    assert '#include "coop/frame_latency.h" // coop:' in device
-    engine = (SRC / "xrEngine/coop/frame_latency.h").read_text(encoding="utf-8")
+    device = SRC / "xrEngine/device.cpp"
+    on_idle = code(device, "void CRenderDevice::on_idle()")
+    hook = "const u32 FrameStartTime = frame_latency::StartFrameTime();"
+    assert on_idle.count(hook) == 1 and on_idle.index(hook) < on_idle.index("FrameMove();")
+    assert '#include "coop/coop_device_frames.h"' in device.read_text(encoding="utf-8")
+    frame_hooks = (SRC / "xrEngine/coop/coop_device_frames.h").read_text(encoding="utf-8")
+    assert '#include "frame_latency.h"' in frame_hooks
+    engine_header = SRC / "xrEngine/coop/frame_latency.h"
+    start = code(engine_header, "inline u32 StartFrameTime()")
+    assert 0 <= start.find("Wait();") < start.find("return timeGetTime();")
+    assert "switch (dx12::latency::Wait())" in code(engine_header, "inline void Wait()")
+    engine = engine_header.read_text(encoding="utf-8")
     dx11 = engine[engine.index("#else", engine.index("namespace frame_latency")):]
     assert "inline void Wait() {}" in dx11
     console = (SRC / "Layers/RayLinkFsr/Console.h").read_text(encoding="utf-8")

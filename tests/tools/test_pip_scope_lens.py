@@ -105,11 +105,13 @@ def test_the_capture_copies_the_scene_colour_not_the_back_buffer():
 
 def test_the_capture_follows_the_fill_of_generic_temp_before_the_tonemap():
     reticle = code(SRC / "Layers/xrRender/rendertarget_phase_nightvision.cpp", "void CRenderTarget::phase_3DSSReticle(")
-    fill = reticle.find("CopyResource(rt_Generic_temp")
-    hook = reticle.find("coop_render::lens_scene::Scope")
+    hook = reticle.find("coop_render::lens_scene::Scope lens(RImplementation, *this)")
     draw = reticle.find("render_Reticle()")
-    assert 0 <= fill < hook < draw, "the lens scene is not taken after generic_temp is filled and before the lens draws"
-    assert "rt_Generic_0" in reticle[fill:hook], "generic_temp is no longer the scene colour of rt_Generic_0"
+    assert 0 <= hook < draw, "the lens scene is not taken before the lens draws"
+    scope = code(SCENE, "Scope(Renderer& r, RenderTarget& t)")
+    fill = "CopyResource(t.rt_Generic_temp->pTexture->surface_borrow(), t.rt_Generic_0->pTexture->surface_borrow())"
+    assert 0 <= scope.find(fill) < scope.find("capture(t)") < scope.find("redirect(t)"), \
+        "the scope must fill generic_temp with the scene colour before capturing or redirecting it"
     combine = code(SRC / "Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp", "void CRenderTarget::phase_combine(")
     scope = combine.find("phase_3DSSReticle()")
     tonemap = combine.find("PIX_EVENT_C(combine_2")
@@ -120,8 +122,11 @@ def test_the_capture_follows_the_fill_of_generic_temp_before_the_tonemap():
 def test_the_lens_view_target_matches_generic_temp():
     created = text(SRC / "Layers/xrRenderPC_R4/r4_rendertarget.cpp")
     temp = created.find('rt_Generic_temp.create("$user$generic_temp"')
-    lens = created.find("coop_render::lens_scene::create(coop_lens, rt_Generic_temp")
+    lens = created.find("coop_render::create_secondary_views(*this, RImplementation.o.dx10_msaa ? SampleCount : 1, w, h)")
     assert 0 <= temp < lens, "the lens target is not created after generic_temp, like it"
+    views = code(SRC / "Layers/xrRender/coop/device_output_views.h", "void create_secondary_views(")
+    assert "lens_scene::create(target.coop_lens, target.rt_Generic_temp, samples)" in views, \
+        "the lens target is not created from generic_temp with its sample count"
     body = code(SCENE, "inline void create(")
     view = body.find("lens.view.create(")
     assert view >= 0 and "source->dwWidth" in body[view:] and "source->fmt" in body[view:], \
@@ -269,12 +274,24 @@ def test_the_lens_view_takes_no_taa_jitter_and_no_taa_flag():
     body = text(SRC / "Layers/xrRender/Blender_Recorder_StandartBinding.cpp")
     start = body.index("class ssfx_jitter")
     jitter = body[start:body.index("}    ssfx_jitter;", start)]
-    assert "RImplementation.o.ssfx_taa && !coop::lens_view::drawing())" in jitter, "the lens view is jittered for a TAA it never runs"
-    assert "coop::lens_view::drawing() ? 0.f : ps_ssfx_taa.x" in jitter, "the lens view's shaders still dither for the TAA"
+    lens = "if (coop_render::bind_unjittered_view(C, ps_ssfx_taa)) return;"
+    taa = "if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)"
+    assert 0 <= jitter.find(lens) < jitter.find(taa), "the lens view must leave before the main view's TAA"
+    bind = code(SRC / "Layers/xrRender/coop/scene_bindings.h", "inline bool bind_unjittered_view(")
+    assert "const bool lens = coop::lens_view::drawing();" in bind, "only the lens clears the TAA flag"
+    assert "#if defined(USE_DX11)\n\tconst bool temporal_upscaler = RayLinkFsr::Temporal();" in bind, \
+        "the temporal upscaler must remain in charge of its own jitter"
+    gate = bind.find("if (!lens && !temporal_upscaler)")
+    flags = bind.find("RCache.set_c(constant, 0.f, 0.f, lens ? 0.f : taa.x, taa.w);")
+    assert 0 <= gate < bind.find("return false;") < flags < bind.find("return true;"), \
+        "only the lens and temporal upscaler skip the stock jitter, and the upscaler keeps the TAA flag"
+    assert "RCache.set_c(C, JitterX * ps_ssfx_taa.y, JitterY * ps_ssfx_taa.y, ps_ssfx_taa.x, ps_ssfx_taa.w);" in jitter, \
+        "the main view must keep its TAA jitter and flag"
 
 
 def test_the_lens_view_leaves_the_skys_last_frame_to_the_main_view():
-    # RenderSky(true) runs in the lens pass too: the sky's previous matrix would be this frame's, and the main view's sky motion
-    # vectors would lose the camera's move.
-    body = text(SRC / "Layers/xrRender/dxEnvironmentRender.cpp")
-    assert "if (!coop::lens_view::drawing()) mSky_prev = mSky;" in body, "the lens pass overwrites the sky's last-frame matrix"
+    # RenderSky(true) draws the sky's motion vectors and writes its last-frame matrix: in the lens pass the main view's sky
+    # motion would lose the camera's move. The lens view runs no TAA, so it draws no motion vectors at all.
+    body = text(SRC / "Layers/xrRenderPC_R4/r4_R_render.cpp")
+    assert "if (RImplementation.o.ssfx_motionvectors && !coop::lens_view::drawing())" in body, \
+        "the lens pass draws the sky's motion vectors and overwrites its last-frame matrix"
