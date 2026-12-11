@@ -205,6 +205,35 @@ TEST(voice_mixer_saturates_sum_and_accepts_sequence_wrap)
 	a.frame.sequence = 0xffffffffu;
 	CHECK(!mixer.enqueue(a, 2, 1, 1002, 1.f, false, false));
 }
+TEST(voice_mixer_keeps_dry_playback_and_uses_each_queued_frame_send)
+{
+	voice::Mixer mixer;
+	voice::Audio a;
+	a.speaker = 1;
+	a.frame.map = 7;
+	a.frame.sequence = 1;
+	const auto byte = voice::encode_mulaw(4000);
+	const int16_t pcm = voice::decode_mulaw(byte);
+	a.frame.audio.fill(byte);
+	REQUIRE(mixer.enqueue(a, 1, 7, 1000, 1.f, false, false, 0.5f));
+	a.frame.sequence = 2;
+	REQUIRE(mixer.enqueue(a, 1, 7, 1020, 1.f, false, false, 0.f));
+	a.speaker = 2;
+	a.frame.sequence = 1;
+	REQUIRE(mixer.enqueue(a, 2, 7, 1020, 1.f, false, false));
+
+	voice::Pcm dry;
+	voice::ReverbSend reverb;
+	REQUIRE(mixer.mix(dry, 1020, &reverb));
+	CHECK_EQ(dry[0], pcm * 2);
+	CHECK_EQ(reverb[0], pcm / 2);
+	REQUIRE(mixer.mix(dry, 1040, &reverb));
+	CHECK_EQ(dry[0], pcm);
+	CHECK_EQ(reverb[0], 0);
+	CHECK(!mixer.mix(dry, 1060, &reverb));
+	CHECK_EQ(reverb[0], 0);
+}
+
 TEST(voice_vad_silence_hysteresis_hangover_and_noise_cap)
 {
 	voice::Vad vad;
