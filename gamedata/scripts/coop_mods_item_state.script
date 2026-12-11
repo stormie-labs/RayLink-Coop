@@ -1176,6 +1176,8 @@ local function restore_all()
 	for id in pairs(ids) do observe(id) restore(id) end
 end
 
+local last_inventory_walk_ms -- RL-033: Time of the last background inventory walk.
+
 local function update()
 	if not coop_mods_core.active() then return end
 	if restored_epoch ~= storage_epoch(data()) then restore_all() end
@@ -1202,7 +1204,11 @@ local function update()
 			end
 		end
 	end
-	capture_inventory()
+	local now = time_global() -- RL-033: Read the clock for the background walk.
+	if not last_inventory_walk_ms or now < last_inventory_walk_ms or now - last_inventory_walk_ms >= 250 then -- RL-033: Run at startup, after a clock reset, or after 250 ms.
+		last_inventory_walk_ms = now -- RL-033: Record the start time of this walk.
+		capture_inventory() -- RL-033: Reconcile the inventory in the background.
+	end -- RL-033: End the background interval check.
 end
 
 -- The economy carries a rider's records as an item key (coop_economy_mdata.declare_item_key). em: the economy once the
