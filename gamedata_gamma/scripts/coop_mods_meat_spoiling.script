@@ -5,6 +5,9 @@
 -- routes the player's hint to the map server that has the holder and inventory.
 -- Only that decider replaces the item. The owner supplies the expiry clock through
 -- the existing rider and can raise a hint when the decider hasn't seen the rider.
+-- The version that averages the stacks a player carries (its on_inventory_update) keeps carried meat: its clock runs
+-- on, it rots once it is put away. Every player's character carries as the single player's actor does, not only AC_ID.
+-- A clock the mod marked frozen (is_frozen, a fridge) stands still as in the mod.
 
 local api = rawget(_G, "coop")
 local MEAT = "meat_spoiling"
@@ -14,6 +17,7 @@ local TICK_MS, WAIT_MS = 10000, 10000
 local RETRY_MS, RECEIPT_MS = 1000, 30000
 local jobs, retries, mirror_watches = {}, {}, {}
 local meat, next_tick = nil, 0
+local keeps_carried = false -- the mod's version keeps the meat a player carries
 
 local core = coop_mods_core
 local TAG = "meat_spoiling"
@@ -44,9 +48,9 @@ end
 local function remaining(data, now)
 	local duration = type(data) == "table" and data.duration
 	if type(duration) ~= "number" or not (duration > -math.huge and duration < math.huge) then return nil end
-	if duration <= 0 then return duration end
 	local last = stamp(data.last_update)
-	return last and duration - math.max(0, now:diffSec(last)) or nil
+	if last then return duration - math.max(0, now:diffSec(last)) end
+	return duration <= 0 and duration or nil
 end
 
 local function eligible(se)
@@ -175,6 +179,7 @@ local function inspect_request(t, from, who)
 	local se = id and alife_object(id)
 	if not (ready() and eligible(se) and writes_meat(se) and who and holder_here(se, from)
 		and se.parent_id == who:id() and core.holder_peer(id) == from) then return nil, "inventory" end
+	if keeps_carried then return nil, "carried meat keeps" end
 	local riders = rider_table()
 	local data = from == core.self_peer() and meat.expiration_table[id]
 		or (riders and riders[id]) or meat.expiration_table[id]
@@ -243,9 +248,9 @@ local function tick_clocks(clocks, now, stamp_now, mirror, skip)
 			local peer = core.holder_peer(id)
 			local writes = writes_meat(se)
 			if writes or (mirror and peer == core.self_peer()) then
-				local frozen = meat.get_meat_is_frozen(se)
+				local frozen = data.is_frozen == true or meat.get_meat_is_frozen(se)
 				local duration = not frozen and remaining(data, now)
-				if duration and duration <= 0 then
+				if duration and duration <= 0 and not (keeps_carried and peer ~= nil) then
 					if peer ~= nil then
 						expire_player(se, peer, writes)
 					elseif writes then
@@ -284,6 +289,7 @@ local function install_meat()
 		meat = nil
 		return
 	end
+	keeps_carried = type(meat.on_inventory_update) == "function"
 	local ok, old = core.wrap(meat, "tick_expiration", MEAT .. ".tick_expiration", function(orig)
 		return function(...)
 			if not core.active() then return orig(...) end

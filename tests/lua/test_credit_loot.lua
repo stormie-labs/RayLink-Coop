@@ -290,7 +290,11 @@ if on_map then
 	end
 	check(drop(first, "test_armour") and not drop(second, "test_armour") and not death_manager.validate_drop("test_armour"),
 		"m16:1 progressive drops use the context player's rank")
+	-- the highest roll despawns rare armour whatever chance a release gives it
+	local usual = roll
+	roll = 100
 	check(not drop(first, "army_nosorog_outfit"), "m16:1 rare armour still uses its rarity roll")
+	roll = usual
 	chance = 0
 	check(not drop(first, "test_armour"), "m16:1 the MCM veto still applies")
 	chance, eco_mode = 100, 3

@@ -118,9 +118,16 @@ local REWRITES = {
 		{ "smrt and smrt.online then", "smrt and coop_quests_core.online_of(smrt) then" },
 	},
 	tasks_measure = {
+		newer = {
+			{ "if smart.online and", "if coop_quests_core.online_of(smart) and" },
+		},
 		{ "if (smart.online) and", "if (coop_quests_core.online_of(smart)) and" },
 	},
 	tasks_assault = {
+		newer = {
+			{ "local is_online = v.online", "local is_online = coop_quests_core.online_of(v)" },
+			{ "if not squad.first_update then", "if not ( squad.first_update or coop_quests_core.held_there(squad) ) then", all = true },
+		},
 		{ "local is_online = v.online", "local is_online = coop_quests_core.online_of(v)" },
 		{ "if not ( squad.first_update ) then", "if not ( squad.first_update or coop_quests_core.held_there(squad) ) then", all = true },
 	},

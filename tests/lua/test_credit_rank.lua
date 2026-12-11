@@ -101,7 +101,11 @@ else
 		check(drop(first, "test_armour") and not drop(second, "test_armour") and not death_manager.validate_drop("test_armour"),
 			mode .. ": progressive drops use the rank of the kill's player")
 		if not PLAIN then
+			-- the highest roll despawns rare armour whatever chance a release gives it
+			local usual = roll
+			roll = 100
 			check(not drop(first, "army_nosorog_outfit"), mode .. ": rare armour still uses its rarity roll")
+			roll = usual
 			chance = 0
 			check(not drop(first, "test_armour"), mode .. ": the MCM veto still applies")
 			chance = 100

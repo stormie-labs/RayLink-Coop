@@ -25,6 +25,9 @@
 	<string id="st_coop_guard_settling">
 		<text>Co-op: wait a moment, the host is still taking the ingredients of the last action.</text>
 	</string>
+	<string id="st_coop_guard_ammo_merge">
+		<text>Co-op: wait a moment, the host is still taking the ammo packs being merged in your backpack.</text>
+	</string>
 	<string id="st_coop_guard_stash">
 		<text>Co-op: on a client crafting, cooking and repair take items from your backpack only (stashes are not available yet).</text>
 	</string>
