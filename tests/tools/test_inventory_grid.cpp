@@ -5,8 +5,8 @@
 
 #define R_ASSERT(test) do { if (!(test)) { std::fprintf(stderr, "failed: %s\n", #test); std::exit(1); } } while (false)
 #define R_ASSERT2(test, message) R_ASSERT(test)
-#define Msg(...) (++logged)
 static int logged = 0;
+void Msg(const char*, ...) { ++logged; }
 
 using u32 = unsigned;
 struct Ivector2

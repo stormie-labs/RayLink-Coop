@@ -62,6 +62,7 @@ struct Manager {bool running=true; bool active() const {return running;}} manage
 Manager& mgr(){return manager;}
 float observer_distance(float pos){return std::abs(pos);}
 namespace squad { bool bound(const CSE_ALifeOnlineOfflineGroup&); }
+namespace spawn_commit { bool held=false; bool held_back(const CSE_ALifeOnlineOfflineGroup*){return held;} }
 }
 """
 
@@ -87,6 +88,14 @@ int main(int, char** argv) {
         g.o_Position=0;
         near.o_Position=151;
         return grant_distance(&g)==151 ? 0 : 5;
+    }
+    if (mode=="held_back") {
+        coop::spawn_commit::held=true;
+        g.try_switch_online();
+        if (world.online) return 10;
+        coop::spawn_commit::held=false;
+        g.try_switch_online();
+        return world.online ? 0 : 11;
     }
     if (mode=="solo") {
         coop::manager.running=false;
@@ -127,6 +136,6 @@ def squad_runner():
         yield build(work, "cl /nologo /EHsc /std:c++17 /utf-8 /W4", [cpp], work / "squad.exe")
 
 
-@pytest.mark.parametrize("scenario", ["host_entry", "map_grant", "solo", "unbound_entry", "unbound_exit"])
+@pytest.mark.parametrize("scenario", ["host_entry", "map_grant", "held_back", "solo", "unbound_entry", "unbound_exit"])
 def test_squad_switch(squad_runner, scenario):
     subprocess.run([squad_runner, scenario], check=True, timeout=10)
