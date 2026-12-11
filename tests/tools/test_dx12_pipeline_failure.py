@@ -73,6 +73,7 @@ struct
     const void* exist(const char* path, const char* name) { return strcmp(path, "$logs$") ? nullptr : files.count(name) ? this : nullptr; }
     IWriter* w_open(const char* path, const char* name) { return strcmp(path, "$logs$") ? nullptr : new IWriter{name}; }
     void w_close(IWriter*& w) { files.insert(w->name); delete w; w = nullptr; }
+    const char* update_path(string_path& dest, const char* root, const char* name) { sprintf_s(dest, "%s\\%s", root, name); return dest; }
 } FS;
 bool failLog;
 void Msg(const char* format, ...)

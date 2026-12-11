@@ -261,3 +261,13 @@ def test_the_lens_pass_draws_no_hud_ui():
     assert 0 <= head < ui, "the HUD UI is no longer drawn under the HUD's own check"
     assert "!coop::lens_view::drawing()" in render[head:render.find("\n", head)], \
         "the lens pass draws the item UI into the display it copies into viewport2"
+
+
+def test_the_lens_view_takes_no_taa_jitter_and_no_taa_flag():
+    # The lens pass runs no TAA (CombineStages skips it there): a jittered lens view would shake, and a shader that dithers for
+    # the TAA (ssfx_jitter.z) would leave its pattern in the lens.
+    body = text(SRC / "Layers/xrRender/Blender_Recorder_StandartBinding.cpp")
+    start = body.index("class ssfx_jitter")
+    jitter = body[start:body.index("}    ssfx_jitter;", start)]
+    assert "RImplementation.o.ssfx_taa && !coop::lens_view::drawing())" in jitter, "the lens view is jittered for a TAA it never runs"
+    assert "coop::lens_view::drawing() ? 0.f : ps_ssfx_taa.x" in jitter, "the lens view's shaders still dither for the TAA"

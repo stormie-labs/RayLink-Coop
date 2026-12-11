@@ -35,7 +35,7 @@ CASES = {
     "images": RESOURCES,
     "scene": (*RESOURCES, "Layout"),
     "dds": ("Dds", "Texture", "Frames"),
-    "layout": ("Layout",),
+    "layout": ("Layout", "Pipelines"),
     "frames": ("Frames",),
     "texture": ("Texture", "Frames"),
     "bindings": ("Bindings",),

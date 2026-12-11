@@ -273,15 +273,21 @@ struct Driver {
         return -1;
     }
 };
-struct Cache { bool graphics; Driver* device; };
+struct Cache {
+    bool graphics;
+    Driver* device;
+    int Create(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, ID3D12PipelineState** state) {
+        return device->CreateGraphicsPipelineState(&desc, __uuidof(ID3D12PipelineState), reinterpret_cast<void**>(state));
+    }
+    template<class Make>
+    int Lookup(bool hit, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState** out, bool, Make make) {
+        return hit ? 0 : make(out);
+    }
+};
 struct Pipelines {
     Cache* cache;
     HRESULT Graphics(const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState**);
 };
-template<class Create>
-int Lookup(bool hit, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState** out, bool, Create make) {
-    return hit ? 0 : make(out);
-}
 // GRAPHICS
 void exerciseGraphics() {
     Driver device;
