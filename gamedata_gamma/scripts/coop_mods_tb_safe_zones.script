@@ -2,9 +2,25 @@
 -- Adapter of 125- New Safe Zones - Tweaki_Breeki: tb_coordinate_based_safe_zones. The client checks coordinate-based
 -- safe zones for its own cover report. The host owns the world objects (the zones' cubes) and supplies their icons to
 -- the shared PDA, so a player's machine adds and removes neither.
+-- The cover check (coop_env_cover) reads the zones as module names: tbSZ_<set> (the boxes of one level) and tb_ug_maps.
+-- A release of the mod that keeps them in file locals (level_safe_zones by level name, tb_ug_maps) gets them under
+-- those names here, or every TB safe house would be no cover in a session; neither shape is said in coop_status.
+
+local MODULE_NAMES = { "tb_coordinate_based_safe_zones", "TB_Coordinate_Based_Safe_Zones" }
+-- level -> the set suffix of its module name tbSZ_<set>
+local ZONE_SETS = { l09_deadcity = "DC", k00_marsh = "GS", y04_pole = "ME", jupiter = "JU", zaton = "ZA",
+	l05_bar = "RO", l11_pripyat = "PR", pripyat = "OU", l10_radar = "RA", l04_darkvalley = "DV" }
+local ZONES_LABEL = "tb_safe_zones.level_safe_zones"
+
+local function tb_module()
+	for _, name in ipairs(MODULE_NAMES) do
+		local tb = coop_util.module(name)
+		if type(tb) == "table" then return tb, name end
+	end
+end
 
 local function patch_tb()
-	local tb = coop_util.module("tb_coordinate_based_safe_zones") or coop_util.module("TB_Coordinate_Based_Safe_Zones")
+	local tb = tb_module()
 	if type(tb) ~= "table" then return end
 
 	for _, name in ipairs({ "add_tiny_cubes_to_world", "remove_tiny_cubes_from_world", "addsafeicons", "removesafeicons" }) do
@@ -18,6 +34,20 @@ local function patch_tb()
 	end
 end
 
+local function expose_zones(tb, script)
+	if type(tb.tbSZ_DC) == "table" and type(tb.tb_ug_maps) == "table" then return true end
+	local zones = coop_mods_core.find_local(tb, "level_safe_zones")
+	local underground = coop_mods_core.find_local(tb, "tb_ug_maps")
+	local found = type(zones) == "table" and type(underground) == "table"
+	if not coop_mods_core.wrap(tb, "level_safe_zones", ZONES_LABEL, nil, script,
+		{ present = found, reason = "no safe zone table" }) then return false end
+	for level_name, set in pairs(ZONE_SETS) do
+		if type(zones[level_name]) == "table" then tb["tbSZ_" .. set] = zones[level_name] end
+	end
+	tb.tb_ug_maps = underground
+	return true
+end
+
 local patched = false
 
 function on_game_start()
@@ -25,6 +55,8 @@ function on_game_start()
 	patched = true
 	local ok, err = pcall(patch_tb)
 	if not ok then coop_npc_players.report("compat", "install tb", err) end
+	local tb, script = tb_module()
+	if tb then coop_mods_core.install("compat", "tb zones", expose_zones, tb, script) end
 end
 
-_test = { patch_tb = patch_tb }
+_test = { patch_tb = patch_tb, expose_zones = expose_zones }

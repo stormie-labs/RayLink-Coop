@@ -1,0 +1,131 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - NPCs Die in Emissions (its surge_manager.script) in a session
+	(gamedata\scripts\coop_mods_npc_die_emissions.script)
+
+	The mod's manager runs the emission on a stage timeline kept in its fields: initialize() sets them, and the mod's
+	faster emissions set other seconds over them. A player's mirror (coop_env) takes up a running emission at the world's
+	second, so the adapter gives coop_env that timeline (set_surge_schedule): the stages already over and the quake of
+	the moment are the mod's, not the stock's.
+
+	A mirror that takes up the emission after its beginning sets what the mod's update would have set by then:
+	  - the far crow pair is a one-shot of the beginning (the mod keeps it in a file local): during the first update after
+	    such an entry (coop_env.taking_up_late, on any process) it places no sound around the actor, and the mod marks the
+	    pair played;
+	  - the rumble plays at full volume between its fade-in and its fade-out, and is not started after the quake's end.
+
+	The mod is told by its manager: the stage fields (first_wave_sec and the rest). A manager without them (the stock's,
+	another mod's) leaves the adapter inactive; a manager with only some of them is the mod changed, said through
+	coop_mods_core.wrap in the log and in coop_status.
+--]]
+
+local core = coop_mods_core
+
+local LABEL = "npc_die_emissions.play_sound_radius"
+local PLAY = "play_sound_radius" -- the mod's function that places a sound around the actor: the far crow pair
+
+-- The mod's update: the stage key, the field with its second.
+local STAGES = { siren = "siren_sec", impact = "blowout_impact_sec", ["1stwavesnd"] = "first_wave_sound_sec",
+	["1stwave"] = "first_wave_sec", ["2ndwavesnd"] = "second_wave_sound_sec", ["2ndwave"] = "second_wave_sec",
+	endsnd = "after_sound_sec" }
+-- The mod's quake ladder: the field of each step and its camera effect; the rows after the full quake are its fade.
+local QUAKES = {
+	{ "first_earthquake_sec", "earthquake_20" }, { "earthquakes1_sec", "earthquake_40" },
+	{ "earthquakes2_sec", "earthquake_60" }, { "earthquakes3_sec", "earthquake_80" }, { "earthquakes4_sec", "earthquake" },
+	{ "earthquakes1_fade_sec", "earthquake_80" }, { "earthquakes2_fade_sec", "earthquake_60" },
+	{ "earthquakes3_fade_sec", "earthquake_40" }, { "earthquakes4_fade_sec", "earthquake_20" },
+}
+local QUAKE_END = "earthquakes5_fade_sec"
+local RUMBLE, RUMBLE_FADE_IN = "rumble_sec", 25 -- the mod fades the rumble in over 25 s from rumble_sec
+
+local restore_rumble = false
+
+-------------------------------------------------------------------------------
+-- The attachment point
+-------------------------------------------------------------------------------
+local function staged(sm)
+	return type(sm.first_wave_sec) == "number"
+end
+
+local function missing_field(sm)
+	for _, field in pairs(STAGES) do
+		if type(sm[field]) ~= "number" then return field end
+	end
+	for _, row in ipairs(QUAKES) do
+		if type(sm[row[1]]) ~= "number" then return row[1] end
+	end
+	if type(sm[QUAKE_END]) ~= "number" then return QUAKE_END end
+	if type(sm[RUMBLE]) ~= "number" then return RUMBLE end
+	return nil
+end
+
+local function quiet_late(orig)
+	return function(...)
+		if coop_env.taking_up_late() then return end
+		return orig(...)
+	end
+end
+
+-- Looked at once per Lua state, when a manager with its fields set is there. true: the manager runs the mod's timeline.
+local attach_looked, timeline = false, false
+
+local function attach(sm)
+	if attach_looked then return timeline end
+	local mod = core.mod("surge_manager")
+	if not core.wrap(mod, "<script>", LABEL, nil, "surge_manager", { required = true }) then return false end
+	sm = sm or mod.SurgeManager
+	-- a manager keeps its stage timeline in fields its initialize() sets: before that, which manager it is is unknown
+	if not (sm and (sm._state_loaded or staged(sm))) then
+		core.wrap(mod, PLAY, LABEL, nil, "surge_manager", { required = true, present = false, pending = true })
+		return false
+	end
+	attach_looked = true
+	if not staged(sm) then
+		core.wrap(mod, PLAY, LABEL, nil, "surge_manager",
+			{ required = false, inactive = true, reason = "the manager keeps the stock's stage seconds" })
+		return false
+	end
+	local missing = missing_field(sm)
+	if missing then
+		core.wrap(mod, PLAY, LABEL, nil, "surge_manager",
+			{ required = true, present = false, reason = "the manager has no stage field " .. missing })
+		return false
+	end
+	timeline = true
+	core.wrap(mod, PLAY, LABEL, quiet_late, "surge_manager", { required = true })
+	return true
+end
+
+-------------------------------------------------------------------------------
+-- The mirror
+-------------------------------------------------------------------------------
+local function schedule(sm)
+	if not attach(sm) then return nil end
+	local stages, quakes = {}, {}
+	for stage, field in pairs(STAGES) do stages[stage] = sm[field] end
+	for i, row in ipairs(QUAKES) do quakes[i] = { sm[row[1]], row[2] } end
+	return { stages = stages, quakes = quakes, quake_end = sm[QUAKE_END] }
+end
+
+local function surge_enter(sm, sec)
+	restore_rumble = false
+	if not attach(sm) then return end
+	if sec >= sm[QUAKE_END] then sm.stages.rumble = false end
+	restore_rumble = sec > sm[RUMBLE] + RUMBLE_FADE_IN and sec < sm.earthquakes1_fade_sec
+end
+
+local function surge_entered(sm)
+	if restore_rumble and sm.blowout_sound then
+		xr_sound.set_volume_sound_looped(AC_ID, "blowout_rumble", 1)
+	end
+	restore_rumble = false
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	if not coop_env.set_surge_schedule(schedule) then
+		core.engine_refused("coop_env.set_surge_schedule", LABEL, "another adapter supplies the emission's timeline")
+	end
+	coop_env.add_hook("surge_enter", surge_enter)
+	coop_env.add_hook("surge_entered", surge_entered)
+end

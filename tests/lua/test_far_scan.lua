@@ -52,8 +52,9 @@ local body = compat:match("local REWRITES = (%b{})")
 assert(body, "REWRITES not found in coop_npc_compat")
 local REWRITES = assert(loadstring("return " .. body))()
 
-local function rewritten(name, src)
-	for _, pr in ipairs(REWRITES[name] or {}) do
+-- every pair of one version, in order: the text, or nil and the first pair that does not fit
+local function applied(src, pairs_list)
+	for _, pr in ipairs(pairs_list) do
 		local out, at = {}, 1
 		local n = 0
 		while true do
@@ -65,10 +66,20 @@ local function rewritten(name, src)
 			at = j + 1
 		end
 		out[#out + 1] = src:sub(at)
-		check(n >= 1 and (pr.all or n == 1), name .. ": a rewrite does not fit the profile: " .. pr[1])
+		if not (n >= 1 and (pr.all or n == 1)) then return nil, pr[1] end
 		src = table.concat(out)
 	end
 	return src
+end
+
+-- as coop_npc_compat.rewrite_version: the recipe's pairs, else its `newer` pairs for a later version of the script
+local function rewritten(name, src)
+	local recipe = REWRITES[name]
+	if not recipe then return src end
+	local out, misfit = applied(src, recipe)
+	if not out and recipe.newer then out = applied(src, recipe.newer) end
+	check(out ~= nil, name .. ": a rewrite does not fit the profile: " .. tostring(misfit))
+	return out or src
 end
 
 local CAUGHT_LOCAL = { "level%.object_by_id", "level%.name", "level%.vertex_id" }

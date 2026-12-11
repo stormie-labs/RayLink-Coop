@@ -15,6 +15,8 @@
 	mod is told by the crow sounds its manager carries, and each part asks for what it needs when it runs. A manager with
 	the crow sounds in a script without play_sound_radius is the mod changed: the adapter says so through
 	coop_mods_core.wrap, in the log and in coop_status. The stock signature without crow0 leaves the adapter inactive.
+	So does a manager with the crow sounds that runs its emission on a stage timeline of its own (first_wave_sec and the
+	rest, another mod's surge_manager): it has no pre-emission crow schedule, and the held values here are not its.
 --]]
 
 local core = coop_mods_core
@@ -41,6 +43,11 @@ local function has_crow_sounds(sm)
 	return (sm.blowout_sounds and sm.blowout_sounds.crow0) and true or false
 end
 
+-- Preblowout's manager: the crow sounds, and the stock's fixed stage seconds rather than a timeline in its fields
+local function preblowout_manager(sm)
+	return has_crow_sounds(sm) and type(sm.first_wave_sec) ~= "number"
+end
+
 local function keep(orig) return orig end -- the adapter calls the mod's function, it does not change it
 
 -- Looked at once per Lua state, when the surge manager is first there: the one a hook was handed, else the script's own
@@ -53,7 +60,8 @@ local function attach(sm)
 	local mod = core.mod("surge_manager")
 	if not core.wrap(mod, "<script>", label, nil, "surge_manager", { required = true }) then return end
 	sm = sm or mod.SurgeManager
-	if not sm then
+	-- a manager keeps its stage timeline in fields its initialize() sets: before that, which manager it is is unknown
+	if not (sm and (sm._state_loaded or type(sm.first_wave_sec) == "number")) then
 		core.wrap(mod, PLAY, label, nil, "surge_manager", { required = true, present = false, pending = true })
 		return
 	end
@@ -61,6 +69,11 @@ local function attach(sm)
 	if not has_crow_sounds(sm) then
 		core.wrap(mod, PLAY, label, nil, "surge_manager",
 			{ required = false, inactive = true, reason = "stock manager has no crow0" })
+		return
+	end
+	if not preblowout_manager(sm) then
+		core.wrap(mod, PLAY, label, nil, "surge_manager",
+			{ required = false, inactive = true, reason = "the manager runs its emission on its own stage timeline" })
 		return
 	end
 	-- The warning still checks for the function when it needs it.
@@ -79,7 +92,7 @@ local function publish_warning(tg)
 	if not (mod and mod[PLAY] and coop_util.option("alife/event/emission_state", true)) then return end
 	local sm = mod.get_surge_manager and mod.get_surge_manager()
 	if not (sm and sm._state_loaded and not sm.started and not sm.time_forwarded and sm.last_surge_time
-		and type(sm._delta) == "number" and has_crow_sounds(sm)) then return end
+		and type(sm._delta) == "number" and preblowout_manager(sm)) then return end
 	local now = game.get_game_time()
 	local remaining = sm._delta - now:diffSec(sm.last_surge_time)
 	if remaining <= 0 or remaining >= 360 then return end
@@ -116,7 +129,7 @@ local function play_warning(tg)
 	if played and played.cycle == w.cycle and played.stage >= w.stage then return end
 	local mod = core.mod("surge_manager")
 	local sm = mod and mod.get_surge_manager and mod.get_surge_manager()
-	local sounds = sm and sm.blowout_sounds
+	local sounds = sm and preblowout_manager(sm) and sm.blowout_sounds
 	local stage = CROW_WARNING[w.stage]
 	if not (mod and mod[PLAY] and sounds and sounds[stage[1]] and sounds[stage[2]]) then return end
 	warning_played = w
@@ -130,7 +143,7 @@ end
 local function surge_enter(sm, sec)
 	attach(sm)
 	restore_rumble = false
-	if not has_crow_sounds(sm) then return end
+	if not preblowout_manager(sm) then return end
 	if sec >= 120 and sec < 210 then sm.hitFactor = 0.3 end
 	if sec >= 214 then sm.stages.rumble = false end
 	restore_rumble = sec > 75 and sec < 200
