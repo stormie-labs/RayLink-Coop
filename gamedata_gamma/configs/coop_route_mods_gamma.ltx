@@ -63,3 +63,6 @@ grok_stashes_on_corpses          = host   ; Stash Overhaul corpse stash rolls (c
 [route_pairs]
 ; Green Dragon recovery clears the local player's speed modifier; other DAO timers keep level authority.
 time_event@drx_da_main#zone_mine_green_dragon_speed = owner
+; DAO's load_state restores the timed effects, the last emission time and the anomaly levels of the world, and registers
+; its effect update (the version that registers it as the load_state callback; load_state is view by the callback rule)
+load_state@drx_da_main = level

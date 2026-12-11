@@ -256,7 +256,7 @@ local function make_world(role, index, saved, machine, adapter_first)
 		return o
 	end
 	W.new_menu = function(store)
-		local menu = { controls = {}, _Cap = {}, descs = {}, Register = function(self, c, id) self.controls[id] = c end,
+		local menu = { controls = {}, _Cap = {}, _Input = {}, descs = {}, Register = function(self, c, id) self.controls[id] = c end,
 			AddCallback = function(self, id, event, cb, ctx)
 				if event == W.ui_events.EDIT_TEXT_COMMIT then self.last_input = id; self.controls[id].commit = function() cb(ctx) end end
 			end,

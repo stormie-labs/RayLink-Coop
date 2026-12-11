@@ -384,6 +384,11 @@ do
 	-- Load the reference scripts themselves; only native windows/filesystem are stand-ins.
 	function ini_file() return {} end
 	function ini_file_ex() return {} end
+	function empty_table(t) -- stock _g.empty_table
+		if not t then return {} end
+		for k in pairs(t) do t[k] = nil end
+		return t
+	end
 	utils_xml = { get_color = function() end, is_widescreen = function() return true end }
 	function Unregister_UI(name) UNREGISTERED = name end
 	function alife() return nil end
