@@ -9,7 +9,7 @@ S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
 S10|engine/src/xrGame/coop/coop_objects.cpp|@lines|3236
-S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2388
+S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2358
 S10|engine/src/xrGame/coop/coop_survival.cpp|@lines|2222
 S10|engine/src/xrGame/coop/coop_sync_api.cpp|@lines|2193
 S10|engine/src/xrGame/coop/srv/coop_levels_xfer.cpp|@lines|2594
@@ -1850,6 +1850,8 @@ S26|engine/src/Layers/xrRender/FVisual.cpp|@added|2
 S26|engine/src/Layers/xrRender/HW.cpp|@added|1
 S26|engine/src/Layers/xrRender/HW.h|@added|7
 S26|engine/src/Layers/xrRender/HWCaps.cpp|@added|3
+S26|engine/src/Layers/xrRender/LightTrack.cpp|@added|1
+S26|engine/src/Layers/xrRender/ParticleEffect.cpp|@added|1
 S26|engine/src/Layers/xrRender/ModelPool.cpp|@added|243
 S26|engine/src/Layers/xrRender/ModelPool.h|@added|21
 S26|engine/src/Layers/xrRender/QueryHelper.h|@added|8
@@ -1874,6 +1876,7 @@ S26|engine/src/Layers/xrRender/TextureDescrManager.cpp|@added|60
 S26|engine/src/Layers/xrRender/TextureDescrManager.h|@added|7
 S26|engine/src/Layers/xrRender/WallmarksEngine.cpp|@added|4
 S26|engine/src/Layers/xrRender/dxImGuiRender.cpp|@added|32
+S26|engine/src/Layers/xrRender/dxRainRender.cpp|@added|1
 S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|55
 S26|engine/src/Layers/xrRender/gifPlayer.cpp|@added|7
 S26|engine/src/Layers/xrRender/lights_render.cpp|@added|3
@@ -1896,6 +1899,7 @@ S26|engine/src/Layers/xrRender/rendertarget_phase_sunshafts.cpp|@added|4
 S26|engine/src/Layers/xrRender/xrRender_console.cpp|@added|7
 S26|engine/src/Layers/xrRender/xr_effgamma.cpp|@added|1
 S26|engine/src/Layers/xrRenderDX10/3DFluid/dx103DFluidRenderer.cpp|@added|4
+S26|engine/src/Layers/xrRenderDX10/3DFluid/dx103DFluidVolume.cpp|@added|1
 S26|engine/src/Layers/xrRenderDX10/DXCommonTypes.h|@added|23
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.cpp|@added|37
 S26|engine/src/Layers/xrRenderDX10/StateManager/dx10SamplerStateCache.h|@added|7
@@ -1924,16 +1928,16 @@ S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|31
 S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
 S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|79
-S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|48
+S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|49
 S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|24
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|6
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_direct.cpp|@added|19
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|7
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_direct.cpp|@added|21
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_reflected.cpp|@added|3
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_accum_spot.cpp|@added|5
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_draw_rain.cpp|@added|4
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_enable_scissor.cpp|@added|6
-S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_PP.cpp|@added|7
+S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_PP.cpp|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_accumulator.cpp|@added|1
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_bloom.cpp|@added|15
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget_phase_combine.cpp|@added|23
@@ -1984,8 +1988,8 @@ S26|engine/src/xrEngine/SkeletonMotions.cpp|@added|33
 S26|engine/src/xrEngine/SkeletonMotions.h|@added|10
 S26|engine/src/xrEngine/XR_IOConsole.cpp|@added|6
 S26|engine/src/xrEngine/ai_script_lua_extension.cpp|@added|6
-S26|engine/src/xrEngine/device.cpp|@added|194
-S26|engine/src/xrEngine/device.h|@added|24
+S26|engine/src/xrEngine/device.cpp|@added|195
+S26|engine/src/xrEngine/device.h|@added|25
 S26|engine/src/xrEngine/imgui_base.cpp|@added|1
 S26|engine/src/xrEngine/thunderbolt.cpp|@added|34
 S26|engine/src/xrEngine/thunderbolt.h|@added|6
@@ -2002,7 +2006,7 @@ S26|engine/src/xrGame/ActorAnimation.cpp|@added|23
 S26|engine/src/xrGame/ActorCondition.cpp|@added|34
 S26|engine/src/xrGame/ActorCondition.h|@added|8
 S26|engine/src/xrGame/ActorCondition_script.cpp|@added|2
-S26|engine/src/xrGame/ActorInput.cpp|@added|21
+S26|engine/src/xrGame/ActorInput.cpp|@added|23
 S26|engine/src/xrGame/Actor_Events.cpp|@added|2
 S26|engine/src/xrGame/Actor_Network.cpp|@added|11
 S26|engine/src/xrGame/AdvancedDetector.cpp|@added|2
