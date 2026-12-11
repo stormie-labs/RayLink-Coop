@@ -296,3 +296,32 @@ TEST(pip_scope_lens_materials_read_the_lens_angle_only_inside_the_redirect)
 	CHECK(near(material_fov(true, 75.f, 15.f), 15.f));
 	CHECK(near(material_fov(false, 75.f, 15.f), 75.f));
 }
+
+TEST(pip_screen_lens_cover_keeps_the_scene_density_or_the_lens_part_of_the_screen)
+{
+	using namespace coop::pip;
+	// no upscaler, a lens view with another reader, a broken size: the lens pass draws the whole lens angle
+	CHECK(near(lens_cover(true, 1080, 1080), 1.f));
+	CHECK(near(lens_cover(false, 360, 1080), 1.f));
+	CHECK(near(lens_cover(true, 0, 1080), 1.f));
+	CHECK(near(lens_cover(true, 1440, 1080), 1.f));
+	// a coarse scene draws the lens part of the screen: at ultra performance a third, so no less than the lens part
+	CHECK(near(lens_cover(true, 360, 1080), kScreenLensCover));
+	// a fine scene keeps one scene pixel per display pixel: it covers no less than its own density
+	CHECK(near(lens_cover(true, 720, 1080), 720.f / 1080.f, 1e-4f));
+	CHECK(lens_cover(true, 360, 1080) < 1.f);
+}
+
+TEST(pip_cover_angle_takes_that_part_of_the_half_angle_tangent)
+{
+	using namespace coop::pip;
+	CHECK(near(cover_fov(20.f, 1.f), 20.f));
+	CHECK(near(std::tan(deg_to_rad(cover_fov(20.f, 0.5f)) * 0.5f), 0.5f * std::tan(deg_to_rad(20.f) * 0.5f), 1e-5f));
+	// the projection of the narrowed angle scales by the inverse of the cover
+	CHECK(near(projection_scale(20.f, cover_fov(20.f, 0.6f)), 1.f / 0.6f, 1e-3f));
+	// nothing sane to narrow: the angle stays
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	CHECK(near(cover_fov(20.f, nan), 20.f));
+	CHECK(near(cover_fov(20.f, 0.f), 20.f));
+	CHECK(near(cover_fov(20.f, 1.5f), 20.f));
+}
