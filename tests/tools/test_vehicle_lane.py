@@ -104,7 +104,9 @@ def test_probe_checks_creatures_on_candidates_and_again_before_driving():
 def test_probe_samples_heading_on_the_authority_during_drive_and_coast():
     _, sample = function_body("sample_drive_heading")
     assert "heading_deviation(state.forward, dir)" in sample
-    assert "angle <= 10" in sample and "car turned %.2f deg during the drive" in sample
+    assert "car turned %.2f deg during the drive" in sample
+    # A slope turns a coasting car too: only a turn with a living creature near the car fails, and it names it.
+    assert "assert(angle <= 10 or not state.last_creature," in sample
     assert 'state.last_creature = creature_description(obj, "near the car")' in sample
     for name in ("authority_steps.drive_sample", "authority_steps.replica_sample", "update"):
         assert "sample_drive_heading(" in function_body(name)[1]
