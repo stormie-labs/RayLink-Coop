@@ -5,7 +5,8 @@
 //                             CRenderDevice::OnWM_Activate and mt_FreezeThread (xrEngine/device.cpp)
 //   window_switch_idle.inc    the freeze watcher's line of CRenderDevice::on_idle (xrEngine/device.cpp), as run_idle_hook
 // over stand-ins for the rest: the switch sequences (their first handler may be the render's, CHW::OnAppActivate /
-// OnAppDeactivate, which blocks in exclusive fullscreen), the session's hold, the log, the stock freeze timer.
+// OnAppDeactivate, which blocks in exclusive fullscreen), the session's hold, the hang watchdog's excuse, the log, the stock
+// freeze timer.
 // Each scenario checks what happened, in order: the hold, the handlers, the lines of the log, the stock flush.
 // One scenario per run: window_switch_hooks.exe <scenario>.
 #include <atomic>
@@ -64,6 +65,13 @@ void Msg(const char* format, ...)
 	va_end(args);
 	g_events.push_back(std::string("log: ") + line);
 }
+
+// --- the hang watchdog (xrEngine/coop/coop_hang_watchdog.cpp): a switch excuses the standing frame, with a session or not ---
+int g_watchdog_excuses = 0;
+namespace coop_hang_watchdog
+{
+void blocking_work() { ++g_watchdog_excuses; }
+} // namespace coop_hang_watchdog
 
 // --- the session's hold (xrGame/coop) ---
 namespace coop
@@ -230,6 +238,7 @@ int main(int argc, char** argv)
 		Device.OnWM_Activate(WA_INACTIVE, 0);
 		expect({kHold, "render deactivate"}); // a switch under a second: no line
 		check(!Device.b_is_Active, "inactive");
+		check(g_watchdog_excuses == 1, "the switch excuses the standing frame for the hang watchdog");
 	}
 	else if (s == "player-activates") // and comes back
 	{
@@ -285,6 +294,7 @@ int main(int argc, char** argv)
 		Device.b_is_Active = TRUE;
 		Device.OnWM_Activate(WA_INACTIVE, 0);
 		expect({"render deactivate"});
+		check(g_watchdog_excuses == 1, "a single player's switch excuses the standing frame too");
 	}
 	else if (s == "crashed") // a crashed game holds nothing
 	{
