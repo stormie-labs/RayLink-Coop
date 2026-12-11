@@ -175,7 +175,8 @@ local function lane_creature(p, forward, ignore, reach)
 	return blocked, blocked_id
 end
 
--- A creature in the lane is taken out of the stand's world where the world runs (the stock alife_release_id), once each:
+-- An authority's wait (the Coop host, a map server) takes a creature in the lane out of the stand's world (the stock
+-- alife_release_id), once each:
 -- a village dog walked into the seated car's only lane and stayed there past the wait (Coop, l01_escape: ah_sarik).
 local sent_away = {}
 
@@ -634,9 +635,10 @@ function client_steps.drive(_, now)
 	local len = math.sqrt(dir.x * dir.x + dir.z * dir.z)
 	assert(len > 0.5, "the car is not on its wheels")
 	local forward = vector():set(dir.x / len, 0, dir.z / len)
-	local blocker, blocker_id = lane_creature(car:position(), forward, car, DRIVE_REACH)
+	-- The player's machine only waits: its ALife mirror cannot release another's creature, the authority's waits do.
+	local blocker = lane_creature(car:position(), forward, car, DRIVE_REACH)
 	if blocker then
-		wait_for_lane(blocker, now, blocker_id)
+		wait_for_lane(blocker, now)
 		return
 	end
 	console("coop_vehicle_drive 0x1 3000")

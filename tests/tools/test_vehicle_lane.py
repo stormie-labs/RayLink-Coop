@@ -169,6 +169,9 @@ def test_lane_creature_is_taken_out_where_the_world_runs_once_each():
     _, wait = function_body("wait_for_lane")
     assert "if id and not sent_away[id] and alife and alife() then" in wait
     assert "sent_away[id] = true" in wait and "pcall(alife_release_id, id)" in wait
-    # Every authority wait at rest passes the blocker's id; the spawn and placement waits have no creature object.
-    text = (STAND / "coop_zz_vehicle.script").read_text(encoding="utf-8")
-    assert text.count("wait_for_lane(blocker, now, blocker_id)") == 3
+    # The two authority waits at rest pass the blocker's id; the player's machine only waits (its ALife mirror cannot
+    # release another's creature), and the spawn and placement waits have no creature object.
+    for name in ("authority_steps.prepare", "host_drive"):
+        assert "wait_for_lane(blocker, now, blocker_id)" in function_body(name)[1], name
+    _, drive = function_body("client_steps.drive")
+    assert "wait_for_lane(blocker, now)" in drive and "blocker_id" not in drive
