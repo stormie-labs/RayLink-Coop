@@ -261,7 +261,7 @@ TEST(mode_hooks_stock_files_ask_the_mode)
 
 	const std::string go = code_of(read_text(src + kStockHooks[2]));
 	const std::string update = collapse(body_of(go, R"(void\s+CGameObject::shedule_Update)"));
-	CHECK(has(update, "if (!g_dedicated_server || coop::mode().binder_may_update(this)) CScriptBinder::shedule_Update(dt);"));
+	CHECK(std::regex_search(update, std::regex(R"(if \(!g_dedicated_server \|\| coop::mode\(\)\.binder_may_update\(this\)\) [^;]*\bCScriptBinder::shedule_Update\(dt\);)")));
 	CHECK(!has(update, "g_coop_headless"));
 
 	const std::string server = code_of(read_text(src + kStockHooks[3]));
@@ -493,7 +493,7 @@ TEST(mode_hooks_layers_register_their_own)
 	const std::string console = code_of(read_text(src + "/xrGame/coop/coop_console.cpp"));
 	CHECK(calls(console, "register_layers_console"));
 	CHECK(!calls(console, "levels\\s*::\\s*register_console"));
-	CHECK(calls(code_of(read_text(src + "/xrGame/coop/coop_script.cpp")), "register_layers_lua"));
+	CHECK(calls(code_of(read_text(src + "/xrGame/coop/coop_lua_tables.cpp")), "register_layers_lua"));
 	const std::string levels = code_of(read_text(src + "/xrGame/coop/coop_levels.cpp"));
 	CHECK(!std::regex_search(levels, std::regex(R"(\bCMD\d\s*\()")));
 	CHECK(!has(levels, "\"coop_max_map_servers\""));
@@ -668,7 +668,9 @@ TEST(levels_lua_rows_are_complete)
 		CHECK_EQ(collapse(body_of(srv, R"(\bint\s+)" + std::string(expected.first))), collapse(expected.second));
 
 	const std::string script = code_of(read_text(src + "/xrGame/coop/coop_script.cpp"));
-	CHECK(has(collapse(body_of(script, R"(void\s+register_raw)")), "levels::register_lua(L); register_layers_lua(L);"));
+	CHECK(calls(body_of(script, R"(void\s+register_raw)"), "register_module_tables"));
+	const std::string tables = code_of(read_text(src + "/xrGame/coop/coop_lua_tables.cpp"));
+	CHECK(has(collapse(body_of(tables, R"(void\s+register_module_tables)")), "levels::register_lua(L); register_layers_lua(L);"));
 }
 
 TEST(mode_hooks_srv_lua_table)
