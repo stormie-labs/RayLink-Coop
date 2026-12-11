@@ -186,6 +186,8 @@ struct Context { struct State {
     int status=0;
     void Unbind(View*) {}
     void Fail(int hr) { status=hr; }
+    static constexpr int kSkipDraw = 1; // S_FALSE: a refused pipeline's draw
+    int Trace(int hr, const char*) { return hr; }
     int Prepare(bool compute,bool indexed) { assert(!compute); return Graphics(selected,indexed); }
 } *state;
     int Status() { return state->status; }

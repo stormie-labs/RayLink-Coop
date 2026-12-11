@@ -1,4 +1,7 @@
-"""Run the graphics failure branch against SDK descriptors without a GPU."""
+"""Run the graphics failure branch against SDK descriptors without a GPU.
+
+A driver's refusal (E_INVALIDARG) keeps the key with no pipeline, reports it once with its shader bytes in the logs folder
+and lets the frame go on (its draws are skipped); any other failure still ends the frame through Trace."""
 import subprocess
 
 from native_slice import ROOT, build, definition
@@ -18,11 +21,19 @@ def test_graphics_failure_preserves_trace_and_reports_only_on_failure(work):
         if standalone:
             assert done.stdout == ""
             continue
+        blob = (work / "vertex.bin").read_bytes()
+        assert blob[:4] == b"DXBC" and f"stage=VS dxbc={blob[4:20].hex()}" in done.stdout
         lines = done.stdout.splitlines()
         assert "private" not in done.stdout and "float4" not in done.stdout
         assert all(len(line) < 512 for line in lines)
         assert "hr=0x00000000" not in done.stdout
-        assert sum("hr=0x80070057" in line for line in lines) == 1
+        # the description's first line and the refusal's own line
+        assert sum("hr=0x80070057" in line for line in lines) == 2
+        assert "[DX12-pso-failure] type=graphics stage=refused, its draws are skipped hr=0x80070057" in done.stdout
+        # the refused stages' bytes once each: a valid container only, an existing file is not written again
+        dumps = [line for line in lines if line.startswith("dump ")]
+        assert sorted(dumps) == sorted([f"dump dx12_pso_vs_{blob[4:20].hex()}.dxbc {len(blob)}",
+                                        "dump dx12_pso_ps_000102030405060708090a0b0c0d0e0f.dxbc 32"]), dumps
         for fields in (
             "topology=4 type=3", "samples=4 quality=2 mask=0x12345678", "targets=2",
             "dsv=45 depth=1 write=1 func=4", "stencil=1 read_mask=0x12 write_mask=0x34",
@@ -33,8 +44,6 @@ def test_graphics_failure_preserves_trace_and_reports_only_on_failure(work):
             "hr=0x80004005", "layout=invalid", "rt=1 format=10 mask=0x07",
         ):
             assert fields in done.stdout, done.stdout
-        blob = (work / "vertex.bin").read_bytes()
-        assert blob[:4] == b"DXBC" and f"stage=VS dxbc={blob[4:20].hex()}" in done.stdout
 
 
 UNIT = r"""
@@ -43,9 +52,28 @@ UNIT = r"""
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <map>
+#include <set>
+#include <string>
 #include "PipelineTimings.h"
 
 #ifndef RAYLINK_DX12_STANDALONE
+using u32 = unsigned;
+using string_path = char[520];
+#define xr_sprintf sprintf_s
+// The logs folder: a name written once is there for exist(); each write prints its name and size.
+struct IWriter
+{
+    std::string name;
+    void w(const void*, u32 bytes) { printf("dump %s %u\n", name.c_str(), bytes); }
+};
+struct
+{
+    std::set<std::string> files;
+    const void* exist(const char* path, const char* name) { return strcmp(path, "$logs$") ? nullptr : files.count(name) ? this : nullptr; }
+    IWriter* w_open(const char* path, const char* name) { return strcmp(path, "$logs$") ? nullptr : new IWriter{name}; }
+    void w_close(IWriter*& w) { files.insert(w->name); delete w; w = nullptr; }
+} FS;
 bool failLog;
 void Msg(const char* format, ...)
 {
@@ -66,11 +94,23 @@ struct Recorder {
     HRESULT Graphics(const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, int*) { ++calls; return result; }
 } rec;
 struct { D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST; } c;
+// A pipeline as the material keeps it: made, or refused (no pipeline).
+struct Kept
+{
+    bool made;
+    Kept(int) : made(true) {}
+    Kept(std::nullptr_t) : made(false) {}
+};
+struct { std::map<int, Kept> graphics; } material;
+const int key = 7;
+std::pair<const int, Kept>* cached;
 const char* operation;
 HRESULT Trace(HRESULT hr, const char* expression) { operation = expression; return hr; }
 namespace dx12::scene {
 HRESULT submit(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
 {
+    material.graphics.clear();
+    cached = nullptr;
     int pso{};
     @branch@
     return S_OK;
@@ -116,17 +156,18 @@ int main()
         {"private/folder",0,DXGI_FORMAT_UNKNOWN,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}
     };
     d.InputLayout = {elements,2};
-    if (submit(d) != S_OK || operation || rec.calls != 1) return 3;
+    // the slice is the failure branch alone: a made pipeline is kept by the else after it
+    if (submit(d) != S_OK || operation || rec.calls != 1 || cached) return 3;
     rec.result = E_INVALIDARG;
-    if (submit(d) != E_INVALIDARG || rec.calls != 2 || !operation ||
-        strcmp(operation, "rec.Pipelines().Graphics(desc, &pso)")) return 4;
+    if (submit(d) != S_OK || rec.calls != 2 || operation || !cached || cached->second.made) return 4;
     vertex->Release();
 #ifndef RAYLINK_DX12_STANDALONE
     d.VS = {};
     d.InputLayout = {nullptr,1};
     d.BlendState.IndependentBlendEnable = FALSE;
     rec.result = E_FAIL;
-    if (submit(d) != E_FAIL || rec.calls != 3) return 5;
+    if (submit(d) != E_FAIL || rec.calls != 3 || !operation ||
+        strcmp(operation, "rec.Pipelines().Graphics(desc, &pso)") || cached) return 5;
     failLog = true;
     rec.result = E_OUTOFMEMORY;
     if (submit({}) != E_OUTOFMEMORY || rec.calls != 4) return 6;
