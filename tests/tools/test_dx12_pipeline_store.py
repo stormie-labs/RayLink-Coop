@@ -68,13 +68,16 @@ def test_an_existing_pipeline_is_found_without_a_lock_and_the_frame_never_waits(
     hit = lookup.index("return found->second.state.CopyTo(out);")
     assert not re.search(r"lock|mutex", lookup[:hit]), "the lookup of an existing pipeline takes a lock"
     waiting = lookup.index("if (ready.load(std::memory_order_acquire))")
-    assert hit < waiting < lookup.index("readyLock"), "the inbox lock is taken without the cheap check first"
-    assert lookup.index("readyLock") < lookup.index("create(&state)"), "a pipeline created ahead is not looked for"
+    created = lookup.index("create(&state)")
+    assert hit < waiting < lookup.index("Claim(") < created, "the inbox is not checked cheaply before creating"
+    assert "lock" not in lookup.replace("Claim(", ""), "the frame path locks outside the inbox claim"
+    claim = code(PIPELINES, "Table::node_type Claim(")
+    assert "readyLock" in claim and "fetch_sub" in claim
     for signature in ("HRESULT Lookup(Table& table", "HRESULT Pipelines::Graphics(", "HRESULT Pipelines::Compute(",
-                      "void Queue(Created&& created)"):
+                      "void Queue(Use&& use)", "Table::node_type Claim("):
         body = code(PIPELINES, signature)
         assert not re.search(r"\.wait\(|\.join\(|Sleep\(|WaitFor", body), f"{signature} waits for the worker"
-    queue = code(PIPELINES, "void Queue(Created&& created)")
+    queue = code(PIPELINES, "void Queue(Use&& use)")
     assert "kMaxQueued" in queue, "the frame queues without a bound"
     # the worker runs below normal priority and the frame creates the same pipeline itself if the worker is late
     run_body = code(PIPELINES, "void Pipelines::Cache::Run()")
