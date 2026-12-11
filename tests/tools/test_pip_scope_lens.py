@@ -271,3 +271,10 @@ def test_the_lens_view_takes_no_taa_jitter_and_no_taa_flag():
     jitter = body[start:body.index("}    ssfx_jitter;", start)]
     assert "RImplementation.o.ssfx_taa && !coop::lens_view::drawing())" in jitter, "the lens view is jittered for a TAA it never runs"
     assert "coop::lens_view::drawing() ? 0.f : ps_ssfx_taa.x" in jitter, "the lens view's shaders still dither for the TAA"
+
+
+def test_the_lens_view_leaves_the_skys_last_frame_to_the_main_view():
+    # RenderSky(true) runs in the lens pass too: the sky's previous matrix would be this frame's, and the main view's sky motion
+    # vectors would lose the camera's move.
+    body = text(SRC / "Layers/xrRender/dxEnvironmentRender.cpp")
+    assert "if (!coop::lens_view::drawing()) mSky_prev = mSky;" in body, "the lens pass overwrites the sky's last-frame matrix"
