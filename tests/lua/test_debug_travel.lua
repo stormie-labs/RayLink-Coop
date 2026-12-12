@@ -2,8 +2,9 @@
 local fixture = dofile("tests/lua/support/debug_server.lua")
 
 local function simulation(dedicated)
-	local host = fixture.world({ dedicated = dedicated })
+	local host = fixture.world({ dedicated = dedicated, levels = { [3] = 1 } })
 	local E = host.env
+	E.coop.world_epoch = function() return 7 end
 	local maps = { [1] = "l01_escape", [2] = "l02_garbage" }
 	E.alife = function()
 		return { level_name = function(_, id) return maps[id] end }
@@ -61,6 +62,10 @@ local function client_for(host)
 	local guest = machine("client", 3, { [3] = 0 })
 	fixture.engine(guest, { split = true })
 	local E = guest.env
+	guest.epoch, guest.character, guest.map = 7, 503, 1
+	guest.to_host = function() return guest.character end
+	E.coop.world_epoch = function() return guest.epoch end
+	E.db.actor.game_vertex_id = function() return guest.map end
 	E.coop_debug_ui = { lower = string.lower }
 	E.ini_file = function() return make_ini({ l01_escape = { { "esc_base", "farm_label" } } }) end
 	E.game.translate_string = function(id)
@@ -131,9 +136,20 @@ local same = travel.list("l01_escape", "", "base")[1]
 check(client.run("level", { level = "l01_escape", destination = same.id }), "F7 sends a point by id")
 local order = fixture.sent(H, "coop.dbg.order")[1].t
 check(order.destination == same.id, "client retains destination in command payload")
+local probes = 0
 E.coop.debug.stage_landing = function() return false end
 E.coop.debug.cancel_landing = function() end
-E.coop.debug.safe_point = function() return nil end
+E.coop.debug.safe_point = function() probes = probes + 1 end
+check(order.cid == 503 and order.origin == 1 and order.map == 1 and order.epoch == 7,
+	"the order identifies the character, source map and world")
+G.character = 520
+client.on_order(order, 0)
+G.character, G.map = 503, 2
+client.on_order(order, 0)
+G.map, G.epoch = 1, 8
+client.on_order(order, 0)
+G.epoch = 7
+check(probes == 0, "an old character, source level or world cannot receive an order")
 client.on_order(order, 2)
 client.on_order(order, 0)
 check(moved == 0 and client.feed()[1].kind == "err", "no movement from peers or into blocked geometry")
@@ -147,15 +163,39 @@ check(client.feed()[1].kind == "ok", "the actor's new position confirms a same-m
 local far = travel.list("l02_garbage")[1]
 check(go(H, 3, "l02_garbage", far.id), "the server authorises a cross-map destination")
 local other = fixture.sent(H, "coop.dbg.order")[2].t
-local staged, changed
+local staged, changed, changes = nil, nil, 0
 E.coop.debug.stage_landing = function(x, y, z, camp, gv)
 	staged = {x, y, z, camp}
 	return gv == 2
 end
-E.ChangeLevel = function(point, lv, gv, _, anim) changed = { point, lv, gv, anim } end
+E.coop.debug.landing_busy = function() return staged ~= nil end
+E.coop.debug.cancel_landing = function() staged = nil end
+E.ChangeLevel = function(point, lv, gv, _, anim)
+	changes = changes + 1
+	changed = { point, lv, gv, anim }
+end
 client.on_order(other, 0)
 check(changed and changed[1].x == 88 and changed[2] == 711 and changed[3] == 2 and changed[4] and moved == 1,
 	"travel uses the ordinary level change at its graph vertex before final positioning")
+local before = G.calls
+local sent, code = client.run("level", { level = "l02_garbage", destination = other.destination })
+check(sent == false and code == "busy" and G.calls == before, "a pending trip prevents a second request")
+local later = {}
+for k, v in pairs(other) do later[k] = v end
+later.x = later.x + 100
+client.on_order(later, 0)
+check(changes == 1 and staged and staged[1] == other.x, "a second cross-map order cannot replace the first point")
+local plain = 0
+E.JumpToLevel = function() plain = plain + 1 return true end
+client.on_order({ k = "level", name = "l02_garbage" }, 0)
+client.on_order(order, 0)
+check(plain == 0 and moved == 1 and staged, "ordinary and same-map orders cannot cancel the pending landing")
+local tips = {}
+local get_module = E.coop_util.module
+E.coop_util.module = function(name)
+	if name == "coop_economy_core" then return { tip = function(text) tips[#tips + 1] = text end } end
+	return get_module(name)
+end
 E.coop.debug.take_landing = function()
 	local point = staged
 	staged = nil
@@ -163,12 +203,44 @@ E.coop.debug.take_landing = function()
 end
 E.level.name = function() return "l02_garbage" end
 G.fire("actor_on_net_destroy")
+G.map = 2
+G.dbg.on = false
 G.fire("actor_on_first_update")
+check(moved == 1 and staged, "an early first update waits until debug replication")
+G.dbg.on = true
+G.fire("coop_debug_changed", true)
 G.fire("coop_debug_changed", true)
 check(moved == 2 and a:position().x == other.x + 1, "one final placement after loading and debug replication")
 a._pos = vector():set(-200, 1, 3)
 G.timers[#G.timers].f()
 check(client.feed()[1].kind == "err", "a failed arrival is not counted as success")
+check(tips[#tips] == "st_coop_dbg_dest_unconfirmed", "HUD receives the result even with the helper initially unloaded")
+local before_calls = G.calls
+travel.reset()
+G.dbg.on = false
+G.fire("coop_debug_changed", false)
+check(#travel.list("l02_garbage") == 0 and G.calls == before_calls, "a disabled panel never sends a query")
+G.dbg.on = true
+G.fire("coop_debug_changed", true)
+check(#travel.list("l02_garbage") == 49, "a previously blocked panel recovers on debug activation")
+G.map = 1
+E.level.name = function() return "l01_escape" end
+staged = nil
+E.ChangeLevel = function() return false end
+client.on_order(other, 0)
+check(not staged and client.feed()[1].kind == "err", "a failed route releases the ticket")
+E.ChangeLevel = function() return true end
+client.on_order(other, 0)
+check(staged ~= nil, "a fresh request is accepted after refusal")
+staged = nil
+client.on_order(order, 0)
+local tip_count = #tips
+G.dbg.on = false
+G.fire("coop_debug_changed", false)
+G.timers[#G.timers].f()
+check(#tips == tip_count, "permission loss invalidates a pending position confirmation")
+G.dbg.on = true
+G.fire("coop_debug_changed", true)
 local replies = {}
 E.coop.sync.request = function(_, args, cb)
 	replies[#replies + 1] = cb
