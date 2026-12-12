@@ -233,6 +233,8 @@ load_module("coop_faction")
 load_module("coop_debug_profile")
 local client = load_module("coop_debug_client")
 load_module("coop_debug_profile_ui")
+load_module("coop_debug_picker")
+load_module("coop_debug_addons")
 local dui = load_module("coop_debug_ui")
 client.on_game_start()
 
@@ -541,6 +543,35 @@ click(w, "btn_where_spawn_point")
 click(w, "btn_go_spawn")
 want = request_of("spawn_item", { sec = "wpn_ak74", n = 5, at = "point" })
 check(REQUESTS[1] and same_args(REQUESTS[1].args, want.args) and REQUESTS[1].args.lv == 5555, "count 5 at the crosshair: the same request with the point")
+-- A configured grant uses the active ini, the regular count and a single request.
+do
+	local base = SECTIONS.wpn_ak74
+	base.ammo_class, base.scope_status, base.scope_name = "ammo", "2", "wpn_addon_scope"
+	click(w, "btn_where_spawn_inv")
+	click(w, "btn_pick_spawn")
+	local p = LS.picker
+	check(p.open and #p.items == 1 and p.items[1].id == "wpn_addon_scope", "only compatible configured options")
+	p.edit:SetText("no match")
+	w:PollSearch()
+	check(#p.items == 0 and not p.rows[1].shown, "a missing option hides the reused row")
+	p.edit:SetText("PSO")
+	w:PollSearch()
+	click(w, "btn_choice_spawn_1")
+	REQUESTS = {}
+	click(w, "btn_go_spawn")
+	local args = REQUESTS[1] and REQUESTS[1].args
+	check(#REQUESTS == 1 and args.addons == "wpn_addon_scope,," and args.at == "kit" and args.n == 5,
+		"issue the chosen configuration in one request")
+	click(w, "btn_back_spawn")
+	check(not p.open and p.chosen.scope and p.toggle.on, "the collapsed pane retains its configured selection")
+	click(w, "btn_pick_spawn")
+	click(w, "btn_clear_spawn")
+	check(not next(p.chosen), "clear removes every choice without leaving the catalog")
+	click(w, "btn_back_spawn")
+	click(w, "btn_where_spawn_point")
+	check(not p.available and not p.toggle.shown, "only inventory supports a configured grant")
+	base.ammo_class, base.scope_status, base.scope_name = nil, nil, nil
+end
 -- an object from the NPC catalog: a squad near me
 REQUESTS = {}
 w:select_page("npc")
@@ -562,6 +593,58 @@ click(w, "btn_row_levels_3")
 click(w, "btn_go_levels")
 want = request_of("level", { level = "l02_garbage" })
 check(REQUESTS[1] and REQUESTS[1].args.cmd == "level" and same_args(REQUESTS[1].args, want.args), "a level: the same request the typed level sent")
+do
+	local saved = coop_debug_travel
+	local generation, calls = 0, 0
+	coop_debug_travel = {
+		revision = function() return generation end,
+		status = function() if generation == 0 then return "loading" end end,
+		categories = function()
+			return { { id = "all", label = "All" }, { id = "base", label = "Base" } }
+		end,
+		list = function(map, query, kind)
+			calls = calls + 1
+			if generation == 0 or map ~= "l02_garbage" then return {} end
+			local out = {}
+			for i = 1, 40 do
+				local label = "Camp " .. i
+				if label:find(query, 1, true) then
+					out[#out + 1] = { id = "camp_" .. i, label = label, kind = "base", detail = "Base" }
+				end
+			end
+			return out
+		end,
+		reset = function() generation = generation + 1 end,
+	}
+	click(w, "btn_pick_levels")
+	local pick = LL.picker
+	check(pick.open and #pick.items == 0, "the destination picker handles an asynchronous reply")
+	generation = 1
+	w:PollSearch()
+	check(#pick.items == 40 and #pick.rows < 40, "only visible destinations allocate controls")
+	local old = calls
+	w:PollSearch()
+	check(calls == old, "idle polling does not rebuild the destination list")
+	coop_debug_picker.scroll(w, LL, 2)
+	check(pick.offset == 2, "independent wheel in the destination picker")
+	click(w, "btn_filter_levels")
+	check(pick.kind == "base" and pick.offset == 0, "cycle through available filters and reset the scroll")
+	pick.edit:SetText("Camp 39")
+	w:PollSearch()
+	check(#pick.items == 1 and pick.items[1].id == "camp_39", "search and category are combined")
+	click(w, "btn_choice_levels_1")
+	REQUESTS = {}
+	click(w, "btn_go_levels")
+	check(REQUESTS[1] and REQUESTS[1].args.destination == "camp_39", "dispatch the selected key, never free coordinates")
+	click(w, "btn_clear_levels")
+	REQUESTS = {}
+	click(w, "btn_go_levels")
+	check(REQUESTS[1] and not REQUESTS[1].args.destination, "clear sends ordinary level travel")
+	click(w, "btn_choice_levels_1")
+	click(w, "btn_row_levels_1")
+	check(not pick.open and not pick.destination and pick.edit:GetText() == "", "changing the selection discards stale state")
+	coop_debug_travel = saved
+end
 w:select_page("overview")
 
 -- personal flags: the server's god on my actor -> the button asks the server to turn it off
