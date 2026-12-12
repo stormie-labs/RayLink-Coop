@@ -160,6 +160,15 @@ end
 -- -> ok, result | false, code[, why]
 function execute(c, id, a, peer, by, rid)
 	local pl = peer ~= nil and P().player(peer) or nil
+	-- A map receives a relayed command after the world has authorized it.
+	-- The operator may have disabled debug or the recipient left in between.
+	if rid then
+		if c.class ~= "view" and not debug_on() then return false, "debug_off" end
+		if c.where == "player_level" and a.at ~= "smart" then
+			if c.player and not pl then return false, "no_player" end
+			if c.standing and pl and not pl.standing then return false, "not_standing" end
+		end
+	end
 	local ctx = { a = a, peer = peer, pl = pl, by = by }
 	if c.args.t then
 		ctx.obj = object_here(a.t)
