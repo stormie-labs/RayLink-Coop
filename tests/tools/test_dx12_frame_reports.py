@@ -64,6 +64,7 @@ int main() {
     data.available=true;
     data.output.submitUs=42;
     data.temporalGpuUs=43;
+    data.fenceWaits.samples[static_cast<UINT>(native::FenceWait::Readback)]={3, 4.5};
     std::thread(SetFarSunTimings,44u,22u,11u,1u).join();
     g_dedicated_server=true;
     std::thread(invoke).join();
@@ -75,6 +76,7 @@ int main() {
     assert(messages[1].find("temporal 43")!=std::string::npos);
     assert(messages[2].find("barriers (latest output")!=std::string::npos);
     assert(messages[3].find("frame latency: no waitable object")!=std::string::npos);
+    assert(messages[4].find("readback 3/4.50")!=std::string::npos);
     assert(messages.back().find("frames 44, saved 22, reused 11, failures 1")!=std::string::npos);
     std::thread(SetFarSunTimings,0u,0u,0u,0u).join();
     assert(reports.Request().farSun.frames==44); // published snapshot is immutable

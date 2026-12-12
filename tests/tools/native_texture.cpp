@@ -89,5 +89,60 @@ int main()
             for (size_t x = 0; x < 48; ++x)
                 CHECK(dst[y * 48 + x] == (x < (compressed ? 16u : 32u) ? src[y * 40 + x] : 0));
     }
-    std::puts("WARP RGBA8 and BC1 mip/array round trips passed");
+    const D3D12_RESOURCE_DESC lineDesc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 3, 1, 1, 1,
+        DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_NONE};
+    dx12::native::Texture line;
+    OK(line.Create(device.Get(), lineDesc, D3D12_RESOURCE_STATE_COPY_DEST));
+    const std::array<unsigned char, 12> linePixels{21,22,23,24,25,26,27,28,29,30,31,32};
+    ComPtr<ID3D12Resource> staging, lineRead;
+    OK(frames.Begin(0));
+    OK(line.Upload(frames, 0, linePixels.data(), linePixels.size(), 0, 1, &staging));
+    OK(line.Readback(frames, 0, &lineRead));
+
+    auto volumeDesc = lineDesc;
+    volumeDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+    volumeDesc.DepthOrArraySize = 2;
+    dx12::native::Texture volume;
+    OK(volume.Create(device.Get(), volumeDesc, D3D12_RESOURCE_STATE_COPY_DEST));
+    std::array<unsigned char, 28> volumePixels{};
+    volumePixels[0] = 61;
+    volumePixels[16] = 124;
+    CHECK(FAILED(volume.Upload(frames, 0, volumePixels.data(), volumePixels.size(), 0, 11, &staging)));
+    OK(volume.Upload(frames, 0, volumePixels.data(), volumePixels.size(), 0, 16, &staging));
+    ComPtr<ID3D12Resource> volumeRead;
+    OK(volume.Readback(frames, 0, &volumeRead));
+    OK(frames.Submit());
+    OK(frames.WaitIdle());
+    std::array<unsigned char, 12> lineResult{};
+    OK(line.ReadPixels(lineRead.Get(), lineDesc, 0, lineResult.data(), lineResult.size(), 0, 2));
+    CHECK(linePixels == lineResult);
+    std::array<unsigned char, 24> volumeResult{};
+    OK(volume.ReadPixels(volumeRead.Get(), volumeDesc, 0, volumeResult.data(), volumeResult.size(), 0, 12));
+    CHECK(volumeResult[0] == 61 && volumeResult[12] == 124);
+
+    auto chainDesc = lineDesc;
+    chainDesc.MipLevels = 2;
+    dx12::native::Texture chain;
+    OK(chain.Create(device.Get(), chainDesc, D3D12_RESOURCE_STATE_COMMON));
+    OK(frames.Begin(0));
+    dx12::native::TextureUpload chainData[] = {
+        {linePixels.data(), linePixels.size(), 0, 0},
+        {linePixels.data() + 8, 3, 0, 0},
+    };
+    CHECK(FAILED(chain.UploadAll(frames, chainData, 2)));
+    CHECK(chain.IsInState(0, D3D12_RESOURCE_STATE_COMMON) && chain.IsInState(1, D3D12_RESOURCE_STATE_COMMON));
+    chainData[1].bytes = 4;
+    OK(chain.UploadAll(frames, chainData, 2));
+    CHECK(chain.IsInState(0, D3D12_RESOURCE_STATE_COPY_DEST) && chain.IsInState(1, D3D12_RESOURCE_STATE_COPY_DEST));
+    ComPtr<ID3D12Resource> mipRead;
+    OK(chain.Readback(frames, 0, &lineRead));
+    OK(chain.Readback(frames, 1, &mipRead));
+    OK(frames.Submit());
+    OK(frames.WaitIdle());
+    OK(chain.ReadPixels(lineRead.Get(), chainDesc, 0, lineResult.data(), lineResult.size(), 0, 0));
+    CHECK(linePixels == lineResult);
+    std::array<unsigned char, 4> mipResult{};
+    OK(chain.ReadPixels(mipRead.Get(), chainDesc, 1, mipResult.data(), mipResult.size(), 0, 0));
+    for (size_t i = 0; i < mipResult.size(); ++i) CHECK(mipResult[i] == linePixels[i + 8]);
+    std::puts("WARP RGBA8 and BC1 mip/array round trips, pitches and batch upload passed");
 }
