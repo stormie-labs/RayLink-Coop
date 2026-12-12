@@ -118,6 +118,8 @@ DEFAULT_STAND = pathlib.Path(r"C:\RayLinkGames\stands\gamma-dev")
 STAND_EXE = ("bin", "AnomalyCoopDX11AVX.exe")
 STAND_DX12 = "AnomalyCoopDX12AVX.exe"
 STAND_AMD = "amd_fidelityfx_dx12.dll"
+STAND_XESS_DLLS = ("libxess.dll", "libxess_fg.dll", "libxell.dll")
+XESS_EXE_MARKER = b"RayLink Intel XeSS active"
 DEFAULT_EXE = DEFAULT_STAND.joinpath(*STAND_EXE)
 # engine-ci: the worktree tools/ci_sync.py fills and tools/build_guarded_fast.ps1 builds; the exe MSBuild writes
 CI_EXE = ("_build", "_game", "bin_dbg", "AnomalyDX11AVX.exe")
@@ -552,7 +554,7 @@ def private_renderer_dlls(folder: pathlib.Path) -> dict[str, pathlib.Path]:
 def stand_renderer_files(stand: pathlib.Path) -> dict[str, pathlib.Path]:
     """Installed binaries, keyed like the package. The private NVIDIA runtime is flat."""
     folder = stand / "bin"
-    names = (STAND_EXE[-1], STAND_DX12, STAND_AMD)
+    names = (STAND_EXE[-1], STAND_DX12, STAND_AMD, *STAND_XESS_DLLS)
     files = {name: folder / name for name in names if (folder / name).is_file()}
     files.update(private_renderer_dlls(folder))
     return files

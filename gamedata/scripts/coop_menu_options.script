@@ -132,17 +132,27 @@ local function dlss_available() return nvidia_build() and capability("r4_dlss_av
 local function generation_available() return nvidia_build() and capability("r4_dlss_fg_max") >= 2 end
 local function reflex_available() return capability("r4_reflex_available") == 1 end
 
-local function effect(id, cmd, available)
+local function effect(id, cmd, available, xess_capability)
 	local row = choice(id, cmd, "off", { "off", "fsr" })
 	row.refresh_graphics = function(row)
+		local current = get_console_cmd(0, cmd)
 		local label
 		if available() then
 			label = "st_coop_graphics_dlss"
-		elseif get_console_cmd(0, cmd) == "dlss" then
+		elseif current == "dlss" then
 			-- A profile moved to another GPU must still let the player clear DLSS.
 			label = nvidia_build() and "st_coop_graphics_dlss_unavailable" or "st_coop_graphics_unavailable"
 		end
 		row.content[3] = label and { "dlss", label } or nil
+		row.content[4] = nil
+		if xess_capability then
+			local ready = capability(xess_capability) == 1
+			if ready or current == "xess" then
+				row.content[#row.content + 1] = {
+					"xess", ready and "st_coop_graphics_xess" or "st_coop_graphics_xess_unavailable"
+				}
+			end
+		end
 		return true
 	end
 	return row
@@ -173,11 +183,12 @@ end
 local WARN = { 255, 255, 196, 92 }
 
 local function add_effects(add)
-	add(effect("coop_upscaler", "r4_upscaler", dlss_available))
+	add(effect("coop_upscaler", "r4_upscaler", dlss_available, "r4_xess_available"))
 	local quality = choice("coop_quality", "r4_upscaler_quality", "quality",
 		{ "native_aa", "quality", "balanced", "performance", "ultra_performance" })
-	quality.refresh_graphics = function(quality)
-		quality.content[1][2] = dlss_available() and "st_coop_graphics_dlaa" or "st_coop_graphics_native_aa"
+	quality.refresh_graphics = function(quality, selected)
+		local dlaa = selected("coop_upscaler") ~= "xess" and dlss_available()
+		quality.content[1][2] = dlaa and "st_coop_graphics_dlaa" or "st_coop_graphics_native_aa"
 		return true
 	end
 	add(quality)
@@ -185,7 +196,7 @@ local function add_effects(add)
 		curr = { function() return tonumber(get_console_cmd(0, "r4_upscaler_sharpness")) end },
 		min = 0, max = 1, step = 0.01, prec = 2, def = 0.2 })
 	add(status("up", "r4_upscaler_active"))
-	add(effect("coop_framegen", "r4_framegen", generation_available))
+	add(effect("coop_framegen", "r4_framegen", generation_available, "r4_xess_fg_available"))
 	add({ id = "coop_mixed", type = "desc", text = "st_coop_mixed", clr = WARN,
 		refresh_graphics = function(_, selected)
 			local up, fg = selected("coop_upscaler"), selected("coop_framegen")
