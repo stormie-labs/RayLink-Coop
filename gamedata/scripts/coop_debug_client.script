@@ -267,6 +267,15 @@ local function spawn_item(ctx)
 	if section_kind(sec) == nil then return nil, "no_section" end
 	local at = WHERE[ctx.at] and ctx.at or "inv"
 	local args = { sec = sec, n = max(1, min(MAX_N, floor(tonumber(ctx.n) or 1))), at = at }
+	if ctx.addons ~= nil then
+		if type(ctx.addons) ~= "table" then return nil, "addon_invalid" end
+		if next(ctx.addons) then
+			if ctx.at and ctx.at ~= "inv" then return nil, "addon_inventory" end
+			args.addons = coop_debug_addons.encode(sec, ctx.addons)
+			if not args.addons then return nil, "addon_invalid" end
+			args.at = "kit"
+		end
+	end
 	if at == "point" then return point_args(args) end
 	return args
 end
@@ -444,6 +453,7 @@ end
 -- Refusal codes with a line of their own (B.5 and the engine's texts); anything else is "unknown" with the raw text.
 ERROR_CODES = { "debug_off", "old_client", "unknown_cmd", "bad_args", "no_player", "not_standing", "bad_target", "player_target",
 	"too_far", "bad_vertex", "other_level", "cap", "failed", "rate_limited", "busy", "not_in_world", "timeout",
+	"addon_inventory", "addon_invalid",
 	"no_target", "no_section", "no_point", "no_session", "no_engine", "unknown" }
 
 local ENGINE_CODES = { ["rate limited"] = "rate_limited", ["not in the world"] = "not_in_world", ["debug is off"] = "debug_off",
@@ -628,6 +638,11 @@ end
 
 local watch_seq = 0
 local function watch_start(args)
+	if args.cmd == "spawn_item" and args.at == "kit" then
+		local spec = coop_debug_addons.plan(args.sec, args.addons)
+		if not spec then return nil end
+		args = { cmd = args.cmd, at = "inv", sec = spec.section, n = args.n }
+	end
 	if args.cmd ~= "spawn_item" or args.at ~= "inv" or type(args.sec) ~= "string" then return nil end
 	watch_seq = watch_seq + 1
 	local section = open_watches[args.sec]
