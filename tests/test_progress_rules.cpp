@@ -853,6 +853,84 @@ TEST(progress_rules_engine_forgets_a_session)
 	CHECK(sync.find("&progress::reset,") != std::string::npos);
 }
 
+TEST(progress_rules_profile_assignment_cannot_be_carried_or_spent_twice)
+{
+	pr::Book book;
+	const auto strict = modes(pr::Trust::Refuse);
+	const auto initial = values(10, -5, 3);
+	Window win;
+	FactionAnswer f;
+	f.answer = pr::Faction::NotAllowed;
+	book.on_world(1);
+	book.check(kPeer, kChar, report(initial, initial), strict, 10, win, f);
+	for (int i = 0; i != 5; ++i)
+		book.expect_profile(kPeer, kChar, true, {7, 100, 100000});
+	auto r = report(values(100000, 90000, 4), initial);
+	// A put-back or a different number gets ordinary strict validation.
+	auto o = book.check(kPeer, kChar, r, strict, 200, win, f);
+	CHECK(o.out == initial);
+	r.live_join = 7;
+	r.told.rank = 99999;
+	CHECK(book.check(kPeer, kChar, r, strict, 300, win, f).out == initial);
+	r.told.rank = 100000;
+	o = book.check(kPeer, kChar, r, strict, 400, win, f);
+	CHECK(o.out == values(100000, -5, 3));
+	CHECK(o.refused == (pr::kCommunity | pr::kReputation));
+	CHECK(!o.commit);
+	CHECK_EQ(book.find(kPeer)->credit.rank, 0);
+	CHECK_EQ(book.find(kPeer)->credit.reputation, 0);
+	r.told = initial;
+	book.check(kPeer, kChar, r, strict, 500, win, f);
+	r.told.rank = 100000;
+	CHECK(book.check(kPeer, kChar, r, strict, 600, win, f).out == initial);
+}
+
+TEST(progress_rules_profile_orders_are_independent_replaceable_and_short_lived)
+{
+	pr::Book book;
+	const auto strict = modes(pr::Trust::Refuse);
+	const auto initial = values(10, -5, 3);
+	Window win;
+	FactionAnswer f;
+	book.on_world(1);
+	book.expect_profile(kPeer, kChar, true, {7, 100, 55});
+	book.expect_profile(kPeer, kChar, false, {7, 110, 34000});
+	book.expect_profile(kPeer, kChar, true, {7, 120, 77});
+	auto r = report(values(55, 34000, 3), initial);
+	r.live_join = 7;
+	auto o = book.check(kPeer, kChar, r, strict, 200, win, f);
+	CHECK(o.out == values(10, 34000, 3));
+	CHECK(!o.commit);
+	r.told.rank = 77;
+	CHECK(book.check(kPeer, kChar, r, strict, 300, win, f).out == r.told);
+	CHECK_EQ(book.find(kPeer)->keeper_rep, 0);
+	book.expect_profile(kPeer, kChar, true, {7, 400, 111});
+	r.told.rank = 111;
+	CHECK_EQ(book.check(kPeer, kChar, r, strict, 400 + pr::kProfileOrderMs, win, f).out.rank, 77);
+}
+
+TEST(progress_rules_profile_order_ends_with_join_character_world_or_permission)
+{
+	const auto initial = values(10, -5, 3);
+	const auto strict = modes(pr::Trust::Refuse);
+	Window win;
+	FactionAnswer f;
+	for (int i = 0; i < 6; ++i)
+	{
+		pr::Book book;
+		book.on_world(1);
+		book.expect_profile(kPeer, kChar, true, {7, 100, 999});
+		auto r = report(values(999, -5, 3), initial);
+		r.live_join = i == 0 ? 8 : 7;
+		if (i == 1) book.on_world(2);
+		if (i == 2) book.revoke_profiles();
+		if (i == 3) book.expect_profile(kPeer, kChar, true, {});
+		const uint16_t character = i == 4 ? kChar + 1 : kChar;
+		const uint32_t peer = i == 5 ? kPeer + 1 : kPeer;
+		CHECK(book.check(peer, character, r, strict, 200, win, f).out == initial);
+	}
+}
+
 // Note 4 of F5-REV-1: the keeper adds a fight's reputation to the stored report of a player who may have told any number ("log"): the
 // sum is made in 64 bits and kept in the int range, no signed overflow.
 TEST(progress_rules_engine_added_reputation_stays_in_range)

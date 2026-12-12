@@ -9,6 +9,13 @@ local function prepare(M)
 	e.coop.is_dedicated = function() return SPLIT and M.role == "host" end
 	e.coop.is_map_server = function() return false end
 	e.coop.members = function() return {{id = CHAR_A}, {id = CHAR_B}} end
+	e.coop.debug = { state = function() return {on = Hm.debug == true} end }
+	M.expected = {}
+	e.coop.progress = { expect_profile = function(peer, cid, field, value)
+		if not M.debug or M.loading or cid ~= 500 + peer then return false end
+		M.expected[cid .. field] = value
+		return true
+	end }
 	e.coop.stash_get = function() return "" end
 	e.coop.stash_set = function() return true end
 	for _, p in ipairs(M.players) do p.level = "l01_escape" end
@@ -97,8 +104,36 @@ local function run(split)
 	check(command(1, "reputation", 0) and A.actor._rep == 0 and A.actor._score == 14000,
 		"zero reputation does not reset rank")
 	check(command(1, "reputation", -700) and A.actor._rep == -700, "negative reputation")
-	local budget = Hm.env.coop_progress_check.rank_budget(CHAR_A)
-	check(budget >= 13980, "the world accounts for its own authorized rank change")
+	local ledger = Hm.env.coop_progress_check
+	local budget, rep_budget = ledger.rank_budget(CHAR_A)
+	for i = 1, 5 do command(1, "rank", 14000) end
+	local after, after_rep = ledger.rank_budget(CHAR_A)
+	check(budget < 100 and budget == after and rep_budget == after_rep, "repeat orders never inflate rank or reputation credit")
+	check(Hm.expected["501rank"] == 14000 and Hm.expected["501reputation"] == -700
+		and not Hm.expected["502rank"], "only each last exact assignment for this character is expected")
+	local expect = Hm.env.coop.progress.expect_profile
+	Hm.env.coop.progress.expect_profile = nil
+	local ok, why = command(1, "rank", 22000)
+	check(not ok and why == "no_engine" and A.actor._score == 14000, "an older keeper cannot issue an unchecked assignment")
+	Hm.env.coop.progress.expect_profile = expect
+	Hm.loading = true
+	check(not command(1, "rank", 23000) and A.actor._score == 14000, "an unfinished join gets no assignment")
+	Hm.loading = false
+	local players = Hm.env.coop_npc_players
+	local send = players.send
+	players.send = function() return false end
+	check(not command(1, "rank", 24000) and Hm.expected["501rank"] == nil
+		and Hm.expected["501reputation"] == -700, "a failed send revokes its field only")
+	players.send = send
+	local late = {k = "profile", field = "rank", value = 25000, cid = CHAR_A}
+	Hm.debug = false
+	A.env.coop_debug_client.on_order(late, 0)
+	check(A.actor._score == 14000, "revoked debug rejects a delayed order")
+	Hm.debug = true
+	A.env.coop.life_of = function() return "down" end
+	A.env.coop_debug_client.on_order(late, 0)
+	check(A.actor._score == 14000, "downed character rejects a delayed order")
+	A.env.coop.life_of = nil
 	A.env.coop_debug_client.on_order({k = "profile", field = "rank", value = 9999, cid = CHAR_A}, 2)
 	A.env.coop_debug_client.on_order({k = "profile", field = "rank", value = 9999, cid = CHAR_B}, 0)
 	check(A.actor._score == 14000, "foreign peer and stale character ignored")

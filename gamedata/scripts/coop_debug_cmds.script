@@ -566,7 +566,8 @@ cmds.profile = {
 	run = function(ctx)
 		local pl = ctx.pl
 		if not (pl and pl.character and pl.peer == ctx.peer and coop_mode.decides_world()) then return false, "no_player" end
-		if not coop_debug_profile.apply(ctx) then return false, "failed" end
+		local applied, why = coop_debug_profile.apply(ctx)
+		if not applied then return false, why or "failed" end
 		return true, "st_coop_dbg_done_" .. ctx.a.field
 	end,
 }
