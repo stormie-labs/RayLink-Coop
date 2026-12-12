@@ -550,6 +550,26 @@ cmds.no_needs = flag_cmd("no_needs", "S/actor_status_thirst.script, actor_status
 cmds.no_part_wear = flag_cmd("no_part_wear", "the per-shot wear of weapon parts (mod adapters)",
 	"on=1|0: your shots do not wear the parts of your weapon")
 
+cmds.profile = {
+	class = "self", where = "ws", player = true, standing = true, requester_only = true,
+	args = {
+		field = { kind = "enum", of = { "rank", "reputation", "faction", "goodwill" }, req = true },
+		c = { kind = "name" }, value = { kind = "int" },
+	},
+	stock = "game_relations.ltx, actor ranks and reputation, community goodwill, gameplay_disguise.update_default",
+	help = "field=rank|reputation|goodwill|faction [value=points] [c=community]: change your own character",
+	check = function(a)
+		if a.c and a.field ~= "faction" and a.field ~= "goodwill" then return false end
+		return coop_debug_profile.valid(a)
+	end,
+	run = function(ctx)
+		local pl = ctx.pl
+		if not (pl and pl.character and pl.peer == ctx.peer and coop_mode.decides_world()) then return false, "no_player" end
+		if not coop_debug_profile.apply(ctx) then return false, "failed" end
+		return true, "st_coop_dbg_done_" .. ctx.a.field
+	end,
+}
+
 cmds.money = {
 	class = "self", where = "ws", player = true, args = { a = { kind = "int", min = -MAX_MONEY, max = MAX_MONEY, req = true } },
 	check = function(a) return a.a ~= 0 end,
