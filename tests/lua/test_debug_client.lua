@@ -140,6 +140,17 @@ function ini_sys:section_exist(s) return SECTIONS[s] ~= nil end
 function ini_sys:line_exist(s, k) return SECTIONS[s] ~= nil and SECTIONS[s][k] ~= nil end
 function ini_sys:section_for_each(f) for s in pairs(SECTIONS) do f(s) end end
 function ini_sys:r_string_ex(s, k) return SECTIONS[s] and SECTIONS[s][k] end
+SECTIONS.game_relations = {
+	communities = "stalker, 4, actor_stalker, 5, bandit, 6, actor_bandit, 7",
+	rating_names = "st_rank_novice, 3999, st_rank_trainee, 5999, st_rank_experienced",
+	reputation_names = "st_reputation_bad, -499, st_reputation_neutral, 499, st_reputation_good",
+}
+SECTIONS.action_points = { community_goodwill_limits = "-3000, 3000" }
+function get_actor_true_community() return "stalker" end
+function actor:character_rank() return 5000 end
+function actor:character_reputation() return -30 end
+relation_registry = { community_goodwill = function(c) return c == "bandit" and -300 or 210 end }
+
 -- the levels (game.ltx [level_maps_single]) and the stock helper that reads them
 function game_ini() return { tag = "game" } end
 utils_data = { collect_section = function(ini, sec)
@@ -218,7 +229,10 @@ coop = {
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
 local registry_ok, registry = pcall(load_module, "coop_debug_cmds")
+load_module("coop_faction")
+load_module("coop_debug_profile")
 local client = load_module("coop_debug_client")
+load_module("coop_debug_profile_ui")
 local dui = load_module("coop_debug_ui")
 client.on_game_start()
 
@@ -573,6 +587,31 @@ REQUESTS = {}
 click(w, "btn_tp_peer_1")
 check(REQUESTS[1].args.cmd == "tp_to_player" and REQUESTS[1].args.p == 0, "teleport to a player: tp_to_player {p = his node}")
 
+-- The current profile is read from the actor. Edits go through the self registry.
+REQUESTS = {}
+click(w, "btn_profile_jump")
+check(w.scroll_y.me > 0 and w.profile.status.shown, "character shortcut scrolls to the profile")
+w:BindMe()
+check(w.profile.rank.value == 5000 and w.profile.reputation.value == -30 and w.profile.goodwill.value == 210,
+	"Me shows rank, reputation and personal goodwill separately")
+click(w, "btn_profile_pick_bandit")
+check(#REQUESTS == 0 and w.profile.goodwill.value == -300 and w.profile.join.enabled,
+	"changing the preview does not move the actor")
+click(w, "btn_profile_join")
+click(w, "btn_profile_reputation_plus")
+click(w, "btn_profile_rank_3")
+w.profile.goodwill.edit:SetText("-201")
+click(w, "btn_profile_goodwill_set")
+check(#REQUESTS == 4 and REQUESTS[1].name == "coop.dbg.self" and REQUESTS[1].args.field == "faction"
+	and REQUESTS[1].args.c == "bandit" and REQUESTS[2].args.value == 70 and REQUESTS[3].args.value == 5999
+	and REQUESTS[4].args.c == "bandit" and REQUESTS[4].args.value == -201, "Me actions use explicit self requests")
+w.profile.rank.edit:SetText("5.5")
+click(w, "btn_profile_rank_set")
+check(#REQUESTS == 4 and client.feed()[1].kind == "err", "invalid input is not sent")
+w.profile.reputation.edit:SetText("0")
+click(w, "btn_profile_reputation_set")
+check(#REQUESTS == 5 and REQUESTS[5].args.value == 0, "zero is accepted")
+
 -- the faction of the target's squad from the chips, the time speed from the chips, the hour
 REQUESTS = {}
 w:select_page("target")
@@ -689,7 +728,7 @@ ROLE, FLAGS, ACTOR, PARK_CALLS = "client", 0, nil, 0
 print("== in a session nothing of the stock world runs here")
 reset()
 local ctx = { target = TARGET, sec = "wpn_ak74", n = 1, at = "point", h = 6, m = 0, f = 10, w = "w_storm1", a = 1000,
-	what = "articles", info = "some_info", p = 0, on = true, c = "bandit", level = "l02_garbage" }
+	what = "articles", info = "some_info", p = 0, on = true, c = "bandit", level = "l02_garbage", field = "goodwill", value = 1300 }
 local sent, kinds = 0, {}
 for _, a in ipairs(client.ACTIONS) do
 	ctx.sec = a.id == "spawn_object" and "simulation_bandit_3" or "wpn_ak74"
@@ -1234,7 +1273,7 @@ check(w.feed_rows[1].full.shown ~= false and w.feed_rows[1].text.shown == false 
 
 print("== the window's strings exist in both tables")
 local used = {}
-for _, name in ipairs({ "coop_debug_client", "coop_debug_ui" }) do
+for _, name in ipairs({ "coop_debug_client", "coop_debug_ui", "coop_debug_profile_ui" }) do
 	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "rb"))
 	for id in fh:read("*a"):gmatch('"(st_coop_dbg_[%w_]+)"') do used[id] = true end
 	fh:close()

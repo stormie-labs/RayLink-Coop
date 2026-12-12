@@ -778,4 +778,46 @@
 	<string id="st_coop_dbg_help_window">
 		<text>The window: drag it by the title bar, resize it by the edges or the corner; View (top right) sets opacity, blur, density and the questions before destructive actions. It is kept on this computer only. While it is open the keys are the window's: the game and its key binds get them back when it closes.</text>
 	</string>
+	<string id="st_coop_dbg_a_profile">
+		<text>Character</text>
+	</string>
+	<string id="st_coop_dbg_profile_faction">
+		<text>Personal faction</text>
+	</string>
+	<string id="st_coop_dbg_profile_goodwill">
+		<text>Selected faction’s goodwill towards you</text>
+	</string>
+	<string id="st_coop_dbg_profile_rank">
+		<text>Rank</text>
+	</string>
+	<string id="st_coop_dbg_profile_reputation">
+		<text>Personal reputation</text>
+	</string>
+	<string id="st_coop_dbg_profile_apply">
+		<text>Set value</text>
+	</string>
+	<string id="st_coop_dbg_profile_join">
+		<text>Join selected faction</text>
+	</string>
+	<string id="st_coop_dbg_profile_current">
+		<text>Current  %s     Selected  %s</text>
+	</string>
+	<string id="st_coop_dbg_profile_value">
+		<text>%s   ·   %d</text>
+	</string>
+	<string id="st_coop_dbg_profile_range">
+		<text>Enter a whole number from %d to %d</text>
+	</string>
+	<string id="st_coop_dbg_done_rank">
+		<text>Rank change authorized</text>
+	</string>
+	<string id="st_coop_dbg_done_reputation">
+		<text>Reputation change authorized</text>
+	</string>
+	<string id="st_coop_dbg_done_goodwill">
+		<text>Personal goodwill updated</text>
+	</string>
+	<string id="st_coop_dbg_done_faction">
+		<text>Personal faction updated</text>
+	</string>
 </string_table>

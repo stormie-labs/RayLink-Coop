@@ -370,6 +370,11 @@ ACTIONS = {
 	{ id = "spawn_object", cls = "spawn", cmd = "spawn_object", page = "spawn", build = spawn_object },
 	{ id = "test_squad", cls = "spawn", cmd = "test_squad", page = "spawn", group = "quick", build = fixed() },
 	-- self (G1-2, A1-2, A10, K23)
+	{ id = "profile", cls = "self", cmd = "profile", page = "me", group = "profile",
+		build = function(ctx)
+			if not ctx.field then return nil, "bad_args" end
+			return { field = ctx.field, value = ctx.value, c = ctx.c }
+		end },
 	{ id = "god", cls = "self", cmd = "god", page = "me", group = "flags", build = toggle_flag("god") },
 	{ id = "ammo", cls = "self", cmd = "ammo", page = "me", group = "flags", build = toggle_flag("ammo") },
 	{ id = "invis", cls = "self", cmd = "invis", page = "me", group = "flags", build = toggle_flag("invis") },
@@ -801,6 +806,12 @@ function on_order(payload, from)
 	if type(payload) == "string" then
 		local ok, d = pcall(coop_main.decode, payload)
 		t = ok and d or {}
+	end
+	if type(t) == "table" and t.k == "profile" then
+		if not coop_debug_profile.receive(t) then
+			add_line(error_text("failed"), "err", label_of(by_id.profile))
+		end
+		return
 	end
 	if type(t) ~= "table" or t.k ~= "level" then return end
 	local name = typed_name(t.name)
