@@ -343,6 +343,11 @@ local function client_apply(f)
 	-- changes and the disguise stays, as the stock does for a player in a disguise.
 	local disguised = coop_util.call(gd.is_actor_disguised) == true
 	gd.update_default(f, not disguised)
+	-- The stock function can refuse a faction without raising an error.
+	if differs(f) then
+		log("! the true faction did not change to %s", f)
+		return false
+	end
 	stats.applied = stats.applied + 1
 	log("this character joined faction %s", f)
 	return true
@@ -376,6 +381,21 @@ function change_personal(peer, expected, f)
 	return true
 end
 
+-- A delivered personal change is still pending if the actor or disguise
+-- script could not apply it. Retry through the ordinary faction handshake.
+local function sync_character(s, f)
+	s.known, s.pending, s.next_ask = false, nil, time_global() + ANSWER_GAP_MS
+	keep_sync(s)
+	if not (db and db.actor) then return false end
+	local changed = client_apply(f)
+	s.known = changed or not differs(f)
+	if not s.known then
+		s.next_ask = time_global() + ASK_RETRY_MS
+		keep_sync(s)
+	end
+	return changed
+end
+
 local function on_word(payload, from)
 	if not request_ok("faction_word_sender", from == 0, "faction word from peer %s", tostring(from)) then
 		stats.refused = stats.refused + 1
@@ -393,17 +413,17 @@ local function on_word(payload, from)
 	end
 	if t.k == "personal" then
 		local actor = db and db.actor
-		if not actor or tonumber(t.cid) ~= coop_npc_players.to_host(actor:id()) then return end
-		local s = client_sync()
-		s.known, s.pending = true, nil
-		keep_sync(s)
-		client_apply(f)
+		if not actor then
+			client_sync().known = false
+			return
+		end
+		local cid = coop_npc_players.to_host(actor:id())
+		if not cid or tonumber(t.cid) ~= cid then return end
+		sync_character(client_sync(), f)
 	elseif t.k == "sync" then
 		local s = client_sync()
 		if t.r ~= (s.pending and s.id or nil) then return end
-		s.known, s.pending, s.next_ask = true, nil, time_global() + ANSWER_GAP_MS
-		keep_sync(s)
-		if client_apply(f) and not flow then tip(text("st_coop_faction_away", faction_name(f))) end
+		if sync_character(s, f) and not flow then tip(text("st_coop_faction_away", faction_name(f))) end
 	elseif flow then
 		flow.on_word(t)
 	elseif t.k == "set" then
