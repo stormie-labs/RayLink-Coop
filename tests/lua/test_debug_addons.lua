@@ -104,6 +104,9 @@ check(not ask(h, request("alt,opt_b,opt_c")) and not ask(h, request("red,,", "ne
 check(not ask(h, request("red,,,")) and not ask(h, request(",,")) and not ask(h, request({}))
 	and not ask(h, request("../red,,")) and not ask(h, request(string.rep("x", 300))), "malformed payloads never spawn")
 check(not ask(h, request(args.addons, "kit", 21)), "ordinary quantity cap stays in effect")
+local spoof = request(args.addons, "kit", 21)
+spoof.ok = true
+check(not ask(h, spoof), "an unrelated category confirmation never raises the kit cap")
 local misplaced = request(args.addons)
 misplaced.lv = 42
 check(not ask(h, misplaced), "inventory kit can never take a point")
@@ -154,5 +157,22 @@ pump()
 notes = fixture.sent(world, "coop.dbg.note")
 check(#map.created == 1 and #notes == 2 and notes[2].t.ok == false and notes[2].t.code == "addon_invalid",
 	"map authority checks its own config and returns an explicit refusal")
+config.test_item_red.silencer_status = "2"
+check(ask(world, request(args.addons)), "command leaves the world while debug is on")
+map.dbg.on = false
+pump()
+notes = fixture.sent(world, "coop.dbg.note")
+check(#map.created == 1 and #notes == 3 and notes[3].t.code == "debug_off", "the map respects a revoked grant")
+map.dbg.on = true
+check(ask(world, request(args.addons)), "the world sees a standing player")
+local player = map.env.coop_npc_players.player
+map.env.coop_npc_players.player = function(id)
+	local pl = player(id)
+	pl.standing = false
+	return pl
+end
+pump()
+notes = fixture.sent(world, "coop.dbg.note")
+check(#map.created == 1 and #notes == 4 and notes[4].t.code == "not_standing", "the player must still be standing at delivery")
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 os.exit(FAILS == 0 and 0 or 1)
