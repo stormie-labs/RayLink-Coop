@@ -124,12 +124,13 @@ function order(ctx)
 			-- A co-op player may move on the current map. Only the host
 			-- can start a scripted trip for a party travelling together.
 			local map = coop_util.level_of_gvid(p.gv)
-			if not (map and ctx.pl and ctx.pl.level) then return false, "not_in_world" end
+			if not (map and ctx.pl and ctx.pl.level and ctx.pl.character) then return false, "not_in_world" end
 			if map ~= ctx.pl.level and coop_mode.group_travels() and ctx.peer ~= coop.self_id() then
 				return false, "trip_host"
 			end
 			local payload = {
 				k = "level", name = a.name, destination = p.key, gv = p.gv,
+				cid = ctx.pl.character, origin = ctx.pl.level, map = map, epoch = coop.world_epoch(),
 				x = p.x, y = p.y, z = p.z, camp = p.kind == "camp",
 			}
 			if not coop_npc_players.send("coop.dbg.order", payload, ctx.peer) then return false, "failed" end
