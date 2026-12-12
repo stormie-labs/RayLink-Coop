@@ -43,6 +43,14 @@ Bytes Extended(DXGI_FORMAT format, UINT count, bool cube)
     Word(file, 140, count);
     return file;
 }
+
+Bytes OddBlocks(UINT code, const Bytes& first, const Bytes& last)
+{
+    auto file = Header(5, 3, 1, code);
+    file.insert(file.end(), first.begin(), first.end());
+    file.insert(file.end(), last.begin(), last.end());
+    return file;
+}
 }
 
 int main()
@@ -150,18 +158,136 @@ int main()
         D3D12_SRV_DIMENSION_TEXTURE2D && !image.skippedMips && image.bytes == 16);
     ComPtr<ID3D12Resource> pixels;
     OK(image.texture.Readback(frames, 0, &pixels));
+    const auto pixelDesc = image.texture.Get()->GetDesc();
+
+    // Two horizontal blocks cover a 5x3 image. The visible column of the second block
+    // must survive clipping with its own color and the format's alpha values.
+    const Bytes red{0x00, 0xf8, 0, 0, 0, 0, 0, 0};
+    const Bytes transparent{0, 0, 0, 0, 3, 3, 3, 3};
+    const Bytes green{0xe0, 0x07, 0, 0, 0, 0, 0, 0};
+    const auto withAlpha = [&](Bytes alpha)
+    {
+        alpha.insert(alpha.end(), green.begin(), green.end());
+        return alpha;
+    };
+    const auto bc2 = withAlpha({0x0a, 0, 0x07, 0, 0x03, 0, 0x0f, 0});
+    const auto bc3 = withAlpha({16, 200, 6, 0x70, 0, 0x01, 0, 0});
+    const auto bc3High = withAlpha({240, 16, 2, 0, 0, 0, 0, 0});
+    auto srgb = Extended(DXGI_FORMAT_BC3_UNORM_SRGB, 1, false);
+    Word(srgb, 12, 3);
+    Word(srgb, 16, 5);
+    Word(srgb, 28, 1);
+    srgb.insert(srgb.end(), bc3High.begin(), bc3High.end());
+    srgb.insert(srgb.end(), bc3.begin(), bc3.end());
+    struct OddCase
+    {
+        Bytes file;
+        unsigned char edge[4];
+        unsigned char interior[4];
+        DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    };
+    const OddCase odd[] = {
+        {OddBlocks(0x31545844, red, transparent), {0, 0, 0, 0}, {255, 0, 0, 255}},
+        {OddBlocks(0x33545844, bc2, bc2), {0, 255, 0, 170}, {0, 255, 0, 170}},
+        {OddBlocks(0x35545844, bc3High, bc3), {0, 255, 0, 0}, {0, 255, 0, 208}},
+        {srgb, {0, 255, 0, 0}, {0, 255, 0, 208}, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB},
+    };
+    constexpr size_t oddCount = sizeof(odd) / sizeof(*odd);
+    ComPtr<ID3D12Resource> oddReads[oddCount];
+    D3D12_RESOURCE_DESC oddDescs[oddCount]{};
+    for (size_t i = 0; i < oddCount; ++i)
+    {
+        auto& oddDesc = oddDescs[i];
+        OK(image.Inspect(odd[i].file.data(), odd[i].file.size(), 8, oddDesc));
+        CHECK(oddDesc.Width == 5 && oddDesc.Height == 3 && oddDesc.Format == odd[i].format);
+        CHECK(image.bytes == 60 && image.skippedMips == 0);
+        CHECK(FAILED(image.Load(frames, odd[i].file.data(), odd[i].file.size() - 1)));
+        OK(load(odd[i].file, 8, 5));
+        CHECK(image.srv.Format == odd[i].format);
+        OK(image.texture.Readback(frames, 0, &oddReads[i]));
+    }
+
+    auto volume = Extended(DXGI_FORMAT_R8_UNORM, 1, false);
+    Word(volume, 12, 2);
+    Word(volume, 16, 2);
+    Word(volume, 24, 2);
+    Word(volume, 28, 2);
+    Word(volume, 112, 0x200000);
+    Word(volume, 132, D3D12_RESOURCE_DIMENSION_TEXTURE3D);
+    volume.insert(volume.end(), {3, 5, 7, 11, 13, 17, 19, 23, 29});
+    CHECK(FAILED(image.Load(frames, volume.data(), volume.size() - 1)));
+    OK(load(volume));
+    const auto volumeDesc = image.texture.Description();
+    CHECK(volumeDesc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D &&
+        volumeDesc.DepthOrArraySize == 2 && volumeDesc.MipLevels == 2);
+    CHECK(image.srv.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE3D && image.bytes == 9);
+    ComPtr<ID3D12Resource> depthRead, smallRead;
+    OK(image.texture.Readback(frames, 0, &depthRead));
+    OK(load(volume, 1, 1));
+    const auto smallDesc = image.texture.Description();
+    CHECK(smallDesc.DepthOrArraySize == 1 && image.skippedMips == 1 && image.bytes == 1);
+    OK(image.texture.Readback(frames, 0, &smallRead));
+    Word(volume, 140, 2);
+    CHECK(FAILED(load(volume)));
+
+    auto legacyVolume = Header(2, 1, 1, 0);
+    Word(legacyVolume, 24, 2);
+    Word(legacyVolume, 80, 0x40);
+    Word(legacyVolume, 88, 24);
+    Word(legacyVolume, 92, 0xff);
+    Word(legacyVolume, 96, 0xff00);
+    Word(legacyVolume, 100, 0xff0000);
+    Word(legacyVolume, 112, 0x200000);
+    legacyVolume.insert(legacyVolume.end(), {8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96});
+    OK(load(legacyVolume));
+    const auto legacyVolumeDesc = image.texture.Description();
+    CHECK(legacyVolumeDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM && image.bytes == 16);
+    ComPtr<ID3D12Resource> legacyRead;
+    OK(image.texture.Readback(frames, 0, &legacyRead));
+
+    auto lookup = Extended(DXGI_FORMAT_R8_UNORM, 1, false);
+    Word(lookup, 12, 1);
+    Word(lookup, 16, 3);
+    Word(lookup, 28, 1);
+    Word(lookup, 132, D3D12_RESOURCE_DIMENSION_TEXTURE1D);
+    lookup.insert(lookup.end(), {24, 48, 96});
+    OK(load(lookup));
+    const auto lookupDesc = image.texture.Description();
+    CHECK(lookupDesc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D &&
+        lookupDesc.Width == 3 && lookupDesc.Height == 1);
+    ComPtr<ID3D12Resource> lookupRead;
+    OK(image.texture.Readback(frames, 0, &lookupRead));
+
     OK(frames.Submit());
     OK(frames.WaitIdle());
     OK(device->GetDeviceRemovedReason());
     unsigned char result[16]{};
     OK(Texture::ReadPixels(expanded.Get(), rgbDesc, 0, result, 4, 4, 0));
     CHECK(result[0] == 7 && result[1] == 8 && result[2] == 9 && result[3] == 255);
-    OK(Texture::ReadPixels(pixels.Get(), image.texture.Get()->GetDesc(), 0, result, sizeof(result), 8, 0));
+    OK(Texture::ReadPixels(pixels.Get(), pixelDesc, 0, result, sizeof(result), 8, 0));
     for (UINT i = 0; i < 16; ++i) CHECK(result[i] == i + 1);
+    for (size_t i = 0; i < oddCount; ++i)
+    {
+        unsigned char unpacked[60]{};
+        OK(Texture::ReadPixels(oddReads[i].Get(), oddDescs[i], 0, unpacked, sizeof(unpacked), 20, 0));
+        CHECK(std::memcmp(unpacked, odd[i].interior, 4) == 0);
+        CHECK(std::memcmp(unpacked + 16, odd[i].edge, 4) == 0);
+        if (i == 1) CHECK(unpacked[39] == 119 && unpacked[59] == 51);
+    }
+    OK(Texture::ReadPixels(depthRead.Get(), volumeDesc, 0, result, 8, 2, 4));
+    const unsigned char expectedDepth[] = {3, 5, 7, 11, 13, 17, 19, 23};
+    CHECK(std::memcmp(result, expectedDepth, sizeof(expectedDepth)) == 0);
+    OK(Texture::ReadPixels(smallRead.Get(), smallDesc, 0, result, 1, 0, 0));
+    CHECK(result[0] == 29);
+    OK(Texture::ReadPixels(legacyRead.Get(), legacyVolumeDesc, 0, result, 16, 0, 8));
+    const unsigned char expectedLegacy[] = {8, 16, 24, 255, 32, 40, 48, 255, 56, 64, 72, 255, 80, 88, 96, 255};
+    CHECK(std::memcmp(result, expectedLegacy, sizeof(expectedLegacy)) == 0);
+    OK(Texture::ReadPixels(lookupRead.Get(), lookupDesc, 0, result, 3, 0, 0));
+    CHECK(result[0] == 24 && result[1] == 48 && result[2] == 96);
     for (UINT i = 0; i < 18; ++i)
     {
         OK(Texture::ReadPixels(reads[i].Get(), desc, i, result, 8, 8, 0));
         for (UINT j = 0; j < 8; ++j) CHECK(result[j] == 10 * (i / 3) + i % 3 + 1);
     }
-    std::puts("WARP DDS cube mip readback, BC arrays, padded BGRA and malformed inputs passed");
+    std::puts("WARP DDS cube mips, BC arrays, odd BC textures, volumes, LUTs, padded BGRA and malformed inputs passed");
 }

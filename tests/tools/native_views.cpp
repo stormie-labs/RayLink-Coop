@@ -1,5 +1,7 @@
 #include "Views.h"
 #include <dxgi1_4.h>
+#include <d3d12sdklayers.h>
+#include <vector>
 #include <cstdio>
 
 using namespace dx12::scene;
@@ -15,8 +17,87 @@ using Microsoft::WRL::ComPtr;
     } while (false)
 #define OK(x) CHECK(SUCCEEDED(x))
 
+// Use the same typed views and clear values as the main scene and the shadow map.
+// Inspect only this interval. The tests below deliberately use other clear colors.
+static int SceneClears(Recorder& rec, Resources& resources, Views& views, ID3D12InfoQueue* info)
+{
+    const UINT64 first = info ? info->GetNumStoredMessages() : 0;
+    D3D11_TEXTURE2D_DESC d{8, 8, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D11_USAGE_DEFAULT,
+                            D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D12_CPU_DESCRIPTOR_HANDLE handle{};
+    for (auto format : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+                        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R8_UNORM})
+    {
+        d.Format = format;
+        ComPtr<Image> image;
+        ComPtr<RenderTargetView> view;
+        OK(resources.CreateTexture2D(&d, nullptr, &image));
+        OK(views.CreateRenderTargetView(image.Get(), nullptr, &view));
+        OK(view->Transition(rec, D3D12_RESOURCE_STATE_RENDER_TARGET));
+        OK(view->Handle(rec, &handle));
+        const float black[4]{};
+        rec.List()->ClearRenderTargetView(handle, black, 0, nullptr);
+        const auto barriers = rec.Frames().Barriers();
+        OK(view->Transition(rec, D3D12_RESOURCE_STATE_RENDER_TARGET));
+        CHECK(rec.Frames().Barriers().barriers == barriers.barriers);
+    }
+    d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    ComPtr<ID3D12Resource> depthPixels;
+    D3D12_RESOURCE_DESC depthDesc{};
+    for (auto format : {DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R32_TYPELESS,
+                        DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS})
+    {
+        d.Format = format;
+        d.SampleDesc.Count = format == DXGI_FORMAT_R24G8_TYPELESS ? 4 : 1;
+        ComPtr<Image> image;
+        ComPtr<DepthStencilView> view;
+        OK(resources.CreateTexture2D(&d, nullptr, &image));
+        OK(views.CreateDepthStencilView(image.Get(), nullptr, &view));
+        OK(view->Transition(rec, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+        OK(view->Handle(rec, &handle));
+        auto flags = D3D12_CLEAR_FLAG_DEPTH;
+        if (format != DXGI_FORMAT_R32_TYPELESS && format != DXGI_FORMAT_R16_TYPELESS)
+            flags |= D3D12_CLEAR_FLAG_STENCIL;
+        rec.List()->ClearDepthStencilView(handle, flags, 1.f, 0, 0, nullptr);
+        const auto barriers = rec.Frames().Barriers();
+        OK(view->Transition(rec, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+        CHECK(rec.Frames().Barriers().barriers == barriers.barriers);
+        if (format == DXGI_FORMAT_R32_TYPELESS)
+        {
+            depthDesc = image->Native()->GetDesc();
+            OK(image->Surface().Readback(rec.Frames(), 0, &depthPixels));
+        }
+    }
+    OK(rec.Submit(true));
+    float samples[64]{};
+    OK(dx12::native::Texture::ReadPixels(depthPixels.Get(), depthDesc, 0, samples, sizeof(samples), 8 * sizeof(float), 0));
+    for (float sample : samples) CHECK(sample == 1.f);
+    if (info)
+    {
+        unsigned color = 0, depth = 0;
+        for (UINT64 i = first; i < info->GetNumStoredMessages(); ++i)
+        {
+            SIZE_T size = 0;
+            OK(info->GetMessage(i, nullptr, &size));
+            std::vector<BYTE> storage(size);
+            auto* message = reinterpret_cast<D3D12_MESSAGE*>(storage.data());
+            OK(info->GetMessage(i, message, &size));
+            CHECK(message->Severity > D3D12_MESSAGE_SEVERITY_ERROR);
+            color += message->ID == D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE;
+            depth += message->ID == D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE;
+        }
+        std::printf("Scene clear warnings: %u color, %u depth\n", color, depth);
+        CHECK(!color && !depth);
+    }
+    else
+        std::puts("Scene clears: debug layer unavailable, validation messages not checked");
+    return 0;
+}
+
 int main()
 {
+    ComPtr<ID3D12Debug> debug;
+    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<ID3D12Device> device;
@@ -30,6 +111,9 @@ int main()
     OK(rec.Initialize(device.Get(), queue.Get()));
     Resources resources(rec);
     Views views(rec);
+    ComPtr<ID3D12InfoQueue> info;
+    if (debug) OK(device.As(&info));
+    CHECK(!SceneClears(rec, resources, views, info.Get()));
     D3D11_TEXTURE2D_DESC td{8,
                             8,
                             2,

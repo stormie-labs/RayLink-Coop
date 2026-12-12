@@ -88,6 +88,31 @@ def pack(root, nvidia=False, extra=()):
                            "-Version", "0.75.0-dev", "-Force", *extra, *(["-Nvidia"] if nvidia else [])], cwd=root, capture_output=True, timeout=120)
 
 
+def test_xess_package_requires_pinned_runtime_and_license(source):
+    root, folder = source
+    (folder / "AnomalyDX12AVX.exe").write_bytes(binary("DX12") + b"RayLink Intel XeSS active\0")
+    manifest = root / "engine/src/Layers/RayLinkFsr/intel-sdk.json"
+    pins = {"bin/" + name: digest(name.encode()) for name in check_gates.STAND_XESS_DLLS}
+    pins["LICENSE.txt"] = digest(b"notice")
+    manifest.write_text(json.dumps({"files": pins}), encoding="utf-8")
+    dll = folder / "libxess.dll"
+    license_file = folder / "XeSS-INTEL-LICENSE.txt"
+    for name in check_gates.STAND_XESS_DLLS:
+        (folder / name).write_bytes(name.encode())
+    with pytest.raises(release.Refused, match="XeSS-INTEL-LICENSE"):
+        release.renderer_payload(root, 75)
+    license_file.write_bytes(b"notice")
+    run = pack(root)
+    assert run.returncode == 0, run.stdout + run.stderr
+    with zipfile.ZipFile(root / "releases/anomaly-coop-0.75.0-dev.zip") as archive:
+        for name in check_gates.STAND_XESS_DLLS:
+            assert archive.read(PREFIX + name) == name.encode()
+        assert archive.read(PREFIX + license_file.name) == b"notice"
+    dll.write_bytes(b"different")
+    with pytest.raises(release.Refused, match="SHA-256 differs"):
+        release.renderer_payload(root, 75)
+
+
 def verify(root, archive, nvidia, run=None):
     return release.check_package(root, release.names_for("dev", "75"), archive, digest(binary("DX11")),
                                  HEAD, HEAD, 33, run=run, nvidia=nvidia)

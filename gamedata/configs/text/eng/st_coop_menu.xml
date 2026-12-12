@@ -814,6 +814,12 @@
 	<string id="st_coop_graphics_dx12">
 		<text>DirectX 12</text>
 	</string>
+	<string id="st_coop_graphics_xess">
+		<text>Intel XeSS</text>
+	</string>
+	<string id="st_coop_graphics_xess_unavailable">
+		<text>Intel XeSS (unavailable)</text>
+	</string>
 	<string id="st_coop_graphics_fsr">
 		<text>AMD FSR</text>
 	</string>
@@ -837,6 +843,9 @@
 	</string>
 	<string id="st_coop_up_active_off">
 		<text>Upscaling is inactive.</text>
+	</string>
+	<string id="st_coop_up_active_xess">
+		<text>Active upscaler: Intel XeSS</text>
 	</string>
 	<string id="st_coop_up_active_fsr">
 		<text>AMD FSR is active.</text>

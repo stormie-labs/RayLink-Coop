@@ -55,13 +55,20 @@ class RendererContract(unittest.TestCase):
         ):
             root = ET.parse(SRC / path).getroot()
             groups = [g for g in root if "$(RayLinkDX12)" in g.get("Condition", "")
-                      and "$(RayLinkNvidia)" not in g.get("Condition", "")]
+                      and all(flag not in g.get("Condition", "") for flag in ("$(RayLinkNvidia)", "$(RayLinkIntel)"))]
             self.assertTrue(groups, path)
             self.assertTrue(all("'true'" in g.get("Condition") for g in groups))
             values = {node.tag.split("}")[-1]: node.text for g in groups for node in g.iter()}
             self.assertEqual(values["TargetName"], target)
             self.assertIn("DX12", values["IntDir"])
             self.assertIn("RAYLINK_DX12", values["PreprocessorDefinitions"])
+        engine = ET.parse(SRC / "xrEngine/xrEngine.vcxproj").getroot()
+        intel = [g for g in engine if "$(RayLinkIntel)" in g.get("Condition", "")]
+        self.assertTrue(intel)
+        for group in intel:
+            self.assertIn("'$(RayLinkDX12)'=='true'", group.get("Condition"))
+            self.assertIn("'$(RayLinkIntel)'=='true'", group.get("Condition"))
+            self.assertTrue(any("RAYLINK_INTEL;%(PreprocessorDefinitions)" in (n.text or "") for n in group.iter()))
         links = source("xrEngine/EngineAPI.cpp")
         self.assertRegex(links, r'(?s)#ifdef RAYLINK_DX12.*?#pragma comment\(lib, "xrRender_R4_DX12.lib"\).*?d3d12.lib.*?#else\s+#pragma comment\(lib, "xrRender_R4.lib"\)')
 
