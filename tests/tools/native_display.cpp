@@ -1,4 +1,5 @@
 #include "Display.h"
+#include "Present.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -8,6 +9,40 @@ using Microsoft::WRL::ComPtr;
 using namespace dx12::native;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
 #define OK(x) CHECK(SUCCEEDED(x))
+
+// Inject a driver refusal at the DXGI boundary, after the frame has already
+// been recorded. Never replay a proxy operation or a real device failure.
+static void CheckPresentFallback()
+{
+    using dx12::native::Presentation;
+    const UINT tear = DXGI_PRESENT_ALLOW_TEARING;
+    UINT flags = tear;
+    Presentation mode;
+    int calls = 0;
+    const auto reject = [&](UINT options) -> HRESULT {
+        ++calls;
+        return options == tear ? DXGI_ERROR_INVALID_CALL : S_OK;
+    };
+    CHECK(mode.Show(0, flags, reject) == DXGI_ERROR_INVALID_CALL && calls == 1 && flags == tear);
+    mode.AttachNative(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING);
+    CHECK(mode.Show(0, flags, reject) == S_OK && calls == 3 && flags == 0);
+    flags = tear;
+    CHECK(mode.Show(0, flags, reject) == S_OK && calls == 4 && flags == 0);
+    mode.AttachNative(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING);
+    flags = tear;
+    CHECK(mode.Show(0, flags, [&](UINT f) { ++calls; CHECK(f == tear); return DXGI_ERROR_DEVICE_REMOVED; })
+        == DXGI_ERROR_DEVICE_REMOVED && calls == 5);
+    CHECK(mode.Show(0, flags, [&](UINT f) { ++calls; return f ? DXGI_ERROR_INVALID_CALL : E_FAIL; })
+        == E_FAIL && calls == 7);
+    flags = tear;
+    CHECK(mode.Show(0, flags, [&](UINT f) { ++calls; CHECK(f == tear); return S_OK; }) == S_OK && calls == 8);
+    flags = DXGI_PRESENT_TEST;
+    CHECK(mode.Show(0, flags, [&](UINT f) { ++calls; CHECK(f == DXGI_PRESENT_TEST); return DXGI_ERROR_INVALID_CALL; })
+        == DXGI_ERROR_INVALID_CALL && calls == 9);
+    mode.AttachNative(0);
+    flags = tear;
+    CHECK(mode.Show(0, flags, reject) == S_OK && flags == 0 && calls == 10);
+}
 
 static void Exercise(Display& display, IDXGISwapChain3* chain, UINT width, UINT height)
 {
@@ -43,6 +78,7 @@ static void Exercise(Display& display, IDXGISwapChain3* chain, UINT width, UINT 
 
 int main(int argc, char** argv)
 {
+    CheckPresentFallback();
     const bool hardware = argc == 2 && std::strcmp(argv[1], "--hardware") == 0;
     CHECK(argc == 1 || hardware);
     HWND window = CreateWindowExW(0, L"STATIC", L"Native display test", WS_OVERLAPPEDWINDOW,
