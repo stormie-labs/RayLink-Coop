@@ -104,7 +104,7 @@ def test_the_inbox_count_moves_with_its_tables_and_a_duplicate_is_dropped():
 def test_an_unfinished_warm_up_never_rewrites_the_store():
     warm = code(PIPELINES, "Pipelines::Cache::Warmup Pipelines::Cache::Warm(")
     assert warm.count("return { stale, false };") >= 3, "a stop or a lost device reports a finished warm-up"
-    run = code(PIPELINES, "void Pipelines::Cache::Run()")
+    run = code(PIPELINES, "void Pipelines::Cache::RunStore()")
     assert run.index("if (!warmed.finished)") < run.index("CreateFileA("), "an unfinished warm-up opens the file"
     assert "warmed.stale" in run[run.index("if (!warmed.finished)"):]
 

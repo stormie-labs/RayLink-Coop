@@ -52,6 +52,7 @@ def test_the_store_warms_the_next_run_and_survives_damage(work):
     # second run: both created ahead, with the driver's cached blobs, and found by the frame without creating
     assert values["second_warm_created"] == "2" and values["second_failed"] == "0", out
     assert values["second_frame_creates"] == "0" and values["second_store_hits"] == "2", out
+    assert values["readonly_hits"] == "2" and values["readonly_unchanged"] == "1", out
     # a damaged record ends the readable prefix; the store is written anew and the frame still gets its pipelines
     assert values["damaged_ok"] == "1" and values["damaged_rewritten_whole"] == "1", out
     # a refused cached blob falls back to a plain create and the store is rewritten with this run's blobs
@@ -61,6 +62,22 @@ def test_the_store_warms_the_next_run_and_survives_damage(work):
     assert values["truncated_ok"] == "1" and values["foreign_ok"] == "1" and values["foreign_rewritten_whole"] == "1", out
     if values["blobs_supported"] == "1":
         assert values["second_cached_blobs"] == "2", out
+
+
+def test_headless_devices_leave_the_display_cache_alone():
+    device = DX12 / "Device.cpp"
+    hardware = code(device, "HRESULT Create(IDXGIAdapter1*")
+    server = code(device, "HRESULT CreateHeadless(")
+    assert "PipelineStore(" in hardware
+    assert "PipelineStore(" not in server and "nullptr" in server
+    assert "PipelineStore(" not in code(device, "HRESULT open(IUnknown*")
+
+
+def test_read_only_warmup_drops_file_and_extra_pso_references_before_waiting():
+    worker = code(PIPELINES, "void Pipelines::Cache::Run()")
+    assert worker.index("RunStore();") < worker.index("Linger();")
+    warm = code(PIPELINES, "void Pipelines::Cache::RunStore()")
+    assert "Bytes file;" in warm and "std::vector<Warmed> again;" in warm and "Linger(" not in warm
 
 
 def test_an_existing_pipeline_is_found_without_a_lock_and_the_frame_never_waits():
@@ -91,6 +108,7 @@ ROUND_TRIP = r"""
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -369,6 +387,19 @@ int main()
     }
     CHECK(Whole());
     const auto good = Load();
+    // A second instance may use the warmed records but cannot open the writer.
+    HANDLE other = CreateFileA(store, GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    CHECK(other != INVALID_HANDLE_VALUE);
+    {
+        dx12::native::Pipelines cache;
+        CHECK(SUCCEEDED(cache.Initialize(device.Get(), store)));
+        Settle();
+        stats = {};
+        CHECK(use(cache, nullptr));
+        std::printf("readonly_hits=%u\n", stats.storeHits);
+    }
+    CHECK(CloseHandle(other));
+    std::printf("readonly_unchanged=%d\n", int(Load() == good));
     {
         // A flipped byte inside the second record's payload.
         auto damaged = good;
