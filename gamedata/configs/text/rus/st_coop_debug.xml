@@ -883,4 +883,28 @@
 	<string id="st_coop_dbg_err_bad_destination">
 		<text>Эта точка больше недоступна на выбранной карте.</text>
 	</string>
+	<string id="st_coop_dbg_pick_back">
+		<text>Назад</text>
+	</string>
+	<string id="st_coop_dbg_pick_clear">
+		<text>Сбросить</text>
+	</string>
+	<string id="st_coop_dbg_pick_default">
+		<text>Обычный переход</text>
+	</string>
+	<string id="st_coop_dbg_pick_plain">
+		<text>Без обвесов</text>
+	</string>
+	<string id="st_coop_dbg_pick_go">
+		<text>К точке</text>
+	</string>
+	<string id="st_coop_dbg_pick_issue">
+		<text>Выдать с обвесами</text>
+	</string>
+	<string id="st_coop_dbg_pick_travel">
+		<text>Точка назначения</text>
+	</string>
+	<string id="st_coop_dbg_pick_addons">
+		<text>Обвесы</text>
+	</string>
 </string_table>

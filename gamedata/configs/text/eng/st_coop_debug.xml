@@ -883,4 +883,28 @@
 	<string id="st_coop_dbg_err_bad_destination">
 		<text>This destination is no longer available on the selected map.</text>
 	</string>
+	<string id="st_coop_dbg_pick_back">
+		<text>Back</text>
+	</string>
+	<string id="st_coop_dbg_pick_clear">
+		<text>Reset</text>
+	</string>
+	<string id="st_coop_dbg_pick_default">
+		<text>Default arrival</text>
+	</string>
+	<string id="st_coop_dbg_pick_plain">
+		<text>No add-ons</text>
+	</string>
+	<string id="st_coop_dbg_pick_go">
+		<text>Travel to point</text>
+	</string>
+	<string id="st_coop_dbg_pick_issue">
+		<text>Give with add-ons</text>
+	</string>
+	<string id="st_coop_dbg_pick_travel">
+		<text>Destination</text>
+	</string>
+	<string id="st_coop_dbg_pick_addons">
+		<text>Add-ons</text>
+	</string>
 </string_table>
