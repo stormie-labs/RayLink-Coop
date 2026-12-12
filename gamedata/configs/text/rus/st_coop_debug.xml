@@ -778,4 +778,46 @@
 	<string id="st_coop_dbg_help_window">
 		<text>Окно: двигается за заголовок, размер меняется за края и угол; «Вид» справа вверху: прозрачность, размытие, плотность и вопросы перед разрушительным. Всё хранится только на этом компьютере. Пока окно открыто, клавиши работают только в нём: игра и её привязки клавиш получают их снова после закрытия.</text>
 	</string>
+	<string id="st_coop_dbg_a_profile">
+		<text>Персонаж</text>
+	</string>
+	<string id="st_coop_dbg_profile_faction">
+		<text>Своя группировка</text>
+	</string>
+	<string id="st_coop_dbg_profile_goodwill">
+		<text>Отношение выбранной группировки к вам</text>
+	</string>
+	<string id="st_coop_dbg_profile_rank">
+		<text>Ранг</text>
+	</string>
+	<string id="st_coop_dbg_profile_reputation">
+		<text>Личная репутация</text>
+	</string>
+	<string id="st_coop_dbg_profile_apply">
+		<text>Задать</text>
+	</string>
+	<string id="st_coop_dbg_profile_join">
+		<text>Сменить группировку</text>
+	</string>
+	<string id="st_coop_dbg_profile_current">
+		<text>Сейчас  %s     Выбрано  %s</text>
+	</string>
+	<string id="st_coop_dbg_profile_value">
+		<text>%s   ·   %d</text>
+	</string>
+	<string id="st_coop_dbg_profile_range">
+		<text>Введите целое число от %d до %d</text>
+	</string>
+	<string id="st_coop_dbg_done_rank">
+		<text>Изменение ранга одобрено</text>
+	</string>
+	<string id="st_coop_dbg_done_reputation">
+		<text>Изменение репутации одобрено</text>
+	</string>
+	<string id="st_coop_dbg_done_goodwill">
+		<text>Личное отношение группировки изменено</text>
+	</string>
+	<string id="st_coop_dbg_done_faction">
+		<text>Своя группировка изменена</text>
+	</string>
 </string_table>
