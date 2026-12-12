@@ -64,6 +64,7 @@
 	Host:      give(peer, section, cond) -> true when an item was created in that player's character
 	           teleport(peer, pos)   fx_sound(path) fx_cam(anm, id, loop) fx_stop_cam(id)
 	Data:      ser(v) -> string | nil, why     deser(str) -> value | nil, why   (no code is ever loaded)
+	           proven_same(a, b, depth, used) -> pairs | false   a and b travel as one value through ser, proven without it
 	           pack(...) -> { n = count, ... }   the arguments of a call, nils included
 	Text:      text(id, fallback)  hud(id, fallback)
 --]]
@@ -1037,6 +1038,34 @@ function ser(v)
 	local ok, why = ser_into(v, out, 0, { n = 0 })
 	if not ok then return nil, why end
 	return table_concat(out)
+end
+
+-- Proves `a` and `b` travel as the same value through ser, whatever order pairs walks them in, without serializing
+-- either: numbers (not NaN), strings, booleans and tables of them under ser's bounds. depth, used: where `a` sits in a
+-- value being proven and the pairs counted so far (0, 0 for a whole value). -> the pairs counted, or false when equality
+-- is not proven (a difference, or what ser would drop or refuse: another type, a NaN, a key of another type, the bounds);
+-- the caller then compares ser's strings.
+function proven_same(a, b, depth, used)
+	local ta = type(a)
+	if ta ~= "table" then
+		return (ta == "string" or ta == "boolean" or (ta == "number" and a == a)) and a == b and used
+	end
+	if type(b) ~= "table" or depth >= MAX_DEPTH then return false end
+	local keys = 0
+	for k, x in pairs(a) do
+		local tk = type(k)
+		if tk ~= "number" and tk ~= "string" and tk ~= "boolean" then return false end
+		used = used + 1
+		if used > MAX_ITEMS then return false end
+		used = proven_same(x, rawget(b, k), depth + 1, used)
+		if not used then return false end
+		keys = keys + 1
+	end
+	for _ in pairs(b) do
+		keys = keys - 1
+		if keys < 0 then return false end
+	end
+	return keys == 0 and used
 end
 
 function deser(str)

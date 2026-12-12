@@ -9,7 +9,7 @@ S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
 S10|engine/src/xrGame/coop/coop_objects.cpp|@lines|3236
-S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2358
+S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2353
 S10|engine/src/xrGame/coop/coop_survival.cpp|@lines|2222
 S10|engine/src/xrGame/coop/coop_sync_api.cpp|@lines|2193
 S10|engine/src/xrGame/coop/srv/coop_levels_xfer.cpp|@lines|2594
@@ -2133,6 +2133,8 @@ S26|engine/src/xrGame/alife_graph_registry.cpp|@added|21
 S26|engine/src/xrGame/alife_group_abstract.cpp|@added|2
 S26|engine/src/xrGame/alife_monster_detail_path_manager.cpp|@added|5
 S26|engine/src/xrGame/alife_monster_detail_path_manager.h|@added|1
+# Allowed by the lead: add and remove move coop.name_generation (one-line CPP-14 hooks) and include its header.
+S26|engine/src/xrGame/alife_object_registry_inline.h|@added|3
 S26|engine/src/xrGame/alife_online_offline_group.cpp|@added|50
 S26|engine/src/xrGame/alife_simulator.cpp|@added|4
 S26|engine/src/xrGame/alife_simulator_base.cpp|@added|6
@@ -2259,6 +2261,8 @@ S26|engine/src/xrServerEntities/script_engine_export.cpp|@added|2
 S26|engine/src/xrServerEntities/script_ini_file_script.cpp|@added|23
 S26|engine/src/xrServerEntities/script_process.cpp|@added|2
 S26|engine/src/xrServerEntities/script_storage.cpp|@added|24
+# Allowed by the lead: set_name_replace moves coop.name_generation (a one-line CPP-14 hook) and includes its header.
+S26|engine/src/xrServerEntities/xrServer_Object_Base.h|@added|2
 S26|engine/src/xrServerEntities/xrServer_Objects_ALife_Monsters.h|@added|13
 S26|engine/src/xrSound/Sound.h|@added|9
 S26|engine/src/xrSound/SoundRender_Core.cpp|@added|31

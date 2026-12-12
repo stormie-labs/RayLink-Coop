@@ -54,6 +54,15 @@ local function engine(w, with_serial)
 		return last ~= nil and last ~= false and last > tick
 	end
 	w.coop.release_serial = with_serial and function() count("coop.release_serial") return e.serial end or nil
+	-- The engine's name generation (counted above) reads no entity per call: the harness's model of it reads the names
+	-- natively.
+	local generation = w.coop.name_generation
+	w.coop.name_generation = with_serial and function()
+		e.in_snapshot = true
+		local n = generation()
+		e.in_snapshot = false
+		return n
+	end or nil
 	w.coop.inventory_item_names = function(actor_id, ids, names)
 		count("coop.inventory_item_names")
 		e.in_snapshot = true
@@ -294,6 +303,9 @@ for _, name in ipairs(modes.names()) do
 				c(t, "alife"), c(t, "sim:object"), c(t, "se:name")))
 		check(c(t, "coop.inventory_item_names") == 1 and c(t, "obj:name") == 0 and c(t, "obj:id") == 0,
 			"one native inventory snapshot supplies every id and current server name")
+		check(c(t, "coop.release_serial") <= 1 and c(t, "coop.name_generation") <= 1,
+			string.format("the engine's counts are read once a frame, not per item (%d, %d)", c(t, "coop.release_serial"),
+				c(t, "coop.name_generation")))
 		local tp = calls(still)
 		check(c(tp, "coop.released_after") == N and c(tp, "coop.inventory_item_names") == 1,
 			string.format("an engine without the count: coop.released_after for every item, as before (%d)",
