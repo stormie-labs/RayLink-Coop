@@ -138,6 +138,14 @@ local function run(split)
 	A.env.coop_debug_client.on_order({k = "profile", field = "rank", value = 9999, cid = CHAR_B}, 0)
 	check(A.actor._score == 14000, "foreign peer and stale character ignored")
 	check(not Hm.env.coop_faction.change_personal(1, CHAR_B, "bandit"), "peer must own the character")
+	local restore_faction = A.env.gameplay_disguise.update_default
+	A.env.gameplay_disguise.update_default = function() end
+	check(command(1, "faction", nil, "bandit") and comm(A) == "actor_stalker", "a refused client change leaves the actor unchanged")
+	A.env.gameplay_disguise.update_default = restore_faction
+	NOW = NOW + 15000
+	fire(A, "actor_on_update")
+	pump()
+	check(comm(A) == "actor_bandit", "ordinary faction sync repairs a missed personal update")
 	check(command(1, "faction", nil, "bandit") and comm(A) == "actor_bandit" and comm(B) == "actor_stalker"
 		and comm(Hm) == "actor_stalker" and Hm.env.coop_faction.faction_of(1) == "bandit",
 		"personal faction applied and recorded without moving the group")
@@ -155,6 +163,11 @@ local function run(split)
 		fire(Hm, "save_state", Hm.storage_state)
 		check(Hm.storage_state.coop_personal_factions.chars[CHAR_A] == "bandit", "saved choice is keyed by character")
 		check(command(0, "rank", 600) and Hm.actor._score == 600, "host changes own rank")
+		local restore_host = Hm.env.gameplay_disguise.update_default
+		Hm.env.gameplay_disguise.update_default = function() end
+		check(not command(0, "faction", nil, "bandit") and Hm.env.coop_faction.faction_of(0) == "stalker",
+			"an unapplied host faction does not change the save")
+		Hm.env.gameplay_disguise.update_default = restore_host
 		check(command(0, "faction", nil, "bandit") and comm(Hm) == "actor_bandit" and comm(B) == "actor_stalker"
 			and Hm.env.coop_faction.group_faction() == "stalker" and Hm.env.coop_faction.faction_of(2) == "stalker",
 			"host changes own faction without changing group or other players")
