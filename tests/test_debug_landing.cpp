@@ -41,6 +41,26 @@ TEST(debug_landing_moves_as_little_as_possible_and_keeps_clear_of_a_campfire)
 	CHECK(to.x * to.x + to.z * to.z >= kCampClearance * kCampClearance);
 }
 
+TEST(debug_landing_an_active_ticket_cannot_be_replaced_during_a_vote)
+{
+	Ticket t;
+	arrival::Point to;
+	bool camp = false;
+	CHECK(t.arm(9, {1.f, 2.f, 3.f}, true, 1));
+	CHECK(t.busy(2));
+	CHECK(!t.arm(9, {9.f, 8.f, 7.f}, false, 2));
+	CHECK(!t.arm(10, {9.f, 8.f, 7.f}, false, 3));
+	CHECK(t.take(9, true, 4, to, camp));
+	CHECK_EQ(to.z, 3.f);
+	CHECK(camp);
+	CHECK(!t.busy(5));
+	CHECK(t.arm(10, {9.f, 8.f, 7.f}, false, 5));
+	CHECK(!t.busy(5 + kLifetimeMs));
+	CHECK(t.arm(11, {7.f, 8.f, 9.f}, true, 5 + kLifetimeMs));
+	CHECK(t.take(11, true, 6 + kLifetimeMs, to, camp));
+	CHECK_EQ(to.z, 9.f);
+}
+
 TEST(debug_landing_transfer_expires_and_cannot_replay_or_follow_another_trip)
 {
 	Ticket t;

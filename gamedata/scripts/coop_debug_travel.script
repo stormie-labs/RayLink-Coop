@@ -163,10 +163,14 @@ local POSITION_TOLERANCE = 1.5
 local serial = 0
 
 local function feedback(id, kind)
-	local text = caption(id)
+	local text = id == "busy" and coop_debug_client.error_text(id) or caption(id)
 	coop_debug_client.add_line(text, kind)
-	local hud = rawget(_G, "coop_economy_core")
+	local hud = coop_util.module("coop_economy_core")
 	if hud and hud.tip then pcall(hud.tip, text) end
+end
+
+function refuse_busy()
+	feedback("busy", "err")
 end
 
 local function place(x, y, z, camp)
@@ -202,8 +206,16 @@ function on_order(t)
 	if type(t.gv) ~= "number" or t.gv < 0 or t.gv >= 65535 or t.gv % 1 ~= 0 then
 		return feedback("unavailable", "err")
 	end
+	-- A reliable event can outlive its sender's view of this client. Only the
+	-- same player in the same world on the original map can start this trip.
+	local actor = db and db.actor
+	if not actor or not actor:alive() or t.cid ~= coop_debug_client.host_id(actor)
+		or t.epoch ~= coop.world_epoch() or t.origin ~= coop_util.level_of_gvid(actor:game_vertex_id())
+		or t.map ~= coop_util.level_of_gvid(t.gv) or (t.origin == t.map) ~= (level.name() == t.name) then
+		return feedback("unavailable", "err")
+	end
+	serial = serial + 1
 	if level.name() == t.name then
-		api.cancel_landing()
 		return place(t.x, t.y, t.z, t.camp)
 	end
 	local graph = game_graph()
@@ -239,8 +251,11 @@ end
 
 function state_changed(on)
 	if on then
+		if current and current.reason then reset() end
 		arrive()
 	else
+		serial = serial + 1
+		loading = false
 		reset()
 	end
 end
