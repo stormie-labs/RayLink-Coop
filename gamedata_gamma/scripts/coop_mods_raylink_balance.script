@@ -1,0 +1,25 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - RayLink Balance (gamma_party_balance, gamma_party_balance_mcm, zz_gamma_party_hooks): the party balance as a mod
+	of its own (gamedata_gamma\scripts\coop_mods_raylink_balance.script)
+
+	The engine has that balance built in: coop_game_balance, chosen with the world (the co-op new world screen, the launcher's world of
+	a server). The mod scales the same quest money and the same restocks by its own MCM values on the process that runs them; with the
+	built-in one on as well a reward would be scaled twice. The mod is a player's own choice, installed by hand: where its script is on
+	disk, the built-in balance steps aside on this process (coop_game_balance.step_aside: a line in the log and in coop_status). Nothing
+	of the mod is wrapped or changed, and the mod is made networked as any other mod.
+--]]
+
+local MOD_SCRIPT = "gamma_party_balance"
+
+local function present()
+	local ok, fs = pcall(getFS)
+	local found = ok and fs and fs:exist("$game_scripts$", MOD_SCRIPT .. ".script")
+	return found ~= nil and found ~= false
+end
+
+function on_game_start()
+	if present() then coop_game_balance.step_aside("RayLink Balance (" .. MOD_SCRIPT .. ".script)") end
+end
+
+_test = { present = present }

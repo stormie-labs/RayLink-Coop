@@ -95,8 +95,8 @@ TEST(world_gate_snapshots_and_stale_news_are_dropped_not_kept)
 {
 	// What the sender repeats, or what is stale when the world is back, is never kept: the live crash was one of these.
 	for (Msg m : {Msg::PlayerState, Msg::PlayerVitals, Msg::PlayerEquip, Msg::PlayerShot, Msg::PlayerHit,
-	         Msg::EntitySnapshot, Msg::EntitySound, Msg::EntityState, Msg::ZoneState, Msg::MoneyBalance,
-	         Msg::DeathMarker, Msg::WorldLoaded, Msg::TransitionVote, Msg::VoiceRadioTrunk})
+	         Msg::VoiceRadioState, Msg::VoiceRadioSync, Msg::VoiceRadioUp, Msg::VoiceRadioDown, Msg::EntitySnapshot, Msg::EntitySound, Msg::EntityState, Msg::ZoneState, Msg::MoneyBalance,
+	         Msg::DeathMarker, Msg::WorldLoaded, Msg::TransitionVote})
 	{
 		CHECK(need_of(m) == Need::Drop);
 		CHECK(decide(need_of(m), World::Hole) == Act::Drop);
@@ -110,7 +110,7 @@ TEST(world_gate_requests_wait_on_the_host_and_are_dropped_on_a_client)
 	for (Msg m : {Msg::ReqSpawn, Msg::ReqDestroy, Msg::ReqTake, Msg::ReqDrop, Msg::ReqTransfer, Msg::ReqUse, Msg::ReqHit,
 	         Msg::ReqMoney, Msg::ReqContainer, Msg::ReqItemEvent, Msg::ReqLaunch, Msg::TradeOp, Msg::DialogLock,
 	         Msg::ItemState, Msg::EntityEvent, Msg::PlayerWounded, Msg::PlayerRevive, Msg::NewCharacter,
-	         Msg::CheckpointClaim, Msg::RestRequest, Msg::StateDumpRequest, Msg::IdLease, Msg::IdLeaseAck,
+	         Msg::CheckpointClaim, Msg::RestRequest, Msg::StateDumpRequest, Msg::IdLease, Msg::IdLeaseAck, Msg::IdLeaseKeep,
 	         Msg::EntitySpawn, Msg::EntityDestroy, Msg::EntitySwitch, Msg::EntityParent, Msg::EntityDied,
 	         Msg::EntityLocal, Msg::EntityVisual})
 	{

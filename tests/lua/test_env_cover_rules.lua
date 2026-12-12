@@ -58,6 +58,13 @@ check(directions and #directions == 109, "real Dynamic Emission Cover builds 109
 ini_file = function() return {} end
 utils_data = { collect_section = function() return {} end }
 local real_tb = load_module(real_script("TB_Coordinate_Based_Safe_Zones"))
+-- The zones as a session has them: the mod's adapter keeps them under the module names the verdict reads.
+do
+    local adapter = load_module("gamedata_gamma/scripts/coop_mods_tb_safe_zones.script")
+    adapter.coop_mods_core = load_module("gamedata/scripts/coop_mods_core.script")
+    check(adapter._test.expose_zones(real_tb, "tb_coordinate_based_safe_zones"),
+        "the build's TB zones reach the verdict through the adapter")
+end
 local modes = dofile("tests/lua/support/modes.lua")
 coop_mode = load_module("gamedata/scripts/coop_mode.script")
 local now, active, surge, psi, sm_started, pm_started, map, objects, rows, calls, config

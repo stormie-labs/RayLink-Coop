@@ -439,19 +439,55 @@ check(Hm.objects[ua.id] == nil and Hm.objects[ub.id] == nil, "[G004] co-op: the 
 check(n1 - n0 == 1 and g1 - g0 == 180, "[G004] co-op: the client is paid once (180 RU), got " .. tostring(g1 - g0))
 check(wait_scans == 0, "[G004] co-op: waiting for moved items does not walk the host's inventory, walks " .. tostring(wait_scans))
 
-print("== [G004] co-op: the client's patches land later than the wait; the host's own, not chosen, stay with him")
+-- B1046: the task's other effects (the stash, the goodwill) are paid at the hand-over; a payment that ran without the items on
+-- their way left the player with those, his items back and no money.
+print("== [B1046] co-op: the client's patches land 4 s after the move: they are taken and paid, the host's own stay")
+clear_co()
+fetch_task(Hm, "fetch_slow_mv", "patch_mlr_freedom", 2)
+local skeep1, skeep2 = Hm.give_item(Hm.actor, "patch_mlr_freedom"), Hm.give_item(Hm.actor, "patch_mlr_freedom")
+local slow1, slow2 = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
+g0, n0 = granted(Hm, 1)
+Hm.defer, Hm.defer_ms = true, 4000
+hand_over(Hm, "fetch_slow_mv", 1)
+settle(CO, 4500)
+check(queued(Hm, "fetch_slow_mv") and granted(Hm, 1) == g0, "[B1046] co-op: the payment waits for the patches on their way")
+settle(CO, 1500)
+Hm.defer, Hm.defer_ms = false, nil
+g1, n1 = granted(Hm, 1)
+check(Hm.objects[slow1.id] == nil and Hm.objects[slow2.id] == nil, "[B1046] co-op: both of the client's patches are taken")
+check(n1 - n0 == 1 and g1 - g0 == 180, "[B1046] co-op: the client is paid once (180 RU), got " .. tostring(g1 - g0))
+check(Hm.objects[skeep1._id] ~= nil and Hm.objects[skeep2._id] ~= nil and Hm.count(Hm.actor, "patch_mlr_freedom") == 2,
+	"[B1046] co-op: the host keeps his own two")
+check(Hm.env.coop_quests_fetch.late_count() == 0 and not has_log(Hm, "did not all reach"),
+	"[B1046] co-op: nothing is left to follow, nothing is said missing")
+
+print("== [B1046] co-op: the host's process stands still past the wait right after a hand-over: the client's answer still counts")
+clear_co()
+fetch_task(Hm, "fetch_stall", "medkit", 1)
+local stall_mk = client_item("medkit")
+g0, n0 = granted(Hm, 1)
+hand_over(Hm, "fetch_stall", 1)
+NOW = NOW + 3500 -- no frame meanwhile: the ask has not left this process
+process(Hm) -- the first frame after the stall runs the time events before the network's
+settle(CO, 1500)
+g1, n1 = granted(Hm, 1)
+check(Hm.objects[stall_mk.id] == nil and n1 - n0 == 1 and g1 - g0 == 270,
+	"[B1046] co-op: after the stall his answer comes, his medkit is taken, he is paid 270 RU, got " .. tostring(g1 - g0))
+check(not has_log(Hm, "no fresh belt report"), "[B1046] co-op: the stall is no missing answer")
+
+print("== [G004] co-op: the client's patches land later than a move can take; the host's own, not chosen, stay with him")
 clear_co()
 fetch_task(Hm, "fetch_late_mv", "patch_mlr_freedom", 2)
 local keep1, keep2 = Hm.give_item(Hm.actor, "patch_mlr_freedom"), Hm.give_item(Hm.actor, "patch_mlr_freedom")
 local late1, late2 = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
-Hm.defer, Hm.defer_ms = true, 4000
+Hm.defer, Hm.defer_ms = true, 65000
 hand_over(Hm, "fetch_late_mv", 1)
-settle(CO, 4500)
+settle(CO, 63500)
 check(not queued(Hm, "fetch_late_mv"), "[G004] co-op: the hand-over does not wait for ever")
 check(has_log(Hm, "did not all reach"), "[G004] co-op: the host says the moved items did not arrive in time")
 check(Hm.objects[keep1._id] ~= nil and Hm.objects[keep2._id] ~= nil,
 	"[G004] co-op: none of the host's own patches is taken in place of the client's")
-settle(CO, 1500)
+settle(CO, 3000)
 Hm.defer, Hm.defer_ms = false, nil
 -- the decider's tick (coop_route.every while something is followed)
 Hm.env.coop_quests_fetch.return_late()
@@ -684,11 +720,12 @@ check(#CARRIED[501] == 0, "[G004] server: both patches left his record")
 check(W.count(W.actor, "patch_mlr_freedom") == 0, "[G004] server: none of them is left with the world server's actor")
 check(sn1b - sn1 == 1 and s1b - s1 == 180, "[G004] server: he is paid once (180 RU), got " .. tostring(s1b - s1))
 
-print("== [G004] server: a player's patch lands later than the wait; the world server's own stays")
+print("== [G004] [B1046] server: a player's patch lands 4 s after the move: taken and paid; the world server's own stays")
 clear_srv()
 fetch_task(W, "fetch_late_s", "patch_mlr_freedom", 1)
 local w_own = W.give_item(W.actor, "patch_mlr_freedom")
 player_item(P1, 501, "patch_mlr_freedom")
+local ws0, wn0 = granted(W, 1)
 W.defer, W.defer_ms = true, 4000
 hand_over(W, "fetch_late_s", 1)
 settle(SRV, 1100)
@@ -701,6 +738,23 @@ check(w_wait_scans <= 14, "[G004] server: waiting for a record's new item walks 
 	.. tostring(w_wait_scans))
 settle(SRV, 1500)
 W.defer, W.defer_ms = false, nil
+local ws1, wn1 = granted(W, 1)
+check(#CARRIED[501] == 0 and W.count(W.actor, "patch_mlr_freedom") == 1 and W.objects[w_own._id] ~= nil,
+	"[B1046] server: his patch is taken once it lands, the world server keeps only its own")
+check(wn1 - wn0 == 1 and ws1 - ws0 == 90, "[B1046] server: he is paid once (90 RU), got " .. tostring(ws1 - ws0))
+
+print("== [B1046] server: the world server stands still past the wait right after a hand-over: the player's answer still counts")
+clear_srv()
+fetch_task(W, "fetch_stall_s", "bread", 1)
+local stall_b = player_item(P1, 501, "bread")
+ws0, wn0 = granted(W, 1)
+hand_over(W, "fetch_stall_s", 1)
+NOW = NOW + 3500 -- no frame meanwhile: the ask has not left this process
+process(W) -- the first frame after the stall runs the time events before the network's
+settle(SRV, 1500)
+ws1, wn1 = granted(W, 1)
+check(not carries(501, stall_b._id) and wn1 - wn0 == 1 and ws1 - ws0 == 90,
+	"[B1046] server: after the stall his answer comes, his bread is taken, he is paid 90 RU, got " .. tostring(ws1 - ws0))
 
 print("== [G004] server: two players hand over one section in one frame, their new items land a frame later")
 clear_srv()

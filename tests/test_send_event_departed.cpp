@@ -189,16 +189,20 @@ void expect(bool ok, const char* failure)
 	}
 }
 
-void refused(PeerId id, u64 now, bool recent)
+// left_ms: how long ago the player left, as the line of an event to a player who is not there names it; -1: this session did
+// not see him leave.
+void refused(PeerId id, u64 now, bool recent, long long left_ms = -1)
 {
 	mgr().now = now;
 	lines.clear();
 	lua_State args{lua_Number(id)};
 	expect(script::l_send_event(&args) == 2 && !args.result && args.reason == "no such player",
 	    "a missing player must return false, no such player");
+	const std::string absent = "! [coop] coop.send_event 'test.event' to #" + std::to_string(id) + " refused: no such player (" +
+	    (left_ms >= 0 ? "he left " + std::to_string(left_ms) + " ms ago)" : std::string("this session did not see him leave)"));
 	const std::string expected = recent
 	    ? "[coop] coop.send_event refused: player #" + std::to_string(id) + " recently left (test.event)"
-	    : "! [coop] coop.send_event refused: no such player";
+	    : absent;
 	if (lines.size() == 1 && lines.front() != expected)
 		std::fprintf(stderr, "got %s\n", lines.front().c_str());
 	expect(lines.size() == 1 && lines.front() == expected, expected.c_str());
@@ -239,7 +243,7 @@ void coop_disconnect()
 	departure(1, 0, "disconnected");
 	refused(1, 0, true);
 	refused(1, 999, true);
-	refused(1, 1000, false);
+	refused(1, 1000, false, 1000);
 	refused(2, 1000, false);
 	status("refused sends 4 (recent departures 2)");
 }
@@ -250,7 +254,7 @@ void server_level_departure()
 	departure(id, 1000, "he is not on this level any more: moved");
 	refused(id, 1000, true);
 	refused(id, 1999, true);
-	refused(id, 2000, false);
+	refused(id, 2000, false, 1000);
 	refused(id, 999, false);
 	refused(1, 1100, false);
 	status("refused sends 5 (recent departures 2)");
@@ -424,6 +428,7 @@ fs::path build_slice()
 		{
 			functions << definition(source, head) << '\n';
 		}
+		functions << definition(source, "s64 left_ms(") << '\n';
 		if (source.find("bool recently_left(") != std::string::npos)
 		{
 			functions << definition(source, "bool recently_left(") << '\n';

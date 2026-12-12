@@ -1005,7 +1005,7 @@ TEST(limits_voice_live_stream_and_spam_budget)
 	const auto* rule = coop::limits::client_rule(Msg::VoiceFrame);
 	CHECK(rule != nullptr);
 	if (!rule) return;
-	CHECK_EQ(rule->burst, 20u);
+	CHECK_EQ(rule->burst, 64u);
 	CHECK_EQ(rule->refill_ms, 20u);
 	HostBucket host{double(rule->burst), double(rule->refill_ms)};
 	uint64_t last = 0;
@@ -1018,6 +1018,14 @@ TEST(limits_voice_live_stream_and_spam_budget)
 		if (sent >= 4980 && sent < 5280) arrival = 5340;
 		last = std::max(last, arrival);
 		if (!host.take(last)) ++dropped;
+	}
+	CHECK_EQ(dropped, 0u);
+	// The speaker's game stalls for a second (a level he loads next to, a hitch): his 50 frames arrive at once and pass.
+	HostBucket stall{double(rule->burst), double(rule->refill_ms)};
+	for (uint64_t frame = 0; frame < 100; ++frame)
+	{
+		const uint64_t arrival = frame < 50 ? 1000 : 1000 + (frame - 49) * 20;
+		if (!stall.take(arrival)) ++dropped;
 	}
 	CHECK_EQ(dropped, 0u);
 	HostBucket spam{double(rule->burst), double(rule->refill_ms)};

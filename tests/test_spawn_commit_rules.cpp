@@ -112,5 +112,80 @@ TEST(spawn_commit_failure_names_its_cause)
 	CHECK_EQ(std::string(sc::why_text(sc::Why::Dropped)), std::string("dropped before spawn"));
 	CHECK_EQ(std::string(sc::why_text(sc::Why::Timeout)), std::string("no local answer in time"));
 	CHECK_EQ(std::string(sc::why_text(sc::Why::Lost)), std::string("body gone"));
+	CHECK_EQ(std::string(sc::why_text(sc::Why::Offline)), std::string("taken offline alone"));
 	CHECK_EQ(std::string(sc::why_text(sc::Why::None)), std::string("unknown"));
+}
+
+// A member with no attempt of its own and no body: online, its body went; offline inside its online squad, something switched it
+// offline alone after the squad's switch brought it online (the stock never does: members go with their squad).
+TEST(spawn_commit_member_without_attempt_names_whether_it_was_taken_offline)
+{
+	CHECK(sc::missing_body(true) == sc::Why::Lost);
+	CHECK(sc::missing_body(false) == sc::Why::Offline);
+}
+
+// A squad whose switch rolls back waits before its next one, twice as long each time it rolls back again, up to a cap; the first
+// rollback of a run is said, the rest are counted. Co-op: the host decides its squads; Server: the map server of their level.
+TEST(spawn_commit_squad_rolled_back_again_is_held_back_with_a_bounded_backoff)
+{
+	CHECK_EQ(sc::hold_ms(0), uint64_t{0});
+	CHECK_EQ(sc::hold_ms(1), sc::kHoldFirstMs);
+	CHECK_EQ(sc::hold_ms(2), 2 * sc::kHoldFirstMs);
+	CHECK_EQ(sc::hold_ms(3), 4 * sc::kHoldFirstMs);
+	CHECK_EQ(sc::hold_ms(64), sc::kHoldMaxMs);
+	CHECK_EQ(sc::hold_ms(0xffffffffu), sc::kHoldMaxMs);
+	for (uint32_t n = 1; n < 40; ++n)
+	{
+		CHECK(sc::hold_ms(n) <= sc::hold_ms(n + 1));
+		CHECK(sc::hold_ms(n) <= sc::kHoldMaxMs);
+	}
+	for (const char* kind : {"coop_host", "map_server"})
+	{
+		t::FakeMode mode(t::mode_case(kind));
+		REQUIRE(sc::tracks(true, mode.decides_here(), false)); // this process decides the squad's commit and its next switch
+		sc::Hold hold;
+		CHECK(!hold.holds(0)); // a squad that never rolled back switches by the stock rules
+		const uint64_t start = 5000;
+		CHECK(hold.rolled_back(start)); // the first rollback of the run: said
+		CHECK(hold.holds(start));
+		CHECK(hold.holds(start + sc::kHoldFirstMs - 1));
+		CHECK(!hold.holds(start + sc::kHoldFirstMs));
+		uint64_t now = start + sc::kHoldFirstMs;
+		for (uint32_t again = 2; again <= 12; ++again)
+		{
+			CHECK(!hold.rolled_back(now)); // counted, not said
+			CHECK_EQ(hold.rollbacks, again);
+			CHECK(hold.holds(now + sc::hold_ms(again) - 1));
+			CHECK(!hold.holds(now + sc::hold_ms(again)));
+			now += sc::hold_ms(again);
+		}
+		CHECK_EQ(hold.until - (now - sc::hold_ms(12)), sc::kHoldMaxMs); // capped: never longer than kHoldMaxMs
+		hold.rollbacks = 0xffffffffu;
+		CHECK(!hold.rolled_back(now)); // the count saturates, the run is never said again
+		CHECK_EQ(hold.rollbacks, 0xffffffffu);
+		CHECK_EQ(hold.until, now + sc::kHoldMaxMs);
+	}
+	static_assert(sc::kHeldSquadsMax > 0, "the book of held squads has a bound (BUG-6)");
+}
+
+// B1100: R_ASSERT(m_bOnline) in CSE_ALifeOnlineOfflineGroup::switch_offline. The rollback of a squad switches it offline by
+// the stock path only while it is online; one switched offline meanwhile is left as it is (and the line says so). The online
+// squad of the normal path is undone exactly as before. Co-op: the host decides its squads; Server: the map server of their level.
+TEST(spawn_commit_rollback_of_a_squad_switched_offline_meanwhile_does_not_switch_it_again)
+{
+	for (const char* kind : {"coop_host", "map_server"})
+	{
+		t::FakeMode mode(t::mode_case(kind));
+		REQUIRE(sc::tracks(true, mode.decides_here(), false)); // this process decides the squad's commit
+		CHECK(sc::undo_of(sc::Action::Rollback, true) == sc::Undo::Offline);
+		CHECK(sc::undo_of(sc::Action::RollbackAndPublishOffline, true) == sc::Undo::OfflineAndPublish);
+		CHECK(sc::undo_of(sc::Action::Rollback, false) == sc::Undo::AlreadyOffline);
+		CHECK(sc::undo_of(sc::Action::RollbackAndPublishOffline, false) == sc::Undo::AlreadyOffline);
+		for (bool online : {true, false})
+		{
+			CHECK(sc::undo_of(sc::Action::PublishOnline, online) == sc::Undo::None);
+			CHECK(sc::undo_of(sc::Action::Ignore, online) == sc::Undo::None);
+			CHECK(sc::undo_of(sc::Action::Wait, online) == sc::Undo::None);
+		}
+	}
 }

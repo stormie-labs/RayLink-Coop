@@ -18,6 +18,11 @@
 		                          and when a player's mirror takes up an emission that runs:
 		                            "surge_enter"(sm, sec)    before its first update (stock seconds since the start)
 		                            "surge_entered"(sm, sec)  after it
+		set_surge_schedule(fn)    the adapter of a mod whose emission manager keeps its own stage timeline: fn(sm) -> the
+		                          timeline of that manager ({ stages, quakes, quake_end }, see STOCK_SURGE) or nil for the
+		                          stock's; one supplier, false if there is one already
+		taking_up_late() -> bool  a mirror's first update runs for an emission it took up past its beginning: the
+		                          beginning's one-shots (a mod's own as well) are over, any process
 		mirrors_surge() -> bool   the world's emission runs in this process's mirror
 		reaches_here() -> bool    the world's emission and psi storm reach this map
 		print_status()            the coop_status lines
@@ -72,6 +77,10 @@ end
 
 function mirrors_surge()
 	return env_cl.s == true
+end
+
+function taking_up_late()
+	return env_cl.taking_up_late == true
 end
 
 local function surge_mgr()
@@ -193,10 +202,15 @@ local function install_judge_hooks()
 	end
 end
 
+-- An emission or a psi storm makes the voice's radios hop (coop_voice_relay.cpp); the engine takes it where a level is led.
+local function radio_events(emission, psi_storm)
+	if api.voice_radio_set_events then api.voice_radio_set_events(emission, psi_storm) end
+end
+
 local function world_env_tick()
 	local s_on, s_gs = env_phase(surge_mgr())
 	local p_on, p_gs = env_phase(psi_mgr())
-	if api.voice_radio_set_events then api.voice_radio_set_events(s_on == true, p_on == true) end
+	radio_events(s_on == true, p_on == true) -- the radios of the level this process leads hop
 	local sig = (s_on and "s" or "-") .. (p_on and "p" or "-")
 	local tg = time_global()
 	if sig ~= env_judge.sig then
@@ -397,20 +411,73 @@ local function mirror_update(m, game_sec, what, limit_field)
 	with_cover(env_cl.cover, function() m:update() end, what)
 end
 
--- A mirror that starts late (the player joined during it): the stock update plays every stage that is due at once. A
--- stage is over this many stock seconds in (CSurgeManager:update()). The rumble is not listed: it is on now, and it ends
--- later.
-local SURGE_STAGES_OVER = { siren = 25, impact = 47, ["1stwavesnd"] = 108,
-	["1stwave"] = 120, ["2ndwavesnd"] = 156, ["2ndwave"] = 168, endsnd = 220 }
+-- The emission's stage timeline in a mirror, in seconds since its start (CSurgeManager:update()):
+--   stages     a mirror that starts late (the player joined during it) would have the update play every stage that is
+--              due at once: a stage is over this many seconds in. The rumble is not listed: it is on now, and it ends
+--              later.
+--   quakes     the quake's ladder, played here from the world's clock with an effector id of its own, each step in the
+--              log: { second, camera effect } rows in time order, the rows after the full quake are its fade. A mirror
+--              that starts late comes in on the step of that moment.
+--   quake_end  the fade's end: no quake from this second on.
+-- The stock manager's seconds; a manager that keeps a timeline of its own has it supplied by its mod's adapter.
+local STOCK_SURGE = {
+	stages = { siren = 25, impact = 47, ["1stwavesnd"] = 108, ["1stwave"] = 120, ["2ndwavesnd"] = 156, ["2ndwave"] = 168,
+		endsnd = 220 },
+	quakes = { { 80, "earthquake_20" }, { 100, "earthquake_40" }, { 102, "earthquake_60" }, { 104, "earthquake_80" },
+		{ 106, "earthquake" }, { 200, "earthquake_80" }, { 202, "earthquake_60" }, { 206, "earthquake_40" },
+		{ 209, "earthquake_20" } },
+	quake_end = 214,
+}
 local PSI_STAGES_OVER = { beginning = 5, siren = 15 }
-
--- The quake in a mirror: the stock's ladder of surge_manager.update, played here from the world's clock with an effector
--- id of its own, each step in the log. A mirror that starts late comes in on the step of that moment. Stock seconds; the
--- last row of each pair of lines is the fade.
 local QUAKE_CAM = 39571 -- free in the stock, next to the contusion's 39570
-local QUAKE = { { 80, "earthquake_20" }, { 100, "earthquake_40" }, { 102, "earthquake_60" }, { 104, "earthquake_80" },
-	{ 106, "earthquake" }, { 200, "earthquake_80" }, { 202, "earthquake_60" }, { 206, "earthquake_40" }, { 209, "earthquake_20" } }
 local quake_on = nil
+
+local surge_schedule_of = nil
+
+function set_surge_schedule(fn)
+	if surge_schedule_of or type(fn) ~= "function" then return false end
+	surge_schedule_of = fn
+	return true
+end
+
+local function second(v)
+	return type(v) == "number" and v >= 0 and v <= 86400
+end
+
+-- Why a supplied timeline cannot be used; nil: it can.
+local function schedule_fault(s)
+	if type(s) ~= "table" or type(s.stages) ~= "table" or type(s.quakes) ~= "table" then return "not a timeline" end
+	if not second(s.quake_end) then return "no quake end" end
+	for stage, at in pairs(s.stages) do
+		if type(stage) ~= "string" or not second(at) then return "stage " .. tostring(stage) end
+	end
+	local last = 0
+	for i, row in ipairs(s.quakes) do
+		if type(row) ~= "table" or not second(row[1]) or row[1] < last or type(row[2]) ~= "string"
+			or not row[2]:match("^[%w_]+$") then return "quake step " .. i end
+		last = row[1]
+	end
+	return nil
+end
+
+-- The timeline of the manager a mirror takes up: its mod's, else the stock's.
+local function surge_schedule(sm)
+	if not surge_schedule_of then return STOCK_SURGE end
+	local ok, s = pcall(surge_schedule_of, sm)
+	if not ok then
+		env_cl.mirror_errors = env_cl.mirror_errors + 1
+		coop_main.report_error("coop_env", "emission timeline", s)
+		return STOCK_SURGE
+	end
+	if s == nil then return STOCK_SURGE end
+	local fault = schedule_fault(s)
+	if fault then
+		env_cl.mirror_errors = env_cl.mirror_errors + 1
+		log("emission mirror: the manager's timeline is not usable (%s), the stock's seconds", fault)
+		return STOCK_SURGE
+	end
+	return s
+end
 
 local function quake_stop()
 	if not quake_on then return end
@@ -419,9 +486,10 @@ local function quake_stop()
 end
 
 local function quake_step(sec)
-	if sec >= 214 then return quake_stop() end
+	local schedule = env_cl.surge_schedule or STOCK_SURGE
+	if sec >= schedule.quake_end then return quake_stop() end
 	local name = nil
-	for _, row in ipairs(QUAKE) do
+	for _, row in ipairs(schedule.quakes) do
 		if sec >= row[1] then name = row[2] end
 	end
 	if not name or name == quake_on then return end
@@ -468,7 +536,7 @@ end
 
 -- The world's phase is "not running" here. `why`: nil for the world's end, else why it is not running here.
 local function env_off_here(m, key, why)
-	if key == "surge" then env_cl.surge_mirror = nil end
+	if key == "surge" then env_cl.surge_mirror, env_cl.surge_schedule = nil, nil end
 	if not m then return end
 	local e = ENV_LOCAL[key]
 	if key == "surge" then quake_stop() end
@@ -539,10 +607,15 @@ local function mirror_env_tick()
 			if entering then
 				-- A save can say the surge is active without having started any effects on this machine.
 				mirror_start_surge(sm, previous_factor)
-				skip_stages_over(sm, SURGE_STAGES_OVER, sec)
+				local schedule = surge_schedule(sm)
+				log("emission mirror: %s stage timeline, quake ends at %d s",
+					schedule == STOCK_SURGE and "the stock's" or "the manager's own", schedule.quake_end)
+				env_cl.surge_schedule = schedule
+				skip_stages_over(sm, schedule.stages, sec)
 				-- Keep the opening cue on the first phase packet, which may reach an existing player a few seconds in.
 				if sec >= 5 then
 					sm.stages.beginning = true
+					env_cl.taking_up_late = true
 					-- The manager starts the weather and plays the opening cue in the same stage.
 					if (not ghost or coop_mode.leads_here()) and level.get_time_hours and level.set_weather_fx then
 						local hour = level.get_time_hours()
@@ -554,6 +627,7 @@ local function mirror_env_tick()
 			end
 			env_judge.sample_cover(true)
 			mirror_update(sm, game_sec, "emission mirror", "surge_time")
+			env_cl.taking_up_late = false
 			if entering and not ghost then run_hooks("surge_entered", sm, sec) end
 			if not ghost then quake_step(sec) end
 		else
@@ -598,6 +672,7 @@ local function on_phase(payload)
 		and ((t.pg == nil and t.p ~= true) or in_range(t.pg, 0, 86400))
 		and in_range(t.tf, 0.01, 1000), "invalid environment phase fields") then return end
 	local s, p = t.s == true, t.p == true
+	radio_events(s, p) -- a map server's radios hop with the world's phase; a player's process leads no level
 	if s ~= env_cl.s or p ~= env_cl.p or not env_cl.have then
 		env_cl.next_tick = 0 -- a phase change is applied on the next frame, not after the 1 s step
 	end
@@ -606,8 +681,6 @@ local function on_phase(payload)
 	env_cl.tf = t.tf
 	env_cl.cover = t.c ~= false
 	env_cl.own = t.own == true -- phase carries no decision for this player; his level can send one separately
-	local event_here = reaches_here()
-	if api.voice_radio_set_events then api.voice_radio_set_events(s and event_here, p and event_here) end
 	if not (s or p) and coop_env_cover then coop_env_cover.clear_client_verdict() end
 	env_cl.at = time_global()
 	env_cl.have = true

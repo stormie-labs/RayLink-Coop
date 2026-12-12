@@ -142,6 +142,8 @@ active = true
 callbacks.se_stalker_on_spawn(spawned)
 check(char.is_new(AVATAR), "a proxy spawned during the world session is marked as new")
 
+dofile("tests/lua/support/stubs.d/sync.lua")
+install_sync_stubs(coop, { session = true }) -- the world server's coop.sync: the settings' scope "session"
 local settings = load_script("coop_settings")
 settings.on_game_start()
 char.budget = function() return 1000 end
@@ -198,9 +200,6 @@ check(char.host_offer_self() == false and sent_count("menu.char_offer") == offer
 local replies = sent_count("menu.char_result")
 main.on_event("menu.new_character", main.encode({ faction = "stalker", buy = "" }), 0)
 check(sent_count("menu.char_result") == replies, "no character request is handled before the world session")
-local snapshots = sent_count("coop_set")
-main.on_event("coop_set_req", "", FRIEND)
-check(sent_count("coop_set") == snapshots, "no settings request is handled before the world session")
 settings_host.dirty = false
 callbacks.on_option_change()
 check(not settings_host.dirty, "an option callback before the session does not dirty the session's baseline")
@@ -226,7 +225,7 @@ check(sent_count("core.ping") == relays, "the world process does not relay reque
 
 active = true
 NOW = NOW + 2050
-relays, snapshots = sent_count("core.ping"), sent_count("coop_set")
+relays = sent_count("core.ping")
 char.faction_starts = faction_starts
 callbacks.on_option_change()
 check(settings_host.dirty, "an option callback in the world session dirties the session's baseline")
@@ -241,24 +240,9 @@ check(level_change == "on_before_level_changing", "the fade notifies the active 
 check(netgraph_rows() == 4, "refresh in the world session uses the host network rows")
 
 trust._test.reset({ default = "log" })
-main.on_event("coop_set_req", "x=n1", FRIEND)
-check(sent_count("coop_set") == snapshots and log_has("coop_set_req"), "settings request requires an empty body even in trust log mode")
-main.on_event("coop_set_req", "", 19)
-check(sent_count("coop_set") == snapshots, "a sender without a playing seat gets no settings")
 main.on_event("coop_set_req", "", FRIEND)
-local snapshot, packet = sent("coop_set")
-check(snapshot and snapshot._t == "full" and packet.target == FRIEND, "a listed server player gets the settings requested")
-snapshots = sent_count("coop_set")
-LOG = {}
-main.on_event("coop_set_req", "", FRIEND)
-check(sent_count("coop_set") == snapshots and log_has("coop_set_req"), "settings rate refusal is counted in trust log mode")
+check(sent_count("coop_set") == 0, "the settings travel in coop.sync: no settings message answers a player's request")
 coop.levels.map_servers = function() return { { bridge = 0x101 } } end
-LOG = {}
-main.on_event("coop_set_req", "", 0x102)
-check(sent_count("coop_set") == snapshots and log_has("coop_set_req"), "an unknown bridge gets no settings")
-main.on_event("coop_set_req", "", 0x101)
-snapshot, packet = sent("coop_set")
-check(snapshot and snapshot._t == "full" and packet.target == 0x101, "a registered map server gets the settings it requested")
 
 LOG = {}
 request_ping(FRIEND, { l = "l02/g\narbage", x = 7, y = 1, z = 8 })

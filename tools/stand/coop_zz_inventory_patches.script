@@ -1,0 +1,211 @@
+-- Stand-only fixture. inventory_patches.ps1 starts each case in a fresh local world.
+local tag = "[inventory-patches] "
+local sections = { "stalker_patch", "bandit_patch", "dolg_patch", "freedom_patch" }
+local fixtures = {
+	empty = {},
+	same = { stalker_patch = 300 },
+	mixed = { stalker_patch = 75, bandit_patch = 75, dolg_patch = 75, freedom_patch = 75 },
+}
+local transitions = { "first_open", "first_close", "repeat_open", "repeat_close" }
+local settle_ms, wait_ms, window_ms = 15000, 8000, 5000
+local fixture, expected, stage, started, index, request, window, update
+local released
+
+local function log(fmt, ...)
+	printf("%s", tag .. string.format(fmt, ...))
+end
+
+local function finish(message)
+	log("%s", message)
+	get_console():execute("flush")
+	UnregisterScriptCallback("actor_on_update", update)
+end
+
+local function scan(actor)
+	local result = { total = 0, distinct = 0, counts = {}, ids = {} }
+	actor:iterate_inventory(function(_, object)
+		local section = object:section()
+		local old = result.counts[section]
+		if not old then result.distinct = result.distinct + 1 end
+		result.counts[section] = (old or 0) + 1
+		result.total = result.total + 1
+		result.ids[result.total] = { id = object:id(), section = section }
+		return false
+	end, actor)
+	return result
+end
+
+local function matches(inventory)
+	local count, distinct = 0, 0
+	for section, amount in pairs(expected) do
+		if inventory.counts[section] ~= amount then return false end
+		count, distinct = count + amount, distinct + 1
+	end
+	return inventory.total == count and inventory.distinct == distinct
+end
+
+local function shown()
+	-- GAMMA can consume the open request before the native menu is shown.
+	-- Observe the existing window without creating it during the closed baseline.
+	local inventory = rawget(_G, "ui_inventory")
+	local gui = inventory and rawget(inventory, "GUI")
+	if gui and gui:IsShown() then
+		assert(gui.mode == "inventory", "unexpected actor menu mode")
+		return true
+	end
+	local visible = ActorMenu.get_actor_menu():IsShown()
+	assert(not visible or ActorMenu.get_menu_mode() == 1, "unexpected actor menu mode")
+	return visible
+end
+
+local function sample(name, visible, now, frame)
+	return {
+		name = name, visible = visible, started = now, last = now, frame = frame,
+		count = 0, sum = 0, max = 0, missing = 0,
+	}
+end
+
+local function record(w, now, frame)
+	if frame == w.frame then return end
+	assert(frame > w.frame and now >= w.last, "frame clock reset")
+	if frame == w.frame + 1 then
+		local delta = now - w.last
+		w.count = w.count + 1
+		w.sum = w.sum + delta
+		w.max = math.max(w.max, delta)
+	else
+		w.missing = w.missing + frame - w.frame - 1
+	end
+	w.last, w.frame = now, frame
+end
+
+-- The input call and visibility polling use a live microsecond clock. These timings do not
+-- measure when the frame displaying the new state reaches the screen.
+local function observe(now, frame)
+	local visible = shown()
+	request.detection:stop()
+	local elapsed_us = request.detection:time()
+	assert(elapsed_us < wait_ms * 1000, "inventory did not respond to " .. request.name)
+	if visible ~= request.visible then
+		request.detection:start()
+		return
+	end
+	log("transition=%s input_ms=%.3f detection_ms=%.3f frame=%d",
+		request.name, request.input_ms, elapsed_us / 1000, frame)
+	window = sample(request.name, request.visible, now, frame)
+	-- Begin the steady-state window on a later frame, outside the input/transition period.
+	window.await_next_frame = true
+	request = nil
+end
+
+local function issue(now, frame)
+	index = index + 1
+	local open = index % 2 == 1
+	assert(shown() ~= open, "inventory already in requested state")
+	local key = bind_to_dik(key_bindings.kINVENTORY, -1)
+	assert(type(key) == "number" and dik_to_bind(key) == key_bindings.kINVENTORY, "inventory key is unbound")
+	local input, detection = profile_timer(), profile_timer()
+	detection:start()
+	input:start()
+	level.press_action(key)
+	level.release_action(key)
+	input:stop()
+	request = { name = transitions[index], visible = open, input_ms = input:time() / 1000, detection = detection }
+	observe(now, frame)
+end
+
+local function tick()
+	local actor = db.actor
+	if not actor then
+		assert(not started, "actor left the fresh world")
+		return
+	end
+	local dev = device()
+	local now, frame = dev:time_continual(), dev.frame
+	started = started or now
+	if stage == "settle" and now - started >= settle_ms then
+		assert(not shown(), "inventory open before fixture setup")
+		for section in pairs(expected) do
+			assert(system_ini():section_exist(section), "missing section " .. section)
+		end
+		stage, started, released = "clear", now, {}
+	elseif stage == "clear" then
+		local inventory = scan(actor)
+		if inventory.total == 0 then
+			for _, section in ipairs(sections) do
+				for _ = 1, expected[section] or 0 do alife_create_item(section, actor) end
+			end
+			stage, started = "populate", now
+		else
+			-- A release can remove another server object before its client copy disappears.
+			-- Wait for the actor's next inventory snapshot and never release an item twice.
+			local sim = assert(alife(), "no local ALife simulator")
+			for _, entry in ipairs(inventory.ids) do
+				local object = sim:object(entry.id)
+				if now - started >= wait_ms then
+					error(string.format("inventory failed to clear id=%d section=%s parent=%s released=%s",
+						entry.id, entry.section, tostring(object and object.parent_id), tostring(released[entry.id])))
+				end
+				if object and object.parent_id == actor:id() and not released[entry.id] then
+					assert(alife_release(object), "inventory item could not be released")
+					released[entry.id] = true
+				elseif not object and entry.section == "bolt" and not released[entry.id] then
+					-- The level spawns the actor's initial bolt outside ALife.
+					local item = level.object_by_id(entry.id)
+					local parent = item and item:parent()
+					if parent and parent:id() == actor:id() and item:section() == entry.section then
+						item:destroy_object()
+						released[entry.id] = true
+					end
+				end
+			end
+		end
+	elseif stage == "populate" then
+		local inventory = scan(actor)
+		if matches(inventory) then
+			log("ready fixture=%s items=%d sections=%d", fixture, inventory.total, inventory.distinct)
+			window = sample("baseline_closed", false, now, frame)
+			stage = "measure"
+		else
+			assert(now - started < wait_ms,
+				string.format("population timeout, items=%d sections=%d", inventory.total, inventory.distinct))
+		end
+	end
+	if stage ~= "measure" then return end
+	if request then
+		observe(now, frame)
+		return
+	end
+	assert(shown() == window.visible, "inventory visibility changed during " .. window.name)
+	if window.await_next_frame then
+		if frame == window.frame then return end
+		window = sample(window.name, window.visible, now, frame)
+		return
+	end
+	record(window, now, frame)
+	if now - window.started < window_ms then return end
+	assert(window.count > 0, "no consecutive frame observations in " .. window.name)
+	log("window=%s visible=%d duration_ms=%d samples=%d missing=%d coverage=%s period_mean_ms=%.3f period_max_ms=%d",
+		window.name, window.visible and 1 or 0, now - window.started, window.count, window.missing,
+		window.missing == 0 and "complete" or "partial", window.sum / window.count, window.max)
+	if index < #transitions then
+		issue(now, frame)
+	else
+		local inventory = scan(actor)
+		assert(matches(inventory), "final inventory changed")
+		finish(string.format("done fixture=%s items=%d sections=%d", fixture, inventory.total, inventory.distinct))
+	end
+end
+
+update = function()
+	local ok, err = pcall(tick)
+	if not ok then finish("error=" .. tostring(err)) end
+end
+
+function on_game_start()
+	fixture = (" " .. command_line() .. " "):match("%s%-zz_inventory_patches%s+([a-z]+)%s")
+	expected = fixtures[fixture]
+	if not expected then return end
+	stage, started, index, request, window = "settle", nil, 0, nil, nil
+	RegisterScriptCallback("actor_on_update", update)
+end

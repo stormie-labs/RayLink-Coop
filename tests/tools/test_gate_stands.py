@@ -248,7 +248,10 @@ def test_progress_stand_expects_only_its_own_budget_failure(name, progress_repla
 # A scenario of tools/stand that no runner runs is one the gate never demands. Only these are run by no gate runner, each
 # with the reason; any other scenario belongs to tools/stand_<mode>.ps1.
 NOT_A_GATED_SCENARIO = {
+    "travel_group": "a separate timed round trip with multiple visits, outside the ordinary co-op release run",
     "soak_hour_server": "one hour: weekly batch, run alone through tools\\stand\\run_guarded.ps1",
+    "inventory_patches": "an opt-in inventory diagnostic for a disposable GAMMA copy and separate fixtures, "
+                         "with its own verdict and no release gate mark",
     "perf": "a measurement (docs/MEASURE.md), run by hand before and after an optimization: it measures, it judges nothing",
     "perf_frame_pair": "helpers loaded by perf_single to collect paired frame timings from the same process",
     "perf_single": "the one-process frame measurement (docs/MEASURE.md), solo or a host with no client, run by hand like "
@@ -1381,6 +1384,41 @@ def test_scenario_verdict_is_bound_to_this_run(work, script, body, lock, ok, why
     assert why in line, line
 
 
+SPACED_STAND_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+. '{tools}\stand_common.ps1'
+function Invoke-HeadProfile {{ param([string]$Stand) }}  # no stand here: a no-op
+$s = @{{ Name = 'fake_group'; Script = 'fake_group.ps1'; Args = ''; TagArg = $true; StandArg = '-Stand';
+    Pass = @('fake_group: PASS'); Bad = @('fake_group: FAIL') }}
+New-Item -ItemType Directory -Force -Path $script:StandDir | Out-Null
+$r = Invoke-Scenario -Scenario $s -Tag 'b57' -Stand '{stand}'
+"verdict Ok=$($r.Ok); problems: $($r.Problems -join ' | ')"
+"""
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(shutil.which("powershell") is None, reason="Windows PowerShell is not here")
+def test_a_stand_path_with_spaces_reaches_the_scenario_whole(work):
+    # Stands live under "RayLink Developing\RayLink Stands": the path the runner hands a scenario has spaces, and
+    # Windows PowerShell passes a quote inside a native argument unescaped, so the scenario got the path in pieces.
+    tools = work / "tools"
+    (tools / "stand").mkdir(parents=True)
+    shutil.copy2(ROOT / "tools" / "stand_common.ps1", tools / "stand_common.ps1")
+    shutil.copy2(ROOT / "tools" / "stand" / "run_guarded.ps1", tools / "stand" / "run_guarded.ps1")
+    write(tools, "stand/fake_group.ps1",
+          "param([string]$Tag, [string]$Stand)\nWrite-Output \"stand=[$Stand] tag=[$Tag]\"\nWrite-Output 'fake_group: PASS'\n")
+    stand = work / "RayLink Stands" / "GAMMA" / "dev b78"
+    stand.mkdir(parents=True)
+    code = SPACED_STAND_SCRIPT.format(tools=tools, stand=stand)
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
+                          capture_output=True, text=True)
+    assert "verdict Ok=True" in done.stdout, done.stdout + done.stderr
+    outs = list(work.rglob("b57_stand_fake_group.out"))
+    assert outs, done.stdout + done.stderr
+    text = outs[0].read_text(encoding="utf-8", errors="replace")
+    assert f"stand=[{stand}] tag=[b57]" in text, text
+
+
 @pytest.mark.powershell
 @pytest.mark.skipif(shutil.which("powershell") is None, reason="Windows PowerShell is not here")
 @pytest.mark.parametrize("profile", [False, True], ids=["stock", "profile"])
@@ -1403,3 +1441,30 @@ def test_deploy_ps1_never_builds_over_the_launchers_stand(work, profile):
     done = subprocess.run(args, capture_output=True, text=True, timeout=120)
     assert done.returncode != 0 and "launcher's stand" in done.stdout + done.stderr, done.stdout + done.stderr
     assert untouched(items, b"a GAMMA mod's file") and (stand / "gamedata/scripts/e.script").is_file()
+
+
+def test_scenarios_name_the_world_stage_file_without_its_folder():
+    # The engine takes -coop_stage as one token and reads it from the server's app data: a full stand path breaks
+    # on the spaces of a stand under RayLink Stands, so a scenario passes only the file name.
+    bad = []
+    for script in sorted((ROOT / "tools" / "stand").glob("*.ps1")):
+        for number, line in enumerate(script.read_text(encoding="utf-8-sig").splitlines(), 1):
+            for value in re.findall(r"-coop_stage\s+([^\s'\"]+)", line):
+                if not re.fullmatch(r"\$\w*[Nn]ame|\$\(\$\w+\.StageName\)|[\w.-]+\.ltx", value):
+                    bad.append(f"{script.name}:{number}: {value}")
+    assert bad == []
+
+
+@pytest.mark.powershell
+@pytest.mark.skipif(shutil.which("powershell") is None, reason="Windows PowerShell is not here")
+def test_shared_file_scenarios_take_a_dev_stand_under_raylink_stands(work):
+    # Stands moved under RayLink Stands\GAMMA\dev-<build>; scenarios that rewrite shared stand files took only the
+    # launcher's old stand and refused every stand there.
+    dev = work / "RayLink Stands" / "GAMMA" / "dev-b78"
+    other = work / "RayLink Stands" / "GAMMA" / "stable-b77"
+    code = (f". '{ROOT / 'tools' / 'stand_common.ps1'}'\n"
+            f"Assert-GammaDevStand '{dev}'\n"
+            f"try {{ Assert-GammaDevStand '{other}' }} catch {{ \"refused: $($_.Exception.Message)\" }}\n")
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code],
+                          capture_output=True, text=True)
+    assert done.stdout.splitlines() == [str(dev), "refused: use the game-dev stand"], done.stdout + done.stderr

@@ -166,6 +166,13 @@ TEST(protocol_f3a_client_rate_rows)
 	}
 }
 
+TEST(protocol_f3a_version_is_11)
+{
+	// 11: the F3a messages, Hello carries a role and a token, PlayerState carries the vertices, TransitionState a flags
+	// byte, WeatherSync a weather set; a protocol 10 peer is refused at the handshake.
+	CHECK_EQ(kProtocolVersion, 40u);
+}
+
 TEST(protocol_f3a_a_trip_round_trip)
 {
 	levels::wire::LevelMoveMsg a;

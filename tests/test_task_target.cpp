@@ -165,10 +165,31 @@ TEST(task_target_unknown_log_requires_a_local_task_but_always_counts)
 	CHECK(std::regex_search(body, std::regex(R"(\{\s*\+\+g_target_unknown;)")));
 	CHECK(std::regex_search(body, std::regex(R"(m_map_object_id == local\)[\s\S]+if \(!by\)\s*return;)")));
 	const size_t guard = body.find("if (!by)");
-	const size_t stamp = body.find("g_target_unknown_logged[host_id] = now;");
-	const size_t log = body.find("is unknown here:");
-	CHECK(guard < stamp && stamp < log && log != std::string::npos);
+	const size_t stamp = body.find("task_target::unknown_line(seen, now)");
+	const size_t asked = body.find("is unknown here: asked the host for it");
+	const size_t still = body.find("! [coop] story: task target %u of the host (task '%s') is still unknown here");
+	CHECK(guard < stamp && stamp < asked && asked < still && still != std::string::npos);
+	// the first sighting is asked for at once: only a target still unknown after the ask is a "!" line
+	CHECK(body.find("! [coop] story: task target %u of the host (task '%s') is unknown here") == std::string::npos);
 }
+
+// #437: the first sighting of an unknown target is the ask, not a failure; the "!" comes when a later place of the host finds
+// it still unknown kAskAnswerMs after the ask, then once a minute.
+TEST(task_target_unknown_is_a_failure_only_after_the_ask)
+{
+	using namespace coop::task_target;
+	UnknownSeen seen;
+	CHECK(unknown_line(seen, 1000) == UnknownLine::Asked);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs - 1) == UnknownLine::None);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs) == UnknownLine::StillUnknown);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs + kUnknownLogMs - 1) == UnknownLine::None);
+	CHECK(unknown_line(seen, 1000 + kAskAnswerMs + kUnknownLogMs) == UnknownLine::StillUnknown);
+	UnknownSeen at_zero;
+	CHECK(unknown_line(at_zero, 0) == UnknownLine::Asked);
+	CHECK(unknown_line(at_zero, 0) == UnknownLine::None); // a clock at 0 still counts as asked
+	CHECK(unknown_line(at_zero, kAskAnswerMs + 1) == UnknownLine::StillUnknown);
+}
+
 
 namespace
 {
@@ -208,6 +229,33 @@ TEST(task_target_unknown_target_is_asked_for)
 	CHECK(body.find("client_ask_missing", ask + std::string("entities::client_ask_missing").size()) == std::string::npos);
 }
 
+// Server: a creature a map server holds is marked online in the world server's ALife (mark_object; a member bound into a squad
+// held there, coop_bind_members). The stock add_online drops a creature's offline path (brain().on_switch_online); the mark
+// does it too. A kept path makes draw_level_position, the place a task target is sent from (target_place), walk the edge it had
+// here from the game vertex the map server reports, instead of the place that map server reports.
+TEST(srv_creature_online_at_a_map_server_keeps_no_offline_path)
+{
+	const std::string path = engine_source("../alife_monster_detail_path_manager.cpp");
+	const std::string draw = slice(path, "Fvector CALifeMonsterDetailPathManager::draw_level_position(", "\n}\n");
+	REQUIRE(!draw.empty());
+	CHECK(std::regex_search(draw, std::regex(R"(if \(path\(\)\.empty\(\)\)\s*return \(object\(\)\.get_object\(\)\.Position\(\)\);)")));
+	CHECK(std::regex_search(slice(path, "void CALifeMonsterDetailPathManager::on_switch_online(", "\n}\n"),
+	    std::regex(R"(m_path\.clear\(\);)")));
+
+	const std::string alife = engine_source("srv/coop_levels_alife.cpp");
+	const std::string drop = slice(alife, "void drop_offline_path(", "\n}\n");
+	CHECK(std::regex_search(drop, std::regex(R"(smart_cast<CSE_ALifeMonsterAbstract\*>\(e\)\)\s*m->brain\(\)\.on_switch_online\(\);)")));
+	const std::string mark = slice(alife, "void mark_object(", "\n}\n");
+	REQUIRE(!mark.empty());
+	CHECK(std::regex_search(mark, std::regex(R"(m\.second->m_bOnline = true;[^\n]*\n\s*drop_offline_path\(m\.second\);)")));
+	CHECK(std::regex_search(mark, std::regex(R"(e->m_bOnline = true;\s*drop_offline_path\(e\);)")));
+
+	const std::string squad = engine_source("srv/coop_squad_journal.cpp");
+	const std::string bind = slice(squad, "::coop_bind_members(", "\n}\n");
+	REQUIRE(!bind.empty());
+	CHECK(std::regex_search(bind, std::regex(R"(monster->m_bOnline = m_bOnline;\s*if \(m_bOnline\)\s*monster->brain\(\)\.on_switch_online\(\);)")));
+}
+
 // The ask is the roster's own missing-entity repair: paced per id (reconcile::Watch), merged in the queue, sent at the rate of
 // StateDumpRequest by client_reconcile. Only a live copy of a world asks; the id goes out in the host's numbering.
 TEST(task_target_ask_is_the_rosters_missing_entity_repair)
@@ -227,4 +275,14 @@ TEST(task_target_ask_is_the_rosters_missing_entity_repair)
 	const size_t open = roster.rfind("\nnamespace\n{", def);
 	const size_t close = roster.rfind("} // namespace\n", def);
 	CHECK(open == std::string::npos || (close != std::string::npos && close > open));
+}
+
+// A target that became known drops its record: a later unknown spell is asked for anew, without "!".
+TEST(task_target_known_target_forgets_its_unknown_spell)
+{
+	const std::string body = slice(engine_source("coop_story_targets.cpp"), "void client_on_task_targets(", "\n}\n");
+	REQUIRE(!body.empty());
+	const size_t skip = body.find("continue;", body.find("if (take == task_target::Take::Unknown)"));
+	const size_t erase = body.find("g_target_unknown_logged.erase(id);");
+	CHECK(skip != std::string::npos && erase != std::string::npos && skip < erase);
 }

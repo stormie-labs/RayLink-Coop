@@ -210,8 +210,10 @@ def run_runner(root: Path, **env: str) -> tuple[int, str, str]:
     exe = ROOT.joinpath(*gates.LUA_RUNNER)
     assert exe.is_file(), f"the Lua runner is required: {exe} (tools\\test_lua.cmd builds it)"
     record = root / "lua.record"
+    # The driver writes the runner and output paths unquoted into its cmd lanes, as tools\test_lua.cmd passes them:
+    # relative to the working folder, so a checkout under a folder with spaces runs the same.
     done = subprocess.run([str(exe), "tests\\lua\\run_all.lua"], cwd=root, capture_output=True, text=True, timeout=300,
-                          errors="replace", env=dict(os.environ, COOP_LUA_RUNLUA=str(exe), COOP_LUA_OUT=str(root / "out"),
+                          errors="replace", env=dict(os.environ, COOP_LUA_RUNLUA=os.path.relpath(exe, root), COOP_LUA_OUT="out",
                                                      COOP_LUA_FILTER="", COOP_LUA_RECORD=str(record),
                                                      STOCK_SCRIPTS=str(root / "stock"), KIT_SCRIPTS=str(root / "kit"),
                                                      **env))

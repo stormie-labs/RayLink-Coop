@@ -361,6 +361,7 @@ void repair_mirror(CSE_ALifeDynamicObject* e, bool confirmed = false);
 namespace entities
 {
 void host_on_switch(CSE_ALifeDynamicObject* entity, bool online);
+u32 children_follow_body(CSE_ALifeDynamicObject* holder);
 bool client_wants_online(u16 id);
 }
 void F_entity_Destroy(CSE_Abstract* e) { CHECK(e == nullptr); }
@@ -439,7 +440,9 @@ void client_on_destroy(PeerId, Reader&) { CHECK(false); }
 // every fixture spawn is new here: nothing is replaced, every clone state is empty
 std::set<u16> local_bodies;
 std::vector<std::pair<u16, bool>> switch_reports;
+std::vector<u16> body_children; // holders whose committed body took the children that came meanwhile
 void host_on_switch(CSE_ALifeDynamicObject* e, bool online) { switch_reports.emplace_back(e->ID, online); }
+u32 children_follow_body(CSE_ALifeDynamicObject* holder) { body_children.push_back(holder->ID); return 0; }
 void client_remove(u16) { CHECK(false); }
 void squads_made_whole(const CSE_ALifeDynamicObject*) {}
 bool mirror_log_allowed() { return false; }
@@ -694,6 +697,7 @@ void prepare_commit(const char* name, CSE_ALifeDynamicObject& e)
 	entities::update_revives = false;
 	entities::g_online.clear();
 	entities::switch_reports.clear();
+	entities::body_children.clear();
 	g_log.clear();
 	e.ID = kSpawn;
 	e.m_bOnline = true;

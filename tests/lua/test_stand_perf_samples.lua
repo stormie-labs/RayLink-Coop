@@ -134,6 +134,21 @@ run("paired_frame_capture_exports_only_after_drain", function()
 	check(dumps == 1 and not active, "one export, aggregate timing restored")
 end)
 
+run("paired_capture_selects_one_registration_script", function()
+	local prefix = "game.exe -coop_perf -coop_perf_frames -coop_perf_registrations="
+	local script
+	local f = fixture(prefix .. "drx_da_main")
+	f.env.device = function() return { frame = 90 } end
+	f.env.coop_route = {
+		timing = function() return false end,
+		timing_frames = function(n, selected) script = selected; return n == 3600 end,
+	}
+	run_frames(f, 21000)
+	check(script == "drx_da_main" and index_of(f.executed, "r4_frame_probe"), "passes the selected script to the frame collector")
+	check(not fixture(prefix .. "a -coop_perf_registrations=b").update, "duplicate selection refused")
+	check(not fixture(prefix .. "invalid.name").update, "unsafe selection refused")
+end)
+
 run("guest_loss_invalidates_the_paired_window", function()
 	for _, prior in ipairs({ false, true }) do
 		local f = fixture("game.exe -coop_perf -coop_perf_frames -coop_perf_wait_peer")

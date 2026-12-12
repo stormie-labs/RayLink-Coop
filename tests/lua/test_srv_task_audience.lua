@@ -515,6 +515,28 @@ do
 	check(paid[1] == 500 and paid[9] == nil and Hm.actor:money() == hm, "the cf task's money goes to its taker, not to D, who is out")
 end
 
+print("== rewards on the world server: a party balance on money splits the scaled sum over the whole group")
+do
+	e.coop.sync.set("session", "balance", { mode = "fixed", money_fixed = 1.5, extra = 0 })
+	check(e.coop_game_balance.multiplier("money") == 1.5, "the world server reads the world's balance")
+	Hm.share = 3 -- everyone in full
+	Hm.ini.t_balance = {}
+	give(2, "t_balance", 700)
+	Hm.on_complete.t_balance = function() e.dialogs.relocate_money(Hm.actor, 900, "in") end
+	for i = #Hm.money_calls, 1, -1 do Hm.money_calls[i] = nil end
+	local hm = Hm.actor:money()
+	Hm.handlers.coop_tq(H.encode({ op = "complete", i = "t_balance" }), 2)
+	engine_check()
+	local total, shares = 0, 0
+	for _, c in ipairs(Hm.money_calls) do
+		if c.ok ~= false and (c.n or 0) > 0 then total, shares = total + c.n, shares + 1 end
+	end
+	check(shares > 1 and total == 1350 and Hm.actor:money() == hm,
+		"900 x 1.5 = 1350 split over " .. shares .. " players, not paid to each (" .. total .. ")")
+	Hm.share = 0
+	e.coop.sync.set("session", "balance", nil)
+end
+
 -- ---------------------------------------------------------------- prune, re-give
 print("== the record goes with its task, a re-give judges anew")
 do

@@ -527,3 +527,118 @@ def test_selected_csv_and_rank_require_a_matched_gpu_submission(tmp_path, monkey
     assert (selected[100]["submit_us"], selected[100]["present_us"]) == ("7", "8")
     times = report["opaque"]["longest_1pct"]["metrics"]["opaque_gpu_us"]
     assert times["measured_frames"] == 1 and times["median"] == 0 and times["peak_frame"] == 99
+
+def test_gc_peak_overlap_and_observed_cycle_end():
+    from dx12_trace_summary import summarize
+
+    row = sample(1)
+    assert "lua_gc_peak_join_us" not in summarize(row, None)
+    a = row["join_start"]
+    row.update(lua_gc_end=a+200, lua_gc_steps=3, lua_gc_steps_us=350, lua_gc_step_max_us=300,
+               lua_gc_peak_start=a-200, lua_gc_peak_end=a+100, lua_gc_peak_step=2,
+               lua_gc_cycle_start=a+110, lua_gc_cycle_end=a+150, lua_gc_cycle_bytes=123456)
+    result = summarize(row, None)
+    assert result["lua_gc_peak_join_us"] == 100
+    assert result["lua_gc_peak_step"] == 2
+    assert result["lua_gc_cycle_bytes"] == 123456
+    for key, value in (("lua_gc_peak_step", 4), ("lua_gc_peak_end", a+101),
+                       ("lua_gc_cycle_start", a), ("lua_gc_cycle_bytes", -1)):
+        with pytest.raises(ValueError, match="GC"):
+            summarize(dict(row, **{key: value}), None)
+    row.update(lua_gc_cycle_start=0, lua_gc_cycle_end=0, lua_gc_cycle_bytes=-1)
+    assert summarize(row, None)["lua_gc_cycle_bytes"] is None
+    del row["lua_gc_peak_step"]
+    with pytest.raises(ValueError, match="GC"):
+        summarize(row, None)
+
+
+def test_gc_rank_counts_all_frames_and_reports_only_observed_completions():
+    rows = [measured(i) for i in range(101)]
+    for row in rows:
+        row.update(lua_gc_steps=0, lua_gc_steps_us=0, lua_gc_step_max_us=0,
+                   lua_gc_peak_start=0, lua_gc_peak_end=0, lua_gc_peak_step=0,
+                   lua_gc_cycle_start=0, lua_gc_cycle_end=0, lua_gc_cycle_bytes=-1)
+    row = rows[50]
+    a = row["join_start"]
+    row.update(lua_gc_end=a+100, lua_gc_steps=1, lua_gc_steps_us=100, lua_gc_step_max_us=100,
+               lua_gc_peak_start=a, lua_gc_peak_end=a+100, lua_gc_peak_step=1,
+               lua_gc_cycle_start=a, lua_gc_cycle_end=a+100, lua_gc_cycle_bytes=0)
+    report = rank_windows(rows)["gc_timing"]
+    assert report["measured_frames"] == report["overlapping_frames"] == 1
+    assert report["peak_join_total_us"] == 100
+    assert report["observed_cycle_completions"] == [
+        dict(frame=50, completing_step=1, start_qpc=a, end_qpc=a+100, heap_bytes=0)]
+
+
+def test_main_thread_move_details_are_optional_and_do_not_change_frame_costs():
+    rows = [measured(i) for i in range(40)]
+    for row in rows:
+        row.update(move_start=row["start"], move_end=row["start"] + 75)
+    original = breakdown(rows[0])
+    rows[0].update(move_objects_us=0, move_scheduler_us=42)
+    rows[1].update(move_objects_us=-1, move_scheduler_us=-1)
+    report = rank_windows(rows)
+    metrics = report["move"]["typical"]["metrics"]
+    assert metrics["move_objects_us"]["median"] == 0
+    assert metrics["move_scheduler_us"]["median"] == 42
+    assert select(rows)[1]["move_objects_us"] is None
+    spike = report["engine_cadence"]["period_tails"][0]["slowest"][0]
+    assert spike["move_objects_us"] == 0 and spike["move_scheduler_us"] == 42
+    assert breakdown(rows[0]) == original
+    rows[-1]["move_scheduler_us"] = -2
+    with pytest.raises(ValueError, match="move_scheduler_us"):
+        rank_windows(rows)
+
+
+def test_scheduler_partition_preserves_total_and_legacy_columns():
+    rows = [measured(i) for i in range(40)]
+    for row in rows:
+        row.update(move_start=row["start"], move_end=row["start"] + 75, move_scheduler_us=60)
+    old = rank_windows(rows)
+    assert "move_scheduler_actor_rest_us" not in old["move"]["typical"]["metrics"]
+    for row in rows:
+        row.update(move_scheduler_actor_rest_us=10, move_scheduler_actor_binder_dispatch_us=0, move_scheduler_other_us=50)
+    rows[1].update(move_scheduler_actor_binder_dispatch_us=-1)
+    report = rank_windows(rows)
+    metrics = report["move"]["typical"]["metrics"]
+    assert metrics["move_scheduler_us"] == old["move"]["typical"]["metrics"]["move_scheduler_us"]
+    assert metrics["move_scheduler_actor_rest_us"]["median"] == 10
+    assert metrics["move_scheduler_actor_binder_dispatch_us"]["median"] == 0
+    assert metrics["move_scheduler_other_us"]["median"] == 50
+    assert select(rows)[1]["move_scheduler_actor_binder_dispatch_us"] is None
+    spike = report["engine_cadence"]["period_tails"][0]["slowest"][0]
+    assert spike["move_scheduler_actor_rest_us"] == 10
+    assert spike["partition_us"] == old["engine_cadence"]["period_tails"][0]["slowest"][0]["partition_us"]
+    rows[-1]["move_scheduler_other_us"] = -2
+    with pytest.raises(ValueError, match="move_scheduler_other_us"):
+        rank_windows(rows)
+
+
+def test_wall_time_rank_keeps_waits_and_unknown_out_of_top_three():
+    rows = [measured(i) for i in range(1, 101)]
+    for row in rows:
+        row["hz"] = 2_000_000
+    # One typical frame has a rare 4000-tick stage nested inside render.
+    rare = rows[0]
+    rare.update(output_start=rare["start"] + 1200, output_end=rare["start"] + 5200)
+    tail = rows[-1]
+    tail["end"] += 500
+    report = rank_windows(rows)["wall_time_rank"]
+    groups = {"typical": rows[:20], "longest_1pct": [tail]}
+    for name, frames in groups.items():
+        group = report[name]
+        assert group["top"][0]["part"] == "render"
+        assert group["top"][1]["part"] == "static"
+        assert all(row["part"] not in {"join_other", "join_with_worker", "unmarked", "overlap"}
+                   for row in group["top"])
+        elapsed = sum((row["end"] - row["start"]) * 1_000_000 / row["hz"] for row in frames) / len(frames)
+        assert group["mean_frame_us"] == pytest.approx(elapsed)
+        assert elapsed == pytest.approx(
+            sum(row["mean_us"] for row in group["top"]) + group["remaining_marked_us"]
+            + sum(group["waiting_us"].values()) + sum(group["unknown_us"].values())
+        )
+    assert report["typical"]["top"][2] == {"part": "output", "mean_us": 100}
+    assert len(report["longest_1pct"]["top"]) == 2
+    assert report["typical"]["frames"] == 20
+    assert report["longest_1pct"]["frames"] == 1
+    assert report["longest_1pct"]["unknown_us"]["unmarked"] > report["typical"]["unknown_us"]["unmarked"]

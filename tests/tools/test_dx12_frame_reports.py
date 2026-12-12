@@ -24,6 +24,7 @@ def test_frame_reports():
 
 PROBE = r'''
 #include "Device.h"
+#include "FrameLatency.h"
 #include <atomic>
 #include <cassert>
 #include <mutex>
@@ -72,6 +73,8 @@ int main() {
     std::thread(invoke).join();
     assert(messages[0].find("submit 42")!=std::string::npos);
     assert(messages[1].find("temporal 43")!=std::string::npos);
+    assert(messages[2].find("barriers (latest output")!=std::string::npos);
+    assert(messages[3].find("frame latency: no waitable object")!=std::string::npos);
     assert(messages.back().find("frames 44, saved 22, reused 11, failures 1")!=std::string::npos);
     std::thread(SetFarSunTimings,0u,0u,0u,0u).join();
     assert(reports.Request().farSun.frames==44); // published snapshot is immutable

@@ -30,7 +30,6 @@ local names = {
 	"mods.rf_freq_r",
 	"coop_rep_map_ack",
 	"npc.comp_recall",
-	"coop_set",
 	"quests.far_do",
 	"npc.comp_adopt",
 	"npc.comp_drop",

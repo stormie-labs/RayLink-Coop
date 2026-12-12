@@ -126,7 +126,7 @@ TEST(debug_state_refuses_malformed)
 	CHECK(!reads(raw(1, 0, 1, 0, {}), out)); // on, but its source is "off"
 	CHECK(!reads(raw(0, 2, 1, 0, {}), out)); // off, but a source
 	CHECK(!reads(raw(0, 0, 1, 1, {{1, 1}}), out)); // off clears every flag: no rows
-	CHECK(!reads(raw(1, 1, 1, 1, {{1, 8}}), out)); // flags & ~7
+	CHECK(!reads(raw(1, 1, 1, 1, {{1, 32}}), out)); // a bit outside kFlagsAll
 	CHECK(!reads(raw(1, 1, 1, 1, {{1, 0xFF}}), out));
 	CHECK(!reads(raw(1, 1, 1, 1, {{kMaxPeerSlots, 1}}), out)); // no player slot
 	CHECK(reads(raw(1, 1, 1, 1, {{8, 1}}), out)); // slot 8: a world server's 8th client
@@ -146,7 +146,7 @@ TEST(debug_state_refuses_malformed)
 	keep.serial = 99;
 	keep.rows = {{1, 1}};
 	StateMsg into = keep;
-	CHECK(!reads(raw(1, 1, 3, 1, {{1, 8}}), into));
+	CHECK(!reads(raw(1, 1, 3, 1, {{1, 32}}), into));
 	CHECK(into.on && into.serial == 99u && into.rows.size() == 1);
 }
 
@@ -160,6 +160,7 @@ TEST(debug_state_is_a_message_of_the_world_server_to_everybody)
 	CHECK(level_passes(Msg::DebugState, true, false)); // and every player, whatever level he is on
 	CHECK(link_enabled(Msg::DebugState)); // the host player gets it over the internal channel, as every client
 	CHECK(wgate::need_of(Msg::DebugState) == wgate::Need::Free); // kept, applied without a world
+	CHECK_EQ(kProtocolVersion, 40u);
 }
 
 // ============================================================================ the receiver
@@ -214,7 +215,7 @@ TEST(debug_server_state_flags)
 	CHECK_EQ(s.serial(), at_on + 1);
 	CHECK(s.set_flags(1, kFlagGod) == ServerState::FlagsResult::Same);
 	CHECK_EQ(s.serial(), at_on + 1);
-	CHECK(s.set_flags(1, 8) == ServerState::FlagsResult::BadFlags);
+	CHECK(s.set_flags(1, 32) == ServerState::FlagsResult::BadFlags);
 	CHECK(s.set_flags(kMaxPeerSlots, kFlagGod) == ServerState::FlagsResult::BadPeer);
 	CHECK(s.set_flags(kInvalidPeer, kFlagGod) == ServerState::FlagsResult::BadPeer);
 	// slot 8, a world server's 8th client, is a player slot
@@ -262,6 +263,31 @@ TEST(debug_server_state_flags)
 	REQUIRE(reads(bytes_of(s.message()), back));
 	CHECK_EQ(back.flags_of(6), kFlagsAll);
 	CHECK_EQ(back.serial, s.serial());
+}
+
+// No needs (8) and no wear of weapon parts (16): personal flags of the server's book, on the wire, and no flag of his actor (his
+// machine's Lua applies them, not apply_local).
+TEST(debug_needs_and_part_wear_flags)
+{
+	CHECK_EQ(kFlagNoNeeds, uint8_t(8));
+	CHECK_EQ(kFlagNoPartWear, uint8_t(16));
+	CHECK_EQ(kFlagsAll, uint8_t(31));
+	ServerState s;
+	REQUIRE(s.switch_on(Source::Console));
+	CHECK(s.set_flags(1, kFlagNoNeeds) == ServerState::FlagsResult::Changed);
+	CHECK(s.set_flags(2, uint8_t(kFlagNoPartWear | kFlagGod)) == ServerState::FlagsResult::Changed);
+	StateMsg back;
+	REQUIRE(reads(bytes_of(s.message()), back));
+	CHECK_EQ(back.flags_of(1), kFlagNoNeeds);
+	CHECK_EQ(back.flags_of(2), uint8_t(kFlagNoPartWear | kFlagGod));
+	StateMsg out;
+	CHECK(reads(raw(1, 1, 1, 1, {{1, 24}}), out));
+	CHECK_EQ(out.flags_of(1), uint8_t(kFlagNoNeeds | kFlagNoPartWear));
+	const LocalApply a = apply_local(0, uint8_t(kFlagNoNeeds | kFlagNoPartWear), 0);
+	CHECK_EQ(a.set, uint8_t(0));
+	CHECK_EQ(a.applied, uint8_t(0));
+	const Parking p = park_own(0, 0, uint8_t(kFlagNoNeeds | kFlagNoPartWear), true);
+	CHECK_EQ(p.take, uint8_t(0));
 }
 
 // ============================================================================ the player's machine: its own actor

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <memory>
 #include "Capture.h"
+#include "FrameLatency.h"
 using Microsoft::WRL::ComPtr;
 
 #define CHECK(call) do { const HRESULT result = (call); if (FAILED(result)) { \
@@ -120,13 +121,18 @@ int main(int argc, char** argv)
         DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen{};
         fullscreen.Windowed = TRUE;
         ComPtr<IDXGISwapChain1> chain;
+        // The second lifetime turns the frame latency object off: the chain keeps DXGI's limit in Present.
+        dx12::latency::frames = cycle ? 0 : 2;
         CHECK(dx12::CreateSwapChain(factory.Get(), window, desc, fullscreen, &chain));
+        const bool waitable = (desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) != 0;
+        if (waitable != !cycle || dx12::latency::counters.attached != waitable) return 1;
+        if (waitable && dx12::latency::counters.limit != 2) return 1;
         ComPtr<IDXGISwapChain3> images;
         CHECK(chain.As(&images));
         for (int size = 0; size < 2; ++size)
         {
             CHECK(dx12::BeforeResize());
-            CHECK(chain->ResizeBuffers(2, desc.Width + size * 17, desc.Height + size * 9, desc.Format, 0));
+            CHECK(chain->ResizeBuffers(2, desc.Width + size * 17, desc.Height + size * 9, desc.Format, desc.Flags));
             ComPtr<dx12::scene::Image> color;
             CHECK(dx12::CreateColor(chain.Get(), &color));
             ComPtr<dx12::scene::RenderTargetView> view;
@@ -155,7 +161,7 @@ int main(int argc, char** argv)
                 if (frame == 4)
                 {
                     CHECK(dx12::BeforeResize(true));
-                    CHECK(chain->ResizeBuffers(2, desc.Width + size * 17, desc.Height + size * 9, desc.Format, 0));
+                    CHECK(chain->ResizeBuffers(2, desc.Width + size * 17, desc.Height + size * 9, desc.Format, desc.Flags));
                 }
                 if (dx12::SceneColor() != color.Get() || dx12::SceneFormat() != desc.Format) return 1;
                 const float rgba[] = {float(frame & 1), float((frame >> 1) & 1), 0, 1};
@@ -171,6 +177,19 @@ int main(int argc, char** argv)
                 }
                 CHECK(chain->Present(0, 0));
             }
+            // Frames through the renderer's Present, each started by the latency wait, also right after a resize.
+            const unsigned waitsBefore = dx12::latency::counters.waits;
+            for (unsigned frame = 0; frame < 6; ++frame)
+            {
+                const auto outcome = dx12::latency::Wait();
+                if (outcome == dx12::latency::Outcome::Failed || outcome == dx12::latency::Outcome::Paused) return 1;
+                if (!waitable && outcome != dx12::latency::Outcome::None) return 1;
+                const float rgba[] = {0, 0, float(frame & 1), 1};
+                context->ClearRenderTargetView(view.Get(), rgba);
+                CHECK(dx12::Present(chain.Get(), 0, 0));
+            }
+            if (waitable && dx12::latency::counters.waits != waitsBefore + 6) return 1;
+            if (dx12::latency::counters.timeouts) return 1;
             const auto timings = dx12::GetOutputTimings();
             if (timings.waitUs < 0 || timings.submitUs < 0 || timings.presentUs < 0 || timings.gpuBatchUs <= 0)
                 return 1;
@@ -201,7 +220,7 @@ int main(int argc, char** argv)
         context.Reset();
         device.Reset();
         CHECK(dx12::Shutdown());
-        if (dx12::Device() || dx12::Queue()) return 1;
+        if (dx12::Device() || dx12::Queue() || dx12::latency::counters.attached) return 1;
     }
     DestroyWindow(window);
     ComPtr<dx12::scene::Context> device, context;

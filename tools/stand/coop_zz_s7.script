@@ -151,12 +151,23 @@ local function observe_save()
 	out("save end seq=%d", trip.seq)
 end
 
+local function travel_marker(run, step, source, goal, edge)
+    printf("%s", string.format("[travel-step] run=%s step=%d from=%s to=%s edge=%s", run, step, source, goal, edge))
+end
+
 local function instruction()
 	local path = getFS():update_path("$fs_root$", "zz_s7_step.txt")
 	local file = io.open(path, "r")
 	if not file then return end -- replacing the file can briefly leave the name absent
 	local line = file:read("*l") or ""
 	file:close()
+	local timed_seq, timed_target, goal, run, step, source =
+		line:match("^(%d+)%s+(%w+)%s+timedtravel%s+([%w_]+)%s+([A-Za-z0-9_%-]+)%s+(%d+)%s+([%w_]+)%s*$")
+	timed_seq, step = tonumber(timed_seq), tonumber(step)
+	if role == MOVER and timed_target == role and MAPS[goal] and MAPS[source] and source ~= goal
+		and whole(timed_seq, 1, 2147483647) and timed_seq > seen and whole(step, 1, 2147483647) then
+		return timed_seq, "travel", goal, run, step, source
+	end
 	local seq, target, verb, map = line:match("^(%d+)%s+(%w+)%s+(%w+)%s*([%w_]*)%s*$")
 	seq = tonumber(seq)
 	if not whole(seq, 1, 2147483647) or seq <= seen then return end
@@ -250,18 +261,23 @@ local function tick()
 		out("FAIL role=%s is %s on %s: what he carries and his trips no longer judge a transition", role, tostring(life), map)
 	end
 	down_told = life ~= "alive"
-	local seq, verb, goal = instruction()
+	local seq, verb, goal, run, step, source = instruction()
 	if not seq then return end
 	if verb == "sample" then
 		seen = seq
 		report("sample seq=" .. seq, actor, map, link, character, map_id)
 	elseif map == goal then
 		seen, travelling = seq, nil
+		if run then travel_marker(run, step, source, goal, "arrived") end
 		report("arrival seq=" .. seq, actor, map, link, character, map_id)
 	elseif travelling ~= seq and life == "alive" then
 		travelling = seq
 		out("trip seq=%d role=%s from=%s to=%s", seq, role, map, goal)
 		-- The stock debug trip goes through ChangeLevel and the real server's move decision.
+		if run then
+			if map ~= source then out("FAIL trip seq=%d expected source %s", seq, source); return end
+			travel_marker(run, step, source, goal, "begin")
+		end
 		if not travel(goal) then out("FAIL trip seq=%d could not request %s", seq, goal) end
 	end
 end
@@ -270,7 +286,8 @@ function on_game_start()
 	local line = command_line()
 	if type(line) ~= "string" then return end
 	role = line:match("%-coop_probe%s+(%S+)")
-	local map_profile = not role and line:match("%-fsltx%s+zz_s7_[0-9a-f]+[\\/]fsgame_ms[1-7]%.ltx%s")
+	local map_leaf = not role and line:match("%-fsltx%s+([a-z0-9_]+)[\\/]fsgame_ms[1-7]%.ltx%s")
+	local map_profile = map_leaf and (map_leaf:match("^zz_s7_[0-9a-f]+$") or map_leaf:match("^zz_s7travel_[0-9a-f]+$"))
 	if role ~= WORLD and role ~= MOVER and role ~= OBSERVER and not map_profile then return end
 	coop_mode.when_srv(function()
 		if role == WORLD then

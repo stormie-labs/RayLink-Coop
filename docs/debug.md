@@ -44,7 +44,7 @@ the crosshair and the target stay in sight, the mouse cursor is free, and you ca
 | Levels | Every level by its name; "Go to the level" (the server's rules of moving decide, story levels together). |
 | Favourites | What you starred in Items, NPC and Levels ("Favourite" in the details pane). |
 | Target | For the object under the crosshair: kill, wound, refresh a trader's goods, delete, clear the inventory; attitude to you; goodwill to you or to its squad; its squad's faction (picked from the list); make its squad your companions. |
-| Me | God mode, unlimited ammo, invisible to AI; money +10k / +100k / +1M; teleport to the crosshair point or to any player; basic kit, test squad. |
+| Me | God mode, unlimited ammo, invisible to AI, no hunger, thirst or sleep, no weapon-part wear; money +10k / +100k / +1M; teleport to the crosshair point or to any player; basic kit, test squad. |
 | World | +1 / 3 / 6 / 12 hours, set the hour, time speed x1-x50, 6 weather presets, emission and psi-storm, respawns on/off, delete common squads, open routes, articles and notes, give or take an info portion. |
 | Help | What every page offers, the window and the console syntax. |
 
@@ -59,6 +59,7 @@ shown in full with the server's reason. Dangerous actions (delete, clear invento
 | Time, weather, emission, psi-storm, respawns, routes, articles, info portions, deleting squads | the server | the whole world, every player |
 | Money, items to the inventory, basic kit, teleport, level change | the server | only the player who asked |
 | God mode, unlimited ammo, invisible to AI | the server | only the player who turned it on |
+| No hunger, thirst or sleep; no weapon-part wear | the server keeps the switch, the player's own game applies it | only the player who turned it on |
 | Spawning items, NPCs, monsters, anomalies, a test squad | the server, at the point the player chose | everyone sees them |
 | Target actions (kill, delete, relations, …) | the server or the target's map server | everyone |
 
@@ -103,6 +104,7 @@ coop_dbg surge on=1
 | `release_common_squads` | — | delete the common squads |
 | `info` | `k=give/take i=` | give or take a world info portion |
 | `god`, `ammo`, `invis` | `on=1/0` | god mode, unlimited ammo, invisible to AI |
+| `no_needs`, `no_part_wear` | `on=1/0` | no hunger, thirst or sleep; your shots do not wear the parts of your weapon |
 | `money` | `a=` | money (up to ±1,000,000 at once) |
 | `basic_kit` | — | the 15 basic items |
 | `tp` | `x= y= z=` | teleport on your level |
@@ -146,3 +148,24 @@ To inspect what Lua sees when the engine reports a missing actor, run this in Po
 Check that `waited for 'g_actor is null'` reports `True`, then find the `PROBE actor=` result in the log.
 If the wait times out, the script still sends the command to a running host. In that case the result
 describes the state at timeout. Use `-World last` to reproduce a problem loading a test save.
+
+## Measure the frame rate and the cost of scripts
+
+These tools work in any game: single player, Coop and Server, on the process where you type the command. They are off until you turn them on.
+
+| Command | What it does |
+|---|---|
+| `perf_overlay 1` | One line in a corner: frames per second, mean frame time and "1% low" (the frame rate of the slowest 1 % of frames), over the last 5 seconds. `perf_overlay 2` adds the 99th percentile, the slowest frame, the count of spikes (frames at least twice the median), the game's memory and the GPU: the frame's GPU time, video memory in use and the budget, and the four slowest render passes (DX11: the passes' own markers; DX12: the renderer's pass list). `perf_overlay 0` turns it off. |
+| `perf_overlay_pos 0..3` | The corner: 0 top left (the default), 1 top right, 2 bottom left, 3 bottom right. |
+| `coop_lua_profile start [ms]` | Samples the running Lua function every 1..100 ms (1 by default). `coop_lua_profile print [rows]` writes the heaviest script files and functions to the log, each script file with where the game's file system took it from (`archive <file>` or `folder <path>`), `stop` stops sampling, `clear` forgets the counts. |
+| `frame_pacing_smooth 1` | Frame pacing smoothing: a frame that is ready early waits until the interval most recent frames need has passed, so short and long frames stop alternating. It costs a little average frame rate and never holds the game below 20 frames a second. Off (0) by default. |
+
+A second or more without a drawn frame (a load, a minimised window) starts the overlay's window anew; the log tells such stretches separately.
+
+**Local console port.** Start the game with `-console_port` (port 47390) or `-console_port <port>` (1024–65535), and a tool on the same PC can connect to `127.0.0.1:<port>` over TCP and send console lines, one per line. The game runs them at the next frame as typed lines and writes each to the log as `~ console port: <line>`. The first line of every connection must be the port's token: it is made anew at every start and written to `<log file without .log>.console_port_token` beside the game's log (the log says `* console port token in <file>`, never the token itself); the file is deleted when the game closes. Without the token, or on anything that looks like HTTP (`GET `, `POST `, `Host:` and the like), the game answers `! closed: ...` and drops the connection; a connection that sends no token within 5 s gets `! closed: no token` and is dropped, freeing the port. Read the file and send its contents as the first line; the game answers `ok`. Every line after it gets an answer: `ok` when it is queued, `! refused: ...` when it is too long (over 1024 bytes), has a control byte or the queue is full. The port listens only on 127.0.0.1; there is no setting that opens it to the network. Without the key nothing listens.
+
+**Hangs.** If the main thread finishes no frame for `hang_watchdog_sec` seconds (60 by default, 0 turns it off), the game writes `<program>_hang_<date-time>.mdmp` and `<program>_hang_<date-time>.stack.txt` into the logs folder, logs `! [hang] ...` (before the dump is written), then a second line with the dump's name, and closes. Long blocking work does not count for up to two minutes from its start: loading a level or a save (each load stage starts the two minutes again), writing a save, tearing a level down, a level change, the world that a joining player receives being saved or written, the first check of the game files, a window switch. A restart of the video device (`vid_restart`), dragging the window, a menu of the window, a message box, a debugger and a crash in progress do not count; a paused game and a minimised window keep their frames. A frozen process (a debugger, a suspend, a paused virtual machine) or a PC that slept or hibernated does not count either: the watchdog sees that its own clock stood and starts counting again. Every process has it: client, host, world server and map servers.
+
+**Crash stack report.** A crash also writes `<program>_crash_<date-time>.stack.txt` next to the crash dump: the frames of the crashed thread as `module+offset`, with the function and source line when the program's `.pdb` files lie next to it. Module paths are cut to file names. Send it with the dump and the log.
+
+**PresentMon captures.** `python -I tools/presentmon_summary.py summary capture.csv [--app xrEngine.exe]` summarises a capture with the same definitions as the overlay; `compare before.csv after.csv` compares two.

@@ -412,4 +412,127 @@ for _, on in ipairs({ true, false }) do
 	check(seen[#seen] == (on and 500 or 0), label .. ": contact measured to " .. (on and "the client" or "the host"))
 end
 
+-- The phantom squads in the save. xcv saves its table and releases every squad of it at the next first update
+-- (xcv_phantoms.script save_state, load_state, actor_on_first_update): a phantom never outlives a load. The process that
+-- saves must hold the squads that were spawned.
+local function saving(E)
+	local live, released = {}, {}
+	E.is_empty = function(t) return next(t) == nil end
+	E.alife_object = function(id) return live[id] end
+	E.alife_release_id = function(id)
+		released[#released + 1] = id
+		live[id] = nil
+	end
+	return live, released
+end
+
+-- What the save keeps of xcv's table, and what the next load of that save releases (a new process reads the save).
+local function save_and_load(xcv, live)
+	local m_data = {}
+	xcv.save_state(m_data)
+	local kept = {}
+	for id in pairs(m_data.spawned_phantoms or {}) do kept[#kept + 1] = id end
+	table.sort(kept)
+	local M2, E2 = boot()
+	local live2, released2 = saving(E2)
+	for id in pairs(live) do live2[id] = true end
+	local xcv2 = load_xcv(E2)
+	local loaded = {} -- the save is written out: the next process never shares the saving one's table
+	for id, v in pairs(m_data.spawned_phantoms or {}) do loaded[id] = v end
+	xcv2.load_state({ spawned_phantoms = loaded })
+	xcv2.actor_on_first_update()
+	table.sort(released2)
+	return table.concat(kept, ","), table.concat(released2, ",")
+end
+
+-- The registered shares of a process: name -> { get, set, every }.
+local function shares_of(E)
+	local shares = {}
+	E.coop_mode.share_up = function(name, get, set, every)
+		shares[name] = { get = get, set = set, every = every }
+		return true
+	end
+	return shares
+end
+
+-- Co-op: the host spawns the phantoms and saves; its table is xcv's own and the adapter takes nothing from it.
+do
+	local M, E = boot()
+	stubs(E)
+	local live = saving(E)
+	shares_of(E)
+	local xcv = load_xcv(E)
+	xcv.on_game_start()
+	install(M)
+	live[40], live[41] = true, true
+	xcv.spawned_phantoms[40], xcv.spawned_phantoms[41] = true, true
+	local kept, released = save_and_load(xcv, live)
+	check(kept == "40,41", "co-op: the host's save keeps the phantoms it spawned: " .. kept)
+	check(released == "40,41", "co-op: the next load releases them: " .. released)
+end
+
+-- Server: a map server spawns the phantoms of its level, the world server saves. The squads go to the world's save (the
+-- engine's level journal), xcv's table did not: after a load they were real monsters. The adapter tells the world its table.
+do
+	local codec
+	local function wire(v)
+		codec = codec or load_script(boot(), "coop_codec")
+		return codec.des(codec.ser(v), 1e6)
+	end
+	-- the map server of level 5
+	local Mm, Em = boot()
+	stubs(Em)
+	saving(Em)
+	local up_m = shares_of(Em)
+	local xcv_m = load_xcv(Em)
+	xcv_m.on_game_start()
+	install(Mm)
+	local share_m = up_m.xcv_phantoms
+	check(share_m ~= nil, "server: the adapter tells its phantoms to the world (coop_mode.share_up xcv_phantoms)")
+	-- the world server
+	local Mw, Ew = boot()
+	stubs(Ew)
+	local live = saving(Ew)
+	local up_w = shares_of(Ew)
+	local xcv_w = load_xcv(Ew)
+	xcv_w.on_game_start()
+	install(Mw)
+	local share_w = up_w.xcv_phantoms
+	if share_m and share_w then
+		check(share_m.every and share_m.every <= 1000, "server: told at least once a second (the save takes what was told)")
+		xcv_m.spawned_phantoms[40], xcv_m.spawned_phantoms[41] = true, true
+		live[40], live[41], live[50] = true, true, true
+		share_w.set(wire(share_m.get()), 5)
+		share_w.set(wire({ 50 }), 6) -- the map server of level 6
+		local kept, released = save_and_load(xcv_w, live)
+		check(kept == "40,41,50", "server: the world's save keeps the phantoms of the map servers: " .. kept)
+		check(released == "40,41,50", "server: the next load releases them: " .. released)
+
+		xcv_m.spawned_phantoms[40] = nil -- xcv released it on the map server
+		live[40] = nil
+		share_w.set(wire(share_m.get()), 5)
+		kept = save_and_load(xcv_w, live)
+		check(kept == "41,50", "server: a squad the map server released leaves the world's table, another level's stays: " .. kept)
+
+		xcv_w.load_state({ spawned_phantoms = {} }) -- xcv put a new table in at a load
+		share_w.set(wire(share_m.get()), 5)
+		kept = save_and_load(xcv_w, live)
+		check(kept == "41", "server: the table xcv swaps at load_state is the one written: " .. kept)
+
+		xcv_m.spawned_phantoms[41] = nil
+		share_w.set(wire({ 41 }), 6) -- the id came back for a squad of level 6
+		share_w.set(wire(share_m.get()), 5)
+		kept = save_and_load(xcv_w, live)
+		check(kept == "41", "server: a squad another level told last is that level's: " .. kept)
+		check(type(share_m.get()) == "table" and #share_m.get() == 0, "server: an empty table is told as one (its squads went)")
+	end
+end
+
+do
+	local M, E = boot()
+	local up = shares_of(E)
+	install(M)
+	check(up.xcv_phantoms == nil, "server: no xcv, nothing told")
+end
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))

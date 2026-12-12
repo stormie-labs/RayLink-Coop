@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Script,
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$ScriptArgs = '',
+    [ValidateRange(2, 1000)][int]$ServerTravelRounds,
+    [ValidateScript({ $_ -cmatch '\A[A-Za-z0-9_-]+\z' })][string]$ServerTravelTag,
     [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     # outputs (the scenario's .out and .err): the repository's temp\stand, the run history (ignored)
     [string]$OutDir = (Join-Path $PSScriptRoot '..\..\temp\stand'),
@@ -103,12 +105,13 @@ namespace RayLinkStand {
 '@
 }
 
-function Get-GuardBootstrap([string]$EventName, [string]$Arguments, [string]$Claim) {
+function Get-GuardBootstrap([string]$EventName, [string]$Arguments, [string]$Claim, [string]$TravelRoot) {
     # The bootstrap cannot launch the scenario until the parent attaches it to the job. The inner
     # process keeps native -File argument binding. Forward both streams and its exit code.
     $eventLiteral = $EventName.Replace("'", "''")
     $argumentLiteral = $Arguments.Replace("'", "''")
     $claimLiteral = $Claim.Replace("'", "''")
+    $travelLiteral = $TravelRoot.Replace("'", "''")
     $bootstrap = @"
 `$ErrorActionPreference = 'Stop'
 `$ProgressPreference = 'SilentlyContinue'
@@ -122,6 +125,7 @@ try { if (-not `$start.WaitOne(15000)) { exit 1 } } finally { `$start.Dispose() 
 `$psi.RedirectStandardOutput = `$true
 `$psi.RedirectStandardError = `$true
 `$psi.EnvironmentVariables['RAYLINK_S7_GUARD_CLAIM'] = '$claimLiteral'
+`$psi.EnvironmentVariables['RAYLINK_S7_TRAVEL_ROOT'] = '$travelLiteral'
 `$child = [Diagnostics.Process]::Start(`$psi)
 try {
     `$stdout = `$child.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput())
@@ -152,18 +156,63 @@ function Test-GuardForeign([string]$Path, [string]$Stand) {
     return (-not $Path -or -not [IO.Path]::GetFullPath($Path).StartsWith($root, [StringComparison]::OrdinalIgnoreCase))
 }
 
-function Clear-S7GuardClaim([string]$Stand, [string]$Claim) {
+function Clear-S7GuardClaim([string]$Stand, [string]$Claim, [switch]$JobStopFailed) {
     if (-not $Claim -or -not (Test-Path -LiteralPath $Claim -PathType Leaf)) { return }
     $owner = (Get-Content -LiteralPath $Claim -Raw).Trim()
-    if ($owner -cnotmatch '^(zz_s7_[a-f0-9]{12}) ([1-9]\d{0,9})$') { throw 'invalid S7 cleanup claim' }
-    $leaf, $ownerPid = $Matches[1], $Matches[2]
+    if ($owner -cnotmatch '^(zz_s7(?:travel)?_[a-f0-9]{12}) ([1-9]\d{0,9})(?: ([A-Za-z0-9_-]+))?\z') {
+        throw 'invalid S7 cleanup claim'
+    }
+    $leaf, $ownerPid, $travelTag = $Matches[1], $Matches[2], $Matches[3]
+    if ($leaf.StartsWith('zz_s7travel_') -ne [bool]$travelTag) { throw 'invalid S7 cleanup claim' }
     $runDir = Join-Path $Stand $leaf
+    if ($travelTag -and $JobStopFailed) { throw "original Server travel logs retained at $runDir" }
     foreach ($file in @('gamedata\scripts\coop_zz_s7.script', 'zz_s7_step.txt',
         "gamedata\scripts\.coop_zz_s7.script.$ownerPid.new", ".zz_s7_step.txt.$ownerPid.new")) {
         Remove-StandFile -Path (Join-Path $Stand $file)
     }
-    Remove-StandTree -Dir $runDir
+    if ($travelTag) {
+        $preserve = Join-Path $script:StandDir "$leaf.travel-preserve"
+        $childArchive = Join-Path $script:StandDir "$leaf.travel-child-archive"
+        if (Test-Path -LiteralPath $runDir) {
+            Assert-NoJunction -Dir $runDir
+            . (Join-Path $script:ScenarioDir 'ms_crash_server.ps1') -DefinitionsOnly -Stand $Stand -Tag $travelTag
+            try {
+                Save-S7Logs @{ Name = 'travel_server'; Tag = $travelTag; Logs = (Get-S7RunLogs $runDir) } -MissingOnly
+            } catch {
+                throw "original Server travel logs retained at ${runDir}: $_"
+            }
+            if (Test-Path -LiteralPath $childArchive) {
+                # Child cleanup did not finish. Preserve its originals even if this archive retry succeeded.
+                Write-Host "original Server travel logs retained at $runDir"
+                Remove-StandFile -Path $Claim
+                return
+            }
+        }
+        Remove-StandTree -Dir $runDir
+        Remove-StandFile -Path $childArchive
+        Remove-StandFile -Path $preserve
+    } else {
+        Remove-StandTree -Dir $runDir
+    }
     Remove-StandFile -Path $Claim
+}
+
+$travelRoot = ''
+if ($PSBoundParameters.ContainsKey('ServerTravelRounds') -or $PSBoundParameters.ContainsKey('ServerTravelTag')) {
+    if ($Script -cne 'creator10_server.ps1' -or $ScriptArgs -or
+        -not $PSBoundParameters.ContainsKey('Stand') -or -not $ServerTravelRounds -or -not $ServerTravelTag) {
+        throw 'Server travel requires creator10_server.ps1, -Stand, -ServerTravelRounds and -ServerTravelTag, without -ScriptArgs.'
+    }
+    if ($ServerTravelTag -match '_travel_server_') { throw 'Server travel uses a reserved tag separator.' }
+    if ($Out -cnotmatch '\A[A-Za-z0-9_-]+\.out\z') {
+        throw 'Server travel -Out must be a simple .out filename.'
+    }
+    $travelRoot = & {
+        . (Join-Path $script:ScenarioDir 'ms_crash_server.ps1') -DefinitionsOnly -Stand $Stand
+        Assert-S7TravelStand $Stand
+    }
+    $Stand = $travelRoot
+    $ScriptArgs = "-Rounds $ServerTravelRounds -Tag $ServerTravelTag"
 }
 
 $outPath = Join-Path $OutDir $Out
@@ -188,10 +237,18 @@ try {
         $shared = New-SharedFiles $Stand $mode $env:RAYLINK_SHARED_ID
     }
     if ([IO.Path]::GetFileName($Script) -in @('ms_crash_server.ps1','save_handover_server.ps1','soak_hour_server.ps1','creator10_server.ps1')) {
-        if ((Get-StandFullPath $Stand).TrimEnd('\') -ne 'C:\RayLinkGames\stands\gamma-dev') { throw 'use the game-dev stand for S7' }
+        if (-not $travelRoot) {
+            $null = Assert-GammaDevStand $Stand 'use the game-dev stand for S7'
+        }
         $mutex = [Threading.Mutex]::new($false, 'RayLink_A_S7_game_dev')
         try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
         if (-not $locked) { throw 'another S7 scenario owns the stand' }
+        if ($travelRoot -and (Test-Path -LiteralPath $script:StandDir)) {
+            Assert-NoJunction -Dir $script:StandDir
+            if (Get-ChildItem -LiteralPath $script:StandDir -Force -Filter "${ServerTravelTag}_travel_server_*") {
+                throw "Server travel tag already used: $ServerTravelTag"
+            }
+        }
         $claim = Join-Path $script:StandDir ('s7_guard_' + [Guid]::NewGuid().ToString('N') + '.claim')
     }
     Initialize-GuardJob
@@ -199,8 +256,18 @@ try {
     $eventName = 'Local\RayLink_Stand_' + [Guid]::NewGuid().ToString('N')
     if ($shared) { $eventName = 'Local\RayLink_Stand_' + $env:RAYLINK_SHARED_ID }
     $admit = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $eventName)
-    $bootstrapArgs = Get-GuardBootstrap $eventName $line $claim
-    foreach ($old in @($outPath, $errPath)) { Remove-StandFile -Path $old }
+    $bootstrapArgs = Get-GuardBootstrap $eventName $line $claim $travelRoot
+    if ($travelRoot) {
+        $runId = [Guid]::NewGuid().ToString('N')
+        $travelDirectory = Join-Path $OutDir "travel_server_$runId"
+        Assert-NoJunction -Dir $OutDir
+        $null = New-Item -ItemType Directory -Path $travelDirectory -ErrorAction Stop
+        $outPath = Join-Path $travelDirectory $Out
+        $errPath = $outPath + '.err'
+        Write-Host "Server travel output: $outPath"
+    } else {
+        foreach ($old in @($outPath, $errPath)) { Remove-StandFile -Path $old }
+    }
     $run = Start-Process -FilePath 'powershell.exe' -ArgumentList $bootstrapArgs -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $outPath -RedirectStandardError $errPath
     Join-GuardOwned $job $run
@@ -226,7 +293,7 @@ try {
             catch { $cleanup += " shared scenario cleanup failed: $_" }
         }
         if ($claim) {
-            try { Clear-S7GuardClaim $Stand $claim }
+            try { Clear-S7GuardClaim $Stand $claim -JobStopFailed:([bool]$cleanup) }
             catch { if (-not $cleanup) { $cleanup = "the S7 claim was not cleared: $($_.Exception.Message)" } }
         }
     } finally {

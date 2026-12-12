@@ -248,7 +248,7 @@ end
 -- function of it for his character.
 local function grant(w, c)
 	if wish_made() then
-		qc.log(TAG, "! the wish of #%s came after the wish was made: nothing", tostring(w.peer))
+		qc.log(TAG, "the wish of #%s came after the wish was made: nothing", tostring(w.peer))
 		return
 	end
 	local body = body_of(w.char)
@@ -262,7 +262,7 @@ local function grant(w, c)
 		return
 	end
 	if got.names[c] ~= w.names[c] then
-		qc.log(TAG, "! the wish window of #%s was out of date (choice %s): nothing", tostring(w.peer), tostring(c))
+		qc.log(TAG, "the wish window of #%s was out of date (choice %s): nothing", tostring(w.peer), tostring(c))
 		return
 	end
 	local f = c == 1 and zone_gone or got.list[c]

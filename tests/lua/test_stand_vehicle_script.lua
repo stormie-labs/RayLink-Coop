@@ -16,7 +16,7 @@ end
 local function fixture(role, wrong_authority)
 	local f = { now = 0, commands = {}, lines = {}, online = true, step = "ready",
 		actor_pos = {x = 0, y = 0, z = 0}, car_pos = {x = 6, y = 0, z = 0}, body_present = true,
-		body_pos = {x = 0, y = 0, z = 0}, car_dir = {x = 1, y = 0, z = 0} }
+		body_pos = {x = 0, y = 0, z = 0}, car_dir = {x = 1, y = 0, z = 0}, creatures = {} }
 	local function vec()
 		return { set = function(self, x, y, z) self.x, self.y, self.z = x, y, z; return self end }
 	end
@@ -56,6 +56,7 @@ local function fixture(role, wrong_authority)
 		end} end,
 		io = {open = function() return {read = function() return f.step end, close = function() end} end},
 		db = {actor = actor}, vector = vec, rq_result = function() return {} end, rq_target = {rqtStatic = 1},
+		coop_npc_players = {is_player_id = function(id) return id == actor:id() or id == body:id() end},
 		key_bindings = {kFWD = 1, kBACK = 2},
 		bind_to_dik = function(action, index) assert(index == -1); return ({17, 31})[action] end,
 		level = {
@@ -69,12 +70,18 @@ local function fixture(role, wrong_authority)
 			vertex_game_vertex_id = function() return 2 end,
 			-- f.anomalies: {x, z, r} spheres; inside(p, eps) as CSpaceRestrictor::inside of a sphere of radius eps.
 			iterate_nearest = function(pos, radius, fn)
-				for _, a in ipairs(f.anomalies or {}) do
+				for i, a in ipairs(f.anomalies or {}) do
 					if math.sqrt((pos.x - a.x) ^ 2 + (pos.z - a.z) ^ 2) <= a.r + radius then
-						local zone = {is_anomaly = function() return true end,
+						local zone = {id = function() return 1000 + i end, is_anomaly = function() return true end,
+							is_stalker = function() return false end, is_monster = function() return false end,
 							inside = function(_, p, eps) return math.sqrt((p.x - a.x) ^ 2 + (p.z - a.z) ^ 2) < a.r + eps end}
 						if fn(zone) then return end
 					end
+				end
+				for _, creature in ipairs(f.creatures) do
+					local p = creature:position()
+					local distance_squared = (pos.x - p.x) ^ 2 + (pos.y - p.y) ^ 2 + (pos.z - p.z) ^ 2
+					if distance_squared <= radius ^ 2 and fn(creature) then return end
 				end
 			end,
 			ray_pick = function(pos, dir, _, _, result)
@@ -242,6 +249,30 @@ case("A narrow opening with an anomaly in the required lane is never a fallback"
 	f:tick("ready")
 	f:tick("spawn 0.000 0.000 0.000")
 	assert(not f.spawned and f:has("no clear flat lane"))
+end)
+
+case("Both authorities wait for a living creature to leave the only lane", function()
+	for _, role in ipairs({"h", "map"}) do
+		local f = fixture(role)
+		f.wall = narrow
+		f.creatures = {{
+			id = function() return 72 end,
+			is_anomaly = function() return false end,
+			is_stalker = function() return false end,
+			is_monster = function() return true end,
+			section = function() return "dog_weak" end,
+			alive = function() return true end,
+			position = function() return {x = 16, y = 0, z = 0} end,
+		}}
+		f:tick("ready")
+		f:tick("spawn 0.000 0.000 0.000")
+		f:tick(nil, 1000)
+		assert(not f.spawned and not f:has("FAIL"), table.concat(f.lines, " | "))
+		assert(f:has("waiting for clear lane: creature 72 dog_weak in the lane"))
+		f.creatures = {}
+		f:tick()
+		assert(f.spawned and f:has("spawned car=40 body=71") and not f:has("FAIL"), table.concat(f.lines, " | "))
+	end
 end)
 
 case("Spawn prefers a later lane with drift clearance and even terrain between marks", function()

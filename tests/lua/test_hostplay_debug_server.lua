@@ -3,6 +3,42 @@ local debug_fixture = dofile("tests/lua/support/debug_server.lua")
 local world, ask, sent = debug_fixture.world, debug_fixture.ask, debug_fixture.sent
 local LEVEL_HOST = debug_fixture.LEVEL_HOST
 
+print("== ordinary debug refusals are logged without an error marker")
+for _, dedicated in ipairs({ false, true }) do
+	local H = world({ dedicated = dedicated, debug = false })
+	local ok, why = ask(H, "coop.dbg.world", 3, { v = 1, cmd = "time_add", h = 6 })
+	check(ok == false and why == "debug_off", "debug off still refuses the command")
+	local expected = "[coop-trust] debug_request: world request from peer 3 refused: debug_off (dropped, 1 of 1 failed)"
+	local found = false
+	for _, line in ipairs(H.log) do
+		if line == expected then found = true end
+	end
+	check(found, "debug_off retains the drop details without !")
+	local c = H.env.coop_trust.status().debug_request
+	check(c and c.guard and c.failed == 1 and c.checked == 1, "the guard still counts the drop")
+	H.dbg.on = true
+	ok, why = ask(H, "coop.dbg.world", 3, { v = 1, cmd = "no_such" })
+	check(ok == false and why == "unknown_cmd", "the guard still refuses an unknown command")
+	local drop = "[coop-trust] debug_request: world request from peer 3 refused: unknown_cmd (dropped, 2 of 2 failed)"
+	found = false
+	for _, line in ipairs(H.log) do
+		if line == drop then found = true end
+	end
+	check(found, "guard refusal retains the drop details without !")
+	for i = 3, 65 do
+		ask(H, "coop.dbg.world", 3, { v = 1, cmd = "no_such" })
+	end
+	local logged = 0
+	for _, line in ipairs(H.log) do
+		if line:find("[coop-trust] debug_request:", 1, true) == 1 then logged = logged + 1 end
+	end
+	check(logged == 9 and c.failed == 65, "first eight and every 64th drop are logged, all are counted")
+	H.env.coop_trust._test.reset({ debug_request = "off" })
+	local before = #H.log
+	ok, why = ask(H, "coop.dbg.world", 3, { v = 1, cmd = "no_such" })
+	check(ok == false and why == "unknown_cmd" and #H.log == before, "off still refuses silently")
+end
+
 print("== the five handlers and their limits (B.5)")
 do
 	local H = world()
@@ -139,6 +175,11 @@ do
 	local ok = ask(H, "coop.dbg.self", 3, { v = 1, cmd = "god", on = true })
 	local s = H.dbg.set and H.dbg.set[1]
 	check(ok == true and s and s.peer == 3 and s.t.god == true, "god: coop.debug.set_flags(3, {god = true})")
+	for i, flag in ipairs({ "no_needs", "no_part_wear" }) do
+		ok = ask(H, "coop.dbg.self", 3, { v = 1, cmd = flag, on = true })
+		s = H.dbg.set[1 + i]
+		check(ok == true and s and s.peer == 3 and s.t[flag] == true, flag .. ": coop.debug.set_flags(3, {" .. flag .. " = true}), his own row")
+	end
 	ok = ask(H, "coop.dbg.self", 3, { v = 1, cmd = "money", a = 50000 })
 	local g = H.grants[1]
 	check(ok == true and g and g[1] == 3 and g[2] == 50000, "money: coop.money_grant(3, 50000)")

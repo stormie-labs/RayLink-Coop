@@ -35,7 +35,9 @@ local function setup(with_compat)
 	alife_storage_manager = { get_state = function() return {} end }
 	object_binder = { net_spawn = function() return true end, net_destroy = function() end }
 	coop = {}
-	local env = { campfires_all = {}, campfire_binder = {} }
+	-- the functions are loaded without the file's locals: a release that keeps a whitelist of NPC-lit campfires in one
+	-- gets an empty one (no campfire here is on it)
+	local env = { campfires_all = {}, campfire_binder = {}, campfire_whitelist = {} }
 	setmetatable(env, { __index = _G })
 	bind_campfire = env
 	local r = { mod_chunk(path, { "function get_nearby_campfire", "function campfire_binder:net_spawn",

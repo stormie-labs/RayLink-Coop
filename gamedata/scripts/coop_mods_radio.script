@@ -29,7 +29,8 @@ local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber,
 
 local core = coop_mods_core
 
--- The RF quest adapter owns access to the stock detector module.
+-- The receiver of the voice's radios (coop_voice_radio.script): the stock RF detector in the detector slot, on the frequency
+-- item_radio has it on; nil when it is not there or item_radio cannot say.
 function voice_receiver(actor)
 	local detector = actor:item_in_slot(9)
 	if not detector or detector:section() ~= "detector_radio" then return nil end

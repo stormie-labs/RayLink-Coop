@@ -137,6 +137,11 @@ local function enter(w, clock)
 		seal(w)
 		w.frame, w.current = frame, summary(w, frame)
 	end
+	if frame >= w.first and clock.registration then
+		local s = w.current
+		s.registration_calls = (s.registration_calls or 0) + 1
+		if clock.registration_overflow then s.registration_overflow = true end
+	end
 	local thread = coroutine.running()
 	if w.thread ~= thread then
 		detach(w)
@@ -174,7 +179,20 @@ local function hex(byte) return format("%02x", string.byte(byte)) end
 local function export(w, write)
 	if w.last < w.first or w.device.frame <= (w.export_after or w.last) then return false end
 	stop(w)
-	write(format("[coop-lua-frame] begin first=%d last=%d%s", w.first, w.last, w.profiler))
+	local profiler = w.profiler
+	if w.registration_script then
+		local calls, overflow = 0, false
+		for frame = w.first, w.last do
+			local s = w.frames[frame]
+			if s then
+				calls = calls + (s.registration_calls or 0)
+				overflow = overflow or s.registration_overflow
+			end
+		end
+		profiler = format(" profiler=registrations_v2:%s:%d:%d:%d", w.registration_script, w.registration_limit,
+			overflow and 1 or 0, calls)
+	end
+	write(format("[coop-lua-frame] begin first=%d last=%d%s", w.first, w.last, profiler))
 	local crossed = 0
 	for frame = w.first, w.last do
 		crossed = crossed + (w.delta[frame] or 0)
@@ -191,7 +209,7 @@ local function export(w, write)
 	return true
 end
 
-function new(count, route_profiler)
+function new(count, route_profiler, registration_script, registration_limit)
 	if type(count) ~= "number" or count < 1 or count > MAX_FRAMES or count % 1 ~= 0 then return nil end
 	local ok, dev, frame = pcall(current_device)
 	if not ok or type(frame) ~= "number" then return nil end
@@ -199,6 +217,7 @@ function new(count, route_profiler)
 		frames = {}, rows = {}, spare = {}, keys = 0, stack = {}, depth = 0, enter = enter, stop = stop, export = export }
 	-- A mixed installation cannot establish the overhead of both sets of timers.
 	w.profiler = route_profiler == "cached_methods_v1" and " profiler=" .. route_profiler or ""
+	w.registration_script, w.registration_limit = registration_script, registration_limit
 	w.link = { window = w }
 	return w
 end

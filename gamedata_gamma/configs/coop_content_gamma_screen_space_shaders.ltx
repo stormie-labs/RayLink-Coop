@@ -18,3 +18,8 @@ scripts\ui_debug_weather.script
 ; the dynamic anomalies and the anomaly pulses (coop_npc_world wraps dyn_anomalies_update and pulse_anomaly_update,
 ; coop_route_stock.ltx keeps the binder's callbacks on the host) and the brightness of the anomaly lights
 scripts\bind_anomaly_field.script
+
+; Whose its MCM options are in a session (docs\COOP_API.md, 3.2): every module of the effects (Atmospherics' pages too,
+; they share the root) is how this machine draws the game.
+[options_player]
+ssfx_module/*

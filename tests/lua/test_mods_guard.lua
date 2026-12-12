@@ -1205,7 +1205,7 @@ local function uniform_line_ends(text)
 	local _, lf = text:gsub("\n", "")
 	return crlf == 0 or crlf == lf
 end
-check(#ids == 7, "the guard asks for 7 texts")
+check(#ids == 8, "the guard asks for 8 texts")
 local HEADER = '<?xml version="1.0" encoding="windows-1251"?>'
 for _, lang in ipairs({ "eng", "rus" }) do
 	local raw = read_raw(assert(our_file("configs", "text/" .. lang .. "/st_coop_mods.xml"))) or ""

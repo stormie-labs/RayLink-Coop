@@ -1191,16 +1191,73 @@ def test_verify_first_tools_run_release_py_verify_before_any_network_command(rel
 
 
 def git_bash():
-    """Git for Windows' bash (never System32's WSL launcher), or None."""
-    import shutil
-    found = [shutil.which("bash")]
-    exec_path = subprocess.run(["git", "--exec-path"], capture_output=True, text=True).stdout.strip()
-    if exec_path:
-        found.append(str(Path(exec_path).parents[2] / "bin" / "bash.exe"))
-    for path in found:
-        if path and Path(path).is_file() and "system32" not in path.lower():
-            return path
+    """Find Git for Windows' Bash or the native Bash on other platforms."""
+    if sys.platform != "win32":
+        return shutil.which("bash")
+
+    try:
+        result = subprocess.run(["git", "--exec-path"], capture_output=True, text=True)
+    except FileNotFoundError:
+        pass
+    else:
+        exec_path = Path(result.stdout.strip())
+        if result.returncode == 0 and len(exec_path.parents) >= 3:
+            candidate = exec_path.parents[2] / "bin" / "bash.exe"
+            if candidate.is_file():
+                return str(candidate)
+
+    # PATH may list more than one bash.exe. Skip Windows' WSL launchers.
+    for directory in os.get_exec_path():
+        folder = Path(directory)
+        if not folder.is_absolute():
+            continue
+        folder = folder.resolve()
+        if {"windowsapps", "system32"}.intersection(part.lower() for part in folder.parts):
+            continue
+        candidate = folder / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
     return None
+
+
+@pytest.mark.parametrize("git_bash_exists", [True, False])
+def test_git_bash_selects_native_shell(tmp_path, monkeypatch, git_bash_exists):
+    git_root = tmp_path / "Git"
+    exec_path = git_root / "ucrt64" / "libexec" / "git-core"
+    git_candidate = git_root / "bin" / "bash.exe"
+    fallback = tmp_path / "shell" / "bash.exe"
+    relative = Path("relative") / "bash.exe"
+    for path in (relative, tmp_path / "WindowsApps/bash.exe", tmp_path / "System32/bash.exe", fallback):
+        real_path = tmp_path / path
+        real_path.parent.mkdir()
+        real_path.touch()
+    if git_bash_exists:
+        git_candidate.parent.mkdir(parents=True)
+        git_candidate.touch()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, (
+        relative.parent, tmp_path / "WindowsApps", tmp_path / "System32", fallback.parent,
+    ))))
+
+    def run(args, **kwargs):
+        assert args == ["git", "--exec-path"]
+        return done(args, str(exec_path))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert git_bash() == str(git_candidate if git_bash_exists else fallback)
+
+
+def test_git_bash_uses_native_lookup_on_posix(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(shutil, "which", lambda name: "/bin/bash" if name == "bash" else None)
+
+    def unexpected_git(*args, **kwargs):
+        pytest.fail("native Bash lookup must not invoke git")
+
+    monkeypatch.setattr(subprocess, "run", unexpected_git)
+    assert git_bash() == "/bin/bash"
 
 
 @pytest.mark.parametrize(("script", "asset"), [("publish_dev.sh", "anomaly-coop-0.57.0-dev.zip"),

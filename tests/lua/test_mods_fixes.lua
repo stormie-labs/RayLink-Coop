@@ -2,7 +2,8 @@
 -- in a co-op build, each first reproduced on the real GAMMA file (GAMMA_SCRIPTS), then guarded.
 --   V1 ui_options.cont_vid_mode   RL-MSYY-7HAC ...   V2 ssfx_weapons_dof:269   RL-8ARK-RYS6 (guarded by the adapter of
 --                                                    Screen Space Shaders through coop_mods_fixes.swap_handler)
---   V3 _g_patches:817 spairs      RL-K5WA-XMZZ       V4 tasks_guide:447        RL-WZND-SWZJ
+--   V3 _g_patches spairs          RL-K5WA-XMZZ       V4 tasks_guide            RL-WZND-SWZJ
+--   (the stock lines move between releases of the build: each is found in the build's own text)
 -- Then the stock joints of the sleep and the level environment, attached from coop_mods_fixes at its on_game_start in
 -- every role, and its psy reset of a respawn with the stock arszi_psy (a plain install) and with the build's.
 -- Not shipped. Run: tools\test_lua.cmd mods_fixes
@@ -248,6 +249,14 @@ GET_STATE = 0
 ok2, err2 = pcall(ssfx_update)
 check(ok2 and GET_STATE == 1, "with the PDA in hand the original runs: " .. tostring(err2))
 
+-- The line of the first occurrence of `text` after position `from` in src
+local function line_of(src, text, from)
+	local at = assert(src:find(text, from or 1, true), text)
+	local n = 1
+	for _ in src:sub(1, at - 1):gmatch("\n") do n = n + 1 end
+	return n
+end
+
 -------------------------------------------------------------------------------
 print("== V3 _g_patches spairs of nil")
 -------------------------------------------------------------------------------
@@ -270,13 +279,14 @@ local function loop(t)
 end
 check(loop({ b = 1, a = 2 }) == 2, "stock spairs iterates")
 local ok3, err3 = pcall(loop, nil)
-check(not ok3 and tostring(err3):find("_g_patches.script:817: bad argument #1 to 'pairs' (table expected, got nil)", 1, true) ~= nil,
+-- the line is that of the helper spairs hands the table to, which differs between releases of the build
+check(not ok3 and tostring(err3):find("_g_patches%.script:%d+: bad argument #1 to 'pairs' %(table expected, got nil%)") ~= nil,
 	"RED (stock): " .. tostring(err3))
 check(F.guard_spairs() == true and F.guard_spairs() == false, "the guard installs once")
 check(loop({ b = 1, a = 2 }) == 2, "a table iterates as before")
 CLIENT = false
 ok3, err3 = pcall(loop, nil)
-check(not ok3 and tostring(err3):find("_g_patches.script:817", 1, true) ~= nil, "host / single player: the stock error stays")
+check(not ok3 and tostring(err3):find("_g_patches%.script:%d+: bad argument #1 to 'pairs'") ~= nil, "host / single player: the stock error stays")
 CLIENT = true
 ok3, err3 = pcall(loop, nil)
 check(ok3 and err3 == 0, "GREEN on a client: an empty loop: " .. tostring(err3))
@@ -323,6 +333,8 @@ local function upvalue_index(tg, name)
 	end
 	return nil
 end
+local guide_line = line_of(assert(read_all(gamma("tasks_guide"))):gsub("\r\n", "\n"),
+	"return not (get_object_squad(dialogs.who_is_npc(actor,npc)).id == curr_guid.squad_id)")
 local function guide_shape(shape, unlocal, fixes)
 	local tg = load_real("tasks_guide", unlocal)
 	local holder, slot = upvalue_index(tg, "curr_guid")
@@ -340,7 +352,7 @@ local function guide_shape(shape, unlocal, fixes)
 	check(stock_not(db.actor, npc(301)) == false and stock_is(db.actor, npc(301)) == true, shape .. ": stock: the guide")
 	check(stock_not(db.actor, npc(401)) == true, shape .. ": stock: another companion")
 	local ok4, err4 = pcall(stock_not, db.actor, npc(302))
-	check(not ok4 and tostring(err4):find("tasks_guide.script:447: attempt to index a nil value", 1, true) ~= nil,
+	check(not ok4 and tostring(err4):find("tasks_guide.script:" .. guide_line .. ": attempt to index a nil value", 1, true) ~= nil,
 		shape .. ": RED (stock): " .. tostring(err4))
 	local said_before = #LOG
 	check(fixes.guard_guide() == true and fixes.guard_guide() == false, shape .. ": the guard installs once")

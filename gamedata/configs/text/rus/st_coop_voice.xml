@@ -84,4 +84,31 @@
 	<string id="ui_mm_coop_coop_player_voice_test_desc">
 		<text>Воспроизводит ваш переданный голос. Игроки рядом тоже вас слышат. Лучше использовать наушники.</text>
 	</string>
+	<string id="st_coop_voice_speaking">
+		<text>говорит</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_volume">
+		<text>Громкость радио</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_volume_desc">
+		<text>Громкость речи и помех из динамика радиоустройства.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_noise">
+		<text>Громкость радиопомех</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_radio_noise_desc">
+		<text>Громкость шипения и треска. Качество сигнала по-прежнему влияет на приём.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_occlusion">
+		<text>Стены глушат голоса</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_occlusion_desc">
+		<text>Голос за стеной или за углом звучит глухо.</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_reverb">
+		<text>Эхо помещения</text>
+	</string>
+	<string id="ui_mm_coop_coop_player_voice_reverb_desc">
+		<text>Голос в помещении звучит с эхом этого помещения.</text>
+	</string>
 </string_table>

@@ -1,9 +1,12 @@
--- Anomaly Coop temp test: coop_settings.script host/client sync, overlay, refusals, stash, chunking (W3d).
--- Host and client run as two isolated "worlds" (own globals, own ini_file_ex class) in one LuaJIT state.
+-- Anomaly Coop temp test: coop_settings.script host/client sync, overlay, refusals, level loads, big sets (W3d).
+-- Host and client run as two isolated "worlds" (own globals, own ini_file_ex class) in one LuaJIT state; coop.sync is
+-- tests\lua\support\fake_sync.lua (the engine's rules), the decider's values travel in its scope "session".
 MODE = "host"
 dofile("tests/lua/support/stubs.lua")
+dofile("tests/lua/support/fake_sync.lua")
 load_coop_main() -- real encode/decode
 local ENCODE, DECODE = coop_main.encode, coop_main.decode
+local F = fake_sync
 print("== settings")
 
 -- luabind-like class: methods are looked up on the class at call time, so patched methods reach old instances
@@ -48,13 +51,13 @@ local OPT_DEFS = {
 local MCM_DEFS = { ["my_mod/general/loot_mult"] = 1, ["my_mod/hud/show_icons"] = true, ["other_mod/drop_chance"] = 0.5,
 	["my_mod/general/key_heal"] = 33 }
 
-local function make_world(role, options, mcm, factors)
+local function make_world(role, machine, options, mcm, factors)
 	local W = setmetatable({}, { __index = _G })
 	W._G = W
 	W.ROLE = role
 	W.LIVE = true
 	W.NOW = 100000
-	W.SENT, W.STASH, W.handlers, W.cbs, W.CMDS = {}, {}, {}, {}, {}
+	W.SENT, W.handlers, W.cbs, W.CMDS = {}, {}, {}, {}
 	W.coop = {
 		is_active = function() return W.ROLE ~= "off" end,
 		is_host = function() return W.ROLE == "host" end,
@@ -68,8 +71,7 @@ local function make_world(role, options, mcm, factors)
 			W.SENT[#W.SENT + 1] = { name = name, payload = payload, target = target }
 			return true
 		end,
-		stash_set = function(k, v) W.STASH[k] = v; return true end,
-		stash_get = function(k) return W.STASH[k] end,
+		sync = machine.sync,
 	}
 	W.coop_main = {
 		encode = ENCODE, decode = DECODE,
@@ -156,22 +158,9 @@ end
 local modes = dofile("tests/lua/support/modes.lua")
 local function start_mode(W)
 	load_module(W, "coop_util")
+	load_module(W, "coop_option_class")
+	load_module(W, "coop_option_choice")
 	modes.live(load_module(W, "coop_mode"), function(name) return load_module(W, name) end)
-end
-
--- deliver events sent by `from_w` (peer id from_id) to `to_w`, for those addressed to to_id
-local function deliver(from_w, from_id, to_w, to_id)
-	local n = 0
-	local list = from_w.SENT
-	from_w.SENT = {}
-	for _, e in ipairs(list) do
-		if e.target == -1 or e.target == to_id then
-			local h = to_w.handlers[e.name]
-			if h then h(e.payload, from_id, e.name) end
-			n = n + 1
-		end
-	end
-	return n
 end
 
 local function tick(W, ms)
@@ -179,14 +168,38 @@ local function tick(W, ms)
 	for _, f in ipairs(W.cbs["actor_on_update"] or {}) do f() end
 end
 
+-- the decider ticks, coop.sync delivers its changes, the client ticks (it reads the scope after a change)
+local function share(H, C, ms)
+	tick(H, ms)
+	F.pump()
+	if C then tick(C) end
+end
+
+-- every value the decider's machine holds in the scope: { ["<src>|<path>"] = value }
+local function scope_of(m)
+	local out, keys = {}, 0
+	for key, t in pairs(m.sync.keys("session", "settings.")) do
+		keys = keys + 1
+		local src = key:match("^settings%.(%a)%.")
+		for path, v in pairs(t) do out[src .. "|" .. path] = v end
+	end
+	return out, keys
+end
+
+local function sent_named(W, name)
+	for _, e in ipairs(W.SENT) do if e.name == name then return true end end
+	return false
+end
+
+local HM, CM = F.machines(2)
 -- host world
-local H = make_world("host",
+local H = make_world("host", HM,
 	{ ["gameplay/general/max_tasks"] = "5", ["video/basic/fov"] = "80", ["alife/event/emission_state"] = "false" },
 	{ ["my_mod/general/loot_mult"] = "2", ["my_mod/hud/show_icons"] = "true", ["unknown_mod/opt"] = "x",
 		["my_mod/general/key_heal"] = "44" },
 	{ g = { type = 2, hit_power = 2, thirst = false, addon_factor = 7 }, e = { type = 2, buy = 1.5 }, tbco = 40 })
 -- client world (its own axr_options.ltx)
-local Cl = make_world("client",
+local Cl = make_world("client", CM,
 	{ ["gameplay/general/max_tasks"] = "2", ["video/basic/fov"] = "65", ["gameplay/general/npc_loot_distance"] = "10",
 		["alife/event/emission_state"] = "true" },
 	{ ["my_mod/general/loot_mult"] = "1", ["my_mod/hud/show_icons"] = "false", ["other_mod/drop_chance"] = "0.3",
@@ -223,20 +236,19 @@ Cl.ui_options.set("video/basic/fov", 90)
 check(Cl.axr_main.config.data.options["video/basic/fov"] == "90" and Cl.axr_main.config.saves == 1,
 	"client writes and saves its own cosmetic option")
 
--- client asks, host answers with the full snapshot
+-- the host shares its values in coop.sync; the client asks for nothing and reads the scope
 tick(Cl)
-check(#Cl.SENT == 1 and Cl.SENT[1].name == "coop_set_req" and Cl.SENT[1].target == 0, "client asks for host settings")
-deliver(Cl, 1, H, 0)
-check(#H.SENT >= 1 and H.SENT[1].name == "coop_set" and H.SENT[1].target == 1, "host answers the asking client")
-local first = DECODE(H.SENT[1].payload)
-check(first._t == "full" and first["o|gameplay/general/max_tasks"] == "5" and first["o|video/basic/fov"] == nil,
-	"full snapshot holds host-owned stock options only")
-check(first["m|my_mod/hud/show_icons"] == nil and first["m|my_mod/general/key_heal"] == nil and
-	first["m|unknown_mod/opt"] == "x", "full snapshot holds host-owned MCM options only")
-check(first["g|hit_power"] == 2 and first["e|buy"] == 1.5 and first["g|thirst"] == false and first["g|addon_factor"] == 7,
-	"difficulty factors (incl. addon keys from the save) are in the snapshot")
+check(#Cl.SENT == 0, "the client sends no settings request (coop.sync carries the settings)")
 Cl.FIRED = 0
-deliver(H, 0, Cl, 1)
+share(H, Cl)
+check(#H.SENT == 0, "the host sends no settings message of its own")
+local first = scope_of(HM)
+check(first["o|gameplay/general/max_tasks"] == "5" and first["o|video/basic/fov"] == nil,
+	"the scope holds host-owned stock options only")
+check(first["m|my_mod/hud/show_icons"] == nil and first["m|my_mod/general/key_heal"] == nil and
+	first["m|unknown_mod/opt"] == "x", "the scope holds host-owned MCM options only")
+check(first["g|hit_power"] == 2 and first["e|buy"] == 1.5 and first["g|thirst"] == false and first["g|addon_factor"] == 7,
+	"difficulty factors (incl. addon keys from the save) are in the scope")
 
 check(Cl.ui_options.get("gameplay/general/max_tasks") == 5, "client reads the host's stock option")
 check(Cl.ui_options.get("video/basic/fov") == 90, "client keeps its own cosmetic option")
@@ -253,7 +265,6 @@ check(Cl.CMDS[1] == "g:type", "difficulty type is applied first")
 check(Cl.STATE.trader_buy_condition_override == 40, "trader buy condition (save storage) follows the host")
 check(Cl.GIVE == 0, "no info portion given on the client while applying")
 check(Cl.give_info ~= nil and Cl.FIRED == 1, "give_info restored, on_option_change fired once")
-check(Cl.STASH.coop_settings ~= nil, "host settings stashed for level loads")
 
 -- client edits are refused
 check(Cl.game_difficulties.set_game_factor("hit_power", 3) == nil and Cl.game_difficulties.get_game_factor("hit_power") == 2,
@@ -268,45 +279,45 @@ check(menu.cached[2] == 100, "options menu: cosmetic edit cached normally")
 Cl.ui_mcm.set("my_mod/general/loot_mult", 9)
 check(Cl.axr_main.config.data.mcm["my_mod/general/loot_mult"] == "1", "ui_mcm.set of host-owned refused")
 
--- host changes options: delta
+-- host changes options: the changed keys of the scope
 H.axr_main.config:w_value("options", "gameplay/general/max_tasks", 8)
 H.axr_main.config:w_value("mcm", "unknown_mod/opt", nil)
 H.axr_main.config.data.mcm["unknown_mod/opt"] = nil
-H.axr_main.config:w_value("options", "video/basic/fov", 95) -- cosmetic: no delta for it
+H.axr_main.config:w_value("options", "video/basic/fov", 95) -- cosmetic: not in the scope
 H.SendScriptCallback("on_option_change")
-tick(H)
-check(#H.SENT == 1 and H.SENT[1].target == -1, "host broadcasts a delta")
-local d = DECODE(H.SENT[1].payload)
-check(d._t == "delta" and d["o|gameplay/general/max_tasks"] == "8" and d["x|m|unknown_mod/opt"] == true
-	and d["o|video/basic/fov"] == nil, "delta content: change + removal, no cosmetic")
+local sets = HM.stats.lua_sets
 Cl.FIRED = 0
-deliver(H, 0, Cl, 1)
+share(H, Cl)
+local d, keys = scope_of(HM)
+check(HM.stats.lua_sets == sets + 2, "the host sets only the two keys that changed (" .. (HM.stats.lua_sets - sets) .. ")")
+check(d["o|gameplay/general/max_tasks"] == "8" and d["m|unknown_mod/opt"] == nil and d["o|video/basic/fov"] == nil,
+	"scope content: change + removal, no cosmetic")
+check(HM.sync.get("session", "settings.m.unknown_mod.1") == nil, "a root with no value left: its key is removed")
 check(Cl.ui_options.get("gameplay/general/max_tasks") == 8, "client follows the host's change")
-check(Cl.FIRED == 1, "on_option_change fired on the client after the delta")
-tick(H, 4000)
-check(#H.SENT == 0, "no delta when nothing changed")
-
--- plan 2026-11-12 s.1.2 #35: a world server is in no row of coop.players(): one client is somebody to tell; an ordinary host
--- alone (only its own row) still tells nobody
+check(Cl.FIRED == 1, "on_option_change fired on the client after the change")
+sets = HM.stats.lua_sets
+share(H, Cl, 4000)
+check(HM.stats.lua_sets == sets and Cl.FIRED == 1, "nothing is set when nothing changed")
+check(#H.SENT == 0 and #Cl.SENT == 0 and not sent_named(H, "coop_set"), "no settings message of its own, ever")
+-- the old wire names stay received for one Dev build (LAYER-6): counted, logged a few times without "!", nothing done
 do
-	local players0, dedicated0 = H.coop.players, H.coop.is_dedicated
-	H.coop.players = function() return { { id = 0, nick = "host", is_self = true, is_host = true } } end
-	H.axr_main.config:w_value("options", "gameplay/general/max_tasks", 6)
-	H.SendScriptCallback("on_option_change")
-	tick(H, 4000)
-	check(#H.SENT == 0, "an ordinary host alone: no delta (nobody to tell)")
-	H.coop.players = function() return { { id = 1, nick = "cl", is_self = false, is_host = true } } end
-	H.coop.is_dedicated = function() return true end
-	H.SendScriptCallback("on_option_change")
-	tick(H, 4000)
-	check(#H.SENT == 1 and H.SENT[1].target == -1, "a world server with one client (no row of its own): the delta goes")
-	H.coop.players, H.coop.is_dedicated = players0, dedicated0
-	H.axr_main.config:w_value("options", "gameplay/general/max_tasks", 8)
-	H.SendScriptCallback("on_option_change")
-	tick(H, 4000)
-	H.SENT = {}
-	for _, w in ipairs({ H, Cl }) do w.SENT = {} end
+	local lines, before = {}, Cl.ui_options.get("gameplay/general/max_tasks")
+	Cl.printf = function(fmt, ...) lines[#lines + 1] = string.format(fmt, ...) end
+	H.printf = Cl.printf
+	local ok = type(Cl.handlers.coop_set) == "function" and type(H.handlers.coop_set_req) == "function"
+	if ok then
+		for _ = 1, 5 do Cl.handlers.coop_set("o|gameplay/general/max_tasks=1", 0) end
+		H.handlers.coop_set_req("", 7)
+	end
+	Cl.printf, H.printf = nil, nil
+	local bang = false
+	for _, l in ipairs(lines) do bang = bang or l:find("!", 1, true) ~= nil end
+	check(ok, "coop_set and coop_set_req are still received (transitional)")
+	check(#lines == 4 and not bang, "old events logged on the first few, without '!' (" .. #lines .. ")")
+	check(Cl.ui_options.get("gameplay/general/max_tasks") == before and #H.SENT == 0 and #Cl.SENT == 0,
+		"an old event changes nothing and is not answered")
 end
+check(keys >= 4 and keys <= 8, "one key a root: o.gameplay, o.alife, m.my_mod, g/e/s (" .. keys .. ")")
 
 -- Free Zoom and LAM keep the console's fov and hud_fov from on_option_change as the player's values. The stock game sends it
 -- from a menu; the host's settings come in the middle of a talk, and a talk has those two lowered (live 2026-11-01).
@@ -333,8 +344,7 @@ do
 	}
 	H.axr_main.config:w_value("options", "gameplay/general/npc_loot_distance", 9)
 	H.SendScriptCallback("on_option_change")
-	tick(H)
-	deliver(H, 0, Cl, 1)
+	share(H, Cl)
 	check(Cl.ui_options.get("gameplay/general/npc_loot_distance") == 9, "the host's setting arrived")
 	check(seen.other == 1, "the host's settings reach a handler that reads them")
 	check(seen.zoom == 0 and seen.lam == 0, "the host's settings pass by the handlers that read the player's console")
@@ -347,15 +357,22 @@ do
 	tick(H, 4000)
 end
 
--- level load: a new Lua state on the client restores from the stash before any network message
-local C2 = make_world("client", { ["gameplay/general/max_tasks"] = "2" }, {}, { g = {}, e = {} })
-C2.STASH = Cl.STASH
+-- level load: a new Lua state on the client reads the scope the engine keeps, before any update
+local C2 = make_world("client", CM, { ["gameplay/general/max_tasks"] = "2" }, {}, { g = {}, e = {} })
 start_mode(C2)
 local cs2 = load_module(C2, "coop_settings")
-check(C2.ui_options.get("gameplay/general/max_tasks") == 8, "stash restores the host's values at load time")
+check(C2.ui_options.get("gameplay/general/max_tasks") == 8, "the scope gives the host's values at load time")
 cs2.on_game_start()
+C2.FIRED = 0
 tick(C2)
-check(C2.game_difficulties.get_game_factor("hit_power") == 2, "stashed difficulty applied on the first update")
+check(C2.game_difficulties.get_game_factor("hit_power") == 2, "the host's difficulty applied on the first update")
+check(C2.FIRED == 0, "the first update with the same values runs no on_option_change")
+
+-- a player who joins later gets the scope with his world
+local C4 = make_world("client", F.join(), { ["gameplay/general/max_tasks"] = "3" }, {}, { g = {}, e = {} })
+start_mode(C4)
+load_module(C4, "coop_settings").on_game_start()
+check(C4.ui_options.get("gameplay/general/max_tasks") == 8, "a later joiner reads the host's values at load time")
 
 -- session ends: own values are back
 Cl.ROLE = "off"
@@ -364,23 +381,22 @@ tick(Cl)
 check(Cl.ui_options.get("gameplay/general/max_tasks") == 2, "after the session the client's own value is back")
 check(Cl.FIRED == 1, "on_option_change fired when the session ended")
 
--- chunking: a big MCM set is split below 16 KiB and reassembled
+-- a big MCM set: one root in several keys, each below the engine's 16 KiB (fake_sync refuses a bigger one)
 local big = {}
 for i = 1, 3000 do big[string.format("big_mod/page_%d/loot_value_%d", i % 7, i)] = tostring(i * 1.5) end
-local H3 = make_world("host", {}, big, { g = { hit_power = 1 }, e = {} })
-local C3 = make_world("client", {}, {}, { g = {}, e = {} })
+local HM3, CM3 = F.machines(2)
+local H3 = make_world("host", HM3, {}, big, { g = { hit_power = 1 }, e = {} })
+local C3 = make_world("client", CM3, {}, {}, { g = {}, e = {} })
 start_mode(H3)
 start_mode(C3)
 local hs3 = load_module(H3, "coop_settings")
 load_module(C3, "coop_settings")
 hs3.on_game_start()
 C3.coop_settings.on_game_start()
-tick(C3)
-deliver(C3, 1, H3, 0)
-local maxlen, chunks = 0, #H3.SENT
-for _, e in ipairs(H3.SENT) do if #e.payload > maxlen then maxlen = #e.payload end end
-check(chunks > 1 and maxlen <= 15100, string.format("big snapshot split into %d chunks, largest %d bytes", chunks, maxlen))
-deliver(H3, 0, C3, 1)
+share(H3, C3)
+local parts = 0
+for key in pairs(HM3.sync.keys("session", "settings.m.big_mod.")) do parts = parts + 1 end
+check(parts > 1 and HM3.stats.lua_refused == 0, string.format("big root shared in %d keys, none refused", parts))
 
 check(C3.coop_settings.host_value("mcm", "big_mod/page_3/loot_value_10") == "15", "all chunks applied")
 local n = 0

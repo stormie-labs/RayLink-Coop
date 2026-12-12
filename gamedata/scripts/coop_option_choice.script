@@ -1,0 +1,293 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - a player's choices for the decider (gamedata\scripts\coop_option_choice.script), docs\COOP_API.md 3.2.
+
+	An MCM option of class player_choice (coop_option_class) is the player's own choice about his own things (what his
+	looter takes, what is done with the parts in his bag, how his companions stand): every player sets it on his machine,
+	and the decider (the co-op host, the world server) uses his value when it acts for him.
+
+	A player's machine keeps the values of such options its axr_options.ltx holds in its scope of coop.sync: scope
+	"player", key settings.choice, value { path = raw }. It writes them when they change (on_option_change, a session
+	start); the engine keeps them for the decider and gives them back after a rejoin. The key of a field of a coop.sync
+	table is at most FIELD_KEY_MAX bytes: an option with a longer path (or a longer value than the decider takes) is left
+	out, counted, and the others go.
+	The decider reads them: while it runs code as that player (coop_npc_players.with_identity) a read of such an option
+	(the ini_file_ex overlay and ui_mcm.get of coop_settings) answers that player's value. A value that is no string, too
+	long, or of an option that is no player's choice on the decider is dropped (coop_trust.guard "settings_choice"). So is
+	a value the option itself does not allow (coop_trust.guard "settings_choice_value"): its MCM entry on the decider says
+	the type (true/false, a number, a text), the bounds min/max and the list of its values; a number is finite; a number
+	of an option the menu does not describe stays within NUMBER_LIMIT. The mod then reads the decider's own value.
+	A process that leads a map for a world another process decides cannot read the players' scopes: the world tells it
+	the choices of every player (coop_mode.share_down "settings_choice", only options of this class), and its reads as a
+	player answer from that table the same way.
+
+	For other scripts:
+		served(path) -> raw | nil        the decider: the choice of the player whose identity it runs under, nil when it
+		                                 acts for itself or he has told none
+		choice_of(peer, path) -> raw | nil   the decider, or a map server: that player's choice
+		tick(t), changed(), forget()     coop_settings: a player's machine sends its choices; something changed; a session
+		                                 ended (the next one sends them again)
+		print_status(client)             coop_status lines
+--]]
+
+local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
+
+local tostring, tonumber, type, pairs, ipairs, pcall, math_floor = tostring, tonumber, type, pairs, ipairs, pcall, math.floor
+local math_abs, math_max, math_huge = math.abs, math.max, math.huge
+
+local log = coop_util.logger("[coop-settings]")
+
+local KEY = "settings.choice" -- "coop.*" keys of a player scope are the host's: this one is the player's
+local MAX_RAW = 256
+local FIELD_KEY_MAX = 128 -- the engine refuses a whole table with a longer field key (coop_syncstore.h kMaxKey)
+local MAX_PATH = FIELD_KEY_MAX
+local MAX_EACH = 256 -- choices of one player, players of one table the world tells, option entries remembered
+local RETRY_MS = 10000
+local SHARE, SHARE_MS = "settings_choice", 2000
+local NUMBER_LIMIT = 1e6 -- |n| of a number choice whose option has no bounds (or no MCM entry here)
+local LOG_REFUSED = 3 -- lines of a refused send, then every 60th
+
+-- told: peer -> { path = raw }, what the world told this process (a map server); nil elsewhere
+-- left_out: choices of this machine too long to tell at the last send; refused: sends the engine refused
+local function new_state()
+	return { dirty = true, sent = nil, next_try = 0, sends = 0, served = 0, told = nil, tellings = 0, left_out = 0,
+		left_logged = false, refused = 0 }
+end
+local S = new_state()
+-- path -> what its MCM entry allows (option_rule); filled on the decider and a map server as the reads ask, emptied by forget
+local rules, rules_n = {}, 0
+
+local function is_choice(path)
+	return coop_option_class.class_of("m", path) == "player_choice"
+end
+
+-- This machine's values of every player_choice MCM option its file holds: { path = raw }, nil when there are none. A
+-- choice the decider could not take (a path longer than a field key of coop.sync, a value longer than MAX_RAW) is left
+-- out, one by one: the others still go. -> table, number left out, the first path left out
+local function own_choices()
+	local am = rawget(_G, "axr_main")
+	local config = type(am) == "table" and am.config
+	if not config then return nil, 0 end
+	local ok, all = pcall(config.collect_section, config, "mcm")
+	if not (ok and type(all) == "table") then return nil, 0 end
+	local t, n, out, first = nil, 0, 0, nil
+	for k, v in pairs(all) do
+		if type(k) == "string" and is_choice(k) then
+			local raw = tostring(v or "")
+			if #k > MAX_PATH or #raw > MAX_RAW or n >= MAX_EACH then
+				out = out + 1
+				first = first or k
+			else
+				t = t or {}
+				t[k] = raw
+				n = n + 1
+			end
+		end
+	end
+	return t, out, first
+end
+
+-- A player's machine in the world: its choices go to its scope when they changed.
+function tick(t)
+	if not S.dirty or t < S.next_try then return end
+	local sync = api and api.sync
+	if not (sync and coop_mode.actor_is_player()) then return end
+	local values, out, first = own_choices()
+	S.left_out = out
+	if out > 0 and not S.left_logged then
+		S.left_logged = true
+		log("! %d own choice(s) not told to the decider: a path longer than %d bytes or a value longer than %d (%s); the others go",
+			out, MAX_PATH, MAX_RAW, tostring(first))
+	end
+	local payload = values and coop_main.encode(values) or ""
+	if payload == S.sent then
+		S.dirty = false
+		return
+	end
+	local ok, why = sync.set("player", KEY, values)
+	if ok then
+		S.sent, S.dirty = payload, false
+		S.sends = S.sends + 1
+	else
+		S.next_try = t + RETRY_MS
+		S.refused = S.refused + 1
+		if S.refused <= LOG_REFUSED or S.refused % 60 == 0 then
+			log("! own choices not told to the decider: %s (%d time(s), again in %d s)", tostring(why), S.refused, RETRY_MS / 1000)
+		end
+	end
+end
+
+function changed()
+	S.dirty = true
+end
+
+function forget()
+	S.sent, S.dirty, S.next_try, S.told = nil, true, 0, nil
+	S.left_logged, S.refused = false, 0
+	rules, rules_n = {}, 0
+end
+
+-- { path = raw } of the choices of an option of this class in t, nil when there are none
+local function clean(t)
+	if type(t) ~= "table" then return nil end
+	local out, n
+	for path, raw in pairs(t) do
+		if type(path) == "string" and #path <= MAX_PATH and type(raw) == "string" and #raw <= MAX_RAW and is_choice(path) then
+			n = (n or 0) + 1
+			if n > MAX_EACH then break end
+			out = out or {}
+			out[path] = raw
+		end
+	end
+	return out
+end
+
+local function whole_peer(p)
+	return type(p) == "number" and p >= 0 and p < 4294967296 and p == math_floor(p)
+end
+
+-- The world's process: the choices of every player in the session, for the map servers.
+local function down_get()
+	local t = {}
+	local n = 0
+	for _, row in ipairs(coop_util.players()) do
+		local peer = type(row) == "table" and row.id
+		if whole_peer(peer) and n < MAX_EACH then
+			local c = clean(api.sync.get("player:" .. peer, KEY))
+			if c then
+				t[peer] = c
+				n = n + 1
+			end
+		end
+	end
+	return t
+end
+
+-- A map server: what the world told (it comes only from the world's process: coop_srv_levels_share checks the sender).
+local function down_set(v)
+	if type(v) ~= "table" then return end
+	local told, n = {}, 0
+	for peer, c in pairs(v) do
+		if whole_peer(peer) and n < MAX_EACH then
+			told[peer] = clean(c)
+			n = n + 1
+		end
+	end
+	S.told = told
+	S.tellings = S.tellings + 1
+end
+
+-- What the MCM entry of `path` on this machine allows: { val = 0 | 1 | 2 (text, true/false, number), lo, hi, raws, nums }
+-- (raws / nums: the values of its list, nil when it has none or makes it with a function), false for an entry with no
+-- such type; nil while the menu has no entry for it (not built yet, or no such option), asked again at the next read.
+-- The mod's functions are never called here: a list a function makes is not checked.
+local function option_rule(path)
+	local r = rules[path]
+	if r ~= nil then return r end
+	local v = coop_settings.mcm_entry(path)
+	if type(v) ~= "table" then return nil end
+	r = false
+	if v.val == 0 or v.val == 1 or v.val == 2 then
+		r = { val = v.val, lo = tonumber(v.min), hi = tonumber(v.max) }
+		local content = v.content
+		if type(content) == "table" and type(content[1]) == "table" then
+			r.raws, r.nums = {}, {}
+			for _, c in ipairs(content) do
+				local value = type(c) == "table" and c[1]
+				if value ~= nil and value ~= false then
+					r.raws[tostring(value)] = true
+					local n = tonumber(value)
+					if n and n == n then r.nums[n] = true end
+				end
+			end
+		end
+	end
+	if rules_n < MAX_EACH then
+		rules[path] = r
+		rules_n = rules_n + 1
+	end
+	return r
+end
+
+-- Whether the option at `path` allows the value `raw`: true, or false and why.
+local function value_ok(path, raw)
+	local r = option_rule(path)
+	if r and r.val == 0 and not r.raws then return true end -- a text: any (MAX_RAW bounds it)
+	local n = tonumber(raw)
+	if n and (n ~= n or n == math_huge or n == -math_huge) then return false, "not a finite number" end
+	if not r then
+		if n and math_abs(n) > NUMBER_LIMIT then return false, "a number beyond " .. NUMBER_LIMIT end
+		return true
+	end
+	if r.val == 1 then return raw == "true" or raw == "false", "not true or false" end
+	if r.raws then
+		if r.raws[raw] or (n and r.nums[n]) then return true end
+		return false, "not one of the option's values"
+	end
+	if not n then return false, "not a number" end
+	local lo, hi = r.lo or -NUMBER_LIMIT, r.hi or NUMBER_LIMIT
+	local slack = 1e-9 * math_max(1, math_abs(lo), math_abs(hi)) -- a slider's value written back as a float
+	if n < lo - slack or n > hi + slack then return false, string.format("out of the option's bounds %s..%s", lo, hi) end
+	return true
+end
+
+function choice_of(peer, path)
+	local sync = api and api.sync
+	if not (sync and type(peer) == "number" and type(path) == "string") then return nil end
+	local t = sync.get("player:" .. peer, KEY)
+	if type(t) ~= "table" and S.told then t = S.told[peer] end
+	local raw = type(t) == "table" and t[path] or nil
+	if raw == nil then return nil end
+	local good = type(raw) == "string" and #raw <= MAX_RAW and is_choice(path)
+	if not coop_trust.guard("settings_choice", good, "peer %s: %s is not a player's choice here", tostring(peer), path) then
+		return nil
+	end
+	local fits, why = value_ok(path, raw)
+	if not coop_trust.guard("settings_choice_value", fits, "peer %s: %s = %q: %s", tostring(peer), path, raw, tostring(why)) then
+		return nil
+	end
+	return raw
+end
+
+-- The player whose identity the decider runs under (coop_npc_players.with_identity), nil when it acts for itself.
+local function served_peer()
+	local np = rawget(_G, "coop_npc_players")
+	if not (type(np) == "table" and np.in_identity()) then return nil end
+	local peer = np.peer_of(db.actor)
+	if peer == nil or peer == np.self_peer() then return nil end
+	return peer
+end
+
+function served(path)
+	local peer = served_peer()
+	if peer == nil then return nil end
+	local raw = choice_of(peer, path)
+	if raw ~= nil then S.served = S.served + 1 end
+	return raw
+end
+
+function print_status(client)
+	if client and coop_mode.actor_is_player() then
+		log("client: own choices told to the decider %d time(s)%s | left out (too long) %d, sends refused %d", S.sends,
+			S.dirty and " (a change waits)" or "", S.left_out, S.refused)
+	else
+		local players = 0
+		for _ in pairs(S.told or {}) do players = players + 1 end
+		log("choices of players used while acting for them: %d%s", S.served,
+			S.told and string.format(" | told by the world %d time(s), %d player(s)", S.tellings, players) or "")
+	end
+end
+
+function on_game_start()
+	if not api then return end
+	coop_mode.share_down(SHARE, down_get, down_set, SHARE_MS)
+end
+
+_test = {
+	state = function() return S end,
+	reset = function()
+		S = new_state()
+		rules, rules_n = {}, 0
+	end,
+	value_ok = value_ok,
+}

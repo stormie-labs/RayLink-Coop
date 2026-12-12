@@ -86,6 +86,13 @@ local function heading_forward(h)
 	return vector():set(-math.sin(h), 0, math.cos(h))
 end
 
+-- Compare horizontal courses, independent of pitch and the lengths of the two vectors.
+local function heading_deviation(forward, dir)
+	local cross = forward.x * dir.z - forward.z * dir.x
+	local dot = forward.x * dir.x + forward.z * dir.z
+	return math.deg(math.atan2(math.abs(cross), dot))
+end
+
 -- Side offsets of the lane rays: one every 0.25 m across the car and a margin. b57i Server (l05_bar): with rays at -1.25, 0
 -- and 1.25 a row of 0.3 m posts 8 m apart, 0.1-0.45 m left of the centre line, passed as a clear lane; the car came online
 -- over the first post, was shoved 1.27 m off it (b57h's 6.659 m spawn distance is that same shove) and 3 s of forward
@@ -125,6 +132,64 @@ local MARGIN = 1.5
 local EDGE = 1.25 + MARGIN
 local function lane_point(p, forward, d, x)
 	return vector():set(p.x + forward.x * d + forward.z * x, p.y, p.z + forward.z * d - forward.x * x)
+end
+
+local CREATURE_HALF_WIDTH = 3
+local CREATURE_MARGIN = 3
+local CREATURE_WAIT_MS = 15000
+local DRIVE_REACH = 30
+
+-- The forward vector is a horizontal unit vector. Include the car's start and its coast beyond the checked lane.
+local function creature_in_lane(p, forward, at, reach)
+	local dx = at.x - p.x
+	local dz = at.z - p.z
+	local along = dx * forward.x + dz * forward.z
+	local side = dx * forward.z - dz * forward.x
+	return along >= -CREATURE_MARGIN and along <= reach + CREATURE_MARGIN and math.abs(side) <= CREATURE_HALF_WIDTH
+end
+
+local function is_lane_creature(obj, ignore_id)
+	return obj:id() ~= ignore_id and (obj:is_stalker() or obj:is_monster())
+		and obj:section() ~= "coop_player_avatar" and not coop_npc_players.is_player_id(obj:id()) and obj:alive()
+end
+
+local function creature_description(obj, location)
+	local p = obj:position()
+	return string.format("creature %d %s %s at %.3f %.3f %.3f", obj:id(), obj:section(), location, p.x, p.y, p.z)
+end
+
+local function lane_creature(p, forward, ignore, reach)
+	local mid = lane_point(p, forward, reach / 2, 0)
+	local half = reach / 2 + CREATURE_MARGIN
+	-- Enclose the whole rectangle, with extra radius for uneven ground and creature height.
+	local radius = math.sqrt(half * half + CREATURE_HALF_WIDTH * CREATURE_HALF_WIDTH) + CREATURE_MARGIN
+	local ignore_id = ignore:id()
+	local blocked, blocked_id
+	level.iterate_nearest(mid, radius, function(obj)
+		if is_lane_creature(obj, ignore_id) and creature_in_lane(p, forward, obj:position(), reach) then
+			blocked, blocked_id = creature_description(obj, "in the lane"), obj:id()
+			return true
+		end
+		return false
+	end)
+	return blocked, blocked_id
+end
+
+-- An authority's wait (the Coop host, a map server) takes a creature in the lane out of the stand's world (the stock
+-- alife_release_id), once each:
+-- a village dog walked into the seated car's only lane and stayed there past the wait (Coop, l01_escape: ah_sarik).
+local sent_away = {}
+
+local function wait_for_lane(blocker, now, id)
+	if id and not sent_away[id] and alife and alife() then
+		sent_away[id] = true
+		out("taking out %s: %s", blocker, tostring(pcall(alife_release_id, id)))
+	end
+	if not state.lane_until then
+		state.lane_until = now + CREATURE_WAIT_MS
+		out("waiting for clear lane: %s", blocker)
+	end
+	assert(now < state.lane_until, blocker)
 end
 
 local function return_space(p, forward, ignore)
@@ -181,7 +246,7 @@ end
 local function find_lane(origin, ignore)
 	-- Both peers use the same order and rounded origin. Keep the first valid
 	-- lane while looking for extra return clearance in this single pass.
-	local first, first_lv, first_h
+	local first, first_lv, first_h, blocker
 	for i = 0, 15 do
 		local angle = i * math.pi / 8
 		local rx, rz = math.cos(angle), math.sin(angle)
@@ -198,20 +263,25 @@ local function find_lane(origin, ignore)
 					if runway(pos, forward, ignore) then
 						local clear, wide = lane_clearance(pos, forward)
 						if clear then
-							if wide and return_space(pos, forward, ignore) then return pos, lv, h end
-							if not first then first, first_lv, first_h = pos, lv, h end
+							local creature = lane_creature(pos, forward, ignore, DRIVE_REACH)
+							if creature then
+								blocker = blocker or creature
+							else
+								if wide and return_space(pos, forward, ignore) then return pos, lv, h end
+								if not first then first, first_lv, first_h = pos, lv, h end
+							end
 						end
 					end
 				end
 			end
 		end
 	end
-	return first, first_lv, first_h
+	return first, first_lv, first_h, blocker
 end
 
 local function spawn_car(origin, body)
-	local pos, lv, h = find_lane(origin, body)
-	if not pos then error("no clear flat lane for veh_niva 6 m from the client") end
+	local pos, lv, h, blocker = find_lane(origin, body)
+	if not pos then return nil, blocker end
 	local gv = level.vertex_game_vertex_id and level.vertex_game_vertex_id(lv) or body:game_vertex_id()
 	local se = assert(alife_create(SECTION, pos, lv, gv), "veh_niva spawn was refused")
 	-- Turn the car onto its lane before it comes online (the stock way: itms_manager.script).
@@ -297,7 +367,13 @@ function authority_steps.spawn(arg, now)
 			assert(now <= state.deadline, string.format("client body %.1f %.1f %.1f never reached %s", p.x, p.y, p.z, arg))
 			return
 		end
-		state.car, state.body = spawn_car(place, body), body:id()
+		local id, blocker = spawn_car(place, body)
+		if not id then
+			assert(blocker, "no clear flat lane for veh_niva 6 m from the client")
+			wait_for_lane(blocker, now)
+			return
+		end
+		state.car, state.body = id, body:id()
 		state.client_spot, state.watch_spawn = copy(place), true
 	end
 	local car = car_here(state.car)
@@ -347,14 +423,42 @@ function authority_steps.prepare(_, now)
 	local dir, want = car:direction(), heading_forward(state.heading)
 	local len = math.sqrt(dir.x * dir.x + dir.z * dir.z)
 	assert(len > 0.5, string.format("the car at rest is not on its wheels: direction %.2f %.2f %.2f", dir.x, dir.y, dir.z))
-	state.origin, state.forward = copy(p), vector():set(dir.x / len, 0, dir.z / len)
+	local forward = vector():set(dir.x / len, 0, dir.z / len)
+	-- The seated car cannot choose a new spawn lane. Wait for the actual course at rest to clear before the runner drives.
+	local blocker, blocker_id = lane_creature(p, forward, car, DRIVE_REACH)
+	if blocker then
+		wait_for_lane(blocker, now, blocker_id)
+		return
+	end
+	state.origin, state.forward = copy(p), forward
 	out("drive origin=%.3f %.3f %.3f facing %.2f %.2f (its lane %.2f %.2f)", p.x, p.y, p.z, state.forward.x, state.forward.z,
 		want.x, want.z)
 	return status("driver")
 end
 
+local function sample_drive_heading(car)
+	local p, dir = car:position(), car:direction()
+	-- Keep the last nearby living NPC even if it moved away or died between samples. It is a suspect, not a proven hit.
+	level.iterate_nearest(p, 5, function(obj)
+		if is_lane_creature(obj, car:id()) then
+			state.last_creature = creature_description(obj, "near the car")
+			return true
+		end
+		return false
+	end)
+	assert(dir.x * dir.x + dir.z * dir.z > 0.25, "the car during the drive is not on its wheels")
+	local angle = heading_deviation(state.forward, dir)
+	out("drive heading=%.3f %.3f %.3f turned=%.3f deg", dir.x, dir.y, dir.z, angle)
+	-- A slope turns a coasting car as well (Server, l01_escape: 11.6 deg climbing with no one near), and the drive and
+	-- passenger distances judge that. A turn with a living creature near the car is a hit: fail at once and name it.
+	assert(angle <= 10 or not state.last_creature, string.format("car turned %.2f deg during the drive (last nearby: %s)",
+		angle, tostring(state.last_creature)))
+end
+
 function authority_steps.drive_sample()
-	local p = authority_car():position()
+	local car = authority_car()
+	sample_drive_heading(car)
+	local p = car:position()
 	-- Over the ground: a car that settles or rolls on a slope moves up and down too, and that is no drive.
 	local moved = flat(p, state.origin)
 	-- Forward input must move the car the way it faced at rest.
@@ -365,7 +469,9 @@ function authority_steps.drive_sample()
 end
 
 function authority_steps.replica_sample()
-	local p = authority_car():position()
+	local car = authority_car()
+	sample_drive_heading(car)
+	local p = car:position()
 	out("authority pos=%.3f %.3f %.3f", p.x, p.y, p.z)
 	return true
 end
@@ -406,6 +512,11 @@ local function host_drive(_, now)
 		local clear, reason = runway(p, back, car, HOST_REACH, HOST_MARKS)
 		assert(clear, string.format("no clear lane %d m behind the car at %.3f %.3f %.3f back=%.3f %.3f %s",
 			HOST_REACH - 2, p.x, p.y, p.z, back.x, back.z, reason or ""))
+		local blocker, blocker_id = lane_creature(p, back, car, HOST_REACH - 2)
+		if blocker then
+			wait_for_lane(blocker, now, blocker_id)
+			return
+		end
 		start_engine(physics)
 		physics:SetThrottle(1)
 		state.host_origin, state.host_back = copy(p), {x = back.x, z = back.z}
@@ -445,9 +556,20 @@ function client_steps.ready(_, now)
 		state.home = state.home or copy(db.actor:position())
 		state.tries = (state.tries or 0) + 1
 		local near = place_candidate(state.home, state.tries)
-		assert(near, "no open ground with a car lane within 50 m of the client")
+		if state.lane_until then wait_for_lane(state.place_blocker, now) end
+		if not near then
+			assert(state.place_blocker, "no open ground with a car lane within 50 m of the client")
+			wait_for_lane(state.place_blocker, now)
+			state.tries = 0
+			return
+		end
 		local spot = stand_spot(near)
-		if not (spot and find_lane(spot, db.actor)) then return end
+		if not spot then return end
+		local pos, _, _, blocker = find_lane(spot, db.actor)
+		if not pos then
+			state.place_blocker = blocker or state.place_blocker
+			return
+		end
 		state.place, state.deadline = spot, now + GRANT_MS
 		if distance(spot, db.actor:position()) > 0.5 then
 			db.actor:set_actor_position(vector():set(spot.x, spot.y + 0.3, spot.z))
@@ -463,7 +585,12 @@ function client_steps.ready(_, now)
 	-- The authority searches from these printed numbers. A lane that does not hold here: the next candidate.
 	local at = vector():set(tonumber(string.format("%.3f", p.x)), tonumber(string.format("%.3f", p.y)),
 		tonumber(string.format("%.3f", p.z)))
-	if not find_lane(at, db.actor) then state.place = nil; return end
+	local pos, _, _, blocker = find_lane(at, db.actor)
+	if not pos then
+		state.place_blocker = blocker or state.place_blocker
+		state.place = nil
+		return
+	end
 	state.placed_at = copy(at)
 	out("client placed pos=%.3f %.3f %.3f", at.x, at.y, at.z)
 	out("client ready map=%s", level.name())
@@ -501,7 +628,19 @@ function client_steps.driver(_, now)
 	return enter(0, "coop_vehicle_enter nearest", now, "seated")
 end
 
-function client_steps.drive()
+function client_steps.drive(_, now)
+	-- The authority has given us its ready marker. Recheck on the client immediately before the input, too.
+	local car = assert(car_here(state.car), "client lost the fixture car")
+	local dir = car:direction()
+	local len = math.sqrt(dir.x * dir.x + dir.z * dir.z)
+	assert(len > 0.5, "the car is not on its wheels")
+	local forward = vector():set(dir.x / len, 0, dir.z / len)
+	-- The player's machine only waits: its ALife mirror cannot release another's creature, the authority's waits do.
+	local blocker = lane_creature(car:position(), forward, car, DRIVE_REACH)
+	if blocker then
+		wait_for_lane(blocker, now)
+		return
+	end
 	console("coop_vehicle_drive 0x1 3000")
 	out("client driving")
 	return true
@@ -611,6 +750,10 @@ local function update()
 		if not step then return end
 		local order = role == "client" and mirror_steps or role == "host" and host_steps or map_steps
 		local expected = order[state.index]
+		-- Sample throughout the client's input and coast, not just after the runner's sleeps.
+		if (expected == "drive_sample" and step == "drive") or (expected == "replica_sample" and step == "drive_sample") then
+			sample_drive_heading(authority_car())
+		end
 		if expected == "disconnect" and step == "quit" then step = "disconnect" end
 		local run = (role == "client" and client_steps or authority_steps)[step]
 		if role == "client" and expected == "passenger_exit" then
@@ -626,7 +769,7 @@ local function update()
 			if step == "host_drive" then run = host_drive end
 		end
 		if step == expected and run(arg, now) then
-			state.index, state.deadline = state.index + 1, nil
+			state.index, state.deadline, state.lane_until = state.index + 1, nil, nil
 		end
 	end)
 	-- The spawned car is looked for every frame until it comes online (its placement is measured on that frame).

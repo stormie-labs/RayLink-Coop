@@ -720,15 +720,14 @@ TEST(limits_client_rate_rules)
 		// F2 T3c (T3b review I-1, I-2): the player stream, the life states and the chat
 		{Msg::PlayerState, 64, 12}, {Msg::PlayerWounded, 16, 250}, {Msg::PlayerRevive, 8, 750}, {Msg::PlayerDied, 8, 500},
 		{Msg::Chat, 20, 125},
-		// F2 T12b: ids a client gives back (busy there, or its create was refused), paced by the client at 4 a second
-		{Msg::IdLeaseAck, 8, 250},
+		// F2 T12b: ids a client gives back (busy there, or its create was refused) or keeps for map zones: 4 a second
+		{Msg::IdLeaseAck, 8, 250}, {Msg::IdLeaseKeep, 8, 250},
 		// F3a: a player leaves his level (one request per exit he steps into), and says his loading screen is up
 		{Msg::LevelMove, 4, 1000}, {Msg::LoadReady, 4, 1000},
 		// protocol 31: the operator's console lines (a core message, Session takes the token itself)
 		{Msg::OperatorCommand, 4, 1000}, {Msg::ContentFp, 2, 1000},
 		// F5 (F5-VEH-4): a player's seat requests and his car's input, twice their honest top rate (tests/test_vehicle_state.cpp)
-		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}, {Msg::VoiceFrame, 20, 20},
-		{Msg::VoiceRadioState, 12, 75}};
+		{Msg::VehicleReq, 8, 125}, {Msg::VehicleInput, 24, 16}, {Msg::VoiceFrame, 64, 20}, {Msg::VoiceRadioState, 12, 100}};
 	for (const Expected& e : expected)
 	{
 		const limits::RateRule* rule = nullptr;
@@ -1226,7 +1225,7 @@ constexpr Direction kDirections[] = {
 	{Msg::StoryResync, kClient},
 	// F2 T12b: leased object ids; the host leases, a client gives back what it cannot use
 	{Msg::IdLease, kHost},
-	{Msg::IdLeaseAck, kClient},
+	{Msg::IdLeaseAck, kClient}, {Msg::IdLeaseKeep, kClient}, // and the ids it keeps for its map zones
 	// dialogs and trade
 	{Msg::DialogLock, kClient},
 	{Msg::DialogLockResult, kHost},
@@ -1267,7 +1266,6 @@ constexpr Direction kDirections[] = {
 	{Msg::LevelResync, kHost},
 	{Msg::Tunnel, kBoth}, // host process <-> map server, both ways
 	{Msg::MapServerState, kTrunk},
-	{Msg::VoiceRadioTrunk, kTrunk},
 	{Msg::MapServerOrder, kHost},
 	{Msg::LoadWait, kHost},
 	{Msg::LoadReady, kClient},
@@ -1281,9 +1279,8 @@ constexpr Direction kDirections[] = {
 	{Msg::VehicleReq, kClient},
 	{Msg::VehicleSeat, kHost},
 	{Msg::VehicleInput, kClient},
-	{Msg::VehicleState, kHost},
-	{Msg::VoiceFrame, kClient}, {Msg::VoiceAudio, kHost}, {Msg::VoiceRadioState, kClient},
-	{Msg::VoiceRadioSync, kHost}, {Msg::VoiceRadioDelivery, kHost},
+	{Msg::VehicleState, kHost}, {Msg::VoiceFrame, kClient}, {Msg::VoiceAudio, kHost},
+	{Msg::VoiceRadioState, kClient}, {Msg::VoiceRadioSync, kHost}, {Msg::VoiceRadioUp, kTrunk}, {Msg::VoiceRadioDown, kHost},
 };
 } // namespace
 

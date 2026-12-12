@@ -118,8 +118,14 @@ int main()
         CHECK(staged.desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM && staged.skip == 0 && staged.bytes == 24);
         CHECK(FAILED(staged.Assign(disguised.data(), disguised.size() - 1, 0)));
         CHECK(FAILED(staged.Assign(disguised.data(), 8, 0)));
-        disguised.clear();
         ComPtr<Image> material;
+        UINT64 bytes{};
+        OK(images.LoadImmediate(resources, disguised.data(), disguised.size(), 3, bytes, &material));
+        CHECK(bytes == staged.bytes);
+        disguised.clear();
+        std::vector<UINT> immediate;
+        OK(ReadColor(rec, *material.Get(), true, 400, immediate));
+        CHECK(immediate == expected);
         OK(images.Load(resources, staged, &material));
         std::vector<UINT> actual;
         OK(ReadColor(rec, *material.Get(), true, 400, actual));
@@ -158,12 +164,21 @@ int main()
         CHECK(FAILED(staged.Assign(file.data(), file.size() - 1, 0)));
         OK(staged.Assign(file.data(), file.size(), 1));
         CHECK(staged.desc.Format == format);
+        ComPtr<Image> direct;
+        UINT64 bytes{};
+        CHECK(FAILED(images.LoadImmediate(resources, file.data(), file.size() - 1, 1, bytes, &direct)));
+        CHECK(!direct);
+        OK(images.LoadImmediate(resources, file.data(), file.size(), 1, bytes, &direct));
+        CHECK(bytes == staged.bytes && direct->Native()->GetDesc().Width == staged.desc.Width);
+        for (auto& byte : file) byte = 0;
         file.clear();
         auto worker = std::async(std::launch::async,
                                  [&] { return images.Load(resources, staged, image.ReleaseAndGetAddressOf()); });
         OK(worker.get());
         CHECK(rec.List() == list);
         CHECK(!CheckPixel(rec, *image.Get(), pixels[0]));
+        OK(rec.Begin());
+        CHECK(!CheckPixel(rec, *direct.Get(), pixels[0]));
         CHECK(image->Native()->GetDesc().Width == (format == DXGI_FORMAT_R8G8B8A8_UNORM ? 4u : 8u));
     }
     std::vector<UINT> result;

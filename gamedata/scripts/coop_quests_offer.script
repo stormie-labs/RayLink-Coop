@@ -294,6 +294,10 @@ local last_req_sweep = 0
 -- map server's cache is local to that process. The world server still judges a give using its existing no-offer rules.
 local OFFER_KEEP_MS = 3600000
 local OFFERS_MAX = 256
+-- A board refresh asks the NPC again and his bounty may name another target; the cards drawn before still show theirs. The
+-- bounty offers of one NPC stay listed (target, map, faction), the newest BOARD_BOUNTIES_MAX, so that the card a player clicks
+-- gives the target it shows (board_bounty_offer).
+local BOARD_BOUNTIES_MAX = 12
 local made_offers = {} -- peer -> { n, tasks = { [task id] = { [npc id] = { s = serialized vars, at, char } } } }
 
 local function character_of(peer)
@@ -319,7 +323,25 @@ function note_offer(peer, npc_id, tid, vars, bounty)
 	end
 	if per[npc_id] == nil then mine.n = mine.n + 1 end
 	-- the bounty target the offer named is kept too (coop_tasks judges a give's t.bt)
-	per[npc_id] = { s = s, at = time_global(), char = character_of(peer), bt = type(bounty) == "number" and bounty or nil }
+	local current = { s = s, at = time_global(), char = character_of(peer), bt = type(bounty) == "number" and bounty or nil }
+	local previous = per[npc_id]
+	local history = previous and previous.board or {}
+	current.board = history
+	per[npc_id] = current
+	local var = type(vars) == "table" and vars[tid]
+	if current.bt and type(var) == "table" and var.target_id == current.bt
+		and type(var.lvl_target) == "string" and type(var.target_comm) == "string" then
+		for i = #history, 1, -1 do
+			local old = history[i]
+			if current.at - old.at > OFFER_KEEP_MS or (old.bt == current.bt and old.level == var.lvl_target
+				and old.faction == var.target_comm and old.char == current.char) then
+				table.remove(history, i)
+			end
+		end
+		history[#history + 1] = { s = s, at = current.at, char = current.char, bt = current.bt,
+			level = var.lvl_target, faction = var.target_comm }
+		if #history > BOARD_BOUNTIES_MAX then table.remove(history, 1) end
+	end
 	while mine.n > OFFERS_MAX do
 		local old_t, old_n, old_at = nil, nil, nil
 		for t, list in pairs(mine.tasks) do
@@ -599,7 +621,10 @@ local function client_on_offer_t(t, from)
 			end
 		end
 	end
-	if type(t.bt) == "number" then d.bounty = coop_util.to_local_id(t.bt) end
+	if type(t.bt) == "number" then
+		d.host_bounty = t.bt -- the give names the card's target in the host's numbering
+		d.bounty = coop_util.to_local_id(t.bt)
+	end
 	inc.tasks[t.i] = d
 end
 
@@ -801,6 +826,16 @@ local function fetch_line(tid, d)
 	return line
 end
 
+-- The bounty card a click takes, from the board's click handler to the give it sends (coop_tasks_mirror client_give): the stock
+-- handler between them knows only the task and the NPC.
+local board_take
+
+function board_bounty_for_take(tid, giver)
+	if board_take and board_take.tid == tid and board_take.giver == giver then
+		return board_take.preview
+	end
+end
+
 local function patch_taskboard()
 	local pt = coop_util.module("pda_taskboard")
 	local ut = coop_util.module("ui_pda_taskboard_tab")
@@ -809,18 +844,34 @@ local function patch_taskboard()
 	local orig_refresh = tab.OnBtnRefreshClicked
 	local orig_prepare = pt.prepare_task
 	local orig_details = pt.get_details
+	-- each drawn bounty card -> the offer it shows (its row table is the key: a new offer of the same NPC is another row)
+	local bounty_rows = setmetatable({}, { __mode = "k" })
 	if type(orig_refresh) == "function" and type(pt.get_nearby_npcs) == "function" and type(pt.refresh_tasks) == "function" then
 		tab.OnBtnRefreshClicked = function(self, ...)
 			if not qc.live_player_mirror() then return orig_refresh(self, ...) end
-			if self.task_list and self.task_list.RemoveAll then self.task_list:RemoveAll() end
 			local npcs = {}
 			local ok, list = pcall(pt.get_nearby_npcs)
 			if ok and type(list) == "table" then npcs = list end
-			local started = request_offers(npcs, function()
+			-- The board stays as it is until the answers are in, then it is drawn once, with the category the player has
+			-- selected by then. A refresh while a batch is pending adds nothing: that batch draws it.
+			request_offers(npcs, function()
+				local categories = self.category_list
+				local selected = categories and categories:GetSelectedItem()
+				local name = selected and selected.category_name
+				if self.task_list and self.task_list.RemoveAll then self.task_list:RemoveAll() end
 				pt.refresh_tasks()
 				if self.DrawCategoryList then self:DrawCategoryList() end
+				if not (name and categories.SetSelectedIndex and self.RefreshTaskList
+					and type(pt.get_sorted_keys) == "function") then return end
+				-- DrawCategoryList uses the backend's category order and clears the old selection.
+				for index, category in ipairs(pt.get_sorted_keys()) do
+					if category == name then
+						categories:SetSelectedIndex(index - 1)
+						self:RefreshTaskList(name)
+						break
+					end
+				end
 			end, true)
-			if not started then return orig_refresh(self, ...) end
 		end
 	end
 	if type(orig_prepare) == "function" then
@@ -828,6 +879,9 @@ local function patch_taskboard()
 			if not (qc.live_player_mirror() and type(task_data) == "table") then return orig_prepare(task_data, ...) end
 			local o = offers[task_data.npc_id]
 			local d = o and o.complete and o.tasks[task_data.task_id]
+			local var = d and d.vars and d.vars[task_data.task_id]
+			bounty_rows[task_data] = d and d.host_bounty and type(var) == "table" and var.target_id == d.host_bounty
+				and type(var.lvl_target) == "string" and type(var.target_comm) == "string" and d or nil
 			if not d then return orig_prepare(task_data, ...) end
 			-- never run on_job_descr here: world side effects for every task of every NPC around
 			adopt(task_data.task_id, d) -- task vars + dialogs._FETCH_TEXT for the description below
@@ -849,12 +903,16 @@ local function patch_taskboard()
 	end
 	if type(orig_details) == "function" then
 		pt.get_details = function(task_info, ...)
+			local live = qc.live_player_mirror() and type(task_info) == "table"
+			local preview = live and bounty_rows[task_info]
+			local m = preview and preview.msgs and preview.msgs[1]
+			if m then return { task_title = m.c, task_details = m.t, task_icon = m.i } end
 			local res = orig_details(task_info, ...)
-			if res or not (qc.live_player_mirror() and type(task_info) == "table") then return res end
+			if res or not live then return res end
 			local tid = task_info.task_id
 			-- the offer of the NPC the row belongs to; another NPC's offer of that task when the row does not say whose it is
 			local own = offers[task_info.npc_id]
-			local d = own and own.complete and own.tasks[tid]
+			local d = preview or (own and own.complete and own.tasks[tid])
 			if not d then
 				for _, o in pairs(offers) do
 					d = o.complete and o.tasks[tid]
@@ -874,6 +932,22 @@ local function patch_taskboard()
 			if item and item.is_blocked then
 				local am = rawget(_G, "actor_menu")
 				if am and am.set_msg then pcall(am.set_msg, 1, game.translate_string("st_coop_quests_npc_limit"), 5) end
+			end
+			if item and not item.is_blocked and qc.live_player_mirror() and self.category_list
+				and self.task_list.GetSelectedIndex and type(pt.get_data) == "function" then
+				local category = self.category_list:GetSelectedItem()
+				local data = category and pt.get_data()
+				local rows = data and data[category.category_name]
+				local row = rows and rows[self.task_list:GetSelectedIndex() + 1]
+				local preview = row and row.task_id == item.task_id and bounty_rows[row]
+				if preview then
+					local previous = board_take
+					board_take = { tid = row.task_id, giver = row.npc_id, preview = preview }
+					local ok, result = pcall(orig_click, self, ...)
+					board_take = previous
+					if not ok then error(result, 0) end
+					return result
+				end
 			end
 			return orig_click(self, ...)
 		end
@@ -1101,6 +1175,40 @@ local function bounty_target_ok(p, target)
 		end
 	end
 	return true, nil
+end
+
+-- The decider: the bounty offer this player's card showed, by its giver, target, map and faction (BOARD_BOUNTIES_MAX above).
+-- Returns the vars it offered and the offer, or nil: nothing like it was offered to him (by his character) within OFFER_KEEP_MS.
+function board_bounty_offer(peer, giver, tid, target, level_name, faction)
+	if not target or not giver then return nil end
+	local mine = made_offers[peer]
+	local per = mine and mine.tasks[tid]
+	local current = per and per[giver]
+	local char, now = character_of(peer), time_global()
+	local history = current and current.board
+	if not history then return nil end
+	for i = #history, 1, -1 do
+		local offer = history[i]
+		if offer.bt == target and offer.level == level_name and offer.faction == faction
+			and now - offer.at <= OFFER_KEEP_MS and (offer.char == nil or offer.char == char) then
+			return qc.des(offer.s), offer
+		end
+	end
+end
+
+-- The decider: the target of a board offer, while the task could still pick him (bounty_target_ok) and he is of the faction the
+-- card named; else nil and why. Where he walks meanwhile does not matter: the task's marker follows him, as in the stock.
+function board_bounty_target(tid, offer)
+	local params = params_of(r_str(tid, "on_job_descr"), "setup_bounty_task")
+	if not params then return nil, "the task is no bounty" end
+	local ok, why = bounty_target_ok(params, offer.bt)
+	if not ok then return nil, why end
+	local f = rawget(_G, "alife_character_community")
+	local comm = type(f) == "function" and f(alife_object(offer.bt)) or nil
+	if comm ~= offer.faction then
+		return nil, string.format("target %d is of %s now, the card named %s", offer.bt, tostring(comm), tostring(offer.faction))
+	end
+	return offer.bt
 end
 
 -- The bounty part: ok (true / false / nil = not a target this checks), why, the keys it judged (the task's table var and "bt"),

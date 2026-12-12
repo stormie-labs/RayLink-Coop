@@ -721,7 +721,7 @@ end
 local function route_out()
 	if not authority() then return end
 	if fight and type(fight.n) == "number" and not has_alife_info("bar_arena_fight_" .. fight.n .. "_done") then
-		P.log(TAG, "! the commentator's way out while fight %d is not over: another fight's record, nothing moves", fight.n)
+		P.log(TAG, "the commentator's way out while fight %d is not over: another fight's record, nothing moves", fight.n)
 		return
 	end
 	local ids = {}
@@ -743,7 +743,7 @@ end
 local function bet_of(id, o)
 	if aborting or R.waiting_for_snapshot() then return end
 	if R.record_of(id) or is_fighter(id) then
-		P.log(TAG, "! a bet of character %s refused: his gear is in the box already", tostring(id))
+		P.log(TAG, "a bet of character %s refused: his gear is in the box already", tostring(id))
 		return
 	end
 	local moved, _, refused = R.stow(o, "bet")
