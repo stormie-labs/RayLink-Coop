@@ -550,6 +550,9 @@ do
 	click(w, "btn_where_spawn_inv")
 	click(w, "btn_pick_spawn")
 	local p = LS.picker
+	local bounds = #w.placed.spawn
+	for i = 1, 120 do w:BindDetails(LS) end
+	check(#w.placed.spawn == bounds, "rebinding a picker does not grow the layout record")
 	check(p.open and #p.items == 1 and p.items[1].id == "wpn_addon_scope", "only compatible configured options")
 	p.edit:SetText("no match")
 	w:PollSearch()
@@ -563,6 +566,9 @@ do
 	check(#REQUESTS == 1 and args.addons == "wpn_addon_scope,," and args.at == "kit" and args.n == 5,
 		"issue the chosen configuration in one request")
 	click(w, "btn_back_spawn")
+	bounds = #w.placed.spawn
+	for i = 1, 120 do w:BindDetails(LS) end
+	check(#w.placed.spawn == bounds, "scrolling with a selected item does not accumulate hidden controls")
 	check(not p.open and p.chosen.scope and p.toggle.on, "the collapsed pane retains its configured selection")
 	click(w, "btn_pick_spawn")
 	click(w, "btn_clear_spawn")
@@ -1192,6 +1198,13 @@ for _, sc in ipairs(screens) do
 		S.density = dens
 		w = press_f7()
 		local V = w.view
+		if sc[3] == "4:3" then
+			local b = w.lists.spawn.cats[3]
+			local caption = b.label
+			b.label = "Mercenary"
+			check(w:BtnW(b) >= dui.text_w(b.label, w.D.font) * 1.25, "4:3 chips leave room for height-scaled text")
+			b.label = caption
+		end
 		for _, size in ipairs({ { 0, 0 }, { 872, 640 }, { 9999, 9999 }, { 700, 900 } }) do
 			w:SetRect({ x = V.left + 10, y = V.top + 10, w = size[1], h = size[2] }, true)
 			local r = w.rect
