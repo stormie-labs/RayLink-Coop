@@ -301,7 +301,7 @@ CATS = {
 local LOWER = {}
 for c = 192, 223 do LOWER[string.char(c)] = string.char(c + 32) end
 LOWER["\168"] = "\184"
-local function lower(s) return (tostring(s or ""):lower():gsub("[\192-\223\168]", LOWER)) end
+function lower(s) return (tostring(s or ""):lower():gsub("[\192-\223\168]", LOWER)) end
 
 local catalog_cache = {}
 
@@ -316,6 +316,14 @@ end
 local function ini_num(sec, key)
 	local v = ini_str(sec, key)
 	return v and tonumber(v) or nil
+end
+
+function item_icon(sec)
+	local gw, gh = ini_num(sec, "inv_grid_width"), ini_num(sec, "inv_grid_height")
+	if gw and gh and gw > 0 and gh > 0 then
+		return { tex = ini_str(sec, "icons_texture") or "ui\\ui_icon_equipment", x = (ini_num(sec, "inv_grid_x") or 0) * 50,
+			y = (ini_num(sec, "inv_grid_y") or 0) * 50, w = gw * 50, h = gh * 50 }
+	end
 end
 
 local function section_class(sec)
@@ -355,11 +363,7 @@ local function build_world_catalogs()
 				local nid = ini_str(sec, "inv_name_short") or ini_str(sec, "inv_name")
 				local name = nid and coop_util.tr(nid) or sec
 				local e = entry("item", sec, name, cat)
-				local gw, gh = ini_num(sec, "inv_grid_width"), ini_num(sec, "inv_grid_height")
-				if gw and gh and gw > 0 and gh > 0 then
-					e.icon = { tex = ini_str(sec, "icons_texture") or "ui\\ui_icon_equipment", x = (ini_num(sec, "inv_grid_x") or 0) * 50,
-						y = (ini_num(sec, "inv_grid_y") or 0) * 50, w = gw * 50, h = gh * 50 }
-				end
+				e.icon = item_icon(sec)
 				items[#items + 1] = e
 			elseif obj_group[class] then
 				local group = obj_group[class]
@@ -823,6 +827,11 @@ end
 function UICoopDebug:select_page(id)
 	if self.page == "me" and id ~= "me" and self.profile then coop_debug_profile_ui.leave(self) end
 	if not self:has_page(id) then return end
+	local old = self:CurrentList()
+	if old and old.pid ~= id then
+		old.edit:CaptureFocus(false)
+		coop_debug_picker.collapse(self, old)
+	end
 	self.page = id
 	self.S.page = id
 	for _, t in ipairs(self.tabs) do
@@ -1268,23 +1277,35 @@ function UICoopDebug:BindDetails(L)
 	local d = L.dbox
 	local e = L.sel
 	local has = e ~= nil
+	local go_text = has and e.kind == "level" and coop_util.tr("st_coop_dbg_level_go_btn") or coop_util.tr("st_coop_dbg_spawn_go")
+	self:SetBtnText(L.go, go_text)
+	self:ShowBtn(L.go, has)
+	local picker = coop_debug_picker.bind(self, L)
+	local details = has and not (picker and L.picker.open)
 	L.pick_hint:Show(not has)
 	ui:place(L.pick_hint, d.x + 12, d.y + 12, d.w - 24, 40)
-	for _, w in ipairs({ L.d_name, L.d_sec, L.d_cat, L.d_count_h, L.d_where_h }) do w:Show(has) end
-	local show_n = has and e.kind == "item"
-	local show_at = has and e.kind ~= "level"
+	local show_n = details and e.kind == "item"
+	local show_at = details and e.kind ~= "level"
 	for _, b in ipairs(L.counts) do self:ShowBtn(b, show_n) end
 	for _, b in ipairs(L.where) do self:ShowBtn(b, show_at and not (e.kind == "object" and b.at == "inv")) end
-	self:ShowBtn(L.go, has)
-	self:ShowBtn(L.fav, has)
-	L.d_count_h:Show(show_n)
-	L.d_where_h:Show(show_at)
-	if not has then L.d_icon:Show(false) return end
+	self:ShowBtn(L.fav, details)
 	local x, y, w = d.x + 12, d.y + 12, d.w - 24
-	local ih = e.icon and min(120, floor(w * e.icon.h / max(1, e.icon.w))) or 0
-	if e.icon then
-		self:SetIcon(L.d_icon, L, "d_icon_tex", e.icon, x, y, w, max(40, ih))
-		y = y + max(40, ih) + 10
+	local gh = D.btn + 4
+	local by = d.y + d.h - 12 - gh - GAP - D.btn
+	local limit = by - GAP - (picker and D.btn + GAP or 0)
+	local controls = (show_n and D.btn + GAP or 0) + (show_at and 2 * D.btn + GAP or 0)
+	local compact = limit - y - controls < 124
+	L.d_count_h:Show(show_n and not compact)
+	L.d_where_h:Show(show_at and not compact)
+	L.d_name:Show(details)
+	L.d_sec:Show(details and not compact)
+	L.d_cat:Show(details and not compact)
+	if not details then L.d_icon:Show(false) return end
+	local room = limit - y - controls - 124
+	if e.icon and room >= 48 then
+		local ih = min(room - 8, 120, max(40, floor(w * e.icon.h / max(1, e.icon.w))))
+		self:SetIcon(L.d_icon, L, "d_icon_tex", e.icon, x, y, w, ih)
+		y = y + ih + 8
 	else
 		L.d_icon:Show(false)
 	end
@@ -1294,41 +1315,38 @@ function UICoopDebug:BindDetails(L)
 	L.d_sec:SetText(e.sec)
 	ui:place(L.d_cat, x, y + 44, w, 20)
 	L.d_cat:SetText(coop_util.tr("st_coop_dbg_cat_" .. e.cat))
-	y = y + 72
+	y = y + (compact and 26 or 72)
 	if show_n then
 		ui:place(L.d_count_h, x, y, w, 20)
-		y = y + 22
-		local items = {}
-		for _, b in ipairs(L.counts) do items[#items + 1] = { w = self:BtnW(b, 34), b = b } end
-		local used = flow(items, w, 4, D.btn)
-		for _, it in ipairs(items) do
-			self:PlaceBtn(it.b, x + it.x, y + it.y, it.fw, D.btn, L.pid)
-			self:SelectBtn(it.b, it.b.n == self.spawn_n)
+		if not compact then y = y + 22 end
+		local step = (w + 4) / #L.counts
+		for i, b in ipairs(L.counts) do
+			self:PlaceBtn(b, x + (i - 1) * step, y, step - 4, D.btn, pid)
+			self:SelectBtn(b, b.n == self.spawn_n)
 		end
-		y = y + used + 10
+		y = y + D.btn + GAP
 	end
 	if show_at then
 		ui:place(L.d_where_h, x, y, w, 20)
-		y = y + 22
-		local items = {}
+		if not compact then y = y + 22 end
 		local at = self.spawn_at
 		if e.kind == "object" and at == "inv" then at = "near" end
+		local items = {}
 		for _, b in ipairs(L.where) do
-			if not (e.kind == "object" and b.at == "inv") then items[#items + 1] = { w = self:BtnW(b, 50), b = b } end
+			if not (e.kind == "object" and b.at == "inv") then items[#items + 1] = b end
 		end
-		local used = flow(items, w, 4, D.btn)
-		for _, it in ipairs(items) do
-			self:PlaceBtn(it.b, x + it.x, y + it.y, it.fw, D.btn, L.pid)
-			self:SelectBtn(it.b, it.b.at == at)
+		local two = #items == 3 and w < 246
+		local step = (w + 4) / (two and 2 or #items)
+		for i, b in ipairs(items) do
+			local first = two and i == 1
+			local col = i - (two and 2 or 1)
+			self:PlaceBtn(b, first and x or x + col * step, first and y or y + (two and D.btn + 4 or 0),
+				first and w or step - 4, D.btn, pid)
+			self:SelectBtn(b, b.at == at)
 		end
-		y = y + used + 14
 	end
-	local go_text = e.kind == "level" and coop_util.tr("st_coop_dbg_level_go_btn") or coop_util.tr("st_coop_dbg_spawn_go")
-	self:SetBtnText(L.go, go_text)
 	self:SetBtnText(L.fav, coop_util.tr(fav_set()[e.key] and "st_coop_dbg_fav_on" or "st_coop_dbg_fav_add"))
 	self:SelectBtn(L.fav, fav_set()[e.key] == true)
-	local gh = D.btn + 4
-	local by = max(y, d.y + d.h - 12 - gh - GAP - D.btn)
 	self:PlaceBtn(L.go, x, by, w, gh, L.pid)
 	self:PlaceBtn(L.fav, x, by + gh + GAP, w, D.btn, L.pid)
 end
@@ -1387,7 +1405,7 @@ function UICoopDebug:OnCatalogGo(pid)
 	local e = L and L.sel
 	if not e then return end
 	if e.kind == "level" then
-		client().run("level", { level = e.sec })
+		client().run("level", { level = e.sec, destination = L.picker and L.picker.destination })
 		return
 	end
 	self.spawn_sec = e.sec
@@ -1396,6 +1414,7 @@ function UICoopDebug:OnCatalogGo(pid)
 		if ctx.at == "inv" then ctx.at = "near" end
 		client().run("spawn_object", ctx)
 	else
+		if L.picker and L.picker.available then ctx.addons = L.picker.chosen end
 		client().run("spawn_item", ctx)
 	end
 end
@@ -1413,6 +1432,7 @@ end
 function UICoopDebug:PollSearch()
 	local L = self:CurrentList()
 	if not (L and L.edit) then return end
+	coop_debug_picker.poll(self, L)
 	local text = safe(function() return L.edit:GetText() end) or ""
 	L.hint:Show(text == "")
 	if text == L.query then return end
@@ -2132,7 +2152,11 @@ function UICoopDebug:OnMouse(x, y, action)
 		local d = action == E.WINDOW_MOUSE_WHEEL_UP and -1 or 1
 		local L = self:CurrentList()
 		if L then
-			self:ScrollList(L, d * SCROLL_ROWS)
+			if L.picker and L.picker.open and L.d_bg:IsCursorOverWindow() then
+				coop_debug_picker.scroll(self, L, d * SCROLL_ROWS)
+			else
+				self:ScrollList(L, d * SCROLL_ROWS)
+			end
 			return true
 		end
 		local id = self.page
@@ -2181,7 +2205,7 @@ function UICoopDebug:OnKeyboard(dik, keyboard_action)
 	if pressed and dik == DIK_keys.DIK_ESCAPE then
 		if self.modal then self:CloseModal()
 		elseif self.popover then self:OnSettings()
-		else close() end
+		elseif not coop_debug_picker.collapse(self, self:CurrentList()) then close() end
 		return true
 	end
 	-- F7 belongs to the level: coop_debug_client toggles the window on its release, and the engine calls the level's
@@ -2258,6 +2282,8 @@ end
 function close()
 	local w = win
 	win, GUI = nil, nil
+	local travel = rawget(_G, "coop_debug_travel")
+	if travel then travel.reset() end
 	if w then
 		pcall(function()
 			local S, r = w.S, w.rect
