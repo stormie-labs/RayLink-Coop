@@ -23,6 +23,12 @@ struct Clock {
 };
 int main() {
     using frame_limiter::effective_cap;
+    float cached = 0;
+    int calls = 0;
+    auto display = [&] { ++calls; return 1.f / 60; };
+    assert(frame_limiter::target_period(120, false, cached, display) == 1.f / 120 && !calls);
+    assert(frame_limiter::target_period(0, true, cached, display) == 1.f / 60 && calls == 1);
+    assert(frame_limiter::target_period(30, true, cached, display) == 1.f / 30 && calls == 1);
     static_assert(effective_cap(true, 0, 60) == 0);
     static_assert(effective_cap(true, 144, 60) == 144);
     static_assert(effective_cap(false, 144, 60) == 60);
@@ -75,8 +81,7 @@ def test_client_paces_between_dispatch_and_render_only_when_limited():
     wait = idle.index("frame_limiter::wait")
     assert idle.index("FrameMove();") < idle.index("secondary_tasks.run(&XRay::Engine::GameThread)") < gate
     assert gate < idle.index("#ifdef RAYLINK_DX12", gate) < wait < idle.index("seqRender.Process")
-    assert "rr = cap ? 1.f / cap : 0.f;" in idle[gate:wait]
-    assert "rr = refresh_rate;" in idle[gate:wait]
+    assert "rr = frame_limiter::target_period(cap, !ps_framelimiter && menuLimit, refresh_rate, GetMonitorRefresh)" in idle[gate:wait]
     assert idle.index("seqRender.Process") < idle.index("secondary_tasks.wait();")
 
 
