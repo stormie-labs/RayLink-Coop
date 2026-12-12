@@ -87,6 +87,8 @@ end
 -- Announcements (B.5): everybody sees who did what, like sv_cheats
 -------------------------------------------------------------------------------
 local function show(nick, text)
+	if text == "st_coop_dbg_dest_issued" then text = coop_util.tr(text) end
+	if type(text) == "string" and text:match("^st_coop_dbg_done_[a-z]+$") then text = coop_util.tr(text) end
 	local line = fmt("%s %s: %s", coop_util.tr("st_coop_dbg_say_prefix", "[debug]"), tostring(nick), tostring(text))
 	local chat = rawget(_G, "coop_core_chat") or coop_core_chat
 	if chat and chat.system then
@@ -158,6 +160,15 @@ end
 -- -> ok, result | false, code[, why]
 function execute(c, id, a, peer, by, rid)
 	local pl = peer ~= nil and P().player(peer) or nil
+	-- A map receives a relayed command after the world has authorized it.
+	-- The operator may have disabled debug or the recipient left in between.
+	if rid then
+		if c.class ~= "view" and not debug_on() then return false, "debug_off" end
+		if c.where == "player_level" and a.at ~= "smart" then
+			if c.player and not pl then return false, "no_player" end
+			if c.standing and pl and not pl.standing then return false, "not_standing" end
+		end
+	end
 	local ctx = { a = a, peer = peer, pl = pl, by = by }
 	if c.args.t then
 		ctx.obj = object_here(a.t)
@@ -199,6 +210,7 @@ end
 -- peer: the player it is for (nil: none); requester: who asked (peer, or nil for the console); by: his name for the log
 local function dispatch(c, id, a, peer, requester, by)
 	local pl = peer ~= nil and P().player(peer) or nil
+	if c.requester_only and (requester == nil or peer ~= requester) then return false, "player_target" end
 	local at_smart = a.at == "smart"
 	if c.player and not at_smart and not pl then return false, "no_player" end
 	if c.standing and pl and not pl.standing then return false, "not_standing" end

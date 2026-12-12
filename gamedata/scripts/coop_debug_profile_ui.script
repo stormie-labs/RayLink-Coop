@@ -1,0 +1,217 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Personal controls for the scrolling Me page. Read actual actor values on the
+-- usual page refresh; changing a control only submits a self command.
+
+local ui_client = coop_debug_client
+local profile = coop_debug_profile
+local tr = coop_util.tr
+local STEP = 100
+local POINT_FIELDS = { "reputation", "rank", "goodwill" }
+
+local function faction_name(c)
+	if not c then return tr("st_coop_dbg_v_none") end
+	return tr("st_faction_" .. c)
+end
+
+local function label_item(w, p, items, anchor)
+	local label = w:Label(p, "small", "text")
+	items[#items + 1] = {
+		w = function(width)
+			if anchor then return width end
+			-- Leave the edit box, Apply and both step buttons on one line
+			-- at the default window size, even with translated captions.
+			return math.min(width, math.max(160, width - 410))
+		end,
+		place = function(x, y, width, h, visible)
+			if anchor then w.profile.top = y + (w.scroll_y.me or 0) - coop_debug_ui.HEAD_H - 4 end
+			label:Show(visible)
+			w.ui:place(label, x, y, width, h)
+		end,
+	}
+	return label
+end
+
+local function points_input(w, p, row, items)
+	local field = w.ui:box(p, 0, 0, 8, 8, "field")
+	local edit = w:xml_edit(p)
+	row.edit = edit
+	items[#items + 1] = {
+		w = 110,
+		place = function(x, y, width, h, visible)
+			field:Show(visible)
+			if row.visible ~= visible then
+				if not visible then edit:CaptureFocus(false) end
+				edit:Show(visible)
+				row.visible = visible
+			end
+			w.ui:place(field, x, y, width, h)
+			w.ui:place(edit, x + 8, y, width - 16, h)
+		end,
+	}
+end
+
+local function submit(w, field, value)
+	if w.modal then return end
+	local a = { field = field, value = value }
+	if field == "faction" or field == "goodwill" then a.c = w.profile.selected end
+	if not profile.valid(a) then
+		local reason = tr("st_coop_dbg_err_bad_args")
+		local low, high = profile.limits(field)
+		if low and high then reason = ui_client.trf("st_coop_dbg_profile_range", low, high) end
+		ui_client.add_line(reason, "err", tr("st_coop_dbg_a_profile"))
+		return
+	end
+	ui_client.run("profile", a)
+end
+
+local function number_group(w, p, groups, name)
+	local items = {}
+	local row = { labels = {}, levels = profile.levels(name) }
+	w.profile[name] = row
+	row.status = label_item(w, p, items)
+	local function button(suffix, text, kind, fn)
+		local b = w:Btn(p, "btn_profile_" .. name .. "_" .. suffix, text, kind, fn)
+		items[#items + 1] = { b = b }
+		return b
+	end
+	points_input(w, p, row, items)
+	row.apply = button("set", tr("st_coop_dbg_profile_apply"), "primary", function()
+		local raw = row.edit:GetText() or ""
+		local value = raw:match("^%s*([%+%-]?%d+)%s*$")
+		submit(w, name, tonumber(value))
+	end)
+	for i, delta in ipairs({ -STEP, STEP }) do
+		local id = i == 1 and "minus" or "plus"
+		row[id] = button(id, string.format("%+d", delta), "ghost", function()
+			if row.value then submit(w, name, row.value + delta) end
+		end)
+	end
+	for i, band in ipairs(row.levels) do
+		row.labels[band.key] = button(i, tr(band.key), "chip", function()
+			submit(w, name, band.value)
+		end)
+	end
+	groups[#groups + 1] = { head = "st_coop_dbg_profile_" .. name, items = items }
+end
+
+local function set_value(w, row, value, faction)
+	if row.value == value and row.faction == faction and row.bound then return end
+	row.value, row.faction, row.bound = value, faction, true
+	local label = profile.level_name(row.levels, value or 0)
+	local name = label and tr(label) or faction_name(faction)
+	local status = tr("st_coop_dbg_v_none")
+	if value then status = ui_client.trf("st_coop_dbg_profile_value", name, value) end
+	row.status:SetText(status)
+	for key, b in pairs(row.labels) do w:SelectBtn(b, value ~= nil and key == label) end
+	w:EnableBtn(row.apply, value ~= nil)
+	w:EnableBtn(row.minus, value ~= nil and value - STEP >= row.low)
+	w:EnableBtn(row.plus, value ~= nil and value + STEP <= row.high)
+end
+
+function refresh(w)
+	local model, actor = w.profile, db and db.actor
+	if not (model and actor) then return end
+	local faction = coop_util.call(get_actor_true_community)
+	if not model.selected then model.selected = faction end
+	if model.current ~= faction or model.choice ~= model.selected then
+		model.current, model.choice = faction, model.selected
+		model.status:SetText(ui_client.trf("st_coop_dbg_profile_current", faction_name(faction), faction_name(model.selected)))
+		w:EnableBtn(model.join, model.selected ~= nil and faction ~= model.selected)
+		for f, b in pairs(model.buttons) do w:SelectBtn(b, f == model.selected) end
+	end
+	set_value(w, model.rank, coop_util.call(actor.character_rank, actor))
+	set_value(w, model.reputation, coop_util.call(actor.character_reputation, actor))
+	local goodwill
+	if model.buttons[model.selected] and model.goodwill.low then
+		goodwill = relation_registry.community_goodwill(model.selected, actor:id())
+	end
+	set_value(w, model.goodwill, goodwill, model.selected)
+end
+
+local function append(w, p, groups, choices)
+	local items = {}
+	local model = { buttons = {}, status = label_item(w, p, items, true) }
+	w.profile = model
+	for _, f in ipairs(choices) do
+		if profile.available(f) then
+			local b = w:Btn(p, "btn_profile_pick_" .. f, faction_name(f), "chip", function()
+				if w.modal then return end
+				if model.selected ~= f then model.goodwill.edit:SetText("") end
+				model.selected = f
+				refresh(w)
+			end)
+			model.buttons[f] = b
+			items[#items + 1] = { b = b }
+		end
+	end
+	model.join = w:Btn(p, "btn_profile_join", tr("st_coop_dbg_profile_join"), "primary",
+		function() submit(w, "faction") end)
+	w:EnableBtn(model.join, false)
+	items[#items + 1] = { b = model.join }
+	groups[#groups + 1] = { head = "st_coop_dbg_profile_faction", items = items }
+	for _, field in ipairs(POINT_FIELDS) do
+		number_group(w, p, groups, field)
+		local row = model[field]
+		row.low, row.high = profile.limits(field)
+	end
+end
+
+function leave(w)
+	for _, field in ipairs(POINT_FIELDS) do w.profile[field].edit:CaptureFocus(false) end
+end
+
+function build(self, p, choices)
+	local ui = self.ui
+	local function jump()
+		if self.modal then return end
+		self.scroll_y.me = math.max(0, math.min(self.profile.top, self.content_h.me - self.body_rect.h))
+		self:LayoutPage("me")
+		refresh(self)
+	end
+	local flags = { { b = self:Btn(p, "btn_profile_jump", tr("st_coop_dbg_a_profile"), "ghost", jump) } }
+	for _, a in ipairs(ui_client.actions_of("me", "flags")) do
+		local r = { id = a.id }
+		r.name = self:Label(p, "small", "text")
+		r.name:SetText(ui_client.label_of(a))
+		r.dot = ui:box(p, 0, 0, 6, 6, "idle")
+		r.state = self:Label(p, "small", "dim")
+		r.btn = self:Btn(p, "btn_act_" .. a.id, "", "ghost", function() self:OnAction(a.id) end)
+		self.actions[a.id] = r.btn
+		self.flag_rows[#self.flag_rows + 1] = r
+		flags[#flags + 1] = { w = coop_debug_ui.button_w(ui_client.label_of(a), "small", 260, 150), place = function(x, y, w, h, vis)
+			ui:place(r.name, x, y, w - 150, h)
+			ui:place(r.dot, x + w - 146, y + math.floor(h / 2) - 3, 6, 6)
+			ui:place(r.state, x + w - 134, y, 54, h)
+			self:ShowBtn(r.btn, vis)
+			self:PlaceBtn(r.btn, x + w - 76, y, 76, h, vis and "me" or nil)
+		end }
+	end
+	local tp = { { b = self:ActionBtn(p, "tp_point") } }
+	tp[#tp + 1] = { b = self:ActionBtn(p, "unstuck") }
+	-- the other players, by node (the host's numbering of players is the node)
+	local n = 0
+	for _, pl in ipairs(coop_util.players()) do
+		if not pl.is_self and n < 8 then
+			n = n + 1
+			local i = n
+			self.tp_rows[i] = pl.id
+			tp[#tp + 1] = { b = self:Btn(p, "btn_tp_peer_" .. i, ui_client.trf("st_coop_dbg_tp_to", tostring(pl.nick)), "ghost",
+				function() self:OnTeleportPeer(i) end) }
+		end
+	end
+	if n == 0 then
+		local l = self:Label(p, "small", "faint")
+		l:SetText(coop_util.tr("st_coop_dbg_tp_alone"))
+		tp[#tp + 1] = { w = 240, place = function(x, y, w, h) ui:place(l, x, y, w, h) end }
+	end
+	local quick = self:ActionItems(p, "spawn", "quick")
+	quick[#quick + 1] = { b = self:ActionBtn(p, "workshop") }
+	local groups = {
+		{ head = "st_coop_dbg_g_flags", items = flags },
+		{ head = "st_coop_dbg_g_money", items = self:ActionItems(p, "me", "money") },
+		{ head = "st_coop_dbg_g_tp", items = tp },
+		{ head = "st_coop_dbg_g_quick", items = quick },
+	}
+	append(self, p, groups, choices)
+	return groups
+end

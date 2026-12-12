@@ -224,7 +224,15 @@ local function set(new_comm, now_flag)
 	common.tip(coop_util.tr("st_coop_faction_by_group"))
 end
 
+local function change_personal(id, f, peer)
+	if not character_exists(id) or not store(true) then return false end
+	if not common.send_word({ k = "personal", f = f, cid = id }, peer) then return false end
+	record_change(id, f, peer)
+	return true
+end
+
 local FLOW = {
+	change_personal = change_personal,
 	faction_of_character = split_faction_of_character,
 	on_forward = on_forward,
 	answer = answer,
