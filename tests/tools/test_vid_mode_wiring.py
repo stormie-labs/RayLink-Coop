@@ -6,8 +6,9 @@ player's vid_mode stays as the player set it (stock executed `vid_mode <first li
 tests (tests/test_video_mode_rules.cpp) prove the rule; this reads the two functions (comments cut out) and proves the wiring.
 """
 import re
+import subprocess
 
-from native_slice import ROOT, TOKENS, definition
+from native_slice import ROOT, TOKENS, build, definition, scratch
 
 RENDER = ROOT / "engine/src/Layers/xrRenderDX10"
 DEVICE = RENDER.parent / "xrRender/coop/device_output.h"
@@ -59,3 +60,85 @@ def test_device_note_lifetime_and_focus_resize():
         assert focus.index("BeforeResize(true)") < focus.index("SetFullscreenState") < focus.index("resize_focus_images(")
     resize = body("static void resize_focus_images(", DEVICE)
     assert "R_CHK(chain->ResizeBuffers(cd.BufferCount, cd.Width, cd.Height, cd.Format, cd.Flags))" in resize
+
+
+def test_video_modes_survive_display_changes_and_repeated_shutdown():
+    modes = definition(DEVICE.parent, "static xr_vector<DXGI_MODE_DESC> display_modes(")
+    unique = definition(RENDER, "struct _uniq_mode")
+    fill = definition(RENDER, "void fill_vid_mode_list(CHW* _hw)\n{")
+    release = definition(RENDER, "void free_vid_mode_list()\n{")
+    with scratch("video-modes") as work:
+        source = work / "modes.cpp"
+        source.write_text(r"""
+#include <windows.h>
+#include <dxgitype.h>
+#include <algorithm>
+#include <cassert>
+#include <cstdio>
+#include <vector>
+
+using u32 = unsigned;
+using string32 = char[32];
+struct xr_token { LPCSTR name; int id; };
+xr_token* vid_mode_token = nullptr;
+template<class T> struct xr_vector : std::vector<T> {
+    u32 size() const { return static_cast<u32>(std::vector<T>::size()); }
+};
+template<class T> T* xr_alloc(size_t n) { return static_cast<T*>(std::malloc(n * sizeof(T))); }
+void xr_free(const void* p) { std::free(const_cast<void*>(p)); }
+#define xr_sprintf std::snprintf
+#define xr_strdup _strdup
+#define stricmp _stricmp
+
+struct IDXGIOutput {
+    UINT calls = 0, available = 0;
+    HRESULT query = S_OK, fetch = S_OK;
+
+    HRESULT GetDisplayModeList(DXGI_FORMAT format, UINT flags, UINT* n, DXGI_MODE_DESC* out) {
+        assert(format == DXGI_FORMAT_R8G8B8A8_UNORM && !flags);
+        ++calls;
+        if (!out) { *n = available; return query; }
+        if (FAILED(fetch)) { ++*n; return fetch; }
+        assert(*n == 4);
+        out[0].Width = 640;
+        out[1].Width = out[2].Width = 1280;
+        out[1].Height = out[2].Height = 720;
+        out[3].Width = 1920;
+        *n = 3;
+        return S_OK;
+    }
+};
+struct CHW { IDXGIOutput* m_pOutput; };
+namespace coop_render {
+""" + modes + "\n}\n" + unique + ";\n" + fill + "\n" + release + r"""
+
+void empty_list(IDXGIOutput* output) {
+    CHW hw{output};
+    fill_vid_mode_list(&hw);
+    assert(vid_mode_token && !vid_mode_token[0].name && vid_mode_token[0].id == -1);
+    free_vid_mode_list();
+    assert(!vid_mode_token);
+}
+
+int main() {
+    free_vid_mode_list();
+    assert(coop_render::display_modes(nullptr, DXGI_FORMAT_R8G8B8A8_UNORM).empty());
+    empty_list(nullptr);
+    IDXGIOutput empty, failed{0, 4, E_FAIL}, changed{0, 4, S_OK, DXGI_ERROR_MORE_DATA};
+    empty_list(&empty);
+    empty_list(&failed);
+    empty_list(&changed);
+    assert(empty.calls == 1 && failed.calls == 1 && changed.calls == 2);
+    IDXGIOutput valid{0, 4};
+    CHW hw{&valid};
+    fill_vid_mode_list(&hw);
+    fill_vid_mode_list(&hw);
+    assert(valid.calls == 2 && vid_mode_token[0].id == 0 && !strcmp(vid_mode_token[0].name, "1280x720"));
+    assert(vid_mode_token[1].id == -1 && !vid_mode_token[1].name);
+    free_vid_mode_list();
+    free_vid_mode_list();
+    assert(!vid_mode_token);
+}
+""", encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [source], work / "modes.exe")
+        subprocess.run([exe], cwd=work, check=True, timeout=60)
