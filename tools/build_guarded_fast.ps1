@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Log,
     [string]$Stand = 'C:\RayLinkGames\stands\gamma-dev',
     [ValidateSet('DX11-AVX', 'DX12-AVX', 'DX12-NV-AVX', 'ProfiledDX11')][string]$Configuration = 'DX11-AVX',
+    [switch]$Intel,
     [switch]$BackgroundBuild,
     [string]$MSBuild = ''
 )
@@ -55,6 +56,9 @@ if ($Configuration -eq 'DX12-AVX') {
     $properties = '-p:Configuration=DX11-AVX -p:RayLinkDX12=true -p:RayLinkNvidia=false'
 } elseif ($Configuration -eq 'DX12-NV-AVX') {
     $properties = '-p:Configuration=DX11-AVX -p:RayLinkDX12=true -p:RayLinkNvidia=true'
+}
+if ($Intel -and $Configuration.StartsWith('DX12-')) {
+    $properties += ' -p:RayLinkIntel=true'
 }
 $arguments = "`"$sln`" $properties -p:Platform=x64 -m -nr:false -nologo -v:minimal"
 $oldCompilerFlags = $env:_CL_
