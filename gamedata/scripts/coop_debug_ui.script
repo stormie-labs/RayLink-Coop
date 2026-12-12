@@ -303,9 +303,11 @@ for c = 192, 223 do LOWER[string.char(c)] = string.char(c + 32) end
 LOWER["\168"] = "\184"
 function lower(s) return (tostring(s or ""):lower():gsub("[\192-\223\168]", LOWER)) end
 
-local catalog_cache = {}
+local catalog_cache, pending_catalog, prepare_catalog = {}, nil, false
 
-function reset_catalogs() catalog_cache = {} end
+function reset_catalogs()
+	catalog_cache, pending_catalog, prepare_catalog = {}, nil, false
+end
 
 local function ini_str(sec, key)
 	local ok, v = pcall(function() return ini_sys:r_string_ex(sec, key) end)
@@ -326,6 +328,15 @@ function item_icon(sec)
 	end
 end
 
+-- Most of a large catalog never enters the row pool. Resolve the inventory
+-- grid once on first use, including a missing icon, then leave a plain table.
+local item_row = { __index = function(row, key)
+	if key ~= "icon" then return nil end
+	setmetatable(row, nil)
+	row.icon = item_icon(row.sec)
+	return row.icon
+end }
+
 local function section_class(sec)
 	return ini_str(sec, "kind") or ini_str(sec, "class")
 end
@@ -344,45 +355,72 @@ local function entry(kind, sec, name, cat)
 	return { key = key, kind = kind, sec = sec, name = name, cat = cat, low = lower(name .. " " .. sec), lname = lower(name) }
 end
 
-local function build_world_catalogs()
+local function start_catalog()
 	local items, npc = {}, {}
 	local registry = coop_debug_cmds
 	local item_ok, obj_group = registry.ITEM_CLASSES, registry.OBJECT_CLASSES
 	local banned = blacklisted()
 	local sfind = string.find
-	pcall(function()
-		ini_sys:section_for_each(function(sec)
-			if sfind(sec, "tch_", 1, true) or sfind(sec, "mp_", 1, true) or sfind(sec, "_base", 1, true) or banned(sec) then return false end
-			local class = section_class(sec)
-			if not class then return false end
-			if item_ok[class] then
-				local cat = ITEM_CAT_OF[class] or "other"
-				if cat == "weapons" and (ini_str(sec, "parent_section") or sec) ~= sec then return false end
-				local desc = ini_str(sec, "description")
-				if desc and desc:find("st_dxr_addon_scope_", 1, true) then cat = "addons" end
-				local nid = ini_str(sec, "inv_name_short") or ini_str(sec, "inv_name")
-				local name = nid and coop_util.tr(nid) or sec
-				local e = entry("item", sec, name, cat)
-				e.icon = item_icon(sec)
-				items[#items + 1] = e
-			elseif obj_group[class] then
-				local group = obj_group[class]
-				if ini_str(sec, "story_id") then return false end
-				local cat
-				if group == "squad" then
-					if (ini_str(sec, "faction") or ""):find("monster", 1, true) then cat = "squads_mutant"
-					elseif sfind(sec, "sim_squad_", 1, true) then cat = "squads_stalker" end
-				elseif group == "npc" then
-					if class:find("^SM_") then cat = "mutants"
-					elseif (ini_str(sec, "character_profile") or ""):find("sim_default_", 1, true) or ini_str(sec, "species") ~= "human" then cat = "stalkers" end
-				elseif group == "anomaly" then cat = "anomalies"
-				elseif group == "physic" or group == "vehicle" then cat = "objects" end
-				if cat then npc[#npc + 1] = entry("object", sec, sec, cat) end
-			end
-			return false
-		end)
+	local function visit(sec)
+		if sfind(sec, "tch_", 1, true) or sfind(sec, "mp_", 1, true) or sfind(sec, "_base", 1, true) or banned(sec) then return false end
+		local class = section_class(sec)
+		if not class then return false end
+		if item_ok[class] then
+			local cat = ITEM_CAT_OF[class] or "other"
+			if cat == "weapons" and (ini_str(sec, "parent_section") or sec) ~= sec then return false end
+			local desc = ini_str(sec, "description")
+			if desc and desc:find("st_dxr_addon_scope_", 1, true) then cat = "addons" end
+			local nid = ini_str(sec, "inv_name_short") or ini_str(sec, "inv_name")
+			local name = nid and coop_util.tr(nid) or sec
+			local e = entry("item", sec, name, cat)
+			items[#items + 1] = setmetatable(e, item_row)
+		elseif obj_group[class] then
+			local group = obj_group[class]
+			if ini_str(sec, "story_id") then return false end
+			local cat
+			if group == "squad" then
+				if (ini_str(sec, "faction") or ""):find("monster", 1, true) then cat = "squads_mutant"
+				elseif sfind(sec, "sim_squad_", 1, true) then cat = "squads_stalker" end
+			elseif group == "npc" then
+				if class:find("^SM_") then cat = "mutants"
+				elseif (ini_str(sec, "character_profile") or ""):find("sim_default_", 1, true) or ini_str(sec, "species") ~= "human" then cat = "stalkers" end
+			elseif group == "anomaly" then cat = "anomalies"
+			elseif group == "physic" or group == "vehicle" then cat = "objects" end
+			if cat then npc[#npc + 1] = entry("object", sec, sec, cat) end
+		end
+		return false
+	end
+	-- section_for_each is a single native call. Only copy names there;
+	-- all configuration, translation and category work can be split up.
+	local names = {}
+	ini_sys:section_for_each(function(sec)
+		names[#names + 1] = sec
+		return false
 	end)
-	catalog_cache.items, catalog_cache.npc = items, npc
+	return { names = names, index = 1, items = items, npc = npc, visit = visit }
+end
+
+-- Publish both lists together. An immediate user request finishes the same
+-- scan synchronously instead of returning partial search results.
+local function advance_catalog(limit)
+	local job = pending_catalog or start_catalog()
+	local last = min(#job.names, job.index + limit - 1)
+	for i = job.index, last do job.visit(job.names[i]) end
+	job.index = last + 1
+	if last < #job.names then
+		pending_catalog = job
+	else
+		catalog_cache.items, catalog_cache.npc = job.items, job.npc
+		pending_catalog, prepare_catalog = nil, false
+	end
+end
+
+local function build_world_catalogs(limit)
+	local ok, err = pcall(advance_catalog, limit or math.huge)
+	if not ok then
+		pending_catalog, prepare_catalog = nil, false
+		log("! catalog scan stopped: %s", tostring(err))
+	end
 end
 
 local function build_levels()
@@ -2311,6 +2349,13 @@ end
 -- The window hidden some other way than close() (the engine hides the top dialog itself, Level_input.cpp 284): its registration
 -- would keep every key bind of the game off. Dropped on the next update; F7 then opens a new window.
 local function actor_on_update()
+	if prepare_catalog then
+		if client().active() and client().state().on and coop_mode.actor_is_player() then
+			build_world_catalogs(384)
+		else
+			pending_catalog, prepare_catalog = nil, false
+		end
+	end
 	if not registered() then return end
 	local w = win
 	if w and safe(function() return w:IsShown() end) == true then return end
@@ -2343,8 +2388,11 @@ end
 
 -- coop_debug_changed: the open window binds the new state in place, or is built again when its pages would differ
 function on_state_changed()
+	local st = client().state()
+	prepare_catalog = st.on and not catalog_cache.items
+	if not prepare_catalog then pending_catalog = nil end
 	if not win then return end
-	local st, operator = client().state(), client().is_operator() or remote_operator()
+	local operator = client().is_operator() or remote_operator()
 	if (st.on == true) ~= win.on or st.known ~= win.st.known or operator ~= win.operator then return reopen(win.page) end
 	win:Refresh()
 end

@@ -1299,6 +1299,46 @@ dui.catalog("items")
 local t_again = (os.clock() - t0) * 1000
 print(string.format("    catalog of %d items: built in %.1f ms, a search in %.2f ms, the second look %.3f ms", n_items, t_build, t_filter, t_again))
 check(n_items > 6000 and t_build < 400 and t_filter < 25 and t_again < 1, "6000+ sections: built once in < 400 ms, a search < 25 ms, then cached")
+-- Debug-state broadcasts can arrive while the panel is closed. Work in
+-- slices, stop on a lock, and never expose an incomplete list.
+do
+	dui.close()
+	dui.on_game_start()
+	dui.reset_catalogs()
+	local read, visits, grids = ini_sys.r_string_ex, 0, 0
+	function ini_sys:r_string_ex(sec, key)
+		if key == "kind" then visits = visits + 1 end
+		if key == "inv_grid_width" then grids = grids + 1 end
+		return read(self, sec, key)
+	end
+	local function enable(on)
+		DEBUG.on = on
+		fire("coop_debug_changed", on, 2)
+		fire("actor_on_update")
+	end
+	enable(false)
+	check(visits == 0, "the locked panel does not index the world")
+	enable(true)
+	fire("actor_on_update")
+	check(visits > 0 and visits < 6000, "preparing the catalog is spread across frames")
+	local partial = visits
+	enable(false)
+	check(visits == partial, "locking the panel cancels background work")
+	enable(true)
+	for i = 1, 60 do fire("actor_on_update") end
+	local prepared = visits
+	local all = dui.catalog("items")
+	check(#all == n_items and prepared == visits, "the first open reuses the finished catalog")
+	check(grids == 0, "preparation does not load offscreen icons")
+	local row = all[1]
+	local first = row.icon
+	local after = visits
+	check(row.icon == first and grids == 1 and visits == after, "a row resolves its icon at most once")
+	dui.reset_catalogs()
+	enable(true)
+	check(#dui.catalog("items") == n_items, "opening during preparation still returns the complete catalog")
+	ini_sys.r_string_ex = read
+end
 SECTIONS = keep_sections
 dui.reset_catalogs()
 
