@@ -650,11 +650,22 @@ cmds.tp_to_player = {
 	end,
 }
 
+POINTS_PER_PAGE = 32
+POINT_PAGES = 24
+cmds.level_points = {
+	class = "view", where = "ws", player = true,
+	args = { name = { kind = "name", req = true }, page = { kind = "int", min = 1, max = POINT_PAGES, def = 1 } },
+	help = "name=<level> [page=<n>]: destinations on the requested level while debug is enabled",
+	run = function(ctx) return coop_debug_destinations.page(ctx) end,
+}
+
 cmds.level = {
-	class = "self", where = "ws", player = true, standing = true, args = { name = { kind = "name", req = true } },
+	class = "self", where = "ws", player = true, standing = true,
+	args = { name = { kind = "name", req = true }, destination = { kind = "name" } },
 	stock = "S/debug_cmd_list.script 1574-1610 level (JumpToLevel)",
-	help = "name=<level>: your machine does the stock level change, the server rules decide (K38)",
+	help = "name=<level> [destination=<key>]: travel to a level or a specific point under the server's rules",
 	run = function(ctx)
+		if ctx.a.destination then return coop_debug_destinations.order(ctx) end
 		-- the player's machine runs the stock JumpToLevel; its ChangeLevel becomes a request the server judges (coop_events.cpp)
 		local sent = P().send("coop.dbg.order", { k = "level", name = ctx.a.name }, ctx.peer)
 		if not sent then return false, "failed" end

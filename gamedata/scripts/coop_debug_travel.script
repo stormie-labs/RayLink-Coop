@@ -1,0 +1,252 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Player side of the debug destination picker. Keep only the open map.
+-- A request holds the exact state it serves, so late pages cannot populate
+-- a different selection or an actor's next world.
+
+local KINDS = { "base", "camp", "smart", "exit", "start" }
+local current, names
+local generation = 0
+
+local function caption(kind)
+	return coop_util.tr("st_coop_dbg_dest_" .. kind)
+end
+
+local function smart_name(map, name)
+	if not names then names = ini_file("misc\\smart_names.ltx") end
+	if names and names:section_exist(map) and names:line_exist(map, name) then
+		local id = names:r_string_ex(map, name)
+		if id and id ~= "" then return coop_util.tr_nonempty(id, name) end
+	end
+	return coop_util.tr_nonempty(name, name)
+end
+
+local function label(map, row)
+	if row.kind == "exit" and row.from and row.from ~= "" then
+		return coop_debug_client.trf("st_coop_dbg_dest_from", coop_util.tr_nonempty(row.from, row.from))
+	elseif row.kind == "start" then
+		return coop_util.tr_nonempty("ui_st_" .. row.name, row.name:gsub("_", " "))
+	elseif row.kind == "smart" or row.kind == "base" then
+		local name = smart_name(map, row.name)
+		if name ~= row.name then return name end
+	end
+	return row.category .. " (" .. math.floor(row.x) .. ", " .. math.floor(row.z) .. ")"
+end
+
+local function finish(state)
+	local lower = coop_debug_ui.lower
+	local counts = {}
+	for _, row in ipairs(state.rows) do
+		row.category = caption(row.kind)
+		row.label = label(state.map, row)
+		counts[row.label] = (counts[row.label] or 0) + 1
+		state.kinds[row.kind] = true
+	end
+	for _, row in ipairs(state.rows) do
+		local coords = string.format("%.1f / %.1f / %.1f", row.x, row.y, row.z)
+		if counts[row.label] > 1 then
+			row.label = row.label .. " (" .. math.floor(row.x) .. ", " .. math.floor(row.z) .. ")"
+		end
+		row.detail = row.category .. "  |  " .. coords
+		row.low = lower(row.label .. " " .. row.name .. " " .. row.detail)
+	end
+	table.sort(state.rows, function(a, b)
+		if a.low == b.low then return a.id < b.id end
+		return a.low < b.low
+	end)
+	state.ready = true
+	generation = generation + 1
+end
+
+local function reject(state, code)
+	state.reason = coop_debug_client.error_text(code)
+	state.rows = {}
+	state.ready = true
+	generation = generation + 1
+end
+
+local function request(state, page)
+	local client = coop_debug_client
+	local sync = coop.sync
+	if not (sync and sync.request) then return reject(state, "no_engine") end
+	local args = { v = client.SCHEMA, cmd = "level_points", name = state.map, page = page }
+	state.page = page
+	local function received(ok, data)
+		if state ~= current or state.ready or state.page ~= page then return end
+		if not ok then return reject(state, data) end
+		if type(data) ~= "table" or type(data.count) ~= "number" or data.count < 0
+			or data.count > coop_debug_cmds.POINTS_PER_PAGE or data.count % 1 ~= 0 then
+			return reject(state, "bad_args")
+		end
+		for i = 1, data.count do
+			local row = {
+				id = data["id" .. i], kind = data["kind" .. i], name = data["name" .. i], from = data["from" .. i],
+				x = data["x" .. i], y = data["y" .. i], z = data["z" .. i],
+			}
+			if type(row.id) ~= "string" or type(row.name) ~= "string" or type(row.kind) ~= "string"
+				or type(row.x) ~= "number" or type(row.y) ~= "number" or type(row.z) ~= "number" then
+				return reject(state, "bad_args")
+			end
+			if not state.seen[row.id] then
+				state.rows[#state.rows + 1] = row
+				state.seen[row.id] = true
+			end
+		end
+		if data.more then
+			if page >= coop_debug_cmds.POINT_PAGES or data.count == 0 then return reject(state, "cap") end
+			return request(state, page + 1)
+		end
+		finish(state)
+	end
+	local ok, sent, why = pcall(sync.request, "coop.dbg.view", args, received)
+	if not ok or sent == false then reject(state, why or "failed") end
+end
+
+local function selected(map)
+	if current and current.map == map then return current end
+	local state = { map = map, rows = {}, kinds = {}, seen = {} }
+	current = state
+	if not coop_debug_client.state().on then
+		reject(state, "debug_off")
+	else
+		request(state, 1)
+	end
+	return state
+end
+
+function revision()
+	return generation
+end
+
+function status(map)
+	if not current or current.map ~= map or not current.ready then return caption("loading") end
+	if current.reason then return current.reason end
+	if #current.rows == 0 then return caption("empty") end
+end
+
+function categories(map)
+	local state = selected(map)
+	local list = { { id = "all", label = coop_util.tr("st_coop_dbg_cat_all") } }
+	for _, kind in ipairs(KINDS) do
+		if state.kinds[kind] then list[#list + 1] = { id = kind, label = caption(kind) } end
+	end
+	return list
+end
+
+function list(map, query, kind)
+	local state = selected(map)
+	local rows, words = {}, {}
+	if not state.ready then return rows end
+	for word in coop_debug_ui.lower(query or ""):gmatch("%S+") do words[#words + 1] = word end
+	for _, row in ipairs(state.rows) do
+		if not kind or kind == "all" or row.kind == kind then
+			local match = true
+			for _, word in ipairs(words) do
+				if not row.low:find(word, 1, true) then
+					match = false
+					break
+				end
+			end
+			if match then rows[#rows + 1] = row end
+		end
+	end
+	return rows
+end
+
+function reset()
+	current = nil
+	generation = generation + 1
+end
+
+-- Show success only after the actor occupies the chosen spot. An accepted
+-- change of level is still a request, subject to the normal vote or refusal.
+local POSITION_TOLERANCE = 1.5
+local serial = 0
+
+local function feedback(id, kind)
+	local text = caption(id)
+	coop_debug_client.add_line(text, kind)
+	local hud = rawget(_G, "coop_economy_core")
+	if hud and hud.tip then pcall(hud.tip, text) end
+end
+
+local function place(x, y, z, camp)
+	local actor = db.actor
+	if not actor or not actor:alive() then return feedback("unavailable", "err") end
+	local sx, sy, sz = coop.debug.safe_point(x, y, z, camp)
+	if not sx then return feedback("blocked", "err") end
+	local pos = vector():set(sx, sy, sz)
+	local map = level.name()
+	actor:set_actor_position(pos)
+	serial = serial + 1
+	local stamp = serial
+	CreateTimeEvent("coop_dbg_destination", tostring(stamp), 0, function()
+		if stamp ~= serial then return true end
+		if db.actor and db.actor:alive() and level.name() == map and db.actor:position():distance_to(pos) <= POSITION_TOLERANCE then
+			feedback("arrived", "ok")
+		else
+			feedback("unconfirmed", "err")
+		end
+		return true
+	end)
+end
+
+local loading = false
+local ready = false
+
+function on_order(t)
+	local api = coop.debug
+	if not coop_debug_client.active() or not coop_debug_client.state().on then return feedback("unavailable", "err") end
+	if not (api and api.safe_point and api.stage_landing and api.cancel_landing) then
+		return feedback("unavailable", "err")
+	end
+	if type(t.gv) ~= "number" or t.gv < 0 or t.gv >= 65535 or t.gv % 1 ~= 0 then
+		return feedback("unavailable", "err")
+	end
+	if level.name() == t.name then
+		api.cancel_landing()
+		return place(t.x, t.y, t.z, t.camp)
+	end
+	local graph = game_graph()
+	if not (graph and graph:valid_vertex_id(t.gv)) then return feedback("unavailable", "err") end
+	local vertex = graph:vertex(t.gv)
+	if not api.stage_landing(t.x, t.y, t.z, t.camp, t.gv) then return feedback("unavailable", "err") end
+	loading = true
+	local ok, went = pcall(ChangeLevel, vertex:level_point(), vertex:level_vertex_id(), t.gv, VEC_ZERO, true)
+	if ok and went ~= false then
+		feedback("voting", "info")
+	else
+		loading = false
+		api.cancel_landing()
+		feedback("unavailable", "err")
+	end
+end
+
+local function arrive()
+	local debug = coop.debug
+	if not ready or loading or not (debug and debug.take_landing and coop_debug_client.state().on) then return end
+	local x, y, z, camp = debug.take_landing()
+	if x == false then
+		feedback("unconfirmed", "err")
+	elseif x then
+		place(x, y, z, camp)
+	end
+end
+
+function first_update()
+	ready = true
+	arrive()
+end
+
+function state_changed(on)
+	if on then
+		arrive()
+	else
+		reset()
+	end
+end
+
+function leave()
+	serial = serial + 1
+	ready, loading = false, false
+	reset()
+end

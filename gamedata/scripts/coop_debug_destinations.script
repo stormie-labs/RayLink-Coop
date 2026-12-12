@@ -1,0 +1,140 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- The world server indexes its own ALife data, including unloaded levels.
+-- The client receives display data and a choice key, never a writable position.
+-- At activation the key must still match a live entry on the requested level.
+
+local PAGE = coop_debug_cmds.POINTS_PER_PAGE -- even with maximum label lengths, a page fits a flat sync value
+local LIMIT = PAGE * coop_debug_cmds.POINT_PAGES
+local MAX_COORD = 100000
+local function number(n)
+	return type(n) == "number" and n >= -MAX_COORD and n <= MAX_COORD
+end
+
+local function valid(p, map)
+	return number(p.x) and number(p.y) and number(p.z)
+		and type(p.gv) == "number" and p.gv >= 0 and p.gv < 65535 and p.gv % 1 == 0
+		and coop_util.level_of_gvid(p.gv, true) == map
+end
+
+local function is_base(name)
+	local board = rawget(_G, "SIMBOARD")
+	local sm = board and board.smarts_by_names and board.smarts_by_names[name]
+	return sm and sm.props and (tonumber(sm.props.base) or 0) > 0
+end
+
+-- Read the installed character-start lists once. The existing character menu
+-- owns parsing, including story-only and free-play locations.
+local function starts_by_map()
+	local result, seen = {}, {}
+	local ini = ini_file("plugins\\new_game_start_locations.ltx")
+	local full = false
+	local function collect(faction, story)
+		for _, start in ipairs(coop_menu_char.faction_starts(faction, story, ini)) do
+			local name = start.id
+			local p = { kind = "start", name = name, x = start.x, y = start.y, z = start.z, gv = start.gvid }
+			local map = coop_util.level_of_gvid(p.gv, true) -- the menu picture can depict a different map
+			if type(name) == "string" and name:match("^[%w_%-]+$") and #name <= 58 and not seen[name]
+				and type(map) == "string" and valid(p, map) then
+				seen[name] = true
+				local list = result[map] or {}
+				if #list >= LIMIT then
+					full = true
+					return
+				end
+				p.key = "start." .. name
+				list[#list + 1] = p
+				result[map] = list
+			end
+		end
+	end
+	ini:section_for_each(function(section)
+		local faction = section:match("^(.+)_start_locations$")
+		if faction then
+			collect(faction, false)
+			collect(faction, true)
+		end
+		return full
+	end)
+	if full then return nil, "cap" end
+	return result
+end
+
+local starts
+
+local function catalog(map)
+	if not coop_debug_server.debug_on() then return nil, "debug_off" end
+	local api = coop.debug
+	if not (api and api.landmarks) then return nil, "no_engine" end
+	local rows, err = api.landmarks(map)
+	if not rows then return nil, err or "not_in_world" end
+	local result = {}
+	for _, p in ipairs(rows) do
+		if valid(p, map) then
+			if p.kind == "smart" and is_base(p.name) then p.kind = "base" end
+			p.key = p.kind .. "." .. p.spawn .. "." .. p.id
+			result[#result + 1] = p
+		end
+	end
+	if not starts then
+		local ok, found, why = pcall(starts_by_map)
+		if not ok then
+			coop_npc_players.report("debug", "level starts", found)
+			starts = {}
+		elseif found then
+			starts = found
+		else
+			return nil, why
+		end
+	end
+	for _, p in ipairs(starts[map] or {}) do
+		if #result >= LIMIT then return nil, "cap" end
+		result[#result + 1] = p
+	end
+	table.sort(result, function(a, b) return a.key < b.key end)
+	return result
+end
+
+function page(ctx)
+	local a = ctx.a
+	local list, why = catalog(a.name)
+	if not list then return false, why end
+	local first = (a.page - 1) * PAGE
+	if first > #list then return false, "bad_args" end
+	local n = math.min(PAGE, #list - first)
+	local result = { count = n, more = first + n < #list }
+	for i = 1, n do
+		local p = list[first + i]
+		result["id" .. i] = p.key
+		result["kind" .. i] = p.kind
+		result["name" .. i] = p.name:sub(1, 120)
+		result["x" .. i] = p.x
+		result["y" .. i] = p.y
+		result["z" .. i] = p.z
+		if p.from then result["from" .. i] = p.from:sub(1, 64) end
+	end
+	return true, result
+end
+
+function order(ctx)
+	local a = ctx.a
+	local list, why = catalog(a.name)
+	if not list then return false, why end
+	for _, p in ipairs(list) do
+		if p.key == a.destination then
+			-- A co-op player may move on the current map. Only the host
+			-- can start a scripted trip for a party travelling together.
+			local map = coop_util.level_of_gvid(p.gv)
+			if not (map and ctx.pl and ctx.pl.level) then return false, "not_in_world" end
+			if map ~= ctx.pl.level and coop_mode.group_travels() and ctx.peer ~= coop.self_id() then
+				return false, "trip_host"
+			end
+			local payload = {
+				k = "level", name = a.name, destination = p.key, gv = p.gv,
+				x = p.x, y = p.y, z = p.z, camp = p.kind == "camp",
+			}
+			if not coop_npc_players.send("coop.dbg.order", payload, ctx.peer) then return false, "failed" end
+			return true, "st_coop_dbg_dest_issued"
+		end
+	end
+	return false, "bad_destination"
+end

@@ -820,4 +820,52 @@
 	<string id="st_coop_dbg_done_faction">
 		<text>Своя группировка изменена</text>
 	</string>
+	<string id="st_coop_dbg_dest_base">
+		<text>База</text>
+	</string>
+	<string id="st_coop_dbg_dest_camp">
+		<text>Лагерь</text>
+	</string>
+	<string id="st_coop_dbg_dest_smart">
+		<text>Смарт-террейн</text>
+	</string>
+	<string id="st_coop_dbg_dest_start">
+		<text>Точка старта</text>
+	</string>
+	<string id="st_coop_dbg_dest_exit">
+		<text>Переход</text>
+	</string>
+	<string id="st_coop_dbg_dest_from">
+		<text>Переход из локации «%s»</text>
+	</string>
+	<string id="st_coop_dbg_dest_loading">
+		<text>Загружаем точки…</text>
+	</string>
+	<string id="st_coop_dbg_dest_empty">
+		<text>На этой карте нет доступных точек.</text>
+	</string>
+	<string id="st_coop_dbg_dest_issued">
+		<text>Запрошено перемещение в выбранную точку.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unavailable">
+		<text>Сейчас переместиться нельзя.</text>
+	</string>
+	<string id="st_coop_dbg_dest_blocked">
+		<text>У точки нет свободного места на земле. Выбери другую.</text>
+	</string>
+	<string id="st_coop_dbg_dest_arrived">
+		<text>Ты прибыл в выбранную точку.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unconfirmed">
+		<text>Прибытие в выбранную точку не подтверждено.</text>
+	</string>
+	<string id="st_coop_dbg_dest_voting">
+		<text>Переход запрошен. Ожидается решение сервера.</text>
+	</string>
+	<string id="st_coop_dbg_err_trip_host">
+		<text>Начать совместный переход в выбранную точку может только хост.</text>
+	</string>
+	<string id="st_coop_dbg_err_bad_destination">
+		<text>Эта точка больше недоступна на выбранной карте.</text>
+	</string>
 </string_table>
