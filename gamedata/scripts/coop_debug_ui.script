@@ -653,8 +653,15 @@ function UICoopDebug:ShowBtn(b, on)
 end
 
 -- the width a button wants for its text
+-- Stage coordinates fit the narrower axis. Menu glyphs, however, scale
+-- with screen height. Reserve the difference on 4:3 and 16:10 displays.
+function UICoopDebug:TextW(label, font)
+	local L = self.ui.L
+	return text_w(label, font) * max(1, L.H / (L.dh * L.s))
+end
+
 function UICoopDebug:BtnW(b, least)
-	return button_w(b.label, self.D.font, least or 40, b.kind == "chip" and 14 or 22)
+	return max(least or 40, ceil(self:TextW(b.label, self.D.font) + (b.kind == "chip" and 14 or 22)))
 end
 
 function UICoopDebug:Label(parent, style_font, style_color, align)
@@ -753,13 +760,14 @@ function UICoopDebug:LayoutTitle(w)
 	x = x - GAP - gw
 	self:PlaceBtn(self.gear, x, y, gw, h)
 	if self.toggle then
-		local tw = max(button_w(coop_util.tr("st_coop_dbg_btn_off"), D.font), button_w(coop_util.tr("st_coop_dbg_btn_on"), D.font), button_w(coop_util.tr("st_coop_dbg_btn_wait"), D.font))
+		local tw = ceil(max(self:TextW(coop_util.tr("st_coop_dbg_btn_off"), D.font),
+			self:TextW(coop_util.tr("st_coop_dbg_btn_on"), D.font), self:TextW(coop_util.tr("st_coop_dbg_btn_wait"), D.font)) + 22)
 		x = x - GAP - tw
 		self:PlaceBtn(self.toggle, x, y, tw, h)
 	end
 	self.title_drag_w = x - 4
 	-- the title, then a short state with its dot: no long line to cut; how to turn debug on is in Help
-	local tw = min(text_w(self.title:GetText(), "small") + 8, max(60, x - 200))
+	local tw = min(self:TextW(self.title:GetText(), "small") + 14, max(60, x - 200))
 	ui:place(self.title, 14, 0, tw, TITLE_H)
 	ui:place(self.state_dot, 14 + tw + 10, floor(TITLE_H / 2) - 3, 6, 6)
 	ui:place(self.state_text, 14 + tw + 22, 0, max(20, x - (14 + tw + 22) - 8), TITLE_H)
@@ -1208,6 +1216,7 @@ function UICoopDebug:LayoutCatalog(L, w, h)
 	ui:place(L.empty, 10, y + 6, lw - 20, D.row)
 	-- the details pane
 	local dx = lw + GAP * 2
+	L.header_count = #self.placed[pid]
 	L.dbox = { x = dx, y = 0, w = dw, h = h }
 	ui:place(L.d_bg, dx, 0, dw, h)
 	self:BindCatalog(L)
@@ -1275,6 +1284,10 @@ function UICoopDebug:BindDetails(L)
 	local ui, D = self.ui, self.D
 	local pid = L.pid
 	local d = L.dbox
+	-- A filter change or scroll rebinds the details without a new LayoutPage.
+	-- Keep only the toolbar bounds from LayoutCatalog before placing the rest.
+	local placed = self.placed[pid]
+	for i = #placed, L.header_count + 1, -1 do placed[i] = nil end
 	local e = L.sel
 	local has = e ~= nil
 	local go_text = has and e.kind == "level" and coop_util.tr("st_coop_dbg_level_go_btn") or coop_util.tr("st_coop_dbg_spawn_go")
