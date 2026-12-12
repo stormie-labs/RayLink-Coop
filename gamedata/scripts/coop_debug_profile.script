@@ -1,0 +1,130 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Personal F7 commands. The world owns faction records and community goodwill.
+-- Each player's actor owns its points and reports them through Progress.
+
+local MAX_POINTS = 1000000
+local RELATIONS = "game_relations"
+local FIELDS = { rank = "rating_names", reputation = "reputation_names" }
+
+local function integers(s)
+	local low, high = (s or ""):match("^%s*([%+%-]?%d+)%s*,%s*([%+%-]?%d+)%s*$")
+	return tonumber(low), tonumber(high)
+end
+
+function limits(field)
+	if field == "rank" then return 0, MAX_POINTS end
+	if field == "reputation" then return -MAX_POINTS, MAX_POINTS end
+	if field == "goodwill" then return integers(ini_sys:r_string_ex("action_points", "community_goodwill_limits")) end
+end
+
+-- The playable list and both names used by the actor and the relation registry
+-- must agree. Never pass an unknown community to the engine.
+function available(f)
+	if not coop_faction.known(f) then return false end
+	local names = ini_sys:r_string_ex(RELATIONS, "communities")
+	local plain, actor = false, false
+	for name in (names or ""):gmatch("([%w_]+)%s*,%s*%d+") do
+		if name == f then plain = true end
+		if name == "actor_" .. f then actor = true end
+	end
+	return plain and actor
+end
+
+-- InventoryUtilities uses upper_bound: an exact threshold belongs to the next band.
+function levels(field)
+	if not FIELDS[field] then return {} end
+	local line = ini_sys:r_string_ex(RELATIONS, FIELDS[field])
+	local lo, hi = limits(field)
+	local rows, tokens = {}, {}
+	for word in (line or ""):gmatch("[^,%s]+") do tokens[#tokens + 1] = word end
+	if #tokens % 2 == 0 then return {} end
+	for i = 1, #tokens, 2 do
+		local after = i == #tokens and hi + 1 or tonumber(tokens[i + 1])
+		if not after or after % 1 ~= 0 or after <= lo then return {} end
+		-- Use the nearest value to zero in this band. Never select the minimum
+		-- supported integer just because the first band has no lower bound.
+		rows[#rows + 1] = { key = tokens[i], value = math.max(lo, math.min(0, after - 1)), upper = after }
+		if after > hi then break end
+		lo = after
+	end
+	return rows
+end
+
+function level_name(rows, value)
+	for _, row in ipairs(rows) do
+		if value < row.upper then return row.key end
+	end
+	return rows[#rows] and rows[#rows].key
+end
+
+function valid(a)
+	if a.field == "faction" then return a.value == nil and available(a.c) end
+	if a.field == "goodwill" then
+		if not available(a.c) then return false end
+	end
+	local low, high = limits(a.field)
+	return low and high and type(a.value) == "number" and a.value >= low and a.value <= high and a.value % 1 == 0
+end
+
+local function set_points(actor, field, value)
+	if field == "rank" then
+		actor:set_character_rank(value)
+		return actor:character_rank() == value
+	end
+	actor:set_character_reputation(value)
+	return actor:character_reputation() == value
+end
+
+-- Only a server order from coop_debug_client.on_order can reach this on a mirror.
+function receive(t)
+	if not coop_mode.is_player_mirror() or not FIELDS[t.field] then return false end
+	local actor = db and db.actor
+	if not actor or tonumber(t.cid) ~= coop_npc_players.to_host(actor:id()) then return false end
+	local value = tonumber(t.value)
+	if not valid({ field = t.field, value = value }) then return false end
+	return set_points(actor, t.field, value)
+end
+
+local function current(pl, field)
+	local obj = pl.object()
+	if obj then
+		if field == "rank" then return obj:character_rank() end
+		return obj:character_reputation()
+	end
+	local se = alife_object(pl.character)
+	if not se then return nil end
+	if field == "rank" then return se:rank() end
+	return se:reputation()
+end
+
+local function issue_points(ctx, field, value)
+	local pl = ctx.pl
+	if pl.link == "local" then
+		local actor = pl.object()
+		return actor and set_points(actor, field, value)
+	end
+	local before = current(pl, field)
+	if type(before) ~= "number" then return false end
+	local order = { k = "profile", cid = pl.character, field = field, value = value }
+	if not coop_npc_players.send("coop.dbg.order", order, ctx.peer) then return false end
+	-- As with a quest reward, only the deciding server observes a positive
+	-- change. This keeps strict Progress checking on for other reports.
+	if value > before then
+		local gain = value - before
+		coop_progress_check.note(pl.character, "task_rank", field == "rank" and gain or 0,
+			{ reputation = field == "reputation" and gain or 0 })
+	end
+	return true
+end
+
+function apply(ctx)
+	local pl, a = ctx.pl, ctx.a
+	if a.field == "faction" then
+		return coop_faction.change_personal(ctx.peer, pl.character, a.c)
+	elseif a.field == "goodwill" then
+		relation_registry.set_community_goodwill(a.c, pl.character, a.value)
+		return relation_registry.community_goodwill(a.c, pl.character) == a.value
+	else
+		return issue_points(ctx, a.field, a.value)
+	end
+end
