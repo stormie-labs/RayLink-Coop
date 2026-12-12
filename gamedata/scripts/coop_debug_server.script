@@ -87,6 +87,7 @@ end
 -- Announcements (B.5): everybody sees who did what, like sv_cheats
 -------------------------------------------------------------------------------
 local function show(nick, text)
+	if text == "st_coop_dbg_dest_issued" then text = coop_util.tr(text) end
 	if type(text) == "string" and text:match("^st_coop_dbg_done_[a-z]+$") then text = coop_util.tr(text) end
 	local line = fmt("%s %s: %s", coop_util.tr("st_coop_dbg_say_prefix", "[debug]"), tostring(nick), tostring(text))
 	local chat = rawget(_G, "coop_core_chat") or coop_core_chat
