@@ -820,4 +820,52 @@
 	<string id="st_coop_dbg_done_faction">
 		<text>Personal faction updated</text>
 	</string>
+	<string id="st_coop_dbg_dest_base">
+		<text>Base</text>
+	</string>
+	<string id="st_coop_dbg_dest_camp">
+		<text>Camp</text>
+	</string>
+	<string id="st_coop_dbg_dest_smart">
+		<text>Smart terrain</text>
+	</string>
+	<string id="st_coop_dbg_dest_start">
+		<text>Start point</text>
+	</string>
+	<string id="st_coop_dbg_dest_exit">
+		<text>Crossing</text>
+	</string>
+	<string id="st_coop_dbg_dest_from">
+		<text>Arrival from %s</text>
+	</string>
+	<string id="st_coop_dbg_dest_loading">
+		<text>Loading destinations…</text>
+	</string>
+	<string id="st_coop_dbg_dest_empty">
+		<text>No destinations available on this map.</text>
+	</string>
+	<string id="st_coop_dbg_dest_issued">
+		<text>Travel to the selected destination requested.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unavailable">
+		<text>Cannot travel right now.</text>
+	</string>
+	<string id="st_coop_dbg_dest_blocked">
+		<text>No clear ground near this point. Choose another.</text>
+	</string>
+	<string id="st_coop_dbg_dest_arrived">
+		<text>You reached the selected destination.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unconfirmed">
+		<text>Arrival at the selected point could not be confirmed.</text>
+	</string>
+	<string id="st_coop_dbg_dest_voting">
+		<text>Map change requested. Waiting for the server.</text>
+	</string>
+	<string id="st_coop_dbg_err_trip_host">
+		<text>Only the host can start a group trip to a destination.</text>
+	</string>
+	<string id="st_coop_dbg_err_bad_destination">
+		<text>This destination is no longer available on the selected map.</text>
+	</string>
 </string_table>
