@@ -25,6 +25,18 @@ def test_scene_pass_boundaries():
     assert combine < render.index("Target->phase_combine()") < end < render.index("RayLinkFsr::EndScene(true)")
 
 
+def test_lens_has_its_own_gpu_pass_and_no_second_eviction():
+    draw = definition(LAYERS / "xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render()")
+    start = draw.index("RL_SCENE_MARK(Lens, true)")
+    end = draw.index("RL_SCENE_MARK(Lens, false)")
+    assert draw.index("RayLinkFsr::BeginScene(true)") < start < draw.index("RL_SCENE_PASS(Opaque)")
+    assert draw.index("RL_SCENE_MARK(Combine, false)") < end < draw.index("RayLinkFsr::EndScene(true)")
+    mark = definition(LAYERS / "xrRenderDX12/Device.cpp", "void MarkPass(")
+    assert mark.index("pass == native::Pass::Lens") < mark.index("else if (gpu->inLens)") < mark.index("trace::capture.Current()")
+    render = definition(LAYERS / "xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render()")
+    assert render.index("!coop::lens_view::drawing() && ps_r__tex_evict_interval > 0") < render.index("EvictStalledTextures()")
+
+
 def test_scope_and_capture_order():
     unit = PROBE.replace("// SCOPE", definition(PASSES, "class ScopedPass") + ";")
     unit = unit.replace("// CAPTURE", definition(PASSES, "inline void Capture("))
