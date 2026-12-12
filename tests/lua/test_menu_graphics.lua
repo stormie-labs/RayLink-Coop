@@ -191,6 +191,29 @@ for _, fg in ipairs({"off", "on"}) do
 	translated(rows.coop_up_active.text)
 	translated(rows.coop_fg_active.text)
 end
+setup("dx12", false, { r4_xess_available = "1" })
+local intel = visible()
+choices(intel.r4_upscaler, "off,fsr,xess", "off")
+choices(intel.r4_framegen, "off,fsr", "off")
+apply(intel.r4_upscaler, "off", "xess", true)
+vars.r4_upscaler, vars.r4_upscaler_active = "xess", "xess"
+vars.r4_xess_available = "0"
+intel = visible()
+choices(intel.r4_upscaler, "off,fsr,xess", "off")
+check(intel.r4_upscaler.content[3][2] == "st_coop_graphics_xess_unavailable", "saved unsupported XeSS can be cleared")
+check(intel.coop_up_active.text == "st_coop_up_active_xess", "actual XeSS status")
+vars.r4_xess_fg_available = "1"
+intel = visible()
+choices(intel.r4_framegen, "off,fsr,xess", "off")
+apply(intel.r4_framegen, "off", "xess", true)
+vars.r4_framegen, vars.r4_xess_fg_available = "xess", "0"
+intel = visible()
+choices(intel.r4_framegen, "off,fsr,xess", "off")
+check(intel.r4_framegen.content[3][2] == "st_coop_graphics_xess_unavailable", "saved unsupported XeSS FG can be cleared")
+for _, key in ipairs({"st_coop_graphics_xess", "st_coop_graphics_xess_unavailable", "st_coop_up_active_xess"}) do translated(key) end
+setup("dx12", false, {r4_nvidia_build = "1", r4_dlss_available = "1", r4_xess_available = "1"})
+choices(visible().r4_upscaler, "off,fsr,dlss,xess", "off")
+
 setup("dx11", false, { r__graphics_api = "dx11" })
 local win, read = window()
 check(not read().r4_upscaler and not read().r4_framegen, "DX11 hides unrequested DX12 features")

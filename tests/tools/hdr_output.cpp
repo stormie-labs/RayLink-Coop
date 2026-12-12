@@ -54,8 +54,9 @@ struct Chain
 // A swap chain without IDXGISwapChain3 and without an output, whose buffer resize answers `resize`.
 struct FakeSwap : IDXGISwapChain1
 {
-    HRESULT resize = S_OK;
-    unsigned resizes = 0;
+    HRESULT resize = S_OK, resize_hdr = S_OK, describe = S_OK;
+    unsigned resizes = 0, descriptions = 0;
+    DXGI_SWAP_CHAIN_DESC1 actual{};
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** out) override { *out = nullptr; return E_NOINTERFACE; }
     ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
     ULONG STDMETHODCALLTYPE Release() override { return 1; }
@@ -71,16 +72,24 @@ struct FakeSwap : IDXGISwapChain1
     HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) override
     {
-        assert(count == 2 && width == 1280 && height == 720 && flags == 2);
-        assert(format == DXGI_FORMAT_R8G8B8A8_UNORM);
+        assert(count == 2 && flags == 2);
+        assert((width == 1280 && height == 720) || (width == actual.Width && height == actual.Height) || !width);
         ++resizes;
+        if (format == DXGI_FORMAT_R10G10B10A2_UNORM)
+            return resize_hdr;
+        assert(format == DXGI_FORMAT_R8G8B8A8_UNORM);
         return resize;
     }
     HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput** out) override { *out = nullptr; return DXGI_ERROR_UNSUPPORTED; }
     HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* desc) override
+    {
+        ++descriptions;
+        *desc = actual;
+        return describe;
+    }
     HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetHwnd(HWND*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void**) override { return E_NOTIMPL; }
@@ -113,9 +122,77 @@ static void sdr_selection_on_reset()
     assert(swap.resizes == 2 && hw.m_ChainDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM);
 }
 
+static void resize_uses_the_retained_buffers()
+{
+    FakeSwap swap;
+    CHW hw{};
+    hw.m_pSwapChain = &swap;
+    auto& cd = hw.m_ChainDesc;
+    cd.BufferCount = cd.Flags = 2;
+    cd.Width = 1280;
+    cd.Height = 720;
+    cd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    const auto request = cd;
+    swap.actual = request;
+    swap.actual.Width = 1024;
+    swap.actual.Height = 768;
+    swap.resize = DXGI_ERROR_INVALID_CALL;
+    coop_render::resize_output(hw);
+    assert(cd.Width == 1024 && cd.Height == 768 && swap.descriptions == 1 && swap.resizes == 1);
+    assert(std::strstr(last_message, "ResizeBuffers failed"));
+
+    // The failed SDR retry must not advertise SDR if the retained buffers are still 10-bit.
+    cd = request;
+    swap.actual.Format = cd.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    swap.resize_hdr = DXGI_ERROR_UNSUPPORTED;
+    coop_render::resize_output(hw);
+    assert(cd.Format == DXGI_FORMAT_R10G10B10A2_UNORM && cd.Width == 1024 && cd.Height == 768);
+    assert(swap.descriptions == 2 && swap.resizes == 4);
+
+    cd = request;
+    cd.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    swap.resize = S_OK;
+    coop_render::resize_output(hw);
+    assert(cd.Format == DXGI_FORMAT_R8G8B8A8_UNORM && cd.Width == 1280 && cd.Height == 720);
+    assert(swap.descriptions == 2 && swap.resizes == 6);
+
+    // A zero dimension lets DXGI choose the size, even when the resize succeeds.
+    cd.Width = 0;
+    swap.actual.Format = request.Format;
+    coop_render::resize_output(hw);
+    assert(cd.Width == 1024 && cd.Height == 768 && swap.descriptions == 3 && swap.resizes == 7);
+}
+
+static void resize_propagates_device_and_description_failures()
+{
+    FakeSwap swap;
+    CHW hw{};
+    hw.m_pSwapChain = &swap;
+    auto& cd = hw.m_ChainDesc;
+    cd.BufferCount = cd.Flags = 2;
+    cd.Width = 1280;
+    cd.Height = 720;
+    cd.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    swap.resize_hdr = DXGI_ERROR_DEVICE_REMOVED;
+    assert(coop_render::resize_buffers(hw) == DXGI_ERROR_DEVICE_REMOVED);
+    assert(swap.resizes == 1 && swap.descriptions == 0);
+    swap.resize_hdr = DXGI_ERROR_UNSUPPORTED;
+    swap.resize = DXGI_ERROR_DEVICE_RESET;
+    assert(coop_render::resize_buffers(hw) == DXGI_ERROR_DEVICE_RESET);
+    assert(swap.resizes == 3 && swap.descriptions == 0);
+    swap.resize = DXGI_ERROR_INVALID_CALL;
+    swap.describe = E_FAIL;
+    assert(coop_render::resize_buffers(hw) == E_FAIL);
+    swap.describe = S_OK;
+    assert(FAILED(coop_render::resize_buffers(hw)));
+    assert(swap.descriptions == 2);
+}
+
 int main()
 {
     sdr_selection_on_reset();
+    resize_propagates_device_and_description_failures();
+    resize_uses_the_retained_buffers();
     assert(coop_render::requested_format(nullptr) == DXGI_FORMAT_R8G8B8A8_UNORM);
     ps_r4_hdr10_on = 1;
     assert(coop_render::requested_format(nullptr) == DXGI_FORMAT_R8G8B8A8_UNORM);
