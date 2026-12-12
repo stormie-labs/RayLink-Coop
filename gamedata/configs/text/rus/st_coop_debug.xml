@@ -679,6 +679,21 @@
 	<string id="st_coop_dbg_fav_on">
 		<text>В избранном</text>
 	</string>
+	<string id="st_coop_dbg_addon_scope">
+		<text>Оптика и варианты</text>
+	</string>
+	<string id="st_coop_dbg_addon_launcher">
+		<text>Подствольные</text>
+	</string>
+	<string id="st_coop_dbg_addon_silencer">
+		<text>Дульные</text>
+	</string>
+	<string id="st_coop_dbg_err_addon_invalid">
+		<text>Выбранные обвесы несовместимы или недоступны</text>
+	</string>
+	<string id="st_coop_dbg_err_addon_inventory">
+		<text>Предмет с обвесами можно выдать только в инвентарь</text>
+	</string>
 	<string id="st_coop_dbg_cat_all">
 		<text>Все</text>
 	</string>
