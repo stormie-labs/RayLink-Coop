@@ -11,6 +11,7 @@ import argparse
 import csv
 import io
 import json
+from collections import Counter
 from itertools import groupby
 from operator import itemgetter
 from pathlib import Path
@@ -56,39 +57,229 @@ def gpu_time(row: dict[str, int], key: str) -> int | None:
 GC_TIMING = ("lua_gc_peak_start", "lua_gc_peak_end", "lua_gc_peak_step",
              "lua_gc_cycle_start", "lua_gc_cycle_end", "lua_gc_cycle_bytes")
 
+# Columns of the shared GC measurer (xrEngine/frame_gc_trace.h). Older traces measured only the
+# parallel task and have none of them.
+GC_CONTEXT = ("lua_gc_path", "lua_gc_step_budget", "lua_gc_call_limit", "lua_gc_step_tid",
+              "lua_gc_steps_cycles", "lua_gc_peak_cycles", "lua_gc_completed_cycles",
+              "lua_gc_heap_begin_bytes", "lua_gc_heap_end_bytes", "lua_gc_last_start", "lua_gc_last_end",
+              "lua_gc_stop_reason")
+GC_UNMEASURED = (0, -1, -1, 0, -1, -1, 0, -1, -1, 0, 0, 0)
+GC_PATHS = (None, "parallel", "regular", "mixed")
+GC_STOPS = (None, "completed", "limit", "render_end", "single")
+PARALLEL, REGULAR, MIXED = 1, 2, 3
+# The frame's join split into overlapping measures: the whole join, its intersections with the GC
+# task, the longest and the last call, GC alone after every other recorded task, and the rest.
+GC_JOIN = ("join", "task", "peak", "last", "gc_after_others", "after_tasks")
+
 
 def peak_join_ticks(row: dict[str, int]) -> int:
     return max(0, min(row["lua_gc_peak_end"], row["join_end"])
                - max(row["lua_gc_peak_start"], row["join_start"]))
 
 
+def gc_join_split(row: dict[str, int]) -> dict[str, int | None]:
+    """The GC_JOIN measures in QPC ticks, None where an interval was not recorded.
+
+    Only the parallel task is a GC
+    worker: a regular call runs inside Move or the Game task and is never counted as another one.
+    """
+    def span(a: int, b: int) -> tuple[int, int] | None:
+        return (a, b) if a and b >= a else None
+
+    def overlap(x: tuple[int, int], y: tuple[int, int]) -> int:
+        return max(0, min(x[1], y[1]) - max(x[0], y[0]))
+
+    result: dict[str, int | None] = dict.fromkeys(GC_JOIN)
+    join = span(row["join_start"], row["join_end"])
+    if not join:
+        return result
+    measured = row.get("lua_gc_steps", 0) > 0
+    task = span(row["lua_gc_start"], row["lua_gc_end"])
+    peak = span(row["lua_gc_peak_start"], row["lua_gc_peak_end"]) if measured else None
+    last = span(row["lua_gc_last_start"], row["lua_gc_last_end"]) if measured and "lua_gc_last_start" in row else None
+    others = max((row[name + "_end"] for name in WORKERS if name != "lua_gc" and row[name + "_start"]), default=0)
+    result["join"] = join[1] - join[0]
+    if peak:
+        result["peak"] = overlap(join, peak)
+    if last:
+        result["last"] = overlap(join, last)
+    latest = max(join[0], others)
+    if task:
+        result["task"] = overlap(join, task)
+        result["gc_after_others"] = max(0, task[1] - max(task[0], latest))
+        latest = max(latest, task[1])
+    result["after_tasks"] = max(0, join[1] - latest)
+    return result
+
+
+def gc_scope(row: dict[str, int], path: int, calls: tuple[tuple[int, int], ...], tid: int) -> str:
+    """Find one scope for these calls. Mixed records the TID of its parallel part only."""
+    if path == PARALLEL:
+        owners = (("lua_gc", row.get("lua_gc_tid", 0)),)
+    else:
+        owners = (("move", row["tid"]), ("game", row.get("game_tid", 0)))
+    for name, thread in owners:
+        a, b = row.get(name + "_start", 0), row.get(name + "_end", 0)
+        if a and all(a <= x <= y <= b for x, y in calls) and (not tid or tid == thread):
+            return name
+    raise ValueError(f"Invalid GC owner at {row['frame']}")
+
+
+def gc_owner(row: dict[str, int]) -> str | None:
+    path, tid = row["lua_gc_path"], row["lua_gc_step_tid"]
+    peak = row["lua_gc_peak_start"], row["lua_gc_peak_end"]
+    last = row["lua_gc_last_start"], row["lua_gc_last_end"]
+    if path != MIXED:
+        return gc_scope(row, path, (peak, last), tid)
+    if row["lua_gc_peak_step"] == 1:
+        gc_scope(row, REGULAR, (peak,), 0)
+        gc_scope(row, PARALLEL, (last,), tid)
+    else:
+        gc_scope(row, PARALLEL, (peak, last), tid)
+    if row["lua_gc_completed_cycles"] and row["lua_gc_stop_reason"] != 1:
+        gc_scope(row, REGULAR, ((row["lua_gc_cycle_start"], row["lua_gc_cycle_end"]),), 0)
+    return None
+
+
+def loop_stop_valid(stop: int, calls: int, limit: int, heap: int) -> bool:
+    """Mirror gc_trace::decide. The last call reports its own limit, which may have changed."""
+    if stop == 1:  # Completed takes precedence even without a loop report.
+        return heap >= 0
+    if stop == 0:
+        return limit == -1 and heap == -1
+    if stop == 2:
+        return 0 <= limit <= calls and heap >= 0
+    # Rendering can end between the last measurement and the loop test, leaving the heap unknown.
+    return stop == 3 and calls < limit
+
+
+def gc_total_fits(row: dict[str, int], step: int, count: int, longest: int, last: int) -> bool:
+    """Bound distinct calls in ticks. Only the exported sum gets a half-microsecond tolerance."""
+    known = longest if step == count else longest + last
+    if step > 1 and not longest:  # no earlier call could be strictly shorter
+        return False
+    before = step - 1
+    after = max(0, count - step - 1)
+    regular_max = 0
+    parallel_start = row["lua_gc_start"]
+    if row["lua_gc_path"] == MIXED:
+        # The regular call finishes before dispatch. Queue delay belongs to neither call.
+        regular_limit = row["lua_gc_queue"] or parallel_start
+        if step == 1:
+            if row["lua_gc_peak_end"] > regular_limit:
+                return False
+        else:
+            before -= 1  # the first call is regular, the others are parallel
+            if row["lua_gc_completed_cycles"] and row["lua_gc_stop_reason"] != 1:
+                # The last completion identifies the first call exactly.
+                if row["lua_gc_cycle_end"] > regular_limit:
+                    return False
+                known += row["lua_gc_cycle_end"] - row["lua_gc_cycle_start"]
+            else:
+                # One scope must hold the whole regular call before the parallel task.
+                # Its TID was overwritten. Even a zero-tick call needs a scope.
+                room = max((min(row[name + "_end"], regular_limit) - row[name + "_start"]
+                            for name in ("move", "game") if row[name + "_start"]), default=-1)
+                if room < 0:
+                    return False
+                regular_max = min(room, longest - 1)
+    # The peak is the first longest call. The other parallel calls must also fit
+    # between the recorded intervals, even when the peak is itself the last call.
+    earlier = min(before * (longest - 1), row["lua_gc_peak_start"] - parallel_start) if before else 0
+    later_start = max(parallel_start, row["lua_gc_peak_end"])
+    later = min(after * longest, row["lua_gc_last_start"] - later_start) if after else 0
+    maximum = known + regular_max + earlier + later
+    total = row["lua_gc_steps_us"] * row["hz"]
+    return 2 * max(known * 1_000_000 - total, total - maximum * 1_000_000) <= row["hz"]
+
+
+def gc_context(row: dict[str, int], step: int, count: int, peak: tuple[int, int], error: str) -> dict:
+    """Validate the shared measurer's columns of a frame with measured calls."""
+    path, budget, limit, tid, cycles, peak_cycles, completed, begin, end_heap, ls, le, stop = (
+        row[key] for key in GC_CONTEXT)
+    c, d, memory = row["lua_gc_cycle_start"], row["lua_gc_cycle_end"], row["lua_gc_cycle_bytes"]
+    valid = (
+        path in (PARALLEL, REGULAR, MIXED) and tid > 0 and 0 <= stop < len(GC_STOPS)
+        and (budget == -1 or budget > 0) and (limit == -1 or limit >= 0)
+        and min(cycles, peak_cycles, begin, end_heap) >= -1 and begin >= 0
+        and (cycles == peak_cycles if count == 1 else cycles == -1 or 0 <= peak_cycles <= cycles)
+        and 0 <= completed <= count and row["start"] <= ls <= le <= row["end"]
+        and le - ls <= peak[1] - peak[0]
+        and ((ls, le) == peak if step == count else peak[1] <= ls)
+        and (completed > 0) == ((c, d, memory) != (0, 0, -1)))
+    if valid and path == REGULAR:
+        valid = count == 1 and stop == 4 and limit == -1 and end_heap >= 0
+    elif valid:
+        # Only the optional regular call and the parallel loop's final call can complete cycles.
+        regular = int(path == MIXED)
+        calls = count - regular
+        valid = (calls > 0 and loop_stop_valid(stop, calls, limit, end_heap)
+                 and 0 <= completed - int(stop == 1) <= regular)
+    if valid and completed and (path != MIXED or stop == 1):
+        valid = (c, d) == (ls, le) and memory >= 0 and memory == end_heap
+    elif valid and completed:
+        # The regular call was the first, so a later peak must be strictly longer.
+        valid = (row["start"] <= c <= d <= ls and memory >= 0
+                 and ((c, d) == peak if step == 1 else d <= peak[0] and d - c < peak[1] - peak[0]))
+    if not valid or not gc_total_fits(row, step, count, peak[1] - peak[0], le - ls):
+        raise ValueError(error)
+    owner = gc_owner(row)
+    return dict(lua_gc_path=GC_PATHS[path], lua_gc_owner=owner, lua_gc_step_budget=budget if budget > 0 else None,
+                lua_gc_call_limit=limit if limit >= 0 else None, lua_gc_step_tid=tid,
+                lua_gc_steps_cycles=cycles if cycles >= 0 else None,
+                lua_gc_peak_cycles=peak_cycles if peak_cycles >= 0 else None,
+                lua_gc_completed_cycles=completed, lua_gc_heap_begin_bytes=begin,
+                lua_gc_heap_end_bytes=end_heap if end_heap >= 0 else None,
+                lua_gc_last_start=ls, lua_gc_last_end=le, lua_gc_stop_reason=GC_STOPS[stop])
+
+
+GC_SUMMARY = (*GC_CONTEXT[:2], "lua_gc_owner", *GC_CONTEXT[2:], "lua_gc_last_join_us", "lua_gc_after_others_us")
+
+
 def gc_timing(row: dict[str, int]) -> dict:
-    if not any(key in row for key in GC_TIMING):
+    present = sum(key in row for key in GC_CONTEXT)
+    if not present and not any(key in row for key in GC_TIMING):
         return {}
     error = f"Invalid GC timing at {row['frame']}"
     if not all(key in row for key in (*GC_TIMING, *GC_DETAILS)):
         raise ValueError(error)
+    if present not in (0, len(GC_CONTEXT)):
+        raise ValueError(f"Incomplete GC columns at {row['frame']}")
+    context = present > 0
     a, b, step, c, d, memory = (row[key] for key in GC_TIMING)
     count = row["lua_gc_steps"]
-    result: dict[str, int | float | None] = dict.fromkeys((*GC_TIMING, "lua_gc_peak_join_us"))
+    keys = (*GC_TIMING, "lua_gc_peak_join_us", *(GC_SUMMARY if context else ()))
+    result: dict[str, int | float | str | None] = dict.fromkeys(keys)
     if not count:
         if (a, b, step, c, d, memory) != (0, 0, 0, 0, 0, -1):
             raise ValueError(error)
+        if context and tuple(row[key] for key in GC_CONTEXT) != GC_UNMEASURED:
+            raise ValueError(error)
         return result
-    if not (1 <= step <= count and 0 < row["lua_gc_start"] <= a <= b <= row["lua_gc_end"]):
+    if not (1 <= step <= count and row["start"] <= a <= b <= row["end"]):
+        raise ValueError(error)
+    # Older traces measured only the parallel task: its calls lie inside the task.
+    if not context and not 0 < row["lua_gc_start"] <= a <= b <= row["lua_gc_end"]:
         raise ValueError(error)
     # The exporter rounds the duration to whole microseconds.
     if abs((b-a)*1_000_000 - row["lua_gc_step_max_us"]*row["hz"]) * 2 > row["hz"]:
         raise ValueError(error)
+    hz = row["hz"]
     overlap = peak_join_ticks(row)
     result.update(lua_gc_peak_start=a, lua_gc_peak_end=b, lua_gc_peak_step=step,
-                  lua_gc_peak_join_us=round(overlap * 1_000_000 / row["hz"], 3))
+                  lua_gc_peak_join_us=round(overlap * 1_000_000 / hz, 3))
+    if context:
+        result.update(gc_context(row, step, count, (a, b), error))
+        split = gc_join_split(row)
+        for key, name in (("lua_gc_last_join_us", "last"), ("lua_gc_after_others_us", "gc_after_others")):
+            result[key] = None if split[name] is None else round(split[name] * 1_000_000 / hz, 3)
     if (c, d, memory) != (0, 0, -1):
-        # A completed cycle ends the worker loop. Its last call either holds
-        # the peak or follows it and cannot be longer.
-        ordered = (c, d) == (a, b) if step == count else b <= c <= d and d-c <= b-a
-        if not ordered or d > row["lua_gc_end"] or memory < 0:
-            raise ValueError(error)
+        if not context:
+            # A completed cycle ends the worker loop. Its last call either holds
+            # the peak or follows it and cannot be longer.
+            ordered = (c, d) == (a, b) if step == count else b <= c <= d and d-c <= b-a
+            if not ordered or d > row["lua_gc_end"] or memory < 0:
+                raise ValueError(error)
         result.update(lua_gc_cycle_start=c, lua_gc_cycle_end=d, lua_gc_cycle_bytes=memory)
     return result
 
@@ -229,6 +420,123 @@ def breakdown(row: dict[str, int]) -> dict[str, float]:
 
 def episodes(indices: list[int]) -> int:
     return sum(i == 0 or index != indices[i - 1] + 1 for i, index in enumerate(indices))
+
+
+def ranks(values: list[int], hz: int) -> dict:
+    """Nearest-rank p50, p95, p99 and the maximum of tick values, in microseconds."""
+    if not values:
+        return dict(frames=0, p50_us=None, p95_us=None, p99_us=None, maximum_us=None)
+    ordered = sorted(values)
+    n = len(ordered)
+    result: dict = dict(frames=n)
+    for name, rank in (("p50_us", 500), ("p95_us", 950), ("p99_us", 990)):
+        result[name] = ordered[(n * rank - 1) // 1000] * 1_000_000 / hz
+    result["maximum_us"] = ordered[-1] * 1_000_000 / hz
+    return result
+
+
+def at_least_ms(values: list[int], hz: int) -> dict[str, int]:
+    """Values of at least 1, 3 and 5 ms, compared in integer ticks."""
+    return {f"{ms}ms": sum(ticks * 1000 >= ms * hz for ticks in values) for ms in (1, 3, 5)}
+
+
+def gc_join_report(rows: list[dict[str, int]]) -> dict:
+    hz = rows[0]["hz"]
+    samples: dict[str, list[tuple[int, int]]] = {name: [] for name in GC_JOIN}
+    for row in rows:
+        for name, ticks in gc_join_split(row).items():
+            if ticks is not None:
+                samples[name].append((row["frame"], ticks))
+    measures = {}
+    for name, values in samples.items():
+        ticks = [value for _, value in values]
+        peak = max(values, key=itemgetter(1)) if values else None
+        measures[name + "_us"] = dict(**ranks(ticks, hz), frames_at_least=at_least_ms(ticks, hz),
+                                      peak_frame=peak[0] if peak else None)
+    return dict(
+        notes=["All trace frames. Each measure counts its own recorded frames; an unrecorded interval is no sample, "
+               "never a zero.",
+               "join_us is the whole join. task_us intersects it with the parallel GC task, peak_us with the frame's "
+               "longest measured call and last_us with its last call (only traces with the shared measurer).",
+               "gc_after_others_us is the GC task inside the join after every other recorded task ended. after_tasks_us "
+               "is the join after the last recorded task ended. A regular call runs inside Move or the Game task and "
+               "is never another task.",
+               "The measures overlap: never add them. They are wall-clock times and do not prove blocking or CPU use.",
+               "Intersections are max(0, min(end_a, end_b) - max(start_a, start_b)) in QPC ticks before conversion. "
+               "Percentiles use nearest rank; peak ties use the first frame; thresholds count at least the stated time."],
+        **measures)
+
+
+def consecutive_frames(a: dict[str, int], b: dict[str, int]) -> bool:
+    return b["frame"] == (a["frame"] + 1) % (1 << 32)
+
+
+def gc_path_report(rows: list[dict[str, int]]) -> dict:
+    """Group frames by the path and budget of their measured GC calls."""
+    hz = rows[0]["hz"]
+    context = "lua_gc_path" in rows[0]
+    groups: dict[tuple[str, int | None], list[int]] = {}
+    for i, row in enumerate(rows):
+        count = row["lua_gc_steps"]
+        path = GC_PATHS[row["lua_gc_path"]] if context else ("parallel" if count else None)
+        budget = row["lua_gc_step_budget"] if context and row["lua_gc_step_budget"] > 0 else None
+        groups.setdefault((path or "unmeasured", budget), []).append(i)
+
+    def group(indices: list[int]) -> dict:
+        timed = [i for i in indices if i + 1 < len(rows) and consecutive_frames(rows[i], rows[i + 1])]
+        periods = [rows[i + 1]["start"] - rows[i]["start"] for i in timed]
+        seconds = sum(periods) / hz
+        measured = [rows[i] for i in indices if rows[i]["lua_gc_steps"]]
+
+        def completed(row: dict[str, int]) -> int:
+            return row["lua_gc_completed_cycles"] if context else int(row["lua_gc_cycle_end"] > 0)
+
+        calls = sum(row["lua_gc_steps"] for row in measured)
+        completions = sum(map(completed, measured))
+        timed_calls = sum(rows[i]["lua_gc_steps"] for i in timed)
+        timed_completions = sum(completed(rows[i]) for i in timed)
+        steps = [row["lua_gc_peak_end"] - row["lua_gc_peak_start"] for row in measured]
+        heaps = [row["lua_gc_cycle_bytes"] for row in measured if row["lua_gc_cycle_bytes"] >= 0]
+        moves = [rows[i + 1]["move_end"] - rows[i + 1]["move_start"]
+                 for i in timed if rows[i + 1].get("move_start", 0)]
+        result: dict = dict(
+            frames=len(indices), measured_frames=len(measured), seconds=seconds, calls=calls,
+            completed_cycles=completions,
+            calls_per_second=timed_calls / seconds if seconds else None,
+            completed_cycles_per_second=timed_completions / seconds if seconds else None,
+            frame_max_step=ranks(steps, hz), frames_max_step_at_least=at_least_ms(steps, hz),
+            peak_step_frames={str(k): v for k, v in sorted(Counter(r["lua_gc_peak_step"] for r in measured).items())},
+            heap_after_completed_cycle=dict(samples=len(heaps), minimum=min(heaps, default=None),
+                                            median=median(heaps) if heaps else None, maximum=max(heaps, default=None)),
+            join=ranks([rows[i]["join_end"] - rows[i]["join_start"] for i in indices], hz),
+            next_move=ranks(moves, hz),
+            periods=len(periods), periods_at_least_30ms=sum(p * 1000 >= 30 * hz for p in periods))
+        result["periods_at_least_30ms_share"] = result["periods_at_least_30ms"] / len(periods) if periods else None
+        if context:
+            begins = [row["lua_gc_heap_begin_bytes"] for row in measured]
+            ends = [(row["frame"], row["lua_gc_heap_end_bytes"]) for row in measured if row["lua_gc_heap_end_bytes"] >= 0]
+            result.update(
+                call_limit_frames={str(k): v for k, v in sorted(Counter(r["lua_gc_call_limit"] for r in measured).items())},
+                stop_reason_frames=dict(sorted(Counter(GC_STOPS[r["lua_gc_stop_reason"]] or "none" for r in measured).items())),
+                owner_frames=dict(sorted(Counter(gc_owner(r) or "mixed" for r in measured).items())),
+                heap=dict(first_begin=begins[0] if begins else None, last_end=ends[-1][1] if ends else None,
+                          change=ends[-1][1] - begins[0] if begins and ends else None,
+                          end_samples=len(ends), end_minimum=min((v for _, v in ends), default=None),
+                          end_maximum=max((v for _, v in ends), default=None)))
+        return result
+
+    return dict(
+        notes=["Frames group by the path of their measured GC calls and the LUA_GCSTEP budget those calls reported. "
+               "Older traces measured only the parallel task and have no budget. Frames without a measured call are "
+               "unmeasured, not free.",
+               "Rates, periods and next_move require consecutive frame IDs, including wraparound. Totals include all frames.",
+               "frame_max_step is each frame's longest measured call by QPC. Only that call per frame is recorded, so "
+               "these are frame maxima, not every call. A sum of QPC times is wall time, not processor load.",
+               "Cycle counts are calls that returned a finished GC cycle; other Lua activity can also advance the GC.",
+               "next_move is the Move of the following frame. periods_at_least_30ms counts start-to-start periods.",
+               "Heap change is the last measured heap after a frame's calls minus the first heap before them. "
+               "A heap after the calls can be unknown when the loop's own check saw rendering end first."],
+        groups=[dict(path=path, budget=budget, **group(indices)) for (path, budget), indices in groups.items()])
 
 
 def gc_tail_us(row: dict[str, int]) -> float:
@@ -449,7 +757,7 @@ def engine_cadence(rows: list[dict[str, int]]) -> dict:
     modulus = 1 << 32
     if any(not 0 <= row["frame"] < modulus for row in rows):
         raise ValueError("Expected unsigned 32-bit engine frame IDs")
-    breaks = sum(b["frame"] != (a["frame"] + 1) % modulus for a, b in zip(rows, rows[1:]))
+    breaks = sum(not consecutive_frames(a, b) for a, b in zip(rows, rows[1:]))
     if breaks:
         return dict(discontinuities=breaks, avg_fps=None, low_1pct_fps=None,
                     notes=["Frame IDs are discontinuous. No continuous engine rate can be inferred."])
@@ -530,7 +838,11 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
         overlapping += int(overlap > 0)
         overlap_ticks += overlap
         if timing["lua_gc_cycle_end"] is not None:
-            cycles.append(dict(frame=row["frame"], completing_step=row["lua_gc_steps"],
+            step = row["lua_gc_steps"]
+            # A parallel completion stops the loop immediately and replaces any earlier completion.
+            if row.get("lua_gc_path") == MIXED and row["lua_gc_stop_reason"] != 1:
+                step = 1
+            cycles.append(dict(frame=row["frame"], completing_step=step,
                                start_qpc=timing["lua_gc_cycle_start"], end_qpc=timing["lua_gc_cycle_end"],
                                heap_bytes=timing["lua_gc_cycle_bytes"]))
     scale = 1_000_000 / rows[0]["hz"]
@@ -617,7 +929,8 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
     for name, keys, note in (
         ("move", move, "Inclusive level calls inside FrameMove. Repeated calls accumulate within a frame. "
          "A missing measurement can mean the call was skipped. These durations are already inside the frame partition."),
-        ("gc_steps", GC_DETAILS, "Parallel Lua GC calls inside the worker. Step times include profiling overhead."),
+        ("gc_steps", GC_DETAILS, "Older traces measured only parallel Lua GC calls. Newer traces also include the "
+         "regular step in Move or Game. Mixed frames sum both paths. Step times include profiling overhead."),
         ("sun", (*SUN_DETAILS, *packets, *accum), "Nested CPU work across sun passes and cascades. These times overlap."),
     ):
         if any(key in row for row in rows for key in keys):
@@ -648,12 +961,15 @@ def rank_windows(rows: list[dict[str, int]]) -> dict:
             report[name] = section
     if has_gc_timing:
         report["gc_timing"] = dict(
-            notes=["Peak is the first longest parallel call in each frame, numbered from one.",
+            notes=["Peak is the first longest measured call in each frame, numbered from one. Older traces measured "
+                   "only the parallel task; newer ones also the regular step, see gc_paths.",
                    "Overlap with Join includes concurrent work and is not additive.",
-                   "Only parallel calls reporting completion appear here. Bounds cover that call. "
+                   "Only calls reporting completion appear here. Bounds cover that call. "
                    "Heap bytes are Lua-reported usage immediately afterwards."],
             measured_frames=gc_frames, overlapping_frames=overlapping,
             peak_join_total_us=round(overlap_ticks * scale, 3), observed_cycle_completions=cycles)
+        report["gc_join"] = gc_join_report(rows)
+        report["gc_paths"] = gc_path_report(rows)
     return report
 
 
