@@ -593,7 +593,9 @@ TEST(vehicle_seats_actor_hooks)
 {
 	const std::string actor = seats_project_file("engine/src/xrGame/Actor.cpp");
 	REQUIRE(!actor.empty());
-	CHECK(actor.find("#include \"coop/coop_vehicles_ride.h\"") != std::string::npos);
+	CHECK(actor.find("#include \"coop/coop_actor_view.h\"") != std::string::npos);
+	const std::string actor_view = seats_project_file("engine/src/xrGame/coop/coop_actor_view.h");
+	CHECK(actor_view.find("#include \"coop_vehicles_ride.h\"") != std::string::npos);
 	// Die: the stock driver leaves his car first (use_HolderEx(NULL, true)), then the body dies
 	const std::string die = seats_body(actor, "void CActor::Die(CObject* who)");
 	const size_t holder = die.find("use_HolderEx(NULL, true);");
