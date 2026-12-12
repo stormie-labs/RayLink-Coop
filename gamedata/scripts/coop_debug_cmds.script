@@ -1030,7 +1030,7 @@ function validate(id, args)
 	end
 	-- items: n <= 20, a whole category (ok, confirmed in the window) <= 100
 	if clean.n and (id == "spawn_item") then
-		if clean.n > MAX_ITEMS_ALL or (clean.n > MAX_ITEMS and not clean.ok) then return false, "cap", "n" end
+		if clean.n > MAX_ITEMS_ALL or (clean.n > MAX_ITEMS and (clean.at == "kit" or not clean.ok)) then return false, "cap", "n" end
 		if clean.at == "kit" then
 			if clean.lv or clean.x or clean.y or clean.z then return false, "addon_inventory" end
 			if not coop_debug_addons.plan(clean.sec, clean.addons) then return false, "addon_invalid" end
