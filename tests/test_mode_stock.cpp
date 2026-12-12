@@ -173,9 +173,11 @@ TEST(mode_stock_headless_device_needs_no_display_output)
 	REQUIRE(definition != std::string::npos);
 	const auto modes = block(std::string_view(hw).substr(definition), "void fill_vid_mode_list(CHW* _hw)", "\n}");
 	CHECK(!contains(modes, "VERIFY(_hw->m_pOutput);"));
-	check_order(modes, {"if (_hw->m_pOutput)", "_hw->m_pOutput->GetDisplayModeList(format, flags, &num, 0);",
-	                       "_hw->m_pOutput->GetDisplayModeList(format, flags, &num, &modes.front());",
+	check_order(modes, {"coop_render::display_modes(_hw->m_pOutput, DXGI_FORMAT_R8G8B8A8_UNORM)",
 	                       "vid_mode_token = xr_alloc<xr_token>(_cnt);", "vid_mode_token[_cnt - 1].name = NULL;"});
+	const auto destroy = block(hw, "void CHW::DestroyDevice()", "\n}");
+	check_order(destroy, {"if (m_pSwapChain && !is_windowed)", "m_pSwapChain->SetFullscreenState(FALSE, NULL);",
+	                         "_RELEASE(m_pSwapChain);", "free_vid_mode_list();"});
 	// the player's game: the output stays required, as in stock
 	check_order(block(hw, "void CHW::AcquireDefaultOutput()", "\n}"), {"R_CHK(m_pAdapter->EnumOutputs(0, &m_pOutput));"});
 }
