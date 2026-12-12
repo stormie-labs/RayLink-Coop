@@ -173,39 +173,9 @@ local function matches_instance(id, current, record, wire_stamp)
 	return coop_trust.pass("item_state_instance", matches, "item %s: weapon instance changed", tostring(id)) and matches
 end
 
--- The bounds of the codec (coop_mods_core.ser): a table this deep, or more pairs than this in one value, never travels.
-local SER_DEPTH, SER_ITEMS = 12, 50000
-
--- Proves `a` and `b` travel as the same value through the codec, whatever order pairs walks them in, without
--- serializing either: numbers (not NaN), strings, booleans and tables of them under the codec's bounds. used: the pairs
--- counted so far. -> the pairs counted, or false when equality is not proven (a difference, or what the codec would drop
--- or refuse: another type, a NaN, a key of another type, the bounds); the caller then asks the codec.
-local function proven_equal(a, b, depth, used)
-	local ta = type(a)
-	if ta ~= "table" then
-		return (ta == "string" or ta == "boolean" or (ta == "number" and a == a)) and a == b and used
-	end
-	if type(b) ~= "table" or depth >= SER_DEPTH then return false end
-	local keys = 0
-	for k, x in pairs(a) do
-		local tk = type(k)
-		if tk ~= "number" and tk ~= "string" and tk ~= "boolean" then return false end
-		used = used + 1
-		if used > SER_ITEMS then return false end
-		used = proven_equal(x, rawget(b, k), depth + 1, used)
-		if not used then return false end
-		keys = keys + 1
-	end
-	for _ in pairs(b) do
-		keys = keys - 1
-		if keys < 0 then return false end
-	end
-	return keys == 0 and used
-end
-
--- Records `a` and `b` carry the same: proven above, else as the codec writes them.
+-- Records `a` and `b` carry the same: proven (coop_mods_core.proven_same), else as the codec writes them.
 local function same_records(a, b)
-	return proven_equal(a, b, 0, 0) ~= false or coop_mods_core.ser(a) == coop_mods_core.ser(b)
+	return coop_mods_core.proven_same(a, b, 0, 0) ~= false or coop_mods_core.ser(a) == coop_mods_core.ser(b)
 end
 
 -- The stored record `previous` is { instance = stamp, state = state } as capture would write it: proven without
@@ -214,7 +184,7 @@ local function holds_record(previous, stamp, state)
 	if type(previous) ~= "table" or type(stamp) ~= "string" or rawget(previous, "instance") ~= stamp then return false end
 	local fields = 0
 	for _ in pairs(previous) do fields = fields + 1 end
-	return fields == 2 and proven_equal(rawget(previous, "state"), state, 1, 2) ~= false
+	return fields == 2 and coop_mods_core.proven_same(rawget(previous, "state"), state, 1, 2) ~= false
 end
 
 -- This process keeps exactly this record for the weapon already.
@@ -1098,12 +1068,18 @@ end
 --    count and every item is asked again. From an engine without the count, every item is asked every walk.
 local walk_m, walk_live, walk_serial, walk_items = nil, {}, nil, 0
 local walk_ids, walk_names, walk_at = {}, {}, 0
-local walk_pristine = true
+local walk_pristine, walk_doubt, walk_count, walk_generation = true, false, nil, nil
 local proven, proven_serial = {}, nil
 
--- A restore or capture can call a foreign reader/copy that changes a later item's entity in this same pass.
--- After that first call, read the remaining names live, in the old order; a quiet walk needs no such per-item calls.
+-- Foreign code in this pass can rename a later item's entity, release it or make one appear; the engine moves
+-- coop.name_generation (walk_count, engine/src/xrGame/coop/coop_entity_names.h) on each. Until the first foreign call (a
+-- restore, a copy: walk_doubt) the snapshot's names are used. From it on, the generation is read where a name from the
+-- snapshot is used, after every read of the item's tables: where it stood before the snapshot, the snapshot's name is
+-- the current one; else, and with an engine without it, this name and the rest are read live.
 local function walk_name(id)
+	if walk_pristine and walk_doubt then
+		walk_pristine = walk_count ~= nil and walk_count() == walk_generation
+	end
 	if walk_pristine then return walk_names[walk_at] or nil end
 	return coop.current_entity_name(id)
 end
@@ -1123,12 +1099,12 @@ end
 
 local function walk_item(id)
 	walk_items = walk_items + 1
-	if walk_fresh(id) then walk_pristine = false end
-	if look(id, walk_m or data(), walk_name) then walk_pristine = false end
+	if walk_fresh(id) then walk_doubt = true end
+	if look(id, walk_m or data(), walk_name) then walk_doubt = true end
 	for i, s in ipairs(specs) do
 		local tbl, records = walk_live[i], walk_m and walk_m[s.key]
 		if (type(tbl) == "table" and tbl[id] ~= nil) or (records and records[id] ~= nil) then
-			walk_pristine = false
+			walk_doubt = true
 			capture(s, id)
 		end
 	end
@@ -1141,14 +1117,15 @@ local function capture_inventory()
 	local serial = release_serial()
 	if serial ~= proven_serial then proven = {} end
 	proven_serial, walk_serial, walk_items = serial, serial, 0
-	walk_pristine = true
+	walk_count = coop and type(coop.name_generation) == "function" and coop.name_generation or nil
+	walk_pristine, walk_doubt, walk_generation = true, false, walk_count and walk_count()
 	assert(coop.inventory_item_names(db.actor:id(), walk_ids, walk_names), "actor inventory bulk read failed")
 	for i, id in ipairs(walk_ids) do
 		walk_at = i
 		walk_item(id)
 	end
 	walk_stats.items = walk_items
-	walk_m, walk_serial = nil, nil
+	walk_m, walk_serial, walk_count, walk_generation = nil, nil, nil, nil
 end
 
 -- coop_status line "item_walk": the items of the last walk, how the walks settled whether a walked item's instance was
