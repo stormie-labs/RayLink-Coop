@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import check_gates
 import check_layers as check
 from conftest import ROOT
 from layers_support import FIXTURES, SCRIPT, make, run, violations
@@ -802,7 +803,7 @@ def test_l12_real_allow_and_debt_only_shrink():
 
 
 
-STOCK_MOD_SCRIPTS = Path("D:/Projects/ForEverything/anomaly-ref/unpacked/scripts")
+STOCK_MOD_SCRIPTS = dict(check_gates.script_inputs(ROOT))["STOCK_SCRIPTS"]
 
 
 def test_l12_real_mod_names_are_well_formed():
