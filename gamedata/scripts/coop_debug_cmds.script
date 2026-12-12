@@ -199,6 +199,7 @@ local KINDS = {
 		local sec = name_of(v)
 		return sec and object_group(sec) and sec or nil
 	end,
+	addons = function(v) return type(v) == "string" and #v <= 3 * MAX_STR + 2 and v or nil end,
 	code = function(v) return type(v) == "string" and #v > 0 and #v <= 4096 and v or nil end,
 }
 
@@ -550,6 +551,27 @@ cmds.no_needs = flag_cmd("no_needs", "S/actor_status_thirst.script, actor_status
 cmds.no_part_wear = flag_cmd("no_part_wear", "the per-shot wear of weapon parts (mod adapters)",
 	"on=1|0: your shots do not wear the parts of your weapon")
 
+cmds.profile = {
+	class = "self", where = "ws", player = true, standing = true, requester_only = true,
+	args = {
+		field = { kind = "enum", of = { "rank", "reputation", "faction", "goodwill" }, req = true },
+		c = { kind = "name" }, value = { kind = "int" },
+	},
+	stock = "game_relations.ltx, actor ranks and reputation, community goodwill, gameplay_disguise.update_default",
+	help = "field=rank|reputation|goodwill|faction [value=points] [c=community]: change your own character",
+	check = function(a)
+		if a.c and a.field ~= "faction" and a.field ~= "goodwill" then return false end
+		return coop_debug_profile.valid(a)
+	end,
+	run = function(ctx)
+		local pl = ctx.pl
+		if not (pl and pl.character and pl.peer == ctx.peer and coop_mode.decides_world()) then return false, "no_player" end
+		local applied, why = coop_debug_profile.apply(ctx)
+		if not applied then return false, why or "failed" end
+		return true, "st_coop_dbg_done_" .. ctx.a.field
+	end,
+}
+
 cmds.money = {
 	class = "self", where = "ws", player = true, args = { a = { kind = "int", min = -MAX_MONEY, max = MAX_MONEY, req = true } },
 	check = function(a) return a.a ~= 0 end,
@@ -630,11 +652,22 @@ cmds.tp_to_player = {
 	end,
 }
 
+POINTS_PER_PAGE = 32
+POINT_PAGES = 24
+cmds.level_points = {
+	class = "view", where = "ws", player = true,
+	args = { name = { kind = "name", req = true }, page = { kind = "int", min = 1, max = POINT_PAGES, def = 1 } },
+	help = "name=<level> [page=<n>]: destinations on the requested level while debug is enabled",
+	run = function(ctx) return coop_debug_destinations.page(ctx) end,
+}
+
 cmds.level = {
-	class = "self", where = "ws", player = true, standing = true, args = { name = { kind = "name", req = true } },
+	class = "self", where = "ws", player = true, standing = true,
+	args = { name = { kind = "name", req = true }, destination = { kind = "name" } },
 	stock = "S/debug_cmd_list.script 1574-1610 level (JumpToLevel)",
-	help = "name=<level>: your machine does the stock level change, the server rules decide (K38)",
+	help = "name=<level> [destination=<key>]: travel to a level or a specific point under the server's rules",
 	run = function(ctx)
+		if ctx.a.destination then return coop_debug_destinations.order(ctx) end
 		-- the player's machine runs the stock JumpToLevel; its ChangeLevel becomes a request the server judges (coop_events.cpp)
 		local sent = P().send("coop.dbg.order", { k = "level", name = ctx.a.name }, ctx.peer)
 		if not sent then return false, "failed" end
@@ -646,11 +679,19 @@ cmds.level = {
 cmds.spawn_item = {
 	class = "spawn", where = "player_level", player = true, standing = true,
 	args = with_point({ sec = { kind = "item", req = true }, n = { kind = "int", min = 1, def = 1 },
-		at = { kind = "enum", of = { "inv", "point", "near" }, def = "inv" }, ok = { kind = "bool", def = false } }),
+		at = { kind = "enum", of = { "inv", "point", "near", "kit" }, def = "inv" },
+		addons = { kind = "addons" }, ok = { kind = "bool", def = false } }),
 	stock = "S/ui_debug_launcher.script 1447-1485 UIDebug_ItemSpawn:Spawn; S/debug_cmd_list.script 319-421 spawn",
-	help = "sec=<section> [n=1..20] [at=inv|point|near] [x= y= z= lv=]: items (I2-I4, I6, K9)",
+	help = "sec=<section> [n=1..20] [at=inv|point|near] [x= y= z= lv=] or at=kit addons=<scope>,<launcher>,<silencer>",
 	run = function(ctx)
-		local a = ctx.a
+		local a, spec = ctx.a
+		if a.at == "kit" then
+			spec = coop_debug_addons.plan(a.sec, a.addons)
+			if not spec then return false, "addon_invalid" end
+			-- The log, result and client inventory counter all use the final section.
+			a = { sec = spec.section, at = "inv", n = a.n }
+			ctx.a = a
+		end
 		local where, why = point_of(ctx)
 		if not where then return false, why end
 		local t = where
@@ -662,7 +703,10 @@ cmds.spawn_item = {
 		-- the ids made here go to the log (coop_debug_server.execute), so a repeat shows which machine made how many
 		ctx.made = {}
 		for _ = 1, a.n do
-			local se = alife_create_item(a.sec, { t[1], t[2], t[3], t[4] })
+			local item = { t[1], t[2], t[3], t[4] }
+			local se
+			if spec then se = coop_debug_addons.create(spec, item)
+			else se = alife_create_item(a.sec, item) end
 			if se then
 				last = se
 				count = count + 1
@@ -987,7 +1031,13 @@ function validate(id, args)
 	end
 	-- items: n <= 20, a whole category (ok, confirmed in the window) <= 100
 	if clean.n and (id == "spawn_item") then
-		if clean.n > MAX_ITEMS_ALL or (clean.n > MAX_ITEMS and not clean.ok) then return false, "cap", "n" end
+		if clean.n > MAX_ITEMS_ALL or (clean.n > MAX_ITEMS and (clean.at == "kit" or not clean.ok)) then return false, "cap", "n" end
+		if clean.at == "kit" then
+			if clean.lv or clean.x or clean.y or clean.z then return false, "addon_inventory" end
+			if not coop_debug_addons.plan(clean.sec, clean.addons) then return false, "addon_invalid" end
+		elseif clean.addons then
+			return false, "addon_inventory"
+		end
 	end
 	local at = clean.at
 	if at == "point" and not (clean.x and clean.y and clean.z and clean.lv) then return false, "bad_args", "at=point needs x y z lv" end

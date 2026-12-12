@@ -248,7 +248,11 @@ coop = {
 
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
+load_module("coop_faction")
+load_module("coop_debug_profile")
 local client = load_module("coop_debug_client")
+load_module("coop_debug_profile_ui")
+load_module("coop_debug_picker")
 dui = load_module("coop_debug_ui")
 client.on_game_start()
 if type(dui.on_game_start) == "function" then dui.on_game_start() end
