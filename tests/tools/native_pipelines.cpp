@@ -176,7 +176,7 @@ int main()
     CHECK(stats.lookup.calls == (timing ? 16u : 0u));
     CHECK(stats.driverFailures == (timing ? 2u : 0u));
     CHECK(!timing || (stats.graphics.ms > 0 && FAILED(stats.lastFailure)));
-    dx12::pipeline_time::Report(Log);
+    dx12::pipeline_time::Report(Log, 100);
     if (timing)
     {
         CHECK(std::strstr(report, "graphics_hits=2"));
@@ -186,12 +186,12 @@ int main()
     }
     else CHECK(!*report);
     *report = 0;
-    dx12::pipeline_time::Report(Log);
+    dx12::pipeline_time::Report(Log, 103);
     CHECK(!*report);
     OK(cache.Initialize(device.Get()));
     distinct(draw);
-    dx12::pipeline_time::Report(Log);
-    CHECK(bool(std::strstr(report, "frame=3 span=2")) == timing);
+    dx12::pipeline_time::Report(Log, 211);
+    CHECK(bool(std::strstr(report, "frame=211 span=2")) == timing);
     ComPtr<ID3D12Device> owner;
     OK(first->GetDevice(IID_PPV_ARGS(&owner)));
     CHECK(owner.Get() == device.Get());
