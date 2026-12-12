@@ -14,9 +14,11 @@
 
 $script:PathLook = '\[coop-dbg\] (?<bang>! )?spawn_item bolt (?<source>.+?), 3 s later: asked (?<asked>\d+), had (?<had>\d+), have (?<have>\d+) \((?<delta>[+-]?\d+)\)'
 $script:PathHitsDead = '\[hits-stand\] dead after (?<hits>\d+) hit\(s\) by the shooter, (?<others>\d+) by others, at (?<dist>\d+\.\d) m, difficulty (?<difficulty>-?\d+), target (?<target>\d+)\s*$'
-$script:PathHitSample = '\[hits-stand\] hit 1 by the shooter: (?<hp>\d+\.\d{6}) off, bone (?<bone>\d+), health -?\d+\.\d{6}, dist (?<dist>\d+\.\d{3,6}) m, ammo (?<ammo>\S+), sample target (?<target>\d+)(?:, barrel (?:(?<barrel>[01]\.\d{6})|unavailable))?\s*$'
+$script:PathHitSample = '\[hits-stand\] hit \d+ by the shooter: (?<hp>\d+\.\d{6}) off, bone (?<bone>\d+), health -?\d+\.\d{6}, dist (?<dist>\d+\.\d{3,6}) m, ammo (?<ammo>\S+), sample target (?<target>\d+)(?:, barrel (?:(?<barrel>[01]\.\d{6})|unavailable))?\s*$'
 $script:PathHitLine = '\[hits-stand\] firing line shooter .+, target .+'
 $script:PathHitBallistics = '\[hits-stand\] ballistics grok_bo\s*$'
+# A sample is a target's first impact on the bone the probe aims at (coop_zz_hits.script tags it, its other impacts are no
+# samples), so each run needs this many on that bone.
 $script:PathHitSamplesPerBone = 5
 $script:PathHitDamageTolerance = [decimal]0.0005
 $script:PathHitDistanceTolerance = [decimal]0.5
@@ -237,7 +239,7 @@ function Get-HitsProblems([string[]]$SingleLines, [string[]]$ModeLines, [string]
         foreach ($sample in Read-PathHitSamples $runs[$name]) {
             $id = $sample.Target
             $coverage = "$($name): incomplete hit coverage, target $id"
-            if ($seen.ContainsKey($id)) { "$coverage has more than one first-impact sample"; continue }
+            if ($seen.ContainsKey($id)) { "$coverage has more than one aimed-bone sample"; continue }
             $seen[$id] = $true
             $trial = $deaths[$id]
             if (-not $trial -or $trial.Hits -lt 1 -or $trial.Line -le $sample.Line) { "$coverage has no completed trial"; continue }

@@ -12,7 +12,7 @@ def test_travel_timing():
     load = coop / "coop_join_transition_load.cpp"
     hooks = "\n".join(definition(load, "void " + name + "(") for name in (
         "set_script_input_disabled", "load_screen_input", "load_screen_off", "client_go_live",
-        "player_load_step", "client_prepared", "client_on_load_wait", "client_on_level_move_result"))
+        "observe_travel_motion", "player_load_step", "client_prepared", "client_on_load_wait", "client_on_level_move_result"))
     hooks += "\n" + definition(load, "bool client_send_move(")
     hooks += "\n" + definition(coop / "coop_join_transition.cpp", "void client_on_transition_state(")
     hooks += "\n" + definition(coop / "coop_join_swap.cpp", "void arrival_step(")
@@ -30,6 +30,13 @@ def test_travel_timing():
             if setting != "1":
                 assert not lines
                 continue
+            motion = subprocess.check_output([exe, "motion"], cwd=work, env=env, text=True, timeout=15)
+            rows = summarize(motion.splitlines())
+            assert [(r["mode"], r["outcome_to_movement_edge_ms"] is not None) for r in rows] == [
+                ("coop", True), ("server", True), ("server", False), ("server", False)]
+            for row in rows[:2]:
+                assert [e["event"] for e in row["events"]] == [
+                    "request", row["outcome"], "movement_edge"]
             events = []
             for line in lines:
                 tag, *fields = line.split()
@@ -169,6 +176,7 @@ struct Manager {
 Manager& mgr() { return manager; }
 }
 bool g_bDisableAllInput{};
+namespace coop::join { extern u32 g_world_generation; }
 #include "coop_travel_timing.h"
 namespace CDB { class MODEL {}; }
 namespace coop::join {
@@ -185,7 +193,24 @@ struct {
 } g_load;
 struct { bool guide_yes{},consent{}; u32 view_bad{},consent_goal{},view_at{}; transition::StateMsg view; } g_board;
 struct { u32 epoch=9; u16 my_proxy{}; bool swap_done=true,load_issued=true; u64 receive_started{}; } g_join;
-struct { unsigned dwPrecacheFrame{}; } Device;
+struct { unsigned dwPrecacheFrame{}; bool Paused() { return false; } } Device;
+struct Actor {
+    bool moving{};
+    bool g_Alive() { return true; }
+    bool IsTalking() { return false; }
+    bool Holder() { return false; }
+    bool AnyMove() { return moving; }
+    u16 ID() { return 7; }
+} actor, *g_actor=&actor;
+struct UI {
+    bool dialog{},bVisible{};
+    bool TopInputReceiver() { return dialog; }
+    bool IsActive() { return false; }
+} ui,*Console=&ui;
+UI* CurrentGameUI() { return &ui; }
+UI* MainMenu() { return &ui; }
+struct { Actor* CurrentEntity() { return g_actor; } } level;
+auto& Level() { return level; }
 struct TestLevel {
     struct {
         unsigned reads{};
@@ -205,11 +230,12 @@ void world_leaving(u32) {}
 void transition_world_replaced() {}
 struct CharState { enum class CharStep { None }; CharStep char_step{}; } g_char;
 namespace debug { void keep_own_flags_through_next_reset() {} }
+namespace voice { void keep_choices_through_next_reset() {} }
 void arrival_begin(const char*,u16) {}
 std::string level_name_by_id(u16) { return ""; }
 namespace arrival { struct Vitals4 { float health{}; }; }
 arrival::Vitals4 own_vitals() { return {}; }
-bool g_actor=true;
+
 u32 g_arrival_from=2,g_arrival_lines=0,kArrivalGiveUpMs=99999,kArrivalLines=60;
 struct {
     bool active(){return true;}
@@ -230,6 +256,33 @@ template<class F> CallResult call_now(const char*,const char*,F,void*) { assert(
 }
 void move_out(const levels::wire::LevelMoveMsg&,u64) {}
 @HOOKS@
+void exercise_motion() {
+    auto sample=[](bool moving) { actor.moving=moving; player_load_step(100); };
+    for (int i=0;i<4;++i) {
+        answers.host=answers.group=i==0;
+        travel::request(12,"exit");
+        travel::finish(i==0 ? "host_arrived" : "live","phase");
+        sample(true);
+        sample(false);
+        ui.dialog=true;
+        sample(true);
+        ui.dialog=false;
+        sample(true);
+        sample(false);
+        g_bDisableAllInput=true;
+        sample(true);
+        g_bDisableAllInput=false;
+        sample(true);
+        sample(false);
+        assert(travel::current.watch_motion);
+        if (i==2) ++g_world_generation;
+        if (i==3) travel::end_session();
+        sample(true);
+        sample(false);
+        sample(true);
+        assert(!travel::current.watch_motion);
+    }
+}
 void exercise() {
     Wait packet;
     packet.epoch=8;
@@ -421,6 +474,7 @@ int main(int argc,char** argv) {
     collision_sample=argc==1 || !strcmp(argv[1],"collision_ready");
     geometry_sample=argc==1 || !strcmp(argv[1],"geometry_files");
     visuals_sample=argc==1 || !strcmp(argv[1],"visuals_chunk");
-    coop::join::exercise();
+    if (argc==2 && !strcmp(argv[1],"motion")) coop::join::exercise_motion();
+    else coop::join::exercise();
 }
 """

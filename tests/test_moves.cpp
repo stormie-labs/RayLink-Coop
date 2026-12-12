@@ -24,6 +24,14 @@ Side side(Side::Kind kind, bool closed = false, bool can_take = true, bool talki
 Side npc(bool talking, bool companion) { return side(Side::LiveNpc, false, true, talking, companion); }
 } // namespace
 
+TEST(moves_script_refusal_is_fault)
+{
+	CHECK(!script_refusal_is_fault(true, false));
+	CHECK(!script_refusal_is_fault(false, true));
+	CHECK(!script_refusal_is_fault(true, true));
+	CHECK(script_refusal_is_fault(false, false));
+}
+
 // A live NPC's pockets only while the player talks to it (mechanic returning a repaired item, a dialog handing an item
 // over); a stock scenario moving from a live NPC without a talk is refused and visible in the host's log.
 TEST(moves_live_npc_needs_talk)

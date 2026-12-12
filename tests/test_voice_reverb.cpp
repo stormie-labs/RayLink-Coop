@@ -1,11 +1,11 @@
 #include "test_util.h"
-#include "coop_voice_reverb.h"
+#include "coop_voice_acoustic_rules.h"
 
 #include <array>
 
 TEST(voice_reverb_rejects_outdoor_environments)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	CHECK(!is_indoor_environment(kEaxEnvironmentForest));
 	CHECK(!is_indoor_environment(kEaxEnvironmentCity));
 	CHECK(!is_indoor_environment(kEaxEnvironmentAlley));
@@ -28,7 +28,7 @@ TEST(voice_reverb_rejects_outdoor_environments)
 
 TEST(voice_reverb_resolves_the_stock_room_preset_with_a_generic_eax_id)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const auto room = environment_id(0, "room");
 	CHECK_EQ(room, kEaxEnvironmentRoom);
 	CHECK(parameters(room, 1.f, 0.28054f, 1.f).wet > 0.f);
@@ -40,8 +40,8 @@ TEST(voice_reverb_resolves_the_stock_room_preset_with_a_generic_eax_id)
 
 TEST(voice_reverb_environment_changes_are_confirmed_and_faded)
 {
-	using namespace coop::voice_reverb;
-	EnvironmentGate gate;
+	using namespace coop::voice_acoustic;
+	EnvironmentGate gate{true};
 	CHECK_EQ(gate.update(false, true, 0), 0.f);
 	CHECK_EQ(gate.update(true, true, 100), 0.f);
 	CHECK_EQ(gate.update(true, true, 449), 0.f);
@@ -58,8 +58,8 @@ TEST(voice_reverb_environment_changes_are_confirmed_and_faded)
 
 TEST(voice_reverb_uses_the_current_room_for_the_first_short_phrase)
 {
-	using namespace coop::voice_reverb;
-	EnvironmentGate gate;
+	using namespace coop::voice_acoustic;
+	EnvironmentGate gate{true};
 	CHECK_EQ(gate.update(true, false, 0), 0.f);
 	CHECK_EQ(gate.update(true, true, 20), 1.f);
 	CHECK_EQ(gate.update(true, true, 40), 1.f);
@@ -69,7 +69,7 @@ TEST(voice_reverb_uses_the_current_room_for_the_first_short_phrase)
 
 TEST(voice_reverb_adds_diffuse_room_ambience_without_a_slapback)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const Parameters room = parameters(kEaxEnvironmentRoom, 0.3162f, 0.2805f, 0.5f,
 		0.65f, 0.7f, 0.8f, 0.85f, 0.12f, 0.01f, 0.02f);
 	CHECK(room.wet > 0.f && room.feedback > 0.f && room.feedback < 1.f);
@@ -118,7 +118,7 @@ TEST(voice_reverb_adds_diffuse_room_ambience_without_a_slapback)
 
 TEST(voice_reverb_stops_sending_but_drains_its_tail)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const Parameters room = parameters(kEaxEnvironmentRoom, 0.3162f, 0.2805f, 0.5f);
 	const Parameters dry{};
 	Processor processor;
@@ -141,7 +141,7 @@ TEST(voice_reverb_stops_sending_but_drains_its_tail)
 
 TEST(voice_reverb_clears_delayed_audio_on_world_reset)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const Parameters corridor = parameters(kEaxEnvironmentStoneCorridor, 0.31623f, 0.21404f, 5.248f,
 		0.8f, 0.8f, 0.8f, 0.8f, 0.1f, 0.015f, 0.05f);
 	Processor processor;
@@ -159,7 +159,7 @@ TEST(voice_reverb_clears_delayed_audio_on_world_reset)
 
 TEST(voice_reverb_uses_eax_spectral_and_diffusion_parameters)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const Parameters dark = parameters(kEaxEnvironmentRoom, 0.4f, 0.3f, 0.5f,
 		0.2f, 0.4f, 0.5f, 0.3f, 0.1f, 0.01f, 0.02f);
 	const Parameters bright = parameters(kEaxEnvironmentRoom, 0.4f, 0.3f, 0.5f,
@@ -173,7 +173,7 @@ TEST(voice_reverb_uses_eax_spectral_and_diffusion_parameters)
 
 TEST(voice_reverb_profile_delays_move_the_diffuse_tail_without_changing_gain)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const Parameters small = parameters(kEaxEnvironmentRoom, 0.32f, 0.3f, 0.6f,
 		0.8f, 0.8f, 0.8f, 0.8f, 0.1f, 0.002f, 0.003f);
 	const Parameters large = parameters(kEaxEnvironmentRoom, 0.32f, 0.3f, 0.6f,
@@ -203,7 +203,7 @@ TEST(voice_reverb_profile_delays_move_the_diffuse_tail_without_changing_gain)
 
 TEST(voice_reverb_levels_shape_the_same_authored_sound_zone_differently)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const auto bathroom = [](std::string_view level) {
 		return parameters(3, 0.31623f, 3.27341f, 1.49f, 0.8f, 0.8f, 0.8f, 0.8f,
 			0.1f, 0.007f, 0.011f, acoustic_profile(level));
@@ -225,7 +225,7 @@ TEST(voice_reverb_levels_shape_the_same_authored_sound_zone_differently)
 
 TEST(voice_reverb_outdoors_needs_a_nearby_surface_and_stays_subtle)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	const auto& profile = acoustic_profile("l04_darkvalley");
 	CHECK_EQ(outdoor_parameters(kOutdoorReflectionRange, profile).wet, 0.f);
 	CHECK_EQ(outdoor_parameters(-1.f, profile).wet, 0.f);
@@ -239,7 +239,7 @@ TEST(voice_reverb_outdoors_needs_a_nearby_surface_and_stays_subtle)
 
 TEST(voice_reverb_outdoor_surfaces_use_sound_transmission)
 {
-	using namespace coop::voice_reverb;
+	using namespace coop::voice_acoustic;
 	CHECK(outdoor_reflective_surface(false, 0.45f)); // stock brick
 	CHECK(outdoor_reflective_surface(false, 0.60f)); // stock concrete
 	CHECK(outdoor_reflective_surface(false, 0.30f)); // stock wooden boards

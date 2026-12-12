@@ -160,7 +160,9 @@ check(gun:condition() == 0.83 and A.se_load_var(880, nil, "parts")[part] == 99,
 	"shot pins main condition without changing the repaired parts")
 local refresh = upvalue(A.arti_jamming.on_game_start, "actor_on_update")
 refresh()
-local cache = upvalue(A.arti_jamming.persist_current_weapon, "cgd")
+-- WPO's cache of the gun in hand, through one of its own functions no adapter wraps (persist_current_weapon is wrapped by
+-- the player's debug flag no_part_wear, and a wrapper holds no cache)
+local cache = upvalue(A.arti_jamming.reset_cgd, "cgd")
 check(cache.parts[part] == 99, "the real WPO cache reads the repaired parts")
 cache.parts[part] = 67 -- deterministic wear outcome, independent of random rolls
 A.arti_jamming.persist_current_weapon()

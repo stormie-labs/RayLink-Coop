@@ -37,7 +37,11 @@ PROBE = r"""
 #include <vector>
 #include <chrono>
 #include <cstdarg>
+#include <memory>
+#include <new>
+#include <set>
 #include <string>
+#include <utility>
 #include "ShaderLoadTimings.h"
 using namespace std::chrono_literals;
 struct TestClock : std::chrono::steady_clock {

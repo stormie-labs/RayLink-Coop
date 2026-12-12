@@ -59,6 +59,11 @@ def test_frame_trace():
         assert rows[0]["move_level_inherited_us"] >= 0
         assert rows[0]["move_spawn_sort_wait_us"] >= 0
         assert rows[0]["move_spawn_sort_us"] == 0
+        assert rows[0]["move_objects_us"] > 0 and rows[0]["move_scheduler_us"] > 0
+        parts = ("move_scheduler_actor_rest_us", "move_scheduler_actor_binder_dispatch_us", "move_scheduler_other_us")
+        assert all(rows[0][key] > 0 and rows[1][key] == -1 for key in parts)
+        assert abs(sum(rows[0][key] for key in parts) - rows[0]["move_scheduler_us"]) <= 2
+        assert rows[1]["move_objects_us"] == rows[1]["move_scheduler_us"] == -1
         for field in ("client_receive", "game_events", "spawn_events", "level_inherited", "spawn_sort_wait", "spawn_sort"):
             assert rows[1][f"move_{field}_us"] == -1
         assert rows[0]["opaque_pso_creates"] == 2 and rows[0]["opaque_pso_create_us"] == 1300
@@ -67,6 +72,12 @@ def test_frame_trace():
         assert [r["lua_gc_steps"] for r in rows[:2]] == [2, 0]
         assert rows[0]["lua_gc_steps_us"] > rows[0]["lua_gc_step_max_us"] > 0
         assert rows[1]["lua_gc_steps_us"] == rows[1]["lua_gc_step_max_us"] == 0
+        assert 1 <= rows[0]["lua_gc_peak_step"] <= 2
+        assert rows[0]["lua_gc_peak_end"] > rows[0]["lua_gc_peak_start"]
+        assert rows[0]["lua_gc_cycle_end"] >= rows[0]["lua_gc_peak_end"]
+        assert rows[0]["lua_gc_cycle_bytes"] == 123456
+        assert rows[1]["lua_gc_cycle_bytes"] == -1
+        assert rows[1]["lua_gc_peak_step"] == rows[1]["lua_gc_cycle_end"] == 0
         assert rows[1]["opaque_pso_creates"] == 0
         assert rows[2]["opaque_pso_creates"] == -1
         for field, value in (("draw_commands", 11), ("target_prepares", 3), ("target_binds", 2),
@@ -206,6 +217,18 @@ int main(){
 LEVEL = r"""
 #undef RAYLINK_DX12
 #include "../../xrEngine/frame_move_trace.h"
+int heapReads = 0;
+enum { LUA_GCCOUNT, LUA_GCCOUNTB };
+struct State {
+    State& script_engine() { return *this; }
+    State* lua() { return this; }
+};
+State& ai() { static State state; return state; }
+int lua_gc(State*, int query, int) {
+    ++heapReads;
+    return query == LUA_GCCOUNT ? 120 : 576;
+}
+#include "../../xrGame/coop/coop_lua_heap_trace.inl"
 int receive() {
     int calls = 0;
     RL_MOVE_CALL(ClientReceive, ++calls);
@@ -227,6 +250,7 @@ struct {
     void update_path(string_path& path, const char*, const char* name) { strcpy_s(path, name); }
 } FS;
 #include "../../xrEngine/frame_trace_output.h"
+extern int heapReads;
 using namespace dx12::trace;
 namespace dx12 {
 struct FakeGpu {
@@ -249,15 +273,21 @@ struct Driver {
         return -1;
     }
 };
-struct Cache { bool graphics; Driver* device; };
+struct Cache {
+    bool graphics;
+    Driver* device;
+    int Create(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, ID3D12PipelineState** state) {
+        return device->CreateGraphicsPipelineState(&desc, __uuidof(ID3D12PipelineState), reinterpret_cast<void**>(state));
+    }
+    template<class Make>
+    int Lookup(bool hit, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState** out, bool, Make make) {
+        return hit ? 0 : make(out);
+    }
+};
 struct Pipelines {
     Cache* cache;
     HRESULT Graphics(const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState**);
 };
-template<class Create>
-int Lookup(bool hit, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&, ID3D12PipelineState** out, bool, Create make) {
-    return hit ? 0 : make(out);
-}
 // GRAPHICS
 void exerciseGraphics() {
     Driver device;
@@ -358,6 +388,9 @@ int main() {
     c.Receive(old, gpu);
     assert(next->ticket != old && !next->gpu.submission);
 
+    int disabledCalls = 0;
+    assert(RL_LUA_STEP(++disabledCalls) == 1 && disabledCalls == 1 && heapReads == 0);
+
     // Drive the real exporter to capacity with a one-frame delay and an
     // unmatched last submission. Feed its CSV straight to the Python reader.
     assert(capture.Request());
@@ -393,9 +426,40 @@ int main() {
             wait.ticks -= seed;
             row->move[unsigned(MovePart::SpawnSort)].Add(0);
             RL_MOVE_CALL(LevelInherited, (void)0);
+            LARGE_INTEGER before, after;
+            QueryPerformanceCounter(&before);
+            {
+                MoveWork objects(MovePart::Objects);
+                int actor = 0, other = 0;
+                { MoveWork outside(MovePart::SchedulerActor, &actor); }
+                assert(!row->move[unsigned(MovePart::SchedulerActor)].measured);
+                MoveWork scheduler(MovePart::Scheduler);
+                Sleep(2);
+                MoveWork acting(MovePart::SchedulerActor, &actor);
+                Sleep(2);
+                { MoveWork foreign(MovePart::SchedulerBinder, &other); }
+                assert(!row->move[unsigned(MovePart::SchedulerBinder)].measured);
+                MoveWork binding(MovePart::SchedulerBinder, &actor);
+                Sleep(2);
+                { MoveWork again(MovePart::SchedulerActor, &other); }
+                MoveWork nested(MovePart::Objects);
+                MoveWork recursive(MovePart::Objects);
+                const auto charged = row->move[unsigned(MovePart::Scheduler)].ticks;
+                { MoveWork ignored(MovePart::SchedulerBinder, &actor); }
+                assert(row->move[unsigned(MovePart::Scheduler)].ticks == charged);
+                Sleep(2);
+            }
+            QueryPerformanceCounter(&after);
+            const auto objectsTicks = row->move[unsigned(MovePart::Objects)].ticks;
+            const auto schedulerTicks = row->move[unsigned(MovePart::Scheduler)].ticks;
+            assert(schedulerTicks == row->move[unsigned(MovePart::SchedulerActor)].ticks
+                + row->move[unsigned(MovePart::SchedulerBinder)].ticks
+                + row->move[unsigned(MovePart::SchedulerOther)].ticks);
+            assert(objectsTicks + schedulerTicks <= UINT64(after.QuadPart - before.QuadPart));
+            Span gc(Part::LuaGC);
             for (int i = 0; i < 2; ++i) {
                 const int result = RL_LUA_STEP((Sleep(1), i));
-                assert(result == i);
+                assert(result == i && heapReads == 2*i);
             }
         }
         assert(!activeMove && receive() == 1);
@@ -439,6 +503,116 @@ int main() {
         assert(!capture.Current());
         EndFrame(capacity + i);
         assert(bool(capture.Rows()) == (i != 8));
+    }
+}
+"""
+
+
+def test_actor_scheduler_early_exit_order():
+    body = definition(ROOT / "engine/src/xrGame/Actor.cpp", "void CActor::shedule_Update(u32 DT)")
+    start = body.index("\n\t}\n", body.index("g_player_hud->detach_item_idx(0);")) + 4
+    branch = body[start:body.index("clamp(DT, 0u, 100u);", start)]
+    with scratch("actor-early-exit") as work:
+        unit = work / "actor.cpp"
+        unit.write_text(ACTOR_EXIT.replace("// BRANCH", branch), encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "actor.exe", [ROOT / "engine/src/xrEngine"])
+        subprocess.run([exe], cwd=work, check=True, timeout=15)
+
+
+ACTOR_EXIT = r"""
+#include <cassert>
+#include <cstddef>
+#include <string>
+#include <windows.h>
+static UINT64 clockTick;
+static BOOL fakeCounter(LARGE_INTEGER* out) {
+    out->QuadPart = clockTick++;
+    return TRUE;
+}
+#define QueryPerformanceCounter fakeCounter
+#include "frame_move_trace.h"
+#undef QueryPerformanceCounter
+
+static void check_scheduler_partition() {
+    using namespace dx12::trace;
+    int a = 0, b = 0, dispatched = 0;
+    { MoveWork disabled(MovePart::SchedulerActor, &a); }
+    ActorBinderDispatch(&a, [&] { ++dispatched; });
+    MoveTime times[unsigned(MovePart::Count)]{};
+    activeMove = times;
+    { MoveWork outside(MovePart::SchedulerActor, &a); }
+    assert(clockTick == 0 && dispatched == 1);
+    {
+        MoveWork scheduler(MovePart::Scheduler);
+        MoveWork actor(MovePart::SchedulerActor, &a);
+        ActorBinderDispatch(&b, [&] { ++dispatched; });
+        ActorBinderDispatch(&a, [&] {
+            ++dispatched;
+            {
+                MoveWork objects(MovePart::Objects);
+                ActorBinderDispatch(&a, [&] { ++dispatched; });
+            }
+            MoveWork recursive(MovePart::SchedulerActor, &b);
+        });
+    }
+    activeMove = nullptr;
+    assert(clockTick == 10 && dispatched == 4);
+    assert(times[unsigned(MovePart::Objects)].ticks == 1);
+    assert(times[unsigned(MovePart::Scheduler)].ticks == 8);
+    assert(times[unsigned(MovePart::SchedulerOther)].ticks == 2);
+    assert(times[unsigned(MovePart::SchedulerActor)].ticks == 3);
+    assert(times[unsigned(MovePart::SchedulerBinder)].ticks == 3);
+}
+
+static std::string calls;
+static bool passenger, enabled, ready;
+static bool m_holder;
+static int token;
+static int *pCamBobbing, *m_sDefaultObjAction;
+namespace coop::vehicles {
+bool riding() { calls += 'P'; return passenger; }
+}
+bool getEnabled() { calls += 'E'; return enabled; }
+bool Ready() { calls += 'R'; return ready; }
+enum { eCEBobbing };
+struct Camera {
+    void RemoveCamEffector(int) {
+        assert(pCamBobbing && m_sDefaultObjAction);
+        calls += 'B';
+        passenger = false; // callback must not change the already chosen exit
+    }
+};
+Camera Cameras() { return {}; }
+namespace inherited {
+void shedule_Update(unsigned dt) {
+    assert(dt == 123 && !m_sDefaultObjAction);
+    calls += 'I';
+}
+}
+void step(unsigned DT) {
+    // BRANCH
+    calls += 'C';
+}
+int main() {
+    check_scheduler_partition();
+    for (unsigned mask = 0; mask < 32; ++mask) {
+        const bool riding = (mask & 1) != 0, sway = (mask & 2) != 0;
+        passenger = riding;
+        m_holder = (mask & 4) != 0;
+        enabled = (mask & 8) != 0;
+        ready = (mask & 16) != 0;
+        pCamBobbing = sway ? &token : nullptr;
+        m_sDefaultObjAction = &token;
+        calls.clear();
+        step(123);
+        const bool controls = !riding && !m_holder && enabled && ready;
+        std::string expected = "P";
+        if (riding && sway) expected += 'B';
+        if (!riding && !m_holder) expected += enabled ? "ER" : "E";
+        expected += controls ? 'C' : 'I';
+        assert(calls == expected);
+        assert(bool(pCamBobbing) == (sway && !riding));
+        assert(bool(m_sDefaultObjAction) == controls);
     }
 }
 """

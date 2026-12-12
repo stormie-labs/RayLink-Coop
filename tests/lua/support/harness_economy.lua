@@ -166,9 +166,10 @@ end
 -------------------------------------------------------------------------------
 function make_world(peer)
 	local W
-	-- the engine loads a script on the first use of its name: the Core's helper module comes that way here, into this world
+	-- the engine loads a script on the first use of its name: the Core's helper modules come that way here, into this world
+	-- (coop_debug_client: the player's own debug flags an adapter asks at a shot)
 	W = setmetatable({}, { __index = function(_, k)
-		if k == "coop_util" or k == "coop_codec" or k == "coop_route" then return load_script(W, k) end
+		if k == "coop_util" or k == "coop_codec" or k == "coop_route" or k == "coop_debug_client" then return load_script(W, k) end
 		return _G[k]
 	end })
 	W._G = W

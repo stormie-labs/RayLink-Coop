@@ -16,7 +16,7 @@ def test_sun_depth_capture_and_restore_contract():
         unit = work / "pass.cpp"
         unit.write_text(STUB + restore + TARGET + stage + ";\n" + MAIN, encoding="utf-8")
         exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [unit], work / "pass.exe",
-                    [ROOT / "engine/src/Layers/xrRender"])
+                    [ROOT / "engine/src/Layers/xrRender", ROOT / "engine/src/xrCoop"])
         subprocess.run([exe], cwd=work, check=True, timeout=15)
 
 
@@ -24,7 +24,13 @@ STUB = r"""
 #include <cassert>
 #include <chrono>
 #include <vector>
+#include "coop_lens_rules.h"
 using u32=unsigned;
+namespace coop::lens_view {
+bool on=false,asked=false,renderer=false;
+bool drawing(){return on;}
+bool frames_alternate(bool svp_active){return frames_alternate(svp_active,asked,renderer);}
+}
 namespace R_dsgraph { using RenderQueueArray=int; }
 #include "QueueDraw.h"
 constexpr bool FALSE=false;
@@ -203,6 +209,21 @@ int main() {
     assert(history.ready && history.transform==23 && history.saves==4);
     far.xform=far.cull_xform=31;
     assert(run(2,true,false,false) && far.xform==23 && history.reused==2);
+
+    // The lens pass leaves the main camera's far cascade alone: no restore, no cadence step, no save.
+    const int frames=history.frames,saves=history.saves,copies=HW.context.copies;
+    coop::lens_view::on=true;
+    assert(!run(2,true,false,true));
+    coop::lens_view::on=false;
+    assert(history.frames==frames && history.saves==saves && HW.context.copies==copies);
+    // A lens view drawn inside the frame keeps the frames continuous; the stock alternation still holds the cache.
+    Device.m_SecondViewport.active=true;
+    coop::lens_view::asked=coop::lens_view::renderer=true;
+    { ShadowPass pass(*render.Target); pass.restore(render,2,source,true,false); }
+    assert(history.frames==frames+1 && history.cadence.last.enabled);
+    coop::lens_view::renderer=false;
+    { ShadowPass pass(*render.Target); pass.restore(render,2,source,true,false); }
+    assert(history.frames==frames+2 && !history.cadence.last.enabled);
 }
 """
 

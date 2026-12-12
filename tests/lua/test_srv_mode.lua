@@ -25,11 +25,31 @@ coop.is_dedicated = function() return S.dedicated end
 coop.levels = {
 	split = function() return S.split end,
 	bridge_of_player = function(peer) return S.bridges[peer] end,
+	-- the world's level map as a map server reads it: a player's level, and its own
+	level_of_player = function(peer) return S.levels[peer] end,
+	my_level = function() return S.my_level end,
 }
+-- the world server's live join serial of a player: 0 while his join is under way (a level change puts him back into one)
+coop.join_generation = function(peer)
+	local g = S.joins[peer]
+	if g == nil then return 1 end
+	return g
+end
 local function engine(t)
 	S = { active = true, host = false, client = false, self = 0, rows = {}, map_server = false, dedicated = false,
-		split = false, bridges = {} }
+		split = false, bridges = {}, joins = {}, levels = {} }
 	for k, v in pairs(t) do S[k] = v end
+end
+-- what coop_trust counted for a check: failed, and whether any of its lines carries the error mark
+local function trust_failed(name)
+	local c = coop_trust.status()[name]
+	return c and c.failed or 0
+end
+local function marked(name)
+	for _, line in ipairs(LOG) do
+		if line:find("[coop-trust] ! " .. name, 1, true) then return true end
+	end
+	return false
 end
 
 local REQ = "test.srv"
@@ -81,6 +101,29 @@ check(#passed == 2 and passed[1].name == REQ and passed[1].target == BRIDGE and 
 check(passed[2].name == "mods.srv_req" and passed[2].target == BRIDGE and passed[2].t._peer == 1, "coop_mods_core.on host: the same")
 passed = fire({ a = 6 }, 2)
 check(#handled == 1 and handled[1].from == 2 and #MH == 1 and #passed == 0, "a player under no map server: here")
+
+print("== the world server: a request that waited while its player left for another map")
+-- Stand a1209 creator10_server: a player's request is queued for the scripts, his level change is taken in the same frame
+-- (his seat names the new map, his join starts again). The request was made on the map he left: it goes to no map server
+-- and does not run here; counted and logged without the error mark (a drop honest play makes).
+local BRIDGE2 = 0x102
+engine({ host = true, dedicated = true, split = true, self = 0, bridges = { [1] = BRIDGE2 }, joins = { [1] = 0 },
+	rows = { { id = 1, level = 3, elsewhere = true } } })
+LOG = {}
+local joining = trust_failed("level_request_joining")
+passed = fire({ a = 10 }, 1)
+check(#passed == 0, "his join under way: not passed to the map server of the map his seat names now")
+check(#handled == 0 and #MH == 0 and doors == 0, "nor run here, its door not run")
+check(trust_failed("level_request_joining") == joining + 2 and not marked("level_request_joining")
+	and log_has("[coop-trust] level_request_joining") ~= nil, "counted for both requests, logged without the error mark")
+S.joins[1] = 2 -- in the world again, on his new map
+passed = fire({ a = 11 }, 1)
+check(#passed == 2 and passed[1].target == BRIDGE2 and passed[1].t._peer == 1 and passed[1].t.a == 11 and #handled == 0,
+	"in the world on his new map: his request goes to its map server")
+check(passed[2].name == "mods.srv_req" and passed[2].target == BRIDGE2, "coop_mods_core.on host: the same")
+S.joins[2] = 0
+passed = fire({ a = 12 }, BRIDGE)
+check(#passed == 0 and #handled == 1 and handled[1].from == BRIDGE, "a map server's link (no player, no join): here as before")
 early = 0
 F.where(1)
 check(early == 0, "when_srv functions run once")
@@ -89,7 +132,7 @@ F.when_srv(function() now = now + 1 end)
 check(now == 1, "a when_srv function given now runs at once")
 
 print("== a map server")
-engine({ client = true, map_server = true, split = true, self = 5, rows = {
+engine({ client = true, map_server = true, split = true, self = 5, my_level = 2, levels = { [1] = 2, [3] = 4, [6] = 5 }, rows = {
 	{ id = 5, is_self = true, level = 2 }, { id = 1, level = 2, elsewhere = false, avatar_id = 700 },
 	{ id = 3, level = 4, elsewhere = true }, { id = 4 } } })
 check(F.where(1) == "here" and F.where(3) == "away" and F.where(4) == "joining" and F.where(5) == "away" and F.where(0) == "away",
@@ -113,6 +156,20 @@ passed = fire({ a = 8, _peer = 4 }, 1)
 check(#handled == 0 and #MH == 0 and #passed == 0, "a player who writes another's peer in: dropped (only the world server passes)")
 passed = fire({ a = 9 }, 0)
 check(#handled == 0 and #MH == 0, "from the world server without a player: dropped")
+-- Stand a1209 creator10_server: the world server passed a player's request while he stood here; it ran after he had left
+-- this map (the map server's frame stood still for 10 s). It does not run for him here (its handler would refuse a player
+-- of another map as a forged request): counted and logged without the error mark.
+LOG = {}
+local left = trust_failed("level_request_left")
+passed = fire({ a = 13, _peer = 6 }, 0)
+check(#handled == 0 and #MH == 0 and #passed == 0, "for a player who has left this map since (gone from its rows): not run")
+passed = fire({ a = 14, _peer = 3 }, 0)
+check(#handled == 0 and #MH == 0 and #passed == 0, "for a player the level map puts on another map: not run")
+check(trust_failed("level_request_left") == left + 4 and not marked("level_request_left")
+	and log_has("[coop-trust] level_request_left") ~= nil, "counted for all four, logged without the error mark")
+passed = fire({ a = 15, _peer = 1 }, 0)
+check(#handled == 1 and handled[1].from == 1 and handled[1].relayed == true and #MH == 1,
+	"for a player of this map: runs as his, as before")
 
 print("== a player's machine in a split session")
 engine({ client = true, split = true, self = 1, rows = {

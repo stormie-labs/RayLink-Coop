@@ -405,7 +405,7 @@ local function host_fx(from, t)
 	if isg and isg_squad_made then
 		stats.isg_again = stats.isg_again + 1
 		if stats.isg_again <= 8 or stats.isg_again % 64 == 0 then
-			qc.log(TAG, "! isg_companion_squad (Crossfire's companions) asked again by %s (#%s): made once already, refused (%d)",
+			qc.log(TAG, "isg_companion_squad (Crossfire's companions) asked again by %s (#%s): made once already, refused (%d)",
 				tostring(coop_util.nick_or_peer(from)), tostring(from), stats.isg_again)
 		end
 		return

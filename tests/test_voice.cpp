@@ -4,7 +4,10 @@
 #include "srv/coop_scope.h"
 #include "coop_voice_rules.h"
 #include "support/fake_mode.h"
+#include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <string>
 
 using namespace coop;
 namespace
@@ -71,7 +74,7 @@ TEST(voice_wire_exact_size_identity_and_finite_coordinates)
 	}
 	Writer w;
 	frame.write(w);
-	CHECK_EQ(w.size(), 334u);
+	CHECK_EQ(w.size(), 329u); // map, sequence, the radio key, 320 samples
 	for (size_t n = 0; n < w.size(); ++n)
 	{
 		Reader r(w.data().data(), n);
@@ -91,9 +94,10 @@ TEST(voice_wire_exact_size_identity_and_finite_coordinates)
 	a.speaker = 6;
 	a.frame = frame;
 	a.pos[0] = 4;
+	a.reach = 28;
 	Writer audio;
 	a.write(audio);
-	CHECK_EQ(audio.size(), 353u);
+	CHECK_EQ(audio.size(), 353u); // speaker, position, paths, reach, kind, quality, frequency, revision, the frame
 	Reader ar(audio.data().data(), audio.size());
 	voice::Audio back;
 	CHECK(back.read(ar));
@@ -124,38 +128,6 @@ TEST(voice_codec_g711_vectors_and_synthetic_signal)
 		CHECK(std::abs(error) < 1100);
 	}
 }
-
-TEST(voice_radio_levels_range_and_delivery)
-{
-	namespace rf = voice_radio;
-	const rf::Radio walkie{rf::Kind::Walkie, 106, 1};
-	const rf::Radio stock{rf::Kind::Rf, 106, 2};
-	const rf::Radio antenna{rf::Kind::Rf, 106, 3, 0, 0, rf::RfTier::Antenna};
-	CHECK_EQ(rf::paths(120.f, 25.f, true, walkie, stock), 0);
-	CHECK_EQ(rf::paths(120.f, 25.f, true, walkie, antenna), rf::RadioPath);
-	CHECK_EQ(rf::paths(120.f, 25.f, true, antenna, walkie), 0);
-	CHECK_EQ(rf::paths(0.f, 25.f, false, walkie, walkie), rf::RadioPath);
-	CHECK_EQ(rf::range(rf::quantize(rf::speech_level(-53, -66, -53, -33, -17))), 8.f);
-	CHECK_EQ(rf::range(rf::quantize(rf::speech_level(-17, -66, -53, -33, -17))), 100.f);
-	CHECK(rf::occluded_range(25.f, 0.15f) < rf::occluded_range(25.f, 1.f));
-
-	voice::Audio audio;
-	audio.speaker = 7;
-	audio.frame.paths = rf::RadioPath;
-	audio.frame.radio_revision = 3;
-	audio.kind = rf::Kind::Walkie;
-	audio.quality = 150;
-	audio.radiation = 200;
-	audio.frequency = 106;
-	Writer packet;
-	audio.write(packet);
-	Reader reader(packet.data().data(), packet.size());
-	voice::Audio delivered;
-	REQUIRE(delivered.read(reader));
-	CHECK_EQ(delivered.radiation, 200u);
-	CHECK_EQ(delivered.frame.radio_revision, 3u);
-	CHECK_EQ(delivered.frequency, 106u);
-}
 TEST(voice_capture_privacy_gate_all_process_kinds)
 {
 	for (const auto& c : t::mode_cases())
@@ -183,29 +155,31 @@ TEST(voice_mixer_same_playback_for_host_guest_and_server_clients)
 		a.frame.map = 44;
 		a.frame.sequence = 1;
 		a.frame.audio.fill(voice::encode_mulaw(10000));
-		CHECK(!mixer.enqueue(a, 0, 44, 1000, 1.f, true, false)); // no own echo
-		CHECK(mixer.enqueue(a, 0, 44, 1000, 1.f, true, true));	 // explicit loopback
-		voice::Pcm pcm{};
-		CHECK(mixer.mix(pcm, 1000));
-		CHECK(pcm[0] > 9000);
+		CHECK_EQ(mixer.enqueue(a, 0, 44, 1000, 1.f, true, false), voice::Drop::Echo); // no own echo
+		CHECK_EQ(mixer.enqueue(a, 0, 44, 1000, 1.f, true, true), voice::Drop::None);	// explicit loopback
+		voice::Stereo pcm{};
+		CHECK(!mixer.mix(pcm, 1000)); // one frame waits for the prebuffer
+		CHECK(mixer.mix(pcm, 1040));
+		CHECK(pcm.left(0) > 9000);
 		mixer.reset();
-		CHECK(!mixer.enqueue(a, 7, 45, 1000, 1.f, false, false)); // another map
-		CHECK(mixer.enqueue(a, 7, 44, 1000, 1.f, false, false));
+		CHECK_EQ(mixer.enqueue(a, 7, 45, 1000, 1.f, false, false), voice::Drop::OtherMap);
+		CHECK_EQ(mixer.enqueue(a, kNoId, 44, 1000, 1.f, false, false), voice::Drop::NoCharacter);
+		CHECK_EQ(mixer.enqueue(a, 7, 44, 1000, 0.f, false, false), voice::Drop::Silent);
+		CHECK_EQ(mixer.enqueue(a, 7, 44, 1000, 1.f, false, false), voice::Drop::None);
 		CHECK(mixer.speaking(7, 1000));
 		CHECK(!mixer.speaking(7, 1300));
-		CHECK(!mixer.enqueue(a, 7, 44, 1001, 1.f, false, false)); // duplicate
+		CHECK_EQ(mixer.enqueue(a, 7, 44, 1001, 1.f, false, false), voice::Drop::Order); // duplicate
 		a.frame.sequence = 0;
-		CHECK(!mixer.enqueue(a, 7, 44, 1002, 1.f, false, false));
-		mixer.mute(7, true);
+		CHECK_EQ(mixer.enqueue(a, 7, 44, 1002, 1.f, false, false), voice::Drop::Order);
+		mixer.forget(7); // a mute: the stream and its queue go at once
 		CHECK(!mixer.mix(pcm, 1002));
 		CHECK(!mixer.speaking(7, 1002));
-		CHECK(!mixer.enqueue(a, 7, 44, 1003, 1.f, false, false));
-		mixer.mute(7, false);
 		for (uint32_t seq = 2; seq < 24; ++seq)
 		{
 			a.frame.sequence = seq;
-			CHECK(mixer.enqueue(a, 7, 44, 1010, 1.f, false, false));
+			CHECK_EQ(mixer.enqueue(a, 7, 44, 1010, 1.f, false, false), voice::Drop::None);
 		}
+		CHECK_EQ(mixer.trimmed(), uint64_t(14 * voice::kSamples)); // 22 frames into a queue of 8: the oldest went, counted
 		size_t mixed = 0;
 		while (mixer.mix(pcm, 1010))
 		{
@@ -213,7 +187,7 @@ TEST(voice_mixer_same_playback_for_host_guest_and_server_clients)
 		}
 		CHECK_EQ(mixed, 8u);
 		a.frame.sequence = 50;
-		CHECK(mixer.enqueue(a, 7, 44, 1010, 1.f, false, false));
+		CHECK_EQ(mixer.enqueue(a, 7, 44, 1010, 1.f, false, false), voice::Drop::None);
 		mixer.expire(3000);
 		CHECK(!mixer.mix(pcm, 3000));
 	}
@@ -226,46 +200,17 @@ TEST(voice_mixer_saturates_sum_and_accepts_sequence_wrap)
 	a.frame.sequence = 0xffffffffu;
 	a.frame.audio.fill(voice::encode_mulaw(30000));
 	a.speaker = 1;
-	CHECK(mixer.enqueue(a, 1, 1, 1000, 1.f, false, false));
+	CHECK_EQ(mixer.enqueue(a, 1, 1, 1000, 1.f, false, false), voice::Drop::None);
 	a.speaker = 2;
-	CHECK(mixer.enqueue(a, 2, 1, 1000, 1.f, false, false));
-	voice::Pcm pcm{};
-	CHECK(mixer.mix(pcm, 1000));
-	CHECK_EQ(pcm[0], 32767);
+	CHECK_EQ(mixer.enqueue(a, 2, 1, 1000, 1.f, false, false), voice::Drop::None);
+	voice::Stereo pcm{};
+	CHECK(mixer.mix(pcm, 1040));
+	CHECK_EQ(pcm.left(0), 32767);
 	a.frame.sequence = 0;
-	CHECK(mixer.enqueue(a, 2, 1, 1001, 1.f, false, false));
+	CHECK_EQ(mixer.enqueue(a, 2, 1, 1041, 1.f, false, false), voice::Drop::None);
 	a.frame.sequence = 0xffffffffu;
-	CHECK(!mixer.enqueue(a, 2, 1, 1002, 1.f, false, false));
+	CHECK_EQ(mixer.enqueue(a, 2, 1, 1042, 1.f, false, false), voice::Drop::Order);
 }
-TEST(voice_mixer_keeps_dry_playback_and_uses_each_queued_frame_send)
-{
-	voice::Mixer mixer;
-	voice::Audio a;
-	a.speaker = 1;
-	a.frame.map = 7;
-	a.frame.sequence = 1;
-	const auto byte = voice::encode_mulaw(4000);
-	const int16_t pcm = voice::decode_mulaw(byte);
-	a.frame.audio.fill(byte);
-	REQUIRE(mixer.enqueue(a, 1, 7, 1000, 1.f, false, false, 0.5f));
-	a.frame.sequence = 2;
-	REQUIRE(mixer.enqueue(a, 1, 7, 1020, 1.f, false, false, 0.f));
-	a.speaker = 2;
-	a.frame.sequence = 1;
-	REQUIRE(mixer.enqueue(a, 2, 7, 1020, 1.f, false, false));
-
-	voice::Pcm dry;
-	voice::ReverbSend reverb;
-	REQUIRE(mixer.mix(dry, 1020, &reverb));
-	CHECK_EQ(dry[0], pcm * 2);
-	CHECK_EQ(reverb[0], pcm / 2);
-	REQUIRE(mixer.mix(dry, 1040, &reverb));
-	CHECK_EQ(dry[0], pcm);
-	CHECK_EQ(reverb[0], 0);
-	CHECK(!mixer.mix(dry, 1060, &reverb));
-	CHECK_EQ(reverb[0], 0);
-}
-
 TEST(voice_vad_silence_hysteresis_hangover_and_noise_cap)
 {
 	voice::Vad vad;
@@ -295,11 +240,15 @@ TEST(voice_vad_silence_hysteresis_hangover_and_noise_cap)
 TEST(voice_proximity_rejects_nonfinite_and_zero_gain)
 {
 	const float a[] = {0, 0, 0}, b[] = {14, 0, 0}, far[] = {28, 0, 0}, nan[] = {NAN, 0, 0};
-	CHECK(voice::nearby(a, b));
-	CHECK(!voice::nearby(a, far));
-	CHECK(!voice::nearby(a, nan));
-	CHECK(std::abs(voice::gain_at(a, b, 100) - 0.5f) < 0.001f);
-	CHECK_EQ(voice::gain_at(a, b, 0), 0.f);
+	CHECK(voice::nearby(a, b, 28.f));
+	CHECK(!voice::nearby(a, far, 28.f));
+	CHECK(voice::nearby(a, far, 40.f));
+	CHECK(!voice::nearby(a, nan, 28.f));
+	CHECK(!voice::nearby(a, b, NAN));
+	CHECK(!voice::nearby(a, b, 0.f));
+	CHECK(std::abs(voice::gain_at(a, b, 100, 28.f) - 0.5f) < 0.001f);
+	CHECK(std::abs(voice::gain_at(a, b, 100, 56.f) - 0.75f) < 0.001f);
+	CHECK_EQ(voice::gain_at(a, b, 0, 28.f), 0.f);
 }
 TEST(voice_coop_remote_and_local_clients_receive_identical_synthetic_audio)
 {
@@ -337,6 +286,7 @@ TEST(voice_coop_remote_and_local_clients_receive_identical_synthetic_audio)
 				  voice::Audio audio;
 				  REQUIRE(audio.frame.read(r));
 				  audio.speaker = from == kHostPeer ? 0 : 7;
+				  audio.reach = 28; // a frame through the air carries its reach, or the listener refuses it
 				  Writer payload;
 				  audio.write(payload);
 				  host.s.send(kHostPeer, Lane::Unreliable, Msg::VoiceAudio, payload);
@@ -364,4 +314,188 @@ TEST(voice_coop_remote_and_local_clients_receive_identical_synthetic_audio)
 	CHECK_EQ(local_sequences.size(), 2u);
 	CHECK_EQ(remote_sequences.size(), 2u);
 	host.s.attach_local(nullptr);
+}
+
+TEST(voice_prebuffer_starts_on_two_frames_or_after_the_wait_then_plays_on)
+{
+	voice::Mixer mixer;
+	voice::Audio a;
+	a.speaker = 9;
+	a.frame.map = 3;
+	a.frame.audio.fill(voice::encode_mulaw(6000));
+	voice::Stereo pcm{};
+	a.frame.sequence = 1;
+	CHECK_EQ(mixer.enqueue(a, 9, 3, 1000, 1.f, false, false), voice::Drop::None);
+	CHECK(!mixer.mix(pcm, 1010));
+	a.frame.sequence = 2;
+	CHECK_EQ(mixer.enqueue(a, 9, 3, 1015, 1.f, false, false), voice::Drop::None);
+	CHECK(mixer.mix(pcm, 1015)); // two frames: it starts
+	CHECK(mixer.mix(pcm, 1016));
+	CHECK(!mixer.mix(pcm, 1017)); // dry
+	a.frame.sequence = 3;
+	CHECK_EQ(mixer.enqueue(a, 9, 3, 1030, 1.f, false, false), voice::Drop::None);
+	CHECK(mixer.mix(pcm, 1030)); // a playing stream takes each frame at once
+	// The settings move the start: three frames, no wait
+	voice::Mixer slow;
+	slow.configure(3, 500);
+	for (uint32_t seq = 1; seq <= 2; ++seq)
+	{
+		a.frame.sequence = seq;
+		CHECK_EQ(slow.enqueue(a, 9, 3, 2000, 1.f, false, false), voice::Drop::None);
+	}
+	CHECK(!slow.mix(pcm, 2100));
+	a.frame.sequence = 3;
+	CHECK_EQ(slow.enqueue(a, 9, 3, 2100, 1.f, false, false), voice::Drop::None);
+	CHECK(slow.mix(pcm, 2100));
+	// A stream that went idle starts over: its order and its prebuffer
+	a.frame.sequence = 1;
+	CHECK_EQ(slow.enqueue(a, 9, 3, 2100 + voice::kStreamIdleMs + 1, 1.f, false, false), voice::Drop::None);
+}
+TEST(voice_world_change_clears_the_order_of_every_stream_at_once)
+{
+	// The co-op host keeps running through a level change while the client's voice starts its numbering again: the order
+	// of his old stream must not refuse the new one however soon he speaks (clear_audio at the change of the world).
+	voice::Mixer mixer;
+	voice::WorldWatch world;
+	CHECK(!world.changed(4, 9)); // the first look only learns the world
+	CHECK(!world.changed(4, 9));
+	voice::Audio a;
+	a.speaker = 12;
+	a.frame.map = 5;
+	a.frame.audio.fill(voice::encode_mulaw(6000));
+	for (uint32_t seq = 1; seq <= 30; ++seq)
+	{
+		a.frame.sequence = seq;
+		CHECK_EQ(mixer.enqueue(a, 12, 5, 1000 + seq * 20, 1.f, false, false), voice::Drop::None);
+	}
+	a.frame.sequence = 1;
+	CHECK_EQ(mixer.enqueue(a, 12, 5, 1700, 1.f, false, false), voice::Drop::Order); // the same world: a late frame
+	CHECK(world.changed(5, 9)); // a new epoch (the server's player moved, the session's world moved on)
+	CHECK(!world.changed(5, 9));
+	CHECK(world.changed(5, 10)); // a new simulator (the host's level change, a load)
+	mixer.clear_audio();
+	CHECK_EQ(mixer.enqueue(a, 12, 5, 1720, 1.f, false, false), voice::Drop::None);
+	world.clear();
+	CHECK(!world.changed(1, 1)); // after the session's end it learns the next world again
+}
+TEST(voice_refusals_are_counted_by_reason_and_described)
+{
+	voice::Drops drops;
+	drops.add(voice::Drop::None);
+	drops.add(voice::Drop::None);
+	drops.add(voice::Drop::SpeakerAway);
+	drops.add(voice::Drop::Order);
+	drops.add(voice::Drop::Order);
+	drops.add(voice::Drop::Count); // no reason: not counted anywhere
+	CHECK_EQ(drops.passed(), 2u);
+	CHECK_EQ(drops.refused(), 3u);
+	CHECK_EQ(drops.of(voice::Drop::Order), 2u);
+	char text[128];
+	drops.describe(text, sizeof(text));
+	CHECK_EQ(std::string(text), std::string(" speaker_away=1 order=2"));
+	const voice::Drops before = drops;
+	drops.add(voice::Drop::Order);
+	const voice::Drops delta = drops.since(before);
+	CHECK_EQ(delta.of(voice::Drop::Order), 1u);
+	CHECK_EQ(delta.refused(), 1u);
+	char tiny[8];
+	drops.describe(tiny, sizeof(tiny));
+	CHECK(std::strlen(tiny) < sizeof(tiny));
+	for (int d = 0; d < int(voice::Drop::Count); ++d)
+	{
+		const std::string name = voice::drop_name(voice::Drop(d));
+		CHECK(!name.empty() && name != "?");
+		for (int e = 0; e < d; ++e)
+			CHECK(name != voice::drop_name(voice::Drop(e)));
+	}
+	drops.clear();
+	CHECK_EQ(drops.refused() + drops.passed(), 0u);
+}
+TEST(voice_settings_take_values_inside_their_bounds_only)
+{
+	voice::Settings s;
+	CHECK_EQ(s.radius, 28.f);
+	CHECK_EQ(s.position_fresh_ms, 500u);
+	CHECK(s.set("radius", 60));
+	CHECK_EQ(s.radius, 60.f);
+	CHECK(!s.set("radius", 0.5));
+	CHECK(!s.set("radius", 1000));
+	CHECK(!s.set("radius", NAN));
+	CHECK_EQ(s.radius, 60.f);
+	CHECK(!s.set("position_fresh_ms", 0));
+	CHECK(s.set("prebuffer_wait_ms", 0));
+	CHECK(!s.set("prebuffer_frames", 0));
+	CHECK(!s.set("prebuffer_frames", double(voice::kMaxQueuedSamples / voice::kSamples + 1)));
+	CHECK(!s.set("trace_interval_ms", 10));
+	CHECK(!s.set(nullptr, 1));
+	CHECK(!s.set("radio_range", 300));
+}
+TEST(voice_choices_are_kept_by_the_speakers_peer_and_bounded)
+{
+	voice::Choices choices;
+	CHECK(!choices.muted(5));
+	CHECK_EQ(choices.volume(5), voice::Choices::kDefaultVolume);
+	CHECK(!choices.mute(kInvalidPeer, true)); // no player: no choice
+	CHECK(choices.mute(5, true));
+	CHECK(choices.set_volume(6, 150));
+	CHECK(choices.set_volume(7, 999)); // held at the top
+	CHECK_EQ(choices.volume(7), voice::Choices::kMaxVolume);
+	CHECK(choices.muted(5));
+	CHECK_EQ(choices.volume(6), 150u);
+	CHECK_EQ(choices.size(), 3u);
+	CHECK(choices.set_volume(6, voice::Choices::kDefaultVolume)); // back at the default: no entry
+	CHECK(choices.mute(7, false));
+	CHECK(choices.set_volume(7, 100));
+	CHECK_EQ(choices.size(), 1u);
+	choices.forget(5); // he left the session
+	CHECK(!choices.muted(5));
+	for (PeerId peer = 100; peer < 100 + kMaxPeerSlots; ++peer)
+	{
+		CHECK(choices.mute(peer, true));
+	}
+	CHECK(!choices.mute(100 + kMaxPeerSlots, true)); // the table is full
+	CHECK(choices.mute(100, false)); // a change of one in it still goes
+	choices.clear();
+	CHECK_EQ(choices.size(), 0u);
+}
+TEST(voice_capture_gain_scales_and_holds_inside_sixteen_bits)
+{
+	voice::Pcm pcm{};
+	pcm[0] = 1000;
+	pcm[1] = -20000;
+	pcm[2] = 30000;
+	voice::apply_gain(pcm, 100, 100); // unity: unchanged
+	CHECK_EQ(pcm[0], int16_t(1000));
+	voice::apply_gain(pcm, 100, 200);
+	CHECK_EQ(pcm[0], int16_t(2000));
+	CHECK_EQ(pcm[1], int16_t(-32768));
+	CHECK_EQ(pcm[2], int16_t(32767));
+	voice::apply_gain(pcm, 0, 200);
+	CHECK_EQ(pcm[0], int16_t(0));
+}
+TEST(voice_decimator_keeps_the_voice_band_and_drops_what_is_above_it)
+{
+	voice::Decimator d;
+	std::vector<float> in(voice::kDenoiseCapture, 8000.f); // steady level: passes whole
+	voice::Pcm out{};
+	d.run(in.data(), out);
+	d.run(in.data(), out);
+	CHECK(out[voice::kSamples - 1] > 7900 && out[voice::kSamples - 1] < 8100);
+	d.reset();
+	for (size_t i = 0; i < in.size(); ++i)
+	{
+		in[i] = (i % 2) ? 8000.f : -8000.f; // 24 kHz: above the band of a 16 kHz frame
+	}
+	d.run(in.data(), out);
+	d.run(in.data(), out);
+	int peak = 0;
+	for (int16_t v : out)
+	{
+		peak = std::max(peak, std::abs(int(v)));
+	}
+	CHECK(peak < 400);
+	in.assign(in.size(), 1e9f); // far beyond 16 bits: held at the edge
+	d.reset();
+	d.run(in.data(), out);
+	CHECK_EQ(out[voice::kSamples - 1], int16_t(32767));
 }

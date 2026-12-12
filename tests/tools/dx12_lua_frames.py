@@ -12,7 +12,11 @@ from pathlib import Path, PureWindowsPath
 import re
 from statistics import median
 
-BEGIN = re.compile(r"begin first=(\d+) last=(\d+)(?: profiler=([a-z][a-z0-9_]{0,63}))?")
+REGISTRATION_SCRIPT = r"[A-Za-z_][A-Za-z0-9_]{0,63}"
+REGISTRATION_V1 = rf"registrations_v1:{REGISTRATION_SCRIPT}:256:[01]"
+REGISTRATION_V2 = rf"registrations_v2:{REGISTRATION_SCRIPT}:256:[01]:(?:0|[1-9][0-9]{{0,15}})"
+REGISTRATION_PROFILER = rf"(?:{REGISTRATION_V1}|{REGISTRATION_V2})"
+BEGIN = re.compile(rf"begin first=(\d+) last=(\d+)(?: profiler=({REGISTRATION_PROFILER}|[a-z][a-z0-9_]{{0,63}}))?")
 # Both versions of the timer lookup shipped before the first tagged report.
 # An unmarked log cannot be assigned to either generation from its dates or times.
 KNOWN_PROFILERS = {"cached_methods_v1"}
@@ -72,6 +76,12 @@ class Capture:
                 row["lua_top"] = json.dumps(frame.top, ensure_ascii=False, separators=(",", ":"))
 
     def comparison_note(self) -> str:
+        if re.fullmatch(REGISTRATION_PROFILER, self.profiler):
+            _, script, limit, overflow, *calls = self.profiler.split(":")
+            bucket = "overflow bucket used" if overflow == "1" else "overflow bucket unused"
+            observed = f"{calls[0]} calls started in the window" if calls else "in-window call count unavailable"
+            return (f"Registration timing for {script}, limit {limit}, {bucket}, {observed}. "
+                    "Use this capture for attribution within the run.")
         if self.profiler not in KNOWN_PROFILERS:
             return "Do not compare Lua times across runs. This capture has an unverified Lua profiler."
         return ("Compare Lua times only with the same known profiler. Probe overhead is included. "
@@ -163,6 +173,10 @@ def attach(log: Path, trace: Path, numbers: list[int], selected: list[dict], *,
     # read_frames already proved that Lua exported every ID in ascending order.
     if require_pair and (len(numbers) != 3600 or numbers != list(frames)):
         raise ValueError("Require the same 3600 frame IDs in order in the CSV and Lua report")
+    if require_pair and re.fullmatch(REGISTRATION_V1, capture.profiler):
+        raise ValueError("Registration capture has no in-window call count")
+    if require_pair and re.fullmatch(REGISTRATION_V2, capture.profiler) and capture.profiler.endswith(":0"):
+        raise ValueError("No calls from the selected Lua registration script in the capture window")
     if frames.keys().isdisjoint(numbers):
         raise ValueError("Lua report has no frame numbers in common with this probe")
     capture.annotate(selected, encode_top=True)

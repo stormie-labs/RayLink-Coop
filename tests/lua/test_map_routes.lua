@@ -69,6 +69,10 @@ check(coop_native.route("actor_on_interaction", "coop_srv_levels_tables") == "ho
 -- same table. Build 53 made the handler "owner" too: the flash mine ran twice for every hit of a client.
 check(coop_native.route("actor_on_before_hit", "drx_da_main") == "host", "Dynamic Anomalies' own hit handler stays the host's: one run for a client's hit")
 check(not coop_native.runs_here(coop_native.route("actor_on_before_hit", "drx_da_main"), false), "and a client does not run it besides coop_quests_story's")
+-- Dynamic Anomalies restores its timed effects, emission time and anomaly levels in load_state, which a later version
+-- registers as the load_state callback (load_state is view by the callback rule): it is the world's, never a client's
+check(domain_on_map_server("load_state", "drx_da_main") == "level", "Dynamic Anomalies' load_state runs where its level is led")
+check(not coop_native.runs_here(coop_native.route("load_state", "drx_da_main"), false), "and a client does not run it")
 -- Build 53: coop_npc_compat puts its own function in place of grok_bo's hit handlers; the router tells a handler by the file
 -- of its function, so without a pair "coop_* = view" took G.A.M.M.A.'s ballistics chain to every client
 for _, cb in ipairs({ "npc_on_before_hit", "monster_on_before_hit" }) do

@@ -34,6 +34,13 @@ def test_official_runtime_is_pinned_and_not_linked():
     assert "LOAD_LIBRARY_SEARCH_SYSTEM32" in read(FSR / "Fsr.cpp")
 
 
+@pytest.mark.external_input
+def test_queued_generation_finishes_before_context_release(work):
+    from run_native_renderer import run_temporal_lifetime
+
+    run_temporal_lifetime(work)
+
+
 def test_scene_resolves_before_native_hud():
     render = read(LAYERS / "xrRenderPC_R4/r4_R_render.cpp")
     assert render.index("RayLinkFsr::BeginScene(true)") < render.index("Target->phase_scene_prepare")
@@ -66,7 +73,8 @@ def test_temporal_and_frame_generation_inputs():
 
 
 def test_persisted_controls_and_nonpersistent_status():
-    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "coop_render::register_console();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/coop/render_console.h")
     console = read(FSR / "Console.h")
     settings = read(FSR / "Settings.h")
     for key in ("r4_upscaler", "r4_upscaler_quality", "r4_upscaler_sharpness", "r4_framegen",
@@ -102,7 +110,8 @@ def test_offline_sdk_rejects_unpinned_and_modified_files(work):
 
 
 def test_shared_vendor_selection_and_camera_handoff():
-    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "coop_render::register_console();" in read(LAYERS / "xrRender/xrRender_console.cpp")
+    assert "RegisterTemporalCommands();" in read(LAYERS / "xrRender/coop/render_console.h")
     console = read(FSR / "Console.h")
     for key in ("r4_reflex", "r4_dlss_multiplier", "r4_reflex_active", "r4_dlss_available",
                 "r4_dlss_fg_max", "r4_reflex_available", "r4_nvidia_build"):

@@ -73,6 +73,7 @@ bool Temporal(){return temporal;}
 int SceneWidth(){return 1919;}
 int SceneHeight(){return 1079;}
 }
+namespace coop { namespace lens_view { bool on=false; bool drawing(){return on;} } }
 """
 MAIN = r"""
 int main() {
@@ -94,6 +95,16 @@ int main() {
     assert(events==std::vector<int>({l,a,-a,-l,r,-r,f,aa,801,805,802,-aa,aa,-aa,-f}));
 #else
     assert(events==std::vector<int>({801,805,802}));
+#endif
+    events.clear();
+    RayLinkFsr::temporal=false;
+    coop::lens_view::on=true;
+    antialias(t);
+    coop::lens_view::on=false;
+#ifdef RAYLINK_DX12
+    assert(events==std::vector<int>({aa,801,805,-aa}));
+#else
+    assert(events==std::vector<int>({801,805}));
 #endif
     events.clear();
     saveScene(t); resolveScene(t); bindOutput(t,true); bindOutput(t,false);

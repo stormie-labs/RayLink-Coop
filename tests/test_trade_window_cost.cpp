@@ -65,7 +65,12 @@ TEST(trade_cell_grouping_compares_before_ini_lookups)
 	REQUIRE(src.size() > 5000);
 	const std::string body = function_body(src, "CUICellItem* CUICellContainer::FindSimilar(CUICellItem* itm)");
 	REQUIRE(!body.empty());
-	const size_t equal = body.find("EqualTo(itm)");
-	const size_t ini = body.find("dont_stack");
+	REQUIRE(body.find("coop::MatchesStack(i, itm)") != std::string::npos);
+	const std::string helper = game_source("coop/coop_inventory_stacks.h");
+	const std::string match = function_body(helper, "inline bool MatchesStack(");
+	const std::string allows = function_body(helper, "inline bool AllowsStacking(");
+	REQUIRE(allows.find("dont_stack") != std::string::npos);
+	const size_t equal = match.find("candidate->EqualTo(incoming)");
+	const size_t ini = match.find("AllowsStacking(candidate)");
 	CHECK(equal != std::string::npos && ini != std::string::npos && equal < ini);
 }

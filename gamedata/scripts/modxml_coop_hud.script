@@ -22,6 +22,11 @@ function inject_keybinding(xml_file_name, xml_obj)
 		if #xml_obj:query("command[id=kb_coop_voice]") == 0 then
 			xml_obj:insertFromXMLString([[<command id="kb_coop_voice" exe="coop_voice_ptt"/>]], g, #g.kids)
 		end
+		for _, key in ipairs({ { "kb_coop_radio_talk", "coop_radio_talk" }, { "kb_coop_radio_panel", "coop_radio_panel" } }) do
+			if #xml_obj:query("command[id=" .. key[1] .. "]") == 0 then
+				xml_obj:insertFromXMLString('<command id="' .. key[1] .. '" exe="' .. key[2] .. '"/>', g, #g.kids)
+			end
+		end
 	end)
 	if not ok then printf("! [coop-hud] key binding entry not added: %s", tostring(err)) end
 end

@@ -31,7 +31,7 @@ Copy-StandFile -From (Join-Path $PSScriptRoot 'coop_zz_cs.script') -To $probe
 
 $stage = Join-Path $Stand 'appdata_server\coop_new_world.ltx'
 Write-StandText -Path $stage -Text "[world]`nfaction = stalker`ntitle = carry`n" -Encoding ([System.Text.Encoding]::ASCII)
-$argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage $stage -silent_error_mode -dbg"
+$argsLine = "-fsltx fsgame_server.ltx -coop_dedicated $Port -coop_new -coop_stage coop_new_world.ltx -silent_error_mode -dbg"
 $server = Start-StandServer -Stand $Stand -Exe $exe -Arguments $argsLine -Dedicated
 $in = [System.IO.StreamWriter]::new($server.StandardInput.BaseStream, [System.Text.UTF8Encoding]::new($false))
 $in.AutoFlush = $true

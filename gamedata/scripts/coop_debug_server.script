@@ -258,7 +258,7 @@ end
 -- Requests of the players (B.5)
 -------------------------------------------------------------------------------
 local function refuse_request(class, from, code)
-	coop_trust.guard("debug_request", false, "%s request from peer %s refused: %s", class, tostring(from), code)
+	coop_trust.decline("debug_request", false, "%s request from peer %s refused: %s", class, tostring(from), code)
 	return false, code
 end
 

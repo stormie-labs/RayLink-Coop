@@ -5,6 +5,8 @@ local probe = dofile("tests/lua/support/stand_probe.lua")
 local check, case, vec = probe.check, probe.case, probe.vec
 
 local DOG, RIFLE, AMMO = "pseudodog_normal", "wpn_ak74", "ammo_5.45x39_fmj"
+local AIM_BONE, AIM_ID = "bip01_spine1", 12 -- the bone the shooter aims at, and its id on the fixture dog's model
+local TARGETS = 10 -- the dogs of every run
 local CLEAR_M = 100
 local WAIT_CLEAR_MS = 30000
 local RANGE = vec(-82.6, -21.7, -225.4)
@@ -25,7 +27,7 @@ local function fixture(line, opts)
 	opts = opts or {}
 	local w = { inv = {}, objects = {}, byid = {}, runs = {}, requests = {}, created = {}, presses = 0, looks = 0, tps = {},
 		kill_after = opts.kill_after or 5, mag = opts.mag or 30, ammo_type = opts.ammo_type or 0, released = 0,
-		sent_away = {} }
+		sent_away = {}, aimed_at = {} }
 	local env = {}
 	local actor = object(0, "actor", vec(0, 0, 0))
 	actor.object = function(_, sec) return w.inv[sec] end
@@ -58,7 +60,15 @@ local function fixture(line, opts)
 	-- a dog; online = it comes online the way the game spawns it (the binder's net spawn callback)
 	local function dog(id, pos, online)
 		local d = add(object(id, DOG, vec(pos.x, pos.y, pos.z)))
-		d.bone_position = function(_, bone) return bone == "bip01_spine1" and vec(d.pos.x, d.pos.y + 0.6, d.pos.z) or nil end
+		d.bone_position = function(_, bone)
+			w.aimed_at[bone] = (w.aimed_at[bone] or 0) + 1
+			return bone == AIM_BONE and vec(d.pos.x, d.pos.y + 0.6, d.pos.z) or nil
+		end
+		-- the engine's bone lookup on the dog's model (65535: no such bone)
+		d.bone_id = function(_, name)
+			if opts.no_bone_ids then return 65535 end
+			return name == AIM_BONE and AIM_ID or 65535
+		end
 		d.get_script = function() return d.captured end
 		d.action = function() return d.act end
 		d.set_enemy_callback = function(_, fn) d.enemy_cb = fn end
@@ -109,6 +119,10 @@ local function fixture(line, opts)
 	local f = probe.load("tools/stand/coop_zz_hits.script", line, {
 		db = { actor = actor },
 		key_bindings = { kWPN_FIRE = 5, kWPN_RELOAD = 6 },
+		SYS_GetParam = function(kind, sec, key, default)
+			assert(kind == 2 and sec == AMMO and key == "box_size")
+			return opts.box_size or 15
+		end,
 		bind_to_dik = function(a, index) return index == -1 and 1000 + a or 0 end,
 		coop_util = { module = function(name) return name == "grok_bo" and opts.grok_bo or nil end },
 		se_load_var = opts.se_load_var,
@@ -135,7 +149,9 @@ local function fixture(line, opts)
 				local d = w.dog
 				if d and d.alive_now and hit then
 					d.health = d.health - 0.2
-					hit(d, 0.2, vec(), w.shooter_body or actor, 12)
+					-- the bone the shot lands on: opts.bone_of(dog number, its press number), else the aimed one
+					local bone = opts.bone_of and opts.bone_of(w.dogs_spawned, w.target_presses) or AIM_ID
+					hit(d, 0.2, vec(), w.shooter_body or actor, bone)
 					if w.target_presses >= w.kill_after then
 						d.alive_now = false
 						death(d, w.shooter_body or actor)
@@ -249,8 +265,11 @@ case("single player: the whole count", function()
 	check(#f.w.created == 0 and #f.w.tps == 0, "nothing before 20 s")
 	check(f.has("[hits-stand] authority holds the dog 399 at 25.0 m"), "a dog near the shooter is held where hits apply")
 	f.run(2000)
-	check(f.w.created[1] == RIFLE and f.w.created[2] == AMMO and f.w.created[3] == AMMO and #f.w.runs == 0,
-		"the rifle and two boxes of its ammo by the stock calls, not the session's debug")
+	local boxes = 0
+	for i = 2, #f.w.created do if f.w.created[i] == AMMO then boxes = boxes + 1 end end
+	-- G.A.M.M.A.'s box of 5.45 FMJ holds 15: 200 rounds are 14 boxes, enough for ten dogs at the most shots a run has needed
+	check(f.w.created[1] == RIFLE and boxes == 14 and boxes == #f.w.created - 1 and #f.w.runs == 0,
+		"the rifle and 200 rounds of its ammo by the stock calls, not the session's debug (" .. boxes .. " box(es))")
 	check(f.w.slotted and f.w.slotted.slot == 3 and f.w.active == f.w.inv[RIFLE], "the rifle into its slot and in hand")
 	check(#f.w.tps == 1 and f.w.tps[1].how == "stock" and f.w.alife == nil, "then he moves by the stock teleport, before any dog")
 	local spot = vec(f.w.tps[1].x, f.w.tps[1].y, f.w.tps[1].z)
@@ -269,12 +288,78 @@ case("single player: the whole count", function()
 		"the held dog judges nobody its enemy")
 	f.run(2500)
 	check(f.has("[hits-stand] the dog 300 stands at 15.1 m") and f.w.released == 0, "the binder keeps the capture: it stands, the shots start")
-	f.run(52000)
-	check(f.w.presses == 25 and f.w.looks >= 25 and f.w.look and math.abs(f.w.look.y - (TARGET.y + 0.6)) < 0.01,
+	f.run(110000)
+	check(f.w.presses == 5 * TARGETS and f.w.looks >= 5 * TARGETS and f.w.look and math.abs(f.w.look.y - (TARGET.y + 0.6)) < 0.01,
 		"five shots per dog, each aimed at the chest")
-	check(f.count("[hits-stand] hit 5 by the shooter: 0.200000 off, bone 12") == 5, "each hit of the shooter counted")
-	check(f.count("[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 15.1 m, difficulty 1") == 5, "the count at each death")
-	check(f.count(", sample target ") == 5 and f.has("[hits-stand] shooter done: 25 shot(s) on 5 target(s)") and not f.has("FAIL"), "done")
+	check(f.count("[hits-stand] hit 5 by the shooter: 0.200000 off, bone 12") == TARGETS, "each hit of the shooter counted")
+	check(f.count("[hits-stand] dead after 5 hit(s) by the shooter, 0 by others, at 15.1 m, difficulty 1") == TARGETS, "the count at each death")
+	check(f.count(", sample target ") == TARGETS and f.has("[hits-stand] shooter done: 50 shot(s) on 10 target(s)") and not f.has("FAIL"), "done")
+end)
+
+-- the shots of each dog land on these bones in turn: the aimed one only on the third shot
+local function strays_first(_, press)
+	return ({ 21, 0, AIM_ID, 21, AIM_ID })[press] or AIM_ID
+end
+
+case("single player: the sample of each dog is its first impact on the aimed bone", function()
+	local f = fixture("-zz_hits sp", { bone_of = strays_first })
+	check(f.until_(function() return f.has("shooter done:") end, 140000), "the shooter finishes")
+	check(f.w.aimed_at[AIM_BONE] == f.w.looks and f.w.looks >= 5 * TARGETS, "every shot is aimed at " .. AIM_BONE)
+	local asked = 0
+	for _ in pairs(f.w.aimed_at) do asked = asked + 1 end
+	check(asked == 1, "and at no other bone")
+	check(f.count(", sample target ") == TARGETS, "one sample per dog (" .. f.count(", sample target ") .. ")")
+	check(f.count("[hits-stand] hit 3 by the shooter: 0.200000 off, bone 12, health 0.400000, dist 15.") == TARGETS
+		and f.count(", sample target ") == f.count("hit 3 by the shooter"), "each sample is the third hit, the first on the aimed bone")
+	check(f.count("bone 21, health") == 2 * TARGETS and f.count("bone 0, health") == TARGETS, "the impacts on other bones are logged")
+	for _, l in ipairs(f.log) do
+		if l:find(", sample target ", 1, true) and not l:find(" bone 12,", 1, true) then check(false, "a sample off the aimed bone: " .. l) end
+	end
+	check(f.count(" hit 5 by the shooter: 0.200000 off, bone 12") == TARGETS
+		and f.count(" hit 5 by the shooter: 0.200000 off, bone 12, health 0.000000, dist 15.") == TARGETS
+		and not f.last(" hit 5 by the shooter"):find("sample", 1, true), "a later aimed impact is no second sample")
+	check(f.has("[hits-stand] target 300: the aimed bone bip01_spine1 is bone 12"), "the aimed bone's id is named per target")
+	check(f.count("[hits-stand] stray impacts: ") == 1
+		and f.has("[hits-stand] stray impacts: 20 on bone(s) 0, 21; 0 of 10 target(s) without an impact on the aimed bone"),
+		"the impacts on other bones before each sample are counted in one summary (" .. tostring(f.last("stray impacts")) .. ")")
+	check(f.has("[hits-stand] shooter done: 50 shot(s) on 10 target(s)") and not f.has("FAIL"), "every dog of the run is shot")
+end)
+
+case("a dog never hit on the aimed bone within the bound is a failed trial, and the next dog is shot", function()
+	-- the first dog takes eight impacts on another bone and lives on; the ninth lands on the aimed bone but is past the bound
+	local f = fixture("-zz_hits sp", { kill_after = 10, bone_of = function(dog, press)
+		if dog == 1 then return press <= 8 and 21 or AIM_ID end
+		return AIM_ID
+	end })
+	check(f.until_(function() return f.has("shooter done:") end, 240000), "the shooter finishes")
+	check(f.has("[hits-stand] target 300: no impact on the aimed bone bip01_spine1 (bone 12) in 8 hit(s), bones hit: 21"),
+		"the failed trial is named with the bones it hit (" .. tostring(f.last("no impact")) .. ")")
+	check(f.has("[hits-stand] hit 9 by the shooter: 0.200000 off, bone 12") and not f.last("hit 9 by the shooter"):find("sample", 1, true)
+		and not f.has("sample target 300"), "an aimed impact past the bound is not a sample")
+	check(f.count(", sample target ") == TARGETS - 1 and f.has("sample target 301"), "the other dogs give their samples")
+	check(f.has("[hits-stand] stray impacts: 8 on bone(s) 21; 1 of 10 target(s) without an impact on the aimed bone"),
+		"the summary counts the strays and the failed trial (" .. tostring(f.last("stray impacts")) .. ")")
+	check(f.has("[hits-stand] shooter done: 100 shot(s) on 10 target(s)") and not f.has("FAIL"), "the run goes on to the last dog")
+end)
+
+case("a dog that dies before an impact on the aimed bone is a failed trial", function()
+	local f = fixture("-zz_hits sp", { bone_of = function(dog) return dog == 2 and 0 or AIM_ID end })
+	check(f.until_(function() return f.has("shooter done:") end, 140000), "the shooter finishes")
+	local failed, dead
+	for i, l in ipairs(f.log) do
+		if l:find("target 301: no impact on the aimed bone bip01_spine1 (bone 12) in 5 hit(s), bones hit: 0", 1, true) then failed = i end
+		if l:find("dead after 5 hit(s) by the shooter, 0 by others, at 15.1 m, difficulty 1, target 301", 1, true) then dead = i end
+	end
+	check(failed and dead and failed < dead, "the failed trial is named before its death line")
+	check(f.count(", sample target ") == TARGETS - 1 and not f.has("sample target 301"), "it gives no sample")
+	check(f.has("[hits-stand] stray impacts: 5 on bone(s) 0; 1 of 10 target(s) without an impact on the aimed bone"), "the summary")
+end)
+
+case("a dog without the aimed bone fails the probe by name", function()
+	local f = fixture("-zz_hits sp", { no_bone_ids = true })
+	check(f.until_(function() return f.has("[hits-stand] FAIL ") end, 60000)
+		and f.has("[hits-stand] FAIL aim: the target 300 has no bone bip01_spine1"), "named (" .. tostring(f.last("FAIL")) .. ")")
+	check(f.count(", sample target ") == 0, "and no sample")
 end)
 
 case("the binder model: a capture alone does not hold a dog that has an enemy", function()
@@ -297,7 +382,7 @@ case("a session's shooter", function()
 	check(f.callbacks.monster_on_hit_callback == nil and f.has("[hits-stand] armed: shooter "), "the shooter's machine counts nothing")
 	f.run(21000)
 	check(#f.w.runs == 2 and f.w.runs[1].id == "spawn_item" and f.w.runs[1].ctx.sec == RIFLE and f.w.runs[1].ctx.at == "inv"
-		and f.w.runs[2].ctx.sec == AMMO and f.w.runs[2].ctx.n == 2, "the rifle and two ammo boxes from the debug")
+		and f.w.runs[2].ctx.sec == AMMO and f.w.runs[2].ctx.n == 14, "the rifle and 14 ammo boxes (200 rounds) from the debug")
 	local tp = f.w.requests[1]
 	check(tp and tp.name == "coop.dbg.self" and tp.args.cmd == "tp" and tp.args.v == 1 and #f.w.tps == 1 and f.w.tps[1].how == "debug",
 		"he moves by the debug's tp")
@@ -307,10 +392,11 @@ case("a session's shooter", function()
 	local r = f.w.requests[2]
 	check(r and r.name == "coop.dbg.spawn" and r.args.cmd == "spawn_object" and r.args.sec == DOG and r.args.at == "point"
 		and r.args.lv == 42 and r.args.v == 1 and vec(r.args.x, r.args.y, r.args.z):distance_to(TARGET) < 0.01, "the dog from the debug at the vertex point 15 m from the spot")
-	f.run(55000)
-	check(f.w.presses == 25 and f.count("[hits-stand] the dog is dead on the shooter's machine after 5 shot(s)") == 5,
-		"the shooter fires five times per dog until all five targets die")
-	check(f.has("shooter done: 25 shot(s) on 5 target(s)"), "the session shooter finishes all five trials")
+	f.run(110000)
+	check(f.w.presses == 5 * TARGETS and f.count("[hits-stand] the dog is dead on the shooter's machine after 5 shot(s)") == TARGETS,
+		"the shooter fires at each dog until it dies, at every dog of the run: his machine does not see the bone a shot lands on")
+	check(f.w.aimed_at[AIM_BONE] == f.w.looks and f.w.looks >= 5 * TARGETS, "every shot is aimed at " .. AIM_BONE)
+	check(f.has("shooter done: 50 shot(s) on 10 target(s)"), "the session shooter finishes all ten trials")
 end)
 
 case("a spot that is not empty once he is there", function()
@@ -459,6 +545,23 @@ case("single player: somebody by the first spot is taken out of the world, and t
 	check(f.has(FIRST_LINE) and not f.has("is passed over") and not f.has("FAIL"), "single player's firing line")
 end)
 
+case("single player: a monster that roams up to him while he fires is taken out and the run goes on", function()
+	local f = fixture("-zz_hits sp")
+	village(f)
+	local out, cat = {}, nil
+	f.env.alife_release_id = function(id) out[#out + 1] = id f.w.byid[id].alive_now = false end
+	f.w.on_frame = function()
+		if not cat and f.has("[hits-stand] the dog 300 stands at") then
+			local p = f.w.actor.pos
+			cat = f.w.add(object(787, "flesh", vec(p.x + 20, p.y, p.z)))
+		end
+	end
+	check(f.until_(function() return f.has("shooter done:") end, 140000), "the shooter finishes")
+	check(cat ~= nil and #out == 1 and out[1] == 787 and f.has("[hits-stand] flesh 787 by the shooter is taken out (single player): true nil"),
+		"the flesh by him is taken out once, named (" .. tostring(f.last("taken out")) .. ")")
+	check(f.has("[hits-stand] shooter done: 50 shot(s) on 10 target(s)") and not f.has("FAIL"), "every dog of the run is shot")
+end)
+
 case("a session's shooter asks the debug to take somebody out by the first spot", function()
 	local f = fixture("-fsltx fsgame_t.ltx -coop_nick hits_tester -coop_probe hitsp", { decider_makes_dog = true, release_works = true })
 	village(f)
@@ -559,7 +662,7 @@ end)
 case("another ammo in the magazine", function()
 	local f = fixture("-zz_hits sp", { ammo_type = 2 })
 	f.run(22500)
-	check(f.has("[hits-stand] FAIL ready: the magazine holds ammo type 2, not ammo_5.45x39_fmj") and #f.w.created == 3,
+	check(f.has("[hits-stand] FAIL ready: the magazine holds ammo type 2, not ammo_5.45x39_fmj") and #f.w.created == 15,
 		"a rifle loaded with another ammo fails before the dog")
 end)
 
@@ -610,6 +713,17 @@ local function deciding_hit_samples(mode, line)
 	hit(immune, 0, vec(), body, 12)
 	check(f.has("0.000000 off, bone 12, health 1.000000, dist 15.125000 m, ammo " .. AMMO .. ", sample target 411"),
 		mode .. ": a numeric impact with zero health loss is still a measurement")
+	immune.alive_now = false
+	death(immune, body)
+	local stray = f.w.wild_dog(412, vec(0, 0, 15))
+	stray.health = 0.85
+	hit(stray, 0.15, vec(), body, 23)
+	stray.health = 0.644723
+	hit(stray, 0.205277, vec(), body, 12)
+	check(f.has("[hits-stand] hit 1 by the shooter: 0.150000 off, bone 23") and not f.last("hit 1 by the shooter: 0.150000 off, bone 23"):find("sample", 1, true),
+		mode .. ": an impact on another bone first is no sample")
+	check(f.has("[hits-stand] hit 2 by the shooter: 0.205277 off, bone 12, health 0.644723, dist 15.125000 m, ammo " .. AMMO .. ", sample target 412"),
+		mode .. ": the first impact on the aimed bone is the sample on the decider")
 end
 
 case("Co-op collects fresh-target samples on the playing host", function()

@@ -733,6 +733,36 @@
 	<string id="st_coop_opt_personal_note">
 		<text>Личные настройки: действуют только у вас. Хост и игра их не меняют.</text>
 	</string>
+	<string id="st_coop_opt_tag_host">
+		<text>[задаёт хост]</text>
+	</string>
+	<string id="st_coop_opt_tag_world">
+		<text>[задаёт сервер мира]</text>
+	</string>
+	<string id="st_coop_opt_tag_unmarked_host">
+		<text>[не размечена: задаёт хост]</text>
+	</string>
+	<string id="st_coop_opt_tag_unmarked_world">
+		<text>[не размечена: задаёт сервер мира]</text>
+	</string>
+	<string id="st_coop_opt_tag_choice_host">
+		<text>[твой выбор, применяет хост]</text>
+	</string>
+	<string id="st_coop_opt_tag_choice_world">
+		<text>[твой выбор, применяет сервер мира]</text>
+	</string>
+	<string id="st_coop_opt_tag_personal">
+		<text>[личная]</text>
+	</string>
+	<string id="st_coop_opt_tag_game">
+		<text>[настройки игры]</text>
+	</string>
+	<string id="st_coop_opt_tag_unmarked_game">
+		<text>[не размечена: твоё значение у всех игроков]</text>
+	</string>
+	<string id="st_coop_opt_tag_choice_each">
+		<text>[у каждого игрока свой выбор]</text>
+	</string>
 	<string id="st_coop_game_wipe_tasks">
 		<text>Задания при гибели всего отряда</text>
 	</string>

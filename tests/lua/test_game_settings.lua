@@ -295,12 +295,25 @@ for _, name in ipairs({ "save_state", "actor_on_first_update", "on_option_change
 OPTION_CHANGES = 0
 RegisterScriptCallback("on_option_change", function() OPTION_CHANGES = OPTION_CHANGES + 1 end)
 
+install_sync_stubs(coop, { session = true }) -- coop.sync of the host: the settings' scope "session"
+-- the decider's values the host shares at its next poll: { ["<src>|<path>"] = value }
+local function shared_scope()
+	NOW = NOW + 4000
+	SendScriptCallback("actor_on_update")
+	local out = {}
+	for key, t in pairs(coop.sync.keys("session", "settings.")) do
+		local src = key:match("^settings%.(%a)%.")
+		for path, v in pairs(t) do out[src .. "|" .. path] = v end
+	end
+	return out
+end
+
 -- the scripts under test (the engine's _G.__index loads the catalog and the record when the first one asks)
 local sc = load_script_file("coop_game_schema")
 local rc = load_script_file("coop_game_record")
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_script_file("coop_mode"), load_script_file)
-local cs = load_script_file("coop_settings")
+local cs = dofile("tests/lua/support/option_decls.lua").settings(load_script_file) -- with the build's declarations (drx_da, SMR)
 local gs = load_script_file("coop_game_settings")
 load_script_file("coop_economy_core")
 load_script_file("coop_json_card")
@@ -899,13 +912,7 @@ S1.values["m|drx_da/anomaly_amount_modifier"] = "2.5"
 S1.values["o|gameplay/general/npc_loot_distance"] = "15"
 GAME.staged = { payload = assert(rc.encode(S1, marshal)), faction = "dolg" }
 gs.before_world_start("new", "")
-SENT = {}
-coop_main.on_event("coop_set_req", "", 1)
-check(#SENT >= 1 and SENT[1].name == "coop_set" and SENT[1].target == 1, "the host answers a client's request")
-local snap = {}
-for _, e in ipairs(SENT) do
-	for k, v in pairs(coop_main.decode(e.payload)) do snap[k] = v end
-end
+local snap = shared_scope() -- the host shares its settings in coop.sync
 check(snap["o|alife/event/emission_frequency"] == "48" and MACHINE.options["alife/event/emission_frequency"] == "24",
 	"the snapshot holds the record's value, not the file's")
 check(snap["m|drx_da/anomaly_amount_modifier"] == "2.5" and snap["o|gameplay/general/npc_loot_distance"] == "15",
@@ -1002,16 +1009,9 @@ do
 		and OPTION_CHANGES == callbacks + 3 and o.cached and o.cached[2] == nil,
 		"the host's stock Options edit uses the same record path")
 
-	SENT = {}
-	tick_settings()
-	local delta = {}
-	for _, e in ipairs(SENT) do
-		if e.name == "coop_set" and e.target == -1 then
-			for k, v in pairs(coop_main.decode(e.payload)) do delta[k] = v end
-		end
-	end
-	check(delta._t == "delta" and delta["m|" .. stalker] == "1" and delta["m|" .. monster] == "1.05",
-		"the client gets both multipliers in the host's settings delta")
+	local shared = shared_scope()
+	check(shared["m|" .. stalker] == "1" and shared["m|" .. monster] == "1.05",
+		"the client gets both multipliers in the host's settings scope")
 
 	modes.install(coop_mode, "none")
 	ui_mcm.set(stalker, 2)

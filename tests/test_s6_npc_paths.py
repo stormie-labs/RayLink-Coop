@@ -48,6 +48,9 @@ def fixture(source):
             definition(spawn_commit, "struct Pending") + ";",
             declaration(spawn_commit, "xr_map<u16, Pending> g_pending"),
             declaration(spawn_commit, "xr_map<u16, std::pair<const CSE_ALifeDynamicObject*, u16>> g_mirror_spent"),
+            definition(spawn_commit, "struct Held") + ";",
+            declaration(spawn_commit, "xr_map<u16, Held> g_held"),
+            declaration(spawn_commit, "u32 g_held_full"),
             declaration(spawn_commit, "u64 g_token"),
             declaration(spawn_commit, "constexpr u64 kMaxWaitMs"),
             declaration(spawn_commit, "constexpr u64 kTrailerMagic"),
@@ -57,7 +60,7 @@ def fixture(source):
                 "Pending* pending(u16 id)", "Pending* pending(const CSE_ALifeDynamicObject* e)",
                 "CSE_ALifeOnlineOfflineGroup* squad_of(", "bool mirror_body(", "bool mirror_desired(", "u64 begin(", "Ticket ticket(", "void fail(", "void report(",
                 "Result body_result(", "bool has_pending_member(", "Why cause(", "u32 retries_of(", "void log_failure(",
-                "bool respawn_body(", "bool respawn_member(", "void finish_squad(",
+                "Hold* hold_of(", "bool respawn_body(", "bool respawn_member(", "void finish_squad(",
             )),
         ]),
         "COMMIT_DECLARATIONS": "\n\n".join([

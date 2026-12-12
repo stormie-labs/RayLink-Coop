@@ -1,6 +1,7 @@
 -- Dev 57 G2-1: real settings overlay + unchanged GAMMA functions in isolated machines.
 MODE = "host"
 dofile("tests/lua/support/stubs.lua")
+dofile("tests/lua/support/fake_sync.lua")
 load_coop_main()
 local ENCODE, DECODE = coop_main.encode, coop_main.decode
 local modes = dofile("tests/lua/support/modes.lua")
@@ -59,11 +60,13 @@ local PERSONAL = {
 local SMR_PERSONAL = { "SMR/smr_loot/send_message", "SMR/smr_amain/smr_debug_log", "SMR/smr_amain/glitched_pda" }
 local NAME_PATH = "gameplay/general/player_name"
 
-local function make_world(role, index, saved, stash, adapter_first)
+-- machine: the fake_sync machine of the process (coop.sync), the same one again for a level load
+local function make_world(role, index, saved, machine, adapter_first)
 	local W = setmetatable({}, { __index = _G })
 	local mirror = role == "coop_client" or role == "srv_player"
 	W._G, W.role, W.NOW = W, role, 100000
-	W.cbs, W.handlers, W.commands, W.logs, W.stash, W.outbox = {}, {}, {}, {}, stash or {}, {}
+	W.cbs, W.handlers, W.commands, W.logs, W.outbox = {}, {}, {}, {}, {}
+	W.machine = machine or fake_sync.single()
 	W.data = saved or { options = {}, mcm = {} }
 	for _, p in ipairs(PERSONAL) do
 		if not saved then W.data[p[1]][p[2]] = tostring(p[index + 2]) end
@@ -80,8 +83,7 @@ local function make_world(role, index, saved, stash, adapter_first)
 		is_map_server = function() return W.role == "srv_map" end,
 		is_dedicated = function() return W.role == "srv_world" end,
 		is_live = function() return W.role ~= "none" end,
-		stash_get = function(k) return W.stash[k] end,
-		stash_set = function(k, v) W.stash[k] = v; return true end,
+		sync = W.machine.sync,
 		send_event = function(name, payload, target)
 			W.outbox[#W.outbox + 1] = { name = name, payload = payload, target = target }
 			return true
@@ -254,7 +256,7 @@ local function make_world(role, index, saved, stash, adapter_first)
 		return o
 	end
 	W.new_menu = function(store)
-		local menu = { controls = {}, _Cap = {}, descs = {}, Register = function(self, c, id) self.controls[id] = c end,
+		local menu = { controls = {}, _Cap = {}, _Input = {}, descs = {}, Register = function(self, c, id) self.controls[id] = c end,
 			AddCallback = function(self, id, event, cb, ctx)
 				if event == W.ui_events.EDIT_TEXT_COMMIT then self.last_input = id; self.controls[id].commit = function() cb(ctx) end end
 			end,
@@ -287,6 +289,8 @@ local function make_world(role, index, saved, stash, adapter_first)
 	end
 	module(W, "coop_util", read("gamedata/scripts/coop_util.script"))
 	module(W, "coop_mods_core", read(assert(our_file("scripts", "coop_mods_core.script"))))
+	dofile("tests/lua/support/option_decls.lua").use(module(W, "coop_option_class", read("gamedata/scripts/coop_option_class.script")))
+	module(W, "coop_option_choice", read("gamedata/scripts/coop_option_choice.script"))
 	module(W, "coop_settings", read("gamedata/scripts/coop_settings.script")).on_game_start()
 	local function adapter()
 		if ADAPTER then module(W, "coop_settings_mods", ADAPTER).on_game_start() end
@@ -408,36 +412,40 @@ for _, role in ipairs(roles) do
 	end
 end
 
--- Use real settings requests and snapshot/delta generation. Transport is stubbed at send_event.
+-- The real settings scope of coop.sync: the authority shares, fake_sync delivers, the clients read it at their tick.
+local function share(authority, clients)
+	authority.NOW = authority.NOW + 3500
+	authority.SendScriptCallback("actor_on_update")
+	fake_sync.pump()
+	for _, W in ipairs(clients) do
+		W.NOW = W.NOW + 3500
+		W.SendScriptCallback("actor_on_update")
+	end
+end
+
 local function settings_pair(authority, clients, mode)
 	authority.data.mcm["drx_da/electric_field_modifier"] = "0"
-	for peer, W in pairs(clients) do
-		W.SendScriptCallback("actor_on_update")
-		local request = W.outbox[1]
-		expect(W, request and request.name == "coop_set_req" and request.target == 0, mode .. " requests settings from peer zero")
-		authority.handlers[request.name](request.payload, peer)
-		for _, msg in ipairs(authority.outbox) do
-			if msg.target == peer then
-				local fields = DECODE(msg.payload)
-				for _, p in ipairs(PERSONAL) do
-					local prefix = p[1] == "mcm" and "m|" or "o|"
-					expect(W, fields[prefix .. p[2]] == nil, mode .. " snapshot excludes " .. p[2])
-				end
-				W.handlers[msg.name](msg.payload, 0)
-			end
+	share(authority, clients)
+	local fields = {}
+	for key, t in pairs(authority.machine.sync.keys("session", "settings.")) do
+		local src = key:match("^settings%.(%a)%.")
+		for path in pairs(t) do fields[src .. "|" .. path] = true end
+	end
+	for _, W in ipairs(clients) do
+		for _, p in ipairs(PERSONAL) do
+			local prefix = p[1] == "mcm" and "m|" or "o|"
+			expect(W, fields[prefix .. p[2]] == nil, mode .. " snapshot excludes " .. p[2])
 		end
+		expect(W, #W.outbox == 0, mode .. " asks for no settings (coop.sync carries them)")
 		expect(W, W.drx_da_main.cache().electric_field_modifier == 0, mode .. " DAO join refresh")
 	end
-	local before = #authority.outbox
+	local before = authority.machine.stats.lua_sets
 	authority.data.mcm["drx_da/electric_field_modifier"] = "0.7"
-	authority.coop.players = function() return { {}, {} } end
 	authority.SendScriptCallback("on_option_change")
-	authority.SendScriptCallback("actor_on_update")
-	expect(authority, #authority.outbox == before + 1, mode .. " authority broadcasts one settings delta")
-	local delta = authority.outbox[before + 1]
-	expect(authority, delta and delta.target == -1, mode .. " settings delta goes to all world clients")
-	for _, W in pairs(clients) do
-		if delta then W.handlers[delta.name](delta.payload, 0) end
+	share(authority, clients)
+	expect(authority, authority.machine.stats.lua_sets == before + 1, mode .. " authority sets the one changed key")
+	expect(authority, #authority.outbox == 0, mode .. " authority sends no settings message of its own")
+	for _, W in ipairs(clients) do
 		expect(W, W.drx_da_main.cache().electric_field_modifier == 0.7, mode .. " DAO delta refresh")
 		if W.coop_mode.is_player_mirror() then
 			expect(W, W.DAO_WORLD == 0, mode .. " DAO refresh does not run world behavior on mirrors")
@@ -476,7 +484,7 @@ local function player_settings(role, A, B, mode)
 		if card.callbacks.coop_settings_save_rate then card.callbacks.coop_settings_save_rate() end
 		card.check_increasing:SetCheck(i == 2)
 		if card.callbacks.coop_settings_increasing then card.callbacks.coop_settings_increasing() end
-		local L = make_world(role, i, W.data, W.stash)
+		local L = make_world(role, i, W.data, W.machine)
 		L.SendScriptCallback("actor_on_first_update")
 		for _, p in ipairs(PERSONAL) do
 			local getter = p[1] == "mcm" and L.ui_mcm.get or L.ui_options.get
@@ -486,7 +494,7 @@ local function player_settings(role, A, B, mode)
 		L.npe_director.set_deck({ id = deck_id, module = deck_id, sets = { ammo = loaded_set } })
 		L.SendScriptCallback("on_option_change")
 		expect(L, loaded_set.played == (i == 1), mode .. " NPE loads the saved local flag in a fresh Lua state")
-		expect(L, L.drx_da_main.cache().electric_field_modifier == 0.7, mode .. " DAO stash refresh on level load")
+		expect(L, L.drx_da_main.cache().electric_field_modifier == 0.7, mode .. " DAO refresh from the settings scope on level load")
 		local card_after = L.new_card()
 		expect(L, card_after.check_save_rate:GetCheck() == (i == 1) and card_after.check_increasing:GetCheck() == (i == 2),
 			mode .. " MTOP preferences stay independent after reload")
@@ -521,18 +529,20 @@ for _, role in ipairs(modes.names()) do
 	if role == "hostplay" or role == "srv_world" then
 		local mode = role == "hostplay" and "Co-op" or "Server"
 		local player = role == "hostplay" and "coop_client" or "srv_player"
-		local authority = make_world(role, 1)
-		local A, B = make_world(player, 1, nil, nil, true), make_world(player, 2)
+		local am, ma, mb = fake_sync.machines(3)
+		local authority = make_world(role, 1, nil, am)
+		local A, B = make_world(player, 1, nil, ma, true), make_world(player, 2, nil, mb)
 		settings_pair(authority, { A, B }, mode)
 		player_settings(player, A, B, mode)
 		modded_exes_menu(A)
 	elseif role == "srv_map" then
-		local authority = make_world("srv_world", 1)
-		local A, B = make_world("srv_map", 1), make_world("srv_map", 2)
-		settings_pair(authority, { [0x101] = A, [0x102] = B }, "Server bridges")
-		local reloaded = make_world("srv_map", 1, A.data, A.stash)
+		local am, ma, mb = fake_sync.machines(3)
+		local authority = make_world("srv_world", 1, nil, am)
+		local A, B = make_world("srv_map", 1, nil, ma), make_world("srv_map", 2, nil, mb)
+		settings_pair(authority, { A, B }, "Server bridges")
+		local reloaded = make_world("srv_map", 1, A.data, A.machine)
 		expect(reloaded, reloaded.drx_da_main.cache().electric_field_modifier == 0.7 and reloaded.DAO_WORLD == 0,
-			"Server map Lua reload refreshes DAO from its settings stash without the world callback")
+			"Server map Lua reload refreshes DAO from the settings scope without the world callback")
 	end
 end
 

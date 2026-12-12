@@ -10,8 +10,10 @@
 #   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Role host -Label new [-Guest] [-Move] [-Lua] [-Items] [-Exe <exe in the stand>]
 #   powershell -ExecutionPolicy Bypass -File tools\stand\perf_single.ps1 -Summarize <log>[,<log>...]   one line per run
 #   ... -Summarize <log> -Role solo|host [-WindowS <s>] [-Port <p>] [-Lua] [-Items]   also checks it as a run's log (PASS/FAIL)
+#   ... -FrameSeries uses the same isolated arguments for 120 s of engine start periods.
 #   ... -FramePair -Stand <isolated stand> -Exe <DX12 exe in a separate stand folder> -Role solo|host -OutDir <outside stand>
 #       One process, one Lua report and one frame CSV. Use a fresh -Label for each attempt.
+#       Add -LuaRegistrationScript drx_da_main to split that script's routed callbacks and timers.
 #       -StartTimeoutS covers startup and capture. Recover with the same -Stand and -OutDir and -RecoverOnly.
 #       frames_<Label>_<Role> keeps game.log, the original CSV, selected.csv and rank.txt.
 #   -DryRun prints the plan and writes nothing; -RecoverOnly puts back what a broken run left in the stand (no game running).
@@ -39,7 +41,9 @@ param(
     [switch]$RecoverOnly,
     [string]$Summarize = '',               # with -Role also the check of a run: its role, keys and the whole window
     [ValidatePattern('^[A-Za-z0-9_.*-]+$')][string[]]$AlsoGuard = @(), # more process names that count as a game (tests)
-    [switch]$FramePair
+    [switch]$FrameSeries,
+    [switch]$FramePair,
+    [ValidatePattern('\A(?-i:[a-z_][a-z0-9_]{0,63})\z')][string]$LuaRegistrationScript
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\stand_common.ps1')  # Write-Stand*, Copy-Stand*, Remove-Stand*: never write through a hard link
@@ -426,13 +430,17 @@ function Close-PerfRun([Diagnostics.Process]$Game, [bool]$Installed, [string]$St
 if ($MyInvocation.InvocationName -eq '.') { return }  # dot-sourced by its tests: the functions only, nothing runs
 
 try {
-    if ($FramePair) {
+    if ($FrameSeries -and $FramePair) { throw 'choose one frame capture mode' }
+    if ($LuaRegistrationScript -and !$FramePair) { throw '-LuaRegistrationScript requires -FramePair' }
+    $captureFrames = $FramePair -or $FrameSeries
+    if ($FrameSeries) { $FrameAnalyzer = Join-Path $script:Root 'tests\tools\dx12_series.py' }
+    if ($captureFrames) {
         if (!$PSBoundParameters.ContainsKey('Stand') -or !$Stand -or !$Exe -or !$OutDir) {
-            throw '-FramePair requires explicit -Stand, -Exe and -OutDir'
+            throw 'Frame capture requires explicit -Stand, -Exe and -OutDir'
         }
         if ($Guest -or $Move -or $Lua -or $Items -or $Summarize -or $RecoverOnly -or
             $PSBoundParameters.ContainsKey('WindowS') -or $args.Count) {
-            throw '-FramePair accepts one solo or host process without sample or summary options'
+            throw 'Frame capture accepts one solo or host process without sample or summary options'
         }
     }
     if ($Guest -and $Role -ne 'host') { throw '-Guest requires -Role host' }
@@ -466,7 +474,7 @@ try {
     }
     if (-not $Role) { throw '-Role solo | host is required' }
 
-    if ($FramePair) {
+    if ($captureFrames) {
         $frameRun = "frames_$($Label)_$($Role.ToLowerInvariant())"
         $archive = Join-Path $OutDir $frameRun
         Assert-FramePlan $Stand $OutDir (Get-StandFullPath $Exe) $archive
@@ -499,7 +507,9 @@ try {
     }
     $hostKeys = if ($Role -eq 'host') { " -coop_nick perf_host -coop_host $Port" } else { '' }
     $keys = ' -coop_perf' + $(if ($Lua) { ' -coop_perf_lua' } else { '' }) + $(if ($Items) { ' -coop_perf_items' } else { '' })
-    if ($FramePair) { $keys += ' -coop_perf_frames' }
+    if ($FrameSeries) { $keys += ' -coop_perf_series' }
+    elseif ($FramePair) { $keys += ' -coop_perf_frames' }
+    if ($LuaRegistrationScript) { $keys += " -coop_perf_registrations=$LuaRegistrationScript" }
     if ($Move) { $keys += ' -coop_perf_move' }
     if ($Guest) { $keys += ' -coop_perf_wait_peer' }
     $arguments = "-fsltx $FsName$hostKeys -silent_error_mode$(if ($NoSound) { ' -nosound' } else { '' })$keys -start server(all/single/alife/new) client(localhost)"
@@ -511,11 +521,12 @@ try {
         args = $arguments; map = $Map; faction = $Faction; window_s = $WindowS; samples = $Need; settings = ($settings -join '; ')
         log = $log; log_copy = $logCopy
     }
-    if ($FramePair) {
+    if ($captureFrames) {
         $plan.Remove('samples')
         $plan.Remove('window_s')
         $plan.log_copy = Join-Path $archive 'game.log'
         $plan.analysis = "$FrameAnalyzer <saved CSV> selected.csv --rank --lua-log game.log --require-pair"
+        if ($FrameSeries) { $plan.analysis = "$FrameAnalyzer <saved CSV> (120 s engine periods)" }
     }
     if ($Guest) {
         $guestArgs = "-fsltx $GuestFsName -coop_nick perf_guest -coop_autochoose $Faction -coop_connect 127.0.0.1:$Port -silent_error_mode$(if ($NoSound) { ' -nosound' }) -coop_perf"
@@ -554,7 +565,7 @@ try {
         $ours = if ($Items) { $Probes } else { @($Probes[0]) }
         $record += @($ours | ForEach-Object { "probe=$(Join-Path $scripts $_)|$(Get-PerfFileHash (Join-Path $PSScriptRoot $_))" })
         if ($Guest) { $record += "guest_label=$Label" }
-        if ($FramePair) { $record += "frame_run=$frameRun" }
+        if ($captureFrames) { $record += "frame_run=$frameRun" }
         Write-StandLines -Path $pending -Lines $record -Encoding $utf8
         $installed = $true
         New-PerfOwnedDir $data
@@ -607,8 +618,8 @@ try {
                 throw "guest did not reach live in $StartTimeoutS s"
             }
         }
-        if ($FramePair) {
-            Wait-FramePair $log $game $StartTimeoutS
+        if ($captureFrames) {
+            Wait-FramePair $log $game $StartTimeoutS -Series:$FrameSeries
             if ($Role -eq 'host' -and !(Get-NetUDPEndpoint -LocalPort $Port -OwningProcess $game.Id -ErrorAction SilentlyContinue)) {
                 throw "the host has no session on UDP $Port"
             }
@@ -633,7 +644,7 @@ try {
         $hadHostLog = Test-Path -LiteralPath $log -PathType Leaf
         $hadGuestLog = $Guest -and (Test-Path -LiteralPath $clientProfile.log -PathType Leaf)
         $failures = @(Close-PerfRun $game $installed $Stand $OutDir $pending $options $scripts -GuestGame $guestGame)
-        if (!$FramePair) {
+        if (!$captureFrames) {
             # Guest recovery archives both logs before removing the profiles.
             $available = if ($Guest) { $hadHostLog -and $game -and -not $failures -and (Test-Path -LiteralPath $logCopy -PathType Leaf) }
                          else { Test-Path -LiteralPath $log -PathType Leaf }
@@ -652,7 +663,7 @@ try {
         if ($failures) { $why = (@($why) + $failures | Where-Object { $_ }) -join '; ' }
     }
     if ($why) { throw $why }
-    if ($FramePair) { Complete-FramePair $archive $log $game.Id $arguments }
+    if ($captureFrames) { Complete-FramePair $archive $log $game.Id $arguments -Series:$FrameSeries -RegistrationScript $LuaRegistrationScript }
     Write-Host 'perf_single: PASS'
 }
 catch {

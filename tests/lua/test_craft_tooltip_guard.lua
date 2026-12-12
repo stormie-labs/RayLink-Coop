@@ -5,6 +5,8 @@
 --   zzz_craft_use_in_tooltip_mcm.script:288: attempt to index upvalue 'ini_craft' (a nil value)
 -- (its own try() prints it). coop_mods_guard fills the two locals with the very ini files on_game_start opens, before the
 -- mod's Update reads them, whichever of the two wraps UIInfoItem.Update last.
+-- A later release wraps Update in its on_game_start, right after it opens the two files: before the world the stock
+-- tooltip runs alone and shows no recipe; the guard has nothing to fill there and stays harmless.
 MODE = "client"
 dofile("tests/lua/support/stubs_mods.lua")
 dofile("tests/lua/support/mod_source.lua")
@@ -49,6 +51,7 @@ local function fresh(order)
 	end
 	is_not_empty = function(t) return next(t) ~= nil end
 	utils_xml = { sync_cursor = function() end }
+	ui_inventory = { show_full_stats = false } -- a release's Update reads whether the inventory shows the full stats
 	local stock = { n = 0 }
 	utils_ui = { UIInfoItem = {
 		__init = function() end,
@@ -83,9 +86,13 @@ local function info()
 	function i:AddRecipesContainer(_, t) self.recipes_shown = t end
 	function i:Sync_Finale() end
 	function i:SyncRecipesText() end
-	i.frame = { GetHeight = function() return 100 end }
+	i.frame = { GetHeight = function() return 100 end, GetWidth = function() return 400 end }
 	i.stats_dialog = { IsShown = function() return false end }
 	i.recipes = { IsShown = function() return true end }
+	-- a release that lays the containers out under the lowest element of the left column asks for these
+	function i:GetType() return "misc" end
+	i.desc = { GetWndPos = function() return { x = 0, y = 0 } end, GetHeight = function() return 20 end }
+	i.cooking = { IsShown = function() return false end }
 	return i
 end
 
@@ -98,17 +105,24 @@ for _, order in ipairs({ "mod first", "guard first" }) do
 	utils_ui.UIInfoItem.Update(i, nil, "prt_i_x")
 	check(not logged("ini_craft") and not logged("ini_cook"), order .. ": no nil ini_craft / ini_cook before the world")
 	check(stock.n == 1, order .. ": the stock tooltip still runs once")
-	check(i.recipes_shown[1] == "prt_glue", order .. ": the recipe of the item is shown (" .. tostring(i.recipes_shown[1]) .. ")")
-	local both = table.concat(OPENED, "|")
-	check(both:find("items" .. BS .. "settings" .. BS .. "craft.ltx", 1, true) and both:find("items" .. BS .. "settings" .. BS .. "cook.ltx", 1, true),
-		order .. ": the files the mod's on_game_start opens (" .. both .. ")")
+	local at_load = rawget(mod, "og_info_item_update") ~= nil -- the release replaces Update at its load
+	if at_load then
+		check(i.recipes_shown[1] == "prt_glue", order .. ": the recipe of the item is shown (" .. tostring(i.recipes_shown[1]) .. ")")
+		local both = table.concat(OPENED, "|")
+		check(both:find("items" .. BS .. "settings" .. BS .. "craft.ltx", 1, true) and both:find("items" .. BS .. "settings" .. BS .. "cook.ltx", 1, true),
+			order .. ": the files the mod's on_game_start opens (" .. both .. ")")
+	else
+		check(i.recipes_shown[1] == nil, order .. ": a release that wraps Update in its on_game_start shows no recipe before it")
+	end
 	-- the world: the mod's on_game_start opens its own; nothing is opened again
 	ui_item = { build_desc_footer = function() end }
 	ui_itm_details = { UIItemSheet = { Reset = function() end } }
 	mod.on_game_start()
 	local n = #OPENED
-	utils_ui.UIInfoItem.Update(info(), nil, "prt_i_x")
+	local loaded = info()
+	utils_ui.UIInfoItem.Update(loaded, nil, "prt_i_x")
 	check(#OPENED == n and not logged("ini_craft"), order .. ": in a loaded game the mod's own files are used")
+	check(loaded.recipes_shown[1] == "prt_glue", order .. ": in a loaded game the recipe of the item is shown")
 end
 
 -- without the mod: nothing is wrapped

@@ -1,7 +1,7 @@
 // Anomaly Coop unit tests: personal map zones (xrCoop/coop_local_zones.h). A script_zone a client's script creates without
 // a parent (Personal Adjustable Waypoint: the zone behind every pin and every right click on the PDA map) exists on that
 // machine only, under an id the host lent it (coop_id_lease.h ClientPool). The book hands the ids out, keeps some of the
-// lease for items, and takes an id back into the pool when the zone is released.
+// lease for items, tells the host which ids it took (IdLeaseKeep) and keeps a released zone's id for the next zone.
 #include "test_util.h"
 
 #include "coop_id_lease.h"
@@ -128,26 +128,28 @@ TEST(zones_an_empty_pool_gives_nothing)
 	CHECK_EQ(exact.size(), zones::kKeepForItems);
 }
 
-TEST(zones_a_released_zone_gives_its_id_back_to_the_pool)
+TEST(zones_a_released_zone_keeps_its_id_for_the_next_zone)
 {
 	lease::ClientPool pool = pool_of(20);
 	zones::Book book;
 	const uint16_t id = book.issue(pool);
+	CHECK((book.take_unsent(lease::kMaxIdsPerMsg) == std::vector<uint16_t>{id})); // told to the host once (IdLeaseKeep)
 	std::vector<uint16_t> reserved;
-	const zones::Fate fate = book.retire(pool, id, [&reserved](uint16_t i) { reserved.push_back(i); return true; });
-	CHECK(fate == zones::Fate::Pool);
-	CHECK_EQ(reserved.size(), size_t(1)); // it is reserved again in the generator before it is the pool's
+	const zones::Fate fate = book.retire(id, [&reserved](uint16_t i) { reserved.push_back(i); return true; });
+	CHECK(fate == zones::Fate::Spare);
+	CHECK_EQ(reserved.size(), size_t(1)); // it is reserved again in the generator before it waits for a zone
 	CHECK_EQ(reserved.front(), id);
-	CHECK(pool.has(id));
+	CHECK(!pool.has(id)); // not the items': the host keeps it for our zones, out of the lease
 	CHECK(!book.has(id));
-	CHECK_EQ(pool.size(), size_t(20));
-	CHECK_EQ(book.size(), size_t(0));
-	// the id is the last of the pool now: first in, first out
-	std::vector<uint16_t> order;
-	for (uint16_t t = 0; (t = pool.take()) != lease::kNoId;)
-		order.push_back(t);
-	REQUIRE(order.size() == 20);
-	CHECK_EQ(order.back(), id);
+	CHECK(book.spare_has(id));
+	CHECK_EQ(book.kept(), size_t(1));
+	CHECK_EQ(pool.size(), size_t(19));
+	// the next zone takes it before any id of the pool, and the host hears nothing of it
+	CHECK_EQ(book.issue(pool), id);
+	CHECK_EQ(pool.size(), size_t(19));
+	CHECK(book.take_unsent(lease::kMaxIdsPerMsg).empty());
+	CHECK_EQ(book.stats().reused, uint64_t(1));
+	CHECK_EQ(book.stats().reported, uint64_t(1));
 }
 
 TEST(zones_an_id_that_is_not_a_zones_goes_nowhere)
@@ -157,30 +159,29 @@ TEST(zones_an_id_that_is_not_a_zones_goes_nowhere)
 	const uint16_t id = book.issue(pool);
 	int asked = 0;
 	const auto counting = [&asked](uint16_t) { ++asked; return true; };
-	CHECK(book.retire(pool, 999, counting) == zones::Fate::NotOurs); // an id nobody leased
-	CHECK(book.retire(pool, 0, counting) == zones::Fate::NotOurs); // the actor
-	CHECK(book.retire(pool, lease::kNoId, counting) == zones::Fate::NotOurs);
-	CHECK(book.retire(pool, 302, counting) == zones::Fate::NotOurs); // in the pool, not issued
+	CHECK(book.retire(999, counting) == zones::Fate::NotOurs); // an id nobody leased
+	CHECK(book.retire(0, counting) == zones::Fate::NotOurs); // the actor
+	CHECK(book.retire(lease::kNoId, counting) == zones::Fate::NotOurs);
+	CHECK(book.retire(302, counting) == zones::Fate::NotOurs); // in the pool, not issued
 	CHECK_EQ(asked, 0); // nothing was reserved for them
 	CHECK_EQ(pool.size(), size_t(19));
-	CHECK(book.retire(pool, id, counting) == zones::Fate::Pool);
-	CHECK(book.retire(pool, id, counting) == zones::Fate::NotOurs); // a second release of the same zone changes nothing
+	CHECK(book.retire(id, counting) == zones::Fate::Spare);
+	CHECK(book.retire(id, counting) == zones::Fate::NotOurs); // a second release of the same zone changes nothing
 	CHECK_EQ(asked, 1);
-	CHECK_EQ(pool.size(), size_t(20));
-	std::set<uint16_t> unique;
-	for (uint16_t t = 0; (t = pool.take()) != lease::kNoId;)
-		unique.insert(t);
-	CHECK_EQ(unique.size(), size_t(20)); // no id twice in the pool
+	CHECK_EQ(book.spare(), size_t(1)); // no id twice among the spares
+	CHECK_EQ(pool.size(), size_t(19));
 }
 
-TEST(zones_an_id_the_generator_will_not_reserve_is_lost_not_pooled)
+TEST(zones_an_id_the_generator_will_not_reserve_is_lost_not_kept)
 {
 	lease::ClientPool pool = pool_of(20);
 	zones::Book book;
 	const uint16_t id = book.issue(pool);
-	CHECK(book.retire(pool, id, reserve_no) == zones::Fate::Lost);
+	CHECK(book.retire(id, reserve_no) == zones::Fate::Lost);
 	CHECK(!pool.has(id)); // somebody else holds it here: never lent out again
 	CHECK(!book.has(id));
+	CHECK(!book.spare_has(id));
+	CHECK_EQ(book.kept(), size_t(0));
 	CHECK_EQ(pool.size(), size_t(19));
 	CHECK_EQ(book.stats().lost, uint64_t(1));
 }
@@ -190,6 +191,7 @@ TEST(zones_made_and_released_again_and_again_do_not_use_the_lease_up)
 	lease::ClientPool pool = pool_of(lease::kLeaseSize);
 	zones::Book book;
 	std::vector<uint16_t> alive;
+	size_t told = 0;
 	for (int round = 0; round < 1000; ++round)
 	{
 		const uint16_t id = book.issue(pool);
@@ -197,28 +199,52 @@ TEST(zones_made_and_released_again_and_again_do_not_use_the_lease_up)
 		alive.push_back(id);
 		if (alive.size() > 5) // a few pins at a time, the oldest goes
 		{
-			CHECK(book.retire(pool, alive.front(), reserve_ok) == zones::Fate::Pool);
+			CHECK(book.retire(alive.front(), reserve_ok) == zones::Fate::Spare);
 			alive.erase(alive.begin());
 		}
+		told += book.take_unsent(lease::kMaxIdsPerMsg).size();
 	}
 	CHECK_EQ(book.size(), alive.size());
-	CHECK_EQ(pool.size() + book.size(), lease::kLeaseSize); // every id is somewhere, none given back to the host
+	CHECK_EQ(book.kept(), size_t(6)); // the most alive at once: the spares serve every later zone
+	CHECK_EQ(told, size_t(6)); // the host kept six ids, never more
+	CHECK_EQ(pool.size() + book.kept(), lease::kLeaseSize); // every id is somewhere, none given back to the host
 	CHECK_EQ(book.stats().issued, uint64_t(1000));
 	CHECK_EQ(book.stats().refused, uint64_t(0));
 	CHECK_EQ(book.stats().lost, uint64_t(0));
 }
 
-TEST(zones_an_id_of_a_zone_that_was_not_made_is_the_callers)
+TEST(zones_keep_at_most_kMaxKeptIds)
+{
+	lease::ClientPool pool = pool_of(lease::kMaxKeptIds + 50);
+	zones::Book book;
+	size_t made = 0;
+	while (book.issue(pool) != zones::kNoId)
+		++made;
+	CHECK_EQ(made, lease::kMaxKeptIds); // the host keeps no more for one player: the next pin answers nil
+	CHECK_EQ(pool.size(), size_t(50));
+	CHECK_EQ(book.stats().refused, uint64_t(1));
+	CHECK_EQ(book.take_unsent(1000).size(), lease::kMaxKeptIds);
+}
+
+TEST(zones_an_id_of_a_zone_that_was_not_made)
 {
 	lease::ClientPool pool = pool_of(20);
 	zones::Book book;
+	// the host was not told of it yet: it is still the lease's, the caller returns it there
 	const uint16_t id = book.issue(pool);
-	CHECK(book.cancel(id));
+	CHECK(book.cancel(id, reserve_ok) == zones::Fate::Lease);
 	CHECK(!book.has(id));
-	CHECK(!pool.has(id)); // neither the book's nor the pool's: the caller decides (pool, or the host)
-	CHECK(!book.cancel(id));
-	CHECK(!book.cancel(500));
-	CHECK(book.retire(pool, id, reserve_ok) == zones::Fate::NotOurs);
+	CHECK(!pool.has(id));
+	CHECK(book.take_unsent(lease::kMaxIdsPerMsg).empty());
+	CHECK_EQ(book.kept(), size_t(0));
+	CHECK(book.cancel(id, reserve_ok) == zones::Fate::NotOurs);
+	CHECK(book.cancel(500, reserve_ok) == zones::Fate::NotOurs);
+	CHECK(book.retire(id, reserve_ok) == zones::Fate::NotOurs);
+	// told already: the host keeps it for us, so it waits for the next zone
+	const uint16_t told = book.issue(pool);
+	CHECK_EQ(book.take_unsent(lease::kMaxIdsPerMsg).size(), size_t(1));
+	CHECK(book.cancel(told, reserve_ok) == zones::Fate::Spare);
+	CHECK(book.spare_has(told));
 }
 
 TEST(zones_a_new_world_forgets_them)
@@ -226,13 +252,31 @@ TEST(zones_a_new_world_forgets_them)
 	lease::ClientPool pool = pool_of(20);
 	zones::Book book;
 	const uint16_t a = book.issue(pool);
+	const uint16_t b = book.issue(pool);
+	book.take_unsent(lease::kMaxIdsPerMsg);
+	CHECK(book.retire(b, reserve_ok) == zones::Fate::Spare);
 	book.issue(pool);
 	book.clear();
-	pool.clear(); // the ids went with the old generator (client_pump: lease_sync_world_locked)
+	pool.clear(); // the ids went with the old generator (client_pump: lease_sync_world_locked), the host voided our kept ids
 	CHECK_EQ(book.size(), size_t(0));
+	CHECK_EQ(book.spare(), size_t(0));
+	CHECK_EQ(book.kept(), size_t(0));
+	CHECK(book.take_unsent(lease::kMaxIdsPerMsg).empty()); // nothing of the old world is told to the new one
 	CHECK(!book.has(a));
-	CHECK(book.retire(pool, a, reserve_ok) == zones::Fate::NotOurs); // a release of a zone of the old world
+	CHECK(book.retire(a, reserve_ok) == zones::Fate::NotOurs); // a release of a zone of the old world
 	CHECK_EQ(pool.size(), size_t(0));
+}
+
+TEST(zones_a_zone_forgotten_with_its_world_is_not_told)
+{
+	lease::ClientPool pool = pool_of(20);
+	zones::Book book;
+	const uint16_t id = book.issue(pool);
+	CHECK(book.forget(id));
+	CHECK(!book.forget(id));
+	CHECK(!book.has(id) && !book.spare_has(id));
+	CHECK(book.take_unsent(lease::kMaxIdsPerMsg).empty());
+	CHECK_EQ(book.kept(), size_t(0));
 }
 
 // ---------------------------------------------------------------- the engine's release of a zone (report #859)
@@ -294,7 +338,7 @@ TEST(zones_a_release_while_the_world_goes_is_retired_quietly)
 	const size_t close = code.find('}', going);
 	REQUIRE(close != std::string::npos);
 	const std::string branch = code.substr(going, close - going);
-	CHECK(branch.find("g_zones.cancel(id)") != std::string::npos); // out of the book: its id goes with that world's pool
+	CHECK(branch.find("g_zones.forget(id)") != std::string::npos); // out of the book: its id goes with that world's pool
 	CHECK(branch.find("++g_lc.zones_left") != std::string::npos);
 	CHECK(branch.find("return true;") != std::string::npos); // handled: no stock release
 	CHECK(branch.find("Msg(") == std::string::npos); // no line

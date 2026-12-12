@@ -81,10 +81,36 @@ def shader_span(prepared: Mark, observed: Mark) -> tuple[float | None, float | N
     return sample_ms(prepared, observed, begin), (end - begin) * 1000 / observed.freq, gap
 
 
+def screen_input_clear(marks: list[Mark], request: int | None) -> tuple[float | None, float | None]:
+    """Time the global flag at the last screen release. This cannot prove usable or displayed input."""
+    release_index = next((i for i in reversed(range(len(marks))) if marks[i].event == "hold_released"), None)
+    if release_index is None:
+        return None, None
+    release = marks[release_index]
+    if release.reason == "screen":
+        # The flag was already clear when the screen emitted this event.
+        clear = release.qpc
+    elif release.reason == "script_locked":
+        for mark in marks[release_index + 1:]:
+            if mark.epoch != release.epoch or mark.event in ("prepared", "input_locked"):
+                return None, None
+            if mark.event == "input_unlocked":
+                if mark.reason != "script":
+                    return None, None
+                clear = mark.qpc
+                break
+        else:
+            return None, None
+    else:
+        return None, None
+    elapsed = None if request is None or request > clear else (clear - request) * 1000 / release.freq
+    return elapsed, (clear - release.qpc) * 1000 / release.freq
+
+
 def report(marks: list[Mark]) -> dict:
     first = marks[0]
     request = next((m.qpc for m in marks if m.event == "request"), None)
-    ended = None
+    ended = end_epoch = movement = None
     locked = None
     held = 0
     paired = False
@@ -126,6 +152,10 @@ def report(marks: list[Mark]) -> dict:
         if m.event in ("live", "host_arrived", "refused", "cancelled") and ended is None:
             outcome = m.event
             ended = m.qpc
+            end_epoch = m.epoch
+        if (m.event == "movement_edge" and m.reason == "actor_state" and movement is None
+                and outcome in ("live", "host_arrived") and m.epoch == end_epoch):
+            movement = m.qpc
         events.append(dict(event=m.event, reason=m.reason, epoch=m.epoch, qpc=m.qpc,
                            from_request_ms=None if request is None else (m.qpc - request) * 1000 / m.freq))
         if m.collision_ready_qpc:
@@ -138,10 +168,16 @@ def report(marks: list[Mark]) -> dict:
             events[-1]["shader_table_begin_qpc"] = m.shader_table_begin_qpc
         if m.shader_table_end_qpc:
             events[-1]["shader_table_end_qpc"] = m.shader_table_end_qpc
+    screen_clear_ms, script_tail_ms = screen_input_clear(marks, request)
     complete_holds = paired and not missing_edge and locked is None
     elapsed = None
     if request is not None and ended is not None and ended >= request:
         elapsed = (ended - request) * 1000 / first.freq
+    request_motion_ms = outcome_motion_ms = None
+    if movement is not None and ended is not None:
+        outcome_motion_ms = (movement - ended) * 1000 / first.freq
+        if request is not None and request <= ended:
+            request_motion_ms = (movement - request) * 1000 / first.freq
     return dict(pid=first.pid, seq=first.seq, mode=first.mode, role=first.role, freq=first.freq,
                 outcome=outcome, request_to_outcome_ms=elapsed,
                 request_to_live_ms=elapsed if outcome == "live" else None,
@@ -150,6 +186,8 @@ def report(marks: list[Mark]) -> dict:
                 prepared_to_shader_table_begin_ms=shader_start_ms, shader_table_ms=shader_ms,
                 shader_table_end_to_geometry_files_ms=shader_gap_ms,
                 prepared_to_local_ready_ms=local_ready_ms, prepared_to_host_enter_ms=host_enter_ms,
+                request_to_movement_edge_ms=request_motion_ms, outcome_to_movement_edge_ms=outcome_motion_ms,
+                request_to_screen_input_clear_ms=screen_clear_ms, screen_script_tail_ms=script_tail_ms,
                 observed_locked_ms=held * 1000 / first.freq if complete_holds else None, events=events)
 
 

@@ -178,25 +178,47 @@ function ops.give(tm, id, t, from)
 		return false
 	end
 	local got_vars = {}
-	local vars = {}
-	if type(t.v) == "string" then
-		for k, v in pairs(unpack_payload(t.v)) do
-			if is_task_key(k, id) and var_value_ok(v) then vars[k] = v end
+	local own, put, gbt, drop, board_offer
+	local giver, bt = t.g, t.bt -- object ids host_on_request checked (host.obj_id)
+	-- A bounty card of his board: the vars are the decider's own offer that card showed (coop_quests_offer.board_bounty_offer),
+	-- whatever offer of that NPC came after it; his machine sends none of them.
+	if t.board_bounty == true then
+		local qo, offered = rawget(_G, "coop_quests_offer"), nil
+		if qo then offered, board_offer = qo.board_bounty_offer(from, giver, id, bt, t.board_level, t.board_faction) end
+		if not coop_trust.guard("task_board_bounty", offered ~= nil and var_value_ok(offered[id]),
+			"#%s: give '%s': no board offer of target %s (%s, %s) by NPC %s", tostring(from), id, tostring(bt),
+			tostring(t.board_faction), tostring(t.board_level), tostring(giver)) then
+			return false
 		end
+		own, put, drop = {}, {}, {}
+		for k, v in pairs(offered) do
+			if is_task_key(k, id) and var_value_ok(v) then own[k], put[k] = true, v end
+		end
+	else
+		local vars = {}
+		if type(t.v) == "string" then
+			for k, v in pairs(unpack_payload(t.v)) do
+				if is_task_key(k, id) and var_value_ok(v) then vars[k] = v end
+			end
+		end
+		host.his_vars(id, vars)
+		-- the vars of the give the host runs are its facts (coop_quests_trust.note_own),
+		-- as far as they are what the host offered him (host.give_offer, check task_give_offer); the bounty target
+		-- too, only the offers of his giver, and with no offer, a pick the task's own generator can make (host.give_own)
+		own, put, gbt, drop = host.give_offer(id, from, vars, t, bt)
 	end
-	host.his_vars(id, vars)
-	-- the bounty target his dialog chose: an object id (a number of no id is no target)
-	local bt = tonumber(t.bt)
-	if bt and not (bt > 0 and bt < 65535 and bt == math_floor(bt)) then bt = nil end
-	-- the vars of the give the host runs are its facts (coop_quests_trust.note_own),
-	-- as far as they are what the host offered him (host.give_offer, check task_give_offer); the bounty target
-	-- too, only the offers of his giver, and with no offer, a pick the task's own generator can make (host.give_own)
-	local own, put, gbt, drop = host.give_offer(id, from, vars, t, bt)
-	local giver = tonumber(t.g) -- host numbering == local numbering on the host
 	local stock = coop_util.module("coop_quests_stock")
 	if stock and not stock.prepare_issue(id, giver) then
 		log("#%s: give '%s' refused: no eligible task target", tostring(from), id)
 		return false
+	end
+	if board_offer then
+		local why
+		gbt, why = rawget(_G, "coop_quests_offer").board_bounty_target(id, board_offer)
+		if not gbt then
+			log("#%s: give '%s' refused: the card's target is gone (%s)", tostring(from), id, tostring(why))
+			return false
+		end
 	end
 	for k, v in pairs(put) do
 		host.give_vars, host.var_foreign = own[k] == true, own[k] ~= true
