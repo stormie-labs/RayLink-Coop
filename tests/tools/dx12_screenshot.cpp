@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include "Capture.h"
+#include "Native/Frames.h"
 #include "Scene/Encode.h"
 using u32 = unsigned;
 using u16 = unsigned short;
@@ -90,7 +91,12 @@ struct Recorder
     bool active = false, fail = false, failResume = false;
     Recorder* List() { return active ? this : nullptr; }
     HRESULT Begin() { if (failResume && !active) return E_FAIL; active = true; return S_OK; }
-    HRESULT Submit(bool wait) { CHECK(wait); active = false; return fail ? E_FAIL : S_OK; }
+    HRESULT Submit(bool wait, ::dx12::native::FenceWait reason)
+    {
+        CHECK(wait && reason == ::dx12::native::FenceWait::Readback);
+        active = false;
+        return fail ? E_FAIL : S_OK;
+    }
     Recorder& Frames() { return *this; }
 };
 struct Resource { int refs = 1; void Release() { --refs; } };
@@ -107,6 +113,7 @@ using ID3D12Resource = Image;
 template<class T> struct ComPtr { T* p{}; T** operator&() { return &p; } T* Get() { return p; } };
 namespace native
 {
+using ::dx12::native::FenceWait;
 struct Texture
 {
     static HRESULT ReadPixels(Image* src, Desc d, UINT, UINT* out, size_t size, size_t pitch, UINT)
