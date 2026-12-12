@@ -16,7 +16,12 @@ end
 local function label_item(w, p, items, anchor)
 	local label = w:Label(p, "small", "text")
 	items[#items + 1] = {
-		w = function(width) return math.min(width, 420) end,
+		w = function(width)
+			if anchor then return width end
+			-- Leave the edit box, Apply and both step buttons on one line
+			-- at the default window size, even with translated captions.
+			return math.min(width, math.max(160, width - 410))
+		end,
 		place = function(x, y, width, h, visible)
 			if anchor then w.profile.top = y + (w.scroll_y.me or 0) - coop_debug_ui.HEAD_H - 4 end
 			label:Show(visible)
