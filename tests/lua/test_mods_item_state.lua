@@ -322,6 +322,190 @@ local function native_cases(name)
 	check(not h.HANDLER_ERRORS, "no handler errors on the world after a stale rider")
 end
 
+-- The player carries 1000 items and the weapon is the last. What the receiver of a client's move, a clone of the weapon
+-- and the host's drop end with is the player's own riders: a saved copy restored, a released id's riders gone, a write
+-- of the jamming mod (direct, or reported by its own callback actor_on_weapon_jammed_wpo) kept with the weapon's other
+-- riders, also a first write of a weapon that had no rider (after a reused id, a rename, before the load's first frame,
+-- before an unregister and its clone, after an early save).
+local function walk_world(server, same_map, host)
+	local h, a, b = worlds(server, same_map)
+	if host then
+		a = h
+		weapon(a, 800, 0)
+	end
+	a.INV = {}
+	for i = 10001, 10999 do add_item(a, i, "test", 0) a.INV[#a.INV + 1] = i end
+	a.INV[#a.INV + 1] = 800
+	return h, a, b
+end
+
+local function walk_cases(name)
+	local server, same_map = name ~= "hostplay", name == "srv_map"
+	-- The weapon's riders are saved (jam 3, green camo); `known`: also in the storage, so the load notes its instance.
+	local saved = {
+		{ kind = "reused id, a frame", jam = nil, texture = "base" },
+		{ kind = "reused id, net spawn", jam = nil, texture = "base" },
+		{ kind = "direct write", jam = 2, texture = "green" },
+		{ kind = "jam callback", jam = 2, texture = "green" },
+		{ kind = "jam callback on a reused id, a frame", jam = 2, texture = "base", known = true },
+		{ kind = "jam callback on a reused id, net spawn", jam = 2, texture = "base", known = true },
+	}
+	for _, case in ipairs(saved) do
+		local h, a, b = walk_world(server, same_map)
+		local stamp = a.SE[800]:name()
+		local old = { instance = stamp, state = 3 }
+		a.MDATA.se_object[800] = { name = stamp, [JAM] = old,
+			[CAMO] = { instance = stamp, state = { file = "test.ltx", section = "wpn_test_green" } } }
+		if case.known then a.MDATA[JAM] = { [800] = old } end
+		fire(a, "load_state")
+		tick(a, 16)
+		if case.kind:find("reused id", 1, true) then
+			release(a, 800)
+			weapon(a, 800, 0, stamp)
+			if case.kind:find("net spawn", 1, true) then fire(a, "game_object_on_net_spawn", a.OBJ[800]) else tick(a, 16) end
+		end
+		if case.kind == "direct write" then
+			a.arti_jamming.jammed_guns[800] = 2
+			tick(a, 16)
+		elseif case.kind:find("jam callback", 1, true) then
+			a.arti_jamming.jammed_guns[800] = 2
+			fire(a, "actor_on_weapon_jammed_wpo", a.OBJ[800], 2)
+		end
+		native_move(a, b, mover_of(h, server))
+		deliver_all()
+		fire(b, "actor_on_item_take", b.OBJ[800])
+		settle()
+		local jam, texture = b.arti_jamming.jammed_guns[800], b.OBJ[800].texture
+		check(jam == case.jam and texture == case.texture, string.format("saved riders, %s: the receiver holds jam %s, camo "
+			.. "%s (%s, %s)", case.kind, tostring(case.jam), case.texture, tostring(jam), tostring(texture)))
+		for _, w in pairs(WORLDS) do check(not w.HANDLER_ERRORS, "no handler errors on peer " .. w.PEER) end
+	end
+	-- The weapon had no rider; the mod writes jam 4. to: the client's move, its clone, or the host's own drop.
+	local first = {
+		{ kind = "before the load's frame (saved jam 3)", to = "move" },
+		{ kind = "after a reused id", to = "move" },
+		{ kind = "after a rename", to = "move" },
+		{ kind = "after a reused id, by the jam callback", to = "move" },
+		{ kind = "plain", to = "move" },
+		{ kind = "plain", to = "clone" },
+		{ kind = "after an early save", to = "clone" },
+	}
+	if name == "hostplay" then
+		first[#first + 1] = { kind = "plain", to = "drop", host = true }
+		first[#first + 1] = { kind = "after a rename", to = "drop", host = true }
+	end
+	for _, case in ipairs(first) do
+		local h, a, b = walk_world(server, same_map, case.host)
+		local stamp = a.SE[800]:name()
+		if case.kind:find("before the load", 1, true) then
+			a.MDATA.se_object[800] = { name = stamp, [JAM] = { instance = stamp, state = 3 } }
+		end
+		fire(a, "load_state")
+		if case.kind == "after an early save" then fire(a, "save_state") end
+		if not case.kind:find("before the load", 1, true) then tick(a, 16) end
+		if case.kind:find("reused id", 1, true) then
+			release(a, 800)
+			weapon(a, 800, 0, stamp)
+			tick(a, 16)
+		elseif case.kind == "after a rename" then
+			for _, w in pairs(WORLDS) do w.SE[800].name = function() return "renamed800" end end
+			tick(a, 16)
+		end
+		a.arti_jamming.jammed_guns[800] = 4
+		if case.kind:find("callback", 1, true) then fire(a, "actor_on_weapon_jammed_wpo", a.OBJ[800], 4) end
+		local got
+		if case.to == "clone" then
+			tick(a, 16)
+			-- the stock alife_clone_weapon releases the source before it calls after_clone
+			fire(a, "server_entity_on_unregister", a.SE[800], "se_item_weapon")
+			a.MDATA.se_object[800], a.SE[800], a.OBJ[800] = nil, nil, nil
+			weapon(a, 903, 0)
+			a.coop_economy_mdata.after_clone(800, 903)
+			run_time_events(a)
+			got = a.arti_jamming.jammed_guns[903]
+		elseif case.to == "drop" then
+			tick(a, 16)
+			a.INV = {}
+			a.SE[800].parent_id = 65535
+			fire(a, "actor_on_item_drop", a.OBJ[800])
+			got = a.MDATA[JAM] and a.MDATA[JAM][800] and a.MDATA[JAM][800].state
+		else
+			native_move(a, b, mover_of(h, server))
+			deliver_all()
+			fire(b, "actor_on_item_take", b.OBJ[800])
+			settle()
+			got = b.arti_jamming.jammed_guns[800]
+		end
+		check(got == 4, string.format("a first write %s: the %s keeps jam 4 (%s)", case.kind,
+			case.to == "move" and "receiver" or case.to == "clone" and "clone" or "drop", tostring(got)))
+		for _, w in pairs(WORLDS) do check(not w.HANDLER_ERRORS, "no handler errors on peer " .. w.PEER) end
+	end
+	-- The weapon's riders are saved (jam 3, green camo). In a frame's walk, a rider's code on an earlier item renames the
+	-- weapon with no release, or makes its entity appear (none was there before) under a new name: the old instance's
+	-- riders go in that frame. Then the receiver of a client's move, the clone or the host's drop gets nothing of them.
+	local changed = {}
+	for _, how in ipairs({ "rename", "appear" }) do
+		changed[#changed + 1] = { how = how, to = "move" }
+		changed[#changed + 1] = { how = how, to = "clone" }
+		if name == "hostplay" then changed[#changed + 1] = { how = how, to = "drop", host = true } end
+	end
+	for _, case in ipairs(changed) do
+		local h, a, b = walk_world(server, same_map, case.host)
+		local stamp = a.SE[800]:name()
+		local old = { instance = stamp, state = 3 }
+		a.MDATA.se_object[800] = { name = stamp, [JAM] = old,
+			[CAMO] = { instance = stamp, state = { file = "test.ltx", section = "wpn_test_green" } } }
+		local entity = a.SE[800]
+		if case.how == "appear" then a.SE[800] = nil end
+		fire(a, "load_state")
+		tick(a, 16)
+		a.walk_mod = { values = { [10001] = 1 } }
+		local armed = true
+		assert(a.coop_mods_item_state.add_rider({ key = "coop_test_walk_rider", module = "walk_mod", field = "values",
+			copy = function(v)
+				if armed and v == 1 then
+					armed = false
+					a.SE[800] = entity
+					for _, w in pairs(WORLDS) do
+						if w.SE[800] then w.SE[800].name = function() return "changed800" end end
+					end
+				end
+				return v == nil and 0 or v
+			end }))
+		tick(a, 16)
+		local jam, texture, record
+		if case.to == "clone" then
+			fire(a, "server_entity_on_unregister", a.SE[800], "se_item_weapon")
+			a.MDATA.se_object[800], a.SE[800], a.OBJ[800] = nil, nil, nil
+			weapon(a, 903, 0)
+			a.coop_economy_mdata.after_clone(800, 903)
+			run_time_events(a)
+			jam, texture = a.arti_jamming.jammed_guns[903], a.OBJ[903].texture
+		elseif case.to == "drop" then
+			a.INV = {}
+			a.SE[800].parent_id = 65535
+			fire(a, "actor_on_item_drop", a.OBJ[800])
+			-- the stored record under any instance, and the mod's live value, apart
+			record = a.MDATA[JAM] and a.MDATA[JAM][800]
+			jam, texture = a.arti_jamming.jammed_guns[800], a.OBJ[800].texture
+		else
+			native_move(a, b, mover_of(h, server))
+			deliver_all()
+			fire(b, "actor_on_item_take", b.OBJ[800])
+			settle()
+			jam, texture = b.arti_jamming.jammed_guns[800], b.OBJ[800].texture
+		end
+		check(jam == nil and texture == "base", string.format("%s in a rider's code during the walk: the %s gets nothing "
+			.. "of the old riders (jam %s, camo %s)", case.how, case.to == "move" and "receiver" or case.to,
+			tostring(jam), tostring(texture)))
+		if case.to == "drop" then
+			check(record == nil, string.format("%s in a rider's code during the walk: the drop stores no jam record "
+				.. "(%s)", case.how, record and (tostring(record.instance) .. " -> " .. tostring(record.state)) or "nil"))
+		end
+		for _, w in pairs(WORLDS) do check(not w.HANDLER_ERRORS, "no handler errors on peer " .. w.PEER) end
+	end
+end
+
 local function storage_lifecycle(w)
 	local original = w.MDATA
 	local replacement = { se_object = {}, game_object = {} }
@@ -448,6 +632,16 @@ for _, name in ipairs(modes.names()) do
 		check(w.MDATA[CAMO] == nil and w.MDATA[JAM] == nil and #w.SENT == 0, "SP creates no riders or traffic")
 		check(w.coop_mods_item_state.carry(800) == nil and w.coop_mods_item_state.carried(800, 1, "x") == false,
 			"SP carries nothing with a move")
+		-- The jamming mod's own callback with riders already in the storage and the SE copy: nothing of them changes.
+		local stamp = w.SE[800]:name()
+		local camo, jam = { instance = stamp, state = { file = "test.ltx", section = "wpn_test_green" } }, { instance = stamp, state = 3 }
+		w.MDATA[CAMO], w.MDATA[JAM] = { [800] = camo }, { [800] = jam }
+		w.MDATA.se_object[800] = { name = stamp, [CAMO] = camo, [JAM] = jam }
+		w.arti_jamming.jammed_guns[800] = 2
+		fire(w, "actor_on_weapon_jammed_wpo", gun, 2)
+		check(w.MDATA[CAMO][800] == camo and w.MDATA[JAM][800] == jam and w.MDATA.se_object[800][JAM] == jam
+			and w.arti_jamming.jammed_guns[800] == 2 and #w.SENT == 0 and not w.HANDLER_ERRORS,
+			"SP: the jam callback leaves the stored riders and their SE copies as they were")
 	else
 		local h, a, b, decider = worlds(name ~= "hostplay")
 		storage_lifecycle(name == "srv_map" and decider or h)
@@ -764,6 +958,7 @@ for _, name in ipairs(modes.names()) do
 			"the owner line names the item, its parent and root, the rider path and the last carry: " .. tostring(owner_lines[1]))
 
 		native_cases(name)
+		walk_cases(name)
 		local _, mine = worlds(name ~= "hostplay")
 		hook_cases(mine, name)
 	end
