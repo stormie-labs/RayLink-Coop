@@ -360,6 +360,8 @@ def test_process_state_in_a_pure_header_is_found(work):
         (stamp, 15, "ceiling"),  # an inline std::atomic of the namespace
         (stamp, 16, "ceiling"),  # a static variable of the namespace
         (stamp, 17, "ceiling"),  # a thread_local variable
+        (stamp, 19, "ceiling"),  # const pointee, writable pointer
+        (stamp, 22, "ceiling"),  # the head of a thread-local stack
         (gate, 11, "ceiling"), (gate, 15, "ceiling"), (gate, 19, "ceiling"),
     ]
 
