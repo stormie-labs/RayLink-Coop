@@ -343,6 +343,8 @@ local COPY = {
 
 -- loaded and started once, as axr_main does in a Lua state; each set below gets a fresh window class
 local tw = load_script("coop_trade_window")
+load_script("coop_mods_core")
+load_script("coop_settings_snapshot")
 local settings = load_script("coop_settings") -- apply_factor_table tells an open trade window
 tw.on_game_start()
 
@@ -936,7 +938,8 @@ do
 		"coop_core_world_trader: the profile from the decider reaches an open Lua trade window")
 	check(src:find("\nfunction ask_trader(npc, now)", 1, true) ~= nil and src:find("if not now and trader_asked[id]", 1, true) ~= nil,
 		"coop_core_world_trader: ask_trader(npc, now) for a window opened without a talk, at once after a refusal for its price (TZ R92)")
-	local sh = assert(io.open("gamedata/scripts/coop_settings.script", "r"))
+	-- the settings' applier (coop_settings_snapshot) sets the factors and tells the window
+	local sh = assert(io.open("gamedata/scripts/coop_settings_snapshot.script", "r"))
 	local settings_src = sh:read("*a")
 	sh:close()
 	check(settings_src:find('rawget(_G, "coop_trade_window")', 1, true) ~= nil and settings_src:find("window.on_factors", 1, true) ~= nil,

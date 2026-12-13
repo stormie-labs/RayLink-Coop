@@ -16,13 +16,14 @@
 	decider's options in coop.sync, scope "session" (on_option_change and a poll; a key is set only when its table
 	changed). Keys "settings.<src>.<root>.<n>": src o/m (stock / MCM) with the first part of the path as the root, g/e/s
 	(root "all"); each value a flat table { [path] = value } below 16 KiB (o/m: the raw string as stored; g/e/s: number,
-	boolean or string), a big root in several parts. The engine gives a joining player and a starting map server the
-	whole scope before their world and every later change; the scope ends with the session.
+	boolean or string), a big root in several parts. A joining player or map server receives the scope before its world.
+	settings.r.all.1 holds {ready = false} during the first or a composite write, true on completion (even if empty).
+	One change under a completed marker is atomic. The scope ends with the session.
 	A machine that follows the world (a player's, a map server): the decider's values are an in-memory overlay read from
 	the scope when the Lua state loads, at the first update and after each change of a key. Reads of a decider's key
 	return the decider's value; a key the decider has not stored reads as "not set", so both sides use the option's
 	default. Nothing is written to that machine's axr_options.ltx: writes of the decider's keys are dropped, the options
-	menus refuse such edits with a hint, difficulty setters only accept the decider's values. The overlay ends with the
+	menus refuse such edits with a hint, difficulty getters read the overlay and local edits are refused. The overlay ends with the
 	session, after which the player's own values are back.
 
 	The host's game (game settings, docs\GAME_SETTINGS.md 3.5 and 4.3): a host with the record of its game
@@ -58,8 +59,8 @@ local string_format = string.format
 local tostring, tonumber, type, pairs, ipairs, pcall, next = tostring, tonumber, type, pairs, ipairs, pcall, next
 
 local SCOPE, PREFIX = "session", "settings." -- coop.sync: the decider's values
-local PART_BYTES = 12000 -- the fields of one key (the engine's limit is 16 KiB encoded)
-local FIELD_KEY_MAX = 128 -- the engine refuses a whole table with a longer field key (coop_syncstore.h kMaxKey)
+local READY = PREFIX .. "r.all.1" -- { ready = boolean }, same flat table format and cost in both states
+local ov -- the committed snapshot on a follower
 local client_mode = false -- this machine is a co-op client (refreshed every tick)
 local SRC_OF = { options = "o", mcm = "m" }
 local SECTION_OF = { o = "options", m = "mcm" }
@@ -82,7 +83,7 @@ local log = coop_util.logger("[coop-settings]")
 local stats = {
 	sync_reads = 0, sync_changes = 0, -- a machine that follows the world
 	publishes = 0, key_sets = 0, set_refused = 0, oversize = 0, -- the decider
-	long_paths = 0, long_logged = false, -- the decider: options whose path no coop.sync field key holds (the last snapshot)
+	long_paths = 0, long_logged = false, -- options exceeding the field or group key limit in the latest snapshot
 	reads = 0, blocked_writes = 0, skipped_saves = 0, refused = 0, factor_sets = 0, errors = 0,
 	game_reads = 0, game_writes = 0, game_joined = 0, -- the host's game (coop_game_settings)
 	legacy = 0, -- old wire names, transitional (on_legacy_event)
@@ -164,8 +165,8 @@ function is_game_owned(store, path)
 	return game_owned(SRC_OF[store] or store, path)
 end
 
--- The host's game: scripts\coop_game_settings.script, nil when it is not installed. Its calls are plain Lua functions
--- that do not raise; the pcall is only for a script that fails to load.
+-- Optional host game record. Menus tolerate a failed lookup. Strict publication
+-- lets errors from locked(true) or active() abort the entire snapshot.
 local gs_mod, gs_tries = nil, 0
 local function gs()
 	if gs_mod == nil and gs_tries < 3 then
@@ -195,16 +196,40 @@ end
 -------------------------------------------------------------------------------
 -- Host: snapshot, baseline, deltas
 -------------------------------------------------------------------------------
-local host = { pub = nil, next_poll = 0, dirty = true } -- pub: key -> the table the scope holds
+local function new_publisher()
+	return { next_poll = 0, dirty = true,
+		baseline = { label = "read baseline", sync = api and api.sync, retries = 0, baseline = true } }
+end
+local host = new_publisher()
+local EMPTY = {}
 
--- The save's state table (m_data of alife_storage_manager), nil when there is none.
-local function save_state_table()
-	local asm = mod("alife_storage_manager")
-	if asm and asm.get_state then
-		local ok, s = pcall(asm.get_state)
-		if ok and type(s) == "table" then return s end
+-- Preserve source requirements independently of the mutable journal of accepted writes.
+local function requirements(groups)
+	local need = {}
+	for key in pairs(groups) do
+		local src = key:match("^settings%.([ges])%.")
+		if src then need[src], need.state = true, true end
 	end
-	return nil
+	return need
+end
+
+local function live_state()
+	local asm = mod("alife_storage_manager")
+	if not (asm and type(asm.get_state) == "function") then error("missing get_state", 0) end
+	local state, why = asm.get_state()
+	if type(state) ~= "table" or why ~= nil then error("get_state: " .. tostring(why or "invalid save state"), 0) end
+	return state
+end
+
+-- The save's state table, nil when there is none; strict (publication): nil only when no factor family needs it.
+local function save_state_table(strict)
+	if strict then
+		local asm = mod("alife_storage_manager")
+		if asm or host.required.state or mod("game_difficulties") then return live_state() end
+		return nil
+	end
+	local ok, s = pcall(live_state)
+	return ok and s or nil
 end
 
 local function plain(v)
@@ -214,142 +239,82 @@ end
 
 -- { id = value } of one family of factors. From the setters' getters (game_difficulties, the values in force), or, with
 -- from_state, straight from the save's table (before game_difficulties.on_game_load has built its own: a load_state call).
-local function factor_values(getter, keys, stored, with_type, from_state)
-	local out = {}
-	local gd = (not from_state) and mod("game_difficulties") or nil
-	if not from_state and not (gd and type(gd[getter]) == "function") then return out end
-	local seen = {}
-	local function put(k)
-		if seen[k] or (k == "type" and not with_type) then return end
-		seen[k] = true
-		local v -- false is a value (thirst, sleep...)
-		if from_state then
-			if type(stored) == "table" then v = stored[k] end
-		else
-			local ok, r = pcall(gd[getter], k)
-			if ok then v = r end
-		end
-		if plain(v) then out[k] = v end
+local function put_factor(out, gd, getter, stored, with_type, k, strict)
+	if k == "type" and not with_type then return end
+	local v -- false is a value (thirst, sleep...)
+	if gd and strict then
+		local why
+		v, why = gd[getter](k)
+		if why ~= nil or (v ~= nil and not plain(v)) then error(getter .. " " .. k .. ": " .. tostring(why or "invalid factor"), 0) end
+	elseif gd then
+		local ok, r = pcall(gd[getter], k)
+		if ok then v = r end
+	elseif type(stored) == "table" then
+		v = stored[k]
 	end
-	for _, k in ipairs(keys) do put(k) end
+	if plain(v) then out[k] = v end
+end
+
+-- Keep the getter order and skip stock names when the save also lists them.
+for _, keys in ipairs({ GAME_KEYS, ECO_KEYS }) do
+	for _, k in ipairs(keys) do keys[k] = true end
+end
+
+local function factor_values(out, src, getter, keys, stored, with_type, from_state, strict)
+	for k in pairs(out) do out[k] = nil end
+	local gd = (not from_state) and mod("game_difficulties") or nil
+	if not from_state and not (gd and type(gd[getter]) == "function") then
+		if strict and (gd or host.required[src] or (stored and next(stored))) then error("missing " .. getter, 0) end
+		return
+	end
+	for _, k in ipairs(keys) do put_factor(out, gd, getter, stored, with_type, k, strict) end
 	if type(stored) == "table" then
 		for k in pairs(stored) do
-			if type(k) == "string" then put(k) end
+			if type(k) == "string" and not keys[k] then put_factor(out, gd, getter, stored, with_type, k, strict) end
 		end
 	end
-	return out
 end
 
 -- The difficulty and economy factors and the save's other option values in force: { g = {}, e = {}, s = {} }. The preset
 -- type is left out unless with_type (it is chosen once, with the world). state: the save's table when the getters cannot
--- be asked yet (the migration of an old save at load_state).
-function read_factors(with_type, state)
+-- be asked yet (the migration of an old save at load_state). strict: a failed read raises.
+local function fill_factors(out, with_type, state, strict)
 	local from_state = type(state) == "table"
-	local st = from_state and state or save_state_table()
-	local out = {
-		g = factor_values("get_game_factor", GAME_KEYS, st and st.diff_game, with_type, from_state),
-		e = factor_values("get_eco_factor", ECO_KEYS, st and st.diff_eco, with_type, from_state),
-		s = {},
-	}
-	if st then
-		for _, k in ipairs(STORAGE_KEYS) do
-			if plain(st[k]) then out.s[k] = st[k] end
-		end
+	local st = from_state and state or save_state_table(strict)
+	if not from_state and client_mode then st = coop_settings_snapshot.local_storage(st) end
+	if strict and st then
+		if st.diff_game ~= nil and type(st.diff_game) ~= "table" then error("invalid diff_game", 0) end
+		if st.diff_eco ~= nil and type(st.diff_eco) ~= "table" then error("invalid diff_eco", 0) end
+	end
+	factor_values(out.g, "g", "get_game_factor", GAME_KEYS, st and st.diff_game, with_type, from_state, strict)
+	factor_values(out.e, "e", "get_eco_factor", ECO_KEYS, st and st.diff_eco, with_type, from_state, strict)
+	for _, k in ipairs(STORAGE_KEYS) do
+		out.s[k] = nil
+		if strict and st and st[k] ~= nil and not plain(st[k]) then error("invalid " .. k, 0) end
+		if st and plain(st[k]) then out.s[k] = st[k] end
 	end
 	return out
 end
 
-local function host_snapshot()
-	local t = {}
-	local am = mod("axr_main")
-	local config = am and am.config
-	if config then
-		for _, src in ipairs({ "o", "m" }) do
-			local ok, all = pcall(function() return config:collect_section(SECTION_OF[src]) end)
-			if ok and type(all) == "table" then
-				for k, v in pairs(all) do
-					if type(k) == "string" and owner_src(src, k) == "host" then
-						t[src .. "|" .. k] = tostring(v or "")
-					end
-				end
+local function new_factors() return { g = {}, e = {}, s = {} } end
+
+function read_factors(with_type, state)
+	local out = fill_factors(new_factors(), with_type, state)
+	-- A remote addon may have keys absent from the local save. Explicit save reads stay local.
+	if ov and not state then
+		for _, src in ipairs({ "g", "e", "s" }) do
+			for k, v in pairs(ov[src]) do
+				if with_type or k ~= "type" then out[src][k] = v end
 			end
 		end
 	end
-	-- the host's game: the record's values stand over the file's (and bring the keys the file has none of)
-	if host_game_on() then
-		local ok, rec = pcall(gs().active)
-		if ok and type(rec) == "table" and type(rec.values) == "table" then
-			for key, raw in pairs(rec.values) do
-				local head = type(key) == "string" and key:sub(1, 2) or ""
-				if (head == "o|" or head == "m|") and type(raw) == "string" then t[key] = raw end
-			end
-		end
-	end
-	local f = read_factors(true)
-	for _, src in ipairs({ "g", "e", "s" }) do
-		for k, v in pairs(f[src]) do t[src .. "|" .. k] = v end
-	end
-	return t
+	return out
 end
 
 local function count(t)
 	local n = 0
 	for _ in pairs(t) do n = n + 1 end
 	return n
-end
-
-local function field_bytes(path, v) return #path + #tostring(v) + 8 end
-
--- The snapshot's entries as the keys of the scope: { ["settings.<src>.<root>.<n>"] = { [path] = value } }. A path longer
--- than a field key of coop.sync holds is left out on its own (the engine would refuse its whole part): the players keep
--- their own value of that option, counted (stats.long_paths) and said once.
-local function sync_tables(entries)
-	local groups = {}
-	local long, first = 0, nil
-	for k, v in pairs(entries) do
-		local src, path = k:match("^(%a)|(.+)$")
-		if src and #path > FIELD_KEY_MAX then
-			long = long + 1
-			first = first or k
-		elseif src then
-			local root = (src == "o" or src == "m") and (path:match("^([^/]+)/") or path) or "all"
-			local g = groups[src .. "." .. root]
-			if not g then
-				g = {}
-				groups[src .. "." .. root] = g
-			end
-			g[#g + 1] = path
-		end
-	end
-	stats.long_paths = long
-	if long > 0 and not stats.long_logged then
-		stats.long_logged = true
-		log("! %d option(s) not shared: a path longer than %d bytes (%s); the others keep their own value of it", long,
-			FIELD_KEY_MAX, first)
-	end
-	local out = {}
-	for name, paths in pairs(groups) do
-		table.sort(paths)
-		local src = name:sub(1, 1)
-		local part, cur, size = 1, {}, 0
-		for _, path in ipairs(paths) do
-			local v = entries[src .. "|" .. path]
-			local sz = field_bytes(path, v)
-			if sz > PART_BYTES then
-				stats.oversize = stats.oversize + 1
-				if stats.oversize <= 5 then log("! value of %s|%s is too long to share (%d bytes): the others keep their own", src, path, sz) end
-			else
-				if size + sz > PART_BYTES then
-					out[PREFIX .. name .. "." .. part] = cur
-					part, cur, size = part + 1, {}, 0
-				end
-				cur[path] = v
-				size = size + sz
-			end
-		end
-		if size > 0 then out[PREFIX .. name .. "." .. part] = cur end
-	end
-	return out
 end
 
 local function same_fields(a, b)
@@ -359,86 +324,159 @@ local function same_fields(a, b)
 	return true
 end
 
+-- The record of the host's game in force, EMPTY outside a level; a failed probe of either call raises.
+local function record_values()
+	local game = gs()
+	if not game then return EMPTY end
+	local locked, why = game.locked(true)
+	if why ~= nil or type(locked) ~= "boolean" then error("game lock: " .. tostring(why or "unavailable"), 0) end
+	if not locked then return EMPTY end
+	local rec
+	rec, why = game.active()
+	if why ~= nil or type(rec) ~= "table" or type(rec.values) ~= "table" then
+		error("game record: " .. tostring(why or "unavailable"), 0)
+	end
+	return rec.values
+end
+
+-- The decider's values as { ["<src>|<path>"] = value } and the inputs they came from; nil when no input changed since
+-- the last complete publication. Any failed read raises before the first write.
+local function host_snapshot()
+	local am = mod("axr_main")
+	local config = am and am.config
+	if not config then error("missing axr_main.config", 0) end
+	local values = record_values()
+	local console = rawget(_G, "coop_settings_cvars")
+	local path, value
+	if console and console.snapshot_option then
+		path, value = console.snapshot_option()
+		if value == nil then error("missing console option " .. path, 0) end
+	end
+	local inputs = fill_factors(host.probe or new_factors(), true, nil, true)
+	local snap, saved = coop_settings_snapshot, host.inputs or EMPTY
+	local o, o_new = snap.read_section(config, "options", saved.o)
+	local m, m_new = snap.read_section(config, "mcm", saved.m)
+	if not (o_new or m_new) and saved.console == value and same_fields(saved.record, values) and same_fields(saved.g, inputs.g)
+		and same_fields(saved.e, inputs.e) and same_fields(saved.s, inputs.s) then return nil end
+
+	snap.end_phase(true)
+	host.probe = new_factors()
+	inputs.o, inputs.m, inputs.record, inputs.console = o, m, {}, value
+	local t = {}
+	for k, v in pairs(o.rows) do
+		if type(k) == "string" and owner_src("o", k) == "host" then t["o|" .. k] = tostring(v or "") end
+	end
+	if path and owner_src("o", path) == "host" then t["o|" .. path] = tostring(value) end
+	for k, v in pairs(m.rows) do
+		if type(k) == "string" and owner_src("m", k) == "host" then t["m|" .. k] = tostring(v or "") end
+	end
+	-- the host's game: the record's values stand over the file's (and bring the keys the file has none of)
+	for key, raw in pairs(values) do
+		inputs.record[key] = raw
+		local head = type(key) == "string" and key:sub(1, 2) or ""
+		if (head == "o|" or head == "m|") and type(raw) == "string" then t[key] = raw end
+	end
+	for _, src in ipairs({ "g", "e", "s" }) do
+		for k, v in pairs(inputs[src]) do t[src .. "|" .. k] = v end
+	end
+	return t, inputs
+end
+
 -- Puts the decider's values in the scope: only the keys whose table changed, nil for a key that has no values now. What
 -- the scope holds from before this Lua state (the co-op host's level load) is the first baseline. -> keys set
-local function host_publish()
+local function host_publish(now)
 	-- Mk: only the process that decides the world runs it (host_tick, decides_world); a map server never shares
 	local s = api.sync
 	if host.pub == nil then
-		local had = s.keys(SCOPE, PREFIX)
-		host.pub = type(had) == "table" and had or {}
+		local had = coop_settings_snapshot.read_scope(host.baseline, SCOPE, PREFIX, READY, now, cfg.poll_ms, stats, log)
+		if not had then return 0 end
+		host.pub, host.required = had, requirements(had)
 	end
-	local want = sync_tables(host_snapshot())
-	local n = 0
+	local ok, entries, inputs = pcall(host_snapshot)
+	if not ok then
+		stats.errors = stats.errors + 1
+		local why = tostring(entries):gsub("[\r\n].*", "")
+		if host.blocked ~= why then log("! settings not published: %s", why) end
+		host.blocked = why
+		host.inputs = nil -- retry the entire read even if the raw lines have not changed
+		return 0
+	end
+	host.blocked = nil
+	if not entries then return 0 end
+	host.inputs = nil -- a partial write must never hit the fast path
+	local want, changed, total = coop_settings_snapshot.sync_tables(entries, PREFIX, stats, log), {}, 0
+	for key, t in pairs(want) do
+		if not same_fields(host.pub[key], t) then
+			changed[key], total = t, total + 1
+		end
+	end
+	for key in pairs(host.pub) do
+		if key ~= READY and not want[key] then total = total + 1 end
+	end
+	local complete, n = true, 0
+	local function finish()
+		if complete or n > 0 then stats.publishes = stats.publishes + 1 end
+		stats.key_sets = stats.key_sets + n
+		if n > 0 then log("decider's settings shared: %d group write(s), %d target group(s)", n, count(want)) end
+		return n
+	end
 	local function put(key, value)
-		local ok, why = s.set(SCOPE, key, value)
-		if ok then
+		local accepted, why = s.set(SCOPE, key, value)
+		if accepted then
 			host.pub[key] = value
-			n = n + 1
+			if key ~= READY and (not value or next(value)) then n = n + 1 end
 		else
+			complete = false
 			stats.set_refused = stats.set_refused + 1
 			if stats.set_refused <= 5 then log("! settings key %s not shared: %s", key, tostring(why)) end
 		end
+		return accepted, why
 	end
-	for key, t in pairs(want) do
-		if not same_fields(host.pub[key], t) then put(key, t) end
+	-- One set is atomic. Reserve a fixed-size marker before the first group so even a full
+	-- session can mark later multi-key updates incomplete, release obsolete groups and retry.
+	if not host.pub[READY] or (total > 1 and host.pub[READY].ready) then
+		local reserved, why = put(READY, { ready = false })
+		if not reserved then
+			if host.pub[READY] or why ~= "scope full" then return 0 end
+			if not coop_settings_snapshot.make_room(host.pub, want, changed, put, total) then return finish() end
+			if not put(READY, { ready = false }) then return finish() end
+			complete = true
+		end
 	end
+	for key, t in pairs(changed) do put(key, t) end
 	for key in pairs(host.pub) do
-		if want[key] == nil then put(key, nil) end
+		if key ~= READY and not want[key] then put(key, nil) end
 	end
-	stats.publishes = stats.publishes + 1
-	stats.key_sets = stats.key_sets + n
-	if n > 0 then log("decider's settings shared: %d key(s) of %d changed", n, count(want)) end
-	return n
+	if complete and not host.pub[READY].ready then put(READY, { ready = true }) end
+	if complete then host.inputs, host.required = inputs, requirements(want) end
+	return finish()
 end
+
+-- The record of the host's game must be in force before the next publication (apply_factor_table).
+local apply_record
 
 local function host_tick(t)
 	if t < host.next_poll and not host.dirty then return end
 	host.next_poll = t + cfg.poll_ms
+	if host.dirty then
+		host.inputs = nil
+		coop_settings_snapshot.reset(host.baseline)
+	end
 	host.dirty = false
-	host_publish()
+	-- a return that could not finish holds publication: the scope never gets a mixed state
+	if host.record and not apply_record(t) then return end
+	coop_settings_snapshot.begin_poll()
+	host_publish(t)
+	coop_settings_snapshot.end_phase()
 end
 
 -------------------------------------------------------------------------------
 -- Client: overlay
 -------------------------------------------------------------------------------
-local ov = nil -- { o = {path = raw}, m = {...}, g = {key = value}, e = {...}, s = {...} } the decider's values, nil = none yet
--- a key of the scope changed: read it again at the next tick. True at load: a change before this world was in place
--- reaches no on_change, so the first tick with an actor reads the scope again
-local sync_dirty = true
-local factors_pending = false
-local fire_pending = false
-local firing = false
-local released = false
-
-local function new_overlay() return { o = {}, m = {}, g = {}, e = {}, s = {} } end
-
-local function same_overlay(a, b)
-	if not (a and b) then return false end
-	for _, src in ipairs({ "o", "m", "g", "e", "s" }) do
-		for k, v in pairs(a[src]) do if b[src][k] ~= v then return false end end
-		for k, v in pairs(b[src]) do if a[src][k] ~= v then return false end end
-	end
-	return true
-end
-
--- The decider's values the scope holds now, nil when it holds none.
-local function read_overlay()
-	local all = api.sync.keys(SCOPE, PREFIX)
-	if type(all) ~= "table" or next(all) == nil then return nil end
-	local o = new_overlay()
-	for key, t in pairs(all) do
-		local src = type(key) == "string" and key:match("^settings%.(%a)%.")
-		local dst = src and o[src]
-		if dst and type(t) == "table" then
-			for path, v in pairs(t) do
-				if type(path) == "string" then dst[path] = (src == "o" or src == "m") and tostring(v) or v end
-			end
-		end
-	end
-	stats.sync_reads = stats.sync_reads + 1
-	return o
-end
+-- Readers follow ov immediately. Effects and notification wait for an actor and use the latest complete snapshot.
+local announced
+local notify, firing = false, false
+local source = { label = "read settings", sync = api and api.sync, retries = 0, dirty = true }
 
 -- Same conversion as ini_file_ex:r_value (typ 1 boolean, 2 number, else string).
 local function convert(raw, typ, def)
@@ -489,7 +527,7 @@ end
 
 function host_value(store, path)
 	local src = SRC_OF[store] or store
-	return ov and ov[src] and ov[src][path] or nil
+	if ov and ov[src] then return ov[src][path] end
 end
 
 -------------------------------------------------------------------------------
@@ -677,83 +715,70 @@ end
 -------------------------------------------------------------------------------
 -- Client: difficulty factors, menus, setters
 -------------------------------------------------------------------------------
-local gd_setters = nil -- original game_difficulties setters { g = set_game_factor, e = set_eco_factor }
+local gd_setters = {}
+local guards = setmetatable({}, { __mode = "k" })
+local function bind_setter(gd, src, name)
+	local method = gd and gd[name]
+	gd_setters[src] = nil
+	if type(method) ~= "function" then return end
+	if guards[method] then
+		gd_setters[src] = guards[method]
+		return
+	end
+	local ok, original = coop_mods_core.wrap(gd, name, "settings: " .. name, function(orig)
+		local function guard(key, value, ...)
+			if not coop_settings_snapshot.authorized(src, key, value) and (client_mode or host_game_on()) then
+				stats.refused = stats.refused + 1
+				hint(client_mode and "Co-op: difficulty and economy are set by the host"
+					or "Co-op: difficulty and economy are set in the game's settings (Co-op menu)")
+				return
+			end
+			return orig(key, value, ...)
+		end
+		guards[guard] = orig
+		return guard
+	end, nil, { unique_label = true })
+	if ok then gd_setters[src] = original end
+end
 
--- Brings game_difficulties to the factors in t = { g = {id = v}, e = {...}, s = {...} }: the host's on a client, the
--- game's on the host (coop_game_settings, at the first update of a game whose settings were edited from the menu). The
--- setters also run the console commands and actor changes (immunities, hit power, carry weight, thirst, sleep...). The
--- originals are used, never the refusing wrappers of install_client_hooks, and give_info is muted: the "player changed
--- the difficulty" info portion is not a change of anybody's. Only what differs is set; returns how many.
-function apply_factor_table(t, reason)
-	if not (type(t) == "table" and db and db.actor) then return 0 end
-	local gd = mod("game_difficulties")
-	if not gd then return 0 end
-	local setters = gd_setters or { g = gd.set_game_factor, e = gd.set_eco_factor }
-	local getters = { g = gd.get_game_factor, e = gd.get_eco_factor }
-	local saved_give = rawget(_G, "give_info")
-	if saved_give then _G.give_info = function() end end
-	local n = 0
-	local prices = false -- TZ R92 (W6): an economy factor of trade prices changed
-	local ok, err = pcall(function()
-		for _, src in ipairs({ "g", "e" }) do
-			local set, get = setters[src], getters[src]
-			if type(set) == "function" and type(get) == "function" and type(t[src]) == "table" then
-				-- "type" first: it selects the difficulty preset the other factors fall back to
-				local keys = {}
-				for k in pairs(t[src]) do keys[#keys + 1] = k end
-				table.sort(keys, function(a, b)
-					if (a == "type") ~= (b == "type") then return a == "type" end
-					return a < b
-				end)
-				for _, k in ipairs(keys) do
-					local v = t[src][k]
-					if get(k) ~= v then
-						set(k, v)
-						n = n + 1
-						if src == "e" and (k == "buy" or k == "sell") then prices = true end
-					end
-				end
-			end
-		end
-		-- script storage values (a client's copy of the host's save, which it never saves; the host's own save)
-		local st = type(t.s) == "table" and save_state_table() or nil
-		if st then
-			for k, v in pairs(t.s) do
-				if st[k] ~= v then
-					st[k] = v
-					n = n + 1
-				end
-			end
-		end
-	end)
-	if saved_give then _G.give_info = saved_give end
-	if not ok then
-		stats.errors = stats.errors + 1
-		log("! applying the difficulty failed: %s", tostring(err))
+local function bind_setters(gd)
+	bind_setter(gd, "g", "set_game_factor")
+	bind_setter(gd, "e", "set_eco_factor")
+end
+
+-- What the applier reads and writes through: each call resolves the module again (a setter may replace a getter, the
+-- save's table or another setter); the setters are the originals behind our refusing guards.
+local ctx = { stats = stats, log = log, cfg = cfg, gd = function() return mod("game_difficulties") end,
+	state = live_state }
+function ctx.setter(src)
+	bind_setters(mod("game_difficulties"))
+	return gd_setters[src]
+end
+
+-- host.record: the factors of the host's game (coop_game_settings); the latest call is the target until applied.
+apply_record = function(t)
+	local target = host.record
+	local n = coop_settings_snapshot.run(target, t, host.reason, ctx)
+	if host.record ~= target then
+		-- A callback queued another record. It owns the next pass, even if this one failed.
+		coop_settings_snapshot.reset(coop_settings_snapshot.wait)
+		host.dirty = true
+		return
 	end
-	if n > 0 then
-		stats.factor_sets = stats.factor_sets + n
-		log("%d difficulty/economy factor(s) set (%s)", n, reason or "update")
-	end
-	-- TZ R92 (W6): a trade window copied the trader's discounts when it opened; an open one reads them again (a window only exists
-	-- when its script is loaded: not loaded here for it)
-	local window = prices and rawget(_G, "coop_trade_window")
-	if window and type(window.on_factors) == "function" then
-		local done, why = pcall(window.on_factors)
-		if not done then log("! the open trade window did not read the new prices: %s", tostring(why)) end
-	end
+	if n then host.record, host.reason = nil, nil end
 	return n
 end
 
--- The client's: the host's factors.
-local function apply_factors(reason)
-	if not ov then return 0 end
-	if not (db and db.actor) then
-		factors_pending = true
-		return 0
-	end
-	factors_pending = false
-	return apply_factor_table(ov, reason)
+-- Brings game_difficulties to the factors in t = { g = {id = v}, e = {...}, s = {...} } (the host's game). Until it is
+-- in force the decider publishes nothing; without an actor it waits for one. Only what differs is set; returns how many.
+function apply_factor_table(t, reason)
+	if type(t) ~= "table" or client_mode then return 0 end
+	host.record, host.reason = { g = t.g or {}, e = t.e or {}, s = t.s or {} }, reason
+	if api and coop_util.active() then host.started = true end
+	host.dirty = true
+	coop_settings_snapshot.reset(coop_settings_snapshot.wait)
+	coop_settings_snapshot.reset(coop_settings_snapshot.debt)
+	return apply_record(now_ms()) or 0
 end
 
 -- Free Zoom and LAM's hud_fov manager keep the console's fov, hud_fov and mouse_sens from this callback as the player's values
@@ -789,11 +814,10 @@ local function hold_console_readers()
 end
 
 local function fire_option_change()
-	if not (db and db.actor) then
-		fire_pending = true
-		return
-	end
-	fire_pending = false
+	if not (db and db.actor) then return end
+	local previous = announced
+	announced, notify = ov, false
+	coop_settings_snapshot.refresh(previous, ov, ctx)
 	local console = rawget(_G, "get_console_cmd")
 	if console then -- for the next log: was a talk or a zoom on when they came?
 		log("host's settings go to the scripts at fov %s, hud_fov %s", tostring(console(2, "fov")), tostring(console(2, "hud_fov")))
@@ -1237,56 +1261,36 @@ local function install_client_hooks()
 		end
 	end
 
+	bind_setters(mod("game_difficulties"))
+end
+
+local function request_redraw(window) window.coop_redraw = true end
+
+local function following() return client_mode end
+
+local function bind_client(started)
 	local gd = mod("game_difficulties")
-	if gd then
-		gd_setters = { g = gd.set_game_factor, e = gd.set_eco_factor }
-		for src, fname in pairs({ g = "set_game_factor", e = "set_eco_factor" }) do
-			local orig = gd_setters[src]
-			if type(orig) == "function" then
-				gd[fname] = function(key, val, ...)
-					if client_mode then
-						stats.refused = stats.refused + 1
-						hint("Co-op: difficulty and economy are set by the host")
-						return
-					end
-					if host_game_on() then
-						stats.refused = stats.refused + 1
-						hint("Co-op: difficulty and economy are set in the game's settings (Co-op menu)")
-						return
-					end
-					return orig(key, val, ...)
-				end
-			end
-		end
-	end
+	if started then bind_setters(gd) end
+	coop_settings_snapshot.bind_readers(gd, mod("alife_storage_manager"), host_value, following)
 end
 
--- New decider's values in place: factors, caches of other scripts (on_option_change).
-local function after_change(changed, reason)
-	rules_changed()
-	local w = changed and op_state.window -- the operator's window shows what the server has set
-	if w then pcall(function() w.coop_redraw = true end) end
-	apply_factors(reason)
-	if changed then fire_option_change() end
-end
-
--- The scope as it is now: the overlay, and when it differs from the one before, the factors and on_option_change.
-local function take_scope(reason)
-	sync_dirty = false
-	local o = read_overlay()
-	if not o then return end
-	local changed = not same_overlay(ov, o)
-	ov = o
-	if not changed then return end
+-- The only commit point for all five stores. A barrier or read error leaves every reader on the last snapshot.
+local function take_scope(t, reason)
+	local snap = coop_settings_snapshot
+	local o = snap.read_scope(source, SCOPE, PREFIX, READY, t, cfg.poll_ms, stats, log)
+	if not o or snap.same_overlay(ov, o) then return end
+	ov, notify = o, true
 	stats.sync_changes = stats.sync_changes + 1
-	log("decider's settings in force (%s): %d option(s), %d MCM option(s), %d difficulty factor(s)", reason, count(o.o),
-		count(o.m), count(o.g) + count(o.e))
-	after_change(true, reason)
+	log("decider's settings in force (%s): %d option(s), %d MCM option(s), %d difficulty factor(s)", reason, count(ov.o),
+		count(ov.m), count(ov.g) + count(ov.e))
+	rules_changed()
+	local w = op_state.window
+	if w then pcall(request_redraw, w) end
 end
 
 -- coop.sync on_change: a key of the decider's settings changed (its table is read at the next tick, all keys at once)
 local function on_scope_change()
-	sync_dirty = true
+	source.dirty = true
 end
 
 -- Transitional, removed by the package that follows the Dev build which moved the settings to coop.sync: the wire
@@ -1307,11 +1311,19 @@ end
 -------------------------------------------------------------------------------
 local next_tick = 0
 
-local function client_tick(t)
-	if sync_dirty then take_scope(ov and "change" or "join") end
-	if factors_pending then apply_factors("level load") end
-	if fire_pending then fire_option_change() end
-	if api.is_live() then coop_option_choice.tick(t) end
+local function end_session()
+	coop_settings_snapshot.reset(source)
+	source.retries, source.dirty = 0, true
+	notify = notify or ov ~= nil
+	ov = nil
+	coop_option_choice.forget()
+	rules_changed()
+	log("session ended: own settings are used again")
+end
+
+local function end_publication()
+	host, stats.long_logged = new_publisher(), false
+	coop_settings_snapshot.reset(coop_settings_snapshot.wait)
 end
 
 local function actor_on_update()
@@ -1319,39 +1331,40 @@ local function actor_on_update()
 	local t = now_ms()
 	if t < next_tick then return end
 	next_tick = t + 250
+	local active, known = coop_util.active()
+	if not known then return end
 	local was_client = client_mode
 	client_mode = api.is_client()
+	if type(client_mode) ~= "boolean" then client_mode = was_client return end
+	if was_client and not client_mode then end_session() end
+	-- A failed layer query also answers false. Only a session end or becoming a follower cancels a record.
+	if (host.started and not active) or (client_mode and (host.started or host.record)) then end_publication() end
+	if active and not client_mode then host.started = true end
+	local settled = coop_settings_snapshot.settle(t, ctx)
 	if client_mode then
-		released = false
-		client_tick(t)
-	elseif was_client and ov and not released then
-		-- The session ended while this world is still loaded: the player's own values are back.
-		released = true
-		ov = nil
-		coop_option_choice.forget()
-		log("session ended: own settings are used again")
-		fire_option_change()
-	end
-	if api.is_active() and coop_mode.decides_world() then
+		bind_client(true)
+		if source.dirty or source.why then take_scope(t, ov and "change" or "join") end
+		if api.is_live() then coop_option_choice.tick(t) end
+	elseif active and settled and coop_mode.decides_world() then
 		host_tick(t)
-	elseif host.pub then
-		host.pub = nil -- the session that held the scope is over
-		stats.long_logged = false
 	end
+	if notify then fire_option_change() end
 end
 
 local function on_option_change()
 	rules_changed()
-	if firing or not api then return end
+	local snap = coop_settings_snapshot
+	-- a setter of a running series may send it: that is the series' own event, not news
+	if firing or not api or snap.writing_record() then return end
+	snap.reset(snap.wait)
+	snap.reset(snap.debt)
 	if api.is_active() and coop_mode.decides_world() then
 		host.dirty = true
 		return
 	end
 	coop_option_choice.changed() -- a player's machine: its choices may have changed
-	if client_mode and ov then
-		-- Something changed a host-owned difficulty factor locally (an addon, a menu we did not hook): undo it.
-		if apply_factors("local change reverted") > 0 then hint("Co-op: difficulty and economy are set by the host") end
-	end
+	if not client_mode then return end
+	if source.why then on_scope_change() end
 end
 
 function on_game_start()
@@ -1359,6 +1372,7 @@ function on_game_start()
 	load_cfg()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("on_option_change", on_option_change)
+	if api.debug and api.debug.state then coop_settings_snapshot.init_timing(api) end
 	api.sync.on_change(SCOPE, PREFIX, on_scope_change)
 	-- every role: a client's menus lock to the host's values, a host's to its game's (when it has the record of one)
 	local ok, err = pcall(install_client_hooks)
@@ -1373,14 +1387,20 @@ function print_status()
 	if not api then return end
 	if api.is_active() and coop_mode.decides_world() then
 		local keys, values = 0, 0
-		for _, t in pairs(host.pub or {}) do
-			keys = keys + 1
-			values = values + (type(t) == "table" and count(t) or 0)
+		for key, t in pairs(host.pub or {}) do
+			if key ~= READY and type(t) == "table" and next(t) then
+				keys = keys + 1
+				values = values + count(t)
+			end
 		end
 		log("host: baseline %d value(s) in %d coop.sync key(s) | shared %d time(s), keys set %d, refused %d, too long %d, path too long %d",
 			values, keys, stats.publishes, stats.key_sets, stats.set_refused, stats.oversize, stats.long_paths)
+		if host.blocked then log("publish blocked: %s", host.blocked) end
+		coop_settings_snapshot.print_wait(host.baseline, log)
+		coop_settings_snapshot.print_timing(log)
 	elseif client_mode then
-		local o = ov or new_overlay()
+		coop_settings_snapshot.print_wait(source, log)
+		local o = ov or { o = EMPTY, m = EMPTY, g = EMPTY, e = EMPTY }
 		log("client: decider's values %s: %d option(s), %d MCM, %d factor(s) | scope read %d, changed %d",
 			ov and "on" or "not received", count(o.o), count(o.m), count(o.g) + count(o.e), stats.sync_reads,
 			stats.sync_changes)
@@ -1389,6 +1409,8 @@ function print_status()
 		log("client: locked option pages drawn %d, controls disabled %d, lock errors %d, captions named %d", lock_stats.pages,
 			lock_stats.controls, lock_stats.errors, lock_stats.tags)
 	end
+	coop_settings_snapshot.print_wait(coop_settings_snapshot.wait, log)
+	coop_settings_snapshot.print_wait(coop_settings_snapshot.debt, log)
 	if stats.legacy > 0 then log("old settings events ignored: %d", stats.legacy) end
 	coop_option_choice.print_status(client_mode)
 	coop_option_class.print_status()
@@ -1417,13 +1439,13 @@ if api then
 	if api.is_client() then
 		client_mode = true
 		install_ini_overlay()
-		-- the engine gave this machine the scope before its world: the decider's values are in force from the first read
-		ov = read_overlay()
-		if ov then
-			factors_pending = true
-			log("decider's settings in force for this level: %d option(s), %d MCM option(s)", count(ov.o), count(ov.m))
-		end
+		-- the engine gave this machine the scope before its world: a snapshot confirmed now is in force from the first
+		-- read, its on_option_change waits for the first update, which also reads the scope again
+		local t = now_ms()
+		bind_client()
+		take_scope(t, "level load")
+		source.dirty = not source.why
 	else
-		install_ini_overlay() -- the host's game overlays axr_options.ltx too (coop_game_settings, when it has a record)
+		install_ini_overlay()
 	end
 end

@@ -24,6 +24,7 @@
 	           A named probe (make = nil) resolves a function or the module at <script> without installing a wrapper.
 	           An explicit policy marks a point as required or optional, pending, or inactive. Pass present for a point
 	           that the caller has already resolved, reason for its failure, and logged if install has reported it.
+	           policy.unique_label lists a replaceable function once, even when its implementation changes.
 	           policy.stock = "<stock script>" marks a joint with a stock Anomaly script: where the build replaces that
 	           script the point is not attached and is a neutral status row (counted in the startup summary, never "! ").
 	           replaces_stock(script) -> true when this build replaces the stock script with a mod's version
@@ -271,6 +272,7 @@ function fn(tbl, key)
 end
 
 wrapped = {} -- labels of everything wrapped, for the report and coop_status
+local listed_once = {}
 -- Attachment points an adapter did not get, in the order they were found: { label, key, mod, waits, message }, one per label and
 -- function however often and with whatever table the adapter tries, so the list is as long as the points the adapters
 -- have. A waiting point names its script; a final point keeps its message for coop_status.
@@ -407,7 +409,12 @@ function wrap(tbl, key, label, make, script, policy)
 			if not swap_callback(policy.callback, orig, w, label) then return false end
 		end
 		tbl[key] = w
-		wrapped[#wrapped + 1] = label
+		if not (policy and policy.unique_label) then
+			wrapped[#wrapped + 1] = label
+		elseif not listed_once[label] then
+			listed_once[label] = true
+			wrapped[#wrapped + 1] = label
+		end
 	end
 	local listed = point[label]
 	if listed then attached(listed, key, label) end

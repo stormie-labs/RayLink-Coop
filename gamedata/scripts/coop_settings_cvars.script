@@ -74,27 +74,11 @@ local function on_save(state)
 	if has_stored_rule() then state[SAVE_KEY] = stored_rule() end
 end
 
-local function snapshot_value()
-	if coop_mode.actor_is_player() then return read_value() end
-	return stored_rule()
-end
-
-local function install_snapshot()
-	-- collect_section returns a fresh table. Add the effective value to the existing full
-	-- and delta snapshots without persisting a shadow value in the local AXR file.
-	coop_mods_core.wrap(rawget(_G, "ini_file_ex"), "collect_section", "settings_cvars: snapshot", function(original)
-		return function(self, section, ...)
-			local entries = original(self, section, ...)
-			if section == "options" and coop_mode.decides_world() then
-				local axr = coop_util.module("axr_main")
-				if axr and rawequal(self, axr.config) and type(entries) == "table" then
-					local value = snapshot_value()
-					entries[OPTION] = value ~= nil and tostring(value) or nil
-				end
-			end
-			return entries
-		end
-	end)
+-- The console is a separate input. Keep the actual INI collector visible to the checked reader.
+function snapshot_option()
+	local value
+	if coop_mode.actor_is_player() then value = read_value() else value = stored_rule() end
+	return OPTION, value
 end
 
 local function restore_player()
@@ -161,7 +145,6 @@ end
 
 function on_game_start()
 	if not rawget(_G, "coop") then return end
-	start_step("snapshot", install_snapshot)
 	start_step("config save", install_config_save)
 	start_step("callbacks", register_callbacks)
 end
