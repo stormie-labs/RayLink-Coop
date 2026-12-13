@@ -857,7 +857,7 @@ int scenario(std::string name) {
  };
  auto depart=[](){
    if(group){
-     g_board.view.state=transition::State::Going; g_board.view.countdown_ms=712;
+     g_board.view.state=transition::State::Going; g_board.view.attempt=712;
      transition_step(clock_ms);
    } else if(!g_load.move_held) client_level_move(33,clock_ms);
    else client_seat_holds(clock_ms);
@@ -945,7 +945,7 @@ int scenario(std::string name) {
    host_board_step(200);host=false;
    Reader state(board_packet.data(),board_packet.size());client_on_transition_state(kHostPeer,state);
    transition_step(300);if(!requests::g_inventory_sealed) return 1;
-   const u32 serial=g_board.view.countdown_ms;
+   const u32 serial=g_board.view.attempt;
    g_board.aborted=serial; // its own deadline passed too: the old code asked with VoteCancel then
    net::sent.clear();net::packets.clear();
    for(u64 t=1000;t<400000;t+=500) transition_step(t);
@@ -1065,14 +1065,14 @@ int scenario(std::string name) {
  }
  if(name=="coop-expired"){
    g_board.view.state=transition::State::Going;
-   g_board.view.countdown_ms=712;
+   g_board.view.attempt=712;
    requests::g_inflight[5]={Msg::ReqTransfer};
    transition_step(100);
    requests::g_inflight.clear();
    ++requests::g_cl.timeouts;
    transition_step(200); transition_step(300); transition_step(2400);
    if(acks()) return 1;
-   g_board.view.countdown_ms=713;
+   g_board.view.attempt=713;
    transition_step(3000);
    return g_board.acknowledged==713?0:2;
  }
@@ -1089,7 +1089,7 @@ int scenario(std::string name) {
  if(name=="coop-retry" || name=="coop-paced"){
    touched_exit=kNoId;
    g_board.view.state=transition::State::Going;
-   g_board.view.countdown_ms=712;
+   g_board.view.attempt=712;
    const bool paced=name=="coop-paced";
    if(paced) while(g_board.vote_pacer.take(Msg::TransitionVote,100)) {}
    transition_step(100); transition_step(200);
@@ -1101,7 +1101,7 @@ int scenario(std::string name) {
    touched_exit=kNoId;
    if(group){
      g_board.view.state=transition::State::Going;
-     g_board.view.countdown_ms=712;
+     g_board.view.attempt=712;
      transition_step(100);
      if(acks()!=1) return 1;
    } else client_level_move(33,100);
@@ -1345,7 +1345,7 @@ int scenario(std::string name) {
    host=false;
    Reader state(board_packet.data(),board_packet.size());
    client_on_transition_state(kHostPeer,state);
-   if(g_board.view.countdown_ms!=g_board.barrier || !g_board.barrier) return 2;
+   if(g_board.view.attempt!=g_board.attempt || !g_board.attempt) return 2;
    transition_step(300);
    if(net::sent.size()!=1) return 3;
    host=true;
@@ -1374,17 +1374,17 @@ int scenario(std::string name) {
    g_board.board.claim(1,33,1);
    g_board.board.force(33);
    host_board_step(200);
-   if(!g_board.going || !g_board.barrier) return 1;
+   if(!g_board.going || !g_board.attempt) return 1;
    auto send=[](u32 peer,u32 serial){
      transition::VoteMsg ack;
      ack.op=transition::VoteDrained; ack.barrier=serial;
      Writer w; ack.write(w); Reader r(w.data().data(),w.data().size());
      host_on_transition_vote(peer,r);
    };
-   send(1,g_board.barrier); send(2,g_board.barrier+1);
+   send(1,g_board.attempt); send(2,g_board.attempt+1);
    host_board_step(1400);
    if(saves) return 2;
-   send(2,g_board.barrier);
+   send(2,g_board.attempt);
    host_board_step(1600);
    return saves==1 ? 0:3;
  }
@@ -1431,7 +1431,7 @@ int scenario(std::string name) {
  }
  if(name=="coop-guest"){
    g_board.view.state=transition::State::Going;
-   g_board.view.countdown_ms=712;
+   g_board.view.attempt=712;
    requests::g_inflight[5]={Msg::ReqTransfer};
    transition_step(100);
    if(!net::sent.empty()) return 1;

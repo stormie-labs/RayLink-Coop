@@ -138,7 +138,10 @@ TEST(o7_script_moves_of_this_process)
 	const std::string line = o7_function(o7_requests(), "void log_script_move_refused(");
 	REQUIRE(!line.empty());
 	o7_at("log_script_move_refused", line, "%s[coop] script transfer item %u [%s] from %u to %u refused: %s%s%s; it is in %u [%s]");
-	o7_at("log_script_move_refused", line, "moves::script_refusal_is_fault(why == Reason::Moved, !refused.empty()) ? \"! \" : \"\", item");
+	o7_at("log_script_move_refused", line,
+	    "const char* prefix = moves::script_refusal_is_fault(why == Reason::Moved, !refused.empty()) ? \"! \" : \"\";");
+	o7_at("log_script_move_refused", line, "prefix, item, section ? section");
+	o7_at("log_script_move_refused", line, "prefix, item, from, to,");
 	o7_at("print_status", o7_function(o7_requests_core(), "void print_status("), "g_script_moves.in_place");
 }
 

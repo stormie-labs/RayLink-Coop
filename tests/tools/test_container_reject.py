@@ -16,13 +16,14 @@ import subprocess
 
 import pytest
 
+from inventory_slice import inventory_lifetime
 from native_slice import ROOT, build, definition
 
 FUNCTIONS = [
-    ("xrGame/Level.cpp", "void CLevel::cl_Process_Event("),
-    ("xrGame/InventoryBox.cpp", "void CInventoryBox::OnEvent("),
-    ("xrGame/ai/trader/ai_trader.cpp", "void CAI_Trader::OnEvent("),
-    ("xrGame/inventory_item.cpp", "void CInventoryItem::net_Destroy()"),
+    "void CLevel::cl_Process_Event(",
+    "void CInventoryBox::OnEvent(",
+    "void CAI_Trader::OnEvent(",
+    "void CInventoryItem::net_Destroy()",
 ]
 
 SCENARIOS = [
@@ -32,17 +33,21 @@ SCENARIOS = [
     "trader-reject-missing", "trader-reject-foreign", "trader-reject-own", "trader-sell-own",
     "item-destroy-ruck", "item-destroy-belt", "item-destroy-slot", "item-destroy-owner-gone", "item-destroy-let-go",
     "item-destroy-no-inventory",
+    "repeated-all-ruck", "repeated-all",
 ]
 
 
 @pytest.fixture(scope="module")
 def reject_runner(module_work):
     engine = Path(os.environ.get("COOP_ENGINE_SRC") or ROOT / "engine/src")
+    coop = engine / "xrGame/coop"
+    lifetime = inventory_lifetime(coop)
+    bodies = [definition(engine / "xrGame", signature) for signature in FUNCTIONS]
     (module_work / "container_reject.inc").write_text(
-        "\n".join(definition(engine / path, signature) for path, signature in FUNCTIONS), encoding="utf-8")
+        lifetime + "\n" + "\n".join(bodies), encoding="utf-8")
     fixture = Path(__file__).parent / "fixtures/container_reject.cpp"
     return build(module_work, "cl /nologo /EHsc /std:c++17 /Od /utf-8 /W3", [fixture],
-                 module_work / "container_reject.exe", includes=[module_work, ROOT / "engine/src/xrCoop"])
+                 module_work / "container_reject.exe", includes=[module_work, engine / "xrCoop", engine / "xrServerEntities"])
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
