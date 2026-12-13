@@ -57,6 +57,7 @@ local function new_dlg() return setmetatable({}, { __index = function(_, k) retu
 
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
+load_module("coop_settings_snapshot")
 dofile("tests/lua/support/option_decls.lua").use(load_module("coop_option_class")) -- the build's declarations
 load_module("coop_option_choice")
 local s = load_module("coop_settings")

@@ -193,11 +193,6 @@ local function new_ini_class()
 		self.data[s][k] = val ~= nil and tostring(val) or ""
 	end
 	function cls.save(self) self.saves = self.saves + 1 end
-	function cls.collect_section(self, s)
-		local t = {}
-		for k, v in pairs(self.data[s] or {}) do t[k] = v end
-		return t
-	end
 	function cls.line_exist(self, s, k) return self.data[s] ~= nil and self.data[s][k] ~= nil end
 	function cls.r_string_ex(self, s, k) return self.data[s] and self.data[s][k] or nil end
 	return cls
@@ -216,6 +211,7 @@ local MACHINE = {
 }
 local CFG = ini_file_ex.new(MACHINE)
 axr_main.config = CFG
+dofile("tests/lua/support/settings_ini.lua")(CFG, MACHINE)
 
 -- difficulty
 local FACTORS = { g = { type = 2, hit_power = 1.5, thirst = false }, e = { type = 2, buy = 1.2 } }

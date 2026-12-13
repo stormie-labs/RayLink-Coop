@@ -114,8 +114,14 @@ local function host_sign()
 	return command_line_hosts()
 end
 
-local function in_level()
+local function in_level(strict)
 	local lv = rawget(_G, "level")
+	-- Publication must distinguish a failed probe from a confirmed return to the menu.
+	if strict then
+		local present, why = lv.present()
+		if why ~= nil or type(present) ~= "boolean" then error("level.present: " .. tostring(why or "unavailable")) end
+		return present
+	end
 	if type(lv) ~= "table" or type(lv.present) ~= "function" then return false end
 	local ok, r = pcall(lv.present)
 	return ok and r == true
@@ -366,7 +372,13 @@ local function machine_reader(m_data)
 			local am = mod("axr_main")
 			local cfg = am and am.config
 			if not cfg then return {} end
-			return cfg:collect_section(src == "o" and "options" or "mcm")
+			local entries = cfg:collect_section(src == "o" and "options" or "mcm")
+			local console = rawget(_G, "coop_settings_cvars")
+			if src == "o" and console and console.snapshot_option and coop_mode.decides_world() then
+				local path, value = console.snapshot_option()
+				entries[path] = value ~= nil and tostring(value) or nil
+			end
+			return entries
 		end,
 		owner = function(src, path)
 			local cs = mod("coop_settings")
@@ -932,7 +944,7 @@ end
 function active() return S.rec end
 
 -- A record is in force and a level is loaded: the machine's values are covered, the options are read-only.
-function locked() return S.rec ~= nil and in_level() end
+function locked(strict) return S.rec ~= nil and in_level(strict) end
 
 function origin() return S.origin end
 

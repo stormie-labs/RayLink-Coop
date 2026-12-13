@@ -34,6 +34,8 @@ function M.use(class_module, folders)
 end
 
 function M.settings(load)
+	load("coop_mods_core")
+	load("coop_settings_snapshot")
 	M.use(load("coop_option_class"))
 	load("coop_option_choice")
 	return load("coop_settings")
