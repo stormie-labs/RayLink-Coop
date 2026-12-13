@@ -309,11 +309,15 @@ TEST(protocol_f3a_hello_carries_a_role_and_a_token)
 		CHECK(!part.read(rc));
 	}
 
-	// an unknown role is not read
+	// rl-check's role is read; an unknown role is not
 	Writer unknown;
 	h.write(unknown);
 	std::vector<uint8_t> bytes = unknown.data();
-	bytes[old_layout.size()] = 2;
+	bytes[old_layout.size()] = kHelloRoleCheck;
+	HelloMsg check;
+	Reader rk(bytes.data(), bytes.size());
+	CHECK(check.read(rk) && check.role == kHelloRoleCheck);
+	bytes[old_layout.size()] = kHelloRoleCheck + 1;
 	HelloMsg bad;
 	Reader rb(bytes.data(), bytes.size());
 	CHECK(!bad.read(rb));
