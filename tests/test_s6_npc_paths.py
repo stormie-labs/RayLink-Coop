@@ -29,7 +29,7 @@ def fixture(source):
     events = source("coop_events.cpp")
     level_mode = source("srv/coop_srv_mode.cpp")
     dispatch = definitions(level_mode, "void level_entity_up(", indent="\t")
-    xfer = source("srv/coop_levels_xfer.cpp")
+    xfer = source("srv/coop_levels_xfer.cpp") + source("srv/coop_levels_xfer_state.h") + source("srv/coop_levels_xfer_send.cpp")
     spawn_commit = source("coop_spawn_commit.cpp")
     process_spawn = source("../xrServer_process_spawn.cpp")
     spawn_send = process_spawn[process_spawn.index("NET_Packet Packet;"):process_spawn.index("\n\tif (!tpExistedEntity)", process_spawn.index("NET_Packet Packet;"))]

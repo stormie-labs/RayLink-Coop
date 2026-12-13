@@ -59,7 +59,7 @@ TEST(survival_s6_map_stash_completion_keeps_the_queued_report_order)
 	const auto survival = source("coop_survival.cpp");
 	const auto frame = function(survival, "void frame()");
 	const auto stash = function(source("coop_survival_newchar.cpp"), "void level_stash_frame()");
-	const auto transfer = function(source("srv/coop_levels_xfer.cpp"), "void up_stash(");
+	const auto transfer = function(source("srv/coop_levels_xfer_send.cpp"), "void up_stash(");
 	const auto level_branch = frame.find("else if (mode().level())");
 	const auto finish = frame.find("level_stash_frame()");
 	const auto local = frame.find("local_actor()");
@@ -68,7 +68,7 @@ TEST(survival_s6_map_stash_completion_keeps_the_queued_report_order)
 	const auto report = stash.find("levels::up_stash(");
 	const auto erase = stash.find("g_stashing.erase");
 	CHECK(pending != std::string::npos && pending < report && report < erase);
-	CHECK(transfer.find("g.up.push_back(") != std::string::npos);
+	CHECK(transfer.find("outbox.up.push_back(") != std::string::npos);
 }
 
 TEST(survival_s6_map_checkpoint_facts_stay_in_body_report_order)

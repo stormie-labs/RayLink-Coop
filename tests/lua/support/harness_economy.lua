@@ -195,6 +195,7 @@ function make_world(peer)
 
 	W.HOOKS = {}
 	W.coop = {
+		can_give_item = function() return true end,
 		bind_hook = function(point, path) W.HOOKS[point] = path; return true end,
 		is_active = function() return W.ACTIVE end,
 		is_host = function() return W.ACTIVE and W.PEER == 0 end,

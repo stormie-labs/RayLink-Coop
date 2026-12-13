@@ -684,7 +684,7 @@ function step_hold(tg, raw)
 end
 
 -- The go: the screen darkens once (every moving player, the host player too: the board's Going state reaches all of them);
--- the engine's level change follows transition::kGoFadeMs later. The stock effector of the route teleport and ChangeLevel.
+-- The host waits for the fade and all inventory acknowledgements. Going can be cancelled after 8000 ms.
 local function fade_for_the_go(trip)
 	local lv = rawget(_G, "level")
 	if not (lv and lv.add_pp_effector) then return end

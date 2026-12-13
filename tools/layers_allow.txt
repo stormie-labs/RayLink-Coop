@@ -1103,8 +1103,6 @@ L5|engine/src/xrEngine/x_ray.cpp|coop_process_configure_sound();|1
 L5|engine/src/xrEngine/x_ray.cpp|coop_steam_overlay_start();|1
 L5|engine/src/xrEngine/x_ray.cpp|coop_steam_overlay_stop();|1
 L5|engine/src/xrGame/Level.cpp|Msg("%s", coop::op::redact(Core.Params).c_str());|1
-L5|engine/src/xrGame/alife_storage_manager.cpp|coop::levels::xfer_load(source);|1
-L5|engine/src/xrGame/alife_storage_manager.cpp|coop::levels::xfer_save(stream);|1
 L5|engine/src/xrGame/alife_update_manager.cpp|LPCSTR server_name = coop_name ? nullptr : coop::autosave::world_server_level_change_name();|1
 L5|engine/src/xrGame/console_commands.cpp|if (g_coop_dedicated)|1
 L5|engine/src/xrGame/sound_memory_manager.cpp|if (coop::npc_ai::ghost(object))|1

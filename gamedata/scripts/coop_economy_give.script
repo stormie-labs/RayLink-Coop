@@ -1,66 +1,13 @@
 -- Ядро: без проверок режима (docs/MODES.md)
---[[
-	Anomaly Coop - "give how many" (gamedata\scripts\coop_economy_give.script)
-	A player uses a slider to select how many units to give from a multi-unit item.
-
-	The menu entry stays "Give to <player>" (coop_economy_money, one per player within give_radius). On an item of one unit
-	it gives at once as before. Otherwise it opens the amount window (ui_coop_give.xml): the item's icon and name, the
-	receiver, a slider 1..max with the number "N / max", and one button, Give. Esc or a click outside closes it without
-	giving; Enter gives, Left/Right move the slider by one. It starts at what the old menu entry gave: the clicked box's
-	rounds, or one item of a stack.
-
-	Units:
-		rounds   ammo: the clicked box and the boxes stacked with it in the inventory cell (same section); max = their
-		         rounds. Giving N moves whole boxes first (largest first, each that still fits) and splits at most one
-		         box for the rest; N = all moves every box. An emptied box (0 rounds, the host destroys it) is never used.
-		items    anything else of the cell: N items, each an existing object moved by a plain transfer. Multi-use items
-		         (portions, remaining_uses) are given whole: a portion is never split off.
-	A whole box or an item goes as before: db.actor:transfer_item (on a client one ReqTransfer, the host checks the reach)
-	and economy.gift { i, u = units } to the receiver.
-
-	A split box (owner-authoritative counts, coop_items.h: the host cannot change the count of a client's box, the owner's
-	state wins): the giver takes N rounds out of his own box at once (ammo_set_count, his ItemState carries it) and asks the
-	authority of his level (coop_main.add_level_handler: the host, a map server in split levels; the host player asks
-	himself at once)
-		economy.give_part { q = request id, i = host id of the box, n = N, k = rounds left in it, p = receiver peer }
-	The authority checks and either creates a box of N rounds in the receiver's inventory (alife():create_ammo, the host's
-	own spawn: no client budget) and tells the receiver economy.gift { i = new box, u = N, g = giver }, or refuses. It
-	answers the giver once per request: economy.give_ans { q, o = 1 | 0, w = why }. On a refusal the giver's machine puts
-	the rounds back into his own boxes (the request's box first, only boxes that still hold rounds; what does not fit is a
-	new box of his: alife_create_item). Exactly one of the two happens per request: the authority makes the box only on
-	"yes", the giver gives back only on "no", each request id is handled once on both sides, and an answer never comes on
-	a timer (a late "yes" after a timed-out give-back would double the rounds).
-	Checks of the authority: the giver and the receiver are players here (not the same), the receiver stands within
-	give_radius + RADIUS_SLACK of the giver, the box is ammo and in the giver's inventory, 1 <= n, 1 <= k and n + k is not
-	more than its box_size, at most RATE_MAX requests per RATE_MS per giver. Why (w): bad, rate, gone, far, box, count, spawn.
-	A modified client could claim rounds it did not take out; it can raise the count of its own boxes by ItemState anyway
-	(owner-authoritative), so this path gives it nothing new.
-
-	For other scripts:
-		coop_economy_give.offer(ui, id, bag, slot) -> true when the item has more than one unit (the window opens)
-		coop_economy_give.window()                 -> the open amount window or nil
-		coop_economy_give.pending_count()          -> the giver's requests waiting for an answer
---]]
-
+-- The amount window and the selection of intact roots and a partial source. The engine owns reservations,
+-- validation and delivery. A partial plan has no visible success until the world confirms the whole selection.
 local core = coop_economy_core
-
-local tostring, type, ipairs, pairs, pcall, next = tostring, type, ipairs, pairs, pcall, next
 local math_floor, math_max, math_min = math.floor, math.max, math.min
 local table_sort = table.sort
+local MAX_ID, MAX_UNITS = 65534, 65535
+local stats = { windows = 0, given = 0, parts = 0, refused = 0 }
+local reasons = { "bad", "rate", "gone", "far", "box", "count", "spawn" }
 
-local MAX_ID = 65534
-local MAX_UNITS = 65535
-local RATE_MS, RATE_MAX = 2000, 4 -- the authority: requests per giver
-local RETRY_MS = 2000
-local MAX_SEQ = 4294967295
-local RADIUS_SLACK = 1.5 -- m: the authority sees the players a moment later than the giver did
-local WHY = { bad = true, rate = true, gone = true, far = true, box = true, count = true, spawn = true }
-
-local stats = { windows = 0, given = 0, parts = 0, parts_ok = 0, parts_back = 0, made = 0, refused = 0, retries = 0 }
-
--------------------------------------------------------------------------------
--- Items and units (the giver)
--------------------------------------------------------------------------------
 local function item_name(sec)
 	local ok, name = pcall(function() return ui_item.get_sec_name(sec) end)
 	if ok and type(name) == "string" and name ~= "" then return name end
@@ -93,19 +40,7 @@ end
 local function rounds(obj)
 	local ok, n = pcall(function() return obj:ammo_get_count() end)
 	n = ok and core.int(n, 0, MAX_UNITS) or nil
-	return n
-end
-
-local function box_size(obj, sec)
-	if obj then
-		local ok, n = pcall(function() return obj:ammo_box_size() end)
-		n = ok and core.int(n, 1, MAX_UNITS) or nil
-		if n then return n end
-	end
-	local ok, n = pcall(function()
-		if ini_sys:line_exist(sec, "box_size") then return ini_sys:r_u32(sec, "box_size") end
-	end)
-	return ok and core.int(n, 1, MAX_UNITS) or nil
+	return n and math_max(0, n - core.engine().reserved_units(obj:id()))
 end
 
 -- An item of this actor's own inventory (parent: the actor).
@@ -192,16 +127,8 @@ function plan_rounds(boxes, n)
 	return whole, part, left
 end
 
--------------------------------------------------------------------------------
--- The giver's requests and the answers
--------------------------------------------------------------------------------
-local pending = {} -- q -> { sec, n, box, nick, req, next_at }
-local npending = 0
-
-function pending_count() return npending end
-
 local function why_text(why)
-	why = WHY[why] and why or "bad"
+	why = reasons[why] or "bad"
 	local en = {
 		bad = "a broken request", rate = "too many gifts at once", gone = "the player is not in the game", far = "too far away",
 		box = "the box is no longer yours on the host", count = "more rounds than a box holds",
@@ -210,194 +137,29 @@ local function why_text(why)
 	return coop_util.tr("st_coop_eco_part_why_" .. why, en[why])
 end
 
--- The rounds of a refused request go back into this actor's boxes of that section: its own box first, then the others
--- with room (only boxes that still hold rounds: an emptied one is destroyed by the host), the rest as a new box of his.
-local function give_back(p)
-	local left = p.n
-	local boxes = {}
-	local own = mine(p.box)
-	if own and own:section() == p.sec and (rounds(own) or 0) > 0 then boxes[1] = own end
-	pcall(function()
-		db.actor:iterate_inventory(function(_, o)
-			if o and o:id() ~= p.box and o:section() == p.sec and (rounds(o) or 0) > 0 then boxes[#boxes + 1] = o end
-		end)
-	end)
-	for _, o in ipairs(boxes) do
-		if left <= 0 then break end
-		local have = rounds(o) or 0
-		local cap = box_size(o, p.sec) or have
-		local add = math_min(left, cap - have)
-		if add > 0 then
-			o:ammo_set_count(have + add)
-			left = left - add
-		end
+-- A frame can finish a whole window of results. Index the shared rows once, without resolving game objects.
+local indexed_rows, names
+local function result(reason, sec, n, peer)
+	local rows = coop_util.players()
+	if rows ~= indexed_rows then
+		indexed_rows, names = rows, {}
+		for _, row in ipairs(rows) do names[row.id] = row.nick or "?" end
 	end
-	if left > 0 then
-		local ok, err = pcall(alife_create_item, p.sec, db.actor, { ammo = left })
-		if not ok then core.log("! %d round(s) of %s not given back: %s", left, tostring(p.sec), tostring(err)) end
-	end
-	stats.parts_back = stats.parts_back + 1
-end
-
--- The authority's answer to request q (from the host, or the host player's own decision).
-local function answered(q, ok, why)
-	local p = pending[q]
-	if not p then return end
-	pending[q] = nil
-	npending = npending - 1
-	if ok then
-		stats.parts_ok = stats.parts_ok + 1
-		return
-	end
-	if why == "retired" then
-		core.log("! give: operation %s is outside the retained answer history", tostring(q))
-		return -- its effect may already be in the receiver's inventory
-	end
-	give_back(p)
-	core.log("give: %d of %s to %s refused (%s), given back", p.n, tostring(p.sec), tostring(p.nick), tostring(why))
-	core.tip(core.fmt("st_coop_eco_part_refused", "%s x%d did not reach %s: %s. The rounds are back.", item_name(p.sec), p.n,
-		tostring(p.nick), why_text(why)))
-end
-
-local function on_answer(t, from)
-	if from ~= 0 or from == core.self_id() or type(t) ~= "table" then return end
-	local q = core.int(t.q, 1, MAX_SEQ)
-	if not q then return end
-	answered(q, t.o == 1, type(t.w) == "string" and (WHY[t.w] or t.w == "retired") and t.w or "bad")
-end
-
-local decide_part -- below
-
-local function send_part(p)
-	if coop_mode.leads_here() then
-		local answer = decide_part(p.req, core.self_id())
-		if answer then answered(answer.q, answer.o == 1, answer.w) end
+	local nick = names[peer] or ("#" .. tostring(peer))
+	if reason == 0 then
+		stats.parts = stats.parts + 1
+		core.tip(core.fmt("st_coop_eco_item_given", "%s given to %s.", count_name(item_name(sec), n), nick))
 	else
-		core.send("give_part", p.req, 0)
+		stats.refused = stats.refused + 1
+		core.tip(core.fmt("st_coop_eco_part_refused", "%s x%d did not reach %s: %s. The rounds are back.",
+			item_name(sec), n, nick, why_text(reason)))
 	end
 end
 
--- Takes n rounds out of box obj (this actor's) for the player of slot s and asks the authority.
-local function split(obj, n, s)
-	local have = rounds(obj)
-	if not (have and n >= 1 and n < have) then return false end
-	local q, origin = coop_ops_done.new_sequence(), coop_ops_done.origin(core.self_id())
-	if q == nil or origin == nil then return false end
-	local req = { a = origin, q = q, i = core.host_id(obj:id()), n = n, k = have - n, p = s.peer }
-	local p = { sec = obj:section(), n = n, box = obj:id(), nick = s.nick, req = req, next_at = core.now() + RETRY_MS }
-	obj:ammo_set_count(have - n)
-	pending[q] = p
-	npending = npending + 1
-	stats.parts = stats.parts + 1
-	send_part(p)
-	return true
+local function received(id, giver, units)
+	coop_economy_money.expect_gift(id, giver, units)
 end
 
--------------------------------------------------------------------------------
--- The authority (host, map server): economy.give_part
--------------------------------------------------------------------------------
-local rate = {} -- giver peer -> { at, n }
-local giving = {} -- in-progress requests, keyed by character and sequence
-
-local function over_rate(from, t)
-	local r = rate[from]
-	if not r or t - r.at >= RATE_MS then
-		r = { at = t, n = 0 }
-		rate[from] = r
-	end
-	r.n = r.n + 1
-	return r.n > RATE_MAX
-end
-
--- A player's character here: id (0 = this machine's actor) and position, or nil.
-local function character(peer)
-	if peer == core.self_id() then
-		if not db.actor then return nil end
-		return 0, core.position_of_id(0)
-	end
-	local p = core.player(peer)
-	if not (p and not p.is_self and type(p.avatar_id) == "number") then return nil end
-	if not alife_object(p.avatar_id) then return nil end
-	return p.avatar_id, p.pos or core.position_of_id(p.avatar_id)
-end
-
--- The receiver is told by the authority (from = 0); the host player hears it here.
-local function tell_receiver(to, id, n, giver)
-	if to == core.self_id() then
-		local money = coop_util.module("coop_economy_money")
-		if money and type(money.expect_gift) == "function" then pcall(money.expect_gift, id, giver, n) end
-		return
-	end
-	core.send("gift", { i = core.host_id(id), u = n, g = giver }, to)
-end
-
--- true, or false and why. Makes the box of the receiver on "true".
-local function authority(t, from)
-	local now = core.now()
-	if over_rate(from, now) then return false, "rate" end
-	local n, k = core.int(t.n, 1, MAX_UNITS), core.int(t.k, 1, MAX_UNITS)
-	local id, to = core.int(t.i, 1, MAX_ID), core.int(t.p, 0, 255)
-	if not (n and k and id and to) or to == from then return false, "bad" end
-	local giver, gpos = character(from)
-	if giver == nil then return false, "bad" end
-	local receiver, rpos = character(to)
-	if receiver == nil then return false, "gone" end
-	local radius = (core.rule("give_radius") or 5) + RADIUS_SLACK
-	if not (gpos and rpos and core.dist(gpos, rpos) <= radius) then return false, "far" end
-	local se = alife_object(id)
-	local sec = se and se:section_name()
-	if not (sec and se.parent_id == giver and is_ammo_sec(sec) and coop_mode.writes(id) and coop_mode.writes(receiver)) then return false, "box" end
-	local size = box_size(level.object_by_id(id), sec)
-	if not size or n + k > size then return false, "count" end
-	local ok, made = pcall(function()
-		local sim = alife()
-		local holder = sim:object(receiver)
-		return sim:create_ammo(sec, holder.position, holder.m_level_vertex_id, holder.m_game_vertex_id, receiver, n)
-	end)
-	if not (ok and made and type(made.id) == "number") then
-		core.log("! give: no box of %d %s for %s: %s", n, sec, core.nick_of(to), tostring(ok and made or made))
-		return false, "spawn"
-	end
-	stats.made = stats.made + 1
-	core.log("give: %s made %d of %s for %s (box %d)", core.nick_of(from), n, sec, core.nick_of(to), made.id)
-	tell_receiver(to, made.id, n, from)
-	return true
-end
-
-function decide_part(t, from)
-	local q = core.int(t.q, 1, MAX_SEQ)
-	local op = coop_ops_done.identify(from, q, t.a)
-	if not op or not coop_mode.writes(core.local_id(op.origin)) then return end
-	local saved, retired = coop_ops_done.get(op)
-	if saved and saved.q == q and type(saved.o) == "number" then return saved end
-	if saved or retired then return { q = q, o = 0, w = "retired" } end
-	local key = op.origin .. ":" .. op.seq
-	if giving[key] then return end
-	giving[key] = true
-	local ok, res, why = pcall(authority, t, from)
-	if not ok then
-		core.log("! give_part: %s", tostring(res))
-		res, why = false, "bad"
-	end
-	if res ~= true then stats.refused = stats.refused + 1 end
-	local answer = { q = q, o = res == true and 1 or 0, w = res ~= true and why or nil }
-	coop_ops_done.record(op, answer)
-	giving[key] = nil
-	return answer
-end
-
-local function on_part(t, from)
-	if not (core.in_session() and coop_mode.leads_here()) then return end
-	if type(from) ~= "number" or from <= 0 or from == core.self_id() or type(t) ~= "table" then return end
-	if not core.player(from) then return end
-	local answer = decide_part(t, from)
-	if answer then core.send("give_ans", answer, from) end
-end
-
--------------------------------------------------------------------------------
--- Giving (the window's button)
--------------------------------------------------------------------------------
--- The player of slot s, still here and within give_radius: his character (local id) or nil, why text.
 local function receiver_here(s)
 	local p = core.player(s.peer)
 	if not (p and not p.is_self and p.obj and p.pos) then
@@ -436,11 +198,15 @@ function give(ids, s, n)
 	end
 	n = core.int(n, 1, MAX_UNITS) or 1
 	if n > m.max then n = m.max end
+	local api = core.engine()
 	-- Keep the moved ids and the contents of the cell for the transfer log.
 	local moved, cell, uses = {}, {}, nil
 	for _, o in ipairs(m.kind == "items" and m.objs or {}) do cell[#cell + 1] = o:id() end
 	for _, b in ipairs(m.boxes) do cell[#cell + 1] = b.id end
 	if m.kind == "items" then
+		for i = 1, n do
+			if not api.can_give_item(m.objs[i]:id()) then return 0 end
+		end
 		for i = 1, n do
 			moved[#moved + 1] = m.objs[i]:id()
 			local item_uses = uses_of(m.objs[i])
@@ -450,12 +216,20 @@ function give(ids, s, n)
 	else
 		local whole, part, left = plan_rounds(m.boxes, n)
 		if not whole then return 0 end
+		-- Every box of the plan passes the same gate before the first change: the split box included.
+		for _, b in ipairs(whole) do
+			if not api.can_give_item(b.id) then return 0 end
+		end
+		if part then
+			if not api.can_give_item(part.id) then return 0 end
+			for i, b in ipairs(whole) do moved[i] = b.id end
+			if not api.give_plan(s.peer, part.id, left, moved, avatar) then return 0 end
+			return 0 -- submitted, no confirmed units yet
+		end
 		for _, b in ipairs(whole) do
 			transfer(b.obj, who, s, b.n)
 			moved[#moved + 1] = b.id
 		end
-		if part and not split(part.obj, left, s) then n = n - left end
-		if part then core.log("give: box %d split for %s: %d round(s) asked of the host", part.id, tostring(s.nick), left) end
 	end
 	core.log("give: %d %s of %s to %s (peer %s): moved %s; the cell held %d: %s", n, m.kind == "items" and "item(s)" or "round(s)",
 		tostring(m.sec), tostring(s.nick), tostring(s.peer), core.ids_text(moved), #cell, core.ids_text(cell))
@@ -638,38 +412,18 @@ end
 -------------------------------------------------------------------------------
 -- Status, start
 -------------------------------------------------------------------------------
-local function actor_on_update()
-	if npending == 0 or not (core.live() and coop_mode.actor_is_player()) then return end
-	local now, origin = core.now(), coop_ops_done.origin(core.self_id())
-	for _, p in pairs(pending) do
-		if now >= p.next_at and p.req.a == origin then
-			p.next_at = now + RETRY_MS
-			stats.retries = stats.retries + 1
-			send_part(p)
-		end
-	end
-end
 
 function print_status()
-	core.log("give: windows %d, whole %d, splits %d (yes %d, back %d, retries %d, waiting %d) | host: made %d, refused %d",
-		stats.windows, stats.given, stats.parts, stats.parts_ok, stats.parts_back, stats.retries, npending, stats.made,
-		stats.refused)
+	core.log("give: windows %d, whole %d, confirmed %d, refused %d", stats.windows, stats.given, stats.parts, stats.refused)
 end
 
--- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop.
 local hooked = false
 function on_game_start()
 	if not core.engine() or hooked then return end
 	hooked = true
-	local ok, err = pcall(function()
-		coop_mode.on_level_request("economy.give_part", function(payload, from)
-			return on_part(coop_main.decode(payload), from)
-		end)
-		core.on("give_ans", on_answer)
-		RegisterScriptCallback("actor_on_update", actor_on_update)
-		RegisterScriptCallback("on_before_level_changing", close_window)
-		RegisterScriptCallback("on_level_changing", close_window)
-		RegisterScriptCallback("actor_on_net_destroy", close_window)
-	end)
-	if not ok then printf("! [coop_economy_give] start failed: %s", tostring(err)) end
+	RegisterScriptCallback("coop_gift_result", result)
+	RegisterScriptCallback("coop_gift_received", received)
+	RegisterScriptCallback("on_before_level_changing", close_window)
+	RegisterScriptCallback("on_level_changing", close_window)
+	RegisterScriptCallback("actor_on_net_destroy", close_window)
 end

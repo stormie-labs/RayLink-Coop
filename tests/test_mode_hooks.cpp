@@ -11,6 +11,7 @@
 // GameObject's hook asks `!g_dedicated_server` alone: that is the one flag of a server's windowless process
 // (xrEngine/srv/coop_server_process.cpp); mode_hooks_dedicated_means_headless keeps that so.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include <fstream>
 #include <map>
@@ -315,7 +316,7 @@ TEST(mode_hooks_dedicated_means_headless)
 TEST(mode_hooks_server_functions_ask_no_mode)
 {
 	const std::string src = engine_src();
-	const std::string xfer = code_of(read_text(src + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
+	const std::string xfer = code_of(xfer_sources());
 	REQUIRE(!xfer.empty());
 	const char* const words[] = {"is_map_server", "is_world_server", "is_host(", "is_client(", "has_role", "split()", "dedicated"};
 	for (const char* fn : {"bool\\s+logic_may_update", "bool\\s+online_at_server", "void\\s+xfer_scheduled",
@@ -700,7 +701,8 @@ TEST(mode_hooks_srv_lua_table)
 	}
 	CHECK_EQ(srv["kill_record"], std::string("l_kill_record"));
 	CHECK_EQ(srv["journal_done"], std::string("l_journal_done"));
-	CHECK_EQ(srv.size(), size_t(18));
+	CHECK_EQ(srv["journal_done_state"], std::string("l_journal_done_state"));
+	CHECK_EQ(srv.size(), size_t(19));
 	CHECK_EQ(levels.size(), size_t(12));
 	CHECK_EQ(compat.size(), size_t(4));
 

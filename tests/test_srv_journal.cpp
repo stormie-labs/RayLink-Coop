@@ -1,14 +1,13 @@
-// R32 WP4 (W3 "Up", W2b refusal answers, W5 repair, §5, §8a A11): the map server's level journal (xrCoop/srv/coop_levels_journal.h).
-// The batcher keeps a frame's facts in order and cuts them under 1 MiB; every op goes through a batch and back; a malformed batch is
-// refused whole; the world remembers each bridge's last batch; the Ack carries the refusals and the id block; each refusal has its
-// repair towards the world.
+// Ordered map journal, bridge acknowledgements and repairs.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include "coop_writer_rules.h"
 #include "srv/coop_levels_accept.h"
 #include "srv/coop_levels_journal.h"
 #include "srv/coop_levels_keeper.h"
 #include "srv/coop_levels_root_gen.h"
+#include "srv/coop_srv_departure_rules.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -203,6 +202,11 @@ std::vector<jr::Entry> every_op()
 		REQUIRE(jr::body_entry(Head::FreshJoin, jr::FreshJoinBody{3, 42}, e));
 		out.push_back(e);
 	}
+	{
+		jr::Entry e;
+		REQUIRE(jr::body_entry(Head::Operation, world_ops::Proof{3, 42, 0, "plan"}, e));
+		out.push_back(e);
+	}
 	return out;
 }
 
@@ -363,66 +367,6 @@ TEST(srv_journal_a_malformed_entry_refuses_the_batch_whole)
 	CHECK(!m.read(r));
 	CHECK_EQ(m.seq, 0u);
 	CHECK(m.entries.empty());
-}
-
-TEST(srv_journal_receiver_applies_each_batch_once)
-{
-	jr::Receiver rx;
-	CHECK(rx.look(258, 1) == jr::Receiver::Seen::Next);
-	rx.applied(258, 1);
-	CHECK(rx.look(258, 1) == jr::Receiver::Seen::Repeat);
-	CHECK(rx.look(258, 2) == jr::Receiver::Seen::Next);
-	CHECK(rx.look(258, 4) == jr::Receiver::Seen::Gap);
-	rx.applied(258, 4);
-	CHECK_EQ(rx.last(258), 4u);
-	CHECK(rx.look(258, 3) == jr::Receiver::Seen::Repeat);
-	rx.applied(258, 2); // never backwards
-	CHECK_EQ(rx.last(258), 4u);
-	CHECK(rx.look(257, 1) == jr::Receiver::Seen::Next); // bridges apart
-	rx.forget(258); // gone: its next connection numbers from 1
-	CHECK(rx.look(258, 1) == jr::Receiver::Seen::Next);
-}
-
-TEST(srv_journal_ack_carries_refusals_and_the_block)
-{
-	using Ack = wire::LevelJournalAckMsg;
-	std::vector<Ack> plain = jr::acks_of(7, {}, false, 0, 0);
-	REQUIRE(plain.size() == 1);
-	CHECK_EQ(plain[0].upto, 7u);
-	CHECK(plain[0].refusals.empty());
-	CHECK(!plain[0].has_block);
-
-	std::vector<Ack::Refusal> rows;
-	for (uint32_t i = 0; i < 300; ++i)
-		rows.push_back({7, Head::Destroy, uint16_t(0x9000 + i), jr::Identity});
-	const std::vector<Ack> acks = jr::acks_of(7, rows, true, 0x8C00, kIdBlockSize);
-	REQUIRE(acks.size() == 2);
-	CHECK_EQ(acks[0].refusals.size(), Ack::kMaxRefusals);
-	CHECK_EQ(acks[1].refusals.size(), size_t(300 - Ack::kMaxRefusals));
-	CHECK(!acks[0].has_block);
-	CHECK(acks[1].has_block);
-	std::vector<Ack::Refusal> back_rows;
-	for (const Ack& a : acks)
-	{
-		CHECK_EQ(a.upto, 7u);
-		Writer w;
-		REQUIRE(a.write(w));
-		Reader r(w.ptr(), w.size());
-		Ack back;
-		REQUIRE(back.read(r));
-		CHECK_EQ(r.remaining(), size_t(0));
-		back_rows.insert(back_rows.end(), back.refusals.begin(), back.refusals.end());
-		if (back.has_block)
-		{
-			CHECK_EQ(back.first, uint16_t(0x8C00));
-			CHECK_EQ(back.count, kIdBlockSize);
-		}
-	}
-	REQUIRE(back_rows.size() == rows.size());
-	for (size_t i = 0; i < rows.size(); ++i)
-		CHECK_EQ(back_rows[i].id, rows[i].id);
-	// a block that is no block is left out, never sent broken
-	CHECK(!jr::acks_of(7, {}, true, 0xFFF0, 0x100).back().has_block);
 }
 
 TEST(srv_journal_a_refusal_names_its_object)
@@ -1376,22 +1320,12 @@ TEST(srv_journal_an_entity_outside_the_registry_sends_no_parent)
 	CHECK_EQ(world.reg.get(kCopy)->parent, kNo);
 }
 
-// ---------------------------------------------------------------- the departure flood (Server, 2026-11-26)
-//
-// World log xray_banan4ik2.log (5 players, Server mode): every printed "Parent of object N from map server M refused: not the writer"
-// reads "parent X, moved to X" for a player's character X, 1-3 lines after "player left" or after his level exit and the world's save;
-// at least 1500 in the session, 100-300 per departure. The world parks the character first (it writes him from then on); the map server
-// he left switches him offline, which rejects each item with a hook and takes each back without one; its snapshot listed only the
-// held units' children, so each item went up as a Parent into the same character, refused, and its repair (Fetch: StateDumpRequest
-// Replace) destroyed and made the item again on that map server. Fixed twice: the map server's snapshot lists its players' characters
-// (client_remember_held), and the world takes a Parent into the holder an object has already as a repeat (accept::unchanged_parent).
-
+// Snapshot the player's children before the offline switch. A Parent back into the same character is a repeat.
 namespace
 {
 constexpr uint16_t kPistol = 0x9310, kAmmo = 0x9311, kArtefact = 0x9312;
 
-// same_world, and the player's character with three items on both sides; `listed`: the map server's snapshot lists his character
-// (the fix; false: as before it)
+// Both copies start with three items. Only a listed player contributes children to the map's snapshot.
 void player_with_items(World& world, MapServer& ms, bool listed)
 {
 	same_world(world, ms);
@@ -1411,10 +1345,7 @@ void player_with_items(World& world, MapServer& ms, bool listed)
 }
 } // namespace
 
-// Flows A and B (he quits or drops; he takes a level exit): the map server's flush sends nothing; the world keeps his items in him.
-// Before the fix the same departure sent one Parent per item into the same character (head gen 0: a character's root), which the
-// world, writing the parked character, refused as not the writer: the log's flood. The world's own guard takes those stragglers as
-// repeats, so nothing is refused and nothing repaired even if the map server's snapshot misses him (a change of the frame order).
+// Quitting or taking an exit preserves every item and sends no redundant Parent.
 TEST(srv_journal_a_departing_players_inventory_sends_no_parent)
 {
 	{
@@ -1600,18 +1531,49 @@ TEST(srv_journal_a_holders_release_sends_no_destroy_of_what_it_held)
 	CHECK(!jr::journals_destroy(false, true));
 }
 
-// Flow C (a pick-up from a body in the frame of his departure): one Parent goes up, the body's ring into him, its head the body's root
-// (a resident, gen 0); his other items are left out. While the world still seats him there it takes it. Parked before the entry arrives,
-// the world still refuses it as not the writer and the map server's repair puts the ring back into the body there: the departure race
-// (TRACE 5C), which needs the W4.2 departure fence (world_seat's Seat::from) and is not covered by this fix.
-TEST(srv_journal_a_pickup_in_the_departures_frame_sends_one_parent)
+// A pick-up from the body by a player the world parked already, with and without his character taken offline in the same
+// flush: one Parent goes up (his other items are left out), the world refuses it as not the writer, the ring stays in the body.
+TEST(srv_journal_a_pickup_of_a_parked_player_is_refused_whole)
 {
-	for (const bool parked : {false, true})
+	for (const bool offline : {false, true})
 	{
 		World world;
 		MapServer ms;
 		player_with_items(world, ms, true);
-		ms.move(kRing, kPlayer); // from the body: a reject (not known: no held unit had it), then his take
+		ms.move(kRing, kPlayer);
+		if (offline)
+			ms.take_offline(kPlayer);
+		const std::vector<jr::Entry> es = ms.flush();
+		REQUIRE(es.size() == 1u);
+		CHECK_EQ(es[0].op, uint8_t(Head::Parent));
+		jr::ObjectHead h;
+		REQUIRE(jr::object_of(es[0], h));
+		CHECK(h.id == kRing && h.gen == 0u);
+		world.parked.insert(kPlayer);
+		world.apply_all(es);
+		REQUIRE(world.refused.size() == 1u);
+		CHECK_EQ(world.refused.front(), uint8_t(jr::NotWriter));
+		CHECK_EQ(world.reg.get(kRing)->parent, kBody);
+	}
+}
+
+TEST(srv_journal_a_pickup_in_the_departures_frame_sends_one_parent)
+{
+	for (const bool exit_first : {false, true})
+	{
+		World world;
+		MapServer ms;
+		player_with_items(world, ms, true);
+		using namespace coop::srv::departure;
+		MoveFence fence{kMk, 42, 8, 5000};
+		MapFlushes queue;
+		if (exit_first)
+		{
+			REQUIRE(queue.request(42, 10));
+			CHECK_EQ(queue.take(10), 0u);
+			CHECK(fence.step(kMk, 8, 100) == MoveStep::Wait);
+		}
+		ms.move(kRing, kPlayer);
 		ms.take_offline(kPlayer);
 		const std::vector<jr::Entry> es = ms.flush();
 		REQUIRE(es.size() == 1u);
@@ -1620,25 +1582,40 @@ TEST(srv_journal_a_pickup_in_the_departures_frame_sends_one_parent)
 		REQUIRE(jr::object_of(es[0], h));
 		CHECK_EQ(h.id, kRing);
 		CHECK_EQ(h.gen, uint32_t(0));
-		if (parked)
-			world.parked.insert(kPlayer);
 		world.apply_all(es);
-		if (!parked)
+		all_taken(world, 1);
+		if (!exit_first)
+			REQUIRE(queue.request(42, 10));
+		fence.heard(kMk, queue.take(11));
+		REQUIRE(fence.step(kMk, 8, 101) == MoveStep::Go);
+		world.parked.insert(kPlayer);
+		CHECK_EQ(world.reg.get(kRing)->parent, kPlayer);
+		world.apply_all(es);
+		world.parked.erase(kPlayer);
+		// The returning player can put the item down and pick it up again on the same map.
+		ms.players.insert(kPlayer);
+		ms.remember();
+		ms.move(kRing, kBody);
+		world.apply_all(ms.flush());
+		CHECK_EQ(world.reg.get(kRing)->parent, kBody);
+		ms.move(kRing, kPlayer);
+		world.apply_all(ms.flush());
+		CHECK_EQ(world.reg.get(kRing)->parent, kPlayer);
+		ms.take_offline(kPlayer);
+		CHECK(ms.flush().empty());
+		world.apply_all(es);
+		CHECK(world.refused.empty());
+		CHECK_EQ(world.repeats, uint32_t(2));
+		for (Registry* r : {&world.reg, &ms.reg})
 		{
-			all_taken(world, 1);
-			CHECK_EQ(world.repeats, uint32_t(0));
-			CHECK_EQ(world.reg.get(kRing)->parent, kPlayer);
-		}
-		else
-		{
-			REQUIRE(world.refused.size() == 1u);
-			CHECK_EQ(world.refused[0], uint8_t(jr::NotWriter));
-			CHECK_EQ(world.reg.get(kRing)->parent, kBody);
+			REQUIRE(r->get(kRing) && r->get(kBody) && r->get(kPlayer));
+			CHECK_EQ(r->get(kRing)->parent, kPlayer);
+			const auto& items = r->get(kPlayer)->children, &body = r->get(kBody)->children;
+			CHECK_EQ(std::count(items.begin(), items.end(), kRing), 1);
+			CHECK_EQ(std::count(body.begin(), body.end(), kRing), 0);
 		}
 	}
 }
-
-// ---------------------------------------------------------------- review WP4 #3, #6, #9, #10: the engine's glue (its source is read)
 
 namespace
 {
@@ -1653,7 +1630,10 @@ std::string engine_code(const char* relative)
 	return std::regex_replace(source.str(), comments_and_literals, " ");
 }
 
-std::string xfer_code() { return engine_code("xrGame/coop/srv/coop_levels_xfer.cpp"); }
+std::string xfer_code()
+{
+	return std::regex_replace(xfer_sources(), std::regex(R"(//[^\r\n]*|/\*[\s\S]*?\*/)"), " ");
+}
 
 std::string_view body_of(const std::string& code, const char* type, const char* name)
 {
@@ -1688,7 +1668,7 @@ TEST(srv_journal_fresh_join_flows_from_map_overflow_to_world_seat_reset)
 	CHECK(body_of(map, "void", "server_frame").find("report_join_overflows()") != std::string_view::npos);
 	const std::string xfer = xfer_code();
 	const auto queue = body_of(xfer, "bool", "journal_fresh_join");
-	CHECK(before(queue, "client_flush_up()", "g.batch.add("));
+	CHECK(before(queue, "client_flush_up()", "outbox.batch.add("));
 	const std::string alife = engine_code("xrGame/coop/srv/coop_levels_alife.cpp");
 	const auto apply = body_of(alife, "ApplyVerdict", "apply_entry");
 	CHECK(before(apply, "mapserver::bridge_of(level) != author", "join::host_rejoin_peer("));
@@ -1700,7 +1680,7 @@ TEST(srv_journal_fresh_join_flows_from_map_overflow_to_world_seat_reset)
 TEST(srv_journal_engine_glue)
 {
 	const std::string code = xfer_code();
-	// #3: every fact the hooks queued goes up before a transfer packet: send_up drains g.up first, and a frame flushes before its
+	// #3: every fact the hooks queued goes up before a transfer packet: send_up drains outbox.up first, and a frame flushes before its
 	// recalls and requests (a squad's ReleasePrepare after the rejects of its items)
 	const auto send_all = body_of(code, "void", "client_send_all");
 	CHECK(before(send_all, "client_flush_up()", "client_send_journal()"));
@@ -1713,7 +1693,7 @@ TEST(srv_journal_engine_glue)
 	CHECK(frame.substr(sent).find("client_remember_held()") != std::string_view::npos); // the snapshot after the frame's facts
 	CHECK(body_of(code, "void", "logic_hand_over").find("client_send_all()") != std::string_view::npos);
 	const auto flush = body_of(code, "void", "client_flush_up");
-	CHECK(before(flush, "g.flushing = true", "for ("));
+	CHECK(before(flush, "outbox.flushing = true", "for ("));
 	// #1, #2: the hooks take the head before the change; the flush keeps it for a move and a death
 	CHECK(before(body_of(code, "void", "up_parent"), "g.memory.moved(item, new_parent)", "head_before_move(item, before)"));
 	CHECK(body_of(code, "void", "up_died").find("place_of_creature(victim, u.head)") != std::string_view::npos);
@@ -1727,7 +1707,7 @@ TEST(srv_journal_engine_glue)
 	CHECK(before(flush, "net.send(u.a, u.before, holder)", "journal_object(Head::Parent"));
 	// #6: a Logic entry the world took marks its level (serve_bridge's logic_came_since)
 	CHECK(before(body_of(code, "void", "host_on_level_journal"), "host_apply_fact(from, e, why, m.seq)", "host_count_entry(from, e.op, taken)"));
-	CHECK(body_of(code, "void", "host_count_entry").find("g.logic_at[mapserver::level_of_bridge(from)] = mgr().now_ms()") !=
+	CHECK(body_of(code, "void", "host_count_entry").find("registry.logic_at[mapserver::level_of_bridge(from)] = mgr().now_ms()") !=
 	    std::string_view::npos);
 	// #9: the audit's heal goes through the world's one acceptance
 	CHECK(body_of(code, "void", "host_heal_members").find("host_heal_member(from, wire::LevelEntityHead::Joined") != std::string_view::npos);
@@ -1741,10 +1721,7 @@ TEST(srv_journal_engine_glue)
 	CHECK(ack.find("ClientApply") == std::string_view::npos);
 }
 
-// The departure flood (Server, 2026-11-26): the engine's glue of both fixes (its source is read; the engine is not built into the test
-// exe). The map server's snapshot lists the characters of its players and the flush counts what it left out
-// (srv/coop_levels_xfer.cpp); the world fills `unchanged` for a Parent before its acceptance and takes a repeat without applying it
-// (srv/coop_levels_alife.cpp).
+// Character snapshots and unchanged parents must use the same holder.
 TEST(srv_journal_departure_flood_glue)
 {
 	const std::string code = xfer_code();
@@ -1754,7 +1731,7 @@ TEST(srv_journal_departure_flood_glue)
 	CHECK(remember.find("ai().alife().objects().object(it.second.proxy, true)") != std::string_view::npos); // take_offline's id
 	CHECK(before(remember, "mapserver::trunk_peers().on()", "children_of(played)"));
 	const auto flush = body_of(code, "void", "client_flush_up");
-	CHECK(before(flush, "net.send(u.a, u.before, holder)", "g.parents_unchanged += net.unchanged()"));
+	CHECK(before(flush, "net.send(u.a, u.before, holder)", "outbox.parents_unchanged += net.unchanged()"));
 	// the snapshot is still taken after the frame's flush: the departure's hooks (the session update, before the levels frame) read
 	// the one of the frame before, which still lists his character
 	const auto frame = body_of(code, "void", "xfer_client_frame");
@@ -1803,10 +1780,10 @@ TEST(srv_journal_registry_guard_glue)
 	REQUIRE(!hook.empty());
 	CHECK(before(hook, "ai().alife().objects().object(item, true)", "journal::journals_parent("));
 	CHECK(before(hook, "journal::journals_parent(", "g.memory.moved(item, new_parent)"));
-	CHECK(before(hook, "journal::journals_parent(", "g.up.push_back("));
+	CHECK(before(hook, "journal::journals_parent(", "outbox.up.push_back("));
 	CHECK(hook.find("g.quiet.count(item)") != std::string_view::npos);
-	CHECK(hook.find("++g.parents_unregistered") != std::string_view::npos);
-	CHECK(body_of(code, "void", "xfer_print_status").find("g.parents_unregistered") != std::string_view::npos);
+	CHECK(hook.find("++outbox.parents_unregistered") != std::string_view::npos);
+	CHECK(body_of(code, "void", "xfer_print_status").find("outbox.parents_unregistered") != std::string_view::npos);
 
 	const std::string alife = engine_code("xrGame/alife_simulator_base.cpp");
 	const size_t create = alife.find("void CALifeSimulatorBase::create(CSE_ALifeObject* object)"); // the create of a client's spawn

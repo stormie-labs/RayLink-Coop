@@ -36,8 +36,12 @@
 		                     and single player always; a player's machine never; a world server or a map server by the writer
 		                     rule (who leads the object's map, who holds its unit). A process that does not write it asks.
 		presence(level, pos) the players around a place, {peer, ...}; nil: none to count here (single player: stock)
-		op_done(op, answer)  an op that consumes or pays ran; the server puts its answer in the level journal,
-		                     the co-op and single player keep it in the module's own save
+		op_done(op, answer[, effect])  an op that consumes or pays ran; the server puts its answer in the level
+		                     journal (effect: the object the op made, which the world must have before it keeps the
+		                     answer), the co-op and single player keep it in the module's own save
+		op_state(op)         the world's verdict on an answer op_done queued: "ok" kept, "no" the world refused it
+		                     (it has not got the effect), "wait" in flight, "lost" no longer in the journal (write it
+		                     again); nil where no journal carries answers (the co-op, single player)
 		share_up(name, get, set[, every])    a table a map server tells the world server (F-SHARE): kept by
 		share_down(name, get, set[, every])  coop_quests_core in every process, carried by the server's share
 		                     (coop_srv_levels_share) only; nothing carries it in the co-op. True when kept
@@ -77,7 +81,7 @@ local ACTIONS = { here = true, pass = true, drop = true }
 local FIELDS = { "applies", "where", "decider", "actor_is_player", "decides_world", "leads_here", "is_player_mirror",
 	"seat_plays", "group_travels", "from_level", "publish_to", "level_request" }
 -- functions a layer may have; a layer without one is answered as none answers (a layer table of the tests)
-local OPTIONAL = { hook = true, facts_of = true, far = true, writes = true, presence = true, op_done = true }
+local OPTIONAL = { hook = true, facts_of = true, far = true, writes = true, presence = true, op_done = true, op_state = true }
 
 local function log(fmt, ...)
 	local ok, line = pcall(string_format, fmt, ...)
@@ -126,6 +130,7 @@ local NONE = {
 	writes = function() return true end,
 	presence = function() return nil end,
 	op_done = function() return false end,
+	op_state = function() return nil end,
 }
 
 function add_death_listener(callback, f)
@@ -282,7 +287,7 @@ end
 -- waiting when_srv function ran in it) is not kept either. A miss asks through current(), so the waiting when_srv
 -- functions run on the same question as without the stamp.
 -- Not kept: far(), which depends on whether the server's script has loaded, not on the stamp's events; and the questions
--- that take an argument (where, decider, seat_plays, writes, presence, op_done, from_level, facts_of, hook).
+-- that take an argument (where, decider, seat_plays, writes, presence, op_done, op_state, from_level, facts_of, hook).
 local stamp_of = api and api.mode_stamp
 if type(stamp_of) ~= "function" then stamp_of = nil end
 
@@ -349,10 +354,17 @@ function presence(level, pos)
 	return type(v) == "table" and v or nil
 end
 
--- an op (a table {origin, seq}) that consumes or pays ran with `answer`; true when the layer recorded it
-function op_done(op, answer)
+-- A nil answer probes admission. Otherwise true means the layer queued the decision for this operation.
+function op_done(op, answer, effect)
 	if type(op) ~= "table" then return false end
-	return ask("op_done", op, answer) == true
+	return ask("op_done", op, answer, effect) == true
+end
+
+local STATES = { ok = true, no = true, wait = true, lost = true }
+function op_state(op)
+	if type(op) ~= "table" then return nil end
+	local v = ask("op_state", op)
+	return STATES[v] and v or nil
 end
 
 function from_level(from)
@@ -436,7 +448,7 @@ timing_sites = { [getfenv(1)] = {
 	where = "where", decider = "decider", actor_is_player = "actor_is_player", decides_world = "decides_world",
 	follows_world = "follows_world", leads_here = "leads_here", is_player_mirror = "is_player_mirror", seat_plays = "seat_plays",
 	group_travels = "group_travels", leads_for_world_elsewhere = "leads_for_world_elsewhere", writes = "writes",
-	presence = "presence", op_done = "op_done", from_level = "from_level", facts_of = "facts_of", hook = "hook",
+	presence = "presence", op_done = "op_done", op_state = "op_state", from_level = "from_level", facts_of = "facts_of", hook = "hook",
 	far = "far",
 } }
 
