@@ -311,8 +311,8 @@ namespace voice { void on_peer_left(PeerId) {} }
 namespace net { xr_set<PeerId> g_queues; void host_drop(PeerId); }
 struct CUIGameCustom { void HideShownDialogs() {} };
 CUIGameCustom* CurrentGameUI() { return nullptr; }
-namespace debug { void keep_own_flags_through_next_reset() {} }
-namespace voice { void keep_choices_through_next_reset() {} void keep_session_state_through_next_reset() {} }
+namespace debug { void keep_own_flags_through_next_reset() {} namespace destinations { void cancel() {} } }
+namespace voice { void keep_choices_through_next_reset() {} }
 namespace players { void condition_carry_drop() {} }
 namespace sync { void reset() {} } // The host and the client share the fixture, never clear the host's world.
 namespace diag { void arm_destroyed_object_stacks() {} }

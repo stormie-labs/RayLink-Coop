@@ -279,13 +279,26 @@ int main()
     OK(r.UpdateSubresource(gpu.Get(), 0, &middle, pixels, 0, 0));
     OK(r.CopySubresourceRegion(capture.Get(), 0, 8, 0, 0, gpu.Get(), 0, &middle));
     gpu.Reset();
-    HRESULT result = r.Map(capture.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
-    if (result == DXGI_ERROR_WAS_STILL_DRAWING)
-    {
-        CHECK(!map.pData);
-        result = r.Map(capture.Get(), 0, D3D11_MAP_READ, 0, &map);
-    }
-    OK(result);
+    // Hold the submitted readback while a different list starts. A blocking
+    // retry may retire the copy but must leave the new list open.
+    ComPtr<ID3D12Fence> gate;
+    OK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate)));
+    OK(queue->Wait(gate.Get(), 1));
+    std::promise<void> retry;
+    auto release = std::async(std::launch::async, [gate, canRelease = retry.get_future()] {
+        canRelease.wait_for(std::chrono::seconds(5));
+        Sleep(50);
+        return gate->Signal(1);
+    });
+    CHECK(r.Map(capture.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map) == DXGI_ERROR_WAS_STILL_DRAWING);
+    CHECK(!map.pData);
+    OK(rec.Begin());
+    auto* const active = rec.List();
+    const auto submitted = rec.Frames().LastSubmission();
+    retry.set_value();
+    OK(r.Map(capture.Get(), 0, D3D11_MAP_READ, 0, &map));
+    OK(release.get());
+    CHECK(active && rec.List() == active && rec.Frames().LastSubmission() == submitted);
     const UINT expected[]{6,7,1,2};
     CHECK(!std::memcmp(map.pData, expected, sizeof(expected)));
     OK(r.Unmap(capture.Get(), 0));

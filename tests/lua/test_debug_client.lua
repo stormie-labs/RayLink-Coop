@@ -140,6 +140,17 @@ function ini_sys:section_exist(s) return SECTIONS[s] ~= nil end
 function ini_sys:line_exist(s, k) return SECTIONS[s] ~= nil and SECTIONS[s][k] ~= nil end
 function ini_sys:section_for_each(f) for s in pairs(SECTIONS) do f(s) end end
 function ini_sys:r_string_ex(s, k) return SECTIONS[s] and SECTIONS[s][k] end
+SECTIONS.game_relations = {
+	communities = "stalker, 4, actor_stalker, 5, bandit, 6, actor_bandit, 7",
+	rating_names = "st_rank_novice, 3999, st_rank_trainee, 5999, st_rank_experienced",
+	reputation_names = "st_reputation_bad, -499, st_reputation_neutral, 499, st_reputation_good",
+}
+SECTIONS.action_points = { community_goodwill_limits = "-3000, 3000" }
+function get_actor_true_community() return "stalker" end
+function actor:character_rank() return 5000 end
+function actor:character_reputation() return -30 end
+relation_registry = { community_goodwill = function(c) return c == "bandit" and -300 or 210 end }
+
 -- the levels (game.ltx [level_maps_single]) and the stock helper that reads them
 function game_ini() return { tag = "game" } end
 utils_data = { collect_section = function(ini, sec)
@@ -218,7 +229,12 @@ coop = {
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_module("coop_mode"), load_module)
 local registry_ok, registry = pcall(load_module, "coop_debug_cmds")
+load_module("coop_faction")
+load_module("coop_debug_profile")
 local client = load_module("coop_debug_client")
+load_module("coop_debug_profile_ui")
+load_module("coop_debug_picker")
+load_module("coop_debug_addons")
 local dui = load_module("coop_debug_ui")
 client.on_game_start()
 
@@ -527,6 +543,41 @@ click(w, "btn_where_spawn_point")
 click(w, "btn_go_spawn")
 want = request_of("spawn_item", { sec = "wpn_ak74", n = 5, at = "point" })
 check(REQUESTS[1] and same_args(REQUESTS[1].args, want.args) and REQUESTS[1].args.lv == 5555, "count 5 at the crosshair: the same request with the point")
+-- A configured grant uses the active ini, the regular count and a single request.
+do
+	local base = SECTIONS.wpn_ak74
+	base.ammo_class, base.scope_status, base.scope_name = "ammo", "2", "wpn_addon_scope"
+	click(w, "btn_where_spawn_inv")
+	click(w, "btn_pick_spawn")
+	local p = LS.picker
+	local bounds = #w.placed.spawn
+	for i = 1, 120 do w:BindDetails(LS) end
+	check(#w.placed.spawn == bounds, "rebinding a picker does not grow the layout record")
+	check(p.open and #p.items == 1 and p.items[1].id == "wpn_addon_scope", "only compatible configured options")
+	p.edit:SetText("no match")
+	w:PollSearch()
+	check(#p.items == 0 and not p.rows[1].shown, "a missing option hides the reused row")
+	p.edit:SetText("PSO")
+	w:PollSearch()
+	click(w, "btn_choice_spawn_1")
+	REQUESTS = {}
+	click(w, "btn_go_spawn")
+	local args = REQUESTS[1] and REQUESTS[1].args
+	check(#REQUESTS == 1 and args.addons == "wpn_addon_scope,," and args.at == "kit" and args.n == 5,
+		"issue the chosen configuration in one request")
+	click(w, "btn_back_spawn")
+	bounds = #w.placed.spawn
+	for i = 1, 120 do w:BindDetails(LS) end
+	check(#w.placed.spawn == bounds, "scrolling with a selected item does not accumulate hidden controls")
+	check(not p.open and p.chosen.scope and p.toggle.on, "the collapsed pane retains its configured selection")
+	click(w, "btn_pick_spawn")
+	click(w, "btn_clear_spawn")
+	check(not next(p.chosen), "clear removes every choice without leaving the catalog")
+	click(w, "btn_back_spawn")
+	click(w, "btn_where_spawn_point")
+	check(not p.available and not p.toggle.shown, "only inventory supports a configured grant")
+	base.ammo_class, base.scope_status, base.scope_name = nil, nil, nil
+end
 -- an object from the NPC catalog: a squad near me
 REQUESTS = {}
 w:select_page("npc")
@@ -548,6 +599,58 @@ click(w, "btn_row_levels_3")
 click(w, "btn_go_levels")
 want = request_of("level", { level = "l02_garbage" })
 check(REQUESTS[1] and REQUESTS[1].args.cmd == "level" and same_args(REQUESTS[1].args, want.args), "a level: the same request the typed level sent")
+do
+	local saved = coop_debug_travel
+	local generation, calls = 0, 0
+	coop_debug_travel = {
+		revision = function() return generation end,
+		status = function() if generation == 0 then return "loading" end end,
+		categories = function()
+			return { { id = "all", label = "All" }, { id = "base", label = "Base" } }
+		end,
+		list = function(map, query, kind)
+			calls = calls + 1
+			if generation == 0 or map ~= "l02_garbage" then return {} end
+			local out = {}
+			for i = 1, 40 do
+				local label = "Camp " .. i
+				if label:find(query, 1, true) then
+					out[#out + 1] = { id = "camp_" .. i, label = label, kind = "base", detail = "Base" }
+				end
+			end
+			return out
+		end,
+		reset = function() generation = generation + 1 end,
+	}
+	click(w, "btn_pick_levels")
+	local pick = LL.picker
+	check(pick.open and #pick.items == 0, "the destination picker handles an asynchronous reply")
+	generation = 1
+	w:PollSearch()
+	check(#pick.items == 40 and #pick.rows < 40, "only visible destinations allocate controls")
+	local old = calls
+	w:PollSearch()
+	check(calls == old, "idle polling does not rebuild the destination list")
+	coop_debug_picker.scroll(w, LL, 2)
+	check(pick.offset == 2, "independent wheel in the destination picker")
+	click(w, "btn_filter_levels")
+	check(pick.kind == "base" and pick.offset == 0, "cycle through available filters and reset the scroll")
+	pick.edit:SetText("Camp 39")
+	w:PollSearch()
+	check(#pick.items == 1 and pick.items[1].id == "camp_39", "search and category are combined")
+	click(w, "btn_choice_levels_1")
+	REQUESTS = {}
+	click(w, "btn_go_levels")
+	check(REQUESTS[1] and REQUESTS[1].args.destination == "camp_39", "dispatch the selected key, never free coordinates")
+	click(w, "btn_clear_levels")
+	REQUESTS = {}
+	click(w, "btn_go_levels")
+	check(REQUESTS[1] and not REQUESTS[1].args.destination, "clear sends ordinary level travel")
+	click(w, "btn_choice_levels_1")
+	click(w, "btn_row_levels_1")
+	check(not pick.open and not pick.destination and pick.edit:GetText() == "", "changing the selection discards stale state")
+	coop_debug_travel = saved
+end
 w:select_page("overview")
 
 -- personal flags: the server's god on my actor -> the button asks the server to turn it off
@@ -572,6 +675,31 @@ FLAGS = 0
 REQUESTS = {}
 click(w, "btn_tp_peer_1")
 check(REQUESTS[1].args.cmd == "tp_to_player" and REQUESTS[1].args.p == 0, "teleport to a player: tp_to_player {p = his node}")
+
+-- The current profile is read from the actor. Edits go through the self registry.
+REQUESTS = {}
+click(w, "btn_profile_jump")
+check(w.scroll_y.me > 0 and w.profile.status.shown, "character shortcut scrolls to the profile")
+w:BindMe()
+check(w.profile.rank.value == 5000 and w.profile.reputation.value == -30 and w.profile.goodwill.value == 210,
+	"Me shows rank, reputation and personal goodwill separately")
+click(w, "btn_profile_pick_bandit")
+check(#REQUESTS == 0 and w.profile.goodwill.value == -300 and w.profile.join.enabled,
+	"changing the preview does not move the actor")
+click(w, "btn_profile_join")
+click(w, "btn_profile_reputation_plus")
+click(w, "btn_profile_rank_3")
+w.profile.goodwill.edit:SetText("-201")
+click(w, "btn_profile_goodwill_set")
+check(#REQUESTS == 4 and REQUESTS[1].name == "coop.dbg.self" and REQUESTS[1].args.field == "faction"
+	and REQUESTS[1].args.c == "bandit" and REQUESTS[2].args.value == 70 and REQUESTS[3].args.value == 5999
+	and REQUESTS[4].args.c == "bandit" and REQUESTS[4].args.value == -201, "Me actions use explicit self requests")
+w.profile.rank.edit:SetText("5.5")
+click(w, "btn_profile_rank_set")
+check(#REQUESTS == 4 and client.feed()[1].kind == "err", "invalid input is not sent")
+w.profile.reputation.edit:SetText("0")
+click(w, "btn_profile_reputation_set")
+check(#REQUESTS == 5 and REQUESTS[5].args.value == 0, "zero is accepted")
 
 -- the faction of the target's squad from the chips, the time speed from the chips, the hour
 REQUESTS = {}
@@ -689,7 +817,7 @@ ROLE, FLAGS, ACTOR, PARK_CALLS = "client", 0, nil, 0
 print("== in a session nothing of the stock world runs here")
 reset()
 local ctx = { target = TARGET, sec = "wpn_ak74", n = 1, at = "point", h = 6, m = 0, f = 10, w = "w_storm1", a = 1000,
-	what = "articles", info = "some_info", p = 0, on = true, c = "bandit", level = "l02_garbage" }
+	what = "articles", info = "some_info", p = 0, on = true, c = "bandit", level = "l02_garbage", field = "goodwill", value = 1300 }
 local sent, kinds = 0, {}
 for _, a in ipairs(client.ACTIONS) do
 	ctx.sec = a.id == "spawn_object" and "simulation_bandit_3" or "wpn_ak74"
@@ -1070,6 +1198,13 @@ for _, sc in ipairs(screens) do
 		S.density = dens
 		w = press_f7()
 		local V = w.view
+		if sc[3] == "4:3" then
+			local b = w.lists.spawn.cats[3]
+			local caption = b.label
+			b.label = "Mercenary"
+			check(w:BtnW(b) >= dui.text_w(b.label, w.D.font) * 1.25, "4:3 chips leave room for height-scaled text")
+			b.label = caption
+		end
 		for _, size in ipairs({ { 0, 0 }, { 872, 640 }, { 9999, 9999 }, { 700, 900 } }) do
 			w:SetRect({ x = V.left + 10, y = V.top + 10, w = size[1], h = size[2] }, true)
 			local r = w.rect
@@ -1164,6 +1299,46 @@ dui.catalog("items")
 local t_again = (os.clock() - t0) * 1000
 print(string.format("    catalog of %d items: built in %.1f ms, a search in %.2f ms, the second look %.3f ms", n_items, t_build, t_filter, t_again))
 check(n_items > 6000 and t_build < 400 and t_filter < 25 and t_again < 1, "6000+ sections: built once in < 400 ms, a search < 25 ms, then cached")
+-- Debug-state broadcasts can arrive while the panel is closed. Work in
+-- slices, stop on a lock, and never expose an incomplete list.
+do
+	dui.close()
+	dui.on_game_start()
+	dui.reset_catalogs()
+	local read, visits, grids = ini_sys.r_string_ex, 0, 0
+	function ini_sys:r_string_ex(sec, key)
+		if key == "kind" then visits = visits + 1 end
+		if key == "inv_grid_width" then grids = grids + 1 end
+		return read(self, sec, key)
+	end
+	local function enable(on)
+		DEBUG.on = on
+		fire("coop_debug_changed", on, 2)
+		fire("actor_on_update")
+	end
+	enable(false)
+	check(visits == 0, "the locked panel does not index the world")
+	enable(true)
+	fire("actor_on_update")
+	check(visits > 0 and visits < 6000, "preparing the catalog is spread across frames")
+	local partial = visits
+	enable(false)
+	check(visits == partial, "locking the panel cancels background work")
+	enable(true)
+	for i = 1, 60 do fire("actor_on_update") end
+	local prepared = visits
+	local all = dui.catalog("items")
+	check(#all == n_items and prepared == visits, "the first open reuses the finished catalog")
+	check(grids == 0, "preparation does not load offscreen icons")
+	local row = all[1]
+	local first = row.icon
+	local after = visits
+	check(row.icon == first and grids == 1 and visits == after, "a row resolves its icon at most once")
+	dui.reset_catalogs()
+	enable(true)
+	check(#dui.catalog("items") == n_items, "opening during preparation still returns the complete catalog")
+	ini_sys.r_string_ex = read
+end
 SECTIONS = keep_sections
 dui.reset_catalogs()
 
@@ -1234,7 +1409,7 @@ check(w.feed_rows[1].full.shown ~= false and w.feed_rows[1].text.shown == false 
 
 print("== the window's strings exist in both tables")
 local used = {}
-for _, name in ipairs({ "coop_debug_client", "coop_debug_ui" }) do
+for _, name in ipairs({ "coop_debug_client", "coop_debug_ui", "coop_debug_profile_ui" }) do
 	local fh = assert(io.open(ROOT .. "scripts/" .. name .. ".script", "rb"))
 	for id in fh:read("*a"):gmatch('"(st_coop_dbg_[%w_]+)"') do used[id] = true end
 	fh:close()

@@ -67,12 +67,12 @@ for _, name in ipairs(modes.names()) do
 	if name == "none" then
 		w.ACTIVE = false
 		values[800] = { a = 1 }
-		tick(w, 16)
+		tick(w, 250)
 		local writes = counts.take()
 		check(record(w, 800) == nil and writes == 0, "single player: nothing is kept or sent")
 	else
 		values[800] = { a = 1, nested = { x = 2, list = { 1, 2, 3 }, deep = { deeper = { "s" } } } }
-		tick(w, 16)
+		tick(w, 250)
 		local writes = counts.take()
 		local r = record(w, 800)
 		check(writes == 1 and type(r) == "table" and r.instance == "wpn_test800" and r.state.nested.x == 2,
@@ -80,7 +80,7 @@ for _, name in ipairs(modes.names()) do
 		check(r.state ~= values[800] and r.state.nested ~= values[800].nested,
 			"the stored record is the rider's copy, not the mod's live table")
 
-		for _ = 1, 5 do tick(w, 16) end
+		for _ = 1, 5 do tick(w, 250) end
 		local sers
 		writes, sers = counts.take()
 		check(writes == 0 and sers == 0 and record(w, 800) == r,
@@ -88,18 +88,18 @@ for _, name in ipairs(modes.names()) do
 
 		-- The same content in another table (the copy rule builds a new one each frame) and another insertion order.
 		values[800] = { nested = { deep = { deeper = { "s" } }, list = { 1, 2, 3 }, x = 2 }, a = 1 }
-		tick(w, 16)
+		tick(w, 250)
 		writes, sers = counts.take()
 		check(writes == 0 and sers == 0, string.format("the same content rebuilt is no change (%d writes, %d sers)", writes, sers))
 
 		-- Changes inside the mod's live table, in place: each is written and sent once, then is unchanged again.
 		local function changed(what, f, test)
 			f(values[800])
-			tick(w, 16)
+			tick(w, 250)
 			local n = counts.take()
 			local now = record(w, 800)
 			check(n == 1 and test(now.state), what .. " is written and sent once (" .. n .. ")")
-			tick(w, 16) tick(w, 16)
+			tick(w, 250) tick(w, 250)
 			local again, s = counts.take()
 			check(again == 0 and s == 0 and record(w, 800) == now,
 				what .. ": the next frames send nothing (" .. again .. " writes, " .. s .. " sers)")
@@ -127,30 +127,30 @@ for _, name in ipairs(modes.names()) do
 
 		-- A value the codec carries the same is no change: -0 is written as 0.
 		values[800] = { z = 0 }
-		tick(w, 16) counts.take()
+		tick(w, 250) counts.take()
 		values[800].z = -0
-		tick(w, 16)
+		tick(w, 250)
 		writes = counts.take()
 		check(writes == 0, "a value the codec carries the same (0, -0) is no change (" .. writes .. ")")
 
 		-- What the equality cannot prove plain is compared by the codec, as before: a function the codec drops.
 		values[800] = { v = 1, f = function() end }
-		tick(w, 16)
+		tick(w, 250)
 		writes = counts.take()
 		check(writes == 1, "a rider with a function in it is written once (" .. writes .. ")")
 		values[800].f = function() return 1 end
-		tick(w, 16)
+		tick(w, 250)
 		writes, sers = counts.take()
 		check(writes == 0 and sers > 0,
 			string.format("a function the codec drops is compared by the codec: no change (%d writes, %d sers)", writes, sers))
 		values[800].v = 2
-		tick(w, 16)
+		tick(w, 250)
 		writes = counts.take()
 		check(writes == 1 and record(w, 800).state.v == 2, "a change beside a function is written (" .. writes .. ")")
 
 		-- A stored record with a field capture never writes is replaced by the plain record.
 		values[800] = { a = 1 }
-		tick(w, 16) counts.take()
+		tick(w, 250) counts.take()
 		local plain = record(w, 800)
 		w.MDATA[KEY][800] = { instance = plain.instance, state = { a = 1 }, extra = true }
 		state.capture_rider(KEY, 800)
@@ -168,7 +168,7 @@ for _, name in ipairs(modes.names()) do
 		state.capture_rider(KEY, 800)
 		writes = counts.take()
 		check(writes == 1 and record(w, 800).state.a == 9, "a change captured in its own frame is written at once")
-		tick(w, 16)
+		tick(w, 250)
 		writes = counts.take()
 		check(writes == 0, "the frame after a same-frame capture sends nothing (" .. writes .. ")")
 

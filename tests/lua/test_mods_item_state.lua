@@ -358,15 +358,15 @@ local function walk_cases(name)
 			[CAMO] = { instance = stamp, state = { file = "test.ltx", section = "wpn_test_green" } } }
 		if case.known then a.MDATA[JAM] = { [800] = old } end
 		fire(a, "load_state")
-		tick(a, 16)
+		tick(a, 250)
 		if case.kind:find("reused id", 1, true) then
 			release(a, 800)
 			weapon(a, 800, 0, stamp)
-			if case.kind:find("net spawn", 1, true) then fire(a, "game_object_on_net_spawn", a.OBJ[800]) else tick(a, 16) end
+			if case.kind:find("net spawn", 1, true) then fire(a, "game_object_on_net_spawn", a.OBJ[800]) else tick(a, 250) end
 		end
 		if case.kind == "direct write" then
 			a.arti_jamming.jammed_guns[800] = 2
-			tick(a, 16)
+			tick(a, 250)
 		elseif case.kind:find("jam callback", 1, true) then
 			a.arti_jamming.jammed_guns[800] = 2
 			fire(a, "actor_on_weapon_jammed_wpo", a.OBJ[800], 2)
@@ -402,20 +402,20 @@ local function walk_cases(name)
 		end
 		fire(a, "load_state")
 		if case.kind == "after an early save" then fire(a, "save_state") end
-		if not case.kind:find("before the load", 1, true) then tick(a, 16) end
+		if not case.kind:find("before the load", 1, true) then tick(a, 250) end
 		if case.kind:find("reused id", 1, true) then
 			release(a, 800)
 			weapon(a, 800, 0, stamp)
-			tick(a, 16)
+			tick(a, 250)
 		elseif case.kind == "after a rename" then
 			for _, w in pairs(WORLDS) do w.SE[800].name = function() return "renamed800" end end
-			tick(a, 16)
+			tick(a, 250)
 		end
 		a.arti_jamming.jammed_guns[800] = 4
 		if case.kind:find("callback", 1, true) then fire(a, "actor_on_weapon_jammed_wpo", a.OBJ[800], 4) end
 		local got
 		if case.to == "clone" then
-			tick(a, 16)
+			tick(a, 250)
 			-- the stock alife_clone_weapon releases the source before it calls after_clone
 			fire(a, "server_entity_on_unregister", a.SE[800], "se_item_weapon")
 			a.MDATA.se_object[800], a.SE[800], a.OBJ[800] = nil, nil, nil
@@ -424,7 +424,7 @@ local function walk_cases(name)
 			run_time_events(a)
 			got = a.arti_jamming.jammed_guns[903]
 		elseif case.to == "drop" then
-			tick(a, 16)
+			tick(a, 250)
 			a.INV = {}
 			a.SE[800].parent_id = 65535
 			fire(a, "actor_on_item_drop", a.OBJ[800])
@@ -458,7 +458,7 @@ local function walk_cases(name)
 		local entity = a.SE[800]
 		if case.how == "appear" then a.SE[800] = nil end
 		fire(a, "load_state")
-		tick(a, 16)
+		tick(a, 250)
 		a.walk_mod = { values = { [10001] = 1 } }
 		local armed = true
 		assert(a.coop_mods_item_state.add_rider({ key = "coop_test_walk_rider", module = "walk_mod", field = "values",
@@ -472,7 +472,7 @@ local function walk_cases(name)
 				end
 				return v == nil and 0 or v
 			end }))
-		tick(a, 16)
+		tick(a, 250)
 		local jam, texture, record
 		if case.to == "clone" then
 			fire(a, "server_entity_on_unregister", a.SE[800], "se_item_weapon")

@@ -197,7 +197,7 @@ end
 local function calls(w, f)
 	local e = w.ENGINE
 	e.calls = {}
-	if f then f() else tick(w, 16) end
+	if f then f() else tick(w, 250) end
 	local n, made = 0, {}
 	for name, k in pairs(e.calls) do
 		n = n + k
@@ -245,13 +245,13 @@ local function scenario(w, frozen)
 	w.coop_test_mod.values[1010] = { a = 1 }
 	w.coop_test_mod.values[1011] = 2
 	w.coop_test_draw.values[1012] = { c = "x" }
-	for _ = 1, 3 do tick(w, 16) end
+	for _ = 1, 3 do tick(w, 250) end
 	local before = w.MDATA[KEY] and w.MDATA[KEY][1010]
 	release(w, 1010, frozen)
-	tick(w, 16)
+	tick(w, 250)
 	local forgotten = w.coop_test_mod.values[1010] == nil and (w.MDATA[KEY] == nil or w.MDATA[KEY][1010] == nil)
 	w.coop_test_mod.values[1010] = { a = 5 }
-	tick(w, 16) tick(w, 16)
+	tick(w, 250) tick(w, 250)
 	return before, forgotten
 end
 
@@ -262,7 +262,7 @@ for _, name in ipairs(modes.names()) do
 		w.ACTIVE = false
 		item(w, 800)
 		local npc_obj = npc(w, 900)
-		local t, n = calls(w, function() tick(w, 16) fire(w, "game_object_on_net_spawn", npc_obj) end)
+		local t, n = calls(w, function() tick(w, 250) fire(w, "game_object_on_net_spawn", npc_obj) end)
 		check(c(t, "coop.released_after") == 0 and c(t, "alife") == 0 and c(t, "coop.release_serial") == 0,
 			"single player: no walk and no rider work (" .. n .. " engine calls: " .. breakdown(t) .. ")")
 	else
@@ -293,7 +293,7 @@ for _, name in ipairs(modes.names()) do
 		local still = setup(name, false)
 		for _, m in ipairs({ quiet, still }) do
 			for id = 1000, 1000 + N - 1 do item(m, id, id < 1005 and ("wpn_test" .. id .. "/" .. id .. "/7") or nil) end
-			for _ = 1, 3 do tick(m, 16) end
+			for _ = 1, 3 do tick(m, 250) end
 		end
 		local t = calls(quiet)
 		check(c(t, "coop.released_after") == 0,
@@ -323,10 +323,10 @@ for _, name in ipairs(modes.names()) do
 			for _, serial in ipairs({ true, false }) do
 				local b = setup(name, serial)
 				for id = 2000, 2000 + n_items - 1 do item(b, id) end
-				for _ = 1, 3 do tick(b, 16) end
+				for _ = 1, 3 do tick(b, 250) end
 				local bt, total = calls(b)
 				local t0 = os.clock()
-				for _ = 1, 500 do tick(b, 16) end
+				for _ = 1, 500 do tick(b, 250) end
 				print(string.format("bench %s N=%d %s: %d engine calls per frame (%s); harness %.1f us per frame", name, n_items,
 					serial and "with release_serial" or "without release_serial", total, breakdown(bt), (os.clock() - t0) / 500 * 1e6))
 			end
@@ -337,7 +337,7 @@ for _, name in ipairs(modes.names()) do
 		item(w, 800)
 		w.coop_test_draw.values[800] = { c = "y" }
 		local guy = npc(w, 900)
-		for _ = 1, 3 do tick(w, 16) end
+		for _ = 1, 3 do tick(w, 250) end
 		local drawn = #w.coop_test_draw.drawn
 		local s1 = calls(w, function() fire(w, "game_object_on_net_spawn", guy) end)
 		check(c(s1, "alife") == 0 and c(s1, "sim:object") == 0 and c(s1, "se:name") == 0
@@ -399,7 +399,7 @@ for _, name in ipairs(modes.names()) do
 			for id in pairs(tbl) do if not (w.OBJ[id] and w.OBJ[id]:is_inventory_item()) then only_items = false end end
 		end
 		check(only_items, "every rider record, saved rider and live state belongs to an inventory item")
-		tick(w, 16)
+		tick(w, 250)
 		local line = type(state.walk_status_text) == "function" and state.walk_status_text() or ""
 		check(line:find("3 items in the last walk", 1, true) ~= nil, "coop_status tells how many items the last walk took ("
 			.. line .. ")")

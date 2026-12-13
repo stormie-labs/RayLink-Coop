@@ -100,7 +100,7 @@ local function setup(mode, overrides)
 	function t.frame()
 		clock = clock + 1
 		counts.snapshots, counts.names, counts.counters = 0, 0, 0
-		tick(w, 16)
+		tick(w, 250)
 	end
 	function t.record(id) return w.MDATA[KEY] and w.MDATA[KEY][id] end
 	function t.state_of(id) return t.record(id) and t.record(id).state end

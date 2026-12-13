@@ -25,6 +25,8 @@ def test_every_swap_chain_gets_the_object_and_keeps_it_through_resizes():
     assert create.index("desc.Flags |= latency::Flag()") < create.index("RayLinkNv::CreateSwapChain")
     nv = create[create.index("RayLinkNv::CreateSwapChain"):create.index("RayLinkFsr::CreateSwapChain")]
     assert "nv != S_FALSE) waitable(false)" in nv, "the Streamline chain is not attached"
+    intel = create[create.index("RayLinkFsr::CreateXeSSSwapChain"):create.index("RayLinkFsr::CreateSwapChain")]
+    assert "waitable(false)" in intel, "the XeSS swap chain returns a separate handle per call"
     fsr = create[create.index("RayLinkFsr::CreateSwapChain"):create.index("#endif", create.index("RayLinkFsr"))]
     assert "waitable(true)" in fsr, "the FSR proxy's own object must be duplicated, it never closes it for us"
     plain = create[create.rindex("CreateSwapChainForHwnd"):]

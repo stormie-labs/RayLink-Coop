@@ -61,14 +61,19 @@ def imgui_objects(work: Path) -> list[Path]:
     return [work / unit.with_suffix(".obj").name for unit in units]
 
 
-def compile_temporal(work: Path, name: str) -> Path:
+def compile_temporal(work: Path, name: str, intel: bool = False) -> Path:
     sources = [HERE / f"test_independent_fsr_{name}.cpp", FSR / "SkinMotion.cpp", FSR / "Motion.cpp",
                *(NATIVE / f"{unit}.cpp" for unit in CASES["scene"]),
                *(SCENE / f"{unit}.cpp" for unit in SCENE_UNITS["scene"])]
     if name == "native":
         sources.append(FSR / "Fsr.cpp")
+    if intel:
+        subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", FSR / "Acquire.ps1", "-Intel"], check=True, timeout=120)
+        sources.extend([FSR / "XeSS.cpp", FSR / "XeFrameGeneration.cpp"])
     libs = ["d3d12.lib", "windowscodecs.lib", "ole32.lib", "d3dcompiler.lib", "dxgi.lib", "user32.lib"]
-    return build(work, "cl /nologo /EHsc /std:c++17", sources, work / f"{name}.exe", [NATIVE, SCENE, FSR], libs=libs)
+    flags = " /DRAYLINK_INTEL" if intel else ""
+    return build(work, "cl /nologo /EHsc /std:c++17" + flags, sources, work / f"{name}.exe", [NATIVE, SCENE, FSR], libs=libs)
 
 
 def run_temporal_lifetime(work: Path) -> None:
@@ -77,7 +82,7 @@ def run_temporal_lifetime(work: Path) -> None:
     subprocess.run([compile_temporal(work, "lifetime")], cwd=work, check=True, timeout=120)
 
 
-def temporal_integration(hardware: bool) -> None:
+def temporal_integration(hardware: bool, intel: bool = False) -> None:
     """Exercise temporal inputs and presentation on the production scene recorder."""
     subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                     FSR / "Acquire.ps1"], check=True, timeout=120)
@@ -85,15 +90,27 @@ def temporal_integration(hardware: bool) -> None:
         run_temporal_lifetime(work)
         skin = compile_temporal(work, "skin")
         subprocess.run([skin], cwd=work, check=True, timeout=120)
-        exe = compile_temporal(work, "native")
+        exe = compile_temporal(work, "native", intel)
         subprocess.run([exe, "missing"], cwd=work, check=True, timeout=120)
         shutil.copy2(FSR / "sdk/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll", work)
         subprocess.run([exe, "warp"], cwd=work, check=True, timeout=120)
+        if intel:
+            if hardware:
+                subprocess.run([exe, "xess", "missing"], cwd=work, check=True, timeout=120)
+            shutil.copy2(FSR / "intel-sdk/bin/libxess.dll", work)
+            subprocess.run([exe, "xess", "warp"], cwd=work, check=True, timeout=120)
+            if hardware:
+                subprocess.run([exe, "xess", "fg-missing"], cwd=work, check=True, timeout=120)
+            for name in ("libxell.dll", "libxess_fg.dll"):
+                shutil.copy2(FSR / f"intel-sdk/bin/{name}", work)
         if not hardware:
             return
         subprocess.run([skin, "--hardware"], cwd=work, check=True, timeout=120)
         for options in ([], ["fg"]):
             subprocess.run([exe, *options], cwd=work, check=True, timeout=300)
+        if intel:
+            subprocess.run([exe, "xess"], cwd=work, check=True, timeout=300)
+            subprocess.run([exe, "xess", "fg"], cwd=work, check=True, timeout=300)
 
 
 def variants(name: str) -> Iterator[dict[str, str]]:
@@ -133,7 +150,8 @@ if __name__ == "__main__":
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument("--case", action="append", choices=CASES)
     parser.add_argument("--integration", action="store_true", help="also test the current game handoff and pinned SDK")
+    parser.add_argument("--xess", action="store_true", help="include the pinned XeSS SDK in the integration checks")
     args = parser.parse_args()
     run(args.case or list(CASES), args.hardware)
-    if args.integration:
-        temporal_integration(args.hardware)
+    if args.integration or args.xess:
+        temporal_integration(args.hardware, args.xess)

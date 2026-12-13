@@ -119,7 +119,7 @@ local function setup(mode, counted)
 	local function frame()
 		clock = clock + 1
 		counts.boundary, counts.visits, counts.bulk, counts.live_names, counts.counters = 0, 0, 0, 0, 0
-		tick(w, 16)
+		tick(w, 250)
 		return counts.boundary, counts.visits, counts.bulk, counts.counters
 	end
 	return w, state, counts, add, frame, release
