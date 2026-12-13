@@ -354,6 +354,7 @@ coop = {
 		if id == 500 then return MODE == "host" and 1 or 0 end
 		return nil
 	end,
+	object_generation = function(id) return OBJ[id] and 1 end,
 	to_host_id = function(id)
 		if MODE ~= "client" then return id end
 		if id == 0 then return PROXY elseif id == PROXY then return 0 end

@@ -379,6 +379,18 @@ local function remember(w, fu, d, script, callback)
 	counts[d] = counts[d] + 1
 end
 
+-- A playing host also runs the stock stash callback. A script can announce a take
+-- even when its synchronous transfer was refused. Only the server parent confirms it.
+local function stock_box_take(handler)
+	return function(box, item, ...)
+		if api.is_active() then
+			local se = item and alife_object(item:id())
+			if not (se and db.actor and se.parent_id == db.actor:id()) then return end
+		end
+		return handler(box, item, ...)
+	end
+end
+
 -- The object to register instead of the handler fu of callback `name` (fu itself if it cannot be routed).
 local function wrap_entry(name, fu)
 	if wrappers[fu] then return fu end
@@ -399,7 +411,8 @@ local function wrap_entry(name, fu)
 	if not d then return fu end
 	handler_dom[f] = d
 	if tf == "function" then
-		w = guard(fu, d, script, name, nil, nil)
+		local stash = name == "actor_on_item_take_from_box" and script == "treasure_manager"
+		w = guard(stash and stock_box_take(fu) or fu, d, script, name, nil, nil)
 	else
 		local g = guard(function(...)
 			local mm = fu[name]

@@ -24,6 +24,7 @@ __pycache__/
 !/README.ru.md
 /docs/*
 !/docs/COOP_API.md
+!/docs/MOD_REPLACEMENTS.md
 !/docs/debug.md
 !/docs/debug.ru.md
 !/docs/game-settings.md

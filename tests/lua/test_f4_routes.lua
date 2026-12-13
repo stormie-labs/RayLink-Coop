@@ -51,6 +51,24 @@ local function boot(role, skip)
 	load_script_file("coop_route")
 	check(coop_route.install(), role.name .. ": shim installs")
 	F4_RAN = {}
+	do
+		local callback = "actor_on_item_take_from_box"
+		AddScriptCallback(callback)
+		local original = from_script("treasure_manager", "return function() F4_RAN.stash = (F4_RAN.stash or 0) + 1 end")
+		RegisterScriptCallback(callback, original)
+		local saved, actor = alife_object, db.actor
+		local holder = 42
+		db.actor = { id = function() return 0 end }
+		alife_object = function() return { parent_id = holder } end
+		local item = { id = function() return 5 end }
+		SendScriptCallback(callback, {}, item)
+		check((F4_RAN.stash or 0) == (role.inactive and 1 or 0), role.name .. ": local transfer refused")
+		holder = 0
+		SendScriptCallback(callback, {}, item)
+		check((F4_RAN.stash or 0) == (role.inactive and 2 or role.world and 1 or 0), role.name .. ": local transfer committed")
+		alife_object, db.actor = saved, actor
+		UnregisterScriptCallback(callback, original)
+	end
 end
 
 local function handler(script, key)
