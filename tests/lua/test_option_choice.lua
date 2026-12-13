@@ -103,7 +103,6 @@ local function make_world(mode, role, m, mcm, extra)
 	}
 	-- luabind-like ini_file_ex: methods looked up on the class at call time
 	w.ini_file_ex = {
-		collect_section = function(self, section) return copy(self.data[section] or {}) end,
 		r_value = function(self, section, key, typ, def)
 			local v = (self.data[section] or {})[key]
 			if v == nil then return def end
@@ -116,6 +115,7 @@ local function make_world(mode, role, m, mcm, extra)
 		save = function() end,
 	}
 	w.axr_main = { config = setmetatable({ data = { options = {}, mcm = copy(mcm) } }, { __index = function(_, k) return w.ini_file_ex[k] end }) }
+	dofile("tests/lua/support/settings_ini.lua")(w.axr_main.config, w.axr_main.config.data)
 	w.ui_mcm = {
 		get = function(id) return w.axr_main.config:r_value("mcm", id, TYPES[id] or 0) end,
 		set = function(id, v) w.axr_main.config:w_value("mcm", id, v) end,
@@ -167,6 +167,7 @@ local function make_world(mode, role, m, mcm, extra)
 		answers.is_player_mirror = function() return true end
 	end
 	modes.install(facade, set, answers)
+	load_script(w, "coop_settings_snapshot")
 	decls.use(load_script(w, "coop_option_class"))
 	load_script(w, "coop_option_choice").on_game_start()
 	w.cs = load_script(w, "coop_settings")
@@ -270,7 +271,9 @@ local function run(mode)
 	local C2 = make_world(mode, "client", cm, PLAYER_MCM)
 	check(C2.ui_mcm.get(DECIDER) == 0.5, tag .. "after a level load the decider's value is in force before any update")
 	tick(C2)
-	check(C2.fired == 0, tag .. "a level load with the same values runs no on_option_change")
+	check(C2.fired == 1, tag .. "a new Lua state refreshes subscribers on first application")
+	tick(C2)
+	check(C2.fired == 1, tag .. "a second tick with the same values never repeats on_option_change")
 	-- the decider's level load (the co-op host): its new Lua state takes the scope as it is, no stale key stays
 	local H2 = make_world(mode, mode == "coop" and "host" or "world", hm, { [DECIDER] = "0.5", [UNMARKED] = "7" })
 	tick(H2)
