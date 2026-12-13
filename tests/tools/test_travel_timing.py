@@ -162,6 +162,7 @@ Mode& mode() { return answers; }
 enum class Phase { Live,LoadingWorld,ReceivingWorld };
 struct Manager {
     u32 epoch=7;
+    u32 self() const { return 1; }
     bool active() const { return true; }
     u32 world_epoch() const { return epoch; }
     Manager& session() { return *this; }
@@ -191,7 +192,14 @@ struct {
     u32 screen_level{},load_waits_bad{},move_seq=1,move_sent_at{},move_refused{},move_changer{};
     bool move_board{};
 } g_load;
-struct { bool guide_yes{},consent{}; u32 view_bad{},consent_goal{},view_at{}; transition::StateMsg view; } g_board;
+struct {
+    bool guide_yes{},consent{},zone_in{};
+    u16 withdrawn_from{},zone_changer{};
+    u32 view_bad{},consent_goal{},view_at{},fare{},fare_quote{},fare_attempt{};
+    u64 scan_hold_until{};
+    transition::Intent intent;
+    transition::StateMsg view;
+} g_board;
 struct { u32 epoch=9; u16 my_proxy{}; bool swap_done=true,load_issued=true; u64 receive_started{}; } g_join;
 struct { unsigned dwPrecacheFrame{}; bool Paused() { return false; } } Device;
 struct Actor {
@@ -410,7 +418,19 @@ void exercise() {
     player_load_step(116);
     load_screen_off();
     client_go_live();
-    // An exit vanished during fade. Retrying the same exit is a new request.
+    // A final report holds input before the load screen. Cancellation and a silent host both release it.
+    g_board.scan_hold_until=200;
+    player_load_step(120);
+    assert(g_bDisableAllInput);
+    going(0,transition::State::Cancelled);
+    player_load_step(121);
+    assert(!g_bDisableAllInput && !g_board.scan_hold_until);
+    g_board.scan_hold_until=200;
+    player_load_step(199);
+    assert(g_bDisableAllInput);
+    player_load_step(200);
+    assert(!g_bDisableAllInput && !g_board.scan_hold_until);
+    // A change of board after Going. Retrying the same exit is a new request.
     answers.group=true;
     travel::request(20,"exit");
     going(20);
