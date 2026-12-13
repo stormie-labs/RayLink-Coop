@@ -165,7 +165,12 @@ do
 	Hm.infos.yan_labx16_switcher_primary_off = true
 	ticks(Hm, 4)
 	check(news_to(B, "mm_off") == 1 and news_to(A, "mm_off") == 0 and news_to(L, "mm_off") == 1, "the Miracle Machine off: the same")
+	local old = Hm.env.coop_srv_scorcher
+	Hm.env.coop_srv_scorcher = { state = function() return { on = false, locked = true } end }
 	Hm.infos.bar_deactivate_radar_done = nil
+	ticks(Hm, 4)
+	check(news_to(B, "scorcher_on") == 0, "MS removing Info cannot announce a locked switch as on")
+	Hm.env.coop_srv_scorcher = old
 	ticks(Hm, 4)
 	check(news_to(B, "scorcher_on") == 1 and news_to(A, "scorcher_on") == 0 and news_to(L, "scorcher_on") == 1, "the Scorcher on again: once")
 	-- forged or unknown lines

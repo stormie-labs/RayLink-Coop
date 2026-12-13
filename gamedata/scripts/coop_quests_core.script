@@ -551,6 +551,13 @@ end
 -------------------------------------------------------------------------------
 -- Condlist depth
 -------------------------------------------------------------------------------
+local condlist_call = pcall
+-- Traced task ends install the inner error handler only for the dynamic extent of the reward.
+function swap_condlist_call(invoke)
+	local old = condlist_call
+	condlist_call = invoke
+	return old
+end
 local condlist_depth = 0
 local holding_infos = false
 function in_condlist() return condlist_depth > 0 end
@@ -598,7 +605,7 @@ local function install_condlist_tracker()
 			holding_infos = okh and held == true
 		end
 		condlist_depth = condlist_depth + 1
-		local ok, r = pcall(orig, obj, npc, condlist, ...)
+		local ok, r = condlist_call(orig, obj, npc, condlist, ...)
 		condlist_depth = condlist_depth - 1
 		if condlist_depth == 0 and holding_infos then
 			holding_infos = false

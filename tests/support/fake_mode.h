@@ -194,7 +194,8 @@ public:
 				return it.first;
 		return coop::kInvalidPeer;
 	}
-	void level_entity_up(coop::EntityUp kind, uint16_t id, uint16_t other) override { ups.push_back({kind, id, other}); }
+	void level_restored(const coop::lifetime::Restore&, bool, uint16_t) override {}
+	void level_entity_up(coop::EntityUp kind, uint16_t id, uint16_t other, uint16_t = coop::kNoId) override { ups.push_back({kind, id, other}); }
 	// INTEG-C (H-FIGHTREP): a fact goes up for a player of this level only
 	void level_fight_reputation(uint16_t character, int delta) override
 	{

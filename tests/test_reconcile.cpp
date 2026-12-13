@@ -14,6 +14,7 @@
 #include "coop_world_gate.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -39,8 +40,21 @@ std::string project_file(const std::string& rel)
 
 std::string game_source(const char* name) { return project_file(std::string("engine/src/xrGame/coop/") + name); }
 
-// The entities module: the world's lifecycle (coop_entities.cpp) and its roster (coop_roster.cpp).
-std::string entities_source() { return game_source("coop_entities.cpp") + game_source("coop_roster.cpp"); }
+// Every .cpp of the engine's co-op directory, in a stable order: a definition is found by its signature wherever it lives.
+std::string entities_source()
+{
+	std::string here = __FILE__;
+	here.resize(here.find_last_of("\\/") == std::string::npos ? 0 : here.find_last_of("\\/"));
+	std::vector<std::string> files;
+	for (const auto& f : std::filesystem::recursive_directory_iterator(here + "/../engine/src/xrGame/coop"))
+		if (f.is_regular_file() && f.path().extension() == ".cpp") // definitions: a header's declaration would be found first
+			files.push_back(std::filesystem::relative(f.path(), here + "/..").generic_string());
+	std::sort(files.begin(), files.end());
+	std::string all;
+	for (const std::string& rel : files)
+		all += project_file(rel) + "\n";
+	return all;
+}
 
 // The text from `from` to the first `to` after it; "" if `from` is missing.
 std::string between(const std::string& src, const std::string& from, const std::string& to)
@@ -720,9 +734,13 @@ TEST(reconcile_host_answers_a_repair_with_its_world_messages)
 {
 	const std::string src = entities_source();
 	const std::string body = between(src, "void host_on_entity_request(PeerId from, Reader& r)", "\n}\n");
-	CHECK(body.find("Msg::EntityDestroy") != npos); // only for an id the host does not have
-	CHECK(body.find("send_subtree(from, e)") != npos); // R32 W5: the EntitySpawn with what is below it
-	CHECK(between(src, "bool host_send_spawn_to(PeerId to, CSE_ALifeDynamicObject* e)", "\n}\n").find("Msg::EntitySpawn") != npos);
+	const std::string copy = between(src, "bool host_answer_copy(", "\n}\n");
+	CHECK(copy.find("Msg::EntityDestroy") != npos); // a removal or a replacement, naming the asker's copy
+	CHECK(copy.find("send_subtree(from, e, ticket)") != npos); // R32 W5: the EntitySpawn with what is below it
+	CHECK(body.find("host_answer_copy(from, id, what, birth, e)") != npos);
+	const auto send = between(src, "bool host_send_spawn_to(PeerId to, CSE_ALifeDynamicObject* e, const lifetime::Ticket& ticket)", "\n}\n");
+	CHECK(send.find("Msg::EntitySpawn") != npos);
+	CHECK(send.find("write_spawn(w, e, spawn, update, ticket)") < send.find("Msg::EntitySpawn"));
 	CHECK(body.find("write_switch") != npos);
 	CHECK(body.find("events::host_send_parent") != npos);
 	CHECK(body.find("events::host_send_death") != npos);
@@ -895,21 +913,22 @@ TEST(reconcile_r32_a_squad_made_whole_raises_coop_squad_complete_once)
 	const std::string spawn = between(src, "void client_on_spawn(PeerId, Reader& r)", "void client_on_destroy");
 	const size_t registered = spawn.find("alife_rw().register_object(e, true);");
 	const size_t raised = spawn.find("if (mode().level())\n\t\tsquads_made_whole(e);");
-	const size_t repeat = spawn.find("return; // already have it");
-	CHECK(registered != npos && raised != npos && repeat != npos);
+	const std::string repeat = between(spawn, "case reconcile::Known::Repeat:", "case reconcile::Known::Keep:");
+	CHECK(registered != npos && raised != npos);
 	CHECK(registered < raised); // after it is here
-	CHECK(repeat < raised); // a repeated spawn raises nothing
+	CHECK(repeat.find("return;", repeat.find("g_id_retry.done(id_host);")) != npos);
+	CHECK(repeat.find("squads_made_whole(") == npos);
 }
 
 // W5: the world answers a squad with its members and a holder with its children.
 TEST(reconcile_r32_a_spawn_answer_brings_the_members_and_the_children)
 {
 	const std::string src = entities_source();
-	const std::string request = between(src, "void host_on_entity_request(PeerId from, Reader& r)", "\n}\n");
-	CHECK(request.find("!send_subtree(from, e)") != npos); // nothing else goes when the spawn could not be written, as before
-	const std::string subtree = between(src, "bool send_subtree(PeerId to, CSE_ALifeDynamicObject* root)", "\n}\n");
-	CHECK(subtree.find("host_send_spawn_to(to, root)") != npos); // the holder first: client_on_spawn needs it
-	const std::string below = between(src, "void send_below(PeerId to, const CSE_ALifeDynamicObject* e, u32 depth)", "\n}\n");
+	const std::string request = between(src, "bool host_answer_copy(", "\n}\n");
+	CHECK(request.find("|| send_subtree(from, e, ticket)") != npos); // nothing else goes when the spawn could not be written, as before
+	const std::string subtree = between(src, "bool send_subtree(PeerId to, CSE_ALifeDynamicObject* root, const lifetime::Ticket& ticket)", "\n}\n");
+	CHECK(subtree.find("host_send_spawn_to(to, root, ticket)") != npos); // the holder first: client_on_spawn needs it
+	const std::string below = between(src, "void send_below(PeerId to, const CSE_ALifeDynamicObject* e, u32 depth, const lifetime::Ticket& ticket)", "\n}\n");
 	CHECK(below.find("squad_members()") != npos);
 	CHECK(below.find("e->children") != npos);
 	CHECK(below.find("depth") != npos); // bounded as root_of
@@ -939,7 +958,7 @@ TEST(reconcile_r32_a_map_server_repairs_only_what_it_does_not_write)
 	CHECK(frame.find("else if (mgr().is_live_client())") == npos); // a map server is a host of its level and a client of its world
 	const std::string roster = between(src, "void client_on_roster(", "\n}\n");
 	const size_t own = roster.find("if (writing::writes(id))");
-	const size_t queued = roster.find("g_rc_repairs.push(a.id, what);");
+	const size_t queued = roster.find("g_rc_repairs.push(a.id, what, ");
 	CHECK(own != npos && queued != npos);
 	CHECK(own < queued);
 }
@@ -966,9 +985,11 @@ TEST(reconcile_r32_a_stalled_move_asks_spawn_only_for_what_is_missing)
 {
 	CHECK_EQ(stalled_ask(true), uint8_t(Parent | State)); // here: its holder and its state
 	CHECK_EQ(stalled_ask(false), uint8_t(Spawn | Parent | State | Gone)); // missing: ask for its spawn or destruction
-	const std::string src = game_source("coop_events.cpp");
+	const std::string src = entities_source();
 	const std::string body = between(src, "void client_step_parents()", "\n}\n");
-	CHECK(body.find("w.u8(reconcile::stalled_ask(world::server_entity(id) != nullptr));") != npos);
+	// the repair goes through the one request writer, which names the copy a Gone is about (kCopyNow)
+	CHECK(body.find("client_ask_entity(join::to_host(id), reconcile::stalled_ask(world::server_entity(id) != nullptr));") != npos);
+	CHECK(between(src, "void client_ask_entity(u16 id_host, u8 what, u64 birth)", "\n}\n").find("write_ask(") != npos);
 	CHECK(body.find("w.u8(reconcile::Spawn | reconcile::Parent | reconcile::State);") == npos);
 }
 
@@ -1002,7 +1023,7 @@ TEST(reconcile_local_destroy_forgets_pending_work_before_looking_for_the_object)
 TEST(reconcile_gone_checks_for_live_non_alife_entities_before_replying_with_destroy)
 {
 	const std::string src = entities_source();
-	const std::string handler = between(src, "void host_on_entity_request(PeerId from, Reader& r)", "\n}\n");
+	const std::string handler = between(src, "bool host_answer_copy(", "\n}\n");
 	const std::string missing = between(handler, "if (!e)", "\n\t}\n");
 	CHECK(missing.find("(what & reconcile::Gone) && !world::server_entity(id)") != npos);
 	CHECK(missing.find("send_destroy();") != npos);
