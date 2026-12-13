@@ -554,7 +554,7 @@ def private_renderer_dlls(folder: pathlib.Path) -> dict[str, pathlib.Path]:
 def stand_renderer_files(stand: pathlib.Path) -> dict[str, pathlib.Path]:
     """Installed binaries, keyed like the package. The private NVIDIA runtime is flat."""
     folder = stand / "bin"
-    names = (STAND_EXE[-1], STAND_DX12, STAND_AMD, *STAND_XESS_DLLS)
+    names = (STAND_EXE[-1], STAND_DX12, STAND_AMD, "rl-check.exe", *STAND_XESS_DLLS)
     files = {name: folder / name for name in names if (folder / name).is_file()}
     files.update(private_renderer_dlls(folder))
     return files
