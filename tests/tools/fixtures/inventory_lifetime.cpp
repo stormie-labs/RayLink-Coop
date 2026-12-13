@@ -1604,6 +1604,7 @@ enum class Reason { Ok, Missing, Moved };
 ScriptMoveCounters g_script_moves;
 const char* reason_name(Reason reason) { return reason == Reason::Missing ? "missing" : "moved"; }
 Reason admitted_move(u16, u16, u16, void*, xr_string&) { throw std::runtime_error("unexpected move"); }
+namespace numbered { u16 reserved(u16) { return 0; } }
 #include "moves.inc"
 }
 
