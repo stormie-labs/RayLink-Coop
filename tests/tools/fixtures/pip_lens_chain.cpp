@@ -162,6 +162,8 @@ struct Pass
 void render(Renderer& r)
 {
 	coop_render::lens_pass::draw(r);
+	if (g_magnifying_lens)
+		coop::lens_view::set_magnifying_lens(Device.dwFrame); // the main view's scope-lens draw (lens_scene.h Scope)
 	++r.scenes;
 }
 
@@ -307,17 +309,17 @@ void scenario_default()
 	if (pip_lens == g_console.end())
 		return;
 	CHECK_AT(0, pip_lens->second.lo == 0.0 && pip_lens->second.hi == 1.0);
-	CHECK_AT(0, *static_cast<int*>(pip_lens->second.value) == 0);
+	CHECK_AT(0, *static_cast<int*>(pip_lens->second.value) == 1);
 	hold_second_view();
 	first_frame();
 	unsigned shown_frames = 0;
 	for (int i = 0; i < 12; ++i)
 	{
 		const Frame f = step(true, true);
-		check_stock(f);
+		check_lens(f, kSecondView, false, true);
 		shown_frames += f.dx12;
 	}
-	CHECK_AT(Device.dwFrame, shown_frames == 6); // the stock alternation: every other frame is the second view's
+	CHECK_AT(Device.dwFrame, shown_frames == 12); // the lens pass draws the second view inside every shown frame
 }
 
 void scenario_lens(bool aimed, bool zoomed)
@@ -335,18 +337,120 @@ void scenario_lens(bool aimed, bool zoomed)
 	}
 }
 
-// A weapon without the stock second view: a 3DSS scope (scope-lens materials, the stock zoom), iron sights, a 2D scope overlay.
-// The lens pass draws none of them; the stock zoom stays.
-void scenario_no_second_view(float zoom_factor, bool scope_lens, bool overlay, int setting = 1)
+// A weapon without the stock second view that keeps the stock zoom: a 3D scope under pip_lens 0, iron sights (a see-through
+// material on them included), a reflex sight (a scope whose scope-lens material does not magnify the frame), a 2D scope overlay.
+// ZoomTexture() is asked only while the player zooms, as the stock zoom asks it.
+void scenario_stock_zoom(float zoom_factor, bool scope, bool magnifying, bool overlay, int setting = 1)
 {
 	set_pip_lens(setting);
 	g_weapon.second_vp_factor = 0.f;
 	g_weapon.zoom_factor = zoom_factor;
+	g_weapon.scope = scope;
 	g_weapon.overlay = overlay;
-	g_scope_lens_drawn = scope_lens;
+	g_magnifying_lens = magnifying;
 	first_frame();
 	for (int i = 0; i < 8; ++i)
 		check_stock(step(true, true));
+	const unsigned asks = g_weapon.overlay_asks;
+	check_stock(step(true, false));
+	check_stock(step(false, false));
+	CHECK_AT(Device.dwFrame, g_weapon.overlay_asks == asks);
+}
+
+// The player's own body as CActor draws it: in the first-person view its legs model (g_legs 1) is posed from the actor in
+// renderable_Render, and its shadow (r__actor_shadow on) poses the legs model again (CActor::renderable_Render's shadow branch:
+// m_legs_controller.update(this, true)). The lens view calls no game callback, so the legs model's bones stay as the main view
+// left them, whichever entity the camera follows; the main view poses them as stock.
+int g_legs_enabled = 1;
+int g_actor_shadow = 1;
+struct LegsActor : CInventoryOwner
+{
+	unsigned legs_bones_posed = 0;
+	void renderable_Render(IDSGraphManager* graph) override
+	{
+		if (g_legs_enabled && g_actor_shadow)
+			++legs_bones_posed;
+		IRenderable::renderable_Render(graph);
+	}
+};
+
+void check_legs()
+{
+	LegsActor actor;
+	CAttachableItem worn;
+	actor.items[0] = &worn;
+	IDSGraphManager graph;
+	coop::lens_view::set_drawing(true);
+	g_pGameLevel->camera = &actor; // the first-person view: the camera's entity is the player's body
+	coop::lens_view::submit(&actor, &graph, g_pGameLevel);
+	g_pGameLevel->camera = nullptr; // the body seen from another entity, as a shadow caster of the lens view's lights
+	coop::lens_view::submit(&actor, &graph, g_pGameLevel);
+	CHECK_AT(Device.dwFrame, actor.legs_bones_posed == 0 && actor.callbacks == 0);
+	coop::lens_view::set_drawing(false);
+	coop::lens_view::submit(&actor, &graph, g_pGameLevel);
+	CHECK_AT(Device.dwFrame, actor.legs_bones_posed == 1);
+}
+
+constexpr float k3dScopeZoom = 30.f; // a 3D scope's zoom factor: the stock zoom gives the main camera 22.5 degrees
+
+void hold_3d_scope()
+{
+	g_weapon.second_vp_factor = 0.f;
+	g_weapon.zoom_factor = k3dScopeZoom;
+	g_weapon.scope = true;
+	g_weapon.overlay = false;
+	g_magnifying_lens = true;
+}
+
+// A 3D scope (its scope-lens material magnifies the frame) under the default pip_lens 1: while the player aims and zooms, the lens
+// view at the angle the stock zoom gives the main camera, eased from g_fov as the stock camera eases its angle; the scope-lens
+// materials sample it, the zoom leads (the main camera keeps g_fov) and the look keeps the stock zoomed speed. The weapon turning
+// into its aim before the zoom, the zoom at the hip and the hip are stock, and the next zoom eases from g_fov again. While the lens
+// view is drawn, the player's legs model keeps its bones (check_legs).
+void scenario_3d_scope()
+{
+	hold_3d_scope();
+	first_frame();
+	const float target = coop::pip::stock_zoom_fov(g_fov, k3dScopeZoom, g_ironsights_factor);
+	float last = g_fov;
+	for (int i = 0; i < 90; ++i)
+	{
+		const Frame f = step(true, true);
+		check_lens(f, f.ask_fov, true, true);
+		CHECK_AT(Device.dwFrame, f.ask_fov < g_fov && f.ask_fov <= last && f.ask_fov > target - 1e-3f);
+		CHECK_AT(Device.dwFrame, near(f.look, target / g_fov));
+		last = f.ask_fov;
+	}
+	CHECK_AT(Device.dwFrame, near(last, target));
+	check_legs();
+	check_stock(step(true, false)); // turning into its aim, the zoom not on yet
+	check_stock(step(false, true)); // the zoom on, the weapon still at the hip
+	check_stock(step(false, false));
+	const Frame again = step(true, true);
+	check_lens(again, again.ask_fov, true, true);
+	CHECK_AT(Device.dwFrame, again.ask_fov > target + 1.f && again.ask_fov < g_fov);
+}
+
+// The renderer stops drawing the scope-lens materials (r__3Dfakescope 0, a menu over the scene): the frame that reads the last
+// main view that drew them still draws the lens view, the next ones keep the stock zoom.
+void scenario_3d_scope_stale()
+{
+	hold_3d_scope();
+	first_frame();
+	for (int i = 0; i < 4; ++i)
+	{
+		const Frame f = step(true, true);
+		check_lens(f, f.ask_fov, true, true);
+	}
+	g_magnifying_lens = false;
+	const Frame last = step(true, true);
+	check_lens(last, last.ask_fov, true, true);
+	for (int i = 0; i < 4; ++i)
+		check_stock(step(true, true));
+	g_magnifying_lens = true;
+	check_stock(step(true, true)); // this frame's main view says it again for the next frame
+	const Frame back = step(true, true);
+	check_lens(back, back.ask_fov, true, true);
 }
 
 void give_optic()
@@ -356,9 +460,10 @@ void give_optic()
 	g_weapon.second_vp_factor = 0.f;
 }
 
+// pip_lens -1: the console's default (1) left as it is.
 void scenario_optic(int pip_lens)
 {
-	if (pip_lens)
+	if (pip_lens >= 0)
 		set_pip_lens(pip_lens);
 	give_optic();
 	first_frame();
@@ -444,17 +549,22 @@ void scenario_mode(const char* kind, const char* command_line)
 	CHECK_AT(0, install_mode_case(kind, player));
 	coop_headless_read_key(command_line);
 	CHECK_AT(0, g_dedicated_server == !player);
-	CHECK_AT(0, *static_cast<int*>(g_console.at("pip_lens").value) == 0);
+	CHECK_AT(0, *static_cast<int*>(g_console.at("pip_lens").value) == 1);
 	hold_second_view();
 	unsigned shown_frames = 0;
 	for (int i = 0; i < 6; ++i)
 	{
 		const Frame f = step(true, true);
-		player ? check_stock(f) : check_dark(f);
+		if (!player)
+			check_dark(f);
+		else if (i == 0)
+			check_stock(f); // the renderer has not said yet that it draws the pass
+		else
+			check_lens(f, kSecondView, false, true);
 		shown_frames += f.dx12;
 	}
-	CHECK_AT(Device.dwFrame, shown_frames == (player ? 3u : 0u));
-	for (const int pip_lens : {1, 0, 1, 0})
+	CHECK_AT(Device.dwFrame, shown_frames == (player ? 6u : 0u));
+	for (const int pip_lens : {0, 1, 0, 1})
 	{
 		set_pip_lens(pip_lens);
 		if (player && pip_lens)
@@ -470,6 +580,21 @@ void scenario_mode(const char* kind, const char* command_line)
 				check_stock(f);
 		}
 	}
+	// A 3D scope under pip_lens 1: a player's process draws its lens view from the frame after its main view first drew the
+	// magnifying lens, a server's process draws nothing.
+	hold_3d_scope();
+	for (int i = 0; i < 5; ++i)
+	{
+		const Frame f = step(true, true);
+		if (!player)
+			check_dark(f);
+		else if (i == 0)
+			check_stock(f);
+		else
+			check_lens(f, f.ask_fov, true, true);
+	}
+	if (player)
+		check_legs();
 	for (int i = 0; i < 2; ++i)
 	{
 		const Frame f = step(false, false); // the weapon lowered: nothing of the lens view stays
@@ -499,16 +624,24 @@ int main(int argc, char** argv)
 	else if (!std::strcmp(s, "hip"))
 		scenario_lens(false, false);
 	else if (!std::strcmp(s, "3dss_default"))
-		scenario_no_second_view(30.f, true, false, 0);
+		scenario_stock_zoom(k3dScopeZoom, true, true, false, 0);
 	else if (!std::strcmp(s, "3dss"))
-		scenario_no_second_view(30.f, true, false);
+		scenario_3d_scope();
+	else if (!std::strcmp(s, "3dss_stale"))
+		scenario_3d_scope_stale();
 	else if (!std::strcmp(s, "iron_sights"))
-		scenario_no_second_view(0.f, false, false);
+		scenario_stock_zoom(0.f, false, false, false);
+	else if (!std::strcmp(s, "see_through"))
+		scenario_stock_zoom(0.f, false, true, false);
+	else if (!std::strcmp(s, "reflex"))
+		scenario_stock_zoom(40.f, true, false, false);
 	else if (!std::strcmp(s, "overlay"))
-		scenario_no_second_view(4.f, true, true);
+		scenario_stock_zoom(4.f, true, true, true);
 	else if (!std::strcmp(s, "optic"))
 		scenario_optic(1);
 	else if (!std::strcmp(s, "optic_default"))
+		scenario_optic(-1);
+	else if (!std::strcmp(s, "optic_off"))
 		scenario_optic(0);
 	else if (!std::strcmp(s, "switch"))
 		scenario_switch();

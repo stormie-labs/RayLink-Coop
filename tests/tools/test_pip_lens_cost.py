@@ -1,10 +1,11 @@
 """The lens view's cost and what it leaves of the stock frame: the wiring of the production code to its rules.
 
-pip_lens 0 (the default) keeps the whole stock path: the stock second view takes every other frame at hud_params.y
-(CWeapon::GetSecondVPZoomFactor, degrees), that frame is not shown, and nothing of the lens pass runs. pip_lens 1 draws two lenses
-inside the frame: a weapon's optic and the stock second view (scope_lense_fov). The second view's lens takes the stock second
-view's angle at once; per shown frame it draws two scenes, as the stock second view does. A scope whose lens is only a scope-lens
-material keeps the stock zoom and one scene a frame in both settings. The lens pass holds what the main view owns and gives it
+pip_lens 0 keeps the whole stock path: the stock second view takes every other frame at hud_params.y
+(CWeapon::GetSecondVPZoomFactor, degrees), that frame is not shown, and nothing of the lens pass runs. pip_lens 1 (the default)
+draws three lenses inside the frame: a weapon's optic, the stock second view (scope_lense_fov) and a 3D scope. The second view's
+lens takes the stock second view's angle at once; per shown frame it draws two scenes, as the stock second view does. A 3D scope's
+lens takes the angle the stock zoom gives the main camera, eased as the stock camera eases it, while the player aims and zooms.
+Any other scope-lens material keeps the stock zoom and one scene a frame in both settings. The lens pass holds what the main view owns and gives it
 back, also when it throws: the camera, drawing(), the grass, the occlusion, each light's visibility and static-caster count (a
 light that moved keeps its reset), the shared random sequence, the round of the objects' lighting probes, the player's own body's
 shadow, the luminance pool and Device.isRendering. The frame's texture upkeep runs in the main view alone. The main view
@@ -48,9 +49,9 @@ def ordered(body, *parts):
 # ---------------------------------------------------------------- the request
 
 
-def test_pip_lens_is_off_by_default():
-    assert declaration(RULES, "constexpr int kPipLensDefault =") == "constexpr int kPipLensDefault = 0;", \
-        "pip_lens does not default to the stock path"
+def test_pip_lens_is_on_by_default():
+    assert declaration(RULES, "constexpr int kPipLensDefault =") == "constexpr int kPipLensDefault = 1;", \
+        "pip_lens does not default to the lens view"
     assert "int g_pip_lens = lens_view::kPipLensDefault;" in pip(), "the console's pip_lens has another default"
     reg = code(pip(), "void register_console(")
     assert 'CMD4(CCC_Integer, "pip_lens", &g_pip_lens, 0, 1)' in reg, "no console switch pip_lens 0|1"
@@ -62,8 +63,8 @@ def test_the_game_asks_through_the_second_view_rule_at_the_stock_angle():
         "the game does not ask through second_view_lens at the stock second view's angle"
     assert ordered(body, "lens_view::ask(lens.ask)", "if (!lens.leads)", "return;", "stock_zoom_fov("), \
         "the rule's answer is not what the game asks, or the look angle is worked out for a weapon that does not lead"
-    for gone in ("GetSecondVPFov", "approach(", "scope_lens_drawn", "ZoomTexture"):
-        assert gone not in body, f"the second view's lens reads {gone}: not the stock angle, or a scope-lens material leads"
+    for gone in ("GetSecondVPFov", "approach(", "ZoomTexture", "magnifying_lens"):
+        assert gone not in body, f"the second view's lens reads {gone}: not the stock second view's angle"
     frame = code(pip(), "void frame(")
     assert ordered(frame, "lens_view::set_pip_lens(g_pip_lens)", "if (!lens_view::renderer_draws_pass())", "off();", "return;",
                    "weapon_in_hands(", "stock_frame(*weapon, aimed, zoomed)"), \
@@ -71,6 +72,24 @@ def test_the_game_asks_through_the_second_view_rule_at_the_stock_angle():
         "or a weapon skips the rule"
     assert "lens_pass_on(g_renderer_draws, g_pip_lens)" in code(view(), "bool renderer_draws_pass("), \
         "with pip_lens 0 the renderer still says it draws the lens pass"
+
+
+def test_a_3d_scope_asks_through_its_rule_at_the_stock_zoom_angle_eased_as_the_stock_camera():
+    body = code(pip(), "lens_view::LensAsk scope_lens(")
+    assert "const bool overlay = zoomed && weapon.ZoomTexture() != nullptr;" in body, \
+        "ZoomTexture() is asked while the player does not zoom (it resets the 2D scope flag), or not at all"
+    assert ordered(body, "const float target = stock_zoom_fov(g_fov, weapon.GetZoomFactor(), g_ironsights_factor);",
+                   "approach(g_stock.fov > 0.f ? g_stock.fov : g_fov, target, kStockFovRate, Device.fTimeDelta)",
+                   "lens_view::scope_lens_view(weapon.IsScopeAttached(),", "overlay, aimed, zoomed, eased)",
+                   "g_stock.fov = lens.ask.wanted ? eased : 0.f;"), \
+        "the 3D scope's lens is not at the stock zoom's angle, does not ease from g_fov, or keeps its angle while it is down"
+    assert "constexpr float kStockFovRate = 10.f;" in pip(), "the ease is not the stock camera's (10 * dt)"
+    assert "float src = 10 * Device.fTimeDelta;" in code(ENGINE, "void CCameraManager::Update(const Fvector& P"), \
+        "the stock camera's ease changed: recheck kStockFovRate"
+    frame = code(pip(), "void frame(")
+    kept = frame[frame.find("const float eased = g_stock.fov;"):]
+    assert ordered(kept, "const float eased = g_stock.fov;", "off();", "g_stock.fov = eased;", "stock_frame(*weapon, aimed, zoomed)"), \
+        "the eased angle does not live across frames"
 
 
 def test_the_aim_and_the_zoom_come_apart_as_the_rule_takes_them():
