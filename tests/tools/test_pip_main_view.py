@@ -4,17 +4,18 @@ The owner: "картинка вокруг прицела не должна пр�
 factor (CActor::currentFOV) while the lens drew its own magnified view on top. With the lens up the main camera stays at
 g_fov; only the lens magnifies. This reads the code (comments cut out) and proves the order.
 """
-from native_slice import ROOT, TOKENS, definition
+from native_slice import ROOT, code
 
 GAME = ROOT / "engine/src/xrGame"
 
 
-def code(where, signature):
-    return TOKENS.sub(lambda m: " " if m.group().startswith(("//", "/*")) else m.group(), definition(where, signature))
+def pip():
+    """The game's side: the namespace coop::pip of its .cpp (its header declares the same namespace)."""
+    return code(GAME / "coop", "namespace pip\n{\nnamespace\n{")
 
 
 def test_the_main_camera_keeps_its_field_of_view_while_the_lens_is_up():
-    body = code(GAME / "Actor.cpp", "float CActor::currentFOV(")
+    body = code(GAME, "float CActor::currentFOV(")
     hold = body.find("coop::pip::lens_leads()")
     zoom = body.find("GetZoomFactor() * (0.75f)")
     assert hold >= 0, "the main camera does not ask whether a lens leads the zoom"
@@ -23,7 +24,7 @@ def test_the_main_camera_keeps_its_field_of_view_while_the_lens_is_up():
 
 
 def test_lens_leads_is_the_lead_of_this_frame():
-    body = code(GAME / "coop/coop_pip.cpp", "bool lens_leads(")
+    body = code(pip(), "bool lens_leads(")
     assert "g_leads" in body, "lens_leads() does not answer the lead frame() keeps"
-    frame = code(GAME / "coop/coop_pip.cpp", "void frame(")
+    frame = code(pip(), "void frame(")
     assert "g_leads = zoomed" in frame, "an optic's lens does not take the zoom while the player zooms through it"
