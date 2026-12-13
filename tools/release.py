@@ -482,6 +482,10 @@ def write_parts(stage: str) -> int:
 
 
 DUAL_RENDERER_BUILD = 75
+# From this build the engine part carries rl-check.exe beside the game exes: the launcher's join check (engine/src/rl-check).
+RL_CHECK_BUILD = 81
+RL_CHECK_NAME = "rl-check.exe"
+BUILD_ID_RX = re.compile(rb"<raylink-build-id>([ -;=?-~]{1,128})</raylink-build-id>")
 SDK_MANIFEST = "engine/src/Layers/RayLinkFsr/sdk.json"
 NV_MANIFEST = "engine/src/Layers/RayLinkNv/sdk.json"
 NV_TEXT_ROOT = "packaging/nvidia/gamedata"
@@ -544,11 +548,38 @@ def renderer_payload(root: pathlib.Path, build: int, engine_head: str = "", *,
                 if pin != digest:
                     raise Refused(f"{name}: SHA-256 differs from {NV_MANIFEST}")
                 files["RayLinkNv/" + name] = (path, digest)
+        if build >= RL_CHECK_BUILD:
+            path = folder / RL_CHECK_NAME
+            data = path.read_bytes()
+            if not data.startswith(b"MZ") or b"--json-version" not in data or b"--attempt-id" not in data:
+                raise Refused(f"{RL_CHECK_NAME}: expected the join check of this engine")
+            files[RL_CHECK_NAME] = (path, sha256(data))
         license_file = root / "engine/License.txt"
         files["X-Ray-LICENSE.txt"] = (license_file, sha256(license_file.read_bytes()))
     except (OSError, KeyError, ValueError, TypeError) as error:
         raise Refused(f"missing or invalid renderer package input: {error}") from error
     return files
+
+
+def exe_build_id(data: bytes) -> str:
+    """The build id a game exe says in a session (engine/src/xrCoop/coop_build_stamp.h); refused when there is not exactly one."""
+    ids = set(BUILD_ID_RX.findall(data))
+    if len(ids) != 1:
+        raise Refused(f"expected one build id in the exe, found {len(ids)}")
+    return next(iter(ids)).decode("ascii")
+
+
+def engine_record(files: dict[str, tuple[pathlib.Path, str]], protocol: int) -> dict:
+    """The `engine` block of a release for the launcher's join check, from renderer_payload's files: the build id of the default
+    exe, the protocol and rl-check.exe by size and SHA-256. A DX12 exe of another build id is named, so nobody signs a
+    release whose renderers cannot meet in one session unseen."""
+    path, digest = files[RL_CHECK_NAME]
+    ids = {name: exe_build_id(files[name][0].read_bytes()) for name in (EXE_NAME, DX12_NAME) if name in files}
+    record = {"build_id": ids[EXE_NAME], "protocol": protocol,
+              "check": {"file": RL_CHECK_NAME, "size": path.stat().st_size, "sha256": digest, "json_version": 1}}
+    if ids.get(DX12_NAME, ids[EXE_NAME]) != ids[EXE_NAME]:
+        record["dx12_build_id"] = ids[DX12_NAME]
+    return record
 
 
 def check_renderer_archive(root: pathlib.Path, package: zipfile.ZipFile,

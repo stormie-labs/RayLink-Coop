@@ -16,6 +16,12 @@ for code in session:gmatch('kEnd[%w_]+%s*=%s*"([^"]+)"') do codes[code] = true e
 local protocol = read("engine/src/xrCoop/coop_protocol.cpp")
 local names = assert(protocol:match("reject_reason_name%s*%b()%s*(%b{})"))
 for code in names:gmatch('return%s+"([^"]+)"') do codes[code] = true end
+-- Checked answers only the Hello of rl-check (kHelloRoleCheck): no player's session ends with it, so it has no title.
+local session_cpp = read("engine/src/xrCoop/coop_session.cpp")
+local _, sent = session_cpp:gsub("RejectReason::Checked", "")
+check(codes.Checked and sent == 1 and session_cpp:find("if %(h%.role == kHelloRoleCheck%)%s*{%s*reject_conn%(c, RejectReason::Checked"),
+	"Checked is sent only to the check tool's Hello")
+codes.Checked = nil
 local bridge = read("engine/src/xrGame/coop/coop_script.cpp")
 codes[assert(bridge:match('menu_error%s*%(%s*by_user%s*%?.-code%s*%?%s*code%s*:%s*"([^"]+)"'))] = true
 

@@ -395,3 +395,32 @@ def test_stable_compares_published_dev_payload(work, monkeypatch, change):
     else:
         with pytest.raises(release.Refused, match="Dev"):
             release.check_published_since(n, verified, run, work)
+
+
+def test_rl_check_ships_from_its_build(source):
+    """From RL_CHECK_BUILD the engine part carries rl-check.exe; engine_record is what the launcher's release block needs."""
+    root, folder = source
+    stamp = b"<raylink-build-id>RayLink Engine b81 p41 Dec  3 2026 10:00:00</raylink-build-id>"
+    for name, api in (("AnomalyDX11AVX.exe", "DX11"), ("AnomalyDX12AVX.exe", "DX12")):
+        (folder / name).write_bytes(binary(api).replace(b"b75", b"b81") + stamp)
+    with pytest.raises(release.Refused, match="rl-check.exe"):
+        release.renderer_payload(root, release.RL_CHECK_BUILD)
+    (folder / "rl-check.exe").write_bytes(b"MZ not the tool")
+    with pytest.raises(release.Refused, match="join check"):
+        release.renderer_payload(root, release.RL_CHECK_BUILD)
+    tool = b"MZ\0--json-version\0--attempt-id\0"
+    (folder / "rl-check.exe").write_bytes(tool)
+    files = release.renderer_payload(root, release.RL_CHECK_BUILD)
+    assert files["rl-check.exe"] == (folder / "rl-check.exe", digest(tool))
+    record = release.engine_record(files, 41)
+    assert record == {"build_id": "RayLink Engine b81 p41 Dec  3 2026 10:00:00", "protocol": 41,
+                      "check": {"file": "rl-check.exe", "size": len(tool), "sha256": digest(tool), "json_version": 1}}
+    (folder / "AnomalyDX12AVX.exe").write_bytes(binary("DX12").replace(b"b75", b"b81") + stamp.replace(b"10:00", b"10:07"))
+    assert release.engine_record(release.renderer_payload(root, 81), 41)["dx12_build_id"].endswith("10:07:00")
+    (folder / "AnomalyDX11AVX.exe").write_bytes(binary("DX11").replace(b"b75", b"b81"))
+    with pytest.raises(release.Refused, match="build id"):
+        release.engine_record(release.renderer_payload(root, 81), 41)
+    # an older build ships no checker
+    for name, api in (("AnomalyDX11AVX.exe", "DX11"), ("AnomalyDX12AVX.exe", "DX12")):
+        (folder / name).write_bytes(binary(api).replace(b"b75", b"b80"))
+    assert "rl-check.exe" not in release.renderer_payload(root, 80)
