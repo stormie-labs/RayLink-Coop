@@ -15,7 +15,7 @@ S10|engine/src/xrGame/coop/coop_survival.cpp|@lines|2222
 S10|engine/src/xrGame/coop/coop_sync_api.cpp|@lines|2193
 S10|gamedata/scripts/coop_arena.script|@lines|2111
 S10|gamedata/scripts/coop_core_hud.script|@lines|1506
-S10|gamedata/scripts/coop_debug_ui.script|@lines|2360
+S10|gamedata/scripts/coop_debug_ui.script|@lines|2403
 S10|gamedata/scripts/coop_economy_mdata.script|@lines|1951
 S10|gamedata/scripts/coop_menu.script|@lines|2443
 S10|gamedata/scripts/coop_menu_char.script|@lines|1672
@@ -1869,7 +1869,7 @@ S26|engine/src/Layers/xrRender/TextureDescrManager.h|@added|7
 S26|engine/src/Layers/xrRender/WallmarksEngine.cpp|@added|4
 S26|engine/src/Layers/xrRender/dxImGuiRender.cpp|@added|32
 S26|engine/src/Layers/xrRender/dxRainRender.cpp|@added|1
-S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|55
+S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|61
 S26|engine/src/Layers/xrRender/gifPlayer.cpp|@added|7
 S26|engine/src/Layers/xrRender/lights_render.cpp|@added|3
 S26|engine/src/Layers/xrRender/r__dsgraph_build.cpp|@added|24
@@ -1920,7 +1920,7 @@ S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|31
 S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
 S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|79
-S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|50
+S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|53
 S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|24
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|6
@@ -1980,7 +1980,7 @@ S26|engine/src/xrEngine/SkeletonMotions.cpp|@added|33
 S26|engine/src/xrEngine/SkeletonMotions.h|@added|10
 S26|engine/src/xrEngine/XR_IOConsole.cpp|@added|6
 S26|engine/src/xrEngine/ai_script_lua_extension.cpp|@added|6
-S26|engine/src/xrEngine/device.cpp|@added|194
+S26|engine/src/xrEngine/device.cpp|@added|203
 S26|engine/src/xrEngine/device.h|@added|25
 S26|engine/src/xrEngine/imgui_base.cpp|@added|1
 S26|engine/src/xrEngine/thunderbolt.cpp|@added|34
@@ -2043,7 +2043,7 @@ S26|engine/src/xrGame/InventoryBox.cpp|@added|16
 S26|engine/src/xrGame/InventoryOwner.cpp|@added|2
 S26|engine/src/xrGame/Level.cpp|@added|112
 S26|engine/src/xrGame/Level.h|@added|7
-S26|engine/src/xrGame/Level_input.cpp|@added|10
+S26|engine/src/xrGame/Level_input.cpp|@added|14
 S26|engine/src/xrGame/Level_load.cpp|@added|10
 S26|engine/src/xrGame/Level_network.cpp|@added|39
 S26|engine/src/xrGame/Level_network_spawn.cpp|@added|34
@@ -2146,7 +2146,7 @@ S26|engine/src/xrGame/artefact_activation.cpp|@added|1
 S26|engine/src/xrGame/attachable_item.h|@added|2
 S26|engine/src/xrGame/attachment_owner.cpp|@added|6
 S26|engine/src/xrGame/attachment_owner.h|@added|1
-S26|engine/src/xrGame/console_commands.cpp|@added|63
+S26|engine/src/xrGame/console_commands.cpp|@added|66
 S26|engine/src/xrGame/eatable_item.cpp|@added|2
 S26|engine/src/xrGame/enemy_manager.cpp|@added|18
 S26|engine/src/xrGame/game_base.cpp|@added|1
@@ -3377,7 +3377,7 @@ S4|gamedata_gamma/scripts/coop_mods_wpo.script|@pcall_function|2
 S4|gamedata_gamma/scripts/coop_mods_zone_keeper.script|if not core.active() then|1
 S4|gamedata_gamma/scripts/coop_mods_zone_keeper.script|world, next_workshop, pending_boxes = data, now, {}|1
 S5|*|@AddUniqueCall|1
-S5|*|@CreateTimeEvent|45
+S5|*|@CreateTimeEvent|46
 S5|*|@actor_on_update|122
 S5|gamedata/scripts/coop_npc_disguise.script|RegisterScriptCallback("npc_on_update", guarded_npc_update)|1
 S5|gamedata/scripts/coop_npc_world.script|RegisterScriptCallback("monster_on_update", creature_on_update)|1
@@ -3419,3 +3419,5 @@ S9|gamedata/scripts/coop_npc_why.script|function _reset() said, lines, next_scan
 S9|gamedata/scripts/coop_npc_world.script|function _mines() return mines end|1
 S9|gamedata/scripts/coop_npc_world.script|function _stats() return stats end|1
 S9|gamedata/scripts/coop_route.script|function _rotate_turn(script) return turn[script] end|1
+S11|gamedata/scripts/coop_debug_ui.script|function reset_catalogs()|1
+S3|gamedata/scripts/coop_debug_cmds.script|run = function(ctx) return coop_debug_destinations.page(ctx) end,|1

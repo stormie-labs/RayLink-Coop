@@ -392,3 +392,55 @@ TEST(voice_settings_of_the_radios_and_the_reach_keep_their_bounds)
 	CHECK(!s.set("electro_range", 0));
 	CHECK(s.set("mouth_height", 1.7));
 }
+
+TEST(voice_radio_calibration_and_analog_range)
+{
+	namespace rf = coop::voice_radio;
+	const rf::Radio walkie{rf::Kind::Walkie, 106, 1};
+	const rf::Radio stock{rf::Kind::Rf, 106, 2, 0, 90.f};
+	const rf::Radio antenna{rf::Kind::Rf, 106, 3, 0, 160.f};
+	CHECK_EQ(rf::paths(120.f, 25.f, true, walkie, stock, 300.f), 0);
+	CHECK_EQ(rf::paths(120.f, 25.f, true, walkie, antenna, 300.f), rf::RadioPath);
+	CHECK_EQ(rf::paths(120.f, 25.f, true, antenna, walkie, 300.f), 0);
+	CHECK_EQ(rf::paths(120.f, 25.f, true, stock, antenna, 300.f), 0);
+	CHECK_EQ(rf::paths(120.f, 25.f, true, walkie, antenna, 110.f), 0);
+	CHECK_EQ(rf::paths(120.f, 25.f, false, walkie, antenna, 300.f), 0);
+	CHECK_EQ(rf::range(rf::quantize(rf::speech_level(-53, -66, -53, -33, -17)), {}), 8.f);
+	CHECK_EQ(rf::range(rf::quantize(rf::speech_level(-17, -66, -53, -33, -17)), {}), 100.f);
+	CHECK(!rf::calibration_valid(-66, -53, -51, -17));
+	CHECK(rf::occluded_range(25.f, 0.15f) < rf::occluded_range(25.f, 1.f));
+	CHECK_EQ(rf::radiation_hiss(255, 0.f), 0.f);
+	CHECK_EQ(rf::radiation_level(0.05f), 255u);
+	CHECK_EQ(rf::radiation_level(-1.f), 0u);
+}
+
+TEST(voice_mixer_keeps_dry_playback_and_uses_each_queued_frame_send)
+{
+	using namespace coop::voice;
+	Mixer mixer;
+	mixer.configure(1, 0);
+	Audio a;
+	a.speaker = 1;
+	a.frame.map = 7;
+	a.frame.sequence = 1;
+	const auto byte = encode_mulaw(4000);
+	const int16_t pcm = decode_mulaw(byte);
+	a.frame.audio.fill(byte);
+	Shape shape{1.f};
+	shape.send = 0.5f;
+	CHECK_EQ(mixer.enqueue(a, 1, 7, 1000, shape, false, false), Drop::None);
+	a.frame.sequence = 2;
+	CHECK_EQ(mixer.enqueue(a, 1, 7, 1020, 1.f, false, false), Drop::None);
+	a.speaker = 2;
+	a.frame.sequence = 1;
+	CHECK_EQ(mixer.enqueue(a, 2, 7, 1020, 1.f, false, false), Drop::None);
+	Stereo out;
+	REQUIRE(mixer.mix(out, 1020));
+	CHECK_EQ(out.left(0), pcm * 2);
+	CHECK_EQ(out.send[0], pcm / 2);
+	REQUIRE(mixer.mix(out, 1040));
+	CHECK_EQ(out.left(0), pcm);
+	CHECK_EQ(out.send.back(), 0);
+	CHECK(!mixer.mix(out, 1060));
+	CHECK_EQ(out.send[0], 0);
+}

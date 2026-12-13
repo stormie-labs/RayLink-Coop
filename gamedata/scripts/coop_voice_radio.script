@@ -6,7 +6,7 @@
 	the item, save_var) or the stock RF detector on item_radio's frequency (coop_mods_radio.voice_receiver), and names it to the
 	engine (coop.voice_tune_radio), which says it to the decider of the player's level until it confirms. The radio's key
 	(coop_radio_talk) speaks into the set; the panel's key (coop_radio_panel) opens the panel: a walkie's frequency and power, the
-	signal, the microphone's loudness and its calibration (console coop_voice_normal_db). The panel and the walkie's screen are
+	signal, the microphone's loudness and its local four-stage calibration. The panel and the walkie's screen are
 	only where a human plays.
 --]]
 local api = rawget(_G, "coop")
@@ -15,7 +15,12 @@ local tuning_key = "coop_voice_tuning"
 local detector_slot = 9
 local normal_frequency = 106
 local scan_ms = 150
-local calibration_ms = 2500
+local calibration_stages = {
+	{ prompt = "calibration_noise", duration = 1600 },
+	{ prompt = "calibration_whisper", duration = 2500 },
+	{ prompt = "calibration_speech", duration = 2500 },
+	{ prompt = "calibration_shout", duration = 2500 },
+}
 -- The radio in the hands, one record kept across scans: id nil is none; walkie: its frequency and power are the player's.
 local active = { id = nil, item = nil, walkie = false, frequency = normal_frequency, power = true }
 local no_state = {}
@@ -24,6 +29,23 @@ local device_ui
 UI_NAME = "UICoopVoiceRadio"
 GUI = nil
 
+
+function upgrade_range_property(sections)
+	local best = 0
+	local ini = system_ini()
+	for section in string.gmatch(sections, "[^,%s]+") do
+		if ini:line_exist(section, "coop_rf_range") then
+			best = math.max(best, ini:r_u32(section, "coop_rf_range"))
+		end
+	end
+	return best > 0 and string.format(coop_util.tr("st_coop_radio_rf_range_value"), best) or ""
+end
+
+local function clamp_frequency(value)
+	local n = tonumber(value)
+	if not n or n ~= n then return normal_frequency end
+	return math.max(1, math.min(999, math.floor(n)))
+end
 
 local function frequency(value)
 	local n = tonumber(value)
@@ -41,8 +63,8 @@ end
 
 local function refresh_device(actor)
 	local item = actor:alive() and actor:item_in_slot(detector_slot)
-	if item and item:section() == walkie_section then
-		if not (active.walkie and active.id == item:id()) then
+	if item and item:is_valid() and item:section() == walkie_section then
+		if not (active.walkie and active.id == item:id() and active.item and active.item:is_valid()) then
 			local saved = load_var(item, tuning_key)
 			local kept = type(saved) == "table"
 			hold(item:id(), item, true, frequency(kept and saved.frequency), not kept or saved.power ~= false)
@@ -57,9 +79,19 @@ local function refresh_device(actor)
 end
 
 local function persist()
-	if not active.walkie then return end
-	save_var(active.item, tuning_key, { frequency = active.frequency, power = active.power })
+	if not active.walkie or not active.item or not active.item:is_valid() then return end
+	local saved = load_var(active.item, tuning_key)
+	if type(saved) ~= "table" then saved = {} end
+	saved.frequency, saved.power = active.frequency, active.power
+	save_var(active.item, tuning_key, saved)
 	sync_tuning()
+end
+
+local function adjust_frequency(delta)
+	local next_frequency = clamp_frequency(active.frequency + delta)
+	if next_frequency == active.frequency then return end
+	active.frequency = next_frequency
+	persist()
 end
 
 -- The walkie's screen (custom_ui_func of coop_voice_walkie): the frequency it is on, the lamp while it sends or hears.
@@ -89,7 +121,7 @@ function UICoopVoiceRadioDisplay:Update()
 			digit:Show(channel ~= 0)
 		end
 	end
-	self.led:Show(channel ~= 0 and state.tx == true)
+	self.led:Show(channel ~= 0 and (state.tx == true or (state.signal or -1) >= 0))
 end
 
 function get_device_ui()
@@ -121,8 +153,7 @@ end
 
 function UICoopVoiceRadio:Step(delta)
 	if active.walkie then
-		active.frequency = math.max(1, math.min(999, active.frequency + delta))
-		persist()
+		adjust_frequency(delta)
 		self:Paint()
 	end
 end
@@ -135,30 +166,46 @@ function UICoopVoiceRadio:Power()
 	end
 end
 
--- The player speaks at his normal voice (his voice key held) for calibration_ms: the mean loudness of his frames becomes
--- coop_voice_normal_db, so the relay's reach by loudness is the same for every microphone.
 function UICoopVoiceRadio:Calibrate()
-	self.calibration = self.calibration == nil and { started = time_global(), count = 0, total = 0 } or nil
+	if self.calibration then
+		self.calibration = nil
+		api.voice_calibration_capture(false)
+		return
+	end
 	self.calibration_result = nil
+	self.calibration = { started = time_global(), stage = 1, count = 0, total = 0, next_sample = 0, levels = {} }
+	api.voice_calibration_capture(true)
+end
+
+function UICoopVoiceRadio:FinishCalibration(result)
+	self.calibration_result = coop_util.tr("st_coop_radio_" .. result)
+	self.calibration = nil
+	api.voice_calibration_capture(false)
 end
 
 function UICoopVoiceRadio:Measure(now)
 	local run = self.calibration
-	if not run then return end
-	local db = api.voice_microphone_db()
-	if api.voice_self_speaking() and db > -70 then
+	if not run or now < run.next_sample then return end
+	run.next_sample = now + 100
+	local age = now - run.started
+	if age >= 350 and state.mic_live then
 		run.count = run.count + 1
-		run.total = run.total + db
+		run.total = run.total + state.level
 	end
-	if now - run.started < calibration_ms then return end
-	if run.count > 5 then
-		local normal = math.floor(run.total / run.count + 0.5)
-		get_console():execute("coop_voice_normal_db " .. tostring(math.max(-55, math.min(-5, normal))))
-		self.calibration_result = coop_util.tr("st_coop_radio_saved")
-	else
-		self.calibration_result = coop_util.tr("st_coop_radio_mic_unavailable")
+	if age < calibration_stages[run.stage].duration then return end
+	if run.count < 4 then
+		self:FinishCalibration("mic_unavailable")
+		return
 	end
-	self.calibration = nil
+	local average = math.floor(run.total / run.count + 0.5)
+	run.levels[run.stage] = average
+	if run.stage < #calibration_stages then
+		run.stage, run.started, run.count, run.total = run.stage + 1, now, 0, 0
+		return
+	end
+	local floor = math.min(-30, math.max(-96, run.levels[1] + 6))
+	local saved = api.voice_apply_calibration(floor, run.levels[2], run.levels[3], run.levels[4])
+	self:FinishCalibration(saved and "saved" or "calibration_levels")
 end
 
 function UICoopVoiceRadio:Paint()
@@ -172,17 +219,23 @@ function UICoopVoiceRadio:Paint()
 			text = string.format("%s  %d MHz", coop_util.tr(walkie and "st_coop_radio_walkie" or "st_coop_radio_rf"), active.frequency)
 		end
 	end
-	local signal = state.tx and "st_coop_radio_hud_tx" or (state.confirmed and "st_coop_radio_hud_rx" or "st_coop_radio_no_signal")
-	if active.id and not active.power then signal = "st_coop_radio_off" end
+	local signal = coop_util.tr("st_coop_radio_no_signal")
+	if active.id and not active.power then
+		signal = coop_util.tr("st_coop_radio_off")
+	elseif state.tx then
+		signal = coop_util.tr("st_coop_radio_hud_tx")
+	elseif (state.signal or -1) >= 0 then
+		signal = string.format("%s  %d%%", coop_util.tr("st_coop_radio_hud_rx"), state.signal)
+	end
 	self.frequency:SetText(text)
-	self.signal:SetText(coop_util.tr(signal))
+	self.signal:SetText(signal)
 	self.minus:Enable(walkie)
 	self.plus:Enable(walkie)
 	self.power:Enable(walkie)
 	if self.calibration then
-		self.mic:SetText(coop_util.tr("st_coop_radio_calibration_speech"))
+		self.mic:SetText(coop_util.tr("st_coop_radio_" .. calibration_stages[self.calibration.stage].prompt))
 	else
-		self.mic:SetText(self.calibration_result or string.format("%d dBFS", math.floor(api.voice_microphone_db() + 0.5)))
+		self.mic:SetText(self.calibration_result or string.format("%d dBFS  /  %d m", state.level or -96, state.range or 3))
 	end
 end
 
@@ -195,6 +248,7 @@ function UICoopVoiceRadio:OnKeyboard(dik, action)
 end
 
 function UICoopVoiceRadio:Close()
+	api.voice_calibration_capture(false)
 	self.calibration = nil
 	if self:IsShown() then self:HideDialog() end
 	GUI = nil
@@ -216,6 +270,13 @@ local function scan()
 		return
 	end
 	refresh_device(actor)
+	local steps = api.voice_radio_steps()
+	if steps ~= 0 and active.walkie then
+		local held = actor:active_detector()
+		if held and held:id() == active.id then
+			adjust_frequency(steps)
+		end
+	end
 	state = api.voice_radio_status()
 	if not actor:alive() then
 		if GUI then GUI:Close() end
@@ -247,5 +308,6 @@ end
 
 _test = {
 	frequency = frequency,
+	clamp_frequency = clamp_frequency,
 	state = function() return active, state end,
 }

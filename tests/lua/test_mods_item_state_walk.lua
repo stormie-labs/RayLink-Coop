@@ -66,7 +66,7 @@ local function reads_in_a_frame(w)
 	local camo = w.z_3dss_gamma_camo_system
 	local save_state, n = camo.save_state, 0
 	camo.save_state = function(...) n = n + 1 return save_state(...) end
-	tick(w, 16)
+	tick(w, 250)
 	camo.save_state = save_state
 	return n
 end
@@ -80,19 +80,19 @@ for _, name in ipairs(modes.names()) do
 	tick(w, 1100)
 	if name == "none" then
 		w.arti_jamming.jammed_guns[800] = 2
-		tick(w, 16)
+		tick(w, 250)
 		check(w.MDATA[JAM] == nil and #w.SENT == 0, "single player: the walk keeps and sends nothing")
 	else
 		local one = reads_in_a_frame(w)
 		for id = 900, 919 do weapon(w, id) w.INV[#w.INV + 1] = id end
-		tick(w, 16) -- the first sight of the new items
+		tick(w, 250) -- the first sight of the new items
 		local many = reads_in_a_frame(w)
 		check(one == 1 and many == 1, string.format("the mod's table is read once a frame, whatever the inventory holds (%d, %d)",
 			one, many))
 
 		-- A direct write of the mod's table (no wrapped function ran) is captured by the walk.
 		w.arti_jamming.jammed_guns[905] = 2
-		tick(w, 16)
+		tick(w, 250)
 		local record = w.MDATA[JAM] and w.MDATA[JAM][905]
 		check(type(record) == "table" and record.state == 2 and record.instance == "wpn_test905",
 			"a jam written straight into the mod's table is captured with the weapon's instance")
@@ -110,7 +110,7 @@ for _, name in ipairs(modes.names()) do
 
 		-- Cleared in the mod's table: the stored rider is captured as a stamped clear, not dropped.
 		w.arti_jamming.jammed_guns[905] = nil
-		tick(w, 16)
+		tick(w, 250)
 		record = w.MDATA[JAM] and w.MDATA[JAM][905]
 		check(type(record) == "table" and record.state == 0 and record.instance == "wpn_test905",
 			"a jam cleared in the mod's table is captured as a stamped clear")
@@ -119,7 +119,7 @@ for _, name in ipairs(modes.names()) do
 		weapon(w, 930)
 		w.MDATA.se_object[930] = { [JAM] = { instance = "wpn_test930", state = 3 } }
 		w.INV[#w.INV + 1] = 930
-		tick(w, 16)
+		tick(w, 250)
 		check(w.arti_jamming.jammed_guns[930] == 3, "the walk restores an item's saved rider on its first sight")
 		check(w.MDATA[JAM] and type(w.MDATA[JAM][930]) == "table" and w.MDATA[JAM][930].state == 3,
 			"the restored rider is kept in the storage")

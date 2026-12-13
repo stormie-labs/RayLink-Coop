@@ -52,6 +52,31 @@ At the bottom is the feed of the server's answers with the time: green done, amb
 shown in full with the server's reason. Dangerous actions (delete, clear inventory, delete squads, info portions) ask first
 (unless you turned that off in View).
 
+## The details pane and your character
+
+If you can only inspect the world, the host can enter `coop_debug on` in the console. This enables actions for **everyone in the session**. Enter `coop_debug off` after testing. Use matching engine and script versions on all machines, including the server.
+
+### Items
+
+1. Choose an item and select **Inventory**. **Add-ons** appears when the active game configuration offers compatible options.
+2. Expand the pane and search by name or section. Click the button with the count below the search field to cycle through categories. Use the wheel over the pane to scroll its list.
+3. Click a row to select it. A `+` marks a selected option. Click again to remove it. Each category allows one choice. The list updates to show compatible options.
+4. Click **Give with add-ons**. The quantity set in the main pane applies, up to 20 per request. Check the server feed and your inventory.
+
+**Back** or Esc collapses the pane and retains the selection for this item. **Reset** clears all choices. Changing items or destinations clears the configuration. Ordinary spawning near you or at the crosshair still works.
+
+### Levels
+
+Select a map and click **Destination**. Wait for the server to return the list. Search by label, type, internal name or coordinates. Choose a spot and click **Travel to point**. Available points depend on the map and game data. For ordinary travel, click **Reset** and **Go to the level**.
+
+On the current map only your character moves. The session's usual travel rules apply between maps. For group travel the host starts the trip and the others confirm as usual. Wait for arrival. If the ground is unsafe or the spot is occupied, choose another point.
+
+### Me
+
+Click **Character** to scroll to the personal controls. Choose a faction and click **Join selected faction** to join. You can also adjust the selected faction's goodwill towards you without joining.
+
+Reputation, rank and goodwill have separate numeric fields. Use −100 and +100 or enter an integer and click **Set value**. Clicking a rank or reputation band immediately sets a value in that band. Thresholds come from the current game. Scroll down for controls that do not fit in the window.
+
 ## Who gets what
 
 | Action | Runs on | Affects |
