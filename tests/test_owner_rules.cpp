@@ -735,7 +735,7 @@ TEST(owner_glue_the_script_setters_call_decider_wrote_after_the_change)
 TEST(owner_glue_the_applies_of_a_report_and_of_the_baseline_are_no_deliberate_write)
 {
 	const std::string& code = items_code();
-	const std::string on_state = body_of(code, R"(void\s+host_on_state)");
+	const std::string on_state = body_of(code, R"(bool\s+host_on_state)");
 	at("host_on_state", on_state,
 	    "{ const Applying applying; if (item) apply_object(item, d, ammo_only); apply_entity(e, d, ammo_only); }");
 	const std::string enforce = body_of(code, R"(void\s+host_enforce)");
@@ -748,7 +748,7 @@ TEST(owner_glue_the_applies_of_a_report_and_of_the_baseline_are_no_deliberate_wr
 
 TEST(owner_glue_the_version_check_covers_owned_and_late_reports)
 {
-	const std::string on_state = body_of(items_code(), R"(void\s+host_on_state)");
+	const std::string on_state = body_of(items_code(), R"(bool\s+host_on_state)");
 	before("host_on_state", on_state,
 	    "if (access == Access::Owned || access == Access::Late) { const owner::ReportVerdict verdict = owner::judge_report(",
 	    "{ const Applying applying;");

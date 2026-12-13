@@ -501,7 +501,7 @@ TEST(vehicle_drive_session_end_forgets_the_seats)
 TEST(vehicle_drive_group_transition_releases_the_seats)
 {
 	const std::string join = drive_project_file("engine/src/xrGame/coop/coop_join_transition_load.cpp");
-	const std::string prepare = drive_body(join, "void host_prepare(const xr_vector<Mover>& movers, u16 level, const FILETIME& before, u64 save_ms)");
+	const std::string prepare = drive_body(join, "bool host_prepare(const xr_vector<Mover>& movers, u16 level, const FILETIME& before, u64 save_ms)");
 	CHECK(!prepare.empty());
 	const size_t rel = prepare.find("vehicles::release_all_seats(vehicles::Release::LeftLevel);");
 	const size_t join_begin = prepare.find("sync::host_begin_join(m.peer);");

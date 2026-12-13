@@ -368,14 +368,14 @@ TEST(reject_protocol_mismatch_raw_client)
 	host.cfg.mode = SessionMode::Coop;
 	REQUIRE(host.host(&err));
 	RawPeer raw;
-	REQUIRE(raw_join(raw, host, t::port(37003), 999));
+	REQUIRE(raw_join(raw, host, t::port(37003), 40)); // no inventory confirmation before a group save
 	const RawPeer::Message* rj = raw.find(Msg::Reject);
 	REQUIRE(rj != nullptr);
 	RejectMsg rm;
 	Reader r(rj->payload.data(), rj->payload.size());
 	REQUIRE(rm.read(r));
 	CHECK(rm.reason == RejectReason::ProtocolMismatch);
-	CHECK(rm.text.find("999") != std::string::npos);
+	CHECK(rm.text.find("version 40") != std::string::npos);
 	CHECK(raw.find(Msg::Welcome) == nullptr);
 	// The host closes the connection after a reject.
 	CHECK(t::pump_until({&host.s}, 5000, [&] {

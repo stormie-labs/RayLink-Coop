@@ -44,9 +44,16 @@ def test_coop_movers_face_the_point_of_arrival_and_carry_it_in_their_mark():
     place = fn(COOP / "coop_join_transition_load.cpp", "void host_place_movers(")
     assert "face_arrival(m.proxy, at.angles);" in place
     assert "mark_arrival(m.proxy, at.position);" in place
+    prepare = fn(COOP / "coop_join_transition_load.cpp", "bool host_prepare_destination(u32 goal)")
+    assert "same_destination(at, g_board.destination)" in prepare
+    bind = fn(COOP / "coop_join_transition_load.cpp", "bool host_bind_destination(u32 goal)")
+    assert "read_destination(goal, at)" in bind and "g_board.destination = at;" in bind
+    prepare = fn(COOP / "coop_join_transition_load.cpp", "bool read_destination(u32 goal, Arrival& at)")
+    assert "at.angles = g_board.guide.angles;" in prepare
+    assert "at.angles = lc->m_tAngles;" in prepare
     release = fn(COOP / "coop_join_transition_load.cpp", "bool host_release(u32 goal)")
-    assert "at.angles = g_board.guide.angles;" in release
-    assert "at.angles = lc->m_tAngles;" in release
+    assert "const Arrival& at = g_board.destination;" in release
+    assert "host_place_movers(movers, at);" in release
 
 
 def test_coop_late_one_carries_the_hosts_point_in_his_mark():

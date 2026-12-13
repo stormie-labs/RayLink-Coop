@@ -241,6 +241,8 @@ void client_send(Msg, Writer& w) { outgoing.push_back(w.data()); }
 void host_broadcast(Msg, Writer&) {}
 void host_send(PeerId to, Msg, Writer& w) { decider_pushes.emplace_back(to, w.data()); }
 }
+// This fixture consumes the item body directly, before the travel stream envelope.
+void send_report(Writer& w) { net::client_send(Msg::ItemState, w); }
 Stats g_stats;
 std::map<u16, Blob> g_sent;
 std::mutex g_lock;
