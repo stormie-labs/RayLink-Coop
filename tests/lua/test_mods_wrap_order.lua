@@ -59,6 +59,9 @@ local WRAP_LABEL_DELTAS = {
 	["z_auto_looter.auto_looter"] = 1, -- direct and animated requests share the same scheduler
 	[SEARCH] = 1, -- one continuation shared by take-all and Auto Looter
 	["economy.upgrade"] = 1,
+	-- The two existing setter guards now register through coop_mods_core.wrap.
+	["settings: set_game_factor"] = 1,
+	["settings: set_eco_factor"] = 1,
 	-- The HEAD trace already includes the four Immersive Skinning labels from the common FX service.
 	["Immersive Skinning authority chooses bones"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
 	["Immersive Skinning before corpse close"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
@@ -254,6 +257,17 @@ local function compare(role, before, after, M)
 			or (w.key == LOADED_WRAP.key and w.by == LOADED_WRAP.by)
 		if not dropped then table.insert(slot(w.key).old, w) end
 	end
+	-- These readers must be installed before a follower's first read, even at level load.
+	if role == "coopc" or role == "srvm" or role == "srvc" then
+		for _, method in ipairs({ "get_game_factor", "get_eco_factor", "get_state" }) do
+			local key = (method == "get_state" and "alife_storage_manager." or "game_difficulties.") .. method
+			local line = "WRAP " .. role .. " load " .. key .. " coop_settings_snapshot SET"
+			table.insert(slot(key).old, { phase = "load", key = key, by = "coop_settings_snapshot", line = line })
+			local label = "settings: " .. method
+			before.labels[label] = 1
+			check(after.labels[label] == 1, role .. ": one overlay reader " .. method)
+		end
+	end
 	for _, w in ipairs(after.wraps) do table.insert(slot(w.key).new, w) end
 	-- 9. Require exactly one guard, installed by the economy module in its own phase.
 	-- Keep the historical trace intact and compare all other slots as before.
@@ -313,6 +327,8 @@ local function compare(role, before, after, M)
 	table.sort(extra)
 	check(#missing == 0, role .. ": no wrapped label is lost: " .. table.concat(missing, ", "))
 	check(#extra == 0, role .. ": no wrapped label is new: " .. table.concat(extra, ", "))
+	check(after.labels["settings: set_game_factor"] == 1 and after.labels["settings: set_eco_factor"] == 1,
+		role .. ": both difficulty guards are registered exactly once")
 
 	-- 3. the post-load handlers in the file-name order of their adapters
 	local sorted = true

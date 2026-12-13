@@ -247,6 +247,7 @@ local function host_settings_while_counting(set)
 	if not fake_sync then dofile("tests/lua/support/fake_sync.lua") end
 	local hm, cm = fake_sync.machines(2) -- the decider's coop.sync and this player's
 	W.E.coop.sync = cm.sync
+	load_script(W.M, "coop_settings_snapshot")
 	dofile("tests/lua/support/option_decls.lua").use(load_script(W.M, "coop_option_class")) -- the build's declarations (npe/*)
 	load_script(W.M, "coop_option_values")
 	load_script(W.M, "coop_option_choice")

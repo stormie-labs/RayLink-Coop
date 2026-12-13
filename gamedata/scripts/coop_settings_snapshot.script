@@ -1,0 +1,680 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Shared settings snapshot operations. The caller owns the roles: who publishes, which snapshot is confirmed.
+-- Publisher: read_section reads an options section once per poll and says whether it changed. sync_tables and
+-- make_room prepare bounded groups. Receiver: read_scope admits only a complete scope.
+-- A publisher alone writes game records. Its rollback must finish even if the session has ended.
+-- A receiver exposes the committed snapshot through readers, never through the record writer.
+-- Only a recognised literal loop may skip the collector. Otherwise preserve addon transforms.
+local function literal_section(self, section)
+	local rows = {}
+	local n = self.ini:section_exist(section) and self.ini:line_count(section) or 0
+	if n > 0 then
+		for i = 0, n - 1 do
+			local _, k, v = self.ini:r_line(section, i, "", "")
+			rows[k] = v
+		end
+	end
+	return rows
+end
+
+local function direct_section(self, section)
+	local rows = {}
+	local n = self:section_exist(section) and self:line_count(section) or 0
+	for i = 0, n - 1 do
+		local _, k, v = self:r_line(section, i, "", "")
+		rows[k] = v
+	end
+	return rows
+end
+
+-- Cache the identity actually found on the instance. The class may change after script loading.
+local last_method, literal
+local function literal_source(config, method)
+	if method ~= last_method then
+		last_method, literal = method, nil
+		if type(method) == "function" and string.dump then
+			local ok, code = pcall(string.dump, method, true)
+			if ok and code == string.dump(literal_section, true) then literal = "nested"
+			elseif ok and code == string.dump(direct_section, true) then literal = "direct" end
+		end
+	end
+	if literal == "nested" then return config.ini end
+	if literal == "direct" then return config end
+end
+
+-- Seed once on load (debug may already be on), then follow the engine event.
+-- debug.state creates two tables, so it must stay out of the polling path.
+local samples, clock, phase
+local measuring = false
+local function debug_changed(on)
+	measuring = on == true or on == 1
+	if not measuring then samples = nil end
+end
+
+function init_timing(api)
+	local d = api.debug
+	if not (d and d.state) then return end
+	RegisterScriptCallback("coop_debug_changed", debug_changed)
+	local ok, state = pcall(d.state)
+	if ok then debug_changed(type(state) == "table" and state.on or state) end
+end
+
+local function start(bucket)
+	local timer = profile_timer()
+	timer:start()
+	clock, phase = timer, bucket
+end
+
+local function stop()
+	clock:stop()
+	local ms = clock:time() / 1000
+	phase.n, phase.total = phase.n + 1, phase.total + ms
+	phase.peak = math.max(phase.peak, ms)
+end
+
+function begin_poll()
+	if not measuring or not rawget(_G, "profile_timer") then return end
+	samples = samples or { check = { n = 0, total = 0, peak = 0 }, rebuild = { n = 0, total = 0, peak = 0 } }
+	pcall(start, samples.check)
+end
+
+function end_phase(rebuild)
+	if not clock then return end
+	pcall(stop)
+	clock, phase = nil, nil
+	if rebuild then pcall(start, samples.rebuild) end
+end
+
+function print_timing(log)
+	if not samples then return end
+	for _, name in ipairs({ "check", "rebuild" }) do
+		local p = samples[name]
+		log("poll %s %d, avg %.3f ms, max %.3f ms", name, p.n, p.total / math.max(p.n, 1), p.peak)
+	end
+end
+
+-- Every line of a section, checked: a failed read raises instead of dropping the key. With rows, only compares and
+-- returns whether the section still holds exactly those rows; it allocates nothing then.
+local function scan(ini, section, rows, size)
+	local exists, why = ini:section_exist(section)
+	if type(exists) ~= "boolean" or why then error("section_exist " .. section, 0) end
+	local n = 0
+	if exists then
+		n, why = ini:line_count(section)
+		if why or type(n) ~= "number" or n < 0 or n % 1 ~= 0 then error("line_count " .. section, 0) end
+	end
+	if rows and n ~= size then return false end
+	local read, out = ini.r_line, rows or {}
+	for i = 0, n - 1 do
+		local ok, k, v = read(ini, section, i, "", "")
+		if ok ~= true or type(k) ~= "string" or type(v) ~= "string" then error("r_line " .. section .. " " .. i, 0) end
+		if rows then
+			if rows[k] ~= v then return false end
+		else
+			out[k] = v
+		end
+	end
+	if rows then return true end
+	return out, n
+end
+
+local function same_rows(a, b)
+	for k, v in pairs(a) do if b[k] ~= v then return false end end
+	for k in pairs(b) do if a[k] == nil then return false end end
+	return true
+end
+
+-- Preserve self, including collectors bound to their config. A Lua table can shadow its row method for
+-- the duration of this synchronous call. Opaque native readers cannot prove a second read succeeded.
+local function collect(config, method, ini, section, raw, size)
+	if type(ini) ~= "table" or type(method) ~= "function" then error("unverifiable collector " .. section, 0) end
+	local previous, read = rawget(ini, "r_line"), ini.r_line
+	local pending, seen = 0, {}
+	local function checked(self, s, i, ...)
+		pending = pending + 1
+		local ok, k, v = read(self, s, i, ...)
+		if self ~= ini or s ~= section or ok ~= true or type(k) ~= "string" or raw[k] ~= v
+			or type(v) ~= "string" or i < 0 or i >= size then
+			error("r_line " .. section, 0)
+		end
+		seen[k], pending = true, pending - 1
+		return ok, k, v
+	end
+	rawset(ini, "r_line", checked)
+	local ok, rows, why = pcall(method, config, section)
+	local intact = rawget(ini, "r_line") == checked
+	rawset(ini, "r_line", previous)
+	if not ok or not intact or pending ~= 0 or type(rows) ~= "table" or why ~= nil then error("cannot read " .. section, 0) end
+	for k in pairs(raw) do
+		if not seen[k] or rawget(rows, k) == nil then error("collector lost " .. section .. " " .. tostring(k), 0) end
+	end
+	return rows
+end
+
+function read_section(config, section, saved)
+	local method = config.collect_section
+	local ini = literal_source(config, method)
+	if ini then
+		if saved and saved.rows == saved.raw and scan(ini, section, saved.raw, saved.size) then return saved, false end
+		local raw, size = scan(ini, section)
+		return { raw = raw, size = size, rows = raw }, true
+	end
+	ini = config.ini
+	local raw, size = scan(ini, section)
+	local rows = collect(config, method, ini, section, raw, size)
+	local copy = {}
+	for k, v in next, rows do copy[k] = v end
+	if saved and saved.rows ~= saved.raw and same_rows(copy, saved.rows) then return saved, false end
+	return { rows = copy }, true
+end
+
+-- Only a publisher applies a game record. A missing original has to survive a failed record write.
+local NONE = {}
+local FAMILIES = { "g", "e", "s" }
+local GETTER = { g = "get_game_factor", e = "get_eco_factor", s = "get_state" }
+local SETTER = { g = "set_game_factor", e = "set_eco_factor", s = "get_state" }
+
+local applying, rollback
+local prices = false -- the pass wrote a trade price factor
+wait = { label = "apply factors", retries = 0 }
+debt = { label = "restore factors", retries = 0 }
+
+local function plain(v)
+	local t = type(v)
+	return t == "number" or t == "boolean" or t == "string"
+end
+
+local function unbox(v)
+	if v == NONE then return nil end
+	return v
+end
+
+local function box(v)
+	if v == nil then return NONE end
+	return v
+end
+
+-- Every read resolves its source again: a setter may replace a getter or the save's table.
+local function read(deps, src, key)
+	if src == "s" then return deps.state()[key] end
+	local gd = deps.gd()
+	local get = gd and gd[GETTER[src]]
+	if type(get) ~= "function" then error("missing " .. GETTER[src], 0) end
+	local v, why = get(key)
+	if why ~= nil or (v ~= nil and not plain(v)) then error(GETTER[src] .. " " .. key .. ": " .. tostring(why or "invalid factor"), 0) end
+	return v
+end
+
+-- A setter can call a transparent addon wrapper which still holds an older guard. Permit only this exact write while
+-- traversing that chain.
+local writing
+function authorized(src, key, value)
+	return writing and writing.src == src and writing.key == key and writing.value == value
+end
+
+local function write(deps, src, key, value)
+	if src == "e" and (key == "buy" or key == "sell") then prices = true end
+	if src == "s" then
+		deps.state()[key] = value
+		return
+	end
+	local set = deps.setter(src)
+	if type(set) ~= "function" then error("missing " .. SETTER[src], 0) end
+	writing = { src = src, key = key, value = value }
+	local ok, r, why = pcall(set, key, value)
+	writing = nil
+	if not ok then error(SETTER[src] .. " " .. key .. ": " .. tostring(r), 0) end
+	if r == false or why ~= nil then error(SETTER[src] .. " " .. key .. ": " .. tostring(why or "refused"), 0) end
+end
+
+-- "type" first: it selects the difficulty preset the other factors fall back to.
+local function first_preset(a, b)
+	if (a == "type") ~= (b == "type") then return a == "type" end
+	return a < b
+end
+
+-- The values in force of every key of the map, before any write. Fails without writing when a setter is missing.
+local function read_all(map, deps)
+	local out = { g = {}, e = {}, s = {} }
+	for _, src in ipairs(FAMILIES) do
+		if next(map[src]) and src ~= "s" and type(deps.setter(src)) ~= "function" then error("missing " .. SETTER[src], 0) end
+		for k in pairs(map[src]) do out[src][k] = box(read(deps, src, k)) end
+	end
+	return out
+end
+
+-- Writes what differs, then checks every key after the last setter: a later setter may change an earlier key. A key
+-- is read again before its write once anything was written, since a preset may have changed it. tolerant (a return
+-- to known values): an unreadable key is written anyway and a failed write does not stop the others.
+local function reach(map, deps, before, tolerant)
+	local n, last, failure = 0, nil, nil
+	for _, src in ipairs(FAMILIES) do
+		local keys = {}
+		for k in pairs(map[src]) do keys[#keys + 1] = k end
+		table.sort(keys, first_preset)
+		for _, k in ipairs(keys) do
+			local want = unbox(map[src][k])
+			local ok, cur = true, before and n == 0 and unbox(before[src][k])
+			if not (before and n == 0) then ok, cur = pcall(read, deps, src, k) end
+			if not ok and not tolerant then error(cur, 0) end
+			if not ok or cur ~= want then
+				local done, why = pcall(write, deps, src, k, want)
+				n, last = n + 1, SETTER[src]
+				if not done then
+					if not tolerant then error(why, 0) end
+					failure = failure or why
+				end
+			end
+		end
+	end
+	for _, src in ipairs(FAMILIES) do
+		for k, v in pairs(map[src]) do
+			if read(deps, src, k) ~= unbox(v) then error(k .. " not applied" .. (last and (" after " .. last) or ""), 0) end
+		end
+	end
+	if failure then error(failure, 0) end
+	return n
+end
+
+-- give_info of the two "player changed the difficulty" flags is muted while a setter of ours runs; the flags are no
+-- change of anybody's. Other info portions pass, also from other addons.
+local info_guard
+local function guard_info(original)
+	info_guard = function(id, ...)
+		if writing and (id == "diff_gameplay_flag_change" or id == "diff_economy_flag_change") then return end
+		return original(id, ...)
+	end
+	return info_guard
+end
+
+local function pass(fn, ...)
+	local give = rawget(_G, "give_info")
+	if type(give) == "function" and give ~= info_guard then
+		coop_mods_core.wrap(_G, "give_info", "settings: difficulty change flags", guard_info, nil, { unique_label = true })
+	end
+	applying, prices = true, false
+	local ok, a, b, c = pcall(fn, ...)
+	applying, writing = false, nil
+	return ok, a, b, c
+end
+
+local function series(map, deps)
+	local before = read_all(map, deps)
+	local ok, n = pcall(reach, map, deps, before, false)
+	if ok then return n end
+	local back, why = pcall(reach, before, deps, nil, true)
+	if not back then
+		rollback = before
+		return nil, n, "restore " .. tostring(why)
+	end
+	return nil, n
+end
+
+-- Reaches map; on failure the whole series goes back to the values read before it, and a return that fails too is
+-- retried before publication. -> n, prices | nil, why, restore_why
+local function apply(map, deps)
+	local ok, n, why, restore = pass(series, map, deps)
+	if not ok then return nil, tostring(n) end
+	if not n then return nil, tostring(why), restore end
+	return n, prices
+end
+
+local function effects(n, prices, reason, ctx)
+	if n > 0 then
+		ctx.stats.factor_sets = ctx.stats.factor_sets + n
+		ctx.log("%d difficulty/economy factor(s) set (%s)", n, reason or "update")
+	end
+	-- An open trade window caches the trader's discounts. Refresh it without loading the UI.
+	local window = prices and rawget(_G, "coop_trade_window")
+	if window and type(window.on_factors) == "function" then
+		local done, why = pcall(window.on_factors)
+		if not done then ctx.log("! the open trade window did not read the new prices: %s", tostring(why)) end
+	end
+end
+
+local defer, resume
+local function waits(map)
+	return applying or ((next(map.g) or next(map.e)) and not (db and db.actor))
+end
+
+function run(map, t, reason, ctx)
+	if rollback or waits(map) or not resume(wait, t) then return end
+	local n, changed_prices, back = apply(map, ctx)
+	if not n then
+		ctx.stats.errors = ctx.stats.errors + 1
+		defer(wait, changed_prices, t, ctx.cfg.poll_ms, ctx.log)
+		if back then defer(debt, back, t, ctx.cfg.poll_ms, ctx.log) end
+		return
+	end
+	reset(wait)
+	effects(n, changed_prices, reason, ctx)
+	return n
+end
+
+function writing_record()
+	return applying
+end
+
+function settle(t, ctx)
+	if not rollback then return true end
+	if waits(rollback) or not resume(debt, t) then return false end
+	local ok, n = pass(reach, rollback, ctx, nil, true)
+	if not ok then
+		ctx.stats.errors = ctx.stats.errors + 1
+		defer(debt, "restore " .. tostring(n), t, ctx.cfg.poll_ms, ctx.log)
+		return false
+	end
+	rollback = nil
+	reset(debt)
+	effects(n, prices, "rollback", ctx)
+	return true
+end
+
+-- Gates: one per obligation. A missing actor costs no attempt (the caller waits). A failing method is tried twice
+-- more at tick speed and three times at poll speed, then waits for a replacement or an independent event.
+-------------------------------------------------------------------------------
+local function method_of(name)
+	local owner = rawget(_G, name == "get_state" and "alife_storage_manager" or "game_difficulties")
+	if type(owner) == "table" then return owner[name] end
+end
+
+-- A mismatch may be caused by either setter or by a getter. Keep identities only while waiting, without invoking the
+-- methods again on each idle tick.
+local dependencies = { "set_game_factor", "get_game_factor", "set_eco_factor", "get_eco_factor", "get_state" }
+
+defer = function(gate, why, now, period, log)
+	local line = tostring(why):gsub("[\r\n].*", "")
+	if gate.why ~= line then log("! %s: %s", gate.label, line) end
+	gate.why = line
+	if gate.sync then
+		gate.keys = gate.sync.keys
+	else
+		for _, name in ipairs(dependencies) do gate[name] = method_of(name) end
+	end
+	gate.attempts = (gate.attempts or 0) + 1
+	gate.due = now + (gate.attempts < 3 and 250 or period)
+end
+
+resume = function(gate, now)
+	if not gate.why then return true end
+	local changed = false
+	if gate.sync then
+		changed = gate.keys ~= gate.sync.keys
+	else
+		for _, name in ipairs(dependencies) do
+			if method_of(name) ~= gate[name] then changed = true break end
+		end
+	end
+	if changed then
+		gate.attempts = 0
+	elseif gate.attempts >= 6 or now < gate.due then
+		return false
+	end
+	gate.retries = gate.retries + 1
+	return true
+end
+
+function reset(gate)
+	if not gate.why then return end
+	for _, name in ipairs(dependencies) do gate[name] = nil end
+	gate.why, gate.attempts, gate.keys, gate.due = nil, nil, nil, nil
+end
+
+function print_wait(gate, log)
+	if gate.why or gate.retries > 0 then
+		log("%s: waiting %d, retries %d, %s", gate.label, gate.why and 1 or 0, gate.retries, gate.why or "ready")
+	end
+end
+
+-- Storage serializes its private data table. Only indexed reads via get_state see this view.
+-- A retained diff_game reference must keep following the current snapshot, including after disconnect.
+local backing, view
+function local_storage(state)
+	if view and state == view then return backing end
+	return state
+end
+
+local function storage_view(state, value)
+	if backing == state then return view end
+	local function family(field, src)
+		return setmetatable({}, {
+			__index = function(_, k)
+				local v = value(src, k)
+				if v ~= nil then return v end
+				local own = state[field]
+				if own then return own[k] end
+			end,
+			__newindex = function(_, k, v)
+				if value(src, k) == nil then
+					if not state[field] then state[field] = {} end
+					state[field][k] = v
+				end
+			end,
+		})
+	end
+	local gameplay, economy = family("diff_game", "g"), family("diff_eco", "e")
+	backing = state
+	view = setmetatable({}, {
+		__index = function(_, k)
+			if k == "diff_game" then return gameplay end
+			if k == "diff_eco" then return economy end
+			if k == "trader_buy_condition_override" then
+				local v = value("s", k)
+				if v ~= nil then return v end
+			end
+			return state[k]
+		end,
+		__newindex = function(_, k, v)
+			if k ~= "trader_buy_condition_override" or value("s", k) == nil then state[k] = v end
+		end,
+	})
+	return view
+end
+
+local readers = {}
+local function bind_reader(owner, method, src, value, following)
+	local current = owner and owner[method]
+	if type(current) ~= "function" or current == readers[method] then return end
+	local ok = coop_mods_core.wrap(owner, method, "settings: " .. method, function(original)
+		if src then
+			return function(key, ...)
+				local v = value(src, key)
+				if v ~= nil then return v end
+				return original(key, ...)
+			end
+		end
+		return function(...)
+			local state, why = original(...)
+			if not following() or type(state) ~= "table" or why ~= nil then return state, why end
+			return storage_view(local_storage(state), value)
+		end
+	end, nil, { unique_label = true })
+	if ok then readers[method] = owner[method] end
+end
+
+function bind_readers(gd, storage, value, following)
+	bind_reader(gd, "get_game_factor", "g", value)
+	bind_reader(gd, "get_eco_factor", "e", value)
+	bind_reader(storage, "get_state", nil, value, following)
+end
+
+-- Engine effects read the committed getters. Never run the setters which also write the save.
+local game_effect = {
+	actor_immunities = "set_actor_immunities", hit_power = "set_hit_power", dispersion_base = "set_dispersion_base",
+	dispersion_factor = "set_dispersion_factor", power_loss_bias = "set_actor_stamina", weight = "set_actor_weight",
+}
+local function invoke(ctx, fn, ...)
+	if type(fn) ~= "function" then return end
+	local ok, err = pcall(fn, ...)
+	if not ok then
+		ctx.stats.errors = ctx.stats.errors + 1
+		ctx.log("! difficulty effect: %s", tostring(err))
+	end
+end
+
+local empty = {}
+function refresh(previous, current, ctx)
+	local gd = ctx.gd()
+	local g, e = current and current.g or empty, current and current.e or empty
+	local old_g, old_e = previous and previous.g or empty, previous and previous.e or empty
+	if gd then
+		for k, method in pairs(game_effect) do
+			if old_g[k] ~= g[k] then invoke(ctx, gd[method]) end
+		end
+		if old_e.weapon_degradation ~= e.weapon_degradation then invoke(ctx, gd.set_weapon_degradation) end
+		for _, k in ipairs({ "thirst", "sleep", "arty_degradation", "bkpk_degradation" }) do
+			local game = k == "thirst" or k == "sleep"
+			if (game and old_g[k] ~= g[k]) or (not game and old_e[k] ~= e[k]) then
+				local owner = rawget(_G, game and ("actor_status_" .. k) or "item_artefact")
+				local fn = owner and owner[game and "toggle_feature" or "toggle_feature_arty_degradation"]
+				local ok, v = pcall(game and gd.get_game_factor or gd.get_eco_factor, k)
+				if ok then invoke(ctx, fn, v) end
+			end
+		end
+	end
+	effects(0, old_e.buy ~= e.buy or old_e.sell ~= e.sell, nil, ctx)
+end
+
+function same_overlay(a, b)
+	if not (a and b) then return false end
+	for src, fields in pairs(a) do
+		for k, v in pairs(fields) do if b[src][k] ~= v then return false end end
+		for k in pairs(b[src]) do if fields[k] == nil then return false end end
+	end
+	return true
+end
+
+-- A ready marker alone means a confirmed deletion. Empty legacy scopes
+-- and empty legacy groups are barriers, not deletions.
+local function decode(source, scope, prefix, ready)
+	local all, why = source.sync.keys(scope, prefix)
+	if type(all) ~= "table" or why ~= nil then error(why or "invalid scope", 0) end
+	-- The publisher must see even interrupted groups to repair them.
+	if source.baseline then return all end
+	if not next(all) then return end
+	local marker = all[ready]
+	if marker ~= nil then
+		if type(marker) ~= "table" or type(marker.ready) ~= "boolean" then error("invalid ready marker", 0) end
+		if not marker.ready then return end
+	end
+	local o = { o = {}, m = {}, g = {}, e = {}, s = {} }
+	for key, t in pairs(all) do
+		local src = type(key) == "string" and key:match("^settings%.(%a)%.")
+		local dst = src and o[src]
+		if dst then
+			if type(t) ~= "table" then error("invalid group " .. key, 0) end
+			if not next(t) then return end
+			for path, v in pairs(t) do
+				if type(path) ~= "string" or not plain(v) then error("invalid field in " .. key, 0) end
+				dst[path] = (src == "o" or src == "m") and tostring(v) or v
+			end
+		end
+	end
+	return o
+end
+
+-- A scope event wakes even an exhausted reader. Only a fresh, complete read returns a snapshot; nil is an error, a
+-- barrier or no data, never a deletion. Source retries never consume setter retries.
+function read_scope(source, scope, prefix, ready, now, period, stats, log)
+	if source.dirty then reset(source) end
+	source.dirty = false
+	if not resume(source, now) then return end
+	local ok, o = pcall(decode, source, scope, prefix, ready)
+	if not ok then
+		stats.errors = stats.errors + 1
+		defer(source, "sync.keys: " .. tostring(o), now, period, log)
+		return
+	end
+	reset(source)
+	if o and not source.baseline then stats.sync_reads = stats.sync_reads + 1 end
+	return o
+end
+
+-- A full markerless scope cannot reserve a new key. Empty data groups never occur in
+-- a complete snapshot, so one can hold the barrier while obsolete groups are freed.
+-- Prefer a key the new snapshot also needs: its empty table costs less than its final
+-- value. A restart recognises a barrier even if the wanted settings have changed.
+function make_room(pub, want, changed, put, total)
+	local guard, obsolete, replacement, retained
+	for key, t in pairs(pub) do
+		if not next(t) then guard = key end
+		if not want[key] then obsolete = key
+		elseif changed[key] then replacement = key
+		else retained = key end
+	end
+	-- A single edit is already atomic. A shrinking group can pay for the marker.
+	if not guard and total == 1 then
+		local key = obsolete or replacement
+		if not key or not put(key, want[key]) then return false end
+		changed[key] = nil
+		return true
+	end
+	if not guard and not obsolete and not replacement then return false end
+	guard = guard or replacement or (next(changed) and retained) or obsolete
+	if not guard then return false end
+	if next(pub[guard]) and not put(guard, {}) then return false end
+	changed[guard] = want[guard]
+	for key in pairs(pub) do
+		if key ~= guard and (not want[key] or changed[key]) and not put(key, nil) then return false end
+	end
+	-- No groups is a waiting state. If only deletions remain, the last deletion is atomic.
+	if not want[guard] and (not next(changed) or (next(pub) == guard and not next(pub, guard))) then
+		return put(guard, nil)
+	end
+	return true
+end
+
+local PART_BYTES = 12000 -- the fields of one key (the engine's limit is 16 KiB encoded)
+local FIELD_KEY_MAX = 128 -- the engine refuses a whole table with a longer field key (coop_syncstore.h kMaxKey)
+
+-- Validate both the field and the final numbered key before the first write. A rejected part
+-- leaves earlier parts and other roots intact. Every later number is at least as wide.
+function sync_tables(entries, prefix, stats, log)
+	local groups = {}
+	local long, first = 0, nil
+	for k, v in pairs(entries) do
+		local src, path = k:match("^(%a)|(.+)$")
+		if src and #path > FIELD_KEY_MAX then
+			long = long + 1
+			first = first or k
+		elseif src then
+			local root = (src == "o" or src == "m") and (path:match("^([^/]+)/") or path) or "all"
+			local name = src .. "." .. root
+			local g = groups[name] or {}
+			groups[name] = g
+			g[#g + 1] = path
+		end
+	end
+	local out = {}
+	for name, paths in pairs(groups) do
+		table.sort(paths)
+		local src = name:sub(1, 1)
+		local part, key, size = 0, nil, 0
+		for i, path in ipairs(paths) do
+			local v = entries[src .. "|" .. path]
+			local sz = #path + #tostring(v) + 8
+			if sz > PART_BYTES then
+				stats.oversize = stats.oversize + 1
+				if stats.oversize <= 5 then log("! value of %s|%s is too long to share (%d bytes): the others keep their own", src, path, sz) end
+			else
+				if not key or size + sz > PART_BYTES then
+					part, size = part + 1, 0
+					key = prefix .. name .. "." .. part
+					if #key > FIELD_KEY_MAX then
+						long, first = long + #paths - i + 1, first or key
+						break
+					end
+					out[key] = {}
+				end
+				out[key][path] = v
+				size = size + sz
+			end
+		end
+	end
+	stats.long_paths = long
+	if long > 0 and not stats.long_logged then
+		stats.long_logged = true
+		log("! %d option(s) not shared: field or group key exceeds %d bytes (%s)", long, FIELD_KEY_MAX, first)
+	end
+	return out
+end

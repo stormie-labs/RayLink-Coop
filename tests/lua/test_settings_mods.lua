@@ -117,7 +117,7 @@ local function make_world(role, index, saved, machine, adapter_first)
 	end
 	function cls:w_value(sec, key, v) W.data[sec] = W.data[sec] or {}; W.data[sec][key] = tostring(v) end
 	function cls:save() W.saves = W.saves + 1 end
-	function cls:collect_section(sec) local t = {}; for k, v in pairs(W.data[sec] or {}) do t[k] = v end; return t end
+	dofile("tests/lua/support/settings_ini.lua")(config, W.data)
 	W.axr_main = { config = config }
 	W.coop_game_settings = { locked = function() return false end }
 	W.level = { present = function() return true end, name = function() return "l01_escape" end }
@@ -289,6 +289,7 @@ local function make_world(role, index, saved, machine, adapter_first)
 	end
 	module(W, "coop_util", read("gamedata/scripts/coop_util.script"))
 	module(W, "coop_mods_core", read(assert(our_file("scripts", "coop_mods_core.script"))))
+	module(W, "coop_settings_snapshot", read("gamedata/scripts/coop_settings_snapshot.script"))
 	dofile("tests/lua/support/option_decls.lua").use(module(W, "coop_option_class", read("gamedata/scripts/coop_option_class.script")))
 	module(W, "coop_option_values", read("gamedata/scripts/coop_option_values.script"))
 	module(W, "coop_option_choice", read("gamedata/scripts/coop_option_choice.script"))

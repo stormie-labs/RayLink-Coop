@@ -365,6 +365,12 @@ end
 
 -- loads our scripts\<name>.script (our_file) the way CScriptStorage does (file_header_old); returns the module
 function load_script_file(name)
+	-- The game resolves these on first access through _G. A settings world
+	-- may read its scope immediately, before the first callback is installed.
+	if name == "coop_settings" then
+		if not rawget(_G, "coop_mods_core") then load_script_file("coop_mods_core") end
+		if not rawget(_G, "coop_settings_snapshot") then load_script_file("coop_settings_snapshot") end
+	end
 	local fh = assert(io.open(assert(our_file("scripts", name .. ".script"), name), "r"))
 	local src = fh:read("*a")
 	fh:close()
