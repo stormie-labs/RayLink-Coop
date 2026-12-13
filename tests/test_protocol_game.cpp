@@ -2,7 +2,6 @@
 // world's faction in CharOffer. The choice window shows it; the host never reads the faction of a CharChoice.
 #include "test_util.h"
 #include "coop_protocol.h"
-#include "coop_transition.h"
 
 #include <string>
 #include <vector>
@@ -86,7 +85,7 @@ TEST(protocol_game_offer_bad_faction_rejected)
 	}
 }
 
-TEST(protocol_game_protocol_is_41)
+TEST(protocol_game_protocol_is_42)
 {
 	// 14: RestRequest carries the sleeping bag (test_rest_rules.cpp).
 	// 13: EntitySnapshot carries a stalker's aim (CreatureAims + 3 quaternions after the item id).
@@ -102,9 +101,8 @@ TEST(protocol_game_protocol_is_41)
 	// 40: IdLeaseKeep 0x017A, a client's ids kept for personal map zones (test_id_lease.cpp).
 	// 40: the radios of the voice: VoiceFrame carries the radio key, VoiceAudio its paths, reach and radio; VoiceRadioState,
 	// VoiceRadioSync, VoiceRadioUp, VoiceRadioDown 0x017B..0x017E (test_voice.cpp golden bytes).
-	// 41: Going attempt and VoteDrained, the move flush in the level journal and incarnation stamps for spawn, destroy and recovery;
-	// group inventory reports, an explicit cancelled transition, tariff replies.
-	CHECK_EQ(kProtocolVersion, 41u);
+	// 42: the transition's messages are the old ones again; the move flush in the level journal and incarnation stamps for spawn, destroy and recovery stay.
+	CHECK_EQ(kProtocolVersion, 42u);
 }
 
 // ---------------------------------------------------------------- protocol 31: a seat without a character, the operator
@@ -313,23 +311,4 @@ TEST(protocol_31_operator_command)
 		Reader rc(w.ptr(), cut);
 		CHECK(!t.read(rc));
 	}
-}
-
-// 41: a VoteDrained answers one Going: its barrier is read whole or the vote is refused
-TEST(protocol_41_vote_drained_carries_the_whole_barrier)
-{
-	using namespace coop;
-	using namespace coop::transition;
-	VoteMsg v;
-	const uint8_t short_ack[] = {VoteDrained, 0xff, 0xff};
-	Reader truncated(short_ack, sizeof(short_ack));
-	CHECK(!v.read(truncated));
-	VoteMsg ack;
-	ack.op = VoteDrained;
-	ack.barrier = 73102;
-	Writer wire;
-	ack.write(wire);
-	Reader packet(wire.data().data(), wire.data().size());
-	REQUIRE(v.read(packet));
-	CHECK_EQ(v.barrier, ack.barrier);
 }

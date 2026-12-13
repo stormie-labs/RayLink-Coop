@@ -436,194 +436,6 @@ void mirror_reports(bool server, bool tracked)
 	expect(outgoing.empty(), "replay was sent as a foreign touch");
 }
 
-void leaving_order(bool server)
-{
-	CInventoryItem device{1};
-	add_kit(device, false);
-	device.parent = &actor;
-	actor.inv.m_all = {&device};
-	scan_local(false);
-	device.state.cond = 16384;
-	if (server)
-		move_out({}, 1);
-	else
-	{
-		NET_Packet packet;
-		client_request_level_change(packet);
-	}
-	expect(sent_types.size() == 2 && sent_types.front() == coop::Msg::ItemState &&
-	    sent_types.back() == (server ? coop::Msg::LevelMove : coop::Msg::TransitionVote),
-	    "the move went out before the final item report");
-	expect(received_state(0, 101).cond == 16384, "the travel report sent an older value");
-}
-
-// Consume in wire order. The vote or move is dispatched to its own handler on the same
-// receiver, with the ALife values checked before it can accept a change of phase.
-void register_guest(PeerId id);
-void reenter(PeerId id, u16 proxy);
-
-void receive_before_travel(bool server, bool joining, bool precache, bool lost = false, bool map = false)
-{
-	auto* client = current;
-	CInventoryItem first{1}, second{2};
-	for (auto* item : {&first, &second})
-	{
-		add_kit(*item, false);
-		item->parent = &actor;
-		actor.inv.m_all.push_back(item);
-	}
-	scan_local(false);
-	first.condition = 0.25f;
-	first.state.cond = 16384;
-
-	// An authority push for a second item preceded its entity. The travel frame must
-	// drain that push before it captures this inventory, even between periodic scans.
-	ItemData push;
-	push.has_cond = true;
-	push.cond = 32768;
-	itemtags::FieldVersions version;
-	version.set(itemtags::Cond, 1);
-	attach_versions(push, version);
-	Blob data;
-	write_data(push, data);
-	Writer packet(64);
-	write_state(packet, 102, "kit", kFlagDecider, data);
-	Reader incoming(packet.ptr(), packet.size());
-	items::on_item_state(0, incoming);
-	expect(items::g_pending.count(2) == 1, "the push did not wait for its entity");
-	CSE_ALifeInventoryItem pending;
-	world::saved[2] = &pending;
-	if (server)
-	{
-		levels::wire::LevelMoveMsg move;
-		move.seq = 1;
-		move.changer = 105;
-		move_out(move, 1);
-	}
-	else
-		transition_step(1);
-	expect(items::g_pending.empty() && second.state.cond == 32768, "travel skipped a pending push");
-	expect(outgoing.size() == 3 && sent_types[0] == coop::Msg::ItemState && sent_types[1] == coop::Msg::ItemState &&
-	    sent_types[2] == (server ? coop::Msg::LevelMove : coop::Msg::TransitionVote), "missing travel batch");
-
-	const u32 epoch = server ? 7 : 8;
-	if (server)
-	{
-		register_guest(1);
-		join::g_join.epoch = session_epoch = epoch;
-	}
-	else condition_carry_take(epoch);
-	t::FakeMode receiver(t::mode_case(server ? "world_server" : "coop_host"));
-	current = &receiver;
-	CSE_ALifeInventoryItem one, two;
-	one.ID_Parent = two.ID_Parent = avatar.ID;
-	one.m_fCondition = two.m_fCondition = 60000.f / 65535.f;
-	world::saved = {{101, &one}, {102, &two}};
-	join::g_join.peers[1] = {avatar.ID, joining};
-	if (joining) sync::host_begin_join(1);
-	g_versions[102] = version;
-	avatar.ID_Parent = kNoId;
-	auto dispatch = [&](size_t index)
-	{
-		const auto& bytes = outgoing.at(index);
-		Reader r(bytes.data(), bytes.size());
-		switch (sent_types.at(index))
-		{
-		case coop::Msg::ItemState: items::on_item_state(1, r); break;
-		case coop::Msg::LevelMove: { levels::wire::LevelMoveMsg move; if (move.read(r) && join::host_serves_current_world() && join::host_player_in_world(join::proxy_of_peer(1))) { levels::moved = true; join::host_rejoin_peer(1, "you went to another level"); } break; }
-		case coop::Msg::TransitionVote: host_on_transition_vote(1, r); break;
-		default: expect(false, "unexpected message");
-		}
-	};
-	auto accepted = [&]() { return server ? levels::moved : g_board.board.claimed(1); };
-	auto applied = [&]() { return one.m_fCondition == items::dequant(16384) && two.m_fCondition == items::dequant(32768); };
-	if (precache)
-	{
-		// In the first pump of a replaced world, both reports and the old move are invalid.
-		Device.dwPrecacheFrame = 1;
-		++join::g_world_generation;
-		dispatch(0);
-		dispatch(1);
-		dispatch(2);
-		expect(!accepted() && items::g_join_held.empty() && g_stats.received == 1, "a stale world accepted a player or an item");
-		// Precache can also run with a live player in the currently served world.
-		join::g_join.world_seen = join::g_world_generation;
-	}
-	if (!lost) dispatch(0);
-	dispatch(1);
-	if (joining)
-	{
-		expect(items::g_join_held.count(1) && items::g_join_held.at(1).size() == 2 && !applied(),
-		    "expected two held reports");
-		dispatch(2);
-		expect(!accepted(), "a loading player changed phase with unapplied items");
-		join::g_join.peers.at(1).loading = false;
-		if (precache)
-		{
-			// A second load can reuse the same proxy and item ids before the held batch drains.
-			join::g_join.world_seen = ++join::g_world_generation;
-			sync::host_end_join(1);
-			expect(!applied() && items::g_join_held.empty(), "the previous world's held reports survived a load");
-			join::g_join.peers.at(1).loading = true;
-			sync::host_begin_join(1);
-			dispatch(0);
-			dispatch(1);
-			join::g_join.peers.at(1).loading = false;
-		}
-		sync::host_end_join(1);
-		expect(items::g_join_held.empty() && g_stats.join_taken == 2, "join did not drain held reports");
-	}
-	expect(!accepted(), "phase advanced without a decision");
-	const bool ready = applied();
-	dispatch(2);
-	expect(lost ? !ready : !accepted() || ready, "phase accepted before the receiver stored both final conditions");
-	expect(accepted(), "the receiver refused a ready player");
-	if (server) reenter(1, avatar.ID);
-	if (!server)
-	{
-		g_board.board.claim(0, 105, 1);
-		const auto state = g_board.board.tick({{0, true, true, false}, {1}},
-		    [](u32, u32) { return 0.f; }, 2);
-		expect(state.go && state.ready == 2, "the group did not leave together");
-	}
-
-	// Start from the recipient's actual entities after the parent swap. The new
-	// owner restores exact precision before spawn and reports through the live frame.
-	current = client;
-	Device.dwPrecacheFrame = 0;
-	items::reset();
-	CSE_ALifeInventoryItem loaded_one = one, loaded_two = two;
-	loaded_one.ID_Parent = loaded_two.ID_Parent = 0;
-	world::saved = {{101, &loaded_one}, {102, &loaded_two}};
-	CALifeObjectRegistry registry;
-	u16 stance = 0, torch = 0;
-	expect(condition_carry_extras(epoch, stance, torch, registry), "lost carry on load");
-	expect(loaded_one.m_fCondition == 0.25f && loaded_two.m_fCondition == second.condition, "condition changed during load");
-	for (auto* item : actor.inv.m_all)
-	{
-		auto* saved = smart_cast<CSE_ALifeInventoryItem*>(world::alife_entity(join::to_host(item->id)));
-		item->condition = saved->m_fCondition;
-		item->state.cond = u16(item->condition * 65535.f + 0.5f);
-	}
-	outgoing.clear();
-	sent_types.clear();
-	item_versions_arrive(2, version, itemtags::Cond);
-	items::frame();
-	expect(outgoing.size() == 2, "the live frame did not resync both items");
-	t::FakeMode destination(t::mode_case("map_server"));
-	if (map) destination.place(1, t::Spot::Here);
-	current = map ? &destination : &receiver;
-	if (map) join::server_player_came(1, avatar.ID);
-	g_versions[102] = version;
-	world::saved = {{101, &one}, {102, &two}};
-	one.m_fCondition = two.m_fCondition = 1.f;
-	dispatch(0);
-	dispatch(1);
-	if (map) join::server_player_in_world(1);
-	expect(applied(), "the first resync failed to restore both recipient entities");
-	current = client;
-}
-
 void receive_item(const Blob& bytes, PeerId from = 1)
 {
 	Reader r(bytes.data(), bytes.size());
@@ -838,327 +650,43 @@ void receiver_lifecycle(const char* role, const std::string& scenario)
 	expect(g_stats.join_taken == 1 && g_stats.rejected[u32(Reason::NoProxy)] == 0, "wrong join replayed or new state refused");
 }
 
-#include "support/item_state_fares.h"
 
-void group_autosave(const std::string& scenario)
+// A guest's report history keeps kHistory reports for the host. The next one drops the oldest: it is counted, and only the
+// first drop since the history was cleared asks for the line in the log.
+void evictions()
 {
-	auto* guest = current;
-	CInventoryItem device{1};
-	add_kit(device, false);
-	device.parent = &actor;
-	actor.inv.m_all = {&device};
-	scan_local(false);
-	transition_step(1);
-	expect(sent_types.size() == 1 && sent_types.front() == coop::Msg::TransitionVote, "missing ordinary vote");
-	t::FakeMode host(t::mode_case("coop_host"));
-	current = &host;
-	CSE_ALifeInventoryItem saved;
-	saved.ID_Parent = avatar.ID;
-	saved.m_fCondition = items::dequant(60000);
-	world::saved[101] = &saved;
-	avatar.ID_Parent = second.ID_Parent = kNoId;
-	second.ID = 501;
-	auto join_player = [](PeerId id, u16 proxy) {
-		join::g_join.peers[id] = {proxy, false};
-		register_guest(id);
-	};
-	join_player(1, avatar.ID);
-	const bool replaced = scenario == "rejoin" || scenario == "disconnect" || scenario == "new-proxy";
-	const bool two = scenario == "two" || replaced;
-	if (two)
+#ifdef ITEM_EVICTIONS
+	ItemReports history;
+	for (size_t n = 0; n < ItemReports::kHistory; ++n)
 	{
-		join_player(2, second.ID);
-		g_board.board.claim(2, 105, 1);
+		Writer w(8);
+		w.u8(1);
+		expect(!history.remember(w, 0), "a report within the history was dropped");
 	}
-	Reader vote(outgoing.front().data(), outgoing.front().size());
-	host_on_transition_vote(1, vote);
-	g_board.board.claim(0, 105, 1);
-	const bool guide = scenario == "fare";
-	if (guide)
+	expect(history.evicted == 0, "a full history counted a drop");
+	Writer one(8), two(8), three(8);
+	expect(history.remember(one, 0) && history.evicted == 1, "report 8193 dropped the oldest silently");
+	expect(!history.remember(two, 0) && history.evicted == 2, "the second drop was not counted or logged again");
+	history.clear();
+	for (size_t n = 0; n < ItemReports::kHistory; ++n)
 	{
-		g_board.board.clear();
-		g_board.guide.set = true;
-		g_board.board.start_guide(0, 1);
-		g_board.board.claim(1, transition::kGuideGoal, 1);
+		Writer w(8);
+		history.remember(w, 0);
 	}
-	u64& now = manager.clock;
-	now = 100;
-	host_board_step(now);
-	expect(g_board.going, "the group did not vote to go");
-	outgoing.clear();
-	sent_types.clear();
-	// Older hosts send the request after fading. Drive the real board up to that point too.
-	if (to_guest.empty()) host_board_step(now += transition::kGoFadeMs);
-	if (scenario == "history")
+	expect(history.remember(three, 0) && history.evicted == 3, "a drop after a clear was not logged or the count was lost");
+	expect(history.retry_due(5000), "retry timer not started");
+	history.reset();
+	expect(history.evicted == 0, "another session inherited evictions");
+	for (size_t n = 0; n < ItemReports::kBatch; ++n)
 	{
-#ifdef ITEM_REVISIONS
-		// The missing prefix no longer fits the bounded resend window. A bare ticket must not
-		// complete this trip, and the next join must not stay stuck behind the hole.
-		current = guest;
-		for (size_t n = 0; n <= ItemReports::kHistory; ++n)
-		{
-			device.state.cond = u16(10000 + n);
-			scan_local(false);
-		}
-		expect(outgoing.size() > ItemReports::kHistory, "failed to fill the guest history");
-		outgoing.clear();
-		receive_item(to_guest.front(), 0);
-		current = &host;
-		for (const Blob& packet : outgoing) receive_item(packet);
-		host_board_step(now += transition::kReportWaitMs);
-		expect(!g_board.going && autosaves.empty(), "an incomplete history was saved");
-		expect(resets.size() == 1, "an unrecoverable report gap left the peer stuck");
-		reenter(1, avatar.ID);
-		receive_item(condition_report(42000));
-		expect(saved.m_fCondition == items::dequant(42000), "fresh join inherited the report gap");
+		Writer w(8);
+		history.remember(w, 0);
+	}
+	expect(history.retry_due(1000), "another session inherited the retry timer");
+#else
+	expect(false, "the full report history drops its oldest report without a count");
 #endif
-		return;
-	}
-	if (scenario == "decision")
-	{
-		expect(!boards.empty(), "decision not sent");
-		current = guest;
-		Reader state(boards.back().data(), boards.back().size());
-		client_on_transition_state(0, state);
-		touched_exit = kNoId;
-		transition_step(now += 500);
-		expect(outgoing.empty(), "leaving the zone could withdraw after decision");
-		expect(u8(g_board.view.state) == 4, "decision still offers cancellation");
-		return;
-	}
-	if (scenario == "hot" || scenario == "hot-full")
-	{
-		if (scenario == "hot-full") current = guest;
-		measure_travel(scenario, device, now);
-		return;
-	}
-	if (scenario == "late99" || scenario == "late100")
-	{
-		join_player(2, second.ID);
-		host_board_step(now + (scenario == "late99" ? 9900 : 10000));
-		expect(to_second.empty(), "a late join was given a fraction of a response window");
-		host_board_step(now + 10100);
-		expect(!g_board.going && autosaves.empty(), "the original deadline moved");
-		return;
-	}
-	if (scenario == "timeout" || guide)
-	{
-		host_board_step(now += 15000);
-		expect(autosaves.empty() && !g_board.going, "silent guest left a stale save or blocked the group");
-		expect(!boards.empty(), "timeout never reached the player");
-		current = guest;
-		for (const Blob& packet : boards)
-		{
-			Reader r(packet.data(), packet.size());
-			client_on_transition_state(0, r);
-			if (guide) expect(g_board.view.state != transition::State::Going, "cancelled trip fired the paid HUD go");
-		}
-		expect(g_board.view.state == transition::State::Idle, "cancel did not clear the placard");
-		if (!guide)
-		{
-			for (int i = 0; i < 300; ++i) transition_step(now += 100);
-			expect(outgoing.empty(), "staying in the zone automatically retried");
-			touched_exit = kNoId;
-			transition_step(now += 100);
-			touched_exit = 105;
-			transition_step(now += 100);
-			expect(outgoing.size() == 1, "leaving and coming back did not rearm the exit");
-		}
-		current = &host;
-		const Blob previous = to_guest.front();
-		to_guest.clear();
-		if (guide)
-		{
-			g_board.guide.set = true;
-			g_board.board.start_guide(0, now);
-			g_board.board.claim(1, transition::kGuideGoal, now);
-		}
-		else
-		{
-			Reader next(outgoing.front().data(), outgoing.front().size());
-			host_on_transition_vote(1, next);
-			g_board.board.claim(0, 105, now);
-		}
-		host_board_step(now += 100);
-		expect(to_guest.size() == 1 && to_guest.front() != previous, "retry did not get a fresh request");
-		auto attempt = [](const Blob& b) {
-			Reader r(b.data(), b.size());
-			r.u8(); r.u8(); r.u16(); r.str(); r.u16(); r.u16();
-			return r.u32();
-		};
-		expect(attempt(boards.front()) && attempt(boards.front()) != attempt(boards.back()), "host reused a cancelled attempt");
-		receive_item(previous);
-		host_board_step(now += 100);
-		expect(to_guest.size() == 1 && autosaves.empty(), "a stale response released a later trip");
-	}
-	expect(autosaves.empty(), "group save was written before collecting the post-vote change");
-	expect(to_guest.size() == 1, "the mover did not receive a scan request");
-	if (scenario == "lost" || scenario == "lost-final" || scenario == "prior-loss" || scenario == "rejected")
-	{
-		auto reply = [&](const Blob& request) {
-			current = guest;
-			outgoing.clear();
-			receive_item(request, 0);
-			current = &host;
-			expect(!outgoing.empty(), "guest did not answer");
-		};
-		if (scenario == "lost-final")
-		{
-			reply(to_guest.back());
-			for (const Blob& bytes : outgoing) receive_item(bytes);
-			host_board_step(now += 100);
-			expect(held_input == false && to_guest.size() == 2, "did not reach sealing round");
-		}
-		device.state.cond = 12345;
-		device.condition = items::dequant(12345);
-		if (scenario == "prior-loss")
-		{
-			current = guest;
-			scan_local(false);
-			expect(outgoing.size() == 1, "expected a lost change before request delivery");
-			current = &host;
-		}
-		reply(to_guest.back());
-		expect(outgoing.size() == 2, "expected changed report and scan reply");
-		const auto& rule = *limits::client_rule(coop::Msg::ItemState);
-		TokenBucket gate;
-		auto deliver = [&](const Blob& bytes) {
-			gate.refill(now, rule.burst, [&](u64 ms) { return double(ms) / rule.refill_ms; });
-			if (!gate.take()) return false;
-			receive_item(bytes);
-			return true;
-		};
-		gate.refill(now, rule.burst, [](u64) { return 0.; });
-		if (scenario == "rejected")
-		{
-			Blob broken = outgoing.front();
-			// The message header and revision survive, the inner blob version is invalid.
-			Reader body(broken.data(), broken.size());
-			body.u8(); body.u16(); body.str(); body.u8(); body.varu();
-			broken.at(size_t(body.cursor() - broken.data())) = 0xff;
-			expect(deliver(broken) && g_stats.rejected[u32(Reason::Malformed)] == 1, "bad state was not rejected");
-		}
-		else expect(gate.take(rule.burst) && !deliver(outgoing.front()), "changed report did not hit the limit");
-		now += rule.refill_ms;
-		expect(deliver(outgoing.back()), "reply should reach the handler");
-		size_t requests = to_guest.size();
-		for (int i = 0; i < 6 && autosaves.empty(); ++i)
-		{
-			host_board_step(now += 1000);
-			if (to_guest.size() == requests) continue;
-			requests = to_guest.size();
-			reply(to_guest.back());
-			for (const Blob& bytes : outgoing) expect(deliver(bytes), "retry missed restored rate budget");
-		}
-		expect(autosaves.size() == 1, "unchanged item never recovered");
-		CSE_ALifeInventoryItem loaded;
-		loaded.m_fCondition = autosaves.front();
-		expect(loaded.m_fCondition == items::dequant(12345), "lost change: autosave restored the old value");
-		return;
-	}
-	if (scenario == "retry")
-	{
-		current = guest;
-		receive_item(to_guest.front(), 0);
-		expect(!outgoing.empty(), "guest did not reply");
-		current = &host;
-		// Exhaust the same bucket and rule as the host. A reliable delivery can still miss the handler.
-		const auto& rule = *limits::client_rule(coop::Msg::ItemState);
-		TokenBucket gate;
-		auto refill = [&]() { gate.refill(now, rule.burst, [&](u64 ms) { return double(ms) / rule.refill_ms; }); };
-		refill();
-		expect(gate.take(rule.burst) && !gate.take(), "unexpected ItemState rate budget");
-		host_board_step(now += 1000);
-		refill();
-		expect(gate.take(), "the retry has no budget");
-		expect(to_guest.size() == 2 && to_guest[0] == to_guest[1], "lost confirmation was never requested again");
-	}
-	auto answer = [&](const Blob& request) {
-		current = guest;
-		outgoing.clear();
-		sent_types.clear();
-		receive_item(request, 0);
-		current = &host;
-		expect(!outgoing.empty() && outgoing.back().size() == request.size() && request.size() >= 5 &&
-		    std::equal(request.begin(), request.begin() + 5, outgoing.back().begin()), "the guest did not echo the scan ticket");
-	};
-	if (!two)
-	{
-		device.state.cond = 12345;
-		device.condition = items::dequant(12345);
-	}
-	answer(to_guest.back());
-	if (!two)
-	{
-		expect(outgoing.size() == 2 && sent_types.front() == coop::Msg::ItemState, "guest did not send its state before confirming");
-		receive_item(outgoing.back(), 2);
-		host_board_step(now += 100);
-		expect(autosaves.empty(), "another peer released the save");
-		receive_item(outgoing.front());
-		host_board_step(now += 100);
-		expect(autosaves.empty(), "saved before confirmation");
-	}
-	receive_item(outgoing.back());
-	if (two)
-	{
-		host_board_step(now += 100);
-		expect(autosaves.empty() && to_second.size() == 1, "missing the second mover");
-		device.state.cond = 12345;
-		device.condition = items::dequant(12345);
-		if (replaced)
-		{
-			if (scenario == "rejoin")
-			{
-				expect(join::host_rejoin_peer(2, "fresh snapshot"), "rejoin refused");
-				reenter(2, second.ID);
-			}
-			else
-			{
-				join::on_peer_left(2);
-				sync::on_peer_left(2);
-				manager.clients.guests.pop_back();
-				if (scenario == "new-proxy") ++second.ID;
-				join_player(2, second.ID);
-			}
-			// A traveller of the decided group left or joins again before the go: the attempt is off, nobody goes and
-			// nobody pays; his old ticket answers nothing.
-			receive_item(to_second.front(), 2);
-			for (int i = 0; i < 5; ++i) host_board_step(now += transition::kGoFadeMs);
-			expect(!g_board.going && autosaves.empty() && trace.find('G') == std::string::npos && trace.find('C') != std::string::npos,
-			    "the group went on after a traveller of the decided roster left");
-			return;
-		}
-		receive_item(to_second.front(), 2);
-	}
-	host_board_step(now += 100);
-	if (!autosaves.empty())
-		expect(autosaves.front() == items::dequant(12345), "two guests restored the first guest's old state");
-	expect(autosaves.empty() && to_guest.back() != to_guest.front(), "missing final group scan");
-	answer(to_guest.back());
-	expect(held_input, "final report did not hold player input");
-	for (const Blob& bytes : outgoing) receive_item(bytes);
-	if (scenario == "two")
-	{
-		expect(to_second.size() == 2, "second mover skipped the final scan");
-		receive_item(to_second.back(), 2);
-	}
-	if (scenario == "invalid") touched_exit = kNoId;
-	host_board_step(now += 100);
-	if (scenario == "invalid")
-	{
-		expect(!g_board.going && g_board.board_view.state == transition::State::Idle, "unusable exit announced departure");
-		expect(money::changes.empty() && trace.find('C') != std::string::npos, "an unusable exit was not cancelled in the open");
-		return;
-	}
-	expect(g_board.board_view.state == transition::State::Going && autosaves.empty(), "the screens need the stock fade");
-	host_board_step(now += transition::kGoFadeMs);
-	expect(autosaves.size() == 1 && placed == (scenario == "two" ? 2u : 1u), "wrong group saved");
-	items::reset();
-	CSE_ALifeInventoryItem loaded;
-	loaded.m_fCondition = autosaves.front();
-	expect(loaded.m_fCondition == items::dequant(12345), "the autosave restored the pre-vote value");
 }
-
 
 void last_frame(bool server)
 {
@@ -1309,37 +837,12 @@ int main(int argc, char** argv)
 		expect(transferred.m_fCondition == 1.f && dropped.m_fCondition == 1.f && destroyed.m_fCondition == 1.f,
 		    "level save changed an item no longer owned by the actor");
 	}
-	else if (scenario == "lost-world" || scenario == "lost-map")
-		receive_before_travel(true, false, false, true, scenario == "lost-map");
-	else if (scenario == "receive" || scenario == "joining" || scenario == "precache" || scenario == "joining-precache")
-		receive_before_travel(server, scenario == "joining" || scenario == "joining-precache",
-		    scenario == "precache" || scenario == "joining-precache");
-	else if (scenario == "wire")
-	{
-		expect(kProtocolVersion == 41, "old protocol accepts hosts without inventory confirmation");
-		expect(mode().group_travels(), "wire test requires co-op");
-#ifdef ITEM_SCAN_WIRE
-		items::send_travel_scan(0, 0x81234567u);
-		expect(outgoing.size() == 1 && outgoing.front() == Blob{3, 0x67, 0x45, 0x23, 0x81, 0, 0, 0, 0}, "TravelScan layout changed");
-#endif
-	}
 	else if (scenario == "unload" || scenario == "unload-joining" || scenario == "frames" ||
 	    scenario == "q511" || scenario == "q512" || scenario == "overflow" ||
 	    scenario == "slot" || scenario == "replace" || scenario == "generation")
 		receiver_lifecycle(server ? "world_server" : std::string(argv[1]) == "map" ? "map_server" : "coop_host", scenario);
-	else if (scenario == "hot-full" || scenario == "autosave" || scenario == "timeout" || scenario == "hot" || scenario == "fare" ||
-	    scenario == "late99" || scenario == "late100" || scenario == "two" || scenario == "rejoin" ||
-	    scenario == "history" || scenario == "prior-loss" || scenario == "rejected" || scenario == "decision" || scenario == "lost" || scenario == "lost-final" || scenario == "retry" || scenario == "disconnect" || scenario == "new-proxy" || scenario == "invalid")
-		group_autosave(scenario);
-	else if (scenario == "tariff-error" || scenario == "death-retry" || scenario == "route" || scenario == "refund" || scenario == "reload" || scenario == "success" || scenario == "through" ||
-	    scenario == "foreign" || scenario == "stale" || scenario == "walk" || scenario == "death" || scenario == "read-fail" || scenario == "zero" || scenario == "paid" || scenario == "last-guest-first" || scenario == "last-guest-final" ||
-	    scenario == "last-guest-going" || scenario == "poor" || scenario == "poor-yes" || scenario == "forged" ||
-	    scenario == "refused" || scenario == "server-fare")
-		group_fares(scenario);
 	else if (scenario == "evict")
 		evictions();
-	else if (scenario == "order")
-		leaving_order(server);
 	else if (scenario == "last-frame")
 		last_frame(server);
 	else if (scenario == "ground-or-box")
@@ -1411,24 +914,9 @@ void run_scenario(const char* mode, const char* scenario)
 }
 
 TEST(item_state_send_coop_queue) { for (auto s : {"q511", "q512", "overflow"}) run_scenario("coop", s); }
-TEST(item_state_send_lost_world) { run_scenario("server", "lost-world"); }
-TEST(item_state_send_lost_map) { run_scenario("server", "lost-map"); }
 TEST(item_state_send_world_overflow) { run_scenario("server", "overflow"); }
 TEST(item_state_send_map_queue) { for (auto s : {"q511", "q512", "overflow"}) run_scenario("map", s); }
-TEST(item_state_send_coop_group)
-{
-	for (auto s : {"wire", "hot-full", "hot", "history", "decision", "lost", "lost-final", "prior-loss", "rejected", "fare", "late99", "late100", "two", "rejoin", "disconnect", "new-proxy", "retry", "invalid"})
-		run_scenario("coop", s);
-}
-TEST(item_state_send_coop_fares)
-{
-	for (auto s : {"tariff-error", "death-retry", "route", "refund", "reload", "success", "foreign", "stale", "walk", "death", "read-fail", "zero", "paid", "forged", "last-guest-first", "last-guest-final", "last-guest-going", "poor", "poor-yes", "refused",
-	         "evict"})
-		run_scenario("coop", s);
-}
-TEST(item_state_send_server_fares) { run_scenario("server", "server-fare"); }
-TEST(item_state_send_coop_timeout) { run_scenario("coop", "timeout"); }
-TEST(item_state_send_coop_autosave) { run_scenario("coop", "autosave"); }
+TEST(item_state_send_coop_evict) { run_scenario("coop", "evict"); }
 TEST(item_state_send_coop_lifecycle)
 {
 	for (const auto* scenario : {"unload", "unload-joining", "frames", "replace", "generation", "slot"})
@@ -1444,22 +932,6 @@ TEST(item_state_send_map_lifecycle)
 	for (const auto* scenario : {"unload", "unload-joining", "frames", "replace", "generation", "slot"})
 		run_scenario("map", scenario);
 }
-TEST(item_state_send_guest_receive)
-{
-	run_scenario("coop", "receive");
-	run_scenario("coop", "joining");
-	run_scenario("coop", "precache");
-	run_scenario("coop", "joining-precache");
-}
-TEST(item_state_send_server_receive)
-{
-	run_scenario("server", "receive");
-	run_scenario("server", "joining");
-	run_scenario("server", "precache");
-	run_scenario("server", "joining-precache");
-}
-TEST(item_state_send_guest_order) { run_scenario("coop", "order"); }
-TEST(item_state_send_server_order) { run_scenario("server", "order"); }
 TEST(item_state_send_guest_transition) { run_scenario("coop", "last-frame"); }
 TEST(item_state_send_server_transition) { run_scenario("server", "last-frame"); }
 

@@ -29,18 +29,3 @@ def test_receive_handlers_can_move_independently():
         generate(source, work)
         generated = (work / "item_receive.inc").read_text(encoding="utf-8")
         assert all(body in generated for body in moved)
-
-
-def test_group_payment_with_installed_travel_script():
-    import os
-    import subprocess
-    from native_slice import build
-
-    src = ROOT / "engine/src"
-    lib = Path(os.environ.get("LUA51_LIB") or ROOT / "engine-ci/_build/_game/bin_dbg/x64/Release-AVX/lua51.lib")
-    with scratch("travel_book") as work:
-        generate(src / "xrGame/coop", work)
-        exe = build(work, "cl /nologo /MD /std:c++17 /EHsc /utf-8 /DITEM_STATE_SEND_SLICE /DTRAVEL_LUA",
-                    [ROOT / "tests/test_item_state_send.cpp"], work / "travel_book.exe",
-                    [src, src / "xrCoop", src / "3rd party/luajit-2/src", work], [lib])
-        subprocess.run([exe, "coop", "through"], cwd=ROOT, timeout=30, check=True)

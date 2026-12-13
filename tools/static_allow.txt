@@ -7,9 +7,7 @@
 S10|engine/src/xrCoop/coop_session.cpp|@lines|3370
 S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
-S10|tests/test_item_state_send.cpp|@lines|1501
 S10|engine/src/xrGame/coop/coop_entities.cpp|@lines|1509
-S10|engine/src/xrGame/coop/coop_join_transition.cpp|@lines|1645
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3438
 S10|engine/src/xrGame/coop/coop_objects.cpp|@lines|3236
 S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2353
@@ -39,7 +37,7 @@ S10|tests/test_levels_wire.cpp|@lines|1833
 S10|tests/test_net.cpp|@lines|1854
 S10|tests/test_session_limits.cpp|@lines|2461
 S10|tests/test_srv_journal.cpp|@lines|1821
-S10|tests/test_transition_wait.cpp|@lines|2109
+S10|tests/test_transition_wait.cpp|@lines|2110
 S10|tests/test_xfer.cpp|@lines|2002
 S10|tests/test_xfer_fuzz.cpp|@lines|1935
 S11|engine/src/xrCoop/coop_container_reach.h|inline uint16_t object_of(double v)|1
@@ -683,6 +681,7 @@ S1|gamedata/scripts/coop_tent_guard.script|@history:review|3
 S1|gamedata/scripts/coop_tent_guard.script|@history:round|1
 S1|gamedata/scripts/coop_tent_guard.script|@history:work|2
 S1|gamedata/scripts/coop_testplan.script|@history:date|1
+S1|gamedata/scripts/coop_transition_fare.script|@history:date|1
 S1|gamedata/scripts/coop_ui_kit.script|@history:date|1
 S1|gamedata/scripts/modxml_coop_menu.script|@history:work|1
 S1|gamedata/scripts/modxml_coop_storyline.script|@history:date|1
@@ -1179,6 +1178,7 @@ S1|tests/lua/test_tasks.lua|@history:work|6
 S1|tests/lua/test_tasks_sync.lua|@history:date|1
 S1|tests/lua/test_tasks_sync.lua|@history:temp|1
 S1|tests/lua/test_trader_rep_modes.lua|@history:build|1
+S1|tests/lua/test_transition_fare.lua|@history:date|1
 S1|tests/lua/test_transition_route.lua|@history:date|2
 S1|tests/lua/test_transition_wait.lua|@history:build|1
 S1|tests/lua/test_transition_wait.lua|@history:date|6
@@ -1810,7 +1810,7 @@ S22|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|void up_item_facts(u16 id);|1
 S22|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|void up_member(u16 squad, u16 member, bool joined);|1
 S23|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@peers|2
 S23|engine/src/xrGame/coop/coop_join.cpp|@peers|2
-S23|engine/src/xrGame/coop/coop_join_transition_load.cpp|@peers|1
+S23|engine/src/xrGame/coop/coop_join_transition_load.cpp|@peers|2
 S23|engine/src/xrGame/coop/coop_lamps.cpp|@peers|1
 S23|engine/src/xrGame/coop/coop_levels.cpp|@peers|1
 S23|engine/src/xrGame/coop/coop_manager.cpp|@peers|1
@@ -3293,6 +3293,7 @@ S4|gamedata/scripts/coop_trader_reputation.script|local keys = state().counted(b
 S4|gamedata/scripts/coop_trader_reputation.script|local online, incomplete = {}, false|1
 S4|gamedata/scripts/coop_trader_reputation.script|local values = {}|1
 S4|gamedata/scripts/coop_trader_reputation.script|local view = { count = 0, means = {}, observed = now, mode = mode(), names = {}, top = {} }|4
+S4|gamedata/scripts/coop_transition_fare.script|@pcall_function|1
 S4|gamedata/scripts/coop_transition_route.script|@pcall_function|5
 S4|gamedata/scripts/coop_trust.script|@pcall_function|1
 S4|gamedata/scripts/coop_ui.script|@pcall_function|2

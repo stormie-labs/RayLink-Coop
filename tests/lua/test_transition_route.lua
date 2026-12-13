@@ -297,8 +297,6 @@ local z = MB.zone(812, "mar_space_restrictor_to_agroprom_1", { 160, 180, 590, 60
 MB.zone(77, "some_other_restrictor", { -1000, 1000, -1000, 1000 }) -- every restrictor of the level is in db.zone_by_name
 frames(MB, 1000)
 check(#MB.asked == 0, "away from the route: the engine is not asked")
-check(MB.R.resolve(812) == 171 and not MB.R.resolve(77) and not MB.R.resolve(999),
-	"host resolves a remote route without visiting it and rejects unrelated zones")
 MB.actor_at = { x = 170, y = 7, z = 600 }
 frames(MB, 600)
 check(#MB.asked == 1 and MB.asked[1].id == 812 and MB.asked[1].x == 171.0, "he walks in: the engine learns the route (once a quarter second at most)")
