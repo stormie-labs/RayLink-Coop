@@ -1,5 +1,6 @@
 // Server-only ownership audit: a round is proved by one full book from each challenged bridge.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include "srv/coop_levels_wire.h"
 #include "coop_world_gate.h"
@@ -313,25 +314,25 @@ TEST(levels_audit_round_xfer_hooks)
 	std::ifstream in(path, std::ios::binary);
 	REQUIRE(in.is_open());
 	std::ostringstream source;
-	source << in.rdbuf();
+	source << xfer_sources();
 	// Skip comments and literals so only code supplies braces and calls.
 	const std::regex comments_and_literals(R"cpp(//[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])')cpp");
 	const std::string code = std::regex_replace(source.str(), comments_and_literals, " ");
 
 	const auto reset = function_body(code, "xfer_reset");
-	CHECK(reset.find("g.manual_audit.clear()") != std::string_view::npos);
+	CHECK(reset.find("registry.reset()") != std::string_view::npos);
 
 	const auto disconnect = function_body(code, "xfer_host_disconnect");
-	CHECK(appears_before(disconnect, "g.manual_audit.disconnect(peer)", "if (!g.keeper.connected(peer))"));
+	CHECK(appears_before(disconnect, "registry.manual_audit.disconnect(peer)", "if (!registry.keeper.connected(peer))"));
 
 	const auto audit = function_body(code, "xfer_audit_now");
-	CHECK(appears_before(audit, "g.manual_audit.begin(", "send_resync(bridge, xfer::kAllBuckets, round)"));
+	CHECK(appears_before(audit, "registry.manual_audit.begin(", "send_resync(bridge, xfer::kAllBuckets, round)"));
 
 	const auto resync = function_body(code, "client_on_resync");
 	CHECK(appears_before(resync, "srv::read_audit_round(r, round)", "srv::write_audit_round(w, round)"));
 
 	const auto report = function_body(code, "host_on_report");
-	CHECK(appears_before(report, "g.manual_audit.reply(round, from, m.buckets", "g.keeper.audit("));
+	CHECK(appears_before(report, "registry.manual_audit.reply(round, from, m.buckets", "registry.keeper.audit("));
 }
 
 // ---------------------------------------------------------------- R32 WP4 (W5.2): the auditor compares content (membership)
@@ -468,21 +469,21 @@ TEST(levels_audit_membership_hooks)
 	std::ifstream in(path, std::ios::binary);
 	REQUIRE(in.is_open());
 	std::ostringstream source;
-	source << in.rdbuf();
+	source << xfer_sources();
 	const std::regex comments_and_literals(R"cpp(//[^\r\n]*|/\*[\s\S]*?\*/|"(?:\.|[^"\\r\n])*"|'(?:\.|[^'\\r\n])')cpp");
 	const std::string code = std::regex_replace(source.str(), comments_and_literals, " ");
 
 	const auto report = function_body(code, "host_on_report");
 	CHECK(appears_before(report, "srv::read_members(r, members)", "srv::read_audit_round(r, round)"));
-	CHECK(appears_before(report, "g.keeper.audit(", "host_heal_members(from, members)")); // after the ledger's own heal
+	CHECK(appears_before(report, "registry.keeper.audit(", "host_heal_members(from, members)")); // after the ledger's own heal
 
 	const auto heal = function_body(code, "host_heal_members");
-	CHECK(appears_before(heal, "g.keeper.holder_of(row.squad) != u32(from)", "srv::heal_members(world, row.members)")); // the writer's word only
+	CHECK(appears_before(heal, "registry.keeper.holder_of(row.squad) != u32(from)", "srv::heal_members(world, row.members)")); // the writer's word only
 	// review WP4 #9: each change is a Joined / Left entry through the world's one acceptance, never a join on the holder's word alone
 	CHECK(heal.find("host_heal_member(from, wire::LevelEntityHead::Joined, row.squad, id)") != std::string_view::npos);
 	CHECK(heal.find("host_heal_member(from, wire::LevelEntityHead::Left, row.squad, id)") != std::string_view::npos);
 	CHECK(heal.find("coop_join_member(") == std::string_view::npos);
-	CHECK(code.find("host_apply_heal(from, e, why, g.received.last(u32(from)))") != std::string::npos); // host_apply_fact's rule (fix round 2 of A)
+	CHECK(code.find("host_apply_heal(from, e, why, inbox.received.last(u32(from)))") != std::string::npos); // host_apply_fact's rule (fix round 2 of A)
 
 	const auto resync = function_body(code, "client_on_resync");
 	CHECK(appears_before(resync, "srv::write_members(w, members)", "srv::write_audit_round(w, round)"));

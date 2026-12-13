@@ -87,6 +87,69 @@ TEST(srv_join_wired_in_the_server_modes)
 	CHECK(srv.find("join::host_world_facts") == std::string::npos);
 }
 
+TEST(srv_join_verify_move_holders)
+{
+	using namespace coop::levels::wire;
+	LevelFlushMsg m;
+	m.round = 9;
+	m.why = LevelFlushMsg::VerifyMove;
+	coop::Writer w;
+	CHECK(!m.write(w) && w.size() == 0);
+	m.checks = {{42, 17, true}, {43, kNoObject, false}};
+	REQUIRE(m.write(w));
+	const std::vector<uint8_t> expected{9, 0, 0, 0, 5, 2, 42, 0, 17, 0, 1, 43, 0, 255, 255, 0};
+	CHECK(w.data() == expected);
+	LevelFlushMsg back;
+	for (size_t cut = 0; cut < expected.size(); ++cut)
+	{
+		coop::Reader prefix(expected.data(), cut);
+		CHECK(!back.read(prefix));
+	}
+	coop::Reader r(expected.data(), expected.size());
+	REQUIRE(back.read(r) && !r.remaining());
+	coop::Writer copy;
+	CHECK(back.write(copy) && copy.data() == expected);
+	auto bad = expected;
+	bad.back() = 2;
+	coop::Reader invalid(bad.data(), bad.size());
+	CHECK(!back.read(invalid));
+	m.checks[1].item = 42;
+	CHECK(!m.write(w) && w.data() == expected);
+	m.checks.clear();
+	for (uint16_t i = 1; i <= LevelFlushMsg::kMaxChecks; ++i)
+		m.checks.push_back({i, kNoObject, true});
+	coop::Writer full;
+	REQUIRE(m.write(full));
+	coop::Reader limit(full.data().data(), full.size());
+	CHECK(back.read(limit) && !limit.remaining() && back.checks.size() == LevelFlushMsg::kMaxChecks);
+	m.checks.push_back({256, kNoObject, true});
+	CHECK(!m.write(w) && w.data() == expected);
+}
+
+TEST(srv_join_exit_requires_a_later_frame_and_the_same_bridge_round_and_join)
+{
+	using namespace coop::srv::departure;
+	MapFlushes queue;
+	CHECK(!queue.request(0, 10));
+	CHECK(queue.request(3, 10));
+	CHECK(queue.request(4, 11));
+	CHECK_EQ(queue.take(10), 0u);
+	CHECK_EQ(queue.take(11), 3u);
+	CHECK_EQ(queue.take(11), 0u);
+	CHECK_EQ(queue.take(12), 4u);
+	CHECK_EQ(queue.take(13), 0u);
+	MoveFence fence{101, 3, 7, 1000};
+	fence.heard(102, 3);
+	fence.heard(101, 2);
+	CHECK(fence.step(101, 7, 900) == MoveStep::Wait);
+	CHECK(fence.step(101, 7, 1000) == MoveStep::Cancel);
+	fence.heard(101, 3);
+	CHECK(fence.step(101, 7, 1001) == MoveStep::Cancel);
+	CHECK(fence.step(102, 7, 900) == MoveStep::Cancel);
+	CHECK(fence.step(101, 8, 900) == MoveStep::Cancel);
+	CHECK(fence.step(101, 7, 900) == MoveStep::Go);
+}
+
 TEST(srv_join_not_wired_in_the_coop_modes)
 {
 	const std::string coop = sjw_read("xrGame/coop/hostplay/coop_hostplay_mode.cpp");

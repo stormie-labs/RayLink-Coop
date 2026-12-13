@@ -189,9 +189,10 @@ struct {
     ui_rules::LoadScreenInput screen_input;
     transition::LoadScreen screen;
     u32 screen_level{},load_waits_bad{},move_seq=1,move_sent_at{},move_refused{},move_changer{};
-    bool move_board{};
+    bool move_board{},moving{};
+    u64 inventory_deadline{};
 } g_load;
-struct { bool guide_yes{},consent{}; u32 view_bad{},consent_goal{},view_at{}; transition::StateMsg view; } g_board;
+struct { bool guide_yes{},consent{}; u32 view_bad{},consent_goal{},view_at{},refresh_serial{},refreshes{}; transition::StateMsg view; } g_board;
 struct { u32 epoch=9; u16 my_proxy{}; bool swap_done=true,load_issued=true; u64 receive_started{}; } g_join;
 struct { unsigned dwPrecacheFrame{}; bool Paused() { return false; } } Device;
 struct Actor {
@@ -254,6 +255,8 @@ namespace script {
 enum class CallResult { Done };
 template<class F> CallResult call_now(const char*,const char*,F,void*) { assert(false); return CallResult::Done; }
 }
+namespace requests { void reopen_inventory() {} }
+bool inventory_ready(u64,bool) { return true; }
 void move_out(const levels::wire::LevelMoveMsg&,u64) {}
 @HOOKS@
 void exercise_motion() {

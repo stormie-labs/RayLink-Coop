@@ -59,7 +59,7 @@ struct CWeapon : CInventoryItem
 
 struct CActor
 {
-	struct Inventory { xr_vector<PIItem> m_all; } inv;
+	struct Inventory { u32 ModifyFrame() const { return 0; } xr_vector<PIItem> m_all; } inv;
 	bool getDestroy() const { return false; }
 	Inventory& inventory() { return inv; }
 } actor;
@@ -72,7 +72,12 @@ struct Mode
 } process;
 const Mode& mode() { return process; }
 bool is_live_mirror() { return !mode().decides_here(); }
-struct Manager { bool active() const { return true; } } manager;
+struct Manager {
+	bool is_live_client() const { return true; }
+	u64 now_ms() const { return 50; }
+	u32 self() const { return 2; }
+	bool get_alife() const { return true; }
+	bool active() const { return true; } } manager;
 const Manager& mgr() { return manager; }
 
 xr_map<u16, CInventoryItem*> objects;
@@ -88,7 +93,7 @@ owner::Holder holder_by_entity(u16 id, const CActor*) { return objects.at(id)->b
 namespace writing { bool writes(u16) { return mode().decides_here(); } }
 namespace requests { bool client_lease_waiting(u16) { return false; } }
 namespace join { u16 to_host(u16 id) { return id + 100; } }
-u32 take_changes(u16, const ItemData&) { return 0; }
+u32 take_changes(u16 id, const ItemData&) { return id == 12 ? itemtags::Uses : 0; }
 void Msg(const char*, ...) {}
 
 std::vector<Blob> outgoing;
@@ -108,6 +113,17 @@ struct Stats { unsigned sent = 0, foreign_sent = 0, take_kept = 0, spawns_sent =
 xr_map<u16, int> g_take_base;
 u32 g_stream = 1, g_seq = 0;
 
+#define PROF_EVENT(x)
+const Manager& ai() { return manager; }
+bool g_pGameLevel = true, g_was_live = true, g_host_precaching = false, g_resync = false;
+u64 g_last_scan = 0, g_last_modify_scan = 0, g_last_modify = 0, g_last_enforce = 0;
+constexpr u64 kModifyScanMs = 100, kScanMs = 250, kEnforceMs = 1000;
+struct { bool dwPrecacheFrame = false; } Device;
+std::vector<int> g_detached_silencers, g_left, g_proxy_items, g_unload_used, g_releasing, g_facts_source;
+void drain_forgotten() {}
+void host_track_proxies(u64) {}
+void host_enforce(u64) {}
+void process_pending(u64) {}
 #include "item_state_methods.inc"
 
 namespace
@@ -244,7 +260,24 @@ int main(int argc, char** argv)
 	expect(argc == 3, "expected a mode and a scenario");
 	const bool server = std::string(argv[1]) == "server";
 	const std::string scenario = argv[2];
-	if (scenario == "ground-or-box")
+	if (scenario == "split-pickup")
+	{
+		CInventoryItem split{11}, pickup{12};
+		add_kit(pickup, server);
+		split.state.has_box = true;
+		split.state.box = 30;
+		actor.inv.m_all = {&split};
+		scan_local(false);
+		split.state.box = 20;
+		actor.inv.m_all.push_back(&pickup);
+		g_scan_now = true;
+		frame();
+		expect(!g_scan_now && outgoing.size() == 2, "one scan must report split and take");
+		expect(received_state(0, 111).box == 20, "reserved count missing");
+		const auto taken = received_state(1, 112);
+		expect(taken.has_uses && !taken.has_cond, "split published stale condition of simultaneous pickup");
+	}
+	else if (scenario == "ground-or-box")
 		mirror_reports(server, false);
 	else if (scenario == "formerly-held")
 		mirror_reports(server, true);
@@ -306,15 +339,9 @@ fs::path build_item_state_slice()
 			types << cut(start, ";") << ";\n";
 		REQUIRE(types.good());
 	}
-	{
-		std::ofstream methods(out / "item_state_methods.inc");
-		for (const char* start : {"void put(", "void write_data(", "bool read_data(", "void capture_blob(", "void attach_versions(",
-		         "itemtags::FieldVersions versions_in(", "void capture_report(", "void write_state(", "void send_state(",
-		         "void scan_local(", "void send_foreign(", "void send_spawns(", "void touch(", "bool client_spawn_ammo(",
-		         "void writer_set_staged(", "void apply_staged_uses(", "void stage_uses(", "void item_versions_arrive("})
-			methods << cut(start, "\n}") << "\n}\n";
-		REQUIRE(methods.good());
-	}
+	const auto extractor = root / "tests/tools/item_state_slice.py";
+	const std::string extract = "python -I -B \"" + extractor.string() + "\" \"" + out.string() + "\"";
+	REQUIRE(std::system(extract.c_str()) == 0);
 	const fs::path exe = out / "item_state_send.exe";
 	const std::string compile = "cl /nologo /std:c++17 /EHsc /utf-8 /DITEM_STATE_SEND_SLICE /I\"" + (engine / "xrCoop").string() +
 	    "\" /I\"" + out.string() + "\" /Fo\"" + (out / "item_state_send.obj").string() + "\" /Fe\"" + exe.string() + "\" \"" +
@@ -338,6 +365,7 @@ TEST(item_state_send_coop_mirror)
 	run_scenario("coop", "ground-or-box");
 	run_scenario("coop", "formerly-held");
 	run_scenario("coop", "local-changes");
+	run_scenario("coop", "split-pickup");
 }
 
 TEST(item_state_send_server_mirror_and_map_writer)
@@ -345,6 +373,7 @@ TEST(item_state_send_server_mirror_and_map_writer)
 	run_scenario("server", "ground-or-box");
 	run_scenario("server", "formerly-held");
 	run_scenario("server", "local-changes");
+	run_scenario("server", "split-pickup");
 	run_scenario("server", "map-writer");
 }
 

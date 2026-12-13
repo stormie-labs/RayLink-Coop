@@ -34,7 +34,7 @@ def state_case():
 
 
 def take_body():
-    return definition(source(SRV / "coop_levels_xfer.cpp"), "accept::BodyDecision host_take_body(")
+    return definition(SRV, "accept::BodyDecision host_take_body(")
 
 
 def test_apply_entry_decides_a_state_only_through_host_take_body():
@@ -51,7 +51,7 @@ def test_apply_entry_decides_a_state_only_through_host_take_body():
 
 def test_host_take_body_asks_body_report_and_says_crossed_without_bang():
     take = take_body()
-    assert take.count("accept::body_report(f, b, g.crossings[proxy], mgr().now_ms())") == 1
+    assert take.count("accept::body_report(f, b, registry.crossings[proxy], mgr().now_ms())") == 1
     assert "body_report_verdict" not in take and "body_crossing_verdict" not in take and "accepts(" not in take
     crossed = between(take, "if (d.outcome == accept::BodyOutcome::Crossed)", "return d;")
     assert "[coop] levels: a body report of object %u crossed his move" in crossed
@@ -67,12 +67,15 @@ def test_host_take_body_asks_body_report_and_says_crossed_without_bang():
 def test_only_a_refused_entry_goes_back_as_a_refusal():
     # The journal loop: the Ack's refusals are made of Refused verdicts only, so a Crossed State (Applied) never reaches the map
     # server's "! the world refused" line, its repair or its refusal counter.
-    xfer = source(SRV / "coop_levels_xfer.cpp")
-    loop = between(xfer, "const bool taken = host_apply_fact(from, e, why, m.seq) != ApplyVerdict::Refused;",
-                   "g.received.applied(u32(from), m.seq);")
-    assert "if (!taken)" in loop and "refusals.push_back(f);" in between(loop, "if (!taken)", "}")
-    assert loop.count("refusals.push_back") == 1
-    ack = between(xfer, "for (const wire::LevelJournalAckMsg::Refusal& f : m.refusals)", "// outside the lock")
+    receiver = definition(SRV, "void host_on_level_journal(PeerId from, Reader& r)\n{")
+    loop = between(receiver, "const bool taken = host_apply_fact(from, e, why, m.seq) != ApplyVerdict::Refused;",
+                   "inbox.received.applied(u32(from), m.seq);")
+    # The row may be an aggregate or a named local. The wire values are exercised
+    # by server-return and server-parent-refused in test_item_departure.
+    refused = definition(loop, "if (!taken)")
+    assert refused.count("refusals.push_back(") == loop.count("refusals.push_back(") == 1
+    handler = definition(SRV, "void client_on_journal_ack(PeerId from, Reader& r)\n{")
+    ack = between(handler, "for (const wire::LevelJournalAckMsg::Refusal& f : m.refusals)", "// outside the lock")
     assert "! [coop] levels: the world refused %s of object %u" in ack
 
 

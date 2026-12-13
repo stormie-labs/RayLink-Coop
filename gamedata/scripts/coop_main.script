@@ -386,6 +386,8 @@ route.declare("coop_on_chat")
 route.declare("coop_actor_revived")
 route.declare("coop_player_ready") -- The world decider has completed this player's join (peer, avatar_id, generation).
 route.declare("coop_on_container_opened")
+route.declare("coop_gift_result")
+route.declare("coop_gift_received")
 route.declare("coop_avatar_step")
 route.declare("coop_respawned") -- coop_death adds it at its own start: a subscriber that starts earlier would be lost
 -- Fired by the engine when a queue of events dropped some on this machine: coop_events_lost(count). Events are for

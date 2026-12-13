@@ -33,10 +33,15 @@ srv = nil
 local op = { origin = 500, seq = 7 }
 check(F.op_done(op, { ok = true, ["r.n"] = 3 }) == false, "without the engine's journal binding the answer is not recorded up")
 local journal = {}
-srv = { journal_done = function(origin, seq, text)
+local writable = false
+srv = { journal_done = function(origin, seq, text, probe)
+	if probe then return writable and origin == 500 and seq == 7 and text == "" end
 	journal[#journal + 1] = { origin = origin, seq = seq, text = text }
 	return true
 end }
+check(not F.op_done(op, nil) and #journal == 0, "a refused probe writes no row")
+writable = true
+check(F.op_done(op, nil) and #journal == 0, "a successful probe only checks admission")
 check(F.op_done(op, { ok = true, ["r.n"] = 3 }) == true, "with it, the layer recorded the answer")
 local row = journal[1]
 local back = row and coop_main.decode(row.text)
