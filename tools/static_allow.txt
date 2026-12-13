@@ -2175,12 +2175,13 @@ S26|engine/src/xrGame/saved_game_wrapper.cpp|@added|8
 S26|engine/src/xrGame/script_binder.cpp|@added|47
 S26|engine/src/xrGame/script_binder.h|@added|5
 S26|engine/src/xrGame/script_binder_object_wrapper.cpp|@added|7
+S26|engine/src/xrGame/script_game_object.h|@added|3
 S26|engine/src/xrGame/script_game_object.cpp|@added|44
 S26|engine/src/xrGame/script_game_object2.cpp|@added|13
 S26|engine/src/xrGame/script_game_object3.cpp|@added|21
 S26|engine/src/xrGame/script_game_object4.cpp|@added|8
 S26|engine/src/xrGame/script_game_object_inventory_owner.cpp|@added|80
-S26|engine/src/xrGame/script_game_object_use.cpp|@added|3
+S26|engine/src/xrGame/script_game_object_use.cpp|@added|4
 S26|engine/src/xrGame/script_light_inline.h|@added|3
 S26|engine/src/xrGame/script_particle_action.cpp|@added|2
 S26|engine/src/xrGame/script_particles.cpp|@added|2
