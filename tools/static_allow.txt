@@ -6,7 +6,7 @@
 # python -B -I tools/check_static.py --root . --write-allow
 S10|engine/src/xrCoop/coop_session.cpp|@lines|3370
 S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
-S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
+S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1831
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
 S10|engine/src/xrGame/coop/coop_objects.cpp|@lines|3236
 S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2358
@@ -2044,7 +2044,7 @@ S26|engine/src/xrGame/IKLimbsController.cpp|@added|3
 S26|engine/src/xrGame/Inventory.cpp|@added|9
 S26|engine/src/xrGame/InventoryBox.cpp|@added|16
 S26|engine/src/xrGame/InventoryOwner.cpp|@added|2
-S26|engine/src/xrGame/Level.cpp|@added|113
+S26|engine/src/xrGame/Level.cpp|@added|112
 S26|engine/src/xrGame/Level.h|@added|7
 S26|engine/src/xrGame/Level_input.cpp|@added|10
 S26|engine/src/xrGame/Level_load.cpp|@added|10
@@ -2129,7 +2129,7 @@ S26|engine/src/xrGame/ai/stalker/ai_stalker_fire.cpp|@added|2
 S26|engine/src/xrGame/ai/trader/ai_trader.cpp|@added|18
 S26|engine/src/xrGame/ai_stalker_alife.cpp|@added|16
 S26|engine/src/xrGame/alife_dynamic_object.cpp|@added|23
-S26|engine/src/xrGame/alife_graph_registry.cpp|@added|21
+S26|engine/src/xrGame/alife_graph_registry.cpp|@added|22
 S26|engine/src/xrGame/alife_group_abstract.cpp|@added|2
 S26|engine/src/xrGame/alife_monster_detail_path_manager.cpp|@added|5
 S26|engine/src/xrGame/alife_monster_detail_path_manager.h|@added|1
@@ -2158,7 +2158,7 @@ S26|engine/src/xrGame/hit_memory_manager.cpp|@added|6
 S26|engine/src/xrGame/id_generator.h|@added|18
 S26|engine/src/xrGame/ik_anim_state.cpp|@added|36
 S26|engine/src/xrGame/ik_anim_state.h|@added|8
-S26|engine/src/xrGame/inventory_item.cpp|@added|44
+S26|engine/src/xrGame/inventory_item.cpp|@added|8
 S26|engine/src/xrGame/inventory_owner_info.cpp|@added|25
 S26|engine/src/xrGame/inventory_upgrade_group.cpp|@added|18
 S26|engine/src/xrGame/inventory_upgrade_group.h|@added|3
@@ -2236,10 +2236,10 @@ S26|engine/src/xrGame/ui_export_script.cpp|@added|3
 S26|engine/src/xrGame/visual_memory_manager.cpp|@added|23
 S26|engine/src/xrGame/xrGame.cpp|@added|9
 S26|engine/src/xrGame/xrServer.cpp|@added|10
-S26|engine/src/xrGame/xrServer.h|@added|22
+S26|engine/src/xrGame/xrServer.h|@added|21
 S26|engine/src/xrGame/xrServer_CL_connect.cpp|@added|2
 S26|engine/src/xrGame/xrServer_process_event.cpp|@added|4
-S26|engine/src/xrGame/xrServer_process_event_destroy.cpp|@added|8
+S26|engine/src/xrGame/xrServer_process_event_destroy.cpp|@added|4
 S26|engine/src/xrGame/xrServer_process_event_ownership.cpp|@added|2
 S26|engine/src/xrGame/xrServer_process_event_reject.cpp|@added|2
 S26|engine/src/xrGame/xrServer_process_spawn.cpp|@added|13

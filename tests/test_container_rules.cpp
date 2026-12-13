@@ -11,8 +11,7 @@
 //     read a null item);
 //   - CInventoryItem::net_Destroy (inventory_item.cpp): an item that goes away while a live holder's inventory still lists it
 //     is taken out of the lists (stock only VERIFYed it in a debug build).
-// The engine files cannot be linked into this exe: the wiring is checked on their source (comments dropped, white space
-// folded), as tests/test_move_admission_wiring.cpp does; tests/tools/test_container_reject.py executes the four functions.
+// tests/tools/test_container_reject.py executes the four handlers. The older wiring checks below cover the first three.
 // COOP_ENGINE_SRC=<dir> reads the engine sources from that copy of engine/src instead (mutation checks).
 //
 // Both modes run this code unchanged (the Core never asks the mode): a co-op client and a player's client of a map server
@@ -21,6 +20,7 @@
 #include "test_util.h"
 
 #include "coop_container_rules.h"
+#include "support/fake_mode.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -129,12 +129,12 @@ TEST(container_rules_box_reject_erases_only_a_listed_id_and_detaches_only_its_ch
 }
 
 // An item that goes away while the inventory it names still lists it: taken out only when that inventory's owner is still
-// in the level (else its memory is gone and is never read). A slot only the inventory's own code clears: the item leaves
-// the lists but keeps naming the inventory the slot belongs to.
+// in the level (else its memory is gone and is never read). A slot may be the only remaining reference.
 TEST(container_rules_leftover_on_destroy_takes_out_only_from_a_live_holder)
 {
 	CHECK(same(c::leftover_on_destroy(true, true, false), true, true, true));   // backpack or belt: out, forgotten, logged
-	CHECK(same(c::leftover_on_destroy(true, true, true), true, false, true));   // a slot: out of the lists, the slot stays
+	CHECK(same(c::leftover_on_destroy(true, true, true), true, true, true));
+	CHECK(same(c::leftover_on_destroy(true, false, true), true, true, true));
 	CHECK(same(c::leftover_on_destroy(true, false, false), false, false, false)); // the holder let it go: stock
 	CHECK(same(c::leftover_on_destroy(false, true, false), false, false, false)); // the holder went first: never read
 	CHECK(same(c::leftover_on_destroy(false, false, false), false, false, false));
@@ -149,7 +149,8 @@ TEST(container_wiring_level_tells_the_holder_only_of_a_found_child)
 	REQUIRE(!code.empty());
 	const char* what = "CLevel::cl_Process_Event";
 	expect_has(code, what,
-	    "if (ok) { GO->OnEvent(P, GE_OWNERSHIP_REJECT); Game().OnDestroy(GD); GD->OnEvent(P, GE_DESTROY); } else Msg(\"[coop] ");
+	    "if (ok) { if (coop::events::prepare_inventory_event(*GO, GE_OWNERSHIP_REJECT, P)) "
+	    "GO->OnEvent(P, GE_OWNERSHIP_REJECT); Game().OnDestroy(GD); GD->OnEvent(P, GE_DESTROY); } else Msg(\"[coop] ");
 	CHECK_EQ(count_of(code, "GO->OnEvent(P, GE_OWNERSHIP_REJECT);"), size_t(1));
 	expect_not(code, what, "} GO->OnEvent(P, GE_OWNERSHIP_REJECT); if (ok)");
 	expect_not(code, what, "Msg(\"[coop] !");
@@ -165,19 +166,20 @@ TEST(container_wiring_box_reject_erases_and_detaches_by_the_rule)
 	expect_has(code, what,
 	    "it = std::find(m_items.begin(), m_items.end(), id); const coop::container::BoxStep step = "
 	    "coop::container::box_reject(itm != nullptr, it != m_items.end(), itm && itm->H_Parent() == this); "
-	    "if (step.unlist) m_items.erase(it);");
+	    "if (step.unlist) coop::container::unlist_all(m_items, id);");
 	expect_has(code, what, "if (step.note) Msg(\"[coop] box ");
 	expect_has(code, what,
 	    "if (!step.detach) break; itm->H_SetParent(NULL, dont_create_shell); if (m_in_use) {");
 	expect_not(code, what, "VERIFY(it!=m_items.end()); m_items.erase(it);");
-	CHECK_EQ(count_of(code, "m_items.erase("), size_t(1));
+	CHECK_EQ(count_of(code, "m_items.erase("), size_t(0));
 	expect_not(code, what, "Msg(\"[coop] box !");
 	// the packet is read as before: the flag after the id, then the shell decision
 	expect_has(code, what,
 	    "bool just_before_destroy = !P.r_eof() && P.r_u8(); bool dont_create_shell = (type == GE_TRADE_SELL) || "
 	    "just_before_destroy;");
-	// the take path is stock
-	expect_has(code, what, "m_items.push_back(id); itm->H_SetParent(this); itm->setVisible(FALSE); itm->setEnabled(FALSE);");
+	// Only the first take reaches the stock callbacks (coop::InventoryLifetime::box_take decides).
+	expect_has(code, what, "if (!coop::InventoryLifetime::box_take(m_items, *this, itm, id)) break; "
+	    "itm->H_SetParent(this); itm->setVisible(FALSE); itm->setEnabled(FALSE);");
 }
 
 TEST(container_wiring_trader_drops_only_a_listed_game_object)
@@ -202,22 +204,47 @@ TEST(container_wiring_trader_drops_only_a_listed_game_object)
 	expect_not(code, what, "Msg(\"[coop] trader !");
 }
 
-TEST(container_wiring_item_destroy_takes_out_its_leftover)
+// The handler slices in test_inventory_lifetime.py cover delivery, status, UI and Release logging.
+TEST(container_history_reports_evictions_until_reset)
 {
-	const std::string code = function_of(engine_source("xrGame/inventory_item.cpp"), "void CInventoryItem::net_Destroy()");
-	REQUIRE(!code.empty());
-	const char* what = "CInventoryItem::net_Destroy";
-	// the inventory is read only when its owner is still a registered object (pointer compare, no read of the owner)
-	expect_has(code, what,
-	    "CInventoryOwner* owner = g_pGameLevel->Objects.o_get_by_iterator(i)->cast_inventory_owner(); "
-	    "if (owner && &owner->inventory() == m_pInventory) inv = m_pInventory;");
-	expect_has(code, what, "coop::container::leftover_on_destroy(inv != nullptr, listed, in_slot)");
-	expect_has(code, what, "if (left.unlist) {");
-	expect_has(code, what, "list->erase(it);");
-	expect_has(code, what, "inv->CalcTotalWeight(); inv->InvalidateState();");
-	expect_has(code, what, "if (left.note) Msg(\"[coop] item ");
-	expect_has(code, what, "if (left.forget) m_pInventory = NULL;");
-	expect_not(code, what, "VERIFY(std::find(m_pInventory->m_all");
-	expect_not(code, what, "DropItem(");
-	expect_not(code, what, "Msg(\"[coop] item !");
+	for (const auto& role : t::mode_cases())
+	{
+		t::FakeMode mode(role);
+		c::DestroyHistory history;
+		for (uint32_t i = 0; i < c::DestroyHistory::capacity + 3; ++i)
+		{
+			if (mode.decides_here())
+				history.note(uint16_t(i), 7, i);
+			const auto count = i + 1;
+			CHECK(history.evicted() == (mode.decides_here() && count > c::DestroyHistory::capacity ?
+			    count - c::DestroyHistory::capacity : 0));
+		}
+		history.clear();
+		CHECK(history.evicted() == 0);
+		CHECK(!history.last(3).found);
+	}
+}
+
+TEST(container_coop_destroy_before_script_move)
+{
+	c::DestroyHistory history;
+	CHECK(!history.last(42).found);
+	history.note(42, 65535, 0);
+	history.note(43, 50, 0);
+	const auto detached = history.last(42);
+	CHECK(detached.found && detached.frame == 0 && detached.parent == 65535);
+	history.clear();
+	CHECK(!history.last(42).found);
+}
+
+TEST(container_map_failed_detach_and_reused_id)
+{
+	c::DestroyHistory history;
+	history.note(42, 65535, 4);
+	history.note(42, 77, 5);
+	const auto attached = history.last(42);
+	CHECK(attached.found && attached.frame == 5 && attached.parent == 77);
+	for (uint32_t i = 0; i < c::DestroyHistory::capacity; ++i)
+		history.note(43, 65535, 6);
+	CHECK(!history.last(42).found);
 }
