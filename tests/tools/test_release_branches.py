@@ -6,6 +6,7 @@ import pytest
 
 import release
 
+REAL_LOAD_VERIFIED = release.load_verified
 
 ENGINE, COOP = release.ENGINE_REPO, release.COOP_REPO
 BASE, SOURCE, TREE, NEW, PROJECT, SNAP, LATER = (c * 40 for c in "1234567")
@@ -222,3 +223,71 @@ def test_dev_snapshot_passes_exact_message_without_a_file(work, monkeypatch):
     assert commands == [["git", "commit-tree", TREE, "-p", BASE,
                          "-m", public.n.engine_title, "-m", "Source tree: " + NEW]]
     assert not (work / public.n.work / "engine-source.txt").exists()
+
+
+def keep_public(work, monkeypatch):
+    public = Public(work, "dev", monkeypatch)
+    public.verified["engine_source"] = "keep"
+    public.targets[ENGINE] = BASE  # the tag lands on the public dev head
+    return public
+
+
+def test_keep_pushes_only_the_engine_tag_on_the_dev_head(work, monkeypatch):
+    public = keep_public(work, monkeypatch)
+    steps = public.draft(False)
+    assert not any(a[:2] == ["git", "commit-tree"] for a in public.calls)
+    engine_pushes = [s.args for s in steps if s.args[:2] == ["git", "push"] and s.repo == ENGINE]
+    assert engine_pushes and all(
+        [x for x in a if ":refs/" in x] == [f"{BASE}:refs/tags/{public.n.tag}"] for a in engine_pushes)
+    coop_pushes = [s.args for s in steps if s.args[:2] == ["git", "push"] and s.repo == COOP]
+    assert all(any(x.endswith(":refs/heads/dev") for x in a) for a in coop_pushes)
+    assert public.refs[ENGINE] == {"refs/heads/main": BASE, "refs/heads/dev": BASE, "refs/tags/" + public.n.tag: BASE}
+    assert public.refs[COOP]["refs/heads/dev"] == PROJECT
+    assert public.releases[ENGINE]["assets"][0]["name"] == release.EXE_NAME
+    public.draft()  # a retry resumes from the saved receipt
+    saved = json.loads((work / public.n.work / "source-targets.json").read_text(encoding="utf-8"))
+    assert saved[ENGINE] == BASE and saved["engine_source"] == "keep"
+    public.publish()
+    assert public.local_tags == public.targets
+    assert not any(a[:2] == ["git", "commit-tree"] for a in public.calls)
+
+
+def test_without_keep_the_snapshot_is_still_pushed(work, monkeypatch):
+    public = Public(work, "dev", monkeypatch)
+    steps = public.draft(False)
+    assert any(a[:2] == ["git", "commit-tree"] for a in public.calls)
+    engine_push = next(s.args for s in steps if s.args[:2] == ["git", "push"] and s.repo == ENGINE)
+    assert f"{SNAP}:refs/heads/dev" in engine_push and f"{SNAP}:refs/tags/{public.n.tag}" in engine_push
+    assert "engine_source" not in json.loads((work / public.n.work / "source-targets.json").read_text(encoding="utf-8"))
+
+
+def test_keep_resume_refuses_when_public_dev_moved(work, monkeypatch):
+    public = keep_public(work, monkeypatch)
+    public.fail = "push " + COOP
+    with pytest.raises(release.Refused):
+        public.draft()
+    public.fail = ""
+    public.refs[ENGINE]["refs/heads/dev"] = LATER
+    with pytest.raises(release.Refused):
+        public.draft()
+
+
+def test_keep_is_dev_only():
+    with pytest.raises(release.Refused):
+        release.check_engine_source(release.names_for("stable", "75"), "keep")
+    with pytest.raises(release.Refused):
+        release.check_engine_source(release.names_for("dev", "74"), "keep")
+    release.check_engine_source(release.names_for("dev", "75"), "keep")
+    for command in ("verify", "draft", "publish", "stable-release"):
+        assert release.main(["--channel", "stable", "--build", "75", "--engine-source", "keep", command]) == 1
+    assert release.main(["--channel", "dev", "--build", "75", "--engine-source", "keep", "prepare"]) == 1
+
+
+@pytest.mark.parametrize("verified_has, asked", [(None, "keep"), ("keep", None)])
+def test_option_must_match_verified(work, monkeypatch, verified_has, asked):
+    n = release.names_for("dev", "75")
+    (work / n.work).mkdir(parents=True)
+    (work / n.work / "verified.json").write_text(
+        json.dumps(dict(tag=n.tag, channel="dev", engine_source=verified_has)), encoding="utf-8")
+    with pytest.raises(release.Refused, match="differs from verified.json"):
+        REAL_LOAD_VERIFIED(n, work, lambda a, c: pytest.fail("no command expected"), asked)
