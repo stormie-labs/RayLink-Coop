@@ -2,6 +2,9 @@
 // Pass "fg" to exercise a hidden swap chain.
 #include "../../engine/src/Layers/RayLinkFsr/Temporal.h"
 #include "../../engine/src/Layers/RayLinkFsr/Settings.h"
+#ifdef RAYLINK_INTEL
+#include "../../engine/src/Layers/RayLinkFsr/XeFrameGeneration.h"
+#endif
 #include "../../engine/src/Layers/xrRenderDX12/Scene/Context.h"
 #include <wrl/client.h>
 #include <cstdio>
@@ -16,12 +19,16 @@ using namespace dx12::scene;
 static const char* lastMessage{};
 int main(int argc, char** argv)
 {
-    const bool fg = argc > 1 && !std::strcmp(argv[1], "fg");
-    const bool warp = argc > 1 && !std::strcmp(argv[1], "warp");
-    const bool missing = argc > 1 && !std::strcmp(argv[1], "missing");
-    for (unsigned scale = 0; scale <= 2; ++scale)
+    const bool intel = argc > 1 && !std::strcmp(argv[1], "xess");
+    const int modeIndex = intel ? 2 : 1;
+    const char* modeArg = argc > modeIndex ? argv[modeIndex] : "";
+    const bool fg = !std::strcmp(modeArg, "fg");
+    const bool fgMissing = !std::strcmp(modeArg, "fg-missing");
+    const bool warp = !std::strcmp(modeArg, "warp");
+    const bool missing = !std::strcmp(modeArg, "missing");
+    for (unsigned scale = Off; scale <= Xess; ++scale)
     {
-        for (unsigned generate = 0; generate <= 2; ++generate)
+        for (unsigned generate = Off; generate <= Xess; ++generate)
         {
             upscaler = scale;
             framegen = generate;
@@ -35,7 +42,7 @@ int main(int argc, char** argv)
     camera.farPlane = 400;
     camera.verticalFov = 1.f;
     camera.milliseconds = 16.f;
-    for (int i = 0; i < 16; i += 5) camera.viewProjection[i] = 1;
+    for (int i = 0; i < 16; i += 5) camera.viewProjection[i] = camera.view[i] = camera.projection[i] = 1;
     Camera next = camera;
     ++next.frame;
     REQUIRE(!CameraCut(camera, next));
@@ -57,7 +64,7 @@ int main(int argc, char** argv)
     ComPtr<IDXGIFactory4> factory;
     DX(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
     ComPtr<IDXGIAdapter> adapter;
-    if (warp || missing) DX(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
+    if (warp || (missing && !intel)) DX(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
     ComPtr<ID3D12Device> device;
     DX(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
     ComPtr<IDXGIAdapter1> selected;
@@ -73,16 +80,18 @@ int main(int argc, char** argv)
     DX(rec.Initialize(device.Get(), queue.Get()));
     Context context(rec);
     DX(context.Initialize());
+    UpdateXeSSAvailability(device.Get());
+    REQUIRE(!intel || xessAvailable == (!missing && !warp));
     auto* scene = &context;
     auto* ctx = &context;
     constexpr DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
     constexpr unsigned w = 960, h = 540;
     HWND window{};
     ComPtr<IDXGISwapChain4> chain;
-    if (fg)
+    if (fg || fgMissing)
     {
-        framegen = Fsr;
-        window = CreateWindowW(L"STATIC", L"FidelityFX test", WS_OVERLAPPEDWINDOW, 0, 0, w, h,
+        framegen = intel ? Xess : Fsr;
+        window = CreateWindowW(L"STATIC", L"RayLink frame generation test", WS_OVERLAPPEDWINDOW, 0, 0, w, h,
             nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         REQUIRE(window);
         DXGI_SWAP_CHAIN_DESC1 swap{};
@@ -93,11 +102,49 @@ int main(int argc, char** argv)
         swap.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         swap.BufferCount = 2;
         swap.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        if (intel) swap.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         DXGI_SWAP_CHAIN_FULLSCREEN_DESC full{};
         full.Windowed = TRUE;
-        REQUIRE(CreateSwapChain(factory.Get(), window, swap, &full, queue.Get(), &chain));
+        if (intel)
+        {
+            const HRESULT result = CreateXeSSSwapChain(factory.Get(), window, swap, &full, queue.Get(), &chain);
+            if (fgMissing)
+            {
+                REQUIRE(result == S_FALSE && !chain && !xessFgAvailable);
+                DX(Shutdown());
+                DestroyWindow(window);
+                return 0;
+            }
+            REQUIRE(result == S_OK);
+            DX(chain->SetMaximumFrameLatency(2));
+            HANDLE first = chain->GetFrameLatencyWaitableObject();
+            HANDLE second = chain->GetFrameLatencyWaitableObject();
+            REQUIRE(first && second && first != second);
+            CloseHandle(first);
+            CloseHandle(second);
+        }
+        else REQUIRE(CreateSwapChain(factory.Get(), window, swap, &full, queue.Get(), &chain));
         REQUIRE(chain);
     }
+    const auto startIntelFrame = [&]
+    {
+#ifdef RAYLINK_INTEL
+        if (intel && fg)
+        {
+            RayLinkXe::Generation::SimulationStart();
+            RayLinkXe::Generation::SimulationEnd();
+            RayLinkXe::Generation::RenderStart();
+        }
+#endif
+    };
+    const auto presentFrame = [&]
+    {
+        const HRESULT begin = BeforeSwapPresent(0);
+        if (FAILED(begin)) return begin;
+        const HRESULT result = chain->Present(intel ? 1 : 0, 0);
+        AfterSwapPresent(result, 0);
+        return result;
+    };
     D3D11_TEXTURE2D_DESC texture{};
     texture.Width = w;
     texture.Height = h;
@@ -124,13 +171,14 @@ int main(int argc, char** argv)
     {
         const auto initial = GeneratedFrameDispatches();
         quality = mode;
-        upscaler = !fg || mode != 0 ? Fsr : Off;
+        upscaler = !fg || mode != 0 ? (intel ? Xess : Fsr) : Off;
         auto t = Initialize(scene, w, h, format,
             [](const char* message) { lastMessage = message; std::puts(message); });
         if (missing || warp)
         {
             REQUIRE(!t.color && !upscaleActive && lastMessage);
-            REQUIRE(std::strstr(lastMessage, missing ? "runtime unavailable" : "hardware adapter"));
+            REQUIRE(std::strstr(lastMessage, intel ? "XeSS runtime or device unavailable" :
+                (missing ? "runtime unavailable" : "hardware adapter")));
             DX(Shutdown());
             return 0;
         }
@@ -140,10 +188,13 @@ int main(int argc, char** argv)
         float previousX{}, previousY{};
         for (int i = 0; i < 5; ++i)
         {
+            startIntelFrame();
             ++camera.frame;
+            if (intel && fg && i == 2) camera.position[0] += 10;
             float x, y;
             DX(PrepareScene());
             Start(camera, x, y);
+            if (intel && fg && i == 2) REQUIRE(HistoryReset());
             if (i && upscaler) REQUIRE(x != previousX || y != previousY);
             previousX = x;
             previousY = y;
@@ -171,9 +222,10 @@ int main(int argc, char** argv)
             }
             REQUIRE(upscaleActive == upscaler);
             DX(BeforePresent());
+            if (intel && !fg) REQUIRE(generationActive == Off);
             if (fg)
             {
-                if (i) REQUIRE(generationActive);
+                if (i && !intel) REQUIRE(generationActive);
                 if (i > 1) REQUIRE(proxyWaitUs == 0);
                 ComPtr<ID3D12Resource> buffer;
                 DX(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&buffer)));
@@ -190,7 +242,7 @@ int main(int argc, char** argv)
             std::printf("frame %d rgb %u %u %u jitter %.3f %.3f\n", i, pixel[0], pixel[1], pixel[2], x, y);
             REQUIRE(pixel[0] > pixel[1] && pixel[1] > pixel[2]);
             ctx->Unmap(readback.Get(), 0);
-            if (fg) DX(chain->Present(0, 0));
+            if (fg) DX(presentFrame());
         }
         if (fg)
         {
@@ -199,6 +251,7 @@ int main(int argc, char** argv)
             ComPtr<ID3D12Resource> colors[8];
             for (unsigned i = 0; i < 8; ++i)
             {
+                startIntelFrame();
                 ++camera.frame;
                 float x, y;
                 DX(PrepareScene());
@@ -209,7 +262,7 @@ int main(int argc, char** argv)
                 REQUIRE(Resolve(target.Get(), true));
                 REQUIRE(ResolveDepth(depthTarget.Get(), true));
                 DX(BeforePresent());
-                REQUIRE(generationActive && proxyWaitUs == 0);
+                if (!intel) REQUIRE(generationActive && proxyWaitUs == 0);
                 ComPtr<ID3D12Resource> buffer;
                 DX(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&buffer)));
                 ComPtr<Image> back;
@@ -218,7 +271,7 @@ int main(int argc, char** argv)
                 DX(back->Surface().Readback(rec.Frames(), 0, &colors[i]));
                 DX(back->Surface().Transition(rec.Frames(), D3D12_RESOURCE_STATE_PRESENT));
                 DX(rec.Submit(false));
-                DX(chain->Present(0, 0));
+                DX(presentFrame());
             }
             DX(rec.Frames().WaitIdle());
             for (unsigned i = 0; i < 8; ++i)
@@ -249,6 +302,20 @@ int main(int argc, char** argv)
         DX(ctx->Unmap(readback.Get(), 0));
         DX(BeforePresent());
         REQUIRE(!generationActive);
+        if (intel && fg)
+        {
+            const auto beforeMenu = GeneratedFrameDispatches();
+            startIntelFrame();
+            ComPtr<ID3D12Resource> buffer;
+            DX(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&buffer)));
+            ComPtr<Image> back;
+            DX(scene->Attach(buffer.Get(), D3D12_RESOURCE_STATE_PRESENT, &back));
+            DX(ctx->CopyResource(back.Get(), display.Get()));
+            DX(back->Surface().Transition(rec.Frames(), D3D12_RESOURCE_STATE_PRESENT));
+            DX(rec.Submit(false));
+            DX(presentFrame());
+            REQUIRE(GeneratedFrameDispatches() == beforeMenu && generationActive == Off);
+        }
         // A second menu output can skip PrepareScene entirely.
         proxyWaitUs = 123;
         DX(BeforePresent());
@@ -263,7 +330,10 @@ int main(int argc, char** argv)
         DX(rec.Submit(true));
         DX(BeforeResize());
         if (fg && mode == 0)
+        {
+            if (intel) DX(chain->ResizeBuffers(2, w + 32, h + 24, format, 0));
             DX(chain->ResizeBuffers(2, w, h, format, 0));
+        }
     }
     chain.Reset();
     DX(Shutdown());

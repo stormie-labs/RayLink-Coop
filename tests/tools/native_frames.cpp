@@ -3,6 +3,7 @@
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 using Microsoft::WRL::ComPtr;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
 #define OK(x) CHECK(SUCCEEDED(x))
@@ -195,8 +196,52 @@ int main()
     output->Unmap(0, nullptr);
     CHECK(frames.LastGpuMs() > 0 && frames.LastWaitMs() >= 0);
     std::printf("GPU %.6f ms, wait %.6f ms\n", frames.LastGpuMs(), frames.LastWaitMs());
+
+    using dx12::native::FenceWait;
+    ComPtr<ID3D12Fence> gate;
+    OK(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate)));
+    UINT64 gateValue = 0;
+    const auto testWait = [&](FenceWait reason)
+    {
+        OK(frames.Begin(0));
+        OK(queue->Wait(gate.Get(), ++gateValue));
+        OK(frames.Submit());
+        const auto before = frames.WaitTotals();
+        {
+            std::thread release([fence = gate.Get(), gateValue] {
+                Sleep(100);
+                OK(fence->Signal(gateValue));
+            });
+            switch (reason)
+            {
+            case FenceWait::Allocator: OK(frames.Begin(0)); break;
+            case FenceWait::Readback: OK(frames.WaitFor(frames.LastSubmission(), reason)); break;
+            case FenceWait::Synchronize: OK(frames.WaitFor(frames.LastSubmission())); break;
+            case FenceWait::Drain: OK(frames.WaitIdle()); break;
+            default: std::abort();
+            }
+            release.join();
+        }
+        const auto after = frames.WaitTotals();
+        for (UINT i = 0; i < static_cast<UINT>(FenceWait::Count); ++i)
+        {
+            const auto group = static_cast<FenceWait>(i);
+            CHECK(after.For(group).calls == before.For(group).calls + (group == reason ? 1 : 0));
+        }
+        CHECK(after.For(reason).milliseconds > before.For(reason).milliseconds);
+        if (reason == FenceWait::Allocator) OK(frames.Discard());
+    };
+    for (auto reason : {FenceWait::Allocator, FenceWait::Readback, FenceWait::Synchronize, FenceWait::Drain})
+        testWait(reason);
+    const auto afterWaits = frames.WaitTotals();
+    CHECK(frames.CompletedSubmission() >= frames.LastSubmission());
+    OK(frames.WaitFor(frames.LastSubmission()));
+    CHECK(!frames.LastWaitMs());
+    CHECK(frames.WaitTotals().For(FenceWait::Synchronize).calls == afterWaits.For(FenceWait::Synchronize).calls);
+
     OK(frames.Initialize(device.Get(), queue.Get(), 1));
     CHECK(!frames.LastPasses().submission);
+    CHECK(!frames.WaitTotals().For(FenceWait::Allocator).calls);
     OK(frames.Begin(0));
     OK(frames.Submit());
     ComPtr<ID3D12Device5> removable;

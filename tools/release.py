@@ -483,6 +483,7 @@ def write_parts(stage: str) -> int:
 
 DUAL_RENDERER_BUILD = 75
 SDK_MANIFEST = "engine/src/Layers/RayLinkFsr/sdk.json"
+INTEL_MANIFEST = "engine/src/Layers/RayLinkFsr/intel-sdk.json"
 NV_MANIFEST = "engine/src/Layers/RayLinkNv/sdk.json"
 NV_TEXT_ROOT = "packaging/nvidia/gamedata"
 NV_TEXT = {f"{CORE_PART}/gamedata/{rel}": f"{NV_TEXT_ROOT}/{rel}"
@@ -491,6 +492,12 @@ SDK_RUNTIME = {
     "amd_fidelityfx_dx12.dll": "PrebuiltSignedDLL/amd_fidelityfx_dx12.dll",
     "FidelityFX-AMD-LICENSE.txt": "LICENSE.txt",
     "FidelityFX-Microsoft-LICENSE.txt": "sdk/include/FidelityFX/host/backends/dx12/license.txt",
+}
+INTEL_RUNTIME = {
+    "libxess.dll": "bin/libxess.dll",
+    "libxess_fg.dll": "bin/libxess_fg.dll",
+    "libxell.dll": "bin/libxell.dll",
+    "XeSS-INTEL-LICENSE.txt": "LICENSE.txt",
 }
 
 
@@ -503,6 +510,7 @@ def renderer_payload(root: pathlib.Path, build: int, engine_head: str = "", *,
     outputs = {"DX11": check_gates.CI_EXE, "DX12": check_gates.CI_DX12_NV_EXE if nvidia else check_gates.CI_DX12_EXE}
     folder = ci.joinpath(*check_gates.CI_EXE).parent
     files = {}
+    runtimes = {SDK_MANIFEST: SDK_RUNTIME}
     try:
         for api, output in outputs.items():
             path = ci.joinpath(*output)
@@ -514,6 +522,10 @@ def renderer_payload(root: pathlib.Path, build: int, engine_head: str = "", *,
                 raise Refused(f"{path.name}: expected only the {api} renderer marker")
             if (b"RayLink NVIDIA Streamline" in data) != (api == "DX12" and nvidia):
                 raise Refused(f"{path.name}: wrong NVIDIA build marker for the selected package")
+            if check_gates.XESS_EXE_MARKER in data:
+                if api != "DX12":
+                    raise Refused(f"{path.name}: unexpected XeSS build marker")
+                runtimes[INTEL_MANIFEST] = INTEL_RUNTIME
             check_exe_stamp(names_for("dev", str(build)), data)
             digest = sha256(data)
             if engine_head:
@@ -523,13 +535,14 @@ def renderer_payload(root: pathlib.Path, build: int, engine_head: str = "", *,
                 if check_gates.sha256_of(path) != digest:
                     raise Refused(f"{path.name} changed during verification")
             files[EXE_NAME if api == "DX11" else DX12_NAME] = (path, digest)
-        pins = json.loads((root / SDK_MANIFEST).read_text(encoding="utf-8-sig"))["files"]
-        for name, key in SDK_RUNTIME.items():
-            path = folder / name
-            digest = sha256(path.read_bytes())
-            if pins[key] != digest:
-                raise Refused(f"{name}: SHA-256 differs from {SDK_MANIFEST}")
-            files[name] = (path, digest)
+        for manifest, entries in runtimes.items():
+            pins = json.loads((root / manifest).read_text(encoding="utf-8-sig"))["files"]
+            for name, key in entries.items():
+                path = folder / name
+                digest = sha256(path.read_bytes())
+                if pins[key] != digest:
+                    raise Refused(f"{name}: SHA-256 differs from {manifest}")
+                files[name] = (path, digest)
         if nvidia:
             # Acquire.ps1 verifies NVIDIA's Authenticode signatures and pins these exact production
             # bytes. Keep the private directory intact, including every accompanying license.

@@ -679,6 +679,21 @@
 	<string id="st_coop_dbg_fav_on">
 		<text>В избранном</text>
 	</string>
+	<string id="st_coop_dbg_addon_scope">
+		<text>Оптика и варианты</text>
+	</string>
+	<string id="st_coop_dbg_addon_launcher">
+		<text>Подствольные</text>
+	</string>
+	<string id="st_coop_dbg_addon_silencer">
+		<text>Дульные</text>
+	</string>
+	<string id="st_coop_dbg_err_addon_invalid">
+		<text>Выбранные обвесы несовместимы или недоступны</text>
+	</string>
+	<string id="st_coop_dbg_err_addon_inventory">
+		<text>Предмет с обвесами можно выдать только в инвентарь</text>
+	</string>
 	<string id="st_coop_dbg_cat_all">
 		<text>Все</text>
 	</string>
@@ -777,5 +792,119 @@
 	</string>
 	<string id="st_coop_dbg_help_window">
 		<text>Окно: двигается за заголовок, размер меняется за края и угол; «Вид» справа вверху: прозрачность, размытие, плотность и вопросы перед разрушительным. Всё хранится только на этом компьютере. Пока окно открыто, клавиши работают только в нём: игра и её привязки клавиш получают их снова после закрытия.</text>
+	</string>
+	<string id="st_coop_dbg_a_profile">
+		<text>Персонаж</text>
+	</string>
+	<string id="st_coop_dbg_profile_faction">
+		<text>Своя группировка</text>
+	</string>
+	<string id="st_coop_dbg_profile_goodwill">
+		<text>Отношение выбранной группировки к вам</text>
+	</string>
+	<string id="st_coop_dbg_profile_rank">
+		<text>Ранг</text>
+	</string>
+	<string id="st_coop_dbg_profile_reputation">
+		<text>Личная репутация</text>
+	</string>
+	<string id="st_coop_dbg_profile_apply">
+		<text>Задать</text>
+	</string>
+	<string id="st_coop_dbg_profile_join">
+		<text>Сменить группировку</text>
+	</string>
+	<string id="st_coop_dbg_profile_current">
+		<text>Сейчас  %s     Выбрано  %s</text>
+	</string>
+	<string id="st_coop_dbg_profile_value">
+		<text>%s   ·   %d</text>
+	</string>
+	<string id="st_coop_dbg_profile_range">
+		<text>Введите целое число от %d до %d</text>
+	</string>
+	<string id="st_coop_dbg_done_rank">
+		<text>Изменение ранга одобрено</text>
+	</string>
+	<string id="st_coop_dbg_done_reputation">
+		<text>Изменение репутации одобрено</text>
+	</string>
+	<string id="st_coop_dbg_done_goodwill">
+		<text>Личное отношение группировки изменено</text>
+	</string>
+	<string id="st_coop_dbg_done_faction">
+		<text>Своя группировка изменена</text>
+	</string>
+	<string id="st_coop_dbg_dest_base">
+		<text>База</text>
+	</string>
+	<string id="st_coop_dbg_dest_camp">
+		<text>Лагерь</text>
+	</string>
+	<string id="st_coop_dbg_dest_smart">
+		<text>Смарт-террейн</text>
+	</string>
+	<string id="st_coop_dbg_dest_start">
+		<text>Точка старта</text>
+	</string>
+	<string id="st_coop_dbg_dest_exit">
+		<text>Переход</text>
+	</string>
+	<string id="st_coop_dbg_dest_from">
+		<text>Переход из локации «%s»</text>
+	</string>
+	<string id="st_coop_dbg_dest_loading">
+		<text>Загружаем точки…</text>
+	</string>
+	<string id="st_coop_dbg_dest_empty">
+		<text>На этой карте нет доступных точек.</text>
+	</string>
+	<string id="st_coop_dbg_dest_issued">
+		<text>Запрошено перемещение в выбранную точку.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unavailable">
+		<text>Сейчас переместиться нельзя.</text>
+	</string>
+	<string id="st_coop_dbg_dest_blocked">
+		<text>У точки нет свободного места на земле. Выбери другую.</text>
+	</string>
+	<string id="st_coop_dbg_dest_arrived">
+		<text>Ты прибыл в выбранную точку.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unconfirmed">
+		<text>Прибытие в выбранную точку не подтверждено.</text>
+	</string>
+	<string id="st_coop_dbg_dest_voting">
+		<text>Переход запрошен. Ожидается решение сервера.</text>
+	</string>
+	<string id="st_coop_dbg_err_trip_host">
+		<text>Начать совместный переход в выбранную точку может только хост.</text>
+	</string>
+	<string id="st_coop_dbg_err_bad_destination">
+		<text>Эта точка больше недоступна на выбранной карте.</text>
+	</string>
+	<string id="st_coop_dbg_pick_back">
+		<text>Назад</text>
+	</string>
+	<string id="st_coop_dbg_pick_clear">
+		<text>Сбросить</text>
+	</string>
+	<string id="st_coop_dbg_pick_default">
+		<text>Обычный переход</text>
+	</string>
+	<string id="st_coop_dbg_pick_plain">
+		<text>Без обвесов</text>
+	</string>
+	<string id="st_coop_dbg_pick_go">
+		<text>К точке</text>
+	</string>
+	<string id="st_coop_dbg_pick_issue">
+		<text>Выдать с обвесами</text>
+	</string>
+	<string id="st_coop_dbg_pick_travel">
+		<text>Точка назначения</text>
+	</string>
+	<string id="st_coop_dbg_pick_addons">
+		<text>Обвесы</text>
 	</string>
 </string_table>

@@ -806,7 +806,7 @@ function Sync-StandGroupBin([string]$Stand, [hashtable]$Spec) {
     New-Item -ItemType Directory -Force -Path $dst | Out-Null
     foreach ($file in Get-ChildItem -LiteralPath $src -File -Force) {
         $target = Join-Path $dst $file.Name
-        if ($file.Name -in @('AnomalyCoopDX11AVX.exe', 'AnomalyCoopDX12AVX.exe', $amd)) {
+        if ($file.Name -in @('AnomalyCoopDX11AVX.exe', 'AnomalyCoopDX12AVX.exe', $amd, 'libxess.dll', 'libxess_fg.dll', 'libxell.dll')) {
             Copy-StandRenderer -From $file.FullName -To $target
         } else {
             Remove-StandFile -Path $target

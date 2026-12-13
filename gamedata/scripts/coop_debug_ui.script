@@ -301,11 +301,13 @@ CATS = {
 local LOWER = {}
 for c = 192, 223 do LOWER[string.char(c)] = string.char(c + 32) end
 LOWER["\168"] = "\184"
-local function lower(s) return (tostring(s or ""):lower():gsub("[\192-\223\168]", LOWER)) end
+function lower(s) return (tostring(s or ""):lower():gsub("[\192-\223\168]", LOWER)) end
 
-local catalog_cache = {}
+local catalog_cache, pending_catalog, prepare_catalog = {}, nil, false
 
-function reset_catalogs() catalog_cache = {} end
+function reset_catalogs()
+	catalog_cache, pending_catalog, prepare_catalog = {}, nil, false
+end
 
 local function ini_str(sec, key)
 	local ok, v = pcall(function() return ini_sys:r_string_ex(sec, key) end)
@@ -317,6 +319,23 @@ local function ini_num(sec, key)
 	local v = ini_str(sec, key)
 	return v and tonumber(v) or nil
 end
+
+function item_icon(sec)
+	local gw, gh = ini_num(sec, "inv_grid_width"), ini_num(sec, "inv_grid_height")
+	if gw and gh and gw > 0 and gh > 0 then
+		return { tex = ini_str(sec, "icons_texture") or "ui\\ui_icon_equipment", x = (ini_num(sec, "inv_grid_x") or 0) * 50,
+			y = (ini_num(sec, "inv_grid_y") or 0) * 50, w = gw * 50, h = gh * 50 }
+	end
+end
+
+-- Most of a large catalog never enters the row pool. Resolve the inventory
+-- grid once on first use, including a missing icon, then leave a plain table.
+local item_row = { __index = function(row, key)
+	if key ~= "icon" then return nil end
+	setmetatable(row, nil)
+	row.icon = item_icon(row.sec)
+	return row.icon
+end }
 
 local function section_class(sec)
 	return ini_str(sec, "kind") or ini_str(sec, "class")
@@ -336,49 +355,72 @@ local function entry(kind, sec, name, cat)
 	return { key = key, kind = kind, sec = sec, name = name, cat = cat, low = lower(name .. " " .. sec), lname = lower(name) }
 end
 
-local function build_world_catalogs()
+local function start_catalog()
 	local items, npc = {}, {}
 	local registry = coop_debug_cmds
 	local item_ok, obj_group = registry.ITEM_CLASSES, registry.OBJECT_CLASSES
 	local banned = blacklisted()
 	local sfind = string.find
-	pcall(function()
-		ini_sys:section_for_each(function(sec)
-			if sfind(sec, "tch_", 1, true) or sfind(sec, "mp_", 1, true) or sfind(sec, "_base", 1, true) or banned(sec) then return false end
-			local class = section_class(sec)
-			if not class then return false end
-			if item_ok[class] then
-				local cat = ITEM_CAT_OF[class] or "other"
-				if cat == "weapons" and (ini_str(sec, "parent_section") or sec) ~= sec then return false end
-				local desc = ini_str(sec, "description")
-				if desc and desc:find("st_dxr_addon_scope_", 1, true) then cat = "addons" end
-				local nid = ini_str(sec, "inv_name_short") or ini_str(sec, "inv_name")
-				local name = nid and coop_util.tr(nid) or sec
-				local e = entry("item", sec, name, cat)
-				local gw, gh = ini_num(sec, "inv_grid_width"), ini_num(sec, "inv_grid_height")
-				if gw and gh and gw > 0 and gh > 0 then
-					e.icon = { tex = ini_str(sec, "icons_texture") or "ui\\ui_icon_equipment", x = (ini_num(sec, "inv_grid_x") or 0) * 50,
-						y = (ini_num(sec, "inv_grid_y") or 0) * 50, w = gw * 50, h = gh * 50 }
-				end
-				items[#items + 1] = e
-			elseif obj_group[class] then
-				local group = obj_group[class]
-				if ini_str(sec, "story_id") then return false end
-				local cat
-				if group == "squad" then
-					if (ini_str(sec, "faction") or ""):find("monster", 1, true) then cat = "squads_mutant"
-					elseif sfind(sec, "sim_squad_", 1, true) then cat = "squads_stalker" end
-				elseif group == "npc" then
-					if class:find("^SM_") then cat = "mutants"
-					elseif (ini_str(sec, "character_profile") or ""):find("sim_default_", 1, true) or ini_str(sec, "species") ~= "human" then cat = "stalkers" end
-				elseif group == "anomaly" then cat = "anomalies"
-				elseif group == "physic" or group == "vehicle" then cat = "objects" end
-				if cat then npc[#npc + 1] = entry("object", sec, sec, cat) end
-			end
-			return false
-		end)
+	local function visit(sec)
+		if sfind(sec, "tch_", 1, true) or sfind(sec, "mp_", 1, true) or sfind(sec, "_base", 1, true) or banned(sec) then return false end
+		local class = section_class(sec)
+		if not class then return false end
+		if item_ok[class] then
+			local cat = ITEM_CAT_OF[class] or "other"
+			if cat == "weapons" and (ini_str(sec, "parent_section") or sec) ~= sec then return false end
+			local desc = ini_str(sec, "description")
+			if desc and desc:find("st_dxr_addon_scope_", 1, true) then cat = "addons" end
+			local nid = ini_str(sec, "inv_name_short") or ini_str(sec, "inv_name")
+			local name = nid and coop_util.tr(nid) or sec
+			local e = entry("item", sec, name, cat)
+			items[#items + 1] = setmetatable(e, item_row)
+		elseif obj_group[class] then
+			local group = obj_group[class]
+			if ini_str(sec, "story_id") then return false end
+			local cat
+			if group == "squad" then
+				if (ini_str(sec, "faction") or ""):find("monster", 1, true) then cat = "squads_mutant"
+				elseif sfind(sec, "sim_squad_", 1, true) then cat = "squads_stalker" end
+			elseif group == "npc" then
+				if class:find("^SM_") then cat = "mutants"
+				elseif (ini_str(sec, "character_profile") or ""):find("sim_default_", 1, true) or ini_str(sec, "species") ~= "human" then cat = "stalkers" end
+			elseif group == "anomaly" then cat = "anomalies"
+			elseif group == "physic" or group == "vehicle" then cat = "objects" end
+			if cat then npc[#npc + 1] = entry("object", sec, sec, cat) end
+		end
+		return false
+	end
+	-- section_for_each is a single native call. Only copy names there;
+	-- all configuration, translation and category work can be split up.
+	local names = {}
+	ini_sys:section_for_each(function(sec)
+		names[#names + 1] = sec
+		return false
 	end)
-	catalog_cache.items, catalog_cache.npc = items, npc
+	return { names = names, index = 1, items = items, npc = npc, visit = visit }
+end
+
+-- Publish both lists together. An immediate user request finishes the same
+-- scan synchronously instead of returning partial search results.
+local function advance_catalog(limit)
+	local job = pending_catalog or start_catalog()
+	local last = min(#job.names, job.index + limit - 1)
+	for i = job.index, last do job.visit(job.names[i]) end
+	job.index = last + 1
+	if last < #job.names then
+		pending_catalog = job
+	else
+		catalog_cache.items, catalog_cache.npc = job.items, job.npc
+		pending_catalog, prepare_catalog = nil, false
+	end
+end
+
+local function build_world_catalogs(limit)
+	local ok, err = pcall(advance_catalog, limit or math.huge)
+	if not ok then
+		pending_catalog, prepare_catalog = nil, false
+		log("! catalog scan stopped: %s", tostring(err))
+	end
 end
 
 local function build_levels()
@@ -649,8 +691,15 @@ function UICoopDebug:ShowBtn(b, on)
 end
 
 -- the width a button wants for its text
+-- Stage coordinates fit the narrower axis. Menu glyphs, however, scale
+-- with screen height. Reserve the difference on 4:3 and 16:10 displays.
+function UICoopDebug:TextW(label, font)
+	local L = self.ui.L
+	return text_w(label, font) * max(1, L.H / (L.dh * L.s))
+end
+
 function UICoopDebug:BtnW(b, least)
-	return button_w(b.label, self.D.font, least or 40, b.kind == "chip" and 14 or 22)
+	return max(least or 40, ceil(self:TextW(b.label, self.D.font) + (b.kind == "chip" and 14 or 22)))
 end
 
 function UICoopDebug:Label(parent, style_font, style_color, align)
@@ -749,13 +798,14 @@ function UICoopDebug:LayoutTitle(w)
 	x = x - GAP - gw
 	self:PlaceBtn(self.gear, x, y, gw, h)
 	if self.toggle then
-		local tw = max(button_w(coop_util.tr("st_coop_dbg_btn_off"), D.font), button_w(coop_util.tr("st_coop_dbg_btn_on"), D.font), button_w(coop_util.tr("st_coop_dbg_btn_wait"), D.font))
+		local tw = ceil(max(self:TextW(coop_util.tr("st_coop_dbg_btn_off"), D.font),
+			self:TextW(coop_util.tr("st_coop_dbg_btn_on"), D.font), self:TextW(coop_util.tr("st_coop_dbg_btn_wait"), D.font)) + 22)
 		x = x - GAP - tw
 		self:PlaceBtn(self.toggle, x, y, tw, h)
 	end
 	self.title_drag_w = x - 4
 	-- the title, then a short state with its dot: no long line to cut; how to turn debug on is in Help
-	local tw = min(text_w(self.title:GetText(), "small") + 8, max(60, x - 200))
+	local tw = min(self:TextW(self.title:GetText(), "small") + 14, max(60, x - 200))
 	ui:place(self.title, 14, 0, tw, TITLE_H)
 	ui:place(self.state_dot, 14 + tw + 10, floor(TITLE_H / 2) - 3, 6, 6)
 	ui:place(self.state_text, 14 + tw + 22, 0, max(20, x - (14 + tw + 22) - 8), TITLE_H)
@@ -821,7 +871,13 @@ function UICoopDebug:LayoutTabs()
 end
 
 function UICoopDebug:select_page(id)
+	if self.page == "me" and id ~= "me" and self.profile then coop_debug_profile_ui.leave(self) end
 	if not self:has_page(id) then return end
+	local old = self:CurrentList()
+	if old and old.pid ~= id then
+		old.edit:CaptureFocus(false)
+		coop_debug_picker.collapse(self, old)
+	end
 	self.page = id
 	self.S.page = id
 	for _, t in ipairs(self.tabs) do
@@ -1198,6 +1254,7 @@ function UICoopDebug:LayoutCatalog(L, w, h)
 	ui:place(L.empty, 10, y + 6, lw - 20, D.row)
 	-- the details pane
 	local dx = lw + GAP * 2
+	L.header_count = #self.placed[pid]
 	L.dbox = { x = dx, y = 0, w = dw, h = h }
 	ui:place(L.d_bg, dx, 0, dw, h)
 	self:BindCatalog(L)
@@ -1265,25 +1322,41 @@ function UICoopDebug:BindDetails(L)
 	local ui, D = self.ui, self.D
 	local pid = L.pid
 	local d = L.dbox
+	-- A filter change or scroll rebinds the details without a new LayoutPage.
+	-- Keep only the toolbar bounds from LayoutCatalog before placing the rest.
+	local placed = self.placed[pid]
+	for i = #placed, L.header_count + 1, -1 do placed[i] = nil end
 	local e = L.sel
 	local has = e ~= nil
+	local go_text = has and e.kind == "level" and coop_util.tr("st_coop_dbg_level_go_btn") or coop_util.tr("st_coop_dbg_spawn_go")
+	self:SetBtnText(L.go, go_text)
+	self:ShowBtn(L.go, has)
+	local picker = coop_debug_picker.bind(self, L)
+	local details = has and not (picker and L.picker.open)
 	L.pick_hint:Show(not has)
 	ui:place(L.pick_hint, d.x + 12, d.y + 12, d.w - 24, 40)
-	for _, w in ipairs({ L.d_name, L.d_sec, L.d_cat, L.d_count_h, L.d_where_h }) do w:Show(has) end
-	local show_n = has and e.kind == "item"
-	local show_at = has and e.kind ~= "level"
+	local show_n = details and e.kind == "item"
+	local show_at = details and e.kind ~= "level"
 	for _, b in ipairs(L.counts) do self:ShowBtn(b, show_n) end
 	for _, b in ipairs(L.where) do self:ShowBtn(b, show_at and not (e.kind == "object" and b.at == "inv")) end
-	self:ShowBtn(L.go, has)
-	self:ShowBtn(L.fav, has)
-	L.d_count_h:Show(show_n)
-	L.d_where_h:Show(show_at)
-	if not has then L.d_icon:Show(false) return end
+	self:ShowBtn(L.fav, details)
 	local x, y, w = d.x + 12, d.y + 12, d.w - 24
-	local ih = e.icon and min(120, floor(w * e.icon.h / max(1, e.icon.w))) or 0
-	if e.icon then
-		self:SetIcon(L.d_icon, L, "d_icon_tex", e.icon, x, y, w, max(40, ih))
-		y = y + max(40, ih) + 10
+	local gh = D.btn + 4
+	local by = d.y + d.h - 12 - gh - GAP - D.btn
+	local limit = by - GAP - (picker and D.btn + GAP or 0)
+	local controls = (show_n and D.btn + GAP or 0) + (show_at and 2 * D.btn + GAP or 0)
+	local compact = limit - y - controls < 124
+	L.d_count_h:Show(show_n and not compact)
+	L.d_where_h:Show(show_at and not compact)
+	L.d_name:Show(details)
+	L.d_sec:Show(details and not compact)
+	L.d_cat:Show(details and not compact)
+	if not details then L.d_icon:Show(false) return end
+	local room = limit - y - controls - 124
+	if e.icon and room >= 48 then
+		local ih = min(room - 8, 120, max(40, floor(w * e.icon.h / max(1, e.icon.w))))
+		self:SetIcon(L.d_icon, L, "d_icon_tex", e.icon, x, y, w, ih)
+		y = y + ih + 8
 	else
 		L.d_icon:Show(false)
 	end
@@ -1293,41 +1366,38 @@ function UICoopDebug:BindDetails(L)
 	L.d_sec:SetText(e.sec)
 	ui:place(L.d_cat, x, y + 44, w, 20)
 	L.d_cat:SetText(coop_util.tr("st_coop_dbg_cat_" .. e.cat))
-	y = y + 72
+	y = y + (compact and 26 or 72)
 	if show_n then
 		ui:place(L.d_count_h, x, y, w, 20)
-		y = y + 22
-		local items = {}
-		for _, b in ipairs(L.counts) do items[#items + 1] = { w = self:BtnW(b, 34), b = b } end
-		local used = flow(items, w, 4, D.btn)
-		for _, it in ipairs(items) do
-			self:PlaceBtn(it.b, x + it.x, y + it.y, it.fw, D.btn, L.pid)
-			self:SelectBtn(it.b, it.b.n == self.spawn_n)
+		if not compact then y = y + 22 end
+		local step = (w + 4) / #L.counts
+		for i, b in ipairs(L.counts) do
+			self:PlaceBtn(b, x + (i - 1) * step, y, step - 4, D.btn, pid)
+			self:SelectBtn(b, b.n == self.spawn_n)
 		end
-		y = y + used + 10
+		y = y + D.btn + GAP
 	end
 	if show_at then
 		ui:place(L.d_where_h, x, y, w, 20)
-		y = y + 22
-		local items = {}
+		if not compact then y = y + 22 end
 		local at = self.spawn_at
 		if e.kind == "object" and at == "inv" then at = "near" end
+		local items = {}
 		for _, b in ipairs(L.where) do
-			if not (e.kind == "object" and b.at == "inv") then items[#items + 1] = { w = self:BtnW(b, 50), b = b } end
+			if not (e.kind == "object" and b.at == "inv") then items[#items + 1] = b end
 		end
-		local used = flow(items, w, 4, D.btn)
-		for _, it in ipairs(items) do
-			self:PlaceBtn(it.b, x + it.x, y + it.y, it.fw, D.btn, L.pid)
-			self:SelectBtn(it.b, it.b.at == at)
+		local two = #items == 3 and w < 246
+		local step = (w + 4) / (two and 2 or #items)
+		for i, b in ipairs(items) do
+			local first = two and i == 1
+			local col = i - (two and 2 or 1)
+			self:PlaceBtn(b, first and x or x + col * step, first and y or y + (two and D.btn + 4 or 0),
+				first and w or step - 4, D.btn, pid)
+			self:SelectBtn(b, b.at == at)
 		end
-		y = y + used + 14
 	end
-	local go_text = e.kind == "level" and coop_util.tr("st_coop_dbg_level_go_btn") or coop_util.tr("st_coop_dbg_spawn_go")
-	self:SetBtnText(L.go, go_text)
 	self:SetBtnText(L.fav, coop_util.tr(fav_set()[e.key] and "st_coop_dbg_fav_on" or "st_coop_dbg_fav_add"))
 	self:SelectBtn(L.fav, fav_set()[e.key] == true)
-	local gh = D.btn + 4
-	local by = max(y, d.y + d.h - 12 - gh - GAP - D.btn)
 	self:PlaceBtn(L.go, x, by, w, gh, L.pid)
 	self:PlaceBtn(L.fav, x, by + gh + GAP, w, D.btn, L.pid)
 end
@@ -1386,7 +1456,7 @@ function UICoopDebug:OnCatalogGo(pid)
 	local e = L and L.sel
 	if not e then return end
 	if e.kind == "level" then
-		client().run("level", { level = e.sec })
+		client().run("level", { level = e.sec, destination = L.picker and L.picker.destination })
 		return
 	end
 	self.spawn_sec = e.sec
@@ -1395,6 +1465,7 @@ function UICoopDebug:OnCatalogGo(pid)
 		if ctx.at == "inv" then ctx.at = "near" end
 		client().run("spawn_object", ctx)
 	else
+		if L.picker and L.picker.available then ctx.addons = L.picker.chosen end
 		client().run("spawn_item", ctx)
 	end
 end
@@ -1412,6 +1483,7 @@ end
 function UICoopDebug:PollSearch()
 	local L = self:CurrentList()
 	if not (L and L.edit) then return end
+	coop_debug_picker.poll(self, L)
 	local text = safe(function() return L.edit:GetText() end) or ""
 	L.hint:Show(text == "")
 	if text == L.query then return end
@@ -1462,53 +1534,7 @@ end
 -- Me: personal flags, money, teleport to the crosshair or to a player
 -------------------------------------------------------------------------------
 function UICoopDebug:Page_me(p)
-	local ui = self.ui
-	local flags = {}
-	for _, a in ipairs(client().actions_of("me", "flags")) do
-		local r = { id = a.id }
-		r.name = self:Label(p, "small", "text")
-		r.name:SetText(client().label_of(a))
-		r.dot = ui:box(p, 0, 0, 6, 6, "idle")
-		r.state = self:Label(p, "small", "dim")
-		r.btn = self:Btn(p, "btn_act_" .. a.id, "", "ghost", function() self:OnAction(a.id) end)
-		self.actions[a.id] = r.btn
-		self.flag_rows[#self.flag_rows + 1] = r
-		flags[#flags + 1] = { w = button_w(client().label_of(a), "small", 260, 150), place = function(x, y, w, h, vis)
-			ui:place(r.name, x, y, w - 150, h)
-			ui:place(r.dot, x + w - 146, y + floor(h / 2) - 3, 6, 6)
-			ui:place(r.state, x + w - 134, y, 54, h)
-			self:ShowBtn(r.btn, vis)
-			self:PlaceBtn(r.btn, x + w - 76, y, 76, h, vis and "me" or nil)
-		end }
-	end
-	local tp = { { b = self:ActionBtn(p, "tp_point") } }
-	tp[#tp + 1] = { b = self:ActionBtn(p, "unstuck") }
-	-- the other players, by node (the host's numbering of players is the node)
-	local n = 0
-	pcall(function()
-		for _, pl in ipairs(coop.players() or {}) do
-			if not pl.is_self and n < 8 then
-				n = n + 1
-				local i = n
-				self.tp_rows[i] = pl.id
-				tp[#tp + 1] = { b = self:Btn(p, "btn_tp_peer_" .. i, trf("st_coop_dbg_tp_to", tostring(pl.nick)), "ghost",
-					function() self:OnTeleportPeer(i) end) }
-			end
-		end
-	end)
-	if n == 0 then
-		local l = self:Label(p, "small", "faint")
-		l:SetText(coop_util.tr("st_coop_dbg_tp_alone"))
-		tp[#tp + 1] = { w = 240, place = function(x, y, w, h) ui:place(l, x, y, w, h) end }
-	end
-	local quick = self:ActionItems(p, "spawn", "quick")
-	quick[#quick + 1] = { b = self:ActionBtn(p, "workshop") }
-	self:FlowPage("me", {
-		{ head = "st_coop_dbg_g_flags", items = flags },
-		{ head = "st_coop_dbg_g_money", items = self:ActionItems(p, "me", "money") },
-		{ head = "st_coop_dbg_g_tp", items = tp },
-		{ head = "st_coop_dbg_g_quick", items = quick },
-	})
+	self:FlowPage("me", coop_debug_profile_ui.build(self, p, FACTIONS))
 end
 
 -------------------------------------------------------------------------------
@@ -1946,6 +1972,7 @@ function UICoopDebug:BindWorld()
 end
 
 function UICoopDebug:BindMe()
+	coop_debug_profile_ui.refresh(self)
 	for _, r in ipairs(self.flag_rows) do
 		local on = client().flag_on(r.id)
 		r.dot:SetTextureColor(self.ui:color(on and "live" or "idle"))
@@ -2176,7 +2203,11 @@ function UICoopDebug:OnMouse(x, y, action)
 		local d = action == E.WINDOW_MOUSE_WHEEL_UP and -1 or 1
 		local L = self:CurrentList()
 		if L then
-			self:ScrollList(L, d * SCROLL_ROWS)
+			if L.picker and L.picker.open and L.d_bg:IsCursorOverWindow() then
+				coop_debug_picker.scroll(self, L, d * SCROLL_ROWS)
+			else
+				self:ScrollList(L, d * SCROLL_ROWS)
+			end
 			return true
 		end
 		local id = self.page
@@ -2225,7 +2256,7 @@ function UICoopDebug:OnKeyboard(dik, keyboard_action)
 	if pressed and dik == DIK_keys.DIK_ESCAPE then
 		if self.modal then self:CloseModal()
 		elseif self.popover then self:OnSettings()
-		else close() end
+		elseif not coop_debug_picker.collapse(self, self:CurrentList()) then close() end
 		return true
 	end
 	-- F7 belongs to the level: coop_debug_client toggles the window on its release, and the engine calls the level's
@@ -2302,6 +2333,8 @@ end
 function close()
 	local w = win
 	win, GUI = nil, nil
+	local travel = rawget(_G, "coop_debug_travel")
+	if travel then travel.reset() end
 	if w then
 		pcall(function()
 			local S, r = w.S, w.rect
@@ -2316,6 +2349,13 @@ end
 -- The window hidden some other way than close() (the engine hides the top dialog itself, Level_input.cpp 284): its registration
 -- would keep every key bind of the game off. Dropped on the next update; F7 then opens a new window.
 local function actor_on_update()
+	if prepare_catalog then
+		if client().active() and client().state().on and coop_mode.actor_is_player() then
+			build_world_catalogs(384)
+		else
+			pending_catalog, prepare_catalog = nil, false
+		end
+	end
 	if not registered() then return end
 	local w = win
 	if w and safe(function() return w:IsShown() end) == true then return end
@@ -2348,8 +2388,11 @@ end
 
 -- coop_debug_changed: the open window binds the new state in place, or is built again when its pages would differ
 function on_state_changed()
+	local st = client().state()
+	prepare_catalog = st.on and not catalog_cache.items
+	if not prepare_catalog then pending_catalog = nil end
 	if not win then return end
-	local st, operator = client().state(), client().is_operator() or remote_operator()
+	local operator = client().is_operator() or remote_operator()
 	if (st.on == true) ~= win.on or st.known ~= win.st.known or operator ~= win.operator then return reopen(win.page) end
 	win:Refresh()
 end
