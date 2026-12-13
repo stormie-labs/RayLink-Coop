@@ -6,6 +6,7 @@
 //   so the Core's flare cast (coop_world_fx) reads its level without the server's table coop.levels;
 // - A-S6-E-econ2b: the obsolete money::server_balance declaration (its definition went with the old LevelMap path) is gone.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include <fstream>
 #include <sstream>
@@ -141,7 +142,7 @@ TEST(s6_integration_level_money_report_is_bounded)
 	CHECK(money.find("const bool trade = r.u8() != 0;") == std::string::npos);
 	CHECK(money.find("constexpr s64 kMaxLevelMoneyDelta = s64(0xffffffffu);") != std::string::npos);
 	CHECK(money.find("return refuse(author, e.op, wire::kNoObject, journal::Malformed, why);") != std::string::npos);
-	const std::string xfer = engine_file("xrGame/coop/srv/coop_levels_xfer.cpp");
+	const std::string xfer = xfer_sources();
 	REQUIRE(!xfer.empty());
 	CHECK(xfer.find("money::host_adjust(") == std::string::npos);
 }

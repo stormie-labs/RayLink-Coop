@@ -16,6 +16,7 @@
 // Left takes the member home (4).
 // Server mode only; the co-op has no map servers, no journal and no transfers.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include "srv/coop_levels_journal.h"
 
@@ -73,7 +74,7 @@ bool before(std::string_view body, std::string_view first, std::string_view seco
 }
 
 const char* const kAlife = "xrGame/coop/srv/coop_levels_alife.cpp";
-const char* const kXfer = "xrGame/coop/srv/coop_levels_xfer.cpp";
+
 
 struct Up
 {
@@ -151,14 +152,14 @@ TEST(levels_fixa_world_apply_glue)
 // A3, A4 (the map server's side and the world's keeper), A6, A7, A8, A9: srv/coop_levels_xfer.cpp.
 TEST(levels_fixa_xfer_glue)
 {
-	const std::string code = engine_code(kXfer);
+	const std::string code = xfer_sources();
 	// A3: a batch of a Starting map server's current bridge goes through the acceptance and is answered
 	const auto journal = body_of(code, "void", "host_on_level_journal");
 	REQUIRE(!journal.empty());
-	CHECK(has(journal, "journal::applies_batch_of(g.keeper.connected(from), mapserver::bridge_of(mapserver::level_of_bridge(from)) == from)"));
+	CHECK(has(journal, "journal::applies_batch_of(registry.keeper.connected(from), mapserver::bridge_of(mapserver::level_of_bridge(from)) == from)"));
 	CHECK(before(journal, "journal::applies_batch_of(", "host_apply_fact(from, e, why, m.seq)"));
 	CHECK(before(journal, "host_apply_fact(from, e, why, m.seq)", "net::host_send(from, Msg::LevelJournalAck, w)"));
-	CHECK(!has(journal, "if (!g.keeper.connected(from))\n\t{")); // the old early drop
+	CHECK(!has(journal, "if (!registry.keeper.connected(from))\n\t{")); // the old early drop
 	// A4: the map server adopts at the Left hook, again at the flush (a squad flushed only now), drops its own hold at a Joined into
 	// a squad it writes, and undoes an adoption whose Left goes after a death or a release
 	CHECK(has(body_of(code, "void", "up_member"), "client_adopt_left(squad, member, mgr().now_ms())"));
@@ -170,8 +171,8 @@ TEST(levels_fixa_xfer_glue)
 	CHECK(has(flush, "client_adopt_left(u.a, u.b, mgr().now_ms())"));
 	CHECK(before(body_of(code, "void", "up_died"), "if (p.before_left)", "client_unadopt(victim)"));
 	CHECK(before(body_of(code, "void", "xfer_on_released"), "if (p.before_left)", "client_unadopt(local_id)"));
-	CHECK(has(body_of(code, "bool", "host_adopt_member"), "g.keeper.adopt(member, squad, u32(bridge), state)"));
-	CHECK(has(body_of(code, "void", "host_member_joined"), "g.keeper.drop_own(member, u32(bridge), mgr().now_ms())"));
+	CHECK(has(body_of(code, "bool", "host_adopt_member"), "registry.keeper.adopt(member, squad, u32(bridge), state)"));
+	CHECK(has(body_of(code, "void", "host_member_joined"), "registry.keeper.drop_own(member, u32(bridge), mgr().now_ms())"));
 	// A6: the writer rule's question under the lock, of a holder of this world; the repair asks the holder itself. Fix round 2
 	// (verifier finding 3): also while it hands everything back, a unit on its way home is its until the world's Ack (W1.3), as the
 	// world's keeper says: the hand-back stops the switch vote and the scheduler only
@@ -187,7 +188,7 @@ TEST(levels_fixa_xfer_glue)
 	// A7: xfer_born
 	const auto born = body_of(code, "bool", "xfer_born");
 	REQUIRE(!born.empty());
-	CHECK(before(born, "xrCriticalSectionGuard guard(g.lock)", "journal::spawn_queued(g.up, local_id)"));
+	CHECK(before(born, "xrCriticalSectionGuard guard(g.lock)", "journal::spawn_queued(outbox.up, local_id)"));
 	CHECK(has(born, "holder_writes()"));
 	CHECK(has(born, "transfers(e)"));
 	// A8: the ItemFacts source is the one note_facts recorded, Decider when none
@@ -217,7 +218,7 @@ TEST(levels_fixa_item_facts_source_is_noted_first)
 // under it; a Left or a Joined of a quiet creature (the world never had it) is not journaled.
 TEST(levels_fixa2_a_member_on_its_way_out_is_not_adopted)
 {
-	const std::string code = engine_code(kXfer);
+	const std::string code = xfer_sources();
 	const auto released = body_of(code, "void", "xfer_on_released");
 	REQUIRE(!released.empty());
 	CHECK(before(released, "xrCriticalSectionGuard guard(g.lock)", "g.releasing.released(local_id)"));
@@ -228,11 +229,11 @@ TEST(levels_fixa2_a_member_on_its_way_out_is_not_adopted)
 	CHECK(before(adopt, "journal::adopts_at_left(f)", "g.holder->adopt(id, unit,"));
 	const auto spawned = body_of(code, "void", "up_spawned");
 	CHECK(before(spawned, "g.releasing.spawned(id)", "entities::client_applying()"));
-	CHECK(before(body_of(code, "void", "client_flush_up"), "g.releasing.prune(", "for (const State::Up& u : due)"));
-	CHECK(has(body_of(code, "void", "xfer_reset"), "g.releasing.clear()"));
+	CHECK(before(body_of(code, "void", "client_flush_up"), "g.releasing.prune(", "for (const JournalSender::Up& u : due)"));
+	CHECK(has(body_of(code, "void", "xfer_reset"), "g.reset()") && has(code, "releasing.clear()"));
 	const auto member = body_of(code, "void", "up_member");
-	CHECK(before(member, "g.quiet.count(member)", "g.up.push_back("));
-	CHECK(before(member, "g.up.push_back(", "client_adopt_left(squad, member, mgr().now_ms())"));
+	CHECK(before(member, "g.quiet.count(member)", "outbox.up.push_back("));
+	CHECK(before(member, "outbox.up.push_back(", "client_adopt_left(squad, member, mgr().now_ms())"));
 }
 
 // Findings 2 and 4: the world applies a Left by accept::leave_plan (tests/test_levels_accept.cpp accept_fixa_leave_plan). A member a
@@ -259,8 +260,8 @@ TEST(levels_fixa2_the_world_applies_a_left_by_its_plan)
 	CHECK(!has(unlist, "unregister_member"));
 	CHECK(has(body_of(code, "ApplyVerdict", "host_apply_fact"), "return apply_entry(author, e, why, epoch, Origin::Journal)"));
 	CHECK(has(body_of(code, "ApplyVerdict", "host_apply_heal"), "return apply_entry(author, e, why, epoch, Origin::Heal)"));
-	const std::string xfer = engine_code(kXfer);
+	const std::string xfer = xfer_sources();
 	const auto heal = body_of(xfer, "bool", "host_heal_member");
-	CHECK(has(heal, "host_apply_heal(from, e, why, g.received.last(u32(from)))"));
+	CHECK(has(heal, "host_apply_heal(from, e, why, inbox.received.last(u32(from)))"));
 	CHECK(!has(heal, "host_apply_fact("));
 }

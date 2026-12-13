@@ -898,8 +898,7 @@ TEST(lease_spec_watchdog)
 
 TEST(lease_spec_queued_waits)
 {
-	// N1: the host says the request waits in its budget queue (ReqResult Queued, not final): no watchdog for it - a
-	// second request with its id would queue twice; the host answers when it creates or refuses it.
+	// A queued create has no rollback or new enqueue. A status query keeps the original answer valid.
 	lease::SpecBook book;
 	book.add(600);
 	book.sent(600, 7, 0);
@@ -907,6 +906,8 @@ TEST(lease_spec_queued_waits)
 	CHECK(!book.queued(8)); // no request of ours
 	const lease::SpecBook::Due d = book.due(100 * lease::kAnswerTimeoutMs);
 	CHECK(d.resend.empty() && d.rollback.empty());
+	CHECK((d.query == std::vector<uint16_t>{600}));
+	CHECK(book.due(100 * lease::kAnswerTimeoutMs + 1).query.empty());
 	uint16_t id = 0;
 	CHECK(book.answer(7, true, false, 0, id) == lease::Outcome::Confirmed);
 }

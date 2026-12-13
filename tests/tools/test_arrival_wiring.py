@@ -55,7 +55,8 @@ def test_coop_late_one_carries_the_hosts_point_in_his_mark():
 
 
 def test_server_move_faces_the_point_of_arrival():
-    move = fn(SRV / "coop_srv_join.cpp", "void on_level_move(PeerId from, Reader& r)")
+    from native_slice import definition
+    move = definition(COOP, "void on_level_move(PeerId from, const levels::wire::LevelMoveMsg& m)\n{")
     assert "join::face_arrival(proxy->ID, to_dir);" in move
     assert "proxy->o_Angle = to_dir;" not in move  # the view is o_torso: an o_Angle alone leaves the old one
 

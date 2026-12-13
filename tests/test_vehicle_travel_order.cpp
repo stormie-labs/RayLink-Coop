@@ -135,8 +135,12 @@ TEST(seat_hold_server_move_waits_for_the_release_and_detach)
 	CHECK(hold < out);
 	CHECK(out < sent);
 	const auto holds = section(src, "void client_seat_holds(u64 now)", "\n}");
-	at(holds, "g_load.move_hold.step(vehicles::local_seat_attached(), now)");
-	at(holds, "move_out(g_load.held_move, now)");
+	const size_t seat = at(holds, "const bool seated = vehicles::local_seat_attached()");
+	const size_t ready = at(holds, "inventory_ready(now, !seated)");
+	const size_t detach = at(holds, "g_load.move_hold.step(seated, now)");
+	const size_t late = at(holds, "seated && !inventory_ready(now, true)");
+	const size_t moved = at(holds, "move_out(g_load.held_move, now)");
+	CHECK(seat < ready && ready < detach && detach < late && late < moved);
 	const auto move_out = section(src, "void move_out(const levels::wire::LevelMoveMsg& m, u64 now)", "\n}");
 	at(move_out, "net::client_send(Msg::LevelMove, w)");
 }
