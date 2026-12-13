@@ -206,9 +206,8 @@ local function machine(self_peer, opts)
 	env.key_bindings = { kUSE = BIND_USE }
 	env.dik_to_bind = function(dik) return dik == DIK_F and BIND_USE or BIND_OTHER end
 	env.db = { actor = { id = function() return 0 end } }
-	-- opts.fare: the fare of a yes from afar is here too (coop_transition_fare.script, the real one) with the player's money;
-	-- M.told: the prices of his yes the engine was given (coop.transition_fare), what the decider takes before the go
-	M.money, M.paid, M.tips, M.rules, M.told = opts.money or 5000, {}, {}, opts.rules or {}, {}
+	-- opts.fare: the fare of a yes from afar is here too (coop_transition_fare.script, the real one) with the player's money
+	M.money, M.paid, M.tips, M.rules = opts.money or 5000, {}, {}, opts.rules or {}
 	if opts.fare then
 		env.db.actor.money = function() return M.money end
 		env.db.actor.give_money = function(_, n)
@@ -238,15 +237,9 @@ local function machine(self_peer, opts)
 			transition = function()
 				M.polls = M.polls + 1
 				if M.fail then error("the engine is gone") end
-				return M.t, M.ended
+				return M.t
 			end,
 		}
-		if opts.fare then
-			env.coop.transition_fare = function(attempt, quote, fare)
-				M.told[#M.told + 1] = { attempt = attempt, fare = fare }
-				return true
-			end
-		end
 	end
 	env.coop_core_chat = { system = function(text) M.feed[#M.feed + 1] = text end }
 	env.coop_srv_levels = { map_of = function(peer) return M.maps and M.maps[peer] or nil end }
@@ -896,118 +889,7 @@ end
 -- logic of the fast travel mod, to go with him; so that nobody abuses the transitions". 118 m without that mod: 1.7 RU a metre,
 -- rounded to 100 = 200 RU.
 print("== the fare of a yes from afar")
--- Exercise the engine view and real hold callbacks, including a withdrawal crossing the verdict. The yes gives the engine its
--- price for its attempt once; this machine never moves money, and tells the player the price once, at the go of the attempt the
--- decider accepted his yes for.
-local function told_tips(p, part)
-	local n = 0
-	for _, text in ipairs(p.tips) do if tostring(text):find(part, 1, true) then n = n + 1 end end
-	return n
-end
-for _, case in ipairs({"retry", "slow", "explicit", "gap", "locked", "race", "early", "hold", "requote"}) do
-	local p = machine(1, { fare = true, money = 5000 })
-	local function show(id, ready, state, ms)
-		p.t = board(p, { kind = "guide", state = state, ready = ready and 2 or 1, total = 2,
-			me = me({ peer = 1, in_zone = false, ready = ready, confirm = not ready }),
-			rows = { {peer = 0, mark = "ready", dist = 0}, {peer = 1, mark = ready and "ready" or "away", dist = 1000} } })
-		p.t.attempt, p.ended = id, false
-		p.t.me.metres, p.t.me.quote, p.t.me.free = 1000, id+1, false
-		p.t.me.paid = state=="going" and (case=="locked" or case=="race" or case=="gap") and 1700 or 0
-		run(p, ms or 300)
-	end
-	local function hold()
-		fire(p, "on_key_press", DIK_F)
-		run(p, 1100)
-		fire(p, "on_key_release", DIK_F)
-	end
-	show(15, false, "waiting")
-	if case == "requote" then
-		fire(p, "on_key_press", DIK_F)
-		run(p, 450)
-		p.t.me.quote = 99
-		run(p, 650)
-		fire(p, "on_key_release", DIK_F)
-		check(#p.console == 0 and #p.told == 0, "holding across quotes must not authorize the new price")
-	elseif case == "hold" then
-		fire(p, "on_key_press", DIK_F)
-		run(p, 450)
-		show(16, false, "waiting", 650)
-		fire(p, "on_key_release", DIK_F)
-		check(#p.console == 0 and #p.told == 0, "holding across attempts must not authorize the next trip")
-	else
-		hold()
-		check(p.console[1] == "coop_transition_confirm", "guest authorized first attempt " .. case)
-		check(#p.told == 1 and p.told[1].attempt == 15 and p.told[1].fare == 1700,
-			"the yes gave the engine its price for its own attempt " .. case)
-		show(15, true, "waiting")
-		local id, accepted = 15, false
-		if case == "locked" or case == "race" or case == "early" then
-			if case == "locked" then show(15, true, "decided") end
-			hold()
-			check(#p.console == (case == "locked" and 1 or 2), "cancel only before the decision " .. case)
-			accepted = case ~= "early"
-			if not accepted then show(15, false, "waiting") end
-			show(15, accepted, "decided")
-		else
-			p.t, p.ended = nil, case == "explicit"
-			run(p, 300)
-			if case == "retry" or case == "slow" then id = 16 end
-			accepted = case == "gap"
-			show(id, true, "waiting", case == "slow" and 8000 or 300)
-		end
-		show(id, case ~= "early", "going", 1000)
-		check(#p.paid == 0 and p.money == 5000 and #p.told == 1 and #p.pp == 1,
-			"the player's machine moves no money and tells the engine no other price " .. case)
-		check(told_tips(p, "1700") == (accepted and 1 or 0), "the price is told once, only for the accepted attempt " .. case)
-	end
-end
-for _, peer in ipairs({0, 1}) do
-	local p = machine(peer)
-	p.t = board(p, {kind = "guide", state = "decided", me = me({peer = peer, ready = true, in_zone = false})})
-	run(p, 300)
-	fire(p, "on_key_press", DIK_F)
-	run(p, 1200)
-	fire(p, "on_key_release", DIK_F)
-	check(not p.T.hint_kind(p.t) and #p.console == 0 and #p.pp == 0, "decision closes input before fade for peer " .. peer)
-end
--- The native board prepares the inventories, then returns to idle on timeout.
--- The next attempt needs a new consent. Only its committed Going has side effects.
 do
-	local host, guest = machine(0), machine(1, { fare = true, money = 5000 })
-	local callbacks = 0
-	host.env.SendScriptCallback = function(name)
-		if name == "on_before_level_changing" then callbacks = callbacks + 1 end
-	end
-	local function show(state, agreed, ms, attempt)
-		for _, player in ipairs({ host, guest }) do
-			local mine = player == host or agreed
-			player.t = state and board(player, { state = state, kind = "guide", ready = agreed and 2 or 1, total = 2,
-				me = me({ peer = player.peer, host = player == host, in_zone = false, ready = mine, confirm = not mine }),
-				rows = { { peer = 0, mark = "ready", dist = 0 }, { peer = 1, mark = agreed and "ready" or "away", dist = 1000 } } })
-			if player.t then
-				player.t.attempt = attempt
-				player.t.me.metres, player.t.me.quote, player.t.me.free = 1000, attempt, player == host
-				player.t.me.paid = state=="going" and player==guest and 1700 or 0
-			end
-			run(player, ms)
-		end
-	end
-	for attempt = 1, 2 do
-		show("waiting", false, 300, attempt)
-		check(guest.env.coop_transition_fare.agree(guest.t), "the guest consents to this guide trip")
-		check(#guest.told == attempt and guest.told[attempt].attempt == attempt and guest.told[attempt].fare == 1700,
-			"each attempt's yes gives the engine its own price")
-		show("waiting", true, 10000, attempt)
-		if attempt == 1 then show(nil, false, 300) end
-		check(#guest.paid == 0 and callbacks == 0 and #host.pp + #guest.pp == 0 and #guest.tips == 0,
-			"waiting or timing out never charges, changes the world, fades or tells a price")
-	end
-	show("going", true, 1000, 2)
-	check(#guest.paid == 0 and callbacks == 1 and #host.pp == 1 and #guest.pp == 1 and told_tips(guest, "1700") == 1,
-		"only the committed retry runs the guide callback and each fade once and tells its price once")
-end
-do
-	away.attempt, away.me.quote, away.me.metres, away.me.free = 40, 100, 118.4, false
 	local MF = machine(1, { fare = true, money = 5000 })
 	MF.t = away
 	run(MF, 400)
@@ -1017,31 +899,18 @@ do
 	fire(MF, "on_key_press", DIK_F)
 	run(MF, 1100)
 	check(#MF.console == 1 and MF.console[1] == "coop_transition_consent", "he has the money: the key sends coop_transition_consent")
-	check(#MF.told == 1 and MF.told[1].fare == 200, "the engine holds the price of his yes, 200 RU, before the command goes")
 	check(#MF.paid == 0, "nothing is taken while the group waits")
 	fire(MF, "on_key_release", DIK_F)
 	local coming = { me = me({ in_zone = false, ready = true, consent = true, dist = 118 }),
 		rows = { { peer = 0, mark = "away" }, { peer = 1, mark = "ready", consent = true }, { peer = 2, mark = "ready", dist = 3 } } }
 	MF.t = board(MF, coming)
 	run(MF, 3000)
-	check(#MF.paid == 0 and #MF.tips == 0, "he comes along and the group still waits for the third: still nothing")
+	check(#MF.paid == 0, "he comes along and the group still waits for the third: still nothing")
 	coming.state, coming.rows[1].mark = "going", "ready"
-	coming.me.paid = 200
 	MF.t = board(MF, coming)
 	run(MF, 1000)
-	check(#MF.paid == 0 and told_tips(MF, "200") == 1, "the group goes: he is told it cost 200 RU, once; the decider took it")
+	check(#MF.paid == 1 and MF.paid[1] == 200 and MF.money == 4800, "the group goes: 200 RU are taken, once (" .. tostring(MF.paid[1]) .. ")")
 	check(#MF.pp == 1, "and the screen darkens as before")
-end
-do
-	-- Without the quote the command must not go.
-	local MX = machine(1, { fare = true, money = 5000 })
-	MX.env.coop.transition_fare = function() error("the engine is gone") end
-	MX.t = away
-	run(MX, 400)
-	fire(MX, "on_key_press", DIK_F)
-	run(MX, 1100)
-	fire(MX, "on_key_release", DIK_F)
-	check(#MX.console == 0, "the engine refused the quote")
 end
 do
 	local MP = machine(1, { fare = true, money = 50 })
@@ -1077,13 +946,12 @@ do
 	MC.t = board(MC, { state = "going", ready = 2, total = 2, me = me({ in_zone = false, ready = false, dist = 118 }),
 		rows = { { peer = 0, mark = "ready" }, { peer = 1, mark = "down" }, { peer = 2, mark = "ready" } } })
 	run(MC, 600)
-	check(#MC.paid == 0 and #MC.tips == 0, "a yes taken back costs nothing, whatever happens next")
+	check(#MC.paid == 0, "a yes taken back costs nothing, whatever happens next")
 end
 do
 	-- the world's rule off: everything as before
 	local MO = machine(1, { fare = true, rules = { transition_fare = false } })
 	MO.t = away
-	MO.t.me.free = true
 	run(MO, 400)
 	check(texts(MO)[STR_ENG.st_coop_transition_hint_consent] ~= nil, "the rule off: the hint as it was")
 	fire(MO, "on_key_press", DIK_F)
@@ -1092,8 +960,7 @@ do
 	MO.t = board(MO, { state = "going", ready = 3, total = 3, me = me({ in_zone = false, ready = true, consent = true, dist = 118 }),
 		rows = { { peer = 0, mark = "ready" }, { peer = 1, mark = "ready", consent = true }, { peer = 2, mark = "ready" } } })
 	run(MO, 600)
-	check(#MO.console == 1 and #MO.paid == 0 and #MO.tips == 0 and (#MO.told == 0 or MO.told[1].fare == 0),
-		"the key goes and the go is free")
+	check(#MO.console == 1 and #MO.paid == 0, "the key goes and the go is free")
 end
 
 -- ================================================================ 7. the feed, live

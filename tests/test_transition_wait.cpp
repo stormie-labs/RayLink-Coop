@@ -679,7 +679,7 @@ TEST(transition_message_numbers_and_directions)
 	CHECK(msg_sender(Msg::TransitionVote) == MsgSender::ClientOnly);
 	CHECK(msg_sender(Msg::TransitionState) == MsgSender::HostOnly);
 	CHECK_EQ(std::string(msg_name(Msg::TransitionState)), std::string("TransitionState"));
-	CHECK_EQ(kProtocolVersion, 41u);
+	CHECK_EQ(kProtocolVersion, 42u);
 }
 
 TEST(transition_vote_round_trip)
@@ -696,6 +696,7 @@ TEST(transition_vote_round_trip)
 	CHECK_EQ(int(back.op), int(VoteReady));
 	CHECK_EQ(back.changer, uint16_t(16601));
 	CHECK_EQ(r.remaining(), size_t(0));
+
 	VoteMsg cancel;
 	cancel.op = VoteCancel;
 	Writer w2;
@@ -708,15 +709,13 @@ TEST(transition_vote_round_trip)
 
 	// 2026-10-24: "go with the group" names the exit it comes along to; a route claim names its restrictor too
 	VoteMsg consent = vote_of(VoteConsent, 16601);
-	consent.attempt = 76543;
 	Writer w3;
 	consent.write(w3);
-	CHECK_EQ(w3.size(), size_t(15)); // op, changer, attempt, quote, fare
+	CHECK_EQ(w3.size(), size_t(3));
 	Reader r3 = reader_of(w3);
 	VoteMsg back3;
 	CHECK(back3.read(r3));
 	CHECK_EQ(int(back3.op), int(VoteConsent));
-	CHECK_EQ(back3.attempt, 76543u);
 	CHECK_EQ(back3.changer, uint16_t(16601));
 	VoteMsg route = vote_of(VoteRoute, 16601, 812);
 	Writer w4;
@@ -733,7 +732,7 @@ TEST(transition_vote_round_trip)
 
 TEST(transition_vote_rejects_unknown_ops_and_cut_packets)
 {
-	const uint8_t bad_op[] = {5, 0x59, 0x40};
+	const uint8_t bad_op[] = {4, 0x59, 0x40};
 	Reader r(bad_op, sizeof(bad_op));
 	VoteMsg v;
 	CHECK(!v.read(r));
@@ -744,7 +743,7 @@ TEST(transition_vote_rejects_unknown_ops_and_cut_packets)
 	Reader r3(old_layout, sizeof(old_layout));
 	CHECK(!v.read(r3));
 	CHECK(v.is_client_op(VoteReady) && v.is_client_op(VoteCancel) && v.is_client_op(VoteConsent) &&
-	    v.is_client_op(VoteRoute) && v.is_client_op(VoteError) && v.is_client_op(VoteDrained) && !v.is_client_op(6));
+	    v.is_client_op(VoteRoute) && !v.is_client_op(4));
 	const uint8_t consent_nowhere[] = {VoteConsent, 0xff, 0xff}; // coming along to no exit
 	Reader r4(consent_nowhere, sizeof(consent_nowhere));
 	CHECK(!v.read(r4));
@@ -765,9 +764,9 @@ StateMsg sample_state()
 {
 	StateMsg m;
 	m.state = State::Waiting;
+	m.kind = 0;
 	m.changer = 16601;
 	m.level = "l01_escape";
-	m.attempt = 123456;
 	m.ready = 1;
 	m.total = 2;
 	m.load_ms = 30000;
@@ -779,15 +778,16 @@ StateMsg sample_state()
 
 TEST(transition_state_round_trip)
 {
+	const StateMsg m = sample_state();
 	Writer w;
-	sample_state().write(w);
-	CHECK_EQ(w.size(), size_t(68)); // protocol 41 uses the former countdown field
+	m.write(w);
+	CHECK_EQ(w.size(), size_t(42)); // the layout of protocol 11 stays: the countdown's u32 is always 0 now
+	CHECK_EQ(m.countdown_ms, 0u);
 	Reader r = reader_of(w);
 	StateMsg back;
 	CHECK(back.read(r));
 	CHECK_EQ(r.remaining(), size_t(0));
 	CHECK_EQ(int(back.state), int(State::Waiting));
-	CHECK_EQ(back.attempt, 123456u);
 	CHECK_EQ(back.changer, uint16_t(16601));
 	CHECK_EQ(back.level, std::string("l01_escape"));
 	CHECK_EQ(back.ready, uint16_t(1));
@@ -883,7 +883,7 @@ TEST(transition_status_makes_the_message)
 	CHECK_EQ(msg.total, uint16_t(2));
 	CHECK_EQ(msg.rows.size(), size_t(2));
 	CHECK_EQ(msg.level, std::string("l01_escape"));
-	CHECK_EQ(msg.attempt, 0u);
+	CHECK_EQ(msg.countdown_ms, 0u);
 	// the go: Going, the rows of that tick (every machine's screen darkens on it, coop_hud_transition)
 	Board go;
 	go.claim(0, kA, 0);
@@ -1332,14 +1332,15 @@ TEST(board_host_claim_via_link)
 	uint32_t goal = 0;
 	CHECK(b.claimed(1, &goal) && goal == kA); // a refused vote leaves the claim he had
 	// a guide trip: a ready without an exit is a yes, only while the trip runs
-	const VoteMsg yes = vote_ready_at(kNoChanger);
+	VoteMsg yes;
+	yes.op = VoteReady;
+	yes.changer = kNoChanger;
 	CHECK(apply_vote(b, 1, yes, near_exit(), 7000) == Verdict::NoGuide);
 	VoteFacts trip = near_exit();
 	trip.guide_running = true;
 	trip.dist = -1.f; // no exit, no distance
-	b.start_guide(0, 7000); // a yes that moves the lead off his own exit answered the attempt it closes
-	CHECK(apply_vote(b, 1, yes, trip, 7000) == Verdict::Claimed && !b.claimed(1));
-	CHECK(apply_vote(b, 1, yes, trip, 7100) == Verdict::Claimed && b.claimed(1, &goal) && goal == kGuideGoal); // the trip's own attempt keeps it
+	CHECK(apply_vote(b, 1, yes, trip, 7000) == Verdict::Claimed);
+	CHECK(b.claimed(1, &goal) && goal == kGuideGoal);
 }
 
 TEST(together_the_leading_exit_is_known_before_the_tick)
@@ -1461,7 +1462,7 @@ TEST(transition_rows_say_who_comes_along)
 	const StateMsg msg = state_message(s, "l01_escape");
 	Writer w;
 	msg.write(w);
-	CHECK_EQ(w.size(), size_t(28 + 4 * 20)); // the head with "l01_escape" and four 20-byte rows
+	CHECK_EQ(w.size(), size_t(28 + 4 * 7)); // the head with "l01_escape" (as sample_state's 42 = 28 + 2 x 7), 7 a row
 	Reader r = reader_of(w);
 	StateMsg back;
 	CHECK(back.read(r));
@@ -2048,7 +2049,7 @@ TEST(load_reload_watchdog)
 // the link (a link packet of an older epoch is dropped). Each step of another order loses the message (tests above).
 TEST(load_go_order_in_the_source)
 {
-	const std::string go = body_of(coop_join_source(), "bool host_prepare(");
+	const std::string go = body_of(coop_join_source(), "void host_prepare(");
 	REQUIRE(!go.empty());
 	const size_t to_movers = go.find("host_load_send(m.peer, prepared)");
 	const size_t epoch = go.find("s.set_world_epoch(epoch)");

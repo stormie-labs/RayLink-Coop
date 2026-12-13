@@ -22,7 +22,7 @@ def generate(root: Path, out: Path) -> None:
     for name in ("kScanMs", "kModifyScanMs", "kEnforceMs", "kPendingMs", "kTakeBaseMs", "kMadeHereMs",
                  "kFlagAuthority", "kFlagDecider", "kJoinHeldMax"):
         types.append(declaration(inventory, re.search(r"^constexpr \w+ " + name + " =", inventory, re.M)[0]))
-    scan = "TravelScan" in definition(inventory, "enum class Op : u8")
+    scan = any("struct TravelScan\n{" in source for source in sources)
     # Earlier engines have no scan replies. Supply storage only for the fixture's unused member.
     types.append(definition(root, "struct TravelScan\n{") + ";" if scan else "struct TravelScan {};")
     revisions = "ItemReports g_reports" in inventory
@@ -36,6 +36,7 @@ def generate(root: Path, out: Path) -> None:
     if scan:
         types.append("#define ITEM_SCAN_WIRE 1")
     fares = any("bool host_take_fares()" in s for s in sources)
+    quoted = any("bool host_quotes_current()" in s for s in sources)
     if fares:
         types.extend(["#define TRANSITION_FARES 1", "#define BOARD_QUOTES 1"])
     (out / "item_state_types.inc").write_text("\n".join(types), encoding="utf-8")
@@ -49,11 +50,13 @@ def generate(root: Path, out: Path) -> None:
         return definition(match[0], match[1][:-1])
 
     book = root / "coop_money.cpp"
-    charges = [definition(book, "struct Debit\n{") + ";",
-               *(declaration(book, name) for name in ("std::vector<Debit> g_debits", "bool g_returning", "u64 g_retry_return",
-                                                           "u32 g_return_failures", "constexpr u32 kReturnLogEvery")),
-               *(function(head) for head in ("bool host_can_pay(", "bool host_return_fares(", "bool host_fares_ready(",
-                                              "void host_close_fares(", "bool host_charge_fares("))]
+    charges = []
+    if fares:
+        charges = [definition(book, "struct Debit\n{") + ";",
+                   *(declaration(book, name) for name in ("std::vector<Debit> g_debits", "bool g_returning", "u64 g_retry_return",
+                                                               "u32 g_return_failures", "constexpr u32 kReturnLogEvery")),
+                   *(function(head) for head in ("bool host_can_pay(", "bool host_return_fares(", "bool host_fares_ready(",
+                                                  "void host_close_fares(", "bool host_charge_fares("))]
     (out / "item_charges.inc").write_text("\n".join(charges), encoding="utf-8")
 
     methods = [function(head) for head in (
@@ -72,10 +75,10 @@ def generate(root: Path, out: Path) -> None:
         "bool client_apply(u16", "void client_on_state(Reader&", "void process_pending(u64",
         "u32 host_rounds(", "void host_on_spawn_ammo(", "bool host_validate_kind(", ("bool " if revisions else "void ") + "host_on_state(PeerId", "bool hold_state_of_joining(",
         "void on_item_state(PeerId", "void host_on_peer_in_world(PeerId")]
+    receive.extend(function(head, items=True) for head in ("void on_peer_left(PeerId", "void host_world_replaced()"))
     if scan:
-        receive.extend(function(head, items=True) for head in (
-            "void on_peer_left(PeerId", "void host_world_replaced()", "void send_travel_scan(PeerId"))
-    if revisions:
+        receive.append(function("void send_travel_scan(PeerId", items=True))
+    if revisions and scan:
         receive.extend(function(head, items=True) for head in ("bool reports_applied(", "void answer_travel_scan("))
     receive.insert(0, definition(root, "float dequant(u16 q)"))
     receive.extend(function(signature, items=True) for signature in ("void frame()", "void reset()"))
@@ -99,7 +102,9 @@ bool condition_carry_extras(u32 epoch, u16& stance, u16& torch, CALifeObjectRegi
     return condition_carry_extras(epoch, stance, torch);
 }
 """
-    hooks = ["namespace items {", *deps, "}", host, carry, "ConditionCarry g_carry;", take, extras, move, request]
+    stored = [function("static void store_actor_conditions(")] if "static void store_actor_conditions(" in "".join(
+        source for source in sources) else []
+    hooks = ["namespace items {", *deps, "}", *stored, host, carry, "ConditionCarry g_carry;", take, extras, move, request]
     prepared = any("bool host_prepare_destination(" in s for s in sources)
     if any("void host_join_incomplete(" in s for s in sources):
         hooks.extend(["namespace net {", function("void host_join_incomplete("), "}"])
@@ -114,9 +119,11 @@ bool condition_carry_extras(u32 epoch, u16& stance, u16& torch, CALifeObjectRegi
                   definition(root, "bool host_peer_joining(PeerId id) {"), "}",
                   "namespace join {", *served, function("void on_world_created()"), function("u16 proxy_of_peer(PeerId"), function("bool host_player_in_world(u16"),
                   function("CObject* player_body_here(PeerId"), "}", "using namespace join;",
-                  function("void transition_step(u64"), function("float host_distance("),
-                  function("bool host_roster_matches("), function("bool host_reoffer("), function("bool host_quotes_current("),
-                  function("void host_on_transition_vote(PeerId")])
+                  function("void transition_step(u64")])
+    if quoted:
+        hooks.extend([function("float host_distance("), function("bool host_roster_matches("), function("bool host_reoffer("),
+                      function("bool host_quotes_current(")])
+    hooks.append(function("void host_on_transition_vote(PeerId"))
     if fares:
         hooks.append(function("void host_traveller_gone(PeerId"))
     hooks.extend(["#define PROF_EVENT(x) ((void)0)", "namespace join {",
