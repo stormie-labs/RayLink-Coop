@@ -85,19 +85,31 @@ MMRESULT fake_out_caps(UINT_PTR,WAVEOUTCAPSW* p,UINT){wcscpy_s(p->szPname,L"synt
 #define waveOutGetDevCapsW fake_out_caps
 struct Fvector {float x=0,y=0,z=0;float distance_to(const Fvector& o)const{const float a=x-o.x,b=y-o.y,c=z-o.z;return std::sqrt(a*a+b*b+c*c);}};
 bool _valid(const Fvector& p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
-struct CActor {Fvector pos;Fvector Position(){return pos;}};
+namespace CHUDState {enum {eIdle=1};}
+constexpr int DIK_LSHIFT=42,DIK_RSHIFT=54,DIK_INSERT=210,DIK_HOME=199,DETECTOR_SLOT=8;
+struct CCustomDevice {enum {eIdleZoom=2};bool shown=true;u16 id=100;u16 ID()const{return id;}
+ bool IsWorking(){return true;}bool IsAttachedToHUD(){return shown;}int GetState(){return CHUDState::eIdle;}CCustomDevice* cast_custom_device(){return this;}};
+struct CActor {Fvector pos;Fvector Position(){return pos;}bool g_Alive(){return true;}
+ CCustomDevice* held=nullptr;CActor& inventory(){return *this;}CCustomDevice* ItemFromSlot(int){return held;}};
 template<class T,class U> T smart_cast(U* p){return static_cast<T>(p);}
 struct SharedName {std::string value="test-map";const char* c_str()const{return value.c_str();}};
 struct CObject {SharedName sect;SharedName cNameSect(){return sect;}virtual ~CObject(){}};
 struct CCustomZone:CObject {enum EZoneState{eZoneStateIdle,eZoneStateBlowout};bool IsEnabled(){return true;}int GetHitType(){return 0;}
+ void CalcDistanceTo(const Fvector&,float&,float&){}float effective_radius(float){return 1.f;}float Power(float,float){return 0.f;}
  EZoneState ZoneState(){return eZoneStateIdle;}Fvector Position(){return {};}};
-namespace ALife {enum {eHitTypeShock=0};}
-struct FakeSpace {void GetNearest(xr_vector<CObject*>& q,const Fvector&,float,CObject*){q.clear();}};
+namespace ALife {enum {eHitTypeShock=0,eHitTypeRadiation};}
+namespace collide {struct rq_result {void* O=nullptr;int element=0;float range=1;};enum {rqtStatic};}
+struct SGameMtl {enum {flPassable=1};struct FlagsT{bool test(int)const{return false;}} Flags;float fSndOcclusionFactor=0.1f;};
+struct MaterialLibrary {SGameMtl material;const SGameMtl* GetMaterialByIdx(u16){return &material;}} GMLib;
+struct FakeSpace {bool wall=false;struct Tri {int material=0;} tri;Tri* GetStaticTris(){return &tri;}
+ bool RayPick(const Fvector&,const Fvector&,float,int,collide::rq_result&,void*){return wall;}
+ void GetNearest(xr_vector<CObject*>& q,const Fvector&,float,CObject*){q.clear();}};
 struct FakeObjects {std::map<u16,CObject> all;CObject* net_Find(u16 id){auto i=all.find(id);return i==all.end()?nullptr:&i->second;}};
 struct FakeLevel {CActor actor;SharedName title;FakeSpace ObjectSpace;FakeObjects Objects;CActor* CurrentEntity(){return &actor;}SharedName name(){return title;}} level;
 struct CSE_Abstract {u16 ID_Parent=0xffff;SharedName s_name;virtual ~CSE_Abstract(){}};
-struct CSE_ALifeInventoryItem:CSE_Abstract {float m_fCondition=1.f;};
-namespace coop {struct SoundEnvironmentSample {uint32_t environment=0;float room=1,room_hf=1,decay_time=1,decay_hf_ratio=1,reflections=0,
+using shared_str=std::string;
+struct CSE_ALifeInventoryItem:CSE_Abstract {float m_fCondition=1.f;std::vector<shared_str> m_upgrades;};
+namespace coop {struct SoundEnvironmentSample {uint32_t environment=0;const char* name=nullptr;float room=1,room_hf=1,decay_time=1,decay_hf_ratio=1,reflections=0,
  reflections_delay=0,reverb=1,reverb_delay=0,diffusion=1,density=1;};}
 struct SoundStub {float occlusion=1.f;bool has_env=false;coop::SoundEnvironmentSample env;bool is_ready(){return true;}
  float get_occlusion_to(const Fvector&,const Fvector&){return occlusion;}} sound_render;
@@ -696,7 +708,7 @@ def test_voice_server_sequence_across_map_servers():
 def _mute_through_transition(server: bool) -> str:
     away = "current_mode.places[2]=Where::Away;hear(12,2);CHECK(g_listen.of(Drop::SpeakerAway)==1);" if server else ""
     return (MUTE_THROUGH_TRANSITION.replace("SERVER", "true" if server else "false")
-            .replace("PLACE_AWAY", away).replace("KEEP", "keep_session_state_through_next_reset();"))
+            .replace("PLACE_AWAY", away).replace("KEEP", "keep_choices_through_next_reset();"))
 
 
 def test_voice_noise_suppression_capture_and_its_refusal():
@@ -758,3 +770,113 @@ def test_voice_radio_coop_host_relays_without_allocations_or_ini_reads():
 
 def test_voice_radio_map_server_relays_without_allocations_or_ini_reads():
     _run_slice("voice-radio-cost-server", RADIO_COST.replace("MODE", "true").replace("DIGEST", "0xe617a9bcu"))
+
+
+RADIO_UPGRADES = RADIO_PARTS + r"""
+int main(){
+    fresh(MODE);
+    ini_values["coop_voice_rf_base/rf"]=90;
+    place_player(2,0,100,"walkie");place_player(3,120,101,"rf");
+    tune(2,100,77);tune(3,101,77);Audio a;
+    talk(2,1);CHECK(!audio_to(3,a));
+    for(auto tier : {std::pair<const char*,float>{"up_firsta_coop_rf",160.f},{"up_firstc_coop_rf",230.f},{"up_firste_coop_rf",300.f}}){
+        world::entities[101].m_upgrades.push_back(tier.first);
+        players::positions[13].x=tier.second-10.f;
+        ++mgr().now;relay_frame(mgr().now);downstream.clear();talk(2,u32(mgr().now));CHECK(audio_to(3,a));
+        players::positions[13].x=tier.second+1.f;
+        ++mgr().now;relay_frame(mgr().now);downstream.clear();talk(2,u32(mgr().now));CHECK(!audio_to(3,a));}
+    players::positions[13].x=110.f;world::entities[101].m_fCondition=0.f;
+    ++mgr().now;relay_frame(mgr().now);downstream.clear();talk(2,u32(mgr().now));CHECK(!audio_to(3,a));
+    std::cout<<"voice RF tiers PASS\n";return 0;
+}
+"""
+
+
+def test_voice_rf_upgrades_coop():
+    _run_slice("voice-upgrades-coop", RADIO_UPGRADES.replace("MODE", "false"))
+
+
+def test_voice_rf_upgrades_map_server():
+    _run_slice("voice-upgrades-map", RADIO_UPGRADES.replace("MODE", "true"))
+
+
+def test_voice_calibration_keeps_the_microphone_local():
+    _run_slice("voice-calibration", r"""
+int main(){
+    using namespace coop;using namespace coop::voice;
+    for(bool host:{false,true}){
+        reset();current_mode.player=true;current_mode.leads=host;mgr().self_id=host?0:2;
+        g_enabled=1;g_muted=0;g_mode=0;net::connected=true;input.keys.clear();
+        set_calibration_capture(true);frame();CHECK(g_capture_device);
+        input.keys[42]=true;g_capture[0].samples.fill(1000);g_capture[0].header.dwBytesRecorded=640;
+        g_capture[0].header.dwFlags|=WHDR_DONE;frame();CHECK(microphone_sample_live());CHECK(!g_tx_frames);
+        CHECK(!apply_calibration(-60,-58,-30,-12));CHECK(apply_calibration(-60,-45,-30,-12));
+        set_calibration_capture(false);CHECK(!microphone_sample_live());CHECK(!g_capture_device);
+        set_calibration_capture(true);frame();++join::generation;input.keys.clear();frame();CHECK(!g_capture_device);
+    }
+    std::cout<<"voice private calibration PASS\n";return 0;
+}
+""")
+
+
+VOICE_TRAVEL = r"""
+int main(){
+    using namespace coop;using namespace coop::voice;
+    reset();current_mode.player=true;current_mode.leads=false;mgr().self_id=2;join::proxy=12;
+    server_route=SERVER;g_enabled=1;g_muted=0;g_mode=0;net::connected=true;input.keys[42]=true;
+    Mixer listener;
+    auto receive=[&](){
+        frame();upstream.clear();
+        auto& b=g_capture[g_capture_next];b.samples.fill(5000);b.header.dwBytesRecorded=640;b.header.dwFlags|=WHDR_DONE;
+        frame();
+        for(const auto& k:upstream)if(k.type==Msg::VoiceFrame){
+            Reader r(k.data.data(),k.data.size());Audio a;a.speaker=12;
+            if(!a.frame.read(r))return Drop::Malformed;
+            return listener.enqueue(a,12,map_stamp(),mgr().now,1.f,false,false);
+        }
+        return Drop::Off;
+    };
+    CHECK(receive()==Drop::None);mgr().now+=20;CHECK(receive()==Drop::None);
+    keep_choices_through_next_reset();reset();++join::generation;++mgr().s.epoch;mgr().now+=20;
+    CHECK(receive()==Drop::None);CHECK(g_tx_sequence==3);
+    reset();CHECK(g_tx_sequence==0);
+    std::cout<<"voice sequence on world replacement PASS\n";return 0;
+}
+"""
+
+
+def test_voice_travel_in_coop_while_the_listener_keeps_the_stream():
+    _run_slice("voice-travel-coop", VOICE_TRAVEL.replace("SERVER", "false"))
+
+
+def test_voice_travel_on_server_while_another_map_keeps_the_stream():
+    _run_slice("voice-travel-server", VOICE_TRAVEL.replace("SERVER", "true"))
+
+
+def test_voice_map_acoustics_and_held_radio_controls():
+    _run_slice("voice-acoustics-controls", RADIO_PARTS + r"""
+int main(){
+    fresh(false);g_enabled=1;g_reverb=1;net::connected=true;level.title.value="jupiter";
+    sound_render.has_env=true;sound_render.env.name="room";
+    sample_room(1000);CHECK(g_room_send==1.f);CHECK(g_room.wet>0.f);CHECK(g_acoustic_profile==&voice_acoustic::acoustic_profile("jupiter"));
+    CHECK(source_send(2,{},1000)==1.f);sound_render.env.name="default";
+    CHECK(source_send(2,{},2000)==0.f);level.ObjectSpace.wall=true;
+    CHECK(walls_between(3,{},{5.f,0.f,0.f},2000)<1.f);
+    level.ObjectSpace.wall=false;
+    CHECK(walls_between(3,{},{5.f,0.f,0.f},2010)<0.7f);
+    level.ObjectSpace.wall=true;
+    sample_room(2000);CHECK(g_outside);CHECK(g_room.wet>0.f);CHECK(source_send(2,{},2200)>0.f);
+    reset();CHECK(!g_outside);CHECK(!g_acoustic_profile);CHECK(!g_room_echo.has_tail());
+    CCustomDevice device;level.actor.held=&device;level.Objects.all[100].sect.value="walkie";
+    CHECK(tune_radio(100,77));g_sync.device=100;g_sync.intent_revision=g_intent_revision;g_sync.effective_frequency=77;
+    input.keys[DIK_HOME]=true;radio_frame(3000);CHECK(radio_panel_requested());radio_frame(3001);CHECK(!radio_panel_requested());
+    panel_binds[0]=24;radio_frame(3002);CHECK(!radio_panel_requested());input.keys[24]=true;radio_frame(3003);CHECK(radio_panel_requested());
+    input.keys[DIK_INSERT]=true;CHECK(radio_key_down());device.shown=false;CHECK(!radio_key_down());device.shown=true;
+    radio_binds[0]=23;CHECK(!radio_key_down());input.keys[23]=true;CHECK(radio_key_down());
+    CHECK(radio_wheel(1));CHECK(take_radio_steps()==1);CHECK(!take_radio_steps());
+    input.keys[DIK_LSHIFT]=true;CHECK(radio_wheel(-1));CHECK(take_radio_steps()==-10);
+    CHECK(radio_wheel(1));device.shown=false;CHECK(!take_radio_steps());CHECK(!radio_wheel(1));
+    device.shown=true;level.Objects.all[100].sect.value="rf";CHECK(!radio_wheel(-1));
+    std::cout<<"voice room, outdoor and radio controls PASS\n";return 0;
+}
+""")

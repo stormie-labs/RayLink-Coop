@@ -10,6 +10,7 @@ coop = {
 		tuned[#tuned + 1] = { id = id, freq = freq }
 		return id ~= nil and freq ~= nil and freq >= 1 and freq <= 999
 	end,
+	voice_radio_steps = function() return 0 end,
 	voice_radio_status = function() return status end,
 	voice_radio_panel_requested = function() local p = panel; panel = false; return p end,
 	voice_microphone_db = function() return -30 end,
@@ -23,7 +24,7 @@ function save_var(item, key, value) saved[item:id() .. key] = value end
 local rf = nil
 coop_mods_radio = { voice_receiver = function() if rf then return rf, 77 end end }
 function RegisterScriptCallback() end
-local function item(id, section) return { id = function() return id end, section = function() return section end } end
+local function item(id, section) return { id = function() return id end, is_valid = function() return true end, section = function() return section end } end
 local slot = nil
 db = { actor = { alive = function() return true end, item_in_slot = function(_, n) return n == 9 and slot or nil end } }
 

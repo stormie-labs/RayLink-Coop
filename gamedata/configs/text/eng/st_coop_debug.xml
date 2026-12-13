@@ -679,6 +679,21 @@
 	<string id="st_coop_dbg_fav_on">
 		<text>In favourites</text>
 	</string>
+	<string id="st_coop_dbg_addon_scope">
+		<text>Optics and variants</text>
+	</string>
+	<string id="st_coop_dbg_addon_launcher">
+		<text>Underbarrel</text>
+	</string>
+	<string id="st_coop_dbg_addon_silencer">
+		<text>Muzzle</text>
+	</string>
+	<string id="st_coop_dbg_err_addon_invalid">
+		<text>Incompatible or unavailable item options</text>
+	</string>
+	<string id="st_coop_dbg_err_addon_inventory">
+		<text>Items with options can only go into your inventory</text>
+	</string>
 	<string id="st_coop_dbg_cat_all">
 		<text>All</text>
 	</string>
@@ -777,5 +792,119 @@
 	</string>
 	<string id="st_coop_dbg_help_window">
 		<text>The window: drag it by the title bar, resize it by the edges or the corner; View (top right) sets opacity, blur, density and the questions before destructive actions. It is kept on this computer only. While it is open the keys are the window's: the game and its key binds get them back when it closes.</text>
+	</string>
+	<string id="st_coop_dbg_a_profile">
+		<text>Character</text>
+	</string>
+	<string id="st_coop_dbg_profile_faction">
+		<text>Personal faction</text>
+	</string>
+	<string id="st_coop_dbg_profile_goodwill">
+		<text>Selected faction’s goodwill towards you</text>
+	</string>
+	<string id="st_coop_dbg_profile_rank">
+		<text>Rank</text>
+	</string>
+	<string id="st_coop_dbg_profile_reputation">
+		<text>Personal reputation</text>
+	</string>
+	<string id="st_coop_dbg_profile_apply">
+		<text>Set value</text>
+	</string>
+	<string id="st_coop_dbg_profile_join">
+		<text>Join selected faction</text>
+	</string>
+	<string id="st_coop_dbg_profile_current">
+		<text>Current  %s     Selected  %s</text>
+	</string>
+	<string id="st_coop_dbg_profile_value">
+		<text>%s   ·   %d</text>
+	</string>
+	<string id="st_coop_dbg_profile_range">
+		<text>Enter a whole number from %d to %d</text>
+	</string>
+	<string id="st_coop_dbg_done_rank">
+		<text>Rank change authorized</text>
+	</string>
+	<string id="st_coop_dbg_done_reputation">
+		<text>Reputation change authorized</text>
+	</string>
+	<string id="st_coop_dbg_done_goodwill">
+		<text>Personal goodwill updated</text>
+	</string>
+	<string id="st_coop_dbg_done_faction">
+		<text>Personal faction updated</text>
+	</string>
+	<string id="st_coop_dbg_dest_base">
+		<text>Base</text>
+	</string>
+	<string id="st_coop_dbg_dest_camp">
+		<text>Camp</text>
+	</string>
+	<string id="st_coop_dbg_dest_smart">
+		<text>Smart terrain</text>
+	</string>
+	<string id="st_coop_dbg_dest_start">
+		<text>Start point</text>
+	</string>
+	<string id="st_coop_dbg_dest_exit">
+		<text>Crossing</text>
+	</string>
+	<string id="st_coop_dbg_dest_from">
+		<text>Arrival from %s</text>
+	</string>
+	<string id="st_coop_dbg_dest_loading">
+		<text>Loading destinations…</text>
+	</string>
+	<string id="st_coop_dbg_dest_empty">
+		<text>No destinations available on this map.</text>
+	</string>
+	<string id="st_coop_dbg_dest_issued">
+		<text>Travel to the selected destination requested.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unavailable">
+		<text>Cannot travel right now.</text>
+	</string>
+	<string id="st_coop_dbg_dest_blocked">
+		<text>No clear ground near this point. Choose another.</text>
+	</string>
+	<string id="st_coop_dbg_dest_arrived">
+		<text>You reached the selected destination.</text>
+	</string>
+	<string id="st_coop_dbg_dest_unconfirmed">
+		<text>Arrival at the selected point could not be confirmed.</text>
+	</string>
+	<string id="st_coop_dbg_dest_voting">
+		<text>Map change requested. Waiting for the server.</text>
+	</string>
+	<string id="st_coop_dbg_err_trip_host">
+		<text>Only the host can start a group trip to a destination.</text>
+	</string>
+	<string id="st_coop_dbg_err_bad_destination">
+		<text>This destination is no longer available on the selected map.</text>
+	</string>
+	<string id="st_coop_dbg_pick_back">
+		<text>Back</text>
+	</string>
+	<string id="st_coop_dbg_pick_clear">
+		<text>Reset</text>
+	</string>
+	<string id="st_coop_dbg_pick_default">
+		<text>Default arrival</text>
+	</string>
+	<string id="st_coop_dbg_pick_plain">
+		<text>No add-ons</text>
+	</string>
+	<string id="st_coop_dbg_pick_go">
+		<text>Travel to point</text>
+	</string>
+	<string id="st_coop_dbg_pick_issue">
+		<text>Give with add-ons</text>
+	</string>
+	<string id="st_coop_dbg_pick_travel">
+		<text>Destination</text>
+	</string>
+	<string id="st_coop_dbg_pick_addons">
+		<text>Add-ons</text>
 	</string>
 </string_table>

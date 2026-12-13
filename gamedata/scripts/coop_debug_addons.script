@@ -1,0 +1,180 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Inventory options for F7. The UI sends only section names. Each authority
+-- resolves those names against its own system ini before touching ALife.
+local SLOTS = {
+	{ id = "scope", label = "st_coop_dbg_addon_scope", bit = 1, key = "scope", class = "WP_SCOPE" },
+	{ id = "launcher", label = "st_coop_dbg_addon_launcher", bit = 2, key = "grenade_launcher", class = "WP_GLAUN" },
+	{ id = "silencer", label = "st_coop_dbg_addon_silencer", bit = 4, key = "silencer", class = "WP_SILEN" },
+}
+
+local function section(id)
+	return type(id) == "string" and #id <= 64 and id:match("^[%w_%.%-]+$") and not id:find("..", 1, true)
+		and ini_sys:section_exist(id)
+end
+
+local function read(sec, key)
+	local value = ini_sys:r_string_ex(sec, key)
+	if value and value ~= "" then return value end
+end
+
+local function configurable(sec)
+	if not section(sec) then return false end
+	local registry = coop_debug_cmds
+	local class = read(sec, "class")
+	return class and class:match("^WP_") and registry.ITEM_CLASSES[registry.section_class(sec)]
+		and read(sec, "ammo_class") ~= nil
+end
+
+-- item_weapon.attach_scope changes sections. Some installed items also use
+-- the engine's native slot in place of a variant. A newly created record can
+-- describe only the default index, never a random modular choice (Weapon.cpp).
+local function native(sec, slot)
+	local key = slot.key
+	if tonumber(read(sec, key .. "_status") or "") ~= 2 then return end
+	if slot.id == "scope" then
+		local modular = (read(sec, "modular_attachments") or ""):lower()
+		if modular == "on" or modular == "true" or modular == "1" or modular == "yes" then return end
+		local refs = read(sec, "scopes_sect")
+		if refs then
+			sec = refs:match("^%s*([^,%s]+)")
+			if not section(sec) then return end
+		end
+	end
+	local id = read(sec, key .. "_name")
+	if section(id) and read(id, "class") == slot.class then return id end
+end
+
+local function variant(base, id)
+	if read(base, "parent_section") ~= base then return end
+	local child = base .. "_" .. id
+	if not configurable(child) then return end
+	local parent = read(child, "parent_section")
+	-- A kit may be the root of its own family in the active game.
+	if parent and parent ~= base and parent ~= child then return end
+	for candidate in (read(base, "scopes") or ""):gmatch("[^,%s]+") do
+		if candidate == id then return child end
+	end
+end
+
+local function resolve(base, picks)
+	if not configurable(base) then return end
+	for kind, id in pairs(picks) do
+		if kind ~= "scope" and kind ~= "launcher" and kind ~= "silencer" then return end
+		if not section(id) then return end
+	end
+	local child = picks.scope and variant(base, picks.scope)
+	local sec, flags = child or base, 0
+	for _, slot in ipairs(SLOTS) do
+		local id = picks[slot.id]
+		if id and not (slot.id == "scope" and child) then
+			if native(sec, slot) ~= id then return end
+			flags = flags + slot.bit
+		end
+	end
+	return { section = sec, flags = flags }
+end
+
+function valid(base, picks)
+	return type(picks) == "table" and (next(picks) == nil or resolve(base, picks) ~= nil)
+end
+
+-- A bounded flat value keeps the existing sync and map-forward transports.
+-- Empty positions are significant. The complete request uses at=kit so an
+-- older registry will refuse it instead of silently creating a stock item.
+function encode(base, picks)
+	if not valid(base, picks) or not next(picks) then return end
+	return table.concat({ picks.scope or "", picks.launcher or "", picks.silencer or "" }, ",")
+end
+
+function plan(base, encoded)
+	if type(encoded) ~= "string" or #encoded > 3 * 64 + 2 then return end
+	local first, second, third = encoded:match("^([^,]*),([^,]*),([^,]*)$")
+	if not first or encoded == ",," then return end
+	return resolve(base, {
+		scope = first ~= "" and first or nil,
+		launcher = second ~= "" and second or nil,
+		silencer = third ~= "" and third or nil,
+	})
+end
+
+-- Only the window needs localization. Discover the native choices from the
+-- selected variant. Changing a category may replace its own current choice.
+function list(base, query, kind, selection)
+	local out = {}
+	if not configurable(base) then return out end
+	local lower = coop_debug_ui.lower
+	local find = lower(query or "")
+	local picks = {}
+	for key, id in pairs(selection or {}) do picks[key] = id end
+	local current = picks.scope and section(picks.scope) and variant(base, picks.scope) or base
+	for _, slot in ipairs(SLOTS) do
+		if not kind or kind == "all" or kind == slot.id then
+			local seen, previous = {}, picks[slot.id]
+			local category = coop_util.tr(slot.label)
+			local function add(id)
+				if not id or seen[id] then return end
+				seen[id] = true
+				picks[slot.id] = id
+				if not resolve(base, picks) then return end
+				local full, short = read(id, "inv_name"), read(id, "inv_name_short")
+				local title = full and coop_util.tr(full) or id
+				local label = short and coop_util.tr(short, title) or title
+				if find ~= "" and not lower(label .. " " .. title .. " " .. id .. " " .. category):find(find, 1, true) then return end
+				out[#out + 1] = { id = id, label = label, kind = slot.id, category = category,
+					detail = title ~= label and title or id, icon = id }
+			end
+			if slot.id == "scope" then
+				for id in (read(base, "scopes") or ""):gmatch("[^,%s]+") do add(id) end
+			end
+			add(native(slot.id == "scope" and base or current, slot))
+			picks[slot.id] = previous
+		end
+	end
+	return out
+end
+
+function categories(base, selection)
+	local out = { { id = "all", label = coop_util.tr("st_coop_dbg_cat_all") } }
+	local seen = {}
+	for _, row in ipairs(list(base, "", "all", selection)) do
+		if not seen[row.kind] then
+			seen[row.kind] = true
+			out[#out + 1] = { id = row.kind, label = row.category }
+		end
+	end
+	return out
+end
+
+-- Follow treasure_manager.try_spawn_treasure for online inventory records.
+-- Limit packet access to a recognized class, and change only addon_flags.
+local function set_flags(temp, flags)
+	if not IsWeapon(nil, temp:clsid()) then return false end
+	local data = utils_stpk.get_weapon_data(temp)
+	if not data or type(data.addon_flags) ~= "number" then return false end
+	local value = data.addon_flags - data.addon_flags % 8 + flags
+	data.addon_flags = value
+	utils_stpk.set_weapon_data(data, temp)
+	local check = utils_stpk.get_weapon_data(temp)
+	return check and check.addon_flags == value
+end
+
+function create(spec, t)
+	if not t[4] then return end
+	if spec.flags == 0 then return alife_create_item(spec.section, t) end
+	local sim = alife()
+	if not (sim and utils_stpk and utils_stpk.get_weapon_data and utils_stpk.set_weapon_data) then return end
+	local temp = alife_create(spec.section, t[1], t[2], t[3], t[4], false)
+	if not temp then return end
+	-- An offline parent can make create(...,false) return an already registered
+	-- record. Never rewrite a live packet or register such a record a second time.
+	if alife_object(temp.id) then
+		sim:release(temp, true)
+		return
+	end
+	local ok, changed = pcall(set_flags, temp, spec.flags)
+	-- register consumes the temporary ID, even on failure. Only its returned
+	-- object is safe to count or release (alife_simulator_script.cpp).
+	local item = sim:register(temp)
+	if ok and changed then return item end
+	if item then sim:release(item, true) end
+end

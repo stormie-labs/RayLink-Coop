@@ -31,7 +31,8 @@ def test_official_runtime_is_pinned_and_not_linked():
     ET.parse(props)
     assert "amd_fidelityfx_dx12.lib" not in read(props)
     assert "Get-FileHash" in read(FSR / "Acquire.ps1")
-    assert "LOAD_LIBRARY_SEARCH_SYSTEM32" in read(FSR / "Fsr.cpp")
+    assert 'LoadAdjacentRuntime(this, L"amd_fidelityfx_dx12.dll")' in read(FSR / "Fsr.cpp")
+    assert "LOAD_LIBRARY_SEARCH_SYSTEM32" in read(FSR / "RuntimeLibrary.h")
 
 
 @pytest.mark.external_input

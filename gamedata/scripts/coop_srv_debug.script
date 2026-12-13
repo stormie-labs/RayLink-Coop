@@ -15,7 +15,7 @@ local RESULT_CODES = { debug_off = true, old_client = true, unknown_cmd = true, 
 	not_standing = true, bad_target = true, player_target = true, too_far = true, bad_vertex = true, other_level = true,
 	cap = true, failed = true, rate_limited = true, busy = true, not_in_world = true, timeout = true, no_target = true,
 	no_section = true, no_point = true, no_session = true, no_engine = true, unknown = true, story = true, already = true,
-	hostage = true }
+	hostage = true, addon_inventory = true, addon_invalid = true }
 local pending = {}
 local next_rid = 0
 

@@ -267,6 +267,15 @@ local function spawn_item(ctx)
 	if section_kind(sec) == nil then return nil, "no_section" end
 	local at = WHERE[ctx.at] and ctx.at or "inv"
 	local args = { sec = sec, n = max(1, min(MAX_N, floor(tonumber(ctx.n) or 1))), at = at }
+	if ctx.addons ~= nil then
+		if type(ctx.addons) ~= "table" then return nil, "addon_invalid" end
+		if next(ctx.addons) then
+			if ctx.at and ctx.at ~= "inv" then return nil, "addon_inventory" end
+			args.addons = coop_debug_addons.encode(sec, ctx.addons)
+			if not args.addons then return nil, "addon_invalid" end
+			args.at = "kit"
+		end
+	end
 	if at == "point" then return point_args(args) end
 	return args
 end
@@ -330,10 +339,19 @@ local function faction_args(ctx)
 	return need_target(ctx, { c = c })
 end
 
+-- Check before a request and again when the order reaches its owner. A
+-- second order can already be in flight while the first starts a group vote.
+local function level_busy()
+	local d = dbg_api()
+	return d and d.landing_busy and d.landing_busy()
+end
+
 local function level_args(ctx)
+	if level_busy() then return nil, "busy" end
 	local name = typed_name(ctx and ctx.level)
-	if not name then return nil, "bad_args" end
-	return { name = name }
+	local destination = ctx and typed_name(ctx.destination)
+	if not name or (ctx.destination ~= nil and not destination) then return nil, "bad_args" end
+	return { name = name, destination = destination }
 end
 
 -- tp x= y= z=: the stock teleport moves the actor to a point; the vertex is the server's to find
@@ -370,6 +388,11 @@ ACTIONS = {
 	{ id = "spawn_object", cls = "spawn", cmd = "spawn_object", page = "spawn", build = spawn_object },
 	{ id = "test_squad", cls = "spawn", cmd = "test_squad", page = "spawn", group = "quick", build = fixed() },
 	-- self (G1-2, A1-2, A10, K23)
+	{ id = "profile", cls = "self", cmd = "profile", page = "me", group = "profile",
+		build = function(ctx)
+			if not ctx.field then return nil, "bad_args" end
+			return { field = ctx.field, value = ctx.value, c = ctx.c }
+		end },
 	{ id = "god", cls = "self", cmd = "god", page = "me", group = "flags", build = toggle_flag("god") },
 	{ id = "ammo", cls = "self", cmd = "ammo", page = "me", group = "flags", build = toggle_flag("ammo") },
 	{ id = "invis", cls = "self", cmd = "invis", page = "me", group = "flags", build = toggle_flag("invis") },
@@ -438,6 +461,7 @@ end
 -- Refusal codes with a line of their own (B.5 and the engine's texts); anything else is "unknown" with the raw text.
 ERROR_CODES = { "debug_off", "old_client", "unknown_cmd", "bad_args", "no_player", "not_standing", "bad_target", "player_target",
 	"too_far", "bad_vertex", "other_level", "cap", "failed", "rate_limited", "busy", "not_in_world", "timeout",
+	"addon_inventory", "addon_invalid",
 	"no_target", "no_section", "no_point", "no_session", "no_engine", "unknown" }
 
 local ENGINE_CODES = { ["rate limited"] = "rate_limited", ["not in the world"] = "not_in_world", ["debug is off"] = "debug_off",
@@ -463,6 +487,7 @@ end
 function answer(ok, res)
 	if ok then
 		local msg = type(res) == "table" and res.msg or res
+		if msg == "st_coop_dbg_dest_issued" then return coop_util.tr(msg), "info" end
 		if msg == "forwarded" then return coop_util.tr("st_coop_dbg_forwarded"), "pending" end
 		if type(msg) == "string" and msg ~= "" then return coop_util.tr(msg), "ok" end
 		return coop_util.tr("st_coop_dbg_ok"), "ok"
@@ -621,6 +646,11 @@ end
 
 local watch_seq = 0
 local function watch_start(args)
+	if args.cmd == "spawn_item" and args.at == "kit" then
+		local spec = coop_debug_addons.plan(args.sec, args.addons)
+		if not spec then return nil end
+		args = { cmd = args.cmd, at = "inv", sec = spec.section, n = args.n }
+	end
 	if args.cmd ~= "spawn_item" or args.at ~= "inv" or type(args.sec) ~= "string" then return nil end
 	watch_seq = watch_seq + 1
 	local section = open_watches[args.sec]
@@ -742,6 +772,8 @@ end
 -- coop_debug_changed(on, source): a new DebugState on this machine
 function on_debug_changed(on, source)
 	toggle_wait = nil
+	local travel = rawget(_G, "coop_debug_travel")
+	if travel then travel.state_changed(on) end
 	if not active() then return end
 	add_line(coop_util.tr(state().on and "st_coop_dbg_now_on" or "st_coop_dbg_now_off"), "info")
 	local ui = rawget(_G, "coop_debug_ui")
@@ -802,11 +834,29 @@ function on_order(payload, from)
 		local ok, d = pcall(coop_main.decode, payload)
 		t = ok and d or {}
 	end
+	if type(t) == "table" and t.k == "profile" then
+		if not coop_debug_profile.receive(t) then
+			add_line(error_text("failed"), "err", label_of(by_id.profile))
+		end
+		return
+	end
 	if type(t) ~= "table" or t.k ~= "level" then return end
 	local name = typed_name(t.name)
 	if not name then return end
 	local label = label_of(by_id.level)
+	if level_busy() then
+		coop_debug_travel.refuse_busy()
+		return
+	end
 	close_window() -- as the stock debug does before its jump (ui_debug_main debug_ui:JumpLevel -> OnQuit)
+	if t.destination ~= nil then
+		local ok, err = pcall(coop_debug_travel.on_order, t)
+		if not ok then
+			add_line(error_text("failed"), "err", label)
+			log("! level %s: %s", name, tostring(err))
+		end
+		return
+	end
 	local ok, went = pcall(function() return JumpToLevel(name) end)
 	if ok and went then
 		add_line(trf("st_coop_dbg_level_go", name), "ok", label)
@@ -831,7 +881,15 @@ function on_game_start()
 	RegisterScriptCallback("on_key_release", on_key_release)
 	RegisterScriptCallback("on_before_level_changing", close_window)
 	RegisterScriptCallback("on_level_changing", close_window)
-	RegisterScriptCallback("actor_on_net_destroy", close_window) -- a client's level goes without the stock callbacks
+	RegisterScriptCallback("actor_on_net_destroy", function()
+		close_window()
+		local travel = rawget(_G, "coop_debug_travel")
+		if travel then travel.leave() end
+	end)
+	RegisterScriptCallback("actor_on_first_update", function()
+		local debug = dbg_api()
+		if debug and debug.take_landing and active() then coop_debug_travel.first_update() end
+	end)
 	pcall(RegisterScriptCallback, "coop_debug_changed", on_debug_changed) -- coop_main adds it; an old layer may not
 	local cm = rawget(_G, "coop_main") or coop_main
 	if cm and type(cm.add_event_handler) == "function" then

@@ -276,10 +276,12 @@ extern int heapReads;
 using namespace dx12::trace;
 namespace dx12 {
 struct FakeGpu {
+    bool inLens = false;
     bool samplePasses = false;
     struct Recorder {
         Recorder& Frames() { return *this; }
-        void MarkPass(native::Pass, bool) {}
+        unsigned calls{};
+        void MarkPass(native::Pass, bool) { ++calls; }
     } recorder;
 } *gpu = nullptr;
 // MARK_PASS
@@ -377,6 +379,20 @@ void measureSun(unsigned frame) {
     }
 }
 int main() {
+    // The second camera must consume just one pair of slots, even if the
+    // main view starts immediately after it in the same command list.
+    dx12::FakeGpu device;
+    dx12::gpu = &device;
+    device.samplePasses = true;
+    using P = dx12::native::Pass;
+    dx12::MarkPass(P::Lens, true);
+    dx12::MarkPass(P::Opaque, true);
+    dx12::MarkPass(P::Opaque, false);
+    dx12::MarkPass(P::Lens, false);
+    dx12::MarkPass(P::Opaque, true);
+    dx12::MarkPass(P::Opaque, false);
+    assert(device.recorder.calls == 4 && !device.inLens);
+    dx12::gpu = nullptr;
     dx12::MarkPass(dx12::native::Pass::Sun, true);
     assert(!dx12::sun_work::current);
     dx12::MarkPass(dx12::native::Pass::Sun, false);

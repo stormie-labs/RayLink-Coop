@@ -501,13 +501,16 @@ def renderer_source(engine: Optional[pathlib.Path], stand: pathlib.Path, ci: pat
     dx12 = files.get(check_gates.STAND_DX12)
     if dx12 is None:
         return "", why + [f"missing {check_gates.STAND_DX12}"]
-    nv = b"RayLink NVIDIA Streamline" in dx12.read_bytes()
+    exe = dx12.read_bytes()
+    nv = b"RayLink NVIDIA Streamline" in exe
     output = check_gates.CI_DX12_NV_EXE if nv else check_gates.CI_DX12_EXE
     other, errors = check_gates.exe_source(engine, dx12, ci, output)
     why.extend(f"DX12: {error}" for error in errors)
     # CI may hold both variants. Its private DLLs belong only to the NVIDIA build.
     folder = ci.joinpath(*output).parent
     expected = {check_gates.STAND_AMD: folder / check_gates.STAND_AMD}
+    if check_gates.XESS_EXE_MARKER in exe:
+        expected.update({name: folder / name for name in check_gates.STAND_XESS_DLLS})
     if nv:
         dlls = check_gates.private_renderer_dlls(folder)
         if not dlls:
