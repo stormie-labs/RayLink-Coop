@@ -91,7 +91,7 @@ TEST(accept_kinds_of_every_journal_op)
 		{
 			acc::Facts f;
 			f.op = op;
-			CHECK(acc::accepts(f).ok);
+			CHECK(acc::authority(f).ok);
 		}
 }
 
@@ -99,19 +99,19 @@ TEST(accept_kinds_of_every_journal_op)
 TEST(accept_holder_destroy_of_held_member)
 {
 	const acc::Facts f = from_a(H::Destroy, unit_held_by(900, kBridgeA, kA));
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	// another map server's squad, a squad at home: not A's to release
-	CHECK(refused_for(acc::accepts(from_a(H::Destroy, unit_held_by(900, kBridgeB, kB))), jr::NotWriter));
-	CHECK(refused_for(acc::accepts(from_a(H::Destroy, unit_home(900, kA))), jr::NotWriter));
+	CHECK(refused_for(acc::authority(from_a(H::Destroy, unit_held_by(900, kBridgeB, kB))), jr::NotWriter));
+	CHECK(refused_for(acc::authority(from_a(H::Destroy, unit_home(900, kA))), jr::NotWriter));
 }
 
 // A ground item, a box, a body on A's own map: A writes them while it leads or stops (§8a A4); on an unled map the world does.
 TEST(accept_resident_by_the_lead_of_its_map)
 {
-	CHECK(acc::accepts(from_a(H::Destroy, resident(300, kA, kLedA))).ok);
-	CHECK(acc::accepts(from_a(H::Destroy, resident(300, kA, kStoppingA))).ok);
-	CHECK(refused_for(acc::accepts(from_a(H::Destroy, resident(300, kB, kLedB))), jr::NotWriter));
-	CHECK(refused_for(acc::accepts(from_a(H::Destroy, resident(300, kU, kUnled))), jr::NotWriter));
+	CHECK(acc::authority(from_a(H::Destroy, resident(300, kA, kLedA))).ok);
+	CHECK(acc::authority(from_a(H::Destroy, resident(300, kA, kStoppingA))).ok);
+	CHECK(refused_for(acc::authority(from_a(H::Destroy, resident(300, kB, kLedB))), jr::NotWriter));
+	CHECK(refused_for(acc::authority(from_a(H::Destroy, resident(300, kU, kUnled))), jr::NotWriter));
 }
 
 // cleanup M3: a death of another object under a reused id (its section differs) is refused, as any fact of another object.
@@ -119,9 +119,9 @@ TEST(accept_died_of_another_object_refused)
 {
 	acc::Facts f = from_a(H::Died, unit_held_by(900, kBridgeA, kA));
 	f.same = acc::identity(0x1111, 0x2222, 0, 0, 0);
-	CHECK(refused_for(acc::accepts(f), jr::Identity));
+	CHECK(refused_for(acc::authority(f), jr::Identity));
 	f.same = acc::identity(0x1111, 0x1111, 0, 0, 0);
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 }
 
 // A unit granted again since: the old grant's gen is another object.
@@ -142,13 +142,13 @@ TEST(accept_entry_past_the_fence_refused)
 	acc::Facts f = from_a(H::Destroy, resident(300, kA, kLedA));
 	f.fence = 10;
 	f.epoch = 10;
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	f.epoch = 11;
-	CHECK(refused_for(acc::accepts(f), jr::PastFence));
+	CHECK(refused_for(acc::authority(f), jr::PastFence));
 	f.op = H::Ask;
 	f.writer = w::this_process();
 	f.root_level = kA;
-	CHECK(refused_for(acc::accepts(f), jr::PastFence));
+	CHECK(refused_for(acc::authority(f), jr::PastFence));
 }
 
 // gap-mk F1: a level's logic asks the world to release a world record of that level (xcv's phantoms that went home).
@@ -156,26 +156,26 @@ TEST(accept_ask_on_its_own_map_only)
 {
 	acc::Facts f = from_a(H::Ask, w::this_process());
 	f.root_level = kA;
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	f.root_level = kB;
-	CHECK(refused_for(acc::accepts(f), jr::NotOwnLevel));
+	CHECK(refused_for(acc::authority(f), jr::NotOwnLevel));
 	f.root_level = w::kNoLevel; // an object of no map: money, story, records
-	CHECK(refused_for(acc::accepts(f), jr::NotOwnLevel));
+	CHECK(refused_for(acc::authority(f), jr::NotOwnLevel));
 	// a map server's object is asked of that map server, not of the world
 	f.root_level = kA;
 	f.writer = w::other(kBridgeA);
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 	f.writer = w::this_process();
 	f.same = false;
-	CHECK(refused_for(acc::accepts(f), jr::Identity));
+	CHECK(refused_for(acc::authority(f), jr::Identity));
 	f.same = true;
 	f.exists = false;
-	CHECK(refused_for(acc::accepts(f), jr::Unknown));
+	CHECK(refused_for(acc::authority(f), jr::Unknown));
 	// a map server that leads no map has no map to ask about
 	f.exists = true;
 	f.sender_level = w::kNoLevel;
 	f.root_level = w::kNoLevel;
-	CHECK(refused_for(acc::accepts(f), jr::NotOwnLevel));
+	CHECK(refused_for(acc::authority(f), jr::NotOwnLevel));
 }
 
 // F1 (role-guards): a map server's spawn under a root it does not write; its id slice; a repeat.
@@ -184,28 +184,28 @@ TEST(accept_spawn_root_slice_and_repeat)
 	acc::Facts f = from_a(H::Spawn, w::other(kBridgeA));
 	f.exists = false;
 	f.id_in_slice = true;
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	// into the inventory of a squad another map server holds, into a box of another map
 	f.writer = unit_held_by(900, kBridgeB, kB);
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 	f.writer = resident(301, kB, kLedB);
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 	// under an id of another slice
 	f.writer = w::other(kBridgeA);
 	f.id_in_slice = false;
-	CHECK(refused_for(acc::accepts(f), jr::IdRange));
+	CHECK(refused_for(acc::authority(f), jr::IdRange));
 	// the world has it: the same object is a repeat (taken, nothing changes), another object under that id is refused
 	f.id_in_slice = true;
 	f.exists = true;
 	f.same = true;
-	const acc::Verdict again = acc::accepts(f);
+	const acc::Verdict again = acc::authority(f);
 	CHECK(again.ok && again.repeat);
 	f.same = false;
-	CHECK(refused_for(acc::accepts(f), jr::IdRange));
+	CHECK(refused_for(acc::authority(f), jr::IdRange));
 	// nothing is made under the ghost
 	f.exists = false;
 	f.ghost = true;
-	CHECK(refused_for(acc::accepts(f), jr::Ghost));
+	CHECK(refused_for(acc::authority(f), jr::Ghost));
 }
 
 TEST(accept_spawn_stands_on_the_senders_map)
@@ -222,12 +222,12 @@ TEST(accept_parent_needs_both_roots)
 	acc::Facts f = from_a(H::Parent, resident(300, kA, kLedA)); // from a box on A
 	f.two_roots = true;
 	f.writer_new = unit_held_by(900, kBridgeA, kA); // into an NPC of a squad A holds
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	f.writer_new = unit_held_by(901, kBridgeB, kB);
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 	f.writer_new = w::other(kBridgeA); // put down on A's map
 	f.writer = unit_home(902, kA); // out of a squad at home in the world
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 }
 
 // P1: a placement (tent, furniture, campfire) is the object's Spawn plus the item's Destroy; the Destroy may come after the player's
@@ -239,23 +239,23 @@ TEST(accept_p1_item_destroy_after_the_players_move)
 	const w::Writer during = character(2001, kB, kLedB, kA, kLedA);
 	CHECK(during == w::other(kBridgeA));
 	acc::Facts item = from_a(H::Destroy, during); // the item's root is his character
-	CHECK(acc::accepts(item).ok);
+	CHECK(acc::authority(item).ok);
 	// the placed object itself: a resident of A, A's to make
 	acc::Facts tent = from_a(H::Spawn, w::other(kBridgeA));
 	tent.exists = false;
 	tent.id_in_slice = true;
-	CHECK(acc::accepts(tent).ok);
+	CHECK(acc::authority(tent).ok);
 	// the fence is through: B writes him
 	item.writer = character(2001, kB, kLedB);
-	CHECK(refused_for(acc::accepts(item), jr::NotWriter));
+	CHECK(refused_for(acc::authority(item), jr::NotWriter));
 	// A's entry came after its Flushed for that move
 	item.writer = during;
 	item.fence = 6;
-	CHECK(refused_for(acc::accepts(item), jr::PastFence));
+	CHECK(refused_for(acc::authority(item), jr::PastFence));
 	// A stopping still writes until its Stopped (§8a A4)
 	item.fence = w::kNoFence;
 	item.writer = character(2001, kB, kLedB, kA, kStoppingA);
-	CHECK(acc::accepts(item).ok);
+	CHECK(acc::authority(item).ok);
 }
 
 // world-view D3: a member joins a squad: the creature's old root and the squad both are the sender's; a Left needs the squad.
@@ -264,15 +264,15 @@ TEST(accept_joined_and_left)
 	acc::Facts f = from_a(H::Joined, unit_held_by(950, kBridgeA, kA)); // a lone creature A holds
 	f.two_roots = true;
 	f.writer_new = unit_held_by(900, kBridgeA, kA);
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	f.writer = unit_home(950, kA); // a creature at home in the world
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 	acc::Facts left = from_a(H::Left, unit_held_by(900, kBridgeA, kA));
-	CHECK(acc::accepts(left).ok);
+	CHECK(acc::authority(left).ok);
 	left.writer = unit_held_by(900, kBridgeB, kB);
-	CHECK(refused_for(acc::accepts(left), jr::NotWriter));
+	CHECK(refused_for(acc::authority(left), jr::NotWriter));
 	left.exists = false;
-	CHECK(refused_for(acc::accepts(left), jr::Unknown));
+	CHECK(refused_for(acc::authority(left), jr::Unknown));
 }
 
 // W1.5: the ghost (actor 0 where the actor plays nobody) is nobody's: no fact about it is taken.
@@ -280,11 +280,11 @@ TEST(accept_nothing_of_the_ghost)
 {
 	acc::Facts f = from_a(H::Info, w::nobody());
 	f.ghost = true;
-	CHECK(refused_for(acc::accepts(f), jr::Ghost));
+	CHECK(refused_for(acc::authority(f), jr::Ghost));
 	f.op = H::Destroy;
-	CHECK(refused_for(acc::accepts(f), jr::Ghost));
+	CHECK(refused_for(acc::authority(f), jr::Ghost));
 	f.op = H::Ask;
-	CHECK(refused_for(acc::accepts(f), jr::Ghost));
+	CHECK(refused_for(acc::authority(f), jr::Ghost));
 }
 
 // The reasons come in one order: no object, the ghost, another object, then who writes it.
@@ -293,13 +293,13 @@ TEST(accept_reasons_in_order)
 	acc::Facts f = from_a(H::State, character(2001, kB, kLedB));
 	f.exists = false;
 	f.same = false;
-	CHECK(refused_for(acc::accepts(f), jr::Unknown));
+	CHECK(refused_for(acc::authority(f), jr::Unknown));
 	f.exists = true;
-	CHECK(refused_for(acc::accepts(f), jr::Identity));
+	CHECK(refused_for(acc::authority(f), jr::Identity));
 	f.same = true;
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 	f.writer = character(2001, kA, kLedA);
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	// every reason has a name for the log and is a reason the Ack may carry
 	for (uint8_t why = 1; why <= jr::kLastWhy; ++why)
 		CHECK(jr::why_name(why)[0] != '?');
@@ -332,27 +332,27 @@ TEST(accept_fixa_rootless_spawn_needs_the_lead)
 	const w::MapLead starting{w::Lead::Starting, kBridgeA};
 	for (const uint16_t at : {kA, w::kNoLevel})
 	{
-		CHECK(refused_for(acc::accepts(rootless_from_a(at, starting)), jr::NotWriter));
-		CHECK(acc::accepts(rootless_from_a(at, kLedA)).ok);
-		CHECK(acc::accepts(rootless_from_a(at, kStoppingA)).ok);
-		CHECK(refused_for(acc::accepts(rootless_from_a(at, kUnled)), jr::NotWriter)); // its server is Off or Lost here
+		CHECK(refused_for(acc::authority(rootless_from_a(at, starting)), jr::NotWriter));
+		CHECK(acc::authority(rootless_from_a(at, kLedA)).ok);
+		CHECK(acc::authority(rootless_from_a(at, kStoppingA)).ok);
+		CHECK(refused_for(acc::authority(rootless_from_a(at, kUnled)), jr::NotWriter)); // its server is Off or Lost here
 	}
 	// another map is never the sender's, whatever it leads
-	CHECK(refused_for(acc::accepts(rootless_from_a(kB, kLedA)), jr::NotWriter));
-	CHECK(refused_for(acc::accepts(rootless_from_a(kU, kLedA)), jr::NotWriter));
+	CHECK(refused_for(acc::authority(rootless_from_a(kB, kLedA)), jr::NotWriter));
+	CHECK(refused_for(acc::authority(rootless_from_a(kU, kLedA)), jr::NotWriter));
 	// a bridge that leads no map makes nothing that stands nowhere: the world writes what stands on no map (host_apply_fact asks
 	// writer_of for a resident of no level), whatever its lead flag says
 	acc::Facts nowhere = rootless_from_a(w::kNoLevel, kLedA);
 	nowhere.sender_level = w::kNoLevel;
 	nowhere.writer = resident(0x9001, w::kNoLevel, kUnled);
 	CHECK(nowhere.sender_leads);
-	CHECK(refused_for(acc::accepts(nowhere), jr::NotWriter));
+	CHECK(refused_for(acc::authority(nowhere), jr::NotWriter));
 	// the rule before the fix: "on its map, so its own" took a Starting server's create
 	acc::Facts before = rootless_from_a(kA, starting);
 	before.rootless = false;
 	before.writer = w::other(kBridgeA);
-	CHECK(acc::accepts(before).ok);
-	CHECK(!acc::accepts(rootless_from_a(kA, starting)).ok);
+	CHECK(acc::authority(before).ok);
+	CHECK(!acc::authority(rootless_from_a(kA, starting)).ok);
 }
 
 // Fix A2: the writer the rule names for a root-less Spawn.
@@ -454,34 +454,34 @@ TEST(accept_unchanged_parent_is_a_repeat)
 	f.two_roots = true;
 	f.writer_new = parked; // ... into the same character
 	CHECK(!acc::sender_writes(f));
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter)); // what the log shows (no `unchanged` before the fix)
+	CHECK(refused_for(acc::authority(f), jr::NotWriter)); // what the log shows (no `unchanged` before the fix)
 	f.unchanged = true;
-	acc::Verdict v = acc::accepts(f);
+	acc::Verdict v = acc::authority(f);
 	CHECK(v.ok);
 	CHECK(v.repeat); // nothing to apply, nothing refused, nothing for A to repair
 
 	// the reasons before the writer still win
 	f.fence = 6; // the entry came after A's Flushed (W4)
-	CHECK(refused_for(acc::accepts(f), jr::PastFence));
+	CHECK(refused_for(acc::authority(f), jr::PastFence));
 	f.fence = w::kNoFence;
 	f.same = false;
-	CHECK(refused_for(acc::accepts(f), jr::Identity));
+	CHECK(refused_for(acc::authority(f), jr::Identity));
 	f.same = true;
 	f.ghost = true;
-	CHECK(refused_for(acc::accepts(f), jr::Ghost));
+	CHECK(refused_for(acc::authority(f), jr::Ghost));
 	f.ghost = false;
 	f.exists = false;
-	CHECK(refused_for(acc::accepts(f), jr::Unknown));
+	CHECK(refused_for(acc::authority(f), jr::Unknown));
 	f.exists = true;
 
 	// a real move of his item still needs the writer of both roots (the departure race, TRACE 5C: not covered here)
 	f.unchanged = false;
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 	// only a Parent: another fact about his item is the writer's alone
 	f.unchanged = true;
 	f.op = H::Destroy;
 	f.two_roots = false;
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 
 	// the writer's own Parent into the same holder: a repeat as well (host_apply_parent changed nothing for it before either); its real
 	// move is taken and applied
@@ -490,15 +490,15 @@ TEST(accept_unchanged_parent_is_a_repeat)
 	f.writer_new = character(2001, kA, kLedA);
 	CHECK(acc::sender_writes(f));
 	f.unchanged = true;
-	v = acc::accepts(f);
+	v = acc::authority(f);
 	CHECK(v.ok && v.repeat);
 	f.unchanged = false;
-	v = acc::accepts(f);
+	v = acc::authority(f);
 	CHECK(v.ok && !v.repeat);
 	// one root A writes, the other the world: refused as before
 	f.writer_new = parked;
 	CHECK(!acc::sender_writes(f));
-	CHECK(refused_for(acc::accepts(f), jr::NotWriter));
+	CHECK(refused_for(acc::authority(f), jr::NotWriter));
 }
 
 // A body report of a player's character from the map server he has just left. The world parked him at his move (nobody plays him:
@@ -511,30 +511,30 @@ TEST(accept_body_report_of_a_character_its_sender_left_goes_to_his_seat)
 	acc::Facts f = from_a(H::State, character(2001, w::kNoLevel, kUnled)); // parked: the world's
 	f.character = true;
 	CHECK(f.writer == w::this_process());
-	acc::Verdict v = acc::accepts(f);
+	acc::Verdict v = acc::authority(f);
 	CHECK(refused_for(v, jr::NotWriter));
 	CHECK(acc::body_report_by_seat(f, v));
 	f.writer = character(2001, kB, kLedB); // seated on map B already
-	v = acc::accepts(f);
+	v = acc::authority(f);
 	CHECK(refused_for(v, jr::NotWriter) && acc::body_report_by_seat(f, v));
 	// taken from the map server that writes him: no hand-over
 	f.writer = character(2001, kA, kLedA);
-	v = acc::accepts(f);
+	v = acc::authority(f);
 	CHECK(v.ok && !acc::body_report_by_seat(f, v));
 	// not a character, not a State, or another reason: the refusal stands
 	f.writer = character(2001, kB, kLedB);
 	f.character = false;
-	CHECK(!acc::body_report_by_seat(f, acc::accepts(f)));
+	CHECK(!acc::body_report_by_seat(f, acc::authority(f)));
 	f.character = true;
 	f.op = H::Item;
-	CHECK(!acc::body_report_by_seat(f, acc::accepts(f)));
+	CHECK(!acc::body_report_by_seat(f, acc::authority(f)));
 	f.op = H::State;
 	f.same = false;
-	v = acc::accepts(f);
+	v = acc::authority(f);
 	CHECK(refused_for(v, jr::Identity) && !acc::body_report_by_seat(f, v));
 	f.same = true;
 	f.exists = false;
-	v = acc::accepts(f);
+	v = acc::authority(f);
 	CHECK(refused_for(v, jr::Unknown) && !acc::body_report_by_seat(f, v));
 }
 

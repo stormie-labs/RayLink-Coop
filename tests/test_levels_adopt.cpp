@@ -155,7 +155,7 @@ struct Rig
 	// The world's acceptance of A's Joined of `member` (root: the member itself, loose) into `squad`.
 	acc::Verdict accepts_joined(uint16_t squad, uint16_t member) const
 	{
-		acc::Facts f;
+		acc::Facts f; f.same = true;
 		f.op = H::Joined;
 		f.sender = PeerId(kBridgeA);
 		f.sender_level = kMapA;
@@ -163,7 +163,7 @@ struct Rig
 		f.writer = writer_of_unit(member);
 		f.two_roots = true;
 		f.writer_new = writer_of_unit(squad);
-		return acc::accepts(f);
+		return acc::authority(f);
 	}
 };
 } // namespace
@@ -454,6 +454,7 @@ struct Up
 	uint8_t op;
 	uint16_t a;
 	uint16_t b;
+	jr::ObjectHead head{wire::kNoObject, 0, 0, 1};
 };
 
 // The Left hook's question (client_adopt_left) as the engine fills it for a living creature on the ground that transfers.
@@ -523,7 +524,7 @@ TEST(levels_adopt_a_released_member_is_not_adopted)
 	std::vector<Up> ups;
 	// the Released hook
 	releasing.released(kM);
-	const jr::CreaturePlace p = jr::creature_place(ups, kM, kS1, kS1);
+	const jr::CreaturePlace p = jr::creature_place(ups, {kM, 1}, kS1, kS1);
 	CHECK(!p.before_left);
 	CHECK_EQ(p.squad, kS1);
 	ups.insert(ups.begin() + std::ptrdiff_t(p.at), Up{uint8_t(H::Destroy), kM, 0xffff});
@@ -628,7 +629,7 @@ TEST(levels_adopt_a_member_moved_into_a_squad_made_in_the_same_frame)
 	CHECK(acc::leave_plan(leave) == acc::Leave::Unlist); // no Keeper::adopt
 	CHECK(!r.keeper.away(kM));
 	// the world's Joined: M's root before it is S2 (bound there), S2 is A's: taken; no own hold of M to drop
-	acc::Facts f;
+	acc::Facts f; f.same = true;
 	f.op = H::Joined;
 	f.sender = PeerId(kBridgeA);
 	f.sender_level = kMapA;
@@ -636,7 +637,7 @@ TEST(levels_adopt_a_member_moved_into_a_squad_made_in_the_same_frame)
 	f.writer = r.writer_of_unit(kS2);
 	f.two_roots = true;
 	f.writer_new = r.writer_of_unit(kS2);
-	CHECK(acc::accepts(f).ok);
+	CHECK(acc::authority(f).ok);
 	CHECK(!r.keeper.drop_own(kM, kBridgeA, r.now));
 	CHECK(!r.keeper.ledger().registered(kM));
 	// A16: a later head of A about M (its Died, a Parent of its gun) names S2 with the gen both sides give it

@@ -3,7 +3,7 @@
 ;; coop_* condition is skipped by xr_logic, which lands on that first branch too).
 
 ![ph_button@rad_on]
-on_press = {!coop_split_mode} ph_button@rad_off %+bar_deactivate_radar_done%, {=coop_scorcher_can_off} ph_button@rad_off %+bar_deactivate_radar_done =coop_scorcher_flipped(off)%, %=coop_scorcher_refused%
+on_press = {!coop_split_mode} ph_button@rad_off %+bar_deactivate_radar_done%, {=coop_scorcher_can_off} ph_button@rad_off %=coop_scorcher_flipped(off)%, %=coop_scorcher_refused%
 
 ![ph_button@rad_off]
-on_press = {!coop_split_mode}, {=coop_scorcher_can_on} ph_button@rad_on %-bar_deactivate_radar_done =coop_scorcher_flipped(on)%, %=coop_scorcher_refused%
+on_press = {!coop_split_mode}, {=coop_scorcher_can_on} ph_button@rad_on %=coop_scorcher_flipped(on)%, %=coop_scorcher_refused%

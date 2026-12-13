@@ -36,7 +36,7 @@ local RECORDS = {
 	-- a critter of the task, near the corpse
 	[650] = { id = 650, position = vec(8, 0, 8), m_level_vertex_id = 9, m_game_vertex_id = 20, parent_id = 65535, online = true,
 		section_name = function() return "dog_normal_red" end, alive = alive_fn(true), clsid = function() return 20 end },
-	[610] = { id = 610, position = vec(9, 0, 9), m_level_vertex_id = 9, m_game_vertex_id = 20, parent_id = 65535, online = false }, -- a box
+	[610] = { id = 610, section_name = function() return "box" end, position = vec(9, 0, 9), m_level_vertex_id = 9, m_game_vertex_id = 20, parent_id = 65535, online = false }, -- a box
 }
 alife_object = function(id) return RECORDS[id] end
 local function children_of(id)
@@ -100,10 +100,15 @@ hit = STOCK_HIT
 
 local PLAYERS = { { id = 0, is_self = true, avatar_id = 0 }, { id = 1, is_self = false, avatar_id = 500 } }
 coop.players = function() return PLAYERS end
+coop.world_epoch = function() return 1 end
+coop.event_tick = function() return 1, 1 end
+coop.released_after = function() return false end
 coop.avatar_of = function(peer) return peer == 1 and 500 or nil end
 coop.writes = function() return true end -- These fallback cases use records under world ownership.
 local MAP_SERVERS = { { bridge = 0x101, level = 2 } }
 coop.levels = {
+	release_instance = function(id) return id end,
+	release_result = function() end,
 	split = function() return true end,
 	my_level = function() return 1 end,
 	level_of_player = function(peer) return peer == 1 and 2 or 1 end,

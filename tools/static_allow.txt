@@ -6,7 +6,7 @@
 # python -B -I tools/check_static.py --root . --write-allow
 S10|engine/src/xrCoop/coop_session.cpp|@lines|3370
 S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
-S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
+S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1831
 S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
 S10|engine/src/xrGame/coop/coop_objects.cpp|@lines|3236
 S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2353
@@ -32,7 +32,7 @@ S10|tests/lua/test_hud_v2.lua|@lines|1847
 S10|tests/lua/test_tasks.lua|@lines|2277
 S10|tests/test_death_rules.cpp|@lines|1532
 S10|tests/test_ledger.cpp|@lines|1596
-S10|tests/test_levels_wire.cpp|@lines|1828
+S10|tests/test_levels_wire.cpp|@lines|1833
 S10|tests/test_net.cpp|@lines|1854
 S10|tests/test_session_limits.cpp|@lines|2461
 S10|tests/test_srv_journal.cpp|@lines|1821
@@ -482,11 +482,11 @@ S1|engine/src/xrGame/coop/coop_death.h|@history:round|3
 S1|engine/src/xrGame/coop/coop_death.h|@history:work|9
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:build|6
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:date|3
-S1|engine/src/xrGame/coop/coop_entities.cpp|@history:owner|15
+S1|engine/src/xrGame/coop/coop_entities.cpp|@history:owner|14
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:review|3
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:round|1
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:task|2
-S1|engine/src/xrGame/coop/coop_entities.cpp|@history:work|8
+S1|engine/src/xrGame/coop/coop_entities.cpp|@history:work|7
 S1|engine/src/xrGame/coop/coop_equip.cpp|@history:owner|1
 S1|engine/src/xrGame/coop/coop_events.cpp|@history:build|1
 S1|engine/src/xrGame/coop/coop_events.cpp|@history:date|3
@@ -567,7 +567,7 @@ S1|engine/src/xrGame/coop/coop_writer.h|@history:owner|1
 S1|engine/src/xrGame/coop/coop_writer.h|@history:temp|1
 S1|engine/src/xrGame/coop/srv/coop_levels_alife.cpp|@history:work|1
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:date|7
-S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:owner|19
+S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:owner|18
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:review|8
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:task|1
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:work|2
@@ -3252,7 +3252,6 @@ S4|gamedata/scripts/coop_srv_faction.script|if type(s.old) ~= "" then s.old = {}
 S4|gamedata/scripts/coop_srv_faction.script|s = { chars = {}, old = {} }|3
 S4|gamedata/scripts/coop_srv_freeplay.script|@pcall_function|3
 S4|gamedata/scripts/coop_srv_levels.script|@pcall_function|2
-S4|gamedata/scripts/coop_srv_levels_share.script|api.send_event(EV, cm().encode({ k = HELLO }), 0)|1
 S4|gamedata/scripts/coop_srv_levels_share.script|local live = {}|1
 S4|gamedata/scripts/coop_srv_mode.script|@pcall_function|1
 S4|gamedata/scripts/coop_srv_progress.script|C.publish(TALLY, { c = c, e = epoch })|1

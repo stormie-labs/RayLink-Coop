@@ -144,7 +144,7 @@ struct Rig
 			f.two_roots = true;
 			f.writer_new = writer_of(Kind::Character, kChar, kMapA);
 		}
-		return acc::accepts(f);
+		return acc::authority(f);
 	}
 	acc::Verdict accepts(uint8_t op, Kind on_world, Kind on_map, uint16_t root) const
 	{
