@@ -126,6 +126,8 @@ struct CWeapon : CInventoryItem
 	float second_vp_factor = 0.f; // scope_lense_fov (GetSecondVPZoomFactor), 0: no stock second view
 	float zoom_factor = 0.f;
 	bool overlay = false; // a 2D scope overlay (ZoomTexture)
+	bool scope = false; // the zoom is an attached or built-in scope's (IsScopeAttached), not iron sights
+	unsigned overlay_asks = 0; // ZoomTexture() calls: it resets the 2D scope flag as it answers
 	Fvector last_fd{0.f, 0.f, 1.f};
 
 	u16 ID() const { return id; }
@@ -137,7 +139,12 @@ struct CWeapon : CInventoryItem
 	bool IsSecondVPZoomPresent() const { return GetSecondVPZoomFactor() > 0.005f; }
 	float GetZoomFactor() const { return zoom_factor; }
 	const Fvector& get_LastFD() const { return last_fd; }
-	void* ZoomTexture() const { return overlay ? const_cast<CWeapon*>(this) : nullptr; }
+	bool IsScopeAttached() const { return scope; }
+	void* ZoomTexture()
+	{
+		++overlay_asks;
+		return overlay ? this : nullptr;
+	}
 };
 
 template <class T, class F>
@@ -253,9 +260,9 @@ struct GameLevel
 inline GameLevel g_game_level;
 inline GameLevel* g_pGameLevel = &g_game_level;
 inline float g_fov = 67.5f;
-// The weapon's scope drew a scope-lens material in the last frame: a fact of the renderer that leaves the scope on the stock zoom
-// (the lens pass draws only the stock second view and an optic).
-inline bool g_scope_lens_drawn = false;
+// The scope in the hands draws a scope-lens material that magnifies the frame behind it (it samples generic_temp and reads the view
+// angle): the main view says so of each frame it draws (xrRender/coop/lens_scene.h Scope), the driver's render() stands in.
+inline bool g_magnifying_lens = false;
 
 // Device: the frame, the camera and the stock second view.
 struct CRenderDevice
