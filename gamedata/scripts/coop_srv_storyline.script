@@ -1070,6 +1070,12 @@ end
 local function news_tick(s)
 	for _, w in ipairs(WATCH) do
 		local on = has_alife_info(w.info) == true
+		-- MS may briefly clear Info before the locked switch restores it.
+		if w.k == "scorcher" then
+			local sc = mod("coop_srv_scorcher")
+			local snapshot = sc and sc.state and sc.state()
+			if snapshot and snapshot.locked then on = not snapshot.on end
+		end
 		local before = s.watch[w.k]
 		s.watch[w.k] = on
 		if before ~= nil and before ~= on then

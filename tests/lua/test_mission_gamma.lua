@@ -38,6 +38,7 @@ local function host_world(dedicated)
 	local H = machine("host", 0, dedicated and { [1] = 500 } or { [0] = 0, [1] = 500 })
 	local E = H.env
 	E.coop.is_dedicated = function() return dedicated == true end
+	E.coop.world_epoch = function() return 1 end
 	local function load(name) return load_script(H, name) end
 	local facade = load("coop_mode")
 	facade.on_game_start()

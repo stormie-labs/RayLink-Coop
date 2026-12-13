@@ -568,7 +568,15 @@ local function patch_task_manager()
 					local t = host.taker[id]
 					host.ctx = { task = id, rcpt = t, character = host.taker_char[id], share = false }
 				end
-				local res = { pcall(orig, self, id, giver, ...) }
+				local invoke = pcall
+				if id == "lttz_ll_visit_beard" or id == "sar_monolith" then
+					local trace = rawget(_G, "coop_debug_story")
+					if trace and trace.enabled then
+						trace.message(false, "scorcher give %s from=%s", id, tostring(prev_ctx and prev_ctx.task))
+						invoke = trace.protected
+					end
+				end
+				local res = { invoke(orig, self, id, giver, ...) }
 				host.ctx = prev_ctx
 				if keep then pcall(db.actor.set_active_task, db.actor, keep) end
 				if not res[1] then error(res[2], 0) end

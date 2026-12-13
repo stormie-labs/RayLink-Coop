@@ -360,12 +360,13 @@ TEST(srv_o6_info_up_journaled_and_applied)
 	const std::string up = o6_flat(o6_body(xfer, R"(void\s+up_info)"));
 	REQUIRE(!up.empty());
 	CHECK(o6_has(up, "if (!is_map_server() || entities::client_applying() || !info || !*info) return;")); // its world's word: no echo
-	CHECK(o6_has(up, "outbox.up.push_back(JournalSender::Up{wire::LevelEntityHead::Info, id, u16(on ? 1 : 0), journal::ObjectHead(), info});"));
+	CHECK(o6_has(up, "const journal::ObjectHead named{wire::kNoObject, 0, 0, lifetime::book().live(id)};")); // the incarnation, now
+	CHECK(o6_has(up, "outbox.up.push_back(JournalSender::Up{wire::LevelEntityHead::Info, id, u16(on ? 1 : 0), named, info});"));
 	const std::string flush = o6_body(xfer, R"(void\s+client_flush_up)");
 	const size_t at = flush.find("case Head::Info:");
 	REQUIRE(at != std::string::npos);
 	const std::string info_case = o6_flat(flush.substr(at, flush.find("break;", at) - at));
-	CHECK(o6_has(info_case, "body.id = join::to_host(u.a);"));
+	CHECK(o6_has(info_case, "const journal::InfoBody body{join::to_host(u.a), u8(u.b ? 1 : 0), u.info, u.head.birth};"));
 	CHECK(o6_has(info_case, "journal_body(Head::Info, body, body.id);"));
 	// the entry as it travels (pure)
 	journal::InfoBody b;
@@ -387,7 +388,7 @@ TEST(srv_o6_info_up_journaled_and_applied)
 	const size_t info_at = entry.find("if (e.op == H::Info)");
 	REQUIRE(info_at != std::string::npos);
 	const std::string applies = o6_flat(entry.substr(info_at, entry.find("return applied(e.op);", info_at) - info_at));
-	CHECK(o6_before(applies, "accept::accepts(f)", "set_info(b.id, b.info, b.on != 0);"));
+	CHECK(o6_before(applies, "accept::accepts(f, lifetime::book(), {b.id, b.birth}", "set_info(b.id, b.info, b.on != 0);"));
 	CHECK(o6_before(applies, "world::is_player_character(obj)", "set_info(b.id, b.info, b.on != 0);"));
 	const std::string set = o6_flat(o6_body(alife, R"(void\s+set_info)"));
 	CHECK(o6_has(set, "CInfoPortionRegistry& reg = alife_rw().registry().get<CInfoPortionRegistry>();"));

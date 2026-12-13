@@ -20,9 +20,17 @@ local tostring, tonumber, type, pairs, ipairs, pcall = tostring, tonumber, type,
 local EV = "coop_share"
 local PART = 6000
 local EVERY_MS = 3000
+local RETRY_MS, URGENT_MS = 250, 150
 local MAX_PARTS = 64
 local HELLO = "__hello"
-local said_hello = false
+local hello = { k = HELLO }
+local hello_blob, waiting
+local said_hello, next_hello = false, 0
+
+-- A queued event can still be lost. Retry until the consumer accepts its snapshot.
+function await_snapshot(name)
+	waiting = name
+end
 
 local parts = {} -- "from:name" -> { seq, n, got, list }
 -- what was sent of each registered table (its entry in coop_quests_core.shared(): a table registered again starts anew)
@@ -54,6 +62,15 @@ local function sent_down(e)
 	return s
 end
 
+-- Wake just the changed share on its next frame. Its normal interval remains
+-- the retry/refresh interval. No polling or serialization on idle frames.
+function request_now(name)
+	local entry = map_server() and ups()[name] or downs()[name]
+	if not entry then return end
+	local slot = map_server() and sent_up(entry) or sent_down(entry)
+	slot.next, slot.urgent = 0, true
+end
+
 local function send(name, seq, blob, target)
 	local n = math.max(1, math.ceil(#blob / PART))
 	if n > MAX_PARTS then
@@ -61,7 +78,8 @@ local function send(name, seq, blob, target)
 		return false
 	end
 	for i = 1, n do
-		api.send_event(EV, cm().encode({ k = name, s = seq, i = i, n = n, d = blob:sub((i - 1) * PART + 1, i * PART) }), target)
+		local part = { k = name, s = seq, i = i, n = n, d = blob:sub((i - 1) * PART + 1, i * PART) }
+		if not api.send_event(EV, cm().encode(part), target) then return false end
 	end
 	return true
 end
@@ -84,8 +102,12 @@ local function tick_up(now)
 			local blob = blob_of(e, name)
 			if blob and blob ~= s.sent then
 				s.seq = s.seq + 1
-				if send(name, s.seq, blob, 0) then s.sent = blob end
+				if send(name, s.seq, blob, 0) then s.sent = blob else s.next = now + RETRY_MS end
 			end
+			-- A proposal may be lost in either direction. One fast retry, then the
+			-- registered cadence until the getter reports the decision.
+			if s.urgent and blob then s.next = now + URGENT_MS end
+			s.urgent = nil
 		end
 	end
 end
@@ -101,17 +123,27 @@ local function tick_down(now)
 		end
 		local fresh = false
 		for _, ms in ipairs(list) do fresh = fresh or s.sent[ms.bridge] == nil end
-		if now >= s.next or fresh then
+		if now >= s.next or (fresh and not s.unavailable) then
 			s.next = now + (e.every or EVERY_MS)
 			local blob = blob_of(e, name)
+			s.unavailable = not blob
+			if not blob then s.next = now + RETRY_MS end
 			if blob then
 				for _, ms in ipairs(list) do
 					if s.sent[ms.bridge] ~= blob then
 						s.seq = s.seq + 1
-						if send(name, s.seq, blob, ms.bridge) then s.sent[ms.bridge] = blob end
+						if send(name, s.seq, blob, ms.bridge) then
+							s.sent[ms.bridge] = blob
+						else
+							-- Failed is distinct from a new bridge. A full outbox must not
+							-- force every frame to reserialize this table.
+							s.sent[ms.bridge] = false
+							s.next = math.min(s.next, now + (s.urgent and URGENT_MS or RETRY_MS))
+						end
 					end
 				end
 			end
+			s.urgent = nil
 		end
 	end
 end
@@ -163,12 +195,15 @@ local function on_part(payload, from)
 	end
 	local ok, err
 	if world then ok, err = pcall(e.set, v, level_of_bridge(from)) else ok, err = pcall(e.set, v) end
-	if not ok then q.report("share", tostring(name), err) end
+	if not ok then q.report("share", tostring(name), err)
+	elseif not world and waiting == name and err == true then waiting, said_hello = nil, true end
 end
 
 -- The host's move: this process stayed, the world server's Lua is new. What it was told is gone, a down table it sends by itself.
 local function on_world_back()
-	said_hello = false
+	said_hello, next_hello = false, 0
+	parts = {}
+	for _, e in pairs(downs()) do state[e] = nil end
 	for _, e in pairs(ups()) do
 		local s = sent_up(e)
 		s.sent, s.next = nil, 0
@@ -179,9 +214,10 @@ local function on_update()
 	if not (api and split()) then return end
 	local now = time_global()
 	if map_server() then
-		if not said_hello then
-			said_hello = true
-			api.send_event(EV, cm().encode({ k = HELLO }), 0)
+		if (waiting or not said_hello) and now >= next_hello then
+			next_hello = now + 1000
+			hello_blob = hello_blob or cm().encode(hello)
+			said_hello = api.send_event(EV, hello_blob, 0) == true
 		end
 		tick_up(now)
 	elseif world_server() then
@@ -195,6 +231,11 @@ function on_game_start()
 		cm().add_event_handler(EV, on_part)
 		RegisterScriptCallback("actor_on_update", on_update)
 		RegisterScriptCallback("coop_world_back", on_world_back)
+		RegisterScriptCallback("load_state", on_world_back)
+		RegisterScriptCallback("coop_events_lost", function()
+			-- A loss burst does not rewind the retry timer or discard unrelated up shares.
+			said_hello = false
+		end)
 	end)
 end
 

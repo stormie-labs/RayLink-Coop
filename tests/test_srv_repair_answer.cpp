@@ -638,10 +638,10 @@ TEST(srv_repair_answer_known_gap_an_id_his_map_server_lacks_gets_no_answer)
 	CHECK_EQ(k.at_player[kOnlyAtWorld.id][0].by, kByWorld);
 	// the engine's handler still answers nothing for a missing entity but a Replace or a Gone ask: the gap stands as pinned here
 	const std::string roster = code_of(project_file("engine/src/xrGame/coop/coop_roster.cpp"));
-	const std::string handler = body_of(roster, "void host_on_entity_request(PeerId from, Reader& r)");
+	const std::string handler = body_of(roster, "bool host_answer_copy(PeerId from, u16 id, u8& what, u64 birth, CSE_ALifeDynamicObject* e)");
 	const size_t missing = handler.find("if (!e)");
 	REQUIRE(missing != npos);
-	const std::string branch = handler.substr(missing, handler.find("return;", missing) - missing);
+	const std::string branch = handler.substr(missing, handler.find("return false;", missing) - missing);
 	CHECK(branch.find("(what & reconcile::Replace) || ((what & reconcile::Gone) && !world::server_entity(id))") != npos);
 	CHECK(branch.find("send_subtree") == npos);
 }
@@ -720,7 +720,7 @@ TEST(srv_repair_answer_wiring_the_world_takes_the_stamp_before_the_spawn_goes_on
 		CHECK(adopt.find(word) == npos); // the Core has no mode word
 	// the layout the helper skips is the one write_spawn writes (coop_entities.cpp), field by field
 	const std::string entities = code_of(project_file("engine/src/xrGame/coop/coop_entities.cpp"));
-	CHECK(in_order(body_of(entities, "bool write_spawn(Writer& w, CSE_ALifeDynamicObject* e, NET_Packet& spawn, NET_Packet& update)"),
+	CHECK(in_order(body_of(entities, "bool write_spawn(Writer& w, CSE_ALifeDynamicObject* e, NET_Packet& spawn, NET_Packet& update, const lifetime::Ticket& ticket)"),
 	    {"w.u16(e->ID);", "w.u16(e->ID_Parent);", "w.boolean(online_here(e));", "write_placement(w, e);", "write_packet(w, spawn);",
 	        "write_packet(w, update);", "requests::write_clone_initial(w, e)"}));
 	CHECK(in_order(body_of(entities, "void write_placement(Writer& w, const CSE_ALifeDynamicObject* e)"),

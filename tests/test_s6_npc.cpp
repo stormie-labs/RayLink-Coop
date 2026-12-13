@@ -43,7 +43,7 @@ TEST(npc_s6_entity_reports_keep_kind_payload_and_order)
 	const auto death_guard = died.find("if (!entities::host_records())");
 	CHECK(spawn_report != std::string::npos && spawned.find("HostEventKind::Registered") < spawn_report);
 	CHECK(release_report != std::string::npos && released.find("HostEventKind::Released") < release_report);
-	CHECK(parent_guard != std::string::npos && parent.find("level_entity_up(EntityUp::Parent, item, new_parent)") < parent_guard);
+	CHECK(parent_guard != std::string::npos && parent.find("level_entity_up(EntityUp::Parent, item, new_parent, old_parent)") < parent_guard);
 	CHECK(death_guard != std::string::npos && died.find("level_entity_up(EntityUp::Died, victim, killer)") < death_guard);
 	for (const auto* action : {&spawned, &released, &parent, &died})
 		CHECK(action->find("mode().level()") != std::string::npos);

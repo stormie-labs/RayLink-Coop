@@ -28,12 +28,12 @@ namespace jr = coop::levels::journal;
 
 namespace
 {
-jr::ObjectHead head(uint16_t id, uint32_t gen = 0) { return jr::ObjectHead{id, jr::section_crc("wpn_ak74"), gen}; }
+jr::ObjectHead head(uint16_t id, uint32_t gen = 0) { return jr::ObjectHead{id, jr::section_crc("wpn_ak74"), gen, 1}; } // birth 1 per id
 
 jr::Entry destroy_of(uint16_t id, uint32_t gen = 0)
 {
 	Writer w;
-	w.u16(id);
+	jr::write_destroy(w, id, 1, 0);
 	jr::Entry e;
 	REQUIRE(jr::object_entry(Head::Destroy, head(id, gen), w, e));
 	return e;
@@ -172,9 +172,9 @@ std::vector<jr::Entry> every_op()
 	}
 	{
 		jr::AskBody b;
-		b.what = jr::AskBody::Release;
 		b.id = 0x1234;
 		b.crc = jr::section_crc("phantom");
+		b.info = "xcv_phantoms_gone";
 		jr::Entry e;
 		REQUIRE(jr::body_entry(Head::Ask, b, e));
 		out.push_back(e);
@@ -397,7 +397,7 @@ TEST(srv_journal_each_refusal_has_its_repair)
 		CHECK(jr::repair_of(op, jr::Identity) == Repair::Fetch);
 		CHECK(jr::repair_of(op, jr::PastFence) == Repair::Fetch);
 		CHECK(jr::repair_of(op, jr::Unknown) == Repair::Fetch);
-		CHECK(jr::repair_of(op, jr::Refused) == Repair::None);
+		CHECK(jr::repair_of(op, jr::Refused) == (op == Head::Destroy ? Repair::Fetch : Repair::None));
 		CHECK(jr::repair_of(op, jr::Malformed) == Repair::None);
 		CHECK(jr::repair_of(op, jr::Ghost) == Repair::None);
 	}
@@ -446,7 +446,6 @@ TEST(srv_journal_held_memory_knows_where_things_stood)
 	CHECK(!m.moved(0x9301, 0x9101).known);
 }
 
-// creature_place: a Died or a Destroy goes before the Left the member hook queued for that creature, and names that squad.
 TEST(srv_journal_a_dead_member_goes_before_its_left)
 {
 	struct Up
@@ -454,29 +453,30 @@ TEST(srv_journal_a_dead_member_goes_before_its_left)
 		uint8_t op;
 		uint16_t a;
 		uint16_t b;
+		jr::ObjectHead head{wire::kNoObject, 0, 0, 1};
 	};
 	std::vector<Up> ups = {{Head::Parent, 0x9301, 0xffff}, {Head::Left, 0x9100, 0x9101}, {Head::Parent, 0x9302, 0x9102}};
-	jr::CreaturePlace p = jr::creature_place(ups, 0x9101, wire::kNoObject, wire::kNoObject);
+	jr::CreaturePlace p = jr::creature_place(ups, {0x9101, 1}, wire::kNoObject, wire::kNoObject);
 	CHECK_EQ(p.at, size_t(1));
 	CHECK(p.before_left);
 	CHECK_EQ(p.squad, uint16_t(0x9100));
 	// in a squad now: the end, that squad
-	p = jr::creature_place(ups, 0x9102, 0x9100, wire::kNoObject);
+	p = jr::creature_place(ups, {0x9102, 1}, 0x9100, wire::kNoObject);
 	CHECK_EQ(p.at, ups.size());
 	CHECK(!p.before_left);
 	CHECK_EQ(p.squad, uint16_t(0x9100));
 	// no membership up this frame (no member hook): the end, the squad of the snapshot
-	p = jr::creature_place(ups, 0x9201, wire::kNoObject, 0x9200);
+	p = jr::creature_place(ups, {0x9201, 1}, wire::kNoObject, 0x9200);
 	CHECK_EQ(p.at, ups.size());
 	CHECK_EQ(p.squad, uint16_t(0x9200));
 	// left one squad, joined another, left that one: the last Left counts
 	ups.push_back({Head::Joined, 0x9200, 0x9101});
 	ups.push_back({Head::Left, 0x9200, 0x9101});
-	p = jr::creature_place(ups, 0x9101, wire::kNoObject, 0x9100);
+	p = jr::creature_place(ups, {0x9101, 1}, wire::kNoObject, 0x9100);
 	CHECK_EQ(p.at, ups.size() - 1);
 	CHECK_EQ(p.squad, uint16_t(0x9200));
 	// a lone creature: nothing
-	p = jr::creature_place(ups, 0x9500, wire::kNoObject, wire::kNoObject);
+	p = jr::creature_place(ups, {0x9500, 1}, wire::kNoObject, wire::kNoObject);
 	CHECK_EQ(p.squad, wire::kNoObject);
 	CHECK(!p.before_left);
 }
@@ -486,16 +486,16 @@ TEST(srv_journal_parent_net_sends_one_move_per_flush)
 {
 	const jr::ParentBefore in_npc{true, 0x9101}, ground{true, wire::kNoObject}, unknown{};
 	jr::ParentNet net;
-	CHECK(net.send(0x9301, in_npc, 0x0010)); // NPC -> player: sent
-	CHECK(!net.send(0x9301, ground, 0x0010)); // its take: left out, the first one put it there
-	CHECK(!net.send(0x9302, in_npc, 0x9101)); // back where it stood (offline: rejected and taken back silently): nothing changed
-	CHECK(!net.send(0x9302, ground, 0x9101)); // ... and its later hooks too
-	CHECK(net.send(0x9303, unknown, wire::kNoObject)); // from a box no held creature had: sent (its old root names gen 0)
-	net.spawned(0x9304);
-	CHECK(!net.send(0x9304, unknown, 0x9102)); // its Spawn is written where it stands now
-	net.unborn(0x9305);
-	CHECK(net.unborn_here(0x9305));
-	CHECK(!net.send(0x9305, unknown, 0x9102)); // made and gone: the world never hears of it
+	CHECK(net.send({0x9301, 1}, in_npc, 0x0010)); // NPC -> player: sent
+	CHECK(!net.send({0x9301, 1}, ground, 0x0010)); // its take: left out, the first one put it there
+	CHECK(!net.send({0x9302, 1}, in_npc, 0x9101)); // back where it stood (offline: rejected and taken back silently): nothing changed
+	CHECK(!net.send({0x9302, 1}, ground, 0x9101)); // ... and its later hooks too
+	CHECK(net.send({0x9303, 1}, unknown, wire::kNoObject)); // from a box no held creature had: sent (its old root names gen 0)
+	net.spawned({0x9304, 1});
+	CHECK(!net.send({0x9304, 1}, unknown, 0x9102)); // its Spawn is written where it stands now
+	net.unborn({0x9305, 1});
+	CHECK(net.unborn_here({0x9305, 1}));
+	CHECK(!net.send({0x9305, 1}, unknown, 0x9102)); // made and gone: the world never hears of it
 	CHECK_EQ(net.unchanged(), uint32_t(1)); // the departure flood (2026-11-26): only 0x9302 was left out for standing where it stood
 }
 
@@ -514,9 +514,9 @@ TEST(srv_journal_held_memory_knows_a_players_items)
 	CHECK(reject.known);
 	CHECK_EQ(reject.parent, kHim);
 	jr::ParentNet net;
-	CHECK(!net.send(kPistol, reject, kHim)); // back in him at the flush (add_offline_impl): nothing goes up
-	CHECK(!net.send(kPistol, jr::ParentBefore{true, wire::kNoObject}, kHim)); // ... nor any later hook of it in the flush
-	CHECK(net.send(kAmmo, m.moved(kAmmo, 0x9400), 0x9400)); // a real move out of him in the same flush: sent
+	CHECK(!net.send({kPistol, 1}, reject, kHim)); // back in him at the flush (add_offline_impl): nothing goes up
+	CHECK(!net.send({kPistol, 1}, jr::ParentBefore{true, wire::kNoObject}, kHim)); // ... nor any later hook of it in the flush
+	CHECK(net.send({kAmmo, 1}, m.moved(kAmmo, 0x9400), 0x9400)); // a real move out of him in the same flush: sent
 	CHECK_EQ(net.unchanged(), uint32_t(1));
 }
 
@@ -666,7 +666,7 @@ struct World
 
 	void apply(const jr::Entry& e)
 	{
-		acc::Facts f;
+		acc::Facts f; f.same = true;
 		f.op = e.op;
 		f.sender = kMk;
 		f.sender_level = kMap;
@@ -687,7 +687,7 @@ struct World
 				else
 					f.writer = writer_of(reg.root(b.squad));
 			}
-			const acc::Verdict v = acc::accepts(f);
+			const acc::Verdict v = acc::authority(f);
 			if (!v.ok)
 			{
 				refused.push_back(v.why);
@@ -719,7 +719,7 @@ struct World
 				f.writer = writer_of(w::RootFacts{w::RootKind::Resident, h.id, kMap});
 				f.sender_leads = f.writer == w::other(kMk);
 			}
-			const acc::Verdict v = acc::accepts(f);
+			const acc::Verdict v = acc::authority(f);
 			if (!v.ok)
 			{
 				refused.push_back(v.why);
@@ -749,7 +749,7 @@ struct World
 			f.writer_new = parent != kNo ? writer_of(reg.root(parent)) : w::other(kMk);
 			f.unchanged = unchanged_guard && o && acc::unchanged_parent(o->parent, parent); // as coop_levels_alife.cpp fills it
 		}
-		const acc::Verdict v = acc::accepts(f);
+		const acc::Verdict v = acc::authority(f);
 		if (!v.ok)
 		{
 			refused.push_back(v.why);
@@ -818,7 +818,7 @@ struct MapServer
 		const w::RootFacts r = reg.root(id);
 		return root_gen(r.kind, gen(r.root));
 	}
-	jr::ObjectHead head_of(uint16_t id) { return jr::ObjectHead{id, crc_of(*reg.get(id)), held_gen_of(id)}; }
+	jr::ObjectHead head_of(uint16_t id) { return jr::ObjectHead{id, crc_of(*reg.get(id)), held_gen_of(id), 1}; }
 
 	void remember()
 	{
@@ -933,10 +933,10 @@ struct MapServer
 			const uint16_t squad = v->squad;
 			reg.leave(victim);
 			if (member_hook)
-				ups.push_back(Up{Head::Left, squad, victim, {}, {}});
+				ups.push_back(Up{Head::Left, squad, victim, head_of(victim), {}});
 		}
 		Up u{Head::Died, victim, kNo, head_of(victim), {}};
-		const jr::CreaturePlace p = jr::creature_place(ups, victim, v->squad, memory.squad_before(victim));
+		const jr::CreaturePlace p = jr::creature_place(ups, {victim, u.head.birth}, v->squad, memory.squad_before(victim));
 		if (p.squad != kNo)
 			u.head.gen = gen(p.squad);
 		ups.insert(ups.begin() + ptrdiff_t(p.at), u);
@@ -983,7 +983,7 @@ struct MapServer
 			case Head::Parent:
 			{
 				const uint16_t holder = e ? e->parent : u.b;
-				if (!net.send(u.a, u.before, holder))
+				if (!net.send({u.a, 1}, u.before, holder))
 					break;
 				const Obj* from = u.before.known && u.before.parent != kNo ? reg.get(u.before.parent) : nullptr;
 				const bool from_character = from && from->character;
@@ -1007,16 +1007,16 @@ struct MapServer
 			case Head::Destroy:
 				if (departure_guard && departed.erase(u.a))
 					break;
-				w.u16(u.a);
+				jr::write_destroy(w, u.a, 1, 0);
 				object(Head::Destroy, u.head, w);
 				break;
 			case Head::Spawn:
 				if (!e)
 				{
-					net.unborn(u.a);
+					net.unborn({u.a, 1});
 					break;
 				}
-				net.spawned(u.a);
+				net.spawned({u.a, 1});
 				w.u16(u.a);
 				w.u16(e->parent);
 				w.u8(1);
@@ -1702,9 +1702,9 @@ TEST(srv_journal_engine_glue)
 	// a child released with its holder: the holder's mark is set before its children's hooks run, and the rule decides first
 	CHECK(before(released, "g.releasing.released(local_id)", "g.releasing.under_way(released->ID_Parent)"));
 	CHECK(before(released, "journal::journals_destroy(", "place_of_creature(local_id, u.head)"));
-	CHECK(flush.find("journal_object(Head::Parent, u.head, w)") != std::string_view::npos);
+	CHECK(flush.find("journal_object(Head::Parent, head, w)") != std::string_view::npos);
 	CHECK(flush.find("journal_object(Head::Died, u.head, w)") != std::string_view::npos);
-	CHECK(before(flush, "net.send(u.a, u.before, holder)", "journal_object(Head::Parent"));
+	CHECK(before(flush, "net.send(key, u.before, holder)", "journal_object(Head::Parent"));
 	// #6: a Logic entry the world took marks its level (serve_bridge's logic_came_since)
 	CHECK(before(body_of(code, "void", "host_on_level_journal"), "host_apply_fact(from, e, why, m.seq)", "host_count_entry(from, e.op, taken)"));
 	CHECK(body_of(code, "void", "host_count_entry").find("registry.logic_at[mapserver::level_of_bridge(from)] = mgr().now_ms()") !=
@@ -1731,7 +1731,7 @@ TEST(srv_journal_departure_flood_glue)
 	CHECK(remember.find("ai().alife().objects().object(it.second.proxy, true)") != std::string_view::npos); // take_offline's id
 	CHECK(before(remember, "mapserver::trunk_peers().on()", "children_of(played)"));
 	const auto flush = body_of(code, "void", "client_flush_up");
-	CHECK(before(flush, "net.send(u.a, u.before, holder)", "outbox.parents_unchanged += net.unchanged()"));
+	CHECK(before(flush, "net.send(key, u.before, holder)", "outbox.parents_unchanged += net.unchanged()"));
 	// the snapshot is still taken after the frame's flush: the departure's hooks (the session update, before the levels frame) read
 	// the one of the frame before, which still lists his character
 	const auto frame = body_of(code, "void", "xfer_client_frame");
@@ -1758,7 +1758,7 @@ TEST(srv_journal_departure_flood_glue)
 	REQUIRE(at != std::string_view::npos);
 	const auto parent_case = fact.substr(at);
 	CHECK(before(parent_case, "f.unchanged = obj && item == h.id && accept::unchanged_parent(obj->ID_Parent, parent)",
-	    "accept::accepts(f)"));
+	    "accept::accepts(f, lifetime::book(), {item, h.birth}"));
 	CHECK(before(parent_case, "refused_by(author, e.op, item, v, why, to_seen)", "if (v.repeat)"));
 	CHECK(before(parent_case, "parent_unchanged(author, item, parent, accept::sender_writes(f))", "host_apply_parent(item, parent, pos)"));
 	const auto repeat = body_of(alife, "ApplyVerdict", "parent_unchanged");

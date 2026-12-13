@@ -1838,9 +1838,9 @@ TEST(xfer_fuzz_journal_no_world_object_outlives_its_writers_destroy)
 		JournalWorld world, writer;
 		std::set<uint16_t> destroyed;
 		uint16_t next_id = 0x9000;
-		const auto entry = [&](uint8_t op, uint16_t id, const coop::Writer& layout) {
+		const auto entry = [&](uint8_t op, uint16_t id, const coop::Writer& layout, uint64_t birth = 0) {
 			jr::Entry e;
-			REQUIRE(jr::object_entry(op, jr::ObjectHead{id, jr::section_crc("obj"), 0}, layout, e));
+			REQUIRE(jr::object_entry(op, jr::ObjectHead{id, jr::section_crc("obj"), 0, birth}, layout, e)); // a Destroy names its own
 			REQUIRE(out.add(e));
 			writer.apply(e);
 		};
@@ -1904,8 +1904,8 @@ TEST(xfer_fuzz_journal_no_world_object_outlives_its_writers_destroy)
 			else if (pick < 92)
 			{
 				const uint16_t id = live[rng.next(uint32_t(live.size()))];
-				w.u16(id);
-				entry(H::Destroy, id, w);
+				jr::write_destroy(w, id, (run + 1) << 32 | id, op + 1);
+				entry(H::Destroy, id, w, (run + 1) << 32 | id);
 				destroyed.insert(id);
 			}
 			else if (pick < 93)

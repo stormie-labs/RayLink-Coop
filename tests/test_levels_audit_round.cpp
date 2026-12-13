@@ -388,6 +388,9 @@ TEST(levels_audit_report_carries_the_members_of_held_squads)
 	std::vector<srv::MemberRow> members(2);
 	members[0].squad = 0x9100;
 	members[0].members = {0x9101, 0x9102};
+	members[0].birth = 101;
+	members[0].births = {102, 103};
+	members[1].birth = 104;
 	members[1].squad = 0x9200; // a squad with no member left
 	Writer up;
 	head.write(up);
@@ -405,6 +408,7 @@ TEST(levels_audit_report_carries_the_members_of_held_squads)
 	REQUIRE(m2.size() == 2);
 	CHECK_EQ(m2[0].squad, uint16_t(0x9100));
 	CHECK(m2[0].members == members[0].members);
+	CHECK(m2[0].births == members[0].births && m2[0].birth == 101 && m2[1].birth == 104);
 	CHECK(m2[1].members.empty());
 	// no round: the members end the report
 	Writer plain;
@@ -422,6 +426,7 @@ TEST(levels_audit_members_refuse_malformed_lists)
 		Writer w; // cut inside a row
 		w.u16(1);
 		w.u16(0x9100);
+		w.u64(17);
 		w.u8(2);
 		w.u16(0x9101);
 		Reader r(w.ptr(), w.size());
@@ -432,8 +437,10 @@ TEST(levels_audit_members_refuse_malformed_lists)
 		Writer w; // a squad listed twice
 		w.u16(2);
 		w.u16(0x9100);
+		w.u64(17);
 		w.u8(0);
 		w.u16(0x9100);
+		w.u64(17);
 		w.u8(0);
 		Reader r(w.ptr(), w.size());
 		CHECK(!srv::read_members(r, rows));
@@ -442,8 +449,10 @@ TEST(levels_audit_members_refuse_malformed_lists)
 		Writer w; // kNoObject as a member
 		w.u16(1);
 		w.u16(0x9100);
+		w.u64(17);
 		w.u8(1);
 		w.u16(0xffff);
+		w.u64(18);
 		Reader r(w.ptr(), w.size());
 		CHECK(!srv::read_members(r, rows));
 	}
@@ -480,8 +489,8 @@ TEST(levels_audit_membership_hooks)
 	const auto heal = function_body(code, "host_heal_members");
 	CHECK(appears_before(heal, "registry.keeper.holder_of(row.squad) != u32(from)", "srv::heal_members(world, row.members)")); // the writer's word only
 	// review WP4 #9: each change is a Joined / Left entry through the world's one acceptance, never a join on the holder's word alone
-	CHECK(heal.find("host_heal_member(from, wire::LevelEntityHead::Joined, row.squad, id)") != std::string_view::npos);
-	CHECK(heal.find("host_heal_member(from, wire::LevelEntityHead::Left, row.squad, id)") != std::string_view::npos);
+	CHECK(heal.find("host_heal_member(from, wire::LevelEntityHead::Joined, row, id)") != std::string_view::npos);
+	CHECK(heal.find("host_heal_member(from, wire::LevelEntityHead::Left, row, id)") != std::string_view::npos);
 	CHECK(heal.find("coop_join_member(") == std::string_view::npos);
 	CHECK(code.find("host_apply_heal(from, e, why, inbox.received.last(u32(from)))") != std::string::npos); // host_apply_fact's rule (fix round 2 of A)
 
@@ -507,7 +516,7 @@ TEST(levels_audit_heal_of_a_foreign_member_is_refused)
 		s.holder_level = 5;
 		return w::writer_of(w::RootFacts{w::RootKind::Unit, 0x9100, 5}, world, s);
 	};
-	acc::Facts join;
+	acc::Facts join; join.same = true;
 	join.op = LevelEntityHead::Joined;
 	join.sender = kA;
 	join.sender_level = 5;
@@ -515,18 +524,18 @@ TEST(levels_audit_heal_of_a_foreign_member_is_refused)
 	join.two_roots = true;
 	join.writer_new = held_by(kA); // the squad it joins: kA's
 	join.writer = held_by(kB); // the squad it is in: kB's
-	const acc::Verdict foreign = acc::accepts(join);
+	const acc::Verdict foreign = acc::authority(join);
 	CHECK(!foreign.ok);
 	CHECK_EQ(foreign.why, uint8_t(coop::levels::journal::NotWriter));
 	join.writer = held_by(kA); // in another squad kA holds
-	CHECK(acc::accepts(join).ok);
-	acc::Facts leave;
+	CHECK(acc::authority(join).ok);
+	acc::Facts leave; leave.same = true;
 	leave.op = LevelEntityHead::Left;
 	leave.sender = kA;
 	leave.sender_level = 5;
 	leave.exists = true;
 	leave.writer = held_by(kA);
-	CHECK(acc::accepts(leave).ok);
+	CHECK(acc::authority(leave).ok);
 	leave.writer = held_by(kB);
-	CHECK(!acc::accepts(leave).ok);
+	CHECK(!acc::authority(leave).ok);
 }

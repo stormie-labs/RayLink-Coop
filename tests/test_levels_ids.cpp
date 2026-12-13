@@ -153,14 +153,14 @@ TEST(levels_ids_a_spawn_under_a_granted_block_is_the_senders)
 	REQUIRE(grants.grant(kTwo, [](uint16_t) { return true; }, b));
 	const uint16_t slice = leader_ids_of(1);
 	const auto spawn = [&](coop::PeerId sender, uint16_t id) {
-		acc::Facts f;
+		acc::Facts f; f.same = true;
 		f.op = wire::LevelEntityHead::Spawn;
 		f.sender = sender;
 		f.sender_level = 5;
 		f.exists = false;
 		f.writer = coop::writer::other(sender); // it stands on the sender's map
 		f.id_in_slice = id_is_senders(id, sender == kOne ? slice : leader_ids_of(2), grants, sender);
-		return acc::accepts(f);
+		return acc::authority(f);
 	};
 	CHECK(spawn(kOne, slice).ok); // its slice
 	CHECK(spawn(kOne, uint16_t(a.first + 7)).ok); // its block

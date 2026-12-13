@@ -258,7 +258,9 @@ TEST(levels_fixa2_the_world_applies_a_left_by_its_plan)
 	CHECK(!has(unlist, "scheduled()"));
 	CHECK(!has(unlist, "graph()"));
 	CHECK(!has(unlist, "unregister_member"));
-	CHECK(has(body_of(code, "ApplyVerdict", "host_apply_fact"), "return apply_entry(author, e, why, epoch, Origin::Journal)"));
+	const auto fact = body_of(code, "ApplyVerdict", "host_apply_fact");
+	CHECK(before(fact, "const auto verdict = apply_entry(author, e, why, epoch, Origin::Journal)", "lifetime::book().decide("));
+	CHECK(before(fact, "lifetime::book().decide(", "return verdict;"));
 	CHECK(has(body_of(code, "ApplyVerdict", "host_apply_heal"), "return apply_entry(author, e, why, epoch, Origin::Heal)"));
 	const std::string xfer = xfer_sources();
 	const auto heal = body_of(xfer, "bool", "host_heal_member");
