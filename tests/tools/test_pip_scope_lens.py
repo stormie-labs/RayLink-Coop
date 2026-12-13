@@ -1,16 +1,20 @@
 """A lens the engine draws leads the zoom; the view around it keeps the player's field of view.
 
-With pip_lens 1 (pip_lens 0, the default, keeps the whole stock path) two lenses lead the zoom: a weapon's optic (coop.pip,
-pip_magnification) and the stock second view (scope_lense_fov). While one leads, the main camera keeps g_fov
-(CActor::currentFOV) and the look keeps the stock zoomed speed. A scope whose lens is only a scope-lens material (a 3DSS lens, a
-see-through sight) keeps the stock zoom: the main camera narrows and the material samples the main frame. An optic's lens view
-is also what the main view's scope-lens materials look through: its pass captures its scene colour where the main pass fills
-$user$generic_temp (before the tonemap), and while those materials draw, the main view binds that capture for $user$generic_temp
-and reports the lens angle. The stock second view's lens samples $user$viewport2; its scope-lens materials keep the main frame,
-as stock. This reads the code (comments cut out) and proves those paths and their order. Each function is found by its
+With pip_lens 1 (the default; pip_lens 0 keeps the whole stock path) three lenses lead the zoom: a weapon's optic (coop.pip,
+pip_magnification), the stock second view (scope_lense_fov) and a 3D scope, whose scope-lens material magnifies the frame
+behind it (it samples $user$generic_temp and reads the view angle; the main view says so each frame). While one leads, the main
+camera keeps g_fov (CActor::currentFOV) and the look keeps the stock zoomed speed. Iron sights whatever their material, a
+scope-lens material that does not magnify the frame (a see-through sight, a reflex reticle) and a 2D scope keep the stock zoom:
+the main camera narrows and the material samples the main frame. An optic's and a 3D scope's lens view is also what the main
+view's scope-lens materials look through: its pass captures its scene colour where the main pass fills $user$generic_temp
+(before the tonemap), and while those materials draw, the main view binds that capture for $user$generic_temp and reports the
+lens angle. The stock second view's lens samples $user$viewport2; its scope-lens materials keep the main frame, as stock. This reads the code (comments cut out) and proves those paths and their order. Each function is found by its
 signature anywhere under its folder (native_slice.definition).
 """
-from native_slice import ROOT, code, declaration
+import subprocess
+from pathlib import Path
+
+from native_slice import ROOT, build, code, declaration
 
 SRC = ROOT / "engine/src"
 GAME = SRC / "xrGame"
@@ -20,6 +24,7 @@ SCENE = RENDER / "coop"  # lens_scene.h, scene_bindings.h, device_output_views.h
 R4 = SRC / "Layers/xrRenderPC_R4"
 RULES = SRC / "xrCoop"
 FSR = SRC / "Layers/RayLinkFsr"
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def pip():
@@ -45,11 +50,18 @@ def test_the_main_camera_keeps_g_fov_while_a_lens_leads_the_zoom():
     assert "return g_fov" in body[lead:min(zoom, ironsights)], "with a lens leading the main camera does not keep g_fov"
 
 
-def test_only_the_stock_second_view_leads_the_zoom_without_an_optic():
+def test_the_stock_second_view_and_a_3d_scope_lead_the_zoom_without_an_optic():
     stock = code(pip(), "void stock_frame(")
     assert "const bool second_view = weapon.IsSecondVPZoomPresent() != 0.f;" in stock, \
         "a weapon with the stock second view does not lead the zoom"
-    rule = code(RULES, "inline SecondView second_view_lens(")
+    assert "second_view ?\n\t\tlens_view::second_view_lens(" in stock and ": scope_lens(weapon, aimed, zoomed);" in stock, \
+        "a weapon without the second view does not ask through the 3D scope's rule"
+    rule = code(RULES, "inline LensAsk scope_lens_view(")
+    assert "if (!scope || !magnifying_lens || overlay || !(aimed && zoomed) || !coop::pip::sane_fov(zoom_fov_deg))" in rule, \
+        "iron sights, a material that does not magnify, a 2D scope, the hip or a zoom that is off ask for the lens view"
+    assert "lens.ask = {true, zoom_fov_deg, true};" in rule and "lens.leads = true;" in rule, \
+        "a 3D scope's lens view is not asked at the stock zoom's angle for the scope-lens materials, or does not lead"
+    rule = code(RULES, "inline LensAsk second_view_lens(")
     assert "if (!second_view || !coop::pip::sane_fov(second_view_fov_deg))" in rule and "return {};" in rule, \
         "a weapon without the second view (a scope-lens material, iron sights) asks for the lens view"
     frame = code(pip(), "void frame(")
@@ -164,6 +176,40 @@ def test_the_stretch_draws_the_source_over_a_centred_viewport():
     assert "kViewportBound" in body, "a viewport past the bounds of D3D12 could be set"
     assert declaration(FSR, "bool StretchCentred(dx12::scene::ShaderResourceView* source,").endswith(");"), \
         "the renderer cannot call the stretch"
+
+
+# ---------------------------------------------------------------- the main view says which scope lens magnifies the frame
+
+
+def test_the_main_view_says_when_its_scope_lens_magnifies_the_frame():
+    scope = code(SCENE, "Scope(Renderer& r, RenderTarget& t)")
+    said = scope.find("coop::lens_view::set_magnifying_lens(Device.dwFrame)")
+    assert said >= 0, "the main view does not tell the game that its scope lens magnifies the frame"
+    gate = scope.rfind("if (", 0, said)
+    assert scope[gate:said].replace("\n\t\t\t", " ").startswith(
+        "if (!drawing && scope_lenses && coop::lens_view::renderer_draws_pass() && "
+        "magnifies(r.GMBase.RGraph.mapScopeHUDSorted, &*t.rt_Generic_temp->pTexture))"), \
+        "the fact is said inside the lens pass, without a scope lens, under pip_lens 0 or for a material that does not magnify"
+    view = code(lens_view_state(), "bool magnifying_lens(")
+    assert "lens_drawn_lately(g_magnifying_lens, frame)" in view, "the game reads the fact without its frame"
+    rule = code(RULES, "inline bool lens_drawn_lately(")
+    assert "drawn.held && frame - drawn.frame <= 1u" in rule, "a stale fact still says the scope lens magnifies"
+    hands = code(pip(), "lens_view::LensAsk scope_lens(")
+    assert "lens_view::magnifying_lens(Device.dwFrame)" in hands and "weapon.IsScopeAttached()" in hands, \
+        "the 3D scope's rule is not given the renderer's fact and the weapon's scope"
+
+
+
+
+def test_only_a_material_that_samples_the_frame_and_reads_the_angle_magnifies(work):
+    body = code(SCENE, "bool magnifies(")
+    func = "namespace coop_render\n{\nnamespace lens_scene\n{\ntemplate <class Items, class Texture>\n" + body + "\n}\n}\n"
+    driver = (FIXTURES / "pip_magnifies.cpp").read_text(encoding="utf-8")
+    assert "// MAGNIFIES" in driver
+    (work / "magnifies.cpp").write_text(driver.replace("// MAGNIFIES", func), encoding="utf-8")
+    exe = build(work, "cl /nologo /EHsc /std:c++17 /W3 /Od /utf-8", [work / "magnifies.cpp"], work / "magnifies.exe")
+    done = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 # ---------------------------------------------------------------- the redirect lives only while the lens view was drawn

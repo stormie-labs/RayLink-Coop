@@ -10,6 +10,7 @@
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -373,10 +374,11 @@ TEST(pip_scope_lens_materials_read_the_lens_angle_only_inside_the_redirect)
 	CHECK(near(material_fov(false, 75.f, 15.f), 75.f));
 }
 
-TEST(pip_lens_is_off_by_default_and_on_only_where_the_renderer_draws_it)
+TEST(pip_lens_is_on_by_default_and_on_only_where_the_renderer_draws_it)
 {
 	using namespace coop::lens_view;
-	CHECK(!lens_pass_on(true, kPipLensDefault)); // the default keeps the whole stock path
+	CHECK(lens_pass_on(true, kPipLensDefault)); // the default draws the lenses that lead the zoom inside the frame
+	CHECK(!lens_pass_on(true, 0)); // pip_lens 0 keeps the whole stock path
 	CHECK(lens_pass_on(true, 1));
 	CHECK(!lens_pass_on(false, 1)); // a renderer without the pass
 	// pip_lens 0 keeps the second view's stock alternation
@@ -438,13 +440,16 @@ struct FakePass
 
 // What a frame reads of the weapon in the hands (CWeapon): scope_lense_fov (0: no second view), the zoom factor the wheel sets,
 // whether the sight is up (zoom rotation past 0.05) and whether the player zooms. The two come apart while the weapon turns into
-// and out of its aim.
+// and out of its aim. scope: the zoom is an attached scope's (IsScopeAttached); magnifying: the main view drew a scope-lens
+// material that magnifies the frame behind it in the last frame (the renderer's fact, magnifying_lens).
 struct Weapon
 {
 	float lense_fov = 0.f;
 	float zoom_factor = 0.f;
 	bool aimed = false;
 	bool zoomed = false;
+	bool scope = false;
+	bool magnifying = false;
 };
 
 Weapon held(float lense_fov, float zoom_factor, bool aimed, bool zoomed)
@@ -464,11 +469,27 @@ Weapon aimed(float lense_fov, float zoom_factor)
 
 // The sights of the scenarios, as GAMMA's sections give them.
 const Weapon kPka = aimed(13.f, 0.f); // w_ak74m_n_pka: the stock second view, scope_lense_fov 13
-const Weapon k3dss = aimed(0.f, 30.f); // a 3DSS scope: scope-lens materials, no second view
+Weapon scoped(float zoom_factor, bool magnifying)
+{
+	Weapon w = aimed(0.f, zoom_factor);
+	w.scope = true;
+	w.magnifying = magnifying;
+	return w;
+}
+
+const Weapon k3dss = scoped(30.f, true); // a 3D shader scope: its lens magnifies the frame, no second view
+const Weapon kReflex = scoped(40.f, false); // a reflex sight: a scope-lens reticle that samples nothing behind it
 const Weapon kIronSights = aimed(0.f, 0.f);
+Weapon see_through_irons()
+{
+	Weapon w = kIronSights;
+	w.magnifying = true; // whatever the renderer says of a see-through material, iron sights are no scope
+	return w;
+}
 
 // Device frames as the engine runs them, one step a frame:
-// - the game's request: coop::pip::frame (second_view_lens with what it reads of CWeapon; stock_frame);
+// - the game's request: coop::pip::frame (second_view_lens, or scope_lens_view at the stock zoom's angle, with what it reads of
+//   CWeapon; stock_frame);
 // - the camera: CCameraManager::ApplyDevice gives a frame the stock second view takes (IsSVPFrame: second_view_frame) the angle
 //   hud_params.y (scope_lense_fov) and marks it isCamReady;
 // - the render: CRender::Render runs lens_pass::draw (draw_lens) first, then the scene;
@@ -480,7 +501,7 @@ struct Frames
 	unsigned scenes = 0;
 	unsigned shown = 0;
 	unsigned svp_frames = 0;
-	coop::lens_view::SecondView game;
+	coop::lens_view::LensAsk game;
 	float lens_fov = 0.f; // the angle the lens image was drawn at this frame (0: none)
 	FakePass pass;
 
@@ -490,7 +511,12 @@ struct Frames
 		const bool renderer_draws = lens_pass_on(true, pip_lens);
 		const bool second_view = w.lense_fov > 0.005f; // CWeapon::IsSecondVPZoomPresent
 		// coop::pip::frame reads no weapon without the lens pass
-		game = renderer_draws ? second_view_lens(second_view, w.aimed, w.zoomed, w.lense_fov) : SecondView{};
+		if (!renderer_draws)
+			game = LensAsk{};
+		else if (second_view)
+			game = second_view_lens(second_view, w.aimed, w.zoomed, w.lense_fov);
+		else
+			game = scope_lens_view(w.scope, w.magnifying, false, w.aimed, w.zoomed, coop::pip::stock_zoom_fov(kFov, w.zoom_factor, 1.f));
 		const bool svp_active = second_view && w.aimed; // CWeapon::UpdateSecondVP
 		const bool svp_frame = second_view_frame(false, svp_active, game.ask.wanted, renderer_draws, frame, 2);
 		const bool cam_ready = svp_frame;
@@ -542,16 +568,71 @@ TEST(pip_lens_pass_draws_once_under_the_held_lens_camera)
 	CHECK(menu.joins == 0 && menu.renders == 0);
 }
 
-TEST(pip_a_scope_lens_material_draws_one_scene_a_frame_in_both_settings)
+TEST(pip_a_3d_scope_draws_its_lens_view_at_the_stock_zoom_angle_under_pip_lens_1)
 {
-	// a 3DSS scope keeps the stock zoom: no lens view asked, nothing leads, one scene for each shown frame
-	for (int pip_lens = 0; pip_lens <= 1; ++pip_lens)
+	using namespace coop::lens_view;
+	// pip_lens 0: the stock zoom, one scene for each shown frame
+	const Frames stock = frames(0, k3dss, 120);
+	CHECK(stock.pass.renders == 0 && stock.scenes_per_shown() == 1.0);
+	CHECK(!stock.game.ask.wanted && !stock.game.leads);
+	// pip_lens 1: the lens view at the angle the stock zoom gives the main camera (30 * 0.75), and the scope-lens materials
+	// sample it: the material sees the image and the angle it saw in the stock zoom, the main camera keeps g_fov
+	const Frames lens = frames(1, k3dss, 120);
+	CHECK(lens.pass.renders == 120 && lens.scenes_per_shown() == 2.0);
+	CHECK(lens.game.ask.wanted && lens.game.leads && lens.game.ask.scope_lenses);
+	CHECK(near(lens.lens_fov, 22.5f) && near(lens.game.ask.fov_deg, 22.5f));
+	CHECK(capture_scene(true, lens.game.ask)); // its pass takes its scene colour for the materials
+	CHECK(redirect_scene(false, Capture{true, 9}, 9, true)); // the main view binds it for generic_temp
+	CHECK(near(material_fov(true, kFov, lens.game.ask.fov_deg), 22.5f)); // and reports its angle
+}
+
+TEST(pip_a_3d_scope_asks_only_while_aimed_and_zoomed)
+{
+	using coop::lens_view::scope_lens_view;
+	const auto up = scope_lens_view(true, true, false, true, true, 22.5f);
+	CHECK(up.ask.wanted && up.leads && up.ask.scope_lenses && near(up.ask.fov_deg, 22.5f));
+	// the weapon turning into its aim before the zoom, the zoom on while the weapon is still at the hip, the hip
+	for (const auto& [aimed, zoomed] : {std::pair{true, false}, std::pair{false, true}, std::pair{false, false}})
 	{
-		const Frames f = frames(pip_lens, k3dss, 120);
-		CHECK(f.pass.renders == 0);
-		CHECK(f.scenes_per_shown() == 1.0);
+		const auto lens = scope_lens_view(true, true, false, aimed, zoomed, 22.5f);
+		CHECK(!lens.ask.wanted && !lens.leads);
+	}
+	Frames hip;
+	hip.pip_lens = 1;
+	Weapon w = k3dss;
+	w.zoomed = false;
+	hip.run(w, 4);
+	CHECK(hip.pass.renders == 0 && hip.scenes_per_shown() == 1.0);
+}
+
+TEST(pip_see_through_sights_reflex_reticles_and_2d_overlays_keep_the_stock_zoom)
+{
+	using coop::lens_view::scope_lens_view;
+	// iron sights (no scope) with a see-through material, a scope whose scope-lens material does not magnify the frame (a reflex
+	// reticle, a see-through housing without the angle), a 2D overlay, an angle the lens camera cannot take
+	CHECK(!scope_lens_view(false, true, false, true, true, 50.f).ask.wanted);
+	CHECK(!scope_lens_view(true, false, false, true, true, 30.f).ask.wanted);
+	CHECK(!scope_lens_view(true, true, true, true, true, 30.f).ask.wanted);
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	for (const float fov : {0.05f, 171.f, nan})
+		CHECK(!scope_lens_view(true, true, false, true, true, fov).ask.wanted);
+	for (const Weapon& w : {kReflex, kIronSights, see_through_irons()})
+	{
+		const Frames f = frames(1, w, 60);
+		CHECK(f.pass.renders == 0 && f.scenes_per_shown() == 1.0);
 		CHECK(!f.game.ask.wanted && !f.game.leads);
 	}
+}
+
+TEST(pip_the_magnifying_lens_fact_holds_for_the_next_frame_only)
+{
+	using namespace coop::lens_view;
+	CHECK(!lens_drawn_lately(Capture{}, 0));
+	CHECK(lens_drawn_lately(Capture{true, 41}, 41));
+	CHECK(lens_drawn_lately(Capture{true, 41}, 42)); // the game reads the main view of the frame before
+	CHECK(!lens_drawn_lately(Capture{true, 41}, 43)); // a frame without the main view's scope-lens draw: stale
+	CHECK(lens_drawn_lately(Capture{true, 0xFFFFFFFFu}, 0)); // across the wrap of the frame counter
+	CHECK(!lens_drawn_lately(Capture{true, 5}, 4));
 }
 
 TEST(pip_iron_sights_draw_one_scene_a_frame_in_both_settings)
@@ -579,8 +660,9 @@ TEST(pip_the_second_view_draws_two_scenes_a_shown_frame_in_both_settings)
 
 TEST(pip_lens_0_draws_the_second_view_at_its_own_angle_without_the_lens_pass)
 {
-	// the default: the stock second view's frames take scope_lense_fov (hud_params.y), and nothing of the lens path runs
+	// pip_lens 0: the stock second view's frames take scope_lense_fov (hud_params.y), and nothing of the lens path runs
 	Frames f;
+	f.pip_lens = 0;
 	for (int i = 0; i < 4; ++i)
 	{
 		f.step(kPka);
@@ -617,6 +699,7 @@ TEST(pip_second_view_lens_takes_the_stock_angle_from_its_first_frame)
 	CHECK(again.pass.renders == 11 && near(again.lens_fov, 13.f));
 	// pip_lens 0 and then 1 during the aim: the stock frames and the first lens frame are at the same angle
 	Frames toggled;
+	toggled.pip_lens = 0;
 	toggled.run(kPka, 4);
 	CHECK(toggled.pass.renders == 0 && !toggled.game.leads);
 	toggled.pip_lens = 1;
@@ -691,7 +774,7 @@ TEST(pip_scope_lens_materials_of_a_second_view_scope_keep_the_main_frame)
 {
 	using namespace coop::lens_view;
 	// a scope with the second view and scope-lens materials: the second view's lens view is not what the materials look through
-	const SecondView lens = second_view_lens(true, true, true, 13.f);
+	const LensAsk lens = second_view_lens(true, true, true, 13.f);
 	CHECK(!lens.ask.scope_lenses);
 	CHECK(!capture_scene(true, lens.ask));
 	// nothing captured: the main view's materials keep generic_temp

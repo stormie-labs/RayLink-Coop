@@ -1,14 +1,14 @@
 """The lens view's production chain, built from the engine's own code and run frame by frame.
 
-pip_lens chooses the lens pass (1) or the whole stock path (0, the default). These tests build the files that carry that choice
+pip_lens chooses the lens pass (1, the default) or the whole stock path (0). These tests build the files that carry that choice
 as they are (xrGame/coop/coop_pip.cpp, xrEngine/coop/coop_lens_view.cpp and the pure rules) and paste in the engine's code that
 acts on it (CRenderDevice::Begin and IsSVPFrame, CCameraManager::ApplyDevice, the lens pass's entry lens_pass.h draw,
 dxRenderDeviceRender::End with its DX12 and DX11 branches, the start of a server's process). The driver
 (fixtures/pip_lens_chain.cpp) sets the console variable as the console does, hands the actor a weapon and checks every frame:
 what the game asks for, whether the lens view is drawn and at which angle, which frames the stock second view takes and which
 are shown. Each process kind of tests/support/fake_mode.h MODE_CASES runs as its own process with its own answers as the mode
-(fixtures/pip_lens_modes.cpp) and its own command line: the default, pip_lens 1 and back to 0; a process whose actor is a player
-draws as a player's, a server's process (its actor a ghost) draws nothing.
+(fixtures/pip_lens_modes.cpp) and its own command line: the default, 0 and back to 1, the stock second view and a 3D scope; a
+process whose actor is a player draws as a player's, a server's process (its actor a ghost) draws nothing.
 
 The renderer's side runs what the lens pass shares with the main view of the same frame. A body
 (fixtures/pip_lens_wallmarks.cpp), run through the dsgraph's own add_Dynamic, add_leafs_Dynamic and r_dsgraph_insert_dynamic
@@ -336,16 +336,20 @@ def run(exe, *args):
 
 
 @pytest.mark.parametrize("scenario", [
-    "default",  # pip_lens registered 0..1 at 0: the stock second view alternates, nothing asked or drawn
+    "default",  # pip_lens registered 0..1 at 1: the stock second view drawn inside every frame, every frame shown
     "lens",  # pip_lens 1: the stock second view drawn inside every frame at its angle, every frame shown, the lens leads
     "aimed",  # aimed without the zoom: the lens view drawn, the zoom not led
     "hip",  # the weapon at the hip: stock
-    "3dss_default",
-    "3dss",  # scope-lens materials without a second view: the stock zoom, nothing asked
+    "3dss_default",  # a 3D scope under pip_lens 0: the stock zoom, nothing asked
+    "3dss",  # a 3D scope aimed and zoomed: its lens view at the stock zoom's angle, the scope-lens materials sample it
+    "3dss_stale",  # the main view stops drawing the scope-lens materials: the stock zoom from the frame after
     "iron_sights",
+    "see_through",  # iron sights whatever their material: the stock zoom
+    "reflex",  # a scope whose scope-lens material does not magnify the frame: the stock zoom
     "overlay",  # a 2D scope overlay: nothing asked
     "optic",  # a section's optic under pip_lens 1: its lens view, the scope-lens materials sample it
-    "optic_default",  # the same optic under the default: stock
+    "optic_default",  # the same optic under the default: the same
+    "optic_off",  # the same optic under pip_lens 0: stock
     "switch",  # 1, 0, 1: each takes effect at the next frame
 ])
 def test_the_chain_runs_each_setting_from_the_console_to_the_show(chain, scenario):
