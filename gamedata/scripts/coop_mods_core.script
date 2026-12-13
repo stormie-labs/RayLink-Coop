@@ -136,6 +136,63 @@ function active()
 	return api ~= nil and api.is_active() == true
 end
 
+-- Local delayed actions carry a request number and the spawn generation, never a Lua object wrapper.
+-- Numbers do not restart on a world change. A late cancellation must not match the next request.
+local operation_number, operations_started = 0, false
+function new_operation(id)
+	operations_started = true
+	operation_number = operation_number + 1
+	-- A key press may still need the mod to resolve its target inside the FIFO.
+	return { number = operation_number, id = id, generation = id and api.object_generation(id) }
+end
+
+function operation_target(op)
+	if not op.cancelled and op.generation and api.object_generation(op.id) == op.generation then
+		return level.object_by_id(op.id)
+	end
+end
+
+-- A late destroy of an old instance must not cancel the current generation.
+function operation_destroyed(op, obj)
+	if not op or op.id ~= obj:id() then return false end
+	local live = operation_target(op)
+	return not live or live == obj
+end
+
+-- One synchronous FIFO for local operations. Only the outermost submit drains it.
+-- Keep the executing entry visible to an interrupt until all mod fields are restored.
+local owners, steps, head, tail = {}, {}, 0, 0
+function operation_tail()
+	return tail
+end
+
+function interrupt_operations(obj)
+	if head == 0 then return end
+	for i = head, tail do
+		local op = owners[i]
+		if not obj or operation_destroyed(op, obj) then op.cancelled = true end
+	end
+end
+
+function submit_operation(op, step)
+	tail = tail + 1
+	owners[tail], steps[tail] = op, step
+	if head ~= 0 then return end
+	head = 1
+	while head <= tail do
+		local owner = owners[head]
+		local ok, err = pcall(steps[head], owner)
+		if not ok then
+			owner.cancelled = true
+			report("core", "local operation", tostring(owner.number) .. ": " .. tostring(err))
+			if owner.cleanup then install("core", "operation cleanup", owner.cleanup, owner) end
+		end
+		owners[head], steps[head] = nil, nil
+		head = head + 1
+	end
+	head, tail = 0, 0
+end
+
 function world_client()
 	return active() and api.is_client() == true
 end
@@ -345,6 +402,10 @@ function wrap(tbl, key, label, make, script, policy)
 			if policy then not_attached(tbl, key, label, script, policy, "wrapper factory did not return a function") end
 			return false
 		end
+		-- Some mods also registered the entry by value before our adapter loaded.
+		if policy and policy.callback and coop_main.callback_registered(policy.callback, orig) then
+			if not swap_callback(policy.callback, orig, w, label) then return false end
+		end
 		tbl[key] = w
 		wrapped[#wrapped + 1] = label
 	end
@@ -362,7 +423,7 @@ function wrap(tbl, key, label, make, script, policy)
 end
 
 -- A callback the mod registered by value: replace its registered slot so the mod's configuration stays in effect.
--- A supplied label keeps a failed unregister visible in coop_status until the swap succeeds.
+-- Leave the original slot available for a retry if either half of the swap fails.
 function swap_callback(name, old, new, label)
 	if type(old) ~= "function" or type(new) ~= "function" then return end
 	local cm = rawget(_G, "coop_main")
@@ -370,14 +431,24 @@ function swap_callback(name, old, new, label)
 	if reg == false then return end
 	local ok, err = pcall(UnregisterScriptCallback, name, old)
 	local step = "unregister " .. name
+	if ok then
+		ok, err = pcall(RegisterScriptCallback, name, new)
+		if not ok then
+			step = "register " .. name
+			install(label or "core", "restore " .. name, RegisterScriptCallback, name, old)
+		end
+	end
 	if not ok then
 		report(label or "core", step, err)
 		if label then not_attached(nil, step, label, nil, { logged = true }, step .. " failed: " .. tostring(err)) end
-		return
+		return false
 	end
-	RegisterScriptCallback(name, new)
 	local listed = label and point[label]
-	if listed then attached(listed, step, label) end
+	if listed then
+		attached(listed, "unregister " .. name, label)
+		attached(listed, "register " .. name, label)
+	end
+	return true
 end
 
 local function own_upvalue(f, name)
@@ -1282,7 +1353,11 @@ local function actor_on_update()
 	-- from a hook in a stock script that a build of mods may replace.
 	if not startup_finished then finish_startup() end
 	if next(spent_ids) and (coop_mode.decides_world() or coop_mode.leads_here()) then prune_spent() end
-	if active() then respawn_poll() end
+	if active() then respawn_poll()
+	elseif operations_started then
+		operations_started = false
+		fire("operations_ended")
+	end
 end
 
 function on_game_start()
