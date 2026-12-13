@@ -669,6 +669,64 @@ TEST(lease_wp8_rate_limited_destroy_and_use_return_to_the_pacer)
 	});
 }
 
+TEST(lease_wp8_busy_destroy_is_reopened_a_bounded_number_of_times_per_entity)
+{
+	request_modes([](t::FakeMode&, bool mirror)
+	{
+		if (!mirror)
+			return;
+		constexpr uint16_t item = 305;
+		const int local_item = 5;
+		const int replacement = 6;
+		using Book = lease::RemovalBook<const int*>;
+		Book removes;
+		uint64_t now = 100;
+		uint32_t seq = 40;
+		const auto ask = [&](Msg type, const int* entity, bool busy, Book::Verdict& verdict)
+		{
+			REQUIRE(removes.begin(item, type, entity));
+			removes.sent(item, ++seq);
+			verdict = {};
+			CHECK(!removes.answer(item, seq, false, false, now, busy, &verdict));
+			CHECK(!removes.pending(item, entity));
+		};
+		Book::Verdict v;
+		for (uint32_t tries = 1; tries <= lease::kDestroyReopens; ++tries)
+		{
+			ask(Msg::ReqDestroy, &local_item, true, v);
+			CHECK(v.reopen && !v.gave_up && v.identity == &local_item && v.tries == tries);
+			// the next ask waits out the pause, through the same pacer as every other destroy
+			REQUIRE(removes.begin(item, Msg::ReqDestroy, &local_item));
+			CHECK(!removes.ready(item, &local_item, now + lease::retry_delay(tries) - 1));
+			CHECK(removes.ready(item, &local_item, now + lease::retry_delay(tries)));
+			removes.forget(item, &local_item);
+			now += lease::retry_delay(tries);
+		}
+		ask(Msg::ReqDestroy, &local_item, true, v);
+		CHECK(!v.reopen && v.gave_up && v.tries == lease::kDestroyReopens); // told once
+		ask(Msg::ReqDestroy, &local_item, true, v);
+		CHECK(!v.reopen && !v.gave_up); // and then silent until the entity or the world changes
+		// other refusals are final, as is the answer to a use
+		ask(Msg::ReqDestroy, &local_item, false, v);
+		CHECK(!v.reopen && !v.gave_up);
+		ask(Msg::ReqUse, &local_item, true, v);
+		CHECK(!v.reopen && !v.gave_up);
+		// another entity under the same id starts its own count
+		ask(Msg::ReqDestroy, &replacement, true, v);
+		CHECK(v.reopen && v.identity == &replacement && v.tries == 1);
+		removes.discard_gone([](uint16_t) -> const int* { return nullptr; });
+		ask(Msg::ReqDestroy, &replacement, true, v);
+		CHECK(v.reopen && v.tries == 1); // the entity went away: a new one is new
+		removes.clear();
+		for (uint32_t i = 0; i <= lease::kDestroyReopens; ++i)
+			ask(Msg::ReqDestroy, &local_item, true, v);
+		CHECK(v.gave_up);
+		removes.clear();
+		ask(Msg::ReqDestroy, &local_item, true, v);
+		CHECK(v.reopen && v.tries == 1); // a new world counts again
+	});
+}
+
 TEST(lease_wp8_held_actions_disappear_with_watchdog_rollback)
 {
 	request_modes([](t::FakeMode& mode, bool mirror)

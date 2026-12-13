@@ -782,7 +782,6 @@ TEST(transition_state_round_trip)
 	Writer w;
 	m.write(w);
 	CHECK_EQ(w.size(), size_t(42)); // the layout of protocol 11 stays: the countdown's u32 is always 0 now
-	CHECK_EQ(m.countdown_ms, 0u);
 	Reader r = reader_of(w);
 	StateMsg back;
 	CHECK(back.read(r));
@@ -883,7 +882,6 @@ TEST(transition_status_makes_the_message)
 	CHECK_EQ(msg.total, uint16_t(2));
 	CHECK_EQ(msg.rows.size(), size_t(2));
 	CHECK_EQ(msg.level, std::string("l01_escape"));
-	CHECK_EQ(msg.countdown_ms, 0u);
 	// the go: Going, the rows of that tick (every machine's screen darkens on it, coop_hud_transition)
 	Board go;
 	go.claim(0, kA, 0);
