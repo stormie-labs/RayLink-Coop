@@ -5,7 +5,9 @@
 --   decls.names([folders]) -> { "coop_content_x.ltx", ... }   sorted, one per name
 --   decls.use(class_module[, folders])                         coop_option_class reads those files at its next question
 --   decls.settings(load) -> coop_settings                      load(name) loads a script: coop_option_class (with the
---                                                              declarations), coop_option_choice, then coop_settings
+--                                                              declarations), coop_option_values, coop_option_choice,
+--                                                              coop_option_defaults (coop_settings' ui_mcm.set calls it),
+--                                                              then coop_settings
 local BS = string.char(92)
 local M = {}
 
@@ -35,7 +37,9 @@ end
 
 function M.settings(load)
 	M.use(load("coop_option_class"))
+	load("coop_option_values")
 	load("coop_option_choice")
+	load("coop_option_defaults")
 	return load("coop_settings")
 end
 

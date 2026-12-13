@@ -288,6 +288,8 @@ local rc = load_script_file("coop_game_record")
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_script_file("coop_mode"), load_script_file)
 load_script_file("coop_option_class")
+load_script_file("coop_option_values")
+load_script_file("coop_option_defaults")
 load_script_file("coop_option_choice")
 install_sync_stubs(coop, { session = true }) -- coop.sync of the world server: the settings' scope "session"
 local cs = load_script_file("coop_settings")

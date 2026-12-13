@@ -3,6 +3,9 @@
 ;   [options_player]         only seen or heard here (graphics, sound, interface, keys): each player's own
 ;   [options_player_choice]  a player's own choice about his own things: he sets it, the decider applies it for him
 ; One MCM path a line, or a prefix ending in "*"; the longest pattern wins.
+;   [options_player_default] <MCM path> = "<type> <build value> mod <mod default>[ in <bounds or list>]"
+;                            Quote the declaration so the ini reader keeps the spaces. Only missing values and
+;                            unmarked mod defaults are replaced. A later player choice stays.
 ; 3D scopes: scopes, their field of view and the free zoom.
 
 [content]
@@ -12,3 +15,7 @@ name = 410- 3DSS for GAMMA - Redotix99 & Andtheherois & party50
 3d_scopes/*
 scop/*                         ; scope field of view
 free_zoom/*
+
+[options_player_default]
+; Transparent sights: off in this build, a player who wants the see-through effect while aiming switches it on in MCM
+3d_scopes/scope_settings/shader_switcher = "bool false mod true"

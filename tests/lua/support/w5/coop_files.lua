@@ -57,8 +57,10 @@ COOP_FILES = {
 	"coop_quests_scenes",
 	"coop_quests_story",
 	"coop_route", -- the callback router shim
+	"coop_option_values", -- coop_option_class, coop_option_choice: what an option allows
 	"coop_option_class", -- coop_settings: whose an option is
 	"coop_option_choice", -- coop_settings: a player's choices for the decider
+	"coop_option_defaults", -- coop_settings: a build's values of the players' own options
 	"coop_settings",
 	"coop_srv_mode", -- the server layer of the facade coop_mode
 	"coop_tasks_base", -- the shared kit of coop_tasks and its parts: loaded before them

@@ -16,7 +16,8 @@
 	long, or of an option that is no player's choice on the decider is dropped (coop_trust.guard "settings_choice"). So is
 	a value the option itself does not allow (coop_trust.guard "settings_choice_value"): its MCM entry on the decider says
 	the type (true/false, a number, a text), the bounds min/max and the list of its values; a number is finite; a number
-	of an option the menu does not describe stays within NUMBER_LIMIT. The mod then reads the decider's own value.
+	of an option the menu does not describe stays within a limit (coop_option_values checks it).
+	The mod then reads the decider's own value.
 	A process that leads a map for a world another process decides cannot read the players' scopes: the world tells it
 	the choices of every player (coop_mode.share_down "settings_choice", only options of this class), and its reads as a
 	player answer from that table the same way.
@@ -32,8 +33,7 @@
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
 
-local tostring, tonumber, type, pairs, ipairs, pcall, math_floor = tostring, tonumber, type, pairs, ipairs, pcall, math.floor
-local math_abs, math_max, math_huge = math.abs, math.max, math.huge
+local tostring, type, pairs, ipairs, pcall, math_floor = tostring, type, pairs, ipairs, pcall, math.floor
 
 local log = coop_util.logger("[coop-settings]")
 
@@ -44,7 +44,6 @@ local MAX_PATH = FIELD_KEY_MAX
 local MAX_EACH = 256 -- choices of one player, players of one table the world tells, option entries remembered
 local RETRY_MS = 10000
 local SHARE, SHARE_MS = "settings_choice", 2000
-local NUMBER_LIMIT = 1e6 -- |n| of a number choice whose option has no bounds (or no MCM entry here)
 local LOG_REFUSED = 3 -- lines of a refused send, then every 60th
 
 -- told: peer -> { path = raw }, what the world told this process (a map server); nil elsewhere
@@ -177,31 +176,14 @@ local function down_set(v)
 	S.tellings = S.tellings + 1
 end
 
--- What the MCM entry of `path` on this machine allows: { val = 0 | 1 | 2 (text, true/false, number), lo, hi, raws, nums }
--- (raws / nums: the values of its list, nil when it has none or makes it with a function), false for an entry with no
--- such type; nil while the menu has no entry for it (not built yet, or no such option), asked again at the next read.
--- The mod's functions are never called here: a list a function makes is not checked.
+-- What the MCM entry of `path` on this machine allows (coop_option_values.rule_of); nil while the menu has no entry for
+-- it (not built yet, or no such option), asked again at the next read.
 local function option_rule(path)
 	local r = rules[path]
 	if r ~= nil then return r end
 	local v = coop_settings.mcm_entry(path)
 	if type(v) ~= "table" then return nil end
-	r = false
-	if v.val == 0 or v.val == 1 or v.val == 2 then
-		r = { val = v.val, lo = tonumber(v.min), hi = tonumber(v.max) }
-		local content = v.content
-		if type(content) == "table" and type(content[1]) == "table" then
-			r.raws, r.nums = {}, {}
-			for _, c in ipairs(content) do
-				local value = type(c) == "table" and c[1]
-				if value ~= nil and value ~= false then
-					r.raws[tostring(value)] = true
-					local n = tonumber(value)
-					if n and n == n then r.nums[n] = true end
-				end
-			end
-		end
-	end
+	r = coop_option_values.rule_of(v)
 	if rules_n < MAX_EACH then
 		rules[path] = r
 		rules_n = rules_n + 1
@@ -209,26 +191,9 @@ local function option_rule(path)
 	return r
 end
 
--- Whether the option at `path` allows the value `raw`: true, or false and why.
+-- Whether the option at `path` allows the value `raw` (MAX_RAW bounds a text): true, or false and why.
 local function value_ok(path, raw)
-	local r = option_rule(path)
-	if r and r.val == 0 and not r.raws then return true end -- a text: any (MAX_RAW bounds it)
-	local n = tonumber(raw)
-	if n and (n ~= n or n == math_huge or n == -math_huge) then return false, "not a finite number" end
-	if not r then
-		if n and math_abs(n) > NUMBER_LIMIT then return false, "a number beyond " .. NUMBER_LIMIT end
-		return true
-	end
-	if r.val == 1 then return raw == "true" or raw == "false", "not true or false" end
-	if r.raws then
-		if r.raws[raw] or (n and r.nums[n]) then return true end
-		return false, "not one of the option's values"
-	end
-	if not n then return false, "not a number" end
-	local lo, hi = r.lo or -NUMBER_LIMIT, r.hi or NUMBER_LIMIT
-	local slack = 1e-9 * math_max(1, math_abs(lo), math_abs(hi)) -- a slider's value written back as a float
-	if n < lo - slack or n > hi + slack then return false, string.format("out of the option's bounds %s..%s", lo, hi) end
-	return true
+	return coop_option_values.allows(option_rule(path), raw)
 end
 
 function choice_of(peer, path)

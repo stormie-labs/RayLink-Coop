@@ -9,7 +9,7 @@
 		player_choice  the player's own choice about his own things (his bag, his companions): he sets it, and the decider
 		               uses his value when it acts for him
 
-	Two stores, both in appdata\axr_options.ltx:
+	Two stores, both in $game_config$\axr_options.ltx:
 		o  Anomaly's options menu (ui_options), paths like "gameplay/economy_diff/buy"
 		m  the Mod Configuration Menu (ui_mcm), paths like "<mod>/<page>/<option>"
 
@@ -23,9 +23,22 @@
 	An option no declaration names is the decider's unless a word of its path says it is only seen or heard: an option
 	nobody classified must not give the players different rules. The interface names such an option "not classified".
 
+	A build's value of a player's own MCM option: section [options_player_default] of the same declarations, one
+	<exact MCM path> = "<type> <value> mod <default>[ in <bounds or list>]" a line (coop_option_values.declared: bool, number with its
+	bounds or list, text with or without a list). Both values must fit the declared type and limits.
+	coop_option_defaults puts the build's value into the MCM store of a player's machine. Refused here, with a log line: a prefix, a
+	line without a value, a type outside the scheme, a number without bounds or list, a value outside its own bounds or
+	list, a path whose class is not player (the decider's rules are the world's, not a build's look), a path an earlier
+	declaration already gave a value (the files are read in name order). The menu's own entry of the option is not read
+	in the game: a test compares each build's declaration with the mod's MCM source (path, type, default, bounds or list, no cmd
+	/ functor / curr).
+
 	For other scripts:
 		class_of(src, path) -> class, how     src "o" | "m" (or "options" | "mcm"); how: "declared" (step 1), "word",
 		                                      "default"
+		declared_defaults() -> { {path, raw, value, entry, file}, ... }   the accepted [options_player_default] lines in
+		                                      file order (raw: the value's text as the menu writes it; value: as the menu
+		                                      keeps it; entry: its declared type, def and bounds); read only
 		print_status()                        the declarations read (coop_status, through coop_settings.print_status)
 --]]
 
@@ -41,6 +54,9 @@ local DECL_MASK = "coop_content_*.ltx"
 local DECL_SECTIONS = { options_decider = "decider", options_player = "player", options_player_choice = "player_choice" }
 -- a pattern: letters, digits and _ - . separated by "/", an optional "*" at the end
 local PATTERN = "^[%w_%-%.]+[%w_%-%./]*%*?$"
+local DEFAULTS_SECTION = "options_player_default"
+-- a path with a value: a pattern without the "*"
+local EXACT_PATH = "^[%w_%-%.]+[%w_%-%./]*$"
 
 -- Used when configs\coop_settings.ltx is missing; the file adds to these.
 local BUILTIN = {
@@ -66,6 +82,8 @@ local function new_rules()
 		player_words = { short = {}, long = {} },
 		cache = { o = {}, m = {} }, -- path -> { class, how }
 		files = {}, -- the declarations read: { name = <[content] name or file>, n = patterns }
+		values = {}, -- [options_player_default]: { path, raw, file }, in file order
+		valued = {}, -- path -> its entry of values
 		refused = 0,
 	}
 end
@@ -179,6 +197,30 @@ local function declaration_files()
 	return names
 end
 
+local function refuse(name, sec, key, value, why)
+	S.refused = S.refused + 1
+	log("! option declaration %s [%s]: refused '%s%s': %s", name, sec, key, value ~= "" and (" = " .. value) or "", why)
+end
+
+-- [options_player_default]: the class of a path is known only when every declaration is read (check_values)
+local function read_values(name, ini)
+	for _, e in ipairs(section_lines(ini, DEFAULTS_SECTION)) do
+		local first = S.valued[e[1]]
+		local spec, value, raw = coop_option_values.declared(e[2])
+		if e[2] == "" or not e[1]:match(EXACT_PATH) then
+			refuse(name, DEFAULTS_SECTION, e[1], e[2], "one exact MCM path = value a line")
+		elseif first then
+			refuse(name, DEFAULTS_SECTION, e[1], e[2], "declared twice, " .. first.file .. " gives it first")
+		elseif not spec then
+			refuse(name, DEFAULTS_SECTION, e[1], e[2], value)
+		else
+			local entry = { path = e[1], raw = raw, value = value, entry = spec, file = name }
+			S.values[#S.values + 1] = entry
+			S.valued[e[1]] = entry
+		end
+	end
+end
+
 local function read_declaration(name)
 	local ok, ini = pcall(ini_file, name)
 	if not (ok and ini) then
@@ -192,12 +234,11 @@ local function read_declaration(name)
 				add_pattern("m", e[1], cls)
 				n = n + 1
 			else
-				S.refused = S.refused + 1
-				log("! option declaration %s [%s]: refused '%s%s': one MCM path or prefix* a line", name, sec, e[1],
-					e[2] ~= "" and (" = " .. e[2]) or "")
+				refuse(name, sec, e[1], e[2], "one MCM path or prefix* a line")
 			end
 		end
 	end
+	read_values(name, ini)
 	if n == 0 then return end
 	local title = name
 	if ini:section_exist("content") and ini:line_exist("content", "name") then
@@ -205,18 +246,6 @@ local function read_declaration(name)
 		if t ~= "" then title = t end
 	end
 	S.files[#S.files + 1] = { name = title, n = n }
-end
-
-local function load_rules()
-	if S then return end
-	S = new_rules()
-	read_general()
-	for _, name in ipairs(declaration_files()) do read_declaration(name) end
-	finish_prefixes()
-	local patterns = 0
-	for _, f in ipairs(S.files) do patterns = patterns + f.n end
-	log("option declarations: %d mod(s), %d MCM pattern(s)%s", #S.files, patterns,
-		S.refused > 0 and string.format(", %d refused", S.refused) or "")
 end
 
 local function has_word(path, set)
@@ -246,6 +275,35 @@ local function decide(src, path)
 	return S.default[src], "default"
 end
 
+-- A build gives values only to a player's own options: the decider's are the world's rules, which the decider's record
+-- and its own store keep.
+local function check_values()
+	local kept = {}
+	for _, d in ipairs(S.values) do
+		local cls = decide("m", d.path)
+		if cls == "player" then
+			kept[#kept + 1] = d
+		else
+			S.valued[d.path] = nil
+			refuse(d.file, DEFAULTS_SECTION, d.path, d.raw, "the option is " .. tostring(cls) .. ", not player")
+		end
+	end
+	S.values = kept
+end
+
+local function load_rules()
+	if S then return end
+	S = new_rules()
+	read_general()
+	for _, name in ipairs(declaration_files()) do read_declaration(name) end
+	finish_prefixes()
+	check_values()
+	local patterns = 0
+	for _, f in ipairs(S.files) do patterns = patterns + f.n end
+	log("option declarations: %d mod(s), %d MCM pattern(s), %d default value(s)%s", #S.files, patterns, #S.values,
+		S.refused > 0 and string.format(", %d refused", S.refused) or "")
+end
+
 function class_of(src, path)
 	src = SRC_OF[src]
 	if not src or type(path) ~= "string" then return "player", "default" end
@@ -258,6 +316,11 @@ function class_of(src, path)
 		S.cache[src][path] = c
 	end
 	return c[1], c[2]
+end
+
+function declared_defaults()
+	load_rules()
+	return S.values
 end
 
 function print_status()

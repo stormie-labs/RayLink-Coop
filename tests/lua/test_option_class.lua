@@ -27,6 +27,7 @@ local function read(path)
 end
 
 load_script("coop_util")
+load_script("coop_option_values") -- the [options_player_default] values' scheme
 local oc = load_script("coop_option_class")
 
 -------------------------------------------------------------------------------
