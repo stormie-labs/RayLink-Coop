@@ -49,6 +49,7 @@ COOP_FILES = {
 	"coop_npc_players",
 	"coop_npc_world",
 	"coop_npc_idiots", -- Useful Idiots package searcher (file scope only)
+	"coop_ops_done", -- save and restore outstanding decisions after loading the economy scripts
 	"coop_quests_core",
 	"coop_quests_missions", -- mission audits: dialog actions on the host for a client, a status functor's kill, tissue samples
 	"coop_quests_offer",

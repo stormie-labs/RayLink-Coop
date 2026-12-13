@@ -555,6 +555,8 @@ local function patch_inventory()
 			if ok and taken then return end
 			if not ok then core.log("! give offer: %s", tostring(taken)) end
 		end
+		local api = core.engine()
+		if not api.can_give_item(id) then return end
 		local name = item:section()
 		pcall(function() name = ui_item.get_sec_name(item:section()) or name end)
 		db.actor:transfer_item(item, who) -- a client: one ownership request, the host decides (coop_requests)
@@ -585,6 +587,21 @@ local function patch_inventory()
 	end
 	function cls:coop_eco_GiveAmount(peer, amount)
 		if give_money(peer, amount) then pcall(function() self:UpdateCharacter() end) end
+	end
+
+	-- Both stock dialogs unload the item and mark the button installed
+	-- without checking install_upgrade's result. Check the same mutation
+	-- gate as the engine before letting either effect run.
+	if type(cls.RMode_UpgradeYes) == "function" then
+		coop_mods_core.wrap(cls, "RMode_UpgradeYes", "economy.upgrade", function(upgrade)
+			return function(self, ...)
+				if core.in_session() then
+					local id = self.upgr and self.upgr.id
+					if not id or not core.engine().can_give_item(id) then return end
+				end
+				return upgrade(self, ...)
+			end
+		end)
 	end
 
 	local orig_init = cls.InitProperties

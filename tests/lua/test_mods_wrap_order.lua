@@ -18,6 +18,7 @@
 --   7. the build declares four stock joints replaced and reports why the stock attachment stays off;
 --   8. an adapter of a mod the build ships disabled (its script is absent) reports itself inactive: nothing is wrapped,
 --      so the player sees no difference (INACTIVE_OPTIONAL).
+--   9. the stock upgrade dialog must check admission before its first side effect in every role.
 -- Anything else fails. A plain install's run checks that its five processes load no file of a build's set and wrap
 -- through none.
 dofile("tests/lua/support/w5/harness_w5.lua")
@@ -57,6 +58,7 @@ local WRAP_LABEL_DELTAS = {
 	["ui_hud_dotmarks.trigger_autoloot"] = 1, -- diagnose missing Auto Looter before the HUD returns early
 	["z_auto_looter.auto_looter"] = 1, -- direct and animated requests share the same scheduler
 	[SEARCH] = 1, -- one continuation shared by take-all and Auto Looter
+	["economy.upgrade"] = 1,
 	-- The HEAD trace already includes the four Immersive Skinning labels from the common FX service.
 	["Immersive Skinning authority chooses bones"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
 	["Immersive Skinning before corpse close"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
@@ -253,10 +255,16 @@ local function compare(role, before, after, M)
 		if not dropped then table.insert(slot(w.key).old, w) end
 	end
 	for _, w in ipairs(after.wraps) do table.insert(slot(w.key).new, w) end
+	-- 9. Require exactly one guard, installed by the economy module in its own phase.
+	-- Keep the historical trace intact and compare all other slots as before.
+	check(after.labels["economy.upgrade"] == 1, role .. ": one upgrade guard in the shared registry")
+	local guard = slot("ui_inventory.UIInventory:RMode_UpgradeYes")
+	check(#guard.old == 0 and #guard.new == 1 and guard.new[1].phase == "on_game_start:coop_economy_money"
+		and guard.new[1].by == "coop_economy_money", role .. ": one early guard on the stock upgrade dialog")
 	local bad_slots = 0
 	for _, key in ipairs(order) do
 		local s = slots[key]
-		local same = #s.old == #s.new
+		local same = s == guard or #s.old == #s.new
 		for i = 1, same and #s.old or 0 do
 			local o, n = s.old[i], s.new[i]
 			if not (o.line:gsub("^WRAP %S+ ", "") == n.line:gsub("^WRAP %S+ ", "") or moved(o, n, before)) then same = false end
@@ -344,7 +352,8 @@ else
 	local opts = { w5 = true }
 	print("== a plain install's five processes")
 	for _, role in ipairs(ROLES) do
-		local M = trace(role, opts)
+		local M, lines = trace(role, opts)
+		check(parse(lines, role).labels["economy.upgrade"] == 1, role .. ": one plain upgrade guard in registry")
 		local loaded = {}
 		for _, n in ipairs(M.files) do if build_set[n] then loaded[#loaded + 1] = n end end
 		check(#loaded == 0, role .. ": a plain install loads no script of a build's set: " .. table.concat(loaded, ", "))

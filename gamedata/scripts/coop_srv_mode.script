@@ -247,16 +247,26 @@ local function level_request(name, payload, from)
 	return "here", payload, from, false
 end
 
--- A map server's answer of a numbered op (a Done entry {u32 origin, u32 op, str answer}) goes up with its effect, a
--- Done entry of its level journal (the engine's srv.journal_done(origin, seq, answer) -> bool). true: the world keeps it
--- and hands it to the next map server of the level. false: not recorded up (no binding in this exe, it refused, or this
--- process is the world server, whose ledger is its own save, or a player's machine): coop_ops_done keeps it here.
-local function op_done(op, answer)
-	if not map_server() or type(op) ~= "table" or type(answer) ~= "table" then return false end
+-- A nil answer checks journal admission on the game thread before an effect.
+-- For an answer true means queued in the level journal. The world keeps
+-- applied records and hands them to the replacement map with its snapshot.
+-- With an effect (a local id) the world keeps the answer only if it has that object.
+local function op_done(op, answer, effect)
+	if not map_server() or type(op) ~= "table" or (answer ~= nil and type(answer) ~= "table") then return false end
 	local s = rawget(_G, "srv")
 	local journal = type(s) == "table" and s.journal_done or nil
 	if type(journal) ~= "function" then return false end
-	return call(journal, op.origin, op.seq, coop_main.encode(answer)) == true
+	if answer == nil then return call(journal, op.origin, op.seq, "", true) == true end
+	return call(journal, op.origin, op.seq, coop_main.encode(answer), false, effect) == true
+end
+
+-- The world's verdict on a Done entry this map server queued (srv.journal_done_state).
+local function op_state(op)
+	if not map_server() or type(op) ~= "table" then return nil end
+	local s = rawget(_G, "srv")
+	local state = type(s) == "table" and s.journal_done_state or nil
+	if type(state) ~= "function" then return nil end
+	return call(state, op.origin, op.seq)
 end
 
 -- coop_op_done(origin, seq, answer), raised by the engine when the world applies a map server's Done entry, and on a
@@ -294,6 +304,7 @@ LAYER = {
 	presence = function() return nil end,
 	-- a map server's Done entry (op_done above)
 	op_done = op_done,
+	op_state = op_state,
 }
 
 local function started()

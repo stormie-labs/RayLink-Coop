@@ -679,7 +679,7 @@ TEST(transition_message_numbers_and_directions)
 	CHECK(msg_sender(Msg::TransitionVote) == MsgSender::ClientOnly);
 	CHECK(msg_sender(Msg::TransitionState) == MsgSender::HostOnly);
 	CHECK_EQ(std::string(msg_name(Msg::TransitionState)), std::string("TransitionState"));
-	CHECK_EQ(kProtocolVersion, 40u);
+	CHECK_EQ(kProtocolVersion, 41u);
 }
 
 TEST(transition_vote_round_trip)
@@ -732,7 +732,7 @@ TEST(transition_vote_round_trip)
 
 TEST(transition_vote_rejects_unknown_ops_and_cut_packets)
 {
-	const uint8_t bad_op[] = {4, 0x59, 0x40};
+	const uint8_t bad_op[] = {5, 0x59, 0x40};
 	Reader r(bad_op, sizeof(bad_op));
 	VoteMsg v;
 	CHECK(!v.read(r));
@@ -743,7 +743,7 @@ TEST(transition_vote_rejects_unknown_ops_and_cut_packets)
 	Reader r3(old_layout, sizeof(old_layout));
 	CHECK(!v.read(r3));
 	CHECK(v.is_client_op(VoteReady) && v.is_client_op(VoteCancel) && v.is_client_op(VoteConsent) &&
-	    v.is_client_op(VoteRoute) && !v.is_client_op(4));
+	    v.is_client_op(VoteRoute) && v.is_client_op(VoteDrained) && !v.is_client_op(5));
 	const uint8_t consent_nowhere[] = {VoteConsent, 0xff, 0xff}; // coming along to no exit
 	Reader r4(consent_nowhere, sizeof(consent_nowhere));
 	CHECK(!v.read(r4));

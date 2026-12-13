@@ -132,7 +132,7 @@ TEST(econ_item_tell_keeps_the_item_state_broadcast_as_a_terminal_callback)
 	const std::regex broadcast(R"(net::host_broadcast\s*\()");
 	CHECK_EQ(std::distance(std::sregex_iterator(tell.begin(), tell.end(), broadcast), std::sregex_iterator()), 1);
 
-	const std::string loot = econ_source("srv/coop_levels_xfer.cpp", "void client_loot(");
+	const std::string loot = econ_source("srv/coop_levels_xfer_loot.cpp", "void client_loot(");
 	check_guard(loot, "items::level_item_tell(it->first, section, blob);");
 	const std::regex callback(R"(items::level_item_tell\s*\()");
 	CHECK_EQ(std::distance(std::sregex_iterator(loot.begin(), loot.end(), callback), std::sregex_iterator()), 1);

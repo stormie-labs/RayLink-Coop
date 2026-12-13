@@ -288,6 +288,8 @@ struct State
 	u32 destroys_with_holder = 0;
 	xrCriticalSection lock;
 } g;
+using JournalSender = State;
+auto& outbox = g;
 // The fixture's objects are no creatures of a squad: the head carries the id alone, a death or a release goes at the end
 journal::ObjectHead head_of(u16 local_id)
 {

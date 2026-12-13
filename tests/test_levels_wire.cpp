@@ -1206,11 +1206,12 @@ std::vector<Sample> every_op()
 	done.origin = 500;
 	done.op = 41;
 	done.answer = "ok";
-	out.push_back({body_entry(Head::Done, done), 4 + 4 + 1 + 2});
+	out.push_back({body_entry(Head::Done, done), 4 + 4 + 1 + 2 + 2});
 	jr::FlushedBody flushed;
 	flushed.round = 12;
 	out.push_back({body_entry(Head::Flushed, flushed), 4});
 	out.push_back({body_entry(Head::FreshJoin, jr::FreshJoinBody{3, 42}), 6});
+	out.push_back({body_entry(Head::Operation, world_ops::Proof{3, 42, 0, "plan"}), 18});
 	return out;
 }
 
@@ -1265,12 +1266,11 @@ TEST(levels_wire_journal_is_protocol_34_and_its_two_messages)
 	CHECK(!mapserver::bridge_takes(Msg::LevelJournal));
 	CHECK(!mapserver::bridge_takes(Msg::LevelJournalAck));
 }
-
 TEST(levels_wire_journal_ops_follow_logic)
 {
 	// section 5: the new ops come after Logic = 10; LevelEntity itself carries today's ops alone (it stays for Report)
 	static_assert(Head::Joined == 11 && Head::Left == 12 && Head::Info == 13 && Head::Ask == 14 && Head::IdAsk == 15 &&
-	        Head::Carry == 16 && Head::Done == 17 && Head::Flushed == 18 && Head::FreshJoin == 19 && jr::kLastOp == 19,
+	        Head::Carry == 16 && Head::Done == 17 && Head::Flushed == 18 && Head::FreshJoin == 19 && Head::Operation == 20 && jr::kLastOp == 20,
 	    "journal op numbers are append-only");
 	for (unsigned op = 0; op < 256; ++op)
 	{
@@ -1280,7 +1280,7 @@ TEST(levels_wire_journal_ops_follow_logic)
 		Reader r(w.ptr(), w.size());
 		CHECK_EQ(std::string("LevelEntity op ") + std::to_string(op) + (e.read(r) ? " read" : " refused"),
 		    std::string("LevelEntity op ") + std::to_string(op) + (op <= Head::Logic ? " read" : " refused"));
-		const bool known = op <= 19 && op != Head::Report;
+		const bool known = op <= 20 && op != Head::Report;
 		CHECK_EQ(std::string("journal op ") + std::to_string(op) + (jr::known_op(uint8_t(op)) ? " known" : " unknown"),
 		    std::string("journal op ") + std::to_string(op) + (known ? " known" : " unknown"));
 		const bool object = op == Head::Destroy || op == Head::Parent || op == Head::Died || op == Head::State || op == Head::Item ||
@@ -1297,13 +1297,13 @@ TEST(levels_wire_journal_ops_follow_logic)
 		CHECK(std::find(names.begin(), names.end(), n) == names.end());
 		names.push_back(n);
 	}
-	CHECK_EQ(std::string(jr::op_name(20)), std::string("?"));
+	CHECK_EQ(std::string(jr::op_name(21)), std::string("?"));
 }
 
 TEST(levels_wire_journal_round_trip_of_every_op)
 {
 	const std::vector<Sample> samples = every_op();
-	CHECK_EQ(samples.size(), size_t(19)); // 0 .. 19 but Report
+	CHECK_EQ(samples.size(), size_t(20)); // 0 .. 20 but Report
 	std::vector<jr::Entry> entries;
 	size_t expected = 4 + 2;
 	for (const Sample& s : samples)
@@ -1412,7 +1412,7 @@ TEST(levels_wire_journal_bodies_round_trip)
 	db.origin = 0xFFFFFFFFu;
 	db.op = 0;
 	db.answer = "";
-	check_roundtrip("Done, an empty answer", db, 4 + 4 + 1);
+	check_roundtrip("Done, an empty answer", db, 4 + 4 + 1 + 2);
 	db.answer = std::string(jr::DoneBody::kMaxAnswer, 'x');
 	CHECK(db.fits());
 	check_write_at_limit("Done at its longest answer", db);
@@ -1562,7 +1562,7 @@ TEST(levels_wire_journal_a_malformed_batch_is_refused_whole)
 		return batch_verdict(batch_bytes(5, v));
 	};
 	Writer none;
-	CHECK_EQ(with(raw_entry(20, none)), std::string("refused whole")); // no such op
+	CHECK_EQ(with(raw_entry(21, none)), std::string("refused whole")); // no such op
 	CHECK_EQ(with(raw_entry(255, none)), std::string("refused whole"));
 	{
 		Writer b;
@@ -1747,7 +1747,7 @@ TEST(levels_wire_journal_ack_round_trip)
 	m.first = 30000;
 	m.count = 512;
 	// u32 upto, u8 n, n x {u32 seq, u8 op, u16 id, u8 why}, u8 has_block, u16 first, u16 count
-	check_roundtrip("LevelJournalAck", m, 4 + 1 + 2 * 8 + 1 + 2 + 2);
+	check_roundtrip("LevelJournalAck", m, 4 + 1 + 1 + 2 * 8 + 1 + 2 + 2);
 	LevelJournalAckMsg back;
 	REQUIRE(read_all(back, bytes_of(m)));
 	CHECK_EQ(back.upto, 7u);
@@ -1760,10 +1760,10 @@ TEST(levels_wire_journal_ack_round_trip)
 
 	LevelJournalAckMsg plain; // a batch applied whole, no block
 	plain.upto = 1;
-	check_roundtrip("LevelJournalAck plain", plain, 4 + 1 + 1);
+	check_roundtrip("LevelJournalAck plain", plain, 4 + 1 + 1 + 1);
 	// a refusal of an op with no object (Money, Done, Carry) names none
 	plain.refusals = {{1, Head::Money, kNoObject, jr::Refused}};
-	check_roundtrip("LevelJournalAck of a deal", plain, 4 + 1 + 8 + 1);
+	check_roundtrip("LevelJournalAck of a deal", plain, 4 + 1 + 1 + 8 + 1);
 
 	// every reason has a name, and 255 refusals is the most one Ack carries
 	for (uint8_t why = 1; why <= jr::kLastWhy; ++why)
@@ -1781,7 +1781,7 @@ TEST(levels_wire_journal_ack_refusals)
 {
 	auto ack = [](uint32_t upto, uint32_t seq, uint8_t op, uint8_t why, uint8_t has_block, uint16_t first, uint16_t count) {
 		Writer w;
-		w.u32(upto);
+		w.u32(upto); w.u8(0);
 		w.u8(seq ? 1 : 0);
 		if (seq)
 		{
@@ -1802,7 +1802,7 @@ TEST(levels_wire_journal_ack_refusals)
 	CHECK_EQ(ack(0, 0, 0, 0, 0, 0, 0), std::string("refused")); // every Ack answers a batch: batches count from 1
 	CHECK_EQ(ack(7, 8, Head::Destroy, jr::NotWriter, 0, 0, 0), std::string("refused")); // a refusal past what it acknowledges
 	CHECK_EQ(ack(7, 0xFFFFFFFFu, Head::Destroy, jr::NotWriter, 0, 0, 0), std::string("refused"));
-	CHECK_EQ(ack(7, 7, 20, jr::NotWriter, 0, 0, 0), std::string("refused")); // no such op
+	CHECK_EQ(ack(7, 7, 21, jr::NotWriter, 0, 0, 0), std::string("refused")); // no such op
 	CHECK_EQ(ack(7, 7, Head::Report, jr::NotWriter, 0, 0, 0), std::string("refused"));
 	CHECK_EQ(ack(7, 7, Head::Destroy, 0, 0, 0, 0), std::string("refused")); // a refusal has a reason
 	CHECK_EQ(ack(7, 7, Head::Destroy, uint8_t(jr::kLastWhy + 1), 0, 0, 0), std::string("refused"));
