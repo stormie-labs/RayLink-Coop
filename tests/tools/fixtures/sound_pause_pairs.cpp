@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 #include "coop_world_gate.h"
+#include "coop_game_launch.h"
 
 using u8 = std::uint8_t;
 using u16 = std::uint16_t;
@@ -314,6 +315,7 @@ class Session
 public:
 	u32 silent = 0; // since the host was last heard
 	u32 ms_since_host_heard() const { return silent; }
+	u16 listen_port() const { return 5445; }
 	void begin_world_join();
 	void drop_silent_host();
 };
@@ -334,6 +336,23 @@ public:
 };
 Manager g_manager;
 Manager& mgr() { return g_manager; }
+
+namespace game_link
+{
+struct TestChannel
+{
+	u16 port = 0;
+	void listener(u16 value) { port = value; }
+};
+TestChannel& channel() { static TestChannel link; return link; }
+} // namespace game_link
+
+game_link::Launch g_auto;
+void publish_activity(Manager& manager)
+{
+	if (!manager.active())
+		check(!g_auto.current.id && g_auto.current.target.empty(), "the old link ends before idle publication");
+}
 
 namespace
 {
@@ -594,6 +613,7 @@ void link_ends(const char* reason)
 	if (mgr().active() && !coop::mode().decides_world() && g_pGameLevel)
 		g_disconnect_queued = true;
 	mgr().set_phase(Phase::Off);
+	check(!coop::g_auto.current.id && !coop::game_link::channel().port, "Off drops the current link and listener");
 	// whatever ends it: no frame steps the silence after Off, and the next session's first frame is another context
 	check(takes("coop_host_silent") == gives("coop_host_silent"), "the end of the session gives back the silence's pause");
 }
@@ -623,6 +643,7 @@ void frame(u32 silent_ms, bool link_lost = false)
 // goes live and the host's JoinComplete comes.
 void client_joins(const coop::Mode& answers)
 {
+	coop::g_auto.current = {42, "destination"};
 	mgr().set_phase(Phase::Connecting);
 	coop::g_mode = answers; // the Welcome installs the session's mode
 	mgr().set_phase(Phase::ReceivingWorld);
@@ -716,6 +737,7 @@ void run(const std::string& scenario)
 		g_menu.Activate(true);
 		step("single player, the menu is open");
 		mgr().set_phase(Phase::Hosting);
+		check(coop::game_link::channel().port == mgr().session().listen_port(), "hosting sets the listener");
 		coop::g_mode = kCoopHost;
 		g_menu.Activate(false);
 		step("hosting");
