@@ -63,8 +63,8 @@ end
 
 local function refresh_device(actor)
 	local item = actor:alive() and actor:item_in_slot(detector_slot)
-	if item and item:is_valid() and item:section() == walkie_section then
-		if not (active.walkie and active.id == item:id() and active.item and active.item:is_valid()) then
+	if item and item:section() == walkie_section then
+		if not (active.walkie and active.id == item:id() and active.item and level.object_by_id(active.id)) then
 			local saved = load_var(item, tuning_key)
 			local kept = type(saved) == "table"
 			hold(item:id(), item, true, frequency(kept and saved.frequency), not kept or saved.power ~= false)
@@ -79,7 +79,7 @@ local function refresh_device(actor)
 end
 
 local function persist()
-	if not active.walkie or not active.item or not active.item:is_valid() then return end
+	if not active.walkie or not active.item or not level.object_by_id(active.id) then return end
 	local saved = load_var(active.item, tuning_key)
 	if type(saved) ~= "table" then saved = {} end
 	saved.frequency, saved.power = active.frequency, active.power

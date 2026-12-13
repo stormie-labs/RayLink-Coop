@@ -9,7 +9,6 @@ local mic_level, tuned_id, tuned_frequency, effective_frequency = -65, nil, nil,
 local mic_live, calibration_levels, rf_charge = true, nil, 1
 local detector = {
 	id = function() return 4 end,
-	is_valid = function() return true end,
 	section = function() return "detector_radio" end,
 	condition = function() return rf_charge end,
 	power_critical = function() return 0.05 end,
@@ -17,7 +16,6 @@ local detector = {
 local walkie_valid = true
 local walkie = {
 	id = function() return 9 end,
-	is_valid = function() return walkie_valid end,
 	section = function() return "coop_voice_walkie" end,
 }
 local equipped
@@ -32,6 +30,7 @@ local actor = {
 }
 local env = setmetatable({}, { __index = _G })
 env._G = env
+env.level = { object_by_id = function(id) if id == 9 and walkie_valid then return walkie end end }
 env.CUIScriptWnd = { Update = function() end }
 env.super = function() end
 local function widget()
@@ -242,7 +241,6 @@ callbacks.scan()
 walkie_valid = false
 local replacement_walkie = {
 	id = function() return 9 end,
-	is_valid = function() return true end,
 	section = function() return "coop_voice_walkie" end,
 }
 saved[9] = { frequency = 145, power = true }
