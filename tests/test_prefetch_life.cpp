@@ -575,7 +575,10 @@ TEST(prefetch_life_levels_have_own_events)
 
 	std::atomic<int> okA{-1};
 	std::thread stopper([&] { okA = coop::prefetch::stop(A->life, 10000) ? 1 : 0; });
-	std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	CHECK(eventually([&] {
+		std::shared_lock<std::shared_mutex> g(A->life.lock);
+		return A->life.closing;
+	}));
 	gate.open();
 	stopper.join();
 	CHECK_EQ(okA.load(), 1);

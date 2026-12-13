@@ -5,6 +5,7 @@
 #include "test_util.h"
 
 #include "coop_wire.h"
+#include "coop_packet_budget.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -163,8 +164,9 @@ TEST(entity_snapshot_packet_engine_writes_in_place)
 {
 	const std::string src = project_file("engine/src/xrGame/coop/coop_snapshots.cpp");
 	REQUIRE(!src.empty());
-	CHECK(src.find("constexpr size_t kSnapshotBudget = 1100;") != std::string::npos);
-	CHECK(src.find("constexpr size_t kSnapshotHeader = 6;") != std::string::npos);
+	static_assert(packet_budget::kEntries == kBudget && packet_budget::kSnapshotHeader == kHeader);
+	CHECK(src.find("constexpr size_t kSnapshotBudget = packet_budget::kEntries;") != std::string::npos);
+	CHECK(src.find("constexpr size_t kSnapshotHeader = packet_budget::kSnapshotHeader;") != std::string::npos);
 	CHECK(src.find("constexpr size_t kSnapshotCountAt = 4;") != std::string::npos);
 	const std::string send = between(src, "void host_send_snapshots()", "\n}\n");
 	REQUIRE(!send.empty());

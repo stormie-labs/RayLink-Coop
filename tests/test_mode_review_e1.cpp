@@ -323,11 +323,24 @@ TEST(mode_every_host_start_names_its_mode)
 	CHECK(!e1_has(map, "host_plays")); // the carried host's seats are its world's
 
 	const std::string host = e1_body(e1_code(e1_read(src + "/xrCoop/coop_session.cpp")), R"(bool\s+Session::host)");
-	const size_t none = host.find("if (cfg.mode == SessionMode::None)");
+	const size_t refused = host.find("host_start_refusal(cfg, carrier != nullptr)");
 	const size_t carried = host.find("return s.host_carried(cfg, *carrier);");
-	const size_t seat = host.find("if (cfg.mode != session_mode_of_seat(cfg.host_plays))");
-	CHECK(none != std::string::npos && carried != std::string::npos && seat != std::string::npos);
-	CHECK(none < carried && carried < seat);
+	CHECK(refused != std::string::npos && carried != std::string::npos && refused < carried);
+	const std::string rule = e1_body(e1_code(e1_read(src + "/xrCoop/coop_session.h")), R"(inline\s+std::string\s+host_start_refusal)");
+	const size_t none = rule.find("if (cfg.mode == SessionMode::None)");
+	const size_t skip = rule.find("if (carried)");
+	const size_t seat = rule.find("if (cfg.mode != session_mode_of_seat(cfg.host_plays))");
+	CHECK(none != std::string::npos && skip != std::string::npos && seat != std::string::npos);
+	CHECK(none < skip && skip < seat);
+	SessionConfig cfg;
+	CHECK(!host_start_refusal(cfg, true).empty()); // a carried host names its mode too
+	cfg.mode = SessionMode::Server;
+	CHECK(host_start_refusal(cfg, true).empty()); // its seats and seat rule are its carrier's
+	CHECK(!host_start_refusal(cfg, false).empty()); // a playing seat is a co-op host's
+	cfg.host_plays = false;
+	CHECK(!host_start_refusal(cfg, false).empty()); // no seats said
+	cfg.max_players = 16;
+	CHECK(host_start_refusal(cfg, false).empty());
 
 	const std::string manager = e1_code(e1_read(src + "/xrGame/coop/coop_manager.cpp"));
 	for (const char* head : {R"(bool\s+Manager::start_host)", R"(bool\s+Manager::start_map_server)"})
