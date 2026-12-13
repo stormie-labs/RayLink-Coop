@@ -4,6 +4,37 @@
 
 namespace sc = coop::spawn_commit;
 
+TEST(netcrash_nested_spawn_defers_only_objects_still_inside_their_own_spawn)
+{
+	struct Body { unsigned id; };
+	sc::BodyIndex<Body> index;
+	const Body npc{17}, nested{18}, other{17};
+	index.open(&npc, 1);
+	index.open(&nested, 1);
+	CHECK_EQ(index.lookup(&npc).thread, 1u);
+	CHECK_EQ(index.lookup(&nested).thread, 1u);
+	CHECK_EQ(index.lookup(&other).thread, 0u);
+	index.close(&nested);
+	CHECK_EQ(index.lookup(&nested).thread, 0u);
+	CHECK_EQ(index.lookup(&npc).thread, 1u);
+	index.open(&other, 2);
+	index.reject(&npc);
+	CHECK(index.lookup(&npc).rejected);
+	CHECK(!index.lookup(&other).rejected);
+	index.close(&npc);
+	CHECK_EQ(index.lookup(&other).thread, 2u);
+	index.open(&nested, 3);
+	index.reject(&other);
+	CHECK(index.lookup(&other).rejected);
+	CHECK(!index.lookup(&nested).rejected);
+	index.close(&nested);
+	CHECK_EQ(index.lookup(&nested).thread, 0u);
+	CHECK(!index.empty());
+	CHECK_EQ(index.lookup(&npc).thread, 0u);
+	index.close(&other);
+	CHECK(index.empty());
+}
+
 #define SPAWN_COMMIT_MODE_TEST(kind) \
 	TEST(spawn_commit_authority_##kind) \
 	{ \

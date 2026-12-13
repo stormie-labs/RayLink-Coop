@@ -106,6 +106,12 @@ TEST(protocol_game_protocol_is_41)
 	CHECK_EQ(kProtocolVersion, 41u);
 }
 
+TEST(protocol_game_pins_wire_version_for_world_save_with_debug_state)
+{
+	// Both ends of the join must understand the server's debug state at the end of the world save.
+	CHECK_EQ(kProtocolVersion, 41u);
+}
+
 // ---------------------------------------------------------------- protocol 31: a seat without a character, the operator
 
 TEST(protocol_31_welcome_flags_roundtrip)

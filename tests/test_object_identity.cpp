@@ -44,7 +44,7 @@ TEST(identity_normal_spawn_is_made)
 TEST(identity_stale_object_of_another_kind_does_not_hold_the_new_one_back)
 {
 	CHECK_EQ(spawn_verdict(true, true, true, /*live_same_kind*/ false), id::Spawn::Make);
-	CHECK_EQ(export_verdict(true, /*registered*/ false, true, /*same_section*/ false), id::Export::NotRegistered);
+	CHECK_EQ(export_verdict(true, /*registered*/ false, true, false, false), id::Export::NotRegistered);
 }
 
 // Single player and the host: the stock code, whatever the facts.
@@ -58,28 +58,29 @@ TEST(identity_spawn_outside_a_mirror_is_stock)
 // the entity there is the box: its 1 byte would be read as 3.
 TEST(identity_export_of_another_kind_is_held_back)
 {
-	CHECK_EQ(export_verdict(true, true, true, false), id::Export::OtherKind);
+	CHECK_EQ(export_verdict(true, true, true, false, true), id::Export::OtherKind);
+	CHECK_EQ(export_verdict(true, true, true, true, false), id::Export::OtherKind);
 }
 
 // The box is online too: the level registered the box under the id, the stale item is not the id's object any more.
 TEST(identity_export_of_an_unregistered_copy_is_held_back)
 {
-	CHECK_EQ(export_verdict(true, false, true, true), id::Export::NotRegistered);
-	CHECK_EQ(export_verdict(true, false, true, false), id::Export::NotRegistered);
-	CHECK_EQ(export_verdict(true, false, false, false), id::Export::NotRegistered);
+	CHECK_EQ(export_verdict(true, false, true, true, true), id::Export::NotRegistered);
+	CHECK_EQ(export_verdict(true, false, true, false, false), id::Export::NotRegistered);
+	CHECK_EQ(export_verdict(true, false, false, false, false), id::Export::NotRegistered);
 }
 
 // The object of the id, and an object with no entity (the server skips an unknown id's chunk, as the stock code does).
 TEST(identity_export_of_the_ids_object_is_sent)
 {
-	CHECK_EQ(export_verdict(true, true, true, true), id::Export::Send);
-	CHECK_EQ(export_verdict(true, true, false, false), id::Export::Send);
+	CHECK_EQ(export_verdict(true, true, true, true, true), id::Export::Send);
+	CHECK_EQ(export_verdict(true, true, false, false, false), id::Export::Send);
 }
 
-TEST(identity_export_outside_a_mirror_is_stock)
+TEST(identity_export_outside_a_session_is_stock)
 {
-	for (int m = 0; m < 8; ++m)
-		CHECK_EQ(export_verdict(false, (m & 1) != 0, (m & 2) != 0, (m & 4) != 0), id::Export::Send);
+	for (int m = 0; m < 16; ++m)
+		CHECK_EQ(export_verdict(false, (m & 1) != 0, (m & 2) != 0, (m & 4) != 0, (m & 8) != 0), id::Export::Send);
 }
 
 // The last line: a mismatch on a mirror is skipped (and logged, the host asked), never FATAL; the stock FATAL elsewhere.
