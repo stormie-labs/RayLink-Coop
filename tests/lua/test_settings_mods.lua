@@ -290,7 +290,9 @@ local function make_world(role, index, saved, machine, adapter_first)
 	module(W, "coop_util", read("gamedata/scripts/coop_util.script"))
 	module(W, "coop_mods_core", read(assert(our_file("scripts", "coop_mods_core.script"))))
 	dofile("tests/lua/support/option_decls.lua").use(module(W, "coop_option_class", read("gamedata/scripts/coop_option_class.script")))
+	module(W, "coop_option_values", read("gamedata/scripts/coop_option_values.script"))
 	module(W, "coop_option_choice", read("gamedata/scripts/coop_option_choice.script"))
+	module(W, "coop_option_defaults", read("gamedata/scripts/coop_option_defaults.script")) -- coop_settings' ui_mcm.set calls it
 	module(W, "coop_settings", read("gamedata/scripts/coop_settings.script")).on_game_start()
 	local function adapter()
 		if ADAPTER then module(W, "coop_settings_mods", ADAPTER).on_game_start() end
