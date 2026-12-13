@@ -52,7 +52,11 @@ local OUTSIDE = {
 	["compui.unload_ammo"] = { "coop_npc_companions_ui", "coop_mods_gamma_economy" },
 }
 
+local SEARCH = "ui_hud_dotmarks.try_init_search_anim"
 local WRAP_LABEL_DELTAS = {
+	["ui_hud_dotmarks.trigger_autoloot"] = 1, -- diagnose missing Auto Looter before the HUD returns early
+	["z_auto_looter.auto_looter"] = 1, -- direct and animated requests share the same scheduler
+	[SEARCH] = 1, -- one continuation shared by take-all and Auto Looter
 	-- The HEAD trace already includes the four Immersive Skinning labels from the common FX service.
 	["Immersive Skinning authority chooses bones"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
 	["Immersive Skinning before corpse close"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
@@ -273,6 +277,9 @@ local function compare(role, before, after, M)
 	local handlers = loaded_handlers(M) or {}
 	local by_label = {}
 	for _, h in ipairs(handlers) do by_label[h.label] = h end
+	check(after.labels[SEARCH] == 1, role .. ": exactly one DotMarks search adapter")
+	check(after.labels["z_auto_looter.auto_looter"] == 1 and after.labels["ui_hud_dotmarks.trigger_autoloot"] == 1,
+		role .. ": both Auto Looter entrances attached once")
 	local extra, missing = {}, {}
 	for label, n in pairs(before.labels) do
 		local now = after.labels[label] or 0
