@@ -24,8 +24,9 @@ function save_var(item, key, value) saved[item:id() .. key] = value end
 local rf = nil
 coop_mods_radio = { voice_receiver = function() if rf then return rf, 77 end end }
 function RegisterScriptCallback() end
-local function item(id, section) return { id = function() return id end, is_valid = function() return true end, section = function() return section end } end
+local function item(id, section) return { id = function() return id end, section = function() return section end } end
 local slot = nil
+level = { object_by_id = function(id) if slot and slot:id() == id then return slot end end }
 db = { actor = { alive = function() return true end, item_in_slot = function(_, n) return n == 9 and slot or nil end } }
 
 local r = load_module("coop_voice_radio")
