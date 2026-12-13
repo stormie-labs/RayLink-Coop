@@ -173,12 +173,6 @@ TEST(protocol_split_levels_version_is_41)
 	CHECK_EQ(kProtocolVersion, 41u);
 }
 
-TEST(protocol_split_levels_require_current_wire_version)
-{
-	// Map servers and players must agree on the wire format at the handshake.
-	CHECK_EQ(kProtocolVersion, 41u);
-}
-
 TEST(protocol_f3a_a_trip_round_trip)
 {
 	levels::wire::LevelMoveMsg a;

@@ -448,6 +448,8 @@ namespace spawn_commit
 namespace
 {
 template <typename K, typename V> using xr_map = std::map<K, V>;
+namespace spawn_diagnostics { void restart_logs() {} void flush_selections() {} }
+bool restore_member(CSE_ALifeDynamicObject*) { return false; }
 // PRODUCTION_COMMIT_STATE
 }
 // PRODUCTION_COMMIT_HOOKS
