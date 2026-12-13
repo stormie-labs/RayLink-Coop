@@ -250,7 +250,8 @@ TEST(initial_set_e2_set_initial_asks_the_queue_only_for_its_own_unsent_create)
 	const size_t send = e2_at("host_process_events", process, "host_send_spawn(e);");
 	CHECK(swap < send); // the queue is empty before the spawn goes: after it, the create is no longer unsent
 	e2_at("write_spawn", e2_body(entities, R"(bool\s+write_spawn)"),
-	    "return requests::write_clone_initial(w, e) && items::write_initial(w, e);");
+	    "if (!requests::write_clone_initial(w, e) || !items::write_initial(w, e)) return false; "
+	    "w.u64(lifetime::book().get(e->ID).birth);");
 	e2_at("frame", e2_body(entities, R"(void\s+frame)"), "host_process_events();");
 
 	const std::string header = e2_code(e2_read(src + "/xrGame/coop/coop_entities.h"));

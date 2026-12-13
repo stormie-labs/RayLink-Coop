@@ -1,43 +1,13 @@
 -- Сервер (srv): сервер мира смотрит на карту, которую ведёт сервер карты, и слышит её смерти (docs/MODES.md)
---[[
-	Anomaly Coop - split levels: the world server looks at a level a map server leads (docs\SPLIT_LEVELS.md 7a "Дальний вид"). Its
-	callbacks, events, shared tables, the patches of the stock and what swaps the stock's globals for a far view are set up from
-	coop_mode.when_srv only: nothing of it runs in the co-op. The Core reaches it through coop_quests_core.part("far")
-	(with_level_of, with_target, at_home, in_scope, object, ...).
-	The world, the save, the task manager and the modules of the tasks live on the world server; what a task asks about stands on another
-	process. Status functors stay here, their state is here. Two ways of one idea:
-
-	The far view, for one call. with_level_of(peer, fn, ...) and with_target(id, peer, what, fn, ...) run fn as if the world server stood on
-	that level: level.name, level.object_by_id, db.storage, db.anomaly_by_name, db.zone_by_name, simulation_objects.is_on_the_actor_level,
-	alife():actor(). Only inside: outside nil still means "offline", and the stock and big_game_offline stand on that. What comes back from
-	level.object_by_id is a stand-in: a table with the methods of a game object, reading ALife records (alife_object, coop.levels.carried). A
-	method nobody needed yet answers nil and is logged once (`[coop] far: <method> asked by <script>`). A change (kill, hit, relation, info)
-	is an order to the map server of that level.
-
-	An order is held here until the map server answers. When that server is gone, or the object went home, the world server carries it out
-	on its own record; for an object that is no more it is dropped with a line in the log. One order is held per (object, verb,
-	arguments): a task check that asks the same again while it is held adds nothing; give_money adds up and is never merged; a
-	setting (info/uninfo of a name, health, place, ...) holds only its newest order for retry or carry-out.
-	Inside a scope the task sound constructors, the direct dialog and effect constructors, and get_safe_sound_object take a
-	stand-in as no owner.
-
-	The death relay. A death on a map server's level reaches the world through LevelEntity Died, which runs only the server's on_death. The
-	engine calls on_death here (coop_levels_alife.cpp host_apply_death) and this calls the handlers of the domain host of
-	npc_on_death_callback and monster_on_death_callback with stand-ins. A handler of the domain level ran on the map server and is not called
-	here: a death is heard on exactly one side. The same id twice is heard once.
-	vehicle_on_death_callback comes as an event of the map server (bind_car on the object). Hits are sent only for what active tasks wait for
-	(hit_list, the world server tells each map server), so the network does not carry every bullet.
-
-	API (world server):
-		with_level_of(peer, fn, ...)            fn on the level of that player
-		with_target(id, peer, what, fn, ...)    fn on the level of object id, for a player who stands there; else on peer's level
-		in_scope()                              the open scope, nil outside
-		object(id)                              a stand-in of id
-		note_fail(task_id)                      what a task that failed in a scope looked for and what it got
-		order(id, verb, a, b, c)                a change to a far object; true while it (or the same one before it) is held
-		on_death(victim, killer)                the engine
-		host_handlers(callback)                 the handlers the relay calls (tests, coop_status)
---]]
+-- The world runs tasks against a map's ALife records inside with_level_of or
+-- with_target. Only the scope sees stand-ins and its temporary level, storage,
+-- zone, actor and sound bindings. Methods that change objects send orders.
+-- Ordinary orders can come home. Death and release require the current writer.
+-- A release ends on world removal, invalidation, or a confirmed conflict with
+-- another birth on the writer. A map execution alone is never final.
+-- Deaths reach world handlers once, through the journal or vehicle events.
+-- Maps relay hits only for targets requested by active tasks.
+-- Installed only through coop_mode.when_srv. See docs/SPLIT_LEVELS.md.
 
 local api = rawget(_G, "coop")
 
@@ -72,9 +42,7 @@ local set_world = nil
 -- the engine's fatal window stays shut while a relayed handler fails on a stand-in (from coop_mode.when_srv, like set_world)
 local hold_window = nil
 
--------------------------------------------------------------------------------
 -- Levels
--------------------------------------------------------------------------------
 local function vertex_level(gv)
 	return game_graph():vertex(gv):level_id()
 end
@@ -145,10 +113,8 @@ local function held_there(se)
 	return lid ~= nil and lid ~= my_level() and bridge_of_level(lid) ~= nil
 end
 
--------------------------------------------------------------------------------
 -- What a stand-in answers: what a record answers is the Core's (coop_quests_core record_method: a far body there asks the same in
 -- every mode); here what only the far view has: the place, the carried items, the last hand, the orders.
--------------------------------------------------------------------------------
 local function se_of(self) return alife_object(self[4]) end
 
 local function se_call(self, name, ...)
@@ -276,9 +242,7 @@ function fallback(name)
 	return rawget(class, name) or qc().record_method(name)
 end
 
--------------------------------------------------------------------------------
 -- The far view
--------------------------------------------------------------------------------
 local names_of = {} -- level -> { a = { anomaly name -> id }, z = { zone name -> id } }, from its map server
 local zones_in = {} -- level -> { zone name -> { avatar id, ... } }: who of its players stands in it, from its map server
 
@@ -666,23 +630,22 @@ function object(id)
 	return se and make(id, se) or nil
 end
 
--------------------------------------------------------------------------------
 -- Orders
--------------------------------------------------------------------------------
 local orders = {} -- world server: number -> { id, verb, a, b, c, bridge, sent, sends, key, setting }
-local orders_epoch = nil
-local next_order = 0
-local done = {} -- map server: number -> true, the last ones
-local done_list = {}
+local orders_epoch, next_order = nil, 0
+local done, done_list = {}, {} -- map server: recent replies to ordinary orders, never releases
+-- One release slot per valid ALife id on each side (0..65534). The map watermark outlives
+-- unregister and the ordinary reply cache, up to a world change. No CSE survives a frame.
+local receipts, receipt_epoch = {}, nil
+local local_release
+local REFUSED, QUEUED, PREPARED, EXECUTED, STALE = 0, 2, 3, 4, 5
+local function live(o, se)
+	return se and o.epoch == api.world_epoch() and not api.released_after(o.id, o.tick) and se:section_name() == o.section
+		and levels().release_instance(o.id) == o.birth
+end
 
--- One held order per (object, verb, arguments). A task check runs again and again while the world's
--- record has not changed yet: tasks_recover_item_on_corpse kill_if_online(corpse) and kill_if_online_mutant(critter) at every
--- check, the stock's set_health_ex at every relayed hit of the_living_fire. Each call was a new order with up to MAX_SENDS sends.
--- A repeat while one is held adds nothing; once it is answered, carried out or dropped, a new one may be made. A sum is never
--- merged: two payments of the same amount are two.
--- A setting merges with its newest order only: info and uninfo of one name are one setting, a relation and a goodwill one per
--- the other side, a community goodwill one per community, health, place and the community one each. A different value retires
--- the old order, so it cannot be retried or carried out on the record. A, B, A makes three orders and keeps only the last A.
+-- Repeated task checks share one pending order per (object, verb, arguments), except additive payments.
+-- An opposite value of the same setting supersedes it: A, B, A keeps only the last A. Release is per instance.
 local newest = {} -- world server: setting of a held order -> the number of its newest order
 local SUMS = { money = true }
 local SETTINGS = {
@@ -716,22 +679,32 @@ local function forget(q)
 	if o and o.setting and newest[o.setting] == q then newest[o.setting] = nil end
 end
 
-local function invalidate_orders(id)
+local function trace_release(stage, se, q, birth)
+	local trace = rawget(_G, "coop_debug_story")
+	if trace and trace.record and se then trace.record(stage, se, nil, q, birth or (orders[q] and orders[q].birth)) end
+end
+
+local function invalidate_orders(id, se)
 	for q, o in pairs(orders) do
 		if id == nil or o.id == id then
+			if o.verb == "release" then trace_release("world_unregister", se, q) end
 			forget(q)
 			stats.invalidated = stats.invalidated + 1
 		end
 	end
 end
 
+-- A load can precede epoch publication. Keep the sequence monotone across both resets.
+local function on_load()
+	invalidate_orders()
+	infos_given, receipts, done, done_list = {}, {}, {}, {}
+end
+
 local function sync_orders_epoch()
-	local epoch = api.world_epoch and api.world_epoch() or nil
+	local epoch = api.world_epoch()
 	if orders_epoch == epoch then return false end
 	orders_epoch = epoch
-	-- Target ids and optimistic info are local to one world. Keep order numbers unique for late acknowledgements.
-	invalidate_orders()
-	infos_given = {}
+	on_load()
 	return true
 end
 
@@ -739,12 +712,13 @@ local function send_order(q, o)
 	o.sent = time_global()
 	o.sends = o.sends + 1
 	if o.verb == "kill" and o.sends > 1 then stats.kill_retries = stats.kill_retries + 1 end
-	qc().send("far_do", { q = q, i = o.id, v = o.verb, a = o.a, b = o.b, c = o.c }, o.bridge)
+	qc().send("far_do", { q = q, i = o.id, v = o.verb, a = o.a, b = o.b, c = o.c,
+		e = o.epoch, section = o.section, token = o.token, birth = o.birth, repair = o.repair, verify = o.verify }, o.bridge)
 end
 
 local function order_bridge(o)
 	local l = levels()
-	local holder = o.verb == "kill" and l and l.holder_of and l.holder_of(o.id)
+	local holder = (o.verb == "kill" or o.verb == "release") and l and l.holder_of and l.holder_of(o.id)
 	return holder or bridge_of_level(level_of_id(o.id))
 end
 
@@ -756,16 +730,28 @@ function order(id, verb, a, b, c)
 		infos_given[id] = g
 		g[a] = verb == "info"
 	end
+	if verb == "release" then a, b, c = nil, nil, nil end
 	local key = key_of(id, verb, a, b, c)
 	local setting = setting_of(key, id, verb, a, b, c)
 	local q = setting and newest[setting]
 	local previous = q and orders[q]
-	if previous and previous.key == key then
+	local target = verb == "release" and record(id)
+	if verb == "release" and not target then
+		if previous then forget(q) end
+		return false
+	end
+	if previous and previous.key == key and (not target or live(previous, target)) then
 		stats.repeats = stats.repeats + 1
 		return true
 	end
 	next_order = next_order + 1
 	local o = { id = id, verb = verb, a = a, b = b, c = c, sends = 0, key = key, setting = setting }
+	if target then
+		local _, tick = api.event_tick()
+		o.epoch, o.tick, o.section = orders_epoch, tick, target:section_name()
+		o.birth, o.executions = levels().release_instance(id, next_order), 0
+		if not o.birth then return false end
+	end
 	stats.orders = stats.orders + 1
 	o.bridge = order_bridge(o)
 	if previous then
@@ -773,8 +759,9 @@ function order(id, verb, a, b, c)
 		stats.superseded = stats.superseded + 1
 	end
 	orders[next_order] = o
+	if target then trace_release("order", target, next_order) end
 	if setting then newest[setting] = next_order end
-	if o.bridge then send_order(next_order, o) end
+	if o.bridge and not (target and coop_mode.writes(id)) then send_order(next_order, o) end
 	return true
 end
 
@@ -805,10 +792,6 @@ local DO = {
 		local st = db.storage[obj:id()]
 		if st then axr_companions.setup_companion_logic(obj, st, false, true) end
 	end,
-	release = function(obj, t)
-		local se = alife_object(obj:id())
-		if se then safe_release_manager.release(se) end
-	end,
 	hit = function(obj, t)
 		local h = hit()
 		h.power = t.a
@@ -822,7 +805,6 @@ local DO = {
 
 -- On the record alone: the object has no body anywhere now.
 local ON_RECORD = {
-	release = function(se) alife():release(se, true) end,
 	-- As the world applies a death a map server reports (the engine's srv.kill_record: levels::host_apply_death,
 	-- then the death goes to the players and the map servers). Never alife():kill_entity: it detaches the inventory, which the stock does
 	-- not do for a stalker (detach_all is empty), and its R_ASSERT(children.empty()) stopped the world server on the corpse of a
@@ -869,6 +851,64 @@ local function carry_out(q, o, why)
 	printf("[coop] far: order %s on %s carried out here (%s)", o.verb, tostring(o.id), why)
 end
 
+local function begin_attempt(o, now)
+	o.executions = o.executions + 1
+	o.retry = now + RESEND_MS * (o.executions >= MAX_SENDS and MAX_SENDS or 1)
+end
+
+-- First ask the map to pin its arrival tick. Only a still-live world intent can
+-- authorize that specific pin. Ticks are local clocks, never compared across machines.
+local function release_tick(now, q, o)
+	local se = record(o.id)
+	if not live(o, se) then
+		forget(q)
+		stats.invalidated = stats.invalidated + 1
+		return
+	end
+	if coop_mode.writes(o.id) then
+		o.bridge, o.token, o.verify = nil, nil, nil
+		if o.local_queue or (o.retry and now < o.retry) then return end
+		begin_attempt(o, now)
+		if not se.online and not obj_of(o.id) and not (db.storage[o.id] and db.storage[o.id].object) then
+			trace_release("execute", se, q)
+			local sim = alife()
+			local ok, err = pcall(sim.release, sim, se, true)
+			if not ok then qc().report(TAG, "record release", err) end
+			if not live(o, record(o.id)) then forget(q) end
+		else
+			local function allowed() return orders[q] == o and coop_mode.writes(o.id) and live(o, record(o.id)) end
+			local function finished(result)
+				o.local_queue = nil
+				trace_release(result, record(o.id), q)
+			end
+			local ok, result = pcall(local_release, se, q, allowed, finished)
+			o.local_queue = ok and result ~= false
+			if not ok then qc().report(TAG, "local release", result) end
+		end
+		return
+	end
+	local bridge = order_bridge(o)
+	if bridge ~= o.bridge then
+		o.bridge, o.sends, o.sent, o.token, o.status, o.verify = bridge, 0, nil, nil, nil, nil
+	end
+	-- Slow probes after a burst also recover a lost completion or a restarted queue.
+	if not bridge or (o.retry and now < o.retry) then return end
+	local batch, why = levels().release_result(o.id, q)
+	if batch and batch ~= o.batch then
+		o.batch = batch
+		if why ~= 0 then
+			o.repair, o.token, o.status = batch, nil, REFUSED
+			trace_release("journal_refused_" .. tostring(why), se, q)
+		end
+	end
+	local waiting = o.sends >= MAX_SENDS or o.executions >= MAX_SENDS or o.status == QUEUED
+		or o.status == STALE or o.status == EXECUTED
+	if not o.sent or now - o.sent >= (waiting and RESEND_MS * MAX_SENDS or RESEND_MS) then
+		if waiting then o.token = nil end
+		send_order(q, o)
+	end
+end
+
 -- The orders of this tick, oldest first: carrying one out runs the stock (on_death and the tasks' relay, the unregister callbacks), which
 -- may give new ones, and a table must not grow while pairs walks it. A new one waits for the next tick.
 local function orders_tick(now)
@@ -882,6 +922,8 @@ local function orders_tick(now)
 			-- carried out, answered or superseded meanwhile
 		elseif not alife_object(o.id) then
 			carry_out(q, o, "gone")
+		elseif o.verb == "release" then
+			release_tick(now, q, o)
 		elseif o.verb == "kill" and not coop_mode.writes(o.id) then
 			-- Losing the bridge or exhausting retries does not return the record to the world writer.
 			local bridge = order_bridge(o)
@@ -911,36 +953,90 @@ end
 
 -- The host's move: the world server's Lua is new, and with it its numbers.
 local function on_world_back()
-	if map_server() then done, done_list = {}, {} end
+	if map_server() then done, done_list, receipts = {}, {}, {} end
+end
+
+local function set_receipt(receipt, status)
+	receipt.status = status
+end
+
+local function receive_release(t, q, id)
+	local epoch = api.world_epoch()
+	if receipt_epoch ~= epoch then receipts, receipt_epoch = {}, epoch end
+	if not t.birth or t.e ~= epoch or not id or id < 0 or id >= NO_ID or id % 1 ~= 0 then return end
+	local r = receipts[id]
+	local function reply(status, other)
+		qc().send("far_ack", { q = q, r = status, token = r and r.tick, e = epoch, other = other, verify = t.verify }, 0)
+	end
+	if r and r.q > q then return reply(STALE) end
+	if not r or r.q ~= q then
+		if t.token then return reply(REFUSED) end
+		r = { q = q, id = id, tick = api.event_tick(), section = t.section, epoch = epoch, birth = t.birth }
+		receipts[id] = r
+	end
+	if r.birth ~= t.birth or r.section ~= t.section then return reply(STALE) end
+	local se = record(id)
+	local function matches()
+		return levels().release_instance(id) == r.birth
+	end
+	-- A repair may restore this very incarnation under a new local tick. Only a
+	-- fresh probe can request another pin, never a delayed commit or a new birth.
+	if (r.status == EXECUTED or r.status == STALE) and not t.token and se and matches()
+		and (r.status == EXECUTED or t.repair) then
+		r = { q = q, id = id, tick = api.event_tick(), section = t.section, epoch = epoch, birth = t.birth }
+		receipts[id] = r
+	end
+	-- Only the current writer may attest to a replacement. A cached STALE or
+	-- a missing record never cancels the world's original intent.
+	if se and not t.token and coop_mode.writes(id) and not matches() then
+		local other = levels().release_instance(id)
+		if r.status ~= EXECUTED then set_receipt(r, STALE) end
+		return reply(r.status, other)
+	end
+	if r.status then return reply(r.status) end
+	if (se and not matches()) or api.released_after(id, r.tick) or (se and se:section_name() ~= r.section) then
+		set_receipt(r, STALE)
+		return reply(STALE)
+	end
+	local function allowed()
+		return receipts[id] == r and coop_mode.writes(id) and not api.released_after(id, r.tick) and matches()
+	end
+	if not se or not allowed() then return reply(REFUSED) end
+	if t.token ~= r.tick then return reply(PREPARED) end
+	local function finished(result)
+		if receipts[id] ~= r then return end
+		set_receipt(r, result == "executed" and EXECUTED or result == "stale" and STALE or nil)
+		reply(r.status or REFUSED)
+	end
+	if levels().release_instance(id, q) ~= r.birth then return reply(STALE) end
+	trace_release("received", se, q, r.birth)
+	local ok, result = pcall(safe_release_manager.release, se, q, allowed, finished)
+	if not ok then qc().report(TAG, "order release", result) end
+	if not ok or result == false then return reply(REFUSED) end
+	set_receipt(r, QUEUED)
+	reply(QUEUED)
 end
 
 local function on_do(t, from)
 	if from ~= 0 or not map_server() then return end
 	local q = tonumber(t.q)
 	if not q then return end
-	if done[q] then return qc().send("far_ack", { q = q, r = 1 }, 0) end
+	if t.v == "release" then return receive_release(t, q, tonumber(t.i)) end
+	if done[q] then return qc().send("far_ack", { q = q, r = done[q] }, 0) end
 	local id = tonumber(t.i)
 	if t.v == "kill" and not coop_mode.writes(id) then return qc().send("far_ack", { q = q, r = 0 }, 0) end
 	local obj = obj_of(id)
-	local ok, err
-	if obj then
-		local f = DO[t.v]
-		if not f then return qc().send("far_ack", { q = q, r = 0 }, 0) end
-		ok, err = pcall(f, obj, t)
-	else
-		-- not online there: a squad and a held object of that level are still the map server's to release
-		local se = t.v == "release" and record(id)
-		if not se then return qc().send("far_ack", { q = q, r = 0 }, 0) end
-		ok, err = pcall(safe_release_manager.release, se)
-	end
+	local f = obj and DO[t.v]
+	if not f then return qc().send("far_ack", { q = q, r = 0 }, 0) end
+	local ok, err = pcall(f, obj, t)
 	if not ok then
 		qc().report(TAG, "order " .. tostring(t.v), err)
 		return qc().send("far_ack", { q = q, r = 0 }, 0)
 	end
-	done[q] = true
+	done[q] = 1
 	done_list[#done_list + 1] = q
 	if #done_list > DONE_KEPT then done[table.remove(done_list, 1)] = nil end
-	qc().send("far_ack", { q = q, r = 1 }, 0)
+	qc().send("far_ack", { q = q, r = done[q] }, 0)
 end
 
 local function on_ack(t, from)
@@ -949,6 +1045,36 @@ local function on_ack(t, from)
 	local o = q and orders[q]
 	if not o or sync_orders_epoch() then return end
 	stats.acks = stats.acks + 1
+	if o.verb == "release" then
+		if o.bridge ~= from or t.e ~= o.epoch then return end
+		local se = record(o.id)
+		if not live(o, se) then forget(q) return end
+		o.status = t.r
+		if t.r == PREPARED and type(t.token) == "number" then
+			if order_bridge(o) == from and not coop_mode.writes(o.id) then
+				if o.token == t.token or (o.retry and time_global() < o.retry) then return end
+				begin_attempt(o, time_global())
+				o.token, o.sends, o.verify = t.token, 0, nil
+				send_order(q, o)
+			end
+		else
+			if t.r == STALE or (t.r == EXECUTED and t.other) then
+				o.repair, o.token = o.repair or true, nil
+				if t.other and t.other ~= o.birth and order_bridge(o) == from and not coop_mode.writes(o.id) then
+					if o.verify == t.other and t.verify == o.verify then
+						trace_release("conflict", se, q)
+						stats.invalidated = stats.invalidated + 1
+						forget(q)
+						return
+					end
+					o.verify = t.other
+				end
+			end
+			if t.r == REFUSED then o.token = nil end
+			trace_release(t.r == QUEUED and "queued" or t.r == EXECUTED and "executed" or t.r == STALE and "stale" or "refused", se, q)
+		end
+		return
+	end
 	-- A failed attempt stays pending; only a successful acknowledgement ends it.
 	if t.r == 1 then forget(q) end
 end
@@ -959,9 +1085,7 @@ function orders_held()
 	return n
 end
 
--------------------------------------------------------------------------------
 -- Names of the anomalies and zones of a level
--------------------------------------------------------------------------------
 local names_sent = nil
 
 local function names_tick()
@@ -1002,9 +1126,7 @@ local function zones_in_tick()
 	return t
 end
 
--------------------------------------------------------------------------------
 -- The death relay
--------------------------------------------------------------------------------
 local heard = {} -- world server: id -> true: its death was told here
 
 function host_handlers(callback)
@@ -1054,7 +1176,7 @@ local function on_unregister(se)
 	local id = se and se.id
 	if not id then return end
 	heard[id], infos_given[id] = nil, nil
-	invalidate_orders(id)
+	invalidate_orders(id, se)
 end
 
 local function on_vehicle_death(t, from)
@@ -1069,9 +1191,7 @@ local function vehicle_died(obj)
 	if map_server() and obj then qc().send("far_car", { i = obj:id() }, 0) end
 end
 
--------------------------------------------------------------------------------
 -- Hits of what a task waits for
--------------------------------------------------------------------------------
 -- Status functor of a task -> what of its target a hit says: a bone, who struck. Rules by the section of the victim.
 local HIT_RULES = {
 	brain_game = { section = "controller" },
@@ -1139,9 +1259,7 @@ local function on_hit(t, from)
 	with_target(id, nil, "a hit", relay, t.c, victim, h, t.b, { ret_value = true })
 end
 
--------------------------------------------------------------------------------
 -- Quest spawns a map server's own logic made
--------------------------------------------------------------------------------
 -- The condlists of a level run on its map server, and coop_quests_story notes there a counted effect they ran (a quest item, the
 -- ambush mine, the barrier's first wave: coop_quests_trust.note_run). A client's ask of the same effect is decided on the world
 -- server (quests.act "fx": coop_quests_story host_fx -> coop_quests_trust check_spawn), whose list never saw the map server's run:
@@ -1174,9 +1292,7 @@ local function set_quest_runs()
 	if qt and type(qt.on_run) == "function" then qt.on_run(pass_quest_run) end
 end
 
--------------------------------------------------------------------------------
 -- Frames
--------------------------------------------------------------------------------
 local next_tick = 0
 
 local function tick()
@@ -1253,6 +1369,7 @@ function on_game_start()
 			local srm = q_mod("safe_release_manager")
 			local release = srm and srm.release
 			if type(release) == "function" then
+				local_release = local_release or release
 				srm.release = function(se, ...)
 					if held_there(se) then return order(se.id, "release") end
 					local lv = levels()
@@ -1345,6 +1462,7 @@ function on_game_start()
 		q.on("far_hit", on_hit, TAG)
 		RegisterScriptCallback("actor_on_update", tick)
 		RegisterScriptCallback("coop_world_back", on_world_back)
+		RegisterScriptCallback("load_state", on_load)
 		RegisterScriptCallback("server_entity_on_unregister", on_unregister)
 		RegisterScriptCallback("monster_on_before_hit", monster_on_before_hit)
 		RegisterScriptCallback("npc_on_before_hit", npc_on_before_hit)

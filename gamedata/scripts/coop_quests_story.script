@@ -630,10 +630,18 @@ local function patch_story_squads()
 	local f = xr_effects and xr_effects.create_squad
 	if type(f) ~= "function" then return end
 	xr_effects.create_squad = function(actor, obj, p)
+		local trace = type(p) == "table" and p[1] == "stalker_rogue_squad" and rawget(_G, "coop_debug_story")
+		if trace and trace.enabled then
+			trace.message(false, "scorcher create %s smart=%s", p[1], tostring(p[2]))
+		else
+			trace = nil
+		end
 		if type(p) == "table" and story_squad_stands(p[1]) then
+			if trace then trace.outcome("existing") end
 			printf("[coop-quests] create_squad(%s): this story squad is in the world already", tostring(p[1]))
 			return
 		end
+		if trace then return trace.create(f, actor, obj, p) end
 		return f(actor, obj, p)
 	end
 end

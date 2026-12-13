@@ -175,6 +175,11 @@ local function set_audience(squad, relation)
 	apply(sid, squad)
 	publish_policy(sid, nil, relation)
 end
+local function trace_removal(squad, id)
+	local trace = rawget(_G, "coop_debug_story")
+	if trace and trace.before_remove then pcall(trace.before_remove, squad, id) end
+end
+
 local function install_squad()
 	local m = coop_util.module("sim_squad_scripted")
 	if not m then return end
@@ -190,6 +195,7 @@ local function install_squad()
 		return function(squad, ...)
 			if not enter_session() then return original(squad, ...) end
 			if not owner() then return end
+			trace_removal(squad)
 			local sid = C.hid(squad.id) -- the mod releases its server entity
 			local result = { original(squad, ...) }
 			policies[sid], applied[sid] = nil, nil
@@ -202,6 +208,7 @@ local function install_squad()
 	-- The squad's entity outlives the call (safe_release_manager releases it on a later update).
 	C.wrap(m.sim_squad_scripted, "remove_npc", "npcrel.squad_emptied", function(original)
 		return function(squad, ...)
+			trace_removal(squad, ...)
 			local result = { original(squad, ...) }
 			if enter_session() and owner() and squad:npc_count() == 0 then
 				local sid = C.hid(squad.id)

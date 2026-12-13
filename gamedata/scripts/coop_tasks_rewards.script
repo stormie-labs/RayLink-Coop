@@ -442,6 +442,12 @@ function host_task_callback(orig, tsk, state)
 	local function stock_end(...)
 		entered = true
 		if is_task(rtask) then ended[rtask] = true end
+		-- The condlist and follow-up give have their own protected calls. Trace there before
+		-- unwinding, keeping this boundary responsible for task cleanup and the single payment.
+		if id == "turn_off_brain_scorcher" or id == "lttz_ll_turn_off_brain_scorcher" or id == "lttz_ll_visit_beard" then
+			local trace = rawget(_G, "coop_debug_story")
+			if trace and trace.enabled then return trace.completion(qc, id, state, rcpt, orig, ...) end
+		end
 		return orig(...)
 	end
 	local ok, err

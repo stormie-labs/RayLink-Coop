@@ -393,15 +393,15 @@ TEST(writer_gate_map_server_release_on_another_map_is_refused_in_both_settings)
 			GATE_EQ("own map ask " + at, ask.gate, c::Gate::Run);
 		}
 	// the world's acceptance refuses that Destroy whatever the map server says of itself: it never writes another map's root
-	coop::levels::accept::Facts f;
+	coop::levels::accept::Facts f; f.same = true;
 	f.op = coop::levels::wire::LevelEntityHead::Destroy;
 	f.sender = kBridgeA;
 	f.sender_level = kA;
 	f.epoch = 1;
 	f.exists = true;
 	f.writer = w::this_process();
-	CHECK(!coop::levels::accept::accepts(f).ok);
-	CHECK_EQ(int(coop::levels::accept::accepts(f).why), int(coop::levels::journal::NotWriter));
+	CHECK(!coop::levels::accept::authority(f).ok);
+	CHECK_EQ(int(coop::levels::accept::authority(f).why), int(coop::levels::journal::NotWriter));
 }
 
 // cover_server (Dev 65 and 66): the world server ran the same script during the surge and, under Log, made the markers of l05_bar too
