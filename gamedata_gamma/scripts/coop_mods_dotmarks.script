@@ -6,6 +6,12 @@
 --   Personal state: found/searched containers and dropped items travel in coop_mods_pdata under coop_dotmarks_pdata.
 --     Co-op: the host owns the world, pdata carries each client's personal history. Server: the world owner keeps
 --     pdata; each player's mirror resolves its own local ids. The content/ownership of boxes stays world state.
+--   Search (ui_hud_dotmarks.try_init_search_anim): on each player's machine, release take-all or Auto Looter
+--     once the matching LAM2 search stops normally and the mod timer fires. A skip cancels that search only.
+--     Target loss cancels its operations. Death or leaving ends all local searches. The animation FIFO holds eight commands that
+--     can wait up to five seconds for the shared timer. Backpack commands bypass this queue. FDDA owns the
+--     walking lock. Both Auto Looter paths keep the request number through their delayed work.
+--     Cancellation stops at the next item and preserves completed transfers. No wire or save changes.
 --   Container prompts: the inventory is read again before the marker code sets the prompt.
 --   Defuse: a mine's removal is a G4 exchange (coop_mods_xchg) on the player's map. Co-op: the playing host has the
 --     objects, positions and inventory. Server: the world server relays, the authority of the player's map checks the
@@ -29,7 +35,7 @@ local installed = {}
 -- entry per object id)
 local checked_row, checked_at = {}, {}
 local next_validation = 0
-local stats = { mines = 0, marks = 0 }
+local stats = { mines = 0, marks = 0, expired = 0, overflow = 0 }
 local dotmarks = nil -- the targeting HUD once its player marks are filtered (drop_player_marks)
 local next_marks = 0
 
@@ -187,6 +193,11 @@ local function advance_heal(tx)
 	if npc:object("medkit_script") then return complete_heal(tx, item) end
 end
 
+local function send_help(t, peer)
+	if coop_mode.leads_here() then heal(t, peer)
+	else core.to_host(HEAL, t) end
+end
+
 local function request_help(npc)
 	if not (npc and coop_mode.actor_is_player()) then return end
 	local id = core.hid(npc:id())
@@ -200,8 +211,7 @@ local function request_help(npc)
 	if seq == nil then return end
 	local t = { a = origin, q = seq, n = id }
 	pending[id] = { q = seq, request = t, next_at = time_global() + RETRY_MS }
-	if coop_mode.leads_here() then heal(t, peer)
-	else core.to_host(HEAL, t) end
+	send_help(t, peer)
 	return true
 end
 
@@ -217,9 +227,7 @@ local function install_help()
 				local cfg = u.cfg or private_cfg
 				if not skip then u.try_init_heal_anim(id, mark, u.help_wounded_stalker) end
 				if cfg then mark.hidden = cfg.hidden_before_anim cfg.hidden_before_anim = nil end
-				-- DotMarks' UI flag is private; update the same upvalue the original used.
-				local _, holder, index = core.upvalue(orig, "anim_playing")
-				if holder then debug.setupvalue(holder, index, false) end
+				if u.on_item_use_anim_stop then u.on_item_use_anim_stop() end
 				return request_help(npc)
 			end
 		end, "ui_hud_dotmarks", { required = false })
@@ -245,8 +253,7 @@ local function help_update()
 		for _, p in pairs(pending) do
 			if now >= p.next_at and p.request.a == origin then
 				p.next_at = now + RETRY_MS
-				if coop_mode.leads_here() then heal(p.request, peer)
-				else core.to_host(HEAL, p.request) end
+				send_help(p.request, peer)
 			end
 		end
 	end
@@ -439,10 +446,244 @@ end
 -------------------------------------------------------------------------------
 -- Container prompts: refresh the inventory before the existing marker code sets prompt visibility.
 -------------------------------------------------------------------------------
+-- DotMarks gives both take-all entry points the same timer. Its "trueb" return
+-- loses the queued result. Observe the idle action it actually appended, and let
+-- the mod's own timer call its continuation only if that search survived.
+local SEARCH_LIMIT, SEARCH_WAIT_MS = 8, 5000
+local end_searches, current, waiting
+local missing_search
+local function animation_ready(hud, anim)
+	local missing
+	for _, name in ipairs({ "get_all_actions", "Subscribe", "get_current_action", "has_queued_actions",
+		"add_action", "add_action_first" }) do
+		if not core.fn(anim, name) then missing = "lam2." .. name break end
+	end
+	if not missing then
+		for _, name in ipairs({ "on_item_use_anim_stop", "clear_loot_window_flag", "CreateTimeEvent" }) do
+			if not core.fn(hud, name) then missing = DOTMARKS .. "." .. name break end
+		end
+	end
+	if missing and missing ~= missing_search then core.log("items", "! search unavailable: missing %s", missing) end
+	missing_search = missing
+	return not missing
+end
+
+local function install_search(hud)
+	if installed.search then return end
+	local function attach(key, make)
+		return core.wrap(hud, key, DOTMARKS .. "." .. key, make, DOTMARKS, { required = false })
+	end
+	local function failed(key)
+		missing_search = DOTMARKS .. "." .. key
+		core.log("items", "! search unavailable: missing %s", missing_search)
+	end
+	-- Check the entry even when the original would silently return before the animation hook.
+	if not installed.trigger then
+		installed.trigger = attach("trigger_autoloot", function(orig)
+			return function(id, mark, skip)
+				if core.active() and coop_mode.actor_is_player() then
+					if not installed.search or not coop_mods_autolooter.available(hud.z_auto_looter) then return true end
+				end
+				return orig(id, mark, skip)
+			end
+		end)
+		if not installed.trigger then return failed("trigger_autoloot") end
+	end
+	installed.search = attach("try_init_search_anim", function(orig)
+		local subscribed, watching, launch
+		local queue = {}
+		local function dropped(reason)
+			stats[reason] = stats[reason] + 1
+			if stats[reason] == 1 then core.log("items", "DotMarks search queue: %s", reason) end
+		end
+		local function expire()
+			local now = time_global()
+			while queue[1] and queue[1].until_ms <= now do
+				table.remove(queue, 1)
+				dropped("expired")
+			end
+		end
+		local function drain()
+			if core.operation_tail() ~= 0 then return end
+			expire()
+			while queue[1] and not current and not watching do
+				local op = table.remove(queue, 1)
+				op.queued = true
+				core.submit_operation(op, launch)
+			end
+			waiting = queue[1] and drain
+		end
+		local function cleanup(op)
+			if current == op then
+				-- The timer service still owns its shared key until this callback returns.
+				if not op.in_timer then current = nil end
+				if not op.due then RemoveTimeEvent("dotmarks_fddar_takeall", 0) end
+				hud.clear_loot_window_flag("search interrupted")
+			end
+			if op.idle then op.idle.target = nil end
+			for i = #queue, 1, -1 do
+				if queue[i] == op then table.remove(queue, i) break end
+			end
+			waiting = queue[1] and drain
+		end
+		local function cancel(op)
+			op.cancelled = true
+			core.submit_operation(op, cleanup)
+		end
+		end_searches = function()
+			core.interrupt_operations()
+			if current then cancel(current) end
+			for i = #queue, 1, -1 do cancel(queue[i]) end
+		end
+		RegisterScriptCallback("coop_on_world_leaving", function()
+			end_searches()
+			stats.expired, stats.overflow = 0, 0
+		end)
+		core.listen("operations_ended", end_searches)
+		RegisterScriptCallback("actor_on_before_death", end_searches)
+		RegisterScriptCallback("game_object_on_net_destroy", function(obj)
+			if not obj or (not current and not queue[1] and core.operation_tail() == 0) then return end
+			if db.actor and obj:id() == db.actor:id() then return end_searches() end
+			core.interrupt_operations(obj)
+			if core.operation_destroyed(current, obj) then cancel(current) end
+			for i = #queue, 1, -1 do
+				if core.operation_destroyed(queue[i], obj) then cancel(queue[i]) end
+			end
+		end)
+
+		local function transfer(op)
+			if op.execute == hud.trigger_autoloot then
+				return coop_mods_autolooter.run_search(op, hud)
+			end
+			local iterate, own = hud.iterate_any_inventory, rawget(hud, "iterate_any_inventory")
+			local before = core.operation_tail()
+			hud.iterate_any_inventory = function(box, visit, ...)
+				return iterate(box, function(temp, item)
+					if not core.active() or not core.operation_target(op) then return end
+					if core.operation_tail() == before then return visit(temp, item) end
+					-- An item callback submitted another command. The rest of this
+					-- visit follows it in the same synchronous drain, never a timer.
+					core.submit_operation(op, function()
+						if core.active() and core.operation_target(op) then visit(temp, item) end
+					end)
+				end, ...)
+			end
+			local ok, err = pcall(op.execute, op.id, op.mark, true)
+			hud.iterate_any_inventory = own
+			if not ok then error(err, 0) end
+		end
+
+		local function finish(op)
+			if current ~= op or not (op.complete and op.due) then return end
+			if not (core.active() and coop_mode.actor_is_player()) then return end_searches() end
+			if core.operation_target(op) then transfer(op) end
+			if not op.in_timer and current == op then current = nil end
+		end
+		local function stopped()
+			-- A normal stop follows exit. Abort notifies while an action is still present.
+			local op = watching
+			if not op then return end
+			watching = nil
+			hud.on_item_use_anim_stop()
+			if current ~= op then return end
+			if not op.exited or subscribed.get_current_action() or subscribed.has_queued_actions() then
+				return cancel(op)
+			end
+			op.complete = true
+			if op.due then core.submit_operation(op, finish) end
+		end
+		local function animate(op, anim)
+			local _, previous = anim.get_all_actions()
+			current, op.cleanup = op, cleanup
+			orig(op.id, op.mark, function()
+				if current ~= op then return end
+				op.due, op.in_timer = true, true
+				-- The shared event key remains occupied through the entire drain.
+				if op.complete then core.submit_operation(op, finish) end
+				op.in_timer = false
+				if op.complete and current == op then current = nil end
+			end)
+			local _, last, actions = anim.get_all_actions()
+			local idle = last > previous and actions[last]
+			if not idle or idle.tag ~= "body_search" then return cancel(op) end
+			if subscribed ~= anim then
+				subscribed = anim
+				anim.Subscribe("on_anim_queue_stop", stopped)
+			end
+			watching, op.idle = op, idle
+			coop_mods_fdda.guard_search_input(actions[previous + 1])
+			coop_mods_fdda.guard_search_input(idle)
+			local enter, exit, skip = idle.on_enter, idle.on_exit, idle.on_skip
+			idle.obj_id = op.id
+			idle.on_enter = function(self, ...)
+				if enter then enter(self, ...) end
+				self.target = nil
+				if not core.operation_target(op) then self.force_close = true end
+			end
+			-- DotMarks supplies its own execute handler. Expose a live lookup
+			-- for readers of the idle target without pinning a game object.
+			setmetatable(idle, { __index = function(_, key)
+				if key == "target" and watching == op then return core.operation_target(op) end
+			end })
+			idle.on_exit = function(...)
+				if exit then exit(...) end
+				op.idle, op.exited = nil, true
+			end
+			idle.on_skip = function(...)
+				if current == op then cancel(op) end
+				if skip then return skip(...) end
+			end
+		end
+		launch = function(op)
+			if not core.active() or not core.operation_target(op) then return end
+			if not hud.can_play_search_anim(op.mark) then return transfer(op) end
+			local anim = rawget(_G, "lam2")
+			if not animation_ready(hud, anim) then return end
+			-- A second search can outlast the first client's remaining delete delay.
+			if op.execute == hud.trigger_autoloot then coop_mods_autolooter.supersede_wait(op) end
+			if not op.queued then
+				if current and current.id == op.id then
+					if current.generation ~= op.generation then cancel(current)
+					elseif current.execute == op.execute and not current.in_timer then return end
+				end
+				expire()
+				for i = #queue, 1, -1 do
+					local entry = queue[i]
+					if entry.id == op.id then
+						if entry.generation ~= op.generation then table.remove(queue, i)
+						elseif entry.execute == op.execute then return end
+					end
+				end
+				if current or queue[1] or watching then
+					if #queue == SEARCH_LIMIT then
+						table.remove(queue, 1)
+						dropped("overflow")
+					end
+					op.until_ms = time_global() + SEARCH_WAIT_MS
+					queue[#queue + 1] = op
+					waiting = drain
+					return
+				end
+			end
+			animate(op, anim)
+		end
+		return function(id, mark, execute)
+			if not (core.active() and coop_mode.actor_is_player() and execute) then return orig(id, mark, execute) end
+			if not level.object_by_id(id) then return orig(id, mark, execute) end
+			local op = core.new_operation(id)
+			op.execute, op.mark = execute, mark
+			core.submit_operation(op, launch)
+			return true
+		end
+	end)
+	if not installed.search then failed("try_init_search_anim") end
+end
+
 local function install_dotmarks()
 	if not (installed.main and installed.hud) then return end
 	local dots = core.mod("dotmarks_main")
 	local hud = core.mod("ui_hud_dotmarks")
+	install_search(hud)
 	local hud_policy = { required = true }
 	local has_reader, read_items = core.wrap(hud, "get_inventory_table", "ui_hud_dotmarks.get_inventory_table", nil,
 		"ui_hud_dotmarks", hud_policy)
@@ -466,7 +707,8 @@ local function install_dotmarks()
 			local box = dots.init_inventory_box(mark.id)
 			if not box then return orig(mark, obj, ...) end
 			local now, cache = time_global(), scanned[box]
-			if not cache or now - cache.at >= DOT_REFRESH_MS then
+			if not cache or now - cache.at >= DOT_REFRESH_MS
+				or (mark.refresh_container_now and mark.has_items == false and cache.count > 0) then
 				local items, count = read_items(obj, mark.id)
 				cache = { at = now, id = mark.id, items = items, count = count }
 				scanned[box] = cache
@@ -646,6 +888,13 @@ end
 -- registrations does not grow), each on its own 1 s timer, the check first. The wounded help runs before both: its
 -- transactions advance every frame.
 local function actor_on_update()
+	if current or waiting then
+		if not core.active() then
+			end_searches()
+		elseif waiting then
+			waiting()
+		end
+	end
 	help_update()
 	validate_tick()
 	drop_player_marks()
@@ -673,8 +922,13 @@ function on_game_start()
 		installed.patched = true
 		local ok, err = pcall(patch_dotmarks)
 		if not ok then P.report("compat", "install dotmarks", err) end
+		core.status_line("dotmarks_search", function()
+			if missing_search then return "! search unavailable: missing " .. missing_search end
+		end)
 		core.status_line("dotmarks", function()
-			return string.format("mines planted %d, marks off players %d", stats.mines, stats.marks)
+			local line = string.format("mines planted %d, marks off players %d", stats.mines, stats.marks)
+			if stats.expired == 0 and stats.overflow == 0 then return line end
+			return line .. string.format(", searches expired %d overflow %d", stats.expired, stats.overflow)
 		end)
 	end
 	-- Every job needs a Dot Marks script (the wounded help its ui_hud_dotmarks): a build without the mod registers no tick.
