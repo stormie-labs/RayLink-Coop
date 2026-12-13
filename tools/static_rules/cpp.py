@@ -1025,10 +1025,17 @@ def _state_variable(text: str, member: bool) -> Optional[int]:
     if not member and not words & {"static", "inline", "thread_local"}:
         return None
     rest = m.group("rest")
-    if CONSTANT.match(rest) or NOT_DECL.match(rest):
+    if NOT_DECL.match(rest):
         return None
-    if "(" in re.split(r"[={]", _without_template_args(rest), maxsplit=1)[0]:
+    decl = re.split(r"[={]", _without_template_args(rest), maxsplit=1)[0]
+    if "(" in decl:
         return None  # a function
+    # In const T* only T is const. Only the qualifiers of the outer pointer fix its value.
+    if "*" in decl:
+        if re.match(r"constexpr\b", rest) or re.match(r"\s*(?:volatile\s+)?const\b", decl.rsplit("*", 1)[1]):
+            return None
+    elif CONSTANT.match(rest):
+        return None
     return m.start("spec")
 
 
