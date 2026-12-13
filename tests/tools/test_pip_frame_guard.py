@@ -4,14 +4,13 @@ coop::pip::frame runs from the network pump at the top of CGamePersistent::OnFra
 "level ready" return: while a new game loads, the actor object can exist without its conditions and inventory, and a read
 of them crashed the start of every game. This reads the code (comments cut out) and proves the ready check comes first.
 """
-from native_slice import ROOT, TOKENS, definition
+from native_slice import ROOT, code
 
-PIP = ROOT / "engine/src/xrGame/coop/coop_pip.cpp"
+GAME_COOP = ROOT / "engine/src/xrGame/coop"
 
 
 def test_the_weapon_is_read_only_on_a_ready_level():
-    body = TOKENS.sub(lambda m: " " if m.group().startswith(("//", "/*")) else m.group(),
-                      definition(PIP, "CWeapon* weapon_in_hands("))
+    body = code(GAME_COOP, "CWeapon* weapon_in_hands(")
     ready = body.find("bReady")
     assert ready >= 0, "no ready check of the level before the actor is read"
     for read in ("g_Alive()", "inventory()", "CurrentEntity()"):

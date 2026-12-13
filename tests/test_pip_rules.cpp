@@ -4,7 +4,13 @@
 #include "coop_lens_rules.h"
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
 #include <limits>
+#include <stdexcept>
+#include <type_traits>
+#include <vector>
 
 namespace
 {
@@ -206,15 +212,6 @@ TEST(pip_main_frames_stay_continuous_only_where_the_lens_pass_replaces_alternati
 	CHECK(!frames_alternate(true, true, true));
 }
 
-TEST(pip_lens_stays_stock_without_a_lens_pass)
-{
-	using coop::lens_view::lens_ready;
-	CHECK(lens_ready(true, true));
-	CHECK(!lens_ready(true, false)); // a renderer without the pass: no look scale, no lanes, nothing asked
-	CHECK(!lens_ready(false, true));
-	CHECK(!lens_ready(false, false));
-}
-
 TEST(pip_optic_follows_the_weapon_not_a_reused_id)
 {
 	using coop::pip::optic_belongs;
@@ -238,13 +235,6 @@ TEST(pip_stock_zoom_angle_is_the_angle_the_stock_zoom_gave_the_main_camera)
 	CHECK(stock_zoom_fov(55.f, 0.f, 1.25f) < 55.f);
 }
 
-TEST(pip_stock_lens_angle_keeps_the_second_view_angle_of_a_second_view_lens)
-{
-	using coop::pip::stock_lens_fov;
-	CHECK(near(stock_lens_fov(false, 7.f, 15.f), 15.f)); // a lens material: the stock zoomed angle
-	CHECK(near(stock_lens_fov(true, 7.f, 15.f), 7.f)); // the stock second view: the angle its lens samples
-}
-
 TEST(pip_stock_look_keeps_the_stock_zoomed_ratio)
 {
 	using coop::pip::stock_look_scale;
@@ -260,34 +250,120 @@ TEST(pip_stock_look_keeps_the_stock_zoomed_ratio)
 	CHECK(near(stock_look_scale(0.f, 15.f), 1.f));
 }
 
-TEST(pip_stock_lens_leads_only_for_a_lens_the_weapon_draws)
-{
-	using coop::lens_view::stock_lens;
-	CHECK(stock_lens(true, false, false)); // the stock second view
-	CHECK(stock_lens(false, true, false)); // a lens material of the scope was drawn
-	CHECK(!stock_lens(false, true, true)); // a 2D scope overlay hides the model: no lens to draw through
-	CHECK(!stock_lens(false, false, false));
-}
-
-TEST(pip_stock_lens_is_drawn_when_the_stock_path_showed_it)
-{
-	using coop::lens_view::stock_lens_up;
-	// the stock second view: up once the weapon turns into its aim, also while it turns out of it
-	CHECK(stock_lens_up(true, true, false));
-	CHECK(!stock_lens_up(true, false, true));
-	// a lens material: while the player zooms, when the stock zoom narrowed the camera
-	CHECK(stock_lens_up(false, false, true));
-	CHECK(!stock_lens_up(false, true, false));
-}
-
 TEST(pip_scope_lens_materials_see_the_lens_view_only_after_it_was_drawn)
 {
 	using coop::lens_view::redirect_scene;
-	CHECK(redirect_scene(false, 41, 41, true));
-	CHECK(!redirect_scene(true, 41, 41, true)); // inside the lens pass its own scene colour is generic_temp already
-	CHECK(!redirect_scene(false, 40, 41, true)); // the capture of an earlier frame
-	CHECK(!redirect_scene(false, 41, 41, false)); // no scope lens to draw
-	CHECK(!redirect_scene(false, coop::lens_view::kNoFrame, 0, true));
+	CHECK(redirect_scene(false, coop::lens_view::Capture{true, 41}, 41, true));
+	// inside the lens pass its own scene colour is generic_temp already
+	CHECK(!redirect_scene(true, coop::lens_view::Capture{true, 41}, 41, true));
+	CHECK(!redirect_scene(false, coop::lens_view::Capture{true, 40}, 41, true)); // the capture of an earlier frame
+	CHECK(!redirect_scene(false, coop::lens_view::Capture{true, 41}, 41, false)); // no scope lens to draw
+	CHECK(!redirect_scene(false, coop::lens_view::Capture{}, 0, true));
+}
+
+TEST(pip_scope_lens_materials_see_nothing_before_the_first_lens_view_even_at_the_last_frame_number)
+{
+	using coop::lens_view::redirect_scene;
+	// the frame counter takes every value, its last one too: no capture is no capture at any frame
+	CHECK(!redirect_scene(false, coop::lens_view::Capture{}, 0xFFFFFFFFu, true));
+	CHECK(!redirect_scene(false, coop::lens_view::Capture{}, 0, true));
+	CHECK(redirect_scene(false, coop::lens_view::Capture{true, 0xFFFFFFFFu}, 0xFFFFFFFFu, true));
+	CHECK(!redirect_scene(false, coop::lens_view::Capture{true, 0xFFFFFFFFu}, 0, true)); // the counter wrapped: an old capture
+}
+
+TEST(pip_lens_bodies_answer_only_from_the_list_readied_after_the_lens_dsgraph)
+{
+	using coop::lens_view::LensBodies;
+	static_assert(std::is_same_v<decltype(&LensBodies::drew), bool (LensBodies::*)(const void*) const>,
+		"drew is a question: it changes nothing");
+	LensBodies bodies;
+	int a = 0, b = 0, c = 0;
+	CHECK(!bodies.drew(&a)); // before the lens view's dsgraph
+	bodies.add(&b);
+	bodies.add(&a);
+	bodies.add(&a); // the body entered the graph twice
+	CHECK(!bodies.drew(&a) && !bodies.drew(&b)); // collected, not readied: no answer from a list in the making
+	bodies.ready();
+	const LensBodies& asked = bodies;
+	CHECK(asked.drew(&a) && asked.drew(&b) && !asked.drew(&c));
+	CHECK(asked.drew(&a) && asked.drew(&b) && !asked.drew(&c)); // asking again answers the same
+	bodies.add(&c); // added after ready: no answer until the list is readied again
+	CHECK(!bodies.drew(&a) && !bodies.drew(&c));
+	bodies.ready();
+	CHECK(bodies.drew(&a) && bodies.drew(&b) && bodies.drew(&c));
+	bodies.clear(); // the pass ends: the next starts empty
+	CHECK(!bodies.drew(&a));
+	bodies.ready();
+	CHECK(!bodies.drew(&a) && !bodies.drew(&b) && !bodies.drew(&c));
+}
+
+TEST(pip_lens_bodies_hold_many_bodies_each_once)
+{
+	using coop::lens_view::LensBodies;
+	LensBodies bodies;
+	std::vector<int> drawn(5000), not_drawn(5000);
+	for (int round = 0; round < 3; ++round) // each body met three times while the dsgraph is built
+		for (size_t i = drawn.size(); i-- > 0;)
+			bodies.add(&drawn[i]);
+	bodies.ready();
+	bool all = true;
+	for (size_t i = 0; i < drawn.size(); ++i)
+		all = all && bodies.drew(&drawn[i]) && !bodies.drew(&not_drawn[i]);
+	CHECK(all);
+}
+
+TEST(pip_lens_kept_gives_each_body_back_byte_for_byte_after_a_throw)
+{
+	using coop::lens_view::LensKept;
+	struct Matrix
+	{
+		float m[16];
+	};
+	struct Skin
+	{
+		uint32_t frame;
+		Matrix last, now;
+	};
+	std::vector<Skin> skins(128);
+	for (uint32_t i = 0; i < skins.size(); ++i)
+		skins[i] = {i, {{float(i)}}, {{float(i + 1)}}};
+	const auto before = skins;
+	LensKept<Matrix>::Store store;
+	try
+	{
+		LensKept<Matrix> kept(store);
+		for (Skin& skin : skins)
+		{
+			store.keep(skin.frame);
+			store.keep(skin.last);
+			store.keep(skin.now);
+			skin.last = skin.now;
+			skin.now.m[3] = 9.f;
+			skin.frame = 256;
+		}
+		for (const Skin& skin : skins)
+			CHECK(skin.frame == 256 && skin.now.m[3] == 9.f);
+		throw 1;
+	}
+	catch (int)
+	{
+	}
+	CHECK(std::memcmp(skins.data(), before.data(), skins.size() * sizeof(Skin)) == 0);
+	skins[0].frame = 257;
+	{
+		LensKept<Matrix> next(store);
+	}
+	CHECK(skins[0].frame == 257);
+	CHECK(store.frames.empty() && store.matrices.empty());
+}
+
+TEST(pip_lens_pass_gives_back_frame_marks_that_are_not_this_frames_at_any_frame_number)
+{
+	using coop::lens_view::not_this_frame;
+	for (const uint32_t frame : {0u, 1u, 600u, 0x7FFFFFFFu, 0xFFFFFFFFu})
+	{
+		CHECK(not_this_frame(frame) != frame);
+	}
 }
 
 TEST(pip_scope_lens_materials_read_the_lens_angle_only_inside_the_redirect)
@@ -297,31 +373,471 @@ TEST(pip_scope_lens_materials_read_the_lens_angle_only_inside_the_redirect)
 	CHECK(near(material_fov(false, 75.f, 15.f), 75.f));
 }
 
-TEST(pip_screen_lens_cover_keeps_the_scene_density_or_the_lens_part_of_the_screen)
+TEST(pip_lens_is_off_by_default_and_on_only_where_the_renderer_draws_it)
 {
-	using namespace coop::pip;
-	// no upscaler, a lens view with another reader, a broken size: the lens pass draws the whole lens angle
-	CHECK(near(lens_cover(true, 1080, 1080), 1.f));
-	CHECK(near(lens_cover(false, 360, 1080), 1.f));
-	CHECK(near(lens_cover(true, 0, 1080), 1.f));
-	CHECK(near(lens_cover(true, 1440, 1080), 1.f));
-	// a coarse scene draws the lens part of the screen: at ultra performance a third, so no less than the lens part
-	CHECK(near(lens_cover(true, 360, 1080), kScreenLensCover));
-	// a fine scene keeps one scene pixel per display pixel: it covers no less than its own density
-	CHECK(near(lens_cover(true, 720, 1080), 720.f / 1080.f, 1e-4f));
-	CHECK(lens_cover(true, 360, 1080) < 1.f);
+	using namespace coop::lens_view;
+	CHECK(!lens_pass_on(true, kPipLensDefault)); // the default keeps the whole stock path
+	CHECK(lens_pass_on(true, 1));
+	CHECK(!lens_pass_on(false, 1)); // a renderer without the pass
+	// pip_lens 0 keeps the second view's stock alternation
+	CHECK(frames_alternate(true, true, lens_pass_on(true, 0)));
+	CHECK(second_view_frame(false, true, true, lens_pass_on(true, 0), 4, 2));
+	CHECK(!second_view_frame(false, true, true, lens_pass_on(true, 0), 5, 2));
 }
 
-TEST(pip_cover_angle_takes_that_part_of_the_half_angle_tangent)
+namespace
 {
-	using namespace coop::pip;
-	CHECK(near(cover_fov(20.f, 1.f), 20.f));
-	CHECK(near(std::tan(deg_to_rad(cover_fov(20.f, 0.5f)) * 0.5f), 0.5f * std::tan(deg_to_rad(20.f) * 0.5f), 1e-5f));
-	// the projection of the narrowed angle scales by the inverse of the cover
-	CHECK(near(projection_scale(20.f, cover_fov(20.f, 0.6f)), 1.f / 0.6f, 1e-3f));
-	// nothing sane to narrow: the angle stays
+constexpr float kFov = 80.f; // g_fov
+
+// The renderer's steps for draw_lens: each call is counted; render() records the camera and the held state it ran under.
+struct FakePass
+{
+	bool up = true;
+	float camera_fov = kFov; // Device.fFOV, the main camera's angle
+	bool drawing = false; // coop::lens_view::drawing()
+	unsigned held = 0; // live Held objects
+	unsigned joins = 0;
+	unsigned renders = 0;
+	unsigned main_views = 0;
+	float rendered_fov = 0.f;
+	bool rendered_held = false;
+
+	class Held
+	{
+		FakePass& pass;
+		float main;
+
+	public:
+		Held(FakePass& p, float fov) : pass(p), main(p.camera_fov)
+		{
+			pass.camera_fov = fov;
+			pass.drawing = true;
+			++pass.held;
+		}
+		~Held()
+		{
+			pass.camera_fov = main;
+			pass.drawing = false;
+			--pass.held;
+		}
+		Held(const Held&) = delete;
+		Held& operator=(const Held&) = delete;
+	};
+
+	bool scene_up() const { return up; }
+	void join() { ++joins; }
+	Held hold(float fov) { return Held(*this, fov); }
+	void render()
+	{
+		++renders;
+		rendered_fov = camera_fov;
+		rendered_held = drawing && held == 1;
+	}
+	void main_view() { ++main_views; }
+};
+
+// What a frame reads of the weapon in the hands (CWeapon): scope_lense_fov (0: no second view), the zoom factor the wheel sets,
+// whether the sight is up (zoom rotation past 0.05) and whether the player zooms. The two come apart while the weapon turns into
+// and out of its aim.
+struct Weapon
+{
+	float lense_fov = 0.f;
+	float zoom_factor = 0.f;
+	bool aimed = false;
+	bool zoomed = false;
+};
+
+Weapon held(float lense_fov, float zoom_factor, bool aimed, bool zoomed)
+{
+	Weapon w;
+	w.lense_fov = lense_fov;
+	w.zoom_factor = zoom_factor;
+	w.aimed = aimed;
+	w.zoomed = zoomed;
+	return w;
+}
+
+Weapon aimed(float lense_fov, float zoom_factor)
+{
+	return held(lense_fov, zoom_factor, true, true);
+}
+
+// The sights of the scenarios, as GAMMA's sections give them.
+const Weapon kPka = aimed(13.f, 0.f); // w_ak74m_n_pka: the stock second view, scope_lense_fov 13
+const Weapon k3dss = aimed(0.f, 30.f); // a 3DSS scope: scope-lens materials, no second view
+const Weapon kIronSights = aimed(0.f, 0.f);
+
+// Device frames as the engine runs them, one step a frame:
+// - the game's request: coop::pip::frame (second_view_lens with what it reads of CWeapon; stock_frame);
+// - the camera: CCameraManager::ApplyDevice gives a frame the stock second view takes (IsSVPFrame: second_view_frame) the angle
+//   hud_params.y (scope_lense_fov) and marks it isCamReady;
+// - the render: CRender::Render runs lens_pass::draw (draw_lens) first, then the scene;
+// - the show: dxRenderDeviceRender::End presents a frame that is neither IsSVPFrame() nor isCamReady.
+struct Frames
+{
+	int pip_lens = coop::lens_view::kPipLensDefault;
+	uint32_t frame = 1;
+	unsigned scenes = 0;
+	unsigned shown = 0;
+	unsigned svp_frames = 0;
+	coop::lens_view::SecondView game;
+	float lens_fov = 0.f; // the angle the lens image was drawn at this frame (0: none)
+	FakePass pass;
+
+	void step(const Weapon& w)
+	{
+		using namespace coop::lens_view;
+		const bool renderer_draws = lens_pass_on(true, pip_lens);
+		const bool second_view = w.lense_fov > 0.005f; // CWeapon::IsSecondVPZoomPresent
+		// coop::pip::frame reads no weapon without the lens pass
+		game = renderer_draws ? second_view_lens(second_view, w.aimed, w.zoomed, w.lense_fov) : SecondView{};
+		const bool svp_active = second_view && w.aimed; // CWeapon::UpdateSecondVP
+		const bool svp_frame = second_view_frame(false, svp_active, game.ask.wanted, renderer_draws, frame, 2);
+		const bool cam_ready = svp_frame;
+		lens_fov = svp_frame ? w.lense_fov : 0.f;
+		const unsigned before = pass.renders;
+		draw_lens(pass, game.ask);
+		if (pass.renders != before)
+			lens_fov = pass.rendered_fov;
+		scenes += 1 + (pass.renders - before);
+		svp_frames += svp_frame ? 1 : 0;
+		if (!second_view_frame(false, svp_active, game.ask.wanted, renderer_draws, frame, 2) && !cam_ready)
+			++shown;
+		++frame;
+	}
+
+	void run(const Weapon& w, unsigned n)
+	{
+		for (unsigned i = 0; i < n; ++i)
+			step(w);
+	}
+
+	double scenes_per_shown() const { return shown ? double(scenes) / double(shown) : 0.0; }
+};
+
+Frames frames(int pip_lens, const Weapon& w, unsigned n)
+{
+	Frames f;
+	f.pip_lens = pip_lens;
+	f.run(w, n);
+	return f;
+}
+} // namespace
+
+TEST(pip_lens_pass_draws_once_under_the_held_lens_camera)
+{
+	using coop::lens_view::draw_lens;
+	FakePass pass;
+	CHECK(draw_lens(pass, {true, 13.f, false}));
+	CHECK(pass.joins == 1 && pass.renders == 1 && pass.main_views == 1);
+	CHECK(near(pass.rendered_fov, 13.f));
+	CHECK(pass.rendered_held); // the camera, drawing() and the main view's state are held across the scene draw
+	CHECK(near(pass.camera_fov, kFov) && !pass.drawing && pass.held == 0); // and given back after it
+	FakePass idle;
+	CHECK(!draw_lens(idle, {}));
+	CHECK(idle.joins == 0 && idle.renders == 0 && idle.main_views == 0);
+	FakePass menu;
+	menu.up = false;
+	CHECK(!draw_lens(menu, {true, 13.f, false}));
+	CHECK(menu.joins == 0 && menu.renders == 0);
+}
+
+TEST(pip_a_scope_lens_material_draws_one_scene_a_frame_in_both_settings)
+{
+	// a 3DSS scope keeps the stock zoom: no lens view asked, nothing leads, one scene for each shown frame
+	for (int pip_lens = 0; pip_lens <= 1; ++pip_lens)
+	{
+		const Frames f = frames(pip_lens, k3dss, 120);
+		CHECK(f.pass.renders == 0);
+		CHECK(f.scenes_per_shown() == 1.0);
+		CHECK(!f.game.ask.wanted && !f.game.leads);
+	}
+}
+
+TEST(pip_iron_sights_draw_one_scene_a_frame_in_both_settings)
+{
+	for (int pip_lens = 0; pip_lens <= 1; ++pip_lens)
+	{
+		const Frames f = frames(pip_lens, kIronSights, 120);
+		CHECK(f.pass.renders == 0);
+		CHECK(f.scenes_per_shown() == 1.0);
+		CHECK(!f.game.ask.wanted && !f.game.leads);
+	}
+}
+
+TEST(pip_the_second_view_draws_two_scenes_a_shown_frame_in_both_settings)
+{
+	// pip_lens 0: the stock second view takes every other frame, which is not shown
+	const Frames stock = frames(0, kPka, 120);
+	CHECK(stock.pass.renders == 0 && stock.svp_frames == 60 && stock.shown == 60);
+	CHECK(stock.scenes_per_shown() == 2.0);
+	// pip_lens 1: the lens pass draws it inside every shown frame
+	const Frames lens = frames(1, kPka, 120);
+	CHECK(lens.pass.renders == 120 && lens.svp_frames == 0 && lens.shown == 120);
+	CHECK(lens.scenes_per_shown() == 2.0);
+}
+
+TEST(pip_lens_0_draws_the_second_view_at_its_own_angle_without_the_lens_pass)
+{
+	// the default: the stock second view's frames take scope_lense_fov (hud_params.y), and nothing of the lens path runs
+	Frames f;
+	for (int i = 0; i < 4; ++i)
+	{
+		f.step(kPka);
+		CHECK(f.pass.renders == 0 && f.pass.joins == 0);
+		CHECK(!f.game.ask.wanted && !f.game.leads);
+		CHECK(f.lens_fov == 0.f || near(f.lens_fov, 13.f));
+	}
+	CHECK(f.svp_frames == 2);
+}
+
+TEST(pip_second_view_lens_takes_the_stock_angle_from_its_first_frame)
+{
+	using coop::pip::projection_scale;
+	// the stock second view's frame is drawn at scope_lense_fov degrees: w_ak74m_n_pka 13, w_aug_a1_bas 22,
+	// w_scar_siber_m2_custom 4.7; the magnification against the eye's own view
+	const float lense_fovs[] = {13.f, 22.f, 4.7f};
+	const float magnifications[] = {7.36f, 4.32f, 20.45f};
+	for (int i = 0; i < 3; ++i)
+	{
+		Frames f;
+		f.pip_lens = 1;
+		f.step(aimed(lense_fovs[i], 0.f));
+		CHECK(near(f.lens_fov, lense_fovs[i]));
+		CHECK(near(projection_scale(kFov, f.lens_fov), magnifications[i], 0.01f * magnifications[i]));
+		CHECK(f.game.leads);
+	}
+	// out of the aim and back in: the first frame back has the angle again
+	Frames again;
+	again.pip_lens = 1;
+	again.run(kPka, 10);
+	again.run(held(13.f, 0.f, false, false), 10);
+	CHECK(again.pass.renders == 10 && !again.game.ask.wanted && !again.game.leads);
+	again.step(kPka);
+	CHECK(again.pass.renders == 11 && near(again.lens_fov, 13.f));
+	// pip_lens 0 and then 1 during the aim: the stock frames and the first lens frame are at the same angle
+	Frames toggled;
+	toggled.run(kPka, 4);
+	CHECK(toggled.pass.renders == 0 && !toggled.game.leads);
+	toggled.pip_lens = 1;
+	toggled.step(kPka);
+	CHECK(toggled.pass.renders == 1 && near(toggled.lens_fov, 13.f) && toggled.game.leads);
+	// and back to 0: the stock second view's frames again, nothing leads
+	toggled.pip_lens = 0;
+	const unsigned svp_frames = toggled.svp_frames;
+	toggled.run(kPka, 2);
+	CHECK(toggled.pass.renders == 1 && !toggled.game.leads && toggled.svp_frames == svp_frames + 1);
+}
+
+TEST(pip_second_view_lens_keeps_its_angle_through_the_zoom_steps)
+{
+	// a second view with a variable zoom: the wheel changes the zoom factor (the stock main camera's angle); the stock second
+	// view stays at scope_lense_fov (hud_params.y)
+	Frames f;
+	f.pip_lens = 1;
+	for (const float zoom : {60.f, 45.f, 30.f, 45.f})
+	{
+		f.step(aimed(13.f, zoom));
+		CHECK(near(f.lens_fov, 13.f));
+		CHECK(f.game.leads);
+	}
+}
+
+TEST(pip_second_view_lens_asks_while_aimed_and_leads_while_zoomed)
+{
+	using coop::lens_view::second_view_lens;
+	// the weapon turns into its aim before the zoom is on, and out of it after the zoom is off
+	const auto turning_in = second_view_lens(true, true, false, 13.f);
+	CHECK(turning_in.ask.wanted && !turning_in.leads);
+	const auto turning_out = second_view_lens(true, false, true, 13.f);
+	CHECK(!turning_out.ask.wanted && turning_out.leads);
+	const auto up = second_view_lens(true, true, true, 13.f);
+	CHECK(up.ask.wanted && up.leads && near(up.ask.fov_deg, 13.f));
+	const auto down = second_view_lens(true, false, false, 13.f);
+	CHECK(!down.ask.wanted && !down.leads);
+	// through the frames: the lens is drawn on the turning-in frame and not on the turning-out one
+	Frames in;
+	in.pip_lens = 1;
+	in.step(held(13.f, 0.f, true, false));
+	CHECK(in.pass.renders == 1 && !in.game.leads);
+	Frames out;
+	out.pip_lens = 1;
+	out.step(held(13.f, 0.f, false, true));
+	CHECK(out.pass.renders == 0 && out.game.leads);
+}
+
+TEST(pip_second_view_lens_takes_only_an_angle_the_lens_camera_can_take)
+{
+	using coop::lens_view::second_view_lens;
+	using coop::pip::kMaxFovDeg;
+	using coop::pip::kMinFovDeg;
+	using coop::pip::projection_scale;
+	CHECK(second_view_lens(true, true, true, kMinFovDeg).ask.wanted);
+	CHECK(projection_scale(kFov, kMinFovDeg) > 1.f);
+	CHECK(second_view_lens(true, true, true, kMaxFovDeg).ask.wanted);
+	// the stock path takes any scope_lense_fov above 0.005; below 0.1 or above 170 the projection would stay the main one, so the
+	// stock second view keeps such a scope
 	const float nan = std::numeric_limits<float>::quiet_NaN();
-	CHECK(near(cover_fov(20.f, nan), 20.f));
-	CHECK(near(cover_fov(20.f, 0.f), 20.f));
-	CHECK(near(cover_fov(20.f, 1.5f), 20.f));
+	for (const float fov : {0.05f, 0.09f, 171.f, nan})
+	{
+		const auto lens = second_view_lens(true, true, true, fov);
+		CHECK(!lens.ask.wanted && !lens.leads);
+	}
+	const Frames f = frames(1, aimed(0.05f, 0.f), 4);
+	CHECK(f.pass.renders == 0 && f.svp_frames == 2);
+}
+
+TEST(pip_scope_lens_materials_of_a_second_view_scope_keep_the_main_frame)
+{
+	using namespace coop::lens_view;
+	// a scope with the second view and scope-lens materials: the second view's lens view is not what the materials look through
+	const SecondView lens = second_view_lens(true, true, true, 13.f);
+	CHECK(!lens.ask.scope_lenses);
+	CHECK(!capture_scene(true, lens.ask));
+	// nothing captured: the main view's materials keep generic_temp
+	CHECK(!redirect_scene(false, coop::lens_view::Capture{}, 41, true));
+	// an optic's lens view is captured in its pass, and its materials look through it in the main view of that frame
+	const Request optic = {true, 15.f};
+	CHECK(capture_scene(true, optic));
+	CHECK(!capture_scene(false, optic)); // the main view does not overwrite the capture
+	CHECK(redirect_scene(false, coop::lens_view::Capture{true, 41}, 41, true));
+}
+
+namespace
+{
+struct FakeVis
+{
+	uint32_t frame2test = 0;
+	bool visible = false;
+};
+
+struct FakeLight
+{
+	FakeVis vis;
+	uint8_t m_moving_frames = 0;
+};
+
+struct FakeRandom
+{
+	uint32_t holdrand = 1;
+	uint32_t next() { return holdrand = holdrand * 214013u + 2531011u; }
+};
+
+// CHOM as the lens pass sees it: Disable and Enable (Enable gives back the state Load set: a loaded model).
+struct FakeOcclusion
+{
+	bool enabled = true;
+	unsigned disables = 0;
+	void Disable()
+	{
+		enabled = false;
+		++disables;
+	}
+	void Enable() { enabled = true; }
+};
+
+using Store = std::vector<coop::lens_view::KeptLight<FakeLight>>;
+} // namespace
+
+TEST(pip_lens_pass_gives_the_main_view_its_lights_and_random_sequence_back)
+{
+	using namespace coop::lens_view;
+	FakeLight a;
+	a.vis = {7, true};
+	a.m_moving_frames = 3;
+	FakeLight b;
+	b.vis = {9, false};
+	b.m_moving_frames = 31;
+	FakeLight* lights[] = {&a, &b};
+	Store store;
+	FakeRandom random;
+	random.next();
+	const FakeRandom before = random;
+	{
+		KeptLights<Store> kept_lights(lights, store);
+		Kept<FakeRandom> kept_random(random);
+		// what the lens pass's draw does to them (light::vis_test, lights_render.cpp, light::vis_update)
+		a.vis = {30, false};
+		a.m_moving_frames = 4;
+		b.vis = {31, true};
+		b.m_moving_frames = 32;
+		random.next();
+		random.next();
+	}
+	CHECK(a.vis.frame2test == 7 && a.vis.visible && a.m_moving_frames == 3);
+	CHECK(b.vis.frame2test == 9 && !b.vis.visible && b.m_moving_frames == 31);
+	CHECK(random.holdrand == before.holdrand);
+	int value = 5;
+	{
+		Kept<int> kept(value);
+		value = 6;
+	}
+	CHECK(value == 5);
+}
+
+TEST(pip_lens_pass_keeps_a_lights_move_for_the_main_view)
+{
+	using namespace coop::lens_view;
+	// the pass's own shadow draws are taken back
+	CHECK(kept_moving_frames(31, 32) == 31);
+	CHECK(kept_moving_frames(32, 32) == 32);
+	CHECK(kept_moving_frames(0, 1) == 0);
+	// the light moved while the pass drew (a point light's part takes its parent's new place: spatial_move resets the count):
+	// the main view captures the casters at the new place
+	CHECK(kept_moving_frames(32, 0) == 0);
+	CHECK(kept_moving_frames(32, 1) == 0);
+	FakeLight part;
+	part.m_moving_frames = 32;
+	FakeLight* lights[] = {&part};
+	Store store;
+	{
+		KeptLights<Store> kept(lights, store);
+		part.m_moving_frames = 0; // light::spatial_move
+		++part.m_moving_frames; // the pass's shadow draw at the new place (lights_render.cpp: below 32)
+	}
+	CHECK(part.m_moving_frames == 0);
+	CHECK(part.m_moving_frames < 32u); // the main view's shadow draw captures the static casters again
+}
+
+TEST(pip_lens_pass_turns_the_main_views_occlusion_off_and_back_on)
+{
+	using coop::lens_view::Unoccluded;
+	FakeOcclusion occlusion;
+	{
+		Unoccluded<FakeOcclusion> off(occlusion);
+		CHECK(!occlusion.enabled && occlusion.disables == 1);
+	}
+	CHECK(occlusion.enabled);
+}
+
+TEST(pip_lens_pass_gives_the_main_views_state_back_when_it_throws)
+{
+	using namespace coop::lens_view;
+	FakeOcclusion occlusion;
+	FakeLight a;
+	a.vis = {7, true};
+	a.m_moving_frames = 31;
+	FakeLight* lights[] = {&a};
+	Store store;
+	FakeRandom random;
+	const FakeRandom before = random;
+	bool thrown = false;
+	try
+	{
+		Unoccluded<FakeOcclusion> off(occlusion);
+		KeptLights<Store> kept_lights(lights, store);
+		Kept<FakeRandom> kept_random(random);
+		a.vis = {30, false};
+		a.m_moving_frames = 32;
+		random.next();
+		throw std::runtime_error("the scene draw failed");
+	}
+	catch (const std::runtime_error&)
+	{
+		thrown = true;
+	}
+	CHECK(thrown);
+	CHECK(occlusion.enabled);
+	CHECK(a.vis.frame2test == 7 && a.vis.visible && a.m_moving_frames == 31);
+	CHECK(random.holdrand == before.holdrand);
 }
