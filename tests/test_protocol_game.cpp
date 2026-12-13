@@ -85,23 +85,10 @@ TEST(protocol_game_offer_bad_faction_rejected)
 	}
 }
 
-TEST(protocol_game_protocol_is_11)
+TEST(protocol_game_pins_wire_version_for_world_save_with_debug_state)
 {
-	// 14: RestRequest carries the sleeping bag (test_rest_rules.cpp).
-	// 13: EntitySnapshot carries a stalker's aim (CreatureAims + 3 quaternions after the item id).
-	// 12: EntitySnapshot carries a stalker's item in hands (CreatureHolds + u16 id after the anims).
-	// 11 (F3a, split levels): Msg 0x01D0..0x01DF, Hello carries a role and a token (test_protocol_f3a.cpp); a protocol 10
-	// peer is refused at the handshake. 10: TransitionVote carries an op, TransitionState (host -> all) is new (the waiting
-	// point of a level change). 9: CharOffer ends with `str faction` (the world's).
-	// 31 (split levels native, stage 1): Welcome.flags (HostSeatPlays), PeerList rows end with u8 flags (Operator), core
-	// OperatorCommand.
-	// 33 (two modes, step S3; the only bump of build 57): Welcome ends with u8 mode (SessionMode), test below.
-	// 35 (TZ R90): TradeOp Deal flag 2, the Lua trade window's deal, carries the sums its window showed; TZ R92 (still 35, no layout
-	// change): they are the deal's price, the decider checks them against its formula within a tolerance (test_trade_window_rules.cpp).
-	// 40: IdLeaseKeep 0x017A, a client's ids kept for personal map zones (test_id_lease.cpp).
-	// 40: the radios of the voice: VoiceFrame carries the radio key, VoiceAudio its paths, reach and radio; VoiceRadioState,
-	// VoiceRadioSync, VoiceRadioUp, VoiceRadioDown 0x017B..0x017E (test_voice.cpp golden bytes).
-	CHECK_EQ(kProtocolVersion, 40u);
+	// Both ends of the join must understand the server's debug state at the end of the world save.
+	CHECK_EQ(kProtocolVersion, 41u);
 }
 
 // ---------------------------------------------------------------- protocol 31: a seat without a character, the operator

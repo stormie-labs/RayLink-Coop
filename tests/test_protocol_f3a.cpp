@@ -166,11 +166,10 @@ TEST(protocol_f3a_client_rate_rows)
 	}
 }
 
-TEST(protocol_f3a_version_is_11)
+TEST(protocol_split_levels_require_current_wire_version)
 {
-	// 11: the F3a messages, Hello carries a role and a token, PlayerState carries the vertices, TransitionState a flags
-	// byte, WeatherSync a weather set; a protocol 10 peer is refused at the handshake.
-	CHECK_EQ(kProtocolVersion, 40u);
+	// Map servers and players must agree on the wire format at the handshake.
+	CHECK_EQ(kProtocolVersion, 41u);
 }
 
 TEST(protocol_f3a_a_trip_round_trip)
