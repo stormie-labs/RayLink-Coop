@@ -1,0 +1,128 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - what an MCM option allows (gamedata\scripts\coop_option_values.script), docs\COOP_API.md 3.2.
+
+	The menu's entry of an option (ui_mcm.get_opt_table, read through coop_settings.mcm_entry) says the type of its value,
+	its bounds and the list of its values. A value that comes from outside the menu is checked here before it is used or
+	stored: a player's choice the decider reads (coop_option_choice). The mod's functions are never called: a list a
+	function makes is not checked by allows, and rule.dynamic says so; storable refuses it.
+	A build declares both its value and the mod's default in [options_player_default]. The format is
+	"<type> <value> mod <default>[ in <bounds or list>]" with quotes to preserve spaces in an ini file. Both values
+	must fit the same rule (bool, number with bounds or list, text with optional list). A test checks the declaration
+	against the mod's source so the game need not read the menu.
+	A list compares the value the way the menu does: a text list by its exact text ("01" is not "1"), a number list by
+	the number ("1.0" is 1).
+
+	For other scripts:
+		rule_of(entry) -> rule | false   { val = 0 | 1 | 2 (text, true/false, number), lo, hi, raws, nums, dynamic } of
+		                                 an MCM entry (raws / nums: the values of its list, nil when it has none or a
+		                                 function makes it; dynamic: a function makes the list); false: the entry keeps
+		                                 no value of these types
+		allows(rule, raw) -> true | false, why   raw: the value as the file keeps it (a string). rule nil or false (no
+		                                 entry known): a finite number within NUMBER_LIMIT, any other text
+		storable(entry, raw) -> true, value | false, why   whether the stored value alone sets the option: not an entry
+		                                 the menu applies by a console command or a function or reads from one (cmd,
+		                                 functor, curr), not a list a function makes, a value the entry allows; value
+		                                 as the menu keeps it (true / false, a number, the text)
+		declared(text) -> entry, value, raw | false, why   a declaration's value with its type and bounds: entry as the
+		                                 menu's would be ({ val, def, min, max, content }), value as the menu keeps it, raw its
+		                                 text in the file; refused: another type, a number without bounds or list, a
+		                                 value outside its own bounds or list
+--]]
+
+local tonumber, tostring, type, ipairs = tonumber, tostring, type, ipairs
+local math_abs, math_max, math_huge = math.abs, math.max, math.huge
+
+local NUMBER_LIMIT = 1e6 -- |n| of a number whose option has no bounds or no entry
+
+function rule_of(entry)
+	if type(entry) ~= "table" then return false end
+	if not (entry.val == 0 or entry.val == 1 or entry.val == 2) then return false end
+	local r = { val = entry.val, lo = tonumber(entry.min), hi = tonumber(entry.max) }
+	local content = entry.content
+	if type(content) == "function" or (type(content) == "table" and type(content[1]) == "function") then
+		r.dynamic = true
+	elseif type(content) == "table" and type(content[1]) == "table" then
+		r.raws, r.nums = {}, {}
+		for _, c in ipairs(content) do
+			local value = type(c) == "table" and c[1]
+			if value ~= nil and value ~= false then
+				r.raws[tostring(value)] = true
+				local n = tonumber(value)
+				if n and n == n then r.nums[n] = true end
+			end
+		end
+	end
+	return r
+end
+
+function allows(r, raw)
+	if r and r.val == 0 and not r.raws then return true end -- a text: any (its reader bounds the length)
+	local n = tonumber(raw)
+	if n and (n ~= n or n == math_huge or n == -math_huge) then return false, "not a finite number" end
+	if not r then
+		if n and math_abs(n) > NUMBER_LIMIT then return false, "a number beyond " .. NUMBER_LIMIT end
+		return true
+	end
+	if r.val == 1 then return raw == "true" or raw == "false", "not true or false" end
+	if r.raws then
+		if r.raws[raw] or (r.val == 2 and n and r.nums[n]) then return true end
+		return false, "not one of the option's values"
+	end
+	if not n then return false, "not a number" end
+	local lo, hi = r.lo or -NUMBER_LIMIT, r.hi or NUMBER_LIMIT
+	local slack = 1e-9 * math_max(1, math_abs(lo), math_abs(hi)) -- a slider's value written back as a float
+	if n < lo - slack or n > hi + slack then return false, string.format("out of the option's bounds %s..%s", lo, hi) end
+	return true
+end
+
+function storable(entry, raw)
+	if type(entry) ~= "table" then return false, "no such option in MCM (the mod changed or is off)" end
+	if entry.cmd ~= nil or entry.functor ~= nil or entry.curr ~= nil then
+		return false, "the menu applies it by a command or a function (cmd / functor / curr), not by the stored value"
+	end
+	local r = rule_of(entry)
+	if not r then return false, "the option keeps no text, true/false or number" end
+	if r.dynamic then return false, "a function makes the option's list: the value cannot be checked" end
+	local fits, why = allows(r, raw)
+	if not fits then return false, tostring(why) end
+	if r.val == 1 then return true, raw == "true" end
+	if r.val == 2 then return true, tonumber(raw) end
+	return true, raw
+end
+
+local TYPES = { bool = 1, number = 2, text = 0 }
+
+function declared(text)
+	text = tostring(text)
+	text = text:match('^%s*"(.*)"%s*$') or text
+	local kind, rest = text:match("^%s*(%a+)%s+(.-)%s*$")
+	local val = TYPES[kind]
+	if not val then return false, "not '<type> <value>' of the types bool, number, text" end
+	local pair, spec = rest:match("^(.-)%s+in%s+(.+)$")
+	local value, default = (pair or rest):match("^(.-)%s+mod%s+(.+)$")
+	if not value or default:find("%s+mod%s+") then return false, "expected one mod default after the value" end
+	local entry = { val = val }
+	if spec and val == 1 then return false, "true or false take no bounds" end
+	if not spec and val == 2 then return false, "a number takes its bounds '<min>..<max>' or its list '<a>|<b>|...'" end
+	local lo, hi = (spec or ""):match("^(%S+)%.%.(%S+)$")
+	if lo and val == 2 then
+		entry.min, entry.max = tonumber(lo), tonumber(hi)
+		if not (entry.min and entry.max and entry.min <= entry.max) then return false, "bounds not '<min>..<max>'" end
+	elseif spec then
+		entry.content = {}
+		for item in (spec .. "|"):gmatch("([^|]*)|") do
+			item = item:match("^%s*(.-)%s*$")
+			local v = item
+			if val == 2 then v = tonumber(item) end
+			if v == nil or v == "" then return false, "a list not '<a>|<b>|...'" end
+			entry.content[#entry.content + 1] = { v }
+		end
+	end
+	local ok, v = storable(entry, value)
+	if not ok then return false, v end
+	local valid, def = storable(entry, default)
+	if not valid then return false, "mod default: " .. def end
+	entry.def = def
+	return entry, v, tostring(v)
+end

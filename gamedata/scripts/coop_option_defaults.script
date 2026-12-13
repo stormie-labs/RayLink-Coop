@@ -1,0 +1,259 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+--[[
+	Anomaly Coop - a build's values of the players' own MCM options (gamedata\scripts\coop_option_defaults.script),
+	docs\COOP_API.md 3.2.
+
+	A build of mods may ship a value of a player's own MCM option other than the mod's default (an effect off). The
+	build declares it: [options_player_default] of its configs\coop_content_<mod>.ltx, with the value's type and bounds
+	(coop_option_class reads the lines, coop_option_values.declared checks them). This module puts the value into the MCM
+	store of a machine where a person plays:
+	  - once, when the game starts: coop_settings calls apply at the end of its on_game_start, once it knows the menu.
+	    The menu's tree is never read nor built here (its first read stores the mod's default and saves the store);
+	  - only where coop_mode says the actor is a player: single player, the co-op host and clients, a player's machine of a
+	    server world. The world server and the map servers (their actor is a ghost, nobody looks) read nothing;
+	  - only to an unmarked path ($game_config$\coop_option_defaults.ltx) where every line present on the disk
+	    or in memory equals the mod default declared by the build. Missing lines are fine. A different value in
+	    either store is a player's choice: leave both stores alone and mark the path "player". A read error leaves
+	    the path unmarked. Any existing mark protects the path even if the player later restores the mod default;
+	  - only the declared keys in a fresh axr_options.ltx (ini_file, OptionsFileAccess), one save_as. Only a true
+	    answer lets coop_settings.put_saved update memory with the client's save filter intact, then the path gets
+	    an "applied" mark. This module never saves the game's whole store.
+	A refused save, an exception or no answer leaves the affected paths unmarked and memory unchanged. Independent
+	player choices still get their marks. Missing marks are reconsidered at the next load, never retried in this one.
+	The own file is read from the disk before axr_options.ltx is opened (every path marked: it is not opened) and again
+	before the marks are written (its text through io.open, parsed by the engine with create_ini_file: ini_file by name
+	is the engine's cached copy); a mark another game wrote stays, and a path it marked meanwhile counts as kept.
+	Limits:
+	  - MCM can store the mod default before this call, including on an earlier run. A player who chose the same
+	    value before the first mark gets the build value once too. The player can change it back afterwards;
+	  - another game on these settings (a host and its client on one PC) that saves axr_options.ltx between this read and
+	    this save loses what it saved there to this save, and the same holds for the own file between its read and its
+	    save: no lock is held across the engine calls (Lua has none between processes, OptionsFileAccess holds its lock for
+	    one read or one save); how long the window lasts is not measured;
+	  - the build's stock save of MCM writes a game's whole store: a game whose store has no line of the path (its save
+	    of the values refused, or it loaded before another game put them) stores the mod's default at its first read of
+	    the option and saves it over the build's value;
+	  - what the option's menu entry allows (the path, its type, its default, its bounds or list, no cmd / functor / curr) is not
+	    checked in the game: a test compares each build's declaration with the mod's MCM source.
+
+	For other scripts:
+		apply()            the build's values, once (coop_settings.on_game_start, after it found the menu)
+		print_status()     coop_status: what this Lua state applied, kept and left
+--]]
+
+local ipairs, tonumber, tostring, type, pcall = ipairs, tonumber, tostring, type, pcall
+
+local log = coop_util.logger("[coop-options]")
+
+local FILE = "coop_option_defaults.ltx" -- beside axr_options.ltx
+local OPTIONS = "axr_options.ltx" -- the MCM store
+local SECTION = "paths" -- any mark protects the path
+
+local stats = { state = "not started", applied = 0, kept = 0, present = 0, unsaved = 0, failed = 0 }
+
+-- An ini object the module may write: it never saves by itself (save at end off before it is writable: the engine would
+-- save a writable one when it is collected)
+local function writable(ini)
+	if not pcall(ini.save_at_end, ini, false) then return false end
+	if not pcall(ini.set_readonly, ini, false) then return false end
+	pcall(ini.set_override_names, ini, true)
+	return true
+end
+
+-- A file of $game_config$ -> its full name | nil
+local function config_path(name)
+	local got, fs = pcall(getFS)
+	local dir
+	if got then got, dir = pcall(fs.update_path, fs, "$game_config$", "") end
+	return got and type(dir) == "string" and dir .. name or nil
+end
+
+-- The own file as the disk has it now -> ini, file name | nil, why. A missing file is an empty one.
+local function snapshot()
+	local fname = config_path(FILE)
+	if not fname then return nil, "$game_config$ is not known" end
+	local fh, err, code = io.open(fname, "rb")
+	local text = ""
+	if fh then
+		local got, read = pcall(fh.read, fh, "*a")
+		fh:close()
+		if not (got and read) then return nil, FILE .. " cannot be read (" .. tostring(read) .. ")" end
+		text = read
+	elseif code ~= 2 then -- ENOENT: not written yet
+		return nil, FILE .. " cannot be opened (" .. tostring(err) .. ")"
+	end
+	local ok, ini = pcall(create_ini_file, text)
+	if not (ok and ini) then return nil, FILE .. " cannot be parsed (" .. tostring(ini) .. ")" end
+	if not writable(ini) then return nil, FILE .. " cannot be made writable" end
+	return ini, fname
+end
+
+-- axr_options.ltx as the disk has it now, writable -> ini, file name | nil, why
+local function options_now()
+	local fname = config_path(OPTIONS)
+	if not fname then return nil, "$game_config$ is not known" end
+	local ok, ini = pcall(ini_file, OPTIONS)
+	if not (ok and ini) then return nil, OPTIONS .. " cannot be read (" .. tostring(ini) .. ")" end
+	if not writable(ini) then return nil, OPTIONS .. " cannot be made writable" end
+	return ini, fname
+end
+
+-- The text of a line in an ini: the text | false (no line) | nil, why (the read raised)
+local function line_of(ini, section, path)
+	local ok, has = pcall(ini.line_exist, ini, section, path)
+	if ok and not has then return false end
+	local v = has
+	if ok then ok, v = pcall(ini.r_string, ini, section, path) end
+	if not ok then return nil, tostring(v) end
+	return v ~= nil and tostring(v) or ""
+end
+
+-- The mark of a path in a snapshot of the own file: the mark | false | nil, why
+local function mark_in(ini, path)
+	local ok, has = pcall(ini.section_exist, ini, SECTION)
+	if ok and not has then return false end
+	if not ok then return nil, "its mark in " .. FILE .. " cannot be read (" .. tostring(has) .. ")" end
+	local mark, why = line_of(ini, SECTION, path)
+	if mark == nil then return nil, "its mark in " .. FILE .. " cannot be read (" .. why .. ")" end
+	return mark
+end
+
+-- Compare numbers as the menu does. Other stored values must match exactly, including the text "false".
+local function differs(raw, entry)
+	if not raw then return false end
+	if entry.val == 2 then return tonumber(raw) ~= entry.def end
+	return raw ~= tostring(entry.def)
+end
+
+-- Re-read the marks before saving both kinds together. A mark another game wrote meanwhile always wins.
+local function write_marks(pending)
+	if not pending[1] then return end
+	local ini, fname = snapshot()
+	local put = {}
+	for _, item in ipairs(pending) do
+		local d = item.decl
+		local mark, why = nil, fname
+		if ini then mark, why = mark_in(ini, d.path) end
+		if mark then
+			stats.kept = stats.kept + 1
+			log("%s: another game on these settings marked it meanwhile; its mark stays", d.path)
+		elseif mark == false and pcall(ini.w_string, ini, SECTION, d.path, item.mark) then
+			put[#put + 1] = item
+		else
+			stats.unsaved = stats.unsaved + 1
+			log("! %s: cannot mark %s (%s), checked at the next load", d.path, item.mark,
+				tostring(why or "the mark cannot be written"))
+		end
+	end
+	if not put[1] then return end
+	local ok, written = pcall(ini.save_as, ini, fname)
+	for _, item in ipairs(put) do
+		local d = item.decl
+		if ok and written == true then
+			if item.mark == "player" then
+				stats.present = stats.present + 1
+				log("%s: kept the player's value", d.path)
+			else
+				stats.applied = stats.applied + 1
+				log("build's value of an MCM option (%s): %s = %s", d.file, d.path, d.raw)
+			end
+		else
+			stats.unsaved = stats.unsaved + 1
+			log("! %s: %s mark not saved in %s, checked at the next load", d.path, item.mark, FILE)
+		end
+	end
+end
+
+local function stop(state, n, why, ...)
+	stats.state = state
+	stats.failed = stats.failed + n
+	log("! %d build's value(s) of MCM options not put: " .. why, n, ...)
+end
+
+function apply()
+	if not coop_mode.actor_is_player() then
+		stats.state = "not a player's machine: nothing applied"
+		return
+	end
+	local decls = coop_option_class.declared_defaults()
+	if not decls[1] then
+		stats.state = "no value declared"
+		return
+	end
+	if not coop_settings.has_mcm() then return stop("not applied", #decls, "no MCM") end
+	local am = coop_util.module("axr_main")
+	local cfg = am and am.config
+	if not cfg then return stop("not applied", #decls, "no axr_options.ltx (axr_main.config)") end
+	local marks, why = snapshot()
+	if not marks then return stop("not applied: tried at the next load", #decls, "%s", why) end
+	local open = {}
+	for _, d in ipairs(decls) do
+		local mark, unknown = mark_in(marks, d.path)
+		if mark then
+			stats.kept = stats.kept + 1
+		elseif mark == nil then
+			stats.failed = stats.failed + 1
+			log("! build's value %s = %s (%s) not put, tried at the next load: %s", d.path, d.raw, d.file, unknown)
+		else
+			open[#open + 1] = d
+		end
+	end
+	stats.state = "done"
+	if not open[1] then return end
+	local options, fname = options_now()
+	if not options then return stop("not applied: tried at the next load", #open, "%s", fname) end
+	local done, pending = {}, {}
+	local intact = true
+	for _, d in ipairs(open) do
+		local disk, why_disk = line_of(options, "mcm", d.path)
+		local held, why_held = line_of(cfg.ini, "mcm", d.path)
+		if disk == nil or held == nil then
+			stats.failed = stats.failed + 1
+			log("! build's value %s = %s (%s) not put, tried at the next load: %s", d.path, d.raw, d.file,
+				tostring(why_disk or why_held))
+		elseif differs(disk, d.entry) or differs(held, d.entry) then
+			pending[#pending + 1] = { decl = d, mark = "player" }
+		-- A duplicate key can stop the engine. Remove the old line only in this private snapshot.
+		elseif (not disk or pcall(options.remove_line, options, "mcm", d.path))
+			and pcall(options.w_string, options, "mcm", d.path, d.raw) then
+			done[#done + 1] = d
+		else
+			stats.failed = stats.failed + 1
+			if disk then
+				-- The snapshot may have lost the original line. Never save it, even for another key.
+				intact = false
+				log("! %s: cannot replace the mod default, discarding the options snapshot", d.path)
+			else
+				log("! build's value %s = %s (%s) not put, tried at the next load: the engine refused the write",
+					d.path, d.raw, d.file)
+			end
+		end
+	end
+	if not intact then
+		stats.failed = stats.failed + #done
+		return write_marks(pending)
+	end
+	if not done[1] then return write_marks(pending) end
+	local ok, written = pcall(options.save_as, options, fname)
+	if not (ok and written == true) then
+		stats.unsaved = stats.unsaved + #done
+		log("! %d build's value(s) of MCM options not saved (the engine did not write %s): no mark, the store as it was;"
+			.. " checked at the next load", #done, OPTIONS)
+		return write_marks(pending)
+	end
+	for _, d in ipairs(done) do
+		local put, err = coop_settings.put_saved(cfg, "mcm", d.path, d.value)
+		if not put then log("! %s: the menu shows the value at the next load (%s)", d.path, tostring(err)) end
+		pending[#pending + 1] = { decl = d, mark = "applied" }
+	end
+	write_marks(pending)
+end
+
+function print_status()
+	log("build's values of MCM options: %s; applied %d, kept %d, a value there already %d, not saved %d, not applied %d",
+		stats.state, stats.applied, stats.kept, stats.present, stats.unsaved, stats.failed)
+end
+
+function on_game_start()
+	coop_util.add_status("coop_option_defaults", 270)
+end

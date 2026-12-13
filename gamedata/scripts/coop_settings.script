@@ -48,6 +48,8 @@
 		coop_settings.read_factors(with_type) -> { g = {id = v}, e = {...}, s = {...} }   the difficulty factors in force
 		coop_settings.apply_factor_table(t, why) -> n   sets such factors through the original setters (coop_game_settings)
 		coop_settings.mcm_entry(path) -> the MCM entry of an option (val, min, max, content), nil when the menu has none
+		coop_settings.has_mcm() -> whether this machine has the Mod Configuration Menu (known from on_game_start)
+		coop_settings.put_saved(cfg, s, k, v) -> ok, err   a value the file holds already into the store; the save filter stays
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -542,7 +544,7 @@ local function rules_changed()
 	rule_cache_at = -100000
 end
 
--- ini_file_ex overlay for appdata\axr_options.ltx (covers ui_options.get, ui_mcm.get and direct reads).
+-- ini_file_ex overlay for $game_config$\axr_options.ltx (covers ui_options.get, ui_mcm.get and direct reads).
 local axr_cfg = nil
 local function is_axr(self)
 	if axr_cfg == nil then
@@ -555,6 +557,12 @@ local function is_axr(self)
 end
 
 local w_allowed, w_blocked = false, false
+function put_saved(cfg, s, k, v)
+	local was_allowed, was_blocked = w_allowed, w_blocked
+	local ok, err = pcall(cfg.w_value, cfg, s, k, v)
+	w_allowed, w_blocked = was_allowed, was_blocked
+	return ok, err
+end
 local ini_patched = false
 
 local function install_ini_overlay()
@@ -1164,6 +1172,8 @@ function mcm_entry(path)
 	return ok and type(v) == "table" and v or nil
 end
 
+function has_mcm() return mcm_menu ~= nil end
+
 local menus_patched = false
 local function install_client_hooks()
 	if menus_patched then return end
@@ -1353,6 +1363,7 @@ function on_game_start()
 	-- every role: a client's menus lock to the host's values, a host's to its game's (when it has the record of one)
 	local ok, err = pcall(install_client_hooks)
 	if not ok then log("! option hooks failed: %s", tostring(err)) end
+	coop_option_defaults.apply() -- the build's values, once the menu is known and before a later script reads them
 end
 
 -------------------------------------------------------------------------------

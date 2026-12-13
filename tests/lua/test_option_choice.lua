@@ -41,17 +41,21 @@ local UNMARKED = "unlisted_addon/some_rule" -- no declaration, no word: the deci
 -- choices with an MCM entry that bounds them (unusable_parts_handler/* and auto_looter/* are declared choices)
 local TRACK = "unusable_parts_handler/weapon_part_condition_threshold" -- a slider 0..100
 local LIST = "auto_looter/disassemble_ammo" -- a list of its values
+local TEXT_NUMS = "auto_looter/text_numbers" -- a list of texts that read as numbers: compared as texts
+local MADE = "auto_looter/made_list" -- a list a function makes: not checked, the type only
 local UNDESCRIBED = "auto_looter/remote_looting_distance" -- no MCM entry on the machine that reads it
 -- paths longer than a field key of coop.sync (128 bytes): a choice, and an option nobody declared (the decider's)
 local LONG_CHOICE = "auto_looter/long_" .. string.rep("x", 120)
 local LONG_DECIDER = "unlisted_addon/long_" .. string.rep("x", 120)
-local TYPES = { [DECIDER] = 2, [PERSONAL] = 1, [CHOICE] = 1, [UNMARKED] = 2, [TRACK] = 2, [LIST] = 0, [UNDESCRIBED] = 2,
+local TYPES = { [DECIDER] = 2, [PERSONAL] = 1, [CHOICE] = 1, [UNMARKED] = 2, [TRACK] = 2, [LIST] = 0, [TEXT_NUMS] = 0, [MADE] = 0, [UNDESCRIBED] = 2,
 	[LONG_CHOICE] = 1, [LONG_DECIDER] = 2 } -- ini_file_ex: 1 boolean, 2 number
 -- the MCM entries of the options (ui_mcm.get_opt_table), the same on every machine
 local MCM_TREE = {
 	[CHOICE] = { id = "sell_parts", type = "check", val = 1 },
 	[TRACK] = { id = "weapon_part_condition_threshold", type = "track", val = 2, min = 0, max = 100, step = 1 },
 	[LIST] = { id = "disassemble_ammo", type = "list", val = 0, content = { { "never", "n" }, { "always", "a" } } },
+	[TEXT_NUMS] = { id = "text_numbers", type = "list", val = 0, content = { { "2" }, { "1" } } },
+	[MADE] = { id = "made_list", type = "list", val = 0, content = { function() return { { "ok" } } end } },
 }
 
 local function copy(t)
@@ -168,7 +172,9 @@ local function make_world(mode, role, m, mcm, extra)
 	end
 	modes.install(facade, set, answers)
 	decls.use(load_script(w, "coop_option_class"))
+	load_script(w, "coop_option_values")
 	load_script(w, "coop_option_choice").on_game_start()
+	load_script(w, "coop_option_defaults") -- coop_settings' ui_mcm.set tells it of the player's choice
 	w.cs = load_script(w, "coop_settings")
 	w.cs.on_game_start()
 	return w
@@ -304,13 +310,14 @@ local function run(mode)
 	-- the decider takes a choice only as the option allows it (its MCM entry): no number that is not finite, none out of
 	-- the bounds of a slider, nothing but true/false for a flag, nothing out of a list; the mod reads the decider's own
 	-- value then (coop_trust settings_choice_value)
-	for _, p in ipairs({ TRACK, LIST, UNDESCRIBED }) do
+	for _, p in ipairs({ TRACK, LIST, TEXT_NUMS, MADE, UNDESCRIBED }) do
 		check(H.cs.class_of("mcm", p) == "player_choice", tag .. p .. " is a choice")
 	end
 	H.axr_main.config.data.mcm[TRACK] = "60"
 	local bad = {
 		{ TRACK, "1e308" }, { TRACK, "inf" }, { TRACK, "-inf" }, { TRACK, "nan" }, { TRACK, "-1" }, { TRACK, "101" },
-		{ CHOICE, "1" }, { LIST, "sometimes" }, { UNDESCRIBED, "1e7" }, { UNDESCRIBED, "inf" },
+		{ CHOICE, "1" }, { LIST, "sometimes" }, { TEXT_NUMS, "01" }, { TEXT_NUMS, "1.0" }, { UNDESCRIBED, "1e7" },
+		{ UNDESCRIBED, "inf" },
 	}
 	for _, case in ipairs(bad) do
 		F.as(cm, function() cm.sync.set("player", "settings.choice", { [case[1]] = case[2] }) end)
@@ -323,7 +330,8 @@ local function run(mode)
 	check(H.as_player(1, function() return H.ui_mcm.get(TRACK) end) == 60
 		and H.as_player(1, function() return H.axr_main.config:r_value("mcm", TRACK, 2) end) == 60,
 		tag .. "a slider value out of its bounds: the mod acting for the player reads the decider's own value")
-	local good = { [TRACK] = "100", [CHOICE] = "false", [LIST] = "always", [UNDESCRIBED] = "7.5" }
+	local good = { [TRACK] = "100", [CHOICE] = "false", [LIST] = "always", [TEXT_NUMS] = "1", [MADE] = "anything",
+		[UNDESCRIBED] = "7.5" }
 	F.as(cm, function() cm.sync.set("player", "settings.choice", good) end)
 	F.pump()
 	for p, raw in pairs(good) do
