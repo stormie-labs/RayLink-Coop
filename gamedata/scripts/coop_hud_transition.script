@@ -6,13 +6,13 @@
 	below (px at 768 high, never stretched; a [coop_hud_transition] <key> = <number> line in any ltx wins).
 
 	The whole group changes level together. A player who stands in the zone of an exit (or in a
-	route restrictor that leads into it, scripts\coop_transition_route.script) is ready for it; the group goes the moment every
-	player who is in the world and alive is ready for the same exit, however long that takes (no waiting
-	timer); a player who is still loading holds it for a minute at most. A player who is NOT at the exit may hold the use key:
+	route restrictor that leads into it, scripts\coop_transition_route.script) is ready for it; readiness closes the vote.
+	The host then collects two inventory scans (up to 10 seconds each) and verifies the destination.
+	A player who is still loading holds the vote for a minute at most. A player who is NOT at the exit may hold the use key:
 	he goes with the group from where he is. The rules and the host's board are the engine's (engine\src\xrCoop\
 	coop_transition.h, coop_join.cpp); this script only shows them and darkens the screen at the go:
 
-	  coop.transition() -> nil | { state "waiting" | "going", kind "exit" | "guide", level (stock name), changer, ready,
+	  coop.transition() -> nil, ended | { attempt, state "waiting" | "decided" | "going", kind "exit" | "guide", level (stock name), changer, ready,
 	    total, load_ms (left of the loaders' minute), rows = { { peer, mark "ready" | "away" | "loading" | "down" |
 	    "elsewhere", dist (m), other (true: on another map), consent (true: he comes along from afar) }, ... },
 	    me = { peer, host, in_zone, ready, dist, confirm, consent }, pos = { x, y, z } }
@@ -29,9 +29,9 @@
 	2. The reminder (somebody waits at an exit and I am not there): his nick in his colour, under it "waits for you at the
 	   exit to <level> . N m", and the key: "hold [F] - go with the group". The commands: coop_transition_consent /
 	   coop_transition_cancel / coop_transition_confirm (coop_console.cpp).
-	3. The go (state "going", every player's board, the host player's too): "Everyone is here - moving" and the screen
-	   darkens once (sleep_fade.ppe, the stock id of the route teleport and of ChangeLevel); the engine's load follows a second
-	   later (transition::kGoFadeMs).
+	3. While the host collects the group's inventory reports the board says "decided". The use key is inactive. A timeout clears the board.
+	   Only a committed "going" charges the fare and darkens every screen once (sleep_fade.ppe, the stock route id).
+	   The engine starts the load after the one-second fade (transition::kGoFadeMs).
 	4. The feed (the chat's system lines): "<nick> waits at the exit to <level>", "<nick> goes with the group to <level>".
 	5. The compass: a source of coop_hud_markers ("transition"): the exit as a gate mark in the waiting player's colour,
 	   labelled with his nick, above the allies' marks.
@@ -46,8 +46,9 @@
 	key does nothing), the group waits for him as long as it takes; the host's board is what decides, this only shows it.
 
 	A yes from afar has a fare (scripts\coop_transition_fare.script, the world's rule transition_fare): the hint
-	of "go with the group" / "agree" names the price, a player without the money cannot send the key's command, and the fare is
-	taken at the go. This script asks that one for the hint's text, before the command and every frame; without it nothing changes.
+	of "go with the group" / "agree" names the price of this player's offer, a player without the money cannot send the key's
+	command, and the decider takes exactly that price before the go. This script asks that one for the hint's text, before
+	the command and every frame; without it nothing changes.
 --]]
 
 local api = rawget(_G, "coop") -- engine namespace, nil on an exe without co-op
@@ -153,13 +154,13 @@ end
 -------------------------------------------------------------------------------
 local function poll()
 	if not (api and api.transition) then return nil end
-	local ok, t = pcall(api.transition)
+	local ok, t, ended = pcall(api.transition)
 	if not ok then
 		stats.errors = stats.errors + 1
 		return nil
 	end
 	stats.polled = stats.polled + 1
-	if type(t) ~= "table" then return nil end
+	if type(t) ~= "table" then return nil, ended end
 	return t
 end
 
@@ -324,7 +325,7 @@ end
 -- exit: he steps out to withdraw; the go; nobody waits).
 function hint_kind(t)
 	local me = type(t) == "table" and t.me or nil
-	if type(me) ~= "table" or t.state == "going" then return nil end
+	if type(me) ~= "table" or t.state ~= "waiting" then return nil end
 	if t.kind == "guide" then
 		if me.ready then return "cancel" end
 		if me.confirm then return away_row(t) and "blocked" or "confirm" end
@@ -524,7 +525,7 @@ function UICoopTransition:FrameBoard(tg, dt, t, m, L)
 	text_place(self.t_level, x0, top + L.level_y, 240 * kx, L.level_h, m)
 	text_set(self.t_level, level_title(bv.level), 255 * a, C_WHITE)
 	text_show(self.t_level, true)
-	-- the count on the right (no countdown: the group goes the moment it is full)
+	-- the count on the right (full means voting can close)
 	text_place(self.t_slot, x1 - L.slot_w * kx, top + L.slot_y, L.slot_w * kx, L.level_h, m)
 	text_set(self.t_slot, count_text(bv), 255 * a, C_WHITE)
 	text_show(self.t_slot, true)
@@ -649,23 +650,27 @@ end
 local function run_hold(tg, t)
 	local hold = H.hold
 	local kind = hint_kind(t)
-	if kind ~= hold.kind then
+	if kind ~= hold.kind or t.attempt ~= hold.attempt or (t.me and t.me.quote) ~= hold.quote then
 		-- the board changed under the key (gone, I stepped in, the engine took it: the hint is another now)
 		H:drop(tg, string_format("the hint is %s now", tostring(kind)))
 		return
 	end
 	if H:due(tg, hold_ms(kind)) then
 		stats.holds = stats.holds + 1
-		-- a yes from afar has a fare: without the money the command does not go (the player is told there); a cancel forgets it
+		-- a yes from afar names the price of the offer shown when the key went down: another price now, or not enough
+		-- money (the player is told there), and the command does not go. A withdrawal needs the host verdict.
 		local F = coop_util.module(FARE)
 		if F and (kind == "consent" or kind == "confirm") and F.agree then
-			local ok, go = pcall(F.agree, t)
-			if ok and go == false then
-				log("transition: the use key held %d ms: %s not sent, the fare is more than he has", tg - hold.since, COMMANDS[kind])
+			local ok, go = pcall(F.agree, t, hold.cost)
+			if not ok then
+				stats.errors = stats.errors + 1
+				log("! transition: the fare failed: %s", tostring(go))
+				return
+			elseif go == false then
+				log("transition: the use key held %d ms: %s not sent, the fare changed or is more than he has", tg - hold.since,
+					COMMANDS[kind])
 				return
 			end
-		elseif F and kind == "cancel" and F.withdraw then
-			pcall(F.withdraw)
 		end
 		log("transition: the use key held %d ms: %s", tg - hold.since, COMMANDS[kind])
 		pcall(exec_console_cmd, COMMANDS[kind])
@@ -683,8 +688,9 @@ function step_hold(tg, raw)
 	run_hold(tg, raw)
 end
 
--- The go: the screen darkens once (every moving player, the host player too: the board's Going state reaches all of them);
--- The host waits for the fade and all inventory acknowledgements. Going can be cancelled after 8000 ms.
+-- Going commits a prepared trip whose fares the decider took. A cancel before it has no fare, world callback or fade.
+-- The stock effector covers transition::kGoFadeMs before the host writes the shared save.
+-- The host waits for the fade and all inventory acknowledgements; a Going that is not acknowledged within 8000 ms is cancelled.
 local function fade_for_the_go(trip)
 	local lv = rawget(_G, "level")
 	if not (lv and lv.add_pp_effector) then return end
@@ -707,16 +713,16 @@ function UICoopTransition:Frame(tg)
 	local L = layout()
 	local dt = self.last_tg and tg >= self.last_tg and tg - self.last_tg or 0
 	self.last_tg = tg
-	local raw = poll()
+	local raw, ended = poll()
 	last_t = raw
 	-- the feed: what changed since the last board (whether or not the HUD is on top of it)
 	feed_rate.now = tg
 	for _, line in ipairs(feed_events(feed_prev, raw, my_peer(), feed_rate)) do say(line) end
 	feed_prev = raw
-	-- the fare of a yes from afar is taken at the go (and forgotten when nobody waits any more)
+	-- the fare of a yes from afar: the decider took it before the go, this tells the player (and forgets it with the board)
 	local F = coop_util.module(FARE)
 	if F and F.step then
-		local ok, err = pcall(F.step, raw)
+		local ok, err = pcall(F.step, raw, ended)
 		if not ok and not fare_failed then
 			fare_failed = true
 			stats.errors = stats.errors + 1
@@ -790,6 +796,8 @@ end
 local function win_off()
 	if not WIN then return end
 	local w = WIN
+	local F = coop_util.module(FARE)
+	if F and F.withdraw then pcall(F.withdraw) end
 	WIN = nil
 	pcall(function() get_hud():RemoveDialogToRender(w) end)
 	last_t, feed_prev, faded = nil, nil, false
@@ -806,6 +814,13 @@ local function start_hold(tg, how)
 	local kind = hint_kind(last_t)
 	if not (kind and hold_ms(kind)) then return end
 	H:start(tg, kind)
+	H.hold.attempt = last_t.attempt
+	H.hold.quote = last_t.me and last_t.me.quote
+	local F = coop_util.module(FARE)
+	if H.hold.quote and F and F.quote and (kind == "consent" or kind == "confirm") then
+		local q = F.quote(last_t)
+		if H.hold then H.hold.cost = q and q.cost or 0 end
+	end
 	log("transition: the use key held (%s, from its %s)", kind, how)
 end
 

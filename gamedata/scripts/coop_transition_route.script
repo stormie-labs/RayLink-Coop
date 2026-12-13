@@ -120,6 +120,12 @@ end
 
 -- Restrictor `obj` of route `name`, with this machine's actor in it: true if the engine took it (the group waits at exits
 -- here and the drop point lies in a level changer: standing in it is standing at that exit).
+-- Resolve by the local world id even when the host player has never touched this zone.
+function resolve(id)
+	local name = section_of(level.object_by_id(id))
+	if name and known(name) then return drop_point(name) end
+end
+
 function take(obj, name)
 	if not (obj and api and api.transition_route) then return false end
 	local x, y, z = drop_point(name)

@@ -28,7 +28,7 @@ ITEM_METHODS = (
     "void write_state(", "void send_state(", "u32 take_changes(", "u32 push_keeps(",
     "void scan_local(", "bool client_apply(", "void client_on_state(",
     "void process_pending(", "void note_facts(", "void host_push_decider(",
-    "void filter_detached_silencer(", "void host_on_state(", "void host_enforce(",
+    "void filter_detached_silencer(", "bool host_on_state(", "void host_enforce(",
 )
 
 

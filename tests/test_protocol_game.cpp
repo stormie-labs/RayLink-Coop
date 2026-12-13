@@ -102,13 +102,8 @@ TEST(protocol_game_protocol_is_41)
 	// 40: IdLeaseKeep 0x017A, a client's ids kept for personal map zones (test_id_lease.cpp).
 	// 40: the radios of the voice: VoiceFrame carries the radio key, VoiceAudio its paths, reach and radio; VoiceRadioState,
 	// VoiceRadioSync, VoiceRadioUp, VoiceRadioDown 0x017B..0x017E (test_voice.cpp golden bytes).
-	// 41: Going serial, VoteDrained, the move flush in the level journal and incarnation stamps for spawn, destroy and recovery.
-	CHECK_EQ(kProtocolVersion, 41u);
-}
-
-TEST(protocol_game_pins_wire_version_for_world_save_with_debug_state)
-{
-	// Both ends of the join must understand the server's debug state at the end of the world save.
+	// 41: Going attempt and VoteDrained, the move flush in the level journal and incarnation stamps for spawn, destroy and recovery;
+	// group inventory reports, an explicit cancelled transition, tariff replies.
 	CHECK_EQ(kProtocolVersion, 41u);
 }
 
