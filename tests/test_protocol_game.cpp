@@ -85,7 +85,7 @@ TEST(protocol_game_offer_bad_faction_rejected)
 	}
 }
 
-TEST(protocol_game_protocol_is_11)
+TEST(protocol_game_protocol_is_45)
 {
 	// 14: RestRequest carries the sleeping bag (test_rest_rules.cpp).
 	// 13: EntitySnapshot carries a stalker's aim (CreatureAims + 3 quaternions after the item id).
@@ -101,7 +101,10 @@ TEST(protocol_game_protocol_is_11)
 	// 40: IdLeaseKeep 0x017A, a client's ids kept for personal map zones (test_id_lease.cpp).
 	// 40: the radios of the voice: VoiceFrame carries the radio key, VoiceAudio its paths, reach and radio; VoiceRadioState,
 	// VoiceRadioSync, VoiceRadioUp, VoiceRadioDown 0x017B..0x017E (test_voice.cpp golden bytes).
-	CHECK_EQ(kProtocolVersion, 40u);
+	// 42: the transition's messages are the old ones again; the move flush in the level journal and incarnation stamps for spawn, destroy and recovery stay.
+	// 43: PlayerEquip carries the active detector id after the active item id.
+	// 44: LevelJournalAck can carry several disjoint id blocks.
+	CHECK_EQ(kProtocolVersion, 45u);
 }
 
 // ---------------------------------------------------------------- protocol 31: a seat without a character, the operator

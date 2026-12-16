@@ -459,6 +459,12 @@ local function do_pulse(pos)
 	CreateTimeEvent("coop_npc_pulse", "lgt" .. s, PA.hit_delay + 0.5, pa_dim)
 end
 
+local pulse_rule
+
+function set_pulse_rule(rule)
+	pulse_rule = rule
+end
+
 -- The host rolls a strike around every player (stock: around db.actor), each on its own timer.
 local function pulse_update()
 	if not (P.active() and (coop_mode.decides_world() or coop_mode.leads_here())) then return orig.pulse() end
@@ -475,7 +481,7 @@ local function pulse_update()
 			pa.next_at[id] = tg + PA.delay
 		elseif tg >= at then
 			pa.next_at[id] = tg + PA.delay
-			if math.random(100) <= chance * lvl_factor then
+			if (not pulse_rule or pulse_rule()) and math.random(100) <= chance * lvl_factor then
 				local pos = p:position()
 				local ang = math.rad(math.random(0, 359))
 				local d = math.random(0, PA.max)

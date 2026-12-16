@@ -1,19 +1,22 @@
 """Exercise the opaque and volumetric parts of the real local shadow loop."""
 import subprocess
 
-from native_slice import ROOT, build, definition
+from native_slice import ROOT, build, code, definition
 
 
 def test_local_shadow_passes(work):
     render = ROOT / "engine/src/Layers/xrRender"
-    source = (render / "lights_render.cpp").read_text(encoding="utf-8-sig")
-    prefix = source[:source.index("IC void hud_light_apply")]
-    prefix = "\n".join(line for line in prefix.splitlines()
-                       if not line.startswith("#include") or "coop/" in line or "RayLinkFsr/" in line)
-    loop = definition(source, "void CRender::render_lights(")
+    shadows = render / "coop"
+    loop = code(render, "void CRender::render_lights(")
+    assert "coop_render::draw_local_shadow(L, ViewBase, Details, *Target, L_spot_s)" in loop
+    draw = definition(shadows, "inline void draw_local_shadow(")
+    prefix = ('#include "../RayLinkFsr/Scene.h"\nnamespace coop_render {\n'
+              + definition(shadows, "inline void opaque_local_shadow(") + "\n"
+              + definition(shadows, "inline void local_volume(") + "\n}\n"
+              + "using coop_render::opaque_local_shadow;\n")
     projection = "RCache.set_xform_project(L->X.S.project);"
-    begin = loop.index(projection) + len(projection)
-    opaque = loop[begin:loop.index("L->X.S.transluent = FALSE;", begin)]
+    begin = draw.index(projection) + len(projection)
+    opaque = draw[begin:draw.index("L->X.S.transluent = FALSE;", begin)]
     volume = definition(loop, "if (L->flags.bVolumetric && RImplementation.o.advancedpp")
     unit = work / "shadow.cpp"
     unit.write_text(STUB + prefix + PROBE.replace("// OPAQUE", opaque).replace("// VOLUME", volume),
@@ -114,6 +117,8 @@ CRenderTarget* Target=&output;
 
 PROBE = r"""
 void shadows(light* L,bool decorative_light){
+    const CFrustum& view=ViewBase;
+    CDetailManager* details=Details;
 // OPAQUE
 }
 void volume(light* L){

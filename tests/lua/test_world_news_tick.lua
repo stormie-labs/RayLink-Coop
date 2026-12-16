@@ -147,4 +147,54 @@ if run_hostplay then
 		"hostplay: stalker gossip from the host map is displayed and relayed")
 end
 
+if run_hostplay then
+	local passes, fails = PASSES, FAILS
+	MODE = "host"
+	dofile("tests/lua/support/stubs.lua")
+	PASSES, FAILS = passes, fails
+	local shown = {}
+	news_manager = { send_tip = function(_, text) shown[#shown + 1] = text end }
+	local host, guest = db.actor, { id = function() return 303 end }
+	host.id = function() return 0 end
+	host.is_talking = function() return false end
+	guest.is_talking = host.is_talking
+	coop.players = function() return { { id = 0, is_self = true }, { id = 1 }, { id = 2 } } end
+	coop.peer_of_avatar = function(id) if id == 303 then return 2 end end
+	load_script_file("coop_mode")
+	modes.install(coop_mode, "hostplay")
+	load_coop_main()
+	load_script_file("coop_trust")
+	local mods = load_script_file("coop_mods_core")
+	local news = load_script_file("coop_core_world_news")
+	news.on_game_start()
+	local show = from_script("zzzz_arti_jamming_repairs",
+		'return function(text) news_manager.send_tip(db.actor, text, nil, "swiss_knife", 6000) end')
+	local ok = mods.as_player(guest, show, "container result")
+	local first = SENT[1]
+	local payload = first and coop_main.decode(first.payload)
+	check(ok and db.actor == host and #shown == 0, "guest inventory result stays off the host HUD")
+	check(#SENT == 1 and first.name == "core.news" and first.target == 2 and payload.k == "tip"
+		and payload.id == "container result" and payload.s == "swiss_knife" and tonumber(payload.st) == 6000,
+		"guest receives the original message once, the observer receives nothing")
+	mods.as_player(guest, show, "container result")
+	check(#SENT == 1 and #shown == 0, "a repeated personal tip is not sent twice or shown on the host")
+	local mt = { __eq = function() error("actor objects cannot be compared") end }
+	local other = setmetatable({}, mt)
+	setmetatable(guest, mt)
+	local ran, value = mods.as_player(guest, function()
+		news_manager.send_tip(other, "unrelated tip")
+		return 17
+	end)
+	check(ran and value == 17 and shown[1] == "unrelated tip", "a different actor does not inherit the guest's private route")
+	SENT, shown = {}, {}
+	mods.as_player(guest, news.in_world_scope, show, "world update")
+	check(#SENT == 1 and SENT[1].target == -1 and shown[1] == "world update", "world scope still reaches everyone")
+	local success = mods.as_player(guest, function() error("interrupted") end)
+	check(not success and db.actor == host and not mods.identity_peer(), "a failed action restores the host")
+	SENT = {}
+	actor_menu.is_hud_free = function() return false end -- host has opened the inventory window
+	show("host result")
+	check(shown[#shown] == "host result" and #SENT == 0, "the next inventory tip stays with its local owner")
+end
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))

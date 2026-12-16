@@ -429,6 +429,27 @@ if mode == "hostplay" or mode == "srv_map" then
 		mode .. ": receipt does not shadow the item's condition")
 	d1:set_condition(0.9) -- simulate WP6's authoritative baseline reaching the owner
 
+	do
+		local stops = 0
+		lam2.abort = function() stops, actions = stops + 1, {} end
+		actions = { { tag = "body_search" } }
+		SendScriptCallback("coop_on_world_leaving", 2)
+		check(stops == 1 and not lam2.is_running(), mode .. ": leaving the world aborts the search")
+		actions = { { tag = "body_search" } }
+		SendScriptCallback("game_object_on_net_destroy", actor)
+		check(stops == 2 and not lam2.is_running(), mode .. ": actor destruction needs no close callback")
+		actions = { { tag = "body_search" } }
+		local active = coop.is_active
+		coop.is_active = function() return false end
+		tick()
+		actions = { { tag = "body_search" } }
+		tick()
+		check(stops == 3 and lam2.is_running(), mode .. ": disconnect aborts once and leaves single player alone")
+		coop.is_active = active
+		actions = {}
+		tick()
+	end
+
 	local first, second = item("meat"), item("hide")
 	local a = pickup(first)
 	tick(1001)

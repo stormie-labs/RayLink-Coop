@@ -326,6 +326,24 @@ if set == "hostplay" then
 	update(H, hb)
 	check(#H.changes == 2 and section_of(H, hb) == "ph_idle@idle", "hostplay: a client at the Bar shortcut does not fire the host's copy")
 	check(host_proxy ~= nil, "hostplay: the client sees the host's character")
+	-- Story items can be absent from the ordinary story-object index.
+	HE.story_objects.object_id_by_story_id.lc_bar_garbage = nil
+	HE.story_objects.item_object_id_by_story_id = { lc_bar_garbage = hb:id() }
+	at(HE.db.actor, 279, 1, -60)
+	update(H, hb)
+	check(#H.changes == 3 and section_of(H, hb) == "ph_idle@wait", "an item-only gate still starts its first trip")
+	wait_out(H, hb)
+	-- A stale story ID can point to another object after a level reload.
+	local original = hb._section
+	hb._section = "different_object"
+	tick(H)
+	check(section_of(H, hb) == nil, "a reused item id does not restart unrelated logic")
+	hb._section = original
+	tick(H)
+	check(section_of(H, hb) == "ph_idle@idle", "the Bar return point outside the gate permits a fresh visit after cancellation")
+	at(HE.db.actor, 279, 1, -60)
+	update(H, hb)
+	check(#H.changes == 4, "a second visit to the item-only gate starts another trip")
 elseif set == "srv_map" then
 	local S = machine("host", 0x101, { [1] = 501 })
 	local SC = machine("client", 1, {})

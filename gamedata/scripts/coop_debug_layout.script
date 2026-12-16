@@ -1,0 +1,89 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Geometry shared by the debug panel, its drag handles and wrapping controls.
+local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
+TITLE_H = 34 -- the title bar
+TAB_W = 140 -- the page tabs
+GRIP = 6 -- the edges that resize
+CORNER = 16 -- the corner grip
+MIN_W, MIN_H = 640, 420
+FEED_ROW = 20
+FONT_PX = { small = 15, body = 18 }
+CHAR_K = .56 -- an average glyph of the menu fonts (Onest) is this part of its size
+
+-------------------------------------------------------------------------------
+-- Geometry: pure, in design pixels. A rect is { x, y, w, h }; the view is the screen { left, top, right, bottom }.
+-------------------------------------------------------------------------------
+function clamp_rect(r, view)
+	local vw, vh = view.right - view.left, view.bottom - view.top
+	local w = max(min(r.w, vw), min(view.min_w or MIN_W, vw))
+	local h = max(min(r.h, vh), min(view.min_h or MIN_H, vh))
+	local x = max(view.left, min(r.x, view.right - w))
+	local y = max(view.top, min(r.y, view.bottom - h))
+	return { x = x, y = y, w = w, h = h }
+end
+
+function drag_rect(r0, dx, dy, view)
+	return clamp_rect({ x = r0.x + dx, y = r0.y + dy, w = r0.w, h = r0.h }, view)
+end
+
+-- zone: the edges being dragged, letters of l r t b; the other edges stay where they are
+function resize_rect(r0, zone, dx, dy, view)
+	local x1, y1, x2, y2 = r0.x, r0.y, r0.x + r0.w, r0.y + r0.h
+	local mw = min(view.min_w or MIN_W, view.right - view.left)
+	local mh = min(view.min_h or MIN_H, view.bottom - view.top)
+	if zone:find("l", 1, true) then x1 = max(view.left, min(x1 + dx, x2 - mw)) end
+	if zone:find("r", 1, true) then x2 = min(view.right, max(x2 + dx, x1 + mw)) end
+	if zone:find("t", 1, true) then y1 = max(view.top, min(y1 + dy, y2 - mh)) end
+	if zone:find("b", 1, true) then y2 = min(view.bottom, max(y2 + dy, y1 + mh)) end
+	return { x = x1, y = y1, w = x2 - x1, h = y2 - y1 }
+end
+
+-- what the cursor is over: "move" (the title bar left of its buttons), an edge ("l", "rb", ...), "inside" or nil
+function hit_zone(r, px, py, title_w)
+	if px < r.x - GRIP or px > r.x + r.w + GRIP or py < r.y - GRIP or py > r.y + r.h + GRIP then return nil end
+	if px >= r.x + r.w - CORNER and py >= r.y + r.h - CORNER then return "rb" end
+	local z = ""
+	if px <= r.x + GRIP then z = "l" elseif px >= r.x + r.w - GRIP then z = "r" end
+	if py <= r.y + 3 then z = z .. "t" elseif py >= r.y + r.h - GRIP then z = z .. "b" end
+	if z ~= "" then return z end
+	if py < r.y + TITLE_H and px < r.x + (title_w or r.w) then return "move" end
+	return "inside"
+end
+
+-- the regions of the panel for its size
+function frame_layout(w, h, line, tabs)
+	line, tabs = line or FEED_ROW, tabs or TAB_W
+	local rows = max(2, min(6, floor((h - 360) / 70) + 2))
+	rows = max(2, floor(rows * FEED_ROW / line))
+	local feed_h = max(28, line) + rows * line + 8
+	return {
+		title = { x = 0, y = 0, w = w, h = TITLE_H },
+		tabs = { x = 0, y = TITLE_H, w = tabs, h = h - TITLE_H },
+		body = { x = tabs, y = TITLE_H, w = w - tabs, h = h - TITLE_H - feed_h },
+		feed = { x = tabs, y = h - feed_h, w = w - tabs, h = feed_h },
+		line = line,
+		feed_rows = rows,
+	}
+end
+
+function text_w(s, font)
+	return #tostring(s or "") * (FONT_PX[font] or 15) * CHAR_K
+end
+
+function button_w(s, font, least, pad)
+	return max(least or 0, ceil(text_w(s, font) + (pad or 22)))
+end
+
+-- items { w, h? } laid out in rows that wrap at `width`: sets it.x, it.y, it.fw; -> the height used
+function flow(items, width, gap, row_h)
+	local x, y, line_h = 0, 0, 0
+	for _, it in ipairs(items) do
+		local w = min(it.w, width)
+		local h = it.h or row_h
+		if x > 0 and x + w > width then x, y, line_h = 0, y + line_h + gap, 0 end
+		it.x, it.y, it.fw = x, y, w
+		x = x + w + gap
+		line_h = max(line_h, h)
+	end
+	return #items > 0 and y + line_h or 0
+end

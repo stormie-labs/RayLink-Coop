@@ -5,6 +5,7 @@
 -- Co-op: the playing host checks and changes the player's inventory on its map.
 -- Server: the world server relays the request with its sender to the player's map, which has the inventory.
 -- FDDA pickup and skinning animations run where the player acts. coop_mods_xchg carries the battery operation and its reply.
+-- DotMarks searches retain the walking lock decision from entry until exit, including an interrupted LAM2 queue.
 -- No new event verbs. Each player's own records of coop_mods_pdata: the last helmet of the headgear hotkey
 -- (liz_fdda_redone_headgear_animations_hotkey), Beef's NVG gain (z_beefs_nvgs) and the outfit history
 -- (liz_fdda_redone_outfit).
@@ -206,7 +207,7 @@ local function install_device_hooks(mcm)
 end
 
 local pickup_marks = {}
-local pickup_call
+local pickup_call, pickup_flags, pickup_decisions
 
 local function clear_mark(entry)
 	if pickup_marks[entry.id] == entry then pickup_marks[entry.id] = nil end
@@ -261,6 +262,35 @@ local function pickup_action(action, call)
 	end
 end
 
+-- The target bridge writes a provisional false before it looks for a target. A held key
+-- and the original handler (including a busy animation) both write an explicit decision
+-- after that. Only the provisional write alone means neither handled the engine's item.
+-- The bridge is synchronous. The enclosing pcall restores pickup_call even on a nested
+-- callback or error. Reuse one empty proxy so every write reaches __newindex.
+local observed = setmetatable({}, {
+	__index = function(_, key) return pickup_flags[key] end,
+	__newindex = function(_, key, value)
+		if key == "ret_value" then pickup_decisions = pickup_decisions + 1 end
+		pickup_flags[key] = value
+	end,
+})
+
+local function before_pickup(before, obj, flags, ...)
+	local marks = rawget(_G, "coop_mods_dotmarks")
+	local bridge = marks and marks.pickup_bridge()
+	if not (bridge and bridge.patched and type(bridge.fddar_oibp) == "function"
+		and obj and flags and flags.ret_value ~= false) then return before(obj, flags, ...) end
+	pickup_flags, pickup_decisions = flags, 0
+	local result = before(obj, observed, ...)
+	if pickup_decisions == 1 and flags.ret_value == false then
+		-- With the dependency switch set DotMarks returns before its key checks.
+		if marks.pickup_key_held(flags) then return result end
+		return bridge.fddar_oibp(obj, flags)
+	end
+	-- The GAMMA callback returns no values. Packing an explicit nil costs an extra slot.
+	if result ~= nil then return result end
+end
+
 local function install_pickup()
 	local m = core.mod(PICKUP)
 	local has_before, orig = core.wrap(m, "actor_on_item_before_pickup",
@@ -281,10 +311,10 @@ local function install_pickup()
 			if not (coop_mode.actor_is_player() and db.actor) then return end
 			local marks = core.upvalue(m.get_template_action_pickup, "items_in_pickup")
 			if type(marks) ~= "table" then return before(...) end
-			local previous = pickup_call
+			local previous, flags, decisions = pickup_call, pickup_flags, pickup_decisions
 			pickup_call = { mod = m, marks = marks }
-			local result = core.pack(pcall(before, ...))
-			pickup_call = previous
+			local result = core.pack(pcall(before_pickup, before, ...))
+			pickup_call, pickup_flags, pickup_decisions = previous, flags, decisions
 			if not result[1] then error(result[2], 0) end
 			return unpack(result, 2, result.n)
 		end
@@ -508,9 +538,48 @@ local function install_skinning(mcm)
 	end)
 end
 
+function search_animation()
+	local anim = rawget(_G, ANIM)
+	for _, name in ipairs({ "get_all_actions", "Subscribe", "get_current_action", "has_queued_actions",
+		"add_action", "add_action_first" }) do
+		if not core.fn(anim, name) then return nil, ANIM .. "." .. name end
+	end
+	return anim
+end
+
+-- DotMarks replaces the idle's execute callback, while FDDA decides to lock
+-- walking on entry. Remember that decision across MCM changes and aborts.
+function guard_search_input(action)
+	local mcm = core.mod(MCM)
+	if not (action and mcm and mcm.get_config and action.on_enter and action.on_exit) then return end
+	local enter, exit, locked = action.on_enter, action.on_exit
+	action.on_enter = function(self, ...)
+		locked = mcm.get_config("body_search/disable_walk")
+		return enter(self, ...)
+	end
+	action.on_exit = function(self, ...)
+		exit(self, ...)
+		if locked and (self.is_input_enabled or not mcm.get_config("body_search/disable_walk")) then
+			level.enable_input()
+		end
+		locked = false
+	end
+end
+
+-- Only the animation manager owns the queue and its input locks. Its abort runs the
+-- current action's exit and notifies subscribers, just as it does before death.
+local session_active = false
+local function abort_search()
+	local anim = session_active and rawget(_G, ANIM)
+	if anim and anim.get_action_with_tag and anim.get_action_with_tag("body_search") then
+		anim.abort()
+	end
+end
+
 local function on_net_destroy(obj)
 	if not obj then return end
 	local id = obj:id()
+	if db.actor and id == db.actor:id() then abort_search() end
 	local pending = battery_pending[id]
 	if pending and pending.device == id then pending.device_gone = true end
 	local mark = pickup_marks[id]
@@ -651,6 +720,8 @@ local installed = false
 local function actor_on_update()
 	if helmet_pending then helmet_pending() end
 	local active = core.active()
+	if session_active and not active then abort_search() end
+	session_active = active
 	if active and not installed then
 		installed = true
 		local _, mcm = core.wrap(core.mod(MCM), "<script>", "FDDA MCM", nil, MCM, OPTIONAL)
@@ -676,6 +747,7 @@ function on_game_start()
 	end)
 	core.install("xchg_fdda", "actor update", function() RegisterScriptCallback("actor_on_update", actor_on_update) end)
 	core.install("xchg_fdda", "object destroyed", RegisterScriptCallback, "game_object_on_net_destroy", on_net_destroy)
+	core.install("xchg_fdda", "search interrupted", RegisterScriptCallback, "coop_on_world_leaving", abort_search)
 end
 
 -- FDDA's HUD animation prefetch (only if the addon is installed) is off on a player's machine. At load: axr_main starts

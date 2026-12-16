@@ -29,7 +29,7 @@
 		when                    "create" (set once, the world's type) | "session" (changes between sessions)
 		applies                 when a changed value starts to act: "create" | "load" | "live" | "next" (with the next
 		                        event: emission, new levels, respawn)
-		note                    string id of the "next" hint, or nil: st_coop_game_applies_{next_emission,new_levels}
+		note                    optional string id for the launcher hint
 		text                    "st_coop_game_<id>"; a value's text is "st_coop_game_<id>_<token>", token = the string
 		                        or the number with "." as "_" (0.25 -> "0_25"); difficulty and economy use the stock
 		                        st_diff_N / st_econ_N
@@ -238,7 +238,7 @@ add("party", RULE .. "max_money_transfer", "list", { v = { 10000, 100000, 100000
 	def = 1000000, range = { 0, 100000000 }, int = true })
 add("party", RULE .. "give_radius", "list", { v = { 2, 5, 10, 20 }, def = 5, range = { 1, 20 }, unit = "m" })
 -- "Foreign loot": a living stalker keeps the body of what he killed (coop_loot_claim.script); off, every body is free
-add("party", RULE .. "loot_claim", "check", { def = true })
+add("party", RULE .. "loot_claim", "check", { def = true, note = TEXT .. "loot_claim_desc" })
 -- Reputation of a completed task (coop_tasks): to every player in game at the accept or the end, or only to the taker.
 -- coop_share_rewards keeps deciding money and items only.
 add("party", RULE .. "rep_share", "list", { v = { "everyone", "taker" }, def = "everyone" })
@@ -354,6 +354,17 @@ end
 -------------------------------------------------------------------------------
 -- Interface
 -------------------------------------------------------------------------------
+-- An installed add-on may expose its own world control. The record still checks ownership before an edit.
+function add_world_mcm(path, caption, default_value, choices)
+	local key = "m|" .. path
+	if ITEM[key] then return end
+	local bounds = choices and { choices[1], choices[#choices] }
+	add("world", key, choices and "list" or "check", {
+		mcm = path:match("^[^/]+"), text = caption, def = default_value,
+		v = choices, range = bounds, numeric_labels = true,
+	})
+end
+
 -- Items of a tab in display order. Only the tab list checks addon script presence.
 -- The launcher export runs without game scripts. item() and keys() keep the complete catalog for records.
 function items(tab)

@@ -1,6 +1,6 @@
 -- Ядро: без проверок режима (docs/MODES.md)
 -- G.A.M.M.A. ZCP 1.4 Balanced Spawns: attaches to smr_loot (try_spawn, try_spawn_mag, npc_on_death_callback, the file
--- locals pda_message and physic_object_on_use_callback) and reads smr_amain_mcm.get_config and smr_loot_mcm.get_config.
+-- locals pda_message and physic_object_on_use_callback). The anomaly option controls the world's pulse rolls.
 -- Bonus loot is rolled by the writer of the box or the corpse only, and only while the mod's own setting allows it. A
 -- client's box is rolled by its writer when the engine reports the opening (container_opened), with that player's
 -- character as the actor: one roll a box, no roll for a player's stash, a death stash or a body. One attachment on
@@ -19,6 +19,13 @@ local REQUIRED = { required = true }
 local ZCP = "credit_zcp_loot"
 local PDA_MESSAGE = "smr_loot PDA message (opener)"
 local BOX_USE = "smr_loot box use (local opener)"
+
+local function world_option()
+	local schema = core.mod("coop_game_schema")
+	if core.fn(schema, "add_world_mcm") and core.mod("smr_anomalies_mcm") then
+		schema.add_world_mcm("SMR/smr_anomalies/pulse", "ui_mcm_SMR_smr_anomalies_pulse", true)
+	end
+end
 
 local installed = {}
 local rolled = {} -- boxes a client's window rolled, when the mod's own table is not found
@@ -102,6 +109,22 @@ local function notice_context(smr)
 	end
 end
 
+local function install_pulse()
+	local config = core.mod("smr_anomalies_mcm")
+	if not core.fn(config, "get_config") then return end
+	local world = core.mod("coop_npc_world")
+	if not core.fn(world, "set_pulse_rule") then return end
+	world.set_pulse_rule(function()
+		local ok, value = pcall(config.get_config, "pulse")
+		if not ok then
+			core.report(TAG, "pulse", value)
+			return false
+		end
+		return value ~= false and value ~= 0 and value ~= "false" and value ~= "0"
+	end)
+	installed[#installed + 1] = "pulse"
+end
+
 local function install_zcp()
 	local smr = core.mod("smr_loot")
 	if not core.wrap(smr, "<script>", "misc.zcp", nil, "smr_loot", OPTIONAL) then return end
@@ -168,6 +191,8 @@ end
 -- error here would skip all the scripts after this one, single player included.
 function on_game_start()
 	if not api then return end
+	core.install(TAG, "world option", world_option)
+	core.install(TAG, "install_pulse", install_pulse)
 	core.install(TAG, "install_zcp", install_zcp)
 	if #installed == 0 then return end
 	core.status_line(TAG, function() return "installed: " .. table.concat(installed, ", ") end)

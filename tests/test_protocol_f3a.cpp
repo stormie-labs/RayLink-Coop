@@ -166,11 +166,11 @@ TEST(protocol_f3a_client_rate_rows)
 	}
 }
 
-TEST(protocol_f3a_version_is_11)
+TEST(protocol_split_levels_version_is_45)
 {
 	// 11: the F3a messages, Hello carries a role and a token, PlayerState carries the vertices, TransitionState a flags
 	// byte, WeatherSync a weather set; a protocol 10 peer is refused at the handshake.
-	CHECK_EQ(kProtocolVersion, 40u);
+	CHECK_EQ(kProtocolVersion, 45u);
 }
 
 TEST(protocol_f3a_a_trip_round_trip)
@@ -309,11 +309,15 @@ TEST(protocol_f3a_hello_carries_a_role_and_a_token)
 		CHECK(!part.read(rc));
 	}
 
-	// an unknown role is not read
+	// rl-check's role is read; an unknown role is not
 	Writer unknown;
 	h.write(unknown);
 	std::vector<uint8_t> bytes = unknown.data();
-	bytes[old_layout.size()] = 2;
+	bytes[old_layout.size()] = kHelloRoleCheck;
+	HelloMsg check;
+	Reader rk(bytes.data(), bytes.size());
+	CHECK(check.read(rk) && check.role == kHelloRoleCheck);
+	bytes[old_layout.size()] = kHelloRoleCheck + 1;
 	HelloMsg bad;
 	Reader rb(bytes.data(), bytes.size());
 	CHECK(!bad.read(rb));

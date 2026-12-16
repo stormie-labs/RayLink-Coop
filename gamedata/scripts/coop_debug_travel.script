@@ -222,6 +222,7 @@ function on_order(t)
 	if not (graph and graph:valid_vertex_id(t.gv)) then return feedback("unavailable", "err") end
 	local vertex = graph:vertex(t.gv)
 	if not api.stage_landing(t.x, t.y, t.z, t.camp, t.gv) then return feedback("unavailable", "err") end
+	if t.follow then return end -- never cast another player's vote
 	loading = true
 	local ok, went = pcall(ChangeLevel, vertex:level_point(), vertex:level_vertex_id(), t.gv, VEC_ZERO, true)
 	if ok and went ~= false then

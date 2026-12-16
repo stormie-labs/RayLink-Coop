@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from native_slice import code
+
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "engine/src/Layers"
 FSR = LAYERS / "RayLinkFsr"
@@ -149,14 +151,26 @@ def test_depth_and_failed_detach_reach_the_renderer():
 
 
 def test_generation_reuses_color_only_on_the_same_ordered_queue():
-    from native_slice import definition
-    source = FSR / "Fsr.cpp"
-    assert "cfg.allowAsyncWorkloads = false" in definition(source, "bool configure(")
-    assert "proxyQueue = queue" in definition(source, "bool CreateSwapChain(")
-    assert "proxyQueue == queue" in definition(source, "Targets Initialize(")
-    for signature in ("HRESULT PrepareScene()", "bool dispatch("):
-        body = definition(source, signature)
+    assert "cfg.allowAsyncWorkloads = false" in code(FSR, "bool configure(bool enabled)")
+    assert "proxyQueue = queue" in code(FSR, "bool CreateSwapChain(IDXGIFactory* factory,")
+    assert "proxyQueue == queue" in code(FSR, "Targets Initialize(Context* device,")
+    for signature in ("HRESULT PrepareScene()\n{", "bool dispatch(RenderTargetView* display)"):
+        body = code(FSR, signature)
         assert "waitForOutput(" not in body and "waitForPresents(" not in body
-    detach = definition(source, "HRESULT disableGeneration(")
+    detach = code(FSR, "HRESULT disableGeneration(")
     assert detach.count("waitForPresents()") == 2
     assert detach.index("waitForPresents()") < detach.index("configure(false)") < detach.rindex("waitForPresents()")
+
+
+def test_xess_composes_hud_after_interpolation():
+    runtime = code(FSR, "struct Runtime\n{")
+    load = code(runtime, "bool Load()")
+    create = code(FSR, "HRESULT CreateSwapChain(IDXGIFactory2* factory,")
+    tag = code(FSR, "bool Tag(const RayLinkFsr::NativeFrame& frame)")
+    assert 'Bind(fg, setUiComposition, "xefgSwapChainSetUiCompositionState") &&' in load
+    assert "init.uiMode = XEFG_SWAPCHAIN_UI_MODE_BACKBUFFER_HUDLESS;" in create
+    assert "XEFG_SWAPCHAIN_RES_HUDLESS_COLOR, frame.output" in tag
+    # The SDK ignores the UI mode until composition is explicitly enabled.
+    enable = "api.setUiComposition(context, XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_ENABLED) < 0 ||"
+    assert enable in create
+    assert create.index("api.init(context,") < create.index(enable) < create.index("api.getSwap(context,")

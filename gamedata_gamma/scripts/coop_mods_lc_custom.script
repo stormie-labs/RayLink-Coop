@@ -42,10 +42,13 @@ end
 local function rearm()
 	local actor = db.actor
 	if not actor then return end
+	local items = story_objects.item_object_id_by_story_id
 	for _, section in ipairs(SHORTCUTS) do
-		local id = get_story_object_id(section)
+		-- The mod also registers shortcuts as story items. Read its cache
+		-- without starting a full ALife scan for an absent shortcut.
+		local id = get_story_object_id(section) or (items and items[section])
 		local obj = id and level.object_by_id(id)
-		local st = obj and db.storage[id]
+		local st = obj and obj:section() == section and db.storage[id]
 		if st and st.ini and st.section_logic and st.active_section == nil
 			and actor:position():distance_to_sqr(obj:position()) > REACH_SQR then
 			local start = xr_logic.determine_section_to_activate(obj, st.ini, st.section_logic, db.actor)

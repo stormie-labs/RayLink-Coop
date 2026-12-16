@@ -1,6 +1,7 @@
 -- G.A.M.M.A. Unjam Reload on the same key (arti_jamming) and Momopate's Barrel Condition Effects Display
--- (zzzz_arti_jamming_repairs): their adapters replace the WPO path of the deleted coop_mods_mags. axr_main loads every
--- script, then runs each one's on_game_start in file-name order (table.sort of the names); the test starts the adapters
+-- (zzzz_arti_jamming_repairs): their adapters own the WPO path. Optional item storage must stay idle without its binder.
+-- axr_main loads every script, then runs each one's on_game_start in file-name order (table.sort of the names).
+-- The test starts the adapters
 -- and coop_mods_item_state the same way, so a rename or a move that changes their order fails here. The order of every
 -- step: at game start the jam rider and its binds and the part swap, all the Unjam Reload adapter's
 -- (coop_mods_gamma_unjam_reload sorts before coop_mods_item_state), then the parts service of item_state with the strip
@@ -18,7 +19,8 @@ local UNJAM, STATE, BARREL = "coop_mods_gamma_unjam_reload", "coop_mods_item_sta
 -- the adapters of the other mods whose readers of the parts bind at the first update
 local AUTOLOOTER, IPF, WORKSHOP = "coop_mods_autolooter", "coop_mods_indirect_parts_favoriter", "coop_mods_serious_workshop"
 local NIMBLE = "coop_mods_nimble_upgrades"
-local OURS = { "coop_main", "coop_mode", "coop_mods_core", UNJAM, STATE, BARREL, "coop_economy_mdata", AUTOLOOTER, IPF,
+local MAGS = "coop_mods_mags"
+local OURS = { MAGS, "coop_main", "coop_mode", "coop_mods_core", UNJAM, STATE, BARREL, "coop_economy_mdata", AUTOLOOTER, IPF,
 	WORKSHOP, NIMBLE }
 
 local function noop() end
@@ -92,9 +94,9 @@ for _, role in ipairs(ROLES) do
 	load_script("coop_mode")
 	ROLE_INSTALL[role](coop_mode)
 	load_script("coop_mods_core")
-	check(our_file("scripts", "coop_mods_mags.script") == nil, role .. ": coop_mods_mags (Mags Redux and the WPO path) is gone")
-	local order = load_in_file_order({ BARREL, STATE, UNJAM, AUTOLOOTER, IPF, WORKSHOP, NIMBLE })
-	check(#order == 7, role .. ": the adapters " .. UNJAM .. " and " .. BARREL .. " are installed with " .. STATE
+	magazine_binder = nil
+	local order = load_in_file_order({ BARREL, STATE, UNJAM, AUTOLOOTER, IPF, WORKSHOP, NIMBLE, MAGS })
+	check(#order == 8, role .. ": the adapters " .. UNJAM .. " and " .. BARREL .. " are installed with " .. STATE
 		.. " and the readers' adapters (" .. table.concat(order, ", ") .. ")")
 	-- what the Barrel Condition adapter hands item_state's parts service
 	local calls, handed = 0, 0
@@ -113,6 +115,8 @@ for _, role in ipairs(ROLES) do
 		return register(name, f)
 	end
 	local spans = start(order)
+	check(spans[MAGS] and spans[MAGS][2] < spans[MAGS][1],
+		role .. ": without its binder the optional storage adapter installs no wrappers")
 	RegisterScriptCallback = register
 	local wrapped = coop_mods_core.wrapped
 	local at_start = #wrapped

@@ -370,6 +370,22 @@ frames(dlg, 1, 1000)
 check(dlg.tl_rows[3].bg.tcolor == dlg.ui:color("pick") and dlg.tl_rows[1].bg.tcolor == dlg.ui:color("pick", 0), "and the row lights up")
 check(dlg.more.shown and dlg.note.text == "The world goes back to 22:45. Newer saves stay." and flat_shown(dlg.roll), "the row opens: a picture, a note, Go back here")
 check(dlg.thumb.texture and dlg.thumb.texture:find("l01_escape", 1, true) and dlg.thumb.trect ~= nil, "the art of that save, cropped")
+do
+	local lookup, entry = coop_games.save_map, dlg.saves[3]
+	local slot, old = entry.name, dlg.thumb.texture
+	entry.place = "Rookie Village"
+	coop_games.save_map = function() return "map_test", 0, 0.1, 0.5, 0.25, 0.2, 0.5 end
+	dlg:BindTimeline()
+	check(dlg.tl_rows[3].loc.text == entry.place and entry.name == slot, "the landmark changes the label only")
+	check(dlg.thumb.texture == "map_test" and dlg.marker.pin.shown and dlg.marker.edge.shown, "the local map has a position marker")
+	local previous = dlg.thumb.trect
+	coop_games.save_map = function() return "map_test", 0.4, 0.2, 0.5, 0.25, 0.5, 0.5 end
+	dlg:BindTimeline()
+	check(dlg.thumb.trect.x1 ~= previous.x1, "changing position on the same map refreshes the crop")
+	coop_games.save_map, entry.place = lookup, nil
+	dlg:BindTimeline()
+	check(dlg.thumb.texture == old and not dlg.marker.pin.shown and not dlg.marker.edge.shown, "an older save drops both marker layers")
+end
 click(dlg, "btn_tl_5")
 check(dlg.pick == 5, "a row picks the save")
 frames(dlg, 1, 1000)

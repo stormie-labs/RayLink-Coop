@@ -114,8 +114,14 @@ local function host_sign()
 	return command_line_hosts()
 end
 
-local function in_level()
+local function in_level(strict)
 	local lv = rawget(_G, "level")
+	-- Publication must distinguish a failed probe from a confirmed return to the menu.
+	if strict then
+		local present, why = lv.present()
+		if why ~= nil or type(present) ~= "boolean" then error("level.present: " .. tostring(why or "unavailable")) end
+		return present
+	end
 	if type(lv) ~= "table" or type(lv.present) ~= "function" then return false end
 	local ok, r = pcall(lv.present)
 	return ok and r == true
@@ -366,7 +372,13 @@ local function machine_reader(m_data)
 			local am = mod("axr_main")
 			local cfg = am and am.config
 			if not cfg then return {} end
-			return cfg:collect_section(src == "o" and "options" or "mcm")
+			local entries = cfg:collect_section(src == "o" and "options" or "mcm")
+			local console = rawget(_G, "coop_settings_cvars")
+			if src == "o" and console and console.snapshot_option and coop_mode.decides_world() then
+				local path, value = console.snapshot_option()
+				entries[path] = value ~= nil and tostring(value) or nil
+			end
+			return entries
 		end,
 		owner = function(src, path)
 			local cs = mod("coop_settings")
@@ -663,6 +675,37 @@ local function write_running_card()
 end
 
 -- Where and when this save is made: the Co-op window lists saves from this, without opening them. Each part may be missing.
+local function save_place(at)
+	local actor = db and db.actor
+	if not (at.level and actor and coop_mode.actor_is_player()) then return end
+	-- A transition writes the destination into the server actor before the old client leaves.
+	local server = alife():actor()
+	local dest = server and coop_util.level_of_gvid(server.m_game_vertex_id, true)
+	if dest and dest ~= at.level then
+		local p = server.position
+		at.level, at.x, at.z = dest, p.x, p.z
+		local target = coop_util.level_of_gvid(server.m_game_vertex_id)
+		local board = rawget(_G, "SIMBOARD")
+		if not (target and board and board.smarts_by_names) then return end
+		local best = math.huge
+		for name, point in pairs(board.smarts_by_names) do
+			if coop_util.level_of_gvid(point.m_game_vertex_id) == target then
+				local dist = p:distance_to_sqr(point.position)
+				if dist < best then best, at.poi = dist, name end
+			end
+		end
+		return
+	end
+	local p = actor:position()
+	at.x, at.z = p.x, p.z
+	local near = smart_terrain.nearest_to_actor_smart
+	local smart = near and near.id and alife_object(near.id)
+	if not smart then return end
+	local graph = game_graph()
+	if graph:vertex(smart.m_game_vertex_id):level_id() ~= graph:vertex(actor:game_vertex_id()):level_id() then return end
+	at.poi = smart:name()
+end
+
 local function at_now()
 	local at = {}
 	local lv = rawget(_G, "level")
@@ -694,6 +737,8 @@ local function at_now()
 		end
 	end
 	if #players > 0 then at.players = players end
+	local located, err = pcall(save_place, at)
+	if not located then log("! save location unavailable: %s", tostring(err)) end
 	return at
 end
 
@@ -932,7 +977,7 @@ end
 function active() return S.rec end
 
 -- A record is in force and a level is loaded: the machine's values are covered, the options are read-only.
-function locked() return S.rec ~= nil and in_level() end
+function locked(strict) return S.rec ~= nil and in_level(strict) end
 
 function origin() return S.origin end
 

@@ -32,16 +32,13 @@
 	  Both players get a short message. leaders[] holds the character (a proxy id, which a character keeps in the save); a
 	  squad with no entry is the host's. A line of npc.comp_info says who leads it. The answer takes a round trip and the
 	  talk window reads the conditions at once, so a line just used stays away for TAKE_WAIT_MS.
-	A leader who leaves: his entry stays, saved with the game; while his character is out of the world the squad acts for
-	  the host (control_peer, leader_of). It is his again when he comes back, unless somebody took it meanwhile. Chosen over
-	  "passes to the host for good": nobody finds his companions gone after a reconnect, and over "waits for him": the group
-	  is not left with idle companions.
+	A leader's saved claim survives disconnects. The host leads in his absence (control_peer, leader_of).
+	  On reconnect the leader regains the squad unless another player claimed it.
 	Every "the actor" of a companion is its leader:
 	  axr_beh runs with_identity, and so do the mods' companion code their adapters hand to it (lead_for, led_here);
 	  who is an enemy (a mod's on_enemy_eval rule, offer_enemy_eval) is judged for the leader; offline travel: get_current_task of a squad that goes to
 	  "the actor" (target 0, the stock's scripted_target) goes to the leader instead, and Useful Idiots' offline rule stays;
-	  the keys, the wheel, the panel and the squad list of the host cover the squads he leads (filtered companion_squads,
-	  own_squads_only); a client's orders reach his companions at any distance; a client's go-to key: npc.comp_go.
+	  own_squads_only filters the host's UI. Client orders reach their group at any distance (go-to: npc.comp_go).
 	  A group's level change: nothing to do. The stock on_level_changing puts the squads at the group's arrival, and the engine
 	  puts every mover's character there too (host_place_movers), a late one next to the host (bring_proxy_to_level).
 	  Inventory: one backpack for the group. The host's stock table is the truth, a client's moves go there (npc.comp_item), the
@@ -1051,17 +1048,20 @@ local function patch_leader_paths()
 		for _, name in ipairs({ "cycle_state", "move_to_point", "list_actor_squad_by_id", "get_nearby_companion" }) do
 			own_squads_only(ac, name)
 		end
-		local list = ac.list_actor_squad_by_id
+		local list, nearby = ac.list_actor_squad_by_id, ac.get_nearby_companion
 		if type(list) == "function" then
 			ac.list_actor_squad_by_id = function(...) -- the stock's panel, the PDA's relations tab: a client's own companions
 				if P.live_player_mirror() then return client_own_ids() end
 				return list(...)
 			end
 		end
-		local nearby = ac.get_nearby_companion
 		if type(nearby) == "function" then
-			ac.get_nearby_companion = function() -- the stock asks the flag of the NPC under the cursor first
+			ac.get_nearby_companion = function() -- Clients have no stock squad table. Prefer their own target over the group.
 				local res = nearby()
+				if P.live_player_mirror() then
+					if res and res ~= true and held_here(res) then return res end
+					return #client_own_ids() > 0
+				end
 				if res and res ~= true and lead_for(res) then return #ac.list_actor_squad_by_id() > 0 end
 				return res
 			end

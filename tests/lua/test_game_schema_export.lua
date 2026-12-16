@@ -68,6 +68,13 @@ check(kit.shownIf and kit.shownIf.key == "c|coop_death_mode" and #kit.shownIf.an
 	"shown_if is carried as raw values")
 local loot = X.export_item(sc, sc.item("o|coop/coop_session/loot_claim"), tr_all)
 check(loot.options[1].raw == "false" and loot.options[2].raw == "true" and loot.default == "true", "a check (option): false, true")
+eq(loot.hint.eng, "E:st_coop_game_loot_claim_desc", "the launcher explains whose loot rule applies")
+for _, lang in ipairs(X.LANGS) do
+	local xml = assert(read_file("gamedata/configs/text/" .. lang .. "/st_coop_game.xml"))
+	local strings = X.parse_strings(xml, card.utf8)
+	local desc = strings.st_coop_game_loot_claim_desc or ""
+	check(desc:find("NPC Loot Claim Remade", 1, true), lang .. ": the game explains the mod interaction")
+end
 -- The live catalog has no condition on a console flag after S2. Exercise its export using an existing check item.
 local downed = setmetatable({ shown_if = { key = "c|coop_friendly_fire", any = { true } } },
 	{ __index = assert(sc.item("c|coop_npc_finish_downed")) })

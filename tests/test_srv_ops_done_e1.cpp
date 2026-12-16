@@ -1,7 +1,7 @@
 // R32 W7.2, A21 E-1 (WP11 Server): the done-records of numbered ops across map servers (temp/r30/design/R32-final.md §1 W7.2, §5
 // Done = 17, §8a A21). A map server's op that consumes or pays runs once, also when its level moves to another map server:
 //   a map server     srv.journal_done(origin, seq, answer) -> a Done entry of its level journal, after the facts of the op's effect,
-//                    in the same batch (srv/coop_srv_script.cpp l_journal_done, srv/coop_levels_xfer.cpp journal_done);
+//                    in journal order (srv/coop_srv_script.cpp l_journal_done, srv/coop_levels_xfer.cpp journal_done);
 //   the world        the journal receiver keeps {origin, seq, answer} per level, bounded, the first answer standing, and raises
 //                    coop_op_done(origin, seq, answer) for each new one (host_on_level_journal -> host_take_done);
 //   a new map server its snapshot (the world save it is served) carries the store as a chunk of the ALife save; it raises
@@ -9,6 +9,7 @@
 // The rules are pure (xrCoop/srv/coop_levels_journal.h journal::done); the engine's glue is read from its source.
 // Coop: none of this runs (no journal, no map server); the last test reads that the co-op's code names none of it.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include "srv/coop_levels_journal.h"
 
@@ -231,6 +232,182 @@ TEST(srv_ops_done_store_is_bounded)
 		CHECK(s.put(0, 500, 2, "b") == jd::Put::Kept);
 		CHECK_EQ(s.levels(), jd::kMaxLevels);
 	}
+}
+
+TEST(srv_journal_split_keeps_the_gift_and_its_decision_together)
+{
+	namespace jr = coop::levels::journal;
+	jr::Batcher b;
+	for (size_t i = 1; i < jr::kMaxEntries; ++i)
+		REQUIRE(b.add(jr::id_ask_entry()));
+	Writer layout;
+	layout.u16(0x9010);
+	layout.u16(502);
+	layout.u8(1);
+	jr::Entry spawn, record;
+	REQUIRE(jr::object_entry(Head::Spawn, {0x9010, jr::section_crc("box"), 1}, layout, spawn));
+	REQUIRE(b.add(spawn));
+	jr::DoneBody done;
+	done.origin = 501;
+	done.op = 37;
+	done.answer = "ok";
+	REQUIRE(jr::body_entry(Head::Done, done, record));
+	REQUIRE(b.add(record));
+	const auto out = b.take();
+	REQUIRE(out.size() == 2);
+	jd::Store world;
+	bool created = false;
+	for (const auto& batch : out)
+	{
+		Writer w;
+		REQUIRE(batch.write(w));
+		Reader r(w.ptr(), w.size());
+		wire::LevelJournalMsg received;
+		REQUIRE(received.read(r));
+		for (const auto& e : received.entries)
+		{
+			if (e.op == Head::Spawn) created = true;
+			if (e.op != Head::Done) continue;
+			Reader body(e.body.data(), e.body.size());
+			jr::DoneBody row;
+			REQUIRE(jr::reads_whole(body, row));
+			CHECK(world.put(kCordon, row.origin, row.op, row.answer) == jd::Put::Kept);
+		}
+		Writer saved;
+		world.write(saved);
+		Reader input(saved.ptr(), saved.size());
+		jd::Store restored;
+		REQUIRE(restored.read(input));
+		CHECK((restored.find(kCordon, 501, 37) != nullptr) == created);
+		if (created)
+			CHECK(restored.put(kCordon, 501, 37, "again") == jd::Put::Repeat);
+	}
+	CHECK(created);
+}
+
+// Every record carries the effect field, including the no-object sentinel.
+TEST(srv_ops_done_body_carries_its_effect)
+{
+	namespace jr = coop::levels::journal;
+	jr::DoneBody plain;
+	plain.origin = 501;
+	plain.op = 37;
+	plain.answer = "ok";
+	Writer a;
+	REQUIRE(plain.write(a));
+	const uint8_t bytes[] = {245, 1, 0, 0, 37, 0, 0, 0, 2, 'o', 'k', 255, 255};
+	CHECK_EQ(a.size(), sizeof(bytes));
+	CHECK(a.size() == sizeof(bytes) && std::equal(a.ptr(), a.ptr() + a.size(), bytes));
+	jr::DoneBody made = plain;
+	made.effect = 0x9010;
+	Writer b;
+	REQUIRE(made.write(b));
+	CHECK_EQ(b.size(), sizeof(bytes));
+	jr::DoneBody back;
+	Reader rb(b.ptr(), b.size());
+	REQUIRE(jr::reads_whole(rb, back));
+	CHECK(back.effect == 0x9010 && back.answer == "ok" && back.op == 37);
+	Reader ra(a.ptr(), a.size());
+	REQUIRE(jr::reads_whole(ra, back));
+	CHECK(back.effect == wire::kNoObject);
+	// An omitted effect, half an effect and trailing bytes are all invalid.
+	Writer bad;
+	bad.u32(501);
+	bad.u32(37);
+	bad.str("ok");
+
+	Reader rbad(bad.ptr(), bad.size());
+	CHECK(!jr::reads_whole(rbad, back));
+	Writer odd;
+	odd.u32(501);
+	odd.u32(37);
+	odd.str("ok");
+	odd.u8(1);
+	Reader rodd(odd.ptr(), odd.size());
+	CHECK(!jr::reads_whole(rodd, back));
+	b.u8(0);
+	Reader extra(b.ptr(), b.size());
+	CHECK(!jr::reads_whole(extra, back));
+}
+
+// The world refuses the record of an op whose box it refused to create, per map server, the latest kMaxFenced of each.
+TEST(srv_ops_done_world_fences_the_records_of_refused_creates)
+{
+	jd::SpawnFence f;
+	f.refused(0x101, 0x9010);
+	CHECK(f.fenced(0x101, 0x9010));
+	CHECK(!f.fenced(0x102, 0x9010)); // another map server's pool
+	CHECK(!f.fenced(0x101, 0x9011));
+	for (uint16_t id = 1; id <= jd::SpawnFence::kMaxFenced; ++id)
+		f.refused(0x101, id);
+	CHECK(!f.fenced(0x101, 0x9010)); // the oldest went for the bound
+	CHECK(f.fenced(0x101, 1) && f.fenced(0x101, uint16_t(jd::SpawnFence::kMaxFenced)));
+	f.forget(0x101);
+	CHECK(!f.fenced(0x101, 1));
+}
+
+// A map server: every Done entry it queued ends Kept or Refused by the world's Ack, or Lost (and its Lua writes it again).
+TEST(srv_ops_done_map_server_hears_the_worlds_verdict)
+{
+	namespace jr = coop::levels::journal;
+	using S = jd::Waits::State;
+	using Ack = wire::LevelJournalAckMsg;
+	const auto batch_of = [](uint32_t seq, std::vector<std::pair<uint32_t, uint16_t>> ops) {
+		wire::LevelJournalMsg m;
+		m.seq = seq;
+		for (const auto& op : ops)
+		{
+			jr::DoneBody d;
+			d.origin = 501;
+			d.op = op.first;
+			d.answer = "x";
+			d.effect = op.second;
+			jr::Entry e;
+			REQUIRE(jr::body_entry(Head::Done, d, e));
+			m.entries.push_back(e);
+		}
+		return std::vector<wire::LevelJournalMsg>{m};
+	};
+	jd::Waits w;
+	CHECK(w.state(501, 1) == S::Lost);
+	w.queued(501, 1, 0x9010); // a gift that made box 0x9010
+	w.queued(501, 2, wire::kNoObject); // a refusal: no box
+	w.queued(501, 3, 0x9012);
+	CHECK(w.state(501, 1) == S::Queued);
+	w.sent(batch_of(4, {{1, 0x9010}, {2, wire::kNoObject}}));
+	CHECK(w.state(501, 1) == S::Sent && w.state(501, 2) == S::Sent && w.state(501, 3) == S::Queued);
+	// an Ack of an earlier batch settles nothing sent later
+	w.acked(3, {});
+	CHECK(w.state(501, 1) == S::Sent);
+	// the world refused the create of 0x9010 and so its record: the Ack names the effect
+	w.acked(4, {{4, Head::Spawn, 0x9010, jr::Unknown}, {4, Head::Done, 0x9010, jr::Unknown}});
+	CHECK(w.state(501, 1) == S::Refused);
+	CHECK(w.state(501, 2) == S::Kept);
+	// a full Ack of kMaxRefusals rows is not the last of its batch: it settles nothing yet
+	w.sent(batch_of(5, {{3, 0x9012}}));
+	std::vector<Ack::Refusal> full(Ack::kMaxRefusals, Ack::Refusal{5, Head::Destroy, 77, jr::Unknown});
+	w.acked(5, full);
+	CHECK(w.state(501, 3) == S::Sent);
+	w.acked(5, {});
+	CHECK(w.state(501, 3) == S::Kept);
+	// a create that did not go up refuses its op at once, also one queued after
+	w.effect_failed(0x9020);
+	w.queued(501, 6, 0x9020);
+	CHECK(w.state(501, 6) == S::Refused);
+	w.queued(501, 7, 0x9021);
+	w.effect_failed(0x9021);
+	CHECK(w.state(501, 7) == S::Refused);
+	// a record that did not go into the journal, and a new world: Lost, written again
+	w.queued(501, 8, wire::kNoObject);
+	w.dropped(501, 8);
+	CHECK(w.state(501, 8) == S::Lost);
+	w.queued(501, 9, wire::kNoObject);
+	w.reset();
+	CHECK(w.state(501, 9) == S::Lost && w.state(501, 2) == S::Lost && w.size() == 0);
+	// bounded: the oldest goes first
+	for (uint32_t q = 1; q <= jd::Waits::kMaxOps + 1; ++q)
+		w.queued(600, q, wire::kNoObject);
+	CHECK(w.size() == jd::Waits::kMaxOps && w.state(600, 1) == S::Lost && w.state(600, 2) == S::Queued);
 }
 
 TEST(srv_ops_done_snapshot_carries_the_records)
@@ -522,28 +699,40 @@ TEST(srv_ops_done_map_server_journals_the_record)
 	CHECK(wp11_has(binding, "levels::journal_done("));
 	CHECK(wp11_has(binding, "lua_pushboolean(L, "));
 	CHECK(wp11_has(script, "{\"journal_done\", &l_journal_done}"));
-	// the journal: after the facts of the effect queued so far (g.up), in the same flush, as the frame's batch
-	const std::string xfer = wp11_code(wp11_read(src + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
+	// the journal: after the facts of the effect queued so far (outbox.up), in the same flush, as the frame's batch
+	const std::string xfer = wp11_code(xfer_sources());
 	REQUIRE(!xfer.empty());
 	const std::string done = wp11_body(xfer, "bool", "journal_done");
 	REQUIRE(!done.empty());
-	CHECK(wp11_before(done, "is_map_server()", "g.up.push_back("));
-	CHECK(wp11_before(done, "journal::done::valid(", "g.up.push_back("));
-	CHECK(wp11_before(done, "holder_writes()", "g.up.push_back("));
-	CHECK(wp11_before(done, "g.logic_over", "g.up.push_back(")); // the hand-over is over: nothing more goes up
+	CHECK(wp11_before(done, "is_map_server()", "outbox.up.push_back("));
+	CHECK(wp11_before(done, "journal::done::valid(", "outbox.up.push_back("));
+	CHECK(wp11_before(done, "holder_writes()", "outbox.up.push_back("));
+	CHECK(wp11_before(done, "g.logic_over", "outbox.up.push_back(")); // the hand-over is over: nothing more goes up
 	CHECK(wp11_has(done, "LevelEntityHead::Done"));
-	CHECK(!wp11_has(done, "g.batch.add(")); // never ahead of the facts its hooks queued
+	CHECK(!wp11_has(done, "outbox.batch.add(")); // never ahead of the facts its hooks queued
 	const std::string flush = wp11_body(xfer, "void", "client_flush_up");
 	CHECK(wp11_has(flush, "case Head::Done:"));
 	CHECK(wp11_has(flush, "journal_body(Head::Done, "));
 	// declared for the binding in the server's header
 	const std::string header = wp11_code(wp11_read(src + "/xrGame/coop/srv/coop_levels_alife.h"));
-	CHECK(std::regex_search(header, std::regex(R"(bool\s+journal_done\s*\(\s*uint32_t\s+origin\s*,\s*uint32_t\s+seq\s*,\s*const\s+std::string\s*&\s*answer\s*\)\s*;)")));
+	CHECK(std::regex_search(header, std::regex(R"(bool\s+journal_done\s*\(\s*uint32_t\s+origin\s*,\s*uint32_t\s+seq\s*,\s*const\s+std::string\s*&\s*answer\s*,\s*bool\s+probe\s*=\s*false\s*,\s*uint16_t\s+effect\s*=\s*wire::kNoObject\s*\)\s*;)")));
+	// the op's effect and the world's verdict: queued with the record, sent with its batch, settled by the Ack, gone with the world
+	CHECK(wp11_has(binding, "levels::journal_done(origin, seq, std::string(answer, len), lua_toboolean(L, 4) != 0, u16(effect))"));
+	CHECK(wp11_has(script, "{\"journal_done_state\", &l_journal_done_state}"));
+	CHECK(wp11_before(done, "outbox.done_waits.queued(", "outbox.up.push_back("));
+	CHECK(wp11_has(wp11_body(xfer, "void", "client_send_journal"), "outbox.done_waits.sent(batches)"));
+	const std::string ack = wp11_body(xfer, "void", "client_on_journal_ack");
+	CHECK(wp11_before(ack, "outbox.done_waits.effect_failed(f.id)", "outbox.done_waits.acked(m.upto, m.refusals)"));
+	CHECK(wp11_has(flush, "outbox.done_waits.effect_failed("));
+	CHECK(wp11_has(flush, "outbox.done_waits.dropped(u.origin, u.seq)"));
+	CHECK(wp11_has(wp11_body(xfer, "void", "xfer_reset"), "outbox.reset()"));
+	CHECK(wp11_has(wp11_body(xfer, "void", "xfer_client_frame"), "outbox.reset()"));
+	CHECK(wp11_before(wp11_body(xfer, "void", "JournalSender::reset"), "batch.reset()", "done_waits.reset()"));
 }
 
 TEST(srv_ops_done_world_keeps_and_raises)
 {
-	const std::string xfer = wp11_code(wp11_read(wp11_engine_src() + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
+	const std::string xfer = wp11_code(xfer_sources());
 	REQUIRE(!xfer.empty());
 	// the receiver dispatches Done (host_apply_fact refuses it: A15) to the store
 	const std::string journal = wp11_body(xfer, "void", "host_on_level_journal");
@@ -554,25 +743,29 @@ TEST(srv_ops_done_world_keeps_and_raises)
 	const std::string take = wp11_body(xfer, "void", "host_take_done");
 	REQUIRE(!take.empty());
 	CHECK(wp11_has(take, "mapserver::level_of_bridge(from)"));
-	CHECK(wp11_before(take, "g.done.put(", "queue_callback(\"coop_op_done\""));
+	CHECK(wp11_before(take, "registry.done.put(", "queue_callback(\"coop_op_done\""));
 	CHECK(wp11_has(take, "jd::Put::Kept"));
 	CHECK(wp11_has(take, "journal::Refused")); // a record the store refuses is answered in the Ack
-	CHECK(wp11_has(take, "g.done_at[level] = mgr().now_ms()"));
+	// the record of an op whose create this world refused is not kept: refused with the effect as its id
+	CHECK(wp11_before(take, "registry.spawn_fence.fenced(u32(from), body.effect)", "registry.done.put("));
+	CHECK(wp11_has(take, "journal::Unknown"));
+	CHECK(wp11_has(journal, "registry.spawn_fence.refused(u32(from), journal::refused_id(e))"));
+	CHECK(wp11_has(take, "registry.done_at[level] = mgr().now_ms()"));
 	// the answer fits one callback argument
 	CHECK(std::regex_search(xfer, std::regex(R"(static_assert\s*\(\s*journal::done::kMaxAnswer\s*<=\s*script::kMaxCallbackStr)")));
 	// a held save older than a level's last record is not served to that level's next map server (serve_bridge asks logic_came_since)
-	CHECK(wp11_has(wp11_body(xfer, "bool", "logic_came_since"), "g.done_at"));
+	CHECK(wp11_has(wp11_body(xfer, "bool", "logic_came_since"), "registry.done_at"));
 	// the store is in the world's save (the snapshot a map server is served) and back from it
 	CHECK(wp11_has(wp11_body(xfer, "void", "xfer_save"), "kDoneChunk"));
 	CHECK(wp11_has(wp11_body(xfer, "void", "xfer_host_frame"), "host_adopt_done()"));
-	CHECK(wp11_has(xfer, "g.done.clear()")); // a new session or world starts with the store of its save
+	CHECK(wp11_has(wp11_body(xfer, "void", "WorldRegistry::reset"), "done.clear()")); // a new session or world starts with the store of its save
 }
 
 // FE1 (verifier of E1): the load and the adoption are pinned by what they do (journal::done::loads_records and Loaded, tested above),
 // and here by the glue handing them the process's role, the save's chunk and the live store, with no way around them.
 TEST(srv_ops_done_glue_loads_and_adopts_the_save)
 {
-	const std::string xfer = wp11_code(wp11_read(wp11_engine_src() + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
+	const std::string xfer = wp11_code(xfer_sources());
 	REQUIRE(!xfer.empty());
 	// xfer_load: the world server and a map server read the chunk, nobody else; whatever the save holds goes to the pending load,
 	// before the transfers' journal (whose missing chunk ends the function)
@@ -584,27 +777,27 @@ TEST(srv_ops_done_glue_loads_and_adopts_the_save)
 	CHECK(std::regex_search(load, std::regex(R"(=\s*reads\s*\?\s*in\.find_chunk\(\s*kDoneChunk\s*\)\s*:\s*0\s*;)")));
 	CHECK(load.find("find_chunk(kDoneChunk)") == load.rfind("find_chunk(kDoneChunk)")); // looked for once, under `reads`
 	CHECK(std::regex_search(load, std::regex(R"(g\.done_loaded\.load\(\s*reads\s*,)")));
-	CHECK(wp11_before(load, "g.done_loaded.load(", "find_chunk(kJournalChunk)"));
-	CHECK(wp11_before(load, "journal::done::loads_records(", "g.done_loaded.load("));
+	CHECK(wp11_before(load, "loading.done_loaded.load(", "find_chunk(kJournalChunk)"));
+	CHECK(wp11_before(load, "journal::done::loads_records(", "loading.done_loaded.load("));
 	CHECK(!wp11_has(load, "if (false") && !wp11_has(load, "false &&") && !wp11_has(load, "&& false"));
 	// host_adopt_done: the pending load becomes the live store (Loaded::adopt: the store cleared, then the save's read whole), nothing
 	// returns ahead of it; the levels' marks go with the store it replaced
 	const std::string adopt = wp11_body(xfer, "void", "host_adopt_done");
 	REQUIRE(!adopt.empty());
-	CHECK(wp11_has(adopt, "g.done_loaded.adopt(g.done)"));
-	CHECK(!wp11_before(adopt, "return", "g.done_loaded.adopt(g.done)"));
-	CHECK(wp11_before(adopt, "g.done_loaded.adopt(g.done)", "g.done_at.clear()"));
+	CHECK(wp11_has(adopt, "loading.done_loaded.adopt(registry.done)"));
+	CHECK(!wp11_before(adopt, "return", "loading.done_loaded.adopt(registry.done)"));
+	CHECK(wp11_before(adopt, "loading.done_loaded.adopt(registry.done)", "registry.done_at.clear()"));
 	// it runs on the world server's frame, once its world is up
 	const std::string host_frame = wp11_body(xfer, "void", "xfer_host_frame");
 	CHECK(wp11_before(host_frame, "ai().get_alife()", "host_adopt_done();"));
-	CHECK(wp11_before(host_frame, "host_adopt_done();", "g.keeper.resume("));
+	CHECK(wp11_before(host_frame, "host_adopt_done();", "registry.keeper.resume("));
 	// a new session or world does not lose the load not yet taken (xfer_reset clears the live store only)
-	CHECK(!wp11_has(wp11_body(xfer, "void", "xfer_reset"), "g.done_loaded"));
+	CHECK(!wp11_has(wp11_body(xfer, "void", "xfer_reset"), "loading.done_loaded"));
 }
 
 TEST(srv_ops_done_new_map_server_raises_before_it_serves)
 {
-	const std::string xfer = wp11_code(wp11_read(wp11_engine_src() + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
+	const std::string xfer = wp11_code(xfer_sources());
 	REQUIRE(!xfer.empty());
 	const std::string frame = wp11_body(xfer, "void", "xfer_client_frame");
 	// Its new holder replays before sending facts and before the map-server step can say Ready.
@@ -618,10 +811,10 @@ TEST(srv_ops_done_new_map_server_raises_before_it_serves)
 	const std::string level = m[1].str();
 	REQUIRE(std::regex_search(replay, m, std::regex(R"(g\.done_loaded\.replay\(\s*)" + level + R"(\s*,\s*(\w+)\s*\))")));
 	const std::string records = m[1].str();
-	CHECK(wp11_before(replay, "is_map_server()", "g.done_loaded.replay("));
+	CHECK(wp11_before(replay, "is_map_server()", "loading.done_loaded.replay("));
 	REQUIRE(std::regex_search(replay, m, std::regex(R"(for\s*\(\s*const\s+journal::done::Record\s*&\s*(\w+)\s*:\s*)" + records + R"(\s*\))")));
 	const std::string rec = m[1].str();
-	CHECK(wp11_before(replay, "g.done_loaded.replay(", "queue_callback(\"coop_op_done\""));
+	CHECK(wp11_before(replay, "loading.done_loaded.replay(", "queue_callback(\"coop_op_done\""));
 	CHECK(std::regex_search(replay, std::regex(R"(queue_callback\("coop_op_done",\s*\{\s*script::cb_int\(s64\()" + rec + R"(\.origin\)\),\s*script::cb_int\(s64\()" +
 	                                    rec + R"(\.seq\)\),\s*answer\s*\}\))")));
 	CHECK(wp11_has(replay, "answer.s = " + rec + ".answer;"));
@@ -654,7 +847,7 @@ TEST(srv_ops_done_coop_stays_inert)
 	const std::string srv_mode = wp11_read(wp11_root() + "/gamedata/scripts/coop_srv_mode.script");
 	CHECK(wp11_before(srv_mode, "coop_mode.when_srv(function()", "RegisterScriptCallback(\"coop_op_done\""));
 	// the world's receiver runs in a world server's session only; the map server's replay on a map server's frame only
-	const std::string xfer = wp11_code(wp11_read(wp11_engine_src() + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
+	const std::string xfer = wp11_code(xfer_sources());
 	CHECK(wp11_has(wp11_body(xfer, "void", "client_replay_done"), "is_map_server()"));
 	CHECK(wp11_has(wp11_body(xfer, "void", "host_on_level_journal"), "mgr().is_host()"));
 }

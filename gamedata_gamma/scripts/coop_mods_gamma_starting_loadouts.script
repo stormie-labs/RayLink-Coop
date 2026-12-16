@@ -160,8 +160,11 @@ local function host_gs_pick(t, from)
 	local section, charge = entry[1] or "device_glowstick", tonumber(entry[2]) or 0
 	if charge <= 0.01 then return refuse("gs_pick", from, "burnt out") end
 	tbl[id] = nil
+	if not core.give(from, section, charge) then
+		tbl[id] = entry
+		return refuse("gs_pick", from, "could not return the glowstick")
+	end
 	alife_release_id(id)
-	core.give(from, section, charge)
 	st.gs_pick = st.gs_pick + 1
 end
 
@@ -177,6 +180,31 @@ local function client_gs_key(key)
 		local lamp = obj:get_hanging_lamp()
 		if not (lamp and lamp:is_on()) then return false end
 		core.to_host("gs_pick", { l = core.hid(obj:id()) })
+		return true
+	end)
+end
+
+-- A fast host can remove the detector before the last 200 ms of its HUD motion.
+-- The missing motion callback would leave the client with movement keys only.
+local function watch_throw(id, section)
+	local watch = rawget(_G, "coop_menu_watch")
+	local source = "zz_glowstick_mcm.script"
+	local token = watch and watch.movekeys_token and watch.movekeys_token(source)
+	if not token then return end
+	GS.throw_id = id
+	local due = time_global() + 750
+	RemoveTimeEvent(TAG, "throw_end")
+	CreateTimeEvent(TAG, "throw_end", 0.75, function()
+		if time_global() < due then return false end
+		if GS.throw_id ~= id then return true end
+		GS.throw_id = nil
+		if not core.live_player_mirror() or not db.actor or watch.movekeys_token(source) ~= token
+			or not game.only_movekeys_allowed() then return true end
+		if section and not level.object_by_id(id) and type(GS.mod.equip_next) == "function" then
+			GS.mod.equip_next(section)
+		else
+			game.only_allow_movekeys(false)
+		end
 		return true
 	end)
 end
@@ -199,6 +227,7 @@ local function install_glowsticks()
 			if not core.active() or coop_mode.writes(id) then return orig(id, throw, ...) end
 			if not coop_mode.is_player_mirror() then return end
 			local itm = id and level.object_by_id(id)
+			if throw and id then watch_throw(id, itm and itm:section()) end
 			if not itm or (not throw and itm:parent()) then return true end
 			local actor = db.actor
 			local ok, pos = pcall(function() return actor:bone_position(throw and "eye_left" or "bip01_l_hand") end)
@@ -216,6 +245,7 @@ local function install_glowsticks()
 				and section:find("glowstick", 1, true) and motion == "anm_throw_stick") or coop_mode.writes(item:id()) then
 				return orig(item, section, motion, ...)
 			end
+			if GS.throw_id == item:id() then GS.throw_id = nil end
 			-- Keep native hide/equip-next, but only the host may spend the source after creating its lamp.
 			-- Scope the override to this callback and this item; a failed/rejected request keeps the item.
 			local saved, release = rawget(m, "alife_release_id"), m.alife_release_id

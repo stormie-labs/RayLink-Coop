@@ -1,5 +1,6 @@
 """Exercise bounded frame recording, late GPU completion and parallel task ownership."""
 import csv
+import re
 import subprocess
 import sys
 
@@ -12,6 +13,16 @@ from native_slice import ROOT, build, definition, scratch
 pytestmark = pytest.mark.native
 
 DX12 = ROOT / "engine/src/Layers/xrRenderDX12"
+
+
+def test_scheduler_messages_are_not_frame_errors():
+    runner = (ROOT / "tools/stand/perf_frame_pair.ps1").read_text(encoding="utf-8-sig")
+    errors = re.compile(re.search(r"\$FrameError = '([^']+)'", runner)[1], re.I)
+    output = definition(ROOT / "engine/src/xrEngine", "inline void Save()")
+    messages = re.findall(r'Msg\("([^"]+peak [^"]+)"', output)
+    assert messages and errors.search("! [frame-probe] allocation failed")
+    for message in messages:
+        assert not errors.search(message), message
 
 
 def test_sun_call_boundaries():
@@ -53,6 +64,39 @@ def test_frame_trace():
             assert reader.fieldnames and len(set(reader.fieldnames)) == len(reader.fieldnames)
             rows = [{key: int(value) for key, value in row.items()} for row in reader]
         assert len(rows) == 3600
+        assert all(None not in row and len(row) == len(reader.fieldnames) for row in rows)
+        assert [rows[0][k] for k in ("focused", "cap_requested_fps", "cap_background_fps",
+                                     "cap_effective_fps", "cap_target_us", "cap_reason", "paused",
+                                     "menu_active")] == [0, 0, 60, 60, 16667, 2, 0, 0]
+        assert [rows[0]["camera_" + k] for k in ("valid", "yaw_mdeg", "pitch_mdeg", "fov_mdeg")] == [
+            1, 359000, -2500, 70000]
+        assert rows[1]["camera_valid"] == 0 and rows[1]["camera_yaw_mdeg"] == -1
+        assert [row["camera_turn_mdeg"] for row in rows[:5]] == [-1, -1, -1, 2000, 0]
+        for part in ("move", "render", "output", "join", "pre_render", "transforms", "bones", "game",
+                     "lua_gc", "opaque", "sun", "lights", "combine", "lights_emissive", "lights_normal",
+                     "lights_pending", "lights_volumetric_blur"):
+            assert rows[0][part + "_cycles"] >= 0
+        end = rows[0]["game_start"]
+        for key in ("game_hud", "game_sound", "game_scheduler", "game_parallel", "game_callbacks"):
+            assert end <= rows[0][key + "_start"] <= rows[0][key + "_end"] <= rows[0]["game_end"]
+            assert rows[0][key + "_tid"] == rows[0]["game_tid"]
+            assert rows[0][key + "_cycles"] >= 0
+            assert rows[1][key + "_start"] == rows[1][key + "_end"] == 0
+            assert rows[1][key + "_cycles"] == -1
+            end = rows[0][key + "_end"]
+        assert [rows[0]["scheduler_" + k] for k in (
+            "batch", "calls", "oldest_ms", "pending_ms", "ticks", "peak_ticks", "peak_index"
+        )] == [4, 3, 17, 9, 12, 8, 2]
+        assert rows[1]["scheduler_calls"] == rows[1]["scheduler_pending_ms"] == -1
+        assert rows[0]["scheduler_peak_binder_ticks"] == 6
+        assert rows[1]["scheduler_peak_binder_ticks"] == -1
+        assert rows[0]["bones_tid"] != rows[0]["tid"]
+        assert rows[0]["lights_normal_gpu_us"] == 0 and rows[1]["lights_normal_gpu_us"] == -1
+        assert rows[1]["lights_volumetric_blur_cycles"] == rows[1]["bones_cycles"] == -1
+        assert rows[0]["lua_gc_heap_begin_bytes"] == rows[0]["lua_gc_heap_end_bytes"] == 123456
+        assert rows[0]["lua_gc_step_budget"] == rows[0]["lua_gc_call_limit"] == -1
+        assert rows[0]["lua_gc_stop_reason"] == 1 and rows[0]["lua_gc_path"] == 1
+        assert rows[1]["lua_gc_stop_reason"] == 0
         assert rows[0]["move_client_receive_us"] >= 0
         assert rows[0]["move_game_events_us"] >= 0
         assert rows[0]["move_spawn_events_us"] == 0
@@ -63,6 +107,9 @@ def test_frame_trace():
         parts = ("move_scheduler_actor_rest_us", "move_scheduler_actor_binder_dispatch_us", "move_scheduler_other_us")
         assert all(rows[0][key] > 0 and rows[1][key] == -1 for key in parts)
         assert abs(sum(rows[0][key] for key in parts) - rows[0]["move_scheduler_us"]) <= 2
+        cycles = [rows[0][key[:-3] + "_cycles"] for key in parts]
+        assert min(cycles) >= 0 and sum(cycles) == rows[0]["move_scheduler_cycles"]
+        assert rows[0]["move_spawn_events_cycles"] == 0 and rows[1]["move_spawn_events_cycles"] == -1
         assert rows[1]["move_objects_us"] == rows[1]["move_scheduler_us"] == -1
         for field in ("client_receive", "game_events", "spawn_events", "level_inherited", "spawn_sort_wait", "spawn_sort"):
             assert rows[1][f"move_{field}_us"] == -1
@@ -384,6 +431,11 @@ int main() {
     { Span timer(a, Part::Render); }
     worker.join();
     assert(a->parts[int(Part::Bones)].thread != a->parts[int(Part::Render)].thread);
+    Interval migrated;
+    migrated.Start();
+    std::thread finish([&] { migrated.Stop(); });
+    finish.join();
+    assert(migrated.cycles == -1);
     assert(!c.End(10));
     auto* b = c.Begin();
     assert(b && b != a);
@@ -415,21 +467,38 @@ int main() {
         BeginFrame();
         auto* row = capture.Current();
         assert(row);
+        assert(activeGc.load() == &row->gc);
+        if (frame >= 3 && frame <= 5)
+            row->camera = coop::frame_probe::camera(frame == 3 ? 359.f : 1.f, 0.f, 70.f);
         if (frame == 1) {
+            row->camera = coop::frame_probe::camera(-1.f, -2.5f, 70.f);
+            row->cap = coop::frame_probe::pacing(false, 0, 60, 60, 0, 0, 1.f / 60);
+            std::thread bones([] { Span task(Part::Bones); });
+            { Span task(Part::PreRender); }
+            { Span task(Part::Transforms); }
+            { Span task(Part::Render); }
+            { Span task(Part::Output); }
+            bones.join();
+            using P = dx12::native::Pass;
+            for (auto pass : {P::Opaque, P::Lights, P::LightsEmissive, P::LightsNormal, P::LightsPending,
+                              P::LightsVolumetricBlur, P::Combine}) {
+                dx12::MarkPass(pass, true);
+                dx12::MarkPass(pass, false);
+            }
             Span move(Part::Move);
             auto& received = row->move[unsigned(MovePart::ClientReceive)];
             assert(!received.measured && receive() == 1 && received.measured);
             // Seed a known tick count so overwriting the first call fails even on a coarse clock.
             const UINT64 seed = UINT64{1} << 50;
-            received.Add(seed);
+            received.Add(seed, 0);
             assert(receive() == 1 && received.ticks >= seed);
             received.ticks -= seed;
             RL_MOVE_CALL(GameEvents, (void)0);
-            row->move[unsigned(MovePart::SpawnEvents)].Add(0);
+            row->move[unsigned(MovePart::SpawnEvents)].Add(0, 0);
             auto& wait = row->move[unsigned(MovePart::SpawnSortWait)];
             RL_MOVE_CALL(SpawnSortWait, (void)0);
             assert(wait.measured);
-            wait.Add(seed);
+            wait.Add(seed, 0);
             UINT64 stopped;
             {
                 MoveCall timer(MovePart::SpawnSortWait);
@@ -440,7 +509,7 @@ int main() {
             }
             assert(wait.ticks == stopped && stopped >= seed);
             wait.ticks -= seed;
-            row->move[unsigned(MovePart::SpawnSort)].Add(0);
+            row->move[unsigned(MovePart::SpawnSort)].Add(0, 0);
             RL_MOVE_CALL(LevelInherited, (void)0);
             LARGE_INTEGER before, after;
             QueryPerformanceCounter(&before);
@@ -475,7 +544,8 @@ int main() {
             Span gc(Part::LuaGC);
             for (int i = 0; i < 2; ++i) {
                 const int result = RL_LUA_STEP((Sleep(1), i));
-                assert(result == i && heapReads == 2*i);
+                assert(result == i && heapReads == 2 + 2*i);
+                if (!i) assert(row->gc.stop == coop::gc_trace::Stop::None);
             }
         }
         assert(!activeMove && receive() == 1);
@@ -485,11 +555,43 @@ int main() {
             gpu.markedUs = 4100;
             gpu.submission = frame - 1 + 100;
             gpu.us[unsigned(dx12::native::Pass::Sun)] = frame - 1;
+            gpu.us[unsigned(dx12::native::Pass::LightsNormal)] = frame == 2 ? 0 : -1;
             capture.Receive(pending, gpu);
         }
         pending = row->ticket;
         Queue(Part::Game);
-        { Span game(Part::Game); }
+        {
+            Span game(Part::Game);
+            if (frame == 1) {
+                { Span hud(Part::GameHud); }
+                { Span sound(Part::GameSound); }
+                {
+                    Span scheduler(Part::GameScheduler);
+                    assert(activeScheduler);
+                    activeScheduler->Batch(4, 17);
+                    activeScheduler->Update(10, 13, "first");
+                    activeScheduler->Update(15, 23, "peak", 6);
+                    activeScheduler->Update(24, 25, "last");
+                    assert(std::string(activeScheduler->name) == "peak");
+                    activeScheduler->Backlog(9);
+                }
+                assert(!activeScheduler);
+                SchedulerSample empty;
+                empty.Batch(0, 7);
+                empty.Backlog(7);
+                assert(empty.calls == 0 && empty.pending == 7 && empty.peakIndex == -1);
+                SchedulerSample delays;
+                delays.Batch(3, 0);
+                delays.Update(1, 4, "a\nb");
+                delays.Update(4, 7, nullptr, 3);
+                assert(delays.peakBinder == 0);
+                assert(delays.peakIndex == 1 && std::string(delays.name) == "a_b");
+                delays.Update(7, 11, std::string(256, 'x').c_str());
+                assert(std::string(delays.name).size() == 63 && delays.peakIndex == 3);
+                { Span parallel(Part::GameParallel); }
+                { Span callbacks(Part::GameCallbacks); }
+            }
+        }
         { Span limit(Part::Limit); }
         { Span join(Part::Join); }
         if (frame <= 2) {
@@ -513,6 +615,7 @@ int main() {
         sun.end = sun.start + 2;
         while (Now() < sun.end) SwitchToThread();
         EndFrame(frame);
+        assert(!activeGc.load());
     }
     for (unsigned i = 1; i <= 8; ++i) {
         BeginFrame();
@@ -546,7 +649,14 @@ static BOOL fakeCounter(LARGE_INTEGER* out) {
     return TRUE;
 }
 #define QueryPerformanceCounter fakeCounter
+static ULONG64 cycles;
+static BOOL fakeCycles(HANDLE, ULONG64* value) {
+    *value = (cycles += 17);
+    return TRUE;
+}
+#define QueryThreadCycleTime fakeCycles
 #include "frame_move_trace.h"
+#undef QueryThreadCycleTime
 #undef QueryPerformanceCounter
 
 static void check_scheduler_partition() {
@@ -557,7 +667,7 @@ static void check_scheduler_partition() {
     MoveTime times[unsigned(MovePart::Count)]{};
     activeMove = times;
     { MoveWork outside(MovePart::SchedulerActor, &a); }
-    assert(clockTick == 0 && dispatched == 1);
+    assert(clockTick == 0 && cycles == 0 && dispatched == 1);
     {
         MoveWork scheduler(MovePart::Scheduler);
         MoveWork actor(MovePart::SchedulerActor, &a);
@@ -578,6 +688,31 @@ static void check_scheduler_partition() {
     assert(times[unsigned(MovePart::SchedulerOther)].ticks == 2);
     assert(times[unsigned(MovePart::SchedulerActor)].ticks == 3);
     assert(times[unsigned(MovePart::SchedulerBinder)].ticks == 3);
+    assert(cycles == 170);
+    for (const auto& part : times)
+        if (part.measured) assert(part.cycles == 17 * static_cast<long long>(part.ticks));
+
+    assert(!DeferredUpdate::current);
+    {
+        DeferredUpdate update;
+        activeMove = times;
+        ActorBinderDispatch(&a, [&] {
+            ++dispatched;
+            ActorBinderDispatch(&b, [&] { ++dispatched; });
+        });
+        assert(update.binder == 1 && dispatched == 6);
+        {
+            DeferredUpdate child;
+            ActorBinderDispatch(&b, [&] { ++dispatched; });
+            assert(child.binder == 1 && update.binder == 1);
+        }
+        ActorBinderDispatch(&a, [&] { ++dispatched; });
+        assert(update.binder == 2 && dispatched == 8);
+        activeMove = nullptr;
+        ActorBinderDispatch(&a, [&] { ++dispatched; });
+        assert(update.binder == 3 && dispatched == 9);
+    }
+    assert(!DeferredUpdate::current);
 }
 
 static std::string calls;

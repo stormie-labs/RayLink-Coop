@@ -19,7 +19,7 @@
 	Deployable gun (itms_manager): there is no [deployable_mgun] in Anomaly or GAMMA, the use burns the item on any machine. It comes back.
 	Disassembly and addon detach in a box or a body (item_parts.disassembly_*, utils_item.detach_addon; by hand or a mod's)
 		a client takes the item into its own bag first (the host arbitrates the move), then the whole call runs on its own item:
-		parts and addons go into its bag, a detached gun goes back where it was. No events of their own.
+		identified yields go back to the source after the host accepts them. Detached addons stay with the player.
 	A window on a box: Anomaly searches in a Lua dialog, the engine's window that told the host (ReqContainer) never opens, so this file tells the
 	engine what the dialog shows (coop.search_window). The host then sends the contents, keeps a bag open and fires coop_on_container_opened:
 	an adapter that listens to container_opened (coop_mods_core.listen) runs its mod's roll for a client's box there.
@@ -431,8 +431,8 @@ end
 -- (refused on a client), gave the parts to its holder (a world spawn, refused) and cleared its parts table here, so the same
 -- gun stood there again with new parts each time; a detach took the addon off the client's copy only (the addon's spawn into
 -- the body was refused) and the host kept it on the gun (also armour of dead enemies and the Autolooter's strip). A client takes such an item first, the ordinary move the host arbitrates for any loot, and then runs
--- the whole call on it as on an item of its own bag, the path that works: the parts and the addon go into its bag (as a
--- field strip's parts do), the tool it holds wears, the release and the creates go through the host. A gun
+-- the whole call on it in its own bag. The release and creates go through the host. The delayed results with known ids
+-- go back to the original container through regular inventory transfers. A gun
 -- that had its addons taken off goes back where it was (the clone, when a scope variant was swapped). An item that is
 -- neither the player's nor in a box or a body (a living NPC's) is left alone and the player is told.
 -- The wrappers sit outermost, also over the wrappers addons put in at their first update (3DSS keeps a silencer's condition
@@ -485,7 +485,7 @@ local function item_tool(item)
 end
 
 -- The detached gun (or the clone that replaced it) goes back to the box or body once the host made it.
-local function give_back(ids, cid)
+local function give_back(ids, cid, source, yield_op)
 	local key = "back_" .. tostring(ids[1])
 	local deadline = time_global() + BACK_WAIT_MS
 	TK.backs[key] = cid
@@ -497,6 +497,15 @@ local function give_back(ids, cid)
 			ResetTimeEvent("coop_mods_take", key, 0.25)
 			return false
 		end
+		if source then
+			if not core.operation_target(source) then return done() end
+			if yield_op.offline and not level.object_by_id(yield_op.id) and time_global() < deadline then
+				ResetTimeEvent("coop_mods_take", key, 0.25)
+				return false
+			end
+			local live = core.operation_target(yield_op)
+			if not live or live:section() ~= yield_op.section then return done() end
+		end
 		local cont = level.object_by_id(cid)
 		if not (cont and db.actor) then return done() end -- the body is gone: the gun stays in the bag
 		for _, wid in ipairs(ids) do
@@ -504,6 +513,7 @@ local function give_back(ids, cid)
 			if w and core.actor_carries(wid) and in_bag(w) then
 				local lw = api and api.lease_waiting
 				local ok, waiting = pcall(function() return lw and lw(wid) end)
+				if source and (not ok or type(waiting) ~= "boolean" or (waiting and time_global() >= deadline)) then return done() end
 				if ok and waiting == true and time_global() < deadline then -- the host has not made the clone yet
 					ResetTimeEvent("coop_mods_take", key, 0.25)
 					return false
@@ -582,7 +592,7 @@ local function take_first(what, obj, back, call, final)
 		coop_economy_core.tip(core.text("st_coop_mods_take_none", "Co-op: only an item in your bag, a box or a body can be taken apart or stripped here."), 6000, "swiss_knife")
 		return
 	end
-	TK.jobs[id] = { what = what, cid = cont:id(), calls = { call }, back = back, final = final }
+	TK.jobs[id] = { what = what, cid = cont:id(), source = core.new_operation(cont:id()), calls = { call }, back = back, final = final }
 	cont:transfer_item(obj, db.actor)
 	take_wait(id)
 end
@@ -619,6 +629,53 @@ local function item_id(obj)
 	if obj and type(obj) ~= "number" and type(obj.id) == "function" then return obj:id() end
 end
 
+-- The host first accepts the player's own creates. Only return items allocated by this
+-- timer, never a similar item the player already carried.
+local function deliver_yields(source, timer, owner, list, ...)
+	if owner ~= 0 or type(list) ~= "table" then return timer(owner, list, ...) end
+	local wanted = {}
+	for _, sec in ipairs(list) do wanted[sec] = true end
+	local before = api.pending_creates()
+	local result = core.pack(timer(owner, list, ...))
+	for id in pairs(api.pending_creates()) do
+		if not before[id] then
+			local se = alife_object(id)
+			if se and wanted[se:section_name()] and core.actor_carries(id) then
+				local op = core.new_operation(id)
+				op.section = se:section_name()
+				-- The local spawn can still be queued. Only the very first spawn advances to this generation.
+				op.offline = not level.object_by_id(id)
+				if op.offline and op.generation then op.generation = op.generation + 1 end
+				give_back({ id }, source.id, source, op)
+			end
+		end
+	end
+	return unpack(result, 1, result.n)
+end
+
+local function with_return(source, orig, obj, ...)
+	local route = rawget(_G, "coop_route")
+	if not (api.pending_creates and route and route.with_timer) then return orig(obj, ...) end
+	local deadline
+	local function handle(timer, owner, list, ...)
+		-- An unleased create is forwarded without a local id. Wait for the whole batch
+		-- before touching it. After a prolonged outage preserve stock delivery together.
+		if owner == 0 and type(list) == "table" and api.lease_ids and api.lease_ids() < #list then
+			deadline = deadline or time_global() + BACK_WAIT_MS
+			if time_global() < deadline then return false end
+			return timer(owner, list, ...)
+		end
+		return deliver_yields(source, timer, owner, list, ...)
+	end
+	return route.with_timer(0, "delay_disassembly" .. obj:id(), handle, orig, obj, ...)
+end
+
+local function pool_empty()
+	if not (api.lease_ids and api.pending_creates and api.lease_ids() == 0) then return false end
+	coop_economy_core.tip(core.text("st_coop_mods_take_failed", "Co-op: could not take the item from the body or the box."), 6000, "swiss_knife")
+	return true
+end
+
 local function disassembly_wrapper(what)
 	return function(orig)
 		return function(obj, obj_d, ...)
@@ -626,9 +683,16 @@ local function disassembly_wrapper(what)
 			if not id or coop_mode.writes(id) then return orig(obj, obj_d, ...) end
 			if not (coop_mode.is_player_mirror() and db.actor) then return end
 			if core.actor_carries(id) then return orig(obj, obj_d, ...) end
+			if pool_empty() then return end
 			local tool = obj_d and obj_d:id()
 			local n, extra = select("#", ...), { ... }
-			return take_first(what, obj, false, function(item, job)
+			local function dismantle(item, job)
+				if pool_empty() then
+					local op = core.new_operation(item:id())
+					op.section = item:section()
+					give_back({ item:id() }, job.cid, job.source, op)
+					return
+				end
 				local d = tool and usable_tool(tool)
 				if tool and not d then d = usable_tool(item_tool(item)) end -- worn out or gone meanwhile: the next one
 				if tool and not d then
@@ -638,7 +702,15 @@ local function disassembly_wrapper(what)
 					return
 				end
 				if d and wears_out(d) then TK.spent[d:id()] = true end -- released by this use (utils_item.degrade)
-				orig(item, d, unpack(extra, 1, n))
+				with_return(job.source, orig, item, d, unpack(extra, 1, n))
+			end
+			return take_first(what, obj, false, function(item, job)
+				local state = rawget(_G, "coop_mods_item_state")
+				if not (state and state.with_parts) then return dismantle(item, job) end
+				local op = core.new_operation(item:id())
+				return state.with_parts(item, function(current)
+					if core.operation_target(op) and core.actor_carries(op.id) then dismantle(current, job) end
+				end)
 			end, true)
 		end
 	end

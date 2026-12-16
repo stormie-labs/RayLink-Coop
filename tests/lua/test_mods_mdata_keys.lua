@@ -1,7 +1,7 @@
 -- Item rider keys and world keys of mods: each adapter declares its own key, with the spelling and the presence test it
 -- had, at its game start, before the first load and inventory poll. Core (coop_economy_mdata) declares no mod's key and
 -- keeps only the stock stash book (player_created_stashes) as a world key, so the stock stashes travel without Hideout
--- Furniture. Mags Redux is in no build: no adapter registers its vest (carried_mags) or its magazine rider.
+-- Furniture. Mags Redux is optional in the G.A.M.M.A. profile.
 -- Roles: cooph, coopc (Co-op), srvw, srvm, srvc (Server), as tests\lua\support\stubs.lua ROLE_ANSWERS states them.
 MODE = "host"
 dofile("tests/lua/support/stubs_mods.lua")
@@ -76,8 +76,36 @@ for _, role in ipairs(ROLES) do
 	check(#declared == 0, role .. ": no 3DSS script, no key (" .. table.concat(declared, ", ") .. ")")
 end
 
--- Mags Redux: none of our adapters names its vest or its rider, and none looks up its scripts.
-print("== no Mags Redux")
+-- Only the optional adapter knows the two keys. An unrelated patch does not activate it.
+print("== optional Mags Redux")
+for _, role in ipairs(ROLES) do
+	for _, enabled in ipairs({ false, true }) do
+		local em, declared = boot(role, false)
+		local pdata = load_script("coop_mods_pdata")
+		local live = {}
+		local function load(m) live = m.mags_storage or {} end
+		magazine_binder = enabled and { load_state = load, set_data = function(id, v) live[id] = v end } or nil
+		mags_patches = {}
+		load_script("coop_mods_mags").on_game_start()
+		check(pdata.owns("carried_mags") == enabled, role .. ": personal list only with binder")
+		if enabled then
+			check(#declared == 1 and declared[1] == "mags_storage", role .. ": one rider")
+			check(live == alife_storage_manager.get_state().mags_storage, role .. ": new game linked")
+			local first = {}
+			pdata.apply_loaded(first)
+			load(first)
+			check(live == first.mags_storage and type(first.carried_mags) == "table",
+				role .. ": old save without keys shares the first changes")
+			local saved = { mags_storage = { [800] = { token = 37 } } }
+			pdata.apply_loaded(saved)
+			load(saved)
+			check(live[800].token == 37 and live ~= first.mags_storage, role .. ": reload keeps the new record")
+		else
+			check(#declared == 0, role .. ": patch alone declares nothing")
+		end
+		magazine_binder, mags_patches = nil, nil
+	end
+end
 local named = {}
 for _, n in ipairs(our_scripts("coop_mods_")) do
 	local path = our_file("scripts", n .. ".script")
@@ -85,11 +113,10 @@ for _, n in ipairs(our_scripts("coop_mods_")) do
 	local src = fh and fh:read("*a") or ""
 	if fh then fh:close() end
 	for _, word in ipairs({ "carried_mags", "mags_storage", "\"magazine_binder\"", "\"magazines\"", "mags_patches" }) do
-		if src:find(word, 1, true) then named[#named + 1] = n .. ": " .. word end
+		if n ~= "coop_mods_mags" and src:find(word, 1, true) then named[#named + 1] = n .. ": " .. word end
 	end
 end
-check(#named == 0, "no adapter serves Mags Redux (" .. table.concat(named, "; ") .. ")")
-check(our_file("scripts", "coop_mods_mags.script") == nil, "coop_mods_mags is gone")
+check(#named == 0, "no other adapter serves Mags Redux (" .. table.concat(named, "; ") .. ")")
 -- the route tables of the mods: the common one (the libraries) and G.A.M.M.A.'s (its mods' scripts, its set)
 local function route_table(name)
 	local route = our_file("configs", name)

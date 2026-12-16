@@ -21,6 +21,8 @@
 #include <vector>
 
 #include "coop_container_rules.h"
+#include "coop_ids.h"
+#include "coop_lua_errors.h"
 
 #define MASTER_GOLD // a release build: the stock "! ERROR" lines of cl_Process_Event are not compiled
 #define VERIFY(expr) \
@@ -70,6 +72,7 @@ template <class T> struct xr_vector : std::vector<T>
 {
 	using base = std::vector<T>;
 	using iterator = typename base::iterator;
+	using base::erase;
 	iterator erase(iterator it)
 	{
 		if (it == this->end())
@@ -86,19 +89,13 @@ template <class T, class U> T smart_cast(U* p)
 	return p ? dynamic_cast<T>(p) : nullptr;
 }
 
-enum : u16
-{
-	GE_OWNERSHIP_TAKE = 1,
-	GE_OWNERSHIP_REJECT,
-	GE_TRADE_BUY,
-	GE_TRADE_SELL,
-	GE_TRANSFER_AMMO,
-	GE_DESTROY,
-	GE_DESTROY_REJECT,
-};
+#include "xrMessages.h"
 
+constexpr u16 NO_ACTIVE_SLOT = 0;
 struct NET_Packet
 {
+	void write_start() { B.clear(); }
+	void read_start() { r_pos = 0; }
 	std::vector<u8> B;
 	u32 r_pos = 0;
 	void w_u16(u16 v)
@@ -131,6 +128,7 @@ struct shared_str
 };
 
 class CInventoryOwner;
+class CInventoryBox;
 
 class CObject
 {
@@ -155,6 +153,8 @@ public:
 	void setVisible(BOOL v) { m_visible = v != 0; }
 	void setEnabled(BOOL v) { m_enabled = v != 0; }
 	void SetTmpPreDestroy(bool b) { m_tmp_pre_destroy = b; }
+	virtual bool getDestroy() const { return false; }
+	virtual CInventoryBox* cast_inventory_box() { return nullptr; }
 	virtual CInventoryOwner* cast_inventory_owner() { return nullptr; }
 };
 
@@ -162,11 +162,13 @@ class CGameObject : public CObject
 {
 public:
 	std::vector<u16> heard; // the events this object's OnEvent got
+	bool m_bObjectRemoved = false;
 	virtual void OnEvent(NET_Packet& P, u16 type)
 	{
 		(void)P;
 		heard.push_back(type);
 	}
+	bool getDestroy() const { return false; }
 	void* lua_game_object() { return this; }
 	static void u_EventGen(NET_Packet& P, u32 type, u32 dest)
 	{
@@ -190,10 +192,10 @@ class CInventoryItem
 public:
 	virtual ~CInventoryItem() = default;
 	CInventory* m_pInventory = nullptr;
-	EItemPlaceType m_place = eItemPlaceUndefined;
+	struct { EItemPlaceType type = eItemPlaceUndefined; u16 slot_id = 0; } m_ItemCurrPlace;
 	u16 m_slot = 0;
 	CGameObject* m_object = nullptr;
-	EItemPlaceType CurrPlace() const { return m_place; }
+	EItemPlaceType CurrPlace() const { return m_ItemCurrPlace.type; }
 	u16 CurrSlot() const { return m_slot; }
 	CGameObject& object() const { return *m_object; }
 	float Weight() const { return 2.f; }
@@ -205,14 +207,20 @@ using TIItemContainer = xr_vector<PIItem>;
 class CInventory
 {
 public:
-	TIItemContainer m_all, m_ruck, m_belt;
-	std::vector<PIItem> m_slots = std::vector<PIItem>(14, nullptr);
+	TIItemContainer m_all, m_ruck, m_belt, m_activ_last_items;
+	CInventoryOwner* owner = nullptr;
+	CInventoryOwner* GetOwner() { return owner; }
+	struct Slot { PIItem m_pIItem = nullptr; };
+	std::vector<Slot> m_slots{14};
+	u16 m_iActiveSlot = 0, m_iNextActiveSlot = 0;
 	float m_fTotalWeight = -1.f;
 	int m_invalidated = 0;
 	int m_drops = 0;
 	bool m_drop_before_destroy = false, m_drop_no_shell = false;
+	u16 GetActiveSlot() const { return NO_ACTIVE_SLOT; }
+	u16 FirstSlot() const { return 1; }
 	u16 LastSlot() const { return 13; }
-	PIItem ItemFromSlot(u16 slot) const { return m_slots[slot]; }
+	PIItem ItemFromSlot(u16 slot) const { return m_slots[slot].m_pIItem; }
 	float CalcTotalWeight()
 	{
 		float weight = 0.f;
@@ -252,6 +260,7 @@ public:
 	virtual ~CInventoryOwner() = default;
 	CInventory* m_inventory = nullptr;
 	CInventory& inventory() { return *m_inventory; }
+	u16 object_id() const { return dynamic_cast<const CObject*>(this)->ID(); }
 	void OnEvent(NET_Packet&, u16) {}
 };
 
@@ -316,6 +325,7 @@ class CInventoryBox : public CGameObject
 public:
 	xr_vector<u16> m_items;
 	bool m_in_use = false;
+	CInventoryBox* cast_inventory_box() override { return this; }
 	void OnEvent(NET_Packet& P, u16 type) override;
 };
 
@@ -378,6 +388,9 @@ GameStub& Game()
 	return g_game;
 }
 
+struct { u32 dwFrame = 10; } Device;
+namespace coop::debug { bool on() { return true; } }
+namespace coop::world { struct Entity { u16 ID_Parent; }; Entity* server_entity(u16) { return nullptr; } }
 #include "container_reject.inc"
 
 // ---- the world of one scenario
@@ -559,7 +572,7 @@ struct TraderWorld
 		inv.m_all.push_back(&item);
 		inv.m_ruck.push_back(&item);
 		item.m_pInventory = &inv;
-		item.m_place = eItemPlaceRuck;
+		item.m_ItemCurrPlace.type = eItemPlaceRuck;
 		item.m_parent = &holder;
 	}
 };
@@ -613,11 +626,12 @@ struct DestroyWorld
 		item.m_id = kItem;
 		other.m_id = kOther;
 		owner.m_inventory = &inv;
+		inv.owner = &owner;
 		g_level.Objects.objects = {&owner, &item, &other};
 		inv.m_all.push_back(&other);
 		inv.m_ruck.push_back(&other);
 		other.m_pInventory = &inv;
-		other.m_place = eItemPlaceRuck;
+		other.m_ItemCurrPlace.type = eItemPlaceRuck;
 		item.m_pInventory = &inv;
 		inv.m_all.push_back(&item);
 	}
@@ -626,9 +640,10 @@ struct DestroyWorld
 void item_destroy_listed(EItemPlaceType place)
 {
 	DestroyWorld w;
-	w.item.m_place = place;
+	w.item.m_ItemCurrPlace.type = place;
 	(place == eItemPlaceRuck ? w.inv.m_ruck : w.inv.m_belt).push_back(&w.item);
 	w.item.net_Destroy();
+	check(w.inv.m_drops == 0, "direct destroy never calls DropItem");
 	check(!has(w.inv.m_all, &w.item) && !has(w.inv.m_ruck, &w.item) && !has(w.inv.m_belt, &w.item), "out of the lists");
 	check(has(w.inv.m_all, &w.other) && has(w.inv.m_ruck, &w.other), "the other item stays");
 	check(w.inv.m_fTotalWeight == 2.f && w.inv.m_invalidated == 1, "weight counted again, the state invalidated");
@@ -636,16 +651,37 @@ void item_destroy_listed(EItemPlaceType place)
 	check(plain_line("[coop] item "), "one plain log line");
 }
 
+// A second TAKE can leave the same address in a list twice. Losing the object
+// must also remove the second entry, before weight or an iterator reads it.
+void item_destroy_repeated(bool strict_ruck)
+{
+	DestroyWorld w;
+	w.item.m_ItemCurrPlace.type = eItemPlaceRuck;
+	w.inv.m_all.insert(w.inv.m_all.begin(), &w.item);
+	w.inv.m_ruck.push_back(&w.item);
+	if (strict_ruck)
+		w.inv.m_ruck.insert(w.inv.m_ruck.begin(), &w.item);
+	w.item.net_Destroy();
+	check(w.inv.m_drops == 0, "direct destroy never calls DropItem");
+	check(!has(w.inv.m_all, &w.item), "inventory still exposes a destroyed item");
+	check(!has(w.inv.m_ruck, &w.item), "ruck still exposes a destroyed item");
+	check(w.inv.m_all.size() == 1 && w.inv.m_ruck.size() == 1 && w.inv.m_all.front() == &w.other &&
+	    w.inv.m_ruck.front() == &w.other, "only the other item stays");
+	check(w.inv.m_fTotalWeight == 2.f && w.inv.m_invalidated == 1, "weight excludes all stale entries");
+	check(plain_line("[coop] item ") && g_log.front().find("repeated") != std::string::npos, "identify repeated entries");
+}
+
 void item_destroy_slot()
 {
 	DestroyWorld w;
-	w.item.m_place = eItemPlaceSlot;
+	w.item.m_ItemCurrPlace.type = eItemPlaceSlot;
 	w.item.m_slot = 3;
-	w.inv.m_slots[3] = &w.item;
+	w.inv.m_slots[3].m_pIItem = &w.item;
 	w.item.net_Destroy();
+	check(w.inv.m_drops == 0, "direct destroy never calls DropItem");
 	check(!has(w.inv.m_all, &w.item), "out of the inventory's list");
-	check(w.inv.ItemFromSlot(3) == &w.item, "the slot only the inventory's own code clears");
-	check(w.item.m_pInventory == &w.inv, "the item keeps naming the inventory its slot belongs to");
+	check(!w.inv.ItemFromSlot(3), "physical slot released without a drop");
+	check(!w.item.m_pInventory, "slot no longer holds the item");
 	check(plain_line("[coop] item ") && g_log.front().find("slot") != std::string::npos, "one plain log line names the slot");
 }
 
@@ -653,9 +689,10 @@ void item_destroy_owner_gone()
 {
 	DestroyWorld w;
 	g_level.Objects.objects = {&w.item, &w.other}; // the owner went first: its inventory is not read
-	w.item.m_place = eItemPlaceRuck;
+	w.item.m_ItemCurrPlace.type = eItemPlaceRuck;
 	w.inv.m_ruck.push_back(&w.item);
 	w.item.net_Destroy();
+	check(w.inv.m_drops == 0, "direct destroy never calls DropItem");
 	check(has(w.inv.m_all, &w.item) && has(w.inv.m_ruck, &w.item), "nothing changes in a holder that is gone");
 	check(w.inv.m_invalidated == 0 && w.item.m_pInventory == &w.inv, "stock");
 	check(g_log.empty(), "no log line");
@@ -665,8 +702,9 @@ void item_destroy_let_go()
 {
 	DestroyWorld w;
 	w.inv.m_all.erase(std::find(w.inv.m_all.begin(), w.inv.m_all.end(), &w.item)); // its holder let it go already
-	w.item.m_place = eItemPlaceRuck;
+	w.item.m_ItemCurrPlace.type = eItemPlaceRuck;
 	w.item.net_Destroy();
+	check(w.inv.m_drops == 0, "direct destroy never calls DropItem");
 	check(w.inv.m_invalidated == 0 && w.item.m_pInventory == &w.inv, "stock: nothing to take out");
 	check(g_log.empty(), "no log line");
 }
@@ -677,6 +715,7 @@ void item_destroy_no_inventory()
 	w.inv.m_all.erase(std::find(w.inv.m_all.begin(), w.inv.m_all.end(), &w.item));
 	w.item.m_pInventory = nullptr;
 	w.item.net_Destroy();
+	check(w.inv.m_drops == 0, "direct destroy never calls DropItem");
 	check(w.inv.m_invalidated == 0 && g_log.empty(), "an item without an inventory: stock");
 }
 } // namespace
@@ -723,6 +762,10 @@ int main(int argc, char** argv)
 		item_destroy_listed(eItemPlaceRuck);
 	else if (s == "item-destroy-belt")
 		item_destroy_listed(eItemPlaceBelt);
+	else if (s == "repeated-all-ruck")
+		item_destroy_repeated(true);
+	else if (s == "repeated-all")
+		item_destroy_repeated(false);
 	else if (s == "item-destroy-slot")
 		item_destroy_slot();
 	else if (s == "item-destroy-owner-gone")

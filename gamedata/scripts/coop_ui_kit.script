@@ -159,6 +159,30 @@ function UI:load_image(w, tex, fallback)
 	return texture_size(w, fallback)
 end
 
+function UI:map_marker(m, items)
+	local edge = self:box(m, 0, 0, 20, 20, "bullet_fill", "coop_menu_dot", items)
+	local pin = self:box(m, 0, 0, 14, 14, "accent", "coop_menu_dot", items)
+	return { edge = edge, pin = pin }
+end
+
+-- Neighbouring saves share a texture but not its crop. Reposition both parts of the marker on every selection.
+function UI:preview(thumb, marker, tw, th, tex, x, y, w, h, u, v)
+	local B, art = self.T.layout.timeline, self.T.art
+	local width = B.item_w - 2 * B.row_pad
+	thumb:SetTextureColor(self:color("white", tex and 1 or 0))
+	marker.edge:Show(x ~= nil)
+	marker.pin:Show(x ~= nil)
+	if x then
+		thumb:SetTextureRect(Frect():set(x * tw, y * th, (x + w) * tw, (y + h) * th))
+		local px = B.row_pad + math.max(10, math.min(width - 10, u * width))
+		local py = B.more_gap + math.max(10, math.min(B.thumb_h - 10, v * B.thumb_h))
+		self:place(marker.edge, px - 10, py - 10, 20, 20)
+		self:place(marker.pin, px - 7, py - 7, 14, 14)
+	elseif tex then
+		thumb:SetTextureRect(Frect():set(coop_menu_kit.cover(tw, th, art.area, width / B.thumb_h, art.thumb_pos.x, art.thumb_pos.y)))
+	end
+end
+
 function UI:full_box(role, tex)
 	local b = self.xml:InitStatic("tpl_box", self.parent or self.window)
 	if tex then

@@ -19,5 +19,6 @@ inline constexpr int kLimit = 4;
 inline const char* kName = "stamp";
 static const int kSize = 2;
 inline int stamp_of() { return 1; }
+struct Frame { inline static thread_local const Frame* top = nullptr; };
 extern int g_outside;
 }

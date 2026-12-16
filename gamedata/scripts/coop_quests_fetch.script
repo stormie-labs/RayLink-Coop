@@ -454,6 +454,21 @@ end
 -- neither chooses them again (a moved item is still in its holder's inventory until the move lands) nor takes them.
 local reserved = {}
 
+-- A client's turn-in briefly moves his items through the host's actor. Only the arrival of that
+-- exact object is silent. The rest of the pickup callback still runs, including other mods.
+local function pickup_sound(orig)
+	return function(item, ...)
+		local id = item and item:id()
+		local ho = reserved[id]
+		local op = ho and ho.arrivals[id]
+		if op and ho.expect[id] and item:section() == ho.sec and coop_mods_core.operation_target(op) then
+			ho.arrivals[id] = nil
+			return
+		end
+		return orig(item, ...)
+	end
+end
+
 local function reserve(ho, id, how)
 	reserved[id] = ho
 	ho.take[id] = how
@@ -552,6 +567,7 @@ local function move_from(h, ho, left)
 				reserved[id] = ho
 				ho.expect[id] = owner_of(h)
 				ho.from[id] = h.peer
+				if ho.peer and coop_mode.actor_is_player() then ho.arrivals[id] = coop_mods_core.new_operation(id) end
 			end
 		end
 	end
@@ -568,7 +584,7 @@ local function gather(ho, need)
 	local sec = ho.sec
 	local left = need
 	ho.take, ho.expect, ho.respawn, ho.seen, ho.scan_at = {}, {}, 0, {}, 0
-	ho.from, ho.remade, ho.visited = {}, {}, {}
+	ho.from, ho.remade, ho.visited, ho.arrivals = {}, {}, {}, {}
 	unreserve(nil)
 	local list = holders(live_peer(ho.char) or ho.peer)
 	local min_cond, multi = MIN_COND[ho.task], multi_of(sec)
@@ -909,6 +925,10 @@ local function install()
 	if not coop_util.module("tasks_fetch") then return end -- the mod is not in this build: nothing to do
 	local xe = rawget(_G, "xr_effects") or xr_effects
 	coop_mods_core.wrap(xe, "fetch_reward_and_remove", "tasks_fetch.fetch_reward_and_remove (coop_quests_fetch)", make_handover)
+	local items = coop_util.module("itms_manager")
+	if not coop_mods_core.wrap(items, "play_item_sound", "itms_manager.play_item_sound (coop_quests_fetch)", pickup_sound) then
+		coop_mods_core.log(TAG, "! pickup sound unavailable: a guest hand-over may be audible on the host")
+	end
 	local route = coop_util.module("coop_route")
 	if route and type(route.every) == "function" then
 		route.every(SCAN_MS, return_late, function() return late_n > 0 end)

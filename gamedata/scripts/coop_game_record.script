@@ -98,6 +98,10 @@ end
 local function clean_at(a)
 	if type(a) ~= "table" then return nil end
 	local out = { level = string_or(a.level, nil), game_time = string_or(a.game_time, nil), real_time = whole(a.real_time) }
+	if out.level then
+		if whole(a.x) and whole(a.z) then out.x, out.z = a.x, a.z end
+		if type(a.poi) == "string" and #a.poi <= 96 and a.poi:match("^[%w_]+$") then out.poi = a.poi end
+	end
 	if type(a.players) == "table" then
 		local list = {}
 		for _, nick in ipairs(a.players) do

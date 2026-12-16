@@ -86,16 +86,12 @@ local function make_world(set, machine, cvar, saved, level_name)
 	end
 	w.alife_storage_manager = { get_state = function() return w.state end }
 	w.ini_file_ex = {
-		collect_section = function(self, section)
-			local result = {}
-			for k, v in pairs(self.data[section] or {}) do result[k] = v end
-			return result
-		end,
 		r_value = function(self, section, key) return (self.data[section] or {})[key] end,
 		w_value = function(self, section, key, value) self.data[section][key] = value end,
 		save = function() end,
 	}
 	w.axr_main = { config = setmetatable({ data = { options = {}, mcm = {} } }, { __index = w.ini_file_ex }) }
+	dofile("tests/lua/support/settings_ini.lua")(w.axr_main.config, w.axr_main.config.data)
 
 	load_script(w, "coop_util")
 	local facade = load_script(w, "coop_mode")
@@ -108,8 +104,11 @@ local function make_world(set, machine, cvar, saved, level_name)
 	end
 	modes.install(facade, set, answers)
 	load_script(w, "coop_mods_core")
+	load_script(w, "coop_settings_snapshot")
 	load_script(w, "coop_option_class")
+	load_script(w, "coop_option_values")
 	load_script(w, "coop_option_choice")
+	load_script(w, "coop_option_defaults")
 	load_script(w, "coop_settings").on_game_start()
 	local adapter = load_script(w, "coop_settings_cvars", true)
 	if adapter then adapter.on_game_start() end

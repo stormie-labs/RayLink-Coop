@@ -361,21 +361,22 @@ void expect_reject(Node& host, Node& cl, uint16_t port, RejectReason reason)
 }
 } // namespace
 
-TEST(reject_protocol_mismatch_raw_client)
+static void check_protocol_reject(SessionMode mode, uint32_t version, uint16_t port)
 {
-	Node host("Boss", t::port(37003));
-	std::string err;
-	host.cfg.mode = SessionMode::Coop;
-	REQUIRE(host.host(&err));
+	Node host("Boss", port);
+	host.cfg.mode = mode;
+	host.cfg.host_plays = mode == SessionMode::Coop;
+	REQUIRE(host.host());
 	RawPeer raw;
-	REQUIRE(raw_join(raw, host, t::port(37003), 999));
+	REQUIRE(raw_join(raw, host, port, version));
 	const RawPeer::Message* rj = raw.find(Msg::Reject);
 	REQUIRE(rj != nullptr);
 	RejectMsg rm;
 	Reader r(rj->payload.data(), rj->payload.size());
 	REQUIRE(rm.read(r));
 	CHECK(rm.reason == RejectReason::ProtocolMismatch);
-	CHECK(rm.text.find("999") != std::string::npos);
+	CHECK(rm.text.find("version " + std::to_string(kProtocolVersion)) != std::string::npos);
+	CHECK(rm.text.find("version " + std::to_string(version)) != std::string::npos);
 	CHECK(raw.find(Msg::Welcome) == nullptr);
 	// The host closes the connection after a reject.
 	CHECK(t::pump_until({&host.s}, 5000, [&] {
@@ -383,6 +384,11 @@ TEST(reject_protocol_mismatch_raw_client)
 		return raw.disconnected;
 	}));
 	CHECK(host.s.peers().empty());
+}
+
+TEST(reject_protocol_mismatch_raw_client)
+{
+	check_protocol_reject(SessionMode::Coop, 999, t::port(37003));
 }
 
 TEST(reject_build_mismatch)
@@ -1608,24 +1614,11 @@ TEST(mode_is_known_before_the_first_game_handler)
 	CHECK(in_handler == SessionMode::Server);
 }
 
-TEST(mode_protocol_32_client_is_refused)
+TEST(mode_protocol_pre_barrier_clients_are_refused)
 {
-	Node host("Boss", t::port(37955));
-	host.cfg.mode = SessionMode::Coop;
-	std::string err;
-	REQUIRE(host.host(&err));
-	RawPeer raw;
-	REQUIRE(raw_join(raw, host, t::port(37955), 32));
-	const RawPeer::Message* rj = raw.find(Msg::Reject);
-	REQUIRE(rj != nullptr);
-	RejectMsg rm;
-	Reader r(rj->payload.data(), rj->payload.size());
-	REQUIRE(rm.read(r));
-	CHECK(rm.reason == RejectReason::ProtocolMismatch);
-	CHECK(rm.text.find("version " + std::to_string(kProtocolVersion)) != std::string::npos); // the host reports its own protocol version
-	CHECK(rm.text.find("version 32") != std::string::npos);
-	CHECK(raw.find(Msg::Welcome) == nullptr);
-	CHECK(host.s.peers().empty());
+	for (auto mode : {SessionMode::Coop, SessionMode::Server})
+		for (auto version : {32u, 40u})
+			check_protocol_reject(mode, version, t::port(37955));
 }
 
 TEST(mode_protocol_32_host_welcome_is_refused)

@@ -47,7 +47,7 @@ def test_premise_every_live_npc_spawns_in_death_init():
 def test_drive_mirror_goes_through_the_rules_with_and_without_a_snapshot():
     src = entities_source()
     drive = between(src, "bool drive_mirror(CGameObject* obj, mirror_pose::Book& book)", "\nvoid frame()")
-    none = between(drive, "if (it == g_tracks.end() || !interpolate(", "return false;")
+    none = between(drive, "if (it == g_tracks.end() || !show_motion(it->second, now, s))", "return false;")
     assert "drive_parts(obj, ka, book, nullptr, track, now);" in none
     assert "watch_pose(obj, ka, book, track, nullptr, now);" in none
     assert "drive_parts(obj, ka, book, s.sample, &track, now);" in drive

@@ -116,6 +116,16 @@ local function install_mtop()
 			register_card_toggle(self, self.check_increasing, "coop_settings_increasing", "card_game_21_increasing")
 		end
 	end)
+	-- The result button stays enabled until the dialog closes. Only the first
+	-- click of a finished round may change the balance or show its result.
+	coop_mods_core.wrap(m.card_game_21_point, "btn_continue_game", "settings.mtop.result", function(orig)
+		return function(self, ...)
+			if coop_mods_core.active() and (m.card_game_21_stage ~= "end_game" or m.card_game_21_show_winner ~= "hide") then
+				return
+			end
+			return orig(self, ...)
+		end
+	end)
 	installed.mtop = true
 end
 

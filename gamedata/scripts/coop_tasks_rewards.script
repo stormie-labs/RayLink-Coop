@@ -355,9 +355,16 @@ end
 -- engine task (self.t); task_complete keeps answering "complete" for such a record (last_check_task stays). The stock end lets go
 -- of the engine task only after on_complete, so an effect that raises there left a record that ended - and paid all of on_complete
 -- - again on every later move of its target. Keyed by the record: a new give makes a new record, which ends as usual. Weak keys:
--- a record the stock drops is forgotten, and a load builds new records that hold no engine task.
+-- a record the stock drops is forgotten. A reload builds new records, including completed tasks waiting out a repeat timeout.
 local ended = setmetatable({}, { __mode = "k" })
 local ends_again = 0
+
+-- The stock task manager saves this cooldown even after releasing the engine task.
+-- A stale completion must not pay the reloaded record. A fresh offer starts at stage zero.
+local function has_ended(record)
+	return ended[record] or (record.stage == 255 and record.timeout ~= nil
+		and (record.status == "completed" or record.status == "fail"))
+end
 
 -- The record lets go of the engine task, as the stock end does: check_task then finds no task in progress and moves no spot.
 local function let_go(rtask)
@@ -372,7 +379,7 @@ function host_task_callback(orig, tsk, state)
 	do
 		local tm = tmgr()
 		local rtask = tm and tm.task_info and tm.task_info[id]
-		if is_task(rtask) and ended[rtask] then
+		if is_task(rtask) and has_ended(rtask) then
 			ends_again = ends_again + 1
 			if ends_again <= 10 or ends_again % 100 == 0 then
 				log("! task '%s' came back to progress after its end: not ended again (%d so far)", id, ends_again)
@@ -442,6 +449,12 @@ function host_task_callback(orig, tsk, state)
 	local function stock_end(...)
 		entered = true
 		if is_task(rtask) then ended[rtask] = true end
+		-- The condlist and follow-up give have their own protected calls. Trace there before
+		-- unwinding, keeping this boundary responsible for task cleanup and the single payment.
+		if id == "turn_off_brain_scorcher" or id == "lttz_ll_turn_off_brain_scorcher" or id == "lttz_ll_visit_beard" then
+			local trace = rawget(_G, "coop_debug_story")
+			if trace and trace.enabled then return trace.completion(qc, id, state, rcpt, orig, ...) end
+		end
 		return orig(...)
 	end
 	local ok, err

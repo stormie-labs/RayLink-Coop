@@ -379,6 +379,18 @@ local function remember(w, fu, d, script, callback)
 	counts[d] = counts[d] + 1
 end
 
+-- A playing host also runs the stock stash callback. A script can announce a take
+-- even when its synchronous transfer was refused. Only the server parent confirms it.
+local function stock_box_take(handler)
+	return function(box, item, ...)
+		if api.is_active() then
+			local se = item and alife_object(item:id())
+			if not (se and db.actor and se.parent_id == db.actor:id()) then return end
+		end
+		return handler(box, item, ...)
+	end
+end
+
 -- The object to register instead of the handler fu of callback `name` (fu itself if it cannot be routed).
 local function wrap_entry(name, fu)
 	if wrappers[fu] then return fu end
@@ -399,7 +411,8 @@ local function wrap_entry(name, fu)
 	if not d then return fu end
 	handler_dom[f] = d
 	if tf == "function" then
-		w = guard(fu, d, script, name, nil, nil)
+		local stash = name == "actor_on_item_take_from_box" and script == "treasure_manager"
+		w = guard(stash and stock_box_take(fu) or fu, d, script, name, nil, nil)
 	else
 		local g = guard(function(...)
 			local mm = fu[name]
@@ -549,12 +562,33 @@ local function wrap_time_event(f, event_id)
 	return w
 end
 
+-- A synchronous operation can attach its result handler to the single delayed action it
+-- starts. Keep the timer's normal routing decision, including for shared callback functions.
+local timer_call
+
+local function finish_call(previous, ok, ...)
+	timer_call = previous
+	if not ok then error((...), 0) end
+	return ...
+end
+
+function with_timer(event, action, handle, f, ...)
+	local previous = timer_call
+	timer_call = { event = event, action = action, handle = handle }
+	return finish_call(previous, pcall(f, ...))
+end
+
 local function wrap_time_event_registrar(create)
 	local w = te_registrars[create]
 	if not w then
 		w = function(ev_id, act_id, timer, f, ...)
 			if type(f) == "function" and not wrappers[f] then
 				f = wrap_time_event(f, ev_id) or f
+			end
+			if timer_call and timer_call.event == ev_id and timer_call.action == act_id and type(f) == "function" then
+				local handle, run = timer_call.handle, f
+				timer_call = nil
+				f = function(...) return handle(run, ...) end
 			end
 			return create(ev_id, act_id, timer, f, ...)
 		end

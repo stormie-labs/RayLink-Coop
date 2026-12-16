@@ -5,6 +5,7 @@
 dofile("tests/lua/support/menu_stubs.lua")
 local CFG = config_stub()
 axr_main = { config = CFG }
+load_module("coop_debug_layout")
 local dui = load_module("coop_debug_ui")
 
 local function count()

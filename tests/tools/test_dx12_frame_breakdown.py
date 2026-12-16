@@ -642,3 +642,580 @@ def test_wall_time_rank_keeps_waits_and_unknown_out_of_top_three():
     assert report["typical"]["frames"] == 20
     assert report["longest_1pct"]["frames"] == 1
     assert report["longest_1pct"]["unknown_us"]["unmarked"] > report["typical"]["unknown_us"]["unmarked"]
+
+
+# Frames of the shared GC measurer at 10 MHz: Move, Game (its own thread), the other tasks and render before the join.
+GC_HZ = 10_000_000
+GC_UNMEASURED = dict(
+    lua_gc_steps=0, lua_gc_steps_us=0, lua_gc_step_max_us=0, lua_gc_peak_start=0, lua_gc_peak_end=0, lua_gc_peak_step=0,
+    lua_gc_cycle_start=0, lua_gc_cycle_end=0, lua_gc_cycle_bytes=-1, lua_gc_path=0, lua_gc_step_budget=-1,
+    lua_gc_call_limit=-1, lua_gc_step_tid=0, lua_gc_steps_cycles=-1, lua_gc_peak_cycles=-1, lua_gc_completed_cycles=0,
+    lua_gc_heap_begin_bytes=-1, lua_gc_heap_end_bytes=-1, lua_gc_last_start=0, lua_gc_last_end=0, lua_gc_stop_reason=0)
+
+
+def gc_frame(i):
+    start = i * 200000 + 1
+    join = start + 50000
+    row = dict(frame=i, hz=GC_HZ, start=start, end=start + 120000, tid=1, fence=i + 1, marked_gpu_us=6500,
+               fence_wait_total_us=10 * i, join_start=join, join_end=join + 300,
+               move_start=start + 100, move_end=start + 5000, render_start=start + 10000, render_end=start + 40000)
+    for name in ("output", "sound", "static", "dynamic", "portal", "sun", "combine"):
+        row[name + "_start"] = row[name + "_end"] = 0
+    for name, tid in (("game", 3), ("bones", 2), ("pre_render", 2), ("transforms", 2), ("lua_gc", 4)):
+        row.update({name + "_queue": start + 5100, name + "_start": start + 5200, name + "_end": start + 9000,
+                    name + "_tid": tid})
+    row.update(GC_UNMEASURED)
+    return row
+
+
+def parallel_calls(row, steps, peak, last, peak_step, stop, completed=0, limit=25, other_ticks=10):
+    """Each unmarked step lasts other_ticks. The exporter rounds once, after summing QPC ticks."""
+    ticks = peak[1] - peak[0] + (steps - 1) * other_ticks
+    if peak_step != steps:
+        ticks += last[1] - last[0] - other_ticks
+    row.update(lua_gc_steps=steps, lua_gc_steps_us=round(ticks * 1_000_000 / row["hz"]),
+               lua_gc_step_max_us=round((peak[1] - peak[0]) / 10), lua_gc_peak_start=peak[0], lua_gc_peak_end=peak[1],
+               lua_gc_peak_step=peak_step, lua_gc_path=1, lua_gc_step_budget=75, lua_gc_call_limit=limit,
+               lua_gc_step_tid=row["lua_gc_tid"], lua_gc_steps_cycles=900000, lua_gc_peak_cycles=800000,
+               lua_gc_completed_cycles=completed, lua_gc_heap_begin_bytes=1000, lua_gc_heap_end_bytes=1500,
+               lua_gc_last_start=last[0], lua_gc_last_end=last[1], lua_gc_stop_reason=stop)
+    if completed:
+        row.update(lua_gc_cycle_start=last[0], lua_gc_cycle_end=last[1], lua_gc_cycle_bytes=1500)
+    return row
+
+
+def control_frame(row):
+    """Frame 121953: Game ended 3.5396 ms before the join, the longest call began 1.2015 ms before it and ended
+    6.6118 ms into it, the GC task ended at 6.6124 ms and the main thread left the join at 6.6631 ms."""
+    join = row["join_start"]
+    row.update(join_end=join + 66631, game_end=join - 35396, lua_gc_start=join - 20000, lua_gc_end=join + 66124)
+    return parallel_calls(row, 22, (join - 12015, join + 66118), (join + 66118, join + 66123), 21, stop=3)
+
+
+def strip_context(rows):
+    for row in rows:
+        for key in GC_UNMEASURED:
+            if key.startswith("lua_gc_") and key not in (
+                    "lua_gc_steps", "lua_gc_steps_us", "lua_gc_step_max_us", "lua_gc_peak_start", "lua_gc_peak_end",
+                    "lua_gc_peak_step", "lua_gc_cycle_start", "lua_gc_cycle_end", "lua_gc_cycle_bytes"):
+                del row[key]
+    return rows
+
+
+def test_gc_join_measures_reproduce_the_control_frame_and_old_traces():
+    from dx12_trace_summary import summarize
+
+    rows = [gc_frame(i) for i in range(101)]
+    control_frame(rows[50])
+    timing = summarize(rows[50], None)
+    assert timing["join_us"] == 6663.1
+    assert timing["lua_gc_join_overlap_us"] == 6612.4
+    assert timing["lua_gc_peak_join_us"] == 6611.8
+    assert timing["lua_gc_last_join_us"] == 0.5
+    assert timing["lua_gc_after_others_us"] == 6612.4
+    assert timing["join_after_last_us"] == 50.7
+    assert (timing["lua_gc_path"], timing["lua_gc_owner"], timing["lua_gc_stop_reason"]) == ("parallel", "lua_gc", "render_end")
+    report = rank_windows(rows)["gc_join"]
+    expected = dict(join_us=(6663.1, 101), task_us=(6612.4, 101), peak_us=(6611.8, 1), last_us=(0.5, 1),
+                    gc_after_others_us=(6612.4, 101), after_tasks_us=(50.7, 101))
+    for name, (maximum, frames) in expected.items():
+        measure = report[name]
+        assert measure["frames"] == frames
+        assert measure["maximum_us"] == pytest.approx(maximum)
+        assert measure["peak_frame"] == 50 or name in ("last_us", "after_tasks_us")
+    assert report["join_us"]["frames_at_least"] == {"1ms": 1, "3ms": 1, "5ms": 1}
+    assert report["peak_us"]["frames_at_least"] == {"1ms": 1, "3ms": 1, "5ms": 1}
+    assert report["last_us"]["frames_at_least"] == {"1ms": 0, "3ms": 0, "5ms": 0}
+    # An old trace has no last call: that measure is unknown, never zero, and the rest stays the same.
+    old = rank_windows(strip_context(rows))
+    assert old["gc_join"]["last_us"]["frames"] == 0 and old["gc_join"]["last_us"]["maximum_us"] is None
+    for name in ("join_us", "task_us", "peak_us", "gc_after_others_us", "after_tasks_us"):
+        assert old["gc_join"][name] == report[name]
+    assert "lua_gc_path" not in summarize(rows[50], None)
+    groups = {(g["path"], g["budget"]): g for g in old["gc_paths"]["groups"]}
+    assert set(groups) == {("parallel", None), ("unmeasured", None)}
+    assert groups[("parallel", None)]["calls"] == 22 and groups[("unmeasured", None)]["calls"] == 0
+    assert groups[("unmeasured", None)]["frame_max_step"]["frames"] == 0
+
+
+def test_regular_step_inside_move_or_game_is_owned_and_never_counted_twice():
+    from dx12_trace_summary import gc_join_split, summarize
+
+    rows = [gc_frame(i) for i in range(101)]
+    for row in rows:
+        for field in ("queue", "start", "end", "tid"):
+            row["lua_gc_" + field] = 0  # the parallel switch is off: no GC task
+    plain = [dict(row) for row in rows]
+
+    def regular(row, call, tid, completed=0):
+        row.update(lua_gc_steps=1, lua_gc_steps_us=round((call[1] - call[0]) / 10),
+                   lua_gc_step_max_us=round((call[1] - call[0]) / 10), lua_gc_peak_start=call[0],
+                   lua_gc_peak_end=call[1], lua_gc_peak_step=1, lua_gc_path=2, lua_gc_step_budget=718,
+                   lua_gc_step_tid=tid, lua_gc_steps_cycles=5000, lua_gc_peak_cycles=5000,
+                   lua_gc_completed_cycles=completed, lua_gc_heap_begin_bytes=2000, lua_gc_heap_end_bytes=1800,
+                   lua_gc_last_start=call[0], lua_gc_last_end=call[1], lua_gc_stop_reason=4)
+        if completed:
+            row.update(lua_gc_cycle_start=call[0], lua_gc_cycle_end=call[1], lua_gc_cycle_bytes=1800)
+        return row
+
+    in_move = regular(rows[10], (rows[10]["start"] + 1000, rows[10]["start"] + 3000), 1, completed=1)
+    in_game = regular(rows[11], (rows[11]["start"] + 5300, rows[11]["start"] + 6000), 3)
+    assert summarize(in_move, None)["lua_gc_owner"] == "move"
+    assert summarize(in_game, None)["lua_gc_owner"] == "game"
+    assert summarize(in_move, None)["lua_gc_cycle_bytes"] == 1800
+    for row, base in ((in_move, plain[10]), (in_game, plain[11])):
+        assert breakdown(row) == breakdown(base)
+        split = gc_join_split(row)
+        assert split["task"] is None and split["gc_after_others"] is None
+        assert split["after_tasks"] == gc_join_split(base)["after_tasks"]
+    report = rank_windows(rows)
+    assert report["join"] == rank_windows(plain)["join"]
+    groups = {(g["path"], g["budget"]): g for g in report["gc_paths"]["groups"]}
+    group = groups[("regular", 718)]
+    assert group["owner_frames"] == {"game": 1, "move": 1}
+    assert group["stop_reason_frames"] == {"single": 2}
+    assert group["calls"] == 2 and group["completed_cycles"] == 1
+    assert group["call_limit_frames"] == {"-1": 2}
+    assert group["frame_max_step"]["maximum_us"] == 200
+    # Another thread or no owning scope is not a regular step of this frame.
+    for tid, offset in ((1, 5300), (3, 9500)):
+        bad = regular(gc_frame(12), (rows[12]["start"] + offset, rows[12]["start"] + offset + 50), tid)
+        with pytest.raises(ValueError, match="owner"):
+            summarize(bad, None)
+
+
+def test_gc_paths_report_rates_steps_heap_and_slow_periods_per_budget():
+    rows = [gc_frame(i) for i in range(101)]
+    for i in (20, 21, 22):
+        join = rows[i]["join_start"]
+        rows[i].update(lua_gc_start=join - 20000, lua_gc_end=join + 100)
+    parallel_calls(rows[20], 5, (rows[20]["join_start"] - 15000, rows[20]["join_start"] - 2000),
+                   (rows[20]["join_start"] - 1000, rows[20]["join_start"] + 100), 2, stop=1, completed=1)
+    parallel_calls(rows[21], 24, (rows[21]["join_start"] - 15000, rows[21]["join_start"] + 10),
+                   (rows[21]["join_start"] + 50, rows[21]["join_start"] + 60), 21, stop=3)
+    parallel_calls(rows[22], 10, (rows[22]["join_start"] - 19000, rows[22]["join_start"] - 18000),
+                   (rows[22]["join_start"] - 100, rows[22]["join_start"]), 1, stop=2, limit=10)
+    rows[21]["lua_gc_heap_end_bytes"] = -1  # the loop's own check saw rendering end: no heap after the calls
+    assert rows[21]["lua_gc_steps"] < rows[21]["lua_gc_call_limit"]
+    rows[22]["lua_gc_heap_end_bytes"] = 1900
+    # A 30 ms period after frame 21: its successor starts later.
+    for row in rows[22:]:
+        for key, value in list(row.items()):
+            if value and (key in ("start", "end") or key.endswith(("_start", "_end", "_queue"))):
+                row[key] = value + 120000
+    report = rank_windows(rows)["gc_paths"]
+    groups = {(g["path"], g["budget"]): g for g in report["groups"]}
+    group = groups[("parallel", 75)]
+    assert group["frames"] == group["measured_frames"] == 3
+    assert group["calls"] == 39 and group["completed_cycles"] == 1
+    assert group["seconds"] == pytest.approx((200000 + 320000 + 200000) / GC_HZ)
+    assert group["calls_per_second"] == pytest.approx(39 / group["seconds"])
+    assert group["frame_max_step"]["maximum_us"] == pytest.approx(1501)
+    assert group["frame_max_step"]["p50_us"] == pytest.approx(1300)
+    assert group["frames_max_step_at_least"] == {"1ms": 2, "3ms": 0, "5ms": 0}
+    assert group["peak_step_frames"] == {"1": 1, "2": 1, "21": 1}
+    assert group["call_limit_frames"] == {"10": 1, "25": 2}
+    assert group["stop_reason_frames"] == {"completed": 1, "limit": 1, "render_end": 1}
+    assert group["heap"] == dict(first_begin=1000, last_end=1900, change=900, end_samples=2,
+                                 end_minimum=1500, end_maximum=1900)
+    assert group["heap_after_completed_cycle"] == dict(samples=1, minimum=1500, median=1500, maximum=1500)
+    assert group["periods"] == 3 and group["periods_at_least_30ms"] == 1
+    assert group["periods_at_least_30ms_share"] == pytest.approx(1 / 3)
+    assert group["next_move"]["frames"] == 3 and group["next_move"]["maximum_us"] == 490
+    unmeasured = groups[("unmeasured", None)]
+    assert unmeasured["frames"] == 98 and unmeasured["calls"] == 0 and unmeasured["calls_per_second"] == 0
+    assert unmeasured["frame_max_step"]["frames"] == 0 and unmeasured["heap"]["first_begin"] is None
+
+
+GC_BREAKS = [
+    ("lua_gc_path", 4), ("lua_gc_stop_reason", 5), ("lua_gc_stop_reason", 4), ("lua_gc_step_tid", 0),
+    ("lua_gc_step_budget", 0), ("lua_gc_heap_begin_bytes", -1), ("lua_gc_heap_end_bytes", -2),
+    ("lua_gc_peak_cycles", 900001), ("lua_gc_completed_cycles", 2), ("lua_gc_last_end", 0),
+    ("lua_gc_last_start", "before_peak"), ("lua_gc_cycle_bytes", 1499), ("lua_gc_step_tid", 3),
+]
+
+
+@pytest.mark.parametrize("key, value", GC_BREAKS, ids=[f"{key}={value}" for key, value in GC_BREAKS])
+def test_inconsistent_gc_columns_are_rejected_even_outside_selected_frames(key, value):
+    rows = [gc_frame(i) for i in range(101)]
+    row = rows[50]
+    join = row["join_start"]
+    row.update(lua_gc_start=join - 20000, lua_gc_end=join + 100)
+    parallel_calls(row, 3, (join - 15000, join - 2000), (join - 1000, join + 100), 2, stop=1, completed=1)
+    select(rows)
+    row[key] = row["lua_gc_peak_start"] - 1 if value == "before_peak" else value
+    with pytest.raises(ValueError, match="GC"):
+        select(rows)
+
+
+def test_partial_gc_columns_and_leftovers_of_unmeasured_frames_are_rejected():
+    rows = [gc_frame(i) for i in range(101)]
+    del rows[30]["lua_gc_stop_reason"]
+    with pytest.raises(ValueError, match="Incomplete GC columns"):
+        select(rows)
+    rows = [gc_frame(i) for i in range(101)]
+    rows[30]["lua_gc_heap_begin_bytes"] = 5
+    with pytest.raises(ValueError, match="GC timing"):
+        select(rows)
+    rows = [gc_frame(i) for i in range(101)]
+    rows[30]["lua_gc_step_tid"] = 7
+    with pytest.raises(ValueError, match="GC timing"):
+        select(rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("context", ["full", "partial"])
+def test_gc_context_requires_timing_columns(loop_rows, reader, context):
+    from dx12_trace_summary import GC_CONTEXT, GC_TIMING
+
+    control_frame(loop_rows[50])
+    reader(loop_rows)
+    if context == "partial":
+        for row in loop_rows:
+            for key in GC_CONTEXT:
+                if key != "lua_gc_stop_reason":
+                    del row[key]
+    for row in loop_rows:
+        for key in GC_TIMING:
+            del row[key]
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+def test_legacy_gc_without_context_allows_both_timing_formats(loop_rows, reader):
+    from dx12_trace_summary import GC_TIMING
+
+    control_frame(loop_rows[50])
+    reader(strip_context(loop_rows))
+    for row in loop_rows:
+        for key in GC_TIMING:
+            del row[key]
+    reader(loop_rows)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_gc_rates_exclude_the_unfinished_period_but_keep_its_counts(legacy):
+    for first in (98, 99, 100):
+        rows = [gc_frame(i) for i in range(101)]
+        for row in rows[first:first + 2]:
+            a = row["lua_gc_start"]
+            parallel_calls(row, 6, (a, a + 500), (a + 700, a + 800), 1, stop=1, completed=1)
+        groups = rank_windows(strip_context(rows) if legacy else rows)["gc_paths"]["groups"]
+        group = next(g for g in groups if g["path"] == "parallel")
+        frames = min(2, 101 - first)
+        assert (group["calls"], group["completed_cycles"]) == (6 * frames, frames)
+        assert group["periods"] == min(2, 100 - first)
+        assert group["calls_per_second"] == (300 if first < 100 else None)
+        assert group["completed_cycles_per_second"] == (50 if first < 100 else None)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("first,delta", [(50, 1), (50, 2), (50, 10), (0xffffffff, 1)])
+def test_gc_periods_require_consecutive_engine_frames(legacy, first, delta):
+    rows = [gc_frame(i) for i in range(51)] + [gc_frame(i) for i in range(50 + delta, 101 + delta)]
+    for row in rows:
+        row["frame"] = (row["frame"] + first - 50) % (1 << 32)
+    a = rows[50]["lua_gc_start"]
+    parallel_calls(rows[50], 6, (a, a + 500), (a + 700, a + 800), 1, stop=1, completed=1)
+    if legacy:
+        strip_context(rows)
+    select(rows)
+    report = rank_windows(rows)
+    assert report["engine_cadence"]["discontinuities"] == int(delta != 1)
+    group = next(g for g in report["gc_paths"]["groups"] if g["path"] == "parallel")
+    assert (group["calls"], group["completed_cycles"]) == (6, 1)
+    assert (group["periods"], group["periods_at_least_30ms"], group["next_move"]["frames"]) == (
+        int(delta == 1), 0, int(delta == 1))
+    assert (group["calls_per_second"], group["completed_cycles_per_second"]) == (
+        (300, 50) if delta == 1 else (None, None))
+    assert group["periods_at_least_30ms_share"] == (0 if delta == 1 else None)
+
+
+def mixed_calls(stop, completed, early, rows=None):
+    if rows is None:
+        rows = [gc_frame(i) for i in range(101)]
+    row = rows[50]
+    a = row["move_start"] if row["lua_gc_tid"] == 4 else row["game_start"]
+    b = row["lua_gc_start"]
+    parallel_calls(row, 3, (a, a + 500), (b + 700, b + 800), 1, stop=stop, completed=completed,
+                   limit=2 if stop == 2 else 25, other_ticks=300)
+    row.update(lua_gc_path=3, lua_gc_step_budget=-1)
+    if early:
+        row.update(lua_gc_cycle_start=a, lua_gc_cycle_end=a + 500, lua_gc_cycle_bytes=1200)
+    return rows
+
+
+def test_mixed_fixture_sums_the_three_measured_steps():
+    row = mixed_calls(1, 1, False)[50]
+    assert row["lua_gc_steps_us"] == 50 + 30 + 10
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_gc_steps_explains_the_capture_scope(legacy):
+    rows = [gc_frame(i) for i in range(101)]
+    if legacy:
+        control_frame(rows[50])
+        strip_context(rows)
+    else:
+        rows = mixed_calls(1, 1, False)
+    notes = " ".join(rank_windows(rows)["gc_steps"]["notes"]).lower()
+    assert "parallel" in notes and "regular" in notes and "older" in notes
+
+
+@pytest.fixture(params=["coop-host", "server-map"])
+def loop_rows(request):
+    # Distinct worker IDs. In Mixed the regular step can
+    # precede the task in either Move or Game. Only the last TID is recorded.
+    rows = [gc_frame(i) for i in range(101)]
+    row = rows[50]
+    if request.param == "server-map":
+        row.update(lua_gc_tid=17, lua_gc_queue=row["game_end"] - 100,
+                   lua_gc_start=row["game_end"] + 100, lua_gc_end=row["game_end"] + 2500)
+    return rows
+
+
+def loop_sample(rows, path, stop, limit, heap):
+    row = rows[50]
+    b = row["lua_gc_start"]
+    first = ("move_start" if row["lua_gc_tid"] == 4 else "game_start") if path == 3 else "lua_gc_start"
+    a = row[first]
+    parallel_calls(row, 3, (a, a + 500), (b + 900, b + 1000), 1, stop=stop, limit=limit, other_ticks=300)
+    row.update(lua_gc_path=path, lua_gc_heap_end_bytes=heap)
+    return row
+
+
+def second_peak(rows, *, completed=False, ticks=400):
+    """Mixed with a single possible regular owner, then a 50 us peak and a 10 us last call."""
+    row = rows[50]
+    owner = "move" if row["lua_gc_tid"] == 4 else "game"
+    if owner == "move":
+        row.update(game_queue=0, game_tid=0, game_start=0, game_end=0)
+    else:
+        row.update(move_start=0, move_end=0)
+    a, b = row[owner + "_start"], row["lua_gc_start"]
+    parallel_calls(row, 3, (b, b + 500), (b + 900, b + 1000), 2, stop=2, limit=2, other_ticks=ticks)
+    row.update(lua_gc_path=3, lua_gc_step_budget=-1)
+    if completed:
+        row.update(lua_gc_completed_cycles=1, lua_gc_cycle_start=a, lua_gc_cycle_end=a + ticks, lua_gc_cycle_bytes=1200)
+    return row, owner
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("total", [60, 99, 101, 109, 110])
+def test_mixed_total_includes_the_distinct_completing_call(loop_rows, reader, total):
+    row, _ = second_peak(loop_rows, completed=True)
+    assert row["lua_gc_steps_us"] == 100
+    reader(loop_rows)
+    row["lua_gc_steps_us"] = total
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("ticks", [395, 400, 404])
+def test_mixed_last_peak_counts_once_with_csv_rounding(loop_rows, reader, ticks):
+    row, _ = second_peak(loop_rows, completed=True, ticks=ticks)
+    row.update(lua_gc_steps=2, lua_gc_call_limit=1, lua_gc_last_start=row["lua_gc_peak_start"],
+               lua_gc_last_end=row["lua_gc_peak_end"], lua_gc_steps_us=90)
+    reader(loop_rows)
+    row["lua_gc_steps_us"] = 91
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+def test_mixed_other_parallel_calls_reduce_the_required_regular_time(loop_rows, reader):
+    row, owner = second_peak(loop_rows)
+    # 10 regular + 30 parallel + 50 peak + 10 last. Earlier calls cannot use time after the peak.
+    b = row["lua_gc_start"]
+    row[owner + "_end"] = row[owner + "_start"] + 100
+    row.update(lua_gc_steps=4, lua_gc_call_limit=3, lua_gc_peak_step=3,
+               lua_gc_peak_start=b + 300, lua_gc_peak_end=b + 800)
+    reader(loop_rows)
+    row["lua_gc_steps_us"] += 1
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("regular,ticks", [("unknown", 395), ("completed", 400), ("peak", 500)])
+def test_mixed_regular_call_must_fit_before_queue(loop_rows, reader, regular, ticks):
+    if regular == "peak":
+        row = loop_sample(loop_rows, 3, 2, 2, 1500)
+        start = row["lua_gc_peak_start"]
+    else:
+        row, owner = second_peak(loop_rows, completed=regular == "completed")
+        start = row[owner + "_start"]
+    row["lua_gc_queue"] = start + ticks
+    reader(loop_rows)
+    row["lua_gc_queue"] -= 1
+    with pytest.raises(ValueError, match="GC timing"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("change", ["absent", "late", "short", "one-tick-short", "straddles"])
+def test_mixed_needs_room_for_the_unrecorded_regular_call(loop_rows, reader, change):
+    row, owner = second_peak(loop_rows)
+    start, end = owner + "_start", owner + "_end"
+    # 395 ticks + 600 round to 100 us. Any less cannot account for this total.
+    row[end] = row[start] + 395
+    reader(loop_rows)
+    if change == "absent":
+        row[start] = row[end] = 0
+        row.update(game_tid=0, game_queue=0)
+    elif change == "late":
+        row[start] = row["lua_gc_end"] + 1
+        row[end] = row[start] + 500
+    elif change == "straddles":
+        row[start] = row["lua_gc_start"] - 10
+        row[end] = row[start] + 500
+    else:
+        row[end] = row[start] + (10 if change == "short" else 394)
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("count,total,peak", [
+    (1, 900000, 800000), (1, -1, 800000), (1, 900000, -1), (3, 900000, -1),
+])
+def test_gc_cycle_counter_consistency(loop_rows, reader, count, total, peak):
+    row = loop_rows[50]
+    b = row["lua_gc_start"]
+    call = (b, b + 500)
+    parallel_calls(row, count, call, call if count == 1 else (b + 900, b + 1000), 1, stop=3)
+    for known in (-1, 800000):
+        row.update(lua_gc_steps_cycles=known, lua_gc_peak_cycles=known)
+        reader(loop_rows)
+    if count > 1:
+        row.update(lua_gc_steps_cycles=-1, lua_gc_peak_cycles=800000)
+        reader(loop_rows)
+    row.update(lua_gc_steps_cycles=total, lua_gc_peak_cycles=peak)
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("path", [1, 3], ids=["parallel", "mixed"])
+@pytest.mark.parametrize("stop,limit,heap", [
+    (2, 25, 1500), (2, -1, 1500), (2, None, -1), (3, None, 1500), (3, -1, -1),
+    (0, 25, -1), (0, -1, 1500), (4, -1, 1500),
+])
+def test_parallel_loop_stop_requires_matching_count_limit_and_heap(loop_rows, reader, path, stop, limit, heap):
+    calls = 2 if path == 3 else 3
+    loop_sample(loop_rows, path, stop, calls if limit is None else limit, heap)
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+@pytest.mark.parametrize("path", [1, 3], ids=["parallel", "mixed"])
+@pytest.mark.parametrize("stop,heap", [(2, 1500), (3, -1), (3, 1500), (0, -1)])
+def test_parallel_loop_valid_boundaries(loop_rows, path, stop, heap):
+    calls = 2 if path == 3 else 3
+    limit = {2: calls, 3: calls + 1, 0: -1}[stop]
+    loop_sample(loop_rows, path, stop, limit, heap)
+    select(loop_rows)
+    rank_windows(loop_rows)
+
+
+@pytest.mark.parametrize("reader", [select, rank_windows])
+@pytest.mark.parametrize("change", ["tid", "after", "before", "peak", "regular", "total_high", "total_low"])
+def test_mixed_calls_must_fit_their_tasks_and_total(loop_rows, reader, change):
+    row = loop_sample(loop_rows, 3, 1, 25, 1500)
+    row.update(lua_gc_completed_cycles=1, lua_gc_cycle_start=row["lua_gc_last_start"],
+               lua_gc_cycle_end=row["lua_gc_last_end"], lua_gc_cycle_bytes=1500)
+    reader(loop_rows)
+    if change == "tid":
+        row["lua_gc_step_tid"] = 999
+    elif change in ("after", "before"):
+        start = row["lua_gc_end"] + 500 if change == "after" else row["lua_gc_start"] - 50
+        row.update(lua_gc_last_start=start, lua_gc_last_end=start + 100,
+                   lua_gc_cycle_start=start, lua_gc_cycle_end=start + 100)
+    elif change == "peak":
+        row["lua_gc_peak_step"] = 2
+    elif change == "regular":
+        row.update(lua_gc_peak_start=row["start"] + 1, lua_gc_peak_end=row["start"] + 501)
+    else:
+        row["lua_gc_steps_us"] = 150 if change == "total_high" else 55
+    with pytest.raises(ValueError, match="GC"):
+        reader(loop_rows)
+
+
+def test_mixed_gc_regular_completion_is_the_first_call(loop_rows):
+    rows = mixed_calls(3, 1, True, loop_rows)
+    row = rows[50]
+    b = row["lua_gc_start"]
+    row["lua_gc_heap_end_bytes"] = -1
+    cycle, = rank_windows(rows)["gc_timing"]["observed_cycle_completions"]
+    assert cycle["completing_step"] == 1
+    row.update(lua_gc_peak_step=2, lua_gc_peak_start=b, lua_gc_peak_end=b + 500,
+               lua_gc_cycle_end=row["lua_gc_cycle_start"] + 400, lua_gc_steps_us=100)
+    cycle, = rank_windows(rows)["gc_timing"]["observed_cycle_completions"]
+    assert cycle["completing_step"] == 1
+
+
+@pytest.mark.parametrize("completed", [1, 2])
+@pytest.mark.parametrize("last_ticks", [0, 100])
+def test_mixed_gc_parallel_completion_is_the_last_call(loop_rows, completed, last_ticks):
+    rows = mixed_calls(1, completed, False, loop_rows)
+    row = rows[50]
+    end = row["lua_gc_last_start"] + last_ticks
+    row.update(lua_gc_last_end=end, lua_gc_cycle_end=end, lua_gc_steps_us=50 + 30 + last_ticks // 10)
+    cycle, = rank_windows(rows)["gc_timing"]["observed_cycle_completions"]
+    assert cycle["completing_step"] == 3
+
+
+def test_mixed_gc_unreported_loop_cannot_close_the_heap():
+    rows = mixed_calls(0, 1, True)
+    row = rows[50]
+    row.update(lua_gc_call_limit=-1, lua_gc_heap_end_bytes=-1)
+    select(rows)
+    row["lua_gc_heap_end_bytes"] = row["lua_gc_cycle_bytes"]
+    with pytest.raises(ValueError, match="GC timing"):
+        select(rows)
+
+
+@pytest.mark.parametrize("stop,completed,early,changes", [
+    (1, 0, False, {}), (1, 1, True, {}), (1, 2, True, {}), (1, 3, False, {}),
+    (3, 1, False, {}), (2, 1, False, {}), (3, 2, True, {}), (4, 1, False, {}),
+    (1, 1, False, {"lua_gc_heap_end_bytes": -1}),
+    (1, 1, False, {"lua_gc_cycle_bytes": 1499}),
+    (2, 1, True, {"lua_gc_heap_end_bytes": -1}),
+])
+def test_mixed_gc_stop_must_agree_with_cycles_and_heap(stop, completed, early, changes):
+    rows = mixed_calls(stop, completed, early)
+    rows[50].update(changes)
+    with pytest.raises(ValueError, match="GC timing"):
+        select(rows)
+
+
+def test_gc_last_call_cannot_exceed_the_peak_even_without_a_completed_cycle():
+    rows = [gc_frame(i) for i in range(101)]
+    row = rows[50]
+    a = row["lua_gc_start"]
+    parallel_calls(row, 3, (a, a + 500), (a + 600, a + 2100), 1, stop=3)
+    with pytest.raises(ValueError, match="GC timing"):
+        rank_windows(rows)
+
+
+@pytest.mark.parametrize("other, peak, last, expected", [
+    (-100, (-400, -100), (-300, 0), (0, 0, 600, 400)),
+    (250, (-300, 200), (300, 600), (200, 300, 350, 400)),
+    (900, (100, 600), (100, 600), (500, 500, 0, 100)),
+    (0, (10, 5), (10, 5), (None, None, 600, 400)),
+])
+def test_gc_join_intersections_use_the_recorded_intervals(other, peak, last, expected):
+    from dx12_trace_summary import gc_join_split
+
+    row = gc_frame(10**9)
+    j = row["join_start"]
+    row.update(join_end=j + 1000, game_end=j + other, lua_gc_start=j - 500, lua_gc_end=j + 600,
+               lua_gc_steps=2, lua_gc_peak_start=j + peak[0], lua_gc_peak_end=j + peak[1],
+               lua_gc_last_start=j + last[0], lua_gc_last_end=j + last[1])
+    split = gc_join_split(row)
+    assert (split["peak"], split["last"], split["gc_after_others"], split["after_tasks"]) == expected
+    assert (split["join"], split["task"]) == (1000, 600)
+    row["join_start"] = 0
+    assert all(v is None for v in gc_join_split(row).values())

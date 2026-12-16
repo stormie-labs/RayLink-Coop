@@ -216,9 +216,10 @@ function roll_group(section, copies, primary, properties, requested_section)
 	end
 	-- Outside a stock reward effect (a plain alife_create_item at a task's end) stock rolls nothing: nor does a copy.
 	if not requested_section then return end
+	local primary_id = primary.id
 	for _, entity in ipairs(copies) do
 		-- The stock reward effect applies its own roll to the entity it gets back.
-		if entity ~= primary then
+		if entity.id ~= primary_id then
 			roll_reward(section, entity, properties, requested_section)
 		end
 	end

@@ -107,6 +107,13 @@ Hm.env.coop.is_dedicated = function() return true end
 Ms.env.coop.is_map_server = function() return true end
 Hm.env.coop.writes = function() return false end
 Ms.env.coop.writes = function() return true end
+-- This scenario keeps its ALife records throughout the request and its reply.
+for _, side in ipairs({ Hm, Ms }) do
+	side.env.coop.levels.release_instance = function(id) return id end
+	side.env.coop.levels.release_result = function() end
+	side.env.coop.event_tick = function() return NOW, NOW end
+	side.env.coop.released_after = function() return false end
+end
 -- the stock reward of the map server's copy of a condlist: its ghost's, never run in a session (the world pays the share)
 Ms.env.xr_effects.reward_item = function() Ms.stock_rewards = (Ms.stock_rewards or 0) + 1 end
 

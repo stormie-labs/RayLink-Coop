@@ -118,6 +118,16 @@ local function weapon_of_hit(shit)
 	return nil
 end
 
+local function equipment(slot)
+	local item = db.actor:item_in_slot(slot)
+	if item then return item:id(), item:condition() end
+end
+
+local function undo_wear(slot, id, condition)
+	local item = id and db.actor and db.actor:item_in_slot(slot)
+	if item and item:id() == id and item:condition() < condition then item:set_condition(condition) end
+end
+
 local function install_adb()
 	local script = "grok_actor_damage_balancer"
 	local m = core.mod(script)
@@ -130,6 +140,18 @@ local function install_adb()
 	local wrapped, original = core.wrap(m, "actor_on_before_hit", "misc.damage_balancer", function(orig)
 		return function(shit, bone_id, flags)
 			if not coop_npc_players.active() then return orig(shit, bone_id, flags) end
+			-- Keep the balancer's health and effect decisions. A pulse on a
+			-- player already awaiting revival must not wear the same gear again.
+			local kind = shit.type
+			if (kind == hit.burn or kind == hit.light_burn or kind == hit.shock or kind == hit.chemical_burn)
+				and db.actor and coop.life_of and coop.life_of(0) == "wounded" then
+				local suit, suit_health = equipment(7)
+				local helmet, helmet_health = equipment(12)
+				orig(shit, bone_id, flags)
+				undo_wear(7, suit, suit_health)
+				undo_wear(12, helmet, helmet_health)
+				return
+			end
 			local bullet = shit.type == hit.fire_wound
 			local weapon = bullet and weapon_of_hit(shit)
 			local who = shit.draftsman

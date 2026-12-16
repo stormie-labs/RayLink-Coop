@@ -3,17 +3,18 @@ import subprocess
 
 import pytest
 
-from native_slice import ROOT, build, definition, scratch
+from native_slice import ROOT, build, code, definition, scratch
 
 
 @pytest.mark.native
 def test_frame_reports():
     layers = ROOT / "engine/src/Layers"
     dx = layers / "xrRenderDX12"
-    command = definition(layers / "RayLinkFsr/Console.h", "class CCC_FrameTimes final")
-    reports = definition(dx / "Device.cpp", "class FrameReports")
-    request = definition(dx / "Device.cpp", "FrameReport RequestFrameReport()")
-    set_sun = definition(dx / "Device.cpp", "void SetFarSunTimings(")
+    command = definition(layers / "RayLinkFsr", "class CCC_FrameTimes final")
+    reports = definition(dx, "class FrameReports")
+    request = definition(dx, "FrameReport RequestFrameReport() {")
+    set_sun = definition(dx,
+                         "void SetFarSunTimings(unsigned frames, unsigned saved, unsigned reused, unsigned failures)\n{")
     with scratch("frame_reports") as work:
         unit = work / "reports.cpp"
         unit.write_text(PROBE.replace("@REPORTS@", reports).replace("@REQUEST@", request)
@@ -139,21 +140,49 @@ int main() {
 '''
 
 
+@pytest.mark.native
 def test_level_workers_only_request_shadow_reset():
     r4 = ROOT / "engine/src/Layers/xrRenderPC_R4"
     for callback in ("level_Load", "level_Unload"):
-        body = definition(r4 / "r4_loader.cpp", f"void CRender::{callback}(")
+        body = code(r4, f"void CRender::{callback}(")
         assert "Target->lighting.RequestSunReset()" in body
         assert "lighting.farSun" not in body
-    render = definition(r4 / "r4_R_render.cpp", "void CRender::Render()")
-    assert "Target->lighting.BeginFrame(Device.dwFrame)" in render
+    render = code(r4, "void CRender::Render()")
+    lighting = "scene_pass::BeginLighting(*Target);"
+    assert render.count(lighting) == 1
+    assert render.index("lens_pass::draw(*this)") < render.index(lighting) < render.index("rmNormal()")
+    scene = r4.parent / "xrRenderDX12"
+    begin = definition(scene, "inline void BeginLighting(")
+    with scratch("lighting-view") as work:
+        unit = work / "lighting.cpp"
+        unit.write_text(r"""
+struct { unsigned dwFrame=21; } Device;
+namespace coop::lens_view { bool lens=true; bool drawing(){return lens;} }
+struct CRenderTarget {
+    struct {
+        unsigned calls=0, frame=0;
+        void BeginFrame(unsigned value){ ++calls; frame=value; }
+    } lighting;
+};
+""" + begin + r"""
+int main(){
+    CRenderTarget target;
+    BeginLighting(target);
+    if(target.lighting.calls) return 1;
+    coop::lens_view::lens=false;
+    BeginLighting(target);
+    if(target.lighting.calls!=1 || target.lighting.frame!=21) return 2;
+}
+""", encoding="utf-8")
+        exe = build(work, "cl /nologo /std:c++17 /EHsc /W4 /WX /DRAYLINK_DX12",
+                    [unit], work / "lighting.exe")
+        subprocess.run([exe], cwd=work, check=True, timeout=15)
 
 
 def test_combine_timestamps_partition_the_existing_pass():
     layers = ROOT / "engine/src/Layers"
-    body = definition(layers / "xrRenderPC_R4/r4_rendertarget_phase_combine.cpp",
-                      "void CRenderTarget::phase_combine()")
-    stages = layers / "xrRenderPC_R4/CombineStages.h"
+    r4 = layers / "xrRenderPC_R4"
+    body = code(r4, "void CRenderTarget::phase_combine()")
     order = ("Pass::Lighting", "Pass::Ambient", "phase_ssfx_ao();", "Pass::Indirect",
              "phase_ssfx_il();", "Pass::Reflections", "phase_ssfx_ssr();", "combine::water(*this)",
              "render_forward();", "combine::resolveScene(*this)", "Pass::Atmosphere",
@@ -162,7 +191,7 @@ def test_combine_timestamps_partition_the_existing_pass():
     cursor = 0
     for operation in order:
         cursor = body.index(operation, cursor) + len(operation)
-    water = definition(stages, "inline void water(")
+    water = code(r4, "inline void water(")
     assert water.index("Pass::Water") < water.index("phase_ssfx_water_blur();")
-    aa = definition(stages, "inline void antialias(")
+    aa = code(r4, "inline void antialias(")
     assert aa.index("Pass::Antialias") < aa.index("phase_ssfx_taa();")

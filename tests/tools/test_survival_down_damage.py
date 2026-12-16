@@ -16,24 +16,19 @@ import subprocess
 
 import pytest
 
-from native_slice import ROOT, block, build
+from native_slice import ROOT, build, definition
 
 ENGINE = ROOT / "engine" / "src"
 GAME = ENGINE / "xrGame"
 PLAYERS = ["coop_host", "coop_client", "server_client"]
 
 
-def read(path):
-    return path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
-
-
 @pytest.fixture(scope="module")
 def runner(module_work):
-    code = read(GAME / "coop" / "coop_survival.cpp")
-    two_steps = "void actor_condition_hook(CActorCondition& c, ConditionStep at)" in code
-    hook = block(code, "void actor_condition_hook(")
+    hook = definition(GAME / "coop", "void actor_condition_hook(CActorCondition& c, ConditionStep at)\n{")
     cpp = module_work / "down_damage.cpp"
-    cpp.write_text(HARNESS.replace("@STEPS@", "1" if two_steps else "0").replace("@HOOK@", hook), encoding="utf-8")
+    steps = definition(GAME / "coop", "enum class ConditionStep : u8")
+    cpp.write_text(HARNESS.replace("@CONDITION_STEP@", steps).replace("@HOOK@", hook), encoding="utf-8")
     coop = ENGINE / "xrCoop"
     return build(module_work, "cl /nologo /std:c++17 /EHsc /utf-8", [cpp], module_work / "down_damage.exe",
                  includes=[ROOT / "tests", coop])
@@ -41,20 +36,16 @@ def runner(module_work):
 
 @pytest.mark.parametrize("mode", PLAYERS)
 @pytest.mark.parametrize("case", ["script_zero_while_down", "update_loss_while_down", "script_zero_while_alive",
-                                  "huge_update_loss_while_down"])
+                                  "huge_update_loss_while_down", "script_and_update_loss"])
 def test_down_damage(runner, mode, case):
     done = subprocess.run([str(runner), mode, case], capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-def update_condition(source):
-    return block(read(source), "void CActorCondition::UpdateCondition()")
-
-
 def test_update_condition_tells_the_hook_where_it_is_called():
     """The first line sees what was written into the health since the last update; the line after
     inherited::UpdateCondition() sees the update's own change."""
-    body = update_condition(GAME / "ActorCondition.cpp")
+    body = definition(GAME, "void CActorCondition::UpdateCondition()\n{")
     calls = re.findall(r"coop::survival::actor_condition_hook\(\*this(?:, ([\w:]+))?\);", body)
     assert calls == ["coop::survival::ConditionStep::Start", "coop::survival::ConditionStep::Update"], calls
     assert body.index("ConditionStep::Start") < body.index("inherited::UpdateCondition();") < body.index("ConditionStep::Update")
@@ -63,7 +54,7 @@ def test_update_condition_tells_the_hook_where_it_is_called():
 def test_phantom_leaves_a_player_who_is_down():
     """CPhantom::PsyHit: the decider's copy strikes, and not a player who is down (as monster_aura.cpp and
     controller_psy_hit.cpp leave him)."""
-    body = block(read(GAME / "ai" / "phantom" / "phantom.cpp"), "void CPhantom::PsyHit(")
+    body = definition(GAME, "void CPhantom::PsyHit(")
     guard = body.find("coop::npc_ai::player_down(object)")
     assert guard >= 0 and guard < body.index("u_EventSend(P)"), body
 
@@ -76,7 +67,6 @@ HARNESS = r'''
 #include <cstdio>
 #include <string>
 
-#define HOOK_STEPS @STEPS@
 
 using u8 = uint8_t;
 using u16 = uint16_t;
@@ -100,9 +90,7 @@ Mode& mode() { return *current_mode; }
 namespace health_ledger { void coop_set_health(CActorCondition& c, float v) { c.health = v; } }
 namespace survival {
 enum class Life : u8 { Alive, Wounded, Dead, Spectating, Respawning };
-#if HOOK_STEPS
-enum class ConditionStep : u8 { Start, Update };
-#endif
+@CONDITION_STEP@;
 constexpr float kDownHealth = 0.01f;
 bool live() { return true; } // every row run here plays a character in a live session (the host's game, a client)
 std::atomic<u8> g_hook_life{u8(Life::Alive)};
@@ -117,14 +105,6 @@ std::atomic<u32> g_hook_damage{0};
 
 using namespace coop::survival;
 
-#if HOOK_STEPS
-#define CALL_START(c) actor_condition_hook(c, ConditionStep::Start)
-#define CALL_UPDATE(c) actor_condition_hook(c, ConditionStep::Update)
-#else
-#define CALL_START(c) actor_condition_hook(c)
-#define CALL_UPDATE(c) actor_condition_hook(c)
-#endif
-
 int main(int argc, char** argv)
 {
     if (argc != 3)
@@ -137,7 +117,7 @@ int main(int argc, char** argv)
     if (kind == "script_zero_while_alive")
     {
         c.health = 0.f; // a script's set_health_ex(0) on a standing player: he falls
-        CALL_START(c);
+        actor_condition_hook(c, ConditionStep::Start);
         ok = g_hook_fell.load() && g_hook_life.load() == u8(Life::Wounded) && c.health == kDownHealth;
     }
     else
@@ -151,23 +131,35 @@ int main(int argc, char** argv)
             for (int i = 0; i < 10; ++i)
             {
                 c.health = 0.f;
-                CALL_START(c);
-                CALL_UPDATE(c); // the update that follows changes nothing
+                actor_condition_hook(c, ConditionStep::Start);
+                actor_condition_hook(c, ConditionStep::Update); // the update that follows changes nothing
             }
             ok = g_hook_damage.load() == 0 && c.health == kDownHealth;
         }
+        else if (kind == "script_and_update_loss")
+        {
+            for (int i = 0; i < 180; ++i)
+            {
+                c.health = 0.f;
+                actor_condition_hook(c, ConditionStep::Start);
+                if (i == 90)
+                    c.health = 0.f;
+                actor_condition_hook(c, ConditionStep::Update);
+            }
+            ok = g_hook_damage.load() == 10 && c.health == kDownHealth;
+        }
         else if (kind == "update_loss_while_down")
         {
-            CALL_START(c);
+            actor_condition_hook(c, ConditionStep::Start);
             c.health = 0.f; // a hit taken in this update
-            CALL_UPDATE(c);
+            actor_condition_hook(c, ConditionStep::Update);
             ok = g_hook_damage.load() == 10 && c.health == kDownHealth;
         }
         else if (kind == "huge_update_loss_while_down")
         {
-            CALL_START(c);
+            actor_condition_hook(c, ConditionStep::Start);
             c.health = -1e30f;
-            CALL_UPDATE(c);
+            actor_condition_hook(c, ConditionStep::Update);
             ok = g_hook_damage.load() == 100000 && c.health == kDownHealth;
         }
     }

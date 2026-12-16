@@ -10,7 +10,7 @@ DX12 = ROOT / "engine/src/Layers/xrRenderDX12"
 
 
 def test_graphics_failure_preserves_trace_and_reports_only_on_failure(work):
-    branch = definition(DX12 / "Scene/Material.cpp", "if (const HRESULT hr = rec.Pipelines().Graphics(")
+    branch = definition(DX12 / "Scene", "if (const HRESULT hr = rec.Pipelines().Graphics(")
     unit = work / "failure.cpp"
     unit.write_text(UNIT.replace("@branch@", branch), encoding="utf-8")
     flags = "cl /nologo /EHsc /std:c++17 /W4 /WX /DRAYLINK_DX12"
@@ -85,6 +85,7 @@ void Msg(const char* format, ...)
     va_end(ap);
     puts("");
 }
+struct { unsigned dwFrame{}; } Device;
 #include "PipelineLog.h"
 #endif
 

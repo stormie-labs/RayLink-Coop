@@ -25,10 +25,15 @@ local BLOCK_RECHECK_S = 3
 local MAX_CLICK_LINES = 3
 local MOVEKEYS_ONLY = "movement keys only"
 local clicks_said = 0
-local movekeys_on -- the last script call that turned the movement-only flag on: { where = "file:line", at = ms }
+local movekeys_on -- the last script call that turned the movement-only flag on
 local last_closed -- the last window other than the inventory that closed: { name = string, at = ms }
 
 local log = coop_util.logger("[coop-menu]")
+
+-- Each acquisition has a distinct identity, even within the same frame and script.
+function movekeys_token(file)
+	if movekeys_on and movekeys_on.file == file then return movekeys_on end
+end
 
 local function ago(at)
 	return string.format("%.1f s ago", (time_global() - at) / 1000)
@@ -138,7 +143,7 @@ local function watch_movekeys()
 		if on then
 			local info = getinfo(2, "Sl") -- who called game.only_allow_movekeys; a missing level gives nil, never an error
 			local file = info and tostring(info.short_src):match("([^\\/]+)$")
-			movekeys_on = { where = (file or "?") .. ":" .. tostring(info and info.currentline), at = time_global() }
+			movekeys_on = { file = file, where = (file or "?") .. ":" .. tostring(info and info.currentline), at = time_global() }
 		else
 			movekeys_on = nil
 		end

@@ -19,16 +19,17 @@ def tree_lighting(source):
 
 
 def test_tree_view_follows_the_current_shader():
-    backend = RENDER / "R_Backend_tree.cpp"
-    tree = RENDER / "FTreeVisual.cpp"
-    colors = "\n".join(definition(backend, "void R_tree::set_c_" + name + "(")
+    lens = ROOT / "engine/src/xrEngine/coop"
+    bind = definition(lens, "template <class Cache, class Matrix>\nvoid bind_tree_view(")
+    colors = "\n".join(definition(RENDER, "void R_tree::set_c_" + name + "(")
                        for name in ("scale", "bias", "sun"))
-    unit = (PROBE.replace("// MUL", definition(ROOT / "engine/src/xrCore/_matrix.h", "ICF SelfRef mul_43("))
-            .replace("// VIEW", definition(backend, "void R_tree::set_m_xform_v("))
-            .replace("// WORLD", definition(backend, "void R_tree::set_m_xform("))
+    unit = (PROBE.replace("// MUL", definition(ROOT / "engine/src/xrCore", "ICF SelfRef mul_43("))
+            .replace("// VIEW", definition(RENDER, "void R_tree::set_m_xform_v("))
+            .replace("// WORLD", definition(RENDER, "void R_tree::set_m_xform("))
             .replace("// COLORS", colors)
-            .replace("// DRAW", tree_transforms(tree))
-            .replace("// LIGHT", tree_lighting(tree)))
+            .replace("// BIND", bind)
+            .replace("// DRAW", tree_transforms(RENDER))
+            .replace("// LIGHT", tree_lighting(RENDER)))
     with scratch("tree-view") as work:
         source = work / "tree.cpp"
         source.write_text(unit, encoding="utf-8")
@@ -42,6 +43,7 @@ def test_tree_view_follows_the_current_shader():
 PROBE = r"""
 #include <cassert>
 #include <cstring>
+#include <type_traits>
 #define R_R1 1
 #define ICF inline
 #define VERIFY assert
@@ -78,6 +80,9 @@ struct {
 // VIEW
 // WORLD
 // COLORS
+namespace coop::lens_view {
+// BIND
+}
 struct Color { struct { float x,y,z; } rgb; float hemi,sun; };
 struct CEnvDescriptor { struct { float x,y,z; } ambient; } env{{.25f,-.5f,.75f}};
 struct Game {

@@ -445,7 +445,7 @@ TEST(s6_level_side_of_a_map_server)
 	CHECK(s6_has(s6_hook(cls, "level_character_of"), "mapserver::trunk_peers().on()"));
 	CHECK(s6_has(s6_hook(cls, "level_peer_of"), "mapserver::trunk_peers().on()"));
 	const std::string up = s6_hook(cls, "level_entity_up");
-	for (const char* call : {"levels::up_spawned(id);", "levels::xfer_on_released(id);", "levels::up_parent(id, other);",
+	for (const char* call : {"levels::up_spawned(id);", "levels::xfer_on_released(id);", "levels::up_parent(id, other, previous);",
 	         "levels::up_died(id, other);"})
 		CHECK(s6_has(up, call));
 	// the bridge of a body and the server's loading line: today's conditions, word for word

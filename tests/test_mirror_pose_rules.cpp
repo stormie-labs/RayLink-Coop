@@ -345,7 +345,7 @@ TEST(mirror_pose_drive_mirror_uses_the_rules)
 	const std::string drive = between(src, "bool drive_mirror(CGameObject* obj, mirror_pose::Book& book)", "\n}\n");
 	CHECK(!drive.empty());
 	// No snapshot: the parts and the line before the return (before P101 it returned at once, silently).
-	const std::string none = between(drive, "if (it == g_tracks.end() || !interpolate(", "return false;");
+	const std::string none = between(drive, "if (it == g_tracks.end() || !show_motion(it->second, now, s))", "return false;");
 	CHECK(none.find("drive_parts(obj, ka, book, nullptr, track, now);") != npos);
 	CHECK(none.find("watch_pose(obj, ka, book, track, nullptr, now);") != npos);
 	CHECK(drive.find("drive_parts(obj, ka, book, s.sample, &track, now);") != npos);

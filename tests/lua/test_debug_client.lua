@@ -235,6 +235,7 @@ local client = load_module("coop_debug_client")
 load_module("coop_debug_profile_ui")
 load_module("coop_debug_picker")
 load_module("coop_debug_addons")
+load_module("coop_debug_layout")
 local dui = load_module("coop_debug_ui")
 client.on_game_start()
 
@@ -594,8 +595,12 @@ check(LN.where[1].shown == false, "an object never goes into an inventory: that 
 REQUESTS = {}
 w:select_page("levels")
 local LL = w.lists.levels
+local initial_picker = LL.picker
+check(initial_picker and not initial_picker.open and not initial_picker.toggle.shown,
+	"the level drawer is built and hidden before dispatching a row click")
 check(#LL.list == 3 and LL.list[1].name == "Agroprom" and LL.list[2].name == "Cordon", "levels: localized names, sorted")
 click(w, "btn_row_levels_3")
+check(initial_picker == LL.picker and LL.picker.toggle.shown, "the first click reuses the drawer")
 click(w, "btn_go_levels")
 want = request_of("level", { level = "l02_garbage" })
 check(REQUESTS[1] and REQUESTS[1].args.cmd == "level" and same_args(REQUESTS[1].args, want.args), "a level: the same request the typed level sent")
@@ -1203,6 +1208,10 @@ for _, sc in ipairs(screens) do
 			local caption = b.label
 			b.label = "Mercenary"
 			check(w:BtnW(b) >= dui.text_w(b.label, w.D.font) * 1.25, "4:3 chips leave room for height-scaled text")
+			local fonts = w.ui.fonts
+			w.ui.fonts = { [w.D.font] = { SizeOf = function(_, s) return s == "Mercenary" and 105 or 0 end } }
+			check(w:BtnW(b) >= 105 / w.ui.L.s + 14, "a large font tier reserves its rendered width plus padding")
+			w.ui.fonts = fonts
 			b.label = caption
 		end
 		for _, size in ipairs({ { 0, 0 }, { 872, 640 }, { 9999, 9999 }, { 700, 900 } }) do
@@ -1230,6 +1239,24 @@ for _, sc in ipairs(screens) do
 			end
 		end
 	end
+end
+do
+	reset()
+	dui.reset_settings_cache()
+	local previous = GetFontByName
+	SCREEN.w, SCREEN.h = 784, 561
+	GetFontByName = function()
+		return { GetHeight = function() return 13 end, SizeOf = function(_, s) return #s * 6 end }
+	end
+	w = press_f7()
+	local scale = w.ui.L.s
+	check(w.D.btn * scale >= 13 and w.D.row * scale >= 13, "the smallest font tier fits in each button and row")
+	check(w.F.feed.h >= 2 * 13 / scale + 28, "two lines of server feedback fit even on small displays")
+	check(w.D ~= dui.DENSITY[w.S.density], "screen-specific sizing leaves the density preset intact")
+	local narrower = dui.resize_rect(w.rect, "l", 2000, 0, w.view)
+	check(narrower.w == w.view.min_w and narrower.x + narrower.w == w.rect.x + w.rect.w,
+		"dragging the left edge respects the measured minimum without moving the right edge")
+	GetFontByName = previous
 end
 SCREEN.w, SCREEN.h = 1920, 1080
 check(#bad_layout == 0, "every page laid out " .. layouts .. " times without overlaps and inside its body (" .. table.concat(bad_layout, " | ", 1, math.min(#bad_layout, 6)) .. ")")

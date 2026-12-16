@@ -342,11 +342,22 @@ local function allies()
 	return rawget(_G, "coop_allies")
 end
 
+-- Keep just the world marker during zoom. Menus, binoculars and hidden
+-- indicators still take precedence over the marker.
+local function zoom_visible()
+	local ax = rawget(_G, "axr_main")
+	if not (ax and ax.scoped_weapon_is_zoomed and not ax.binoc_is_zoomed) then return false end
+	return _HUD_STATE and actor_menu.last_mode == 0 and pda.dialog_closed == true
+		and not Check_UI() and get_console_cmd(1, "hud_draw")
+end
+
 local function hud_visible()
 	local f = rawget(_G, "main_hud_shown")
 	if not f then return true end
 	local ok, v = pcall(f)
-	return not ok or v == true
+	if not ok or v == true then return true end
+	local checked, visible = pcall(zoom_visible)
+	return checked and visible == true
 end
 
 local function format_distance(d)
@@ -446,12 +457,38 @@ local function hide_group(widgets)
 	for _, w in ipairs(widgets) do show(w, false) end
 end
 
-local function draw_vizor(slot, s, v, kx, age, aim, target, r, g, b)
+local function hide_vizor(slot)
+	if slot.corners[1]:IsShown() then
+		hide_group(slot.corners)
+		show(slot.dot, false)
+		show(slot.dot_outline, false)
+		show(slot.cross, false)
+		show(slot.cross_outline, false)
+	end
+end
+
+local function scene_icon(marker, p, radius, color)
+	if not marker then return false end
+	local pos = p.pos
+	return marker(pos.x, pos.y, pos.z, radius, color, p.target and 1 or 0)
+end
+
+local function draw_vizor(slot, s, v, kx, age, aim, p, r, g, b, marker)
 	local remaining = 1 - ease((age - (LIFE_MS - 2000)) / 2000)
 	local settle = ease(age / 300)
-	local a = ease(age / 120) * remaining * aim
+	local opacity = ease(age / 120) * remaining
+	local a = opacity * aim
 	local half = (18 + 38 * ((1 - settle) ^ 2 + 1 - remaining)) * UI_PER_REF_PX
-	draw_corners(slot.corners, s, v, half, kx, GetARGB(math_floor(255 * a), r, g, b))
+	local color = GetARGB(math_floor(255 * a), r, g, b)
+	local label = opacity * ease((age - 300) / 150)
+	local x = s.x + (half + 9 * UI_PER_REF_PX) * kx
+	if scene_icon(marker, p, half, color) then
+		hide_vizor(slot)
+		-- A horizontal turn moves the scene frame faster than the HUD text.
+		return label, x, s.y + half + 5
+	end
+	draw_corners(slot.corners, s, v, half, kx, color)
+	local target = p.target
 	local core, outline = slot.dot, slot.dot_outline
 	local height, outline_height = DOT_SIZE, DOT_OUTLINE
 	local cr, cg, cb = 255, 255, 255
@@ -473,12 +510,18 @@ local function draw_vizor(slot, s, v, kx, age, aim, target, r, g, b)
 	show(slot.dot, dot)
 	show(slot.cross_outline, not dot)
 	show(slot.cross, not dot)
-	return a * ease((age - 300) / 150), s.x + (half + 9 * UI_PER_REF_PX) * kx, s.y - 7
+	return label, x, s.y - 7
 end
 
-local function draw_legacy(ring, dot, s, v, kx, L, age, aim, r, g, b)
-	local a = unit(age / 150) * unit((LIFE_MS - age) / 1000) * aim
+local function draw_legacy(ring, dot, s, v, kx, L, age, aim, r, g, b, marker, p)
+	local opacity = unit(age / 150) * unit((LIFE_MS - age) / 1000)
+	local a = opacity * aim
 	local ring_size = L.world_ring * (1 + 0.8 * unit(1 - age / 300))
+	if scene_icon(marker, p, ring_size / 2, GetARGB(math_floor(240 * a), r, g, b)) then
+		show(ring, false)
+		show(dot, false)
+		return opacity, s.x - 40 * kx, s.y + ring_size / 2 + 5
+	end
 	ring:SetWndSize(v:set(ring_size * kx, ring_size))
 	centered(ring, v, s.x, s.y, ring_size, kx)
 	ring:SetTextureColor(GetARGB(math_floor(240 * a), r, g, b))
@@ -486,7 +529,7 @@ local function draw_legacy(ring, dot, s, v, kx, L, age, aim, r, g, b)
 	dot:SetTextureColor(GetARGB(math_floor(255 * a), C_PING[1], C_PING[2], C_PING[3]))
 	show(ring, true)
 	show(dot, true)
-	return a, s.x - 40 * kx, s.y + L.world_ring / 2 + 2
+	return opacity, s.x - 40 * kx, s.y + L.world_ring / 2 + 2
 end
 
 class "UICoopPingWorld" (CUIScriptWnd)
@@ -551,6 +594,10 @@ function UICoopPingWorld:Frame(tg)
 	local used = 0
 	local list = active(tg)
 	local vis = hud_visible()
+	local ax = rawget(_G, "axr_main")
+	local zoomed = ax and (ax.weapon_is_zoomed or ax.scoped_weapon_is_zoomed) and not ax.binoc_is_zoomed
+	local pip = zoomed and coop and coop.pip
+	local marker = pip and pip.marker
 	local w2ui = game and game.world2ui
 	local A = allies()
 	local actor = db.actor
@@ -573,11 +620,12 @@ function UICoopPingWorld:Frame(tg)
 				if A then r, g, b = A.color(p.peer) end
 				local a, x, y
 				if self.vizor then
-					a, x, y = draw_vizor(self.vizor[used], s, v, kx, age, aim, p.target, r, g, b)
+					a, x, y = draw_vizor(self.vizor[used], s, v, kx, age, aim, p, r, g, b, marker)
 					r, g, b = C_TEXT[1], C_TEXT[2], C_TEXT[3]
 				else
-					a, x, y = draw_legacy(self.rings[used], self.dots[used], s, v, kx, L, age, aim, r, g, b)
+					a, x, y = draw_legacy(self.rings[used], self.dots[used], s, v, kx, L, age, aim, r, g, b, marker, p)
 				end
+				if not zoomed then a = a * aim end
 				local lab, sh = self.labels[used], self.shadows[used]
 				local dx, dy, dz = p.pos.x - me.x, p.pos.y - me.y, p.pos.z - me.z
 				local text = format_distance(math_sqrt(dx * dx + dy * dy + dz * dz))
@@ -600,13 +648,7 @@ function UICoopPingWorld:Frame(tg)
 	for i = used + 1, WORLD_SLOTS do
 		local slot = self.vizor and self.vizor[i]
 		if slot then
-			if slot.corners[1]:IsShown() then
-				hide_group(slot.corners)
-				show(slot.dot, false)
-				show(slot.dot_outline, false)
-				show(slot.cross, false)
-				show(slot.cross_outline, false)
-			end
+			hide_vizor(slot)
 		else
 			show(self.rings[i], false)
 			show(self.dots[i], false)

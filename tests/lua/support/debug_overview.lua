@@ -32,6 +32,7 @@ return function(host, split)
 	level = { name = function() return "l01_escape" end }
 	modes.live(load_module("coop_mode"), load_module)
 	load_module("coop_debug_client")
+	load_module("coop_debug_layout")
 	local ui = load_module("coop_debug_ui")
 	local overview = {
 		c_target = { vals = labels({ "name" }) },

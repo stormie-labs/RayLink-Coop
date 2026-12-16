@@ -304,12 +304,38 @@ if name == "hostplay" then
 	move_phase()
 	check(changes == before_changes + 1 and #tips == host_tips, "#444 the host can still use the cross-map extra transition")
 
-	-- G073: next to the cross-map transition the co-op client is told at once that only the host moves the group, instead
-	-- of a dialog whose yes is refused; the host still gets the dialog, and a same-map gate still asks the client.
+	-- A plain cross-map gate needs just the group board. Its logic polls while the actor
+	-- stays inside, even after a cancellation. A fresh approach can offer the trip again.
+	local cfg = lc.lc_pool[cross:section()]
+	local effect, old_takes_time = cfg.on_teleport, takes_time
+	cfg.on_teleport, takes_time = nil, false
+	actor._pos, shown = vec3(0, 0, 0), nil
+	local before, before_fades, before_clock = changes, fades, clock
+	local life_of = coop.life_of
+	coop.life_of = function() return "wounded" end
+	lc.handle_nearby_actor(actor, cross)
+	check(changes == before and not shown, "a downed player cannot start a trip or occupy the gate")
+	coop.life_of = life_of
+	lc.handle_nearby_actor(actor, cross)
+	check(not shown and changes == before + 1, "the only question at a plain map gate is the group board")
+	tick(5100)
+	lc.handle_nearby_actor(actor, cross)
+	check(changes == before + 1 and not shown, "staying inside does not repeat a cancelled offer")
+	check(clock == before_clock and fades == before_fades, "no fade or time cost before agreement")
+	actor._pos = vec3(50, 0, 0)
+	tick(300)
+	actor._pos = vec3(0, 0, 0)
+	lc.handle_nearby_actor(actor, cross)
+	check(not shown and changes == before + 2, "leaving and coming back permits one new offer")
+	actor._pos = vec3(50, 0, 0)
+	tick(300)
+	cfg.on_teleport, takes_time = effect, old_takes_time
+
+	-- A gate with a scripted consequence still asks before applying the effect.
 	actor._pos, shown = vec3(0, 0, 0), nil
 	local prompts, tips_before = sent_count(prompt), #tips
 	lc.handle_nearby_actor(actor, cross)
-	check(shown == cross and #tips == tips_before, "G073 the host next to the cross-map transition gets its dialog")
+	check(shown == cross and #tips == tips_before, "G073 a host confirms a scripted effect before its execution")
 	local _, client_prompt = sent(prompt)
 	check(sent_count(prompt) == prompts + 1 and client_prompt and client_prompt.target == 1,
 		"G073 the client next to it is prompted on his own machine")

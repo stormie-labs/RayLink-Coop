@@ -1,4 +1,4 @@
-"""Execute CUIWindow::DetachChild, DetachAll, SetKeyboardCapture and OnKeyboardAction (engine/src/xrGame/ui/UIWindow.cpp):
+"""Execute CUIWindow::DetachChild, DetachAll, SetKeyboardCapture and OnKeyboardAction (engine/src/xrGame/ui):
 a window never keeps a detached child as its keyboard capturer.
 
 An edit box with the keyboard is named by every window above it. A page that is built again detaches its rows, and an
@@ -17,7 +17,7 @@ import pytest
 
 from native_slice import ROOT, build, definition
 
-SOURCE = ROOT / "engine/src/xrGame/ui/UIWindow.cpp"
+MODULE = ROOT / "engine/src/xrGame/ui"
 SIGNATURES = [
     "void CUIWindow::DetachChild(CUIWindow* pChild)",
     "void CUIWindow::DetachAll()",
@@ -29,7 +29,7 @@ SCENARIOS = ["key_after_rebuild", "focus_after_rebuild", "remove_focused_row", "
 
 @pytest.fixture(scope="module")
 def capture_runner(module_work):
-    source = Path(os.environ.get("COOP_UIWINDOW_CPP") or SOURCE).read_text(encoding="utf-8-sig")
+    source = Path(os.environ.get("COOP_UIWINDOW_CPP") or MODULE)
     cut = "\n\n".join(definition(source, s) for s in SIGNATURES)
     (module_work / "ui_keyboard_capture.inc").write_text(cut + "\n", encoding="utf-8")
     fixture = Path(__file__).parent / "fixtures/ui_keyboard_capture.cpp"

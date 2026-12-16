@@ -115,6 +115,28 @@ function page(ctx)
 	return true, result
 end
 
+-- Only the initiator requests a level change. Each companion stages a
+-- separate, character-bound landing for the normal group vote.
+local function party_landings(order, owner)
+	local index = 0
+	for _, player in ipairs(coop_util.players_by_id()) do
+		if player.id ~= owner and player.level == order.origin and player.avatar_id then
+			index = index + 1
+			local angle = (index - 1) * math.pi / 4
+			local radius = (order.camp and 3 or 1.5) + math.floor((index - 1) / 8) * 1.5
+			local point = {
+				k = "level", name = order.name, destination = order.destination, gv = order.gv,
+				cid = player.avatar_id, origin = order.origin, map = order.map, epoch = order.epoch,
+				x = order.x + radius * math.cos(angle), y = order.y, z = order.z + radius * math.sin(angle),
+				camp = false, follow = true,
+			}
+			if not coop_npc_players.send("coop.dbg.order", point, player.id) then
+				coop_npc_players.log("debug", "failed to send group landing to peer %s", tostring(player.id))
+			end
+		end
+	end
+end
+
 function order(ctx)
 	local a = ctx.a
 	local list, why = catalog(a.name)
@@ -134,6 +156,7 @@ function order(ctx)
 				x = p.x, y = p.y, z = p.z, camp = p.kind == "camp",
 			}
 			if not coop_npc_players.send("coop.dbg.order", payload, ctx.peer) then return false, "failed" end
+			if map ~= ctx.pl.level and coop_mode.group_travels() then party_landings(payload, ctx.peer) end
 			return true, "st_coop_dbg_dest_issued"
 		end
 	end

@@ -98,3 +98,63 @@ def test_ties_missing_stages_and_ambiguous_intervals():
         select(rows)
     with pytest.raises(ValueError):
         select(rows[1:])
+
+
+def gc_columns(row, **values):
+    """Shared-measurer columns of a frame without a measured call, then the given values."""
+    row.update(lua_gc_steps=0, lua_gc_steps_us=0, lua_gc_step_max_us=0, lua_gc_peak_start=0, lua_gc_peak_end=0,
+               lua_gc_peak_step=0, lua_gc_cycle_start=0, lua_gc_cycle_end=0, lua_gc_cycle_bytes=-1, lua_gc_path=0,
+               lua_gc_step_budget=-1, lua_gc_call_limit=-1, lua_gc_step_tid=0, lua_gc_steps_cycles=-1,
+               lua_gc_peak_cycles=-1, lua_gc_completed_cycles=0, lua_gc_heap_begin_bytes=-1, lua_gc_heap_end_bytes=-1,
+               lua_gc_last_start=0, lua_gc_last_end=0, lua_gc_stop_reason=0)
+    row.update(values)
+    return row
+
+
+def test_selected_rows_carry_the_gc_path_owner_and_unknowns_in_one_column_set():
+    import csv
+    import io
+
+    rows = [gc_columns(sample(i)) for i in range(40)]
+    row = rows[-1]
+    for field in ("queue", "start", "end", "tid"):
+        row["lua_gc_" + field] = 0
+    a = row["start"] + 200
+    gc_columns(row, lua_gc_steps=1, lua_gc_steps_us=300, lua_gc_step_max_us=300, lua_gc_peak_start=a,
+               lua_gc_peak_end=a + 300, lua_gc_peak_step=1, lua_gc_path=2, lua_gc_step_budget=718, lua_gc_step_tid=1,
+               lua_gc_steps_cycles=-1, lua_gc_peak_cycles=-1, lua_gc_heap_begin_bytes=4096, lua_gc_heap_end_bytes=4000,
+               lua_gc_last_start=a, lua_gc_last_end=a + 300, lua_gc_stop_reason=4)
+    partition = partition_ticks(row)
+    selected = select(rows)
+    assert len({tuple(r) for r in selected}) == 1
+    last = selected[-1]
+    assert (last["lua_gc_path"], last["lua_gc_owner"], last["lua_gc_stop_reason"]) == ("regular", "move", "single")
+    assert last["lua_gc_step_budget"] == 718 and last["lua_gc_call_limit"] is None
+    assert last["lua_gc_steps_cycles"] is None and last["lua_gc_heap_end_bytes"] == 4000
+    assert last["lua_gc_after_others_us"] is None and last["lua_gc_us"] is None
+    assert selected[0]["lua_gc_path"] is None and selected[0]["lua_gc_peak_join_us"] is None
+    # The nested regular step adds nothing to the frame's partition.
+    for key in [k for k in row if k.startswith("lua_gc_") and k not in ("lua_gc_queue", "lua_gc_start", "lua_gc_end", "lua_gc_tid")]:
+        del row[key]
+    assert partition_ticks(row) == partition
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=list(selected[0]))
+    writer.writeheader()
+    writer.writerows(selected)
+
+
+def test_old_gc_columns_keep_their_summary():
+    rows = [sample(i) for i in range(40)]
+    row = rows[-1]
+    a = row["lua_gc_start"] + 10
+    for r in rows:
+        r.update(lua_gc_steps=0, lua_gc_steps_us=0, lua_gc_step_max_us=0, lua_gc_peak_start=0, lua_gc_peak_end=0,
+                 lua_gc_peak_step=0, lua_gc_cycle_start=0, lua_gc_cycle_end=0, lua_gc_cycle_bytes=-1)
+    row.update(lua_gc_steps=2, lua_gc_steps_us=150, lua_gc_step_max_us=100, lua_gc_peak_start=a, lua_gc_peak_end=a + 100,
+               lua_gc_peak_step=1, lua_gc_cycle_start=a + 100, lua_gc_cycle_end=a + 150, lua_gc_cycle_bytes=777)
+    last = select(rows)[-1]
+    assert "lua_gc_path" not in last and "lua_gc_last_join_us" not in last
+    assert (last["lua_gc_peak_step"], last["lua_gc_cycle_bytes"], last["lua_gc_peak_join_us"]) == (1, 777, 0)
+    row["lua_gc_path"] = 1
+    with pytest.raises(ValueError, match="Incomplete GC columns"):
+        select(rows)

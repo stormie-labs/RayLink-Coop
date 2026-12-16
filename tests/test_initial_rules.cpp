@@ -263,7 +263,7 @@ void expect_in(const std::string& where, const std::string& body, const std::str
 } // namespace
 
 // R32 W8.4 (§8a A12, WP5): the EntitySpawn tail carries the item's initial state after the clone's replacement state. The two
-// writers of that layout (write_spawn: the world's spawns and repairs; write_entity: a map server's journal Spawn) put it last, the
+// writers of that layout (write_spawn: the world's spawns and repairs; write_entity: a map server's journal Spawn) append the birth stamp, the
 // one reader (client_on_spawn: a client, a map server, the world server taking a map server's spawn) reads it in that order.
 TEST(initial_state_rides_the_entity_spawn_tail)
 {
@@ -276,19 +276,23 @@ TEST(initial_state_rides_the_entity_spawn_tail)
 	Writer w;
 	w.varu(0); // write_clone_initial of an item that is no magazined weapon
 	initial::write(w, s);
+	w.u64(0xfedcba9876543210ull);
 	Reader r(w.data().data(), w.data().size());
 	CHECK_EQ(r.varu(), uint64_t(0));
 	initial::State back;
 	CHECK(initial::read(r, back));
+	CHECK_EQ(r.u64(), 0xfedcba9876543210ull);
 	CHECK_EQ(r.remaining(), size_t(0));
 	CHECK(back.has_uses && back.uses == 3 && back.has_cond && back.cond == s.cond);
 
 	const std::string src = engine_src();
 	const std::string entities = without_comments(read_text(src + "/xrGame/coop/coop_entities.cpp"));
 	expect_in("write_spawn", body_of(entities, R"(bool\s+write_spawn)"),
-	    "return requests::write_clone_initial(w, e) && items::write_initial(w, e);");
+	    "if (!requests::write_clone_initial(w, e) || !items::write_initial(w, e)) return false; "
+	    "w.u64(lifetime::book().get(e->ID).birth);");
 	expect_in("write_entity", body_of(entities, R"(bool\s+write_entity)"),
-	    "return requests::write_clone_initial(w, e) && items::write_initial(w, e);");
+	    "if (!requests::write_clone_initial(w, e) || !items::write_initial(w, e)) return false; "
+	    "w.u64(lifetime::book().get(e->ID).birth);");
 	const std::string spawn = body_of(entities, R"(void\s+client_on_spawn)");
 	const size_t clone = spawn.find("requests::read_clone_initial(r, id, initial)");
 	const size_t tail = spawn.find("if (!items::read_initial(r, nullptr)) return;");
@@ -297,7 +301,9 @@ TEST(initial_state_rides_the_entity_spawn_tail)
 	const size_t registered = spawn.find("alife_rw().register_object(e, true);");
 	CHECK(clone != std::string::npos && tail != std::string::npos && id != std::string::npos && apply != std::string::npos &&
 	    registered != std::string::npos);
-	CHECK(clone < tail); // the clone's snapshot first
+	const size_t stamp = spawn.find("const u64 birth = r.u64();");
+	const size_t adopt = spawn.find("lifetime::book().adopt(e->ID, birth, restoring && id_host == tag.root ? &tag : nullptr);");
+	CHECK(clone < tail && tail < stamp && stamp < id && id < adopt && adopt < apply);
 	CHECK(id < apply); // into the new entity under its id (the versions and the staged uses are kept by id)
 	CHECK(apply < registered); // before its object can come online: net_Spawn reads the stock bytes
 	// a repeat: the writer's own state stands, a game object's too; an offline copy takes the writer's state and versions together

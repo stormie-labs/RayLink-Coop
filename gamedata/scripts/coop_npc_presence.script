@@ -178,7 +178,7 @@ local function wrap_waves()
 end
 
 local silos, seen, held = {}, {}, {}
-local arrival_due, operation = nil, 0
+local arrival_due, arrival_deadline, operation = nil, nil, 0
 local recovery
 
 local function restore(id, data)
@@ -339,7 +339,7 @@ end
 
 local function mark_arrived()
 	-- Wait for the actor and its A-Life neighbours to finish loading, as the stock timer does.
-	arrival_due = time_global() + 1000
+	arrival_due, arrival_deadline = time_global() + 1000, nil
 end
 
 local function update_safespawn(mod)
@@ -351,6 +351,8 @@ local function update_safespawn(mod)
 		recovery = nil
 	end
 	if not active then
+		-- The first actor update can precede the menu starting the host.
+		if arrival_deadline then arrival_due, arrival_deadline = nil, nil end
 		if next(held) then held = {} end
 		restore_due(math.huge)
 		return
@@ -371,7 +373,10 @@ local function update_safespawn(mod)
 		arrival_due = now + 1000
 		return
 	end
-	if not coop_mode.actor_is_player() or now > arrival_due + 10000 then
+	-- Loading can stall updates past the entire retry window. Start that
+	-- window on the first frame that can actually announce the arrival.
+	arrival_deadline = arrival_deadline or now + ARRIVAL_WAIT_MS
+	if not coop_mode.actor_is_player() or now > arrival_deadline then
 		arrival_due = nil
 		return
 	end
@@ -409,7 +414,7 @@ local function install_safespawn()
 		recovery = type(m_data.coop_npc_presence_silos) == "table" and m_data.coop_npc_presence_silos or nil
 	end)
 	RegisterScriptCallback("on_level_changing", function()
-		arrival_due = nil
+		arrival_due, arrival_deadline = nil, nil
 		held = {} -- made for the world that goes
 		if coop_mode.leads_here() then restore_due(math.huge) end
 	end)

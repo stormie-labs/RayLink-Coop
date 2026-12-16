@@ -142,9 +142,22 @@ local function own_slot()
 	return ok and tonumber(slot) or nil
 end
 
+-- A world copy can carry the host's actor_menu flags across a load. Windows themselves are local and start closed.
+local menu_pending = true
+local function restore_menu_info()
+	if not (actor_menu and actor_menu.get_last_mode) then return end
+	local mode = actor_menu.get_last_mode()
+	local windows = { "inventory_wnd_open", "trade_wnd_open", "upgrade_wnd_open", "body_search_wnd_open" }
+	for index, flag in ipairs(windows) do
+		if mode ~= index and db.actor:has_info(flag) then disable_info(flag) end
+	end
+	if pda and pda.dialog_closed and db.actor:has_info("dialog_wnd_open") then disable_info("dialog_wnd_open") end
+end
+
 -- A mirror's first update. The binder fires actor_on_first_update and only then activates the slot it loaded: the player's
 -- own goes in here (no record: a new player, empty hands as a new game starts).
 local function actor_on_first_update()
+	menu_pending = true
 	if not (api and api.is_active() and is_mirror() and pdata_ok) then return end
 	local binder = db.actor_binder
 	if type(binder) ~= "table" and type(binder) ~= "userdata" then return end
@@ -315,6 +328,12 @@ local function actor_on_update()
 		return
 	end
 	if not live() and not coop_mode.decides_world() then return end -- a dedicated host plays nothing and still keeps the roster
+	-- A host may start the session after the first binder update.
+	if menu_pending and db.actor and live() then
+		menu_pending = false
+		local ok, err = pcall(restore_menu_info)
+		if not ok then log("! actor menu state after the world load: %s", tostring(err)) end
+	end
 	if not after_load_done and db.actor and is_mirror() then
 		local ok, err = pcall(client_after_load)
 		if not ok then log("! own state after the world load: %s", tostring(err)) end

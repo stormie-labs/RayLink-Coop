@@ -1,4 +1,4 @@
-# ceiling: 1138
+# ceiling: 1136
 # Today's violations of the layer rules (tools/check_layers.py, docs/MODES.md section 5).
 # rule|path|code of the line, comments dropped, white space collapsed|count. The ceiling only goes down:
 # lower the rows and their ceiling together. Re-freeze from the repository root:
@@ -348,8 +348,9 @@ L17|gamedata_gamma/scripts/coop_mods_ammo_maker.script|local attached = core.wra
 L17|gamedata_gamma/scripts/coop_mods_armor_trade.script|core.wrap(mod, "exchange_armor", "Grok armour exchange", function(orig)|1
 L17|gamedata_gamma/scripts/coop_mods_autolooter.script|core.on("al_del", function(t, from)|1
 L17|gamedata_gamma/scripts/coop_mods_autolooter.script|core.to_host("al_del", { c = core.hid(cid) })|1
-L17|gamedata_gamma/scripts/coop_mods_autolooter.script|core.wrap(lm, key, "item_state.parts_" .. key, function(orig)|1
-L17|gamedata_gamma/scripts/coop_mods_autolooter.script|local wrapped, orig_delete = core.wrap(lm, "handle_delete", "z_auto_looter.handle_delete", function(orig)|1
+# Auto Looter attaches auto_looter (also on_key_press) and handle_delete through attach.
+L17|gamedata_gamma/scripts/coop_mods_autolooter.script|local ok = core.wrap(lm, key, "item_state.parts_" .. key, function(orig)|1
+L17|gamedata_gamma/scripts/coop_mods_autolooter.script|return core.wrap(lm, key, MOD .. "." .. key, make, MOD, { required = false, callback = callback })|1
 L17|gamedata_gamma/scripts/coop_mods_dao.script|core.wrap(class, "update", DARKNESS_TAG .. ".darkness_binder", function(orig)|1
 L17|gamedata_gamma/scripts/coop_mods_dao.script|core.wrap(destroys, SECTION, destroy_label, make_destroy, "drx_da_main", { required = true })|1
 L17|gamedata_gamma/scripts/coop_mods_dao.script|local ok_s = core.wrap(spawns, SECTION, "drx_da_main.anomalies_spawn_functions." .. SECTION, make_spawn,|1
@@ -366,14 +367,13 @@ L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "get_invento
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "marker_loop_container_updates", "ui_hud_dotmarks.marker_loop_container_updates", function(orig)|1
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "remove_placed_backpack", "ui_hud_dotmarks.remove_placed_backpack", function(orig)|1
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|core.wrap(hud, "validate_object_tables", "pda.dotmarks.validate_object_tables", function(orig)|1
-L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|else core.to_host(HEAL, p.request) end|1
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|else core.to_host(HEAL, t) end|1
-L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|if holder then debug.setupvalue(holder, index, false) end|1
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|installed.help = core.wrap(u, "help_wounded_stalker", "ui_hud_dotmarks.help_wounded_stalker", function(orig)|1
-L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|local _, holder, index = core.upvalue(orig, "anim_playing")|1
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|local npc_heal = meet and core.find_local(meet, "host_on_heal")|1
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|local private_cfg = core.find_local(u, "cfg")|1
 L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|return core.to_peer(from, REPLY, t)|1
+# DotMarks attaches trigger_autoloot and try_init_search_anim through attach.
+L17|gamedata_gamma/scripts/coop_mods_dotmarks.script|return core.wrap(hud, key, DOTMARKS .. "." .. key, make, DOTMARKS, { required = false })|1
 L17|gamedata_gamma/scripts/coop_mods_emission_cover.script|installed = core.wrap(cls, "pos_in_cover", LABEL, make, "surge_manager", { required = true }) == true|1
 L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.on(PROMPT, function(t) show_prompt(object_for(object_id(t.i))) end, "player")|1
 L17|gamedata_gamma/scripts/coop_mods_extra_level_transitions.script|core.on(REQUEST, request, "host")|1
@@ -1103,8 +1103,6 @@ L5|engine/src/xrEngine/x_ray.cpp|coop_process_configure_sound();|1
 L5|engine/src/xrEngine/x_ray.cpp|coop_steam_overlay_start();|1
 L5|engine/src/xrEngine/x_ray.cpp|coop_steam_overlay_stop();|1
 L5|engine/src/xrGame/Level.cpp|Msg("%s", coop::op::redact(Core.Params).c_str());|1
-L5|engine/src/xrGame/alife_storage_manager.cpp|coop::levels::xfer_load(source);|1
-L5|engine/src/xrGame/alife_storage_manager.cpp|coop::levels::xfer_save(stream);|1
 L5|engine/src/xrGame/alife_update_manager.cpp|LPCSTR server_name = coop_name ? nullptr : coop::autosave::world_server_level_change_name();|1
 L5|engine/src/xrGame/console_commands.cpp|if (g_coop_dedicated)|1
 L5|engine/src/xrGame/sound_memory_manager.cpp|if (coop::npc_ai::ghost(object))|1

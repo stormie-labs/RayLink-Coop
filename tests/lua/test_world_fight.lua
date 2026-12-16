@@ -133,7 +133,7 @@ do
 		"set_companion_to_follow_state", "set_companion_to_stealth_substate", "set_companion_to_default_substate" }) do
 		C.env.dialogs_axr_companion[n] = function(a, b) orders[#orders + 1] = { n, b:id() } end
 	end
-	C.env.key_bindings = { kCUSTOM1 = 101, kCUSTOM2 = 102, kCUSTOM4 = 104, kCUSTOM5 = 105 }
+	C.env.key_bindings = { kCUSTOM1 = 101, kCUSTOM2 = 102, kCUSTOM4 = 104, kCUSTOM5 = 105, kCUSTOM18 = 118 }
 	C.env.dik_to_bind = function(k) return k end
 	C.env.actor_menu = { set_msg = function(_, s) C.msg = s end }
 	C.env.db.OnlineStalkers = { 800, 801 }
@@ -176,6 +176,29 @@ do
 	H.fire("actor_on_info_callback", H.env.db.actor, "ui_pda")
 	check(H.ranks == nil, "the host keeps info_portions' own call")
 
+	do
+		local opened, shown = 0, false
+		local function show()
+			opened, shown = opened + 1, true
+		end
+		C.env.axr_companions = { GUI = { IsShown = function() return shown end }, start_CW = show }
+		C.fire("on_key_release", 118)
+		check(opened == 1, "the client's wheel key opens the companion menu")
+		C.fire("on_key_release", 118)
+		check(opened == 1, "an open wheel is not reentered")
+		shown = false
+		C.fire("on_key_release", 118)
+		check(opened == 2, "the wheel reopens after it closes")
+		C.env.axr_companions = nil
+		C.fire("on_key_release", 118)
+		check(opened == 2 and #orders == 0, "an absent wheel issues no orders")
+		C.env.axr_companions = { start_CW = show }
+		CC.claim_companion_wheel()
+		shown = false
+		C.fire("on_key_release", 118)
+		check(opened == 2, "a replacement handles the wheel key without opening a second menu")
+		C.env.axr_companions = nil
+	end
 	C.fire("on_key_release", 101)
 	check(#orders == 1 and orders[1][1] == "set_companion_to_attack_state" and orders[1][2] == 800, "the combat hotkey orders this player's companion through the dialog action")
 	check(C.msg == "st_set_companion_to_attack_state", "with the stock message")

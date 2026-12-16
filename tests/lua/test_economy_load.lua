@@ -45,6 +45,39 @@ local function host_save(H, top)
 end
 
 -------------------------------------------------------------------------------
+section("mdata: a save as soon as the party wakes")
+for _, missed in ipairs({false, true}) do
+	local H, A = setup(1)
+	A.CUIScriptWnd, A.super = {}, function() end
+	A.class = function(name)
+		local env = getfenv(2)
+		return function(base) env[name] = setmetatable({}, { __index = base }) end
+	end
+	A.SLEEPINESS = 7500
+	A.actor_status_sleep = { save_state = function(m) m.sleep = { last_sleep = A.SLEEPINESS } end }
+	load_script(A, "coop_rest").on_game_start()
+	tick(A, 16000)
+	deliver_all()
+	check(H.coop_economy_mdata.player_value(501, "sleep").last_sleep == 7500, "last poll just before lying down")
+	A.SendScriptCallback = function(name, ...) fire(A, name, ...) end
+	A.RegisterScriptCallback("actor_on_sleep", function(hours) A.SLEEPINESS = A.SLEEPINESS - 980 * hours end)
+	fire(A, "coop_rest_sleep", 4)
+	tick(A, 3000)
+	if not missed then A.coop_rest.dream_mid() end
+	tick(A, 3000)
+	A.coop_rest.dream_end()
+	check(A.SLEEPINESS == 3580, "the local player rested exactly once")
+	-- The world allows its save after twelve seconds. The usual poll is fifteen seconds apart.
+	tick(A, 6000)
+	deliver_all()
+	check(H.coop_economy_mdata.player_value(501, "sleep").last_sleep == 3580, "the world knows the rested value before autosave")
+	local saved = host_save(H, { sleep = { last_sleep = 200 } })
+	local _, again = setup(1)
+	again.MDATA = saved
+	again.alife_storage_manager.on_before_load_state()
+	check(saved.sleep.last_sleep == 3580, "a fresh connection loads the rested value")
+end
+
 section("load stash: a drink 3 s before the load is kept")
 do
 	local H, A = setup(1)

@@ -307,6 +307,30 @@ TEST(manifest_prebuild_same_manifest_as_serial_read)
 	CHECK_EQ(counts.read_now, uint32_t(9));
 }
 
+TEST(manifest_prebuild_personal_option_marks_match_a_fresh_install)
+{
+	const fs::path root = out_dir("manifest_personal_options") / "gamedata";
+	write_file(root / "configs/system.ltx", "[game]\r\n");
+	const Manifest fresh = old_manifest(root, engine_list(root));
+	REQUIRE(fresh.size() == 1);
+
+	for (const char* value : {"applied", "player"})
+	{
+		write_file(root / "configs/coop_option_defaults.ltx", std::string("[paths]\r\nexample = ") + value + "\r\n");
+		const auto files = engine_list(root);
+		REQUIRE(files.size() == 2);
+		content::Prebuild prebuild;
+		prebuild.start(root, 1);
+		content::TextCounts counts;
+		const Manifest marked = new_manifest(root, files, prebuild.wait(), counts);
+		CHECK_EQ(counts.recorded, uint32_t(1));
+		CHECK_EQ(counts.read_now, uint32_t(0));
+		CHECK(same_entries(fresh, old_manifest(root, files)));
+		CHECK(same_entries(fresh, marked));
+		CHECK_EQ(manifest_fingerprint(fresh), manifest_fingerprint(marked));
+	}
+}
+
 // A file changed after it was read is read again at the manifest: the result is the old read's of the files as they are
 // then.
 TEST(manifest_prebuild_drops_files_changed_since)

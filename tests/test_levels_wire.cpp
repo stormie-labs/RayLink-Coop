@@ -1044,12 +1044,14 @@ namespace
 namespace jr = coop::levels::journal;
 using Head = LevelEntityHead;
 
-jr::ObjectHead head_of(uint16_t id, uint16_t crc, uint32_t gen = 0)
+// `birth`: the incarnation the entry names (a Destroy's layout names the same one)
+jr::ObjectHead head_of(uint16_t id, uint16_t crc, uint32_t gen = 0, uint64_t birth = 0x5151)
 {
 	jr::ObjectHead h;
 	h.id = id;
 	h.crc = crc;
 	h.gen = gen;
+	h.birth = birth;
 	return h;
 }
 
@@ -1119,8 +1121,8 @@ std::vector<Sample> every_op()
 	const uint16_t crc = jr::section_crc("stalker_bandit_squad");
 	{
 		Writer l;
-		l.u16(900);
-		out.push_back({object_entry(Head::Destroy, head_of(900, crc, 3), l), 8 + 2});
+		jr::write_destroy(l, 900, 123, 7);
+		out.push_back({object_entry(Head::Destroy, head_of(900, crc, 3, 123), l), 34 + 2 + 8 + 4});
 	}
 	{
 		Writer l;
@@ -1128,7 +1130,7 @@ std::vector<Sample> every_op()
 		l.u16(17);
 		const float pos[3] = {1.f, 2.f, 3.f};
 		l.vec3(pos);
-		out.push_back({object_entry(Head::Parent, head_of(901, crc), l), 8 + 2 + 2 + 12});
+		out.push_back({object_entry(Head::Parent, head_of(901, crc), l), 34 + 2 + 2 + 12});
 	}
 	{
 		Writer l;
@@ -1136,13 +1138,13 @@ std::vector<Sample> every_op()
 		l.u16(0xFFFF);
 		const uint8_t st[3] = {9, 8, 7};
 		l.bytes(st, 3);
-		out.push_back({object_entry(Head::Died, head_of(902, crc, 5), l), 8 + 2 + 2 + 3});
+		out.push_back({object_entry(Head::Died, head_of(902, crc, 5), l), 34 + 2 + 2 + 3});
 	}
-	out.push_back({object_entry(Head::State, head_of(903, crc), state_layout(903)), 8 + 2 + 12 + 12 + 4 + 2 + 28});
+	out.push_back({object_entry(Head::State, head_of(903, crc), state_layout(903)), 34 + 2 + 12 + 12 + 4 + 2 + 28});
 	{
 		Writer l; // ItemFacts: the ItemState layout (u16 item, str section, u8 flags, varu n, blob) plus a source byte
 		CHECK(sample_item_facts(904).write(l));
-		out.push_back({object_entry(Head::Item, head_of(904, jr::section_crc("medkit")), l), 8 + 2 + (1 + 6) + 1 + 1 + 5 + 1});
+		out.push_back({object_entry(Head::Item, head_of(904, jr::section_crc("medkit")), l), 34 + 2 + (1 + 6) + 1 + 1 + 5 + 1});
 	}
 	{
 		Writer l;
@@ -1150,7 +1152,7 @@ std::vector<Sample> every_op()
 		l.u16(0xFFFF);
 		l.u8(1);
 		l.u32(0xA5A5A5A5u);
-		out.push_back({object_entry(Head::Spawn, head_of(905, crc), l), 8 + 2 + 2 + 1 + 4});
+		out.push_back({object_entry(Head::Spawn, head_of(905, crc), l), 34 + 2 + 2 + 1 + 4});
 	}
 	{
 		Writer l;
@@ -1163,13 +1165,13 @@ std::vector<Sample> every_op()
 		Writer l;
 		l.u16(906);
 		l.u16(500);
-		out.push_back({object_entry(Head::Tent, head_of(906, crc), l), 8 + 2 + 2});
+		out.push_back({object_entry(Head::Tent, head_of(906, crc), l), 34 + 2 + 2});
 	}
 	{
 		Writer l;
 		l.u16(500);
 		l.u8(1);
-		out.push_back({object_entry(Head::Stash, head_of(500, crc), l), 8 + 2 + 1});
+		out.push_back({object_entry(Head::Stash, head_of(500, crc), l), 34 + 2 + 1});
 	}
 	{
 		LevelLogicBody b;
@@ -1177,25 +1179,26 @@ std::vector<Sample> every_op()
 		b.bytes = {1, 2, 3};
 		Writer l;
 		REQUIRE(b.write(l));
-		out.push_back({object_entry(Head::Logic, head_of(907, crc), l), 8 + 2 + 2 + 3});
+		out.push_back({object_entry(Head::Logic, head_of(907, crc), l), 34 + 2 + 2 + 3});
 	}
 	jr::MemberBody joined;
 	joined.squad = 910;
 	joined.member = 911;
-	out.push_back({body_entry(Head::Joined, joined), 4});
+	out.push_back({body_entry(Head::Joined, joined), 4 + 8 + 8});
 	jr::MemberBody left = joined;
 	left.member = 912;
-	out.push_back({body_entry(Head::Left, left), 4});
+	out.push_back({body_entry(Head::Left, left), 4 + 8 + 8});
 	jr::InfoBody info;
 	info.id = 911;
 	info.on = 1;
 	info.info = "jup_b4_said";
-	out.push_back({body_entry(Head::Info, info), 2 + 1 + 1 + 11});
+	out.push_back({body_entry(Head::Info, info), 2 + 1 + 1 + 11 + 8});
 	jr::AskBody ask;
-	ask.what = jr::AskBody::Release;
+	ask.what = jr::AskBody::DisableInfo;
 	ask.id = 913;
 	ask.crc = crc;
-	out.push_back({body_entry(Head::Ask, ask), 1 + 2 + 2});
+	ask.info = "jup_b4_said";
+	out.push_back({body_entry(Head::Ask, ask), 1 + 2 + 2 + 1 + 11 + 8});
 	out.push_back({raw_entry(Head::IdAsk, Writer()), 0});
 	jr::CarryBody carry;
 	carry.part = 0;
@@ -1206,11 +1209,12 @@ std::vector<Sample> every_op()
 	done.origin = 500;
 	done.op = 41;
 	done.answer = "ok";
-	out.push_back({body_entry(Head::Done, done), 4 + 4 + 1 + 2});
+	out.push_back({body_entry(Head::Done, done), 4 + 4 + 1 + 2 + 2});
 	jr::FlushedBody flushed;
 	flushed.round = 12;
 	out.push_back({body_entry(Head::Flushed, flushed), 4});
 	out.push_back({body_entry(Head::FreshJoin, jr::FreshJoinBody{3, 42}), 6});
+	out.push_back({body_entry(Head::Operation, world_ops::Proof{3, 42, 0, "plan"}), 18});
 	return out;
 }
 
@@ -1265,12 +1269,11 @@ TEST(levels_wire_journal_is_protocol_34_and_its_two_messages)
 	CHECK(!mapserver::bridge_takes(Msg::LevelJournal));
 	CHECK(!mapserver::bridge_takes(Msg::LevelJournalAck));
 }
-
 TEST(levels_wire_journal_ops_follow_logic)
 {
 	// section 5: the new ops come after Logic = 10; LevelEntity itself carries today's ops alone (it stays for Report)
 	static_assert(Head::Joined == 11 && Head::Left == 12 && Head::Info == 13 && Head::Ask == 14 && Head::IdAsk == 15 &&
-	        Head::Carry == 16 && Head::Done == 17 && Head::Flushed == 18 && Head::FreshJoin == 19 && jr::kLastOp == 19,
+	        Head::Carry == 16 && Head::Done == 17 && Head::Flushed == 18 && Head::FreshJoin == 19 && Head::Operation == 20 && jr::kLastOp == 20,
 	    "journal op numbers are append-only");
 	for (unsigned op = 0; op < 256; ++op)
 	{
@@ -1280,7 +1283,7 @@ TEST(levels_wire_journal_ops_follow_logic)
 		Reader r(w.ptr(), w.size());
 		CHECK_EQ(std::string("LevelEntity op ") + std::to_string(op) + (e.read(r) ? " read" : " refused"),
 		    std::string("LevelEntity op ") + std::to_string(op) + (op <= Head::Logic ? " read" : " refused"));
-		const bool known = op <= 19 && op != Head::Report;
+		const bool known = op <= 20 && op != Head::Report;
 		CHECK_EQ(std::string("journal op ") + std::to_string(op) + (jr::known_op(uint8_t(op)) ? " known" : " unknown"),
 		    std::string("journal op ") + std::to_string(op) + (known ? " known" : " unknown"));
 		const bool object = op == Head::Destroy || op == Head::Parent || op == Head::Died || op == Head::State || op == Head::Item ||
@@ -1297,13 +1300,13 @@ TEST(levels_wire_journal_ops_follow_logic)
 		CHECK(std::find(names.begin(), names.end(), n) == names.end());
 		names.push_back(n);
 	}
-	CHECK_EQ(std::string(jr::op_name(20)), std::string("?"));
+	CHECK_EQ(std::string(jr::op_name(21)), std::string("?"));
 }
 
 TEST(levels_wire_journal_round_trip_of_every_op)
 {
 	const std::vector<Sample> samples = every_op();
-	CHECK_EQ(samples.size(), size_t(19)); // 0 .. 19 but Report
+	CHECK_EQ(samples.size(), size_t(20)); // 0 .. 20 but Report
 	std::vector<jr::Entry> entries;
 	size_t expected = 4 + 2;
 	for (const Sample& s : samples)
@@ -1330,15 +1333,15 @@ TEST(levels_wire_journal_round_trip_of_every_op)
 
 TEST(levels_wire_journal_per_object_head_and_todays_layout)
 {
-	// A per-object entry: u16 id, u16 section crc, u32 keeper generation, then today's LevelEntity layout whole (it starts with the
-	// same id), so today's readers (coop_levels_xfer.cpp host_on_level_entity) take it after the head unchanged.
+	// The head pins the object, its previous owner and the destination birth.
+	// The LevelEntity body still starts with the same object ID.
 	Writer l;
 	l.u16(901);
 	l.u16(17);
 	const float pos[3] = {1.f, 2.f, 3.f};
 	l.vec3(pos);
 	const jr::Entry e = object_entry(Head::Parent, head_of(901, 0xBEEF, 0x01020304u), l);
-	REQUIRE(e.body.size() == size_t(8 + 16));
+	REQUIRE(e.body.size() == size_t(34 + 16));
 	CHECK_EQ(int(e.body[0] | (e.body[1] << 8)), 901);
 	CHECK_EQ(int(e.body[2] | (e.body[3] << 8)), 0xBEEF);
 	CHECK_EQ(int(e.body[4]), 4); // the generation, little endian
@@ -1392,27 +1395,25 @@ TEST(levels_wire_journal_bodies_round_trip)
 	jr::MemberBody mb;
 	mb.squad = 910;
 	mb.member = 911;
-	check_roundtrip("Joined/Left", mb, 4);
+	check_roundtrip("Joined/Left", mb, 4 + 8 + 8);
 	jr::InfoBody ib;
 	ib.id = 911;
 	ib.on = 0;
 	ib.info = "esc_mechanic_flash_card";
-	check_roundtrip("Info", ib, 2 + 1 + 1 + 23);
+	check_roundtrip("Info", ib, 2 + 1 + 1 + 23 + 8);
 	jr::AskBody ab;
-	ab.what = jr::AskBody::Release;
 	ab.id = 913;
 	ab.crc = 0x1234;
-	check_roundtrip("Ask release", ab, 5);
 	ab.what = jr::AskBody::GiveInfo;
 	ab.info = "xcv_phantoms_gone";
-	check_roundtrip("Ask give info", ab, 5 + 1 + 17);
+	check_roundtrip("Ask give info", ab, 5 + 1 + 17 + 8);
 	ab.what = jr::AskBody::DisableInfo;
-	check_roundtrip("Ask disable info", ab, 5 + 1 + 17);
+	check_roundtrip("Ask disable info", ab, 5 + 1 + 17 + 8);
 	jr::DoneBody db;
 	db.origin = 0xFFFFFFFFu;
 	db.op = 0;
 	db.answer = "";
-	check_roundtrip("Done, an empty answer", db, 4 + 4 + 1);
+	check_roundtrip("Done, an empty answer", db, 4 + 4 + 1 + 2);
 	db.answer = std::string(jr::DoneBody::kMaxAnswer, 'x');
 	CHECK(db.fits());
 	check_write_at_limit("Done at its longest answer", db);
@@ -1457,6 +1458,7 @@ TEST(levels_wire_journal_bodies_refused)
 		Writer w;
 		w.u16(squad);
 		w.u16(member);
+		w.u64(77); w.u64(78); // member and squad
 		return refused<jr::MemberBody>(w);
 	};
 	CHECK_EQ(member(1, 2), std::string("read"));
@@ -1469,6 +1471,7 @@ TEST(levels_wire_journal_bodies_refused)
 		w.u16(id);
 		w.u8(on);
 		w.str(s);
+		w.u64(77); // the object's birth
 		return refused<jr::InfoBody>(w);
 	};
 	CHECK_EQ(info(3, 1, "x"), std::string("read"));
@@ -1484,25 +1487,25 @@ TEST(levels_wire_journal_bodies_refused)
 		w.u8(what);
 		w.u16(id);
 		w.u16(0x1234);
-		if (s)
-			w.str(*s);
+		if (s) w.str(*s);
+		w.u64(77);
 		return refused<jr::AskBody>(w);
 	};
 	const std::string name = "xcv_gone";
 	const std::string empty;
-	CHECK_EQ(ask(jr::AskBody::Release, 4, nullptr), std::string("read"));
-	CHECK_EQ(ask(jr::AskBody::Release, 4, &name), std::string("refused")); // a release names no info: bytes left over
+	CHECK_EQ(ask(1, 4, nullptr), std::string("refused")); // a release is no ask: it names its incarnation (Destroy)
+	CHECK_EQ(ask(1, 4, &name), std::string("refused"));
 	CHECK_EQ(ask(jr::AskBody::GiveInfo, 4, &name), std::string("read"));
 	CHECK_EQ(ask(jr::AskBody::GiveInfo, 4, nullptr), std::string("refused"));
 	CHECK_EQ(ask(jr::AskBody::DisableInfo, 4, &empty), std::string("refused"));
 	CHECK_EQ(ask(0, 4, nullptr), std::string("refused"));
 	CHECK_EQ(ask(4, 4, nullptr), std::string("refused"));
-	CHECK_EQ(ask(jr::AskBody::Release, kNoObject, nullptr), std::string("refused"));
+	CHECK_EQ(ask(jr::AskBody::GiveInfo, kNoObject, &name), std::string("refused"));
 	jr::AskBody a;
-	a.what = jr::AskBody::Release;
+	a.what = 1;
 	a.id = 4;
 	a.info = "x"; // the writer refuses what the reader would
-	check_write_refused("a release that names an info", a);
+	check_write_refused("a release asked by id", a);
 	a.what = jr::AskBody::GiveInfo;
 	a.info.clear();
 	check_write_refused("an info ask without its info", a);
@@ -1562,7 +1565,7 @@ TEST(levels_wire_journal_a_malformed_batch_is_refused_whole)
 		return batch_verdict(batch_bytes(5, v));
 	};
 	Writer none;
-	CHECK_EQ(with(raw_entry(20, none)), std::string("refused whole")); // no such op
+	CHECK_EQ(with(raw_entry(21, none)), std::string("refused whole")); // no such op
 	CHECK_EQ(with(raw_entry(255, none)), std::string("refused whole"));
 	{
 		Writer b;
@@ -1573,13 +1576,13 @@ TEST(levels_wire_journal_a_malformed_batch_is_refused_whole)
 	{
 		Writer b; // a head of no object
 		head_of(kNoObject, 1).write(b);
-		b.u16(kNoObject);
+		jr::write_destroy(b, kNoObject, 1, 0);
 		CHECK_EQ(with(raw_entry(Head::Destroy, b)), std::string("refused whole"));
 	}
 	{
 		Writer b; // the head names 900, today's layout 901
 		head_of(900, 1).write(b);
-		b.u16(901);
+		jr::write_destroy(b, 901, 1, 0);
 		CHECK_EQ(with(raw_entry(Head::Destroy, b)), std::string("refused whole"));
 	}
 	{
@@ -1588,7 +1591,7 @@ TEST(levels_wire_journal_a_malformed_batch_is_refused_whole)
 		CHECK_EQ(with(raw_entry(Head::Spawn, b)), std::string("refused whole"));
 	}
 	{
-		Writer b; // a destroy is its id alone
+		Writer b; // truncated birth and missing operation
 		head_of(900, 1).write(b);
 		b.u16(900);
 		b.u8(0);
@@ -1742,12 +1745,10 @@ TEST(levels_wire_journal_ack_round_trip)
 {
 	LevelJournalAckMsg m;
 	m.upto = 7;
-	m.refusals = {{5, Head::Spawn, 900, jr::IdRange}, {7, Head::Destroy, 901, jr::NotWriter}};
-	m.has_block = true;
-	m.first = 30000;
-	m.count = 512;
-	// u32 upto, u8 n, n x {u32 seq, u8 op, u16 id, u8 why}, u8 has_block, u16 first, u16 count
-	check_roundtrip("LevelJournalAck", m, 4 + 1 + 2 * 8 + 1 + 2 + 2);
+	m.refusals = {{5, Head::Spawn, 900, jr::IdRange}, {7, Head::Destroy, 901, jr::NotWriter, 123, 72}};
+	m.blocks = {{30000, 512}, {31000, 1}};
+	// u32 upto, u8 part, u8 n, n x {u32 seq, u8 op, u16 id, u8 why, u64 birth, u32 order}, u8 blocks, blocks x {u16 first, u16 count}
+	check_roundtrip("LevelJournalAck", m, 4 + 1 + 1 + 2 * 20 + 1 + 2 * 4);
 	LevelJournalAckMsg back;
 	REQUIRE(read_all(back, bytes_of(m)));
 	CHECK_EQ(back.upto, 7u);
@@ -1756,14 +1757,16 @@ TEST(levels_wire_journal_ack_round_trip)
 	CHECK_EQ(int(back.refusals[1].op), int(Head::Destroy));
 	CHECK_EQ(back.refusals[1].id, uint16_t(901));
 	CHECK_EQ(int(back.refusals[1].why), int(jr::NotWriter));
-	CHECK(back.has_block && back.first == 30000 && back.count == 512);
+	REQUIRE(back.blocks.size() == 2);
+	CHECK(back.blocks[0].first == 30000 && back.blocks[0].count == 512);
+	CHECK(back.blocks[1].first == 31000 && back.blocks[1].count == 1);
 
 	LevelJournalAckMsg plain; // a batch applied whole, no block
 	plain.upto = 1;
-	check_roundtrip("LevelJournalAck plain", plain, 4 + 1 + 1);
+	check_roundtrip("LevelJournalAck plain", plain, 4 + 1 + 1 + 1);
 	// a refusal of an op with no object (Money, Done, Carry) names none
 	plain.refusals = {{1, Head::Money, kNoObject, jr::Refused}};
-	check_roundtrip("LevelJournalAck of a deal", plain, 4 + 1 + 8 + 1);
+	check_roundtrip("LevelJournalAck of a deal", plain, 4 + 1 + 1 + 20 + 1);
 
 	// every reason has a name, and 255 refusals is the most one Ack carries
 	for (uint8_t why = 1; why <= jr::kLastWhy; ++why)
@@ -1779,9 +1782,9 @@ TEST(levels_wire_journal_ack_round_trip)
 
 TEST(levels_wire_journal_ack_refusals)
 {
-	auto ack = [](uint32_t upto, uint32_t seq, uint8_t op, uint8_t why, uint8_t has_block, uint16_t first, uint16_t count) {
+	auto ack = [](uint32_t upto, uint32_t seq, uint8_t op, uint8_t why, uint8_t block_count, uint16_t first, uint16_t count) {
 		Writer w;
-		w.u32(upto);
+		w.u32(upto); w.u8(0);
 		w.u8(seq ? 1 : 0);
 		if (seq)
 		{
@@ -1789,9 +1792,11 @@ TEST(levels_wire_journal_ack_refusals)
 			w.u8(op);
 			w.u16(42);
 			w.u8(why);
+			w.u64(123); // every row names its incarnation
+			w.u32(op == Head::Destroy ? 72 : 0);
 		}
-		w.u8(has_block);
-		if (has_block)
+		w.u8(block_count);
+		if (block_count)
 		{
 			w.u16(first);
 			w.u16(count);
@@ -1802,12 +1807,12 @@ TEST(levels_wire_journal_ack_refusals)
 	CHECK_EQ(ack(0, 0, 0, 0, 0, 0, 0), std::string("refused")); // every Ack answers a batch: batches count from 1
 	CHECK_EQ(ack(7, 8, Head::Destroy, jr::NotWriter, 0, 0, 0), std::string("refused")); // a refusal past what it acknowledges
 	CHECK_EQ(ack(7, 0xFFFFFFFFu, Head::Destroy, jr::NotWriter, 0, 0, 0), std::string("refused"));
-	CHECK_EQ(ack(7, 7, 20, jr::NotWriter, 0, 0, 0), std::string("refused")); // no such op
+	CHECK_EQ(ack(7, 7, 21, jr::NotWriter, 0, 0, 0), std::string("refused")); // no such op
 	CHECK_EQ(ack(7, 7, Head::Report, jr::NotWriter, 0, 0, 0), std::string("refused"));
 	CHECK_EQ(ack(7, 7, Head::Destroy, 0, 0, 0, 0), std::string("refused")); // a refusal has a reason
 	CHECK_EQ(ack(7, 7, Head::Destroy, uint8_t(jr::kLastWhy + 1), 0, 0, 0), std::string("refused"));
 	CHECK_EQ(ack(7, 7, Head::Destroy, jr::kLastWhy, 0, 0, 0), std::string("read"));
-	CHECK_EQ(ack(7, 7, Head::Destroy, jr::NotWriter, 2, 100, 10), std::string("refused")); // has_block is 0 or 1
+	CHECK_EQ(ack(7, 7, Head::Destroy, jr::NotWriter, 2, 100, 10), std::string("refused")); // second block missing
 	CHECK_EQ(ack(7, 7, Head::Destroy, jr::NotWriter, 1, kNoObject, 1), std::string("refused"));
 	CHECK_EQ(ack(7, 7, Head::Destroy, jr::NotWriter, 1, 100, 0), std::string("refused")); // an empty block
 	CHECK_EQ(ack(7, 7, Head::Destroy, jr::NotWriter, 1, 0xFFF0, 0x10), std::string("refused")); // runs into kNoObject
@@ -1821,8 +1826,6 @@ TEST(levels_wire_journal_ack_refusals)
 	m.refusals = {{4, Head::Destroy, 1, jr::NotWriter}};
 	check_write_refused("an Ack with a refusal past upto", m);
 	m.refusals.clear();
-	m.has_block = true;
-	m.first = 100;
-	m.count = 0;
+	m.blocks = {{100, 0}};
 	check_write_refused("an Ack with an empty block", m);
 }

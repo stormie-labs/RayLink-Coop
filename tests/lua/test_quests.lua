@@ -294,6 +294,31 @@ check(Hm.env.utils_item.has_item_by_id(nil, doc._id, "quest_doc") == true, "has_
 check(Hm.env.xr_conditions.actor_has_item(Hm.actor, nil, { "quest_doc" }) == true, "actor_has_item counts the group (host)")
 Cm.give_item(host_av, "host_doc")
 check(Cm.env.xr_conditions.actor_has_item(Cm.actor, nil, { "host_doc" }) == true, "actor_has_item counts the group (client)")
+-- The church story checks three different sections and consumes them through remove_item.
+do
+	local home = proxy._pos
+	proxy._pos = vec(380, 0, 0)
+	local a, b, c, other = "af_ah_o1", "af_ah_g1", "af_ah_e1", "af_ah_g2"
+	local function has(sec) return Hm.env.xr_conditions.actor_has_item(Hm.actor, nil, { sec }) end
+	local spare = Hm.give_item(proxy, other)
+	for _, split in ipairs({ true, false }) do
+		local first, second = Hm.give_item(Hm.actor, a), Hm.give_item(Hm.actor, b)
+		local lines = #Cm.news
+		check(has(a) and has(b) and not has(c), "a different sample cannot complete the set")
+		check(Hm.objects[first._id] and Hm.objects[second._id] and Hm.objects[spare._id], "the check preserves all samples")
+		local last = Hm.give_item(split and proxy or Hm.actor, c)
+		check(has(a) and has(b) and has(c), "the three required samples count across the group")
+		for _, sec in ipairs({ a, b, c }) do Hm.env.xr_effects.remove_item(Hm.actor, nil, { sec }) end
+		pump()
+		check(not Hm.objects[first._id] and not Hm.objects[second._id] and not Hm.objects[last._id]
+			and Hm.objects[spare._id], "only the three required samples leave the group")
+		check(#Cm.news == lines + (split and 1 or 0) and (not split or Cm.news[#Cm.news] == "out:" .. c .. "x1"),
+			"the distant owner sees a line only for his contribution")
+	end
+	Hm.env.alife_release_id(spare._id)
+	proxy._pos = home
+end
+
 -- client remove_item: what it lacks is taken from the group by the host
 print("== client removal takes the rest from the group")
 Hm.give_item(Hm.actor, "vodka")

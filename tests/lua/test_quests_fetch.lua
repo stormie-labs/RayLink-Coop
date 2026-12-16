@@ -33,6 +33,10 @@ local COST = { af_x = 4000, bread = 100, medkit = 300 }
 -- What the stubs lack for the real mod, the time event queue of the build and the mod itself, loaded as CScriptStorage does.
 local function setup(M)
 	local e = M.env
+	M.goodwill = {}
+	e.xr_effects.inc_faction_goodwill_to_actor = function(actor, _, p)
+		if p[1] == "dolg" then M.goodwill[actor:id()] = (M.goodwill[actor:id()] or 0) + tonumber(p[2]) end
+	end
 	local O = M.ObjMT
 	function O:iterate_belt(f)
 		local list = {}
@@ -44,6 +48,12 @@ local function setup(M)
 	-- applied in a later frame. M.defer = true: the move waits in M.pending for the frame of settle M.defer_ms later (nil: the
 	-- next frame); false: at once.
 	M.pending = {}
+	M.pickups, M.generation = {}, {}
+	e.coop.object_generation = function(id) return M.generation[id] or 1 end
+	e.itms_manager = { play_item_sound = function(item, volume)
+		M.pickups[#M.pickups + 1] = item:id()
+		return volume
+	end }
 	M.scans = 0 -- walks of the actor's inventory
 	local walk = O.iterate_inventory
 	function O:iterate_inventory(...)
@@ -66,6 +76,10 @@ local function setup(M)
 				table.remove(self._inv, i)
 				to._inv[#to._inv + 1] = item
 				item._parent = to
+				if rawequal(to, M.actor) then
+					if M.before_pickup then M.before_pickup(item) end
+					e.itms_manager.play_item_sound(item)
+				end
 				return
 			end
 		end
@@ -288,6 +302,67 @@ check(granted(Hm, 1) == g_old0, "[m15:1] nothing goes to the peer he left")
 Hm.players = HOST_PLAYERS
 
 -- ------------------------------------------------------------------------------------------------------------ m15:2
+print("== Duty patch collection: repeated completion, a late duplicate after reconnect and the next offer")
+do
+	local id = "bar_dolg_leader_task_1"
+	local e, runs = Hm.env, 0
+	local function offer(peer)
+		clear_co()
+		Hm.goodwill = {}
+		local record = fetch_task(Hm, id, "bandit_patch", 6)
+		for i = 1, 6 do
+			if peer == 0 then Hm.give_item(Hm.actor, "bandit_patch") else client_item("bandit_patch") end
+		end
+		Hm.on_complete[id] = function()
+			runs = runs + 1
+			e.xr_effects.inc_faction_goodwill_to_actor(Hm.actor, nil, { "dolg", 50, true })
+			e.xr_effects.fetch_reward_and_remove(Hm.actor, nil, { id .. "_fetch", "1.75" })
+			-- A controlled extra item reward. The base Duty task itself rolls a stash.
+			e.alife_create_item("af_gravi", Hm.actor)
+			error("a later effect failed before the stock callback could drop the record")
+		end
+		return record
+	end
+
+	local first = offer(1)
+	local _, n = granted(Hm, 1)
+	Hm.defer = true
+	for i = 1, 4 do hand_over(Hm, id, 1) end
+	settle(CO, 1800)
+	Hm.defer = false
+	local _, paid = granted(Hm, 1)
+	check(runs == 1 and paid == n + 1, "four completions start one payment for the guest")
+	check(Hm.count(proxy, "bandit_patch") == 0 and Hm.count(Hm.actor, "bandit_patch") == 0, "six patches are removed")
+	check(Hm.count(proxy, "af_gravi") == 1 and Hm.count(Hm.actor, "af_gravi") == 0, "the guest gets the extra item once")
+	check(Hm.goodwill[0] == 50 and Hm.goodwill[500] == 50, "each participant gets Duty goodwill once")
+	Hm.players = { HOST_PLAYERS[1], { id = 3, is_self = false, avatar_id = 500, nick = "cl" } }
+	hand_over(Hm, id, 3)
+	settle(CO, 1600)
+	check(Hm.tm.task_info[id] == first and runs == 1 and Hm.count(proxy, "af_gravi") == 1
+		and Hm.goodwill[0] == 50 and Hm.goodwill[500] == 50, "a new peer for the same character cannot repeat a finished task")
+	Hm.players = HOST_PLAYERS
+	-- save_state persists the timeout, stage and status, load_state builds a different record without t.
+	local restored = setmetatable({ id = id, loaded = true, status = "completed", stage = 255,
+		timeout = {}, repeat_timeout = 63200 }, e.task_objects.CGeneralTask)
+	Hm.tm.task_info[id] = restored
+	hand_over(Hm, id, 1)
+	settle(CO, 1600)
+	check(runs == 1 and Hm.count(proxy, "af_gravi") == 1 and Hm.goodwill[0] == 50 and Hm.goodwill[500] == 50,
+		"a completion replayed against a restored cooldown cannot issue any of the rewards again")
+	Hm.tm.task_info[id] = setmetatable({ id = id, loaded = true, status = "fail", stage = 255,
+		timeout = {}, repeat_timeout = 63200 }, e.task_objects.CGeneralTask)
+	hand_over(Hm, id, 0)
+	check(runs == 1, "an old completion cannot pay for a failed task on cooldown")
+	local next_record = offer(0)
+	hand_over(Hm, id, 0)
+	hand_over(Hm, id, 0)
+	settle(CO, 1600)
+	check(next_record ~= first and runs == 2 and Hm.count(Hm.actor, "af_gravi") == 1 and Hm.count(proxy, "af_gravi") == 0,
+		"a fresh offer of the same task pays the host once")
+	check(Hm.goodwill[0] == 50 and Hm.goodwill[500] == 50, "the new offer grants renewed goodwill once each")
+	Hm.tm.task_info[id], Hm.on_complete[id] = nil, nil
+end
+
 local FT = "fetch_x"
 local host_tbl = Hm.env.coop_mods_core.find_local(Hm.env.coop_tasks, "host")
 local function short(id) return host_tbl.item_short(Hm.tm, id) end
@@ -335,6 +410,37 @@ local free_c = client_item("af_x")
 readiness(Hm, FT)
 check(client_turn_in(FT), "[m15:2] the client carries one off his belt: goes through")
 
+print("== Fetch artefacts: the group shares loose items, not belt slots")
+do
+	local home = Hm.actor._pos
+	Hm.actor._pos = vec(900, 0, 0)
+	for _, split in ipairs({ true, false }) do
+		clear_co()
+		local id = split and "fetch_three_shared" or "fetch_three_local"
+		fetch_task(Hm, id, "af_x", 3)
+		local first, second = client_item("af_x"), client_item("af_x")
+		local last = Hm.give_item(Hm.actor, "af_x", { _belt = true })
+		local ch, cc = #Hm.news, #Cm.news
+		check(readiness(Hm, id) == 0 and short(id) ~= nil, "the third artefact is worn: turn-in refused")
+		check(holder(Hm, first.id) == 500 and holder(Hm, second.id) == 500 and holder(Hm, last._id) == 0,
+			"a refused check preserves all three owners")
+		if split then last._belt = false else last = client_item("af_x").host end
+		check(readiness(Hm, id) == 1 and short(id) == nil, id .. ": three eligible artefacts")
+		hand_over(Hm, id, 1)
+		settle(CO, 1500)
+		check(not Hm.objects[first.id] and not Hm.objects[second.id] and not Hm.objects[last._id],
+			id .. ": exactly the three loose artefacts were taken")
+		check(#Cm.news == cc + 1 and Cm.news[#Cm.news] == "out:af_xx3", id .. ": one total to the finisher")
+		if split then
+			check(#Hm.news == ch + 1 and Hm.news[#Hm.news] == "out:af_xx1", "the distant owner sees only his contribution")
+		else
+			check(#Hm.news == ch and Hm.count(Hm.actor, "af_x") == 1, "an unrelated host keeps his item without a notice")
+		end
+	end
+	Hm.actor._pos = home
+	clear_co()
+end
+
 print("== [m15:2] co-op: collection: the client's worn artefact stays, the host's spare one goes")
 clear_co()
 fetch_task(Hm, "fetch_d", "af_x", 1)
@@ -369,8 +475,11 @@ fetch_task(Hm, "fetch_g047", "medkit", 3)
 Hm.give_item(Hm.actor, "medkit")
 local g047a, g047b = client_item("medkit"), client_item("medkit")
 local cn0, hn0 = #Cm.news, #Hm.news
+Hm.defer, Hm.pickups = true, {}
 hand_over(Hm, "fetch_g047", 0)
 settle(CO, 1500)
+Hm.defer = false
+check(#Hm.pickups == 2, "the host turning in the task still hears both arrivals")
 check(Hm.objects[g047a.id] == nil and Hm.objects[g047b.id] == nil and Hm.count(Hm.actor, "medkit") == 0,
 	"[G047] co-op: the take rule is as before: the host's one and the client's two are taken")
 local cl_lines = {}
@@ -388,9 +497,21 @@ fetch_task(Hm, "fetch_patch", "patch_mlr_freedom", 2)
 local pa, pb = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
 g0, n0 = granted(Hm, 1)
 Hm.defer = true
+Hm.pickups = {}
+Hm.before_pickup = function(item)
+	if item:id() == pa.id then
+		local other = Hm.new_obj(977, item:section())
+		check(Hm.env.itms_manager.play_item_sound(other, 0.4) == 0.4, "ordinary sound keeps its parameters and result")
+		Cm.env.itms_manager.play_item_sound(pa.mine)
+	end
+end
+Cm.pickups = {}
 hand_over(Hm, "fetch_patch", 1)
 settle(CO, 1500)
 Hm.defer = false
+Hm.before_pickup = nil
+check(#Hm.pickups == 1 and Hm.pickups[1] == 977, "the host hears the unrelated patch only, not the two in transit")
+check(#Cm.pickups == 1 and Cm.pickups[1] == pa.id, "the client's own pickup sound stays enabled")
 g1, n1 = granted(Hm, 1)
 check(Hm.objects[pa.id] == nil and Hm.objects[pb.id] == nil, "[G004] co-op: both of the client's patches are taken")
 check(Hm.count(Hm.actor, "patch_mlr_freedom") == 0, "[G004] co-op: none of them is left with the host")
@@ -403,9 +524,19 @@ local ha, hb = Hm.give_item(Hm.actor, "patch_mlr_freedom"), Hm.give_item(Hm.acto
 local pc, pd = client_item("patch_mlr_freedom"), client_item("patch_mlr_freedom")
 g0, n0 = granted(Hm, 1)
 Hm.defer = true
+Hm.pickups = {}
+Hm.before_pickup = function(item)
+	if item:id() == pc.id then
+		Hm.generation[pc.id] = 2
+	else
+		Hm.env.itms_manager.play_item_sound(item)
+	end
+end
 hand_over(Hm, "fetch_patch2", 1)
 settle(CO, 1500)
 Hm.defer = false
+Hm.before_pickup = nil
+check(#Hm.pickups == 2, "a reused id and the sound after a single silent arrival are audible")
 g1, n1 = granted(Hm, 1)
 check(Hm.objects[pc.id] == nil and Hm.objects[pd.id] == nil, "[G004] co-op: the turning-in client's patches are taken")
 check(holder(Hm, ha._id) == 0 and holder(Hm, hb._id) == 0 and Hm.count(Hm.actor, "patch_mlr_freedom") == 2,

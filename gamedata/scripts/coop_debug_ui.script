@@ -39,20 +39,16 @@ local CFG_SECTION = "coop_debug_ui"
 -------------------------------------------------------------------------------
 -- Design tokens (design pixels of 1920 x 1080; ui_coop_debug.xml repeats them for people)
 -------------------------------------------------------------------------------
-TITLE_H = 34 -- the title bar
-TAB_W = 140 -- the page tabs
+local layout = coop_debug_layout
+local TITLE_H, TAB_W = layout.TITLE_H, layout.TAB_W
 PAD = 12 -- inner margin of a region
 GAP = 6 -- between two controls
 HEAD_H = 22 -- a group heading
 GROUP_GAP = 12 -- between two groups
-GRIP = 6 -- the edges that resize
-CORNER = 16 -- the corner grip
-MIN_W, MIN_H = 640, 420
+MIN_W, MIN_H = layout.MIN_W, layout.MIN_H
 CARD_W = 270 -- the least width of an overview card
 DETAIL_W = { 190, 300 } -- the details pane of a catalog: least and most
-FEED_ROW = 20
-FONT_PX = { small = 15, body = 18 }
-CHAR_K = .56 -- an average glyph of the menu fonts (Onest) is this part of its size
+local FEED_ROW = layout.FEED_ROW
 
 DENSITY = {
 	compact = { row = 22, btn = 22, font = "small", list = "small", icon = 44 },
@@ -122,79 +118,11 @@ local function num(v, digits)
 	return string.format("%." .. (digits or 1) .. "f", v)
 end
 
--------------------------------------------------------------------------------
--- Geometry: pure, in design pixels. A rect is { x, y, w, h }; the view is the screen { left, top, right, bottom }.
--------------------------------------------------------------------------------
-function clamp_rect(r, view)
-	local vw, vh = view.right - view.left, view.bottom - view.top
-	local w = max(min(r.w, vw), min(MIN_W, vw))
-	local h = max(min(r.h, vh), min(MIN_H, vh))
-	local x = max(view.left, min(r.x, view.right - w))
-	local y = max(view.top, min(r.y, view.bottom - h))
-	return { x = x, y = y, w = w, h = h }
-end
+-- Keep the geometry entry points used by existing callers.
+clamp_rect, drag_rect, resize_rect = layout.clamp_rect, layout.drag_rect, layout.resize_rect
+hit_zone, text_w, button_w = layout.hit_zone, layout.text_w, layout.button_w
+local frame_layout, flow = layout.frame_layout, layout.flow
 
-function drag_rect(r0, dx, dy, view)
-	return clamp_rect({ x = r0.x + dx, y = r0.y + dy, w = r0.w, h = r0.h }, view)
-end
-
--- zone: the edges being dragged, letters of l r t b; the other edges stay where they are
-function resize_rect(r0, zone, dx, dy, view)
-	local x1, y1, x2, y2 = r0.x, r0.y, r0.x + r0.w, r0.y + r0.h
-	local mw, mh = min(MIN_W, view.right - view.left), min(MIN_H, view.bottom - view.top)
-	if zone:find("l", 1, true) then x1 = max(view.left, min(x1 + dx, x2 - mw)) end
-	if zone:find("r", 1, true) then x2 = min(view.right, max(x2 + dx, x1 + mw)) end
-	if zone:find("t", 1, true) then y1 = max(view.top, min(y1 + dy, y2 - mh)) end
-	if zone:find("b", 1, true) then y2 = min(view.bottom, max(y2 + dy, y1 + mh)) end
-	return { x = x1, y = y1, w = x2 - x1, h = y2 - y1 }
-end
-
--- what the cursor is over: "move" (the title bar left of its buttons), an edge ("l", "rb", ...), "inside" or nil
-function hit_zone(r, px, py, title_w)
-	if px < r.x - GRIP or px > r.x + r.w + GRIP or py < r.y - GRIP or py > r.y + r.h + GRIP then return nil end
-	if px >= r.x + r.w - CORNER and py >= r.y + r.h - CORNER then return "rb" end
-	local z = ""
-	if px <= r.x + GRIP then z = "l" elseif px >= r.x + r.w - GRIP then z = "r" end
-	if py <= r.y + 3 then z = z .. "t" elseif py >= r.y + r.h - GRIP then z = z .. "b" end
-	if z ~= "" then return z end
-	if py < r.y + TITLE_H and px < r.x + (title_w or r.w) then return "move" end
-	return "inside"
-end
-
--- the regions of the panel for its size
-function frame_layout(w, h)
-	local rows = max(2, min(6, floor((h - 360) / 70) + 2))
-	local feed_h = 28 + rows * FEED_ROW + 8
-	return {
-		title = { x = 0, y = 0, w = w, h = TITLE_H },
-		tabs = { x = 0, y = TITLE_H, w = TAB_W, h = h - TITLE_H },
-		body = { x = TAB_W, y = TITLE_H, w = w - TAB_W, h = h - TITLE_H - feed_h },
-		feed = { x = TAB_W, y = h - feed_h, w = w - TAB_W, h = feed_h },
-		feed_rows = rows,
-	}
-end
-
-function text_w(s, font)
-	return #tostring(s or "") * (FONT_PX[font] or 15) * CHAR_K
-end
-
-function button_w(s, font, least, pad)
-	return max(least or 0, ceil(text_w(s, font) + (pad or 22)))
-end
-
--- items { w, h? } laid out in rows that wrap at `width`: sets it.x, it.y, it.fw; -> the height used
-function flow(items, width, gap, row_h)
-	local x, y, line_h = 0, 0, 0
-	for _, it in ipairs(items) do
-		local w = min(it.w, width)
-		local h = it.h or row_h
-		if x > 0 and x + w > width then x, y, line_h = 0, y + line_h + gap, 0 end
-		it.x, it.y, it.fw = x, y, w
-		x = x + w + gap
-		line_h = max(line_h, h)
-	end
-	return #items > 0 and y + line_h or 0
-end
 
 -------------------------------------------------------------------------------
 -- Settings of this machine (axr_options [coop_debug_ui])
@@ -588,6 +516,7 @@ function UICoopDebug:InitControls()
 	cl.row_pick = { 217, 171, 91, .16 }
 	self.ui = coop_ui_kit.new(self, XML_FILE, self.T)
 	self.view = self.ui.L:view()
+	self:SizeRows()
 	self.rect = clamp_rect({ x = self.S.x, y = self.S.y, w = self.S.w, h = self.S.h }, self.view)
 	self.hot = {}
 
@@ -690,11 +619,28 @@ function UICoopDebug:ShowBtn(b, on)
 	b.shown = on
 end
 
--- the width a button wants for its text
--- Stage coordinates fit the narrower axis. Menu glyphs, however, scale
--- with screen height. Reserve the difference on 4:3 and 16:10 displays.
+-- Font sizes are in screen pixels. Leave the shared density presets unchanged.
+function UICoopDebug:SizeRows()
+	local function height(role)
+		local f = self.ui.fonts[role]
+		return f and f.GetHeight and ceil((f:GetHeight() + 1) / self.ui.L.s) or 0
+	end
+	local d = self.D
+	local line = max(FEED_ROW, height("small"))
+	self.D = { font = d.font, list = d.list, icon = d.icon, line = line,
+		btn = max(d.btn, height(d.font)), row = max(d.row, height(d.list), height(d.font)) }
+	self.view.min_h = max(MIN_H, 12 * line + 6 * self.D.btn)
+	self.view.min_w = max(MIN_W, 32 * line)
+end
+
+-- The smallest font tier can stay wider than the stage scale predicts.
 function UICoopDebug:TextW(label, font)
 	local L = self.ui.L
+	local f = self.ui.fonts and self.ui.fonts[font]
+	if f and f.SizeOf then
+		local pixels = f:SizeOf(tostring(label or ""))
+		if pixels > 0 then return pixels / L.s end
+	end
 	return text_w(label, font) * max(1, L.H / (L.dh * L.s))
 end
 
@@ -864,7 +810,7 @@ function UICoopDebug:LayoutTabs()
 	local h = self.D.row
 	local y = TITLE_H + 8
 	for _, t in ipairs(self.tabs) do
-		self:PlaceBtn(t.b, 8, y, TAB_W - 16, h)
+		self:PlaceBtn(t.b, 8, y, self.F.tabs.w - 16, h)
 		self.ui:place(t.bar, 8, y + 4, 2, h - 8)
 		y = y + h + 2
 	end
@@ -897,22 +843,24 @@ function UICoopDebug:Relayout()
 	local ui, r = self.ui, self.rect
 	local w, h = r.w, r.h
 	self.g:SetWndRect(Frect():set(ui.L:rect(r.x, r.y, w, h)))
-	local F = frame_layout(w, h)
+	local tabs = TAB_W
+	for _, t in ipairs(self.tabs) do tabs = max(tabs, self:BtnW(t.b) + 16) end
+	local F = frame_layout(w, h, self.D.line, min(tabs, floor(w / 4)))
 	self.F = F
 	local spread = { 2, 5, 10 }
 	for i, s in ipairs(self.shadow) do ui:place(s, -spread[i], -spread[i] + 2, w + 2 * spread[i], h + 2 * spread[i]) end
 	ui:place(self.blur_img, 0, 0, w, h)
 	ui:place(self.tint, 0, 0, w, h)
 	ui:place(self.title_bg, 0, 0, w, TITLE_H)
-	ui:place(self.tabs_bg, 0, TITLE_H, TAB_W, h - TITLE_H)
+	ui:place(self.tabs_bg, 0, TITLE_H, F.tabs.w, h - TITLE_H)
 	ui:place(self.edge[1], 0, 0, w, 1)
 	ui:place(self.edge[2], 0, h - 1, w, 1)
 	ui:place(self.edge[3], 0, 0, 1, h)
 	ui:place(self.edge[4], w - 1, 0, 1, h)
 	ui:place(self.edge_hi, 1, 1, w - 2, 1)
 	ui:place(self.lines[1], 0, TITLE_H, w, 1)
-	ui:place(self.lines[2], TAB_W, TITLE_H, 1, h - TITLE_H)
-	ui:place(self.lines[3], TAB_W, F.feed.y, w - TAB_W, 1)
+	ui:place(self.lines[2], F.tabs.w, TITLE_H, 1, h - TITLE_H)
+	ui:place(self.lines[3], F.feed.x, F.feed.y, F.feed.w, 1)
 	self:LayoutTitle(w)
 	self:LayoutTabs()
 	local b = F.body
@@ -1657,7 +1605,7 @@ function UICoopDebug:LayoutFeed()
 	local ui = self.ui
 	ui:place(self.feed_head, f.x + PAD, f.y + 6, 200, 20)
 	ui:place(self.feed_keys, f.x + f.w - PAD - 300, f.y + 6, 300, 20)
-	ui:place(self.feed_empty, f.x + PAD, f.y + 28, f.w - 2 * PAD, FEED_ROW)
+	ui:place(self.feed_empty, f.x + PAD, f.y + max(28, self.F.line), f.w - 2 * PAD, self.F.line)
 	self:BindFeed()
 end
 
@@ -1668,13 +1616,15 @@ function UICoopDebug:BindFeed()
 	local f, ui = self.F and self.F.feed, self.ui
 	if not f then return end
 	self.feed_empty:Show(#list == 0)
-	local y, bottom = f.y + 28, f.y + f.h - 4
-	local tw = f.w - 2 * PAD - 80
+	local line = self.F.line
+	local y, bottom = f.y + max(28, line), f.y + f.h - 4
+	local offset = max(80, ceil(self:TextW("00:00:00", "small")) + 16)
+	local tw = f.w - 2 * PAD - offset
 	for i, r in ipairs(self.feed_rows) do
 		local e = i <= self.F.feed_rows and list[i] or nil
 		-- the newest refusal gets two lines when one is not enough: the server's reason is never cut
-		local tall = e and i == 1 and e.kind == "err" and text_w(e.text, "small") > tw
-		local h = tall and 2 * FEED_ROW or FEED_ROW
+		local tall = e and i == 1 and e.kind == "err" and self:TextW(e.text, "small") > tw
+		local h = tall and 2 * line or line
 		local shown = e ~= nil and y + h <= bottom + 1
 		r.dot:Show(shown)
 		r.at:Show(shown)
@@ -1682,9 +1632,9 @@ function UICoopDebug:BindFeed()
 		r.full:Show(shown and tall and true or false)
 		if shown then
 			ui:place(r.dot, f.x + PAD, y + 7, 6, 6)
-			ui:place(r.at, f.x + PAD + 12, y, 64, FEED_ROW)
-			ui:place(r.text, f.x + PAD + 80, y, tw, FEED_ROW)
-			ui:place(r.full, f.x + PAD + 80, y + 2, tw, h)
+			ui:place(r.at, f.x + PAD + 12, y, offset - 16, line)
+			ui:place(r.text, f.x + PAD + offset, y, tw, line)
+			ui:place(r.full, f.x + PAD + offset, y + 2, tw, h)
 			r.dot:SetTextureColor(ui:color(KIND_ROLE[e.kind] or "idle"))
 			r.at:SetText(e.at or "")
 			r.text:SetText(e.text or "")

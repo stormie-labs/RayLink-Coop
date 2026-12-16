@@ -679,7 +679,7 @@ TEST(transition_message_numbers_and_directions)
 	CHECK(msg_sender(Msg::TransitionVote) == MsgSender::ClientOnly);
 	CHECK(msg_sender(Msg::TransitionState) == MsgSender::HostOnly);
 	CHECK_EQ(std::string(msg_name(Msg::TransitionState)), std::string("TransitionState"));
-	CHECK_EQ(kProtocolVersion, 40u);
+	CHECK_EQ(kProtocolVersion, 45u);
 }
 
 TEST(transition_vote_round_trip)
@@ -1200,65 +1200,6 @@ TEST(transition_hold_lets_a_drop_onto_the_levels_ground_end)
 	drop.over_ground = true;
 	for (uint64_t t = 1016; t <= 1016 + 2 * kHoldFallMs; t += 16)
 		CHECK(!h.step(drop, falling, t, back));
-}
-
-// ---------------------------------------------------------------- what the player wants against what the host says
-
-TEST(transition_intent_says_ready_once_and_refreshes)
-{
-	Intent i;
-	CHECK(i.wants(true, kA, false, 0, 100) == Send::Ready); // not known to the host yet
-	i.sent(100);
-	CHECK(i.wants(true, kA, true, kA, 200) == Send::Nothing); // the host says ready: quiet
-	CHECK(i.wants(true, kA, true, kA, 100 + kClaimRefreshMs - 1) == Send::Nothing);
-	CHECK(i.wants(true, kA, true, kA, 100 + kClaimRefreshMs) == Send::Ready); // the refresh
-	i.sent(100 + kClaimRefreshMs);
-	CHECK(i.wants(true, kA, true, kA, 200 + kClaimRefreshMs) == Send::Nothing);
-}
-
-TEST(transition_intent_cancels_and_corrects)
-{
-	Intent i;
-	CHECK(i.wants(false, 0, false, 0, 100) == Send::Nothing); // nothing wanted, nothing known
-	CHECK(i.wants(false, 0, true, kA, 100) == Send::Cancel); // the host thinks I am ready, I am not
-	CHECK(i.wants(true, kB, true, kA, 100) == Send::Ready); // the host has me at another exit
-	CHECK(i.wants(true, kA, false, 0, 100) == Send::Ready); // a lost message: say it again
-}
-
-TEST(transition_intent_gives_the_host_a_moment_to_answer)
-{
-	Intent i;
-	CHECK(i.wants(true, kA, false, 0, 100) == Send::Ready);
-	i.sent(100);
-	// the host's board has not said "ready" yet (its message is on the way): saying it again each frame would burn the pace
-	CHECK(i.wants(true, kA, false, 0, 100 + 16) == Send::Nothing);
-	CHECK(i.wants(true, kA, false, 0, 100 + kIntentSettleMs - 1) == Send::Nothing);
-	CHECK(i.wants(true, kA, false, 0, 100 + kIntentSettleMs) == Send::Ready); // it did not take: again
-	CHECK(i.wants(false, 0, true, kA, 100 + 16) == Send::Nothing); // the same for a cancel
-	CHECK(i.wants(false, 0, true, kA, 100 + kIntentSettleMs) == Send::Cancel);
-}
-
-TEST(transition_intent_forgets_on_reset)
-{
-	Intent i;
-	i.sent(100);
-	i.reset(); // a new world: the refresh clock starts over
-	CHECK(i.wants(true, kA, true, kA, 100 + kClaimRefreshMs) == Send::Nothing);
-}
-
-TEST(transition_intent_says_it_again_when_the_way_changes)
-{
-	// The same exit another way: from "go with the group" into the zone (a claim measured at the exit now), from a route
-	// restrictor into the changer's own zone. The board shows "ready" either way, so the op that went out decides.
-	Intent i;
-	CHECK(i.wants(true, kA, false, 0, 100, VoteConsent) == Send::Ready);
-	i.sent(100, VoteConsent);
-	CHECK(i.wants(true, kA, true, kA, 100 + kIntentSettleMs, VoteConsent) == Send::Nothing);
-	CHECK(i.wants(true, kA, true, kA, 100 + kIntentSettleMs, VoteReady) == Send::Ready); // he walked into the zone
-	CHECK(i.wants(true, kA, true, kA, 100 + 16, VoteReady) == Send::Nothing); // not while the last one settles
-	i.sent(100 + kIntentSettleMs, VoteReady);
-	CHECK(i.wants(true, kA, true, kA, 100 + 2 * kIntentSettleMs, VoteReady) == Send::Nothing);
-	CHECK(i.wants(true, kA, true, kA, 100 + 2 * kIntentSettleMs, VoteRoute) == Send::Ready);
 }
 
 // ---------------------------------------------------------------- F3a T8: the board through the local link

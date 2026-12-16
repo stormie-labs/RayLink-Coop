@@ -183,11 +183,6 @@ local function new_ini_class()
 		self.data[s][k] = val ~= nil and tostring(val) or ""
 	end
 	function cls.save(self) self.saves = self.saves + 1 end
-	function cls.collect_section(self, s)
-		local t = {}
-		for k, v in pairs(self.data[s] or {}) do t[k] = v end
-		return t
-	end
 	function cls.line_exist(self, s, k) return self.data[s] ~= nil and self.data[s][k] ~= nil end
 	function cls.r_string_ex(self, s, k) return self.data[s] and self.data[s][k] or nil end
 	return cls
@@ -206,6 +201,7 @@ local MACHINE = {
 }
 local CFG = ini_file_ex.new(MACHINE)
 axr_main.config = CFG
+dofile("tests/lua/support/settings_ini.lua")(CFG, MACHINE)
 
 -- difficulty
 local FACTORS = { g = { type = 2, hit_power = 1.5, thirst = false }, e = { type = 2, buy = 1.2 } }
@@ -288,9 +284,12 @@ local rc = load_script_file("coop_game_record")
 local modes = dofile("tests/lua/support/modes.lua")
 modes.live(load_script_file("coop_mode"), load_script_file)
 load_script_file("coop_option_class")
+load_script_file("coop_option_values")
+load_script_file("coop_option_defaults")
 load_script_file("coop_option_choice")
 install_sync_stubs(coop, { session = true }) -- coop.sync of the world server: the settings' scope "session"
 local cs = load_script_file("coop_settings")
+check(coop_settings_snapshot and coop_mods_core, "the settings loader supplies snapshot and wrapper dependencies")
 local gs = load_script_file("coop_game_settings")
 load_script_file("coop_economy_core")
 load_script_file("coop_json_card")

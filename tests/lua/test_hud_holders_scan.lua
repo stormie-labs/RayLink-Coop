@@ -91,6 +91,14 @@ for _, name in ipairs(our_scripts("")) do add(name:lower(), our_file("scripts", 
 for _, key in ipairs(game_script_names("")) do
 	if not FILES[key] then add(key, (game_script(key))) end
 end
+-- A newer copy of the route UI can bring these two helpers before the provider map lists them.
+local input = variant_input_dir()
+if input then
+	for _, name in ipairs({ "tarkov_transitions_mcm", "tarkov_transitions_countdown" }) do
+		local path = input .. "\\" .. name .. ".script"
+		if not FILES[name] and HUD.read(path) then add(name, path) end
+	end
+end
 table.sort(NAMES)
 
 -------------------------------------------------------------------------------
@@ -371,6 +379,38 @@ for _, name in ipairs(NAMES) do
 			flagged[name] = flagged[name] or {}
 			flagged[name][kind] = at
 		end
+	end
+end
+
+-- The optional route countdown is a script dialog. Verify the owner of both panels
+-- and the removal path in the installed addon before classifying its render entry.
+for _, name in ipairs({ "ui_sr_teleport", "tarkov_transitions_mcm", "tarkov_transitions_countdown" }) do
+	if flagged[name] and flagged[name].dialog then
+		local route = HUD.flat(HUD.read(FILES[name]))
+		local panels = FILES.tarkov_transitions_mcm and HUD.flat(HUD.read(FILES.tarkov_transitions_mcm)) or ""
+		local function has(src, part) return src:find(HUD.flat(part), 1, true) ~= nil end
+		local _, renders = route:gsub("AddDialogToRender%s*%(", "")
+		local calls = {
+			ui_sr_teleport = has(route, 'tarkov_transitions_mcm.build_panel(self, "general")')
+				and has(route, 'tarkov_transitions_mcm.build_panel(self, "companions")'),
+			tarkov_transitions_mcm = has(route, "self.panel = build_panel(self, self.cat)"),
+			tarkov_transitions_countdown = has(route, "self.panel = m.build_panel(self)"),
+		}
+		local owned = renders == 1 and has(route, "hud:AddDialogToRender(self)") and calls[name]
+			and has(panels, "function build_panel(owner, cat)")
+			and has(panels, 'xml:InitStatic("background", owner)')
+			and has(panels, 'xml:InitTextWnd(label_ctrl, owner)')
+		local released = has(route, "hud:RemoveDialogToRender(self)")
+		if name == "tarkov_transitions_mcm" then
+			released = released and has(route, "function UITarkovPreview:Destroy()")
+		else
+			released = released and has(route, 'RegisterScriptCallback("actor_on_net_destroy", self)')
+				and has(route, 'UnregisterScriptCallback("actor_on_net_destroy", self)')
+				and has(route, "self:Teardown()")
+		end
+		check(owned, name .. ": only the dialog owns the background and label for each panel")
+		check(released, name .. ": teardown removes the dialog from the render list")
+		if owned and released then SAFE[name] = { dialog = OWN_DIALOG } end
 	end
 end
 

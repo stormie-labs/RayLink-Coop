@@ -52,7 +52,7 @@
 	    Random_Condition / Random_Choice as the host would (item_condition).
 	C4  crafting, cooking, repair and the melter from stashes (GAMMA's zzzzzz_*_nearby_stashes, the Hideout
 	    Furniture workbench): the gate refuses the release of an item in a stash, the product came anyway. On a client
-	    no stash is in range and the workshop gets no stash id: the backpack only, the player is told.
+	    the recipe can request a transfer first. The operation itself sees the backpack only.
 	I2  (part data and spawn budget of a swap): the parts and m_data go to the clone's real id; the host charges
 	    the budget only what the clone costs more than its source and creates it together with the source's release, so
 	    a queue that drops it loses nothing.
@@ -402,7 +402,9 @@ end
 local function cond_create(orig)
 	return function(section, owner, t, ...)
 		local cond = core.live_player_mirror() and type(t) == "table" and t.ammo == nil and t.uses == nil
-			and section_exists(section) and own_actor(owner) and degradable(section) and item_condition(section, t)
+			and section_exists(section) and own_actor(owner)
+			and (degradable(section) or (t.traded_outfit == true and type(t.cond) == "number"))
+			and item_condition(section, t)
 		if cond then
 			local se = unregistered(section)
 			if se then
@@ -725,6 +727,252 @@ local function pending_mutation(orig)
 	end
 end
 
+-- The menu enumerates nearby ingredients. Only the exact selection confirmed
+-- in the player's inventory is exposed to the original spending code.
+local preview_boxes, gathering, workshop_craft, kitchen_cook
+
+local function preview(boxes, orig, ...)
+	local prior = preview_boxes
+	preview_boxes = boxes
+	local r = core.pack(pcall(orig, ...))
+	preview_boxes = prior
+	if not r[1] then error(r[2], 0) end
+	return unpack(r, 2, r.n)
+end
+
+local function read_recipe(orig)
+	return function(self, n, sec, amount, result, ...)
+		if result or not coop_mode.is_player_mirror() or not workshop_craft.fn or self.Craft ~= workshop_craft.fn
+			or IsItem("ammo", sec) then
+			return orig(self, n, sec, amount, result, ...)
+		end
+		self.coop_sources = self.coop_sources or {}
+		self.coop_sources[n] = { bench = self.owner and self.owner.coop_bench }
+		return preview(self.coop_sources[n], orig, self, n, sec, amount, result, ...)
+	end
+end
+
+local function read_meals(orig)
+	return function(self, ...)
+		if not coop_mode.is_player_mirror() or not kitchen_cook.fn or self.OnCook ~= kitchen_cook.fn
+			or not self.GetSelectedMeal or not self.CheckAvail_main or not self.GetAvailFuel then
+			return orig(self, ...)
+		end
+		self.coop_pantry = {}
+		return preview(self.coop_pantry, orig, self, ...)
+	end
+end
+
+-- An integrated box sits below the map. Only the bench opened through
+-- the furniture dialog can supply its reach point, as on the host.
+local function in_reach(box, bench)
+	if not box or not IsInvbox(box) then return false end
+	if not bench then return core.near(box, db.actor, core.WORK_REACH) end
+	local links = alife_storage_manager.get_state().workshop_stashes
+	local owner = links and links[bench] == box:id() and level.object_by_id(bench)
+	return owner and core.near(owner, db.actor, core.WORK_REACH)
+end
+
+local function include(job, id, sources)
+	local item = level.object_by_id(id)
+	if not item or job.selected[id] then return false end
+	job.selected[id] = core.new_operation(id)
+	if core.actor_carries(id) then return true end
+	local box = sources and core.holder_box(item)
+	local source = box and sources[box:id()]
+	if not source or not in_reach(box, source ~= true and source) then return false end
+	if source ~= true then job.bench, job.built_in = source, box:id() end
+	job.boxes[id] = box:id()
+	return true
+end
+
+local function request_items(job)
+	if not next(job.boxes) then return false end
+	job.deadline = time_global() + SETTLE_MAX_MS
+	gathering = job
+	for id, parent in pairs(job.boxes) do
+		level.object_by_id(parent):transfer_item(level.object_by_id(id), db.actor)
+	end
+	return true
+end
+
+local function workshop_items(self, visit)
+	for i, row in pairs(self.craft_item) do
+		for _, id in ipairs(row) do
+			if not visit(i, id) then return false end
+		end
+		local rest = self.craft_item_remain and self.craft_item_remain[i]
+		if rest and rest.id and not visit(i, rest.id) then return false end
+	end
+	return true
+end
+
+local function gather(self, craft)
+	if gathering or settling then tell(TXT_SETTLING) return true end
+	local job = { self = self, window = self.owner, selected = {}, boxes = {}, rows = {},
+		recipe = self.craft_item_r, sec = self.craft_item_r[1], craft = craft, count = 0 }
+	if not workshop_items(self, function(i, id)
+		job.rows[id] = i
+		job.count = job.count + 1
+		return include(job, id, self.coop_sources and self.coop_sources[i])
+	end) then return true end
+	if not next(job.boxes) then return false end
+	if ammo_merging(self) then tell(TXT_AMMO_MERGE) return true end
+	return request_items(job)
+end
+
+local function same_workshop(job)
+	local self = job.self
+	if self.owner ~= job.window or not self.craft_allow_r or self.craft_item_r ~= job.recipe
+		or self.craft_item_r[1] ~= job.sec or not self.craft_item then return false end
+	local seen, count = {}, 0
+	return workshop_items(self, function(i, id)
+		if seen[id] or job.rows[id] ~= i then return false end
+		seen[id], count = true, count + 1
+		return true
+	end) and count == job.count
+end
+
+local function portions(item, sec)
+	return IsItem("multiuse", sec) and item:get_remaining_uses() or 1
+end
+
+local function meal_selection(self, meal, cook)
+	local job = { self = self, window = self, selected = {}, boxes = {}, items = {}, meal = meal,
+		sec = meal.sec, craft = cook, pantry = self.coop_pantry }
+	if self.cooking_limited then
+		if not self.obj or not include(job, self.obj:id()) then return end
+		job.tool = self.obj
+	end
+	local function take(sec, amount)
+		local row = self.objs[sec]
+		if not row or job.items[sec] then return false end
+		local picked = {}
+		job.items[sec] = picked
+		for id, uses in pairs(row) do
+			local item = level.object_by_id(id)
+			if not item or item:section() ~= sec or uses <= 0 or portions(item, sec) ~= uses
+				or not include(job, id, job.pantry) then return false end
+			picked[id] = uses
+			amount = amount - uses
+			if amount <= 0 then return true end
+		end
+		return false
+	end
+	for _, part in ipairs(meal) do
+		if not take(part.sec, part.amt) then return end
+	end
+	if not self.is_campfire then
+		local fuel = self:GetAvailFuel(meal.fuel_tier, true)
+		if not fuel or not take(fuel, 1) then return end
+	end
+	return job
+end
+
+local function finish_meal(job)
+	local self = job.self
+	if job.tool and (not self.cooking_limited or self.obj ~= job.tool) then return end
+	if self.coop_pantry ~= job.pantry or self:GetSelectedMeal() ~= job.meal or job.meal.sec ~= job.sec then return end
+	for sec, row in pairs(job.items) do
+		for id, uses in pairs(row) do
+			local item = level.object_by_id(id)
+			if not item or item:section() ~= sec or portions(item, sec) ~= uses
+				or not self.objs[sec] or self.objs[sec][id] ~= uses then return end
+		end
+	end
+	local original = self.objs
+	self.objs = job.items
+	local r = core.pack(pcall(job.craft, self))
+	self.objs = original
+	if not r[1] then error(r[2], 0) end
+	return unpack(r, 2, r.n)
+end
+
+local function cook_guard(orig)
+	local cook = settle_after(the_window)(orig)
+	return function(self, ...)
+		if not coop_mode.is_player_mirror() or not self.coop_pantry or not next(self.coop_pantry) then
+			return cook(self, ...)
+		end
+		if gathering or settling then tell(TXT_SETTLING) return end
+		local meal = self:GetSelectedMeal()
+		if not meal or not self:CheckAvail_main(meal) then return end
+		local job = meal_selection(self, meal, cook)
+		if job and not request_items(job) then return finish_meal(job) end
+	end
+end
+
+local function gather_tick(now)
+	local job = gathering
+	if not job then return end
+	gathering = nil
+	if not settling_shown(job) then return end
+	if job.bench and (job.window.coop_bench ~= job.bench or not in_reach(level.object_by_id(job.built_in), job.bench)) then return end
+	if now >= job.deadline then settling_close(job) return end
+	local waiting = false
+	for id, op in pairs(job.selected) do
+		local item = core.operation_target(op)
+		if not item then return end
+		if not core.actor_carries(id) then
+			local box = core.holder_box(item)
+			if not box or box:id() ~= job.boxes[id] or (box:id() ~= job.built_in and not in_reach(box)) then return end
+			waiting = true
+		end
+	end
+	-- The network parent can change before iterate_inventory can see the item.
+	-- The workshop rebuilds its selection from that list immediately before spending.
+	if not waiting then
+		local missing = 0
+		for _ in pairs(job.selected) do missing = missing + 1 end
+		db.actor:iterate_inventory(function(_, item)
+			if job.selected[item:id()] then missing = missing - 1 end
+		end)
+		waiting = missing > 0
+	end
+	if waiting then gathering = job return end
+	if job.meal then return finish_meal(job) end
+	if same_workshop(job) then job.craft(job.self) end
+end
+
+
+-- Only the first selector may enumerate the built-in box. The next one
+-- re-sorts the bag and would otherwise pick an item pending removal again.
+local host_box, stash_list
+
+local function craft_at_bench(craft, self, ...)
+	local owner = self.owner
+	local box = self.stashId or (owner and owner.stashId)
+	if not box or not stash_list.fn or GetStashesInRange ~= stash_list.fn
+		or (self.complexCraft and #self.complexCraft > 0) then return craft(self, ...) end
+	local prior, own, parent = host_box, self.stashId, owner and owner.stashId
+	host_box, self.stashId = box, nil
+	if owner then owner.stashId = nil end
+	local result = core.pack(pcall(craft, self, ...))
+	host_box, self.stashId = prior, own
+	if owner then owner.stashId = parent end
+	if not result[1] then error(result[2], 0) end
+	return unpack(result, 2, result.n)
+end
+
+-- The stash selector can release items before the workshop checks the
+-- recipe. Recheck the selection before either side spends anything.
+local function craft_guard(original)
+	local craft = settle_after(its_owner, ammo_merging)(original)
+	return function(self, ...)
+		if core.active() and self.craft_item_r and self.craft_item then
+			if not self.craft_allow_r then return end
+			if coop_mode.is_player_mirror() and gather(self, craft) then return end
+			if not workshop_items(self, function(_, id) return here(id) end) then return end
+			if not coop_mode.is_player_mirror() then return craft_at_bench(craft, self, ...) end
+		end
+		return craft(self, ...)
+	end
+end
+
+workshop_craft = { label = "ui_workshop.UIWorkshopCraft.Craft", tbl = class_of("ui_workshop", "UIWorkshopCraft"),
+	key = "Craft", point = "UIWorkshopCraft.Craft", script = "ui_workshop", make = craft_guard }
+kitchen_cook = { label = "item_cooking.UICook.OnCook", tbl = class_of("item_cooking", "UICook"),
+	key = "OnCook", point = "UICook.OnCook", script = "item_cooking", make = cook_guard }
 local GUARDS = {
 	{ label = "zzzz_arti_jamming_repairs.replace_part", tbl = module_of("zzzz_arti_jamming_repairs"), key = "replace_part",
 		script = "zzzz_arti_jamming_repairs", optional = true, make = pending_mutation },
@@ -778,10 +1026,12 @@ local GUARDS = {
 		make = deferred("artefact into a container") },
 	{ label = "itms_manager.use_arty_container", tbl = module_of("itms_manager"), key = "use_arty_container", script = "itms_manager",
 		make = deferred("artefact out of a container") },
-	{ label = "item_cooking.UICook.OnCook", tbl = class_of("item_cooking", "UICook"), key = "OnCook",
-		point = "UICook.OnCook", script = "item_cooking", make = settle_after(the_window) },
-	{ label = "ui_workshop.UIWorkshopCraft.Craft", tbl = class_of("ui_workshop", "UIWorkshopCraft"), key = "Craft",
-		point = "UIWorkshopCraft.Craft", script = "ui_workshop", make = settle_after(its_owner, ammo_merging) },
+	kitchen_cook,
+	{ label = "item_cooking.UICook.Load_ActorItems", tbl = class_of("item_cooking", "UICook"),
+		key = "Load_ActorItems", point = "UICook.Load_ActorItems", script = "item_cooking", optional = true, make = read_meals },
+	workshop_craft,
+	{ label = "ui_workshop.UIWorkshopCraft.UpdateItem", tbl = class_of("ui_workshop", "UIWorkshopCraft"),
+		key = "UpdateItem", point = "UIWorkshopCraft.UpdateItem", script = "ui_workshop", optional = true, make = read_recipe },
 	{ label = "ui_workshop.UIWorkshopRepair.Repair", tbl = class_of("ui_workshop", "UIWorkshopRepair"), key = "Repair",
 		point = "UIWorkshopRepair.Repair", script = "ui_workshop", make = settle_after(its_owner) },
 	{ label = "ui_workshop.UIWorkshopUpgrade.Upgrade", tbl = class_of("ui_workshop", "UIWorkshopUpgrade"),
@@ -802,11 +1052,10 @@ for _, g in ipairs(GUARDS) do g.n = 0 end
 -- Furniture workbench opens the workshop with its stash (stashId, read by GAMMA's ui_workshop and craft_use_low_cond;
 -- coop_mods_hf opens it with the host's box on a client). On a client the release, discharge or uses change of an
 -- item in a stash is refused by the call gate (not ours: own_release) and only logged, while the product is created:
--- free crafting, endless. Until a stash item can go into the bag first (transfer_item) a client crafts,
--- cooks and repairs from its backpack only and is told so: no stash is in range, the workshop gets no stash id.
+-- free crafting. Only the guarded ingredient list can see the stashes.
 local STASH_TELL_GAP_MS = 30000 -- the lists ask for the stashes on every refresh
 local TXT_STASH = { "st_coop_guard_stash",
-	"Co-op: on a client crafting, cooking and repair take items from your backpack only (stashes are not available yet)." }
+	"Co-op: stash ingredients must reach your backpack before crafting. Other actions use only the backpack." }
 stats.stashes = 0
 local next_stash_tell = 0
 
@@ -821,37 +1070,73 @@ end
 
 local function no_stashes(orig)
 	return function(...)
+		if host_box then
+			local list = { host_box }
+			for _, id in pairs(orig(...)) do
+				if id ~= host_box then list[#list + 1] = id end
+			end
+			return list
+		end
 		if not coop_mode.is_player_mirror() then return orig(...) end
 		local ok, found = pcall(orig, ...)
+		if preview_boxes and ok and type(found) == "table" then
+			local nearby = {}
+			local bench = preview_boxes.bench
+			local links = bench and alife_storage_manager.get_state().workshop_stashes
+			local built_in = links and links[bench]
+			if built_in and in_reach(level.object_by_id(built_in), bench) then
+				preview_boxes[built_in] = bench
+				nearby[1] = built_in
+			end
+			for _, id in pairs(found) do
+				if id ~= built_in and in_reach(level.object_by_id(id)) then
+					preview_boxes[id] = true
+					nearby[#nearby + 1] = id
+				end
+			end
+			return nearby
+		end
 		if ok and type(found) == "table" and next(found) ~= nil then tell_stash() end
 		return {}
 	end
 end
 
 -- argument #index of the function is a stash id: dropped on a client
-local function no_stash_arg(index)
+local function no_stash_arg(index, furniture)
 	return function(orig)
 		return function(...)
 			if not coop_mode.is_player_mirror() then return orig(...) end
 			local args = core.pack(...)
-			if args[index] ~= nil then
+			local box = args[index]
+			if box ~= nil then
 				args[index] = nil
 				tell_stash()
 			end
-			return orig(unpack(args, 1, args.n))
+			if not furniture then return orig(unpack(args, 1, args.n)) end
+			local result = core.pack(orig(unpack(args, 1, args.n)))
+			local win = result[1]
+			if furniture == "open" then win = ui_furniture_workshop.workshop_ui_ref end
+			if win then win.coop_bench = nil end
+			if win and box and furniture == "open" then
+				for owner, id in pairs(alife_storage_manager.get_state().workshop_stashes or {}) do
+					if box == id then win.coop_bench = owner break end
+				end
+			end
+			return unpack(result, 1, result.n)
 		end
 	end
 end
 
+stash_list = { label = "_G.GetStashesInRange", tbl = function() return _G end, key = "GetStashesInRange",
+		script = "zzzzzz_ui_workshop_nearby_stashes", optional = true, make = no_stashes }
 local STASH_GUARDS = {
-	{ label = "_G.GetStashesInRange", tbl = function() return _G end, key = "GetStashesInRange",
-		script = "zzzzzz_ui_workshop_nearby_stashes", optional = true, make = no_stashes },
+	stash_list,
 	{ label = "_G.collect_amount_in_range", tbl = function() return _G end, key = "collect_amount_in_range",
 		script = "zzzzzz_ui_workshop_nearby_stashes", optional = true, make = no_stash_arg(3) },
 	{ label = "ui_furniture_workshop.OpenWorkshop", tbl = module_of("ui_furniture_workshop"), key = "OpenWorkshop",
-		script = "ui_furniture_workshop", optional = true, make = no_stash_arg(1) },
+		script = "ui_furniture_workshop", optional = true, make = no_stash_arg(1, "open") },
 	{ label = "ui_workshop.get_workshop_ui", tbl = module_of("ui_workshop"), key = "get_workshop_ui",
-		script = "ui_workshop", make = no_stash_arg(5) },
+		script = "ui_workshop", make = no_stash_arg(5, "dialog") },
 }
 for _, g in ipairs(STASH_GUARDS) do
 	g.n = 0
@@ -1003,11 +1288,21 @@ end
 local next_check = 0
 
 local function actor_on_update()
-	if not coop_mode.is_player_mirror() then return end
 	local now = time_global()
+	if now < next_check and not (watch or late or settling or gathering or next(fits)) then return end
+	if not coop_mode.is_player_mirror() then
+		gathering = nil
+		if core.active() and coop_mode.actor_is_player() and now >= next_check then
+			next_check = now + CHECK_MS
+			ensure(workshop_craft)
+			ensure(stash_list)
+		end
+		return
+	end
 	inspect_tick(now)
 	fit_tick(now)
 	settle_tick(now)
+	gather_tick(now)
 	if now < next_check then return end
 	next_check = now + CHECK_MS
 	for _, g in ipairs(GUARDS) do ensure(g) end
@@ -1036,6 +1331,7 @@ function on_game_start()
 		core.wrap(rawget(_G, CRAFT_TIP_MOD), "<script>", CRAFT_TIP_LABEL, nil, CRAFT_TIP_MOD, CRAFT_TIP_OPTIONAL)
 		install_craft_tooltip()
 		RegisterScriptCallback("actor_on_update", actor_on_update)
+		RegisterScriptCallback("load_state", function() gathering, settling = nil, nil end)
 		RegisterScriptCallback("actor_on_item_take", function() takes = takes + 1 end) -- the product of a craft came
 		core.status_line("guard", status)
 	end)

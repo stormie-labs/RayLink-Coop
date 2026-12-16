@@ -3,7 +3,7 @@
 	Anomaly Coop - the radio in the player's hands (the engine: coop_voice_radio.cpp; the relay: coop_voice_relay.cpp).
 
 	Every scan_ms this file looks at the detector slot: a walkie (section coop_voice_walkie: its frequency and power are kept on
-	the item, save_var) or the stock RF detector on item_radio's frequency (coop_mods_radio.voice_receiver), and names it to the
+	the item, se_save_var) or the stock RF detector on item_radio's frequency (coop_mods_radio.voice_receiver), and names it to the
 	engine (coop.voice_tune_radio), which says it to the decider of the player's level until it confirms. The radio's key
 	(coop_radio_talk) speaks into the set; the panel's key (coop_radio_panel) opens the panel: a walkie's frequency and power, the
 	signal, the microphone's loudness and its local four-stage calibration. The panel and the walkie's screen are
@@ -61,11 +61,22 @@ local function hold(id, item, walkie, freq, power)
 	active.id, active.item, active.walkie, active.frequency, active.power = id, item, walkie, freq, power
 end
 
+-- Detectors need not have an online binder. The server item's variables
+-- survive a world load and follow the item through the economy sync.
+local function tuning(item)
+	local id = item:id()
+	local saved = se_load_var(id, nil, tuning_key)
+	if saved == nil and db.storage and db.storage[id] then
+		return load_var(item, tuning_key) -- older saves with a binder
+	end
+	return saved
+end
+
 local function refresh_device(actor)
 	local item = actor:alive() and actor:item_in_slot(detector_slot)
-	if item and item:is_valid() and item:section() == walkie_section then
-		if not (active.walkie and active.id == item:id() and active.item and active.item:is_valid()) then
-			local saved = load_var(item, tuning_key)
+	if item and item:section() == walkie_section then
+		if not (active.walkie and active.id == item:id() and active.item and level.object_by_id(active.id)) then
+			local saved = tuning(item)
 			local kept = type(saved) == "table"
 			hold(item:id(), item, true, frequency(kept and saved.frequency), not kept or saved.power ~= false)
 		end
@@ -79,11 +90,8 @@ local function refresh_device(actor)
 end
 
 local function persist()
-	if not active.walkie or not active.item or not active.item:is_valid() then return end
-	local saved = load_var(active.item, tuning_key)
-	if type(saved) ~= "table" then saved = {} end
-	saved.frequency, saved.power = active.frequency, active.power
-	save_var(active.item, tuning_key, saved)
+	if not active.walkie or not active.item or not level.object_by_id(active.id) then return end
+	se_save_var(active.id, nil, tuning_key, { frequency = active.frequency, power = active.power })
 	sync_tuning()
 end
 

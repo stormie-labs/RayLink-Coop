@@ -560,10 +560,30 @@ local function set_rest_rate(in_bag)
 	ass.set_rest_per_hour(rate)
 end
 
+-- The world can select the wake-up hour before the sleep animation reaches its midpoint.
+-- The stock surge callback requests that same selection again when it hears actor_on_sleep.
+local function settled_weather()
+	local m = coop_util.module("level_weathers")
+	local wm = m and type(m.get_weather_manager) == "function" and m.get_weather_manager() or nil
+	if wm and wm.forced_weather_change_on_time_change == false and wm.last_hour == level.get_time_hours() then
+		return wm
+	end
+end
+
 local function apply_sleep(hours, in_bag)
 	try("rest rate", function() set_rest_rate(in_bag) end)
 	try("stamina", function() db.actor.power = 1 end)
+	local ok, wm = pcall(settled_weather)
 	try("actor_on_sleep", function() SendScriptCallback("actor_on_sleep", hours) end)
+	if ok and wm and wm.forced_weather_change_on_time_change and wm.last_hour == level.get_time_hours() then
+		wm.forced_weather_change_on_time_change = false
+	end
+	-- The world can save on waking before the next periodic report.
+	-- Report after the sleep callbacks have changed the player's needs.
+	try("rested needs", function()
+		local data = rawget(_G, "coop_economy_mdata")
+		if data and data.send_player_keys and coop_mode.follows_world() then data.send_player_keys() end
+	end)
 end
 
 local function start_dream(hours, forced)

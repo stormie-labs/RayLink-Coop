@@ -911,7 +911,7 @@
 		<text>The "Give to" item of the inventory menu shows for the players closer than this. Money can be given at any distance.</text>
 	</string>
 	<string id="st_coop_game_loot_claim_desc">
-		<text>On: a body is guarded by the living stalker who killed it, closer than 25 m he threatens you. Bodies killed by players, mutants or companions are free. Off: any body can be searched at once.</text>
+		<text>Only this setting applies in multiplayer. NPC Loot Claim Remade runs in single player. When enabled, a stalker may charge for loot. Search again within 5 seconds to pay. When disabled, all bodies are free to search.</text>
 	</string>
 	<string id="st_coop_game_rep_share_desc">
 		<text>Who gets the reputation, the goodwill and the task count of a task turned in. Everyone in game: everyone who was in the game when it was taken or turned in. Only who took or turned it in: as in single player.</text>

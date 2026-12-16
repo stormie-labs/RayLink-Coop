@@ -190,10 +190,19 @@ end
 -- wrapper before the opening listener takes the box callback in its start hook.
 if api then core.install(TAG, "wrap treasure boxes", install_boxes) end
 
+local function world_option()
+	local schema = core.mod("coop_game_schema")
+	if not core.fn(schema, "add_world_mcm") or not core.mod("perk_based_artefacts_mcm") then return end
+	local rates = {}
+	for i = 0, 50 do rates[i + 1] = i / 10 end
+	schema.add_world_mcm("perk_based_artefacts/timed_degradation", "ui_mcm_perk_based_artefacts_timed_degradation", 1, rates)
+end
+
 -- on_game_start must not throw: axr_main runs every script's on_game_start in one unprotected loop, and an
 -- error here would skip all the scripts after this one, single player included.
 function on_game_start()
 	if not api then return end
+	core.install(TAG, "world option", world_option)
 	core.install(TAG, "wrap treasure boxes", install_boxes)
 	core.install(TAG, "install_box_rolls", install_opened)
 	if installed_boxes then core.install(TAG, "watch players' puts into boxes", install_puts) end

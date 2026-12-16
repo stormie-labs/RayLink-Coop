@@ -115,6 +115,13 @@ for _, dedicated in ipairs({ false, true }) do
 	check(go(H, 3, "l02_garbage", far[1].id) == dedicated, "only the host can start a group trip")
 	if not dedicated then
 		check(go(H, 0, "l02_garbage", far[1].id), "host may request a trip for the normal vote")
+		local orders = fixture.sent(H, "coop.dbg.order")
+		local follow = orders[4]
+		check(#orders == 4 and orders[3].target == 0 and follow.target == 3 and follow.t.follow
+			and follow.t.cid == 503 and follow.t.gv == orders[3].t.gv
+			and follow.t.x == orders[3].t.x + 1.5 and follow.t.z == orders[3].t.z, "the party receives a personal landing with the host's route")
+	else
+		check(#fixture.sent(H, "coop.dbg.order") == 3, "independent travel sends no party order")
 	end
 	H.dbg.on = false
 	check(not view(H, map) and not go(H, 3, map, key), "server debug controls the list and the trip")
@@ -234,6 +241,16 @@ client.on_order(other, 0)
 check(staged ~= nil, "a fresh request is accepted after refusal")
 staged = nil
 client.on_order(order, 0)
+local follow = {}
+for k, v in pairs(other) do follow[k] = v end
+follow.follow = true
+E.ChangeLevel = function() changes = changes + 1 end
+local before_follow = changes
+client.on_order(follow, 3)
+check(not staged, "a peer cannot stage a group landing")
+client.on_order(follow, 0)
+check(staged and changes == before_follow, "the server can stage a landing without voting for a player")
+staged = nil
 local tip_count = #tips
 G.dbg.on = false
 G.fire("coop_debug_changed", false)

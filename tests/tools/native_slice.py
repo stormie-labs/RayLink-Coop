@@ -2,6 +2,9 @@
 over stubs (tests/tools/test_*.py and the scripts tests/test_*.py, which run without pytest, so nothing here imports it).
 
   definition(where, signature)   the text from `signature` through its matching closing brace
+  code(where, signature)         that definition with its comments cut out (string literals stay)
+  uncommented(text)              any source text with its comments cut out
+  file_code(path)                a whole source file with its comments cut out
   declaration(where, signature)  the text from `signature` through the first ';' (a constant, a variable)
   block(source, head, indent)    a definition laid out from column `indent`: its first line starts with `head`, it ends
                                  at the line that is only the closing brace at that column (plus a ';' after it)
@@ -59,6 +62,18 @@ def definition(where: Where, signature: str) -> str:
             if depth == 0:
                 return source[start:match.end()]
     raise ValueError(f"unclosed definition {signature}")
+
+
+def uncommented(text: str) -> str:
+    return TOKENS.sub(lambda m: " " if m.group().startswith(("//", "/*")) else m.group(), text)
+
+
+def code(where: Where, signature: str) -> str:
+    return uncommented(definition(where, signature))
+
+
+def file_code(path: Path) -> str:
+    return uncommented(_text(path))
 
 
 def declaration(where: Where, signature: str) -> str:

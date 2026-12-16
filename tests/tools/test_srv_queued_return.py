@@ -86,9 +86,11 @@ struct State {
     std::map<u16, u64> refused_until;
     std::set<u16> handed_back, settling, watched, quiet, departed, releasing;
     std::map<u16, u64> pinned;
-    Resettable batch, offline_flush, replay_gate;
+    Resettable batch, offline_flush, replay_gate, done_waits;
     struct { u32 sent = 0, votes = 0, no_holder = 0, creatures = 0, in_reach = 0, asked = 0; float nearest = 10000.f; } seen;
+ void reset() { holder.reset(); asks.clear(); gives.clear(); gone.clear(); }
 } g;
+auto& outbox = g; auto& lootState = g; auto& leaseState = g;
 struct xrCriticalSectionGuard { explicit xrCriticalSectionGuard(int&) {} };
 struct { u32 dwFrame = 1; } Device;
 u32 generation = 1;
@@ -146,6 +148,7 @@ void client_transfer_offline(CSE_ALifeDynamicObject* e, bool) {
     if (e) e->m_bOnline = false;
 }
 void client_remember_held() {}
+void client_send_markers() {}
 void client_replay_done() {}
 void client_flush_up() {}
 void client_loot(u64) {}

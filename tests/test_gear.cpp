@@ -84,7 +84,7 @@ TEST(gear_wire_round_trip)
 	const std::vector<Entry> in = sample_layout();
 	Writer w(64);
 	write_tail(w, in);
-	CHECK(w.size() < 4 + 5 * in.size()); // a layout is a few dozen bytes, not a message of its own
+	CHECK(w.size() < 4 + kTailEntryBytes * in.size()); // a layout is a few dozen bytes, not a message of its own
 
 	Reader r(w.ptr(), w.size());
 	std::vector<Entry> out;
@@ -101,6 +101,34 @@ TEST(gear_wire_old_sender_has_no_tail)
 	std::vector<Entry> out = {slot_of(1, "x", 1)};
 	CHECK(read_tail(r, out, kLastSlot) == TailRead::Absent);
 	CHECK(out.empty());
+}
+
+TEST(gear_selection_follows_the_item_through_wire_and_save)
+{
+	auto in = sample_layout();
+	REQUIRE(in.size() >= 2);
+	const auto original = in;
+	in.front().mode = 0;
+	in.back().mode = 2;
+	CHECK(!(original == in));
+	Writer w(96);
+	write_tail(w, in);
+	Reader r(w.ptr(), w.size());
+	std::vector<Entry> out;
+	REQUIRE(read_tail(r, out, kLastSlot) == TailRead::Ok);
+	CHECK(out == in);
+	const auto text = to_text(out);
+	CHECK_EQ(from_text(text, out, kLastSlot), size_t(0));
+	CHECK(out == in);
+	Table table;
+	table.load(out);
+	const auto& first = in.front();
+	REQUIRE(table.find(first.item, first.tag));
+	CHECK_EQ(table.find(first.item, first.tag)->mode, uint8_t(0));
+	CHECK(!table.find(first.item, uint16_t(first.tag + 1)));
+	CHECK_EQ(from_text("1.2.R:ff,2.2.S1:100,3.2.B:,4.2.R", out, kLastSlot), size_t(3));
+	REQUIRE(out.size() == 1);
+	CHECK_EQ(out.front().mode, kNoMode);
 }
 
 TEST(gear_wire_tail_follows_the_vitals)
@@ -160,6 +188,7 @@ TEST(gear_wire_drops_entries_that_make_no_sense)
 		w.u16(item);
 		w.u16(tag);
 		w.u8(uint8_t((place << 6) | slot));
+		w.u8(kNoMode);
 	};
 	put(10, 1, 1, 3); // fine
 	put(11, 1, 1, 40); // no such slot

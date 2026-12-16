@@ -360,7 +360,22 @@ local n = 0
 for _, se in pairs(SE) do if se._sec == "lights_glowstick" then n = n + 1 end end
 check(n == before, "glowstick: a non-glowstick section refused")
 CREATED = {}
+local create_item, previous_items = alife_create_item, coop.items
+alife_create_item = function() return nil end
 from_client("gs_pick", { l = lamp })
+check(SE[lamp] ~= nil and zz_glowstick_mcm.glowsticks[lamp] ~= nil, "glowstick: failed pickup keeps the lamp")
+local initial = {}
+coop.items = { set_initial = function(id, state) initial[id] = state.condition; return true end }
+alife_create_item = function(...)
+	local se = create_item(...)
+	-- The local spawn is queued. A remote mirror receives the entity before ItemProcessor runs here.
+	OBJ[se.id] = nil
+	se.online = true
+	return se
+end
+from_client("gs_pick", { l = lamp })
+alife_create_item, coop.items = create_item, previous_items
+check(CREATED[1] and initial[CREATED[1].id] == 0.8, "glowstick: mirror receives the lamp charge in its spawn")
 check(SE[lamp] == nil and CREATED[1] and CREATED[1].sec == "device_glowstick" and CREATED[1].parent == 500 and CREATED[1].cond == 0.8,
 	"glowstick: picked up lamp returns the glowstick with its charge to that player")
 local dropping = spawn("device_glowstick", vec3(20, 0, 0), 500)
