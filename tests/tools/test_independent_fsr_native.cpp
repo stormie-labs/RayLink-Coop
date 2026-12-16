@@ -111,6 +111,13 @@ int main(int argc, char** argv)
             if (fgMissing)
             {
                 REQUIRE(result == S_FALSE && !chain && !xessFgAvailable);
+                // Incomplete generation support must not take down independent XeSS scaling.
+                upscaler = Xess;
+                quality = 1;
+                const auto scaled = Initialize(scene, w, h, format, [](const char* text) { std::puts(text); });
+                REQUIRE(scaled.color && scaled.depth && scaled.width && scaled.width < w);
+                REQUIRE(scaled.height && scaled.height < h && upscaleActive == Xess);
+                REQUIRE(generationActive == Off && !xessFgAvailable);
                 DX(Shutdown());
                 DestroyWindow(window);
                 return 0;

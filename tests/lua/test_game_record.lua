@@ -809,6 +809,12 @@ do
 	check(d.at.players[2] == "kent" and d.at.junk == nil, "the players too, and nothing else")
 	local cl = rec.clone(r)
 	check(cl.at ~= r.at and cl.at.players ~= r.at.players and cl.at.players[1] == "stormie", "a clone has its own copy")
+	r.at.x, r.at.z, r.at.poi = -221.25, 82.75, "esc_smart_terrain_2_12"
+	local scene = rec.decode(rec.encode(r, codec), codec).at
+	check(scene.x == -221.25 and scene.z == 82.75 and scene.poi == r.at.poi, "a save keeps the exact position and landmark")
+	r.at.poi, r.at.z = "../bad", "north"
+	scene = rec.decode(rec.encode(r, codec), codec).at
+	check(not scene.poi and not scene.x and not scene.z and scene.level == r.at.level, "bad location data leaves a usable save")
 	r.at = { players = "x", level = 5 }
 	check(rec.decode(rec.encode(r, codec), codec).at == nil, "an `at` with nothing usable in it is dropped")
 	r.at = "junk"

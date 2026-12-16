@@ -53,10 +53,22 @@ const char* reason_name(Reason){return "test";}
 bool item_dying(u16 id){return id==3&&item.destroying;}
 struct ScriptMoveCounters{u64 refused=0,already=0,dying=0,in_place=0;} g_script_moves;
 std::vector<Reason> logged;
+namespace numbered {
+u16 locked = 0;
+u16 reserved(u16 id) { return id == locked ? 1 : 0; }
+}
 void log_script_move_refused(u16,u16,u16,Reason why,const xr_string&){logged.push_back(why);}
 #include "request_move.inc"
 void run(const std::string& mode) {
     sender.id=1;receiver.id=2;item.id=3;item.parent=&sender;
+    if(mode=="gift-host-script-reserved") {
+        numbered::locked=3;
+        require(host_transfer_item(3,1,2),"a reserved item cannot fall through to a local transfer");
+        require(sent_events==0 && entity.ID_Parent==1 && item.parent==&sender,"reservation keeps both owners unchanged");
+        numbered::locked=0;
+        require(host_transfer_item(3,1,2) && entity.ID_Parent==2,"the same item can move once released");
+        return;
+    }
     // Reports #705/#708 and GAMMA's npc:transfer_item(item, npc) (keep_guns_on_bodies, the wounded animation fix): a move to the
     // holder the item has is the stock pair's (SELL + BUY puts a slotted item into the ruck): false lets it run here.
     if(mode=="gift-host-script-self") {

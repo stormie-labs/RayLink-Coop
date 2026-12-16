@@ -49,6 +49,7 @@ COOP_FILES = {
 	"coop_npc_players",
 	"coop_npc_world",
 	"coop_npc_idiots", -- Useful Idiots package searcher (file scope only)
+	"coop_ops_done", -- save and restore outstanding decisions after loading the economy scripts
 	"coop_quests_core",
 	"coop_quests_missions", -- mission audits: dialog actions on the host for a client, a status functor's kill, tissue samples
 	"coop_quests_offer",
@@ -57,9 +58,12 @@ COOP_FILES = {
 	"coop_quests_scenes",
 	"coop_quests_story",
 	"coop_route", -- the callback router shim
+	"coop_option_values", -- coop_option_class, coop_option_choice: what an option allows
 	"coop_option_class", -- coop_settings: whose an option is
 	"coop_option_choice", -- coop_settings: a player's choices for the decider
+	"coop_option_defaults", -- coop_settings: a build's values of the players' own options
 	"coop_settings",
+	"coop_settings_snapshot",
 	"coop_srv_mode", -- the server layer of the facade coop_mode
 	"coop_tasks_base", -- the shared kit of coop_tasks and its parts: loaded before them
 	"coop_tasks",

@@ -528,7 +528,18 @@ check(ac.get_nearby_companion() == true, "the wheel does not pick a companion an
 H.aimed = W.comp2
 check(ac.get_nearby_companion():id() == 211, "it picks his own")
 H.aimed = nil
-H.aimed = nil
+do
+	local ca, cb = A.env.axr_companions, B.env.axr_companions
+	check(next(ca.companion_squads) == nil and #ca.list_actor_squad_by_id() == 1, "only the replicated list has the client's companion")
+	check(ca.get_nearby_companion() == true, "the wheel opens on the client with nobody under the cursor")
+	check(cb.get_nearby_companion() == false, "another client has no group wheel")
+	A.aimed, B.aimed = W.comp_a, W.comp_b
+	check(ca.get_nearby_companion() == W.comp_a, "the client's own companion has an individual wheel")
+	check(cb.get_nearby_companion() == false, "a friend's companion is not a target for wheel orders")
+	A.aimed = W.comp2_a
+	check(ca.get_nearby_companion() == true, "aiming at the host's companion falls back to the client's group")
+	A.aimed, B.aimed = nil, nil
+end
 do
 	local real = ac.companion_squads
 	H.boom = true

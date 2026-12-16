@@ -11,11 +11,9 @@
 	the last flip), locked (after MAX_FLIPS the switch stays as it is for good; both tasks fail by their own condlists).
 	  - The world server (coop_srv_roles.world_server; at the load of its save, before its session, the process started as the
 	    world server) keeps it in its save (m_data.coop_scorcher) and is the only place it
-	    changes. It changes when the world server's own switch logic flips it, or when the map server that leads the X10 level
-	    (SWITCH_LEVEL) reports a flip it made (the share "scorcher" up). The world checks the report: the reporting map
-	    server's level must be SWITCH_LEVEL (the level comes from the bridge, not from the payload), it must be made on top of the
-	    world's current flip count, it must change the state, and the cooldown and the lock must allow it. Anything else is refused
-	    and the next "down" puts the reporting map server back to the world's state.
+	    changes. X10 proposes a change through the up share. Only the world can commit it, after checking the bridge's
+	    level, the base flip count, the requested state, cooldown and lock. The down share carries the decision even on
+	    refusal. A stock MS reset changes the revision without using a flip. After lock the world restores the fixed flag.
 	  - Map servers get the state down (the share "scorcher" down), set their own actor's bar_deactivate_radar_done to it
 	    (the condlists of their level read it) and re-arm the objects that were saved dead (rearm()).
 	  - Players' machines get the state from peer 0 only (event EV, read-only); it feeds the dialog preconditions. A player's
@@ -24,7 +22,7 @@
 	For other scripts:
 		coop_srv_scorcher.ending_ok(faction) -> bool   the Scorcher is in the state that faction wants (Monolith ON, others OFF);
 		                                               outside split mode the stock rule (OFF)
-		coop_srv_scorcher.state() -> { on, flips, last, locked }   a copy of what this machine knows
+		coop_srv_scorcher.state() -> { revision, on, flips, last, locked }   a copy of what this machine knows
 		coop_srv_scorcher.print_status()
 	The condlist functions (put into xr_conditions / xr_effects from coop_mode.when_srv, over the stock answers that
 	coop_conditions_stock gives in every process; the dialogs' functions of coop_conditions_stock too):
@@ -123,7 +121,17 @@ end
 -- State
 -------------------------------------------------------------------------------
 local S = { on = nil, flips = 0, last = nil, locked = false }
-local pending = { n = 0, on = nil, base = nil } -- a map server's own flip, reported up until the world answers
+-- X10 has one writer and one outstanding proposal. The last decision is also the sequence
+-- watermark for a replacement map. Retry changes the share blob, never the logical operation.
+local pending
+local decision = { n = 0 }
+local synced = false
+local revision = 0
+
+local function publish()
+	local transport = rawget(_G, "coop_srv_levels_share")
+	if transport then transport.request_now(SHARE) end
+end
 
 local function actor() return db and db.actor end
 
@@ -148,9 +156,9 @@ local function cooldown_over()
 	return now - S.last >= COOLDOWN_SEC
 end
 
-local function ready() return S.locked ~= true and cooldown_over() end
+local function ready() return (not is_map_server() or synced) and not pending and S.locked ~= true and cooldown_over() end
 
-function state() return { on = is_on(), flips = S.flips, last = S.last, locked = S.locked == true } end
+function state() return { revision = revision, on = is_on(), flips = S.flips, last = S.last, locked = S.locked == true } end
 
 local function set_flag(off)
 	local a = actor()
@@ -165,21 +173,21 @@ local function clean(t)
 	if type(t) ~= "table" then return nil end
 	local flips, last = tonumber(t.flips), tonumber(t.last)
 	if type(t.on) ~= "boolean" or not flips or flips < 0 or flips > MAX_FLIPS or flips ~= floor(flips) then return nil end
-	return { on = t.on, flips = flips, last = last, locked = t.locked == true or flips >= MAX_FLIPS }
+	return { revision = tonumber(t.revision) or flips, on = t.on, flips = flips, last = last, locked = t.locked == true or flips >= MAX_FLIPS }
 end
 
 -------------------------------------------------------------------------------
 -- Re-arm: objects of the edited files sitting in a dead section go back to their working section (split mode, Scorcher ON)
 -------------------------------------------------------------------------------
 function rearm()
-	if not (split() and is_on()) then return 0 end
+	if not split() then return 0 end
 	local xl = rawget(_G, "xr_logic") or xr_logic
 	local n = 0
 	for id, st in pairs(db.storage or {}) do
 		if type(st) == "table" and type(st.ini_filename) == "string" then
 			local map = REARM[st.ini_filename]
 			local to = map and map[st.active_section or "nil"]
-			if to and st.ini and st.ini:section_exist(to) then
+			if to and is_on() and st.ini and st.ini:section_exist(to) then
 				local obj = level.object_by_id(id)
 				if obj then
 					local ok, err = pcall(xl.switch_to_section, obj, st.ini, to)
@@ -223,45 +231,74 @@ function apply_flip(on)
 		return false
 	end
 	local ok, now = pcall(game_seconds)
-	S.on, S.flips, S.last = on, S.flips + 1, ok and now or S.last
+	if not ok then stats.errors = stats.errors + 1 return false end
+	S.on, S.flips, S.last = on, S.flips + 1, now
 	if S.flips >= MAX_FLIPS then S.locked = true end
 	stats.flips = stats.flips + 1
+	revision = revision + 1
+	publish()
 	set_flag(not on)
 	log("the Scorcher is %s (flip %d of %d%s)", on and "ON" or "OFF", S.flips, MAX_FLIPS, S.locked and ", locked" or "")
 	tell_players()
 	return true
 end
 
--- the share "scorcher" up, on the world server: a map server's flip. `lvl` is the level of the bridge it came over.
+-- the share "scorcher" up, on the world server: a proposal, never a local commit. `lvl` is the level of the bridge it came over.
 function on_report(v, lvl)
 	if not (authority() and split()) then return end
-	if lvl ~= SWITCH_LEVEL or type(v) ~= "table" or type(v.on) ~= "boolean" or tonumber(v.base) ~= S.flips then
+	if type(lvl) == "number" then lvl = alife():level_name(lvl) end
+	if lvl ~= SWITCH_LEVEL or type(v) ~= "table" or type(v.on) ~= "boolean"
+		or type(v.n) ~= "number" or v.n < 1 or v.n ~= floor(v.n) then
 		stats.forged = stats.forged + 1
 		return
 	end
-	apply_flip(v.on)
+	if v.n < decision.n then return end
+	if v.n > decision.n then
+		local current = v.base == S.flips
+		if not current then stats.refused = stats.refused + 1 end
+		local accepted = current and apply_flip(v.on)
+		decision = { n = v.n, accepted = accepted }
+	end
+	decision.retry = tonumber(v.retry)
+	publish()
 end
 
 local function down_get()
 	if not split() then return nil end
-	return state()
+	-- Freeze the baseline before X10 can propose a flip. An Info arriving between
+	-- publication and the report must not turn the proposed value into its own baseline.
+	if S.on == nil then
+		local f = flag_here()
+		if f == nil then return nil end
+		S.on = not f
+	end
+	local t = state()
+	t.n, t.accepted, t.retry = decision.n, decision.accepted, decision.retry
+	return t
 end
 
--- the share "scorcher" down, on a map server
+-- Only a decision for this attempt, or a later watermark, retires a pending proposal.
 function on_down(v)
 	if not is_map_server() then return end
 	local t = clean(v)
-	if not t then return end
+	if not t or t.flips < S.flips or t.revision < revision then return end
+	local n = tonumber(v.n) or 0
+	if n < decision.n then return end
+	revision = t.revision
+	synced = true
+	decision.n = n
+	if pending and n >= pending.n and type(v.accepted) == "boolean" then pending = nil end
 	S.on, S.flips, S.last, S.locked = t.on, t.flips, t.last, t.locked
-	if pending.base ~= nil and t.flips > pending.base then pending.base, pending.on = nil, nil end
 	stats.mirrored = stats.mirrored + 1
 	set_flag(not t.on)
 	rearm()
+	return true
 end
 
 local function up_get()
-	if pending.base == nil then return nil end
-	return { n = pending.n, on = pending.on, base = pending.base }
+	if not pending then return nil end
+	pending.retry = pending.retry + 1
+	return { n = pending.n, on = pending.on, base = pending.base, retry = pending.retry }
 end
 
 -- event EV on a player's machine: the world's state, from peer 0 only
@@ -269,7 +306,8 @@ function on_word(payload, from)
 	if from ~= 0 or authority() or is_map_server() then return end
 	local cm = rawget(_G, "coop_main")
 	local t = clean(cm and type(payload) == "string" and cm.decode(payload) or nil)
-	if not t then return end
+	if not t or t.flips < S.flips or t.revision < revision then return end
+	revision = t.revision
 	S.on, S.flips, S.last, S.locked = t.on, t.flips, t.last, t.locked
 	stats.mirrored = stats.mirrored + 1
 end
@@ -299,20 +337,16 @@ function c_actor_monolith()
 	return call(f) == "monolith"
 end
 
--- %=coop_scorcher_flipped(on|off)%: the switch's own condlist, after it chose the branch (only reached in split mode)
+-- The map proposes once. Its flag and button follow the world's down decision.
 function e_flipped(p)
 	if not split() then return end
-	local on = type(p) == "table" and p[1] == "on"
-	-- the condlist set or dropped the flag a moment ago (its infos run before this effect): the state before is the other one
-	if S.on == nil then S.on = not on end
+	if type(p) ~= "table" or (p[1] ~= "on" and p[1] ~= "off") then return end
+	local on = p[1] == "on"
 	if authority() then
-		if not apply_flip(on) then set_flag(not is_on()) end -- refused: the flag goes back to the world's state
-	elseif is_map_server() then
-		pending.n, pending.on, pending.base = pending.n + 1, on, S.flips
-		-- this level acts on its own flip until the world answers (a refused one is put back by the next down)
-		local ok, now = pcall(game_seconds)
-		S.on, S.flips, S.last = on, S.flips + 1, ok and now or S.last
-		if S.flips >= MAX_FLIPS then S.locked = true end
+		apply_flip(on)
+	elseif is_map_server() and synced and not pending then
+		pending = { n = decision.n + 1, on = on, base = S.flips, retry = 0 }
+		publish()
 	end
 end
 
@@ -363,27 +397,53 @@ local function save_state(m_data)
 	if not authority() then return end
 	if S.on == nil and S.flips == 0 then m_data.coop_scorcher = nil return end
 	m_data.coop_scorcher = state()
+	m_data.coop_scorcher.n, m_data.coop_scorcher.accepted = decision.n, decision.accepted
 end
 
+local next_tell, next_check = 0, 0
 local function load_state(m_data)
+	revision, next_check = 0, 0
+	pending, synced, decision, next_tell = nil, false, { n = 0 }, 0
 	S.on, S.flips, S.last, S.locked = nil, 0, nil, false
 	if not keeper() then return end
 	local t = clean(m_data.coop_scorcher)
-	if t then S.on, S.flips, S.last, S.locked = t.on, t.flips, t.last, t.locked end
+	if t then
+		S.on, S.flips, S.last, S.locked = t.on, t.flips, t.last, t.locked
+		revision = t.revision
+		local saved = m_data.coop_scorcher
+		if type(saved.accepted) == "boolean" and type(saved.n) == "number" then
+			decision = { n = saved.n, accepted = saved.accepted }
+		end
+	end
 end
 
-local next_tell = 0
+local function resync()
+	if is_map_server() then synced = false end
+end
+
 local function on_update()
+	if is_map_server() and not synced and split() then
+		local share = rawget(_G, "coop_srv_levels_share")
+		if share then share.await_snapshot(SHARE) end
+		return
+	end
 	if not (authority() and split()) then return end
 	local now = time_global()
+	if now < next_check then return end
+	next_check = now + 250
+	local flag = flag_here()
+	if flag == nil then return end
+	if S.on == nil then
+		S.on = not flag
+	elseif S.locked then
+		if flag == S.on then set_flag(not S.on) end
+	elseif not S.on and not flag then
+		S.on, revision = true, revision + 1 -- MS on_fail, no switch operation
+		publish()
+		next_tell = now
+	end
 	if now < next_tell then return end
 	next_tell = now + TELL_EVERY_MS
-	if S.on == nil then
-		local f = flag_here()
-		if f ~= nil then S.on = not f end
-	elseif flag_here() == S.on then
-		S.on = not flag_here() -- something else changed the flag (stock MS on_fail): the record follows it, it is no flip
-	end
 	tell_players()
 end
 
@@ -437,6 +497,8 @@ function on_game_start()
 		end)
 		step("callbacks", function()
 			RegisterScriptCallback("actor_on_update", on_update)
+			RegisterScriptCallback("coop_events_lost", resync)
+			RegisterScriptCallback("coop_world_back", resync)
 			coop_mode.at_first_update(function() step("re-arm", rearm) end)
 		end)
 	end)
@@ -446,7 +508,8 @@ end
 _test = {
 	stats = function() return stats end,
 	reset = function()
+		revision, next_check, next_tell = 0, 0, 0
 		S.on, S.flips, S.last, S.locked = nil, 0, nil, false
-		pending.n, pending.on, pending.base = 0, nil, nil
+		pending, synced, decision = nil, false, { n = 0 }
 	end,
 }

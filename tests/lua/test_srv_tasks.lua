@@ -54,7 +54,7 @@ local function world(M)
 		sound = e.xr_effects.play_sound_on_actor, surge = e.xr_effects.actor_surge_immuned,
 		ceasefire = e.xr_effects.stalker_ceasefire, friend = e.xr_conditions.is_faction_friend_to_actor,
 	}
-	for _, id in ipairs({ "snd_t", "def_t", "cf_t", "talk_t", "task_fanat_training_1", "cs_task0_ambush_renegade_story",
+	for _, id in ipairs({ "restored_fetch", "snd_t", "def_t", "cf_t", "talk_t", "task_fanat_training_1", "cs_task0_ambush_renegade_story",
 		"cs_task0_ambush_renegade_story2", "wc_t", "oc_t" }) do M.ini[id] = {} end
 end
 
@@ -424,6 +424,14 @@ do
 		Hm.env.task_manager.task_callback({ get_id = function() return id end }, Hm.env.task.completed)
 		pump()
 	end
+	local id, runs = "restored_fetch", 0
+	finish(id, function() runs = runs + 1 end)
+	Hm.tm.task_info[id] = setmetatable({ id = id, loaded = true, status = "completed", stage = 255,
+		timeout = {}, repeat_timeout = 63200 }, Hm.env.task_objects.CGeneralTask)
+	Hm.env.task_manager.task_callback({ get_id = function() return id end }, Hm.env.task.completed)
+	pump()
+	check(runs == 1, "the world server ignores a late completion after the cooldown is restored")
+	Hm.tm.task_info[id], Hm.on_complete[id] = nil, nil
 	-- 1. play_sound_on_actor (lttz_ms: the teleport sound at a task's end): the ghost played it, nobody heard it
 	finish("snd_t", function() Hm.env.xr_effects.play_sound_on_actor(Hm.actor, nil, { "gimlet_teleport" }) end)
 	check(#Cm.sounds == 1 and Cm.sounds[1] == "gimlet_teleport" and #Hm.sounds == 0,

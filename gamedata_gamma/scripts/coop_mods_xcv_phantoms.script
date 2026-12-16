@@ -116,8 +116,7 @@ local function squad_place(m)
 	end
 end
 
--- The squads a map server's table lists, told up at most every SHARE_MS: a squad spawned after the last telling and
--- before the world saves is missed by that save.
+-- The map reports its squad list to the world at this interval.
 local SHARE = "xcv_phantoms"
 local SHARE_MS = 1000
 -- World server: squad id -> the level whose map server listed it last, for the table `told_in` (xcv puts a new table in
@@ -160,9 +159,33 @@ local function squads_heard(phantom_squads, ids, lid)
 	end
 end
 
+-- Match the squad sections from squad_descr_xcvb_phantoms.ltx. Their
+-- members use the same sections as ordinary animals.
+local sections = {
+	bloodsucker_phantom_x = true, boar_phantom_x = true, cat_phantom_x = true,
+	chimera_phantom_x = true, dog_phantom_x = true, flesh_phantom_x = true,
+	fracture_phantom_x = true, lurker_phantom_x = true, pseudodog_phantom_x = true,
+	snork_phantom_x = true, tushkano_phantom_x = true, zombie_phantom_x = true,
+}
+
+-- A map's squad can reach the world before its next list.
+local function watch_save(phantom_squads)
+	RegisterScriptCallback("save_state", function()
+		if not C.active() or not coop_mode.decides_world() then return end
+		local registered = SIMBOARD and SIMBOARD.squads
+		local spawned = phantom_squads()
+		if not (registered and spawned) then return end
+		for id in pairs(registered) do
+			local squad = alife_object(id)
+			if squad then spawned[id] = sections[squad:section_name()] end
+		end
+	end)
+end
+
 local function share_squads(m)
 	local phantom_squads = xcv_squads(m)
 	if not phantom_squads then return end
+	watch_save(phantom_squads)
 	coop_mode.share_up(SHARE, function() return squads_here(phantom_squads) end,
 		function(ids, lid) squads_heard(phantom_squads, ids, lid) end, SHARE_MS)
 end

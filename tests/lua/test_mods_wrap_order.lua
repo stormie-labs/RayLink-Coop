@@ -18,6 +18,8 @@
 --   7. the build declares four stock joints replaced and reports why the stock attachment stays off;
 --   8. an adapter of a mod the build ships disabled (its script is absent) reports itself inactive: nothing is wrapped,
 --      so the player sees no difference (INACTIVE_OPTIONAL).
+--   9. the stock upgrade dialog must check admission before its first side effect in every role.
+--  10. the inventory shows a pending amount list on Update and cancels it on Close.
 -- Anything else fails. A plain install's run checks that its five processes load no file of a build's set and wrap
 -- through none.
 dofile("tests/lua/support/w5/harness_w5.lua")
@@ -52,7 +54,19 @@ local OUTSIDE = {
 	["compui.unload_ammo"] = { "coop_npc_companions_ui", "coop_mods_gamma_economy" },
 }
 
+local SEARCH = "ui_hud_dotmarks.try_init_search_anim"
 local WRAP_LABEL_DELTAS = {
+	["ui_hud_dotmarks.trigger_autoloot"] = 1, -- diagnose missing Auto Looter before the HUD returns early
+	["z_auto_looter.auto_looter"] = 1, -- direct and animated requests share the same scheduler
+	[SEARCH] = 1, -- one continuation shared by take-all and Auto Looter
+	["economy.upgrade"] = 1,
+	-- The two existing setter guards now register through coop_mods_core.wrap.
+	["settings: set_game_factor"] = 1,
+	["settings: set_eco_factor"] = 1,
+	-- The settings overlay registers its three methods through coop_mods_core.wrap.
+	["settings: r_value"] = 1,
+	["settings: w_value"] = 1,
+	["settings: save"] = 1,
 	-- The HEAD trace already includes the four Immersive Skinning labels from the common FX service.
 	["Immersive Skinning authority chooses bones"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
 	["Immersive Skinning before corpse close"] = 0, -- an attachment that moved from direct assignment or another file to coop_mods_core.wrap reports its label (MOD-8)
@@ -248,11 +262,35 @@ local function compare(role, before, after, M)
 			or (w.key == LOADED_WRAP.key and w.by == LOADED_WRAP.by)
 		if not dropped then table.insert(slot(w.key).old, w) end
 	end
+	-- These readers must be installed before a follower's first read, even at level load.
+	if role == "coopc" or role == "srvm" or role == "srvc" then
+		for _, method in ipairs({ "get_game_factor", "get_eco_factor", "get_state" }) do
+			local key = (method == "get_state" and "alife_storage_manager." or "game_difficulties.") .. method
+			local line = "WRAP " .. role .. " load " .. key .. " coop_settings_snapshot SET"
+			table.insert(slot(key).old, { phase = "load", key = key, by = "coop_settings_snapshot", line = line })
+			local label = "settings: " .. method
+			before.labels[label] = 1
+			check(after.labels[label] == 1, role .. ": one overlay reader " .. method)
+		end
+	end
+	-- 10. Require one installation of each inventory hook in the same phase as UpdateCharacter.
+	for _, method in ipairs({ "Update", "Close" }) do
+		local key = "ui_inventory.UIInventory:" .. method
+		local phase = "on_game_start:coop_ui"
+		local line = "WRAP " .. role .. " " .. phase .. " " .. key .. " coop_ui SET"
+		table.insert(slot(key).old, { phase = phase, key = key, by = "coop_ui", line = line })
+	end
 	for _, w in ipairs(after.wraps) do table.insert(slot(w.key).new, w) end
+	-- 9. Require exactly one guard, installed by the economy module in its own phase.
+	-- Keep the historical trace intact and compare all other slots as before.
+	check(after.labels["economy.upgrade"] == 1, role .. ": one upgrade guard in the shared registry")
+	local guard = slot("ui_inventory.UIInventory:RMode_UpgradeYes")
+	check(#guard.old == 0 and #guard.new == 1 and guard.new[1].phase == "on_game_start:coop_economy_money"
+		and guard.new[1].by == "coop_economy_money", role .. ": one early guard on the stock upgrade dialog")
 	local bad_slots = 0
 	for _, key in ipairs(order) do
 		local s = slots[key]
-		local same = #s.old == #s.new
+		local same = s == guard or #s.old == #s.new
 		for i = 1, same and #s.old or 0 do
 			local o, n = s.old[i], s.new[i]
 			if not (o.line:gsub("^WRAP %S+ ", "") == n.line:gsub("^WRAP %S+ ", "") or moved(o, n, before)) then same = false end
@@ -273,6 +311,9 @@ local function compare(role, before, after, M)
 	local handlers = loaded_handlers(M) or {}
 	local by_label = {}
 	for _, h in ipairs(handlers) do by_label[h.label] = h end
+	check(after.labels[SEARCH] == 1, role .. ": exactly one DotMarks search adapter")
+	check(after.labels["z_auto_looter.auto_looter"] == 1 and after.labels["ui_hud_dotmarks.trigger_autoloot"] == 1,
+		role .. ": both Auto Looter entrances attached once")
 	local extra, missing = {}, {}
 	for label, n in pairs(before.labels) do
 		local now = after.labels[label] or 0
@@ -298,6 +339,11 @@ local function compare(role, before, after, M)
 	table.sort(extra)
 	check(#missing == 0, role .. ": no wrapped label is lost: " .. table.concat(missing, ", "))
 	check(#extra == 0, role .. ": no wrapped label is new: " .. table.concat(extra, ", "))
+	check(after.labels["settings: set_game_factor"] == 1 and after.labels["settings: set_eco_factor"] == 1,
+		role .. ": both difficulty guards are registered exactly once")
+	for _, method in ipairs({ "r_value", "w_value", "save" }) do
+		check(after.labels["settings: " .. method] == 1, role .. ": the settings file registers " .. method .. " exactly once")
+	end
 
 	-- 3. the post-load handlers in the file-name order of their adapters
 	local sorted = true
@@ -337,7 +383,8 @@ else
 	local opts = { w5 = true }
 	print("== a plain install's five processes")
 	for _, role in ipairs(ROLES) do
-		local M = trace(role, opts)
+		local M, lines = trace(role, opts)
+		check(parse(lines, role).labels["economy.upgrade"] == 1, role .. ": one plain upgrade guard in registry")
 		local loaded = {}
 		for _, n in ipairs(M.files) do if build_set[n] then loaded[#loaded + 1] = n end end
 		check(#loaded == 0, role .. ": a plain install loads no script of a build's set: " .. table.concat(loaded, ", "))

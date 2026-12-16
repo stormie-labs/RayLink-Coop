@@ -87,6 +87,44 @@ check(#OPENED == 1 and #EVENTS == 1, "amount list deferred (the box closes after
 run_events()
 check(#OPENED == 2 and OPENED[2][1] == inv and OPENED[2][2] == 2, "amounts for Bob")
 
+-- The host may not process world timers while its inventory owns input.
+local live = { UpdateCharacter = function() end }
+function live:Update() return "updated" end
+function live:Close() self.closed = true end
+ui_inventory.UIInventory = live
+ui_mod.patch_inventory()
+local panel = setmetatable({ mode = "inventory" }, { __index = live })
+panel:coop_ui_MoneyTo(0)
+check(#OPENED == 2, "wait for the properties box to close")
+check(panel:Update() == "updated", "preserve the inventory update")
+check(#OPENED == 3 and OPENED[3][1] == panel and OPENED[3][2] == 0, "host opens amounts without a world timer")
+panel:Update()
+run_events()
+check(#OPENED == 3, "a later timer does not open a second list")
+panel:coop_ui_MoneyTo(2)
+panel:Close()
+panel:Update()
+run_events()
+check(panel.closed and #OPENED == 3, "closing drops the pending recipient")
+panel:coop_ui_MoneyTo(2)
+panel.mode = "trade"
+panel:Update()
+panel.mode = "inventory"
+panel:Update()
+run_events()
+check(#OPENED == 3, "do not carry the amount list across modes")
+
+panel:coop_ui_MoneyTo(2)
+RULE = false
+panel:Update()
+RULE = true
+check(#OPENED == 3, "transfers disabled before the next update")
+panel:coop_ui_MoneyTo(2)
+PLAYERS[3] = nil
+NOW = NOW + 1
+panel:Update()
+check(#OPENED == 3, "recipient left before the next update")
+
 -- hidden: other modes, transfers off, alone
 local trade = new_inventory("trade")
 trade:UpdateCharacter()

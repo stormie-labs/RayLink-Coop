@@ -13,6 +13,7 @@
 // window no longer pass one look), bounds a wait for the commit alone (kCommitWaitMs: the look cannot see a growable page file's room)
 // except under kCommitHardBytes (#938's ground); 1's glue test also pins that the gate is fed every frame, not in a new holder's alone.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include "coop_initial_rules.h"
 #include "srv/coop_levels_dynamic.h"
@@ -251,32 +252,32 @@ TEST(srv_o6_replay_gate_waits_a_later_frame_with_lua)
 
 TEST(srv_o6_ready_waits_for_the_replay)
 {
-	const std::string xfer = o6_file("xrGame/coop/srv/coop_levels_xfer.cpp");
+	const std::string xfer = o6_code(xfer_sources());
 	REQUIRE(!xfer.empty());
 	// the replay arms the gate only when it queued a record, after queueing them (one frame of Device's count)
 	const std::string replay = o6_body(xfer, R"(void\s+client_replay_done)");
 	REQUIRE(!replay.empty());
-	CHECK(o6_before(replay, "queue_callback(\"coop_op_done\"", "g.replay_gate.queued(Device.dwFrame)"));
-	CHECK(std::regex_search(o6_flat(replay), std::regex(R"(if \(!records\.empty\(\)\) \{? ?g\.replay_gate\.queued\(Device\.dwFrame\);)")));
+	CHECK(o6_before(replay, "queue_callback(\"coop_op_done\"", "outbox.replay_gate.queued(Device.dwFrame)"));
+	CHECK(std::regex_search(o6_flat(replay), std::regex(R"(if \(!records\.empty\(\)\) \{? ?outbox\.replay_gate\.queued\(Device\.dwFrame\);)")));
 	// every frame of its world sees whether its Lua is up (coop_script.cpp lua_ready(): the level and the actor, which world_up()
 	// at the top of the function reads, and a live session: net::live()), after the replay of a new holder
 	const std::string frame = o6_body(xfer, R"(void\s+xfer_client_frame)");
 	REQUIRE(!frame.empty());
-	CHECK(o6_before(frame, "world_up()", "g.replay_gate.frame(Device.dwFrame, net::live())"));
-	CHECK(o6_before(frame, "client_replay_done();", "g.replay_gate.frame(Device.dwFrame, net::live())"));
+	CHECK(o6_before(frame, "world_up()", "outbox.replay_gate.frame(Device.dwFrame, net::live())"));
+	CHECK(o6_before(frame, "client_replay_done();", "outbox.replay_gate.frame(Device.dwFrame, net::live())"));
 	// a new holder's world starts clear (its replay arms it again), so does a session's end
-	CHECK(o6_before(frame, "g.replay_gate.reset();", "client_replay_done();"));
-	CHECK(o6_has(o6_body(xfer, R"(void\s+xfer_reset)"), "g.replay_gate.reset();"));
+	CHECK(o6_before(frame, "outbox.reset();", "client_replay_done();"));
+	CHECK(o6_has(o6_body(xfer, R"(void\s+xfer_reset)"), "outbox.reset();"));
 	// verifier finding 3 (fix round): the feed runs every frame. Inside the new holder's block it would run in frame K alone, which never
 	// settles the gate (above), and Ready would never be said. So: one feed, after that block's closing brace, at the depth of the
 	// frame's other every-frame calls (the block's own head, client_flush_up), with nothing but comments between the block and it.
-	CHECK_EQ(o6_count(frame, "g.replay_gate.frame("), size_t(1));
+	CHECK_EQ(o6_count(frame, "outbox.replay_gate.frame("), size_t(1));
 	const size_t holder = frame.find("if (!g.holder || g.holder_world != join::world_generation())");
 	REQUIRE(holder != std::string::npos);
 	const size_t holder_end = o6_block_end(frame, holder);
 	REQUIRE(holder_end != std::string::npos);
 	CHECK(o6_has(frame.substr(holder, holder_end - holder), "client_replay_done();"));
-	const size_t feed = frame.find("g.replay_gate.frame(Device.dwFrame, net::live());");
+	const size_t feed = frame.find("outbox.replay_gate.frame(Device.dwFrame, net::live());");
 	REQUIRE(feed != std::string::npos);
 	CHECK(feed > holder_end);
 	CHECK_EQ(o6_depth(frame, feed), o6_depth(frame, holder));
@@ -286,7 +287,7 @@ TEST(srv_o6_ready_waits_for_the_replay)
 	CHECK(feed > holder_end && o6_flat(frame.substr(holder_end + 1, feed - holder_end - 1)).empty());
 	const std::string heard = o6_body(xfer, R"(bool\s+xfer_replay_heard)");
 	REQUIRE(!heard.empty());
-	CHECK(o6_has(heard, "g.replay_gate.settled()"));
+	CHECK(o6_has(heard, "outbox.replay_gate.settled()"));
 	// mapserver::server_frame says Ready only once the replay was heard
 	const std::string map = o6_file("xrGame/coop/srv/coop_mapserver.cpp");
 	const std::string serve = o6_body(map, R"(void\s+server_frame)");
@@ -355,16 +356,17 @@ TEST(srv_o6_info_up_journaled_and_applied)
 	// the map server's side: level_info_up journals it (levels::up_info), the flush writes an Info entry in the world's numbering
 	const std::string srv = o6_file("xrGame/coop/srv/coop_srv_mode.cpp");
 	CHECK(o6_has(o6_flat(srv), "void level_info_up(u16 id, const char* info, bool on) override { levels::up_info(id, info, on); }"));
-	const std::string xfer = o6_file("xrGame/coop/srv/coop_levels_xfer.cpp");
+	const std::string xfer = o6_code(xfer_sources());
 	const std::string up = o6_flat(o6_body(xfer, R"(void\s+up_info)"));
 	REQUIRE(!up.empty());
 	CHECK(o6_has(up, "if (!is_map_server() || entities::client_applying() || !info || !*info) return;")); // its world's word: no echo
-	CHECK(o6_has(up, "g.up.push_back(State::Up{wire::LevelEntityHead::Info, id, u16(on ? 1 : 0), journal::ObjectHead(), info});"));
+	CHECK(o6_has(up, "const journal::ObjectHead named{wire::kNoObject, 0, 0, lifetime::book().live(id)};")); // the incarnation, now
+	CHECK(o6_has(up, "outbox.up.push_back(JournalSender::Up{wire::LevelEntityHead::Info, id, u16(on ? 1 : 0), named, info});"));
 	const std::string flush = o6_body(xfer, R"(void\s+client_flush_up)");
 	const size_t at = flush.find("case Head::Info:");
 	REQUIRE(at != std::string::npos);
 	const std::string info_case = o6_flat(flush.substr(at, flush.find("break;", at) - at));
-	CHECK(o6_has(info_case, "body.id = join::to_host(u.a);"));
+	CHECK(o6_has(info_case, "const journal::InfoBody body{join::to_host(u.a), u8(u.b ? 1 : 0), u.info, u.head.birth};"));
 	CHECK(o6_has(info_case, "journal_body(Head::Info, body, body.id);"));
 	// the entry as it travels (pure)
 	journal::InfoBody b;
@@ -386,7 +388,7 @@ TEST(srv_o6_info_up_journaled_and_applied)
 	const size_t info_at = entry.find("if (e.op == H::Info)");
 	REQUIRE(info_at != std::string::npos);
 	const std::string applies = o6_flat(entry.substr(info_at, entry.find("return applied(e.op);", info_at) - info_at));
-	CHECK(o6_before(applies, "accept::accepts(f)", "set_info(b.id, b.info, b.on != 0);"));
+	CHECK(o6_before(applies, "accept::accepts(f, lifetime::book(), {b.id, b.birth}", "set_info(b.id, b.info, b.on != 0);"));
 	CHECK(o6_before(applies, "world::is_player_character(obj)", "set_info(b.id, b.info, b.on != 0);"));
 	const std::string set = o6_flat(o6_body(alife, R"(void\s+set_info)"));
 	CHECK(o6_has(set, "CInfoPortionRegistry& reg = alife_rw().registry().get<CInfoPortionRegistry>();"));
@@ -643,7 +645,7 @@ TEST(srv_o6_refusal_lines_carry_data)
 	const std::string icase = o6_flat(entry.substr(item, entry.find("case H::Tent:", item) - item));
 	CHECK(o6_has(icase, "if (!taken) return refuse(author, e.op, h.id, journal::Refused, why, no);"));
 	// the map server's own line names its object as it has it, in the world's numbering
-	const std::string xfer = o6_file("xrGame/coop/srv/coop_levels_xfer.cpp");
+	const std::string xfer = o6_code(xfer_sources());
 	const std::string ack = o6_flat(o6_body(xfer, R"(void\s+client_on_journal_ack)"));
 	REQUIRE(!ack.empty());
 	CHECK(o6_has(ack, "journal::object_note("));

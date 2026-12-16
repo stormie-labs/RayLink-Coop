@@ -1,0 +1,211 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Story diagnostics. Only debug sessions subscribe. Lua snapshots are observations of the binding,
+-- not proof of serialization. A local release on a level is not the world's final decision.
+local api = rawget(_G, "coop")
+local LEADER = "mil_smart_terrain_7_7_freedom_leader_stalker"
+local NORMAL, LIMIT, INSTANCES = 48, 64, 16
+local seen, count, serial, epoch, generation
+local lines, skipped, last, reserved
+local subscribed = false
+local scope
+local function reset()
+	seen, count, serial = {}, 0, 0
+	epoch = api.world_epoch()
+	generation = (generation or 0) + 1
+	lines, skipped, last = 0, 0, nil
+	reserved = { fault = true, outcome = true, remove = true, queue = true, order = true, count = 5 }
+end
+
+local function available(important)
+	if lines < (important and LIMIT - reserved.count or NORMAL) then return true end
+	skipped = skipped + 1
+	return false
+end
+
+local function emit(tag, important, text)
+	if not available(important) then return end
+	if not important and text == last then
+		skipped = skipped + 1
+		return
+	end
+	lines, last = lines + 1, text
+	local header = "[coop-npc:" .. tag .. "] "
+	local suffix = string.format(" skipped=%d", skipped)
+	local body = text:sub(1, 1800):gsub("[\r\n]+", " | ")
+	printf("%s%s%s", header, body:sub(1, 1800 - #header - #suffix), suffix)
+end
+
+-- Release a reserved line only for a matching event of the tracked story.
+local function critical(key, text, tag)
+	if not subscribed then return end
+	if reserved[key] then
+		reserved[key] = false
+		reserved.count = reserved.count - 1
+	end
+	emit(tag or "story", true, text)
+end
+
+function outcome(result)
+	critical("outcome", "scorcher result=" .. result)
+end
+
+function message(important, fmt, ...)
+	if subscribed and available(important) then emit("story", important, string.format(fmt, ...)) end
+end
+
+-- The first protected call sees the original frames. All outer handlers receive the same error value.
+local function capture(err)
+	if scope and not scope.captured and (reserved.fault or available(true)) then
+		scope.captured = true
+		local text = tostring(err):sub(1, 320)
+		critical("fault", "scorcher error " .. tostring(scope.id):sub(1, 120) .. " " .. debug.traceback(text, 2))
+	end
+	return err
+end
+
+function protected(fn, ...)
+	return xpcall(fn, capture, ...)
+end
+
+function completion(core, id, state, peer, fn, ...)
+	local prev, call = scope, core and core.swap_condlist_call(protected)
+	scope = { id = id }
+	message(false, "scorcher enter %s state=%s peer=%s", id, tostring(state), tostring(peer))
+	local ok, result = protected(fn, ...)
+	if core then core.swap_condlist_call(call) end
+	scope = prev
+	if not ok then error(result, 0) end
+	message(false, "scorcher return %s", id)
+	return result
+end
+
+-- Stock create_squad returns nil on both success and early exit. Only a new live story binding proves creation.
+local function rogue_id(section)
+	local story = ini_sys:r_string_ex(section, "story_id")
+	local id = story and story_objects.object_id_by_story_id[story]
+	if id and alife_object(id) then return id end
+end
+
+function create(fn, actor, obj, params)
+	local observe_result = reserved.outcome or available(true)
+	local known, before
+	if observe_result then known, before = pcall(rogue_id, params[1]) end
+	local ok, value = protected(fn, actor, obj, params)
+	if not ok then
+		outcome("error")
+		error(value, 0)
+	end
+	if not observe_result then return value end
+	local found, after = pcall(rogue_id, params[1])
+	local result = "unknown"
+	if known and found then result = after and after ~= before and "created" or "early" end
+	outcome(result .. " id=" .. tostring(after))
+	return value
+end
+
+local function observe(stage, se, group, order, birth)
+	if not coop_util.decides_in_session() then return end
+	if epoch ~= api.world_epoch() then reset() end
+	local removed = stage == "unregister"
+	local origin = stage == "remove" or stage == "queue" or stage == "order"
+	local important = origin or removed or order ~= nil or stage == "execute"
+	local logging = (origin and reserved[stage]) or available(important)
+	-- Registration and retirement still maintain the bounded book when output stops.
+	if not logging and not removed and stage ~= "register" then return end
+	local id = se and se.id or get_story_object_id(LEADER)
+	if not id then return emit("leader", false, stage .. " missing story=" .. LEADER) end
+	local explicit = se ~= nil
+	se = se or alife_object(id)
+	local section = se and se:section_name()
+	if explicit and section ~= LEADER then return end
+	local prefix = string.format("%s local=%s world=%s", stage, id, coop_npc_players.to_host(id))
+	if section ~= LEADER then return emit("leader", false, prefix .. " object=" .. tostring(section or "missing")) end
+
+	local item = seen[id]
+	-- The far-order observer may run after the unregister callback already retired the instance.
+	if not removed and stage ~= "world_unregister" and (not item or stage == "register") then
+		if not item and count >= INSTANCES then
+			local oldest
+			for key, entry in pairs(seen) do
+				if not oldest or entry.serial < seen[oldest].serial then oldest = key end
+			end
+			seen[oldest], count = nil, count - 1
+			skipped = skipped + 1
+			emit("leader", true, prefix .. " registry full evicted=" .. tostring(oldest))
+		end
+		local _, tick = api.event_tick()
+		serial = serial + 1
+		if not item then count = count + 1 end
+		item = { serial = serial, tick = tick }
+		seen[id] = item
+	end
+	local released = "unknown"
+	if item then
+		if group then item.group = group end
+		if order then item.order = order end
+		if birth then item.birth = birth end
+		if removed then
+			seen[id], count = nil, count - 1
+			released = tostring(api.released_after(id, item.tick))
+		end
+	end
+	if not logging or (not reserved[stage] and not available(important)) then return end
+	local text = string.format("%s epoch=%s generation=%d instance=%s alive=%s online=%s group=%s vertex=%s release=%s order=%s",
+		prefix, epoch, generation, tostring(item and item.serial), tostring(se:alive()), tostring(se.online),
+		tostring(item and item.group or se.group_id), tostring(se.m_game_vertex_id), released, tostring(order or (item and item.order)))
+	if item and item.birth then text = text .. " birth=" .. tostring(item.birth) end
+	if origin or (removed and released ~= "false") then text = text .. debug.traceback("", 2) end
+	if origin then critical(stage, text, "leader") else emit("leader", important, text) end
+end
+
+local function safe(...)
+	local ok, err = pcall(observe, ...)
+	if not ok then emit("leader", true, "observation failed " .. tostring(err)) end
+end
+
+local function removal(squad, id)
+	if not reserved.remove and not available(true) then return end
+	if id then
+		local se = alife_object(id)
+		if se then safe("remove", se, squad.id) end
+	else
+		for member in squad:squad_members() do
+			local se = member.object or alife_object(member.id)
+			if se then safe("remove", se, squad.id) end
+		end
+	end
+end
+
+local function info(_, key)
+	if key ~= "bar_deactivate_radar_done" and key ~= "lttz_ll_turn_off_brain_scorcher_task_done"
+		and key ~= "bun_actor_fall" and key ~= "bun_antenna_off" and key ~= "sar_monolith_quest_started" then return end
+	if coop_util.active() then message(false, "scorcher info=%s level=%s", key, level.name()) end
+end
+
+local hooks = {
+	server_entity_on_register = function(se, kind) if kind == "se_stalker" then safe("register", se) end end,
+	server_entity_on_unregister = function(se, kind) if kind == "se_stalker" then safe("unregister", se) end end,
+	save_state = function() safe("save") end,
+	load_state = function() reset() safe("load") end,
+	actor_on_first_update = function() safe("ready") end,
+	on_level_changing = function() safe("leaving") end,
+	actor_on_info_callback = info,
+}
+
+local function changed(on)
+	if subscribed == on then return end
+	reset()
+	subscribed = on
+	local bind = on and RegisterScriptCallback or UnregisterScriptCallback
+	for key, fn in pairs(hooks) do bind(key, fn) end
+	enabled = on
+	record = on and safe or nil
+	before_remove = on and removal or nil
+	if on then safe("enabled") end
+end
+
+function on_game_start()
+	if not api then return end
+	RegisterScriptCallback("coop_debug_changed", changed)
+	changed(coop_debug_server.debug_on())
+end

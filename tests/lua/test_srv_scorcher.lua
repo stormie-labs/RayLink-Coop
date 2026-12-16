@@ -488,6 +488,7 @@ local function machine(role, mode, faction, opts)
 		}
 	end
 	local env = {
+		alife = function() return { level_name = function(_, id) return id == 10 and "l10u_bunker" or "radar" end } end,
 		string = string, table = table, math = math, type = type, tostring = tostring, tonumber = tonumber, pairs = pairs,
 		ipairs = ipairs, pcall = pcall, rawget = rawget, next = next, select = select, error = error, setmetatable = setmetatable,
 		printf = function() end,
@@ -526,8 +527,8 @@ local function machine(role, mode, faction, opts)
 			end,
 			decides_world = function() return role == "world" and mode ~= "none" end,
 			group_travels = function() return mode == "group" end,
-			share_up = function(n, g, s) m.ups[n] = { get = g, set = s } return true end,
-			share_down = function(n, g, s) m.downs[n] = { get = g, set = s } return true end,
+			share_up = function(n, g, s, every) m.ups[n] = { get = g, set = s, every = every } return true end,
+			share_down = function(n, g, s, every) m.downs[n] = { get = g, set = s, every = every } return true end,
 		},
 	}
 	if mode ~= "none" then env.coop_faction = { split_mode = function() return mode == "split" end } end
@@ -660,12 +661,12 @@ local M = machine("map", "split")
 M.level = "l10u_bunker"
 down(Wd, M)
 check(M.env.state().on == false and M.infos[FLAG] == true, "the map server takes the world's state and its own flag follows")
--- the switch on the map server: the condlist dropped the flag, then the effect
-M.infos[FLAG] = nil
+-- The map proposes a change. The world alone changes the flag.
 M.env.xr_effects.coop_scorcher_flipped(nil, nil, { "on" })
 up(M, Wd)
 check(Wd.env.state().on == true and Wd.env.state().flips == 1 and not Wd.infos[FLAG], "a flip of the X10 map server counts on the world")
 up(M, Wd)
+down(Wd, M)
 check(Wd.env.state().flips == 1, "the same report again changes nothing")
 local Z = machine("map", "split")
 Z.level = "zaton"
@@ -912,9 +913,9 @@ for _, rel in ipairs(FILES) do
 			check(un[1] and un[1].sect == "sr_psy_antenna@no_helmet", rel .. ": split, not Monolith: the field works again")
 		elseif rel:find("switcher") then
 			local on = targets(m, "ph_button@rad_on", {})
-			check(on[1].sect == "ph_button@rad_off" and on[1].fx == "+" .. FLAG .. " =coop_scorcher_flipped", rel .. ": split, ready: off, the flag and the flip")
+			check(on[1].sect == "ph_button@rad_off" and on[1].fx == "=coop_scorcher_flipped", rel .. ": split, ready: off proposal without an Info")
 			local off = targets(m, "ph_button@rad_off", { [FLAG] = true })
-			check(off[1].sect == "ph_button@rad_on" and off[1].fx == "-" .. FLAG .. " =coop_scorcher_flipped", rel .. ": split, ready: the re-armed switch turns it on")
+			check(off[1].sect == "ph_button@rad_on" and off[1].fx == "=coop_scorcher_flipped", rel .. ": split, ready: the re-armed switch turns it on")
 			set_conditions({ coop_split_mode = true, coop_scorcher_can_off = false, coop_scorcher_can_on = false })
 			local r = targets(m, "ph_button@rad_on", {})
 			check(r[1].sect == "" and r[1].fx == "=coop_scorcher_refused", rel .. ": split, cooldown or lock: the switch refuses and stays")
@@ -1061,4 +1062,212 @@ xf2()
 xenv2.on_xml_read()
 check(next(xcbs) and not xcbs.sp_on_xml_read, "an exe without co-op: nothing is registered")
 
+section("the X10 bridge supplies a numeric level, only the world commits")
+for _, order in ipairs({ "cold", "info first", "report first" }) do
+	GAME_SEC = 0
+	local w, m = machine("world", "split"), machine("map", "split")
+	m.level = 10
+	down(w, m)
+	m.env.e_flipped({ "off" })
+	if order ~= "report first" then w.infos[FLAG] = true end
+	if order == "info first" then w.cbs.actor_on_update() end
+	up(m, w)
+	if order == "report first" then w.infos[FLAG] = true end
+	w.cbs.actor_on_update()
+	up(m, w)
+	down(w, m)
+	local t = w.env.state()
+	check(not t.on and t.flips == 1 and t.last ~= nil and not w.env.c_can_on()
+		and same(t, m.env.state()) and not m.ups.scorcher.get(), order .. " counts one flip even with an Info echo")
+end
+do
+	GAME_SEC = 0
+	local w, m, c = machine("world", "split"), machine("map", "split"), machine("client", "split")
+	m.level = 10
+	down(w, m)
+	local start = w.downs.scorcher.get()
+	m.env.e_flipped({ "off" })
+	check(same(m.env.state(), start) and not m.infos[FLAG] and not m.env.c_can_off(), "no local commit while awaiting a decision")
+	local first = m.ups.scorcher.get()
+	w.ups.scorcher.set(first, 10)
+	local yes = w.downs.scorcher.get()
+	check(yes.accepted == true and yes.n == first.n and yes.flips == 1 and yes.last ~= nil and w.infos[FLAG], "numeric bridge accepts one flip")
+	local again = m.ups.scorcher.get()
+	check(first.retry ~= again.retry, "lost answer: retry gets past share deduplication")
+	w.ups.scorcher.set(again, 10)
+	local repeat_yes = w.downs.scorcher.get()
+	check(repeat_yes.accepted == true and repeat_yes.retry ~= yes.retry and same(yes, repeat_yes), "echo original decision with fresh delivery")
+	down(w, m)
+	deliver(w, c)
+	check(not m.ups.scorcher.get() and same(m.env.state(), yes) and same(c.env.state(), yes), "accepted on map and client")
+	m.env.e_flipped({ "on" })
+	local second = m.ups.scorcher.get()
+	m.downs.scorcher.set(yes)
+	check(second and m.ups.scorcher.get() and second.n ~= first.n, "stale reply cannot clear a new attempt")
+	up(m, w)
+	local no = w.downs.scorcher.get()
+	check(second and no.accepted == false and no.n == second.n and same(no, yes), "explicit refusal with unchanged state")
+	down(w, m)
+	check(not m.ups.scorcher.get() and same(m.env.state(), yes) and m.infos[FLAG], "refusal clears pending even at equal flips")
+	local save = {}
+	w.cbs.save_state(save)
+	local restored = machine("world", "split")
+	restored.cbs.load_state(save)
+	GAME_SEC = 4 * w.env.COOLDOWN_SEC
+	restored.ups.scorcher.set(second, 10)
+	check(same(restored.env.state(), yes) and restored.downs.scorcher.get().accepted == false, "refused retry cannot flip after load and cooldown")
+	m.downs.scorcher.set(start)
+	c.events.coop_scorch(encode(start), 0)
+	check(same(m.env.state(), yes) and same(c.env.state(), yes), "late snapshot cannot undo a flip")
+	m.env.e_flipped({ "on" })
+	m.cbs.load_state({})
+	check(not m.ups.scorcher.get(), "load drops pending")
+end
+section("stock MS reset after the fourth flip")
+do
+	local m, c = machine("map", "split"), machine("client", "split")
+	W.actor:disable_info_portion(FLAG)
+	W.now = 700000
+	W.cbs.actor_on_update()
+	down(W, m)
+	deliver(W, c)
+	check(W.infos[FLAG] and m.infos[FLAG] and same(W.env.state(), m.env.state()) and same(W.env.state(), c.env.state())
+		and W.env.ending_ok("freedom") and not W.env.ending_ok("monolith"), "permanent lock wins over MS, including ending and flag")
+end
+
+local function scheduler(side)
+	local e = side.env
+	local function module(name)
+		local mod = setmetatable({}, { __index = e })
+		setfenv(assert(loadfile("gamedata/scripts/" .. name .. ".script")), mod)()
+		e[name] = mod
+		return mod
+	end
+	local codec = module("coop_codec")
+	e.coop_main.encode, e.coop_main.decode = codec.encode, codec.decode
+	e.coop_quests_core = { shared = function() return { up = side.ups, down = side.downs } end,
+		ser = codec.ser, des = codec.des, report = function(_, _, err) error(err) end }
+	e.coop.levels.map_servers = function() return { { bridge = 257, level = 10 } } end
+	e.coop_mode.from_level = function(from) return from == 257 end
+	module("coop_srv_levels_share").on_game_start()
+end
+
+for _, first in ipairs({ "Info", "share", "refused", "decision", "lost", "hello", "reject_up", "lost_up", "lost_down" }) do
+	GAME_SEC = 0
+	local w, m, c = machine("world", "split"), machine("map", "split"), machine("client", "split")
+	scheduler(w); scheduler(m); scheduler(c)
+	local codec, rejected, chunks, seen, big, accepted = w.env.coop_codec, false, 0, nil, string.rep("a", 13000), 0
+	w.downs.multi = { get = function() return { text = big } end }
+	m.downs.multi = { set = function(v) seen = v.text end }
+	local hellos, encodes = 0, 0
+	local encode = m.env.coop_main.encode
+	m.env.coop_main.encode = function(t)
+		if t.k == "__hello" then encodes = encodes + 1 end
+		return encode(t)
+	end
+	local info, decisions, attempted, up_attempts, up_value = {}, 0, {}, 0, nil
+	m.ups.multi_up = { get = function() return { text = big } end }
+	w.ups.multi_up = { set = function(v) up_value = v.text end }
+	local function info_channel()
+		for _, flag in ipairs(info) do
+			for _, side in ipairs({ m, c }) do
+				if flag then side.actor:give_info_portion(FLAG) else side.actor:disable_info_portion(FLAG) end
+			end
+		end
+		info = {}
+	end
+	local function link(side, other, from)
+		side.env.coop.send_event = function(ev, data)
+			if ev == "coop_scorch" then c.events[ev](data, from) return true end
+			local part = codec.decode(data)
+			if part.k == "__hello" then
+				hellos = hellos + 1
+				if first == "hello" and side.now < 2000 then return false end
+			elseif part.k == "multi_up" then
+				up_attempts = up_attempts + 1
+				if up_attempts == 2 then return false end
+			elseif part.k == "multi" then
+				chunks = chunks + 1
+				if chunks == 2 then return false end
+			elseif part.k == "scorcher" and side.now > 4000 and not rejected
+				and (side == m and (first == "reject_up" or first == "lost_up") or side == w and first == "lost_down") then
+				rejected = true
+				return first ~= "reject_up"
+			elseif part.k == "scorcher" and side == w then
+				attempted[#attempted + 1] = side.now
+				if first == "hello" and side.now < 2000 then return true end
+				if first == "lost" and not rejected then rejected = true return true end
+				if (first == "refused" or first == "decision" and side.now > 4000) and not rejected then
+					rejected = true
+					return false
+				end
+				decisions = decisions + 1
+			end
+			local old = w.infos[FLAG]
+			other.events[ev](data, from)
+			if old ~= w.infos[FLAG] then
+				info[#info + 1] = w.infos[FLAG] == true
+				if first == "Info" then info_channel() end
+			end
+			return true
+		end
+	end
+	link(m, w, 257); link(w, m, 0)
+	local function frame(now)
+		m.now, w.now = now, now
+		m.cbs.actor_on_update()
+		w.cbs.actor_on_update()
+		if not m.env.state().on and accepted == 0 then accepted = now end
+	end
+	if first == "hello" then
+		local getter, n = w.downs.scorcher.get, 0
+		w.downs.scorcher.get = function() n = n + 1 return getter() end
+		w.env.db.actor = nil
+		for ms = 0, 4000, 50 do frame(ms) end
+		check(n > 0 and n <= 17, "missing actor getter bounded over 81 frames, observed " .. n)
+		w.env.db.actor = w.actor
+		for ms = 4050, 4500, 50 do frame(ms) end
+	else
+		for ms = 0, 4000, 50 do frame(ms) end
+	end
+	check(m.env.c_ready() and decisions > 0, first .. " first sync without extra HELLO")
+	check(seen == big and chunks >= 5, first .. " composite snapshot survives refusal of part two")
+	check(up_value == big and up_attempts == 5, first .. " retried whole up snapshot after part two")
+	if first == "refused" then
+		check(attempted[2] and attempted[2] - attempted[1] >= 250, "first rejection does not serialize on every frame")
+	end
+	if first == "hello" then check(hellos >= 2 and hellos <= 6 and encodes == 1, "HELLO bounded and encoded once") end
+	if first == "lost" then check(#attempted >= 2 and hellos <= 6, "accepted but lost snapshot requested again") end
+	local start, pressed = decisions, m.now
+	m.env.e_flipped({ "off" })
+	for ms = pressed + 50, 12000, 50 do frame(ms) end
+	print(first .. " map decision ms after press " .. (accepted > 0 and accepted - pressed or "missing"))
+	check(accepted > 0 and accepted - pressed <= 250 and decisions > start and not m.ups.scorcher.get(),
+		first .. " authoritative round trip within 250ms on 50ms frames")
+	info_channel()
+	check(m.infos[FLAG] and c.infos[FLAG] and not c.env.state().on and w.env.state().flips == 1, first .. " both paths converge")
+	if accepted > 0 then
+		if first == "share" then
+			m.cbs.load_state({})
+			for ms = 13000, 19000, 50 do frame(ms) end
+			check(not m.env.state().on and m.env.state().flips == 1, "load requests unchanged snapshot")
+			local before = decisions
+			if m.cbs.coop_events_lost then m.cbs.coop_events_lost() end
+			for ms = 20000, 26000, 50 do frame(ms) end
+			check(decisions > before and decisions <= before + 2, "loss notification resyncs without endless requests")
+			local sent_before = hellos
+			for ms = 27000, 27950, 50 do
+				if m.cbs.coop_events_lost then m.cbs.coop_events_lost() end
+				frame(ms)
+			end
+			check(hellos == sent_before + 1 and encodes == 1, "loss bursts respect the HELLO interval")
+		end
+		local old = w.downs.scorcher.get()
+		w.actor:disable_info_portion(FLAG)
+		frame(50000); frame(50100)
+		m.downs.scorcher.set(old)
+		c.events.coop_scorch(codec.encode(old), 0)
+		check(w.env.state().on and m.env.state().on and c.env.state().on, first .. " equal-count pre-MS snapshot cannot undo reset")
+	end
+end
 finish()

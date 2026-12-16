@@ -255,7 +255,7 @@ local F = load_facade(stamp)
 local sites = F.timing_sites
 local keys = type(sites) == "table" and sites[F]
 local want = { "where", "decider", "actor_is_player", "decides_world", "follows_world", "leads_here", "is_player_mirror", "seat_plays",
-	"group_travels", "leads_for_world_elsewhere", "writes", "presence", "op_done", "from_level", "facts_of", "hook", "far" }
+	"group_travels", "leads_for_world_elsewhere", "writes", "presence", "op_done", "op_state", "from_level", "facts_of", "hook", "far" }
 local all = type(keys) == "table"
 for _, k in ipairs(want) do all = all and keys[k] == k and type(F[k]) == "function" end
 local count = 0

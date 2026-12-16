@@ -1,4 +1,7 @@
 #include <cstring>
+#include <atomic>
+#include "support/fake_mode.h"
+using u32 = unsigned;
 #include <chrono>
 #include <iostream>
 #include <map>
@@ -85,6 +88,38 @@ int main() {
 	ok &= check(id_at(L, 1) == 800 && id_at(L, 3) == 802, "inventory order is retained");
 	ok &= check(name_at(L, 1, "native800") && name_at(L, 2, "") && name_at(L, 3, nullptr),
 		"server names, empty string and missing entity are distinct");
+	auto generation = [L](double id)
+	{
+		lua_pushcfunction(L, l_object_generation);
+		lua_pushnumber(L, id);
+		lua_call(L, 1, 1);
+		const double value = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : -1;
+		lua_pop(L, 1);
+		return value;
+	};
+	for (const auto& row : t::mode_cases())
+	{
+		const t::FakeMode process(row);
+		current_mode.human = process.actor_is_player();
+		if (!current_mode.human)
+		{
+			ok &= check(generation(42) < 0, "no local player");
+			continue;
+		}
+		object_generation(42, true);
+		const double first = generation(42);
+		object_generation(43, true);
+		ok &= check(first > 0 && generation(42) == first, "another spawn keeps the token");
+		object_generation(42, true);
+		ok &= check(generation(42) > first, "same-frame reuse changes only the spawned slot");
+		const double second = generation(42);
+		invalidate_object_generation(42);
+		ok &= check(generation(42) != second, "destroy invalidates before Lua sees a different wrapper");
+	}
+	ok &= check(generation(42.5) < 0 && generation(65535) < 0, "invalid generation request");
+	current_mode.human = false;
+	ok &= check(generation(42) < 0, "no local player");
+	current_mode.human = true;
 	auto current = [L](double id, const char* expected)
 	{
 		lua_pushcfunction(L, lua_current_name);

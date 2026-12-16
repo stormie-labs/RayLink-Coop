@@ -744,6 +744,7 @@ function UICoopMenu:BuildTimeline()
 	local inner = B.item_w - 2 * B.row_pad
 	self.thumb = self.ui:image(m)
 	self.ui:place(self.thumb, B.row_pad, B.more_gap, inner, B.thumb_h)
+	self.marker = self.ui:map_marker(m, self.more_items)
 	self.note = self.ui:label(m, B.row_pad, B.note_y, inner, B.note_h, "tl_note", "m", self.more_items)
 	local pieces = self.ui:notched(m, B.row_pad, B.roll_y, B.roll_w, B.roll_h, B.roll_notch, "accent", self.more_items)
 	local cap = self.ui:label(m, B.row_pad, B.roll_y, B.roll_w, B.roll_h, "tl_roll", "c", self.more_items)
@@ -1579,7 +1580,7 @@ function UICoopMenu:BindTimeline()
 		r.i = i
 		if e then
 			r.time:SetText(e.t or "")
-			r.loc:SetText(plain(e.level_text or ""))
+			r.loc:SetText(plain(e.place or e.level_text or e.name or ""))
 			r.tag:SetText(e.damaged and tr("st_coop_menu_damaged") or (i == 1 and tr("st_coop_menu_latest") or ""))
 			local gap = self:GapOf(i, first)
 			r.gap_on = gap ~= nil
@@ -1605,16 +1606,14 @@ function UICoopMenu:BindMore()
 	local T, B = self.T, self.T.layout.timeline
 	local e = self.saves[self.pick]
 	if not e then return end
-	local tex = G.art_of(e.level, T.art)
+	local aspect = (B.item_w - 2 * B.row_pad) / B.thumb_h
+	local map, x, y, w, h, u, v = G.save_map(e, aspect)
+	local tex = map or G.art_of(e.level, T.art)
 	if tex ~= self.thumb_tex then
 		self.thumb_tex = tex
-		if tex then
-			local tw, th = self.ui:load_image(self.thumb, tex, T.art.size)
-			local aspect = (B.item_w - 2 * B.row_pad) / B.thumb_h
-			self.thumb:SetTextureRect(Frect():set(K.cover(tw, th, T.art.area, aspect, T.art.thumb_pos.x, T.art.thumb_pos.y)))
-		end
+		if tex then self.thumb_w, self.thumb_h = self.ui:load_image(self.thumb, tex, T.art.size) end
 	end
-	self.thumb:SetTextureColor(self.ui:color("white", tex and 1 or 0))
+	self.ui:preview(self.thumb, self.marker, self.thumb_w, self.thumb_h, tex, x, y, w, h, u, v)
 	local info = api.session_info()
 	local can = self.pick > 1 and not e.damaged and self:timeline_allowed(info)
 	if e.damaged then
@@ -2248,7 +2247,7 @@ function UICoopMenu:OnRoll()
 	self.confirm_save = e
 	local sv = saves()
 	if sv and sv.hold then sv.hold(true) end
-	self:ShowModal("confirm", tr("st_coop_menu_confirm_title"), tr("st_coop_menu_confirm_text", e.t or "", plain(e.level_text or "")),
+	self:ShowModal("confirm", tr("st_coop_menu_confirm_title"), tr("st_coop_menu_confirm_text", e.t or "", plain(e.place or e.level_text or e.name or "")),
 		tr("st_coop_menu_roll"), false)
 end
 
@@ -2258,7 +2257,7 @@ function UICoopMenu:OnDelete()
 	local e = self.saves[self.pick]
 	if not (e and self.game) or self.game.operator or e.server then return end
 	local what = G.day_time_text(e.stamp)
-	local where = plain(e.level_text or "")
+	local where = plain(e.place or e.level_text or "")
 	if where ~= "" then what = what .. ", " .. where end
 	self.confirm_save = e
 	self:ShowModal("delete", tr("st_coop_menu_delete_title"), tr("st_coop_menu_delete_text", what), tr("st_coop_menu_delete"), false)

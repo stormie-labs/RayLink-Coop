@@ -139,6 +139,8 @@ coop.writes = function() return world_writes end
 coop.players = function() return PLAYERS end
 coop.avatar_of = function(peer) return peer == 1 and 500 or nil end
 coop.levels = {
+	release_instance = function(id) return id end,
+	release_result = function() end,
 	split = function() return SET == "srv_world" end,
 	my_level = function() return SET == "srv_map" and 2 or 1 end,
 	level_of_player = function(peer) return peer == 1 and 2 or 1 end,
@@ -156,6 +158,8 @@ coop_main = {
 local CLOCK, EPOCH = 1000, 1
 time_global = function() return CLOCK end
 coop.world_epoch = function() return EPOCH end
+coop.event_tick = function() return 1, 1 end
+coop.released_after = function() return false end
 AddScriptCallback("server_entity_on_unregister") -- the stubs' axr_main knows only a few callbacks
 
 -- A fresh process of the set: its own level, db and loaded scripts (each script installs its views once per table).
@@ -564,7 +568,7 @@ local function world_server()
 	far._test.orders_clear()
 
 	print("== srv_world: a held release whose record is gone is done silently")
-	RECORDS[630] = { id = 630, m_game_vertex_id = 20, parent_id = 65535 }
+	RECORDS[630] = { id = 630, m_game_vertex_id = 20, parent_id = 65535, section_name = function() return "box" end }
 	check(far.order(630, "release") and far.orders_held() == 1, "the release waits for its map server")
 	local carried, dropped, release_log_from = far._test.stats().on_record, far._test.stats().dropped, #LOG
 	RECORDS[630] = nil
@@ -590,12 +594,14 @@ local function world_server()
 		{ "release", function() far.order(620, "release") end },
 		{ "companion", function() far.order(620, "companion") end },
 	}
+	world_writes = false -- every target here belongs to the remote writer
 	for _, c in ipairs(calls) do
 		SENT = {}
 		far._test.orders_clear()
 		for _ = 1, 5 do c[2]() end
 		check(#far_do(c[1], 620) == 1 and far.orders_held() == 1, c[1] .. ": one order: " .. #far_do(c[1], 620))
 	end
+	world_writes = true
 	SENT = {}
 	far._test.orders_clear()
 	s:give_info_portion("p45b_x")

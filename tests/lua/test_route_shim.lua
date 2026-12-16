@@ -40,6 +40,26 @@ local function boot(mode, before, no_install)
 	if not no_install then check(coop_route.install() == true, mode .. ": the shim installs") end
 end
 
+print("== route_shim_npc_creation")
+for _, role in ipairs({ "host", "client", "map" }) do
+	boot(role == "map" and "client" or role, nil, role == "map")
+	AddScriptCallback("se_stalker_on_spawn")
+	if role == "map" then
+		coop.route.runs = function(domain) return domain == "level" end
+		assert(coop_route.install())
+	end
+	local event = "se_stalker_on_spawn"
+	local kit = from_script("xrs_rnd_npc_loadout", "return function() RAN.kit = (RAN.kit or 0) + 1 end")
+	local player = from_script("coop_menu_char", "return function() RAN.player = true end")
+	check(coop.route.of(event, kit) == "level", role .. ": the NPC creator supplies its own NPC")
+	check(coop.route.of(event, player) == "host", role .. ": player creation stays on the host")
+	RegisterScriptCallback(event, kit)
+	RegisterScriptCallback(event, player)
+	SendScriptCallback(event, {})
+	check((RAN.kit or 0) == (role == "client" and 0 or 1), role .. ": exactly one kit at the creator, none at a mirror")
+	check((RAN.player == true) == (role == "host"), role .. ": only the host initializes a player")
+end
+
 print("== route_shim_client_skips_host")
 for _, mode in ipairs({ "client", "host" }) do
 	boot(mode)

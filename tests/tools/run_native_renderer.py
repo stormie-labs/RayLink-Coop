@@ -99,9 +99,16 @@ def temporal_integration(hardware: bool, intel: bool = False) -> None:
                 subprocess.run([exe, "xess", "missing"], cwd=work, check=True, timeout=120)
             shutil.copy2(FSR / "intel-sdk/bin/libxess.dll", work)
             subprocess.run([exe, "xess", "warp"], cwd=work, check=True, timeout=120)
+            libraries = ("libxell.dll", "libxess_fg.dll")
             if hardware:
-                subprocess.run([exe, "xess", "fg-missing"], cwd=work, check=True, timeout=120)
-            for name in ("libxell.dll", "libxess_fg.dll"):
+                # Check no generation runtime, latency only, and the generator without latency.
+                for name in (None, *libraries):
+                    if name:
+                        shutil.copy2(FSR / f"intel-sdk/bin/{name}", work)
+                    subprocess.run([exe, "xess", "fg-missing"], cwd=work, check=True, timeout=120)
+                    if name:
+                        (work / name).unlink()
+            for name in libraries:
                 shutil.copy2(FSR / f"intel-sdk/bin/{name}", work)
         if not hardware:
             return
@@ -116,7 +123,7 @@ def temporal_integration(hardware: bool, intel: bool = False) -> None:
 def variants(name: str) -> Iterator[dict[str, str]]:
     bits = ("0", "1")
     tables = bits if name in ("scene", "rollover") else ("0",)
-    timings = bits if name in ("scene", "pipelines") else ("0",)
+    timings = bits if name in ("scene", "pipelines", "recorder") else ("0",)
     for shared, direct, timing in product(tables, tables, timings):
         yield dict(os.environ, RAYLINK_DX12_SHARED_TABLES=shared, RAYLINK_DX12_DIRECT_CBV=direct,
                    RAYLINK_DX12_SHADER_TIMINGS=timing)

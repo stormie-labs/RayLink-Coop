@@ -825,6 +825,10 @@ local function install_commands()
 	if not npc then return end
 	install_library()
 	local keys, ui = coop_mods_core.mod("idiots_keybinds"), coop_mods_core.mod("idiots_ui")
+	if coop_mods_core.fn(keys, "onKeyRelease") and coop_mods_core.fn(ui, "openUI") then
+		local compat = coop_mods_core.mod("coop_world_compat")
+		if compat and compat.claim_companion_wheel then compat.claim_companion_wheel() end
+	end
 	if keys then coop_mods_core.wrap(keys, "onKeybindEvent", "idiots.cmd_keys", command_scope) end
 	local okw, wheel = pcall(function() return ui and ui.UIWheelCompanion end)
 	if okw and wheel then coop_mods_core.wrap(wheel, "OnClickButton", "idiots.cmd_wheel", command_scope) end
@@ -880,11 +884,12 @@ local function install_companions()
 	end)
 	coop_mods_core.wrap(npc, "getCompanions", "companions.idiots.getCompanions", function(get)
 		return function()
-			if P.live_player_mirror() then -- the wheel opened only on a companion under the cursor: getTargetCompanion reads the NPC's flag
+			if P.live_player_mirror() then
 				local own = {}
 				for _, id in ipairs(comp.client_own_ids()) do
-					local obj = level.object_by_id(id)
-					if obj and obj:alive() then own[#own + 1] = obj end
+					-- The roster can arrive before the NPC flag. Resolve IDs as the wheel title does.
+					local obj = npc.getCompanion(id)
+					if obj then own[#own + 1] = obj end
 				end
 				return own
 			end

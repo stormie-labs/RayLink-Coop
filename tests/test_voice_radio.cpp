@@ -444,3 +444,47 @@ TEST(voice_mixer_keeps_dry_playback_and_uses_each_queued_frame_send)
 	CHECK(!mixer.mix(out, 1060));
 	CHECK_EQ(out.send[0], 0);
 }
+
+TEST(voice_radio_radiation_fades_at_both_edges_without_losing_a_frame)
+{
+	using namespace coop::voice;
+	for (const auto kind : {vr::Kind::Walkie, vr::Kind::Rf})
+	{
+		Mixer mixer;
+		mixer.configure(1, 0);
+		Audio a;
+		a.speaker = 1;
+		a.frame.map = 7;
+		a.frame.audio.fill(encode_mulaw(0));
+		Shape shape;
+		shape.kind = kind;
+		shape.radio = 1.f;
+		Stereo out;
+		for (unsigned frame = 0; frame < 5; ++frame)
+		{
+			a.frame.sequence = frame + 1;
+			const auto now = 1000 + frame * 20;
+			const bool inside = frame == 1 || frame == 2;
+			shape.radio_hiss = vr::radiation_hiss(inside ? 255 : 0, 1.f);
+			REQUIRE(mixer.enqueue(a, 1, 7, now, shape, false, false) == Drop::None);
+			REQUIRE(mixer.mix(out, now));
+
+			// Compare summed amplitudes at the edges, not individual samples of the noise generator.
+			int first = 0, last = 0;
+			constexpr size_t window = kSamples / 4;
+			for (size_t i = 0; i < window; ++i)
+			{
+				first += std::abs(int(out.left(i)));
+				last += std::abs(int(out.left(kSamples - window + i)));
+			}
+			if (frame == 0 || frame == 4)
+				CHECK(first == 0 && last == 0);
+			else if (frame == 1)
+				CHECK(first > 0 && last > 3 * first);
+			else if (frame == 2)
+				CHECK(first > 0 && last > 0);
+			else
+				CHECK(last > 0 && first > 3 * last);
+		}
+	}
+}

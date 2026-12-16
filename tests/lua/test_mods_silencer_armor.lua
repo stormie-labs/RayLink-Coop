@@ -220,6 +220,16 @@ else
 	local surrendered = item(source_sec, 711, actor:id(), 0.35)
 	local already_owned = item(reward_sec, 712, actor:id(), 0.83)
 	SendScriptCallback("actor_on_update") -- the live client's guard installs cond_create here
+	local partner
+	actor.get_talking_npc = function() return partner end
+	armor.duty_light(actor, npc)
+	check(surrendered:parent():id() == actor:id() and paid == 0 and not pending_spawn,
+		"a closed talk cannot issue a reward or charge for a transfer the host will refuse")
+	partner = item("other_trader", 709)
+	armor.duty_light(actor, npc)
+	check(surrendered:parent():id() == actor:id() and paid == 0 and not pending_spawn,
+		"a different talk partner cannot take the suit")
+	partner = npc
 	armor.duty_light(actor, npc)
 	run_time_events(500)
 	local se = pending_spawn and pending_spawn()
@@ -244,13 +254,48 @@ else
 	if mode == "hostplay" then
 		switch_role("host", 0)
 		item(source_sec, 715, actor:id(), 0.54)
+		-- An online spawn can still have only an entity during the dialogue.
+		-- Its game object arrives at the section default even with a condition in the create request.
+		local create, deferred = itms_manager.create_item
+		itms_manager.create_item = function(section, owner, t)
+			local se = create(section, owner, t)
+			se.name = function() return section .. "_" .. se.id end
+			deferred, OBJ[se.id] = OBJ[se.id], nil
+			deferred:set_condition(1)
+			return se
+		end
 		pending_spawn = nil
 		local count = #CREATED
+		-- The stock exchange uses the mod's actor update even when the global timer is idle.
+		local global_timer = CreateTimeEvent
+		CreateTimeEvent = function() end
 		armor.duty_light(actor, npc)
+		CreateTimeEvent = global_timer
 		local created = CREATED[count + 1]
 		check(created and created.cond == 0.54 and pending_spawn == nil and paid == 36,
 			"the playing host creates his exact reward with wear and charges once")
+		itms_manager.create_item = create
+		run_time_events(50)
+		OBJ[created.id] = deferred
+		run_time_events(100)
+		check(deferred:condition() == 0.54, "host armour gets the traded wear when the exact game object arrives")
+		check(already_owned:condition() == 0.83, "the host correction leaves other suits alone")
+		deferred:set_condition(0.42)
+		run_time_events(500)
+		check(deferred:condition() == 0.42, "subsequent wear is never overwritten by the exchange")
+		switch_role("client", 1)
 	end
+	-- Some exchange recipes point to suits without the use_condition flag.
+	local previous, amount = utils_item.is_degradable, paid
+	utils_item.is_degradable = function() return nil end
+	local old = item(source_sec, 716, actor:id(), 0.21)
+	pending_spawn = nil
+	armor.duty_light(actor, npc)
+	local delivered = pending_spawn and pending_spawn()
+	check(delivered and OBJ[delivered.id]:condition() == 0.21,
+		"an outfit without use_condition reaches the host with the explicit wear even without a leased id")
+	check(old:parent():id() == npc:id() and paid == amount + 12, "one exchange for the unflagged suit")
+	utils_item.is_degradable = previous
 end
 
 done("SILENCER TRANSITIONS AND ARMOUR EXCHANGE " .. mode)

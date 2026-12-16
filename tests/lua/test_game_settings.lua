@@ -193,11 +193,6 @@ local function new_ini_class()
 		self.data[s][k] = val ~= nil and tostring(val) or ""
 	end
 	function cls.save(self) self.saves = self.saves + 1 end
-	function cls.collect_section(self, s)
-		local t = {}
-		for k, v in pairs(self.data[s] or {}) do t[k] = v end
-		return t
-	end
 	function cls.line_exist(self, s, k) return self.data[s] ~= nil and self.data[s][k] ~= nil end
 	function cls.r_string_ex(self, s, k) return self.data[s] and self.data[s][k] or nil end
 	return cls
@@ -216,6 +211,7 @@ local MACHINE = {
 }
 local CFG = ini_file_ex.new(MACHINE)
 axr_main.config = CFG
+dofile("tests/lua/support/settings_ini.lua")(CFG, MACHINE)
 
 -- difficulty
 local FACTORS = { g = { type = 2, hit_power = 1.5, thirst = false }, e = { type = 2, buy = 1.2 } }
@@ -1013,6 +1009,7 @@ do
 	check(shared["m|" .. stalker] == "1" and shared["m|" .. monster] == "1.05",
 		"the client gets both multipliers in the host's settings scope")
 
+	dofile("tests/lua/support/world_mcm.lua")(gs, new_dlg, MCMC, MACHINE, true)
 	modes.install(coop_mode, "none")
 	ui_mcm.set(stalker, 2)
 	check(gs.value("m", stalker) == "1", "a loaded record outside a session still refuses the MCM edit")
@@ -1028,6 +1025,7 @@ local dc = new_dlg()
 dc:Reset_opt(PAGE, "gameplay/general")
 check(DRAWN.items[1] == "desc:st_coop_opt_locked_note", "client: the old note, 'set by the host'")
 local dcm = new_dlg(MCMC)
+dofile("tests/lua/support/world_mcm.lua")(gs, new_dlg, MCMC, MACHINE, false)
 dcm:Reset_opt({ presets = { "p3" }, gr = { { id = "opt", type = "check" } } }, "unknown_mod")
 check(dcm.reg["unknown_mod/opt/1"].enabled == false, "client: an unknown MCM option is locked, as ever")
 do
@@ -1261,7 +1259,6 @@ gs.on_autosave("", 0)
 gs.on_autosave(nil, 0)
 check(select(2, (VFS[JPATH] or ""):gsub('{"stem":', "")) == 3, "a call without a name adds nothing")
 coop.players, alife = stock_players, stock_alife
-
 -- a world server alone: its own seat plays no character, nobody was there
 coop.is_dedicated = function() return true end
 SESSION = { nick = "server", players = {} }
@@ -1273,6 +1270,7 @@ check(type(jalone) == "string" and jalone:find("players", 1, true) == nil and ja
 	"and the launcher's card names nobody")
 coop.is_dedicated = nil
 SESSION = { nick = "stormie", players = {} }
+dofile("tests/lua/support/save_location.lua")(gs, check)
 local solo = {}
 gs.save_state(solo)
 check(solo.coop_game.at.players and solo.coop_game.at.players[1] == "stormie", "an ordinary host alone is the one player, as before")

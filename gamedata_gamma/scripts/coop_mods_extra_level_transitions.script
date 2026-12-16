@@ -13,7 +13,7 @@ local TRANSITIONS, TRANSITIONS_UI = "lc_extra_transitions", "lc_extra_transition
 local MAX_ID, MAX_TICKET = 65534, 2147483647
 local REQUEST_MS, FADE_MS = 10000, 3000
 local TRAVEL_OFFER = -1 -- coop_economy_travel.group_teleport: ask the other players on this map
-local transitions, stock_teleport, pending
+local transitions, stock_teleport, pending, offered
 local seen, sweep_at = {}, 0
 local started = false
 
@@ -180,6 +180,13 @@ local function move(trip, actor)
 end
 
 local function update()
+	if offered then
+		local actor, gate = db.actor, level.object_by_id(offered.id)
+		if not core.active() or not (actor and actor:alive() and gate) or level.name() ~= offered.map
+			or gate:section() ~= offered.section or not within_reach(actor, gate) then
+			offered = nil
+		end
+	end
 	local now = time_global()
 	if now >= sweep_at then
 		for key, expires in pairs(seen) do
@@ -220,11 +227,21 @@ local function show_prompt(obj)
 	local actor = coop_mode.actor_is_player() and db.actor
 	local cfg = config_for(obj)
 	if pending or not (cfg and actor and actor:alive() and within_reach(actor, obj)) then return end
+	-- A wounded actor is still alive until bleed-out, but cannot vote.
+	if coop.life_of and coop.life_of(0) ~= "alive" then return end
 	if cfg.disable_dialog then return transitions.teleport_actor(actor, obj) end
 	-- A cross-map move the session refuses this player is refused now, with the guard's reason, not after the dialog.
 	local dest = destination(cfg)
 	local cross_map = dest and not transitions.is_gvid_on_the_actor_level(dest.gid)
 	if cross_map and not coop_economy_travel.allow_cross_map_travel() then return end
+	-- The group board owns consent for a plain level change. Leave gates
+	-- with scripted effects or a time cost on their explicit confirmation path.
+	if cross_map and coop_mode.group_travels() and coop_mode.leads_here() and #coop_util.players() > 1
+		and not cfg.on_teleport and not cfg.snd and not (group_travel() and coop_economy_group.travel_takes_time()) then
+		if offered or (coop.transition and coop.transition()) then return end
+		offered = { id = obj:id(), section = obj:section(), map = level.name() }
+		return ChangeLevel(dest.pos, level.vertex_id(dest.pos), dest.gid, dest.dir, false)
+	end
 	local ui = core.mod(TRANSITIONS_UI)
 	local ready, create_dialog = core.wrap(ui, "create_dialog", TRANSITIONS_UI .. ".create_dialog", nil, TRANSITIONS_UI,
 		{ required = true })

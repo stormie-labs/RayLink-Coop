@@ -336,5 +336,19 @@ local kept = stuck_item(40)
 T.on_world_leaving()
 check(processor.Cond[kept] == nil and T.waiting() == 0, "a world left takes the watched entries")
 
+-- the stock reward effect rolls its own entity: a copy with the primary's id is that entity, even as another instance
+do
+	local rolled = {}
+	local saved = { alife_process_item = alife_process_item, IsItem = IsItem, ini_sys = ini_sys }
+	alife_process_item = function(_, id) rolled[#rolled + 1] = id end
+	IsItem = function(kind, section) return kind == "multiuse" and section == "kit" end
+	ini_sys = { r_float_ex = function() return 1 end }
+	local primary = { id = 7001 }
+	IES.roll_group("kit", { { id = 7001 }, { id = 7002 }, primary, { id = 7003 } }, primary, nil, "kit")
+	check(#rolled == 2 and rolled[1] == 7002 and rolled[2] == 7003,
+		"a copy sharing the primary's id gets no second roll, the others still do")
+	alife_process_item, IsItem, ini_sys = saved.alife_process_item, saved.IsItem, saved.ini_sys
+end
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 if FAILS > 0 then os.exit(1) end

@@ -79,6 +79,7 @@ def test_sound_finalization_on_gc_and_ordinary_threads(tmp_path, debug):
                     .replace("// GC_LIMIT", limit)
                     .replace("// GC_TASK", gc_task() + ";").replace("// AFTER_JOIN", after_join), encoding="utf-8")
     flags = "cl /nologo /EHsc /std:c++17 /W4 /utf-8" + (" /Od /DDEBUG" if debug else " /O2")
-    exe = build(tmp_path, flags, [path], tmp_path / "script_sound_gc.exe", [ENGINE])
+    # GAME: coop/coop_vm_entry.h, which script_sound_deferred.h includes for the collector's entry into the Lua state
+    exe = build(tmp_path, flags, [path], tmp_path / "script_sound_gc.exe", [ENGINE, GAME])
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr

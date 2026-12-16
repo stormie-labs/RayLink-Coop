@@ -5,7 +5,9 @@ dofile("tests/lua/support/stubs_mods.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 print("== the damage balancer and a player's shot")
 make_actor(vec3(0, 0, 0))
-hit = { fire_wound = 8, wound = 6 }
+hit = { fire_wound = 8, wound = 6, shock = 9, light_burn = 10, burn = 11, chemical_burn = 12 }
+local slots, after_wear = {}
+function db.actor:item_in_slot(slot) return slots[slot] end
 
 local WEAPONS = {}
 local BOOSTED, BEFORE = {}, 0
@@ -18,6 +20,11 @@ end
 -- the stock's shape: no weapon here, no ammo: the bullet stays as it came
 function g.actor_on_before_hit(shit, bone, flags)
 	BEFORE = BEFORE + 1
+	if shit.type >= hit.shock then
+		for _, gear in pairs(slots) do gear:set_condition(gear:condition() - 0.125) end
+		if after_wear then after_wear() end
+		flags.ret_value = false
+	end
 	if shit.type ~= hit.fire_wound then
 		shit.power = 0
 		return
@@ -60,6 +67,32 @@ s = { type = hit.wound, power = 0.2, weapon_id = 500, draftsman = friend }
 BOOSTED = {}
 on_hit(s, 12, {})
 check(#BOOSTED == 0 and s.power == 0, "a blow is the stock's own")
+
+local _, coat = spawn("novice_outfit", vec3(0, 0, 0), nil, { id = 703 })
+local _, helmet = spawn("helm_respirator", vec3(0, 0, 0), nil, { id = 704 })
+local _, spare = spawn("novice_outfit", vec3(0, 0, 0), nil, { id = 705 })
+slots[7], slots[12] = coat, helmet
+local life = "alive"
+coop.life_of = function(id) if id == 0 then return life end end
+local function pulse(kind)
+	local h, flags, calls = { type = kind, power = 0.4 }, {}, BEFORE
+	on_hit(h, 0, flags)
+	check(BEFORE == calls + 1 and h.power == 0 and flags.ret_value == false, "the anomaly handler still decides each pulse once")
+end
+pulse(hit.burn)
+check(coat:condition() == 0.875 and helmet:condition() == 0.875, "the first hit still wears both items")
+life = "wounded"
+for _, kind in ipairs({ hit.burn, hit.shock, hit.light_burn, hit.chemical_burn }) do
+	pulse(kind)
+	check(coat:condition() == 0.875 and helmet:condition() == 0.875, "a pulse during the rescue countdown spares both items")
+end
+spare:set_condition(0.25)
+after_wear = function() slots[7] = spare helmet:set_condition(1) end
+pulse(hit.shock)
+check(spare:condition() == 0.25 and helmet:condition() == 1, "neither a replacement nor a repair is overwritten")
+after_wear, life = nil, "alive"
+pulse(hit.shock)
+check(spare:condition() == 0.125 and helmet:condition() == 0.875, "revival resumes ordinary wear")
 
 local paw = load_script("coop_mods_paw")
 paw.on_game_start()

@@ -57,6 +57,14 @@ item_parts = {
 	end,
 	disassembly_outfit = function(obj, obj_d)
 		DIS[#DIS + 1] = { kind = "outfit", id = obj:id(), holder = holder(obj), tool = obj_d and obj_d:id() }
+		local id, who = obj:id(), obj:parent():id()
+		CreateTimeEvent(0, "delay_disassembly" .. id, 0.4, function(parent, list)
+			local dest = level.object_by_id(parent)
+			local a = alife_create(list[1], dest:position(), 0, 0, parent, false)
+			OBJ[a.id]._cond = 0.42
+			alife_create_item(list[2], dest)
+			return true
+		end, who, { "prt_o_fabrics_1", "duct_tape" })
 		alife_release(obj)
 	end,
 	disassembly_item = function(obj, obj_d)
@@ -64,6 +72,15 @@ item_parts = {
 	end,
 	get_suitable_dtool = function(obj) return SPARE_TOOL end,
 }
+-- In this harness a create stays pending until the next simulated host response.
+coop.pending_creates = function()
+	local ids = {}
+	for _, c in ipairs(CREATED) do
+		if c.parent == 0 and alife_object(c.id) then ids[c.id] = true end
+	end
+	return ids
+end
+
 -- utils_item.detach_addon as the stock: an engine addon spawns into the gun's holder; a scope variant is cloned
 DET = {}
 INI.wpn_ak74_pso = { parent_section = "wpn_ak74" }
@@ -351,5 +368,112 @@ for _, mode in ipairs({ "host", "sp" }) do
 	check(#DIS == ns + 1 and DIS[#DIS].holder == body:id() and last_move(hg:id()) == nil, mode .. ": a body's gun is taken apart in place")
 end
 MODE = "client"
+
+-- Stock outfits deliver their yields in a delayed timer. One item carries a condition, the other uses
+-- the ordinary create helper. Only these two ids should be returned to the source container.
+do
+	local generation, old = {}, coop.object_generation
+	coop.object_generation = function(id) return generation[id] or old(id) end
+	local old_event, old_create, old_item = CreateTimeEvent, alife_create, alife_create_item
+	local function recycle(container, replace)
+		local _, suit = spawn("outfit_novice", vec3(21, 0, 1), container:id(), { kind = "outfit" })
+		local _, kit = spawn("swiss_knife", vec3(20, 0, 0), 0, { cond = 0.9 })
+		local unrelated = alife_create_item("prt_o_fabrics_1", db.actor)
+		local n = #CREATED
+		local lookup, waiting = level.object_by_id, coop.lease_waiting
+		if replace == "late" then
+			level.object_by_id = function(id)
+				if CREATED[n + 1] and CREATED[n + 1].id == id then return nil end
+				return lookup(id)
+			end
+		elseif replace == "timeout" then
+			coop.lease_waiting = function(id) return CREATED[n + 1] and CREATED[n + 1].id == id end
+		end
+		item_parts.func_disassembly(suit, kit)
+		host_moves(suit:id(), 0)
+		tick(1300)
+		check(#CREATED == n + 2, "one outfit yields its two items after the transfer")
+		local a, b = CREATED[n + 1].id, CREATED[n + 2].id
+		if replace == "box" then generation[container:id()] = (generation[container:id()] or 1) + 1 end
+		if replace == "part" then generation[a] = 2 end
+		if replace == "late" then
+			tick(800)
+			check(not last_move(a), "an offline yield cannot be sent")
+			level.object_by_id, generation[a] = lookup, 2
+		end
+		tick(replace == "timeout" and 6100 or 1100)
+		coop.lease_waiting = waiting
+		if replace == "timeout" then
+			check(not last_move(a), "an unconfirmed yield stays in the bag on timeout")
+		elseif replace and replace ~= "late" then
+			check(not last_move(a), "a reused " .. replace .. " id cannot redirect a pending return")
+		else
+			check(moves_of(a) == 1 and last_move(a).to == container:id(), "the conditioned yield returns once")
+		end
+		if replace == "box" then
+			check(not last_move(b), "a replaced container receives nothing")
+		else
+			check(moves_of(b) == 1 and last_move(b).to == container:id(), "the ordinary yield returns once")
+		end
+		check(not last_move(unrelated.id) and not last_move(kit:id()), "the player's own supplies and tool stay put")
+		check(CreateTimeEvent == old_event and alife_create == old_create and alife_create_item == old_item,
+			"timer and create hooks are restored")
+	end
+	local leases = coop.lease_ids
+	local function shortage(container, phase)
+		local _, suit = spawn("outfit_novice", vec3(21, 0, 1), container:id(), { kind = "outfit" })
+		local _, kit = spawn("swiss_knife", vec3(20, 0, 0), 0, { cond = 0.9 })
+		local count, n, calls = phase == "before" and 0 or 48, #CREATED, #DIS
+		coop.lease_ids = function() return count end
+		item_parts.func_disassembly(suit, kit)
+		if phase == "before" then
+			check(moves_of(suit:id()) == 0 and #DIS == calls, "empty pool leaves the outfit in its container")
+		elseif phase == "denied" then
+			tick(12000)
+			check(#DIS == calls and holder(suit) == container:id(), "host refusal leaves the outfit intact")
+		else
+			host_moves(suit:id(), 0)
+			count = phase == "transfer" and 0 or 1
+			tick(1300)
+			check(#CREATED == n, "a short pool never starts a partial batch")
+			if phase == "outage" then
+				tick(7500)
+				count = 48
+				tick(2000)
+				check(#CREATED == n + 2, "stock fallback delivers once after a prolonged outage")
+				for i = n + 1, n + 2 do
+					check(CREATED[i].parent == 0 and not last_move(CREATED[i].id), "keep the fallback batch together")
+				end
+				coop.lease_ids = leases
+				return
+			end
+			count = 48
+			tick(1600)
+			if phase == "transfer" then
+				check(#DIS == calls and last_move(suit:id()).to == container:id(), "return the untouched outfit")
+			else
+				tick(1200)
+				check(#CREATED == n + 2, "resume once after replenishment")
+				for i = n + 1, n + 2 do
+					local id = CREATED[i].id
+					check(moves_of(id) == 1 and last_move(id).to == container:id(), "return each material once")
+				end
+			end
+		end
+		coop.lease_ids = leases
+	end
+	shortage(box, "before")
+	shortage(body, "denied")
+	shortage(body, "transfer")
+	shortage(box, "timer")
+	shortage(body, "outage")
+	recycle(box)
+	recycle(body)
+	recycle(box, "box")
+	recycle(body, "part")
+	recycle(body, "late")
+	recycle(box, "timeout")
+	coop.object_generation = old
+end
 
 done("take first")

@@ -294,6 +294,22 @@ local function identity_peer()
 	return nil
 end
 
+-- An adapter can perform synchronous work for a player. Only tips addressed
+-- to that actor belong to the requester. A world broadcast keeps its scope.
+local tip_owner
+
+local function finish_tips(previous, ok, ...)
+	tip_owner = previous
+	if not ok then error((...), 0) end
+	return ...
+end
+
+function with_tip_owner(peer, actor, f, ...)
+	local previous = tip_owner
+	tip_owner = { peer = peer, actor = actor }
+	return finish_tips(previous, pcall(f, ...))
+end
+
 -- The leading process: a sender showed a message; the header's rule says who else gets it. Called by a sender wrapper, no
 -- tail call in between: made_by counts the levels.
 local function pass_on(kind, t, personal_record)
@@ -404,7 +420,7 @@ local function sender_wrapper(kind, orig, fields)
 		local record = kind == "dyn" and queued_record(...)
 		local personal_record = record and personal_records[record] == true
 		if kind ~= "snd" and (scope ~= "world" or personal_record) then
-			local peer = identity_peer()
+			local peer = (kind == "tip" and tip_owner and rawequal(tip_owner.actor, (...)) and tip_owner.peer) or identity_peer()
 			if peer then
 				share(kind, fields(...), peer)
 				return true

@@ -11,6 +11,7 @@
 // GameObject's hook asks `!g_dedicated_server` alone: that is the one flag of a server's windowless process
 // (xrEngine/srv/coop_server_process.cpp); mode_hooks_dedicated_means_headless keeps that so.
 #include "test_util.h"
+#include "test_xfer_sources.h"
 
 #include <fstream>
 #include <map>
@@ -315,7 +316,7 @@ TEST(mode_hooks_dedicated_means_headless)
 TEST(mode_hooks_server_functions_ask_no_mode)
 {
 	const std::string src = engine_src();
-	const std::string xfer = code_of(read_text(src + "/xrGame/coop/srv/coop_levels_xfer.cpp"));
+	const std::string xfer = code_of(xfer_sources());
 	REQUIRE(!xfer.empty());
 	const char* const words[] = {"is_map_server", "is_world_server", "is_host(", "is_client(", "has_role", "split()", "dedicated"};
 	for (const char* fn : {"bool\\s+logic_may_update", "bool\\s+online_at_server", "void\\s+xfer_scheduled",
@@ -409,6 +410,7 @@ TEST(mode_hooks_server_ticks_keep_their_frame_order)
 	CHECK(has(world, "settings::settle_machine_settings(); levels::frame(); join_world_frame();"));
 	const std::string map = hook(class_body(srv, "MapServerMode"), "frame");
 	CHECK(has(map, "settings::settle_machine_settings(); if (mgr().active()) { levels::xfer_client_frame(); "
+	               "if (levels::restores().size() && world_up()) levels::retry_restores(mgr().now_ms()); "
 	               "mapserver::server_frame(); } if (world_up()) worldstate::level_sky_frame(mgr().now_ms());"));
 	CHECK(!has(map, "levels::frame()"));
 	const std::string player = hook(class_body(srv, "ServerClientMode"), "frame");
@@ -548,7 +550,7 @@ TEST(levels_lua_rows_are_complete)
 	CHECK_EQ(core_roles.size(), size_t(2));
 	CHECK_EQ(core_levels.size(), size_t(7));
 	CHECK_EQ(srv_roles.size(), size_t(4));
-	CHECK_EQ(srv_levels.size(), size_t(12));
+	CHECK_EQ(srv_levels.size(), size_t(14));
 
 	LuaRows legacy;
 	const auto collect = [&](const LuaRows& rows, const char* prefix) {
@@ -570,6 +572,7 @@ TEST(levels_lua_rows_are_complete)
 		"coop.levels.body_stays", "coop.levels.level_name", "coop.levels.map_servers", "coop.levels.squads_at",
 		"coop.levels.carried", "coop.levels.logic_put", "coop.levels.logic_bytes", "coop.levels.logic_look",
 		"coop.levels.bridge_of_player", "coop.levels.talking", "coop.levels.talk_partner",
+		"coop.levels.release_instance", "coop.levels.release_result",
 	};
 	CHECK_EQ(legacy.size(), sizeof(keys) / sizeof(*keys));
 	for (const char* key : keys)
@@ -690,7 +693,7 @@ TEST(mode_hooks_srv_lua_table)
 	LuaRows levels = lua_rows(registrar, "levels_compat");
 	const char* const shared[] = {
 		"split", "map_servers", "bridge_of_player", "holder_of", "recall", "body_stays", "squads_at",
-		"logic_put", "logic_bytes", "logic_look", "talking", "talk_partner",
+		"logic_put", "logic_bytes", "logic_look", "talking", "talk_partner", "release_instance", "release_result",
 	};
 	for (const char* key : shared)
 	{
@@ -700,8 +703,9 @@ TEST(mode_hooks_srv_lua_table)
 	}
 	CHECK_EQ(srv["kill_record"], std::string("l_kill_record"));
 	CHECK_EQ(srv["journal_done"], std::string("l_journal_done"));
-	CHECK_EQ(srv.size(), size_t(18));
-	CHECK_EQ(levels.size(), size_t(12));
+	CHECK_EQ(srv["journal_done_state"], std::string("l_journal_done_state"));
+	CHECK_EQ(srv.size(), size_t(21));
+	CHECK_EQ(levels.size(), size_t(14));
 	CHECK_EQ(compat.size(), size_t(4));
 
 	const auto predicate = [&](const LuaRows& rows, const char* key, const char* answer) {

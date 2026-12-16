@@ -12,16 +12,12 @@ import os
 import re
 import subprocess
 
-from native_slice import ROOT, TOKENS, build, definition
+from native_slice import ROOT, build, code, definition
 
 DX12 = ROOT / "engine/src/Layers/xrRenderDX12"
 NATIVE = DX12 / "Native"
 PIPELINES = NATIVE / "Pipelines.cpp"
 LIBS = ["d3d12.lib", "dxgi.lib", "d3dcompiler.lib"]
-
-
-def code(where, signature):
-    return TOKENS.sub(lambda m: " " if m.group().startswith(("//", "/*")) else m.group(), definition(where, signature))
 
 
 def run(work, name, source, sources=(), flags="", env=None):
@@ -36,7 +32,7 @@ def run(work, name, source, sources=(), flags="", env=None):
 
 
 def test_a_key_reads_back_into_the_same_description(work):
-    helpers = definition(PIPELINES, "namespace\n    {\n        using Bytes")
+    helpers = definition(NATIVE, "namespace\n    {\n        using Bytes")
     values, out = run(work, "keys", ROUND_TRIP.replace("@helpers@", helpers))
     assert values["graphics_equal"] == "1" and values["compute_equal"] == "1", out
     assert values["shape_matches"] == "1" and values["stages_point_into_key"] == "1", out
@@ -65,39 +61,40 @@ def test_the_store_warms_the_next_run_and_survives_damage(work):
 
 
 def test_headless_devices_leave_the_display_cache_alone():
-    device = DX12 / "Device.cpp"
-    hardware = code(device, "HRESULT Create(IDXGIAdapter1*")
-    server = code(device, "HRESULT CreateHeadless(")
-    assert "PipelineStore(" in hardware
-    assert "PipelineStore(" not in server and "nullptr" in server
-    assert "PipelineStore(" not in code(device, "HRESULT open(IUnknown*")
+    hardware = code(DX12, "HRESULT Create(IDXGIAdapter1* adapter,")
+    server = code(DX12, "HRESULT CreateHeadless(scene::Context** device,")
+    opening = code(DX12, "HRESULT open(IUnknown* adapter,")
+    assert hardware.index("PipelineStore(") < hardware.index("return open(adapter, flags, store,")
+    assert "PipelineStore(" not in server and "PipelineStore(" not in opening
+    assert server.index("EnumWarpAdapter(") < server.index("return open(adapter.Get(), 0, nullptr,")
+    assert re.search(r"recorder\.Initialize\(native\.Get\(\), queue\.Get\(\), [^,]+, store\)", opening)
 
 
 def test_read_only_warmup_drops_file_and_extra_pso_references_before_waiting():
-    worker = code(PIPELINES, "void Pipelines::Cache::Run()")
+    worker = code(NATIVE, "void Pipelines::Cache::Run()")
     assert worker.index("RunStore();") < worker.index("Linger();")
-    warm = code(PIPELINES, "void Pipelines::Cache::RunStore()")
+    warm = code(NATIVE, "void Pipelines::Cache::RunStore()")
     assert "Bytes file;" in warm and "std::vector<Warmed> again;" in warm and "Linger(" not in warm
 
 
 def test_an_existing_pipeline_is_found_without_a_lock_and_the_frame_never_waits():
-    lookup = code(PIPELINES, "HRESULT Lookup(Table& table")
+    lookup = code(NATIVE, "HRESULT Lookup(Table& table")
     hit = lookup.index("return found->second.state.CopyTo(out);")
     assert not re.search(r"lock|mutex", lookup[:hit]), "the lookup of an existing pipeline takes a lock"
     waiting = lookup.index("if (ready.load(std::memory_order_acquire))")
     created = lookup.index("create(&state)")
     assert hit < waiting < lookup.index("Claim(") < created, "the inbox is not checked cheaply before creating"
     assert "lock" not in lookup.replace("Claim(", ""), "the frame path locks outside the inbox claim"
-    claim = code(PIPELINES, "Table::node_type Claim(")
+    claim = code(NATIVE, "Table::node_type Claim(")
     assert "readyLock" in claim and "fetch_sub" in claim
     for signature in ("HRESULT Lookup(Table& table", "HRESULT Pipelines::Graphics(", "HRESULT Pipelines::Compute(",
                       "void Queue(Use&& use)", "Table::node_type Claim("):
-        body = code(PIPELINES, signature)
+        body = code(NATIVE, signature)
         assert not re.search(r"\.wait\(|\.join\(|Sleep\(|WaitFor", body), f"{signature} waits for the worker"
-    queue = code(PIPELINES, "void Queue(Use&& use)")
+    queue = code(NATIVE, "void Queue(Use&& use)")
     assert "kMaxQueued" in queue, "the frame queues without a bound"
     # the worker runs below normal priority and the frame creates the same pipeline itself if the worker is late
-    run_body = code(PIPELINES, "void Pipelines::Cache::Run()")
+    run_body = code(NATIVE, "void Pipelines::Cache::Run()")
     assert "THREAD_PRIORITY_BELOW_NORMAL" in run_body
     assert "CreateGraphicsPipelineState" not in run_body
 

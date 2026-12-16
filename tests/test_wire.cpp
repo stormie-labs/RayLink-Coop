@@ -392,6 +392,13 @@ TEST(manifest_leaves_out_what_the_game_writes)
 	CHECK(manifest_game_written("configs\\axr_options.ltx"));
 	CHECK(manifest_game_written("configs/cache_dbg.ltx"));
 	CHECK(manifest_game_written("CONFIGS\\Localization.ltx"));
+	// a client was refused for the mark of applied MCM defaults that each game writes itself
+	CHECK(manifest_game_written("configs\\coop_option_defaults.ltx"));
+	CHECK(manifest_game_written("configs/coop_option_defaults.ltx"));
+	CHECK(manifest_game_written("Configs/COOP_OPTION_DEFAULTS.LTX"));
+	CHECK(!manifest_game_written("configs\\items\\coop_option_defaults.ltx"));
+	CHECK(!manifest_game_written("configs\\other_option_defaults.ltx"));
+	CHECK(!manifest_game_written("scripts\\coop_option_defaults.script"));
 	CHECK(manifest_game_written("configs\\localization.ltx.bak"));
 	CHECK(manifest_game_written("logs\\session.log"));
 	CHECK(manifest_game_written("awr_table.txt"));

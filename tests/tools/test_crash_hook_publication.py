@@ -2,34 +2,39 @@
 import re
 import subprocess
 
-from native_slice import ROOT, build, definition, scratch
+from native_slice import ROOT, build, declaration, definition, scratch
 
 
 def test_hook_snapshot_survives_detach():
     core = ROOT / "engine/src/xrCore"
-    header = core / "xrDebug.h"
-    text = header.read_text(encoding="utf-8-sig")
-    slot = text.split("class XRCORE_API xrDebug", 1)[1].split("private:", 1)[1].split("on_dialog*", 1)[0]
-    manager = ROOT / "engine/src/xrGame/coop/coop_manager.cpp"
-    source = manager.read_text(encoding="utf-8-sig")
-    start = source.rindex("\n", 0, source.index("g_next_crash_handler")) + 1
-    hooks = source[start:source.index("// \"-key value\"", start)]
+    manager = ROOT / "engine/src/xrGame/coop"
+    slot = declaration(core, "std::atomic<crashhandler*> handler")
+    hooks = "\n".join([
+        declaration(manager, "std::atomic<crashhandler*> g_next_crash_handler"),
+        declaration(manager, "std::atomic<bool> g_crashed"),
+        definition(manager, "struct WorldHold\n") + ";",
+        declaration(manager, "WorldHold g_world_hold"),
+        definition(manager, "void on_crash()\n"),
+        declaration(manager, "bool g_crash_hook_linked"),
+        definition(manager, "void install_crash_hook(bool on)\n"),
+        definition(manager, "void set_crash_hook(bool on)\n"),
+    ])
     # Observe the retire loop while the loader is deliberately holding a reader.
     hooks = hooks.replace("std::this_thread::yield()", "observe_wait()")
-    session = ROOT / "engine/src/xrCoop/coop_session.cpp"
+    session = ROOT / "engine/src/xrCoop"
     methods = "\n".join(definition(session, "void Session::" + name + "(")
                         for name in ("hold_connection", "seal_connection_hold", "hold_transport", "seal_transport_hold"))
     code = (PROBE.replace("@SLOT@", slot)
             .replace("@SESSION@", methods)
-            .replace("@WORLD@", definition(manager.with_suffix(".h"), "Session& world_session()"))
-            .replace("@BLOCK@", definition(manager, "void on_blocking_work()"))
-            .replace("@GET@", definition(header, "crashhandler* get_crashhandler()"))
-            .replace("@SET@", definition(header, "void set_crashhandler("))
+            .replace("@WORLD@", definition(manager, "Session& world_session()"))
+            .replace("@BLOCK@", definition(manager, "void on_blocking_work()\n"))
+            .replace("@GET@", definition(core, "crashhandler* get_crashhandler()"))
+            .replace("@SET@", definition(core, "void set_crashhandler("))
             .replace("@HOOKS@", hooks))
     with scratch("crash_hook") as work:
         unit = work / "hook.cpp"
         unit.write_text(code, encoding="utf-8")
-        exe = build(work, "cl /nologo /std:c++17 /EHsc /O2", [unit], work / "hook.exe", [session.parent])
+        exe = build(work, "cl /nologo /std:c++17 /EHsc /O2", [unit], work / "hook.exe", [session])
         for mode in ("local", "bridge", "retire"):
             subprocess.run([exe, mode], cwd=work, check=True, timeout=20)
 
@@ -105,10 +110,19 @@ void observe_wait() {
     std::this_thread::yield();
 }
 namespace coop_hang_watchdog { void blocking_work() {} } // the watchdog's excuse: lock-free, outside the hold
+// Observe the diagnostic boundary without taking a real crash in the test process.
+std::atomic<unsigned> flushes{};
+namespace coop::spawn_commit::spawn_diagnostics {
+void flush_on_crash() {
+    assert(sealed.load()>0);
+    ++flushes;
+}
+}
 @HOOKS@
 @BLOCK@
 static_assert(std::is_same_v<decltype(g_next_crash_handler), AtomicHook>);
 void previous() {
+    if (chained==0) assert(flushes==1);
     ++chained;
     on_blocking_work(); // A downstream crash handler can re-enter a load hook.
 }
@@ -142,6 +156,7 @@ int main(int,char** argv) {
         entered.get_future().wait();
         set_crash_hook(false);
         saved(); // The delayed arm must lose to this seal.
+        assert(flushes==1);
         auto waiting=retirement.get_future();
         auto exit=std::async(std::launch::async,[]{
             g_world_hold.retire();
@@ -157,6 +172,7 @@ int main(int,char** argv) {
         saved();
         on_blocking_work();
         assert(sealed==count && routeReads==0);
+        assert(flushes==2);
         return 0;
     }
     on_blocking_work();
@@ -169,6 +185,7 @@ int main(int,char** argv) {
     assert(selected.word.sealed() && !other.word.sealed() && selected.arms==arms);
     assert(routeReads==0);
     assert(chained == 1 && sealed == 1);
+    assert(flushes==1);
     set_crash_hook(false);
     assert(Debug.get_crashhandler() == previous);
     saved();
@@ -199,13 +216,16 @@ int main(int,char** argv) {
     assert(Debug.get_crashhandler() == later);
     set_crash_hook(true);
     const auto chained_before = chained.load();
+    const auto flushed_before = flushes.load();
     Debug.get_crashhandler()();
     if (later_calls != 1 || chained != chained_before + 1) return 4;
+    assert(flushes==flushed_before+1);
     set_crash_hook(false);
     set_crash_hook(true);
     later_calls = 0;
     Debug.get_crashhandler()();
     if (later_calls != 1 || chained != chained_before + 2) return 4;
+    assert(flushes==flushed_before+2);
     set_crash_hook(true);
     Debug.set_crashhandler(replacement);
     set_crash_hook(false);

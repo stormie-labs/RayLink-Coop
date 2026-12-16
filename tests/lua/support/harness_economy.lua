@@ -195,6 +195,7 @@ function make_world(peer)
 
 	W.HOOKS = {}
 	W.coop = {
+		can_give_item = function() return true end,
 		bind_hook = function(point, path) W.HOOKS[point] = path; return true end,
 		is_active = function() return W.ACTIVE end,
 		is_host = function() return W.ACTIVE and W.PEER == 0 end,
@@ -357,6 +358,21 @@ function make_world(peer)
 		end
 		for i = #ids, #W.INV + 1, -1 do ids[i], names[i] = nil, nil end
 		return true
+	end
+	-- coop.name_generation (engine coop_entity_names.h) in its weakest form: it moves when a name by id differs from the
+	-- one seen at the previous read (a rename, an entity gone, one that appeared). The engine moves it at least as often.
+	local generation, named = 0, {}
+	W.coop.name_generation = function()
+		local moved = false
+		for id, se in pairs(W.SE) do
+			local name = type(se) == "table" and type(se.name) == "function" and se:name() or false
+			if named[id] ~= name then named[id], moved = name, true end
+		end
+		for id in pairs(named) do
+			if W.SE[id] == nil then named[id], moved = nil, true end
+		end
+		if moved then generation = generation + 1 end
+		return generation
 	end
 
 	-- stock _g: se_save_var / se_load_var
@@ -565,6 +581,14 @@ function lease_engines(W)
 		W.POOL = 0
 	end
 	return D
+end
+
+-- The copy of an item-state rider (coop_mods_item_state add_rider): a deep copy, 0 for a rider that is not there.
+function rider_copy(v)
+	if type(v) ~= "table" then return v == nil and 0 or v end
+	local out = {}
+	for k, x in pairs(v) do out[k] = rider_copy(x) end
+	return out
 end
 
 -- the sum of a { key = count } table

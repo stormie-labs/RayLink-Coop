@@ -287,12 +287,24 @@ namespace rules { bool live_only(Msg type) { return type == Msg::EntityParent; }
 namespace entities {void client_on_holder_changed(u16,u16,bool){}}
 std::vector<Writer> requests;
 namespace net {void client_send(Msg,const Writer& w){requests.push_back(w);}}
+namespace entities {
+void client_ask_entity(u16 id, u8 flags)
+{
+    Writer w(3);
+    w.u16(id);
+    w.u8(flags);
+    requests.push_back(w);
+}
+}
 #include "trade_mirror.inc"
 void run(const std::string& mode){
     g_parent_targets[100]={};
     if(mode=="mirror-success") next_step=Step::Done;
     if(mode=="mirror-timeout") {g_parent_targets[100].extended=true;clock_ms=kExtendMs+1;}
-    if(mode=="mirror-repair-mask") clock_ms=kPendingTimeoutMs+1;
+    if(mode=="mirror-repair-mask") {
+        g_parent_targets[100].parent=10;
+        clock_ms=kPendingTimeoutMs+1;
+    }
     if(mode=="mirror-repeated-reply") {
         auto& target=g_parent_targets[100]; target.since=42;target.extended=true;
         next_step=Step::Wait; Reader reply; client_on_entity_parent(0,reply);
@@ -306,6 +318,10 @@ void run(const std::string& mode){
         require(g_parent_targets.empty() && g_c.parent_applied==1,"the same item must be delivered on retry");
     } else if(mode=="mirror-repair-mask") {
         require(!requests.empty(),"failed delivery must request authoritative repair");
+        require(requests.size()==2 && requests.front().id==100 && requests.back().id==10,
+                "repair must target the pending item and its holder once each");
+        for (const auto& request : requests)
+            require(request.flags==(reconcile::Parent|reconcile::State),"repair must preserve both existing entities");
         require((requests.front().flags & reconcile::Parent)!=0,"repair must include parent: default Spawn|Died does not repair existing items");
     } else if(mode=="mirror-timeout") require(g_parent_targets.empty()&&g_c.parent_timeouts==1,"repair must stop after bounded timeout");
     else require(g_parent_targets.empty()&&g_c.parent_applied==1,"successful delivery must not be repeated");

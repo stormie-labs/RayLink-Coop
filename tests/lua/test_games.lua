@@ -334,4 +334,51 @@ local found = cg.scan_until_usable("g2")
 check(found and found.name == "coop_auto_g2_1" and #READ == 3 and not cg.scan_done(), "a click reads up to the newest good save of its game (" .. #READ .. ")")
 check(cg.scan_until_usable("nope") == nil and cg.scan_done(), "with no such save the whole folder is read")
 
+do
+	local original, open, closed = getFS, 0, 0
+	local old_ini = ini_file
+	local map_file = "map\\map_escape"
+	getFS = function()
+		local fs = original()
+		local exists = fs.exist
+		fs.exist = function(self, folder, path)
+			if folder == "$game_levels$" then return path == "l01_escape\\level.ltx" end
+			return exists(self, folder, path)
+		end
+		fs.r_open = function() open = open + 1; return {} end
+		fs.r_close = function() closed = closed + 1 end
+		return fs
+	end
+	ini_file = function()
+		return { section_exist = function() return true end, line_exist = function() return true end,
+			r_string = function(_, _, key) return key == "texture" and map_file or "-335,-630,415,870" end }
+	end
+	EXIST[map_file .. ".dds"] = true
+	STRINGS.st_village_name, STRINGS.st_elevator_name = "Cordon - Rookie Village", "Cordon. Elevator"
+	BLOCKS.coop_auto_g1_1.at = at("l01_escape", { poi = "village", x = -221, z = -168 })
+	BLOCKS.coop_auto_g1_2.at = at("l01_escape", { poi = "elevator", x = -3, z = 83 })
+	cg.scan_begin()
+	cg.scan_step(20)
+	local a, b = cg.saves_of("g1")[1], cg.saves_of("g1")[2]
+	check(a.place == "Rookie Village" and b.place == "Elevator", "one level, different landmarks")
+	check(a.name == "coop_auto_g1_1" and b.name == "coop_auto_g1_2", "the original slot keys survive")
+	local tex, x, y, w, h, u, v = cg.save_map(a, 3)
+	local other, x2, y2 = cg.save_map(b, 3)
+	check(tex == map_file and other == tex and x ~= x2 and y > y2, "one texture, two distinct crops with north up")
+	check(x == 0 and u > 0 and u < 0.5 and math.abs(v - 0.5) < 0.001, "clamping a crop does not move its marker to the centre")
+	check(open == 1 and closed == 1, "read the shared map once and close its reader")
+	check(not cg.save_map({ level = "l01_escape" }, 3), "legacy save uses the existing cover")
+	check(not cg.save_map({ level = "l01_escape", x = 420, z = 0 }, 3), "off-map position falls back")
+	check(not cg.save_map({ level = "../other", x = 0, z = 0 }, 3), "save cannot supply a path")
+	check(not cg.save_map({ level = "k00_marsh", x = 0, z = 0 }, 3), "level without a map falls back")
+	EXIST[map_file .. ".dds"] = nil
+	check(not cg.save_map(a, 3), "missing texture falls back")
+	BLOCKS.coop_auto_g1_1.at = at("l01_escape", { poi = "unknown" })
+	cg.scan_begin()
+	cg.scan_step(20)
+	a = cg.saves_of("g1")[1]
+	check(not a.place and a.level_text == "Cordon", "unknown landmark keeps the level label")
+	getFS, ini_file = original, old_ini
+end
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))

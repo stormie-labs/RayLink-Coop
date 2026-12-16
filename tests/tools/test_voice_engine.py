@@ -71,9 +71,14 @@ MMRESULT fake_out_caps(UINT_PTR,WAVEOUTCAPSW* p,UINT){wcscpy_s(p->szPname,L"synt
 #define waveInReset fake_ok
 #define waveInUnprepareHeader fake_ok
 #define waveInClose fake_ok
-#define waveOutReset fake_ok
-#define waveOutUnprepareHeader fake_ok
-#define waveOutClose fake_ok
+int resets=0,releases=0,closes=0;
+MMRESULT reset_result=0,release_result=0,close_result=0;
+MMRESULT out_reset(HWAVEOUT){++resets;return reset_result;}
+MMRESULT out_release(HWAVEOUT,WAVEHDR*,UINT){++releases;return release_result;}
+MMRESULT out_close(HWAVEOUT){++closes;return close_result;}
+#define waveOutReset out_reset
+#define waveOutUnprepareHeader out_release
+#define waveOutClose out_close
 #define waveInPrepareHeader fake_prepare
 #define waveOutPrepareHeader fake_out_prepare
 #define waveInAddBuffer fake_add
@@ -194,6 +199,10 @@ int main(){using namespace coop;using namespace coop::voice;
         int before=input_opens;frame();CHECK(input_opens==before+1);CHECK(!is_local_speaking());
         g_capture[0].samples.fill(10000);g_capture[0].header.dwBytesRecorded=640;g_capture[0].header.dwFlags|=WHDR_DONE;
         frame();CHECK(g_tx_frames==1);CHECK(is_local_speaking());CHECK(std::string(status())=="transmitting");
+        CHECK(speech_range()>3);
+        mgr().now+=kStreamIdleMs+1;
+        g_capture[g_capture_next].samples.fill(30);g_capture[g_capture_next].header.dwBytesRecorded=640;g_capture[g_capture_next].header.dwFlags|=WHDR_DONE;
+        frame();CHECK(g_tx_frames==2);CHECK(speech_range()==3);
         input.keys.clear();frame();CHECK(!is_local_speaking());CHECK(!g_capture_device);CHECK(std::string(status())=="idle");
         binds[0]=binds[1]=0;frame();CHECK(std::string(status())=="missing_key");CHECK(!g_capture_device);
         binds[0]=42;input.keys[42]=true;g_muted=1;before=input_opens;frame();CHECK(input_opens==before);CHECK(std::string(status())=="muted");
@@ -240,9 +249,7 @@ int main(){using namespace coop;using namespace coop::voice;
 }
 '''
 
-# A level change of the co-op: the host's process relays and hears, its world is replaced while it keeps running (the game's
-# frames skip the window the level is built in), and the client's voice starts its numbering again (his session state is reset
-# when he rejoins). The order of his old stream must not outlive the world: the host hears him right after he is back.
+# A new world forgets the order of received audio. Even a low sequence from a fresh stream is accepted immediately.
 COOP_TRANSITION = r'''
 int main(){using namespace coop;using namespace coop::voice;
     reset();current_mode.player=true;current_mode.leads=true;mgr().self_id=0;join::proxy=kNoId;server_route=false;mgr().s.own_link=true;
@@ -256,6 +263,10 @@ int main(){using namespace coop;using namespace coop::voice;
     frame();
     for(u32 seq=1;seq<=30;++seq){speak(2,seq);hear_own_link();mgr().now+=20;}
     CHECK(g_relay.passed()==30);CHECK(g_listen.passed()==30);CHECK(is_speaking(12));
+    CHECK(std::abs(listener_volume(100, 100, false) - 1.2f) < 0.0001f);
+    CHECK(std::abs(listener_volume(50, 50, false) - 0.3f) < 0.0001f);
+    CHECK(listener_volume(100, 100, true)==1.f);
+    CHECK(listener_volume(0, 100, false)==0.f && listener_volume(100, 0, false)==0.f);
     // the level changes: a new simulator and a new epoch; the client loads it and joins again
     join::generation+=1;mgr().s.epoch+=1;current_mode.places[2]=Where::Joining;
     speak(2,31);hear_own_link();CHECK(g_relay.of(Drop::SpeakerAway)==1); // a frame of his old world while he loads: counted
@@ -294,7 +305,7 @@ int main(){using namespace coop;using namespace coop::voice;
     for(u32 seq=3;seq<=7;++seq)speak(2,seq);
     CHECK(g_relay.passed()==15);CHECK(to_listener.size()==15);
     mgr().now+=20;frame();CHECK(g_world_changes==0);
-    // the player who stayed: a client of the server; the speaker's move takes seconds, his numbering starts again
+    // A listener who stays on the map accepts even a low sequence after the stream goes idle.
     reset();current_mode.player=true;current_mode.leads=false;mgr().self_id=3;join::proxy=13;g_enabled=1;frame();
     for(size_t i=0;i<10;++i){Reader r(to_listener[i].data(),to_listener[i].size());on_audio(kHostPeer,r);mgr().now+=20;}
     CHECK(g_listen.passed()==10);
@@ -327,6 +338,41 @@ int main(){using namespace coop;using namespace coop::voice;
     input.keys.clear();frame();input.keys[42]=true;before=logged;frame();CHECK(input_rate==kRate);CHECK(logged==before); // once
     denoise::refuse=false;g_denoise=0;frame();g_denoise=1;frame();CHECK(input_rate==kDenoiseRate);CHECK(g_denoising); // asked again
     std::cout<<"voice noise suppression: 48 kHz through the suppressor, 16 kHz when it is refused PASS\n";return 0;
+}
+'''
+
+# Capture through the sender's actual world reset: his numbering goes on across the change of the world and starts again with
+# the session. The co-op host observes the world without a client reset. What a listener of another map receives of these numbers
+# is RADIO_SERVER's, on the actual way between the maps.
+VOICE_TRAVEL = r'''
+int main(){using namespace coop;using namespace coop::voice;
+    reset();
+    current_mode.player=true;current_mode.leads=HOST;server_route=SERVER;mgr().s.own_link=HOST;
+    mgr().self_id=HOST?kHostPeer:2;join::proxy=HOST?kNoId:12;
+    g_enabled=1;g_muted=0;g_mode=0;binds[0]=42;input.keys[42]=true;
+    auto capture=[](Frame& result){
+        upstream.clear();
+        frame();
+        if(!g_capture_device)return false;
+        g_capture[0].samples.fill(10000);
+        g_capture[0].header.dwBytesRecorded=640;
+        g_capture[0].header.dwFlags|=WHDR_DONE;
+        frame();
+        if(upstream.size()!=1 || upstream[0].type!=Msg::VoiceFrame)return false;
+        Reader r(upstream[0].data.data(),upstream[0].data.size());
+        return result.read(r);
+    };
+    Frame first,next,fresh;
+    CHECK(capture(first));CHECK(first.sequence==1);
+    WORLD_RESET
+    level.title.value="other-map";++join::generation;
+    if(!server_route)++mgr().s.epoch;
+    mgr().now+=200;
+    CHECK(capture(next));CHECK(next.map!=first.map);
+    CHECK(next.sequence==first.sequence+1);
+    reset();
+    CHECK(capture(fresh));CHECK(fresh.sequence==1);
+    std::cout<<"voice sequence through travel PASS\n";return 0;
 }
 '''
 
@@ -387,6 +433,12 @@ int main(){using namespace coop;using namespace coop::voice;
     for(u32 seq=1;seq<=40;++seq)heard=speak(12000,seq); // a shout, about -9 dBFS: 100 m
     CHECK(heard[3]==1&&heard[4]==1);
     heard=speak(30,41);CHECK(heard[4]==1); // a pause between two words does not shrink the reach at once
+    mgr().now+=kStreamIdleMs+1;
+    heard=speak(30,42);CHECK(!heard[3]&&!heard[4]); // a new whisper must not inherit the previous shout
+    for(u32 seq=43;seq<=82;++seq)heard=speak(12000,seq);
+    CHECK(heard[4]==1);
+    mgr().now-=1;
+    heard=speak(30,83);CHECK(!heard[3]&&!heard[4]);
     relay_reset();
     for(u32 seq=1;seq<=40;++seq)heard=speak(1036,seq); // the normal speech, -30 dBFS: 25 m
     CHECK(heard[3]==1&&heard[4]==0);
@@ -419,14 +471,16 @@ void radios_ini(){ini_values.clear();ini_values["coop_voice_radios/walkie"]=2;in
 void fresh(bool server){reset();server_route=server;mgr().s.own_link=!server;current_mode.player=!server;current_mode.leads=true;mgr().self_id=0;
     join::proxy=kNoId;g_settings=Settings();g_settings.immersive=false;mgr().s.peers.clear();current_mode.places.clear();world::owners.clear();
     world::entities.clear();join::chars.clear();players::positions.clear();downstream.clear();upstream.clear();level.actor.pos={-5000,0,0};radios_ini();}
-// A listener of the decider's frame: his walkie `item` (local id) on `frequency`, confirmed by the decider's sync.
-int hear(PeerId me,u16 my_char,u16 item,u16 frequency,const std::vector<u8>& sync,const std::vector<u8>& frame){
+// A listener of the decider's frames, taken in order with no reset between them: his walkie `item` (local id) on `frequency`,
+// confirmed by the decider's sync.
+int hear(PeerId me,u16 my_char,u16 item,u16 frequency,const std::vector<u8>& sync,const std::vector<std::vector<u8>>& frames){
     reset();current_mode.player=true;current_mode.leads=false;mgr().self_id=me;join::proxy=my_char;g_enabled=1;
     level.Objects.all.clear();level.Objects.all[item].sect.value="walkie";
     if(!tune_radio(item,frequency))return 1;radio_frame(mgr().now);if(upstream.empty()||upstream.back().type!=Msg::VoiceRadioState)return 2;
     Reader sr(sync.data(),sync.size());radio_on_sync(kHostPeer,sr);if(local_radio().kind!=voice_radio::Kind::Walkie)return 3;
-    Reader fr(frame.data(),frame.size());on_audio(kHostPeer,fr);if(g_listen.passed()!=1)return 4;
-    tune_radio(item,u16(frequency+1));Reader again(frame.data(),frame.size());on_audio(kHostPeer,again); // he turned the dial: refused
+    for(auto& frame:frames){Reader fr(frame.data(),frame.size());on_audio(kHostPeer,fr);mgr().now+=20;}
+    if(g_listen.passed()!=frames.size())return 4;
+    tune_radio(item,u16(frequency+1));Reader again(frames.back().data(),frames.back().size());on_audio(kHostPeer,again); // he turned the dial: refused
     return g_listen.of(Drop::Detuned)==1?0:5;}
 """
 
@@ -462,41 +516,46 @@ int main(){
     {voice_radio::TuningSync s;auto d=sync_to(3);Reader r(d.data(),d.size());CHECK(s.read(r));CHECK(s.event==voice_radio::Event::Emission);}
     world::entities[101].ID_Parent=12;mgr().now+=10;relay_frame(mgr().now); // his set left him: seen the next frame
     downstream.clear();talk(2,2);CHECK(!audio_to(3,none));
-    CHECK(hear(3,13,101,77,sync3,frame3)==0);
+    CHECK(hear(3,13,101,77,sync3,{frame3})==0);
     std::cout<<"voice radio coop: walkie, Rf by distance, frequency, trust, emission, listener PASS\n";return 0;
 }
 """
 
 # Server (OWN-2): the map server of the speaker's level relays the radios of its map as the co-op host does; a walkie frame goes up
 # to the world server, which checks the speaker's level and character and passes it to the other map servers (never back); there
-# the walkies on that frequency hear it.
+# the walkies on that frequency hear it. Two frames of one speaker in a row keep his numbering through the whole way, and one
+# listener of another map takes both without a reset between them.
 RADIO_SERVER = RADIO_PARTS + r"""
 int main(){
-    // map server A: the speaker 2 (walkie 77) and an Rf set on the same map
+    // map server A: the speaker 2 (walkie 77) and an Rf set on the same map; he says two frames in a row
     fresh(true);place_player(2,0,100,"walkie");place_player(4,100,102,"rf");tune(2,100,77);tune(4,102,77);downstream.clear();
-    talk(2,1);
+    talk(2,1);talk(2,2);
     Audio rf;CHECK(audio_to(4,rf));CHECK(rf.kind==voice_radio::Kind::Rf);
-    std::vector<u8> up;for(auto& k:downstream)if(k.type==Msg::VoiceRadioUp){CHECK(k.to==kHostPeer);up=k.data;}
-    CHECK(!up.empty());
+    std::vector<std::vector<u8>> ups;for(auto& k:downstream)if(k.type==Msg::VoiceRadioUp){CHECK(k.to==kHostPeer);ups.push_back(k.data);}
+    CHECK(ups.size()==2);
     // the world server: bridges 1001 (level 1, A) and 1002 (level 2, B); the speaker plays on level 1
     fresh(true);current_mode.leads=false;place_player(2,0,0,"");levels::player_levels.clear();levels::player_levels[2]=1;
     mapserver::bridges={1001,1002};mapserver::bridge_levels.clear();mapserver::bridge_levels[1001]=1;mapserver::bridge_levels[1002]=2;
-    {Reader r(up.data(),up.size());voice_srv::on_walkie_up(1001,r);}
-    std::vector<u8> down;int downs=0;for(auto& k:downstream)if(k.type==Msg::VoiceRadioDown){++downs;CHECK(k.to==1002);down=k.data;}
-    CHECK(downs==1);
+    for(auto& up:ups){Reader r(up.data(),up.size());voice_srv::on_walkie_up(1001,r);}
+    std::vector<std::vector<u8>> downs;for(auto& k:downstream)if(k.type==Msg::VoiceRadioDown){CHECK(k.to==1002);downs.push_back(k.data);}
+    CHECK(downs.size()==2);
     int before=logged;downstream.clear();
-    {Reader r(up.data(),up.size());voice_srv::on_walkie_up(1002,r);} // B says A's player speaks: refused
-    {Reader r(up.data(),up.size());voice_srv::on_walkie_up(7,r);} // no map server
+    {Reader r(ups[0].data(),ups[0].size());voice_srv::on_walkie_up(1002,r);} // B says A's player speaks: refused
+    {Reader r(ups[0].data(),ups[0].size());voice_srv::on_walkie_up(7,r);} // no map server
     CHECK(downstream.empty());CHECK(logged==before+2);
-    // map server B: its walkie 3 on 77 hears, its walkie 5 on 78 and its Rf set 6 do not
+    // map server B: its walkie 3 on 77 hears both frames in the speaker's order, its walkie 5 on 78 and its Rf set 6 do not
     fresh(true);place_player(3,0,101,"walkie");place_player(5,0,103,"walkie");place_player(6,0,104,"rf");
     tune(3,101,77);tune(5,103,78);tune(6,104,77);const std::vector<u8> sync3=sync_to(3);downstream.clear();
-    {Reader r(down.data(),down.size());relay_on_radio_down(kHostPeer,r);}
-    Audio a,none;CHECK(audio_to(3,a));CHECK(a.paths==voice_radio::RadioPath);CHECK(a.speaker==12);CHECK(!audio_to(5,none));CHECK(!audio_to(6,none));
-    std::vector<u8> frame3;for(auto& k:downstream)if(k.to==3&&k.type==Msg::VoiceAudio)frame3=k.data;
-    downstream.clear();{Reader r(down.data(),down.size());relay_on_radio_down(9,r);}CHECK(downstream.empty()); // not from its world server
+    for(auto& down:downs){Reader r(down.data(),down.size());relay_on_radio_down(kHostPeer,r);}
+    std::vector<std::vector<u8>> frames3;std::vector<u32> sequences;
+    for(auto& k:downstream)if(k.to==3&&k.type==Msg::VoiceAudio){Audio a;Reader r(k.data.data(),k.data.size());CHECK(a.read(r));
+        CHECK(a.paths==voice_radio::RadioPath);CHECK(a.speaker==12);CHECK(a.frame.map==map_stamp());sequences.push_back(a.frame.sequence);
+        frames3.push_back(k.data);}
+    CHECK(sequences.size()==2);CHECK(sequences[0]==1);CHECK(sequences[1]==sequences[0]+1);
+    Audio none;CHECK(!audio_to(5,none));CHECK(!audio_to(6,none));
+    downstream.clear();{Reader r(downs[0].data(),downs[0].size());relay_on_radio_down(9,r);}CHECK(downstream.empty()); // not from its world server
     world::owners[12]=2; // the speaker of another map is known to the listener's world
-    CHECK(hear(3,13,101,77,sync3,frame3)==0);
+    CHECK(hear(3,13,101,77,sync3,frames3)==0);
     std::cout<<"voice radio server: map server relays, the world server passes a walkie to the other maps only PASS\n";return 0;
 }
 """
@@ -623,6 +682,57 @@ def _run_slice(name: str, main: str) -> str:
         return done.stdout
 
 
+def test_playback_waits_for_driver_to_release_headers_and_device():
+    _run_slice("voice-release", r"""
+int main(){
+    using namespace coop;
+    using namespace coop::voice;
+    CHECK(open_output());
+    auto& buffer = g_output[0];
+    buffer.prepared = true;
+    buffer.header.dwUser = 42;
+    buffer.header.dwFlags = WHDR_DONE | WHDR_PREPARED;
+    g_last_audio_at = mgr().now_ms();
+    release_result = WAVERR_STILLPLAYING;
+    playback_frame();
+    CHECK(buffer.prepared && buffer.header.dwUser == 42);
+    CHECK(g_output_device && g_output_error && !closes);
+    const int attempts = releases;
+    for(int i=0;i<1000;++i){
+        CHECK(!open_output());
+        close_output();
+    }
+    CHECK(releases == attempts && buffer.prepared && !closes);
+    release_result = 0;
+    reset_result = MMSYSERR_ERROR;
+    mgr().now += kDeviceRetryMs;
+    close_output();
+    CHECK(g_output_device && buffer.prepared && releases == attempts && !closes);
+    reset_result = 0;
+    close_result = WAVERR_STILLPLAYING;
+    mgr().now += kDeviceRetryMs;
+    CHECK(!open_output());
+    CHECK(g_output_device && !buffer.prepared && !buffer.header.dwUser && closes == 1);
+    reset();
+    CHECK(!open_output() && closes == 1);
+    close_result = 0;
+    mgr().now += kDeviceRetryMs;
+    CHECK(open_output() && !g_output_error && closes == 2);
+    buffer.prepared = true;
+    buffer.header.dwUser = 81;
+    release_result = WAVERR_STILLPLAYING;
+    close_output();
+    CHECK(buffer.prepared && buffer.header.dwUser == 81 && closes == 2);
+    release_result = 0;
+    mgr().now += kDeviceRetryMs;
+    close_output();
+    CHECK(!g_output_device && !buffer.prepared && closes == 3);
+    std::cout << "playback ownership PASS" << std::endl;
+    return 0;
+}
+""")
+
+
 def test_voice_actual_engine_capture_relay_and_playback():
     _run_slice("voice-engine", MAIN)
 
@@ -633,6 +743,36 @@ def test_voice_coop_level_change_host_hears_client_again():
 
 def test_voice_server_map_move_refused_while_away_and_heard_after():
     _run_slice("voice-server-transition", SERVER_TRANSITION)
+
+
+def _voice_travel(*, host: bool = False, server: bool = False) -> str:
+    game = ROOT / "engine/src/xrGame/coop"
+    reset = ""
+    if not host:
+        entry = definition(game, "void client_on_session_reset(" if server else "void client_prepared(")
+        # Use the join's actual voice call immediately before the common reset.
+        marker = re.search(r"(voice::\w+\(\);)\s*(?://[^\n]*)?\s*sync::reset\(\);", entry)
+        assert marker
+        assert "&presence::reset," in definition(game, "const Step kReset[]")
+        # "void reset()" names the reset of many modules: the step's one is looked up in presence's sources alone.
+        presence = "".join(p.read_text(encoding="utf-8-sig") for p in sorted(game.rglob("coop_presence*.cpp")))
+        assert presence.count("void reset()") == 1
+        assert "voice::reset();" in definition(presence, "void reset()")
+        reset = marker.group(1) + " voice::reset();"
+    return (VOICE_TRAVEL.replace("WORLD_RESET", reset).replace("HOST", str(host).lower())
+            .replace("SERVER", str(server).lower()))
+
+
+def test_voice_coop_host_sequence_across_worlds():
+    _run_slice("voice-host-sequence", _voice_travel(host=True))
+
+
+def test_voice_coop_prepared_client_sequence_across_worlds():
+    _run_slice("voice-client-sequence", _voice_travel())
+
+
+def test_voice_server_sequence_across_map_servers():
+    _run_slice("voice-map-sequence", _voice_travel(server=True))
 
 
 def _mute_through_transition(server: bool) -> str:
@@ -709,10 +849,20 @@ int main(){
     place_player(2,0,100,"walkie");place_player(3,120,101,"rf");
     tune(2,100,77);tune(3,101,77);Audio a;
     talk(2,1);CHECK(!audio_to(3,a));
+    // A receiver hears a walkie on its channel. The reverse trip is speech through the air only.
+    players::positions[13].x=60.f;
+    ++mgr().now;relay_frame(mgr().now);downstream.clear();talk(2,u32(mgr().now));
+    CHECK(audio_to(3,a));CHECK(a.paths==voice_radio::RadioPath);
+    downstream.clear();talk(3,1);CHECK(!audio_to(2,a));
+    for(auto& packet:downstream)CHECK(packet.type!=Msg::VoiceRadioUp);
+    players::positions[13].x=2.f;
+    ++mgr().now;relay_frame(mgr().now);downstream.clear();talk(3,2);
+    CHECK(audio_to(2,a));CHECK((a.paths&voice_radio::Acoustic)&&!(a.paths&voice_radio::RadioPath));
     for(auto tier : {std::pair<const char*,float>{"up_firsta_coop_rf",160.f},{"up_firstc_coop_rf",230.f},{"up_firste_coop_rf",300.f}}){
         world::entities[101].m_upgrades.push_back(tier.first);
         players::positions[13].x=tier.second-10.f;
         ++mgr().now;relay_frame(mgr().now);downstream.clear();talk(2,u32(mgr().now));CHECK(audio_to(3,a));
+        downstream.clear();talk(3,u32(mgr().now));CHECK(!audio_to(2,a));
         players::positions[13].x=tier.second+1.f;
         ++mgr().now;relay_frame(mgr().now);downstream.clear();talk(2,u32(mgr().now));CHECK(!audio_to(3,a));}
     players::positions[13].x=110.f;world::entities[101].m_fCondition=0.f;
@@ -720,6 +870,24 @@ int main(){
     std::cout<<"voice RF tiers PASS\n";return 0;
 }
 """
+
+
+def test_rf_upgrades_share_the_mechanics_price_table():
+    """Both the item and the mechanic need the same prices, upgrade names and range values."""
+    import configparser
+
+    configs = ROOT / "gamedata/configs"
+    radio = (configs / "mod_system_coop_voice_radio.ltx").read_text(encoding="utf-8-sig")
+    tables = [path for path in configs.glob("mod_item_upgrades_*.ltx")
+              if f'#include "{path.name}"' in radio.splitlines()]
+    prices = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";",))
+    prices.read(tables, encoding="utf-8-sig")
+    for suffix, distance in zip("ace", (160, 230, 300)):
+        upgrade = prices[f"up_first{suffix}_coop_rf"]
+        effect = prices[upgrade["section"]]
+        assert effect.getint("cost") > 0
+        assert effect.getint("coop_rf_range") == distance
+    assert prices["prop_coop_rf_range"]["params"] == "coop_rf_range"
 
 
 def test_voice_rf_upgrades_coop():
@@ -781,6 +949,53 @@ def test_voice_travel_in_coop_while_the_listener_keeps_the_stream():
 
 def test_voice_travel_on_server_while_another_map_keeps_the_stream():
     _run_slice("voice-travel-server", VOICE_TRAVEL.replace("SERVER", "true"))
+
+
+def test_radio_without_tuning_stays_idle_across_worlds():
+    _run_slice("radio-idle", RADIO_PARTS + r"""
+int main(){
+    fresh(false);g_enabled=1;net::connected=true;
+    for(bool client:{false,true}){
+        reset();current_mode.leads=!client;upstream.clear();
+        if(client){keep_choices_through_next_reset();reset();}
+        radio_forget_world();
+        radio_frame(100);radio_frame(6000);
+        CHECK(upstream.empty());
+        CHECK(tune_radio(kNoId,0));radio_frame(6100);
+        CHECK(upstream.size()==1 && upstream.front().type==Msg::VoiceRadioState);
+        const auto& bytes=upstream.front().data;
+        voice_radio::Tuning t;Reader r(bytes.data(),bytes.size());
+        CHECK(t.read(r) && t.device==kNoId && t.frequency==0);
+    }
+    std::cout<<"idle radio across worlds PASS\n";return 0;
+}
+""")
+
+
+def test_radio_previous_sync_rejected_after_world_change():
+    _run_slice("radio-repeat", RADIO_PARTS + r"""
+int main(){
+    fresh(false);g_enabled=1;net::connected=true;
+    level.Objects.all[100].sect.value="walkie";
+    CHECK(tune_radio(100,77));
+    auto apply=[](u32 rev){
+        voice_radio::TuningSync reply;
+        reply.device=join::to_host(100);reply.tuned_frequency=77;reply.effective_frequency=77;
+        reply.intent_revision=rev;reply.routing_revision=1;
+        Writer w;reply.write(w);
+        Reader r(w.data().data(),w.data().size());radio_on_sync(kHostPeer,r);
+    };
+    const u32 first=g_intent_revision;
+    apply(first);CHECK(local_radio().kind==voice_radio::Kind::Walkie);
+    keep_choices_through_next_reset();reset();
+    CHECK(g_held_device==kNoId && g_sync.device==kNoId && g_intent_revision!=first);
+    CHECK(tune_radio(100,77));
+    apply(first);CHECK(g_sync.device==kNoId);
+    apply(g_intent_revision);CHECK(local_radio().kind==voice_radio::Kind::Walkie);
+    reset();CHECK(g_intent_revision==0 && g_held_device==kNoId);
+    std::cout<<"stale tuning after world change PASS\n";return 0;
+}
+""")
 
 
 def test_voice_map_acoustics_and_held_radio_controls():

@@ -138,7 +138,8 @@ end
 
 local function rows(w, L, x, y, width, height)
 	local p, ui = L.picker, w.ui
-	local rh = w.D.btn + 16
+	local line = w.D.line
+	local rh = w.D.btn + line + 2
 	p.visible = max(1, floor(height / rh))
 	p.offset = max(0, min(p.offset, #p.items - p.visible))
 	for i = 1, max(p.visible, #p.rows) do
@@ -155,8 +156,8 @@ local function rows(w, L, x, y, width, height)
 				local icon = row.icon and coop_debug_ui.item_icon(row.icon)
 				local left = icon and 42 or 6
 				w:SetIcon(b.icon, b, "tex", icon, x + 3, top + 3, 36, rh - 8)
-				ui:place(b.text, x + left, top, width - left - 12, rh - 18)
-				ui:place(b.sub, x + left, top + rh - 19, width - left - 12, 16)
+				ui:place(b.text, x + left, top, width - left - 12, w.D.btn)
+				ui:place(b.sub, x + left, top + w.D.btn, width - left - 12, line)
 				b.sub:SetText(row.detail or row.category or "")
 			else
 				b.icon:Show(false)
@@ -206,16 +207,17 @@ local function draw(w, L)
 		if p.labels[cat.id] then lines[#lines + 1] = p.labels[cat.id] end
 	end
 	if #lines == 0 then lines[1] = summary(p) end
-	local top = bottom - 6 - #lines * 18
+	local line = w.D.line
+	local top = bottom - 6 - #lines * line
 	rows(w, L, x, y, width, top - y - 4)
-	ui:place(p.info, x, top, width, 18)
+	ui:place(p.info, x, top, width, line)
 	p.info:SetText(lines[1])
 	p.info:Show(true)
 	for i, label in ipairs(p.more) do
 		label:Show(lines[i + 1] ~= nil)
 		if lines[i + 1] then
 			label:SetText(lines[i + 1])
-			ui:place(label, x, top + i * 18, width, 18)
+			ui:place(label, x, top + i * line, width, line)
 		end
 	end
 	w:PlaceBtn(L.go, x, bottom, width, h + 4)
@@ -226,7 +228,9 @@ function bind(w, L)
 	local e, p = L.sel, L.picker
 	local travel = e and e.kind == "level"
 	local allowed = travel or e and e.kind == "item" and e.cat == "weapons" and w.spawn_at == "inv"
-	if not p and not allowed then return false end
+	-- Prepare the level controls during layout. Registering them inside
+	-- the first row's mouse-up callback can trigger a LuaBind error.
+	if not p and not allowed and L.kind ~= "levels" then return false end
 	p = p or build(w, L)
 	local key = allowed and e.sec or nil
 	if p.key ~= key then

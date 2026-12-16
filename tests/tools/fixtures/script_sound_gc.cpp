@@ -47,6 +47,21 @@ struct ref_sound
 #define RL_LUA_STEP(call) (call)
 #define RL_FRAME_SPAN(part)
 
+using u32 = unsigned int;
+void Msg(const char*, ...) {}
+
+// The counter of Lua entries stays off here: the collector's steps book nothing.
+#include "coop/coop_vm_entry.h"
+namespace coop
+{
+namespace vm_entry
+{
+Book g_book;
+Token enter(Kind) { return kUntracked; }
+void leave(Token) {}
+} // namespace vm_entry
+} // namespace coop
+
 #if __has_include("script_sound_deferred.cpp")
 #include "script_sound_deferred.cpp"
 #endif

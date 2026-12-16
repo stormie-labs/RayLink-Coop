@@ -5,11 +5,10 @@ from native_slice import ROOT, build, declaration, definition, scratch
 
 SRC = ROOT / "engine/src"
 CORE = SRC / "xrCore"
-DEBUG = CORE / "xrDebugNew.cpp"
-CONSOLE = SRC / "xrEngine/XR_IOConsole.cpp"
+CONSOLE = SRC / "xrEngine"
 
 
-def test_collision_diagnostics():
+def test_collision_diagnostics() -> None:
     init = definition(CONSOLE, "void CConsole::Initialize()")
     destroy = definition(CONSOLE, "void CConsole::Destroy()")
     assert init.index("s_console_owner = true") < init.index("Debug.set_crashhandler")
@@ -17,21 +16,20 @@ def test_collision_diagnostics():
     source = PROBE.replace("// DISPATCH", "\n".join((
         declaration(CONSOLE, "static thread_local bool s_console_owner"),
         definition(CONSOLE, "static void DumpConsoleVariablesOnCrash()"),
-        definition(CORE / "dbghelp_walk_lock.cpp", "std::recursive_timed_mutex& dbghelp_walk_lock()"),
-        definition(DEBUG, "static void LogStackTraceImpl("),
-        definition(DEBUG, "static void log_crash_header("),
-        definition(DEBUG, "static LONG ReportFailure("),
-        definition(DEBUG, "LONG WINAPI UnhandledFilter("),
-        definition(DEBUG, "[[noreturn]] void worker_failure::Stop("),
+        definition(CORE, "std::recursive_timed_mutex& dbghelp_walk_lock()\n{"),
+        definition(CORE, "static void LogStackTraceImpl("),
+        definition(CORE, "static void log_crash_header("),
+        definition(CORE, "static LONG ReportFailure("),
+        definition(CORE, "LONG WINAPI UnhandledFilter(_EXCEPTION_POINTERS* info)"),
+        definition(CORE, "[[noreturn]] void worker_failure::Stop("),
     )))
     with scratch("collision_dispatch") as work:
         unit = work / "dispatch.cpp"
         # Synchronize immediately before the actual once gate. Neither consumer
         # can finish the process while the other has yet to reach dispatch.
-        report = (CORE / "WorkerFailureReport.h").read_text(encoding="utf-8-sig")
+        report = definition(CORE, "[[noreturn]] inline void Report(unsigned code,")
         assert report.count("std::call_once(") == 1
-        (work / "WorkerFailureReport.h").write_text(
-            report.replace("std::call_once(", "observed_once("), encoding="utf-8")
+        source = source.replace("// REPORT", report.replace("std::call_once(", "observed_once("))
         unit.write_text(source, encoding="utf-8")
         exe = build(work, "cl /nologo /std:c++17 /EHsc /O2 /DNOMINMAX", [unit], work / "dispatch.exe", [CORE])
         for caller in ("owner", "worker", "absent", "competing"):
@@ -91,11 +89,18 @@ bool no_dialog() { return silent; }
 void format_message(char* text,size_t) { check(ordinary); *text=0; }
 void describe_code_address(const void*,char* text,size_t) { *text=0; }
 void printLuaStack() { ++luaStacks; }
-struct xr_StackWalker { void ShowCallstack() { ++nativeStacks; } };
+DWORD64 walked;
+struct xr_StackWalker {
+    void ShowCallstack(HANDLE = GetCurrentThread(), const CONTEXT* frame = nullptr) {
+        walked = frame ? frame->Rip : 0;
+        ++nativeStacks;
+    }
+};
 namespace os_clipboard { void copy_to_clipboard(const char*) {} }
 void save_mini_dump(_EXCEPTION_POINTERS* info) {
     check(info->ExceptionRecord->ExceptionCode==expected && info->ContextRecord->Rip!=0);
     check(info->ExceptionRecord->ExceptionAddress!=nullptr);
+    check(walked == info->ContextRecord->Rip);
     ++dumps;
 }
 [[noreturn]] void finish();
@@ -107,7 +112,10 @@ void save_mini_dump(_EXCEPTION_POINTERS* info) {
 #define IsDebuggerPresent() false
 #define TerminateProcess(...) finish()
 #define xr_strcat strcat_s
-#include "WorkerFailureReport.h"
+#include "WorkerFailure.h"
+namespace worker_failure {
+// REPORT
+}
 // DISPATCH
 void chain() { ++hooks; DumpConsoleVariablesOnCrash(); }
 [[noreturn]] void finish() {

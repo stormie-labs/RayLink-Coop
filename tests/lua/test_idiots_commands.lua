@@ -216,7 +216,13 @@ idiots_keybinds.showMessage = function() end
 idiots_keybinds.playParticle = function() end
 
 coop_npc_companions = { owner_character = function(o) return o and owners[o:id()] end }
+local roster
+function coop_npc_companions.set_go_key() end
+function coop_npc_companions.set_go_order() end
+function coop_npc_companions.client_own_ids() return roster end
 coop_npc_players = {
+	live_player_mirror = function() return roster ~= nil end,
+	host_on = function() return false end,
 	send = function(name, t, target) return coop.send_event(name, coop_main.encode(t), target) end,
 }
 
@@ -360,7 +366,10 @@ for _, mode in ipairs(modes.names()) do
 	idiots_keybinds.on_game_start()
 	load_script("coop_main")
 	local adapter = load_script("coop_mods_useful_idiots")
+	local claimed = 0
+	coop_world_compat = { claim_companion_wheel = function() claimed = claimed + 1 end }
 	adapter.on_game_start()
+	check(claimed == 1, "the installed wheel and its key handler claim the companion key")
 	alife_storage_manager.CALifeStorageManager_load({})
 	coop_trust._test.reset(nil)
 
@@ -429,6 +438,19 @@ for _, mode in ipairs(modes.names()) do
 		})
 		SENT = {}
 		visible, NPC.SELECTED_IDS = { first, second }, {}
+		-- The roster arrives before the NPC flag. A lone entry makes the wheel select its ID.
+		roster = { 201 }
+		INFO[201].npcx_is_companion = nil
+		check(#NPC.getCompanions() == 0, "wheel excludes a target that UpdateTitlebar cannot resolve")
+		INFO[201].npcx_is_companion = true
+		local ready = NPC.getCompanions()
+		check(#ready == 1 and NPC.getCompanion(ready[1]:id()) == first, "wheel restores the target after replication")
+		roster = { 201, 202 }
+		INFO[201].npcx_is_companion = nil
+		local remaining = NPC.getCompanions()
+		check(#remaining == 1 and remaining[1] == second, "wheel retains other available companions")
+		INFO[201].npcx_is_companion = true
+		roster = nil
 		key(KEYS.reload)
 		local t = sent("mods.idiots_cmd")
 		check(sent_count("mods.idiots_cmd") == 1 and t.c == "m,201,0,2|m,202,0,2" and count("reload") == 0,

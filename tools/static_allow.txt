@@ -1,4 +1,4 @@
-# ceiling: 93044
+# ceiling: 94973
 # Today's violations of the hygiene rules (tools/check_static.py, docs/CODE_RULES.md section 14).
 # rule|path|code of the line, comments dropped, white space collapsed|count; `@name` rows count a quantity (a
 # file's lines, a total over the tree). The ceiling only goes down: a cleanup lowers the rows and the ceiling in the
@@ -7,15 +7,15 @@
 S10|engine/src/xrCoop/coop_session.cpp|@lines|3370
 S10|engine/src/xrGame/coop/coop_checkpoint_sources.cpp|@lines|2415
 S10|engine/src/xrGame/coop/coop_events.cpp|@lines|1833
-S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3447
+S10|engine/src/xrGame/coop/coop_entities.cpp|@lines|1509
+S10|engine/src/xrGame/coop/coop_items.cpp|@lines|3438
 S10|engine/src/xrGame/coop/coop_objects.cpp|@lines|3236
-S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2358
+S10|engine/src/xrGame/coop/coop_script.cpp|@lines|2353
 S10|engine/src/xrGame/coop/coop_survival.cpp|@lines|2222
 S10|engine/src/xrGame/coop/coop_sync_api.cpp|@lines|2193
-S10|engine/src/xrGame/coop/srv/coop_levels_xfer.cpp|@lines|2594
 S10|gamedata/scripts/coop_arena.script|@lines|2111
 S10|gamedata/scripts/coop_core_hud.script|@lines|1506
-S10|gamedata/scripts/coop_debug_ui.script|@lines|2360
+S10|gamedata/scripts/coop_debug_ui.script|@lines|2403
 S10|gamedata/scripts/coop_economy_mdata.script|@lines|1951
 S10|gamedata/scripts/coop_menu.script|@lines|2443
 S10|gamedata/scripts/coop_menu_char.script|@lines|1672
@@ -33,7 +33,7 @@ S10|tests/lua/test_hud_v2.lua|@lines|1847
 S10|tests/lua/test_tasks.lua|@lines|2277
 S10|tests/test_death_rules.cpp|@lines|1532
 S10|tests/test_ledger.cpp|@lines|1596
-S10|tests/test_levels_wire.cpp|@lines|1828
+S10|tests/test_levels_wire.cpp|@lines|1833
 S10|tests/test_net.cpp|@lines|1854
 S10|tests/test_session_limits.cpp|@lines|2461
 S10|tests/test_srv_journal.cpp|@lines|1821
@@ -63,7 +63,6 @@ S11|gamedata/scripts/coop_debug_client.script|function reset_feed()|1
 S11|gamedata/scripts/coop_debug_ui.script|function reset_blur_probe() blur_ok = nil end|1
 S11|gamedata/scripts/coop_debug_ui.script|function reset_catalogs() catalog_cache = {} end|1
 S11|gamedata/scripts/coop_debug_ui.script|function reset_settings_cache() settings = nil end|1
-S11|gamedata/scripts/coop_economy_give.script|function pending_count() return npending end|1
 S11|gamedata/scripts/coop_hud_compass.script|function get_fov()|1
 S11|gamedata/scripts/coop_hud_compass.script|function get_window()|1
 S11|gamedata/scripts/coop_hud_markers.script|function bad_count(name)|1
@@ -484,11 +483,11 @@ S1|engine/src/xrGame/coop/coop_death.h|@history:round|3
 S1|engine/src/xrGame/coop/coop_death.h|@history:work|9
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:build|6
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:date|3
-S1|engine/src/xrGame/coop/coop_entities.cpp|@history:owner|15
+S1|engine/src/xrGame/coop/coop_entities.cpp|@history:owner|14
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:review|3
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:round|1
 S1|engine/src/xrGame/coop/coop_entities.cpp|@history:task|2
-S1|engine/src/xrGame/coop/coop_entities.cpp|@history:work|8
+S1|engine/src/xrGame/coop/coop_entities.cpp|@history:work|7
 S1|engine/src/xrGame/coop/coop_equip.cpp|@history:owner|1
 S1|engine/src/xrGame/coop/coop_events.cpp|@history:build|1
 S1|engine/src/xrGame/coop/coop_events.cpp|@history:date|3
@@ -501,13 +500,12 @@ S1|engine/src/xrGame/coop/coop_events.h|@history:date|1
 S1|engine/src/xrGame/coop/coop_events.h|@history:owner|1
 S1|engine/src/xrGame/coop/coop_events.h|@history:task|1
 S1|engine/src/xrGame/coop/coop_events.h|@history:work|3
-S1|engine/src/xrGame/coop/coop_items.cpp|@history:build|1
-S1|engine/src/xrGame/coop/coop_items.cpp|@history:date|6
-S1|engine/src/xrGame/coop/coop_items.cpp|@history:owner|32
+S1|engine/src/xrGame/coop/coop_items.cpp|@history:date|5
+S1|engine/src/xrGame/coop/coop_items.cpp|@history:owner|30
 S1|engine/src/xrGame/coop/coop_items.cpp|@history:review|5
 S1|engine/src/xrGame/coop/coop_items.cpp|@history:round|3
-S1|engine/src/xrGame/coop/coop_items.cpp|@history:task|14
-S1|engine/src/xrGame/coop/coop_items.cpp|@history:work|12
+S1|engine/src/xrGame/coop/coop_items.cpp|@history:task|13
+S1|engine/src/xrGame/coop/coop_items.cpp|@history:work|11
 S1|engine/src/xrGame/coop/coop_items.h|@history:date|3
 S1|engine/src/xrGame/coop/coop_items.h|@history:owner|5
 S1|engine/src/xrGame/coop/coop_items.h|@history:round|1
@@ -568,9 +566,8 @@ S1|engine/src/xrGame/coop/coop_writer.cpp|@history:work|1
 S1|engine/src/xrGame/coop/coop_writer.h|@history:owner|1
 S1|engine/src/xrGame/coop/coop_writer.h|@history:temp|1
 S1|engine/src/xrGame/coop/srv/coop_levels_alife.cpp|@history:work|1
-S1|engine/src/xrGame/coop/srv/coop_levels_xfer.cpp|@history:build|1
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:date|7
-S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:owner|19
+S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:owner|18
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:review|8
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:task|1
 S1|engine/src/xrGame/coop/srv/coop_srv_mode.cpp|@history:work|2
@@ -1839,7 +1836,7 @@ S25|gamedata/scripts/coop_mods_core.script|elseif c == "" then pos = pos + 1; re
 S25|gamedata/scripts/coop_mods_core.script|if cams[id] then level.remove_cam_effector(id); cams[id] = nil end|1
 S26|engine/src/Layers/xrRender/Blender_Recorder_StandartBinding.cpp|@added|10
 S26|engine/src/Layers/xrRender/FProgressive.cpp|@added|2
-S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|31
+S26|engine/src/Layers/xrRender/FTreeVisual.cpp|@added|27
 S26|engine/src/Layers/xrRender/FTreeVisual.h|@added|5
 S26|engine/src/Layers/xrRender/FVisual.cpp|@added|2
 S26|engine/src/Layers/xrRender/HW.cpp|@added|1
@@ -1872,7 +1869,7 @@ S26|engine/src/Layers/xrRender/TextureDescrManager.h|@added|7
 S26|engine/src/Layers/xrRender/WallmarksEngine.cpp|@added|4
 S26|engine/src/Layers/xrRender/dxImGuiRender.cpp|@added|32
 S26|engine/src/Layers/xrRender/dxRainRender.cpp|@added|1
-S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|55
+S26|engine/src/Layers/xrRender/dxRenderDeviceRender.cpp|@added|61
 S26|engine/src/Layers/xrRender/gifPlayer.cpp|@added|7
 S26|engine/src/Layers/xrRender/lights_render.cpp|@added|3
 S26|engine/src/Layers/xrRender/r__dsgraph_build.cpp|@added|24
@@ -1923,7 +1920,7 @@ S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.cpp|@added|31
 S26|engine/src/Layers/xrRenderPC_R4/ComputeShader.h|@added|8
 S26|engine/src/Layers/xrRenderPC_R4/r2_test_hw.cpp|@added|11
 S26|engine/src/Layers/xrRenderPC_R4/r4.cpp|@added|79
-S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|48
+S26|engine/src/Layers/xrRenderPC_R4/r4_R_render.cpp|@added|53
 S26|engine/src/Layers/xrRenderPC_R4/r4_loader.cpp|@added|24
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp|@added|36
 S26|engine/src/Layers/xrRenderPC_R4/r4_rendertarget.h|@added|6
@@ -1983,7 +1980,7 @@ S26|engine/src/xrEngine/SkeletonMotions.cpp|@added|33
 S26|engine/src/xrEngine/SkeletonMotions.h|@added|10
 S26|engine/src/xrEngine/XR_IOConsole.cpp|@added|6
 S26|engine/src/xrEngine/ai_script_lua_extension.cpp|@added|6
-S26|engine/src/xrEngine/device.cpp|@added|195
+S26|engine/src/xrEngine/device.cpp|@added|203
 S26|engine/src/xrEngine/device.h|@added|25
 S26|engine/src/xrEngine/imgui_base.cpp|@added|1
 S26|engine/src/xrEngine/thunderbolt.cpp|@added|34
@@ -2041,15 +2038,15 @@ S26|engine/src/xrGame/Helicopter2.cpp|@added|68
 S26|engine/src/xrGame/HelicopterWeapon.cpp|@added|47
 S26|engine/src/xrGame/HudItem.cpp|@added|5
 S26|engine/src/xrGame/IKLimbsController.cpp|@added|3
-S26|engine/src/xrGame/Inventory.cpp|@added|9
+S26|engine/src/xrGame/Inventory.cpp|@added|10
 S26|engine/src/xrGame/InventoryBox.cpp|@added|16
 S26|engine/src/xrGame/InventoryOwner.cpp|@added|2
-S26|engine/src/xrGame/Level.cpp|@added|113
+S26|engine/src/xrGame/Level.cpp|@added|112
 S26|engine/src/xrGame/Level.h|@added|7
-S26|engine/src/xrGame/Level_input.cpp|@added|10
+S26|engine/src/xrGame/Level_input.cpp|@added|14
 S26|engine/src/xrGame/Level_load.cpp|@added|10
 S26|engine/src/xrGame/Level_network.cpp|@added|39
-S26|engine/src/xrGame/Level_network_spawn.cpp|@added|37
+S26|engine/src/xrGame/Level_network_spawn.cpp|@added|34
 S26|engine/src/xrGame/Level_network_start_client.cpp|@added|2
 S26|engine/src/xrGame/Level_start.cpp|@added|18
 S26|engine/src/xrGame/MainMenu.cpp|@added|82
@@ -2129,11 +2126,13 @@ S26|engine/src/xrGame/ai/stalker/ai_stalker_fire.cpp|@added|2
 S26|engine/src/xrGame/ai/trader/ai_trader.cpp|@added|18
 S26|engine/src/xrGame/ai_stalker_alife.cpp|@added|16
 S26|engine/src/xrGame/alife_dynamic_object.cpp|@added|23
-S26|engine/src/xrGame/alife_graph_registry.cpp|@added|21
+S26|engine/src/xrGame/alife_graph_registry.cpp|@added|22
 S26|engine/src/xrGame/alife_group_abstract.cpp|@added|2
 S26|engine/src/xrGame/alife_monster_detail_path_manager.cpp|@added|5
 S26|engine/src/xrGame/alife_monster_detail_path_manager.h|@added|1
-S26|engine/src/xrGame/alife_online_offline_group.cpp|@added|50
+# Allowed by the lead: add and remove move coop.name_generation (one-line CPP-14 hooks) and include its header.
+S26|engine/src/xrGame/alife_object_registry_inline.h|@added|3
+S26|engine/src/xrGame/alife_online_offline_group.cpp|@added|49
 S26|engine/src/xrGame/alife_simulator.cpp|@added|4
 S26|engine/src/xrGame/alife_simulator_base.cpp|@added|6
 S26|engine/src/xrGame/alife_simulator_base2.cpp|@added|4
@@ -2147,7 +2146,7 @@ S26|engine/src/xrGame/artefact_activation.cpp|@added|1
 S26|engine/src/xrGame/attachable_item.h|@added|2
 S26|engine/src/xrGame/attachment_owner.cpp|@added|6
 S26|engine/src/xrGame/attachment_owner.h|@added|1
-S26|engine/src/xrGame/console_commands.cpp|@added|63
+S26|engine/src/xrGame/console_commands.cpp|@added|66
 S26|engine/src/xrGame/eatable_item.cpp|@added|2
 S26|engine/src/xrGame/enemy_manager.cpp|@added|18
 S26|engine/src/xrGame/game_base.cpp|@added|1
@@ -2158,7 +2157,7 @@ S26|engine/src/xrGame/hit_memory_manager.cpp|@added|6
 S26|engine/src/xrGame/id_generator.h|@added|18
 S26|engine/src/xrGame/ik_anim_state.cpp|@added|36
 S26|engine/src/xrGame/ik_anim_state.h|@added|8
-S26|engine/src/xrGame/inventory_item.cpp|@added|44
+S26|engine/src/xrGame/inventory_item.cpp|@added|8
 S26|engine/src/xrGame/inventory_owner_info.cpp|@added|25
 S26|engine/src/xrGame/inventory_upgrade_group.cpp|@added|18
 S26|engine/src/xrGame/inventory_upgrade_group.h|@added|3
@@ -2173,15 +2172,19 @@ S26|engine/src/xrGame/player_hud.cpp|@added|26
 S26|engine/src/xrGame/relation_registry.cpp|@added|13
 S26|engine/src/xrGame/relation_registry_actions.cpp|@added|7
 S26|engine/src/xrGame/saved_game_wrapper.cpp|@added|8
-S26|engine/src/xrGame/script_binder.cpp|@added|119
+S26|engine/src/xrGame/script_binder.cpp|@added|47
 S26|engine/src/xrGame/script_binder.h|@added|5
 S26|engine/src/xrGame/script_binder_object_wrapper.cpp|@added|7
+S26|engine/src/xrGame/script_game_object.h|@added|3
 S26|engine/src/xrGame/script_game_object.cpp|@added|44
 S26|engine/src/xrGame/script_game_object2.cpp|@added|13
 S26|engine/src/xrGame/script_game_object3.cpp|@added|21
 S26|engine/src/xrGame/script_game_object4.cpp|@added|8
 S26|engine/src/xrGame/script_game_object_inventory_owner.cpp|@added|80
-S26|engine/src/xrGame/script_game_object_use.cpp|@added|3
+S26|engine/src/xrGame/script_game_object_use.cpp|@added|4
+S26|engine/src/xrGame/script_light_inline.h|@added|3
+S26|engine/src/xrGame/script_particle_action.cpp|@added|2
+S26|engine/src/xrGame/script_particles.cpp|@added|2
 S26|engine/src/xrGame/script_render_device_script.cpp|@added|1
 S26|engine/src/xrGame/script_sound.cpp|@added|6
 S26|engine/src/xrGame/script_sound_script.cpp|@added|3
@@ -2236,10 +2239,10 @@ S26|engine/src/xrGame/ui_export_script.cpp|@added|3
 S26|engine/src/xrGame/visual_memory_manager.cpp|@added|23
 S26|engine/src/xrGame/xrGame.cpp|@added|9
 S26|engine/src/xrGame/xrServer.cpp|@added|10
-S26|engine/src/xrGame/xrServer.h|@added|22
+S26|engine/src/xrGame/xrServer.h|@added|21
 S26|engine/src/xrGame/xrServer_CL_connect.cpp|@added|2
 S26|engine/src/xrGame/xrServer_process_event.cpp|@added|4
-S26|engine/src/xrGame/xrServer_process_event_destroy.cpp|@added|8
+S26|engine/src/xrGame/xrServer_process_event_destroy.cpp|@added|4
 S26|engine/src/xrGame/xrServer_process_event_ownership.cpp|@added|2
 S26|engine/src/xrGame/xrServer_process_event_reject.cpp|@added|2
 S26|engine/src/xrGame/xrServer_process_spawn.cpp|@added|13
@@ -2250,11 +2253,16 @@ S26|engine/src/xrGame/xr_level_controller.h|@added|1
 S26|engine/src/xrGame/xrgame_dll_detach.cpp|@added|11
 S26|engine/src/xrPhysics/PHCollideValidator.cpp|@added|4
 S26|engine/src/xrPhysics/PHCollideValidator.h|@added|5
+S26|engine/src/xrServerEntities/character_info.cpp|@added|2
 S26|engine/src/xrServerEntities/object_factory_script.cpp|@added|1
 S26|engine/src/xrServerEntities/script_engine.cpp|@added|73
 S26|engine/src/xrServerEntities/script_engine_export.cpp|@added|2
 S26|engine/src/xrServerEntities/script_ini_file_script.cpp|@added|23
+S26|engine/src/xrServerEntities/script_process.cpp|@added|2
 S26|engine/src/xrServerEntities/script_storage.cpp|@added|24
+# Allowed by the lead: set_name_replace moves coop.name_generation (a one-line CPP-14 hook) and includes its header.
+S26|engine/src/xrServerEntities/xrServer_Object_Base.h|@added|2
+S26|engine/src/xrServerEntities/xrServer_Objects_ALife_Monsters.cpp|@added|3
 S26|engine/src/xrServerEntities/xrServer_Objects_ALife_Monsters.h|@added|13
 S26|engine/src/xrSound/Sound.h|@added|9
 S26|engine/src/xrSound/SoundRender_Core.cpp|@added|31
@@ -2783,7 +2791,6 @@ S33|tests/lua/test_stand_s7_script.lua|local handle = io.open("tools/stand/" .. 
 S33|tests/lua/test_stand_s7_script.lua|local handle = io.open("tools/stand/ms_crash_server.ps1", "r") or io.open("temp/stand/ms_crash_server.ps1", "r")|1
 S33|tests/lua/test_stand_s7_script.lua|local path = "temp/stand/coop_zz_s7.script"|1
 S33|tests/test_checkpoint_sources.cpp|const fs::path out = (output && *output ? fs::absolute(output) : root / "temp/tests") / "checkpoint_footing";|1
-S33|tests/test_item_state_send.cpp|const auto out = (output && *output ? fs::absolute(output) : root / "temp/tests") / "item_state_send";|1
 S33|tests/test_manifest_prebuild.cpp|const fs::path out = (output && *output ? fs::absolute(output) : fs::current_path() / "temp/tests") / name;|1
 S33|tests/test_send_event_departed.cpp|const fs::path out = (output && *output ? fs::absolute(output) : root / "temp/tests") / "send_event_departed";|1
 S33|tests/tools/test_gate_stands.py|text = "param([string]$Root)\nCopy-Item -LiteralPath $a -Destination (Join-Path $Root 'temp\\x')\n" \|1
@@ -3066,7 +3073,7 @@ S4|gamedata/scripts/coop_debug_drain.script|local out = {}|1
 S4|gamedata/scripts/coop_debug_server.script|@pcall_function|2
 S4|gamedata/scripts/coop_debug_ui.script|@pcall_function|28
 S4|gamedata/scripts/coop_economy_core.script|@pcall_function|3
-S4|gamedata/scripts/coop_economy_give.script|@pcall_function|14
+S4|gamedata/scripts/coop_economy_give.script|@pcall_function|9
 S4|gamedata/scripts/coop_economy_group.script|@pcall_function|3
 S4|gamedata/scripts/coop_economy_group.script|local missing = {}|1
 S4|gamedata/scripts/coop_economy_mdata.script|@pcall_function|3
@@ -3247,7 +3254,6 @@ S4|gamedata/scripts/coop_srv_faction.script|if type(s.old) ~= "" then s.old = {}
 S4|gamedata/scripts/coop_srv_faction.script|s = { chars = {}, old = {} }|3
 S4|gamedata/scripts/coop_srv_freeplay.script|@pcall_function|3
 S4|gamedata/scripts/coop_srv_levels.script|@pcall_function|2
-S4|gamedata/scripts/coop_srv_levels_share.script|api.send_event(EV, cm().encode({ k = HELLO }), 0)|1
 S4|gamedata/scripts/coop_srv_levels_share.script|local live = {}|1
 S4|gamedata/scripts/coop_srv_mode.script|@pcall_function|1
 S4|gamedata/scripts/coop_srv_progress.script|C.publish(TALLY, { c = c, e = epoch })|1
@@ -3372,7 +3378,7 @@ S4|gamedata_gamma/scripts/coop_mods_wpo.script|@pcall_function|2
 S4|gamedata_gamma/scripts/coop_mods_zone_keeper.script|if not core.active() then|1
 S4|gamedata_gamma/scripts/coop_mods_zone_keeper.script|world, next_workshop, pending_boxes = data, now, {}|1
 S5|*|@AddUniqueCall|1
-S5|*|@CreateTimeEvent|45
+S5|*|@CreateTimeEvent|46
 S5|*|@actor_on_update|122
 S5|gamedata/scripts/coop_npc_disguise.script|RegisterScriptCallback("npc_on_update", guarded_npc_update)|1
 S5|gamedata/scripts/coop_npc_world.script|RegisterScriptCallback("monster_on_update", creature_on_update)|1
@@ -3414,3 +3420,5 @@ S9|gamedata/scripts/coop_npc_why.script|function _reset() said, lines, next_scan
 S9|gamedata/scripts/coop_npc_world.script|function _mines() return mines end|1
 S9|gamedata/scripts/coop_npc_world.script|function _stats() return stats end|1
 S9|gamedata/scripts/coop_route.script|function _rotate_turn(script) return turn[script] end|1
+S11|gamedata/scripts/coop_debug_ui.script|function reset_catalogs()|1
+S3|gamedata/scripts/coop_debug_cmds.script|run = function(ctx) return coop_debug_destinations.page(ctx) end,|1

@@ -9,16 +9,12 @@ These tests run the real Pipelines on WARP with a small limit and a short lifeti
 import os
 import subprocess
 
-from native_slice import ROOT, TOKENS, build, definition
+from native_slice import ROOT, build, code
 
 DX12 = ROOT / "engine/src/Layers/xrRenderDX12"
 NATIVE = DX12 / "Native"
 PIPELINES = NATIVE / "Pipelines.cpp"
 LIBS = ["d3d12.lib", "dxgi.lib", "d3dcompiler.lib"]
-
-
-def code(where, signature):
-    return TOKENS.sub(lambda m: " " if m.group().startswith(("//", "/*")) else m.group(), definition(where, signature))
 
 
 def compile_program(work, name, source, sources=(), flags=""):
@@ -43,6 +39,47 @@ def big_table(seed):
 
 def store_program():
     return STORE.replace("@TABLE_B@", big_table(5)).replace("@TABLE_C@", big_table(9))
+
+
+def test_failed_store_io_preserves_valid_pipeline_bytes(work):
+    # Inject one worker I/O failure at a time. Use the real store and WARP for both lifetimes.
+    unit = work / "failed_seek.cpp"
+    unit.write_text(r"""
+#include <windows.h>
+extern int fault, injected;
+static BOOL ReadStore(HANDLE file, LPVOID data, DWORD size, LPDWORD count, LPOVERLAPPED overlap)
+{
+    if (fault != 1)
+        return ReadFile(file, data, size, count, overlap);
+    ++injected;
+    SetLastError(ERROR_READ_FAULT);
+    return FALSE;
+}
+static BOOL ShortWrite(HANDLE file, LPCVOID data, DWORD size, LPDWORD count, LPOVERLAPPED overlap)
+{
+    if (fault == 3)
+    {
+        ++injected;
+        size /= 2;
+    }
+    return WriteFile(file, data, size, count, overlap);
+}
+static BOOL Seek(HANDLE file, LARGE_INTEGER offset, PLARGE_INTEGER end, DWORD origin)
+{
+    if (fault != 2 || origin != FILE_END)
+        return SetFilePointerEx(file, offset, end, origin);
+    ++injected;
+    SetLastError(ERROR_SEEK);
+    return FALSE;
+}
+#define WriteFile ShortWrite
+#define ReadFile ReadStore
+#define SetFilePointerEx Seek
+#include "Pipelines.cpp"
+""", encoding="utf-8")
+    exe = compile_program(work, "seek", store_program(), [unit])
+    results = {mode: execute(work, exe, mode)[0]["append_unchanged"] for mode in ("seek", "read", "partial")}
+    assert results == {"seek": "1", "read": "1", "partial": "1"}
 
 
 def test_a_full_store_restarts_with_the_pipelines_this_run_used_and_unclaimed_ones_expire(work):
@@ -86,25 +123,25 @@ def test_the_writer_keeps_digests_and_still_deduplicates(work):
 
 
 def test_the_inbox_count_moves_with_its_tables_and_a_duplicate_is_dropped():
-    warm = code(PIPELINES, "Pipelines::Cache::Warmup Pipelines::Cache::Warm(")
+    warm = code(NATIVE, "Pipelines::Cache::Warmup Pipelines::Cache::Warm(")
     guard = warm.index("std::lock_guard<std::mutex> guard(readyLock);")
     segment = warm[guard:warm.index("++warm.created", guard)]
     close = segment.rindex("}")
     assert ".emplace(" in segment[:close] and "ready.fetch_add" in segment[:close], \
         "the count is published apart from the entry"
-    lookup = code(PIPELINES, "HRESULT Lookup(Table& table")
+    lookup = code(NATIVE, "HRESULT Lookup(Table& table")
     created = lookup.index("create(&state)")
     after = lookup[created:]
     assert after.index("ready.load(") < after.index("Claim(") < after.index("table.emplace("), \
         "a pipeline the frame created leaves the copy created ahead waiting"
-    claim = code(PIPELINES, "Table::node_type Claim(")
+    claim = code(NATIVE, "Table::node_type Claim(")
     assert claim.index("readyLock") < claim.index("fetch_sub") < claim.index("extract")
 
 
 def test_an_unfinished_warm_up_never_rewrites_the_store():
-    warm = code(PIPELINES, "Pipelines::Cache::Warmup Pipelines::Cache::Warm(")
+    warm = code(NATIVE, "Pipelines::Cache::Warmup Pipelines::Cache::Warm(")
     assert warm.count("return { stale, false };") >= 3, "a stop or a lost device reports a finished warm-up"
-    run = code(PIPELINES, "void Pipelines::Cache::RunStore()")
+    run = code(NATIVE, "void Pipelines::Cache::RunStore()")
     assert run.index("if (!warmed.finished)") < run.index("CreateFileA("), "an unfinished warm-up opens the file"
     assert "warmed.stale" in run[run.index("if (!warmed.finished)"):]
 
@@ -136,6 +173,7 @@ STORE = r"""
 
 using Microsoft::WRL::ComPtr;
 #define CHECK(x) do { if (!(x)) { std::printf("failed line %d: %s\n", __LINE__, #x); std::exit(1); } } while (false)
+int fault = 0, injected = 0;
 static const char* store = "limits.bin";
 static const char* kTableB =
 @TABLE_B@;
@@ -289,6 +327,16 @@ int main(int argc, char** argv)
         std::printf("one=%zu\n", Load().size());
         Lifetime(device.Get(), s, true, true, true);
         std::printf("three=%zu\n", Load().size());
+    }
+    else if (mode == "seek" || mode == "read" || mode == "partial")
+    {
+        Lifetime(device.Get(), s, true, true, false);
+        const auto initial = Load();
+        CHECK(!initial.empty());
+        fault = mode == "read" ? 1 : mode == "seek" ? 2 : 3;
+        Lifetime(device.Get(), s, true, true, true);
+        CHECK(injected > 0);
+        std::printf("append_unchanged=%d\n", int(Load() == initial));
     }
     else if (mode == "expire")
     {

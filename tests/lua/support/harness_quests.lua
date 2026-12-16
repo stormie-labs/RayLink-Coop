@@ -246,7 +246,7 @@ function machine(role, self_peer)
 	function env.alife_release_id(id)
 		local o = objects[id]
 		if o and o._parent then
-			for i, it in ipairs(o._parent._inv) do if it == o then table.remove(o._parent._inv, i) break end end
+			for i, it in ipairs(o._parent._inv) do if rawequal(it, o) then table.remove(o._parent._inv, i) break end end
 		end
 		objects[id] = nil
 		M.released = (M.released or 0) + 1

@@ -780,6 +780,10 @@ do
 	local NPCS = {}
 	local function idiots(M)
 		local NPC = {}
+		function NPC.getCompanion(id)
+			local obj = M.env.level.object_by_id(id)
+			return obj and obj:alive() and obj:has_info("npcx_is_companion") and obj or nil
+		end
 		function NPC.getCompanions() return {} end
 		function NPC.getTargetCompanion() return nil end
 		NPCS[M] = NPC

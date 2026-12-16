@@ -75,6 +75,13 @@ const std::string& o7_items()
 	return code;
 }
 
+// print_status of coop_items.cpp says its counters through describe_counters
+const std::string& o7_items_diagnostics()
+{
+	static const std::string code = o7_source("COOP_ITEMS_DIAGNOSTICS_H", "coop_items_diagnostics.h");
+	return code;
+}
+
 const std::string& o7_requests()
 {
 	static const std::string code = o7_source("COOP_REQUESTS_CPP", "coop_requests_moves.cpp");
@@ -90,22 +97,22 @@ const std::string& o7_requests_core()
 
 TEST(o7_item_state_of_a_rejoining_peer_is_counted_without_a_line)
 {
-	const std::string on_state = o7_function(o7_items(), "void host_on_state(");
+	const std::string on_state = o7_function(o7_items(), "bool host_on_state(");
 	REQUIRE(!on_state.empty());
 	o7_before("host_on_state", on_state,
-	    "if (proxy == kNoId && sync::host_peer_joining(from)) { ++g_stats.rejoin_dropped; return; }",
-	    "if (proxy == kNoId || sync::host_peer_joining(from)) { reject(Reason::NoProxy, from, id, nullptr); return; }");
-	o7_at("print_status", o7_function(o7_items(), "void print_status("), "s.rejoin_dropped");
+	    "if (proxy == kNoId && sync::host_peer_joining(from)) { ++g_stats.rejoin_dropped; return false; }",
+	    "if (proxy == kNoId || sync::host_peer_joining(from)) { reject(Reason::NoProxy, from, id, nullptr); return false; }");
+	o7_at("describe_counters", o7_function(o7_items_diagnostics(), "void describe_counters("), "s.rejoin_dropped");
 }
 
 TEST(o7_the_givers_late_report_is_counted_without_a_line)
 {
-	const std::string on_state = o7_function(o7_items(), "void host_on_state(");
+	const std::string on_state = o7_function(o7_items(), "bool host_on_state(");
 	REQUIRE(!on_state.empty());
 	o7_at("host_on_state", on_state,
-	    "if (access == Access::Denied) { if (late_report_of_gift(from, proxy, id)) { ++g_stats.gift_late; return; } "
-	    "reject(Reason::NotOwner, from, id, e->s_name.c_str()); return; }");
-	o7_at("print_status", o7_function(o7_items(), "void print_status("), "s.gift_late");
+	    "if (access == Access::Denied) { if (late_report_of_gift(from, proxy, id)) { ++g_stats.gift_late; return true; } "
+	    "reject(Reason::NotOwner, from, id, e->s_name.c_str()); return true; }");
+	o7_at("describe_counters", o7_function(o7_items_diagnostics(), "void describe_counters("), "s.gift_late");
 	// host_push keeps a giver's grace (test_items_gift_late.py runs it)
 	o7_at("host_push", o7_function(o7_items(), "void host_push("), "if (left != g_left.end() && left->second.peer == peer) g_left.erase(left);");
 }
@@ -138,7 +145,10 @@ TEST(o7_script_moves_of_this_process)
 	const std::string line = o7_function(o7_requests(), "void log_script_move_refused(");
 	REQUIRE(!line.empty());
 	o7_at("log_script_move_refused", line, "%s[coop] script transfer item %u [%s] from %u to %u refused: %s%s%s; it is in %u [%s]");
-	o7_at("log_script_move_refused", line, "moves::script_refusal_is_fault(why == Reason::Moved, !refused.empty()) ? \"! \" : \"\", item");
+	o7_at("log_script_move_refused", line,
+	    "const char* prefix = moves::script_refusal_is_fault(why == Reason::Moved, !refused.empty()) ? \"! \" : \"\";");
+	o7_at("log_script_move_refused", line, "prefix, item, section ? section");
+	o7_at("log_script_move_refused", line, "prefix, item, from, to,");
 	o7_at("print_status", o7_function(o7_requests_core(), "void print_status("), "g_script_moves.in_place");
 }
 

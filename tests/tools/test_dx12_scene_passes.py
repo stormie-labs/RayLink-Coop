@@ -25,6 +25,78 @@ def test_scene_pass_boundaries():
     assert combine < render.index("Target->phase_combine()") < end < render.index("RayLinkFsr::EndScene(true)")
 
 
+def test_lights_scopes_follow_draws_in_both_bloom_and_blur_modes():
+    render = definition(LAYERS / "xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render()")
+    start = render.rindex("{", 0, render.index("PIX_EVENT_C(DEFER_SELF_ILLUM"))
+    end = render.index("phase = PHASE_NORMAL;", render.index("RL_SCENE_MARK(Lights, false)", start))
+    unit = LIGHTS.replace("// SCOPE", definition(PASSES, "class ScopedPass") + ";")
+    with scratch("lights") as work:
+        source = work / "lights.cpp"
+        source.write_text(unit.replace("// DRAWS", render[start:end]), encoding="utf-8")
+        exe = build(work, "cl /nologo /EHsc /std:c++17 /W4 /WX", [source], work / "lights.exe",
+                    [PASSES.parent])
+        subprocess.run([exe], cwd=work, check=True, timeout=15)
+
+
+LIGHTS = r"""
+#include "Native/Frames.h"
+#include <cassert>
+#include <string>
+std::string events;
+namespace dx12 {
+void MarkPass(native::Pass p, bool begin) {
+    events += begin ? "+" : "-";
+    events += native::pass_names[unsigned(p)];
+}
+}
+namespace scene_pass {
+// SCOPE
+}
+#define RL_SCENE_PASS(name) scene_pass::ScopedPass scope(dx12::native::Pass::name)
+#define RL_SCENE_MARK(name, begin) dx12::MarkPass(dx12::native::Pass::name, begin)
+#define PIX_EVENT_C(...) ((void)0)
+#define set_Stencil(...) stencil()
+#define set_CullMode(...) cull()
+struct { struct { bool ssfx_bloom, ssfx_volumetric, dx10_msaa; } o; } RImplementation;
+struct { int mProject, mView; } Device;
+struct {
+    void set_xform_project(int) {}
+    void set_xform_view(int) {}
+    void stencil() {}
+    void cull() {}
+    void set_ColorWriteEnable() {}
+} RCache;
+struct {
+    void r_dsgraph_render_emissive(bool draw, bool hud = true) {
+        events += hud ? (draw ? "full" : "base") : "bloom";
+    }
+} GMBase;
+struct Surface { int pRT, pZRT; } rt;
+struct {
+    Surface *rt_ssfx_bloom_emissive = &rt, *rt_MSAADepth = &rt;
+    void phase_accumulator() { events += "acc"; }
+    void u_setrt(Surface*, int, int, int) { events += "bind"; }
+    void phase_ssfx_volumetric_blur() { events += "blur"; }
+} target, *Target = &target;
+struct Context { void ClearRenderTargetView(int, FLOAT*) { events += "clear"; } } context;
+struct { Context* pContext = &context; int pBaseZB; } HW;
+enum { LP_normal, LP_pending };
+void render_lights(int pass) { events += pass == LP_normal ? "normal" : "pending"; }
+int main() {
+    for (bool bloom : {false, true}) for (bool volume : {false, true}) {
+        events.clear();
+        RImplementation.o = {bloom, volume, false};
+        // DRAWS
+        std::string expected = "+lights+lights_emissiveacc";
+        expected += bloom ? "baseclearbindbloom" : "full";
+        expected += "-lights_emissive+lights_normalaccnormal-lights_normal+lights_pendingpending-lights_pending";
+        if (volume) expected += "+lights_volumetric_blurblur-lights_volumetric_blur";
+        assert(events == expected + "-lights");
+    }
+}
+"""
+
+
 def test_lens_has_its_own_gpu_pass_and_no_second_eviction():
     draw = definition(LAYERS / "xrRenderPC_R4/r4_R_render.cpp", "void CRender::Render()")
     start = draw.index("RL_SCENE_MARK(Lens, true)")
@@ -63,6 +135,7 @@ struct Span {
 #define RL_FRAME_SPAN(name) Span span(name)
 struct CSector {};
 struct CFrustum {};
+namespace coop::lens_view { inline void lens_dsgraph_built() {} }
 struct { int vCameraPosition, mFullTransform; } Device;
 struct CDSGraphManager {
     void traverse(CSector*, CFrustum&, int, int) { trace.push_back(20); }

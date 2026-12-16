@@ -180,6 +180,27 @@ check(approx(aim(born + 716, 0.07), base and base * 0.6, 1.1), "hysteresis keeps
 local a, d, l = aim(born + 816, 0.07)
 check(approx(a, base and base * 0.2, 1.1) and approx(d, 51, 1.1) and approx(l, base_label and base_label * 0.2, 1.1),
 	"brackets, dot and distance reach 20% together in 200 ms")
+local old_ax = axr_main
+axr_main = { weapon_is_zoomed = true }
+local ca, da, la = aim(born + 820, 0.07)
+check(approx(ca, base and base * 0.2, 1.1) and approx(da, 51, 1.1) and approx(la, base_label, 1.1),
+	"zoom keeps the distance legible while the icon stays dim")
+axr_main = { scoped_weapon_is_zoomed = true }
+local _, _, sa = aim(born + 824, 0.07)
+check(approx(sa, base_label, 1.1), "scoped zoom also keeps the distance legible")
+local old_pip, submitted = coop.pip, nil
+coop.pip = { marker = function(x, y, z, radius, color, target)
+	submitted = x == 12 and approx(y, 5.2) and z == 50 and radius > 0 and color ~= nil and target == 0
+	return true
+end }
+local hidden, core, text = aim(born + 826, 0.07)
+check(visible(overlay, "coop_ping:label").y > 384 + 13, "distance clears the scene frame when the two projections separate")
+check(submitted and not hidden and not core and approx(text, base_label, 1.1),
+	"the scene owns the frame at the world point, the HUD only draws one legible distance")
+coop.pip.marker = function() return false end
+check(approx(aim(born + 828, 0.07), base and base * 0.2, 1.1), "an unavailable scene returns the icon to the HUD")
+coop.pip = old_pip
+axr_main = old_ax
 check(approx(aim(born + 832, 0.08), base and base * 0.2, 1.1), "aim fade reverses at the 7.9% exit without jumping")
 check(approx(aim(born + 932, 0.07), base and base * 0.6, 1.1), "7% cannot re-enter; reverse fade is halfway after 100 ms")
 check(approx(aim(born + 1032, 0.07), base, 1.1), "reverse fade reaches full opacity in another 100 ms")
@@ -192,6 +213,53 @@ point = { x = -9999, y = 0 }
 overlay:Frame(NOW + 16)
 check(not visible(overlay, "coop_h3_dot") and not visible(overlay, "coop_ping:label"), "off-screen ping hides all its widgets")
 point = { x = 700, y = 384 }
+
+local function check_zoom(now, icon)
+	local old_hud, old_actor, old_pda, old_ax = _HUD_STATE, actor_menu, pda, axr_main
+	local old_ui, old_cmd, old_gate = Check_UI, get_console_cmd, main_hud_shown
+	local ui, drawn = false, true
+	_HUD_STATE, actor_menu, pda, axr_main = true, { last_mode = 0 }, { dialog_closed = true }, {}
+	Check_UI = function() return ui end
+	get_console_cmd = function(kind, key) assert(kind == 1 and key == "hud_draw") return drawn end
+	main_hud_shown = function()
+		return _HUD_STATE and actor_menu.last_mode == 0 and pda.dialog_closed and not Check_UI()
+			and get_console_cmd(1, "hud_draw") and not axr_main.binoc_is_zoomed and not axr_main.scoped_weapon_is_zoomed
+	end
+	local function shown()
+		frame(overlay, now)
+		return center(visible(overlay, icon), 700, 384) and visible(overlay, "coop_ping:label")
+	end
+	check(shown(), "the normal view shows the projected ping")
+	axr_main.scoped_weapon_is_zoomed = true
+	check(shown() and not main_hud_shown(), "zoom keeps the projected ping without exposing other HUD elements")
+	local previous, calls = coop.pip, 0
+	coop.pip = { marker = function(x, y, z, radius, color, target)
+		calls = calls + 1
+		return radius > 0 and color ~= nil and target == (icon == "coop_h3_cross" and 1 or 0)
+	end }
+	frame(overlay, now)
+	check(calls == 1 and not visible(overlay, icon) and visible(overlay, "coop_ping:label"),
+		"the scene owns one marker and the HUD retains its distance in both player modes")
+	ui = true
+	check(not shown(), "an open UI still hides pings during zoom")
+	ui, actor_menu.last_mode = false, 1
+	check(not shown(), "inventory still hides pings during zoom")
+	actor_menu.last_mode, pda.dialog_closed = 0, false
+	check(not shown(), "a conversation still hides pings during zoom")
+	pda.dialog_closed, drawn = true, false
+	check(not shown(), "hud_draw off still hides pings during zoom")
+	drawn, _HUD_STATE = true, false
+	check(not shown(), "indicators off still hides pings during zoom")
+	_HUD_STATE, axr_main.binoc_is_zoomed = true, true
+	check(not shown(), "the binocular view stays unchanged")
+	check(calls == 1, "hidden indicators, menus and binoculars submit no scene markers")
+	coop.pip = previous
+	axr_main.binoc_is_zoomed, axr_main.scoped_weapon_is_zoomed = false, false
+	check(shown(), "normal projection returns after zoom")
+	_HUD_STATE, actor_menu, pda, axr_main = old_hud, old_actor, old_pda, old_ax
+	Check_UI, get_console_cmd, main_hud_shown = old_ui, old_cmd, old_gate
+end
+check_zoom(born + 1230, "coop_h3_dot")
 
 MODE = "client"
 ping.clear()
@@ -233,6 +301,7 @@ born = NOW
 frame(overlay, born + 400)
 check(center(visible(overlay, "coop_h3_cross"), 700, 384) and projected.x == 1 and approx(projected.y, 3.65),
 	"Server mirror on this map draws the cross at the NPC's head height")
+check_zoom(born + 410, "coop_h3_cross")
 npc.pos = vec3(8, 1, 40)
 frame(overlay, born + 420)
 check(projected.x == 8 and approx(projected.y, 2.65), "Server cross follows the NPC's replicated position")
@@ -294,6 +363,12 @@ frame(overlay, born + 516)
 check(center(visible(overlay, "coop_hud_ring"), 700, 384) and center(visible(overlay, "coop_hud_dot"), 700, 384)
 	and not visible(overlay, "coop_h3_bracket_tl"), "missing atlas ID falls back to the old drawing")
 check(inits == init_snapshot and window_count == window_snapshot, "fallback does not retry texture setup or create widgets per frame")
+local saved_ax, saved_pip = axr_main, coop.pip
+axr_main, coop.pip = { weapon_is_zoomed = true }, { marker = function() return true end }
+frame(overlay, born + 520)
+check(not visible(overlay, "coop_hud_ring") and not visible(overlay, "coop_hud_dot") and visible(overlay, "coop_ping:label"),
+	"the legacy drawing also has no duplicate over a scene marker")
+axr_main, coop.pip = saved_ax, saved_pip
 atlas_file, missing = false, nil
 init_snapshot = inits
 overlay = new_overlay()

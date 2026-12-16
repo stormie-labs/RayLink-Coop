@@ -95,4 +95,8 @@ Players do not save by hand in a co-op session: the host saves the world automat
 
 ## Other
 
+With Perk Based Artefacts installed in GAMMA, the co-op host can change timed degradation in the mod settings during play. Set it to zero to stop time-based wear on artefacts with perks for the whole group. The setting is saved with the world.
+
+In GAMMA with ZCP, the host can switch Pulse on or off in Mod settings while playing. The world remembers the setting when saved. Players who join receive the same setting.
+
 All other game options and mod settings (MCM) the host takes from their own machine when the game is created, and clients receive them from the host. To change them, use "Options" and "Mod settings" in the main menu, then press "Take the current ones from this machine" on the game.

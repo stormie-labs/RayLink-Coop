@@ -81,6 +81,7 @@ int main()
     }
     CHECK(FAILED(load(cube)));
     OK(frames.Begin(0));
+    const auto submission = frames.LastSubmission();
     OK(load(cube, 1));
     CHECK(image.srv.ViewDimension == D3D12_SRV_DIMENSION_TEXTURECUBE &&
         image.srv.TextureCube.MipLevels == 3 && image.srv.Format == DXGI_FORMAT_BC1_UNORM);
@@ -165,6 +166,19 @@ int main()
     const Bytes red{0x00, 0xf8, 0, 0, 0, 0, 0, 0};
     const Bytes transparent{0, 0, 0, 0, 3, 3, 3, 3};
     const Bytes green{0xe0, 0x07, 0, 0, 0, 0, 0, 0};
+    // The bottom-right block has just one visible column and three rows.
+    // Reusing the conversion scratch for smaller mips must not overwrite earlier copies.
+    auto corner = Header(5, 7, 3, 0x31545844);
+    for (const auto* block : {&red, &red, &red, &green, &red, &green})
+        corner.insert(corner.end(), block->begin(), block->end());
+    CHECK(FAILED(image.Load(frames, corner.data(), corner.size() - 1)));
+    OK(load(corner));
+    const auto cornerDesc = image.texture.Description();
+    CHECK(cornerDesc.MipLevels == 3 && image.bytes == (35 + 6 + 1) * 4);
+    ComPtr<ID3D12Resource> cornerReads[3];
+    for (UINT mip = 0; mip < 3; ++mip)
+        OK(image.texture.Readback(frames, mip, &cornerReads[mip]));
+
     const auto withAlpha = [&](Bytes alpha)
     {
         alpha.insert(alpha.end(), green.begin(), green.end());
@@ -206,6 +220,42 @@ int main()
         CHECK(image.srv.Format == odd[i].format);
         OK(image.texture.Readback(frames, 0, &oddReads[i]));
     }
+
+    // Legacy RGB exporters can alias all three color masks to one luminance byte.
+    auto luma = Header(2, 1, 1, 0);
+    Word(luma, 8, 0x100f);
+    Word(luma, 20, 4);
+    Word(luma, 80, 0x41);
+    Word(luma, 88, 16);
+    for (auto offset : {92, 96, 100}) Word(luma, offset, 0xff);
+    Word(luma, 104, 0xff00);
+    luma.insert(luma.end(), {20, 240, 180, 33});
+    CHECK(FAILED(image.Load(frames, luma.data(), luma.size() - 1)));
+    OK(load(luma));
+    const auto lumaDesc = image.texture.Description();
+    CHECK(lumaDesc.Format == DXGI_FORMAT_R8G8_UNORM);
+    CHECK(image.srv.Shader4ComponentMapping == D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 0, 0, 1));
+    ComPtr<ID3D12Resource> lumaRead;
+    OK(image.texture.Readback(frames, 0, &lumaRead));
+    Word(luma, 100, 0xf0);
+    CHECK(FAILED(load(luma)));
+
+    // A legacy block-compressed surface with a redundant volume flag has just one slice.
+    auto single = Header(4, 4, 0, 0x33545844);
+    Word(single, 8, 0x881007);
+    Word(single, 20, 16);
+    Word(single, 24, 1);
+    Word(single, 112, 0x200000);
+    single.insert(single.end(), bc2.begin(), bc2.end());
+    OK(load(single));
+    const auto singleDesc = image.texture.Description();
+    CHECK(singleDesc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && singleDesc.Format == DXGI_FORMAT_BC2_UNORM);
+    CHECK(image.srv.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D && image.bytes == 16);
+    ComPtr<ID3D12Resource> singleRead;
+    OK(image.texture.Readback(frames, 0, &singleRead));
+    Word(single, 24, 2);
+    single.insert(single.end(), bc2.begin(), bc2.end());
+    CHECK(FAILED(load(single)));
 
     auto volume = Extended(DXGI_FORMAT_R8_UNORM, 1, false);
     Word(volume, 12, 2);
@@ -258,10 +308,31 @@ int main()
     ComPtr<ID3D12Resource> lookupRead;
     OK(image.texture.Readback(frames, 0, &lookupRead));
 
+    CHECK(frames.LastSubmission() == submission);
     OK(frames.Submit());
+    CHECK(frames.LastSubmission() == submission + 1);
     OK(frames.WaitIdle());
     OK(device->GetDeviceRemovedReason());
+    for (UINT mip = 0; mip < 3; ++mip)
+    {
+        const UINT width = 5u >> mip;
+        const UINT height = 7u >> mip;
+        unsigned char rgba[5 * 7 * 4]{};
+        OK(Texture::ReadPixels(cornerReads[mip].Get(), cornerDesc, mip, rgba, sizeof(rgba), width * 4, 0));
+        for (UINT y = 0; y < height; ++y)
+            for (UINT x = 0; x < width; ++x)
+            {
+                const auto* pixel = rgba + (y * width + x) * 4;
+                const bool isGreen = mip == 2 || (x == 4 && y >= 4);
+                CHECK(pixel[0] == (isGreen ? 0 : 255) && pixel[1] == (isGreen ? 255 : 0));
+                CHECK(pixel[2] == 0 && pixel[3] == 255);
+            }
+    }
     unsigned char result[16]{};
+    OK(Texture::ReadPixels(lumaRead.Get(), lumaDesc, 0, result, 4, 4, 0));
+    CHECK(std::memcmp(result, luma.data() + 128, 4) == 0);
+    OK(Texture::ReadPixels(singleRead.Get(), singleDesc, 0, result, 16, 16, 0));
+    CHECK(std::memcmp(result, bc2.data(), 16) == 0);
     OK(Texture::ReadPixels(expanded.Get(), rgbDesc, 0, result, 4, 4, 0));
     CHECK(result[0] == 7 && result[1] == 8 && result[2] == 9 && result[3] == 255);
     OK(Texture::ReadPixels(pixels.Get(), pixelDesc, 0, result, sizeof(result), 8, 0));

@@ -471,6 +471,36 @@ do
 	check(released == "40,41", "co-op: the next load releases them: " .. released)
 end
 
+-- The world can save a newly registered squad before the map has sent its next list.
+local function between_reports(role, expected)
+	local M, E = boot(role, role == "client" and 1 or 0)
+	stubs(E)
+	local live = saving(E)
+	shares_of(E)
+	local xcv = load_xcv(E)
+	xcv.on_game_start()
+	install(M)
+	E.SIMBOARD = { squads = { [71] = true, [72] = true, [75] = true, [76] = true } }
+	local function squad(sec) return { section_name = function() return sec end } end
+	live[71] = squad("dog_phantom_x")
+	live[72] = squad("dog_weak")
+	live[75] = squad("strange_phantom_x")
+	xcv.spawned_phantoms[72] = true
+	local data = {}
+	M.fire("save_state", data)
+	local rows = data.spawned_phantoms or xcv.spawned_phantoms
+	if expected then
+		check(rows[71] == true and not rows[72], "save between reports keeps the illusion and drops a reused squad id")
+		local kept, released = save_and_load(xcv, live)
+		check(kept == "71" and released == "71", "only the newly registered phantom is released at load")
+	else
+		check(not rows[71] and rows[72] == true, "a mirror never edits the saved squad list")
+	end
+	check(not rows[75] and not rows[76], "similar names and absent squads are not claimed")
+end
+between_reports("host", true)
+between_reports("client", false)
+
 -- Server: a map server spawns the phantoms of its level, the world server saves. The squads go to the world's save (the
 -- engine's level journal), xcv's table did not: after a load they were real monsters. The adapter tells the world its table.
 do

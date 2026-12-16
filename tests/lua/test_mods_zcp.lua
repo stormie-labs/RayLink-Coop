@@ -210,4 +210,52 @@ do
 	check(found and log_has("smr_loot PDA message (opener)"), "a missing private PDA message is reported")
 end
 
+-- Count the weather rolls in the installed binder with two players on the same level.
+for _, role in ipairs({ "cooph", "srvm" }) do
+	local pulse, reads, rolls = false, 0, 0
+	boot(role, nil, function()
+		coop_npc_world = nil
+		bind_anomaly_field = { pulse_anomaly_update = function() error("stock pulse in an active session") end }
+		smr_anomalies_mcm = { get_config = function(k)
+			assert(k == "pulse")
+			reads = reads + 1
+			return pulse
+		end }
+	end)
+	local world = coop_npc_world or load_script("coop_npc_world")
+	coop_npc_players = coop_npc_players or load_script("coop_npc_players")
+	coop_npc_players.everyone = function() return { db.actor, level.object_by_id(500) } end
+	world.on_game_start()
+	level_weathers = { get_weather_manager = function() return { get_curr_weather = function() return "storm" end } end }
+	local original = math.random
+	math.random = function(n) assert(n == 100) rolls = rolls + 1 return 100 end
+	local function tick(delay)
+		NOW = NOW + delay
+		bind_anomaly_field.pulse_anomaly_update()
+	end
+	tick(0)
+	tick(120001)
+	check(rolls == 0 and reads > 0, role .. ": a disabled pulse skips the roll for both players")
+	pulse = true
+	tick(1)
+	check(rolls == 0, role .. ": enabling the pulse respects the timer")
+	tick(120001)
+	check(rolls == 2, role .. ": an enabled pulse rolls once per player")
+	pulse = false
+	tick(120001)
+	check(rolls == 2, role .. ": switching off again takes effect without restarting")
+	pulse = nil
+	tick(120001)
+	check(rolls == 4, role .. ": missing option retains the stock roll")
+	for _, value in ipairs({ 0, "0", "false" }) do
+		pulse = value
+		tick(120001)
+		check(rolls == 4, role .. ": disabled value " .. tostring(value) .. " from the game record")
+	end
+	world.set_pulse_rule(nil)
+	tick(120001)
+	check(rolls == 6, role .. ": a world without a pulse rule still rolls for both players")
+	math.random = original
+end
+
 done("mods zcp")

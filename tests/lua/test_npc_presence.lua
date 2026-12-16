@@ -183,6 +183,42 @@ local function run(mode)
 			SendScriptCallback("load_state", saved)
 			advance(1)
 			check_mode(SE[601].blocked == false and friendly:position().y == 0, "SafeSpawn recovers the NPC when a saved silo is loaded")
+			local config = safespawn.get_config
+			safespawn.get_config = function(key) return key == "radius" and 75 or config(key) end
+			prepare_npc(body(602, 80, 2), { [0] = true })
+			prepare_npc(body(603, 80.1, 2), { [0] = true })
+			prepare_npc(body(604, 80, 3), { [0] = true })
+			for _, gap in ipairs({ 1000, 13000 }) do
+				SendScriptCallback("actor_on_first_update")
+				advance(gap)
+				check_mode(SE[602].blocked == true and not SE[603].blocked and not SE[604].blocked,
+					"SafeSpawn checks the same 75 m boundary on the first usable frame after " .. gap .. " ms")
+				advance(9999)
+				check_mode(SE[602].blocked == true, "time spent loading does not consume protection")
+				advance(1)
+				check_mode(SE[602].blocked == false and OBJ[602]:position().x == 80, "the arrival timer restores its NPC")
+				SendScriptCallback("on_level_changing")
+			end
+			local active = coop.is_active
+			coop.is_active = function() return false end
+			SendScriptCallback("actor_on_first_update")
+			advance(1000)
+			coop.is_active = active
+			advance(12000)
+			check_mode(SE[602].blocked == true, "the menu starts the host after the first actor update")
+			SendScriptCallback("on_level_changing")
+			local vertex = host.game_vertex_id
+			host.game_vertex_id = function() return -1 end
+			SendScriptCallback("actor_on_first_update")
+			advance(1000)
+			coop.is_active = function() return false end
+			advance(100)
+			coop.is_active = active
+			host.game_vertex_id = vertex
+			advance(1000)
+			check_mode(not SE[602].blocked, "a retry started in the previous session is discarded")
+			SendScriptCallback("on_level_changing")
+			safespawn.get_config = config
 			MODE, SELF, db.actor = "client", 1, client
 			modes.install(facade, "hostplay", { leads_here = function() return false end,
 				is_player_mirror = function() return true end, decides_world = function() return false end })
@@ -190,6 +226,35 @@ local function run(mode)
 			advance(1000)
 			local request = sent(verb)
 			check_mode(request and request.map == 2 and request.peer == nil, "SafeSpawn client announces a finished appearance without a claimed sender")
+			SendScriptCallback("on_level_changing")
+			SendScriptCallback("actor_on_first_update")
+			advance(13000)
+			advance(1100)
+			check_mode(sent_count(verb) == 2, "a held client whose next update is already live announces once")
+			local vertex = client.game_vertex_id
+			client.game_vertex_id = function() return -1 end
+			SendScriptCallback("actor_on_first_update")
+			advance(13000)
+			client.game_vertex_id = vertex
+			advance(10001)
+			check_mode(sent_count(verb) == 2, "the map lookup times out from the first usable update")
+			SendScriptCallback("actor_on_first_update")
+			SendScriptCallback("on_level_changing")
+			advance(13000)
+			check_mode(sent_count(verb) == 2, "a discarded arrival never fires in another world")
+			-- A respawn on this map has no level change to clear an expired retry.
+			client.game_vertex_id = function() return -1 end
+			SendScriptCallback("actor_on_first_update")
+			advance(1000)
+			advance(10001)
+			client.game_vertex_id = vertex
+			check_mode(sent_count(verb) == 2, "an expired arrival stays silent")
+			coop_mods_core.on_actor_respawned()
+			advance(999)
+			check_mode(sent_count(verb) == 2, "a same-map respawn still waits for the actor")
+			advance(1)
+			advance(1100)
+			check_mode(sent_count(verb) == 3, "a same-map respawn gets one fresh arrival after a timeout")
 		end
 	end
 end

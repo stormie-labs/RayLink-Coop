@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -441,21 +442,33 @@ TEST(vehicle_state_copy_uses_the_stock_methods)
 
 TEST(vehicle_state_dolls_sit_where_their_car_puts_them)
 {
-	// coop_players.cpp drive_avatar: the doll of a seated player is placed by the vehicles module before his snapshots are read
-	// (players on another machine: F5-VEH-4 doll_frame; the decider's own proxy: F5-VEH-2 seated(), which doll_frame poses)
-	const std::string players = without_comments(project_file("engine/src/xrGame/coop/coop_players.cpp"));
-	const std::string drive = between(players, "bool drive_avatar(CAI_Stalker* avatar)", "\n}\n");
+	// The vehicle owns seated placement. Snapshots can update the beam before the early return.
+	namespace fs = std::filesystem;
+	const fs::path root = fs::path(__FILE__).parent_path() / "../engine/src/xrGame/coop";
+	const std::string signature = "bool drive_avatar(CAI_Stalker* avatar)\n{";
+	std::string players;
+	for (const auto& file : fs::recursive_directory_iterator(root))
+	{
+		if (file.path().extension() != ".cpp")
+			continue;
+		const std::string text = project_file("engine/src/xrGame/coop/" + file.path().lexically_relative(root).generic_string());
+		if (text.find(signature) == std::string::npos)
+			continue;
+		REQUIRE(players.empty());
+		players = without_comments(text);
+	}
+	const std::string drive = between(players, signature, "\n}\n");
 	REQUIRE(!drive.empty());
-	const size_t doll = drive.find("if (vehicles::doll_frame(avatar))");
-	const size_t seated = drive.find("if (vehicles::seated(avatar->ID()))");
+	const size_t doll = drive.find("vehicles::doll_frame(avatar)");
+	const size_t seat = drive.find("vehicles::seated(avatar->ID())");
 	const size_t snapshots = drive.find("g_tracks.find(avatar->ID())");
-	CHECK(doll != std::string::npos);
-	CHECK(seated != std::string::npos && doll < seated);
-	CHECK(snapshots != std::string::npos && seated < snapshots);
+	const size_t view = drive.find("t.seat_view = in_seat;");
+	const size_t guard = drive.find("if (in_seat)");
+	const size_t leave = drive.find("return without_pitch(true);", guard);
+	const size_t place = drive.find("avatar->XFORM().set(");
+	CHECK(doll < seat && seat < snapshots && snapshots < view);
+	CHECK(view < guard && guard < leave && leave < place && place != std::string::npos);
 	CHECK(players.find("#include \"coop_vehicles_state.h\"") != std::string::npos);
-	const std::string players_bytes = project_bytes("engine/src/xrGame/coop/coop_players.cpp");
-	CHECK(players_bytes.find("if (vehicles::doll_frame(avatar))\r\n") != std::string::npos ||
-		players_bytes.find("if (vehicles::doll_frame(avatar))\n") != std::string::npos);
 
 	// the pose: hidden as the stock Owner without driver_place, else the idle of the doll's own animations, else hidden
 	CHECK(v::doll_pose(v::kDriverSeat, false, true) == v::DollPose::Hidden);

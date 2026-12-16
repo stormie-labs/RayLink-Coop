@@ -279,5 +279,55 @@ do
 	C.env.coop.server_link = nil
 end
 
+print("== a sleep skips to dawn before the animation finishes")
+do
+	local function wake(selection, pending, fallback, mirror, during_sleep)
+		local host, guest = world_pair()
+		local M = mirror and guest or host
+		local e = M.env
+		if not e.coop_mode then
+			modes.live(load_script(M, "coop_mode"), function(name) return load_script(M, name) end)
+		end
+		local wm = stock_weathers(M, 1)
+		wm.last_hour, wm.forced_weather_change_on_time_change = 2, false
+		function wm:forced_weather_change() self.forced_weather_change_on_time_change = true end
+		M.hour = 6
+		e.CUIScriptWnd, e.super = {}, function() end
+		e.class = function(name)
+			local env = getfenv(2)
+			return function(base) env[name] = setmetatable({}, { __index = base }) end
+		end
+		local rest = load_script(M, "coop_rest")
+		rest.on_game_start()
+		local slept = 0
+		e.RegisterScriptCallback("actor_on_sleep", function(h)
+			slept = slept + h
+			if during_sleep then during_sleep(M, wm) end
+			wm:forced_weather_change()
+		end)
+		M.fire("coop_rest_skipped", 4)
+		M.fire("coop_rest_sleep", 4)
+		if selection then
+			wm.last_hour = 6
+			wm.forced_weather_change_on_time_change = pending
+		end
+		if not fallback then rest.dream_mid() end
+		rest.dream_end()
+		check(slept == 4, "the needs callback still runs once")
+		return wm.forced_weather_change_on_time_change
+	end
+	check(not wake(true, false, false), "the wake-up hour was selected already, no forced change at seven")
+	check(not wake(true, false, true), "a missing animation callback cannot rearm the forced change")
+	check(wake(false, false, false), "the first selection after the skip is still pending")
+	check(wake(true, true, false), "another pending force is preserved")
+	check(not wake(true, false, false, true), "a mirror that has caught up does not force the next hour")
+	check(wake(false, false, false, true, function(machine, manager)
+		manager.last_hour = machine.hour
+	end), "a mirror catching up inside the callback keeps its first weather request")
+	check(wake(true, false, false, false, function(machine)
+		machine.hour = machine.hour + 1
+	end), "a new hour inside the callback keeps its weather request")
+end
+
 print(string.format("%d passed, %d failed", PASSES, FAILS))
 os.exit(FAILS == 0 and 0 or 1)

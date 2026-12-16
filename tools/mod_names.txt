@@ -364,6 +364,7 @@ script lower_weapon_sprint_mcm gamma-b61
 script lower_weapon_sprint_quickdraw_patch gamma-b61
 script m1a1_autoinject gamma-b61
 script mag_support gamma-b61
+script magazine_binder gamma-optional-207
 script magnifier_switch gamma-b61
 script magnifier_switch_mcm gamma-b61
 script mags_patches gamma-b61

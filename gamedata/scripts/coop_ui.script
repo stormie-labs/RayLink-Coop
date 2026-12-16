@@ -368,7 +368,7 @@ end
 -------------------------------------------------------------------------------
 -- Inventory: an envelope button right of the player's money gives money to another player.
 -- The amount list and the transfer are coop_economy_money's (open_amounts; give_money: session rules, then the host ledger,
--- coop.money_give); this is only the way in, besides the item context menu "Give money to ...". Shown in the plain inventory mode
+-- coop.money_give). While visible it replaces the money actions in the item menu. Shown in the plain inventory mode
 -- of a live session with somebody else in it and money transfers allowed by the host (economy/money_transfer).
 -------------------------------------------------------------------------------
 local function other_players()
@@ -442,6 +442,16 @@ local function money_button(ui)
 	btn:Show(want)
 end
 
+local function show_pending_amounts(ui, peer)
+	if ui.mode ~= "inventory" or not money_allowed() then return end
+	for _, p in ipairs(other_players()) do
+		if p.id == peer then
+			coop_economy_money.open_amounts(ui, peer)
+			return
+		end
+	end
+end
+
 local patched_cls = nil
 
 function patch_inventory()
@@ -456,8 +466,31 @@ function patch_inventory()
 		if not ok then log("! inventory money button: %s", tostring(err)) end
 		return r
 	end
-	function cls:coop_ui_MoneyTo(peer)
-		later(self, function(ui) coop_economy_money.open_amounts(ui, peer) end)
+	local update, close = cls.Update, cls.Close
+	if type(update) == "function" and type(close) == "function" then
+		-- World timers may stall while the inventory owns input. The properties
+		-- box closes after the click, so open its next list on the UI tick.
+		function cls:coop_ui_MoneyTo(peer)
+			self.coop_ui_pending_peer = peer
+		end
+		function cls:Close(...)
+			self.coop_ui_pending_peer = nil
+			return close(self, ...)
+		end
+		function cls:Update(...)
+			local r = update(self, ...)
+			local peer = self.coop_ui_pending_peer
+			if peer ~= nil then
+				self.coop_ui_pending_peer = nil
+				local ok, err = pcall(show_pending_amounts, self, peer)
+				if not ok then log("! inventory money list: %s", tostring(err)) end
+			end
+			return r
+		end
+	else
+		function cls:coop_ui_MoneyTo(peer)
+			later(self, function(ui) show_pending_amounts(ui, peer) end)
+		end
 	end
 	return true
 end

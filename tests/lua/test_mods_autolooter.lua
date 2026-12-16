@@ -96,6 +96,13 @@ local function scenario(role)
 		z_auto_looter.handle_delete(W.plain)
 		check(W.deleted[600] and not sent("mods.al_del"), role .. ": delete keeps stock behavior")
 	elseif WRITER[role] then
+		if role == "srvm" then
+			-- The native generation query is local to processes with a player.
+			coop.object_generation = function() return nil end
+			z_auto_looter.handle_delete(W.plain)
+			check(W.deleted[600], role .. ": the map writer needs no player HUD to delete a local box")
+			W.deleted[600] = nil
+		end
 		z_auto_looter.handle_delete(W.bag)
 		check(not W.deleted[601], role .. ": the writer's own delete leaves a death stash")
 		from_player(role, { c = W.plain:id() })

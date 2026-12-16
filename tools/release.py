@@ -482,6 +482,10 @@ def write_parts(stage: str) -> int:
 
 
 DUAL_RENDERER_BUILD = 75
+# From this build the engine part carries rl-check.exe beside the game exes: the launcher's join check (engine/src/rl-check).
+RL_CHECK_BUILD = 81
+RL_CHECK_NAME = "rl-check.exe"
+BUILD_ID_RX = re.compile(rb"<raylink-build-id>([ -;=?-~]{1,128})</raylink-build-id>")
 SDK_MANIFEST = "engine/src/Layers/RayLinkFsr/sdk.json"
 INTEL_MANIFEST = "engine/src/Layers/RayLinkFsr/intel-sdk.json"
 NV_MANIFEST = "engine/src/Layers/RayLinkNv/sdk.json"
@@ -557,11 +561,38 @@ def renderer_payload(root: pathlib.Path, build: int, engine_head: str = "", *,
                 if pin != digest:
                     raise Refused(f"{name}: SHA-256 differs from {NV_MANIFEST}")
                 files["RayLinkNv/" + name] = (path, digest)
+        if build >= RL_CHECK_BUILD:
+            path = folder / RL_CHECK_NAME
+            data = path.read_bytes()
+            if not data.startswith(b"MZ") or b"--json-version" not in data or b"--attempt-id" not in data:
+                raise Refused(f"{RL_CHECK_NAME}: expected the join check of this engine")
+            files[RL_CHECK_NAME] = (path, sha256(data))
         license_file = root / "engine/License.txt"
         files["X-Ray-LICENSE.txt"] = (license_file, sha256(license_file.read_bytes()))
     except (OSError, KeyError, ValueError, TypeError) as error:
         raise Refused(f"missing or invalid renderer package input: {error}") from error
     return files
+
+
+def exe_build_id(data: bytes) -> str:
+    """The build id a game exe says in a session (engine/src/xrCoop/coop_build_stamp.h); refused when there is not exactly one."""
+    ids = set(BUILD_ID_RX.findall(data))
+    if len(ids) != 1:
+        raise Refused(f"expected one build id in the exe, found {len(ids)}")
+    return next(iter(ids)).decode("ascii")
+
+
+def engine_record(files: dict[str, tuple[pathlib.Path, str]], protocol: int) -> dict:
+    """The `engine` block of a release for the launcher's join check, from renderer_payload's files: the build id of the default
+    exe, the protocol and rl-check.exe by size and SHA-256. A DX12 exe of another build id is named, so nobody signs a
+    release whose renderers cannot meet in one session unseen."""
+    path, digest = files[RL_CHECK_NAME]
+    ids = {name: exe_build_id(files[name][0].read_bytes()) for name in (EXE_NAME, DX12_NAME) if name in files}
+    record = {"build_id": ids[EXE_NAME], "protocol": protocol,
+              "check": {"file": RL_CHECK_NAME, "size": path.stat().st_size, "sha256": digest, "json_version": 1}}
+    if ids.get(DX12_NAME, ids[EXE_NAME]) != ids[EXE_NAME]:
+        record["dx12_build_id"] = ids[DX12_NAME]
+    return record
 
 
 def check_renderer_archive(root: pathlib.Path, package: zipfile.ZipFile,
@@ -814,8 +845,9 @@ def check_stand_renderers(stand: pathlib.Path, hashes: dict[str, str]) -> None:
 
 def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path, run: Runner = default_runner,
            archive: Optional[pathlib.Path] = None, since_override: bool = False, waiver: Optional[str] = None,
-           *, stand: Optional[pathlib.Path] = None, nvidia: bool = False) -> dict:
+           *, stand: Optional[pathlib.Path] = None, nvidia: bool = False, engine_source: Optional[str] = None) -> dict:
     work = root / n.work
+    check_engine_source(n, engine_source)
     if waiver:
         check_waiver(root, waiver)
     since, last = choose_since(n, run, root, since, since_override)
@@ -889,7 +921,7 @@ def verify(n: Names, root: pathlib.Path, since: Optional[str], exe: pathlib.Path
     result = dict(asdict(n), project=project, engine=engine_sha, archive=str(archive.resolve()), zip_sha256=zip_hash,
                   exe=str(asset), exe_source=str(exe), exe_built_from=engine_sha, exe_sha256=exe_hash, since=since,
                   since_override=since != last, owner_waiver=waiver or None, waived=waived,
-                  last_release=last, notes_sha256=notes_digests(work), **package)
+                  last_release=last, notes_sha256=notes_digests(work), engine_source=engine_source, **package)
     (work / "verified.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"verify: OK, {package['entries']} entries, {package['compared']} compared, exe {exe_hash[:8]}")
     return result
@@ -908,6 +940,16 @@ class Step:
         return scrub(" ".join(self.args))
 
 
+def check_engine_source(n: Names, engine_source: Optional[str]) -> None:
+    """--engine-source keep: Dev ships the exe and the Coop package, the public Engine source stays as it is."""
+    if engine_source is None:
+        return
+    if engine_source != "keep" or n.channel != "dev":
+        raise Refused("--engine-source keep exists only for --channel dev")
+    if int(n.build.split(".")[0]) < DUAL_RENDERER_BUILD:
+        raise Refused(f"--engine-source keep needs a build of {DUAL_RENDERER_BUILD} or later")
+
+
 def draft_plan(n: Names, verified: dict, snapshot: str, root: pathlib.Path) -> list[Step]:
     """Preflight both repositories before either atomic branch and tag push."""
     work = root / n.work
@@ -920,7 +962,7 @@ def draft_plan(n: Names, verified: dict, snapshot: str, root: pathlib.Path) -> l
         for repo, cwd, sha, *_ in targets:
             url = f"https://github.com/{ORG}/{repo}.git"
             refs = [f"{sha}:refs/tags/{n.tag}"]
-            if modern or n.moves_main:
+            if (modern or n.moves_main) and not (repo == ENGINE_REPO and verified.get("engine_source") == "keep"):
                 refs.append(f"{sha}:refs/heads/{release_branch(n)}")
             options = (["--dry-run"] if dry else []) + ["--atomic", "--no-follow-tags"]
             steps.append(Step(["git", "push", *options, url, *refs], str(cwd), True, repo))
@@ -946,7 +988,7 @@ def gh_json(run: Runner, root: pathlib.Path, path: str) -> dict:
     return json.loads(must(run, ["gh", "api", path], root))
 
 
-def load_verified(n: Names, root: pathlib.Path, run: Runner) -> dict:
+def load_verified(n: Names, root: pathlib.Path, run: Runner, engine_source: Optional[str] = None) -> dict:
     """verified.json of this tag and channel, both HEADs as verified, the notes as verified."""
     work = root / n.work
     path = work / "verified.json"
@@ -955,6 +997,10 @@ def load_verified(n: Names, root: pathlib.Path, run: Runner) -> dict:
     verified = json.loads(path.read_text(encoding="utf-8"))
     if verified.get("tag") != n.tag or verified.get("channel") != n.channel:
         raise Refused(f"verified.json is of {verified.get('tag')} / {verified.get('channel')}, not {n.tag} / {n.channel}")
+    check_engine_source(n, engine_source)
+    if verified.get("engine_source") != engine_source:
+        raise Refused(f"--engine-source {engine_source or 'unset'} differs from verified.json "
+                      f"({verified.get('engine_source') or 'unset'}): run verify again")
     for local, key in ((root, "project"), (root / "engine", "engine")):
         if must(run, ["git", "rev-parse", "HEAD"], local) != verified.get(key):
             raise Refused(f"{local.name} HEAD moved since verify (verified {str(verified.get(key))[:8]}): run verify again")
@@ -1117,6 +1163,8 @@ def check_public_sources(root: pathlib.Path, verified: dict, run: Runner) -> Non
         path = path.lstrip("\n")
         if private_coop_path(path):
             raise Refused(f"internal path in Coop history: {path}")
+    if verified.get("engine_source") == "keep":
+        return  # the Engine tree is not published
     tree = must(run, ["git", "-c", "core.quotePath=false", "ls-tree", "-rz", "--name-only",
                       verified["engine"]], root / "engine")
     for path in tree.split("\0"):
@@ -1175,11 +1223,16 @@ def branch_targets(n: Names, root: pathlib.Path, verified: dict, run: Runner, pr
     receipt = work / "source-targets.json"
     saved = json.loads(receipt.read_text(encoding="utf-8")) if receipt.is_file() else {}
     locals_by_repo = {COOP_REPO: root, ENGINE_REPO: root / "engine"}
+    keep = verified.get("engine_source") == "keep"
     refs = {repo: branch_refs(n, repo, local, run) for repo, local in locals_by_repo.items()}
     if n.moves_main:
         if not promoting:
             raise Refused("no published Dev engine snapshot to promote")
         snapshot = promoting
+    elif keep and saved:
+        snapshot = saved.get(ENGINE_REPO, "")
+        if snapshot != refs[ENGINE_REPO][1]:
+            raise Refused("public Engine dev moved since the saved attempt")
     elif saved:
         snapshot = saved.get(ENGINE_REPO, "")
         # A saved but unpushed object must still have exactly the public parent.
@@ -1190,14 +1243,18 @@ def branch_targets(n: Names, root: pathlib.Path, verified: dict, run: Runner, pr
                 raise Refused("saved snapshot no longer extends public Engine dev")
     elif publishing or any(tag for _, _, tag in refs.values()):
         raise Refused("missing release targets for an existing tag or publish attempt")
+    elif keep:
+        snapshot = refs[ENGINE_REPO][1]  # the tag goes on the public dev head; no source is pushed
     else:
         snapshot = new_dev_snapshot(n, root, run, refs[ENGINE_REPO][1], verified["engine"])
     targets = {ENGINE_REPO: snapshot, COOP_REPO: verified["project"], "tag": n.tag,
                **{key: verified.get(key) for key in ("engine", "zip_sha256", "exe_sha256", "notes_sha256")}}
+    if keep:
+        targets["engine_source"] = "keep"
     if saved != targets and (saved or publishing or any(tag for _, _, tag in refs.values())):
         raise Refused("release targets differ from the saved attempt")
     engine = root / "engine"
-    if must(run, ["git", "rev-parse", snapshot + "^{tree}"], engine) != must(
+    if not keep and must(run, ["git", "rev-parse", snapshot + "^{tree}"], engine) != must(
             run, ["git", "rev-parse", verified["engine"] + "^{tree}"], engine):
         raise Refused("public Engine snapshot differs from the verified tree")
     pushed = set()
@@ -1285,9 +1342,9 @@ def branch_release(n: Names, root: pathlib.Path, verified: dict, run: Runner, pu
     return steps
 
 
-def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step]:
+def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool, engine_source: Optional[str] = None) -> list[Step]:
     work = root / n.work
-    verified = load_verified(n, root, run)
+    verified = load_verified(n, root, run, engine_source)
     engine = root / "engine"
     modern = int(n.build.split(".")[0]) >= DUAL_RENDERER_BUILD
     if modern and not dry_run:
@@ -1297,7 +1354,8 @@ def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step
     if dry_run:
         snapshot = "<snapshot of the engine tree on the public main>"
         if modern:
-            snapshot = "<published Dev snapshot>" if n.moves_main else "<new snapshot on public dev>"
+            snapshot = "<published Dev snapshot>" if n.moves_main else (
+                "<the public dev head, no new source>" if engine_source == "keep" else "<new snapshot on public dev>")
             print(f"would check: both branch histories and resume matching {release_branch(n)} targets only")
         if n.channel == "stable" and int(n.build) >= DUAL_RENDERER_BUILD:
             print("would check: published Dev engine tree, executable and installed archive files against Stable")
@@ -1328,9 +1386,9 @@ def draft(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step
     return steps
 
 
-def publish(n: Names, root: pathlib.Path, run: Runner, dry_run: bool) -> list[Step]:
+def publish(n: Names, root: pathlib.Path, run: Runner, dry_run: bool, engine_source: Optional[str] = None) -> list[Step]:
     work = root / n.work
-    verified = load_verified(n, root, run)
+    verified = load_verified(n, root, run, engine_source)
     if int(n.build.split(".")[0]) >= DUAL_RENDERER_BUILD and not dry_run:
         return branch_release(n, root, verified, run, publishing=True)
     steps = publish_plan(n, root)
@@ -1458,6 +1516,8 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
                          "layers and the exe built from engine HEAD still decide (printed, recorded in verified.json)")
     ap.add_argument("--nvidia", action="store_true", help="verify or stable-release: require the NVIDIA-enabled DX12 package")
     ap.add_argument("--archive", help="the package (default releases/anomaly-coop-<version>.zip)")
+    ap.add_argument("--engine-source", choices=["keep"],
+                    help="dev only, verify/draft/publish: do not push a new Engine source snapshot; tag the public dev head")
     ap.add_argument("--dry-run", action="store_true", help="draft/publish: print the commands, run only local git reads")
     ap.add_argument("--launcher-root", type=pathlib.Path, help="stable-release: also build the launcher and push its private source")
     ap.add_argument("command", choices=["prepare", "verify", "draft", "publish", "stable-release"])
@@ -1467,6 +1527,8 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
         n = names_for(args.channel, args.build, args.title)
         if args.nvidia and args.command not in ("verify", "stable-release"):
             raise Refused("--nvidia selects the package at verification. Draft and publish use the verified bytes.")
+        if args.engine_source and (args.channel != "dev" or args.command not in ("verify", "draft", "publish")):
+            raise Refused("--engine-source keep exists only for --channel dev with verify, draft or publish")
         if args.since_override and not args.since:
             raise Refused("--since-override needs --since")
         if args.launcher_root is not None and args.command != "stable-release":
@@ -1478,11 +1540,11 @@ def main(argv: Optional[Sequence[str]] = None, run: Runner = default_runner, roo
             prepare(n, root)
         elif args.command == "verify":
             verify(n, root, args.since, exe, run, archive, args.since_override, args.owner_waiver, stand=args.stand,
-                   nvidia=args.nvidia)
+                   nvidia=args.nvidia, engine_source=args.engine_source)
         elif args.command == "draft":
-            draft(n, root, run, args.dry_run)
+            draft(n, root, run, args.dry_run, args.engine_source)
         elif args.command == "publish":
-            publish(n, root, run, args.dry_run)
+            publish(n, root, run, args.dry_run, args.engine_source)
         else:
             stable_release(n, root, run, args.since, exe, archive, args.since_override,
                            args.owner_waiver, args.launcher_root, stand=args.stand, nvidia=args.nvidia)

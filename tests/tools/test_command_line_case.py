@@ -1,4 +1,4 @@
-"""Execute cmd_param (engine/src/xrGame/coop/coop_manager.cpp) with the real xrCoop/coop_text.h: the value of a co-op key keeps
+"""Execute cmd_param (engine/src/xrGame/coop) with the real xrCoop/coop_text.h: the value of a co-op key keeps
 the letters of the command line.
 
 Core.Params is the command line lower-cased in place (xrCore.cpp), and the game read its keys from it: the launcher's
@@ -17,13 +17,13 @@ import pytest
 
 from native_slice import ROOT, build, definition
 
-SOURCE = ROOT / "engine/src/xrGame/coop/coop_manager.cpp"
+MODULE = ROOT / "engine/src/xrGame/coop"
 SCENARIOS = ["launcher_nick", "numbers", "key_without_value", "commandline_txt", "absent"]
 
 
 @pytest.fixture(scope="module")
 def param_runner(module_work):
-    source = Path(os.environ.get("COOP_MANAGER_CPP") or SOURCE).read_text(encoding="utf-8-sig")
+    source = Path(os.environ.get("COOP_MANAGER_CPP") or MODULE)
     (module_work / "command_line_case.inc").write_text(
         definition(source, "bool cmd_param(LPCSTR key, xr_string& value)") + "\n", encoding="utf-8")
     fixture = Path(__file__).parent / "fixtures/command_line_case.cpp"

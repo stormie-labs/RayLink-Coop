@@ -29,6 +29,8 @@ illish.patches.axr_companions    = host
 ; coop_* = view rule must not make an upstream world callback execute on clients merely because we decorated it. A pair does
 ; not pass Table::level_behaviour, so host here took the wrapped handler away from a map server with the wrapper.
 [route_pairs]
+; The process creating the NPC also creates its inventory. Other spawn handlers stay host-only.
+se_stalker_on_spawn@xrs_rnd_npc_loadout = level
 monster_on_update@coop_npc_phantoms   = level
 time_event@coop_npc_adapters          = level ; trader_autoinject.timed_update in its wrapper
 ; The coop_mods_* wrappers of a build's mods are that build's pairs (its configs\coop_route_npc_<build>.ltx): the

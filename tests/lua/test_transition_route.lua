@@ -125,10 +125,23 @@ local function machine(opts)
 	-- stock Anomaly asks "go to <level>?" (st_level_changer_descr) before OnMsgOk; disable_msg goes straight on
 	M.boxes = {}
 	function cls:InitControls()
-		if self.disable_msg then return self:OnMsgOk() end
+		if self.disable_msg then
+			if self.item and not M.has_item then
+				M.cancelled = true
+				return
+			end
+			return self:OnMsgOk()
+		end
 		M.boxes[#M.boxes + 1] = self.name
 	end
 	M.stock_controls = cls.InitControls
+	if opts.countdown then
+		M.countdowns = {}
+		function cls:StartCountdown()
+			M.countdowns[#M.countdowns + 1] = self.name
+		end
+		M.stock_countdown = cls.StartCountdown
+	end
 	M.cls = cls
 	env.ui_sr_teleport = { msg_box_ui = cls }
 	-- the engine
@@ -250,6 +263,27 @@ local function at_exit(opts)
 end
 -- Co-op: the host with company (his own entry) and a client in the host's world (the host relays sr_teleport to him,
 -- coop_npc_logic ACTOR_FX): the engine answers the route on both (group_waits_here)
+do
+	local route = "mar_space_restrictor_to_agroprom_1"
+	local function start(m, obj, name)
+		setmetatable({ obj = obj, name = name }, m.cls):StartCountdown()
+	end
+	local m, z = at_exit({ countdown = true })
+	start(m, z, route)
+	check(#m.asked == 1 and m.asked[1].id == 812, "the route enters the group board before any solo countdown")
+	check(#m.countdowns == 0 and #m.boxes == 0 and #m.fx == 0, "the group sees no second countdown or fade")
+	start(m, m.zone(905, "mar_teleport_from_base_to_north", { 0, 1, 0, 1 }), "mar_teleport_from_base_to_north")
+	check(#m.countdowns == 1 and m.countdowns[1] == "mar_teleport_from_base_to_north", "a local teleport keeps its countdown")
+	m.engine_error = true
+	start(m, z, route)
+	check(#m.countdowns == 2, "a failed route lookup leaves the countdown to the addon")
+	for _, mode in ipairs({ { company = false }, { active = false }, { coop = false } }) do
+		mode.countdown = true
+		local alone, zone = at_exit(mode)
+		start(alone, zone, route)
+		check(#alone.countdowns == 1 and alone.countdowns[1] == route, "a player without company keeps the countdown")
+	end
+end
 for _, who in ipairs({ "co-op host with company", "co-op client in the host's world" }) do
 	local Mq, z = at_exit()
 	check(Mq.cls.InitControls ~= Mq.stock_controls, who .. ": on_game_start wraps msg_box_ui.InitControls")
@@ -283,6 +317,15 @@ do
 	Me.engine_error = true
 	stock_entry(Me, ze, "mar_space_restrictor_to_agroprom_1")
 	check(#Me.boxes == 1, "the engine call fails: the stock question, nothing raises")
+	-- Instant routes must still let the addon reject a missing quest item.
+	local Mi, zi = at_exit()
+	local instant = setmetatable({ obj = zi, name = "mar_space_restrictor_to_agroprom_1",
+		disable_msg = true, item = "quest_pass" }, Mi.cls)
+	instant:InitControls()
+	check(Mi.cancelled and #Mi.asked == 0 and #Mi.fx == 0, "missing item cancels instant travel before the group vote")
+	Mi.has_item, Mi.cancelled = true, nil
+	instant:InitControls()
+	check(not Mi.cancelled and #Mi.asked == 1 and #Mi.fx == 0, "the required item permits one group vote")
 	local Md, zd = at_exit()
 	stock_entry(Md, zd, "mar_space_restrictor_to_agroprom_1", true)
 	check(#Md.boxes == 0 and #Md.fx == 0 and #Md.asked == 1, "a route without a question (disable_msg): the stock path, taken by the group's rule")

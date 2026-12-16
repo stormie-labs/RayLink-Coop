@@ -144,6 +144,8 @@ check(char.is_new(AVATAR), "a proxy spawned during the world session is marked a
 
 dofile("tests/lua/support/stubs.d/sync.lua")
 install_sync_stubs(coop, { session = true }) -- the world server's coop.sync: the settings' scope "session"
+load_script("coop_option_defaults")
+load_script("coop_settings_snapshot")
 local settings = load_script("coop_settings")
 settings.on_game_start()
 char.budget = function() return 1000 end

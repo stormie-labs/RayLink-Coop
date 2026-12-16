@@ -1,0 +1,31 @@
+-- Ядро: без проверок режима (docs/MODES.md)
+-- Mags Redux is optional in the G.A.M.M.A. profile (207 or the standalone archive).
+-- A player can enable it. Only the binder owns these two tables, never the standalone patch.
+local core = coop_mods_core
+local pdata = coop_mods_pdata
+
+-- Without these keys load_state would create private tables invisible to the first inventory poll.
+local function prepare(m)
+	if type(m.mags_storage) ~= "table" then m.mags_storage = {} end
+	if type(m.carried_mags) ~= "table" then m.carried_mags = {} end
+end
+
+local function attach()
+	local binder = core.mod("magazine_binder")
+	if not core.wrap(binder, "<script>", "mags.binder", nil, "magazine_binder", { required = false }) then return end
+	for _, name in ipairs({ "load_state", "set_data" }) do
+		if not core.wrap(binder, name, "mags." .. name, nil, "magazine_binder", { required = true }) then return end
+	end
+	-- A new game has no load callback. A saved game replaces this initial storage before load_state.
+	local m = alife_storage_manager.get_state()
+	prepare(m)
+	binder.load_state(m)
+	assert(pdata.on_loaded("mags", prepare), "duplicate mags load hook")
+	assert(pdata.register("carried_mags", { prime = { "magazine_binder" } }), "personal key refused")
+	coop_economy_mdata.declare_item_key("mags_storage", { apply = binder.set_data })
+end
+
+function on_game_start()
+	if not rawget(_G, "coop") then return end
+	core.install("mags", "attach", attach)
+end

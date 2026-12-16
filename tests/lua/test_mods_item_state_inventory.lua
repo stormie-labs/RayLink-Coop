@@ -1,26 +1,35 @@
 -- The real item-state walk uses one bulk inventory read, in inventory order, without caching an item's changing name.
--- The native boundary is modelled here; the engine glue is checked by tests/tools/test_inventory_item_names.py.
+-- The native boundary is modelled here; the engine glue is checked by tests/tools/test_inventory_item_names.py and
+-- tests/tools/test_entity_name_generation.py.
 dofile("tests/lua/support/harness_economy.lua")
 local modes = dofile("tests/lua/support/modes.lua")
 local KEY = "coop_test_inventory_rider"
 
-local function copy(v)
-	if type(v) ~= "table" then return v == nil and 0 or v end
-	local out = {}
-	for k, x in pairs(v) do out[k] = copy(x) end
-	return out
-end
-
-local function setup(mode)
+-- counted: an engine with coop.name_generation, the engine's counts counted as calls across the boundary; else an engine
+-- without the name generation, as the older contracts below were written for. The generation here is a number the test
+-- moves where the engine would (counts.generation), read at the engine's constant cost.
+local function setup(mode, counted)
 	PLAYERS = { [0] = { nick = "host", proxy = 0 }, [1] = { nick = "owner", proxy = 501 } }
 	POS, QUEUE, WORLDS, BRIDGES = { [0] = vec(0, 0, 0), [1] = vec(0, 0, 0) }, {}, {}, {}
 	local w = make_world(1)
-	local counts = { boundary = 0, visits = 0, bulk = 0, writes = 0 }
+	local counts = { boundary = 0, visits = 0, bulk = 0, writes = 0, counters = 0, generation = 0 }
 	local clock, released, serial = 0, {}, 0
 	local in_snapshot = false
 	w.coop.event_tick = function() return clock, clock end
 	w.coop.released_after = function(id, t) return released[id] ~= nil and released[id] > t end
 	w.coop.release_serial = function() return serial end
+	w.coop.name_generation = nil
+	if counted then
+		-- The engine's counts are calls across the boundary too: counted per frame like every other one.
+		w.coop.release_serial = function()
+			counts.counters, counts.boundary = counts.counters + 1, counts.boundary + 1
+			return serial
+		end
+		w.coop.name_generation = function()
+			counts.counters, counts.boundary = counts.counters + 1, counts.boundary + 1
+			return counts.generation
+		end
+	end
 	load_script(w, "coop_economy_core")
 	load_script(w, "coop_economy_mdata").on_game_start()
 	load_script(w, "coop_mods_core")
@@ -32,7 +41,7 @@ local function setup(mode)
 	})
 	w.inventory_rider = { values = {} }
 	local state = load_script(w, "coop_mods_item_state")
-	assert(state.add_rider({ key = KEY, module = "inventory_rider", field = "values", copy = copy }))
+	assert(state.add_rider({ key = KEY, module = "inventory_rider", field = "values", copy = rider_copy }))
 	state.on_game_start()
 	local iterate = w.db.actor.iterate_inventory
 	w.db.actor.iterate_inventory = function(self, fn, x)
@@ -109,9 +118,9 @@ local function setup(mode)
 	end
 	local function frame()
 		clock = clock + 1
-		counts.boundary, counts.visits, counts.bulk, counts.live_names = 0, 0, 0, 0
-		tick(w, 16)
-		return counts.boundary, counts.visits, counts.bulk
+		counts.boundary, counts.visits, counts.bulk, counts.live_names, counts.counters = 0, 0, 0, 0, 0
+		tick(w, 250)
+		return counts.boundary, counts.visits, counts.bulk, counts.counters
 	end
 	return w, state, counts, add, frame, release
 end
@@ -179,6 +188,17 @@ for _, mode in ipairs(modes.names()) do
 				"one native inventory snapshot, no per-item script calls for " .. n .. " distinct items")
 			check(not w.HANDLER_ERRORS, "inventory frame has no handler errors")
 		end
+		-- An engine with the name generation: the same frame reads the engine's two counts besides its snapshot.
+		for _, n in ipairs({ 30, 1000 }) do
+			local w, _, _, add, frame = setup(mode, true)
+			for id = 1000, 999 + n do add(id) end
+			for _ = 1, 3 do frame() end
+			local boundary, visits, reads, counters = frame()
+			check(reads == 1 and visits == 0 and boundary - counters == 1 and counters <= 2, "one native inventory "
+				.. "snapshot and at most two engine counts, no per-item script calls for " .. n .. " distinct items ("
+				.. boundary .. " boundaries, " .. counters .. " counts)")
+			check(not w.HANDLER_ERRORS, "inventory frame has no handler errors")
+		end
 
 		-- One active rider at the front used to send every following item back through two luabind calls.
 		do
@@ -188,6 +208,44 @@ for _, mode in ipairs(modes.names()) do
 			for _ = 1, 3 do frame() end
 			local boundary = frame()
 			check(boundary < 420 and counts.live_names >= 399, "one raw current-name read per item after a rider")
+		end
+		-- With the name generation, after the rider's code the names stay the snapshot's while no name by id changed: no
+		-- name read per item, only the generation's count, an atomic read, once for each later item.
+		do
+			local w, _, counts, add, frame = setup(mode, true)
+			for id = 1000, 1399 do add(id) end
+			w.inventory_rider.values[1000] = 1
+			for _ = 1, 3 do frame() end
+			local boundary, _, _, counters = frame()
+			-- the counts: two with the snapshot, one for each of the 399 items after the rider's
+			check(boundary - counters < 20 and counts.live_names == 0 and counters == 401, "with the name generation, "
+				.. "no name read per item after a rider while no name changed, one count each (" .. boundary
+				.. " boundaries, " .. counters .. " counts)")
+		end
+		-- The rider's code renames a later item, or makes an entity appear at a later id, with no release: from then on
+		-- the walk reads each name from the engine, one raw read per item.
+		for _, how in ipairs({ "rename", "appear" }) do
+			local w, state, counts, add, frame = setup(mode, true)
+			for id = 1000, 1399 do add(id) end
+			if how == "appear" then w.SE[1399] = nil end
+			w.inventory_rider.values[1000] = 1
+			for _ = 1, 3 do frame() end
+			w.inventory_rider.other = { [1000] = 1 }
+			local once = true
+			assert(state.add_rider({ key = KEY .. "_other", module = "inventory_rider", field = "other", copy = function(v)
+				if v == 1 and once then
+					once = false
+					if how == "rename" then w.SE[1300].name = function() return "renamed1300" end
+					else add_entity(w, 1399, "item_appeared_", 0) end
+					counts.generation = counts.generation + 1
+				end
+				return v == nil and 0 or v
+			end }))
+			local boundary, _, _, counters = frame()
+			-- the counts: two with the snapshot, one at the next item's name, which finds the generation moved
+			check(boundary < 420 and counts.live_names >= 399 and counts.live_names <= 400 and counters <= 4,
+				"one raw current-name read per item after a rider's code: " .. how .. " (" .. counts.live_names
+				.. " reads, " .. counters .. " counts)")
 		end
 
 		-- New, changed, cleared and newly acquired riders are captured in the action's frame.

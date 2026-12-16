@@ -353,8 +353,8 @@ TEST(voice_prebuffer_starts_on_two_frames_or_after_the_wait_then_plays_on)
 }
 TEST(voice_world_change_clears_the_order_of_every_stream_at_once)
 {
-	// The co-op host keeps running through a level change while the client's voice starts its numbering again: the order
-	// of his old stream must not refuse the new one however soon he speaks (clear_audio at the change of the world).
+	// A co-op host keeps running through a level change. Even a fresh stream with a low number must be audible
+	// immediately: the previous world's receive order goes with its queued audio.
 	voice::Mixer mixer;
 	voice::WorldWatch world;
 	CHECK(!world.changed(4, 9)); // the first look only learns the world

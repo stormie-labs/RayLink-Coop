@@ -144,6 +144,14 @@ void init() {}
 }
 namespace join { void on_peer_left(PeerId) {} }
 namespace diag { void arm_destroyed_object_stacks() {} }
+// the launcher link: no tunnel registration in the slice, so no welcomed line
+namespace game_link
+{
+struct Registry { bool admitted(const std::string&, std::string&) { return false; } };
+struct Channel { void welcomed(const std::string&) {} };
+Registry& bindings() { static Registry registry; return registry; }
+Channel& channel() { static Channel link; return link; }
+}
 struct ModeStamp { void bump() {} } g_mode_stamp;
 void install_world_callbacks(Session&) {}
 void log_line(const char*) {}

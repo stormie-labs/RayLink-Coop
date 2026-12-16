@@ -32,6 +32,17 @@ def test_select_resolution_takes_the_size_from_the_rule_and_writes_no_setting():
     assert writes == [], f"selectResolution assigns psCurrentVidMode: {writes}"
 
 
+def test_windowed_reset_measures_the_new_client_area_in_the_same_reset():
+    reset = body("void CHW::Reset(HWND hwnd)")
+    switch = reset.index("m_pSwapChain->SetFullscreenState(")
+    measure = reset.index("selectResolution(cd.Width, cd.Height, bWindowed)")
+    allocate = reset.index("coop_render::resize_output(*this)")
+    assert switch < measure < allocate
+    assert re.search(r"if\s*\(g_screenmode == 0\)\s*updateWindowProps\(hwnd\);", reset[switch:measure])
+    assert re.search(r"if\s*\(g_screenmode != 0\)\s*updateWindowProps\(hwnd\);", reset[allocate:])
+    assert reset.count("updateWindowProps(hwnd)") == 2
+
+
 def test_saved_size_write_detection():
     for index in ("[0]", "[ 1 ]", " [\n 0\t]"):
         assert saved_size_writes(f"psCurrentVidMode{index} = width;")

@@ -117,7 +117,7 @@ local function make_world(role, index, saved, machine, adapter_first)
 	end
 	function cls:w_value(sec, key, v) W.data[sec] = W.data[sec] or {}; W.data[sec][key] = tostring(v) end
 	function cls:save() W.saves = W.saves + 1 end
-	function cls:collect_section(sec) local t = {}; for k, v in pairs(W.data[sec] or {}) do t[k] = v end; return t end
+	dofile("tests/lua/support/settings_ini.lua")(config, W.data)
 	W.axr_main = { config = config }
 	W.coop_game_settings = { locked = function() return false end }
 	W.level = { present = function() return true end, name = function() return "l01_escape" end }
@@ -243,6 +243,8 @@ local function make_world(role, index, saved, machine, adapter_first)
 	local cards = { card_game_21_point = {} }
 	setmetatable(cards, { __index = W })
 	setfenv(assert(loadstring(between(MTOP, "function card_game_21_point:InitControls()", "function card_game_21_point:OnKeyboard("))), cards)()
+	setfenv(assert(loadstring(between(MTOP, "function card_game_21_point:btn_continue_game()", "function card_game_21_point:show_game_winner()"))), cards)()
+	setfenv(assert(loadstring(between(MTOP, "function card_game_21_point:show_game_winner()", "\nend\n") .. "\nend\n")), cards)()
 	setfenv(assert(loadstring(between(MTOP, "function info_get_boolean(", "-- '"))), cards)()
 	W.ui_mod_elements = cards
 	local card_cls = cards.card_game_21_point
@@ -289,8 +291,11 @@ local function make_world(role, index, saved, machine, adapter_first)
 	end
 	module(W, "coop_util", read("gamedata/scripts/coop_util.script"))
 	module(W, "coop_mods_core", read(assert(our_file("scripts", "coop_mods_core.script"))))
+	module(W, "coop_settings_snapshot", read("gamedata/scripts/coop_settings_snapshot.script"))
 	dofile("tests/lua/support/option_decls.lua").use(module(W, "coop_option_class", read("gamedata/scripts/coop_option_class.script")))
+	module(W, "coop_option_values", read("gamedata/scripts/coop_option_values.script"))
 	module(W, "coop_option_choice", read("gamedata/scripts/coop_option_choice.script"))
+	module(W, "coop_option_defaults", read("gamedata/scripts/coop_option_defaults.script")) -- coop_settings' ui_mcm.set calls it
 	module(W, "coop_settings", read("gamedata/scripts/coop_settings.script")).on_game_start()
 	local function adapter()
 		if ADAPTER then module(W, "coop_settings_mods", ADAPTER).on_game_start() end
@@ -304,6 +309,51 @@ end
 
 local function expect(W, condition, name) check(condition, W.role .. ": " .. name) end
 
+local function play_cards(W)
+	local game = W.ui_mod_elements
+	local window = W.new_card()
+	local count, balance = 0, 10000
+	local actor = W.db.actor
+	actor.money = function() return balance end
+	actor.give_money = function(_, n) balance = balance + n end
+	actor.transfer_money = function(_, _, recipient) assert(recipient == actor) end
+	W.news_manager = { relocate_money = function() count = count + 1 end }
+	module(W, "dialogs", between(read(gamma("dialogs")), "function relocate_money(victim,", "\nend\n") .. "\nend\n")
+	window.winner_box = { InitMessageBox = function() end, SetText = function() end,
+		ShowDialog = function() end, HideDialog = function() end }
+	game.card_game_21_your_points, game.card_game_21_enemy_points = 19, 20
+	for k in MTOP:gmatch("(st_21_point_winner_%w+_%d)") do game[k] = k end
+	local function settle(outcome, expected, messages)
+		game.card_game_21_stage, game.card_game_21_winner = "end_game", outcome
+		game.card_game_21_rate, game.card_game_21_show_winner = 1500, "hide"
+		window.callbacks.btn_continue_game()
+		expect(W, balance == expected and count == messages, "MTOP " .. outcome .. " pays once")
+		if W.role == "none" then
+			-- Outside a session, let the installed dialog handle a second call unchanged.
+			local shown = false
+			window.winner_box.ShowDialog = function() shown = true end
+			window.callbacks.btn_continue_game()
+			expect(W, shown, "MTOP solo keeps the installed result handler")
+			balance, count = expected, messages
+			return
+		end
+		window.callbacks.btn_continue_game()
+		expect(W, balance == expected and count == messages, "MTOP duplicate while showing the result")
+		window.callbacks.winner_box()
+		window.callbacks.btn_continue_game()
+		expect(W, balance == expected and count == messages, "MTOP duplicate after closing the result")
+		balance, count = expected, messages
+	end
+	settle("enemy", 8500, 1)
+	settle("your", 10000, 2)
+	settle("equally", 10000, 2)
+	if W.role ~= "none" then
+		game.card_game_21_stage, game.card_game_21_winner, game.card_game_21_show_winner = "need_rate", "enemy", "hide"
+		window.callbacks.btn_continue_game()
+		expect(W, balance == 10000 and count == 2, "MTOP ignores a cancelled round")
+	end
+end
+
 local roles = {}
 for _, role in ipairs(modes.names()) do
 	roles[#roles + 1] = role
@@ -312,6 +362,7 @@ for _, role in ipairs(modes.names()) do
 end
 for _, role in ipairs(roles) do
 	local W = make_world(role, 2)
+	play_cards(make_world(role, 2))
 	for _, p in ipairs(PERSONAL) do
 		expect(W, W.coop_settings.owner_of(p[1], p[2]) == "player", "classification " .. p[2])
 	end
